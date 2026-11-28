@@ -438,7 +438,7 @@ function thumb(id: string, dark: boolean) {
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 200"><rect width="320" height="200" fill="${bg}"/>${body}</svg>`
 }
 
-Bun.serve<Sock['data'], never>({
+const listening = Bun.serve<Sock['data'], never>({
   hostname: '127.0.0.1',
   port,
   async fetch(req, server) {
@@ -633,5 +633,6 @@ const TERM_LINKS = [
   `Docs (see https://example.com/docs/getting-started).  ${osc8('https://example.com/changelog', 'What\'s new')}  ${osc8('file:///home/sam/shop/notes.md', 'notes.md')}`,
   '',
 ].join('\r\n')
-console.log(`demo on http://127.0.0.1:${port}/`)
+// the port it really has: 0 asks for a free one (shots.ts reads this line)
+console.log(`demo on http://127.0.0.1:${listening.port}/`)
 void config

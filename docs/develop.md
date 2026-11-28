@@ -105,11 +105,13 @@ A path is a `name`, a `url` (`?place=…&page=…`, after the host), a `case`, `
 `press`, `wait`, `gone`, `scroll`, `spaces`, `goto`, `eval`, `sleep`; a step with `"on": "phone"` runs at that size
 only) and an optional `crop` (a selector or a box). Selectors are Playwright's: CSS, `text=…`,
 `role=button[name="Pause"]`. It does the demo's chores itself: the one-time notice, the spaces list on a phone when a
-click's target is in it, fonts, pictures and animations settled, reduced motion and Settings' Motion off
-(`--motion reduced` for both on). Each job has its own demo server and port and the run its own browser profile, so
-runs side by side never share a case cookie or the demo's day. It fails loudly, naming the path, size and step, on a
-missing element, a page with no app or no words, a picture of one colour, or a crashed tab or browser, and writes no
-picture for that shot; the run exits 1 after trying every path. The file's head says the rest.
+click's target is in it, any Loading waited out (`"loading": true` takes the loading screen instead), fonts,
+pictures and animations settled, reduced motion and Settings' Motion off (`--motion reduced` for both on). Every
+shot has a fresh demo server on a port of its own and the run its own browser profile, so runs, jobs and paths never
+share a case cookie, the demo's day or a changed setting. It fails loudly, naming the path, size and step, on a
+missing element, a page with no app or no words or still loading, a picture of one colour, a crashed tab or browser
+or a taken port, and writes no picture for that shot; the run exits 1 after trying every path. The file's head says
+the rest.
 
 A real service that touches nothing of yours. It keeps your real HOME but its own herdr-core session and its own
 folders:

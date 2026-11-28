@@ -21,18 +21,20 @@
 // and may carry `"on": "phone"` or `"on": "desktop"` to run at that size only.
 //
 // The chores it does itself:
-//   - its own demo server per job, each on its own port, and its own browser (a fresh profile): two runs, or two jobs
-//     of one run, never share a case cookie or the demo's day (each page load starts the day over, so a job's paths
-//     run one at a time);
+//   - a fresh demo server for every path and size, on a port it takes itself (or --port and up, which must be free),
+//     and its own browser (a fresh profile): two runs, two jobs or two paths never share a case cookie, the demo's
+//     day or a setting a path changed, so `--jobs` shots run side by side;
 //   - the one-time notice (personal analytics) is marked seen before any page opens;
 //   - on a phone, the spaces list opens by itself when a click's target is in it (`{ "spaces": true }` opens it
 //     outright);
-//   - each page waits for the app, its fonts and pictures, and for every animation to end before its picture;
+//   - each page waits for the app's first snapshot and any visible Loading (`"loading": true` on a path takes the
+//     loading screen instead), its fonts and pictures, and for every animation to end before its picture;
 //   - reduced motion off, the device's and Shepherdr's Motion setting (`--motion reduced` sets both);
-//   - light and dark are the device's (the app's theme is System), so both pictures show one state.
-// It fails loudly, naming the path, size and step: a missing element, an app that never came, a page with nothing
-// on it, a picture of one colour, a crashed tab or browser. A failed shot writes no file (an older one of that name
-// is removed), and the run exits 1 after trying every path.
+//   - light and dark are the device's (the app's theme is System), so both pictures show one state; a step that
+//     fixes the app's theme fails the picture it would mislabel.
+// It fails loudly, naming the path, size and step: a missing element, an app that never came or still loads, a page
+// with nothing on it, a picture of one colour, a crashed tab or browser, a port that is taken. A failed shot writes
+// no file (an older one of that name is removed), and the run exits 1 after trying every path.
 //
 // Chrome: $CHROME, else agent-browser's, else google-chrome / chromium on PATH (tap-check.ts's chrome()).
 import { existsSync, mkdirSync, rmSync } from 'node:fs'
@@ -55,6 +57,8 @@ export interface Shot {
   steps: Step[]
   crop?: string | Box
   full?: boolean
+  /** a loading screen is what this path shows: don't wait it out */
+  loading?: boolean
   sizes: Size[]
   themes: Theme[]
 }
@@ -75,7 +79,7 @@ export function parseList(raw: unknown, o: { sizes?: Size[]; themes?: Theme[] } 
     const at = `path ${i + 1}${p && typeof p.name === 'string' ? ` (${p.name})` : ''}`
     const bad = (m: string) => void errs.push(`${at}: ${m}`)
     if (!p || typeof p !== 'object') { bad('not an object'); continue }
-    for (const k of Object.keys(p)) if (!['name', 'url', 'case', 'steps', 'crop', 'full', 'sizes', 'themes'].includes(k)) bad(`unknown key "${k}"`)
+    for (const k of Object.keys(p)) if (!['name', 'url', 'case', 'steps', 'crop', 'full', 'loading', 'sizes', 'themes'].includes(k)) bad(`unknown key "${k}"`)
     const name = p.name
     if (typeof name !== 'string' || !/^[\w-]+$/.test(name)) bad('needs a name of letters, digits, - and _')
     else if (names.has(name)) bad('a second path with this name')
@@ -102,12 +106,13 @@ export function parseList(raw: unknown, o: { sizes?: Size[]; themes?: Theme[] } 
     const crop = p.crop as unknown
     if (crop !== undefined && !(typeof crop === 'string' && crop) && !(crop && typeof crop === 'object' && ['x', 'y', 'width', 'height'].every((k) => typeof (crop as Record<string, unknown>)[k] === 'number'))) bad('crop is a selector or { x, y, width, height }')
     if (p.full !== undefined && typeof p.full !== 'boolean') bad('full is true or false')
+    if (p.loading !== undefined && typeof p.loading !== 'boolean') bad('loading is true or false')
     if (crop !== undefined && p.full) bad('crop or full, not both')
     const sizes = (p.sizes ?? o.sizes ?? Object.keys(SIZES)) as Size[]
     const themes = (p.themes ?? o.themes ?? THEMES) as Theme[]
     if (!Array.isArray(sizes) || !sizes.length || sizes.some((z) => !(z in SIZES))) bad('sizes are phone and/or desktop')
     if (!Array.isArray(themes) || !themes.length || themes.some((t) => !THEMES.includes(t))) bad('themes are light and/or dark')
-    out.push({ name: name as string, url: url as string, case: kase as string | undefined, steps: steps as Step[], crop: crop as Shot['crop'], full: p.full as boolean | undefined, sizes, themes })
+    out.push({ name: name as string, url: url as string, case: kase as string | undefined, steps: steps as Step[], crop: crop as Shot['crop'], full: p.full as boolean | undefined, loading: p.loading as boolean | undefined, sizes, themes })
   }
   if (!out.length && !errs.length) errs.push('the list has no paths')
   if (errs.length) throw new Error(`the list has ${errs.length === 1 ? 'a mistake' : `${errs.length} mistakes`}:\n  ${errs.join('\n  ')}`)
@@ -121,31 +126,33 @@ export function addressOf(base: string, url: string, kase?: string) {
   return u.toString()
 }
 
-async function freePort() {
-  const probe = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response() })
-  const port = probe.port
-  probe.stop(true)
-  return port
-}
-
-/** a demo server of its own, the one-time notice already seen */
-export async function startDemo(port?: number) {
-  port ??= await freePort()
-  const server = Bun.spawn(['bun', new URL('./serve.ts', import.meta.url).pathname, String(port)], { stdout: 'ignore', stderr: 'inherit' })
-  const url = `http://127.0.0.1:${port}/`
-  for (let i = 0; i < 200; i++) {
-    if (server.exitCode !== null) break
-    try {
-      if ((await fetch(`${url}api/me`)).ok) {
-        const r = await fetch(`${url}api/action`, { method: 'POST', body: JSON.stringify({ type: 'analytics', do: 'noted' }) })
-        if (!r.ok) throw new Error(`the demo on port ${port} did not take the notice as seen (${r.status})`)
-        return { server, url }
-      }
-    } catch (e) { if (String(e).includes('did not take')) throw e }
-    await Bun.sleep(50)
+/** a demo server of its own, the one-time notice already seen. No port: the server takes a free one itself and says
+ *  which (no gap between a probe and its listen for another run to take it); a port that is taken fails */
+export async function startDemo(port = 0) {
+  const server = Bun.spawn(['bun', new URL('./serve.ts', import.meta.url).pathname, String(port)], { stdout: 'pipe', stderr: 'pipe' })
+  const fail = async (why: string) => {
+    server.kill()
+    const lines = (await new Response(server.stderr).text().catch(() => '')).trim().split('\n')
+    const err = (lines.find((l) => /EADDRINUSE|in use|error/i.test(l)) ?? lines.pop())?.trim()
+    throw new Error(`the demo did not start${port ? ` on port ${port}` : ''}: ${why}${err ? ` (${err})` : ''}`)
   }
-  server.kill()
-  throw new Error(`the demo did not start on port ${port}${server.exitCode !== null ? ' (its server stopped: is the port taken?)' : ''}`)
+  // its own line, `demo on http://127.0.0.1:<port>/`, printed once it listens
+  const reader = server.stdout.getReader()
+  let said = ''
+  const deadline = Date.now() + 15_000
+  while (!/demo on (http:\S+\/)\n/.test(said)) {
+    const r = await Promise.race([reader.read(), Bun.sleep(Math.max(0, deadline - Date.now())).then(() => null)])
+    if (!r) return fail('it said nothing for 15 s')
+    if (r.done) return fail(`its server stopped${port ? ': is the port taken?' : ''}`)
+    said += new TextDecoder().decode(r.value)
+  }
+  reader.releaseLock()
+  void server.stdout.pipeTo(new WritableStream()).catch(() => undefined)
+  void new Response(server.stderr).text().then((t) => t.trim() && process.stderr.write(t + '\n')).catch(() => undefined)
+  const url = /demo on (http:\S+\/)\n/.exec(said)![1]!
+  const r = await fetch(`${url}api/action`, { method: 'POST', body: JSON.stringify({ type: 'analytics', do: 'noted' }) }).catch((e) => e as Error)
+  if (r instanceof Error || !r.ok) return fail(`it did not take the one-time notice as seen (${r instanceof Error ? r.message : r.status})`)
+  return { server, url }
 }
 
 /** the first visible match: what a person sees and taps */
@@ -200,6 +207,26 @@ async function colours(judge: Page, png: Buffer) {
 
 /** one colour, or as good as: nothing drawn */
 export const looksBlank = (c: { distinct: number; top: number }) => c.distinct < 3 || c.top > 0.999
+
+/** what still loads on the page: the app before its first snapshot (.boot), or a visible Loading (aria-busy) */
+export const LOADING = '.device.boot, [aria-busy="true"]'
+
+/** the page done loading, or a loud failure naming what still loads */
+async function loaded(page: Page, what: string, sel = LOADING) {
+  const busy = page.locator(sel).locator('visible=true')
+  try {
+    await page.waitForFunction((sel) => ![...document.querySelectorAll<HTMLElement>(sel)].some((e) => e.checkVisibility()), sel, { timeout: APP })
+  } catch {
+    const said = ((await busy.first().innerText().catch(() => '')) || 'a loading screen').trim().split('\n')[0]
+    throw new Error(`${what}: still loading after ${APP / 1000} s (“${said}”); give the path "loading": true to take a loading screen`)
+  }
+}
+
+/** the app's own theme, when a step picked one (Settings › Theme): the device's light or dark no longer shows */
+async function assertTheme(page: Page, theme: Theme, what: string) {
+  const fixed = await page.evaluate(() => document.documentElement.dataset.theme ?? '')
+  if (fixed && (fixed === 'light') !== (theme === 'light')) throw new Error(`${what}: the app's theme is set to ${fixed}, so this ${theme} picture would show ${fixed}; give the path "themes": ["${fixed === 'light' ? 'light' : 'dark'}"]`)
+}
 
 type Run = { shot: Shot; size: Size }
 type Done = { name: string; files: string[]; error?: string; warnings: string[] }
@@ -270,6 +297,8 @@ async function shoot(browser: Browser, judge: Page, base: string, run: Run, out:
     }
     await page.goto(addressOf(base, shot.url, shot.case))
     await page.locator('.app').waitFor({ timeout: APP }).catch(() => { throw new Error(`${name}: the app never came at ${shot.url}`) })
+    // the app's first snapshot always; the page's own Loading too, unless that is what the path shows
+    await loaded(page, name, shot.loading ? '.device.boot' : LOADING)
     await settle(page)
     for (const [n, s] of shot.steps.entries()) {
       if (s.on && s.on !== size) continue
@@ -293,9 +322,11 @@ async function shoot(browser: Browser, judge: Page, base: string, run: Run, out:
     for (const [i, theme] of shot.themes.entries()) {
       alive()
       await page.emulateMedia({ colorScheme: theme })
+      await loaded(page, `${name} ${theme}`, shot.loading ? '.device.boot' : LOADING)
       await settle(page)
       alive()
       await assertShown(page, `${name} ${theme}`)
+      await assertTheme(page, theme, `${name} ${theme}`)
       let png: Buffer
       if (typeof shot.crop === 'string') {
         const el = find(page, shot.crop)
@@ -338,9 +369,10 @@ export async function takeShots(shots: Shot[], o: Options): Promise<Done[]> {
   const log = o.log ?? ((l: string) => console.log(l))
   mkdirSync(o.out, { recursive: true })
   const runs: Run[] = shots.flatMap((shot) => shot.sizes.map((size) => ({ shot, size })))
-  const jobs = Math.max(1, Math.min(o.jobs ?? 3, runs.length))
-  const started = await Promise.allSettled(Array.from({ length: jobs }, (_, i) => startDemo(o.port ? o.port + i : undefined)))
-  const demos = started.flatMap((s) => (s.status === 'fulfilled' ? [s.value] : []))
+  if (!runs.length) throw new Error('no shots to take')
+  const want = o.jobs ?? 3
+  if (!Number.isInteger(want) || want < 1 || want > 16) throw new Error(`jobs is a whole number from 1 to 16, not ${want}`)
+  const jobs = Math.min(want, runs.length)
   let browser: Browser | undefined
   let judge: Page
   // a browser that stopped comes back for the paths after it; the shot it stopped in has failed
@@ -357,14 +389,21 @@ export async function takeShots(shots: Shot[], o: Options): Promise<Done[]> {
   const results: Done[] = []
   let next = 0
   try {
-    const down = started.find((s) => s.status === 'rejected')
-    if (down) throw (down as PromiseRejectedResult).reason
     await ensure()
-    await Promise.all(demos.map(async (demo) => {
+    // each shot on a demo of its own, started fresh: nothing a path changed (a setting, a sent message) reaches the next
+    await Promise.all(Array.from({ length: jobs }, async (_, job) => {
       while (next < runs.length) {
         const run = runs[next++]!
         await ensure()
-        const r = await shoot(browser!, judge, demo.url, run, o.out, o.motion ?? 'normal', o.crash)
+        let r: Done
+        const demo = await startDemo(o.port ? o.port + job : 0).catch((e) => e as Error)
+        if (demo instanceof Error) r = { name: `${run.shot.name} ${run.size}`, files: [], error: `${run.shot.name} ${run.size}: ${demo.message}`, warnings: [] }
+        else {
+          try { r = await shoot(browser!, judge, demo.url, run, o.out, o.motion ?? 'normal', o.crash) } finally {
+            demo.server.kill()
+            await demo.server.exited
+          }
+        }
         results.push(r)
         log(r.error ? `✗ ${r.error}` : `✓ ${r.name}: ${r.files.map((f) => f.split('/').pop()).join(', ')}`)
         for (const w of r.warnings) log(`  ${r.name}: ${w}`)
@@ -372,7 +411,6 @@ export async function takeShots(shots: Shot[], o: Options): Promise<Done[]> {
     }))
   } finally {
     await browser?.close().catch(() => undefined)
-    for (const d of demos) { d.server.kill(); await d.server.exited }
   }
   return results
 }
@@ -402,14 +440,34 @@ async function selfCheck(out: string) {
       { name: 'wrongpage', url: '/api/me', ...one },
     ],
   }), { out, jobs: 2, log, crash: { name: 'crash', how: 'tab' } })
-  // the browser stops mid-run (one job, so nothing else is in flight): that shot fails, the next path still works
+  // one job, so these follow each other: a setting one path changes doesn't reach the next (a demo of its own each);
+  // Files answering after 4 s is waited out, or taken as it loads when the path asks; then the browser stops mid-run:
+  // that shot fails, the next path still works
+  const api = (body: string) => `fetch("/api/action", { method: "POST", body: JSON.stringify(${body}) }).then((r) => r.json())`
+  const busy = '!!document.querySelector(\'[aria-busy="true"]\')'
+  const files = `?place=${encodeURIComponent('p:mac-mini:notes')}&pane=files`
   const second = await takeShots(parseList({
     case: 'radar',
-    paths: [{ name: 'stopped', url: '/', ...one }, { name: 'after', url: radar, ...one }],
+    paths: [
+      { name: 'change', url: '/', steps: [{ eval: `${api('{ type: "analytics", do: "set", on: false }')}` }], ...one },
+      { name: 'fresh', url: '/', steps: [{ eval: `${api('{ type: "analytics", do: "state" }')}.then((r) => { if (r.on === false) throw new Error("the last path’s setting stayed") })` }], ...one },
+      { name: 'slow', url: files, case: 'slowfiles', steps: [{ eval: `if (${busy}) throw new Error("still loading")` }], ...one },
+      { name: 'loading', url: files, case: 'slowfiles', loading: true, steps: [{ eval: `if (!${busy}) throw new Error("not loading")` }], ...one },
+      { name: 'stopped', url: '/', ...one },
+      { name: 'after', url: radar, ...one },
+    ],
   }), { out, jobs: 1, log, crash: { name: 'stopped', how: 'browser' } })
-  const results = [...first, ...second]
+  // a port another server has: its own server fails, never this one's answers taken for it
+  const taken = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => Response.json({ login: 'someone else' }) })
+  const third = await takeShots(parseList([{ name: 'taken', url: '/', ...one }]), { out, jobs: 1, log, port: taken.port })
+  taken.stop(true)
+  for (const jobs of [Number.NaN, 0]) {
+    const r = await takeShots(parseList([{ name: 'x', ...one }]), { out, jobs, log }).then(() => 'took shots', (e: Error) => e.message)
+    if (!/jobs is a whole number/.test(r)) fails.push(`jobs ${jobs}: ${r}`)
+  }
+  const results = [...first, ...second, ...third]
   const by = (n: string) => results.filter((r) => r.name.startsWith(`${n} `))
-  for (const [n, count] of [['good', 4], ['after', 1]] as const) {
+  for (const [n, count] of [['good', 4], ['after', 1], ['change', 1], ['fresh', 1], ['slow', 1], ['loading', 1]] as const) {
     const ok = by(n)
     if (ok.some((r) => r.error) || ok.reduce((k, r) => k + r.files.length, 0) !== count) fails.push(`${n}: did not give its ${count} picture${count === 1 ? '' : 's'}: ${JSON.stringify(ok)}`)
     for (const f of ok.flatMap((r) => r.files)) if (!existsSync(f) || Bun.file(f).size < 5000) fails.push(`${f} is missing or too small`)
@@ -421,6 +479,7 @@ async function selfCheck(out: string) {
     crash: /tab crashed/,
     wrongpage: /app never came/,
     stopped: /browser stopped/,
+    taken: /did not start on port \d+: its server stopped/,
   }
   for (const [n, re] of Object.entries(want)) {
     const r = by(n)
@@ -437,7 +496,7 @@ async function selfCheck(out: string) {
     console.error(`✗ shots self-check:\n  ${fails.join('\n  ')}`)
     process.exit(1)
   }
-  console.log('✓ shots self-check: a good path gave its four pictures; a missing element, a page with no words, a blank picture, a wrong page, a crashed tab and a stopped browser each failed by name and left no picture; the path after the stop still got its own')
+  console.log('✓ shots self-check: a good path gave its four pictures; a missing element, a page with no words, a blank picture, a wrong page, a crashed tab, a stopped browser and a taken port each failed by name and left no picture; the path after the stop still got its own; a setting one path changed did not reach the next; a slow Loading was waited out, or taken when asked; a bad jobs count was refused')
 }
 
 const arg = (k: string) => (process.argv.includes(k) ? process.argv[process.argv.indexOf(k) + 1] : undefined)
