@@ -7,7 +7,9 @@ that round was a whole new review (the reviewed commit is off the branch, so rea
 ask to rebase never said a round might follow. Now the ask says it, and ready's refusal names the range-diff of the
 reviewed commits against the rebased ones: the round reviews just what the rebase changed."""
 
-from .base import git
+import subprocess
+
+from .base import git, run
 
 REVIEWED = ("report", "pass", "changes")  # as commands.REVIEWED (recorded rounds)
 
@@ -45,6 +47,23 @@ def since_words(s, t, wt, rounds, head):
     ok_new, new, _ = git(wt, "merge-base", head, ref)
     if not (ok_old and old and ok_new and new):
         return ""
-    return (f" Since round on {last[:7]}, your branch was rebased: have only what the rebase changed reviewed (git range-diff "
-            f"{old[:7]}..{last[:7]} {new[:7]}..{head[:7]}: your commits as reviewed, against them now, with any conflict "
-            "resolutions), with that round's findings.")
+    # --creation-factor=100: a commit a resolution changed a lot is still paired with the one reviewed (unpaired, only its
+    # title shows). range-diff skips merge commits unless told: a merge's resolution (a rebase --rebase-merges) shows
+    # only with --diff-merges (git 2.42+); an older git's agent is told to look at them itself.
+    merges = any(git(wt, "rev-list", "--merges", "-n", "1", f"{a}..{b}")[1] for a, b in ((old, last), (new, head)))
+    flag = " --creation-factor=100" + (" --diff-merges=remerge" if merges and "diff-merges" in run_out(wt, "range-diff", "-h")
+                                       else "")
+    also = (f"; this git's range-diff skips merges, so also review each merge (git log --merges {new[:7]}..{head[:7]})"
+            if merges and "diff-merges" not in flag else "")
+    return (f" Since round on {last[:7]}, your branch was rebased: have only what the rebase changed reviewed (git range-diff"
+            f"{flag} {old[:7]}..{last[:7]} {new[:7]}..{head[:7]}: your commits as reviewed, against them now, with any "
+            f"conflict resolutions{also}), with that round's findings.")
+
+
+def run_out(wt, *args):
+    """git's output and errors together (`-h` exits 129)."""
+    try:
+        r = run(["git", "-C", wt, *args], stdin=subprocess.DEVNULL)
+    except OSError:
+        return ""
+    return (r.stdout or "") + (r.stderr or "")

@@ -56,26 +56,39 @@ class ReportedCases(unittest.TestCase):
         self.ready(ref)
         self.taken(loc, ref, head)
 
-    def test_451_461_the_main_folder_on_another_commit(self):
-        """#451, #461: the worktree's HEAD is both rounds' commit; the main folder is on main at another commit (and a
-        fetch and rebase onto origin/main changed nothing)."""
+    def test_451_both_rounds_on_head_and_the_main_folder_on_another_commit(self):
+        """#451: a worktree task whose HEAD is both recorded rounds' commit; the main folder is on another commit."""
         loc, ref = self.on_disk(rounds=3)
         wt = self.task["worktree"]
-        self.commit(wt, "work", "a.txt")
-        self.reviewed(ref, report="1 major")
-        head = self.commit(wt, "fix", "a.txt")
+        head = self.commit(wt, "work", "a.txt")
+        self.reviewed(ref, report="1 major, wrong in the end")
         self.reviewed(ref)
+        self.assertEqual([r["head"] for r in self.stored(loc, ref)["reviews"]], [head, head])
         self.commit(self.main, "the main folder moves on", "m.txt")
         self.git(self.main, "push", "-q", "origin", "main")
-        self.git(wt, "fetch", "-q", "origin")
-        self.git(wt, "merge", "-q", "--no-edit", "origin/main")
-        head = self.git(wt, "rev-parse", "HEAD")
-        self.reviewed(ref)   # round 3 on the merge, as the report's agent did
         self.assertNotEqual(self.git(self.main, "rev-parse", "HEAD"), head)
         self.ready(ref, cwd=self.main)
         self.taken(loc, ref, head)
         self.ready(ref, cwd=wt)
         self.taken(loc, ref, head)
+
+    def test_461_a_no_op_rebase_and_the_project_folder_on_main_at_another_commit(self):
+        """#461: round 1 of 1 on HEAD (and with a round left), `git fetch` and `git rebase origin/main` (already up
+        to date), the project folder checked out on main at a commit of its own; ready twice."""
+        for rounds in (1, 2):
+            with self.subTest(rounds=rounds):
+                self.setUp()
+                loc, ref = self.on_disk(rounds=rounds)
+                wt = self.task["worktree"]
+                head = self.commit(wt, "work", "a.txt")
+                self.reviewed(ref)
+                self.git(wt, "fetch", "-q", "origin")
+                self.git(wt, "rebase", "-q", "origin/main")
+                self.assertEqual(self.git(wt, "rev-parse", "HEAD"), head)
+                self.commit(self.main, "the project folder's own commit on main", "m.txt")
+                self.ready(ref)
+                self.ready(ref)
+                self.taken(loc, ref, head)
 
     def test_452_local_main_ahead_of_origin_with_an_unreviewed_commit(self):
         """#452: local main has an owner's commit origin/main lacks; the task's branch has it too (cut from local main).
@@ -205,7 +218,7 @@ class RebaseHerdrAskedFor(unittest.TestCase):
         self.assertIn(f"your final commit {head[:7]} (rounds are recorded on {reviewed[:7]}) isn't reviewed", msg)
         self.assertIn("not on this branch any more (rebased or reset since)", msg)
         old, new = (self.git(wt, "merge-base", c, "origin/main") for c in (reviewed, head))
-        self.assertIn(f"git range-diff {old[:7]}..{reviewed[:7]} {new[:7]}..{head[:7]}", msg)
+        self.assertIn(f"git range-diff --creation-factor=100 {old[:7]}..{reviewed[:7]} {new[:7]}..{head[:7]}", msg)
         self.reviewed(ref)   # round 2, of just the resolution
         self.ready(ref)
         self.assertEqual(self.stored(loc, ref)["state"], "ready")
@@ -236,25 +249,93 @@ class RebaseHerdrAskedFor(unittest.TestCase):
             for limits["now"] in ((True, 1), (False, 2)):   # its one round used; review off
                 self.assertNotIn("review", github.collision_words(c, s, t))
 
+    def test_ready_s_ask_counts_the_brief_s_cap(self):
+        """#398 (review): a task added before its brief's cap was read (setting 5, brief "At most 2 review rounds"), two
+        rounds used: ready's collision refusal says nothing of another round, as ready then takes it without one."""
+        import herdr_task.settings as settings
+        self.task["prompt"] = "Fix the build. At most 2 review rounds."
+        loc, ref, wt, _ = self.makefile(rounds=5, theirs="all:\n\tbuild -j4\n\ttest\n")
+        self.reviewed(ref)   # round 2, the brief's last
+        limits = lambda s, t: (True, (t.get("set") or {}).get("review_rounds") or 5)   # noqa: E731
+        self.patch(settings, "review_limits", limits)
+        self.patch(self.commands, "review_limits", limits)
+        msg = self.refusal(ref)
+        self.assertIn("conflicts with", msg)
+        self.assertNotIn("review round", msg)
+        self.assertEqual(self.stored(loc, ref)["set"]["review_rounds"], 2)
+
+    def test_a_rebase_that_recreates_a_merge_names_a_range_diff_that_shows_its_resolution(self):
+        """#398 (review): the branch holds a merge whose conflict was resolved; rebase --rebase-merges re-resolves it
+        differently. Plain range-diff skips merges and shows nothing changed: the command ready names shows the new
+        resolution."""
+        self.write(self.main, "f.txt", "x\n", "f")
+        wt = self.task["worktree"]
+        self.git(wt, "merge", "-q", "--ff-only", "main")
+        self.task["start"] = fork = self.git(wt, "rev-parse", "HEAD")
+        loc, ref = self.on_disk(rounds=2)
+        self.write(wt, "f.txt", "one\n", "one")
+        self.git(wt, "checkout", "-q", "-b", "side", fork)
+        self.write(wt, "f.txt", "two\n", "two")
+        self.git(wt, "checkout", "-q", "task/1")
+        self.assertNotEqual(H.subprocess.run(["git", "-C", wt, "merge", "side"], capture_output=True).returncode, 0)
+        with open(os.path.join(wt, "f.txt"), "w") as f:
+            f.write("one and two\n")
+        self.git(wt, "add", "f.txt")
+        self.git(wt, "commit", "-q", "--no-edit")
+        reviewed = self.git(wt, "rev-parse", "HEAD")
+        self.reviewed(ref)
+        self.write(self.main, "g.txt", "elsewhere\n", "main moves on")
+        self.git(self.main, "push", "-q", "origin", "main")
+        self.git(wt, "fetch", "-q", "origin")
+        r = H.subprocess.run(["git", "-C", wt, "rebase", "--rebase-merges", "origin/main"], capture_output=True)
+        self.assertNotEqual(r.returncode, 0)   # the merge's conflict again
+        with open(os.path.join(wt, "f.txt"), "w") as f:
+            f.write("one plus two\n")
+        self.git(wt, "add", "f.txt")
+        H.subprocess.run(["git", "-C", wt, "rebase", "--continue"], check=True, capture_output=True,
+                         env={**os.environ, "GIT_EDITOR": "true"})
+        head = self.git(wt, "rev-parse", "HEAD")
+        self.assertEqual(self.git(wt, "rev-list", "--merges", "--count", "origin/main..HEAD"), "1")
+        msg = self.refusal(ref)
+        self.assertIn(f"rounds are recorded on {reviewed[:7]}", msg)
+        cmd = msg.split("(git range-diff", 1)[1].split(":", 1)[0]
+        self.assertIn("--diff-merges=remerge", cmd)
+        self.assertTrue(cmd.rstrip().endswith(f"..{head[:7]}"))
+        plain = self.git(wt, "range-diff", *[a for a in cmd.split() if not a.startswith("--")])
+        self.assertNotIn("one plus two", plain)   # what the plain range-diff would have shown: nothing of it
+        self.assertIn("one plus two", self.git(wt, "range-diff", *cmd.split()))
+
 
 class ReviewedWithUncommittedChanges(unittest.TestCase):
-    """#271: fixes made while the reviewer ran, not committed yet: `reviewed` records the round on HEAD, the commit the
-    reviewer read, and says the uncommitted changes aren't in it (before, it refused and the agent had to pass --commit)."""
+    """#271: fixes made while the reviewer ran, not committed yet. A plain `reviewed` still refuses (a commit made while
+    the reviewer ran would be stamped as reviewed, the review's finding), but it names the one command that records
+    the commit the reviewer read: --commit HEAD, the same report; before, the agent had to work that out."""
     G, T = H.ReadyMergeGit, R.ReadyTakesTheReviewedHead
     setUp, patch, git, commit, args, remote = G.setUp, G.patch, G.git, G.commit, G.args, G.remote
     ready_on_disk, ready_args = G.ready_on_disk, G.ready_args
     on_disk, reviewed, ready, stored, refusal = T.on_disk, T.reviewed, T.ready, T.stored, T.refusal
 
-    def test_it_records_head_and_ready_wants_the_committed_fix_reviewed(self):
+    def test_the_refusal_names_the_command_and_ready_wants_the_committed_fix_reviewed(self):
+        import shlex
         loc, ref = self.on_disk(rounds=2)
         wt = self.task["worktree"]
         seen = self.commit(wt, "work", "a.txt")
+        report = "1 major: it's wrong"
         with open(os.path.join(wt, "a.txt"), "a") as f:
             f.write("a fix made while the reviewer ran\n")
-        said = self.reviewed(ref, report="1 major")
+        with self.assertRaises(self.commands.Fail) as e:
+            self.reviewed(ref, report=report)
+        msg = str(e.exception)
+        self.assertNotIn("reviews", self.stored(loc, ref))
+        self.assertIn(f"If it read your HEAD, {seen[:7]}, record it with", msg)
+        cmd = msg.split("`")[1]
+        self.assertIn(f"--commit {seen[:7]} --report {shlex.quote(report)}", cmd)
+        argv = shlex.split(cmd)
+        self.assertEqual(argv[1:3], ["reviewed", ref])
+        said = self.reviewed(ref, commit=argv[argv.index("--commit") + 1], report=argv[argv.index("--report") + 1])
         self.assertIn(f"for commit {seen[:7]}", said)
-        self.assertIn("uncommitted changes aren't in it", said)
         self.assertEqual(self.stored(loc, ref)["reviews"][-1]["head"], seen)
+        self.assertEqual(self.stored(loc, ref)["reviews"][-1]["text"], report)
         with self.assertRaises(self.commands.Fail):
             self.ready(ref)   # ready still wants a clean tree
         self.git(wt, "add", "a.txt")
@@ -288,6 +369,33 @@ class MergedTaskKeepsItsRounds(unittest.TestCase):
         shown = self.run_cmd(self.commands.cmd_show, id="1")
         self.assertEqual(shown["state"], "done")
         self.assertEqual(shown["review_rounds"]["used"], 2)
+
+    def test_said_ready_then_merged_its_worktree_removed_then_a_message(self):
+        """#359 as reported: two rounds recorded, ready said, its pull request merged and its worktree removed; then a
+        message (the coordinator's ask), and the scheduler's ticks: Done and merged, both rounds kept."""
+        import herdr_task.github as github
+        self.mock.patch.object(self.commands, "review_limits", lambda s, t: (True, 2)).start()
+        for name, value in (("mid_turn", lambda s, t: False), ("live_agents", lambda key: []), ("live_helpers", lambda key: [])):
+            self.mock.patch.object(github, name, value).start()
+        self.addCleanup(self.mock.patch.stopall)
+        self.begun()
+        start = H.subprocess.run(["git", "-C", self.folder, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+        rounds = [{"round": n, "result": "report", "text": "ok", "at": 2, "head": "a" * 40} for n in (1, 2)]
+        self.change(state="ready", ready_at=3, mode="worktree", worktree=os.path.join(self.folder, "..", "gone-wt"),
+                    branch="task/docs", base="main", start=start, reviews=rounds, pr={"number": 398, "repo": "o/r", "url": "https://github.com/o/r/pull/398"})
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            t = s.find(1)
+            t["merged"] = True   # its pull request merged (pr_news: GitHub said so)
+            github.finish(s, t, even_if_busy=True, quiet=True)
+        self.tick_at(10 ** 13)
+        self.live[:] = []
+        with self.mock.patch.object(self.commands, "start_again", lambda s, t, space, key=None, argv_json=None, message=None,
+                                    **k: ({"address": "t10"}, True)):
+            self.run_cmd(self.commands.cmd_reply, id="1", text="Finish the docs task.")
+        self.tick_at(10 ** 13 + 60000)
+        t = self.task(1)
+        self.assertEqual((t["state"], t["merged"], len(t["reviews"])), ("done", True, 2))
+        self.assertEqual(self.run_cmd(self.commands.cmd_show, id="1")["review_rounds"]["used"], 2)
 
 
 class BriefCapsTheRounds(unittest.TestCase):

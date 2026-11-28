@@ -5284,7 +5284,8 @@ class ReviewedNamesItsCommit(unittest.TestCase):
         with open(os.path.join(self.wt, "fix.txt"), "w") as f:
             f.write("a fix")
         self.git(self.wt, "add", "fix.txt")
-        self.assertEqual(self.reviewed(), a)  # dmalis/shepherdr#271: on HEAD, the reviewed commit, the fix not in it
+        with self.assertRaises(Exception):
+            self.reviewed()
         self.assertEqual(self.reviewed(a), a)
 
     def test_only_a_commit_on_its_branch(self):

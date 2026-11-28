@@ -1,13 +1,12 @@
 {
   "issue": 398,
-  "name": "ready vs reviewed: a rebase Herdr asked for says what it does to the round, and reviewed takes a tree with uncommitted changes",
+  "name": "ready vs reviewed: a rebase Herdr asked for says what it does to the round, and reviewed with uncommitted changes names the command that records the reviewed commit",
   "files": [
     "mods/tasks/bin/herdr_task/review_rebase.py",
     "mods/tasks/bin/herdr_task/commands.py",
     "mods/tasks/bin/herdr_task/github.py",
     "mods/tasks/bin/herdr_task/ghnews.py",
-    "mods/tasks/bin/herdr_task/tick.py",
-    "test/test_herdr_task.py"
+    "mods/tasks/bin/herdr_task/tick.py"
   ],
   "tests": [
     "test/test_ready_reviewed_again.py::ReportedCases",

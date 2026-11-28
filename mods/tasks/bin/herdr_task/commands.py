@@ -777,6 +777,8 @@ def cmd_ready(args):
             got = after_merge.record(s, t, ask=True)
             s.save()
             raise Fail(after_merge.ready_words(s, t, got))
+        # dmalis/shepherdr#398: before the collision's words, which say what a rebase does to the rounds left
+        brief_rounds.apply(t, t.get("prompt"))  # dmalis/shepherdr#215: a task added before, its brief's rounds too
         wt = t.get("worktree") if t.get("mode") == "worktree" else None
         pr = t.get("pr") or {}
         if pr.get("from_base") or (pr.get("branch") and (not pr.get("taken") or pr["branch"] == t.get("base"))):
@@ -830,7 +832,6 @@ def cmd_ready(args):
         if after is not None:
             s.save()
             raise Fail(after_merge.ready_words(s, t, after))
-        brief_rounds.apply(t, t.get("prompt"))  # dmalis/shepherdr#215: a task added before, its brief's rounds too
         refused = unmoved or collides or review_refusal(s, t, wt)
         # dmalis/shepherdr#388: its worktree gone with work of its own: kept as it is, as when refused (below: merged
         # already, else said that the worktree is gone), never its attention, fix asked for and progress cleared
@@ -1175,7 +1176,7 @@ def cmd_reviewed(args):
             raise Fail(f"Review is off for {s.name(t)}: there is no round to record.")
         used = rounds_used(t)
         wt = t.get("worktree") if t.get("mode") == "worktree" else None
-        head, uncommitted = None, False
+        head = None
         # #1443: the task's own branch wherever it is checked out, never just the folder's HEAD
         where, ref = work_tree(s, t, getattr(args, "folder", None))
         named = getattr(args, "commit", None)
@@ -1189,10 +1190,15 @@ def cmd_reviewed(args):
                            f"or before it). If its work is on another branch, point the task at it first: herdr-task edit "
                            f"{s.ref(t)} --branch <that branch>.")
         elif where and ref == "HEAD" and where != s.loc["folder"]:
-            # dmalis/shepherdr#271: fixes made while the reviewer ran, not committed yet, were refused: the round is on
-            # HEAD, the commit the reviewer read, and those changes, once committed, are a newer commit (said below)
-            uncommitted = bool(git(where, "status", "--porcelain", "--untracked-files=no")[1])
             head = git(where, "rev-parse", "HEAD")[1]
+            if git(where, "status", "--porcelain", "--untracked-files=no")[1]:
+                # dmalis/shepherdr#271: still refused (fixes made while the reviewer ran: a commit made then would be
+                # stamped as reviewed), but with the one command that records the commit the reviewer read
+                raise Fail(f"{where} has uncommitted changes, so Herdr can't tell which commit the reviewer read. If it "
+                           f"read your HEAD, {head[:7]}, record it with `{own_path()} reviewed {s.ref(t)} --folder "
+                           f"{shlex.quote(s.loc['folder'])} --commit {head[:7]} --report {shlex.quote(args.report or '')}` "
+                           "(your uncommitted changes aren't in it); if you committed since the review started, name the "
+                           "commit it read instead.")
         elif where:
             head = git(where, "rev-parse", ref)[1] or None
         heads = {r.get("head") for r in rounds_this_run(t) if r.get("head")}
@@ -1214,17 +1220,8 @@ def cmd_reviewed(args):
         s.dirty = True
         v = view(s, t)
     on_what = f" for commit {head[:7]} ({work_words(s, where, ref)})" if head else ""
-    left = rounds - used - 1
-    dirty = (f" Your uncommitted changes aren't in it: committed, they are a newer commit, which {then_words(left)}."
-             if uncommitted and head else "")
     say(args, {**v, "round": used + 1, "rounds": rounds},
-        f"{s.name(t)}: review round {used + 1} of {rounds} recorded{on_what}." + (dirty or newer_words(where, ref, head, left)))
-
-
-def then_words(left):
-    """What ready does with a commit newer than the newest round's (dmalis/shepherdr#388)."""
-    return (f"ready takes only once a round is recorded on it ({left} left)" if left > 0 else
-            "ready takes as it is, all rounds now used: say in --details that the last fix wasn't reviewed again")
+        f"{s.name(t)}: review round {used + 1} of {rounds} recorded{on_what}." + newer_words(where, ref, head, rounds - used - 1))
 
 
 def newer_words(where, ref, head, left):
