@@ -35,7 +35,7 @@ test rules, or the rules for agents' own logins and settings. Its two exceptions
 | Install folder | `~/development/projects/shepherdr`: the live Shepherdr's checkout, detached at the installed tag. Only the install step moves it |
 | Record of all work | Issues and pull requests on dmalis/shepherdr |
 | Our own files | `FORK.md`, `fork/` (specs, scripts, their tests), `.agents/skills/` (linked from `.claude/skills/`), the fork paragraph at the top of AGENTS.md |
-| Going back to the classic engine | [fork/REVERT.md](fork/REVERT.md): by the switch (`herdr-task engine classic`) or fully by git, from the revert point it names |
+| Going back to the classic engine | [fork/REVERT.md](fork/REVERT.md): by the switch (`herdr-task engine classic`) or fully by a revert pull request, from the revert point it records |
 
 ## Rules
 
