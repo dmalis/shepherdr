@@ -267,6 +267,12 @@ round 2, the code on this branch. What each found and what was done is also in t
   answer in a batch is), a paused ask ending with Working, an answer that landed between passes ending its wait, the
   next wait not taking the ask's words, a hand-up's card left to `alert --settled`, an unknown terminal refused, the
   green nudge skipping a worker's own background work, the flow taking the id from the delivered news.
+- **Round 4:** 1 blocker, 6 majors. Taken: `ask` and `answer` refused before any `--on` or `--detach` (a job or another
+  machine carries no caller), the caller's labels from one look-up, `ask` only from its own task's terminal, a held
+  answer kept while the person has the task stopped (`asks.held_back()`), Claude Code's `<pasted_content>` wrapper no
+  one writing, a paused ask ending when the task leaves Working under another wait, a closed ask's words never the
+  next wait's row or news, a typed ask told after an older herdr-task's news (no wait ids). Not converged: the two
+  left are under "Kept as they are".
 
 **Kept as they are, with why** (Codex re-raised several; these stay today's classic behaviour, which this PR doesn't
 make worse):
@@ -282,3 +288,8 @@ make worse):
   job as Working, which it is; the Assistant hears the ask from news_pass, and the wait shows in the app when the
   worker rests.
 - **Any of the person's Assistants may answer** (above).
+- **An answer to an inferred wait has no receipt** (round 4): the worker asked nothing typed, so a turn of its own
+  before the answer lands ends the wait as any turn does today, and the answer still reaches it. Asking typed is the
+  way to an answer bound end to end.
+- **A nudge on the last pass's background-work read** (round 4): a job started between passes may get the green
+  nudge, a one-line typed news line; nothing is interrupted.

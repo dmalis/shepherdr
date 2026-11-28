@@ -197,6 +197,9 @@ def track(t, v, live, settings=lambda: None, read_ok=True, began=lambda: None, w
             # Stalls 2d: its wait is over (ready, a message to its agent, the task ended): its ask too. A prompt of the
             # agent's own or the person's Stop only pauses it: the same wait comes back under its id.
             a["outcome"] = {"how": how, "at": at}
+        elif a and (gone or t.get("state") != "running"):
+            # Stalls 2d: paused under another wait (failing checks) when the task left Working: it never comes back
+            a["outcome"] = {"how": "gone", "at": at}
         w["outcome"] = {"how": how, "at": at}
         return True, None
     a = open_ask(t)

@@ -13,7 +13,7 @@ from contextlib import contextmanager
 from .base import guard, hc_json, now, run, STORE
 from .settings import bare, settings_for
 from .agents import (
-    agent_log, agent_running, asking, detail, from_person, front, live_agents, log_tail, said, starting, status_word,
+    agent_log, agent_running, asking, detail, fit, from_person, front, live_agents, log_tail, said, starting, status_word,
     REASONS, STATUSES, startup_asked, turn_began, written_since,
 )
 from .sessions import session_of
@@ -207,15 +207,24 @@ def news_pass(report, folder=None):
                 # dmalis/shepherdr "Needs you 6a": its inferred wait kept here, with its id, generation, first and deadline
                 # (wait_record.py); a new question in the same status is a new wait. Not while herdr-core can't be read.
                 waited = (wait_record.open_wait(t) or {}).get("id")
+                asked0 = (wait_record.open_ask(t) or {}).get("q")
                 if s.write:
                     changed, _ = wait_record.track(t, v, live, settings=lambda: settings_for(s, t.get("space")),
                                                    began=lambda: turn_began(t),
                                                    wrote=lambda at: written_since(t, at, wait=(t.get("ask") or {}).get("id")))
                     s.dirty = s.dirty or changed
+                    if asked0 and not wait_record.open_ask(t) and v.get("why") == fit(" ".join(str(asked0).split())):
+                        # Stalls 2d: its ask closed in this pass (someone wrote after it): this view's words were the
+                        # ask's, so the row and news take the new wait's own, never the old question again
+                        v["why"] = (wait_record.open_wait(t) or {}).get("why") or wait_record.STOCK[0]
                 wait = (wait_record.open_wait(t) or {}).get("id")
                 # Stalls 2d: `herdr-task ask` opens its wait between passes, so the wait last told counts too
                 told_wait = ((mine.get(str(t["id"])) or {}).get("wait") if "wait" in (mine.get(str(t["id"])) or {}) else waited)
                 regen = bool(waited and wait and waited != wait) or bool(told_wait and wait and told_wait != wait)
+                seen0 = mine.get(str(t["id"]))
+                if (wait and seen0 and "wait" not in seen0 and (wait_record.open_ask(t) or {}).get("id") == wait
+                        and not wait_record.answered(wait_record.open_wait(t) or {})):
+                    regen = True  # Stalls 2d: told before waits had ids (an older herdr-task): a typed ask is new news
                 # The Tasks panel reads the store, not the log: why its agent waits (its own status
                 # line, its question, its last words), as `list` says it, it shows from here.
                 waits = v["why"] if v.get("needs") in ("reply", "asks") else None
@@ -778,6 +787,7 @@ def held_pass(report, only=None):
     only: just these addresses (herdr-task answer sends its own answer at once this way)."""
     if not os.path.exists(HELD):
         return
+    from .asks import held_back
     restart = []
     with held_messages() as held:
         for addr, items in list(held.items()):
@@ -805,7 +815,8 @@ def held_pass(report, only=None):
                 # or permission its chat hook holds while its status misses it (asking(), #995)
                 continue
             for how in ("news", "send"):
-                batch = [x for x in items if x.get("how", "send") == how]
+                # Stalls 2d: an answer for a task the person stopped waits until they carry it on (asks.held_back)
+                batch = [x for x in items if x.get("how", "send") == how and not held_back(x)]
                 if not batch:
                     continue
                 text = "\n\n".join(x["text"] for x in batch)

@@ -82,13 +82,34 @@ def answer_line(ref, wait, text=None):
     return f'<herdr-answer task="{attr(ref)}" wait="{attr(wait)}">{esc(text)}</herdr-answer>'
 
 
-def caller_known():
-    """Whether herdr-core knows the calling terminal, or none calls (the person's own shell, no HC_TERMINAL_ID). A
-    terminal it can't look up is refused rather than taken for the person's (who asks or answers is by its labels)."""
+def caller():
+    """The calling terminal's labels, from one look-up: {} when no terminal of herdr-core's calls (the person's own
+    shell). A terminal it can't look up is refused rather than taken for the person's (who asks or answers is by its
+    labels)."""
     import os
     from .base import hc_json
     me = os.environ.get("HC_TERMINAL_ID")
-    return not me or bool(hc_json("get", me))
+    if not me:
+        return {}
+    k = hc_json("get", me)
+    if not k:
+        raise Fail("herdr-core didn't say which terminal this is, so nothing was done: run the same command again.")
+    return k.get("labels") or {}
+
+
+def held_back(x):
+    """Stalls 2d: a held <herdr-answer> whose task the person stopped waits until they carry it on (their Stop: "the
+    next message to it carries on", and an answer is no message of theirs). Read from its task list on disk."""
+    if not str(x.get("text") or "").startswith("<herdr-answer") or not x.get("task"):
+        return False
+    import os
+    from .store import read_list, store_files
+    slug, _, tid = str(x["task"]).rpartition("#")
+    for p in store_files():
+        if os.path.basename(p)[:-5] == slug:
+            t = next((t for t in (read_list(p) or {}).get("tasks") or [] if str(t.get("id")) == tid), None)
+            return bool(t and t.get("stopped_by") == "you")
+    return False
 
 
 def worker_of(s, t):
@@ -113,17 +134,14 @@ def cmd_ask(args):
     ask = {"id": secrets.token_hex(8), "q": q, "choices": _choices(getattr(args, "choice", None)), "at": now()}
     if not ask["choices"]:
         ask.pop("choices")
-    from .launch import caller_labels
-    me = caller_labels() if caller_known() else None
-    if me is None:
-        raise Fail("herdr-core didn't say which terminal this is, so nothing was done: run the same command again.")
+    me = caller()
     try:
         with open_store(args, wait=LOCK_WAIT) as s:
             from .settings import settings_for
             t = s.find(args.id)
             name, ref = s.name(t), s.ref(t)
-            if me.get("herdr.task") and me["herdr.task"] != s.key(t):
-                raise Fail(f"Ask only for your own task: this terminal works on another one, not {name}.")
+            if me.get("herdr.task") != s.key(t):
+                raise Fail(f"Ask only for your own task, from its worker's terminal: this one doesn't work on {name}.")
             if me.get("herdr.role") in ("reviewer", "helper", "coordinator"):
                 raise Fail("Only a task's worker asks this way: a reviewer puts its question in its findings, a helper "
                            "tells its worker, and an Assistant answers with herdr-task answer.")
@@ -151,11 +169,8 @@ def cmd_answer(args):
         raise Fail("Name the wait you answer: herdr-task answer <task> --wait <its id> \"<the answer>\" (or --settled).")
     if bool(text) == settled:
         raise Fail("Give the answer's words, or --settled when nothing more is needed (not both).")
-    from .launch import caller_labels
     from .news import hold
-    me = caller_labels() if caller_known() else None
-    if me is None:
-        raise Fail("herdr-core didn't say which terminal this is, so nothing was done: run the same command again.")
+    me = caller()
     try:
         with open_store(args, wait=LOCK_WAIT) as s:
             t = s.find(args.id)

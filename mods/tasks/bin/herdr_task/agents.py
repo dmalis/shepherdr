@@ -637,13 +637,14 @@ def turn_began(task, address=None):
 
 
 SHEPHERDR_LINES = re.compile(r"<(herdr-news|herdr-github|herdr-setting|herdr-answer)\b([^>]*)>[\s\S]*?</\1\s*>")
+PASTED = re.compile(r"</?pasted_content\b[^>]*>")
 
 
 def someone_wrote(words, wait=None):
     """Stalls 2d: whether a message to an agent is someone writing, line by line (a held batch joins several): Herdr's
     own lines (<herdr-news>, <herdr-github>, <herdr-setting>) are not; a <herdr-answer> is, for the wait it names
     (wait None: any); anything else left is."""
-    text = str(words or "")
+    text = PASTED.sub("", str(words or ""))  # Claude Code's own wrapper round a pasted (sent) message
     for m in SHEPHERDR_LINES.finditer(text):
         if m.group(1) == "herdr-answer" and (wait is None or f'wait="{wait}"' in m.group(2)):
             return True

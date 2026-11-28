@@ -16345,9 +16345,9 @@ class TypedAsks(unittest.TestCase):
         import herdr_task.news as news
         import herdr_task.wait_record as wait_record
         self.asks, self.wr, self.mock = asks, wait_record, mock
-        self.me, self.held, self.worker = {}, [], "t1"
-        patches = [mock.patch.object(asks, "own_core_check", lambda: None), mock.patch.object(asks, "caller_known", lambda: True),
-                   mock.patch.object(launch, "caller_labels", lambda: self.me),
+        self.me, self.held, self.worker, self.asking, self.real_caller = {}, [], "t1", False, asks.caller
+        patches = [mock.patch.object(asks, "own_core_check", lambda: None),
+                   mock.patch.object(asks, "caller", lambda: self.caller_now()),
                    mock.patch.object(asks, "worker_of", lambda s, t: self.worker),
                    mock.patch.object(news, "hold", lambda addr, text, how, task=None: self.held.append((addr, text, task))),
                    mock.patch.object(news, "held_pass", lambda report, only=None: None)]
@@ -16362,8 +16362,24 @@ class TypedAsks(unittest.TestCase):
             s.find(self.ref).update(kw)
             s.dirty = True
 
-    def ask(self, q="Rename the flag or keep it?", choice=None):
-        return self.run_cmd(self.asks.cmd_ask, id=self.ref, question=q, choice=choice)
+    def caller_now(self):
+        # an ask comes from the task's worker unless a test names another caller; an answer from self.me
+        if self.asking and self.me == {}:
+            return {"herdr.task": self.store_key(), "herdr.role": "worker"}
+        return self.me
+
+    def ask(self, q="Rename the flag or keep it?", choice=None, me=None):
+        self.asking = True
+        try:
+            if me is not None:
+                was, self.me = self.me, me
+                try:
+                    return self.run_cmd(self.asks.cmd_ask, id=self.ref, question=q, choice=choice)
+                finally:
+                    self.me = was
+            return self.run_cmd(self.asks.cmd_ask, id=self.ref, question=q, choice=choice)
+        finally:
+            self.asking = False
 
     def answer(self, wait, text="", settled=False):
         return self.run_cmd(self.asks.cmd_answer, id=self.ref, wait=wait, text=text, settled=settled)
@@ -16393,7 +16409,10 @@ class TypedAsks(unittest.TestCase):
         self.me = {"herdr.task": "other#1"}
         self.refused(self.ask, "Ask only for your own task")
         self.me = {"herdr.role": "reviewer"}
-        self.refused(self.ask, "a reviewer puts its question in its findings")
+        self.refused(self.ask, "Ask only for your own task")
+        self.refused(self.ask, "a reviewer puts its question in its findings", me={"herdr.role": "reviewer", "herdr.task": self.store_key()})
+        # the person's own shell (no terminal of herdr-core's) asks nothing: only the task's worker asks
+        self.refused(self.ask, "from its worker's terminal", me={"no": "labels"})
         self.me = {}
         self.edit(state="ready")
         self.refused(self.ask, "isn't being worked on now (ready)")
@@ -16519,9 +16538,17 @@ class TypedAsks(unittest.TestCase):
 
     def test_a_terminal_herdr_core_cant_name_is_refused(self):
         wid = self.ask()["wait"]
-        with self.mock.patch.object(self.asks, "caller_known", lambda: False):
-            self.refused(self.answer, "nothing was done", wait=wid, text="Rename it.")
-            self.refused(self.ask, "nothing was done")
+        import herdr_task.base as base
+        caller = self.real_caller  # the real one, with herdr-core's look-up faked
+        with self.mock.patch.dict(os.environ, {"HC_TERMINAL_ID": "t9"}), self.mock.patch.object(base, "hc_json", lambda *a: None):
+            with self.assertRaises(self.Fail) as e:
+                caller()
+            self.assertIn("nothing was done", str(e.exception))
+        with self.mock.patch.dict(os.environ, {"HC_TERMINAL_ID": "t9"}), \
+                self.mock.patch.object(base, "hc_json", lambda *a: {"labels": {"herdr.task": "x#1"}}):
+            self.assertEqual(caller(), {"herdr.task": "x#1"}, "one look-up gives the labels")
+        with self.mock.patch.dict(os.environ, {"HC_TERMINAL_ID": ""}):
+            self.assertEqual(caller(), {}, "the person's own shell")
         self.assertEqual(self.held, [])
 
     def test_a_plain_reply_between_two_passes_ends_the_ask(self):
@@ -16547,6 +16574,21 @@ class TypedAsks(unittest.TestCase):
         self.assertEqual((t["wait"]["id"], t["wait"]["typed"], t["wait"]["first"], t["wait"]["deadline"]),
                          ("d" * 16, True, first, deadline))
 
+    def test_an_ask_paused_under_another_wait_ends_when_the_task_leaves_working(self):
+        t = self.typed_task()
+        t["attention"], t["attention_at"] = {"why": "Checks failing"}, 500
+        self.wr.track(t, {"status": "needs", "needs": "attention", "why": "Checks failing"}, [])
+        self.assertEqual((t["wait"]["kind"], t["ask"].get("outcome")), ("attention", None))
+        t["state"] = "done"
+        self.wr.track(t, {"status": "done"}, [])
+        self.assertEqual((t["wait"]["outcome"]["how"], t["ask"]["outcome"]["how"]), ("gone", "gone"))
+
+    def test_claude_s_paste_wrapper_is_no_one_writing(self):
+        from herdr_task.agents import someone_wrote
+        gh = '<herdr-github task="A-1">Checks passed</herdr-github>'
+        self.assertFalse(someone_wrote(f'\n\n<pasted_content id="6418">\n{gh}\n</pasted_content>', "d" * 16))
+        self.assertTrue(someone_wrote('<pasted_content id="1">\nRename it.\n</pasted_content>', "d" * 16))
+
     def test_an_answer_only_from_the_assistant_while_the_task_works(self):
         wid = self.ask()["wait"]
         for me in ({"herdr.task": "other#1"}, {"herdr.role": "helper"}, {"herdr.role": "reviewer"}):
@@ -16562,8 +16604,20 @@ class TypedAsks(unittest.TestCase):
     def test_ask_and_answer_never_go_to_another_machine(self):
         import herdr_task.cli as cli
         for verb in ("ask", "answer"):
-            with self.mock.patch.object(sys, "argv", ["herdr-task", "--on", "mini", verb, "A-1", "x"]):
-                self.assertEqual(cli.main(), 1)
+            for lead in (["--on", "mini"], ["--detach", "--on", "mini"], ["--on", "mini", "--detach"], ["--detach"]):
+                with self.mock.patch.object(sys, "argv", ["herdr-task", *lead, verb, "A-1", "x"]):
+                    self.assertEqual(cli.main(), 1, lead)
+        self.assertEqual(self.held, [])
+
+    def test_a_held_answer_waits_while_the_person_has_the_task_stopped(self):
+        key = self.store_key()
+        line = {"text": f'<herdr-answer task="{key}" wait="{"a" * 16}">Rename it.</herdr-answer>', "task": key, "how": "news"}
+        self.assertFalse(self.asks.held_back(line))
+        self.edit(stopped_by="you")
+        self.assertTrue(self.asks.held_back(line), "kept until they carry it on")
+        self.assertFalse(self.asks.held_back({**line, "text": "<herdr-news>x</herdr-news>"}), "other held lines as today")
+        self.edit(stopped_by=None)
+        self.assertFalse(self.asks.held_back(line))
 
     def test_news_is_never_pasted_onto_a_card_its_hook_holds(self):
         import herdr_task.news as news

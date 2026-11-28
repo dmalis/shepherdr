@@ -191,6 +191,23 @@ def main():
     no = urgent.refusal(argv)
     if no:
         return _refused(argparse.Namespace(json="--json" in argv), no)
+    # Stalls 2d: who asks or answers is checked by the calling terminal's labels, which neither another machine (hc
+    # exec) nor a detached job carries: ask and answer run only in their caller's own terminal
+    lead, verb = [], None
+    for i, a in enumerate(argv):
+        if a == "--detach":
+            lead.append(a)
+        elif a == "--on":
+            lead.append(a)
+        elif lead and lead[-1] == "--on" and argv[i - 1] == "--on":
+            continue  # the machine's name
+        else:
+            verb = a
+            break
+    if verb in ("ask", "answer") and lead:
+        print(f"herdr-task: {verb} runs on the machine that has the task, from its own agent's terminal: nothing sent.",
+              file=sys.stderr)
+        return 1
     if argv[:1] == ["--detach"]:
         # #1211: the window's way to run an action that may outlast its 30 s (an Accept waiting on GitHub's merge)
         argv = argv[1:]
@@ -214,11 +231,6 @@ def main():
         sys.stderr.write(r.stderr or "")
         return r.returncode
     if argv[:1] == ["--on"] and len(argv) > 1:
-        if argv[2:3] in (["ask"], ["answer"]):
-            # Stalls 2d: who asks or answers is checked by the calling terminal's labels, which hc exec doesn't carry
-            print(f"herdr-task: {argv[2]} runs on the machine that has the task, from its own agent's terminal: "
-                  "nothing sent.", file=sys.stderr)
-            return 1
         if "feedback" in argv[2:] and person_flags(argv[2:]):
             # the person's own calls (#94) are made on that machine's Feedback page, never sent there from here
             print("herdr-task: The person decides feedback on that machine's own Feedback page: nothing sent.", file=sys.stderr)
