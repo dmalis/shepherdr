@@ -101,7 +101,11 @@ cd test && python3 -m unittest -v test_flow
 A change to the flow on purpose: add `"<key>": "why"` to `DIFFERENCES` at the top of the test, the one place a pull
 request lists it. A key is the one the failure names, e.g. `accept.out` or `ready.github.0.title`; a shorter one
 (`ready.github`) excuses everything under it. An entry main's own list already has word for word doesn't count, so
-nothing needs clearing after a merge.
+nothing needs clearing after a merge. Facts compare type-exact (`true` is not `1`, a missing one is not `null`).
+
+The failure it protects: the first two steps also run on a copy of the branch whose herdr-task starts its worker with
+no parent, and must differ at exactly `start.sends.0.parent`. A change to how herdr-task starts a worker updates
+`broken()` in the test, which says so when its break no longer applies.
 
 By hand before ready, when a change touches herdr-core calls: the same path on throwaway real herdr-core sessions,
 with script agents. Each run's core gets its own `XDG_STATE_HOME` and `XDG_RUNTIME_DIR`, its session (`flow<pid><b|m>`)
