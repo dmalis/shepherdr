@@ -52,6 +52,8 @@ DIFFERENCES = {
 }
 
 TITLE = "Fix the login"
+# every start limit a machine has (herdr_task/machine.py HOLD), all off in a run's settings
+START_LIMITS = ("start_load", "start_memory", "start_disk")
 # a news line waits 5 s for others of its moment (herdr_task/news.py NEWS_SETTLE_MS) before a round sends it
 SETTLE = 5.5
 
@@ -137,8 +139,11 @@ class Flow:
             with open(os.path.join(self.bin, agent), "w") as f:
                 f.write(f'#!/bin/sh\n[ -t 0 ] && {{ echo "$0" > "{self.mark}"; exec sleep 600; }}\necho 1.0.0\n')
             os.chmod(os.path.join(self.bin, agent), 0o755)
+        # the start limits off (Settings > Machines; herdr_task/machine.py HOLD): a busy host (GitHub's 4-core runner)
+        # would queue the start, and the path would depend on the machine instead of the code
         with open(self.settings, "w") as f:
-            json.dump({"everywhere": {"tasks": {"worktree_root": self.trees, "review_rounds": 1, "merge": "ask", "proof": False}}}, f)
+            json.dump({"everywhere": {"tasks": {"worktree_root": self.trees, "review_rounds": 1, "merge": "ask", "proof": False},
+                                      "machine": dict.fromkeys(START_LIMITS)}}, f)
         git = lambda *a, cwd=self.repo: subprocess.run(["git", *a], cwd=cwd, env=self.env(), check=True, capture_output=True)  # noqa: E731
         git("init", "-q", "--bare", "-b", "main", self.remote, cwd=self.root)
         git("init", "-q", "-b", "main")
@@ -704,6 +709,24 @@ class TheComparison(unittest.TestCase):
             self.skipTest("not a git checkout")
         with unittest.mock.patch.dict(os.environ, {"FLOW_BASE": head}):
             self.assertEqual(base_ref(), parent or None)
+
+    def test_a_busy_host_never_holds_the_start(self):
+        """A run's settings turn off every start limit herdr-task has (a busy CI runner once queued the start: main's
+        Check run 46182907242), so a limit added later is turned off here too."""
+        sys.path.insert(0, os.path.join(ROOT, "mods", "tasks", "bin"))
+        import herdr_task.machine as machine
+        self.assertEqual(sorted(machine.HOLD), sorted(START_LIMITS))
+        flow = Flow(ROOT, "limits")
+        try:
+            flow.setup()
+            with open(flow.settings) as f:
+                given = json.load(f)["everywhere"]["machine"]
+        finally:
+            flow.close()
+        self.assertEqual(machine.hold_limits(given), dict.fromkeys(START_LIMITS))
+        # the most loaded, fullest machine still has room
+        full = {"cores": 4, "load": 400.0, "cpu": 10000, "memory": 100, "disk": 100, "disks": []}
+        self.assertIsNone(machine.hold_reason(full, given))
 
 
 if __name__ == "__main__":
