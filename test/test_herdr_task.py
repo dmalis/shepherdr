@@ -2451,6 +2451,66 @@ class NewWorktrees(unittest.TestCase):
         self.write_settings({"everywhere": {"tasks": {"branch": "feat/x"}}})
         self.assertEqual(self.new_worktree(self.task("Fix login"))[0]["branch"], "task/fix-login")
 
+    def runs_so_far(self, title, n):
+        """A schedule that ran n times: its done runs keep their branch names on their records (task/<slug>,
+        -2, -3, ...), as the task list does."""
+        slug = "task/" + title.lower().replace(" ", "-")
+        for i in range(1, n + 1):
+            self.task(title, state="done", branch=slug if i == 1 else f"{slug}-{i}")
+        return slug
+
+    def test_a_run_after_the_hundredth_gets_a_free_branch(self):
+        """GitHub #378, #402: after 100 runs every suffix up to -100 was on a record, and the picker stopped there and
+        handed out -100 again, though the previous run still had it checked out: git refused and the run never
+        started. The next free name is found, however many runs came before."""
+        slug = self.runs_so_far("Install each merge", 99)
+        prev, prev_path = self.new_worktree(self.task("Install each merge"))
+        self.assertEqual(prev["branch"], f"{slug}-100")
+        prev["state"] = "done"  # done, its worktree still there
+        t, path = self.new_worktree(self.task("Install each merge"))
+        self.assertEqual(t["branch"], f"{slug}-101")
+        self.assertEqual(self.git(path, "rev-parse", "--abbrev-ref", "HEAD"), f"{slug}-101")
+        self.assertEqual(self.git(prev_path, "rev-parse", "--abbrev-ref", "HEAD"), f"{slug}-100")  # the old one as it was
+        t["state"] = "done"
+        self.assertEqual(self.new_worktree(self.task("Install each merge"))[0]["branch"], f"{slug}-102")
+
+    def test_a_run_never_lands_on_an_old_runs_branch(self):
+        """#402: the previous run's worktree gone but its branch still here: the next run starts on a new branch from
+        the base, never on the old run's commits."""
+        slug = self.runs_so_far("Install each merge", 100)
+        self.git(self.main, "branch", f"{slug}-100")
+        old = self.commit(self.other, "old run's own work")
+        self.git(self.other, "push", "-q", "origin", f"HEAD:refs/heads/{slug}-101")  # one only on the remote
+        t, path = self.new_worktree(self.task("Install each merge"))
+        self.assertEqual(t["branch"], f"{slug}-102")
+        self.assertNotEqual(self.git(path, "rev-parse", "HEAD"), old)
+        self.assertEqual(self.git(path, "rev-parse", "HEAD"), self.git(self.main, "rev-parse", "origin/main"))
+
+    def test_picking_a_name_asks_the_remote_once(self):
+        """A run after many: one question to the remote for every name it might take, not one per name tried (a
+        hundred network calls before a run could start)."""
+        from unittest import mock
+        self.runs_so_far("Install each merge", 120)
+        real = self.launch.git_quick
+        asked = []
+
+        def counting(cwd, *args, **kw):
+            if args and args[0] == "ls-remote":
+                asked.append(args)
+            return real(cwd, *args, **kw)
+        with mock.patch.object(self.launch, "git_quick", counting):
+            t = self.task("Install each merge")
+            self.assertEqual(self.launch.branch_for(self.store, t), "task/install-each-merge-121")
+        self.assertEqual(len(asked), 1, asked)
+
+    def test_an_unreachable_remote_counts_what_git_last_fetched(self):
+        slug = self.runs_so_far("Install each merge", 4)
+        self.commit(self.other, "on the remote")
+        self.git(self.other, "push", "-q", "origin", f"HEAD:refs/heads/{slug}-5")
+        self.git(self.main, "fetch", "-q", "origin")
+        self.git(self.main, "remote", "set-url", "origin", os.path.join(self.root, "gone.git"))
+        self.assertEqual(self.launch.branch_for(self.store, self.task("Install each merge")), f"{slug}-6")
+
     def test_pattern_problems(self):
         problem = self.settings.branch_pattern_problem
         for ok in ("", "task/{n}-{slug}", "{key}", "users/me/{key}-{slug}", "feat/{slug}"):

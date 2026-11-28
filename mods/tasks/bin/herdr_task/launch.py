@@ -801,6 +801,29 @@ def branch_taken(s, t, name):
     return None
 
 
+def names_taken(s, t, base):
+    """branch_taken for `base` and every `base-<n>` at once (GitHub #378): the names other tasks here have, this repo's
+    branches and its remote's (one ls-remote, else as git last fetched it). A schedule's runs each keep a name, so a
+    pick after many runs asks the remote once, not once per name tried."""
+    taken = {o.get("branch") for o in s.data.get("tasks") or [] if o is not t and o.get("branch")}
+    main = s.loc["folder"]
+
+    def names(out, prefix):
+        return {ln.split()[-1][len(prefix):] for ln in out.splitlines() if ln.split() and ln.split()[-1].startswith(prefix)}
+    taken |= names(git(main, "for-each-ref", "--format=%(refname)", f"refs/heads/{base}", f"refs/heads/{base}-*")[1],
+                   "refs/heads/")
+    remote = remote_of(main)
+    if remote in git(main, "remote")[1].split():
+        ok, out, _ = git_quick(main, "ls-remote", "--heads", remote, f"refs/heads/{base}", f"refs/heads/{base}-*", timeout=10)
+        if not ok:
+            prefix = f"refs/remotes/{remote}/"
+            out = git(main, "for-each-ref", "--format=%(refname)", f"{prefix}{base}", f"{prefix}{base}-*")[1]
+            taken |= names(out, prefix)
+        else:
+            taken |= names(out, "refs/heads/")
+    return taken
+
+
 def set_branch(s, t, name):
     """--branch: the task's exact branch name (#570), e.g. a ticket's ABC-2137, instead of its
     folder's pattern. Checked as git does, and refused when that branch exists already (here, on
@@ -835,7 +858,8 @@ def branch_for(s, task):
     """A task's branch: its own (--branch), else its folder's pattern (Shepherdr settings > Tasks > Branch names:
     {slug} its title's words, {n} its number, {key} its key), else task/{slug}. SHEP-322: no number in it unless a
     pattern asks for one; a name without {n} or {key} that is taken (here, on the remote, by another task) gets -2,
-    -3, ..., and is kept on the task from then on, so it never lands on another task's branch."""
+    -3, ..., and is kept on the task from then on, so it never lands on another task's branch. GitHub #378: no cap on
+    that count (a schedule past its 100th run once got -100 again, held by the run before it)."""
     if task.get("branch"):
         return task["branch"]
     words = re.sub(r"[^a-z0-9]+", "-", task["title"].lower()).strip("-")[:40].strip("-") or "task"
@@ -849,7 +873,8 @@ def branch_for(s, task):
     if "{n}" in pattern or "{key}" in pattern:
         return name
     base, n = name, 1
-    while branch_taken(s, task, name) and n < 100:
+    taken = names_taken(s, task, base)
+    while name in taken:
         n += 1
         name = f"{base}-{n}"
     task["branch"] = name
