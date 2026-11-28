@@ -12,6 +12,7 @@ import zipfile
 
 
 from . import layout
+from . import github_ssh
 
 VERSION = "1"
 HOME = os.path.expanduser("~")
@@ -283,9 +284,10 @@ def own_core_check():
         raise Fail(refusal("herdr-task", why))
 
 
-def run(args, cwd=None, check=False, env=None, stdin=None):
+def run(args, cwd=None, check=False, env=None, stdin=None, new_session=False):
     guard(args)
-    r = subprocess.run(args, cwd=cwd, env=env, stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+    r = subprocess.run(args, cwd=cwd, env=env, stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True,
+                       start_new_session=new_session)
     if check and r.returncode != 0:
         raise Fail((r.stderr or r.stdout).strip() or f"{args[0]} failed")
     return r
@@ -299,11 +301,19 @@ NO_SIGN_IN = ("terminal prompts disabled", "could not read username", "could not
 
 
 def git(cwd, *args):
-    r = run(["git", "-C", cwd, *args], env={**os.environ, **GIT_QUIET}, stdin=subprocess.DEVNULL)
-    err = r.stderr.strip()
-    if r.returncode != 0 and any(s in err.lower() for s in NO_SIGN_IN):
+    # dmalis/shepherdr#376: a network one runs with no terminal, so ssh can't ask a question nobody answers ("Are you
+    # sure you want to continue connecting?" held ready); it fails at once instead.
+    detach = {"new_session": True} if args[:1] and args[0] in github_ssh.NET else {}
+
+    def attempt(extra):
+        r = run(["git", "-C", cwd, *extra, *args], env={**os.environ, **GIT_QUIET}, stdin=subprocess.DEVNULL, **detach)
+        return r.returncode == 0, r.stdout.strip(), r.stderr.strip()
+
+    # A GitHub remote over SSH that this machine's SSH can't reach goes over HTTPS
+    ok, out, err = github_ssh.network(cwd, args, attempt)
+    if not ok and any(s in err.lower() for s in NO_SIGN_IN):
         err = f"git can't sign in to the remote: set up a credential helper or SSH key for it. ({err})"
-    return r.returncode == 0, r.stdout.strip(), err
+    return ok, out, err
 
 
 # Claude Code keeps reporting "working" after its turn ended while background work of its own still runs, its message

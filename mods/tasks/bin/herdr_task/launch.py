@@ -22,6 +22,7 @@ from .github import finish, remote_of
 from .guard import guard_argv
 from .browsers import browser_env, browser_line, browser_path, desktop_path
 from . import task_tmp
+from . import github_ssh
 from . import review_sandbox
 
 
@@ -753,12 +754,18 @@ def git_quick(cwd, *args, timeout=15):
     """git that may reach the network (fetch, ls-remote): never asks for a password and gives up
     after `timeout` seconds, so an offline or slow remote costs a moment, not a hang."""
     env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_SSH_COMMAND": os.environ.get("GIT_SSH_COMMAND") or "ssh -o BatchMode=yes"}
-    try:
-        r = subprocess.run(["git", "-C", cwd, *args], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                           universal_newlines=True, env=env, timeout=timeout)
-    except (OSError, subprocess.TimeoutExpired):
-        return False, "", "timed out"
-    return r.returncode == 0, r.stdout.strip(), r.stderr.strip()
+    if not os.environ.get("GIT_SSH_COMMAND") and github_ssh.ssh_configured(cwd):
+        env.pop("GIT_SSH_COMMAND")  # dmalis/shepherdr#376: the repo's own ssh command (a key for its account) stays
+
+    def attempt(extra):
+        try:
+            r = subprocess.run(["git", "-C", cwd, *extra, *args], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                               stderr=subprocess.PIPE, universal_newlines=True, env=env, timeout=timeout)
+        except (OSError, subprocess.TimeoutExpired):
+            return False, "", "timed out"
+        return r.returncode == 0, r.stdout.strip(), r.stderr.strip()
+
+    return github_ssh.network(cwd, args, attempt)  # dmalis/shepherdr#376
 
 
 def fresh_start(main, base):
@@ -1110,7 +1117,8 @@ def launch(s, task, argv, space, message=None, parent=None, resume=None, role=No
     # TMPDIR, TMP and TEMP: the task's own temp folder, removed with the task, and locked while its agent and the
     # shell after it run (task_tmp.py, dmalis/shepherdr#216).
     tmp = task_tmp.ensure(s, task)
-    env = [*browser_env(key, bare(space)), f"HERDR_TASK_CODEX_AUTO_REVIEW={int(auto_review)}", *task_tmp.env_for(tmp)]
+    env = [*browser_env(key, bare(space)), f"HERDR_TASK_CODEX_AUTO_REVIEW={int(auto_review)}", *task_tmp.env_for(tmp),
+           *github_ssh.shell_env(folder_for(s, task))]  # dmalis/shepherdr#376: its own git fetch and push reach GitHub
     r = run(["hc", "run", "--bg", "--json", "--keep", "--cwd", folder_for(s, task), "--name", name, *labels, *rel, "--",
              *low_priority(clean_env(["env", *env, *task_tmp.take_argv(tmp, in_shell(guard_argv(cmd)))]), name)])
     try:
