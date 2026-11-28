@@ -183,9 +183,15 @@ def clean_stale_runs(folder, me):
     return gone
 
 
+# The temp folder the run started with (a task's own, short), before TMPDIR moved into the run's: a test whose sockets
+# need a short path makes its folder there and removes it itself (test_flow.py run_root). None in a program a run started.
+SHARED_TMP = None
+
+
 def start_run(own_home=True):
     """Makes this run's folder (TMPDIR inside it, and HOME when own_home) and removes it when the run ends."""
-    shared = tempfile.gettempdir()
+    global SHARED_TMP
+    shared = SHARED_TMP = tempfile.gettempdir()
     me = os.getpid()
     own(shared=shared)
     clean_stale_runs(shared, me)

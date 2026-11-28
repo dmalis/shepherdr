@@ -262,7 +262,22 @@ REVIEWER_REAL_OLD = "- Report each finding with a level:"
 REVIEWER_REAL_RULE = ("- Report only what could plausibly go wrong in this repo, as its own people, tools and machines use it, "
                       "most important first. Something that needs tampering, a hostile setup or contrived timing is minor at "
                       "most.\n- Report each finding with a level:")
-REVIEWER_MD = REVIEWER_MD_BEFORE_FIXCHECK.replace(REVIEWER_FIXCHECK_OLD, REVIEWER_FIXCHECK_RULE).replace(REVIEWER_REAL_OLD, REVIEWER_REAL_RULE)
+REVIEWER_MD_BEFORE_CHECKS = REVIEWER_MD_BEFORE_FIXCHECK.replace(REVIEWER_FIXCHECK_OLD, REVIEWER_FIXCHECK_RULE).replace(REVIEWER_REAL_OLD, REVIEWER_REAL_RULE)
+# Since a reviewer's sandbox writes its task's temp folder and runs commands, its own throwaway servers too
+# (dmalis/shepherdr#252, #480; review_sandbox.py): it runs the change's checks, and says which its sandbox refused.
+REVIEWER_CHECKS_OLD = REVIEWER_MD_BEFORE_CHECKS[REVIEWER_MD_BEFORE_CHECKS.index("- A check that can't run in a read-only sandbox"):]
+REVIEWER_CHECKS_RULE = (
+    "- Run the change's own checks: its tests, a type check or build, its own browser check. Your sandbox reads "
+    "everything and writes only your task's temp folder ($TMPDIR), so tests and their temp files work and the worktree "
+    "stays as it is. A throwaway server for a browser check works inside one command with its client: start it on "
+    "127.0.0.1 in the background, check it with NO_PROXY=127.0.0.1,localhost set (your HTTP clients go through a proxy "
+    "that lets nothing out), then stop it; each command has a private network, without the internet or this machine's "
+    "own servers.\n"
+    "- A check your sandbox refuses or can't reach (a command that fails to start in it, `herdr-artifact publish` "
+    "writing its page, `shepherdr doctor` reaching the Shepherdr service, anything needing the internet, a window or "
+    "writes outside that folder): don't retry it another way or wait on it. List it in your findings under \"Not run in "
+    "my sandbox:\", and your worker runs it and checks the output.\n")
+REVIEWER_MD = REVIEWER_MD_BEFORE_CHECKS.replace(REVIEWER_CHECKS_OLD, REVIEWER_CHECKS_RULE)
 
 
 # Earlier worker defaults: a file still saying one, unedited, gets today's.
@@ -311,7 +326,7 @@ def instructions(role):
             or (role == "reviewer" and body.strip() in (REVIEWER_MD_BEFORE_SUBAGENT.strip(), REVIEWER_MD_BEFORE_FEEDBACK.strip(),
                                                     REVIEWER_MD_BEFORE_SANDBOX.strip(), REVIEWER_MD_BEFORE_CLAUDE.strip(),
                                                     REVIEWER_MD_BEFORE_PAGES.strip(), REVIEWER_MD_BEFORE_DELTA.strip(),
-                                                    REVIEWER_MD_BEFORE_FIXCHECK.strip())):
+                                                    REVIEWER_MD_BEFORE_FIXCHECK.strip(), REVIEWER_MD_BEFORE_CHECKS.strip())):
         body = WORKER_MD if role == "worker" else REVIEWER_MD
     if role == "worker":
         body = body.replace(WAIT_OLD, WAIT_RULE)

@@ -3763,7 +3763,8 @@ class ReviewAsAHelperAgent(unittest.TestCase):
         with open(os.path.join(ROOT, "templates", "reviewer.md")) as f:
             words = f.read()
         for w in (words, templates.REVIEWER_MD):
-            self.assertIn("`herdr-artifact publish` can't write its page there", w)
+            # dmalis/shepherdr#252 reworded it: a sandbox that runs checks still lists what it refuses
+            self.assertIn("`herdr-artifact publish` writing its page", w)
             self.assertIn("Not run in my sandbox:", w)
         d = tempfile.mkdtemp()
         with open(os.path.join(d, "reviewer.md"), "w") as f:

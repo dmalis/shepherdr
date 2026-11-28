@@ -17,7 +17,30 @@ an absolute path), so nothing in ~/.codex changes:
 The profile replaces `--sandbox read-only`, never joins it: Codex's flag wins over a profile (seen with 0.172.0's
 TUI: the profile was then ignored), and its docs say not to combine `default_permissions` with `sandbox_mode`. A Codex
 too old for profiles never runs it: `--no-daemon`, which the line starts with, came later (0.160.0 has both, 0.150.0
-neither), and Shepherdr already refuses a Codex without it (settings.codex_too_old)."""
+neither), and Shepherdr already refuses a Codex without it (settings.codex_too_old).
+
+dmalis/shepherdr#480: a throwaway server on 127.0.0.1 for its browser checks. With the network off, Codex's sandbox
+refuses every socket, loopback too. The profile turns its network on behind Codex's own network proxy with no domain
+allowed (`features.network_proxy`, `permissions.<name>.network.enabled`; learn.chatgpt.com/codex/permissions: "If the
+active proxy has no allowed domains, it blocks external destinations"). Seen with 0.172.0 on Linux: each command gets
+a private network of its own, so a server and its client in one command talk over 127.0.0.1, while the internet, DNS and
+the machine's own servers (the live Shepherdr's, herdr-core's) stay out of reach, and unix sockets stay refused. Codex
+points HTTP clients at its proxy (HTTP_PROXY, no NO_PROXY), so a check of its own server says NO_PROXY=127.0.0.1.
+The feature is experimental, and Codex ignores a feature it doesn't know, which would leave the network on with no
+proxy: only a Codex whose `codex features list` names it gets these words (settings.codex_proxy); else none, and its
+network stays off as before.
+
+A Claude Code reviewer (dmalis/shepherdr#252, #455, #457): don't-ask mode refuses every command that isn't
+pre-approved, and a Read outside its folder (the diff its worker leaves in the task's temp folder). It gets Claude
+Code's own sandbox with the same shape, in one --settings (code.claude.com/docs/en/sandboxing, settings-reference):
+commands in it run without asking (autoAllowBashIfSandboxed, which works in any mode but plan), may write only the
+task's temp folder (filesystem.allowWrite; denyWrite on its folder, which the sandbox would let it write) and never run
+outside it (allowUnsandboxedCommands false: don't-ask refuses the retry anyway). Its network is Claude's own proxy with
+no domain allowed. A machine where the sandbox can't start runs none of that: don't-ask still refuses what it would
+have asked (seen with 2.1.332 without bubblewrap). Ubuntu's AppArmor profile for bubblewrap stops its seccomp step
+("nested userns is capability-restricted"), so there each command fails to start, as before nothing ran; turning
+that step off (network.allowAllUnixSockets) would let a reviewer reach herdr-core's and the session bus's sockets, so
+it stays on."""
 
 import json
 import os
@@ -28,6 +51,8 @@ from . import task_tmp
 PROFILE = "shepherdr-reviewer"
 READ_ONLY = ["--sandbox", "read-only"]
 SELECT = f'default_permissions="{PROFILE}"'
+# its network on, behind Codex's proxy with no domain allowed: loopback within one command, nothing outside
+LOOPBACK = ["-c", "features.network_proxy=true", "-c", f"permissions.{PROFILE}.network.enabled=true"]
 FILESYSTEM = re.compile(rf'permissions\.{re.escape(PROFILE)}\.filesystem=\{{":root"="read",("(?:[^"\\]|\\.)*")="write"\}}')
 
 
@@ -56,11 +81,13 @@ def folder_of(s, task, folder=None):
     return writable(task.get("tmp"), folder)
 
 
-def args(tmp):
-    """The reviewer's sandbox words: the profile when it has a temp folder, else read-only as before."""
+def args(tmp, loopback=False):
+    """The reviewer's sandbox words: the profile when it has a temp folder (with loopback, a Codex that has the network
+    proxy: its own throwaway servers too), else read-only as before."""
     if not tmp:
         return list(READ_ONLY)
-    return ["-c", f'permissions.{PROFILE}.filesystem={{":root"="read",{json.dumps(tmp)}="write"}}', "-c", SELECT]
+    return ["-c", f'permissions.{PROFILE}.filesystem={{":root"="read",{json.dumps(tmp)}="write"}}', "-c", SELECT,
+            *(LOOPBACK if loopback else [])]
 
 
 def as_read_only(cmd):
@@ -75,4 +102,48 @@ def as_read_only(cmd):
         return cmd
     if not tmp or writable(tmp) != tmp or args(tmp) != cmd[2:6]:
         return cmd
-    return cmd[:2] + READ_ONLY + cmd[6:]
+    end = 10 if cmd[6:10] == LOOPBACK else 6
+    return cmd[:2] + READ_ONLY + cmd[end:]
+
+
+def claude_sandbox(tmp, folder):
+    """A Claude Code reviewer's sandbox settings: its commands run without asking, write only its task's temp folder,
+    never its own folder; None without a temp folder writable() takes (don't-ask refuses commands as before)."""
+    tmp = writable(tmp, folder)
+    if not tmp or not folder:
+        return None
+    return {"enabled": True, "autoAllowBashIfSandboxed": True, "allowUnsandboxedCommands": False,
+            "filesystem": {"allowWrite": [tmp], "denyWrite": [os.path.realpath(os.path.expanduser(folder))]}}
+
+
+def claude_read(tmp):
+    """The Read rule for its task's temp folder (the diff its worker leaves there), as Claude Code writes an absolute
+    path (//path, code.claude.com/docs/en/permissions)."""
+    return "--allowedTools=Read(/" + tmp.rstrip("/") + "/**)"
+
+
+def claude_settings_ok(value, cwd=None):
+    """A Codex worker's allow-list: a Claude reviewer's --settings exactly as settings.reviewer_command writes it, its
+    speed and/or the sandbox for a temp folder writable() takes, never writing the folder it starts in (cwd)."""
+    try:
+        v = json.loads(value)
+    except ValueError:
+        return False
+    if not isinstance(v, dict) or not v or set(v) - {"fastMode", "sandbox"}:
+        return False
+    if "fastMode" in v and not isinstance(v["fastMode"], bool):
+        return False
+    if "sandbox" not in v:
+        return True
+    try:
+        tmp, deny = v["sandbox"]["filesystem"]["allowWrite"][0], v["sandbox"]["filesystem"]["denyWrite"][0]
+    except (TypeError, KeyError, IndexError):
+        return False
+    here = os.path.realpath(cwd or os.getcwd())
+    return isinstance(deny, str) and _inside(here, deny) and claude_sandbox(tmp, deny) == v["sandbox"]
+
+
+def claude_read_ok(word_value):
+    """A Codex worker's allow-list: claude_read()'s rule for a temp folder writable() takes."""
+    m = re.fullmatch(r"Read\(/(/.+)/\*\*\)", word_value)
+    return bool(m) and writable(m.group(1)) == m.group(1)
