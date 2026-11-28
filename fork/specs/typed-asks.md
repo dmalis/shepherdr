@@ -75,7 +75,7 @@ that replaces an announced wait between two ticks is told again under its own id
   before the next pass (what it waits on then is a new, inferred wait, and the ask's queued line goes unsaid).
 - **It pauses** on a prompt of its agent's own (the person's) or the person's Stop, and comes back under the same id,
   first time and deadline. So it does after another wait in between (failing checks): the ask keeps its first time
-  and deadline for that.
+  and deadline for that. A paused ask ends with the task's Working (ready, done), so it never comes back later.
 - `settle_back()` never returns a task to Ready while its ask is open.
 
 An inferred wait still closes the moment its worker takes a new turn, as today.
@@ -94,19 +94,35 @@ Run by the Assistant, for a reply wait, typed or inferred. Under the task list's
   nothing sent. `herdr-task show <task>` says what it waits on now." Attention waits keep `herdr-task fix`; a Stopped
   task keeps its restart. The words and `--settled` are exclusive (exactly one). A task that isn't running or that the
   person stopped is refused, so an answer never wakes what the person stopped. Any task's own agent (a worker, a
-  reviewer, a helper) is refused; the Assistant answers, or the person from a terminal of their own. The wait id is
-  the capability: 64 random bits, told only in that task's news to its space's Assistant. A check of the Assistant's
-  space by label is left out on purpose: spaces are labelled in two ways (`herdr.space`, `herdr.coordinator.space`),
-  and a false refusal would block the one Assistant that should answer.
+  reviewer, a helper) is refused; the Assistant answers, or the person from a terminal of their own. A terminal
+  herdr-core can't look up is refused, never taken for the person's (`ask` too). The wait id is
+  the capability: 64 random bits, told in that task's news to its space's Assistant (and to Everything's, which
+  forwards it; `show --json` shows it to whoever may read the task list). Any of the person's Assistants may answer:
+  each answers for the person. A check of the Assistant's space by label is left out on purpose: spaces are labelled
+  in two ways (`herdr.space`, `herdr.coordinator.space`), and a false refusal would block the one Assistant that
+  should answer.
+- **The record decides, not this instant's screen.** An answer is checked against the wait record, which news_pass
+  brings up to date every tick. A wait that ended since the last pass (its worker read a plain reply, or took a new
+  turn) is still accepted in that gap: its words reach a worker that asked them a moment before, as a plain
+  `hc send` would today, and the next pass closes the wait. Reading the agent's screen and log inside `answer` would
+  be a second classifier to keep in step.
 - **One accepted answer per wait,** its own marker: `wait.answer = {at, how: answered | settled}`. A second answer is
   refused as answered already, so a rerun never sends twice. It is not `up.settled`: a person's choice on a hand-up
   card can take the hand-up back first, and the Assistant's answer after it is still accepted.
-- **It settles the wait, quiet.** A hand-up standing on the wait is marked settled and keeps its lead (one question over
-  several tasks). Else the record gets a settled hand-up, `up = {at, what, lead: <its id>, settled: at, by: "answer"}`:
+- **It settles the wait, quiet.** A hand-up standing on the wait is left as it is: its card is the person's until they
+  choose on it or `alert --settled` settles it, for every task it holds (settling one task of a card over several
+  would hide its siblings' card, Codex round 3). So after a hand-up the Assistant settles the card first, then answers
+  with the person's words. Else the record gets a settled hand-up, `up = {at, what, lead: <its id>, settled: at, by: "answer"}`:
   the state `alert --settled` leaves today, which the service reads as Shepherdr's, quiet, with no deadline
   (web/shared/attention.ts). The wait stays open, quiet, until the answer (or anyone's words after it) reached its
   agent and it moved on, so a background turn before delivery never reads as a new question; a waiting line still
-  queued for it goes unsaid (news.holds()).
+  queued for it goes unsaid (news.holds()). An answer that landed and was worked through before the next pass ends the
+  wait on that pass, and what the worker waits on next is a new wait.
+- **What counts as someone writing** (agents.someone_wrote(), line by line, since a held batch joins several): Herdr's
+  own `<herdr-news>`, `<herdr-github>` and `<herdr-setting>` lines are no one writing; a `<herdr-answer>` counts only
+  for the ask it names; anything else left is someone writing.
+- **The words as given, on one line,** with `<` and `>` shown as `‹›`, as every news line shows them: the chat hides a
+  tag whole.
 - **A typed ask's outcome.** `ask.outcome = {how: "answered" | "settled", at}`.
 - **The worker gets it as typed news**, never by reading a chat screen:
   `<herdr-answer task="HAT-5" wait="3f9c2a7d1b0e4c56">Rename it.</herdr-answer>`. With `--settled`, a typed ask's
@@ -161,7 +177,8 @@ a no-reply alone closes nothing.
   - **Its facts.** A clean worktree is one `git status` read without error (a failed read is not clean); untracked
     files don't count, as for ready_again's own nudge (build output is common). It reads the wait record of the last
     pass, so a wait that opened this pass is nudged on the next pull-request read: a delay, never a wrong nudge,
-    since its worker must still be resting now. ready_again's own nudge never fires while an ask is open.
+    since its worker must still be resting now and no background job of its own may run (`own_work`, kept by news_pass
+    from the current view). ready_again's own nudge never fires while an ask is open.
   - **A prose question ("?") keeps today's path:** the Assistant answers it, now with `answer`.
 
 ### Templates, the brief and the settings note
@@ -237,4 +254,31 @@ Built here: items 1 to 4. Each other path between the Assistant, workers and rev
 
 ## Codex rounds
 
-Read-only design rounds (`codex exec --sandbox read-only`), recorded in the pull request.
+Read-only design rounds (`codex exec --sandbox read-only`, gpt-6.2-sol, high effort), each against the spec and, from
+round 2, the code on this branch. What each found and what was done is also in the pull request.
+
+- **Round 1** (the design only): 9 major and up, 1 minor. All taken: the wait opens inside `ask`'s save, the answer
+  marker, the hold keyed to the task, the settings row and line hint, the green nudge, the flow cases, the prose map.
+- **Round 2:** 2 blockers, 6 majors, 2 minors. Taken: `asking()` before every news send, caller and state checks,
+  `--on` refused, a plain reply closing an ask between passes, the ask's id and deadline kept across Stop and another
+  wait, an answered wait quiet until its answer lands, the full question, a typed ask told on a first look and
+  through background work, a git status that failed not counted as clean.
+- **Round 3:** 1 blocker, 8 majors, 3 minors. Taken: `someone_wrote()` line by line (settings lines aren't writing, an
+  answer in a batch is), a paused ask ending with Working, an answer that landed between passes ending its wait, the
+  next wait not taking the ask's words, a hand-up's card left to `alert --settled`, an unknown terminal refused, the
+  green nudge skipping a worker's own background work, the flow taking the id from the delivered news.
+
+**Kept as they are, with why** (Codex re-raised several; these stay today's classic behaviour, which this PR doesn't
+make worse):
+
+- **The send itself** (round 3's blocker): `hc send` is herdr-core's own documented send, checked just before (front,
+  typing, blocked, the hook's card) and refused by herdr-core for a blocked terminal. Every news line, GitHub news to
+  workers and ready_again's nudge go the same way today. A send that checks inside herdr-core belongs there, not here.
+- **The hold's crash windows and its lock** (R1 above): a line drained before `answer`'s save, or sent again after
+  a crash, reaches the worker twice at most; the hold lock is the one every held line takes.
+- **A line held for a worker the person then stops** is delivered as every held line is; `answer` itself refuses a
+  stopped task.
+- **The app while its worker works on.** core/tasks.js shows a worker that asked and still runs its own background
+  job as Working, which it is; the Assistant hears the ask from news_pass, and the wait shows in the app when the
+  worker rests.
+- **Any of the person's Assistants may answer** (above).
