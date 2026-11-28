@@ -72,6 +72,12 @@ def verdict(k, seen, at, text):
     if asked:
         seen["screen"], seen["since"] = still(text), at
         return asked
+    # never-stalls 4a: its own menu (Codex's rate-limit switch) mid-turn is the person's to answer, never a freeze: it
+    # is left running, and Shepherdr's card for it names who waits
+    from .agent_menu import menu_of
+    if menu_of(text):
+        seen["screen"], seen["since"] = still(text), at
+        return None
     born = k.get("created_ms") or seen.setdefault("born", at)
     if not text.strip():
         return ("blank", None) if at - born >= BLANK_MS else None

@@ -8,8 +8,9 @@ import { definePlugin, openTask, useUI } from '@client/kernel.ts'
 import { I } from '@client/ui.tsx'
 import { hereOn, type TaskFilter } from '@shared/task-filter.ts'
 import { tierLabel } from '@shared/needs-words.ts'
+import { attentionOf } from '@shared/attention.ts'
 import { agoShort, taskInSpace, taskOf } from '@shared/view.ts'
-import type { Snapshot, StallHeld } from '@shared/types.ts'
+import type { Need, Snapshot, StallHeld } from '@shared/types.ts'
 import './stalls.css'
 
 /** the held installs Tasks › Now shows here: all of them where the list shows every space's tasks; in one space only
@@ -54,14 +55,49 @@ function HeldRow({ h, now }: { h: StallHeld; now: number }) {
   )
 }
 
+/** never-stalls 4a: the agents waiting on their own menu (Codex's rate-limit switch) Tasks › Now shows here, from the
+ *  snapshot's own open Needs you actions (no read of its own; a done or archived task's is none): their red items stay
+ *  where they are, and these quiet lines only say where work stands still. Only under All, and in a space only its own
+ *  tasks' */
+export function menusHere(snap: Snapshot, f: TaskFilter, place: string): Need[] {
+  if (f.view) return []
+  const menus = (snap.attention ?? attentionOf(snap)).actions
+    .flatMap((a) => (a.need?.question?.menu && a.task && taskOf(snap, a.task) ? [a.need] : []))
+  if (!hereOn(snap, f, place)) return menus
+  return menus.filter((n) => taskInSpace(taskOf(snap, n.task)!, place))
+}
+
+export const MENU_LABEL = 'On its own menu'
+
+function MenuRow({ n, now }: { n: Need; now: number }) {
+  const q = n.question!
+  const sub = tierLabel('person', q.title)
+  const ago = agoShort(n.at, now)
+  const words = `${MENU_LABEL} for ${ago}: ${q.title}${q.menu?.terminal ? `, in the terminal ${q.menu.terminal}` : ''}. Open its task.`
+  return (
+    <button type="button" className="row row2 stall" data-stall-menu={n.id} aria-label={words} onClick={() => openTask(n.task!)}>
+      <I n="pause" />
+      <span className="n">
+        <span className="l1">{MENU_LABEL}</span>
+        <span className="l2">{sub}</span>
+      </span>
+      <span className="v">
+        <time dateTime={new Date(n.at).toISOString()}>{ago}</time>
+      </span>
+    </button>
+  )
+}
+
 export function HeldLines({ snap, place }: { snap: Snapshot; place: string }) {
   const f = useUI((u) => u.tf)
   const held = heldHere(snap, f, place)
-  if (!held.length) return null
+  const menus = menusHere(snap, f, place)
+  if (!held.length && !menus.length) return null
   const now = Date.now()
   return (
     <div className="stalls">
       {held.map((h) => <HeldRow key={h.id} h={h} now={now} />)}
+      {menus.map((n) => <MenuRow key={n.id} n={n} now={now} />)}
     </div>
   )
 }

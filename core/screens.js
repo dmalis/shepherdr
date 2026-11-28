@@ -211,6 +211,57 @@ export const TRUST = {
   noShort: (task) => (task ? "No, stop it" : "No, close it"),
 };
 
+// An agent's own in-session menu that waits on the person (dmalis/shepherdr never-stalls 4a): read only from what its
+// screen shows, as the trust screen is. Shepherdr and its agents never answer one, press a key in it or read the plan
+// usage behind it (AGENTS.md "Nothing that risks a ban"): the card names who waits, on what, and opens the terminal.
+// One menu now: Codex's rate-limit model switch ("Approaching rate limits" / "Switch to <model> for lower credit
+// usage?" over "Switch to …", "Keep current model", "Keep current model (never show again)"), the words Codex 0.172
+// draws. Only while it is open: its heading line, then its numbered choice, then its footer among the screen's last
+// lines with no input prompt after the choice, so an agent's own words about the menu (quoted findings, an echoed prompt) or a
+// menu already answered are never it. Python's twin, for wait-for and news: mods/tasks/bin/herdr_task/agent_menu.py;
+// both read test/agent-menu-screens.json.
+const AGENT_MENUS = [
+  { id: "rate-limit", cli: "Codex", what: "its rate-limit menu",
+    head: /^\s*Approaching rate limits\s*$/, choice: /^\s*(?:[❯›▶►➤→>]\s*)?\d{1,2}[.)]\s+Keep current model\b/ },
+];
+const MENU_FOOTER = /press enter to confirm/i;
+const PROMPT_LINE = /^\s*[❯›>](?!\s*\d{1,2}[.)]\s)/;
+const menuOpen = (m, lines) => {
+  const filled = lines.flatMap((l, i) => (l.trim() ? [i] : []));
+  const f = filled.slice(-3).findLast((i) => MENU_FOOTER.test(lines[i]));
+  if (f === undefined) return false;
+  const c = lines.slice(0, f).findLastIndex((l) => m.choice.test(l));
+  if (c < 0 || lines.slice(c + 1).some((l) => PROMPT_LINE.test(l))) return false;
+  return lines.slice(0, c).some((l) => m.head.test(l));
+};
+// The known menu an agent shows ({ id, cli, what }), else null. text: its visible screen (the menu open now), or a
+// dialog card ({ all }: dialogScreen already found its footer, which the card's text leaves out).
+export function agentMenuOf(text) {
+  if (!text) return null;
+  const card = typeof text !== "string";
+  const lines = cleaned(card ? text.all : text).slice(-40);
+  const m = AGENT_MENUS.find((x) => (card ? lines.some((l) => x.head.test(l)) && lines.some((l) => x.choice.test(l)) : menuOpen(x, lines)));
+  return m ? { id: m.id, cli: m.cli, what: m.what } : null;
+}
+// The menu card's words: plain, the same on the web card, the phone and the watch.
+export const MENU = {
+  // "Codex's rate-limit menu"
+  name: (menu) => `${menu.cli}'s ${String(menu.what).replace(/^its /, "")}`,
+  // who waits (never-stalls 2(b)'s asker: { role, task } from the waiting terminal's own labels), unsure: the plain words
+  titleFor: (who, menu) => {
+    const task = String(who?.task ?? "").trim();
+    if (!task) return `${menu.cli} waits on ${menu.what}`;
+    if (!who.role || who.role === "worker") return `${task} waits on ${MENU.name(menu)}`;
+    return `A ${String(who.role).toLowerCase()} of ${task} waits on ${MENU.name(menu)}`;
+  },
+  // on its task's own row, which already names the task
+  rowFor: (who, menu) => (who?.task && who.role && who.role !== "worker" ? `A ${String(who.role).toLowerCase()} waits on ${MENU.name(menu)}`
+    : `${menu.cli} waits on ${menu.what}`),
+  says: (menu) => (menu.id === "rate-limit" ? `${menu.cli} asks whether to switch to a cheaper model as it nears its rate limit.` : `${menu.cli} asks you something on its screen.`),
+  yours: "Only you answer it, in its terminal: Shepherdr and its agents never do.",
+  where: (name) => (name ? `It waits in the terminal ${name}.` : ""),
+};
+
 // Watches agents' screens: one per chat copy (the window's) or one for the web app (the service's). io: { hc(args)
 // -> { code, stdout }, cards(addr) -> [card], save(addr, list) }. tick(addr, k) every couple of seconds while the agent
 // is starting; it says (through onPost) when it put a new card up, for the alert.

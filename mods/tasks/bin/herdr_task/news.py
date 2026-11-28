@@ -631,6 +631,16 @@ def typed_input(raw):
     return "\n".join(out).strip()
 
 
+def on_own_menu(raw):
+    """Whether this screen (screen_raw's) shows the agent's own menu open (agent_menu.py): the person's to answer."""
+    from .agent_menu import menu_of
+    rows = screen_rows(raw)
+    if not rows:
+        return False
+    line = lambda r: "".join(r.get(c, (" ", False))[0] for c in range(max(r) + 1)) if r else ""
+    return bool(menu_of("\n".join(line(rows.get(i, {})).replace("\xa0", " ") for i in range(max(rows) + 1))))
+
+
 def typing(address, k=None, there=None):
     """Why the person is writing to this agent now, else None: "chat" (its chat box holds unsent
     words), "input" (its CLI's input line holds text they typed) or "asking" (#12: its status says a question or
@@ -654,7 +664,11 @@ def typing(address, k=None, there=None):
         return "chat"
     if status_word(k) == "blocked":
         return "asking"  # #12: its dialog's highlighted option (❯ 1. Red) read as the input line
-    typed = typed_input(screen_raw(address, there))
+    raw = screen_raw(address, there)
+    # never-stalls 4a: its own menu open (Codex's rate-limit switch): what's sent waits, as hc send's Enter would answer it
+    if on_own_menu(raw):
+        return "asking"
+    typed = typed_input(raw)
     if not typed:
         return None
     # #1207: one of the agent's own suggested replies (<hc suggest="…"/>) sitting in its input is no one typing: held

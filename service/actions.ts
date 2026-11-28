@@ -56,7 +56,14 @@ async function sendFromChat(...args: Parameters<typeof sendBody>) {
 export const carded = (compat: Compat, addr: string) => (compat.asks?.of(addr).length ?? 0) > 0;
 /** its agent waits on its own question: a card in its chat, or blocked on one only its terminal shows (a permission,
  *  a menu). A message sent now waits for the answer (dmalis/shepherdr#59). */
-export const asking = (hub: Hub, compat: Compat, addr: string) => carded(compat, addr) || (hub.terminals.get(addr) as any)?.status?.state === "blocked";
+export const asking = (hub: Hub, compat: Compat, addr: string) => carded(compat, addr) || (hub.terminals.get(addr) as any)?.status?.state === "blocked" ||
+  onOwnMenu(compat, addr);
+/** never-stalls 4a: its agent waits on its own menu (Codex's rate-limit switch), its open card says: a message typed
+ *  now would answer it (hc send's Enter), so it waits for the person's answer in the terminal */
+export const onOwnMenu = (compat: Compat, addr: string) => {
+  const c = (compat as any).watch?.openCard?.(addr);
+  return !!(c?.dialog && SCREENS.agentMenuOf(c));
+};
 
 /** One page's message to its agent, its files' paths after its words. -> { ok, at } once it is in the agent's terminal
  *  (Claude Code's box clear: core/send.js settleBox), or { waiting } held for the agent's turn or for the answer to

@@ -19,7 +19,7 @@ import { fileURLToPath } from 'node:url'
 import type { Chat, Message, Snapshot, Task } from '../shared/types.ts'
 import { withLinks } from '../../service/artifact-links.ts'
 import { commandList } from '../../core/slash.js'
-import { artifacts, catalog, chats as seed, config, EV, foldersOf, newSpaceInfo, NOTES_ASK, NOTES_CHAT, snapshot } from './data.ts'
+import { artifacts, catalog, chats as seed, config, EV, foldersOf, MENU_ASK, newSpaceInfo, NOTES_ASK, NOTES_CHAT, snapshot } from './data.ts'
 import { demoBuild, demoBuilds } from './builds.ts'
 import { keepCase } from './keep-case.ts'
 // fork Needs you 5/6: what needs the person, worked out as the service does (service/attention.ts)
@@ -91,6 +91,8 @@ const chatFor = (s: Sock, key: string): Chat => {
     const ask = { id: 'm-notes-ask', who: 'agent' as const, at: Date.now() - 20 * 60_000, text: NOTES_ASK, suggests: ['Yes, fix the prices now', 'Leave it for today'] }
     chat = { ...chat, messages: [...chat.messages.filter((m) => !m.id.startsWith('n')), ask, ...chat.messages.filter((m) => m.id.startsWith('n'))] }
   }
+  // ?case=stalls: SHOP-15's reviewer waits on its own menu (data.ts MENU_ASK): its card in the task's chat
+  if (s.data.mode === 'stalls' && key === 'SHOP-15/worker') chat = { ...chat, messages: [...chat.messages, MENU_ASK] }
   if (s.data.mode === 'radar') chat = { ...chat, messages: chat.messages.map((m) => (m.question?.id === 'q-pay' && m.question.sent === undefined ? { ...m, question: { ...m.question, sent: 0, said: m.question.choices[0]?.label } } : m)) }
   return s.data.mode === 'down' ? { ...chat, messages: chat.messages.map(({ suggest, suggests, ...m }) => m) } : chat
 }

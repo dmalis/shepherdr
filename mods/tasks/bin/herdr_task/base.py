@@ -341,10 +341,10 @@ def own_core_check():
         raise Fail(refusal("herdr-task", why))
 
 
-def run(args, cwd=None, check=False, env=None, stdin=None, new_session=False):
+def run(args, cwd=None, check=False, env=None, stdin=None, new_session=False, timeout=None):
     guard(args)
     r = subprocess.run(args, cwd=cwd, env=env, stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True,
-                       start_new_session=new_session)
+                       start_new_session=new_session, timeout=timeout)
     if check and r.returncode != 0:
         raise Fail((r.stderr or r.stdout).strip() or f"{args[0]} failed")
     return r

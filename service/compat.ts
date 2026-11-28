@@ -24,7 +24,7 @@ import * as MEc from "../core/mentions.js";
 import * as SCc from "../core/screens.js";
 import { codexChoice } from "../core/asks.js";
 import type { QueuedQuestion } from "./codex-queue.ts";
-const { SCREEN, TRUST, trustOf } = SCc as any;
+const { SCREEN, TRUST, trustOf, MENU, agentMenuOf } = SCc as any;
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 const CLI_NAMES: Record<string, string> = { claude: "Claude Code", codex: "Codex" };
@@ -600,6 +600,8 @@ export class Compat {
       if (w.task) startup.set(w.task, need);
       // never-stalls 2(b): its task's own row names only the role (the row already names the task)
       if (w.task && question.trust) rowSub.set(w.task, TRUST.rowFor(this.trustAsker(card.addr)));
+      // never-stalls 4a: so does an agent's own menu
+      if (w.task && question.menu) rowSub.set(w.task, MENU.rowFor(this.trustAsker(card.addr), agentMenuOf(card)));
     }
 
     for (const card of this.loginWatch()?.needs() ?? []) {
@@ -616,7 +618,7 @@ export class Compat {
       if (!need || task.archived || !["working", "ready", "needs"].includes(task.state ?? "")) continue;
       task.state = "needs";
       task.status = SECTION.needs;
-      task.sub = (need.question.trust && rowSub.get(task.id)) || need.question.title;
+      task.sub = ((need.question.trust || need.question.menu) && rowSub.get(task.id)) || need.question.title;
       task.needsAt = need.at;
       delete task.left;
       if (task.report) task.report = { msg: task.sub, progress: task.report.progress, paused: true };
@@ -734,6 +736,15 @@ export class Compat {
     if (trust) {
       return { ...common, title: TRUST.titleFor(this.trustAsker(c.addr)),
         trust: { cli: c.cli, ...(trust.folder ? { folder: trust.folder } : {}), waits: TRUST.waits(c.cli, trust.folder), allows: TRUST.allows, ...this.trustTipOf(c, trust.folder) } };
+    }
+    // never-stalls 4a: an agent's own menu (Codex's rate-limit switch) names who waits, on what, in which terminal: the
+    // same card, its choices only as text, answered in its terminal
+    const menu = c.dialog ? agentMenuOf(c) : null;
+    if (menu) {
+      const name = (this as any).terminalsOf?.(c.addr)?.name ?? null;
+      return { ...common, title: MENU.titleFor(this.trustAsker(c.addr), menu),
+        screen: [MENU.says(menu), MENU.yours, MENU.where(name)].filter(Boolean).join("\n"),
+        menu: { id: menu.id, cli: menu.cli, ...(name ? { terminal: name } : {}) } };
     }
     const hooks = c.cli === "Codex" && /^\s*Hooks need review\s*$/m.test(c.all);
     return { ...common, title: hooks ? "Hooks need review" : c.dialog ? SCREEN.dialog(c.cli) : SCREEN.title(c.cli), ...(c.words ? { screen: c.words } : {}) };

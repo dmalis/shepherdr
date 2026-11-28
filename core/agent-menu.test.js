@@ -1,0 +1,54 @@
+// An agent's own menu (dmalis/shepherdr never-stalls 4a): Codex's rate-limit model switch, read only off its screen.
+// test/agent-menu-screens.json holds the screens; herdr-task's twin (herdr_task/agent_menu.py) reads the same file.
+import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { agentMenuOf, MENU, ScreenWatch } from "./screens.js";
+
+const { screens } = JSON.parse(readFileSync(join(import.meta.dir, "..", "test", "agent-menu-screens.json"), "utf8"));
+const RATE = { id: "rate-limit", cli: "Codex", what: "its rate-limit menu" };
+
+describe("an agent's own menu, read off its screen", () => {
+  for (const s of screens) {
+    test(`${s.why}: ${s.menu ?? "none"}`, () => {
+      expect(agentMenuOf(s.text.join("\n"))?.id ?? null).toBe(s.menu);
+    });
+  }
+
+  test("today's screen watch puts it up as an in-session dialog card, and the card is that menu", async () => {
+    const text = screens[0].text.join("\n");
+    const store = new Map(), sent = [];
+    const io = { hc: async (a) => (a[0] === "read" ? { code: 0, stdout: text } : (sent.push(a), { code: 0, stdout: "{}" })), cards: (x) => store.get(x) ?? [], save: (x, l) => store.set(x, l) };
+    const w = new ScreenWatch(io);
+    // a reviewer whose turn ended: live, idle, turn 1
+    const k = { address: "t9", state: "live", agent: "codex", status: { state: "idle" }, turn: 1, created_ms: 1 };
+    await w.tick("t9", k, 100000);
+    await w.tick("t9", k, 102500);
+    const card = store.get("t9")?.[0];
+    expect(card).toMatchObject({ dialog: true, state: "open", cli: "Codex" });
+    expect(card.choices.map((c) => c.label)).toEqual(["Switch to gpt-6-luna · Uses fewer credits for upcoming turns", "Keep current model",
+      "Keep current model (never show again) · Hide future rate limit reminders about switching models"]);
+    expect(agentMenuOf(card)).toEqual(RATE);
+    // nothing but reads: no key, no send, no kill
+    expect(sent.filter((a) => a[0] !== "get")).toEqual([]);
+    // answered in the terminal: the next reads show its prompt again, and the card closes
+    const after = "• Keeping the current model.\n\n› \n\n  gpt-6.2-sol high · 80% context left";
+    io.hc = async (a) => (a[0] === "read" ? { code: 0, stdout: after } : { code: 0, stdout: "{}" });
+    await w.tick("t9", k, 105000);
+    expect(store.get("t9")[0].state).toBe("closed");
+    // a trust or other dialog card is no menu
+    expect(agentMenuOf({ all: "Trust this folder?\n\n  1. Trust and continue\n  2. Quit" })).toBeNull();
+    expect(agentMenuOf(null)).toBeNull();
+  });
+
+  test("its words: who waits, on what; unsure the plain words; never a usage figure", () => {
+    expect(MENU.titleFor({ role: "worker", task: "Fix login" }, RATE)).toBe("Fix login waits on Codex's rate-limit menu");
+    expect(MENU.titleFor({ role: "reviewer", task: "Fix login" }, RATE)).toBe("A reviewer of Fix login waits on Codex's rate-limit menu");
+    expect(MENU.titleFor(null, RATE)).toBe("Codex waits on its rate-limit menu");
+    expect(MENU.rowFor({ role: "reviewer", task: "Fix login" }, RATE)).toBe("A reviewer waits on Codex's rate-limit menu");
+    expect(MENU.rowFor({ role: "worker", task: "Fix login" }, RATE)).toBe("Codex waits on its rate-limit menu");
+    expect(MENU.where("sd-1-review")).toBe("It waits in the terminal sd-1-review.");
+    expect(MENU.where(null)).toBe("");
+    for (const w of [MENU.says(RATE), MENU.yours, MENU.titleFor(null, RATE)]) expect(w).not.toMatch(/\d+\s*%/);
+  });
+});

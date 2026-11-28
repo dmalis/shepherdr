@@ -15447,9 +15447,12 @@ class WorkersNeverStallWait(unittest.TestCase):
             if args[0] == "get":
                 return {"address": "t9", "name": "shepherdr-assistant", "state": "live"} if args[1] == "t9" else dict(self.terminal)
             return self.answers.pop(0)
-        p = mock.patch.object(helper_wait, "hc", hc)
-        p.start()
-        self.addCleanup(p.stop)
+        # never-stalls 4a: its visible screen once a wait ends (helper_wait.read_screen); None, unknown
+        self.screen, self.reads = None, []
+        for name, value in (("hc", hc), ("read_screen", lambda t: (self.reads.append(t), self.screen)[1])):
+            p = mock.patch.object(helper_wait, name, value)
+            p.start()
+            self.addCleanup(p.stop)
 
     def wait(self, timeout=600):
         def sleep(s):
@@ -15537,6 +15540,105 @@ class WorkersNeverStallWait(unittest.TestCase):
             self.skipTest("no hc here")
         r = subprocess.run(["hc", "wait", "--help"], capture_output=True, text=True, env={**os.environ, "HC_SESSION": "wns-none"})
         self.assertIn("idle still counts as stopped", " ".join(r.stdout.split()))
+
+
+class AgentOnItsMenu(unittest.TestCase):
+    """dmalis/shepherdr never-stalls 4a: a reviewer or helper on its own menu (Codex's rate-limit model switch) is the
+    person's to answer. Read only off its screen (test/agent-menu-screens.json, the service's twin reads the same);
+    wait-for tells the worker so in a typed note, never to end it; the reviewer check never calls it frozen; and news
+    waits while it is open, as hc send's Enter would answer it. Nothing here presses a key. A fake hc."""
+
+    setUp, wait, idle0 = WorkersNeverStallWait.setUp, WorkersNeverStallWait.wait, WorkersNeverStallWait.idle0
+
+    def screens(self):
+        with open(os.path.join(ROOT, "test", "agent-menu-screens.json")) as f:
+            return json.load(f)["screens"]
+
+    def menu_text(self):
+        return "\n".join(self.screens()[0]["text"])
+
+    def test_the_shared_screens(self):
+        from herdr_task.agent_menu import menu_of
+        for s in self.screens():
+            self.assertEqual((menu_of("\n".join(s["text"])) or {}).get("id"), s["menu"], s["why"])
+        self.assertIsNone(menu_of(None))
+        self.assertEqual(menu_of(self.menu_text()), {"id": "rate-limit", "cli": "Codex", "what": "its rate-limit menu"})
+
+    def test_its_turn_ended_on_the_menu(self):
+        done = {"ended": True, "status": "idle", "turn": 1, "terminal": "t2", "exit_code": None, "reason": "status"}
+        self.answers, self.screen = [dict(done)], self.menu_text()
+        out = self.wait()
+        self.assertEqual(out["menu"], "rate-limit")
+        self.assertEqual(self.reads, ["t2"], "the terminal the wait answered for, once")
+        note = out["note"]
+        self.assertTrue(note.startswith("Herdr: sd-1-review waits on Codex's own rate-limit menu."), note)
+        for words in ("the person's to answer", "don't press keys in it", "don't send it messages", "don't end it with `hc kill`",
+                      "overrides your brief", "hc read sd-1-review --lines 400", "it is no review round: don't record it"):
+            self.assertIn(words, note)
+        # only waits, gets and the one read: no key, send or kill
+        self.assertEqual({c[0] for c in self.calls}, {"wait"})
+
+    def test_it_stopped_mid_turn_on_the_menu(self):
+        self.answers, self.screen = [{"ended": True, "status": "blocked", "turn": 0, "terminal": "t2", "exit_code": None}], self.menu_text()
+        out = self.wait()
+        self.assertEqual(out["menu"], "rate-limit")
+        self.assertIn("It stopped before its findings", out["note"])
+        self.assertIn("wait-for sd-1-review --timeout 600", out["note"])
+        # time ran out mid-turn on it: the menu note, never "still working, wait again" alone
+        self.calls, self.reads = [], []
+        self.answers = [{"ended": False, "reason": "message", "status": "working", "turn": 0, "terminal": "t2", "from": "t9"} for _ in range(20)]
+        out = self.wait(timeout=10)
+        self.assertTrue(out["still_working"])
+        self.assertNotIn("still working after the whole wait", out["note"])
+        self.assertIn("It stopped before its findings", out["note"])
+
+    def test_no_menu_no_note_and_an_exit_reads_nothing(self):
+        done = {"ended": True, "status": "idle", "turn": 1, "terminal": "t2", "exit_code": None, "reason": "status"}
+        for screen in (None, "", "\n".join(self.screens()[2]["text"])):
+            self.calls, self.reads, self.answers, self.screen = [], [], [dict(done)], screen
+            out = self.wait()
+            self.assertNotIn("menu", out)
+            self.assertNotIn("note", out)
+        self.calls, self.reads, self.screen = [], [], self.menu_text()
+        self.answers, self.terminal = [{**done, "exit_code": 0}], {"state": "finished", "turn": 1}
+        self.assertNotIn("menu", self.wait())
+        self.assertEqual(self.reads, [])
+
+    def test_a_read_that_fails_or_hangs_is_no_menu(self):
+        from unittest import mock
+        self.addCleanup(mock.patch.stopall)
+        mock.patch.stopall()
+        hw = self.hw
+        for r in (subprocess.TimeoutExpired("hc", 10), OSError("gone"), hw.Fail("refused")):
+            with mock.patch.object(hw, "run", side_effect=r):
+                self.assertIsNone(hw.read_screen("t2"))
+        with mock.patch.object(hw, "run", return_value=types.SimpleNamespace(returncode=0, stdout='{"text": "hi"}')) as run:
+            self.assertEqual(hw.read_screen("t2"), "hi")
+        self.assertEqual(run.call_args.args[0], ["hc", "read", "t2", "--lines", "0", "--json"])
+        self.assertEqual(run.call_args.kwargs["timeout"], hw.READ_S)
+        with mock.patch.object(hw, "run", return_value=types.SimpleNamespace(returncode=1, stdout="")):
+            self.assertIsNone(hw.read_screen("t2"))
+
+    def test_the_reviewer_check_never_calls_it_frozen(self):
+        from herdr_task import reviewers
+        k = {"state": "live", "status": {"app": "codex", "state": "blocked"}, "turn": 0, "created_ms": 1}
+        seen, text = {}, self.menu_text()
+        for at in range(0, reviewers.FROZEN_MS * 3, 60_000):
+            self.assertIsNone(reviewers.verdict(k, seen, at, text), at)
+        # the same still screen without the menu is frozen, as before
+        seen, plain = {}, "\n".join(self.screens()[2]["text"])
+        self.assertEqual([reviewers.verdict(k, seen, at, plain) for at in (0, reviewers.FROZEN_MS)][-1][0], "frozen")
+
+    def test_news_waits_while_it_is_open(self):
+        from unittest import mock
+        from herdr_task import news
+        k = {"state": "live", "status": {"app": "codex", "state": "idle"}, "labels": {}, "foreground": {"name": "codex"}}
+        raw = "\x1b[2J" + "".join(f"\x1b[{i + 1};1H{line}" for i, line in enumerate(self.screens()[0]["text"]))
+        with mock.patch.object(news, "screen_raw", lambda address, there=None: raw):
+            self.assertEqual(news.typing("t2", k), "asking")
+        prompt = "\x1b[2J\x1b[1;1H• Keeping the current model.\x1b[3;1H› \x1b[2mWrite tests\x1b[22m"
+        with mock.patch.object(news, "screen_raw", lambda address, there=None: prompt):
+            self.assertNotEqual(news.typing("t2", k), "asking")
 
 
 class NeedsOnlyYours(unittest.TestCase):

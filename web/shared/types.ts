@@ -631,6 +631,9 @@ export interface Question {
   /** #1441: a CLI's folder-trust screen, as its own card: choice 0 trusts the folder and starts, 1 says no. cli: who
    *  asks; folder: the folder it names; waits and allows: its two plain lines */
   trust?: { cli: string; folder?: string; waits: string; allows: string; tip?: TrustTip }
+  /** dmalis/shepherdr never-stalls 4a: an agent's own in-session menu (id "rate-limit": Codex's model switch), read off
+   *  its screen: the person's to answer in its terminal (core/screens.js agentMenuOf). terminal: its terminal's name */
+  menu?: { id: string; cli: string; terminal?: string }
   /** a task worker's ask in its Assistant's chat (3.0's): headed by its task, "Open chat" goes to its own chat */
   by?: { ref: string; title?: string; chat: string }
   /** A terminal checkbox prompt can be declined without enabling any of its choices. */

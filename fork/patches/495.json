@@ -1,0 +1,32 @@
+{
+  "issue": 495,
+  "name": "An agent on its own menu",
+  "umbrella": 438,
+  "files": [
+    "core/screens.js",
+    "mods/tasks/bin/herdr_task/agent_menu.py",
+    "mods/tasks/bin/herdr_task/base.py",
+    "mods/tasks/bin/herdr_task/helper_wait.py",
+    "mods/tasks/bin/herdr_task/news.py",
+    "mods/tasks/bin/herdr_task/reviewers.py",
+    "service/actions.ts",
+    "service/compat.ts",
+    "web/plugins/stalls/client.tsx",
+    "web/shared/types.ts",
+    "web/demo/data.ts",
+    "web/demo/serve.ts",
+    "docs/agents-and-terms.md",
+    "docs/plugins.md",
+    "fork/REVERT.md",
+    "test/agent-menu-screens.json",
+    "test/flow/hc",
+    "test/test_flow.py"
+  ],
+  "tests": [
+    "core/agent-menu.test.js",
+    "service/agent-menu.test.ts",
+    "web/plugins/stalls/stalls.test.tsx",
+    "test/test_herdr_task.py",
+    "test/test_flow.py"
+  ]
+}
