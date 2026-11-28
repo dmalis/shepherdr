@@ -213,6 +213,10 @@ jobs:
             # Default and Larger: nothing inside a card or a news row reaches past it, nothing reaches past the column
             # or the screen
             run: bun web/demo/fit-check.ts
+          - name: the proof-shots helper fails loudly (the built demo, phone and desktop)
+            # web/demo/shots.ts --self-check: a good path gives its four pictures; a missing element, a blank page, a
+            # wrong page, a crashed tab and a stopped browser each fail by name and leave no picture
+            run: bun web/demo/shots.ts --self-check
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
