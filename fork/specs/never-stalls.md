@@ -162,9 +162,12 @@ the person sees) and a **terminal outcome**, or an explicit exclusion.
   - the same operation for that task isn't dispatched again, by next or by classic's hook;
   - the second writer classic could be is safe by design: classic's own `pr_open` keeps a PR that already exists
     for the branch ("already exists", `github.py`), and an `hc run` is checked by terminal name first.
-- **Settled is a fact, not a guess.** An attempt is settled when its dispatch deadline plus the call's timeout has
-  passed (no request of it can still be in flight), and its effect has been looked up: the PR by its branch on
-  GitHub, or the terminal by name.
+- **Settled is a fact, not a guess (R2).** A client timeout proves nothing about the server, so an attempt is
+  settled only by its effect seen by key: the PR for its branch on GitHub, or the terminal by name on its core.
+  - **No effect seen** after the deadline leaves the attempt open but harmless. Both operations are idempotent by
+    their key, so a late landing is adopted, never repeated.
+  - **Once the registry records the PR,** that is where the registry's part ends. The continuation is still the
+    source machine's to save (R1), from its own store.
 - **What status shows, per machine:**
   - *effective*;
   - *fenced* (no new work, with attempts still open in the registry);
@@ -172,11 +175,17 @@ the person sees) and a **terminal outcome**, or an explicit exclusion.
   - *pending* (unreachable, with attempts open in the registry);
   - *unsupported* (an older herdr-task, which has never run next).
 - **A flip back is complete** only when every machine is *settled* or *unsupported*.
-  - **An unreachable machine** is *pending* only while the registry holds an open attempt of its. The serving
-    machine settles each one itself, once its deadline and timeout have passed: the PR by its branch on GitHub. A
-    terminal it can't see is recorded as "gone with its machine".
-  - **The registry, not the machine's store, is the record.** A machine that never comes back, or comes back with
-    its store lost, changes nothing. One that comes back drops whatever the registry settled.
+  - **An unreachable machine** is *pending* while the registry holds an open attempt of its.
+    - **A PR attempt** the serving machine settles itself, once GitHub shows the PR for the branch.
+    - **An attempt with no effect seen,** such as a terminal on that machine, stays *unknown while its machine is
+      away*. It is still fenced, so nothing repeats it.
+  - **A pending machine never blocks the flip for anything else.** Every other machine flips at once, and the flip is
+    complete for them.
+    - The away machine flips when it is next reached. It settles its open attempts first and adopts any effect.
+    - **When it never comes back,** the person's yes that it is gone (`herdr-task engine forget <machine>`)
+      settles its attempts as gone.
+  - **The registry, not the machine's store, is the record.** A machine that comes back with its store lost
+    reconciles from the registry.
 
 ### Ownership by cause, and draining
 
@@ -267,6 +276,81 @@ commands that every machine in the fleet supports, with flags they already have:
 The lease carries each machine's capabilities, and an instruction a machine's CLI can't run is never sent there. The
 parser refuses unknown flags, so nothing relies on an older CLI ignoring one.
 
+## The rules every layer follows
+
+Codex's rounds 4 to 6 kept finding new instances of the same few mistakes, so each mistake is closed here as a rule
+for every layer and every PR. A layer's own section only names where a rule applies. **Each PR's own design round
+lists every site its slice touches against these rules**, and a site the list misses is a defect in that PR, not in
+this design.
+
+**R1 Write-ahead handoff.** Anything one owner hands to another is written durably by the giver before the giver lets
+go of it. It is removed only after the receiver durably accepted it, recorded by a receipt with a stable id, so a
+second drain delivers nothing twice.
+
+- **Drained in every mode.** The drain of handoff records is part of classic's hook, so it survives a flip, and the
+  full removal waits until they are drained.
+- **Where it applies:**
+  - messages kept for a later agent, given in its brief (`take_kept()`, kept until the matching terminal has its
+    brief);
+  - kept status lines;
+  - reviewer results;
+  - a Ready PR's comments, moved between recipients by comment and hand-in identity;
+  - push routes, a classic action's carried across a flip with its identity and TTL;
+  - a PR's continuation intent on its source machine.
+
+**R2 The engine dispatches only operations that are idempotent by a key, and an uncertain one stays open.**
+
+- **The two operations, and their keys:**
+  - opening a PR, by repo, base and head branch. GitHub refuses a second open PR for the same head and base, and
+    classic's `pr_open` adopts an existing one;
+  - `hc run`, by terminal name and task label on its core.
+- **No other side effect is dispatched by the engine.** Merges, pushes and posts stay classic's or the sync's own.
+- **Until its effect is seen by key, an attempt stays open,** and nothing repeats it. A late landing is adopted,
+  never duplicated.
+- **Never marked gone on a guess.** An attempt on a machine that is away is *unknown while its machine is away*.
+  It is settled only by positive evidence (the PR or the terminal seen), or by the person's yes that the machine is
+  gone.
+- **A registry outage stops only engine dispatches.** Classic work never waits on the registry or the lease.
+
+**R3 Exhaustion never pages.** After its quick tries, every executor hands the cause to a named quiet owner with the
+next retry time or the next diagnostic step. The executors are L3's steps, start recovery, the sync's retry, and
+L4's recovery.
+
+- **The owner:** the task's Assistant, or for a machine-wide cause, the serving space's Assistant and the Engine
+  page.
+- **Transient causes keep retrying** at the slowest backoff: a GitHub limit, main moving, an unreachable machine.
+- **A cause is red only with a verified action only the person can take,** with its remedy, once its deadline has
+  passed. Provider refusals are never retried.
+
+**R4 Every unknown has an owner and an outcome.** A cause still unknown after its diagnosis window becomes a quiet
+diagnosis owned by the Assistant. It carries what was seen and the one check the Assistant may make, and it is never
+red by itself, never acted on destructively. Examples:
+
+- an unreadable source;
+- a holder that may be stuck;
+- an unrecognised reviewer screen.
+
+The Assistant may still ask the person with its question tool, by its own judgement.
+
+**R5 A guard is checked where the effect is authorized,** at every entry point, not in one screen.
+
+- **The ownership guard on the first PR:** Accept, the CLI's `merge`, Merge policy's automatic merge, and
+  post-accept.
+- **The sync's install refusal:** both install routes.
+
+Each entry point rechecks the guard under the same lock that authorizes the effect.
+
+**R6 A command that commits in phases says what landed, and its rerun resumes.** Under the bounded lock waits:
+
+- **On failure,** `ready`, a grouped hand-up and the sync's merge report exactly which phases or members landed.
+- **A rerun of the same command** resumes the same operation by its id: a grouped hand-up keeps its group id, and
+  ready keeps its hand-in attempt.
+
+**R7 One action when a space has no Assistant.** When a quiet cause is owned by the Assistant of a space where none
+is running, L5 projects one red action for the space after Ask me after: "No Shepherdr chat is running in shop.
+Start it". That holds for Working and Ready tasks and machine-wide causes alike, and its remedy is the person's.
+Classic's existing card covers this today only for an inferred wait on a Needs you task (`attention.ts`).
+
 ## The layers
 
 ### L1 Stops
@@ -297,9 +381,9 @@ that makes it red.
       the agent in its session log.
     - Busy, which stays quiet and "unknown": a changing screen or CPU use without any of those.
   - **Owner.** The Assistant, through the classic `stalled` line.
-  - **Not red by itself.** Its only verified human action is "no Shepherdr is running", and that is classic's own red
-    card ("No Shepherdr chat is running here"). The stop adds its line to that card: "Fix login: no progress for 50
-    min". With an Assistant running, the stop stays the Assistant's, and the line is quiet on the task.
+  - **Not red by itself.** Its only verified human action is "no Shepherdr is running". That is R7's one action for
+    the space, and the stop adds its line there: "Fix login: no progress for 50 min". With an Assistant running, the
+    stop stays the Assistant's, and the line is quiet on the task.
 - **`comment`, a review comment on a Ready PR whose agent has ended** (prompt audit item 2).
   - **The producer.** A budgeted read of review comments in `ghnews`, for Ready tasks with no live agent. Today it
     returns before reading when no agent is resting, so nobody reads the comment.
@@ -312,8 +396,10 @@ that makes it red.
       excludes worker delivery (`ghnews.py`), and never past another restart restriction classic has.
     - **Otherwise, or when unsure,** its own question tool or a hand-up. Those are classic's red, raised by the
       Assistant's judgement, never by the engine.
-  - **The engine never turns it red** and never reopens a task. Its only job is that the comment is read. With no
-    Shepherdr running, the line rides on classic's "No Shepherdr chat is running here" card, like `progress`.
+  - **The engine never turns it red** and never reopens a task. Its only job is that the comment is read.
+    - **Kept until read.** An unread comment is a handoff (R1), keyed by comment and hand-in. If the worker ends
+      after classic marked the comment seen but before it was delivered, the comment moves to the Assistant.
+    - **With no Assistant running,** it is one line on R7's action for the space.
 - **`machine.<lane>`.** From L4.
 - **`env`**, a machine fault only the person can fix (PR 15, last). **In this plan it records in shadow only and
   never pages.** A red `env` stop needs, per fault kind, a documented read-only check that is conclusive in the
@@ -405,9 +491,10 @@ either lands, or is kept and lands without a rerun, or fails loudly.**
     was told was saved. Under next: save first, then delete. A newer line for the same task supersedes it.
   - **Drained in every mode.** Every holder of the list applies kept lines, as today, whatever the mode.
 - **Fails loudly: everything else,** a hand-up included. A hand-up is bound to its wait and its group, so it is never
-  deferred. It exits non-zero with the one action: "Couldn't hand this up: the task list was busy for 30 s (the
-  scheduler holds it). Run the same command again".
-- **The wait covers every lock take** in the command, including a re-take after a slow call, not only the first.
+  deferred. It exits non-zero with what landed and the one action (R6): "Handed up Fix login; Fix signup's task list
+  was busy for 30 s (the scheduler holds it). Run the same command again: it finishes the group".
+- **The wait covers every lock take** in the command, including a re-take after a slow call, not only the first. A
+  command that has already committed a phase (`ready`) reports that phase and resumes from it on a rerun (R6).
 - **No silent hang.** A wait past the limit names the holder (the scheduler, or which command), the same diagnosis
   as L4's.
 - The command list and the exact wait come from PR 6's own design round. `test/test_prompts.py` checks that no
@@ -458,8 +545,10 @@ either lands, or is kept and lands without a rerun, or fails loudly.**
   - **Branch allocation is not built here.** The branch-held fix (#378) is its own task, running now. This step only
     relies on it.
   - **Surfacing stays this layer's job.** Whatever the cause (a held branch, a refused worktree, a failed hook), a run
-    that can't start becomes a `start` stop at its entry point. It stays quiet while a retry can still help, and
-    becomes the person's once it can't. A finished run's leftover worktree that keeps blocking the next run is
+    that can't start becomes a `start` stop at its entry point.
+    - It stays quiet with the Assistant while retries go on (R3).
+    - It becomes the person's only for a verified action only they can take: a setup hook that failed, a folder
+      that's gone, a repo that refuses access. A finished run's leftover worktree that keeps blocking the next run is
     exactly that case.
 - **The classic retries take L3's backoff and words,** one at a time, each a small switchable change (PR 5):
   - `merge_wait` and #201's limited merge;
@@ -491,7 +580,11 @@ either lands, or is kept and lands without a rerun, or fails loudly.**
   2. merges main into the sync branch and pushes;
   3. reruns checks and the trial;
   4. merges once `review_holds()` and the stricter checks pass.
-- **Bounded.** Up to 6 tries in 3 h, then it is held to the person. It never waits for the next scheduled run.
+- **Bounded, then quiet (R3).** Up to 6 quick tries in 3 h. It never waits for the next scheduled run.
+  - **Main still moving after that** is transient. The run keeps trying at the slowest backoff, owned by the sync
+    task's Assistant, quiet.
+  - **It is held to the person** only for a verified action only they can take: a conflict needing a human choice,
+    a check that fails on the merged tree, or a review round the run can't get.
 - **A merge that landed but fails verification** is a terminal hold to the person, never retried.
   - The hold names the sync's merge commit and outlives the run.
   - **Both install routes refuse any candidate that contains it**, the commit itself or any descendant: the release
@@ -515,11 +608,25 @@ either lands, or is kept and lands without a rerun, or fails loudly.**
 
   The run's lease is released only at *verified* or at a hold.
 
-- **When the sync's worker dies** with a checkpoint open (*dispatched*, or *reconciled* but not *verified*), the
-  scheduler's tick takes the checkpoint over, whatever the mode.
-  - Reconcile and verify are read-only: git and GitHub reads.
-  - The tick never merges and never pushes: a further try needs the sync task's own run.
-  - It then holds or releases the install refusal above, and the sync task's news says what it found.
+- **When the sync's worker dies** with a checkpoint open (*dispatched*, or *reconciled* but not *verified*), a
+  recovery job in `fork/sync` takes the checkpoint over, whatever the mode.
+  - **Its own path.** The scheduler's `schedules` lane runs it, outside the task tick's global lock, with a timeout
+    on every call.
+  - **Exclusive.** It takes the sync state's own lock, and only after the run's worker is verified gone: its
+    terminal no longer exists. So no surviving merge command runs beside it.
+  - **Read-only:** git and GitHub reads. It never merges and never pushes. A further try needs the sync task's own
+    run.
+  - **Its outcomes:**
+
+    | It finds | Then |
+    |---|---|
+    | The merge proven absent (main doesn't contain the head) | The refusal is released, and the checkpoint goes back to "before the next try" |
+    | The merge verified | The refusal is released |
+    | A proven mismatch | The terminal hold, with the person's action: "Revert the sync merge <sha>, or settle it" |
+    | An unreadable result | It stays open and is retried with backoff, owned by the sync task's Assistant, quiet (R4) |
+
+  - **Installs resume on their own.** When the refusal is released, an install that waited on it is run again by its
+    own route. A candidate proven not to contain the suspect merge was never refused.
 
 ### L4 Liveness
 
@@ -552,17 +659,16 @@ either lands, or is kept and lands without a rerun, or fails loudly.**
     restore the folder";
   - settings the runner can't read;
   - a missing runner that `--ensure` failed to start twice, with the command it failed with;
-  - **a live runner stuck holding a lock,** only on fresh evidence that it is idle, not busy. Time alone is never
-    enough, since a long operation looks the same.
-    - **What counts as idle:** read twice, 5 min apart, the holder's process shows no CPU time gained, no child
-      process and no lane progress, for 30 min in all.
-    - **Shepherdr never kills it,** so only the person can act. The words: "The scheduler on <machine> has held the
-      task list for 30 min and is doing nothing (it runs `<the command>`). Open its terminal to stop it; Shepherdr
-      starts a new one".
-    - **Anything less is a quiet diagnosis** on the Engine page and to the Assistant.
-    - **Once the holder is gone,** `--ensure` starts a new runner.
-  - **Grouped by cause.** Lanes stale because of one verified cause (one stuck holder, one unreachable machine) are
-    one stop, not one per lane.
+- **A holder that may be stuck is never red** (R4). No outside evidence can tell a wedged process from a long or
+  blocked operation.
+  - **Who gets it.** After 30 min it is a quiet diagnosis to the Assistant and on the Engine page, with the holder's
+    command, how long it has held the lock, and its CPU time and children.
+  - **The one check the Assistant may make** is reading the holder's terminal. Shepherdr never kills it.
+  - **Once the holder is gone,** `--ensure` starts a new runner.
+  - **One folder can't block the others.** Under next, the tick runs each folder's pass under that folder's own
+    lock, with its own timeout. A blocked folder then stalls only its own lane.
+- **Grouped by cause.** Lanes stale because of one verified cause (one stuck holder, one unreachable machine) are
+  one stop, not one per lane.
   - It opens the scheduler's terminal only when one exists. There is one stop per source core, lane and outage.
 - **The event stream.** The service measures event-channel silence apart from terminal streams. It uses the
   heartbeat only once PR 7 has verified its cadence on a throwaway core, then resubscribes with backoff after three
@@ -645,19 +751,24 @@ number:
 - **12:** `tell-assistant` carries the person's own words.
 - **13:** reminders end with `ready --told`.
 - **14 and 15** are checked before anything is built on them.
-- **Reviewer error notices and provider refusals** (Nothing that risks a ban). The reviewer watch's error notice
-  (`reviewers.py` `message()`) tells the worker "start it once more; if it fails again, review with the other CLI
-  instead", for any error.
+- **Reviewer notices and provider refusals** (Nothing that risks a ban).
+  - **Fixed for classic already** by "No CLI switch after quota" (#434). The reviewer error notice no longer sends a
+    worker to the other CLI after a quota, rate-limit, sign-in or unplaced error, and tells it to ask the person
+    instead. Next builds on that and adds only the rest below.
   - **Under next, a retry needs positive evidence of a local failure.** Either advice ("start it once more", or
-    the other CLI) is offered only then: the CLI not installed, its process exiting with a local error the code
-    recognises (a crash, a missing file), the prompt too large.
+    the other CLI) is offered only then: the CLI not installed, or its process exiting with a local error the code
+    recognises (a crash, a missing file). "The prompt is too large" counts only when the evidence is local, such as
+    the CLI's own size error.
   - **Everything else is observation and handoff:** a provider refusal, an unknown error, a blank screen, a freeze.
     The words: "Your reviewer <name> stopped before its findings (<what it showed>). It is no review round. Don't
     restart it or switch CLIs: ask the person with your question tool".
   - **A screen nobody recognises is never ended** by the watch under next. It may be a trust, permission or sign-in
-    prompt (`reviewer_start.py`), so it is left for the person, and its worker hears that.
-  - **This applies before any other new reviewer behaviour acts** (PR 6's reviewer notices included). It is filed
-    for classic too, as feedback, since classic sends the old advice today.
+    prompt (`reviewer_start.py`), so it is left for the person.
+  - **Both producers follow the same rule:** the error notice (`reviewers.py`) and the start-screen notice
+    (`reviewer_start.py`, which today tells the worker to end and restart an unknown screen). Both go through the
+    idle-only news path.
+  - **A notice the worker never receives** is handed to the Assistant (R1, R4).
+  - **The order.** This applies before any other new reviewer behaviour acts, PR 6's reviewer notices included.
 - **Catch-up before review** (2380c01641), built on #419's reviewed-HEAD wording. In a worktree task with review on:
   "Before your review round, fetch and rebase onto `<base>`'s newest. Record the round on the commit the reviewer
   read. Before ready, if `<base>` moved, catch up again: ready takes the round if your own changes are unchanged, and
@@ -727,6 +838,12 @@ resolved. It runs on classic too, since it is a test.
 - the sync's worker killed with a checkpoint open: the tick reconciles and verifies it;
 - a kept status line and a crash between its save and its file's removal: the line lands once;
 - a reviewer ended by the watch before its notice was sent: the notice still reaches its worker, or the Assistant;
+- a flip between a reviewer ending and classic accepting its notice: the notice is drained once, by its receipt;
+- the CLI's `merge` while a PR create is reserved: refused until the attempt is settled (R5);
+- a restart that dies after `take_kept()` and before the new terminal has its brief: the kept messages are given
+  once (R1);
+- a grouped hand-up that times out half way: it reports which members landed, and its rerun finishes the group (R6);
+- a formal prompt's push route pending across a flip: settled once by classic's path;
 - a reboot or a suspend voiding the lease;
 - a crash between the drain's classic save and the removal of its ownership entry;
 - a sync merge dispatched, then the run killed, before it was reconciled;
@@ -746,8 +863,8 @@ resolved. It runs on classic too, since it is a test.
 merge method or sync adaptation can hide a change from it:
 
 - **Its own paths.** All engine code lives in `herdr_task/engine/`, `service/engine/`, `fork/sync/engine/`,
-  `web/shared/stops.ts`, `web/plugins/engine/` and its patch entry `fork/patches/engine*`, with that entry's
-  tests.
+  `web/shared/stops.ts`, `web/plugins/engine/` and its patch entry `fork/patches/<the engine issue's
+  number>.json` (the loader's naming), with that entry's tests.
 - **Marked hooks.** Each hook in another file is one line marked `engine-hook`, or a block between `engine-hook
   begin` and `engine-hook end`. That covers the `engine.on()` calls, the L7 settings-note rows and the reviewer
   notice's refusal rule.
@@ -884,6 +1001,9 @@ The count for each adjacent pair of release tags is `git diff --numstat vA vB --
     hand-up paths among them.
   - **The conflict surface is the marked lines,** not these totals. A change that doesn't touch one needs only a
     read, and the mark check and the CI removal job show at once when a hook moved.
+
+**Two costs, kept apart.** The verification cost recurs on every sync from PR 0 on, while the porting cost (below)
+starts only once next diverges.
 
 **What each sync also does** while classic and next both live, even when those files are quiet:
 
@@ -1131,5 +1251,38 @@ the bounded service read. What changed:
   entry.
 
 ### Round 6
+
+Round 6: 2 blockers and 9 majors, NOT CONVERGED. Resolved in design: the full removal, subject to the drain, and the
+churn method. Most of the findings were new instances of a few classes, already met in rounds 4 and 5. So this round
+added **"The rules every layer follows" (R1 to R7)**, each closing a class, and pointed every known site at them:
+
+- **R1 Write-ahead handoff.** It covers kept messages through a restart's brief, kept status lines, reviewer results
+  across a flip, Ready-PR comments between recipients, push routes of classic actions across a flip, and a PR's
+  continuation on its source machine.
+- **R2 Only key-idempotent dispatches, and uncertain stays open.**
+  - A timeout no longer settles anything.
+  - A terminal on an away machine is never marked gone on a guess.
+  - A pending machine blocks only itself, and `engine forget` takes the person's yes.
+  - A registry outage stops only engine dispatches.
+- **R3 Exhaustion never pages.** The sync keeps retrying while main moves, and is held only for a verified human
+  action. Start recovery stays quiet with the Assistant.
+- **R4 Unknowns have an owner.** A possibly stuck holder is never red; it is a quiet diagnosis to the Assistant. Under
+  next, folders are isolated in the tick.
+- **R5 Guards at every entry point.** The CLI's `merge` is included.
+- **R6 Phased commands report what landed and resume.** This covers a grouped hand-up and `ready`.
+- **R7 One space-level action when no Assistant runs.** It replaces reliance on classic's card, which covers only an
+  inferred wait.
+
+**Also changed:**
+
+- **The sync's dead-run recovery** is a `fork/sync` job:
+  - it runs outside the tick lock, with exclusive takeover after the worker is verified gone;
+  - it has four outcomes;
+  - installs resume when its refusal clears.
+- **Both reviewer notice producers follow the refusal rule** and go through the idle-only path. The classic part is
+  already fixed by "No CLI switch after quota" (#434), which this spec now points at.
+- **The engine's patch entry** follows the loader's `<issue>.json` naming.
+
+### Round 7
 
 (pending)

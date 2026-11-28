@@ -37,11 +37,16 @@ herdr-task engine status     # per machine: effective, fenced, settled, pending 
     work within 2 minutes;
   - *unsupported*: an older herdr-task, which has never run next.
 - **The flip is complete** when every machine is *settled* or *unsupported*.
-  - **A pending machine needs no one to wait for it.** No machine can dispatch without the serving machine's
-    acknowledgement, so the registry knows every attempt. The serving machine settles a pending machine's attempts
-    itself once their deadlines have passed: a PR by its branch on GitHub, and a terminal it can't see recorded as
-    "gone with its machine". That takes a few minutes.
-  - **A machine that never comes back, or comes back with its store lost,** changes nothing.
+  - **A pending machine blocks only itself.** No machine can dispatch without the serving machine's acknowledgement,
+    so the registry knows every attempt. Every other machine's flip completes at once.
+    - **A PR attempt** the serving machine settles itself, once GitHub shows the PR for the branch. Opening a PR
+      is idempotent by its branch, so a late landing is adopted, never repeated.
+    - **An attempt with no effect seen,** such as a terminal on the away machine, stays fenced until the machine
+      is reached again. It then settles its open attempts first.
+    - **For a machine that is gone for good,** the person says so: `herdr-task engine forget <machine>`, which asks
+      for their yes. Its attempts are settled as gone.
+  - **A machine that comes back with its store lost** reconciles from the registry.
+  - **The full removal (section 2) waits** until every machine is *settled* or forgotten.
 - **One layer only:** `herdr-task engine --layer <name> --off`, where the layers are stops, delivery, steps,
   liveness, projection, alerts and prompts. A layer that others depend on keeps those in shadow too (the spec's
   "Supported layer combinations").
@@ -74,7 +79,8 @@ This route is therefore proven at every commit of main.
    ```
 
    - The engine paths: `herdr_task/engine/`, `service/engine/`, `fork/sync/engine/`, `web/shared/stops.ts`,
-     `web/plugins/engine/`, and the engine's patch entry `fork/patches/engine*` with its tests.
+     `web/plugins/engine/`, and the engine's patch entry `fork/patches/<the engine issue's number>.json` with its
+     tests.
    - If the script refuses (an unmatched `engine-hook begin`, or a reference to an engine path left over), fix that
      mark on main first, through its own PR. Never remove engine code by hand.
 3. **Run the checks:** the same ones CI's removal job runs. They are `bunx tsc`, the web build, `bin/sync-shared
@@ -108,7 +114,9 @@ in-flight work back into classic's own state, so a flipped store needs no conver
 | The sync run's state and its dispatched, reconciled and verified checkpoints | `fork/sync`'s state file | Saved before each next step | A dispatched merge is reconciled first, and a landed one verified, before the flip completes. Before the next try's push, classic picks it up. After a pushed head merged with main, it is held for a fresh round on that head, with those words for the person |
 | A verification hold on a sync merge, or a sync merge not yet settled | `fork/sync`'s state file | Both install routes refuse any candidate containing it | Kept. The hold and the install routes' check are `fork/sync`'s own code, outside the engine paths, so they work under classic and survive the removal. Only the person's settle clears it |
 | Triage rows, approvals, receipts, attempts, a "post anyway" authorization not yet used | Triage's store | The fence is kept. Link and "post anyway" are separate records | An unused authorization is never used by classic. An unsure post stays unsure, as classic leaves it |
-| Alert ledger, `stop:` entries, push tags, pending and deferred routes | The service's data | Recorded | Never matched again, and they age out. Pending routes are dropped |
+| Alert ledger, `stop:` entries, push tags | The service's data | Recorded | Never matched again, and they age out |
+| Pending and deferred push routes | The service's data, saved before the ledger can dedupe | Settled after a restart | A classic action's route (a formal prompt, a hand-up) is carried across with its identity and TTL, and settled by classic's own path. An engine-only action's route is dropped with its action |
+| Handoff records not yet accepted (kept messages for a brief, kept status lines, reviewer results, unread Ready-PR comments) | `.engine/<list slug>/` and classic's own queues | Written before the giver lets go, removed on the receiver's receipt | Drained in either mode by classic's hook, each by its receipt id, so nothing arrives twice. The full removal waits until they are drained |
 | Agents' terminals and labels | herdr-core | Never changed by the engine | — |
 
 **Turning next on again** after classic has moved tasks on is safe. Each step revalidates against its task's
