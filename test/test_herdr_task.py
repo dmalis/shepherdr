@@ -13576,6 +13576,80 @@ class ReviewerThatNeverAnswers(unittest.TestCase):
         self.assertIn("don't record it with reviewed", msg)
         self.assertEqual(self.tick(30), [])
 
+    def errored(self, words, screen=""):
+        """dmalis/shepherdr#434: what its worker hears of a reviewer that ended in an error with these words."""
+        self.sent.clear()
+        self.reviewer("t5", turn=1, status={"app": "codex", "state": "error", "msg": words})
+        self.screens["t5"] = screen or words
+        self.tick(5)
+        self.records.pop("t5")
+        self.tick(5)
+        (to, msg), = self.sent
+        return msg
+
+    def assertHandedToThePerson(self, msg):
+        self.assertIn("don't start it again and don't review with the other CLI", msg)
+        self.assertIn("Ask the person with your question tool", msg)
+        self.assertIn("start the same reviewer again only once they say so", msg)
+        self.assertNotIn("Start it once more", msg)
+        self.assertNotIn("instead, its command", msg)
+        self.assertNotIn("claude --permission-mode", msg)
+
+    def test_a_quota_refusal_is_never_retried_on_the_other_cli(self):
+        """dmalis/shepherdr#434, AGENTS.md: no retrying on another agent after a quota refusal."""
+        for words, why in (("You've hit your usage limit. Upgrade to Pro or try again at 3:05 PM.", "Out of allowance until 3:05 PM"),
+                           ("Claude AI usage limit reached|1764000000", "Out of allowance"),
+                           ("exceeded retry limit, last status: 429 Too Many Requests", "Rate limited")):
+            msg = self.errored(words)
+            self.assertHandedToThePerson(msg)
+            self.assertIn(f"Its provider refused it ({why})", msg)
+
+    def test_a_sign_in_refusal_is_never_retried_on_the_other_cli(self):
+        for words in ("Invalid API key · Please run /login", "unexpected status 401 Unauthorized: token expired"):
+            msg = self.errored(words)
+            self.assertHandedToThePerson(msg)
+            self.assertIn("Its provider refused it (Signed out)", msg)
+
+    def test_an_unknown_error_counts_as_a_refusal(self):
+        for words in ("This content can't be shown", ""):
+            msg = self.errored(words)
+            self.assertHandedToThePerson(msg)
+            self.assertIn("Herdr can't tell whether its provider refused it", msg)
+        # bland words over a screen that states the limit: the screen says
+        msg = self.errored("Something went wrong", screen="■ You've hit your usage limit. Try again at 4 PM.")
+        self.assertHandedToThePerson(msg)
+        self.assertIn("Its provider refused it (Out of allowance until 4 PM)", msg)
+
+    def test_a_crash_or_an_outage_may_go_to_the_other_cli(self):
+        for words in ("thread 'main' panicked at codex-rs/core/src/client.rs:412:9", "TypeError: Cannot read properties of undefined",
+                      "stream disconnected before completion", "API Error: 529 Overloaded", "context window exceeded"):
+            msg = self.errored(words)
+            self.assertIn("Start it once more with a smaller prompt", msg, words)
+            self.assertIn("the other CLI instead, its command `env", msg, words)
+            self.assertNotIn("refused", msg, words)
+        # a crash's words that also name the provider's refusal: the refusal wins
+        self.assertHandedToThePerson(self.errored("Traceback (most recent call last): ... usage limit exceeded"))
+
+    def test_pins_the_provider_words_refusals_rely_on(self):
+        """dmalis/shepherdr#434: if one fails, upstream changed provider.provider_error: adapt herdr_task/refusals.py."""
+        from herdr_task import provider, refusals
+        self.assertEqual(provider.provider_error("nothing known here")["reason"], refusals.UNSURE)
+        with open(os.path.join(BIN, "herdr_task", "provider.py")) as f:
+            src = f.read()
+        for reason in refusals.NOT_REFUSALS + refusals.STATED[1:]:
+            self.assertIn(f'"{reason}', src, reason)
+        self.assertIn("message(k, why, words, ended, text)", open(os.path.join(BIN, "herdr_task", "reviewers.py")).read())
+
+    def test_one_frozen_on_a_stated_limit_is_handed_to_the_person(self):
+        self.reviewer("t5", status={"app": "codex", "state": "working"})
+        self.screens["t5"] = "› review it\n\n■ You've hit your usage limit. Upgrade to Plus, or try again at 5:00 PM.\n\n  100% context left"
+        for _ in range(12):
+            self.tick(30)
+        self.assertEqual(self.killed, ["t5"])
+        msg = self.sent[0][1]
+        self.assertIn("froze before its first answer", msg)
+        self.assertHandedToThePerson(msg)
+
     def test_nothing_to_watch_costs_one_ls(self):
         self.assertEqual(self.tick(30), [])
         self.assertFalse(os.path.exists(self.rv.STATE))

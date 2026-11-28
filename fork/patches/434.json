@@ -1,0 +1,12 @@
+{
+  "issue": 434,
+  "name": "No CLI switch after a provider refusal",
+  "files": [
+    "mods/tasks/bin/herdr_task/refusals.py",
+    "mods/tasks/bin/herdr_task/reviewers.py",
+    "docs/agents-and-terms.md"
+  ],
+  "tests": [
+    "test/test_herdr_task.py::ReviewerThatNeverAnswers"
+  ]
+}

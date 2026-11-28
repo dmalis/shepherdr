@@ -9,7 +9,7 @@ import shutil
 
 from .base import hc_json, now, run, STORE
 from .agents import error_words, parent_of, status_word
-from . import reviewer_start
+from . import refusals, reviewer_start
 from .settings import reviewer_command
 
 STATE = os.path.join(STORE, ".reviewers.json")
@@ -95,8 +95,8 @@ def other_cli(k):
     return reviewer_command(other, folder=k.get("cwd")), who
 
 
-def message(k, why, words, ended):
-    """What its worker hears: why, that it is no round, and what to do next."""
+def message(k, why, words, ended, screen=None):
+    """What its worker hears: why, that it is no round, and what to do next. screen: its screen, when read."""
     name = k.get("name") or k["address"]
     if why == "error":
         head = f'Herdr: your reviewer {name} ended in an error before its findings ("{words}").'
@@ -108,6 +108,14 @@ def message(k, why, words, ended):
     cmd, who = other_cli(k)
     parts = [head, "It is no review round: don't record it with reviewed."]
     parts.append("I ended it." if ended else f"Read what it said (`hc read {name}`), then end it (`hc kill {name}`).")
+    # dmalis/shepherdr#434: a provider's refusal (or an error not known to be something else) is the person's
+    refused = refusals.stated(screen) or (refusals.refusal(words) if why == "error" else None)
+    if refused:
+        parts.append(("Herdr can't tell whether its provider refused it" if refused == refusals.UNSURE else
+                      f"Its provider refused it ({refused})") + ": don't start it again and don't review with the "
+                     "other CLI (no retrying on another agent after a provider's refusal). Ask the person with your "
+                     "question tool, saying what it said; start the same reviewer again only once they say so.")
+        return " ".join(parts)
     if why == "error":
         parts.append("Start it once more with a smaller prompt (only the diff and what it needs)")
     else:
@@ -134,7 +142,8 @@ def reviewer_pass(report, read=screen_text):
         seen = keep[row["address"]] = dict(state.get(row["address"]) or {})
         if seen.get("told"):
             continue
-        v = verdict(k, seen, at, read(row["address"]))
+        text = read(row["address"])
+        v = verdict(k, seen, at, text)
         if seen.get("asked") and (not v or v[0] not in reviewer_start.WAITS):
             # #212: it moved on (begun, answered, or ended below): a wait notice still held for its worker is stale
             reviewer_start.withdraw(seen)
@@ -160,7 +169,7 @@ def reviewer_pass(report, read=screen_text):
         parent = parent_of(k)
         if parent:
             from .news import send_or_hold
-            send_or_hold(parent, message(k, why, words, ended))
+            send_or_hold(parent, message(k, why, words, ended, text))
         seen["told"] = why
         report.setdefault("reviewers", []).append({"reviewer": k.get("name") or row["address"], "why": why,
                                                    "task": (k.get("labels") or {}).get("herdr.task"), "ended": ended})
