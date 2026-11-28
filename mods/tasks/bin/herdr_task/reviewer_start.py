@@ -86,6 +86,11 @@ def withdraw(seen):
         return len(items) < before
 
 
+def begun(k):
+    """Its session began, by its own word: it reported a status past its start screens, or took a turn."""
+    return status_word(k) not in (None, "", "blocked") or bool(k.get("turn"))
+
+
 def moved_on(name):
     """dmalis/shepherdr#346: what its worker hears once a reviewer it was told is waiting on its start screen has begun
     after all (the person answered it, or it started late): the notice it already read is out of date."""

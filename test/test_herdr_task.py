@@ -13997,6 +13997,19 @@ class ReviewerAtItsStartScreen(unittest.TestCase):
         self.assertEqual(len(self.sent), 2)
         self.assertEqual(self.killed, [])
 
+    def test_a_blank_screen_is_no_word_that_it_began(self):
+        """The review's case: an unreadable or blank screen while it still waits on the person hears nothing."""
+        self.reviewer("t5")
+        self.screens["t5"] = CODEX_TRUST_SCREEN
+        self.tick(5)
+        self.screens["t5"] = ""
+        self.tick(5)
+        self.assertEqual(len(self.sent), 1)
+        self.screens["t5"] = CODEX_TRUST_SCREEN
+        self.tick(5)
+        self.assertEqual(len(self.sent), 2)   # told again, as before: it waits on its start screen once more
+        self.assertNotIn("has begun", " ".join(m for _, m in self.sent))
+
     def test_an_unknown_screen_before_its_session_is_the_persons_too(self):
         self.reviewer("t5", agent="claude")
         self.screens["t5"] = "Allow external CLAUDE.md file imports?\n\n❯ 1. Yes, allow\n  2. No\n\nEnter to confirm"

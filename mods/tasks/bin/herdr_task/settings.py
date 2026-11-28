@@ -736,8 +736,10 @@ _codex_proxy = {}
 
 
 def codex_proxy():
-    """Whether the Codex here knows its network proxy feature (`codex features list` names network_proxy), which a
-    reviewer's throwaway local servers need (review_sandbox.LOOPBACK); False when unknown: its network then stays off."""
+    """Whether the Codex here turns its network proxy on when told (`codex -c features.network_proxy=true features
+    list` says network_proxy is true), which a reviewer's throwaway local servers need (review_sandbox.LOOPBACK).
+    A Codex that doesn't know it, or whose managed settings keep it off, says otherwise: a reviewer's network on
+    without the proxy would reach everything, so False then, and False when unknown: its network stays off."""
     p = cli_path("codex")
     if not p:
         return False
@@ -748,10 +750,11 @@ def codex_proxy():
     if key not in _codex_proxy:
         env = {**os.environ, "PATH": ":".join(cli_dirs("codex") + [os.environ.get("PATH") or "/usr/bin:/bin"])}
         try:
-            r = subprocess.run([p, "features", "list"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=15, env=env)
+            r = subprocess.run([p, *review_sandbox.LOOPBACK[:2], "features", "list"], stdin=subprocess.DEVNULL,
+                               capture_output=True, text=True, timeout=15, env=env)
         except (OSError, subprocess.SubprocessError):
             return False
-        _codex_proxy[key] = r.returncode == 0 and bool(re.search(r"^network_proxy\s", r.stdout or "", re.M))
+        _codex_proxy[key] = r.returncode == 0 and bool(re.search(r"^network_proxy\s+\S+\s+true\s*$", r.stdout or "", re.M))
     return _codex_proxy[key]
 
 

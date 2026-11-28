@@ -102,7 +102,13 @@ def as_read_only(cmd):
         return cmd
     if not tmp or writable(tmp) != tmp or args(tmp) != cmd[2:6]:
         return cmd
-    end = 10 if cmd[6:10] == LOOPBACK else 6
+    end = 6
+    if cmd[6:10] == LOOPBACK:
+        # its network on only behind a proxy this Codex really turns on (settings.codex_proxy), as reviewer_command
+        from .settings import codex_proxy
+        if not codex_proxy():
+            return cmd
+        end = 10
     return cmd[:2] + READ_ONLY + cmd[end:]
 
 

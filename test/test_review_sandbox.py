@@ -254,10 +254,12 @@ class Loopback(Roots):
         d = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, d, True)
         codex = os.path.join(d, "codex")
-        for listing, want in (("apply_patch_freeform  stable  true\nnetwork_proxy   experimental   false\n", True),
+        # its listing with the override (the review's case: managed settings keeping it off still list it, as false)
+        for listing, want in (("apply_patch_freeform  stable  true\nnetwork_proxy   experimental   true\n", True),
+                              ("apply_patch_freeform  stable  true\nnetwork_proxy   experimental   false\n", False),
                               ("apply_patch_freeform  stable  true\n", False), ("", False)):
             with open(codex, "w") as f:
-                f.write("#!/bin/sh\n[ \"$1 $2\" = 'features list' ] && printf '%s' '" + listing + "'\n")
+                f.write("#!/bin/sh\n[ \"$*\" = '-c features.network_proxy=true features list' ] && printf '%s' '" + listing + "'\n")
             os.chmod(codex, 0o755)
             os.utime(codex, (len(listing), len(listing)))  # a new mtime: the check runs again
             with mock.patch.object(settings, "cli_path", lambda n: codex), mock.patch.object(settings, "cli_dirs", lambda n: [d]):
@@ -273,7 +275,12 @@ class Loopback(Roots):
         with mock.patch.object(settings, "codex_proxy", lambda: True, create=True):
             line = settings.reviewer_command("codex", "gpt-6.2-sol", "high", folder=self.wt, fast=False, tmp=self.tmp)
         self.assertIn("network.enabled=true", line)
-        self.assertTrue(self.own(line))
+        with mock.patch.object(settings, "codex_proxy", lambda: True, create=True):
+            self.assertTrue(self.own(line))
+        # the review's case: a Codex whose proxy doesn't turn on here gets no network either, by the allowlist too
+        with mock.patch.object(settings, "codex_proxy", lambda: False, create=True):
+            self.assertFalse(self.own(line))
+        self.enterContext(mock.patch.object(settings, "codex_proxy", lambda: True, create=True))
         for bad in ("-c 'permissions.shepherdr-reviewer.network.domains={\"*\"=\"allow\"}'",
                     "-c permissions.shepherdr-reviewer.network.allow_local_binding=true",
                     "-c permissions.shepherdr-reviewer.network.dangerously_allow_all_unix_sockets=true",

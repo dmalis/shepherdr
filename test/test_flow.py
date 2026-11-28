@@ -115,7 +115,8 @@ class Flow:
         os.makedirs(d("state"))
         # the run's own sockets (the service's one-copy lock, a throwaway core's) live here: short and private, so a
         # long TMPDIR never sends the service to the shared /tmp/shepherdr-<uid> (service/paths.ts sockPath); a short
-        # one (a task's) holds them, so a reviewer whose sandbox writes only that folder runs this check too
+        # one (a task's) holds them, not a fixed /tmp. A Codex reviewer's sandbox still refuses unix sockets, though:
+        # there this check stops at the service's lock, and its worker runs it
         self.run_dir = tempfile.mkdtemp(prefix="flr-", dir=run_root())
         self.session = f"flow{os.getpid()}{name[0]}"
         self.port = free_port()
