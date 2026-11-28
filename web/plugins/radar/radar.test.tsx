@@ -10,9 +10,11 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import type { Snapshot } from '@shared/types.ts'
 import { projectAttention } from '@shared/attention.ts'
 import { snapshot } from '../../demo/data.ts'
-import { radarCard } from '../../demo/radar.ts'
-import { askCards, at, clock, dayOf, editProject, itemsAt, reset, resume, rowCount, setView, shownDay, useRadar, waiting, type RadarDemo } from './model.ts'
-import { liveOf, RadarRow, radarNeeds } from './row.tsx'
+import { RADAR_SHEPHERDR, radarCard } from '../../demo/radar.ts'
+import { setUI } from '@client/kernel.ts'
+import { needsCount } from '@shared/view.ts'
+import { askCards, at, clock, dayOf, editProject, inScope, itemsAt, reset, resume, rowCount, setView, shownDay, useRadar, waiting, type RadarDemo } from './model.ts'
+import { liveOf, RadarRow, radarNeeds, scopeHere, scopeName } from './row.tsx'
 import { APPROVED, queue, stateWords } from './say.ts'
 import { dayGroup, events, recap, weeks } from './timeline.ts'
 import { Timeline } from './timeline.tsx'
@@ -84,13 +86,13 @@ test('the plugin takes the Feedback row only while Feedback has it, so the shell
   expect(readFileSync(join(root, 'web', 'src', 'list.tsx'), 'utf8')).toContain('registry.views.feedbackRow ? <registry.views.feedbackRow /> : <Row icon="feedback" label="Feedback"')
 })
 
-test('the demo case loads: its four projects, and its one card counted under Needs you', () => {
+test('the demo case loads: its five projects, and its one card counted under Needs you', () => {
   const serve = readFileSync(join(root, 'web', 'demo', 'serve.ts'), 'utf8')
   expect(serve).toContain("c === 'radar'")
   const s = day()
   const r = radarOf(s)!
-  expect(r.projects.map((p) => p.name)).toEqual(['Shepherdr', 'shop', 'blog', 'garden-app'])
-  expect(r.projects.map((p) => p.level)).toEqual(['fix', 'fix', 'none', 'score'])
+  expect(r.projects.map((p) => p.name)).toEqual(['Shepherdr', 'shop', 'blog', 'garden-app', 'landing-page'])
+  expect(r.projects.map((p) => p.level)).toEqual(['fix', 'fix', 'none', 'score', 'watch'])
   expect(r.projects.find((p) => p.id === 'garden')!.paused).toBeNumber()
   // the fixtures: held for each reason, parked ones that come back, and the three ways a fix ships
   expect(r.items.filter((i) => i.state === 'held').map((i) => i.held!.why).sort()).toEqual(['cap', 'checks', 'stale'])
@@ -124,15 +126,16 @@ test('red is its own button, opening the one card as Needs you does; grey names 
   const asks = radarNeeds(day(), [CARD])
   expect(asks).toHaveLength(1)
   expect(asks[0]!.card).toBe(CARD)
-  // grey counts what could become work now (new and next up, not paused): Shepherdr's three, named
+  // grey counts what could become work now (new and next up, not paused): under Everything, Shepherdr's three and
+  // landing-page's one, named
   const grey = renderToStaticMarkup(<RadarRow snap={answered(true)} />)
-  expect(grey).toContain('aria-label="Radar, 3 new or next up"')
-  expect(grey).toMatch(/class="cnt">3</)
+  expect(grey).toContain('aria-label="Radar, 4 new or next up"')
+  expect(grey).toMatch(/class="cnt">4</)
   expect(grey).not.toContain('needs')
   const r = radarOf(answered(true))!
-  expect(itemsAt(r, Date.now(), liveOf(answered(true))).filter((i) => waiting(i, r)).map((i) => i.id).sort()).toEqual(['r-badge', 'r-base', 'r-new'])
-  // the row opens All items on that filter, every project
-  expect(readFileSync(join(import.meta.dir, 'row.tsx'), 'utf8')).toContain("openRadar({ tab: 'all', project: null, filter: 'waiting' })")
+  expect(itemsAt(r, Date.now(), liveOf(answered(true))).filter((i) => waiting(i, r)).map((i) => i.id).sort()).toEqual(['r-badge', 'r-base', 'r-hero', 'r-new'])
+  // the row opens All items on that filter, in its scope
+  expect(readFileSync(join(import.meta.dir, 'row.tsx'), 'utf8')).toContain("openRadar({ tab: 'all', filter: 'waiting' })")
   // the prototype's new install: one project not set up, nothing found, so the row is the plain name
   setView({ fresh: true })
   try {
@@ -262,9 +265,10 @@ test('the calm timeline is the opening screen, the prototype’s controls folded
   expect(v.proto).toBe(false)
   const page = readFileSync(join(import.meta.dir, 'page.tsx'), 'utf8')
   expect(page).toContain("[['timeline', 'Calm timeline'], ['since', 'Since you last looked'], ['pain', 'Pain map'], ['pulse', 'Project pulse']]")
-  // no tabs on it: the bar is the project filter and Jot something alone
+  // no tabs on it, and no project picker (it follows the space): the bar is Jot something alone
   expect(page).toContain("const calm = view.opening === 'timeline' && view.tab === 'overview'")
-  expect(page).toContain('? <div className="rd-bar">{filter}{jot}</div>')
+  expect(page).toContain('? jot && <div className="rd-bar">{jot}</div>')
+  expect(page).not.toContain('projectMenu')
 })
 
 test('one short line an event, newest first: what shipped and what’s next are events, what needs you is pinned instead', () => {
@@ -283,7 +287,7 @@ test('one short line an event, newest first: what shipped and what’s next are 
   for (const l of ls) expect(l.length).toBeLessThanOrEqual(48)
   const html = text(renderToStaticMarkup(<Timeline c={c} onSetup={() => undefined} setupEmpty={() => null} />))
   expect(html).toContain('shop needs you · Checkout fails on an empty cart')
-  expect(html).toMatch(/This week: 10 fixed · 1 reverted · 1 waits for you Today .* Yesterday .* This week .* Week of \d+ \w+: 3 parked · 1 not doing Earlier/)
+  expect(html).toMatch(/This week: 11 fixed · 1 reverted · 1 waits for you Today .* Yesterday .* This week .* Week of \d+ \w+: 3 parked · 1 not doing Earlier/)
   // the project not set up is offered once, at the end
   expect(html.trim().endsWith('blog isn’t watched yet · set it up')).toBe(true)
 })
@@ -354,7 +358,103 @@ test('Resume and a card’s answer are events at the time they happened, not whe
 
 test('on the calm timeline the Radar row keeps it: the grey count does not jump to the tabbed All items', () => {
   const row = readFileSync(join(import.meta.dir, 'row.tsx'), 'utf8')
-  expect(row).toContain("onClick={() => (view.opening === 'timeline' ? overview() : openRadar({ tab: 'all', project: null, filter: 'waiting' }))}")
+  expect(row).toContain("onClick={() => (view.opening === 'timeline' ? overview() : openRadar({ tab: 'all', filter: 'waiting' }))}")
   // and an item opens beside the timeline from 720 px of page, so a desktop with a pane open keeps the list
   expect(readFileSync(join(import.meta.dir, 'radar.css'), 'utf8')).toContain('@container (min-width:720px){')
+})
+
+/* ---------- Radar follows the selected space, as Files does ---------- */
+
+const SHOP = 'p:mac-mini:shop', NOTES = 'p:mac-mini:notes', BLOG = 'p:mac-mini:blog', EVERY = 'p:mac-mini:~'
+/** the row as the list draws it with this space selected */
+const rowAt = (s: Snapshot, at: string) => {
+  setUI({ at })
+  try {
+    return renderToStaticMarkup(<RadarRow snap={s} />)
+  } finally {
+    setUI({ at: '' })
+  }
+}
+
+test('each space opens its project’s Radar, Everything every project’s; Shepherdr’s loop and upstream are #shepherdr’s', () => {
+  const s = day()
+  const r = radarOf(s)!
+  // the demo has Shepherdr's own space, and each project names its space; landing-page has none
+  expect(s.places.find((p) => p.id === RADAR_SHEPHERDR)?.name).toBe('shepherdr')
+  expect(Object.fromEntries(r.projects.map((p) => [p.id, p.space ?? null]))).toEqual({ shepherdr: RADAR_SHEPHERDR, shop: SHOP, blog: BLOG, garden: 'p:vm:garden-app', landing: null })
+  const sc = (at: string) => scopeHere(s, r, at)
+  expect(sc(RADAR_SHEPHERDR)).toMatchObject({ all: false, project: { id: 'shepherdr' } })
+  expect(sc(SHOP)).toMatchObject({ all: false, project: { id: 'shop' } })
+  expect(sc(NOTES)).toEqual({ all: false, at: NOTES, project: null })
+  expect(sc(EVERY)).toEqual({ all: true, at: EVERY })
+  // the header names the scope
+  expect([RADAR_SHEPHERDR, SHOP, NOTES, EVERY].map((at) => `Radar · ${scopeName(s, sc(at))}`)).toEqual(['Radar · shepherdr', 'Radar · shop', 'Radar · notes', 'Radar · Everything'])
+  // upstream's releases are Shepherdr's loop's, so #shepherdr's
+  const releases = r.items.filter((i) => i.kind === 'release')
+  expect(releases.length).toBeGreaterThan(0)
+  expect(releases.every((i) => inScope(i, sc(RADAR_SHEPHERDR)))).toBe(true)
+  expect(releases.some((i) => inScope(i, sc(SHOP)))).toBe(false)
+  // the page has no project picker of its own: its project comes from the scope
+  const page = readFileSync(join(import.meta.dir, 'page.tsx'), 'utf8')
+  expect(page).toContain('const sc = scopeHere(snap, day, at)')
+  expect(page).toContain("title={title}")
+  expect(page).toContain('`Radar · ${scopeName(snap, sc)}`')
+  expect(page).not.toContain('All projects')
+})
+
+test('Everything combines every timeline, each item once, with what has no space; a space shows only its own', () => {
+  const s = day()
+  const r = radarOf(s)!
+  const live = liveOf(s), now = Date.now(), items = itemsAt(r, now, live)
+  const ids = (project: string | null) => events(items, r.projects, live, now, project).map((e) => e.id)
+  const all = ids(null)
+  expect(new Set(all).size).toBe(all.length)
+  // landing-page has no space: under Everything only
+  expect(all).toEqual(expect.arrayContaining(['r-hero', 'r-footer']))
+  for (const p of ['shepherdr', 'shop', 'blog', 'garden']) expect(ids(p).some((id) => id.startsWith('r-hero') || id === 'r-footer')).toBe(false)
+  // every event is in exactly one space's timeline, or in no space's when its project has none
+  const spaced = ['shepherdr', 'shop', 'blog', 'garden'].flatMap(ids)
+  expect(spaced.length + ids('landing').length).toBe(all.length)
+  // Everything's lines name their project; a space's don't (it is said in the header)
+  const tl = (project: string | null) => text(renderToStaticMarkup(<Timeline c={{ snap: s, view: { ...useRadarView(), project, item: null }, live, now, items, projects: project ? r.projects.filter((p) => p.id === project) : r.projects }} onSetup={() => undefined} setupEmpty={(p) => <b>{`set up ${p.name}`}</b>} />))
+  expect(tl(null)).toContain('Slow hero image · new landing-page')
+  expect(tl('shepherdr')).not.toContain('landing-page')
+  expect(tl('shepherdr')).not.toMatch(/Old-main starts · rising, next up Shepherdr/)
+  // a space whose project isn't set up offers to set it up, quietly
+  expect(tl('blog').trim()).toBe('set up blog')
+})
+
+test('the row counts its scope: grey for #shepherdr’s backlog, red for #shop’s decision (its badge’s too), plain for #notes', () => {
+  const s = day()
+  // #shepherdr: its backlog, grey, nothing red (the card is shop's)
+  const shep = rowAt(s, RADAR_SHEPHERDR)
+  expect(shep).toContain('aria-label="Radar, 3 new or next up"')
+  expect(shep).not.toContain('needs')
+  // #shop: the decision, red, the same card #shop's own badge counts: one more view of it, never added to a sum
+  const shop = rowAt(s, SHOP)
+  expect(shop).toContain('aria-label="Radar: 1 needs you"')
+  expect(needsCount(s, SHOP)).toBeGreaterThanOrEqual(1)
+  const without = { ...s, triage: { ...s.triage!, cards: [] } } as Snapshot
+  expect(needsCount(s, SHOP) - needsCount({ ...without, attention: projectAttention(without) }, SHOP)).toBe(1)
+  // #notes has no project: the plain labelled row
+  expect(text(rowAt(s, NOTES)).trim()).toBe('Radar')
+  expect(rowAt(s, NOTES)).not.toContain('class="cnt')
+  // #blog's project isn't set up: plain too
+  expect(rowAt(s, BLOG)).not.toContain('class="cnt')
+  // Everything: the decision, red, over every project
+  expect(rowAt(s, EVERY)).toContain('aria-label="Radar: 1 needs you"')
+  // once answered: #shop has nothing waiting, Everything counts every project's backlog once
+  const yes = answered(true)
+  expect(rowAt(yes, SHOP)).not.toContain('class="cnt')
+  expect(rowAt(yes, EVERY)).toContain('aria-label="Radar, 4 new or next up"')
+  expect(rowAt(yes, RADAR_SHEPHERDR)).toContain('aria-label="Radar, 3 new or next up"')
+})
+
+test('switching spaces closes an open item: it belonged to the space it was opened in', () => {
+  const page = readFileSync(join(import.meta.dir, 'page.tsx'), 'utf8')
+  expect(page).toContain('useEffect(() => { if (stored.at !== at) setView({ at, item: null }) }, [at, stored.at])')
+  // and it is never drawn in the new space meanwhile
+  expect(page).toContain('item: stored.at === at ? stored.item : null')
+  // the row opens Radar in the space it is in
+  expect(readFileSync(join(import.meta.dir, 'row.tsx'), 'utf8')).toContain('setView({ item: null, at: getState().ui.at, ...at })')
 })
