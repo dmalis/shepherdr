@@ -13520,7 +13520,7 @@ class ReviewerThatNeverAnswers(unittest.TestCase):
         self.assertIn("never started", msg)
         self.assertIn("no review round: don't record it with reviewed", msg)
         self.assertIn("I ended it.", msg)
-        self.assertIn("the other CLI instead, its command `env", msg)
+        self.assertIn("review with the other CLI only if that notice offers it again, its command `env", msg)
         self.assertIn("claude --permission-mode dontAsk", msg)
         self.assertIn("question tool", msg)
         self.assertEqual(self.tick(60), [])
@@ -13576,10 +13576,10 @@ class ReviewerThatNeverAnswers(unittest.TestCase):
         self.assertIn("don't record it with reviewed", msg)
         self.assertEqual(self.tick(30), [])
 
-    def errored(self, words, screen=""):
+    def errored(self, words, screen="", **k):
         """dmalis/shepherdr#434: what its worker hears of a reviewer that ended in an error with these words."""
         self.sent.clear()
-        self.reviewer("t5", turn=1, status={"app": "codex", "state": "error", "msg": words})
+        self.reviewer("t5", turn=1, status={"app": "codex", "state": "error", "msg": words}, **k)
         self.screens["t5"] = screen or words
         self.tick(5)
         self.records.pop("t5")
@@ -13625,10 +13625,44 @@ class ReviewerThatNeverAnswers(unittest.TestCase):
                       "stream disconnected before completion", "API Error: 529 Overloaded", "context window exceeded"):
             msg = self.errored(words)
             self.assertIn("Start it once more with a smaller prompt", msg, words)
-            self.assertIn("the other CLI instead, its command `env", msg, words)
+            self.assertIn("review with the other CLI only if that notice offers it again, its command `env", msg, words)
             self.assertNotIn("refused", msg, words)
         # a crash's words that also name the provider's refusal: the refusal wins
         self.assertHandedToThePerson(self.errored("Traceback (most recent call last): ... usage limit exceeded"))
+
+    def test_refusal_words_win_and_a_bare_exit_is_unsure(self):
+        """Round 1's repros: an auth refusal inside a connection error, a 429 that names context, a bare exit."""
+        for words, why in (("Connection failed: Authentication required", "Its provider refused it (Signed out)"),
+                           ("429 Too Many Requests: Rate limit exceeded for this model. Reduce context length and try again.",
+                            "Its provider refused it (Rate limited)"),
+                           ("process exited with code 1", "Herdr can't tell whether its provider refused it")):
+            msg = self.errored(words)
+            self.assertHandedToThePerson(msg)
+            self.assertIn(why, msg)
+
+    def test_its_own_prompt_on_its_screen_is_no_refusal(self):
+        prompt = "Review the fix for switching CLI after a quota refusal.\nCheck the usage limit words."
+        crash = "thread 'main' panicked at codex-rs/core/src/client.rs:412:9"
+        msg = self.errored(crash, screen=f"› Review the fix for switching CLI after a quota refusal.\n  Check the usage limit words.\n\n{crash}",
+                           argv=["codex", "--no-daemon", prompt])
+        self.assertIn("review with the other CLI only if that notice offers it again", msg)
+        self.assertNotIn("refused", msg)
+
+    def test_one_that_hasnt_begun_on_an_expired_sign_in_is_handed_to_the_person(self):
+        """No status, turn 0, Codex's expired-token words (as service/sign-in.test.ts): never "start it once more"."""
+        self.reviewer("t5")
+        self.screens["t5"] = "■ Your access token could not be refreshed because your refresh token was already used. Please log out and sign in again."
+        for _ in range(4):
+            self.tick(30)
+        self.assertEqual(self.killed, [])
+        (to, msg), = self.sent
+        self.assertTrue(msg.startswith("Herdr: your reviewer shop-t5-review hasn't begun its session:"), msg)
+        self.assertHandedToThePerson(msg)
+        self.assertIn("Its provider refused it (Signed out)", msg)
+        for _ in range(8):
+            self.tick(30)
+        self.assertEqual(self.killed, ["t5"])
+        self.assertHandedToThePerson(self.sent[-1][1])
 
     def test_pins_the_provider_words_refusals_rely_on(self):
         """dmalis/shepherdr#434: if one fails, upstream changed provider.provider_error: adapt herdr_task/refusals.py."""
@@ -13638,6 +13672,7 @@ class ReviewerThatNeverAnswers(unittest.TestCase):
             src = f.read()
         for reason in refusals.NOT_REFUSALS + refusals.STATED[1:]:
             self.assertIn(f'"{reason}', src, reason)
+        self.assertIn("Rate limited", [r for _, r in provider.WORDS_PASSING])
         self.assertIn("message(k, why, words, ended, text)", open(os.path.join(BIN, "herdr_task", "reviewers.py")).read())
 
     def test_one_frozen_on_a_stated_limit_is_handed_to_the_person(self):

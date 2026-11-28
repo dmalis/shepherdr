@@ -4,6 +4,7 @@
   "files": [
     "mods/tasks/bin/herdr_task/refusals.py",
     "mods/tasks/bin/herdr_task/reviewers.py",
+    "mods/tasks/bin/herdr_task/provider.py",
     "docs/agents-and-terms.md"
   ],
   "tests": [
