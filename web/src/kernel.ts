@@ -169,6 +169,8 @@ export interface Registry {
   overlays: FC[]
   /** thin lines at the very top (the link is gone) */
   topBars: FC[]
+  /** quiet lines at the top of Tasks › Now, over its groups (stalls: an install held, dmalis/shepherdr#488) */
+  tasksTop: { order: number; View: FC<{ snap: Snapshot; place: string }> }[]
   /** sections of the settings window */
   settings: SettingsSection[]
   /** keyboard: true when handled (before the commands' shortcuts) */
@@ -188,7 +190,7 @@ export const registry: Registry = {
   views: {},
   header: [], taskHeader: [], panes: [], bar: [], spaceMenu: [], taskMenu: [], messageParts: [], messageEdge: [], messageQuick: [],
   messageMenu: [], chatCards: [], chatTail: [], chatBody: [], aboveBox: [], boxButtons: [], drawer: [], sideHead: [], overlays: [], topBars: [], settings: [],
-  keys: [], commands: [], voiceWake: null, afterUpdate: null, middle: [], failAct: null,
+  keys: [], commands: [], voiceWake: null, afterUpdate: null, middle: [], failAct: null, tasksTop: [],
 }
 
 export interface ClientPlugin {

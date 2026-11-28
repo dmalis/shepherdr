@@ -1,0 +1,71 @@
+"""The stalls news already found, kept for the app to show quietly (dmalis/shepherdr#488, "Quiet stall view").
+
+news_pass() works out stall_of() for every Working task on each tick. This keeps what it found, nothing more:
+`.stalls.json` beside `.news.json`, one entry per task that is stalled now, by its key ("<slug>#<id>"), with stall_of's
+own words and the time its mark names. The service reads the file as a cached snapshot (service/stalls.ts), outside
+the tick and every task-list lock, so this file is the only thing the stall view ever reads from herdr-task.
+
+- Nothing new is worked out here: no heuristic, no hc call, no task-list write.
+- Written atomically (a temp file, then a rename), and only when it changed, so a reader never sees half of one.
+- Bounded: at most MAX entries, each word cut to WORDS characters.
+- A failure here never stops the news (news_pass calls keep() inside a try)."""
+import json
+import os
+
+from .base import now, STORE
+
+STALLS = os.path.join(STORE, ".stalls.json")
+VERSION = 1
+MAX = 200
+WORDS = 200
+FRESH_MS = 5 * 60000   # saved again at least this often while the tick runs (service/stalls.ts STALE_MS is 3 times it)
+
+
+def entry(stall):
+    """stall_of()'s (mark, words) as kept: its words, and since when ("quiet:<ms>", "late:<ms>")."""
+    mark, words = stall
+    try:
+        since = int(str(mark).split(":", 1)[1])
+    except (IndexError, ValueError):
+        since = None
+    return {"mark": str(mark), "words": str(words)[:WORDS], "since": since}
+
+
+def merge(old, found, read, unknown):
+    """The stalls now: those found this pass, plus the old ones of lists this pass didn't read (another folder's,
+    in a pass for one folder) or of tasks herdr-core couldn't be asked about (unknown: kept as they were)."""
+    out = {k: v for k, v in (old or {}).items()
+           if isinstance(v, dict) and (k.split("#", 1)[0] not in read or k in unknown)}
+    out.update({k: entry(s) for k, s in found.items()})
+    return dict(sorted(out.items(), key=lambda kv: -(kv[1].get("since") or 0))[:MAX])
+
+
+def load():
+    """(stalls, when they were last saved); ({}, 0) when there is no whole file."""
+    try:
+        with open(STALLS) as f:
+            d = json.load(f)
+        if isinstance(d, dict) and isinstance(d.get("stalls"), dict):
+            return d["stalls"], int(d.get("at") or 0)
+    except (OSError, ValueError, TypeError):
+        pass
+    return {}, 0
+
+
+def keep(found, read, unknown):
+    """Saves the stalls news_pass found, when they changed, and at least every FRESH_MS (so a reader can tell a file
+    the tick still keeps from one it left: service/stalls.ts drops an older one). found: {key: (mark, words)}; read:
+    the slugs of the lists this pass read; unknown: the keys herdr-core couldn't be asked about."""
+    old, at = load()
+    stalls = merge(old, found, read, unknown)
+    if stalls == old and at and now() - at < FRESH_MS:
+        return False
+    tmp = f"{STALLS}.{os.getpid()}.tmp"
+    try:
+        with open(tmp, "w") as f:
+            json.dump({"version": VERSION, "at": now(), "stalls": stalls}, f)
+        os.replace(tmp, STALLS)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+    return True

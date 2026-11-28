@@ -309,6 +309,14 @@ const LONG_SECRETS = [
 export const NOTES_CHAT = P.notes
 export const NOTES_ASK = "Everything I started is finished and merged, and the next step on the quotes is your call.\n\n" +
   "To keep things moving meanwhile, I'd start on the one that hurts most now: **the supplier sheet has old prices**."
+// The quiet stall view (dmalis/shepherdr#488): the sync held a release 3 hours ago (its run, SHOP-16, opens on a tap),
+// and SHOP-22 went quiet 25 minutes ago. Neither counts in Needs you.
+const stallsDay = (s: Snapshot): Snapshot => ({
+  ...s,
+  stalls: { held: [{ id: '12', what: 'v3.2.25 waits on patch #12: its tests fail on the new release', since: NOW - 3 * 60 * min, task: 'SHOP-16' }] },
+  tasks: s.tasks.map((t) => (t.id === 'SHOP-22' ? { ...t, stall: { words: 'Went quiet: nothing for 25 min', since: NOW - 25 * min } } : t)),
+})
+
 const asksDay = (s: Snapshot): Snapshot => ({
   ...s,
   last: { ...s.last, [P.notes]: 4 },
@@ -418,8 +426,9 @@ const HANDUP: Record<string, Partial<Task>> = {
     wait: { id: 'w-shop21', gen: 1, kind: 'attention', first: NOW - 9 * min, deadline: NOW - 4 * min } },
 }
 
-export function snapshot(mode: 'normal' | 'empty' | 'down' | 'more' | 'long' | 'one' | 'five' | 'post' | 'ship' | 'machines' | 'handup' | 'triage' | 'drafts' | 'cards' | 'radar' | 'asks' = 'normal'): Snapshot {
+export function snapshot(mode: 'normal' | 'empty' | 'down' | 'more' | 'long' | 'one' | 'five' | 'post' | 'ship' | 'machines' | 'handup' | 'triage' | 'drafts' | 'cards' | 'radar' | 'asks' | 'stalls' = 'normal'): Snapshot {
   if (mode === 'asks') return asksDay(snapshot('normal'))
+  if (mode === 'stalls') return stallsDay(snapshot('normal'))
   if (mode === 'radar') return radarDayOf(snapshot('normal'))
   if (mode === 'triage') return triageDay(snapshot('normal'))
   if (mode === 'drafts') return draftsDay(snapshot('triage'))

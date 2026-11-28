@@ -567,6 +567,8 @@ function TaskTop({ task: t }: { task: Task }) {
       {strong ? <b className={w.tone === 'ask' ? 'c-red' : w.tone === 'warn' ? 'c-working' : `c-${w.tone}`}>{w.word}</b> : w.word}
       {/* fork Needs you 5/6: a wait its space's Shepherdr handles says what it is about, quietly */}
       {t.action?.owner === 'shepherdr' && tstate(t) === 'ask' && t.action.what && <span>· {t.action.what}</span>}
+      {/* dmalis/shepherdr#488 (plugin stalls): went quiet or far past its time, quietly */}
+      {t.stall && tstate(t) === 'working' && <span className="stall-w">· {tierLabel('shepherdr', t.stall.words)}</span>}
       {left && <span>· {left}</span>}
     </div>
   )
@@ -700,7 +702,11 @@ function Now({ snap, place }: { snap: Snapshot; place: string }) {
   const f = ui.tf
   // one repo picked: its head on top (its space, or Make it a space), and the rows leave out its tag
   const repo = f.repo.length === 1 ? reposOf(snap).find((r) => r.key === f.repo[0]) : undefined
-  const top = repo && <RepoHead snap={snap} r={repo} />
+  // and the quiet lines other plugins put over the groups (stalls: an install held, dmalis/shepherdr#488)
+  const top = <>
+    {repo && <RepoHead snap={snap} r={repo} />}
+    {registry.tasksTop.map((x, i) => <x.View key={i} snap={snap} place={place} />)}
+  </>
   const alerts = taskAlerts(snap)
   const filtered = filterTasks(snap, f, place)
   const byId = new Map(filtered.filter((t) => !t.archived).map((t) => [t.id, t]))
