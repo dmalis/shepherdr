@@ -233,11 +233,7 @@ def main():
     if argv[:1] == ["--version"]:
         print(VERSION)
         return 0
-    return dispatch(parser(), argv)
 
-
-def parser():
-    """herdr-task's argument parser, also for brief_check (dmalis/shepherdr#475: every line a brief names parses)."""
     p = argparse.ArgumentParser(prog="herdr-task", description="Herdr's tasks: add, start and finish work for a folder.",
                                 epilog="Run on another machine's folder: herdr-task --on <machine> <command> ...")
     sub = p.add_subparsers(dest="cmd")
@@ -693,10 +689,7 @@ def parser():
     c.add_argument("address")
     c.add_argument("--folder")
     c.set_defaults(fn=cmd_track, json=False)
-    return p
 
-
-def dispatch(p, argv):
     args = p.parse_args(argv)
     if not getattr(args, "fn", None):
         p.print_help()

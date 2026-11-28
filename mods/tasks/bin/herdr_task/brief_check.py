@@ -68,15 +68,41 @@ def argv_of(line):
     return argv or None
 
 
+class _Parsed(Exception):
+    pass
+
+
+# what cli.main answers before its parser (another machine, a job, a held note, the version): never passed to it
+BEFORE_PARSER = ("--on", "--detach", "_hold", "_job", "--version")
+
+
 def parsed(argv, retry=True):
-    """herdr-task's own parser on argv: (its Namespace, None), or (None, what it said). Only parses: nothing runs."""
-    from .cli import parser
-    err = io.StringIO()
+    """herdr-task's own parser on argv: (its Namespace, None), or (None, what it said). Only parses: cli.main builds its
+    parser as upstream has it, and a spy on parse_args stops it there, before any command runs (as test_prompts does)."""
+    import argparse
+    import sys
+    from unittest import mock
+    from . import cli
+    if not argv or argv[0] in BEFORE_PARSER:
+        return None, ""
+    real = argparse.ArgumentParser.parse_args
+
+    def spy(self, args=None, namespace=None):
+        raise _Parsed(real(self, args, namespace))
+
+    err, old = io.StringIO(), sys.argv
+    sys.argv = ["herdr-task", *argv]
     try:
-        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
-            return parser().parse_args(argv), None
+        with mock.patch.object(argparse.ArgumentParser, "parse_args", spy), contextlib.redirect_stderr(err), \
+                contextlib.redirect_stdout(io.StringIO()):
+            cli.main()
+        return None, ""  # refused before its parser (urgent.refusal): not a line to judge here
+    except _Parsed as p:
+        return p.args[0], None
     except SystemExit:
         said = err.getvalue().strip().split("\n")[-1]
+    finally:
+        sys.argv = old
     said = re.sub(r"^herdr-task[^:]*: error: ", "", said) or "it doesn't parse"
     if retry and said.startswith("the following arguments are required: id") and not argv[0].startswith("-"):
         # a brief's shorthand without the task ("herdr-task ready --told …", "auto edit"): its own ready line names it;

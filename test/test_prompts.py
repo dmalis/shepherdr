@@ -271,12 +271,20 @@ class BriefCheck(unittest.TestCase):
         with contextlib.redirect_stdout(out):
             self.assertEqual(self.b.check("`herdr-task ready --help`"), ([], []))
         self.assertEqual(out.getvalue(), "")
-        from herdr_task import cli
-        src = inspect.getsource(self.b.parsed)
-        self.assertIn("parser().parse_args(argv)", src)
-        self.assertNotIn("run(", src)
-        self.assertTrue(callable(cli.parser) and callable(cli.dispatch))
-        self.assertIs(cli.run, __import__("herdr_task.base", fromlist=["run"]).run)  # the remote runner stays base.run
+        # cli.main stays upstream's (other patches pin its inline parser): a spy stops it at parse_args, and what main
+        # answers before its parser (another machine, a job, a held note) is never passed to it
+        from unittest import mock
+        from herdr_task import cli, link
+        self.assertIn("p.parse_args(argv)", inspect.getsource(cli.main))
+        with mock.patch.object(cli, "remote", lambda *a: self.fail("sent to another machine")), \
+                mock.patch.object(link, "local_action", lambda *a: self.fail("ran a job")), \
+                mock.patch("herdr_task.news.hold", lambda *a: self.fail("held a note")):
+            for argv in (["--on", "vm", "ready", "1", "--nothing"], ["--detach", "accept", "1"], ["_hold", "t1"],
+                         ["_job", "x"], ["--version"]):
+                self.assertEqual(self.b.parsed(argv), (None, ""), argv)
+        with mock.patch.object(cli, "dispatch", lambda *a: self.fail("ran"), create=True):
+            ns, said = self.b.parsed(["ready", "SHEP-1", "--nothing"])
+        self.assertEqual((ns.cmd, ns.nothing, said), ("ready", True, None))
 
 
 class BriefCheckedAtAdd(unittest.TestCase):
