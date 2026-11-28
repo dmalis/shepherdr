@@ -8,7 +8,7 @@ import { NO_FILTER } from '@shared/task-filter.ts'
 import { attentionOf } from '@shared/attention.ts'
 import { isEverything, needsCount, taskInSpace, taskLine, taskOf } from '@shared/view.ts'
 import { snapshot } from '../../demo/data.ts'
-import { HELD_LABEL, HeldLines, MENU_LABEL, heldHere, menusHere } from './client.tsx'
+import { HELD_LABEL, HeldLines, MENU_LABEL, forWords, heldHere, menusHere } from './client.tsx'
 
 const withStalls = () => snapshot('stalls')
 /** the same day as the plugin off: the service sends neither field */
@@ -81,7 +81,14 @@ test('an agent on its own menu: red under Needs you, and one line here that open
   expect(html).toContain(MENU_LABEL)
   expect(html).toContain('data-stall-menu="scr-t51-1"')
   expect(html).toContain('Needs you · A reviewer of Bigger checkout button on phones waits on Codex&#x27;s rate-limit menu')
-  expect(html).toContain('in the terminal shop-15-review. Open its task.')
+  // its name is its title; what it shows under it and its age, read in words, describe it (no label over them)
+  const row = html.slice(html.indexOf('data-stall-menu'))
+  const [, named] = row.match(/aria-labelledby="([^"]+)"/)!, [, d] = row.match(/aria-describedby="([^"]+)"/)!
+  expect(row).toContain(`id="${named}" class="l1">${MENU_LABEL}<`)
+  expect(d.split(' ').map((x) => row.includes(`id="${x}"`))).toEqual([true, true])
+  expect(row.slice(0, row.indexOf('>'))).not.toContain('aria-label=')
+  expect(row).toMatch(/class="vh">(for \d+ (minute|hour|day|week)s?|just now)</)
+  expect([forWords('6m'), forWords('1h'), forWords('now')]).toEqual(['for 6 minutes', 'for 1 hour', 'just now'])
   // only under All, in a space only its own tasks', and never for a task that's done
   expect(menusHere(s, { ...NO_FILTER, view: 'needs' }, 'p:mac-mini:~')).toEqual([])
   const here = { ...NO_FILTER, here: true }

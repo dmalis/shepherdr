@@ -4,6 +4,7 @@
 // in its own row and header, "With Shepherdr · …" (web/shared/view.ts, from the task's `stall`). Both come only from
 // what Shepherdr already recorded (service/stalls.ts). Quiet: never counted, never pushed, never red. Switched off in
 // Settings › Plugins, the service sends neither and nothing here shows.
+import { useId } from 'react'
 import { definePlugin, openTask, useUI } from '@client/kernel.ts'
 import { I } from '@client/ui.tsx'
 import { hereOn, type TaskFilter } from '@shared/task-filter.ts'
@@ -69,20 +70,33 @@ export function menusHere(snap: Snapshot, f: TaskFilter, place: string): Need[] 
 
 export const MENU_LABEL = 'On its own menu'
 
+/** a short age read in words ("6m" -> "for 6 minutes") */
+export function forWords(short: string): string {
+  const k = Number.parseInt(short, 10)
+  const unit = ({ m: 'minute', h: 'hour', d: 'day', w: 'week' } as Record<string, string>)[short.slice(-1)]
+  return unit && k ? `for ${k} ${unit}${k === 1 ? '' : 's'}` : 'just now'
+}
+
+// its name is its title, what it shows under it and how long its description (docs/design.md, "Names for screen
+// readers"; the alerts list's rows)
 function MenuRow({ n, now }: { n: Need; now: number }) {
   const q = n.question!
+  const id = useId()
   const sub = tierLabel('person', q.title)
   const ago = agoShort(n.at, now)
-  const words = `${MENU_LABEL} for ${ago}: ${q.title}${q.menu?.terminal ? `, in the terminal ${q.menu.terminal}` : ''}. Open its task.`
   return (
-    <button type="button" className="row row2 stall" data-stall-menu={n.id} aria-label={words} onClick={() => openTask(n.task!)}>
+    <button type="button" className="row row2 stall" data-stall-menu={n.id} aria-labelledby={`${id}t`} aria-describedby={`${id}s ${id}a`}
+      onClick={() => openTask(n.task!)}>
       <I n="pause" />
       <span className="n">
-        <span className="l1">{MENU_LABEL}</span>
-        <span className="l2">{sub}</span>
+        <span id={`${id}t`} className="l1">{MENU_LABEL}</span>
+        <span id={`${id}s`} className="l2">{sub}</span>
       </span>
       <span className="v">
-        <time dateTime={new Date(n.at).toISOString()}>{ago}</time>
+        <time id={`${id}a`} dateTime={new Date(n.at).toISOString()}>
+          <span aria-hidden="true">{ago}</span>
+          <span className="vh">{forWords(ago)}</span>
+        </time>
       </span>
     </button>
   )
