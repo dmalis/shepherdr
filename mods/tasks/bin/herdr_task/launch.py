@@ -840,6 +840,7 @@ def set_branch(s, t, name):
         raise Fail(f"{s.name(t)} already has its worktree on {t.get('branch')}; its branch can't change now.")
     if not name:
         t.pop("branch", None)
+        t.pop("branch_set", None)
         return
     if t.get("mode") != "worktree":
         raise Fail("--branch is for tasks in a worktree; this one works in the folder itself.")
@@ -851,7 +852,7 @@ def set_branch(s, t, name):
     taken = branch_taken(s, t, name)
     if taken:
         raise Fail(f"Branch {name}: {taken}. Pick another name.")
-    t["branch"] = name
+    t["branch"], t["branch_set"] = name, True
 
 
 def branch_for(s, task):
@@ -859,9 +860,15 @@ def branch_for(s, task):
     {slug} its title's words, {n} its number, {key} its key), else task/{slug}. SHEP-322: no number in it unless a
     pattern asks for one; a name without {n} or {key} that is taken (here, on the remote, by another task) gets -2,
     -3, ..., and is kept on the task from then on, so it never lands on another task's branch. GitHub #378: no cap on
-    that count (a schedule past its 100th run once got -100 again, held by the run before it)."""
+    that count (a schedule past its 100th run once got -100 again, held by the run before it). A picked name that
+    another task has too, on a task whose worktree was never made (a run that capped picker failed), is picked
+    again: a retry would fail the same way, or start on the other run's commits. A chosen one (branch_set: --branch,
+    or a started task's adopted branch) is always kept."""
     if task.get("branch"):
-        return task["branch"]
+        shared = any(o is not task and o.get("branch") == task["branch"] for o in s.data.get("tasks") or [])
+        if task.get("worktree") or task.get("branch_set") or not shared:
+            return task["branch"]
+        task.pop("branch")
     words = re.sub(r"[^a-z0-9]+", "-", task["title"].lower()).strip("-")[:40].strip("-") or "task"
     pattern = str(settings_for(s, task.get("space"))["tasks"].get("branch") or "").strip()
     if not pattern or branch_pattern_problem(pattern):
@@ -1046,7 +1053,7 @@ def adopt_branch(s, t, name):
         raise Fail(f"{name} is checked out in {main} itself, the folder the task list belongs to: a task can't own that "
                    f"checkout. Switch the folder to another branch (or make a worktree for {name}), then try again.")
     base = t.get("base") or default_branch(main) or current_base(main)
-    t.update(mode="worktree", branch=name, base=base)
+    t.update(mode="worktree", branch=name, branch_set=True, base=base)
     t.pop("folder_start", None)
     if tree:
         t["worktree"] = tree["path"]
