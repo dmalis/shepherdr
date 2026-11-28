@@ -333,17 +333,31 @@ def reconcile_all(repo, folder):
 
 # ---- may be fixed already (#428) ------------------------------------------------------------
 
-def hold_fixed(pub):
-    """The findings waiting to be filed whose newest report came from code older than a likely fix on the repo's main
-    (triage_stale.held): {key: evidence}. Kept in Triage's record (`maybe_fixed`, for the cards and the digest), whole
-    each pass, so one reported again from code that has the fix is live again at once."""
-    rows = {}
-    for copy, ps in ((False, fbm.problems_read()), (True, tri.record_read().get("copies") or {})):
+def hold_fixed(pub, ctx=None):
+    """The findings waiting to be filed whose every report came from code without a likely fix on the repo's main
+    (triage_stale.held): {key: evidence}. A local finding counts the reports of other machines' copies it joined. Kept
+    in Triage's record (`maybe_fixed`, for the cards and the digest), whole each pass, so one reported again from code
+    that has the fix is live again at once. Its line is kept only when it passes the privacy check (the digest shows
+    it in the space's chat)."""
+    from . import triage_public as public
+    rows, joined = {}, {}
+    copies = tri.record_read().get("copies") or {}
+    for key, p in copies.items():
+        if isinstance(p, dict) and p.get("joined") and p.get("line"):
+            joined.setdefault(fbm.id_of(p["line"]), []).extend(stale.reports_of(p))
+    for copy, ps in ((False, fbm.problems_read()), (True, copies)):
         for key, p in ps.items():
             if isinstance(p, dict) and eligible(p) and not p.get("joined") and not p.get("there_done"):
-                rows[key] = p
+                more = [] if copy else joined.get(fbm.id_of(p.get("line") or ""), [])
+                rows[key] = {**p, "reports": stale.reports_of(p) + more} if more else p
     fixed = stale.held(rows, pub["folder"]) if rows else {}
-    keep = {k: {**{x: ev[x] for x in ("short", "subject", "why", "at", "live")}, "line": fbm.one_line(rows[k].get("line"), 120)}
+    ctx = ctx or {}
+
+    def shown(line):
+        line = fbm.one_line(line, 120)
+        ok = public.check(line, ctx.get("deny"), ctx.get("known"), ctx.get("redact"))["verdict"] == "pass"
+        return {"line": line} if ok else {}
+    keep = {k: {**{x: ev[x] for x in ("short", "subject", "why", "at", "live")}, **shown(rows[k].get("line"))}
             for k, ev in fixed.items()}
     with tri.record() as d:
         r = tri.repo_rec(d, pub["repo"])
@@ -425,12 +439,12 @@ def waiting_rows():
     def check(text):
         c = context()
         return public.check(text, c.get("deny"), c.get("known"), c.get("redact"))
-    held = maybe_fixed(pub["repo"]) if pub else {}
+    fixed = maybe_fixed(pub["repo"]) if pub else {}
     for copy, rows in ((False, fbm.problems_read()), (True, (tri.record_read().get("copies") or {}))):
         for key, p in rows.items():
             if not isinstance(p, dict) or not eligible(p) or p.get("joined") or p.get("there_done"):
                 continue  # a copy whose finding is done on its own machine asks nothing any more
-            if key in held:
+            if key in fixed:
                 continue  # may be fixed already (#428): no card; reported again from code with the fix, it asks again
             dr = p.get("draft") if isinstance(p.get("draft"), dict) else None
             if not dr or (pub and str(dr["target"].get("repo") or "").lower() != pub["repo"].lower()):
@@ -468,7 +482,7 @@ def publish(there=None, for_s=None):
     if there:
         out["copied"] = copy_in(there)
     ctx = tri.ctx_for(pub["folder"], pub["repo"])
-    fixed = hold_fixed(pub)
+    fixed = hold_fixed(pub, ctx)
     for copy in (False, True):
         with rows_lock(copy) as ps:
             todo = []

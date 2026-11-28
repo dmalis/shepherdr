@@ -77,8 +77,8 @@ def task_base(cwd, repo):
     findings go to (a task on Shepherdr itself reads its skills and scripts from there); else None."""
     if not cwd or not repo:
         return None
-    url = (_git(cwd, "remote", "get-url", "origin") or "").strip()
-    if not url or (fbm.repo_of(url) or "").lower() != repo.lower():
+    from .triage import github_of  # https and ssh remotes alike
+    if (github_of(cwd) or "").lower() != repo.lower():
         return None
     for ref in ("origin/main", "main"):
         sha = (_git(cwd, "merge-base", "HEAD", ref) or "").strip()
@@ -155,11 +155,30 @@ def stems(text):
     return {w[:6] for w in fbm.words_of(text) if len(w) >= 4 and w not in GENERIC and not w.isdigit()}
 
 
-class Main:
-    """The repo's main as one checkout sees it, read once per pass: its tracked files, and each base's commits since."""
+FETCH_S = 15
 
-    def __init__(self, folder):
+
+def fetch(folder, remote="origin"):
+    """origin's main fetched into the checkout's origin/main, so a fix merged since the last fetch counts (only that
+    remote-tracking ref moves; never a branch, the worktree or GitHub's API). It never asks for anything (no prompt,
+    no ssh question); a fetch that fails leaves what's there."""
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+    env.setdefault("GIT_SSH_COMMAND", "ssh -o BatchMode=yes")
+    try:
+        subprocess.run(["git", "-C", folder, "fetch", "-q", "--no-tags", remote, "+refs/heads/main:refs/remotes/origin/main"],
+                       capture_output=True, timeout=FETCH_S, env=env, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
+class Main:
+    """The repo's main as one checkout sees it, read once per pass: its tracked files, and each base's commits since.
+    fresh: fetch origin's main first (the publisher's pass, the sweep)."""
+
+    def __init__(self, folder, fresh=False):
         self.folder = folder
+        if fresh:
+            fetch(folder)
         self.refs = [r for r in ("origin/main", "main") if (_git(folder, "rev-parse", "--verify", "-q", r + "^{commit}") or "").strip()]
         self.files = [f for f in (_git(folder, "ls-files", "-z") or "").split("\0") if f]
         self._since, self._has = {}, {}
@@ -174,17 +193,34 @@ class Main:
         return bool(older and newer and self.has(older) and self.has(newer)
                     and _git(self.folder, "merge-base", "--is-ancestor", older, newer) is not None)
 
-    def since(self, report):
-        """The commits main has and the report's code didn't: after its build and its base (the older of the two, since
-        a task reads its scripts from its branch and runs the installed build), else after its time. -> [commit]"""
+    def tag(self, version):
+        """A version's release commit: its tag (v3.2.22), when the checkout has it; else None."""
+        if not re.fullmatch(r"\d+\.\d+\.\d+", str(version or "")):
+            return None
+        sha = (_git(self.folder, "rev-parse", "--verify", "-q", f"refs/tags/v{version}^{{commit}}") or "").strip()
+        return sha if SHA.fullmatch(sha) else None
+
+    def point(self, report):
+        """The commit a report's code was: the older of its build and its base (a task reads its scripts from its branch
+        and runs the installed build), else its version's release tag (an install from a release keeps no build), else
+        None (only its time is known)."""
         shas = [s for s in (report.get("build"), report.get("base")) if self.has(s)]
         if len(shas) == 2 and shas[0] != shas[1]:
             mb = (_git(self.folder, "merge-base", *shas) or "").strip()
             shas = [mb] if SHA.fullmatch(mb) else shas[:1]
-        key = shas[0] if shas else f"@{int(report.get('at') or 0) // 1000}"
+        return shas[0] if shas else self.tag(report.get("version"))
+
+    def since(self, report):
+        """The commits main has and the report's code didn't: after its point, else after its time. -> [commit]"""
+        at = self.point(report)
+        key = at or f"@{int(report.get('at') or 0) // 1000}"
         if key not in self._since:
-            self._since[key] = self._log(["^" + shas[0]] if shas else [f"--since=@{int(report.get('at') or 0) // 1000}"])
+            self._since[key] = self._log(["^" + at] if at else [f"--since=@{int(report.get('at') or 0) // 1000}"])
         return self._since[key]
+
+    def lacks(self, report, sha):
+        """Whether the report's code lacked this commit of main's."""
+        return any(c["sha"] == sha for c in self.since(report))
 
     def _log(self, limit):
         if not self.refs:
@@ -212,13 +248,14 @@ class Main:
 
 
 def evidence(p, main, issue=None):
-    """The commit on main that likely fixed this finding since its newest report's code, or None:
-    {sha, short, subject, at, why, words, live}. issue: the finding's issue number, when it has one (a commit naming it
-    is the surest sign)."""
+    """The commit on main that likely fixed this finding and that every one of its reports' code lacked, or None:
+    {sha, short, subject, at, why, words, live}. A single report made on code with the fix shows it still happens, so
+    nothing is held. issue: the finding's issue number, when it has one (a commit naming it is the surest sign)."""
     rs = reports_of(p)
     if not rs:
         return None
     last = rs[-1]
+    others = list({main.point(r) or f"@{r.get('at')}": r for r in rs[:-1]}.values())  # one per distinct code
     line = stems(p.get("line") or "")
     text = "\n".join(str(p.get(f) or "") for f in ("line", "details", "fix"))
     paths = main.named_paths(text)
@@ -235,7 +272,7 @@ def evidence(p, main, issue=None):
             touched = sorted(paths & set(c["files"]))
             if touched and len(said) >= 2:
                 why, rank = f"touched {touched[0]}", 1
-        if not why:
+        if not why or not all(main.lacks(r, c["sha"]) for r in others):
             continue
         score = (rank, len(said), c["at"])
         if best is None or score > best[0]:
@@ -252,7 +289,7 @@ def held(rows, folder):
     """{key: evidence} for the findings (rows: {key: finding}) that may be fixed already on main. Never raises: a checkout
     git can't read holds nothing back."""
     try:
-        main = Main(folder)
+        main = Main(folder, fresh=True)
     except Exception:  # noqa: BLE001
         return {}
     if not main.refs:
@@ -299,7 +336,9 @@ def findings_by_issue(repo, here, copies, there):
             f = {**p}
             if copy:
                 r = rows_there.get(key) or {}
-                f["reports"] = slim(r.get("reports") or []) or ([{"at": r["at"]}] if r.get("at") else [])
+                f["reports"] = slim(r.get("reports") or []) or slim(p.get("reports") or []) \
+                    or ([{"at": r["at"]}] if r.get("at") else [])
+                f["count"] = r.get("count") or p.get("count") or len(f["reports"]) or 1
                 if not f["reports"]:
                     f.pop("reports", None)
                     f["at"] = None  # posted() rewrote the copy's time: unknown, the issue's own time stands
@@ -319,7 +358,7 @@ def sweep(folder, repo, issues, here, copies, there=None):
     """The open issues whose every report predates a likely fix on main: [{number, title, url, reports, first, last,
     commit: evidence}], newest fix first. issues: GitHub's open issues ({number, title, body, created_at, html_url}).
     An issue with no local finding counts as reported when it was opened."""
-    main = Main(folder)
+    main = Main(folder, fresh=True)
     if not main.refs:
         return []
     by = findings_by_issue(repo, here, copies, there)
@@ -339,11 +378,13 @@ def sweep(folder, repo, issues, here, copies, there=None):
             continue
         last = max(reports, key=lambda r: r["at"])
         p = {"line": x.get("title") or "", "details": "\n".join(str(f.get("details") or "") for f in fs) or x.get("body") or "",
-             "fix": "\n".join(str(f.get("fix") or "") for f in fs), "reports": [last]}
+             "fix": "\n".join(str(f.get("fix") or "") for f in fs), "reports": reports}
         ev = evidence(p, main, n)
         if ev:
+            count = sum(int(f.get("count") or len(reports_of(f)) or 1) for f in fs)
             out.append({"number": n, "title": x.get("title") or "", "url": x.get("html_url") or x.get("url") or "",
-                        "reports": len(reports), "first": min(r["at"] for r in reports), "last": last["at"],
+                        "reports": len(reports), "count": max(count, len(reports)), "partial": count > len(reports),
+                        "first": min(r["at"] for r in reports), "last": last["at"],
                         "on": {k: last[k] for k in ("version", "role") if last.get(k)}, "commit": ev,
                         "from": "its findings"})
     return sorted(out, key=lambda r: (-r["commit"]["at"], r["number"]))

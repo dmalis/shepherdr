@@ -1110,7 +1110,7 @@ def digest_text(folder, repo, ctx, at=None):
     lines += section("Done? Close it:", [f"{titled(x)}, named by " + ", ".join(f"#{p}" for p in sorted(done[x['number']]))
                                          for x in rows if x["number"] in done and not has(x, "fixing")])
     from .triage_publish import maybe_fixed  # #428: held back, not filed; a report from code with the fix files it
-    lines += section("May be fixed already, not filed:", [f"{' '.join(str(v.get('line') or '').split())[:120]} "
+    lines += section("May be fixed already, not filed:", [f"{' '.join(str(v.get('line') or 'one finding (its words wait for your check)').split())[:120]} "
                                                           f"({v.get('short')} {v.get('subject')})"
                                                           for v in maybe_fixed(repo).values()])
     n_yes = waiting_yes()
@@ -1252,7 +1252,8 @@ def cmd_triage(args):
         rows = stale_cmd(args)
         day = lambda ms: time.strftime("%Y-%m-%d", time.localtime(ms / 1000))
         return say(args, rows, "\n".join(
-            f"#{r['number']} {r['title']}\n  reported {day(r['first'])} to {day(r['last'])} ({r['reports']}); "
+            f"#{r['number']} {r['title']}\n  reported {day(r['first'])} to {day(r['last'])} ({r['reports']}"
+            f"{' dated of ' + str(r['count']) + ': the rest have no time, check them' if r.get('partial') else ''}); "
             f"may be fixed already · {r['commit']['short']} {r['commit']['subject']} ({r['commit']['why']}"
             f"{', live here' if r['commit']['live'] else ', not installed yet'})" for r in rows)
             or "No open issue's reports all predate a fix on main.")
