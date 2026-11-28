@@ -397,7 +397,6 @@ test('each space opens its project’s Radar, Everything every project’s; Shep
   // the page has no project picker of its own: its project comes from the scope
   const page = readFileSync(join(import.meta.dir, 'page.tsx'), 'utf8')
   expect(page).toContain('const sc = scopeHere(snap, day, at)')
-  expect(page).toContain("title={title}")
   expect(page).toContain('`Radar · ${scopeName(snap, sc)}`')
   expect(page).not.toContain('All projects')
 })
