@@ -28,7 +28,7 @@ from .archive import archive_pass
 from . import task_tmp
 from . import after_merge
 from . import checkwait
-from . import cutoff, ready_again
+from . import cutoff, ready_again, wait_record
 from .browsers import browser_pass
 from .output import progress_clock, say
 from .commands import back_to_work, begin, merge_failed, merge_now, merge_waits, MERGE_FAILED, restack, workers
@@ -180,6 +180,10 @@ def facts(s, t, report):
     """A worktree task whose own work merged anywhere is done (once its agent is between turns, and
     a Working one once its agent is gone or says ready); a pull request's problems need the person."""
     seen_pr(s, t)
+    try:
+        ready_again.green_seen(s, t, report)  # Stalls 2d: green on a pull request its worker opened before ready
+    except Exception as e:  # never stops the tick
+        report.setdefault("github_error", []).append(f"{s.ref(t)}: {e}")
     if t.get("pr"):
         pr = t["pr"]
         # dmalis/shepherdr#201: read in this pass's batch, it takes that answer even before its own time
@@ -263,7 +267,7 @@ def facts(s, t, report):
         try:
             pr_news(s, t, v, report)
             # back at work from Ready, its fix pushed: told to say ready again (with a check that failed on it)
-            ready_again.nudge(s, t, v, report, problem)
+            ready_again.nudge(s, t, v, report, problem) or ready_again.green_nudge(s, t, v, report, word, problem)
         except Exception as e:  # never stops the tick
             report.setdefault("github_error", []).append(f"{s.ref(t)}: {e}")
         # Kept up to date while it is back at work too (a fix pushed: the problem goes away), so its
@@ -354,7 +358,9 @@ def seen_pr(s, t):
     found = answer("branch", repo, t["branch"]) if repo else None
     found = pr_for_branch(t, repo) if found is _ASK else found
     if found:
-        t["pr_seen"] = {"number": found["number"], "url": found["url"], "repo": repo}
+        was = t.get("pr_seen") if (t.get("pr_seen") or {}).get("number") == found["number"] else {}
+        # Stalls 2d: what was read on it (green_told, checked) kept while it is the same pull request
+        t["pr_seen"] = {**was, "number": found["number"], "url": found["url"], "repo": repo}
     elif repo:
         t.pop("pr_seen", None)
 
@@ -424,6 +430,8 @@ def settle_back(s, t, report):
         return False
     if any(last_question(t, k.get("address")) for k in live) or own_work(t, live):
         return False
+    if wait_record.open_ask(t):
+        return False  # Stalls 2d: it asked its Assistant (herdr-task ask) and waits on the answer
     t["state"], t["ready_turns"] = "ready", ready_turns(live)
     if b.get("progress"):
         t["progress"] = b["progress"]

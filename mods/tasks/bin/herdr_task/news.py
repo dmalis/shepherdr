@@ -13,8 +13,8 @@ from contextlib import contextmanager
 from .base import guard, hc_json, now, run, STORE
 from .settings import bare, settings_for
 from .agents import (
-    agent_log, agent_running, asking, detail, from_person, front, live_agents, log_tail, said, starting, status_word,
-    REASONS, STATUSES, startup_asked, turn_began,
+    agent_log, agent_running, asking, detail, fit, from_person, front, live_agents, log_tail, said, starting, status_word,
+    REASONS, STATUSES, startup_asked, turn_began, written_since,
 )
 from .sessions import session_of
 from .launch import coordinator_in, core_spaces, everything_of, tilde_of
@@ -107,6 +107,18 @@ def news_line(s, t, v, event, words=None):
     # dmalis/shepherdr "Needs you 6a": the wait it is about, by the id Herdr keeps for it (wait_record.py)
     w = wait_record.open_wait(t) if event in ("waiting", "failed") else None
     kind += f' wait="{attr(w["id"])}"' if w and w.get("kind") == v.get("needs") else ""
+    # Stalls 2d (fork/specs/typed-asks.md): the worker's own `herdr-task ask`, its choices in the words
+    typed = event == "waiting" and w and w.get("typed") and w.get("kind") == v.get("needs")
+    if typed:
+        kind += ' ask="typed"'
+        q = " ".join(str((t.get("ask") or {}).get("q") or "").split())
+        if q:
+            text = f"{title} is waiting: {q}"  # the whole question, not the task row's short preview
+        picks = [str(c) for c in ((t.get("ask") or {}).get("choices") or []) if str(c).strip()]
+        text = text + (f" · Choices: {' / '.join(picks)}" if picks else "")
+    if event == "waiting" and w and w.get("kind") == "reply" == v.get("needs"):
+        from .asks import hint
+        text += hint(ref, w["id"])  # a running Assistant learns the typed answer from the line itself
     # dmalis/shepherdr#119: an urgent task's line says so on its tag (read again when it goes: urgent.first)
     return f'<herdr-news task="{attr(ref)}" event="{event}"{kind}{urgent.attr(t)}>{text.replace("<", "‹").replace(">", "›")}</herdr-news>'
 
@@ -195,12 +207,32 @@ def news_pass(report, folder=None):
                 # dmalis/shepherdr "Needs you 6a": its inferred wait kept here, with its id, generation, first and deadline
                 # (wait_record.py); a new question in the same status is a new wait. Not while herdr-core can't be read.
                 waited = (wait_record.open_wait(t) or {}).get("id")
+                # the ask whose wait is open now (unanswered, or answered and not yet landed): this view reads its words
+                w0 = wait_record.open_wait(t) or {}
+                asked0 = (t.get("ask") or {}).get("q") if w0.get("typed") and w0.get("id") == (t.get("ask") or {}).get("id") else None
                 if s.write:
                     changed, _ = wait_record.track(t, v, live, settings=lambda: settings_for(s, t.get("space")),
-                                                   began=lambda: turn_began(t))
+                                                   began=lambda: turn_began(t),
+                                                   wrote=lambda at: written_since(t, at, wait=(t.get("ask") or {}).get("id")))
                     s.dirty = s.dirty or changed
+                    w1 = wait_record.open_wait(t) or {}
+                    if asked0 and not w1.get("typed") and v.get("why") == fit(" ".join(str(asked0).split())):
+                        # Stalls 2d: its ask's wait ended in this pass (someone wrote after it, or its answer landed):
+                        # this view's words were the ask's, so the row, the new wait and its news take its worker's
+                        # latest words, never the old question again
+                        from .agents import last_words, own_line
+                        v["why"] = own_line(t) or last_words(t) or wait_record.STOCK[0]
+                        if w1 and w1.get("why") != v["why"]:
+                            w1["why"] = str(v["why"])[:200]
+                            s.dirty = True
                 wait = (wait_record.open_wait(t) or {}).get("id")
-                regen = bool(waited and wait and waited != wait)
+                # Stalls 2d: `herdr-task ask` opens its wait between passes, so the wait last told counts too
+                told_wait = ((mine.get(str(t["id"])) or {}).get("wait") if "wait" in (mine.get(str(t["id"])) or {}) else waited)
+                regen = bool(waited and wait and waited != wait) or bool(told_wait and wait and told_wait != wait)
+                seen0 = mine.get(str(t["id"]))
+                if (wait and seen0 and "wait" not in seen0 and (wait_record.open_ask(t) or {}).get("id") == wait
+                        and not wait_record.answered(wait_record.open_wait(t) or {})):
+                    regen = True  # Stalls 2d: told before waits had ids (an older herdr-task): a typed ask is new news
                 # The Tasks panel reads the store, not the log: why its agent waits (its own status
                 # line, its question, its last words), as `list` says it, it shows from here.
                 waits = v["why"] if v.get("needs") in ("reply", "asks") else None
@@ -244,7 +276,9 @@ def news_pass(report, folder=None):
                     else:
                         t.pop("own_work", None)
                     s.dirty = True
-                cur = {"status": v["status"], "why": v.get("why"), "stall": stall[0] if stall else None, "wait": wait}
+                cur = {"status": v["status"], "why": v.get("why"), "stall": stall[0] if stall else None, "wait": wait,
+                       # Stalls 2d: a wait the Assistant answered (herdr-task answer) is no news any more
+                       "answered": bool(wait_record.answered(wait_record.open_wait(t)))}
                 current[key] = cur
                 if stall:
                     stalled[key] = stall
@@ -252,7 +286,8 @@ def news_pass(report, folder=None):
                 prev = mine.get(str(t["id"]))
                 mine[str(t["id"])] = {"status": cur["status"], "stall": cur["stall"] or (prev or {}).get("stall"),
                                       **({"needs": v["needs"]} if v.get("needs") else {}),
-                                      **({"event": event} if v["status"] == "needs" and event else {})}
+                                      **({"event": event} if v["status"] == "needs" and event else {}),
+                                      **({"wait": wait} if wait else {})}
                 # Its "When a task is accepted" command failed (after_accept.py): told once, even on a first look.
                 failed = s.write and accept_failed(t)
                 if failed:
@@ -263,7 +298,9 @@ def news_pass(report, folder=None):
                 if told:
                     t["told_sent"] = now()
                     s.dirty = True
-                if (first and not failed and not told) or t.get("archived") or not t.get("space"):
+                # Stalls 2d: a typed ask is news even on a first look (its ask command opened it: never old news)
+                asked = first and bool(wait) and (wait_record.open_ask(t) or {}).get("id") == wait and not cur["answered"]
+                if (first and not failed and not told and not asked) or t.get("archived") or not t.get("space"):
                     continue
                 lines = [("told", news_line(s, t, v, "told", t["told"]))] if told else []
                 if failed:
@@ -310,7 +347,7 @@ def news_pass(report, folder=None):
         if (folder and c is None) or x["event"] in APART or x["key"] in unknown:
             return True  # another folder's task: not looked at this time; a failed command's line is news either way
         # dmalis/shepherdr "Needs you 6a": a line about a wait a newer one replaced, or one that closed, goes unsaid
-        if c and x.get("wait") and c.get("wait") != x["wait"]:
+        if c and x.get("wait") and (c.get("wait") != x["wait"] or c.get("answered")):
             return False
         return bool(c) and (c["stall"] == x["stall"] if x["event"] == "stalled" else c["status"] == x["status"])
     outbox[:] = [x for x in outbox if holds(x) and now() - x["at"] < NEWS_KEEP_MS]
@@ -413,6 +450,8 @@ def news_send(address, text, check=True):
         return False
     if waits_for_news(k):
         return False
+    if asking(k):
+        return False  # Stalls 2d: a question or permission its chat hook holds (#995): never pasted onto it
     env = {k: v for k, v in os.environ.items() if k != "HC_TERMINAL_ID"}
     guard(["hc"])
     r = subprocess.run(["hc", "send", address, text], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
@@ -749,15 +788,19 @@ def send_or_hold(address, text, how="send"):
     return "sent" if plain_send(address, text) else None
 
 
-def held_pass(report):
+def held_pass(report, only=None):
     """Sends what was held for agents the person no longer writes to, one message per agent and
     kind. Dropped once its agent has ended, or after NEWS_KEEP_MS; one kept for a stopped task's agent stays for the
-    agent that restarts it (take_kept). An Assistant whose agent exited starts again with them (SHEP-324)."""
+    agent that restarts it (take_kept). An Assistant whose agent exited starts again with them (SHEP-324).
+    only: just these addresses (herdr-task answer sends its own answer at once this way)."""
     if not os.path.exists(HELD):
         return
+    from .asks import held_back
     restart = []
     with held_messages() as held:
         for addr, items in list(held.items()):
+            if only is not None and addr not in only:
+                continue
             items[:] = [x for x in items if now() - (x.get("at") or 0) < (TASK_KEEP_MS if x.get("task") else NEWS_KEEP_MS)]
             k = hc_json("get", addr) if items else None
             f = front(k)
@@ -775,10 +818,13 @@ def held_pass(report):
                 if not task and is_assistant(k):
                     restart.append((k, list(items)))
                 continue
-            if f == "other" or typing(addr, k) or codex_busy(k) or status_word(k) == "blocked":
-                continue  # blocked: on a question card (#1213), and hc send would answer its dialog
+            if f == "other" or typing(addr, k) or codex_busy(k) or asking(k):
+                # blocked: on a question card (#1213), and hc send would answer its dialog. Stalls 2d: so is a question
+                # or permission its chat hook holds while its status misses it (asking(), #995)
+                continue
             for how in ("news", "send"):
-                batch = [x for x in items if x.get("how", "send") == how]
+                # Stalls 2d: an answer for a task the person stopped waits until they carry it on (asks.held_back)
+                batch = [x for x in items if x.get("how", "send") == how and not held_back(x)]
                 if not batch:
                     continue
                 text = "\n\n".join(x["text"] for x in batch)

@@ -161,7 +161,7 @@ class CommandLinesParse(Words):
 
     def test_every_herdr_task_line_named_parses_with_the_real_parser(self):
         self.check([self.brief(self.task(1, "A")), self.brief({**self.task(2, "B"), "mode": "here"}), *self.notices(),
-                    self.refusal()], {"ready", "reviewed", "status", "alert", "feedback", "wait-for"})
+                    self.refusal()], {"ready", "reviewed", "status", "alert", "feedback", "wait-for", "ask"})
 
     def test_the_hc_lines_to_its_own_reviewer_are_ones_shepherdr_lets_it_run(self):
         """hc is herdr-core's CLI, not in CI and refused under test, so its own parser can't run here: each hc line the

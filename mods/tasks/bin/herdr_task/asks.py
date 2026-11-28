@@ -1,0 +1,230 @@
+"""Typed asks and answers between a task's worker and its Assistant (Stalls 2d; the design: fork/specs/typed-asks.md).
+
+- `herdr-task ask <task> "<question>" [--choice "<an answer>"]...`: the worker's question, with an id. It opens the
+  task's reply wait at once under that id (wait_record.open_typed), and its Assistant's `waiting` news carries the id
+  and `ask="typed"`.
+- `herdr-task answer <task> --wait <id> "<the answer>"` | `--settled`: the Assistant's answer to that exact reply wait
+  (a typed ask's, or one Shepherdr inferred from a quiet worker). It settles the wait, quiet (wait_record.
+  settle_answered), and the worker gets the answer as typed news, `<herdr-answer task="…" wait="…">`, through classic's
+  hold: sent while its agent rests, held while it works, kept for the task's next agent when none runs.
+
+Nothing here reads a screen or a chat, and nothing types but herdr-core's own send to an agent that rests (AGENTS.md
+"Nothing that risks a ban")."""
+
+import secrets
+
+from .base import Fail, now, own_core_check
+from .output import say
+from .store import Busy, open_store
+from . import wait_record
+
+ASK_MAX = 300
+LOCK_WAIT = 5  # as status: a busy list fails loudly, never hangs the agent
+
+# The Assistant's settings-note row (assistant_settings.rows), as asking.py's is, so upstream's templates stay as they
+# are. It never sends a message of its own (asking.not_alone): a running Assistant learns the command from the waiting
+# line itself (news.news_line's hint), its next start from this row.
+KEY, LABEL = "answers", "Answering a task's wait"
+TEXT = ("a task's waiting news with needs=\"reply\" carries its wait's id (wait=\"…\"). Answer it with `herdr-task answer "
+        "<task> --wait <id> \"<the answer>\"`, which its worker gets as typed news, or `--settled` when nothing more is "
+        "needed; `<hc no-reply/>` alone leaves the wait open, and it goes to the person at its deadline. One with "
+        "ask=\"typed\" is the worker's own question (herdr-task ask): always answer it. Only the person can decide it: "
+        "hand it up as before, then answer the wait with their words.")
+NOTICE = f"New in Shepherdr: {LABEL}: {TEXT}"
+
+
+def row():
+    """assistant_settings.rows' line: (key, label, text, value, parts). No setting sets it."""
+    return (KEY, LABEL, TEXT, "on", [])
+
+
+def for_running(changed, k):
+    """settings_pass, the whole block: this row only to a chat whose agent runs now (asking.for_running's rule)."""
+    if not changed or not any(r.get("key") == KEY for r in changed):
+        return changed
+    from .urgent import running
+    return changed if running(k) else ([r for r in changed if r.get("key") != KEY] or None)
+
+
+def not_alone(changed, k):
+    """settings_pass, the rows that changed: this row never sends a message of its own (asking.not_alone's rule)."""
+    if not changed or not any(r.get("key") == KEY for r in changed):
+        return changed
+    from .urgent import running
+    rest = [r for r in changed if r.get("key") != KEY]
+    return changed if rest and running(k) else rest
+
+
+def hint(ref, wait):
+    """The waiting line's own words for its Assistant (news.news_line): how to answer it, typed."""
+    return f' · Answer with herdr-task answer {ref} --wait {wait} "<the answer>", or --settled'
+
+
+def _choices(raw):
+    from .hand_up import choices_of
+    return choices_of(raw)
+
+
+def esc(text):
+    """One tag end to end (the chat hides it whole): no < or > inside."""
+    return str(text).replace("<", "‹").replace(">", "›")
+
+
+def attr(text):
+    return str(text).replace("&", "&amp;").replace('"', "&quot;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def answer_line(ref, wait, text=None):
+    """The worker's typed news for an answer: its words, or (text None) a typed ask settled without one."""
+    if text is None:
+        return (f'<herdr-answer task="{attr(ref)}" wait="{attr(wait)}" settled="1">Your Assistant settled this without an '
+                f"answer: carry on as you judge best, or ask again with herdr-task ask.</herdr-answer>")
+    return f'<herdr-answer task="{attr(ref)}" wait="{attr(wait)}">{esc(text)}</herdr-answer>'
+
+
+def caller():
+    """The calling terminal's labels, from one look-up: {} when no terminal of herdr-core's calls (the person's own
+    shell). A terminal it can't look up is refused rather than taken for the person's (who asks or answers is by its
+    labels)."""
+    import os
+    from .base import hc_json
+    me = os.environ.get("HC_TERMINAL_ID")
+    if not me:
+        return {}
+    k = hc_json("get", me)
+    if not k:
+        raise Fail("herdr-core didn't say which terminal this is, so nothing was done: run the same command again.")
+    return k.get("labels") or {}
+
+
+def held_back(x):
+    """Stalls 2d: a held <herdr-answer> whose task the person stopped waits until they carry it on (their Stop: "the
+    next message to it carries on", and an answer is no message of theirs). Read from its task list on disk."""
+    if not str(x.get("text") or "").startswith("<herdr-answer") or not x.get("task"):
+        return False
+    import os
+    from .store import read_list, store_files
+    slug, _, tid = str(x["task"]).rpartition("#")
+    for p in store_files():
+        if os.path.basename(p)[:-5] == slug:
+            t = next((t for t in (read_list(p) or {}).get("tasks") or [] if str(t.get("id")) == tid), None)
+            return bool(t and t.get("stopped_by") == "you")
+    return False
+
+
+def worker_of(s, t):
+    """The address of the task's own worker that runs now (its latest agent, else its newest running terminal that is
+    no reviewer or helper), else None."""
+    from .commands import workers
+    live = [k for k in workers(s, t) if (k.get("labels") or {}).get("herdr.role") not in ("reviewer", "helper")]
+    last = ((t.get("agents") or [{}])[-1] or {}).get("address")
+    mine = [k for k in live if k.get("address") == last]
+    return (mine or live or [{}])[-1].get("address")
+
+
+def cmd_ask(args):
+    """A task's worker asks its Assistant, typed: the question and its wait id are kept on the task, its wait opens at
+    once, and the answer comes back as a <herdr-answer> line with the same id."""
+    own_core_check()
+    q = " ".join(str(args.question or "").split())
+    if not q:
+        raise Fail("Say the question: herdr-task ask <task> \"Rename the flag or keep it?\" --choice Rename --choice Keep (the choices are optional)")
+    if len(q) > ASK_MAX:
+        raise Fail(f"Keep the question to one line, at most {ASK_MAX} characters: the detail belongs in your chat.")
+    ask = {"id": secrets.token_hex(8), "q": q, "choices": _choices(getattr(args, "choice", None)), "at": now()}
+    if not ask["choices"]:
+        ask.pop("choices")
+    me = caller()
+    try:
+        with open_store(args, wait=LOCK_WAIT) as s:
+            from .settings import settings_for
+            t = s.find(args.id)
+            name, ref = s.name(t), s.ref(t)
+            if me.get("herdr.task") != s.key(t):
+                raise Fail(f"Ask only for your own task, from its worker's terminal: this one doesn't work on {name}.")
+            if me.get("herdr.role") in ("reviewer", "helper", "coordinator"):
+                raise Fail("Only a task's worker asks this way: a reviewer puts its question in its findings, a helper "
+                           "tells its worker, and an Assistant answers with herdr-task answer.")
+            if t["state"] != "running":
+                raise Fail(f"{name} isn't being worked on now ({t['state']}): nothing was asked.")
+            had = wait_record.open_ask(t)
+            if had:
+                had["outcome"] = {"how": "replaced", "at": ask["at"], "by": ask["id"]}
+            t["ask"] = ask
+            wait_record.open_typed(t, ask, settings=lambda: settings_for(s, t.get("space")))
+            s.dirty = True
+    except Busy:
+        raise Fail("The task list was busy, so nothing was asked. Run the same command again.")
+    say(args, {"ask": ask, "wait": ask["id"], "task": ref},
+        f'{name}: asked your Assistant (wait {ask["id"]}). End your turn now: its answer comes as a '
+        f'<herdr-answer wait="{ask["id"]}"> message.')
+
+
+def cmd_answer(args):
+    """The Assistant answers a task's reply wait by its id: the words go to its worker as typed news, or --settled
+    says nothing more is needed. Either way the wait is settled, quiet, and never handed up after."""
+    text = " ".join(str(args.text or "").split()) if args.text else ""
+    settled = bool(getattr(args, "settled", False))
+    if not args.wait:
+        raise Fail("Name the wait you answer: herdr-task answer <task> --wait <its id> \"<the answer>\" (or --settled).")
+    if bool(text) == settled:
+        raise Fail("Give the answer's words, or --settled when nothing more is needed (not both).")
+    from .news import hold
+    me = caller()
+    try:
+        with open_store(args, wait=LOCK_WAIT) as s:
+            t = s.find(args.id)
+            name, ref, key = s.name(t), s.ref(t), s.key(t)
+            # a task's own agents (any task's worker, reviewer or helper) never answer: the Assistant does, or the person
+            if me.get("herdr.role") != "coordinator" and (me.get("herdr.task") or me.get("herdr.role") in ("reviewer", "helper")):
+                raise Fail(f"Only {name}'s Assistant answers its waits: ask yours with herdr-task ask instead.")
+            if t.get("state") != "running" or t.get("stopped_by"):
+                raise Fail(f"{name} isn't being worked on now ({'stopped' if t.get('stopped_by') else t.get('state')}): "
+                           f"its wait is over, nothing sent.")
+            w = wait_record.open_wait(t)
+            if not w or w["id"] != args.wait:
+                raise Fail(f"That wait on {name} is over or was replaced: nothing sent. herdr-task show {ref} says what "
+                           f"it waits on now.")
+            if w.get("kind") != "reply":
+                how = "herdr-task fix" if w.get("kind") == "attention" else "a restart (herdr-task resume)"
+                raise Fail(f"{name} doesn't wait on a reply but on {w.get('kind')}: nothing sent. That takes {how}.")
+            if wait_record.answered(w):
+                raise Fail(f"That wait on {name} is answered already: nothing sent again.")
+            at = now()
+            how = "settled" if settled else "answered"
+            wait_record.settle_answered(w, how, at)
+            a = t.get("ask") if isinstance(t.get("ask"), dict) else None
+            typed = bool(a and a.get("id") == w["id"] and w.get("typed"))
+            if typed and not a.get("outcome"):
+                a["outcome"] = {"how": how, "at": at}
+            line = answer_line(ref, w["id"], None if settled else text) if (typed or not settled) else None
+            to = kept = None
+            if line:
+                to = worker_of(s, t)
+                # handed to classic's hold before the list is saved (R1), keyed to the task: sent below or by the next
+                # round while its agent rests, and kept for the task's next agent if this one ends first (take_kept)
+                addr = to or ((t.get("agents") or [{}])[-1] or {}).get("address") or f"task:{key}"
+                from .news import held_messages
+                with held_messages() as held:
+                    again = any(x.get("text") == line for x in held.get(addr) or [])
+                if not again:  # a rerun after a crash before this save holds it once (R2)
+                    hold(addr, line, "news", task=key)
+                kept = not to
+            s.dirty = True
+    except Busy:
+        raise Fail("The task list was busy, so nothing was answered. Run the same command again.")
+    if not line:
+        say(args, {"wait": args.wait, "how": how, "sent": False},
+            f"{name}: wait {args.wait} settled. It stays with Shepherdr, quiet, until its agent moves on; nothing was sent.")
+        return
+    if kept:
+        say(args, {"wait": args.wait, "how": how, "kept": True},
+            f"{name}: wait {args.wait} {how}. No agent runs for it now: the answer is kept for its next one.")
+        return
+    from .news import held_pass, held_messages
+    report = {}
+    held_pass(report, only={to})
+    with held_messages() as held:
+        waiting = any(x.get("text") == line for x in held.get(to) or [])
+    say(args, {"wait": args.wait, "how": how, "to": to, "sent": not waiting, **({"held": True} if waiting else {})},
+        f"{name}: wait {args.wait} {how}; " + ("held for its agent until its turn ends." if waiting else "sent to its agent."))
