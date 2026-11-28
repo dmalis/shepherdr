@@ -50,9 +50,25 @@ export function firstScripts(dist: string): string[] {
 const clean = (src: string) => src.replace(/^\.?\//, '')
 const size = (p: string) => (existsSync(p) ? statSync(p).size : 0)
 
-/** every hashed file name in a chunk (name-AbC12_x9.js, as Vite names them) alike, so its count doesn't follow the
- *  content of the files it names */
-export const unhashed = (js: string) => js.replace(/-[\w-]{8}\.(js|css)\b/g, '-00000000.$1')
+const HASH_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-'
+/** the n-th stand-in for a hash: as random-looking as a real one (so it compresses as one does), and the same each time */
+function standIn(n: number): string {
+  let x = (n + 1) * 0x9e3779b1
+  let s = ''
+  for (let i = 0; i < 8; i++) (x = Math.imul(x ^ (x >>> 15), 0x2c1b3c6d) >>> 0, (s += HASH_CHARS[x & 63]))
+  return s
+}
+
+/** every hashed file name in a chunk (name-AbC12_x9.js, as Vite names them) with a stand-in for its hash, by the order
+ *  the hashes first appear in it (one hash named twice keeps one stand-in), so its count doesn't follow the content of
+ *  the files it names */
+export function unhashed(js: string): string {
+  const seen = new Map<string, string>()
+  return js.replace(/-([\w-]{8})\.(js|css)\b/g, (_, h: string, ext: string) => {
+    if (!seen.has(h)) seen.set(h, standIn(seen.size))
+    return `-${seen.get(h)}.${ext}`
+  })
+}
 
 /** a script as sent with brotli, counted with its hashed names alike; one too small to gain is sent as it is */
 export function sent(raw: Buffer): number {
@@ -162,20 +178,22 @@ if (import.meta.main) {
   const args = process.argv.slice(2)
   const save = args.includes('--save')
   const dist = args.find((a) => !a.startsWith('--')) ?? fileURLToPath(new URL('./dist', import.meta.url))
+  // --base=<file>: another base to compare with or save to (a test's)
+  const basePath = args.find((a) => a.startsWith('--base='))?.slice(7) ?? BASE
   const r = firstScreen(dist)
   const map = readMap(dist)
   for (const c of r.chunks) console.log(`${c.file.padEnd(48)} ${kB(c.raw).padStart(9)}  br ${kB(c.br).padStart(9)}  gzip ${kB(c.gz).padStart(9)}`)
   console.log(`first screen: ${r.chunks.length} scripts, ${kB(r.raw)}, sent as ${kB(r.br)} (brotli), ${kB(r.gz)} (gzip); budget ${kB(BUDGET)}, ${kB(BUDGET - r.br)} left`)
   if (save) {
     if (!map) (console.error('no map of the chunks in this build: build it first (bun run build)'), process.exit(1))
-    writeFileSync(BASE, baseText(r, map))
+    writeFileSync(basePath, baseText(r, map))
     console.log("saved web/first-screen.base.json")
   }
   if (r.br > BUDGET) {
     console.error(`the first screen's script is ${kB(r.br)} sent, ${kB(r.br - BUDGET)} over the ${kB(BUDGET)} budget: move what it doesn't need into a part that comes later (web/src/later.tsx)`)
-    for (const l of explain(r, map, readBase())) console.error(l)
+    for (const l of explain(r, map, readBase(basePath))) console.error(l)
     process.exit(1)
   }
   // close to it: said early, with what grew, before it stops someone's change
-  if (BUDGET - r.br < NEAR) for (const l of [`under ${kB(NEAR)} left of the budget`, ...explain(r, map, readBase(), 3)]) console.log(l)
+  if (BUDGET - r.br < NEAR) for (const l of [`under ${kB(NEAR)} left of the budget`, ...explain(r, map, readBase(basePath), 3)]) console.log(l)
 }

@@ -3,7 +3,7 @@
 // its chunk, and which modules it imports statically, so a failed check can name the module that grew and the chain
 // of imports that puts it in the first screen.
 import { mkdirSync, writeFileSync } from 'node:fs'
-import { join, relative } from 'node:path'
+import { isAbsolute, join, relative } from 'node:path'
 import type { Plugin } from 'vite'
 
 export const MAP = '.vite/first-screen.json'
@@ -13,7 +13,11 @@ export interface Mod { chunk: string; size: number; imports: string[]; lazy?: tr
 export interface BuildMap { entry: string; modules: Record<string, Mod> }
 
 export function firstScreenMap(root: string): Plugin {
-  const rel = (id: string) => relative(root, id.replace(/^\0/, '').replace(/\?.*$/, '')) || id
+  // a file by its path in the repo; a virtual module (\0…) by its own name
+  const rel = (id: string) => {
+    const p = id.replace(/^\0/, '').replace(/\?.*$/, '')
+    return isAbsolute(p) ? relative(root, p) : p
+  }
   return {
     name: 'shepherdr-first-screen-map',
     apply: 'build',
