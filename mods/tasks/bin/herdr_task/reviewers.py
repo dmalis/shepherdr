@@ -158,7 +158,12 @@ def reviewer_pass(report, read=screen_text):
         v = verdict(k, seen, at, text)
         if seen.get("asked") and (not v or v[0] not in reviewer_start.WAITS):
             # #212: it moved on (begun, answered, or ended below): a wait notice still held for its worker is stale
-            reviewer_start.withdraw(seen)
+            parent, name = seen.get("parent"), seen.get("name")
+            if not reviewer_start.withdraw(seen) and not v and parent and name and reviewer_start.begun(k):
+                # dmalis/shepherdr#346: one its worker already read is too: it hears that it has begun after all
+                # (only on its own word, a status or a turn: a blank or unreadable screen says nothing)
+                from .news import send_or_hold
+                send_or_hold(parent, reviewer_start.moved_on(name))
         if not v:
             continue
         why, words = v

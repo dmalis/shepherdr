@@ -67,16 +67,33 @@ def message(k, why, words, end_ms=5 * 60 * 1000):
 def withdraw(seen):
     """Drops the wait notice (message) still held for its worker (news.hold: a Codex worker busy in `hc wait` gets
     held messages only once it's idle): once the reviewer moved on, it would tell the worker of a screen that's gone.
-    seen: the reviewer's kept state ({asked, parent, name}); its notice keys are cleared."""
+    seen: the reviewer's kept state ({asked, parent, name}); its notice keys are cleared.
+    Returns whether a held notice was dropped: False when it had already reached the worker."""
     parent, name = seen.pop("parent", None), seen.pop("name", None)
     seen.pop("asked", None)
     if not parent or not name:
-        return
+        return False
     from .news import held_messages
     head = (f"Herdr: your reviewer {name} hasn't begun its review:", f"Herdr: your reviewer {name} hasn't begun its session:")
     with held_messages() as held:
         items = held.get(parent)
-        if items:
-            items[:] = [x for x in items if not str(x.get("text") or "").startswith(head)]
-            if not items:
-                held.pop(parent)
+        if not items:
+            return False
+        before = len(items)
+        items[:] = [x for x in items if not str(x.get("text") or "").startswith(head)]
+        if not items:
+            held.pop(parent)
+        return len(items) < before
+
+
+def begun(k):
+    """Its session began, by its own word: it reported a status past its start screens, or took a turn."""
+    return status_word(k) not in (None, "", "blocked") or bool(k.get("turn"))
+
+
+def moved_on(name):
+    """dmalis/shepherdr#346: what its worker hears once a reviewer it was told is waiting on its start screen has begun
+    after all (the person answered it, or it started late): the notice it already read is out of date."""
+    from .launch import own_path
+    return (f"Herdr: your reviewer {name} has begun now: it is past its start screen, so my notice that it hasn't begun "
+            f"is out of date and nobody needs to answer anything. Keep waiting for it (`{own_path()} wait-for {name} --timeout 600`).")

@@ -46,8 +46,9 @@ REAL_CORE = os.environ.get("FLOW_REAL_CORE") == "1"
 # code, out, err, sends, agent, github, merged, actions, tasks or alerts; the steps are Flow.STEPS. Empty: the branch
 # equals main.
 DIFFERENCES = {
-    "start.sends.0.argv.32": "wait-for returns too early (#257, #446): the brief's Reviewer line says hc wait alone also "
-                             "ends on a message to the worker",
+    "start.sends.0.argv.32": "wait-for returns too early (#257, #446), and dmalis/shepherdr#252, #480: the brief's "
+                             "Reviewer line says hc wait alone also ends on a message to the worker, and gives the "
+                             "reviewer its sandbox for the change's checks (its own servers on 127.0.0.1, Claude's sandbox)",
     "busy-status.out": "dmalis/shepherdr#474: a status kept behind a busy list says it was kept, nothing to rerun, never \"busy\"",
 }
 
@@ -66,6 +67,21 @@ def base_ref():
     if ref and git("rev-parse", "-q", "--verify", ref + "^{commit}") == git("rev-parse", "HEAD"):
         ref = git("rev-parse", "-q", "--verify", "HEAD^")
     return ref or None
+
+
+# The longest socket a run makes under its runtime folder: "/flr-<8>/" and herdr-core's
+# "herdr-core/flow<pid, 7>x.holder.<8 hex>.sock"; a socket's path fits in 103 bytes on macOS (107 on Linux).
+RUN_SOCKET_ROOM, SOCKET_MAX = 14 + 44, 103
+
+
+def run_root():
+    """Where a run's own sockets go: the temp folder the test run started with (a task's own TMPDIR, the one a
+    reviewer's sandbox may write; home_guard moved TMPDIR into a longer folder of the run's), else tempfile's, when
+    they fit under it; else /tmp (a long macOS TMPDIR)."""
+    for d in (home_guard.SHARED_TMP, tempfile.gettempdir()):
+        if d and os.path.isabs(d) and len(d) + RUN_SOCKET_ROOM <= SOCKET_MAX:
+            return d
+    return "/tmp"
 
 
 def free_port():
@@ -98,8 +114,10 @@ class Flow:
             os.makedirs(p)
         os.makedirs(d("state"))
         # the run's own sockets (the service's one-copy lock, a throwaway core's) live here: short and private, so a
-        # long TMPDIR never sends the service to the shared /tmp/shepherdr-<uid> (service/paths.ts sockPath)
-        self.run_dir = tempfile.mkdtemp(prefix="flr-", dir="/tmp")
+        # long TMPDIR never sends the service to the shared /tmp/shepherdr-<uid> (service/paths.ts sockPath); a short
+        # one (a task's) holds them, not a fixed /tmp. A Codex reviewer's sandbox still refuses unix sockets, though:
+        # there this check stops at the service's lock, and its worker runs it
+        self.run_dir = tempfile.mkdtemp(prefix="flr-", dir=run_root())
         self.session = f"flow{os.getpid()}{name[0]}"
         self.port = free_port()
         self.service = self.log = self.held = None

@@ -229,6 +229,19 @@ def tool_name(word, path):
 # fork #219: its speed exactly as reviewer_command writes it (settings.py tier_args: Standard, Fast, Ultrafast), as a
 # Reviews pick saved in Settings › Agents always says one
 TIERS = {who: "|".join(sorted({re.escape(tier_args(who, f)[1]) for f in (False, True, "ultrafast")})) for who in ("codex", "claude")}
+
+
+class Either:
+    """A flag's value check: any of the given regexes, or a check function (review_sandbox's), as .fullmatch."""
+
+    def __init__(self, *ways):
+        self.ways = ways
+
+    def fullmatch(self, value):
+        return any(w.fullmatch(value) if hasattr(w, "fullmatch") else w(value) for w in self.ways)
+
+
+
 REVIEWERS = {"codex": (["codex", "--no-daemon", "--sandbox", "read-only", "--ask-for-approval", "never"],
                        {"--disable": re.compile(r"hooks"), "-m": re.compile(r"[\w.:-]+"),
                         # fork #219: its Compact at (settings.py compact_args) and its speed
@@ -236,11 +249,14 @@ REVIEWERS = {"codex": (["codex", "--no-daemon", "--sandbox", "read-only", "--ask
                                          + TIERS["codex"], re.ASCII)}),
              "claude": (["claude", "--permission-mode", "dontAsk", "--tools=" + REVIEW_TOOLS, "--strict-mcp-config"],
                         {"--model": re.compile(r"[\w.:\[\]-]+"), "--effort": re.compile(r"\w+"), "--autocompact": re.compile(r"[1-9][0-9]{5,7}", re.ASCII),
-                         "--settings": re.compile(TIERS["claude"]),
+                         # dmalis/shepherdr#252: its speed, or its speed and its sandbox, as reviewer_command writes them
+                         "--settings": Either(re.compile(TIERS["claude"]), review_sandbox.claude_settings_ok),
                          # #1458: its templates folder, one word (a brief from before it has none)
                          "--add-dir=": re.compile(re.escape(TEMPLATES)),
-                         # dmalis/shepherdr#212: or a read rule for only that folder, one word
-                         "--allowedTools=": re.compile(re.escape(REVIEW_TEMPLATES_READ.partition("=")[2]))})}
+                         # dmalis/shepherdr#212: or a read rule for only that folder, one word; #455: and its task's
+                         # temp folder's
+                         "--allowedTools=": Either(re.compile(re.escape(REVIEW_TEMPLATES_READ.partition("=")[2])),
+                                                   review_sandbox.claude_read_ok)})}
 HELPER = re.compile(r"[\w.-]+-(?:review|helper)(?:-[\w.-]+)?")
 
 

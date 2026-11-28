@@ -3763,7 +3763,8 @@ class ReviewAsAHelperAgent(unittest.TestCase):
         with open(os.path.join(ROOT, "templates", "reviewer.md")) as f:
             words = f.read()
         for w in (words, templates.REVIEWER_MD):
-            self.assertIn("`herdr-artifact publish` can't write its page there", w)
+            # dmalis/shepherdr#252 reworded it: a sandbox that runs checks still lists what it refuses
+            self.assertIn("`herdr-artifact publish` writing its page", w)
             self.assertIn("Not run in my sandbox:", w)
         d = tempfile.mkdtemp()
         with open(os.path.join(d, "reviewer.md"), "w") as f:
@@ -13972,7 +13973,42 @@ class ReviewerAtItsStartScreen(unittest.TestCase):
             self.tick(30)
         self.assertEqual(self.killed, ["t5"])
         self.assertIn("froze before its first answer", self.sent[-1][1])
+        # dmalis/shepherdr#346: the start-screen notice it had read is out of date once it began: it heard so
+        self.assertEqual(len(self.sent), 3)
+        self.assertIn("Herdr: your reviewer shop-t5-review has begun now", self.sent[1][1])
+        self.assertIn("nobody needs to answer anything", self.sent[1][1])
+
+    def test_a_notice_already_read_is_followed_by_one_that_it_began(self):
+        """dmalis/shepherdr#346: the worker read "hasn't begun" while the person answered the screen; by its next look
+        the reviewer was working. Now it hears once that the reviewer has begun, and nothing more while it works."""
+        self.reviewer("t5")
+        self.screens["t5"] = CODEX_TRUST_SCREEN
+        self.tick(5)
+        self.assertEqual(len(self.sent), 1)
+        self.records["t5"]["status"] = {"app": "codex", "state": "working"}
+        self.screens["t5"] = "› review it\n\n• Working (0s • esc to interrupt)"
+        self.tick(5)
+        (to, msg), = self.sent[1:]
+        self.assertEqual(to, "t1")
+        self.assertTrue(msg.startswith("Herdr: your reviewer shop-t5-review has begun now"), msg)
+        for i in range(1, 4):
+            self.screens["t5"] = f"› review it\n\n• Read src/x.py\n• Working ({i}s • esc to interrupt)"
+            self.tick(5)
         self.assertEqual(len(self.sent), 2)
+        self.assertEqual(self.killed, [])
+
+    def test_a_blank_screen_is_no_word_that_it_began(self):
+        """The review's case: an unreadable or blank screen while it still waits on the person hears nothing."""
+        self.reviewer("t5")
+        self.screens["t5"] = CODEX_TRUST_SCREEN
+        self.tick(5)
+        self.screens["t5"] = ""
+        self.tick(5)
+        self.assertEqual(len(self.sent), 1)
+        self.screens["t5"] = CODEX_TRUST_SCREEN
+        self.tick(5)
+        self.assertEqual(len(self.sent), 2)   # told again, as before: it waits on its start screen once more
+        self.assertNotIn("has begun", " ".join(m for _, m in self.sent))
 
     def test_an_unknown_screen_before_its_session_is_the_persons_too(self):
         self.reviewer("t5", agent="claude")
