@@ -7,7 +7,7 @@ import re
 import shutil
 
 from .base import Fail, GH, git, hc_json, now, run, STORE
-from .agents import agent_running, detail, live_agents, live_helpers, mid_turn_agents
+from .agents import agent_running, detail, fit, live_agents, live_helpers, mid_turn_agents
 from .after_accept import start as after_accept
 from . import rebased_push
 from . import ghbudget
@@ -278,7 +278,7 @@ def pr_describe(s, task, summary=None):
         return
     n, repo = str(pr["number"]), pr["repo"]
     if task.pop("pr_title_new", None) and task.get("pr_title"):
-        gh("pr", "edit", n, "--repo", repo, "--title", task["pr_title"])
+        gh("pr", "edit", n, "--repo", repo, "--title", fit_title(task["pr_title"]))
     if task.pop("pr_body_new", None) and task.get("pr_body"):
         gh("pr", "edit", n, "--repo", repo, "--body", task["pr_body"])
         return
@@ -292,12 +292,28 @@ def pr_describe(s, task, summary=None):
 
 def pr_title(s, task):
     """The task's title (SHEP-322: no task number; a squash merge's commit then reads "Fix login (#945)"). An older
-    title that starts with its key keeps only the rest. Its agent's own (--pr-title, #1087) when given."""
+    title that starts with its key keeps only the rest. Its agent's own (--pr-title, #1087) when given; one kept from
+    before ready refused a title past PR_TITLE_MAX is fitted too, so the retry never meets GitHub's refusal again."""
     if task.get("pr_title"):
-        return task["pr_title"]
+        return fit_title(task["pr_title"])
     ref = s.ref(task)
     title = " ".join(str(task.get("title") or "").split())
-    return re.sub(rf"^{re.escape(ref)}\b[:\s-]*", "", title, flags=re.I) or title or "Task"
+    return fit_title(re.sub(rf"^{re.escape(ref)}\b[:\s-]*", "", title, flags=re.I) or title or "Task")
+
+
+# GitHub refuses a pull request title past this many characters ("Title is too long, maximum is 256 characters").
+PR_TITLE_MAX = 256
+
+
+def fit_title(title):
+    """#261, #443: a task's title can be its brief's whole first paragraph, past what GitHub takes: then its first
+    sentence when that fits, else its words cut at PR_TITLE_MAX ("…")."""
+    if len(title) <= PR_TITLE_MAX:
+        return title
+    first = re.match(r"(.{20,}?[.!?])\s", title)
+    if first and len(first.group(1)) <= PR_TITLE_MAX:
+        return first.group(1).rstrip(".")
+    return fit(title, PR_TITLE_MAX)
 
 
 def pr_body(s, task, summary=None):
