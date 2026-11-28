@@ -86,12 +86,17 @@ class CatchUpBeforeReview(Words):
         self.assertLess(rebase, review)
         self.assertLess(review, catch)
         for words in ("record the round on that commit",
-                      "If main moves again before ready, catch up once more",
-                      "a clean merge of main onto a reviewed commit, or your own changes left exactly as they were "
-                      "reviewed, keeps the round and ready takes it",
-                      "need a new round while rounds are left",
+                      "If main moves again before ready, catch up once more.",
+                      # the review sentence's "a round recorded on it", and the carry-over as its exception
+                      "ready takes your HEAD only when a round is recorded on it",
+                      "Ready also takes a commit no round was recorded on when a reviewed commit's round carries over to "
+                      "it: a clean merge of main onto a reviewed commit, or your own changes against main left exactly as "
+                      "they were reviewed (a rebase, or a conflict resolution that kept them as they were), keeps the round.",
+                      "Own changes that differ from the reviewed ones (a resolution that changed them, anything new) need "
+                      "a new round while rounds are left",
                       "once all 3 are used, ready takes your final commit unreviewed: say so in ready's --details"):
             self.assertIn(words, line)
+        self.assertNotIn("a conflict you resolved", line)  # a resolution keeping both sides keeps the round (#1178)
 
     def test_its_own_base_is_named(self):
         t = {**self.task(1, "A"), "base": "develop"}
@@ -135,19 +140,55 @@ class WaitFor(Words):
 
 
 class CommandLinesParse(Words):
-    def test_every_herdr_task_line_named_parses_with_the_real_parser(self):
-        texts = [self.brief(self.task(1, "A")), self.brief({**self.task(2, "B"), "mode": "here"}), *self.notices()]
+    def refusal(self):
+        """ready's refusal for a worktree task with no round on its HEAD (commands.review_refusal)."""
+        from herdr_task import commands
+        t = {**self.task(3, "C"), "review_gate": True, "reviews": [], "started": 0}
+        t["head"] = self.git(t["worktree"], "rev-parse", "HEAD")
+        self.patch(commands, "review_limits", lambda s, task: (True, 2))
+        text = commands.review_refusal(self.store, t, t["worktree"])
+        self.assertIn("isn't reviewed", text)
+        return text
+
+    def check(self, texts, verbs):
         lines = [ln for text in texts for ln in herdr_task_lines(text)]
-        verbs = {shlex.split(PLACEHOLDER.sub("1", ln))[1] for ln in lines}
-        self.assertLessEqual({"ready", "reviewed", "status", "alert", "wait-for"}, verbs)
+        self.assertLessEqual(verbs, {shlex.split(PLACEHOLDER.sub("1", ln))[1] for ln in lines})
         for ln in lines:
             got = parse(ln)
             self.assertIsInstance(got, argparse.Namespace, f"{ln!r}: {got}")
             self.assertEqual(got.cmd, shlex.split(PLACEHOLDER.sub("1", ln))[1])
 
+    def test_every_herdr_task_line_named_parses_with_the_real_parser(self):
+        self.check([self.brief(self.task(1, "A")), self.brief({**self.task(2, "B"), "mode": "here"}), *self.notices(),
+                    self.refusal()], {"ready", "reviewed", "status", "alert", "feedback", "wait-for"})
+
+    def test_the_hc_lines_to_its_own_reviewer_are_ones_shepherdr_lets_it_run(self):
+        """hc is herdr-core's CLI, not in CI and refused under test, so its own parser can't run here: each hc line the
+        notices name to a worker's own reviewer is one launch.own_command lets a Codex worker run escalated without
+        asking (its sandbox can't reach hc), and another terminal's name fails it."""
+        lines = [ln for text in self.notices() for ln in re.findall(r"`(hc [^`]+)`", text)]
+        self.assertEqual(sorted(ln.split()[1] for ln in lines), ["kill", "read"])
+        for ln in lines:
+            self.assertTrue(self.launch.own_command(self.launch.own_path(), ln, True), ln)
+        self.assertFalse(self.launch.own_command(self.launch.own_path(), "hc read shepherdr-assistant", True))
+
     def test_a_line_the_parser_refuses_is_caught(self):
         self.assertNotIsInstance(parse("herdr-task wait-for <its name> --timeout soon"), argparse.Namespace)
         self.assertNotIsInstance(parse("herdr-task wait-for <its> <name>"), argparse.Namespace)
+
+
+class SettingsBlockParses(unittest.TestCase):
+    """The Settings block's Reviewer line, as a brief renders it (ReviewerLine's), names wait-for: it parses too."""
+    setUp, line = H.ReviewerLine.setUp, H.ReviewerLine.line
+
+    def test_its_wait_for_line_parses_with_the_real_parser(self):
+        for codex in ("ready", "signed-out"):
+            text = self.line(codex)["text"]
+            lines = herdr_task_lines(text)
+            self.assertEqual([shlex.split(PLACEHOLDER.sub("1", ln))[1] for ln in lines], ["wait-for"], text)
+            got = parse(lines[0])
+            self.assertIsInstance(got, argparse.Namespace, got)
+            self.assertEqual((got.cmd, got.timeout), ("wait-for", 600))
 
 
 if __name__ == "__main__":
