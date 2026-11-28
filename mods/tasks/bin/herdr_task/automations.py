@@ -377,7 +377,7 @@ def linked_worktree(s, args):
 
 
 def auto_brief_words(a):
-    """dmalis/shepherdr#475: a schedule's brief whose runs couldn't hand in as it says is refused (nothing kept); else
+    """dmalis/shepherdr#306: a schedule's brief whose runs couldn't hand in as it says is refused (nothing kept); else
     the heads-up for herdr-task lines this one doesn't have ("" when none)."""
     from .brief_check import refuse
     return refuse(a.get("prompt") or "", "This schedule's brief", schedule=True, worktree=a.get("mode") == "worktree")

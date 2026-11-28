@@ -208,7 +208,7 @@ class BriefCheck(unittest.TestCase):
         self.assertEqual(len(refused), 1, refused)
         self.assertIn("only for a schedule's run", refused[0])
         self.assertEqual(self.b.check(brief, schedule=True, worktree=True), ([], []))
-        self.assertTrue(self.b.check("End with `/x/herdr-task ready SD-1 --folder /f --nothing`.")[0])
+        self.assertTrue(self.b.check("End with `/x/herdr-task ready SD-1 --folder /f --nothing`.", own=("SD-1",))[0])
 
     def test_a_worktree_task_never_opens_its_own_pull_request_by_hand(self):
         # #441: "add --pr <n> if you changed code", then "open the pull request yourself with gh pr create"
@@ -232,6 +232,30 @@ class BriefCheck(unittest.TestCase):
                    '`herdr-task alert "<ask>" --task <t> --wait <id> [--choice "…"]`', "```\nherdr-task list --all   # all\n```"):
             self.assertEqual(self.b.check(ok), ([], []), ok)
 
+    def test_another_tasks_ready_is_its_own(self):
+        line = '`herdr-task ready OPS-17 --told "No changes"`'
+        self.assertEqual(self.b.check("Finish the run: " + line, own=("SHEP-3",)), ([], []))
+        self.assertTrue(self.b.check("Finish: " + line, own=("ops-17",))[0])
+        self.assertTrue(self.b.check('`herdr-task ready <task> --told "x"`', own=("SHEP-3",))[0])  # a placeholder: its own
+
+    def test_read_as_the_shell_reads_it(self):
+        # a # or … inside quotes is the message's; a tab is a space; --version is answered before the parser
+        for brief in ('`herdr-task ready SHEP-1 --told "See #14"`', '`herdr-task\tready --nothing`',
+                      '`herdr-task ready --told "done … see the log"`', "`herdr-task ready … --nothing`",
+                      "```\nherdr-task ready --nothing   # the end\n```"):
+            self.assertEqual(len(self.b.check(brief, own=("SHEP-1",))[0]), 1, brief)
+        self.assertEqual(self.b.check("`herdr-task --version`"), ([], []))
+        self.assertEqual(self.b.check("`herdr-task`"), ([], []))
+        self.assertEqual(self.b.check('`herdr-task ready --told "unclosed`'), ([], []))  # not a command as written
+
+    def test_gh_pr_create_only_where_it_runs(self):
+        for prose in ("Run `git status`, then document when gh pr create is appropriate, then `git log`.",
+                      '`printf "gh pr create"`', "Never gh pr create."):
+            self.assertEqual(self.b.check(prose, worktree=True), ([], []), prose)
+        for runs in ("`git push -u origin HEAD && gh pr create --fill`", "```\ngit push\ngh  pr create\n```",
+                     "`gh pr create`"):
+            self.assertEqual(len(self.b.check(runs, worktree=True)[0]), 1, runs)
+
     def test_the_refusal_names_every_line_and_the_way_out(self):
         with self.assertRaises(self.b.Fail) as e:
             self.b.refuse("`herdr-task ready --told x` and `gh pr create`", "This brief", worktree=True)
@@ -251,7 +275,8 @@ class BriefCheck(unittest.TestCase):
         src = inspect.getsource(self.b.parsed)
         self.assertIn("parser().parse_args(argv)", src)
         self.assertNotIn("run(", src)
-        self.assertTrue(callable(cli.parser) and callable(cli.run))
+        self.assertTrue(callable(cli.parser) and callable(cli.dispatch))
+        self.assertIs(cli.run, __import__("herdr_task.base", fromlist=["run"]).run)  # the remote runner stays base.run
 
 
 class BriefCheckedAtAdd(unittest.TestCase):
@@ -289,6 +314,23 @@ class BriefCheckedAtAdd(unittest.TestCase):
             self.run_cmd(self.commands.cmd_edit, id="1", prompt="End with `herdr-task ready --nothing`.", title=None,
                          base=None, after=None, at=None, in_=None, branch=None, pr=None, move_to=None)
         self.assertEqual(self.task(1)["prompt"], "Go.")
+
+    def test_edit_refuses_before_it_moves_or_restacks(self):
+        self.add("Release it", prompt="Go.")
+        with self.mock.patch.object(self.commands, "move_task", lambda args: self.fail("moved")), \
+                self.mock.patch.object(self.commands, "set_base", lambda *a, **k: self.fail("restacked")):
+            with self.assertRaises(self.Fail) as e:
+                self.run_cmd(self.commands.cmd_edit, id="1", prompt="End with `herdr-task ready --nothing`.", title=None,
+                             base="develop", after=None, at=None, in_=None, branch=None, pr=None, move_to="/elsewhere")
+        self.assertIn("nothing was changed", str(e.exception))
+        self.assertEqual(self.task(1)["prompt"], "Go.")
+
+    def test_its_own_key_counts_and_another_tasks_does_not(self):
+        v = self.add("Check", prompt='Then end the schedule run with `herdr-task ready APP-9 --told "<brief>"`.')
+        self.assertNotIn("brief_heads_up", v)
+        with self.assertRaises(self.Fail):
+            self.run_cmd(self.commands.cmd_edit, id="1", prompt='End `herdr-task ready APP-1 --told "x"`.', title=None,
+                         base=None, after=None, at=None, in_=None, branch=None, pr=None, move_to=None)
 
     def test_a_schedules_brief_may_say_told_but_its_runs_never_open_a_pr_by_hand(self):
         self.auto("add", title="Morning", prompt='End with `herdr-task ready --told "<brief>"`.', when="weekdays 8:00",
@@ -382,6 +424,29 @@ class ResearchRound(Words):
         r = self.reviewed()
         self.assertEqual((r["head"], r.get("artifact")), (None, None))
         self.assertIn("it has no commit of its own and no artifact yet", self.said[-1])
+
+    def test_an_artifact_round_never_clears_or_spends_the_code_rounds(self):
+        r = self.reviewed(proof="report-1a2b")
+        self.assertTrue(r["no_commit"])
+        self.assertEqual(self.commands.rounds_used(self.t), 0)
+        self.assertEqual(self.commands.rounds_this_run(self.t), [])
+        # code committed after it: ready still asks for a round of that code, and one is left to record
+        self.write(self.main, "app.py", "x = 1\n")
+        mine = self.commit(self.main, "code after all")
+        self.assertIn("isn't reviewed", self.commands.review_refusal(self.store, self.t, None))
+        self.assertEqual(self.reviewed()["head"], mine)
+        self.assertIsNone(self.commands.review_refusal(self.store, self.t, None))
+
+    def test_a_new_file_in_its_own_worktree_is_work_of_its_own(self):
+        wt = os.path.join(self.root, "wt7")
+        self.git(self.main, "worktree", "add", "-q", "-b", "task/7", wt, self.start)
+        self.t.update(mode="worktree", worktree=wt, branch="task/7", base="main", start=self.start)
+        self.write(wt, "new.py", "x = 1\n")  # untracked
+        with self.assertRaises(self.commands.Fail) as e:
+            self.reviewed(proof="report-1a2b")
+        self.assertIn("has changes of its own", str(e.exception))
+        os.remove(os.path.join(wt, "new.py"))
+        self.assertEqual(self.reviewed(proof="report-1a2b")["artifact"]["id"], "report-1a2b")
 
     def test_an_unknown_artifact_is_refused(self):
         with self.assertRaises(self.commands.Fail):

@@ -36,31 +36,33 @@ ASSISTANT_NOTE = ("A brief works as written: its agent runs each line as it read
 RUN_RULES_START = "This task is one run of a schedule. How it ends:"
 
 
+def code(text):
+    """The code a brief shows: each `backticked` span, and each line of a ``` block."""
+    blocks = re.findall(r"```[^\n]*\n(.*?)```", text or "", re.S)
+    rest = re.sub(r"```.*?```", " ", text or "", flags=re.S)
+    return [ln.strip() for block in blocks for ln in block.split("\n")] + re.findall(r"`([^`\n]+)`", rest)
+
+
+def commands_in(span):
+    """The shell commands in one span of code, split at && || ; and | (a rough cut: never inside quotes)."""
+    return [c.strip() for c in re.split(r"&&|\|\||;|\|", span) if c.strip()]
+
+
 def command_lines(text):
     """Every herdr-task command named in text: a `backticked` one, or a line of a ``` block, by its bare name or a path
     ending in it, after an optional `--on <machine>`."""
-    blocks = re.findall(r"```[^\n]*\n(.*?)```", text or "", re.S)
-    lines = [ln for block in blocks for ln in block.split("\n")]
-    rest = re.sub(r"```.*?```", " ", text or "", flags=re.S)
-    lines += re.findall(r"`([^`\n]+)`", rest)
-    out = []
-    for ln in lines:
-        ln = ln.split(" #", 1)[0].strip()  # a comment after the command
-        if ln and os.path.basename(ln.split(" ", 1)[0]) == "herdr-task":
-            out.append(ln)
-    return out
+    return [ln for ln in code(text) if ln and os.path.basename(ln.split(None, 1)[0]) == "herdr-task"]
 
 
 def argv_of(line):
-    """The line's argv after herdr-task (its placeholders one word each, `[optional parts]` left out), or None when it
-    can't be read as written."""
+    """The line's argv after herdr-task (its placeholders one word each, `[optional parts]` and a cut's bare … left
+    out, a shell comment too), or None when it can't be read as written."""
     line = re.sub(r"\s\[[^\]]*\]", "", re.sub(r'"(…|\.\.\.)"', '"1"', line))  # "…" is some text; [--choice "…"] optional
-    if any(e in line for e in ELLIPSIS):
-        return None
     try:
-        argv = shlex.split(PLACEHOLDER.sub("1", line))[1:]
+        argv = shlex.split(PLACEHOLDER.sub("1", line), comments=True)[1:]
     except ValueError:
         return None
+    argv = [a for a in argv if a not in ELLIPSIS]
     if argv[:1] == ["--on"]:
         argv = argv[2:]
     return argv or None
@@ -84,21 +86,23 @@ def parsed(argv, retry=True):
     return None, said
 
 
-def check(text, schedule=False, worktree=False, taken_pr=False):
+def check(text, schedule=False, worktree=False, taken_pr=False, own=()):
     """(refused, heads_up): what in a brief wouldn't work as written, one line each. schedule: its runs are a
     schedule's (--told and --nothing are theirs); worktree: the task gets a branch whose pull request ready opens;
-    taken_pr: it takes a pull request already open (add --pr)."""
+    taken_pr: it takes a pull request already open (add --pr); own: the task's own keys ("SHEP-12"). A ready line is
+    this task's when it names no task, a placeholder ("<task>") or one of own: another task's ready is its own."""
     refused, heads = [], []
+    own = {str(k).upper() for k in own} | {"1"}
     for line in command_lines(text):
         argv = argv_of(line)
-        if not argv:
+        if not argv or argv == ["--version"]:  # --version: answered before the parser (cli.main)
             continue
         ns, said = parsed(argv)
         if ns is None:
             if any(u in said for u in UNKNOWN):
                 heads.append(f"`{line}` isn't a herdr-task command as written ({said}).")
             continue
-        if getattr(ns, "cmd", None) != "ready":
+        if getattr(ns, "cmd", None) != "ready" or str(getattr(ns, "id", "1")).upper() not in own:
             continue
         if not schedule and (getattr(ns, "told", None) is not None or getattr(ns, "nothing", False)):
             refused.append(f"`{line}`: --told and --nothing are only for a schedule's run, and ready refuses them in any "
@@ -108,7 +112,8 @@ def check(text, schedule=False, worktree=False, taken_pr=False):
             refused.append(f"`{line}`: ready pushes this task's branch and opens its pull request itself; --pr <n> only "
                            "takes one already open, which add --pr <n> gives the task. Leave the hand-in to the ready "
                            "command the brief ends with.")
-    if worktree and not taken_pr and re.search(r"`[^`\n]*\bgh pr create\b", text or ""):
+    if worktree and not taken_pr and any(re.match(r"gh\s+pr\s+create\b", c) for span in code(text)
+                                         for c in commands_in(span)):
         refused.append("`gh pr create`: ready pushes this task's branch and opens its pull request itself. Leave it out, "
                        "or give the task a pull request already open with add --pr <n>.")
     return refused, heads

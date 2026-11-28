@@ -20,7 +20,7 @@ def no_commit_of_its_own(s, t, wt, where=None):
     if not wt and where and os.path.realpath(where) != os.path.realpath(s.loc["folder"]):
         return False
     if wt:
-        dirty = commands.git(wt, "status", "--porcelain", "--untracked-files=no")[1]
+        dirty = commands.git(wt, "status", "--porcelain")[1]  # its own worktree: a new file in it is its work too
         return bool(t.get("start")) and not dirty and commands.in_base(s, t)
     return bool(t.get("folder_start")) and commands.unchanged_folder(s, t)
 
@@ -48,7 +48,7 @@ def round_on(s, t, wt, args, where=None):
     if getattr(args, "commit", None) and not given:
         return None  # a commit named on purpose: as before
     got = artifact(s, t, given)
-    return {"artifact": got} if got else {}
+    return {"no_commit": True, **({"artifact": got} if got else {})}
 
 
 def words(on):

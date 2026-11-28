@@ -233,7 +233,7 @@ def main():
     if argv[:1] == ["--version"]:
         print(VERSION)
         return 0
-    return run(parser(), argv)
+    return dispatch(parser(), argv)
 
 
 def parser():
@@ -696,7 +696,7 @@ def parser():
     return p
 
 
-def run(p, argv):
+def dispatch(p, argv):
     args = p.parse_args(argv)
     if not getattr(args, "fn", None):
         p.print_help()
