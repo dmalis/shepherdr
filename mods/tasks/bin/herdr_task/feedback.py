@@ -610,6 +610,9 @@ def cmd_feedback(args):
         return say(args, {"key": key, "sent": False, "why": "off"},
                    "Feedback offers are off in Settings: nothing sent, nothing to offer. Carry on." if not args.file else
                    "Feedback offers are off in Settings: nothing filed.")
+    # where a report came from (#428): when, the machine's role, the version and commits it ran on; read before the lock
+    from .triage_stale import provenance
+    prov = provenance(d) if line and not args.key and not args.no and not args.dry_run else {}
     with problems() as ps:
         key = args.key or find(ps, line)
         p = ps.get(key) if isinstance(ps.get(key), dict) else None
@@ -626,12 +629,12 @@ def cmd_feedback(args):
             if args.line and not args.key:  # a report: kept first, whatever happens next
                 p = add_report(ps, key, {"at": now(), "space": space, "machine": d.get("here") or socket.gethostname(),
                                          "from": person_from(args) if getattr(args, "person", False) else from_of(k, labels, assistant), "line": line,
-                                         "details": trim(args.details) if args.details else None},
+                                         "details": trim(args.details) if args.details else None, **prov},
                                one_line(args.fix) if getattr(args, "fix", None) else None, getattr(args, "kind", None))
             answer, news = offer_or_tell(args, ps, key, p, line, k, addr, labels, assistant, space)
         elif not p and line and not args.dry_run and feedback_on(space, d):  # --file of one nobody reported: kept first
             add_report(ps, key, {"at": now(), "space": space, "machine": d.get("here") or socket.gethostname(),
-                                 "from": from_of(k, labels, assistant), "line": line})
+                                 "from": from_of(k, labels, assistant), "line": line, **prov})
     if not args.file:
         # Saved first (the lock's end wrote it), then told: a report is never lost to a send that failed.
         if news:

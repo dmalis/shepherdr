@@ -66,15 +66,36 @@ flow. It is written for any repo; Shepherdr's own is the first.
 Unchanged: `herdr-task feedback "<line>" --details … --fix … --kind …`, saved at once. People also write issues on
 GitHub. The repo's issue forms (Bug, Idea) set `needs-triage` and the kind.
 
+Each report keeps where it came from (#428, `triage_stale.provenance`): when it was made, the machine's role
+(`serving` or `linked`, never its name), the installed Shepherdr's version and build commit, and, when the reporter
+works in a checkout of the repo findings go to, the commit its branch is based on (its merge base with main). Another
+machine's reports come in with their times and these fields only, never their spaces or words.
+
 ### 2. File
 
 `herdr-task triage publish` is a script, not an agent. It runs on the serving machine's service tick, at most every 10
 minutes, while something waits. Once Triage is on for a repo, it is that repo's only publisher
 ([Turning it on](#turning-it-on)).
 
-- **What it posts:** the line as the title, plus the report's goal, what happened, expected, suggested fix and the
-  Shepherdr version. Never a log, space, machine, task title or key, or anything from settings. Labels:
-  `needs-triage` and the kind (`bug` for bug, confusing, workaround and miss; `enhancement` for manual).
+- **What it posts:** the line as the title, plus the report's goal, what happened, expected, suggested fix and when
+  and on what it was reported, in plain words: "Reported 2026-11-24 to 2026-11-25, 7 times, on Shepherdr 3.2.22,
+  built from main as of 2026-11-23, on a linked machine (the last one's)." A commit is named by its day, never its
+  hash (the privacy check can't tell a hash from a name). Never a log, space, machine, task title or key, or anything
+  from settings. Labels: `needs-triage` and the kind (`bug` for bug, confusing, workaround and miss; `enhancement`
+  for manual).
+- **Not a stale report** (#428, `triage_stale.py`): before a draft posts, each pass fetches origin's main (only that
+  remote-tracking ref moves; never a prompt) and checks the finding's reports against it: a commit main has and every
+  report's code lacked (after the older of its build and its base, else after its version's release tag, else after
+  its time when an older record kept none) whose subject shares at least three of the title's telling words (and a
+  quarter of them), or that touched a file the finding names and shares two. A local finding counts the reports of
+  other machines' copies it joined. Such a finding waits as "may be fixed already · <commit>": no post and no card,
+  kept in Triage's record (`maybe_fixed`) and listed in the digest (its title only when it passes the privacy check).
+  One report from code that already has that commit keeps it live, and it posts as before. The person's own yes on its
+  card, for its exact text, still posts it. Upstream's commits count too: they reach main through the sync's merge.
+- **The sweep** (`herdr-task triage stale`, read only): the repo's open issues filed from findings whose every report
+  predates a likely fix on main, with the commit and why (it names the issue with "Fix #n" or "Part of #n", or the
+  rules above). A copy's times come from the other machine's list, else the copy's own; an issue with reports that kept
+  no time says so. It posts, labels and closes nothing; the person or the Assistant acts on the list.
 - **When it posts by itself:** only when every field of the draft (title, details, fix) came from reports made in the
   repo's space, and the privacy check passes. Each report keeps its space, so a later report from another space that
   changed a field makes the draft wait. So does a field whose source isn't known, as in older records. Every other draft waits for the app's yes on its exact text (the Feedback
@@ -221,6 +242,7 @@ install step, with its health check and rollback.
 - **The weekly digest:** one plain message per repo with Triage on, in its space's chat, on Monday morning
   (`herdr-task triage digest`, fixed words over titles). It covers:
   - what's live, what's being fixed, and what waits, by score;
+  - what may be fixed already and so wasn't filed, with its commit;
   - what's paused, and why;
   - what needs the person: decisions, `blocked` fixes, texts and outside issues waiting for the app's yes, and
     `ready` from anyone but the owner.

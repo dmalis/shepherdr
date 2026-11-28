@@ -1109,6 +1109,10 @@ def digest_text(folder, repo, ctx, at=None):
     done = merged_parts(repo, ctx)
     lines += section("Done? Close it:", [f"{titled(x)}, named by " + ", ".join(f"#{p}" for p in sorted(done[x['number']]))
                                          for x in rows if x["number"] in done and not has(x, "fixing")])
+    from .triage_publish import maybe_fixed  # #428: held back, not filed; a report from code with the fix files it
+    lines += section("May be fixed already, not filed:", [f"{' '.join(str(v.get('line') or 'one finding (its words wait for your check)').split())[:120]} "
+                                                          f"({v.get('short')} {v.get('subject')})"
+                                                          for v in maybe_fixed(repo).values()])
     n_yes = waiting_yes()
     if n_yes:
         needs.append(f"{n_yes} finding{'' if n_yes == 1 else 's'} wait{'s' if n_yes == 1 else ''} for your yes before "
@@ -1244,7 +1248,33 @@ def cmd_triage(args):
     if sub == "digest":
         data, words = digest_cmd(args)
         return say(args, data, words)
-    raise Fail("herdr-task triage set|schedule|view|prepare|files|status|publish|issues|score|act|due|digest")
+    if sub == "stale":
+        rows = stale_cmd(args)
+        day = lambda ms: time.strftime("%Y-%m-%d", time.localtime(ms / 1000))
+        return say(args, rows, "\n".join(
+            f"#{r['number']} {r['title']}\n  reported {day(r['first'])} to {day(r['last'])} ({r['reports']}"
+            f"{' dated of ' + str(r['count']) + ': the rest have no time, check them' if r.get('partial') else ''}); "
+            f"may be fixed already · {r['commit']['short']} {r['commit']['subject']} ({r['commit']['why']}"
+            f"{', live here' if r['commit']['live'] else ', not installed yet'})" for r in rows)
+            or "No open issue's reports all predate a fix on main.")
+    raise Fail("herdr-task triage set|schedule|view|prepare|files|status|publish|issues|score|act|due|digest|stale")
+
+
+def stale_cmd(args):
+    """`triage stale`, read only (#428): the repo's open issues whose every report predates a likely fix on main, with
+    the evidence. It posts, labels and closes nothing: the list is for the person or the Assistant to act on."""
+    from . import feedback as fbm
+    from .triage_stale import sweep
+    folder, repo = where(args)
+    there = None
+    if getattr(args, "there", None):
+        try:
+            with open(args.there) as f:
+                there = json.load(f)
+        except (OSError, ValueError):
+            raise Fail("The other machines' lists can't be read: " + args.there)
+    return sweep(folder, repo, open_issues(repo, ctx_for(folder, repo)), fbm.problems_read(),
+                 record_read().get("copies") or {}, there if isinstance(there, dict) else None)
 
 
 def add_parser(sub):
@@ -1285,4 +1315,6 @@ def add_parser(sub):
     c("due", "the schedule's check: exit 0 when there is work")
     x = c("digest", "Monday's digest")
     x.add_argument("--task", help="the scoring run: the digest ends it in the space's chat")
+    x = c("stale", "read only: open issues whose reports all predate a likely fix on main")
+    x.add_argument("--there", help="another machine's feedback lists, for its reports' times (the service's .triage-there.json)")
     return tr
