@@ -3715,11 +3715,25 @@ class ReviewAsAHelperAgent(unittest.TestCase):
             self.assertNotIn("`hc keys <its name> enter`", words)
             self.assertIn("exactly as the Reviewer line gives it", words)
             self.assertNotIn("< /dev/null", words)
-        self.assertIn("hc wait <its name>", templates.WORKER_MD)
         # #446, #444: a worker that waited with hc wait itself got idle at turn 0 back while its reviewer worked (the
-        # brief's own words win over its Settings line, which named wait-for): the shipped template names wait-for
-        self.assertIn("Wait for it with `herdr-task wait-for <its name> --timeout 600`", worker)
-        self.assertNotIn("`hc wait <its name>", worker)
+        # brief's own words win over its Settings line, which named wait-for): the shipped template, the built-in
+        # words and any template still saying the old words (main's shipped one, an edited one) name wait-for
+        for words in (templates.WORKER_MD, worker):
+            self.assertIn("Wait for it with `herdr-task wait-for <its name> --timeout 600`", words)
+            self.assertNotIn("`hc wait <its name>", words)
+        self.assertIn(templates.WAIT_OLD, templates.WORKER_MD_BEFORE_WAITFOR)
+        old_shipped = worker.replace(templates.WAIT_RULE, templates.WAIT_OLD)
+        self.assertNotEqual(old_shipped, worker)
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(templates, "TEMPLATES", d):
+            self.assertEqual(templates.instructions("worker"), templates.WORKER_MD.strip())  # none yet: the built-in
+            for body, want in ((old_shipped, worker), (templates.WORKER_MD_BEFORE_WAITFOR, templates.WORKER_MD),
+                               ("My own words.\n" + old_shipped, "My own words.\n" + worker)):
+                with open(os.path.join(d, "worker.md"), "w") as f:
+                    f.write(templates.TEMPLATE_HEADS["worker"] + body)
+                self.assertEqual(templates.instructions("worker"), want.strip())
+                with open(os.path.join(d, "worker.md")) as f:
+                    self.assertNotIn("`hc wait <its name>", f.read())  # written back: hc templates shows the same
         self.assertIn(templates.WORKER_MD_BEFORE_STARTUP, templates.OLD_WORKERS)
         self.assertIn(templates.WORKER_MD_BEFORE_SUBAGENTS, templates.OLD_WORKERS)
         self.assertIn(templates.WORKER_MD_BEFORE_COMMAND, templates.OLD_WORKERS)
