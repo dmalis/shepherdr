@@ -156,3 +156,7 @@ Herdr's news to an Assistant: `waiting` for an inferred wait (with its reason an
 - **Until answered:** it clears when the person writes, not when the chat is read, as GitHub keeps a review request until you act on it.
 - **Idle** (`spaceIdle`): a space with nothing running and tasks Up next of its own shows "Idle · N" in grey on its row ("idle, N tasks up next" to a screen reader), only while it has no red count. Never counted, never pushed.
 - Left for later: open work outside tasks (a repo's GitHub issues) doesn't make a space idle; Shepherdr starting work within its remit on its own.
+
+## The engine's stops (fork/specs/never-stalls.md)
+
+With the engine switch at `next` (`everywhere.engine`; fork/REVERT.md goes back), stops beyond a task's own waits are a second source beside the wait record: L1's stop record (`task["stops"]`, `.engine/stops.json`), with its own ids, projected as `stop:<id>` actions by the same owner rules above (quiet while Shepherdr owns it, red when the person owns it and its deadline passed). The wait record, its kinds, ids, generations and hand-up stay exactly as built in 6a and 6b, and a wait, prompt, hand-up or review action for the same task always wins over a stop. Under `classic` nothing here changes.
