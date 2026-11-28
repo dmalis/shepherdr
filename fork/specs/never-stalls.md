@@ -752,9 +752,9 @@ number:
 - **13:** reminders end with `ready --told`.
 - **14 and 15** are checked before anything is built on them.
 - **Reviewer notices and provider refusals** (Nothing that risks a ban).
-  - **Fixed for classic already** by "No CLI switch after quota" (#434). The reviewer error notice no longer sends a
-    worker to the other CLI after a quota, rate-limit, sign-in or unplaced error, and tells it to ask the person
-    instead. Next builds on that and adds only the rest below.
+  - **Being fixed for classic** by its own task, "No CLI switch after quota" (#434, not yet on this branch). After it,
+    the reviewer error notice no longer sends a worker to the other CLI after a quota, rate-limit, sign-in or
+    unplaced error, and tells it to ask the person instead. Next builds on that and adds only the rest below.
   - **Under next, a retry needs positive evidence of a local failure.** Either advice ("start it once more", or
     the other CLI) is offered only then: the CLI not installed, or its process exiting with a local error the code
     recognises (a crash, a missing file). "The prompt is too large" counts only when the evidence is local, such as
@@ -1286,4 +1286,70 @@ added **"The rules every layer follows" (R1 to R7)**, each closing a class, and 
 
 ### Round 7
 
-(pending)
+Round 7 judged the rules R1 to R7: 3 blockers and 8 majors, NOT CONVERGED.
+
+**Resolved in design:** removal by marks, R5's guard (with PR 4 to pin Accept's lock scope), the churn method, and
+the Ready-PR comment's recipient policy.
+
+**Still open,** each in a part that *acts*:
+
+- **R2 has a fourth state it doesn't name.** A machine can die after its reservation and before it dispatches, so
+  the operation never ran. That needs per-state evidence: reserved, authorized, proven unsent, outcome unknown.
+  Terminal names aren't a strong enough key either.
+- **A flip can report settled while a PR's classic continuation is still owed** by its source store.
+- **R1 assumes a receipt the delivery boundary doesn't give.** `hc send` and a launch report no acceptance, so
+  uncertain deliveries need an owner of their own.
+- **The sync's recovery can lift the install fence while a sent merge request may still land.** The "revert it"
+  remedy doesn't clear a guard keyed on ancestry.
+- **Some red cases still rest on failed attempts**, not on a proven human-only remedy: two failed `--ensure`, a
+  failing hook or check, the post-flip fresh round.
+- **A sync run that dies between tries** has no resume owner.
+- **R6 needs each operation's scope pinned** (members, wait generations, the head) before its first change.
+- **R4's diagnosis can't reach the Assistant** while the stuck holder blocks the tick that delivers news.
+- **R7 can duplicate classic's own no-Assistant card,** or fire while classic is reviving the Assistant.
+- **Push replay across a flip** has two dispatchers and no durable replay limit.
+- **Blank and frozen reviewers** are still ended on weak evidence.
+
+## Where the rounds stand (for the person)
+
+**The trend, by round:**
+
+| Round | Blockers | Majors | Where |
+|---|---|---|---|
+| 1 | 5 | 12 | The first draft, which patched classic |
+| 2 | 5 | 10 | The first engine draft |
+| 3 | 1 | 13 | Everywhere, all partial |
+| 4 | 1 | 10 | Mostly the acting parts |
+| 5 | 2 | 9 | The acting parts and delivery |
+| 6 | 2 | 9 | The acting parts and delivery |
+| 7 | 3 | 8 | The acting parts and delivery |
+
+**What the numbers say.** Since round 4 every blocker has been in a part that **acts**:
+
+- retrying and opening the first PR;
+- start recovery;
+- the sync's automatic re-merge;
+- replaying pushes;
+- moving messages across a flip.
+
+Each of these needs exactly-once behaviour across machines, crashes and flips. Each round closes one corner and
+finds the next.
+
+The parts that only **observe and show** have had no blocker since round 3:
+
+- the stop records (L1), in shadow, and their quiet or red projection (L5);
+- the lanes and their diagnosis (L4), without the stuck-holder page;
+- the alerts with typed route results (L6), without replay across a flip;
+- the trust card naming who asks, and the grouped card;
+- the prompt rules and their lint (L7);
+- the fresh check before a send (L2), which only withholds and never resends.
+
+**The recommendation:** build the observing parts first, behind the switch as specified, and keep every acting
+part in shadow.
+
+- **What the person gets:** every stall becomes visible, quietly or as a red item that opens the one thing to do,
+  with nothing new acting on their work.
+- **The acting parts come later, one at a time.** Each gets its own spec and Codex rounds, starting from its shadow
+  records, so its design is judged on real data, not edge cases on paper.
+- **The cost:** the stalls that only an acting part fixes stay visible but are fixed by hand until then. That is the
+  first PR held by GitHub's limit, a start that failed, and the sync starved by a busy main.
