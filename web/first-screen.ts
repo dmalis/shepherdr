@@ -151,7 +151,7 @@ export function explain(r: Report, map: BuildMap | null, base: Base | null, top 
   if (!g.length) return [`nothing grew since web/first-screen.base.json (${kB(base.br)})`]
   const out = [`what grew since web/first-screen.base.json was saved at ${kB(base.br)}:`]
   for (const x of g) {
-    out.push(`  +${kB(x.now - x.was).padStart(8)}  ${short(x.id)}  ${x.was ? `${kB(x.was)} → ${kB(x.now)}` : 'new in the first screen'}, in ${x.chunk}`)
+    out.push(`  ${`+${kB(x.now - x.was)}`.padStart(9)}  ${short(x.id)}  ${x.was ? `${kB(x.was)} → ${kB(x.now)}` : 'new in the first screen'}, in ${x.chunk}`)
     if (x.via.length > 1) out.push(`              brought in by ${x.via.slice(1, -1).map(short).join(' → ') || 'the page'}`)
     if (x.later.length) out.push(`              also imported by a part that comes later (${x.later.slice(0, 2).map(short).join(', ')}${x.later.length > 2 ? ', …' : ''}): the whole file comes with the first screen, so move what only that part needs into a file of its own`)
     else if (x.lazy) out.push('              also fetched with import() somewhere, which saves nothing while a static import holds it here')
@@ -183,7 +183,7 @@ if (import.meta.main) {
   const r = firstScreen(dist)
   const map = readMap(dist)
   for (const c of r.chunks) console.log(`${c.file.padEnd(48)} ${kB(c.raw).padStart(9)}  br ${kB(c.br).padStart(9)}  gzip ${kB(c.gz).padStart(9)}`)
-  console.log(`first screen: ${r.chunks.length} scripts, ${kB(r.raw)}, sent as ${kB(r.br)} (brotli), ${kB(r.gz)} (gzip); budget ${kB(BUDGET)}, ${kB(BUDGET - r.br)} left`)
+  console.log(`first screen: ${r.chunks.length} scripts, ${kB(r.raw)}, sent as ${kB(r.br)} (brotli), ${kB(r.gz)} (gzip); budget ${kB(BUDGET)}, ${r.br > BUDGET ? `${kB(r.br - BUDGET)} over` : `${kB(BUDGET - r.br)} left`}`)
   if (save) {
     if (!map) (console.error('no map of the chunks in this build: build it first (bun run build)'), process.exit(1))
     writeFileSync(basePath, baseText(r, map))

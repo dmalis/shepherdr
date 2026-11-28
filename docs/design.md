@@ -503,9 +503,9 @@ with a phone profile (4× slower CPU, 1.6 Mbps and 150 ms) unless they say other
   every chunk it imports, as sent with brotli, and fails above the 250 kB budget. It counts each chunk with its
   hashed file names evened out, so every checkout of a commit counts the same (a shallow clone builds a different
   changelog, whose name's hash then changes the bytes of the chunk that names it). A failure names the module that
-  grew, its chunk and the imports that bring it in, against `web/first-screen.base.json` (saved by the check's save option after
-  making room), and says when a part that comes later shares that file: Rollup brings a shared file in whole, so
-  what only the later part says goes in a file of its own. Under 5 kB left, a passing check says the same.
+  grew, its chunk and the imports that bring it in, against `web/first-screen.base.json` (the check's save option
+  writes it after making room), and says when a part that comes later shares that file: Rollup brings a shared file
+  in whole, so what only the later part says goes in a file of its own. Under 5 kB left, a passing check says the same.
 - **Nothing waits in line at the start:** `api/me` and the live link go out at once, and the plugins come in side by
   side (`web/src/boot.ts`).
 - **Features you open** load when opened: the terminal and xterm with its stylesheet, Settings, the agent, machine
