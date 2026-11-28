@@ -122,8 +122,13 @@ export function dayOf(seed: RadarDemo | undefined): RadarDemo | null {
   if (s.seed !== seed && !s.day) { s.seed = seed; s.day = structuredClone(seed) }
   return s.day
 }
-/** the new install's projects: the ones not set up in the day as it came, fixed, so setting one up keeps it there */
-export const freshIds = (d: RadarDemo) => new Set((s.seed ?? d).projects.filter((p) => p.level === 'none').map((p) => p.id))
+/** the new install's projects: the ones not set up in the day as it came, fixed, so setting one up keeps it there; and
+ *  the ones set up since in a space that had none (they are new to this install too) */
+export function freshIds(d: RadarDemo) {
+  const seed = s.seed ?? d
+  const was = new Set(seed.projects.map((p) => p.id))
+  return new Set([...seed.projects.filter((p) => p.level === 'none'), ...d.projects.filter((p) => !was.has(p.id))].map((p) => p.id))
+}
 /** the day the prototype shows: the whole day, or the new install's (the projects not set up, and what they found) */
 export function shownDay(d: RadarDemo | null, v: Pick<View, 'fresh'>): RadarDemo | null {
   if (!d || !v.fresh) return d

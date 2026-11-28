@@ -7,10 +7,9 @@ const run = () => {
   try {
     const q = new URLSearchParams(location.search).get('case')
     if (q) sessionStorage.setItem('demo-case', q)
-    else {
-      const kept = sessionStorage.getItem('demo-case')
-      if (kept && /^\w+$/.test(kept)) document.cookie = `demo-case=${kept}; Path=/; SameSite=Lax`
-    }
+    // the cookie from the address too: a start page the server set none for (/shepherdr?case=radar) still opens the case
+    const kept = q ?? sessionStorage.getItem('demo-case')
+    if (kept && /^\w+$/.test(kept)) document.cookie = `demo-case=${kept}; Path=/; SameSite=Lax`
   } catch {}
 }
 

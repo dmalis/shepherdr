@@ -294,6 +294,9 @@ function Strip({ p, c }: { p: RadarProject; c: Ctx }) {
     <div className={cx('rd-strip', !!p.paused && 'paused')}>
       <span className="rd-sw"><b>{p.name}</b> {words}</span>
       {p.level !== 'none' && (
+        <span className="rd-tools">
+        {/* its loop settings: how far Radar goes here, the same form it was set up with */}
+        <Btn small onClick={() => openSetup(p)}><I n="gear" />Loop settings</Btn>
         <Btn small onClick={() => {
           if (!p.paused) {
             editProject(p.id, { paused: c.now })
@@ -307,6 +310,7 @@ function Strip({ p, c }: { p: RadarProject; c: Ctx }) {
           <I n={p.paused ? 'play' : 'pause'} />
           {p.paused ? 'Resume' : 'Pause'}
         </Btn>
+        </span>
       )}
     </div>
   )
@@ -561,12 +565,16 @@ function NoProject({ p }: { p: RadarProject }) {
   return <Empty title={`Radar isn’t set up for ${p.name}`} act={{ label: 'Set it up', run: () => openSetup(p, true) }}>It reads what this space’s agents find{p.repo ? ' and its issues' : ''}. Everything shows every project’s Radar.</Empty>
 }
 
+/** set a project up, or (one watched already: its strip's Loop settings) change how far Radar goes there, the same form */
 function openSetup(p: RadarProject, isNew = false) {
+  const was = p.level === 'none' ? null : p.level
+  const head = was ? `Radar in ${p.name}` : `Watch ${p.name}`
   openForm(({ close }) => {
-    const [lv, setLv] = useState<'watch' | 'score'>('watch')
+    const [lv, setLv] = useState<'watch' | 'score' | 'fix'>(was ?? 'watch')
+    const cap = p.fixes?.cap ?? 1
     return (
       <div className="rd-form">
-        <h2>Watch {p.name}</h2>
+        <h2>{head}</h2>
         <dl className="rd-dl">
           <dt>Folder</dt><dd>{p.folder} on {p.machine}</dd>
           <dt>Issues from</dt><dd>{p.repo ? `${p.repo}, from the folder’s GitHub remote` : 'None: the folder has no GitHub remote'}</dd>
@@ -575,23 +583,32 @@ function openSetup(p: RadarProject, isNew = false) {
           <legend>How far Radar goes</legend>
           <label><input type="radio" name="rd-lv" checked={lv === 'watch'} onChange={() => setLv('watch')} /><span><b>Watch</b><small>Reads {p.repo ? 'issues and ' : ''}what its agents find. Posts nothing, starts nothing.</small></span></label>
           {p.repo && <label><input type="radio" name="rd-lv" checked={lv === 'score'} onChange={() => setLv('score')} /><span><b>Watch and score</b><small>Also scores each issue from 1 to 5 and labels it on GitHub.</small></span></label>}
+          {/* starting fixes is the later choice: offered once it is watched */}
+          {was && p.repo && <label><input type="radio" name="rd-lv" checked={lv === 'fix'} onChange={() => setLv('fix')} /><span><b>Watch, score and fix</b><small>Also starts a fix on its own, up to {cap} a day. You review and merge each one.</small></span></label>}
         </fieldset>
         <div className="rd-opt"><span><b>Errors</b><small>Connect an error tracker later, with a read-only key of your own.</small></span></div>
-        <p className="rd-q">Starting fixes on its own is a separate choice, later, one a day to begin with.</p>
+        {!was && <p className="rd-q">Starting fixes on its own is a separate choice, later, one a day to begin with.</p>}
         <div className="acts">
           <Btn onClick={close}>Cancel</Btn>
-          <Btn kind="pri" onClick={() => {
+          {was && (
+            <Btn kind="pri" onClick={() => {
+              editProject(p.id, { level: lv, ...(lv === 'fix' && !p.fixes ? { fixes: { used: 0, cap: 1 } } : {}) })
+              close()
+              notice(lv === 'fix' ? `${p.name} starts fixes, up to ${p.fixes?.cap ?? 1} a day` : `${levelWords({ ...p, level: lv, paused: undefined })} ${p.name}`, { tone: 'ok' })
+            }}>Save</Btn>
+          )}
+          {!was && <Btn kind="pri" onClick={() => {
             const set: Partial<RadarProject> = { level: lv, next: '15:00', sources: [{ name: 'Agents', ok: true, words: 'Agents’ findings, read just now' }, ...(p.repo ? [{ name: 'GitHub', ok: true, words: 'Issues, read just now' }] : [])] }
             if (isNew) addProject({ ...p, ...set })
             else editProject(p.id, set)
             focusProject(p, { ...listTab(), item: null })
             close()
             notice(`Watching ${p.name}`, { tone: 'ok' })
-          }}>Start watching</Btn>
+          }}>Start watching</Btn>}
         </div>
       </div>
     )
-  }, { label: `Watch ${p.name}` })
+  }, { label: head })
 }
 
 function openJot(c: Ctx) {

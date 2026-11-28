@@ -162,8 +162,9 @@ export interface Registry {
   drawer: { when: (ui: UI, thread: Thread) => boolean; View: FC<{ thread: Thread }> }[]
   /** the list's brand row, before Search */
   sideHead: FC[]
-  /** takes the whole middle column (an artifact expanded to the middle) */
-  middle: { when: (ui: UI) => boolean; View: FC }[]
+  /** takes the whole middle column (an artifact expanded to the middle); `follows`: a page scoped to the selected space
+   *  (Radar) stays open when another space is picked, showing that one, as the Files pane does */
+  middle: { when: (ui: UI) => boolean; View: FC; follows?: boolean }[]
   /** whole-screen layers */
   overlays: FC[]
   /** thin lines at the very top (the link is gone) */
@@ -985,7 +986,8 @@ export function go(place: string) {
     // any space's chat in the middle: a maximized task gives it back
     max: null,
     artWide: false,
-    page: null,
+    // a page that follows the space stays, now on the new one (Radar); any other gives the middle back to the chat
+    page: ui.page && registry.middle.some((m) => m.follows && m.when(ui)) ? ui.page : null,
     search: false,
     jump: null,
     chatLink: null,

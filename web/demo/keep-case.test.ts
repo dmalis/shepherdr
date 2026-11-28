@@ -24,7 +24,9 @@ function load(address: string, tab: Map<string, string>, cookie: string) {
 test('a reload keeps the case the tab was opened with; a new tab without one is the normal day', () => {
   const tab = new Map<string, string>()
   // opened with ?case=radar: the server set the cookie, the tab keeps the case
-  expect(load('http://127.0.0.1:7799/?case=radar', tab, 'demo-case=radar')).toBe('demo-case=radar')
+  expect(load('http://127.0.0.1:7799/?case=radar', tab, 'demo-case=radar')).toBe('demo-case=radar; Path=/; SameSite=Lax')
+  // a start page the server set no case for (/shepherdr?case=radar): the address still opens it
+  expect(load('http://127.0.0.1:7799/shepherdr?case=radar', new Map(), 'demo-case=normal')).toBe('demo-case=radar; Path=/; SameSite=Lax')
   // the app rewrote the address; a plain reload's start page set the cookie back to normal: the tab puts its case back
   expect(load('http://127.0.0.1:7799/?place=p%3Amac-mini%3Ashop&page=radar', tab, 'demo-case=normal')).toBe('demo-case=radar; Path=/; SameSite=Lax')
   // a new tab, opened without a case: the normal day

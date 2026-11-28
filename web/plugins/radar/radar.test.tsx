@@ -11,9 +11,9 @@ import type { Snapshot } from '@shared/types.ts'
 import { projectAttention } from '@shared/attention.ts'
 import { snapshot } from '../../demo/data.ts'
 import { RADAR_SHEPHERDR, radarCard } from '../../demo/radar.ts'
-import { setUI } from '@client/kernel.ts'
+import { getState, go, registry, setUI } from '@client/kernel.ts'
 import { needsCount } from '@shared/view.ts'
-import { askCards, at, clock, dayOf, editProject, inScope, itemsAt, reset, resume, rowCount, setView, shownDay, useRadar, waiting, type RadarDemo } from './model.ts'
+import { addProject, askCards, at, clock, dayOf, editProject, inScope, itemsAt, reset, resume, rowCount, setView, shownDay, useRadar, waiting, type RadarDemo } from './model.ts'
 import { liveOf, RadarRow, radarNeeds, scopeHere, scopeName } from './row.tsx'
 import { APPROVED, queue, stateWords } from './say.ts'
 import { dayGroup, events, recap, weeks } from './timeline.ts'
@@ -456,4 +456,42 @@ test('switching spaces closes an open item: it belonged to the space it was open
   expect(page).toContain('item: stored.at === at ? stored.item : null')
   // the row opens Radar in the space it is in
   expect(readFileSync(join(import.meta.dir, 'row.tsx'), 'utf8')).toContain('setView({ item: null, at: getState().ui.at, ...at })')
+})
+
+test('picking another space keeps Radar open on that space, as the Files pane stays; any other page closes', () => {
+  const at = (id: string) => `p:mac-mini:${id}`
+  // the shell's seam: a middle page that says it follows the space (client.tsx passes follows: true)
+  expect(readFileSync(join(import.meta.dir, 'client.tsx'), 'utf8')).toContain('View: () => <RadarPage />, follows: true')
+  const mine = { when: (ui: { page?: string | null }) => ui.page === 'radar', View: () => null, follows: true }
+  registry.middle.push(mine)
+  try {
+    setUI({ at: at('shepherdr'), page: 'radar' })
+    go(at('shop'))
+    expect(getState().ui).toMatchObject({ at: at('shop'), page: 'radar' })
+    // a page that doesn't follow (Feedback's) gives the middle back to the chat, as before
+    setUI({ page: 'feedback' })
+    go(at('shepherdr'))
+    expect(getState().ui.page).toBeNull()
+  } finally {
+    registry.middle.splice(registry.middle.indexOf(mine), 1)
+    setUI({ page: null })
+  }
+})
+
+test('setting a space up in the new-install fixture keeps it there; a watched project opens its loop settings', () => {
+  const s = day()
+  dayOf(radarOf(s))
+  reset()
+  addProject({ id: 'sp:p:mac-mini:notes', name: 'notes', repo: null, folder: '~/notes', machine: 'mac-mini', level: 'watch', sources: [], space: 'p:mac-mini:notes' })
+  const fresh = shownDay(dayOf(radarOf(s)), { fresh: true })!
+  expect(fresh.projects.map((p) => p.id)).toContain('sp:p:mac-mini:notes')
+  // what was set up in the day as it came stays out of the new install
+  expect(fresh.projects.map((p) => p.id)).not.toContain('shop')
+  reset()
+  expect(dayOf(radarOf(s))!.projects.some((p) => p.id === 'sp:p:mac-mini:notes')).toBe(false)
+  // the strip's Loop settings opens the same form; starting fixes is offered once it is watched
+  const page = readFileSync(join(import.meta.dir, 'page.tsx'), 'utf8')
+  expect(page).toContain('<Btn small onClick={() => openSetup(p)}><I n="gear" />Loop settings</Btn>')
+  expect(page).toContain(`{was && p.repo && <label><input type="radio" name="rd-lv" checked={lv === 'fix'}`)
+  expect(page).toContain(`useState<'watch' | 'score' | 'fix'>(was ?? 'watch')`)
 })
