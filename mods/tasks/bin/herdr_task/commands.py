@@ -1724,7 +1724,7 @@ def move_into(t, loc, old_ref, old_prefix):
     with Store(loc) as d:
         n = d.new(t["title"], t.get("prompt") or "", "worktree" if d.loc["kind"] == "repo" and t.get("mode") == "worktree" and worktrees_on(d) else "here")
         for k, v in t.items():
-            if k not in ("id", "mode", "after", "after_ext", "base", "base_set", "base_by", "branch", "pr", "agents", "created", "title", "prompt"):
+            if k not in ("id", "mode", "after", "after_ext", "base", "base_set", "base_by", "branch", "branch_set", "pr", "agents", "created", "title", "prompt"):
                 n[k] = v
         ext = [dict(x) for x in t.get("after_ext") or [] if not (not x.get("machine") and x.get("prefix") == d.prefix)]
         ext += [{"ref": f"{old_prefix}-{i}", "machine": None, "prefix": old_prefix, "id": i, "state": "todo", "checked": 0} for i in t.get("after") or []]

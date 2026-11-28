@@ -2451,6 +2451,113 @@ class NewWorktrees(unittest.TestCase):
         self.write_settings({"everywhere": {"tasks": {"branch": "feat/x"}}})
         self.assertEqual(self.new_worktree(self.task("Fix login"))[0]["branch"], "task/fix-login")
 
+    def runs_so_far(self, title, n):
+        """A schedule that ran n times: its done runs keep their branch names on their records (task/<slug>,
+        -2, -3, ...), as the task list does."""
+        slug = "task/" + title.lower().replace(" ", "-")
+        for i in range(1, n + 1):
+            self.task(title, state="done", branch=slug if i == 1 else f"{slug}-{i}")
+        return slug
+
+    def test_a_run_after_the_hundredth_gets_a_free_branch(self):
+        """GitHub #378, #402: after 100 runs every suffix up to -100 was on a record, and the picker stopped there and
+        handed out -100 again, though the previous run still had it checked out: git refused and the run never
+        started. The next free name is found, however many runs came before."""
+        slug = self.runs_so_far("Install each merge", 99)
+        prev, prev_path = self.new_worktree(self.task("Install each merge"))
+        self.assertEqual(prev["branch"], f"{slug}-100")
+        prev["state"] = "done"  # done, its worktree still there
+        t, path = self.new_worktree(self.task("Install each merge"))
+        self.assertEqual(t["branch"], f"{slug}-101")
+        self.assertEqual(self.git(path, "rev-parse", "--abbrev-ref", "HEAD"), f"{slug}-101")
+        self.assertEqual(self.git(prev_path, "rev-parse", "--abbrev-ref", "HEAD"), f"{slug}-100")  # the old one as it was
+        t["state"] = "done"
+        self.assertEqual(self.new_worktree(self.task("Install each merge"))[0]["branch"], f"{slug}-102")
+
+    def test_a_run_never_lands_on_an_old_runs_branch(self):
+        """#402: the previous run's worktree gone but its branch still here: the next run starts on a new branch from
+        the base, never on the old run's commits."""
+        slug = self.runs_so_far("Install each merge", 99)
+        old = self.commit(self.main, "old run's own work")
+        self.git(self.main, "branch", f"{slug}-100")  # only a local branch, no task has it
+        self.git(self.main, "reset", "-q", "--hard", "HEAD~1")
+        self.git(self.other, "push", "-q", "origin", f"HEAD:refs/heads/{slug}-101")  # one only on the remote
+        t, path = self.new_worktree(self.task("Install each merge"))
+        self.assertEqual(t["branch"], f"{slug}-102")
+        self.assertNotEqual(self.git(path, "rev-parse", "HEAD"), old)
+        self.assertEqual(self.git(path, "rev-parse", "HEAD"), self.git(self.main, "rev-parse", "origin/main"))
+
+    def test_a_failed_run_started_again_gets_a_free_branch(self):
+        """#378: a run the capped picker gave the held -100 failed with it saved; starting it again (the person, or
+        Run now) picks a free name instead of failing the same way."""
+        slug = self.runs_so_far("Install each merge", 99)
+        prev, prev_path = self.new_worktree(self.task("Install each merge"))
+        prev["state"] = "done"
+        failed = self.task("Install each merge", branch=f"{slug}-100", attention="Couldn't start: already used by worktree")
+        _, path = self.new_worktree(failed)
+        self.assertEqual(failed["branch"], f"{slug}-101")
+        self.assertEqual(self.git(path, "rev-parse", "--abbrev-ref", "HEAD"), f"{slug}-101")
+        self.assertEqual(self.git(prev_path, "rev-parse", "--abbrev-ref", "HEAD"), f"{slug}-100")
+
+    def test_a_chosen_branch_is_kept_though_a_done_task_had_it(self):
+        """A started task pointed at an existing branch a done task once had (#1443's adopt) keeps that branch: only a
+        picked name is picked again."""
+        self.git(self.main, "branch", "feature/login")
+        self.task("Old login work", state="done", branch="feature/login")
+        t = self.task("Login", state="running", mode="here")
+        self.launch.set_branch(self.store, t, "feature/login")
+        self.assertEqual((t["branch"], self.git(t["worktree"], "rev-parse", "--abbrev-ref", "HEAD")),
+                         ("feature/login", "feature/login"))
+
+    def test_two_merges_close_together_start_two_runs(self):
+        """#402: two merges in one pass fire the schedule twice while the first run's worktree is new: both runs start,
+        each on its own branch."""
+        from herdr_task import automations
+        self.runs_so_far("Install each merge", 99)
+        self.store.new = lambda title, prompt, mode: self.task(title, prompt=prompt, mode=mode)
+        self.store.data["automations"] = [{"id": 1, "title": "Install each merge", "prompt": "Install it",
+                                            "space": "sp1", "mode": "worktree"}]
+        a = self.store.data["automations"][0]
+
+        def begin(s, t, argv, space, parent=None):
+            self.launch.folder_for(s, t)  # what the real begin does before its agent starts
+            t["state"] = "running"
+        for name, value in (("worker_argv", lambda s, t, space: ["claude"]), ("queue_reason", lambda s, t: None),
+                            ("begin", begin), ("check_automatic_agent", lambda argv: None)):
+            p = __import__("unittest").mock.patch.object(automations, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+        runs = [automations.fire(self.store, a, "merge:1"), automations.fire(self.store, a, "merge:2")]
+        self.assertEqual([r.get("error") for r in a["runs"]], [None, None])
+        self.assertEqual([(t["state"], t["branch"]) for t in runs],
+                         [("running", "task/install-each-merge-100"), ("running", "task/install-each-merge-101")])
+
+    def test_picking_a_name_asks_the_remote_once(self):
+        """A run after many: one question to the remote for every name it might take, not one per name tried (a
+        hundred network calls before a run could start)."""
+        from unittest import mock
+        self.runs_so_far("Install each merge", 120)
+        self.git(self.other, "push", "-q", "origin", "HEAD:refs/heads/task/install-each-merge-121")  # only there
+        real = self.launch.git_quick
+        asked = []
+
+        def counting(cwd, *args, **kw):
+            if args and args[0] == "ls-remote":
+                asked.append(args)
+            return real(cwd, *args, **kw)
+        with mock.patch.object(self.launch, "git_quick", counting):
+            t = self.task("Install each merge")
+            self.assertEqual(self.launch.branch_for(self.store, t), "task/install-each-merge-122")
+        self.assertEqual(len(asked), 1, asked)
+
+    def test_an_unreachable_remote_counts_what_git_last_fetched(self):
+        slug = self.runs_so_far("Install each merge", 4)
+        self.commit(self.other, "on the remote")
+        self.git(self.other, "push", "-q", "origin", f"HEAD:refs/heads/{slug}-5")
+        self.git(self.main, "fetch", "-q", "origin")
+        self.git(self.main, "remote", "set-url", "origin", os.path.join(self.root, "gone.git"))
+        self.assertEqual(self.launch.branch_for(self.store, self.task("Install each merge")), f"{slug}-6")
+
     def test_pattern_problems(self):
         problem = self.settings.branch_pattern_problem
         for ok in ("", "task/{n}-{slug}", "{key}", "users/me/{key}-{slug}", "feat/{slug}"):
