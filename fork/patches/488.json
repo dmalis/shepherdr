@@ -21,7 +21,8 @@
     "fork/REVERT.md",
     "test/test_flow.py",
     "test/stalls-held-words.json",
-    "fork/bin/sync"
+    "fork/bin/sync",
+    "fork/sync/merged.py"
   ],
   "tests": [
     "test/test_stalls.py",

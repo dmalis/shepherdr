@@ -134,15 +134,21 @@ def preflight_only_args(c):
                                                        "another run owns the lease (its owner installs it)")
 
 
+def shown(rec):
+    """A held record as the sync prints it: without its run (dmalis/shepherdr#488), whose folder is a home path; the
+    record keeps it in the state file, where only the app's quiet stall view reads it."""
+    return {k: v for k, v in (rec or {}).items() if k != "run"} if rec else rec
+
+
 def hold(a, p):
     with state.locked(p) as st:
         state.owns_lease(st, a.run, a.folder)
         if a.asked:
             rec = state.ask(st, a.blocker, a.run, a.folder)
-            return {"held": rec}
+            return {"held": shown(rec)}
         if a.answer is not None:
             rec = state.answer(st, a.blocker, a.answer)
-            return {"held": rec}
+            return {"held": shown(rec)}
         if not (a.tag and a.sha and a.kind):
             raise Refused("hold names --tag, --sha and --kind (or --asked, or --answer)", outcome="stop")
         state.set_phase(st, "held")
@@ -156,7 +162,7 @@ def hold(a, p):
         was = r.get("held") or {}
         told = new or (was.get("blocker") == a.blocker and bool(was.get("new")))
         st["run"] = dict(r, held={"blocker": a.blocker, "new": told})
-        return {"held": rec, "new": new}
+        return {"held": shown(rec), "new": new}
 
 
 def hold_args(c):
@@ -179,7 +185,7 @@ def hold_args(c):
 
 def held(a, p):
     with state.locked(p) as st:
-        recs = [dict(h) for h in st.get("held") or []]
+        recs = [shown(h) for h in st.get("held") or []]
     for h in recs:
         h["due"] = state.question_due(h)
     return {"held": recs}
