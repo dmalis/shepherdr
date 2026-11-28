@@ -206,6 +206,19 @@ class Found(tfp.World):
         self.assertEqual((again["made"], again["sent"]), ([], []))
         self.assertEqual(len(self.logged("sends.jsonl")), 1)
 
+    def test_due_counts_what_the_sweep_would_do_and_writes_and_sends_nothing(self):
+        """`due`: the "Install each merge" check's read (dmalis/shepherdr#469): a post waiting is work for a run."""
+        self.assertEqual(self.found("due")["due"], 0)
+        self.filed()
+        self.assertEqual(self.found("due")["due"], 1)
+        self.assertEqual(self.logged("sends.jsonl"), [], "nothing sent")
+        self.assertFalse(os.path.exists(os.path.join(self.root, ".local", "state", "shepherdr-fork", "found.json")),
+                         "nothing written")
+        self.found()
+        self.assertEqual(self.found("due")["due"], 0, "sent: not due until a day has passed untaken")
+        self.flag("triage-files")
+        self.assertEqual(self.found("due")["due"], 0)
+
     def test_when_triage_files_the_repo_the_sweep_and_handoffs_are_off_and_an_unclear_answer_counts_as_on(self):
         self.filed()
         for flag in ("triage-files", "triage-unknown"):

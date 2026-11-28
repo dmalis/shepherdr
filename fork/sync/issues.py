@@ -309,6 +309,12 @@ def link_pr(gh, pr, numbers, scratch):
     return ok
 
 
+def landed_now(landed, n):
+    """The pull requests this install brought that are part of issue n: a device check's own fixes, so the run's
+    words never call them done (fork/sync/walk.py)."""
+    return sorted(pr for pr, new in (landed.get(n) or {}).items() if new)
+
+
 def run(repo, candidate, since, tag, release_tag, gh, dry_run=False, cfg_hostname=None, links_path=None):
     """The whole pass: reads, the plan, the writes. Returns the step's fields."""
     lines, layout = patches.read(repo, candidate)
@@ -365,8 +371,8 @@ def run(repo, candidate, since, tag, release_tag, gh, dry_run=False, cfg_hostnam
            "edits": [{k: v for k, v in e.items() if k not in ("comment", "mark")} | {"comment": bool(e.get("comment"))}
                      for e in edits],
            "written": written, "left": left, "linked": [{k: v for k, v in x.items() if k != "pr_obj"} for x in linked],
-           "unlinked": unlinked, "device_checks": [{"issue": e["number"], "check": e["device"]}
-                                                   for e in edits if e.get("device")],
+           "unlinked": unlinked, "device_checks": [{"issue": e["number"], "check": e["device"], "prs": landed_now(
+                                                    landed, e["number"])} for e in edits if e.get("device")],
            "triage_links": "unreadable" if links is None else len(links), "dry_run": bool(dry_run)}
     if dry_run:
         out["comments"] = {str(e["number"]): e["comment"].split("\n\n")[0] for e in edits if e.get("comment")}

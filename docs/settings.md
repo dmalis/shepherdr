@@ -128,7 +128,7 @@ Shepherdr never writes an agent's own settings files and never types `/compact` 
 
 ## A schedule's check, and one run at a time
 
-Every run of a schedule starts an agent. Two options on `herdr-task auto add` or `auto edit` start fewer:
+Every run of a schedule starts an agent. Three options on `herdr-task auto add` or `auto edit` start fewer:
 
 - **`--check "<command>"`** (`""` takes it away): when the schedule is due, Shepherdr runs the command first, in the
   folder its runs work in, for at most 120 seconds, as systemd's `ExecCondition=` does. Exit 0: there is work, and the
@@ -142,9 +142,13 @@ Every run of a schedule starts an agent. Two options on `herdr-task auto add` or
 - **`--fold`** (`--no-fold` takes it away): one run at a time, as GitHub Actions' `concurrency:`. The first event
   starts a run at once; what sets the schedule off while that run is open (queued or working, waiting on you too) is
   kept, and one run starts when it ends, naming every reason.
+- **`--gap <minutes>`** (`--gap 0` takes it away): at most one run in that many minutes, as a throttle does. The
+  first event after a quiet spell starts a run at once; what sets the schedule off sooner after a run started waits,
+  and one run starts when the gap has passed, naming every reason. A check that found nothing started no run, so it
+  starts no gap.
 
-`auto show` says "checks first" and "one run at a time", and how many reasons wait. Taking either away (`--check ""`,
-`--no-fold`) keeps what waits: the next round starts it as it would without. A reason that comes while a check runs
+`auto show` says "checks first", "one run at a time" and "at most one run every 15 min", and how many reasons wait.
+Taking any away (`--check ""`, `--no-fold`, `--gap 0`) keeps what waits: the next round starts it as it would without. A reason that comes while a check runs
 is checked again after it, unless that check started the run. A one-off takes neither.
 
 ## Triage

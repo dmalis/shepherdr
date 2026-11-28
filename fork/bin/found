@@ -14,6 +14,7 @@ repo's space, once. Each subcommand prints one JSON line and exits 0 only when i
   installed <build>                     after a healthy install: the patch list at that commit (fork/patches/), each
                                         issue's Device check line as its Try it words, told to herdr-task feedback
                                         --installed <build>, so the Feedback page knows what this machine carries
+  due                                   read only: how many handoffs the sweep would make or send now (`due`)
 
 An issue is named owner/name#n, #n or n (our repo's), or by its github.com link. The record, one handoff per issue:
 `~/.local/state/shepherdr-fork/found.json` (private, never in the repo), under a flock, written whole and atomically:
@@ -276,6 +277,24 @@ def sweep_and_send(a):
     return {"made": made, "sent": sent, "pending": waiting}
 
 
+def due(a):
+    """How many handoffs the sweep would make or send now, read only (writes nothing, sends nothing): the "Install
+    each merge" schedule's check starts a run for them when nothing installs (dmalis/shepherdr#469)."""
+    if triage_files():
+        return {"due": 0, "off": "Triage files this repo's findings."}
+    code, out, err = run(["herdr-task", "feedback", "--list", "--all", "--json"])
+    rows = json_of(out) if code == 0 else None
+    if not isinstance(rows, list):
+        raise Refused("herdr-task couldn't list the feedback record: " + one_line(err or out or "no answer", 160))
+    path, _ = paths(a.root)
+    h = load(path)["handoffs"]
+    at = int(time.time())
+    made = [k for k in new_issues(rows) if k not in h and ours(k)]
+    waiting = [k for k, x in h.items() if ours(k) and (x.get("state") == "pending" or
+               x.get("state") == "sent" and at - int(x.get("sent") or 0) >= RESEND_S)]
+    return {"due": len(made) + len(waiting)}
+
+
 def carrying(folder, url):
     """The ref of the space's task whose brief carries the issue's link, or None: a task added before its `took`
     was lost (the Assistant restarted, or the answer never came back)."""
@@ -368,11 +387,12 @@ def main(argv=None):
     c = sub.add_parser("installed")
     c.add_argument("build")
     c.add_argument("--repo", default=".", help="the git checkout to read the patch list from")
+    sub.add_parser("due")
     for c in sub.choices.values():
         c.add_argument("--root", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
         c.add_argument("--folder", default=argparse.SUPPRESS)
     a = p.parse_args(argv)
-    step = {"task": task, "took": took, "installed": installed}.get(a.cmd, sweep_and_send)
+    step = {"task": task, "took": took, "installed": installed, "due": due}.get(a.cmd, sweep_and_send)
     try:
         out = {"ok": True, **step(a)}
     except Refused as e:
