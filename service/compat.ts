@@ -582,7 +582,9 @@ export class Compat {
       needs.push({ id: a.id, chat: key, place, ...(task ? { task } : {}), at: a.at, secret: this.secretAsk(a) });
     }
 
-    const startup = new Map<string, Need & { question: Question }>(), rowSub = new Map<string, string>();
+    // never-stalls 2(b): a trust card's line for its task's own row, by task
+    const rowSub = new Map<string, string>();
+    const startup = new Map<string, Need & { question: Question }>();
     // dmalis/shepherdr#45: a task whose agent waits on a hook ask (a permission, a guard's confirmation, a Codex
     // approval) is held under Needs you as a start screen is, whatever its agent's own status says yet; and one whose
     // ask was just answered says so on its row
