@@ -13973,7 +13973,29 @@ class ReviewerAtItsStartScreen(unittest.TestCase):
             self.tick(30)
         self.assertEqual(self.killed, ["t5"])
         self.assertIn("froze before its first answer", self.sent[-1][1])
+        # dmalis/shepherdr#346: the start-screen notice it had read is out of date once it began: it heard so
+        self.assertEqual(len(self.sent), 3)
+        self.assertIn("Herdr: your reviewer shop-t5-review has begun now", self.sent[1][1])
+        self.assertIn("nobody needs to answer anything", self.sent[1][1])
+
+    def test_a_notice_already_read_is_followed_by_one_that_it_began(self):
+        """dmalis/shepherdr#346: the worker read "hasn't begun" while the person answered the screen; by its next look
+        the reviewer was working. Now it hears once that the reviewer has begun, and nothing more while it works."""
+        self.reviewer("t5")
+        self.screens["t5"] = CODEX_TRUST_SCREEN
+        self.tick(5)
+        self.assertEqual(len(self.sent), 1)
+        self.records["t5"]["status"] = {"app": "codex", "state": "working"}
+        self.screens["t5"] = "› review it\n\n• Working (0s • esc to interrupt)"
+        self.tick(5)
+        (to, msg), = self.sent[1:]
+        self.assertEqual(to, "t1")
+        self.assertTrue(msg.startswith("Herdr: your reviewer shop-t5-review has begun now"), msg)
+        for i in range(1, 4):
+            self.screens["t5"] = f"› review it\n\n• Read src/x.py\n• Working ({i}s • esc to interrupt)"
+            self.tick(5)
         self.assertEqual(len(self.sent), 2)
+        self.assertEqual(self.killed, [])
 
     def test_an_unknown_screen_before_its_session_is_the_persons_too(self):
         self.reviewer("t5", agent="claude")
