@@ -43,7 +43,10 @@ REAL_CORE = os.environ.get("FLOW_REAL_CORE") == "1"
 # down to one fact ("ready.github.0.title"); a shorter key excuses everything under it. A field is one of a step's
 # code, out, err, sends, agent, github, merged, actions, tasks or alerts; the steps are Flow.STEPS. Empty: the branch
 # equals main.
-DIFFERENCES = {}
+DIFFERENCES = {
+    "start.sends.0.argv.32": "Reviewer catch-up wording (#475): the worker's brief says to catch up with main before "
+                             "its review round, what ready does when main moves again, and to wait with wait-for",
+}
 
 TITLE = "Fix the login"
 # a news line waits 5 s for others of its moment (herdr_task/news.py NEWS_SETTLE_MS) before a round sends it

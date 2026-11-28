@@ -1,0 +1,14 @@
+{
+  "issue": 475,
+  "name": "Reviewer catch-up wording",
+  "umbrella": 438,
+  "files": [
+    "mods/tasks/bin/herdr_task/catch_up.py",
+    "mods/tasks/bin/herdr_task/launch.py",
+    "mods/tasks/bin/herdr_task/reviewer_start.py"
+  ],
+  "tests": [
+    "test/test_prompts.py",
+    "test/test_herdr_task.py::ReviewerAtItsStartScreen"
+  ]
+}
