@@ -564,7 +564,9 @@ s.sendall(("GET %s HTTP/1.1\r\nHost: %s:%d\r\nUpgrade: websocket\r\nConnection: 
            % (u.path, u.hostname, u.port, base64.b64encode(os.urandom(16)).decode())).encode())
 buf = b""
 while b"\r\n\r\n" not in buf:
-    buf += s.recv(4096)
+    c = s.recv(4096)
+    if not c: raise SystemExit(1)  # a browser that shut down meanwhile: an empty read is its end, not a wait
+    buf += c
 buf = buf.split(b"\r\n\r\n", 1)[1]
 def send(o):
     d = json.dumps(o).encode(); m = os.urandom(4)
@@ -639,6 +641,8 @@ def call(i, method, params, sid=None):
         if m.get("id") == i:
             if "error" in m: raise SystemExit(1)
             return m.get("result") or {}
+if sys.argv[4:] == ["close"]:  # the browser closes the tab itself: it works on a page whose scripts never stop
+    call(1, "Target.closeTarget", {"targetId": tab}); print("closed"); raise SystemExit(0)
 sid = call(1, "Target.attachToTarget", {"targetId": tab, "flatten": True})["sessionId"]
 call(2, "Page.bringToFront", {}, sid)
 r = call(3, "Runtime.evaluate", {"awaitPromise": True, "returnByValue": True, "expression":
@@ -753,11 +757,59 @@ shot_whole() {
   return 0
 }
 
+# ---- a tab that stopped responding (dmalis/shepherdr: reliable proof, #332) ----
+# A page whose scripts never stop wedges its tab: agent-browser answers page_wedged ("tab is not responding"), and
+# can't close it either. Its session also remembers that tab (<socket dir>/<session>.target) past `close`, so the next
+# session tried to wake it first, and every later command, a new window's join included, failed the same way: close,
+# then open, never recovered. So a tab is closed by the browser itself (Target.closeTarget, which needs nothing of
+# the page), and a session that starts again forgets the tab it had.
+# Closes tab $2 of the Chrome at $1 by the browser itself. -> 0 when it closed.
+tab_kill() {
+  [ -n "${1-}" ] && [ -n "${2-}" ] || return 1
+  if [ -n "${HERDR_BROWSER_FRAME:-}" ]; then HERDR_BROWSER_FRAME_TAB=$2 $HERDR_BROWSER_FRAME close >/dev/null 2>&1
+  else [ "$(python3 -c "$frame_py" "$1" "$2" 10 close 2>/dev/null)" = closed ]; fi
+}
+# agent-browser's memory of this session's tab, read when its session starts: dropped while no session runs. $1, the
+# Chrome: the tab it names is closed too when it isn't ours (one the agent opened with `tab new` and moved to).
+forget_target() {
+  _own=$(cat "$root/$name.tab" 2>/dev/null)
+  for _d in "${AGENT_BROWSER_SOCKET_DIR-}" "${XDG_RUNTIME_DIR:+$XDG_RUNTIME_DIR/agent-browser}" "$HOME/.agent-browser"; do
+    [ -n "$_d" ] && [ -f "$_d/$session.target" ] || continue
+    _rt=$(sed -n 's/.*"targetId"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$_d/$session.target" 2>/dev/null)
+    if [ -n "${1-}" ] && [ -n "$_rt" ] && [ "$_rt" != "$_own" ]; then tab_kill "$1" "$_rt"; fi
+    rm -f "$_d/$session.target" 2>/dev/null
+  done
+  return 0
+}
+# The page answers no frame within 5 s.
+frozen() { HERDR_BROWSER_FRAME_WAIT=5 shot_front; [ -z "$fw" ]; }
+# A command that found its tab wedged: that tab is closed and a new one opened (its viewport and media set again).
+# -> 0, or 1 with $why.
+wedged() {
+  [ -n "${stuck-}" ] && return 0
+  grep -qiE 'page_wedged|tab is not responding' "$errf" "$errf.out" 2>/dev/null && return 0
+  # an open on a wedged tab only times out: wedged when the page doesn't answer a frame either
+  case "$verb" in open|goto|navigate|reload) ;; *) return 1 ;; esac
+  grep -qi 'timed out' "$errf" 2>/dev/null || return 1
+  frozen
+}
+tab_renew() {
+  tab_kill "$(cat "$root/$name.cdp" 2>/dev/null)" "$(cat "$root/$name.tab" 2>/dev/null)"
+  forget_target "$(cat "$root/$name.cdp" 2>/dev/null)"
+  rm -f "${root:?}/${name:?}.cdp" "${root:?}/${name:?}.tab"
+  : > "$root/$name.own"
+  tab_up
+}
+
 fresh=
 tab_up() {
   [ "$(cat "$root/$name.cdp" 2>/dev/null)" = "$cur" ] && [ -s "$root/$name.tab" ] && return 0
-  if [ -f "$root/$name.cdp" ] || [ -f "$root/$name.used" ]; then fresh=again; else fresh=first; fi
+  # (the agent's own close, or a wedged tab herdr-browser replaced, is no restart of the space's browser)
+  if [ -f "$root/$name.own" ]; then fresh=own
+  elif [ -f "$root/$name.cdp" ] || [ -f "$root/$name.used" ]; then fresh=again; else fresh=first; fi
+  rm -f "${root:?}/${name:?}.own"
   "$bin" --session "$session" close >/dev/null 2>&1   # one left on a browser that is gone (or 3.1's own Chrome)
+  forget_target
   # ($HERDR_BROWSER_NEW_WINDOW: a command that prints the new window's id instead, for tests without a Chrome)
   if [ -n "${HERDR_BROWSER_NEW_WINDOW:-}" ]; then _tab=$($HERDR_BROWSER_NEW_WINDOW 2>/dev/null)
   else _tab=$(python3 -c "$new_window" "$cur" 2>/dev/null); fi
@@ -774,11 +826,13 @@ mark() {
 }
 # Closes this agent's tab and its session; the space's browser and its sign-ins stay.
 tab_down() {
-  if has "$session"; then
-    _c=$(cat "$root/$name.cdp" 2>/dev/null)
-    [ -n "$_c" ] && "$bin" --session "$session" --cdp "$_c" --pin-tab tab close >/dev/null 2>&1
-    "$bin" --session "$session" close >/dev/null 2>&1
+  _c=$(cat "$root/$name.cdp" 2>/dev/null)
+  # by the browser itself first (a wedged tab can't close itself), else as agent-browser does
+  if ! tab_kill "$_c" "$(cat "$root/$name.tab" 2>/dev/null)" && has "$session" && [ -n "$_c" ]; then
+    "$bin" --session "$session" --cdp "$_c" --pin-tab tab close >/dev/null 2>&1
   fi
+  if has "$session"; then "$bin" --session "$session" close >/dev/null 2>&1; fi
+  forget_target "$_c"
   rm -f "${root:?}/${name:?}.cdp" "${root:?}/${name:?}.tab"
 }
 # Closes the space's browser: every tab session on it, then the Chrome itself. Sign-ins stay in the profile.
@@ -815,7 +869,7 @@ case "$admin" in
   close-space) space_down "${1-}"; exit 0 ;;
   forget)
     sessions; tab_down
-    for _e in .used .you .view .new .session .task .closed .space .hands .viewport .media; do rm -f "${root:?}/${name:?}${_e:?}"; done
+    for _e in .used .you .view .new .session .task .closed .space .hands .viewport .media .own; do rm -f "${root:?}/${name:?}${_e:?}"; done
     # 3.1's own profile of this task, where no space took it over (a link: the space's profile stays)
     if [ -L "${root:?}/${name:?}" ]; then rm -f "${root:?}/${name:?}"; elif [ -d "${root:?}/${name:?}" ]; then rm -rf "${root:?}/${name:?}"; fi
     exit 0 ;;
@@ -872,6 +926,7 @@ fi
 if [ "$verb" = close ]; then
   sessions; tab_down
   rm -f "${root:?}/${name:?}.viewport" "${root:?}/${name:?}.media"   # the agent's own fresh start
+  : > "$root/$name.own"   # (its next tab is no restart of the space's browser)
   echo "herdr-browser: your tab is closed; your space's browser and its sign-ins stay. Your next command opens a new tab."
   exit 0
 fi
@@ -974,7 +1029,7 @@ retried=
 shot_back() { if [ -n "${prev-}" ] && [ -f "$prev" ]; then mv -f "$prev" "$shot_file"; fi; prev=; }
 again_words() { if [ "$retried" = "$1" ]; then echo twice; else echo "after a retry"; fi; }
 wait_s=${HERDR_BROWSER_OPEN_WAIT:-90}
-tries=0; regone=
+tries=0; regone=; rewedged=; stuck=
 while :; do
   tries=$((tries + 1))
   case "$verb" in
@@ -987,9 +1042,14 @@ while :; do
       wait "$pid"; rc=$?
       kill "$dog" 2>/dev/null; wait "$dog" 2>/dev/null
       if [ -f "$errf.late" ]; then
-        cat "$errf" >&2
-        echo "herdr-browser: $verb didn't finish within $wait_s s, so herdr-browser stopped waiting. The page may still be loading: get url and snapshot say where it is. If the next command hangs too, run: herdr-browser close, then open it again." >&2
-        exit 124
+        rm -f "$errf.late"
+        # a page that answers no frame either is wedged (#332): renewed below, once
+        if [ -n "$rewedged" ] || ! frozen; then
+          cat "$errf" >&2
+          echo "herdr-browser: $verb didn't finish within $wait_s s, so herdr-browser stopped waiting. The page may still be loading: get url and snapshot say where it is. If the next command hangs too, run: herdr-browser close, then open it again." >&2
+          exit 124
+        fi
+        rc=124; stuck=1
       fi ;;
     screenshot)
       # Its page in front and drawn first (shot_front). One that doesn't draw is brought to the front once more,
@@ -1001,7 +1061,7 @@ while :; do
           echo "herdr-browser: your page didn't draw (its window may be hidden or busy); bringing it to the front again…" >&2
           continue
         fi
-        echo "herdr-browser: your page drew no picture within ${HERDR_BROWSER_FRAME_WAIT:-10} s, even brought to the front, so no screenshot was taken. Try: herdr-browser reload, then screenshot again. If it keeps happening: herdr-browser close, then open your page again." >&2
+        echo "herdr-browser: your page drew no picture within ${HERDR_BROWSER_FRAME_WAIT:-10} s, even brought to the front, so no screenshot was taken. Try: herdr-browser reload, then screenshot again. If it keeps happening (a page whose scripts never stop): herdr-browser close, then open your page again." >&2
         exit 1
       fi
       # A picture already where it goes is kept aside until the new one passes the size check.
@@ -1022,6 +1082,21 @@ while :; do
       echo "herdr-browser: note: your tab was gone, so a new one was opened: it starts on a blank page$_gone_size." >&2
       continue
     fi
+  fi
+  # A wedged tab (#332) is closed and a new one opened, once: an open goes on in it; anything else would act on a
+  # blank page, so it stops and says so.
+  if [ "$rc" != 0 ] && [ -z "$rewedged" ] && wedged; then
+    rewedged=1; tries=0
+    cat "$errf" >&2
+    if ! tab_renew; then echo "herdr-browser: your page stopped responding, and a new tab couldn't be opened: $why." >&2; exit 1; fi
+    _w_size=; [ -n "${again-}" ] && _w_size=" (set again: $again)"
+    case "$verb" in
+      open|goto|navigate)
+        echo "herdr-browser: your page had stopped responding (a script that never stops?), so its tab was closed and a new one opened$_w_size; opening your page there…" >&2
+        continue ;;
+    esac
+    echo "herdr-browser: your page stopped responding (a script that never stops, or a page too heavy to draw), so its tab was closed and a new one opened on a blank page$_w_size. $verb didn't run: open your page again, then run it again." >&2
+    exit 1
   fi
   case "$verb" in
     open|goto|navigate|set|get|snapshot|screenshot|is|reload)

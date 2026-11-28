@@ -91,8 +91,9 @@ A proof is a page like any other, published as its task's proof:
 herdr-artifact publish ./proof --task SHOP-4 --proof --title "<the task's full title> · Proof"
 ```
 
-It stays on its task (its card and thread), not in Artifacts, until the person keeps it. On the
-page, in this order:
+It stays on its task (its card and thread), not in Artifacts, until the person keeps it. A task
+has one proof: publishing it again (the same title, or from the same folder) makes its new
+version. On the page, in this order:
 
 1. A heading "For you" first, before any detail: a few short lines, not a second report.
    - Check or decide: what the person should look at or choose, or "Nothing".
