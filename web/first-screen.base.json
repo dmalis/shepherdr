@@ -1,5 +1,5 @@
 {
-  "br": 241607,
+  "br": 241805,
   "modules": {
     "core/accept.js": 880,
     "core/agents.js": 716,
@@ -94,7 +94,7 @@
     "web/plugins/inbox/words.ts": 410,
     "web/plugins/installed/client.tsx": 752,
     "web/plugins/installed/launch.ts": 857,
-    "web/plugins/radar/client.tsx": 380,
+    "web/plugins/radar/client.tsx": 389,
     "web/plugins/reactions/all.tsx": 587,
     "web/plugins/reactions/chips.ts": 426,
     "web/plugins/reactions/client.tsx": 1019,
@@ -131,7 +131,7 @@
     "web/plugins/voice/mark.tsx": 328,
     "web/plugins/voice/settings.tsx": 1522,
     "web/plugins/whatsnew/client.tsx": 169,
-    "web/plugins/whatsnew/go.ts": 737,
+    "web/plugins/whatsnew/go.ts": 736,
     "web/plugins/whatsnew/whats-new.tsx": 1846,
     "web/plugins/zoom/client.tsx": 321,
     "web/shared/action-link.ts": 390,
@@ -185,7 +185,7 @@
     "web/src/guard.tsx": 974,
     "web/src/icons.ts": 2148,
     "web/src/kbd.tsx": 285,
-    "web/src/kernel.ts": 6425,
+    "web/src/kernel.ts": 6443,
     "web/src/keys.ts": 2180,
     "web/src/later.tsx": 628,
     "web/src/layer-focus.ts": 1144,
