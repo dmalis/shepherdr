@@ -361,6 +361,9 @@ while [ -n "$rest" ]; do
   case "$rest" in *:*) rest=${rest#*:} ;; *) rest= ;; esac
   [ -n "$d" ] || d=.
   [ -f "$d/$me" ] && [ -x "$d/$me" ] || continue
+  # any guard folder, not only this one (dmalis/shepherdr#324): with two on PATH (a test's beside the task's own),
+  # each would take the other's stand-in for the real one and hand the call back and forth forever
+  [ -f "$d/guard.sh" ] && [ -L "$d/herdr-guard" ] && continue
   [ "$(cd "$d" 2>/dev/null && pwd -P)" = "$here" ] && continue
   real=$d/$me; break
 done

@@ -1,0 +1,284 @@
+"""The test harness: one supported way to run Shepherdr's real commands in a test, never near the live ones
+(docs/develop.md, "The test harness"; dmalis/shepherdr#479, #410, #330, #276).
+
+Import it after home_guard (which gives the run its throwaway HOME and TMPDIR). It has:
+
+- Throwaway: one throwaway Shepherdr for a test. Its own task store, settings file, data folder, temp and runtime
+  folders, a session name of its own, and a PATH whose hc, gh, claude, codex and herdr-task are stand-ins: herdr-core's
+  CLI (test/flow/hc, which logs every call and every message an agent would get), GitHub's (test/flow/gh), agents that
+  only say a version, and this checkout's herdr-task. herdr-task runs for real in it, add, start, status, ready and
+  the rest, with HERDR_TASK_THROWAWAY=1 (base.not_real): nothing is patched. real_core=True puts a real throwaway
+  herdr-core behind hc instead, its session named on every call.
+- short_dir: a folder whose path is short enough for a unix socket (a macOS TMPDIR, or a task's, can be too long).
+- as_person: the person's own terminal for code that tells an agent's terminal apart (bin/shepherdr's guard_refuses),
+  so a test that fakes the real home isn't refused in a task's terminal and passes the same in CI.
+- unguarded: a PATH without Shepherdr's guard folders.
+
+Never ask a throwaway core `hc server status` to see whether it stopped: herdr-core starts a stopped core for it
+(#276). Throwaway.running() looks at its socket instead."""
+import home_guard  # noqa: F401  (first: a throwaway HOME, the agent's own terminal dropped)
+
+import atexit
+import contextlib
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+from unittest import mock
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+FLOW = os.path.join(ROOT, "test", "flow")
+# a unix socket's path fits in 103 bytes on macOS (107 on Linux)
+SOCKET_MAX = 103
+# what herdr-core puts under a runtime folder: "herdr-core/<session>.holder.<8 hex>.sock", a 20-character session
+CORE_ROOM = 44
+# the marks Shepherdr puts on an agent's terminal (herdr_task/guard.py)
+AGENT_MARKS = ("HERDR_GUARD_SESSION", "HERDR_GUARD_LIVE", "HERDR_GUARD_ASKED")
+# the sessions that are never a test's: Shepherdr's and the Herdr app's
+LIVE_SESSIONS = ("shepherdr", "default")
+# every start limit a machine has (herdr_task/machine.py HOLD): a harness turns them all off, so a busy host (a 4-core
+# CI runner) never queues a start and a test depends on the code, not the machine
+START_LIMITS = ("start_load", "start_memory", "start_disk")
+
+_made = []
+
+
+@atexit.register
+def _remove_made():
+    # runs before home_guard's end of run (registered later), so its check of the shared temp folder sees none of these
+    for d in _made:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def short_dir(prefix="sh", room=CORE_ROOM + 1):
+    """A new folder short enough to hold unix sockets `room` characters below it (#330): under the temp folder the run
+    started with (a task's own TMPDIR, which a reviewer's sandbox may write) when it fits, else today's TMPDIR, else
+    /tmp. Removed when the run ends; remove it sooner yourself when you can."""
+    for d in (home_guard.SHARED_TMP, tempfile.gettempdir(), "/tmp"):
+        if d and os.path.isabs(d) and len(d) + 1 + len(prefix) + 8 + room <= SOCKET_MAX:
+            break
+    p = tempfile.mkdtemp(prefix=prefix, dir=d)
+    _made.append(p)
+    return p
+
+
+@contextlib.contextmanager
+def as_person():
+    """The person's own terminal: none of the marks Shepherdr puts on an agent's (HERDR_GUARD_*), only inside."""
+    with mock.patch.dict(os.environ):
+        for k in AGENT_MARKS:
+            os.environ.pop(k, None)
+        yield
+
+
+def unguarded(path):
+    """PATH without any of Shepherdr's guard folders (the terminal a test runs in may be a guarded one)."""
+    return ":".join(d for d in path.split(":") if not d.rstrip("/").endswith(os.path.join(".guard", "bin")))
+
+
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def socket_up(path):
+    """Whether something answers on this unix socket, without starting anything."""
+    if not os.path.exists(path):
+        return False
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.settimeout(2)
+    try:
+        s.connect(path)
+        return True
+    except OSError:
+        return False
+    finally:
+        s.close()
+
+
+class Throwaway:
+    """One throwaway Shepherdr (see the module's words). Use it as a context manager, or call close().
+
+    tree: the checkout whose herdr-task runs (this one by default). name: a short word, the start of its folders' and
+    session's names. real_core: a real herdr-core behind hc, on a session of its own. settings: the settings file's
+    "everywhere" part (Settings' keys; by default the start limits off and task worktrees under its own folder)."""
+
+    AGENTS = ("claude", "codex")
+
+    def __init__(self, tree=ROOT, name="t", real_core=False, settings=None, session=None):
+        self.tree, self.name, self.real_core = tree, name, real_core
+        # never one of the live ones: herdr-task refuses hc then (base.not_real)
+        self.session = session or f"th{os.getpid()}{name[0]}"
+        assert self.session not in LIVE_SESSIONS, self.session
+        # short: a throwaway core's socket may live under it
+        self.root = tempfile.mkdtemp(prefix=f"th{name[0]}-")
+        d = lambda *p: os.path.join(self.root, *p)  # noqa: E731
+        self.bin, self.hcdir, self.store, self.data, self.tmp = d("bin"), d("hc"), d("store"), d("data"), d("tmp")
+        self.settings, self.mark = d("settings.json"), d("agent-started")
+        for p in (self.bin, self.hcdir, self.store, self.data, self.tmp, d("state")):
+            os.makedirs(p)
+        # the run's own sockets (the service's one-copy lock, a throwaway core's): short and private
+        self.run_dir = short_dir(f"thr{name[0]}-")
+        self.port = free_port()
+        self.gh_remote = None
+        self._stand_ins()
+        # a task's worktrees here, never the real worktrees folder (a bare {"tasks": …} would be ignored)
+        self.write_settings({"machine": dict.fromkeys(START_LIMITS), "tasks": {"worktree_root": d("worktrees")},
+                             **(settings or {})})
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+    # ---- setting up ----------------------------------------------------------------------------------------------
+
+    def _stand_ins(self):
+        for name in ("gh",) if self.real_core else ("hc", "gh"):
+            shutil.copy(os.path.join(FLOW, name), os.path.join(self.bin, name))
+            os.chmod(os.path.join(self.bin, name), 0o755)
+        # herdr-task for the service and for anything herdr-task runs again by name: this tree's
+        self._script("herdr-task", f'exec "{sys.executable}" "{FLOW}/ht.py" "{self.tree}" "$@"')
+        # an agent: herdr-task's own looks at it get a version; in a real core's terminal it leaves a mark (so a test
+        # knows this stand-in started, never an installed CLI) and only waits
+        for agent in self.AGENTS:
+            self._script(agent, f'[ -t 0 ] && {{ echo "$0" > "{self.mark}"; exec sleep 600; }}\necho 1.0.0')
+
+    def _script(self, name, body):
+        p = os.path.join(self.bin, name)
+        with open(p, "w") as f:
+            f.write(f"#!/bin/sh\n{body}\n")
+        os.chmod(p, 0o755)
+        return p
+
+    def write_settings(self, everywhere):
+        """The settings file (HERDR_TASK_SETTINGS): {"everywhere": everywhere}."""
+        with open(self.settings, "w") as f:
+            json.dump({"everywhere": everywhere}, f)
+
+    def env(self, **more):
+        """Every variable that points Shepherdr at this throwaway one, its stand-ins first on PATH (a guard folder
+        already on PATH stays there, a seatbelt)."""
+        e = {"HOME": os.environ["HOME"], "PATH": f"{self.bin}:{os.environ.get('PATH', '/usr/bin:/bin')}",
+             "LANG": "C.UTF-8", "TERM": "dumb", "TMPDIR": self.tmp, "TMP": self.tmp, "TEMP": self.tmp,
+             "SHEPHERDR_SESSION": self.session, "HC_SESSION": self.session, "SHEPHERDR_NO_MIGRATE": "1",
+             "HERDR_TASK_THROWAWAY": "1",
+             "HERDR_TASK_STORE": self.store, "HERDR_TASK_SETTINGS": self.settings, "HERDR_TASK_GH": os.path.join(self.bin, "gh"),
+             "SHEPHERDR_DATA": self.data, "SHEPHERDR_PORT": str(self.port), "SHEPHERDR_WEB": "off", "SHEPHERDR_JOBS": "off",
+             "FLOW_HC_DIR": self.hcdir, "FLOW_GH_DIR": self.hcdir,
+             "GIT_AUTHOR_NAME": "Test", "GIT_AUTHOR_EMAIL": "test@example.invalid", "GIT_COMMITTER_NAME": "Test",
+             "GIT_COMMITTER_EMAIL": "test@example.invalid", "GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0",
+             # the run's own state and runtime folders (a throwaway core's too): never the live session's
+             "XDG_STATE_HOME": os.path.join(self.root, "state"), "XDG_RUNTIME_DIR": self.run_dir}
+        if self.gh_remote:
+            e["FLOW_GH_REMOTE"] = self.gh_remote
+        return {**e, **more}
+
+    def repo(self, name=None, github=False):
+        """A scratch git repo with one commit on main, named uniquely (a task's worktree folder is named after it).
+        github: its origin reads as github.com/flow/shop (tasks then get worktrees and pull requests), and pushes go to
+        a bare repo here, which the fake gh merges into."""
+        path = os.path.join(self.root, name or f"shop-{os.getpid()}")
+        os.makedirs(path)
+        git = lambda *a, cwd=path: subprocess.run(["git", *a], cwd=cwd, env=self.env(), check=True, capture_output=True)  # noqa: E731
+        git("init", "-q", "-b", "main")
+        with open(os.path.join(path, "README"), "w") as f:
+            f.write("a scratch repo\n")
+        git("add", "-A")
+        git("commit", "-q", "-m", "First")
+        if github:
+            self.gh_remote = os.path.join(self.root, "remote.git")
+            git("init", "-q", "--bare", "-b", "main", self.gh_remote, cwd=self.root)
+            git("remote", "add", "origin", "https://github.com/flow/shop.git")
+            git("config", f"url.{self.gh_remote}.insteadOf", "https://github.com/flow/shop.git")
+            git("push", "-q", "-u", "origin", "main")
+        return path
+
+    def terminal(self, address, **record):
+        """A live terminal on the fake core (an Assistant: labels={"herdr.role": "coordinator", ...})."""
+        path = os.path.join(self.hcdir, "state.json")
+        try:
+            with open(path) as f:
+                state = json.load(f)
+        except (OSError, ValueError):
+            state = {"next": 1, "terminals": {}}
+        state["terminals"][address] = {
+            "address": address, "name": address, "state": "live", "status": {"state": "idle"}, "turn": 1, "status_ms": 0,
+            "created_ms": 0, "cols": 80, "rows": 24, "cwd": self.root, "argv": ["claude"], "parent": None, "labels": {},
+            **record}
+        with open(path, "w") as f:
+            json.dump(state, f)
+        return address
+
+    def add_assistant(self, space="sp1", address="a1", cwd=None):
+        """A space's Assistant on the fake core: a live, idle coordinator terminal."""
+        return self.terminal(address, name="assistant", cwd=cwd or self.root,
+                             labels={"herdr.role": "coordinator", "herdr.coordinator.space": space})
+
+    # ---- running -------------------------------------------------------------------------------------------------
+
+    def ht(self, *args, cwd=None, terminal=None, timeout=120):
+        """This tree's herdr-task, for real, in this throwaway Shepherdr. terminal: called from that terminal (an
+        Assistant's or a worker's, HC_TERMINAL_ID). -> {"code", "out", "err"}"""
+        env = self.env(**({"HC_TERMINAL_ID": terminal} if terminal else {}))
+        p = subprocess.run([sys.executable, os.path.join(FLOW, "ht.py"), self.tree, *args], cwd=cwd or self.root, env=env,
+                           capture_output=True, text=True, timeout=timeout)
+        return {"code": p.returncode, "out": p.stdout, "err": p.stderr}
+
+    def hc(self, *args, timeout=60):
+        """hc on this throwaway session, named on the call (the fake one, or real_core's)."""
+        return subprocess.run(["hc", *args], env=self.env(), capture_output=True, text=True, timeout=timeout)
+
+    def _jsonl(self, name):
+        try:
+            with open(os.path.join(self.hcdir, name)) as f:
+                return [json.loads(line) for line in f if line.strip()]
+        except OSError:
+            return []
+
+    def calls(self):
+        """Every call the fake hc was given: [{"argv": [...], ...}]."""
+        return self._jsonl("calls.jsonl")
+
+    def sends(self):
+        """Every message an agent would have received from the fake hc: an `hc send` ({"to", "text"}) or a terminal
+        started for it (`hc run`: its argv, labels and parent)."""
+        return self._jsonl("sends.jsonl")
+
+    def terminals(self):
+        """The fake core's terminals now: {address: record}."""
+        try:
+            with open(os.path.join(self.hcdir, "state.json")) as f:
+                return json.load(f).get("terminals", {})
+        except (OSError, ValueError):
+            return {}
+
+    def tasks(self):
+        """Every task in the store's lists."""
+        out = []
+        for name in sorted(os.listdir(self.store)):
+            if name.endswith(".json") and not name.startswith("."):
+                with open(os.path.join(self.store, name)) as f:
+                    d = json.load(f)
+                out += d.get("tasks", []) if isinstance(d, dict) else []
+        return out
+
+    def socket(self):
+        """real_core: where the throwaway core listens."""
+        return os.path.join(self.run_dir, "herdr-core", f"{self.session}.sock")
+
+    def running(self):
+        """real_core: whether the throwaway core runs, by its socket. Never `hc server status`: that starts it (#276)."""
+        return socket_up(self.socket())
+
+    def close(self):
+        if self.real_core and self.running():
+            # only the throwaway session, named on the call
+            self.hc("server", "stop")
+        shutil.rmtree(self.root, True)
+        shutil.rmtree(self.run_dir, True)

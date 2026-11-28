@@ -14877,14 +14877,12 @@ class Urgent(unittest.TestCase):
         os.makedirs(self.other)
         self.env = {"HOME": os.environ["HOME"], "PATH": f"{self.bin}:/usr/bin:/bin", "HC_SESSION": "urgent-t", "SHEPHERDR_SESSION": "urgent-t",
                     "HERDR_TASK_STORE": self.store, "HERDR_TASK_SETTINGS": os.path.join(self.tmp, "settings.json"),
-                    "SHEPHERDR_NO_MIGRATE": "1", "TMPDIR": self.tmp}
+                    "SHEPHERDR_NO_MIGRATE": "1", "TMPDIR": self.tmp,
+                    # on this run's throwaway HOME, hc on the throwaway session (this fake) goes through (#479)
+                    "HERDR_TASK_THROWAWAY": "1"}
 
     def ht(self, *args, env=None, ok=True):
-        # on this run's throwaway HOME herdr-task refuses hc (base.not_real): this hc is a fake, so let it
-        b = ("import sys, runpy; sys.dont_write_bytecode = True; sys.path.insert(0, sys.argv[1]);"
-             "import herdr_task.base as base; base.not_real = lambda: None;"
-             "sys.argv = sys.argv[2:]; runpy.run_path(sys.argv[0], run_name='__main__')")
-        p = subprocess.run([sys.executable, "-c", b, BIN, os.path.join(BIN, "herdr-task"), *args], capture_output=True, text=True,
+        p = subprocess.run([sys.executable, os.path.join(BIN, "herdr-task"), *args], capture_output=True, text=True,
                            env={**self.env, **(env or {})}, cwd=self.folder, timeout=60)
         if ok:
             self.assertEqual(p.returncode, 0, p.stderr + p.stdout)

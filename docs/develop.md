@@ -54,7 +54,44 @@ copies.
   (`~/.shep-tmp` on macOS; older copies: `~/.cache/shepherdr/tmp`): `home_guard.py` lets a test open that folder and
   the run's own, and still fails every other real-home path and every other task's folder. Tests never make or sweep
   folders in `/var/tmp/shepherdr`: `task_tmp.py` uses it only with the account's own HOME. That folder is short so sockets fit (`task_tmp.py`'s `MAX_HOME` and `SOCKET_ROOM`); a test
-  that binds a Unix socket still keeps its own path short (under `tempfile.mkdtemp()`, not deep inside it).
+  that binds a Unix socket makes its folder with `harness.short_dir()` (below): a macOS TMPDIR, or the run's own
+  folder inside a task's, can be too long for one.
+
+## The test harness
+
+`test/harness.py` is the one supported way to run Shepherdr's real commands in a test, never near the live ones.
+Import it after `home_guard`. Its parts:
+
+- `Throwaway()`: a throwaway Shepherdr. Its own task store, settings file (start limits off), data folder, temp and
+  runtime folders, a session of its own (`th<pid><letter>`, never `shepherdr` or `default`), and a PATH whose `hc`,
+  `gh`, `claude`, `codex` and `herdr-task` are stand-ins: the flow check's fake herdr-core (`test/flow/hc`, which logs
+  every call and every message an agent would get), its fake GitHub (`test/flow/gh`), agents that only print a
+  version, and this checkout's herdr-task. `th.ht("add", …)` runs herdr-task's real commands in it, nothing patched:
+  `th.repo()` makes a scratch repo (`github=True`: one whose pushes and pull requests the fake gh takes),
+  `th.add_assistant()` a space's Assistant, and `th.sends()`, `th.calls()`, `th.terminals()` and `th.tasks()` show
+  what happened. `th.env()` is the environment for anything else you run in it (the service:
+  `bun service/main.ts`). `real_core=True` puts a real throwaway herdr-core behind `hc` instead, its session named on
+  every call; `close()` (or `with`) stops it and removes every folder.
+- herdr-task's switch for it: `HERDR_TASK_THROWAWAY=1` (which `th.env()` sets) lets herdr-task run `hc` with a
+  throwaway HOME, only while `SHEPHERDR_SESSION` and `HC_SESSION` name the same session that isn't live, `HC_SOCKET`
+  is its own and herdr-core's config pins no one socket for every session. herdr-app stays refused.
+- `short_dir()`: a folder short enough for Unix sockets, removed when the run ends.
+- `as_person()`: inside it, none of the marks Shepherdr puts on an agent's terminal (`HERDR_GUARD_*`), for code that
+  tells one apart, so a test runs the same in a task's terminal as in CI (the installer's in-place install cases).
+- `unguarded(path)`: a PATH without Shepherdr's guard folders.
+
+Never ask a throwaway core `hc server status` whether it stopped: herdr-core starts a stopped core to answer
+(dmalis/shepherdr#276). `th.running()` looks at its socket instead.
+
+```python
+with harness.Throwaway() as th:
+    repo = th.repo()
+    a = th.add_assistant("sp1", cwd=repo)
+    th.ht("add", "Fix the login", "--space", "sp1", "--here", cwd=repo, terminal=a)
+    th.ht("start", "1", cwd=repo, terminal=a)      # th.sends(): the worker it started, its brief and its parent
+```
+
+`test/test_harness.py` checks the harness itself; `SHEPHERDR_REAL_CORE=1` adds its real throwaway-core case.
 
 ## Checks
 
@@ -88,9 +125,9 @@ pull request needs.
 `test/test_flow.py` runs one task's whole path (add, start, a round, status, a status kept while the task list is
 busy and the next round putting it on, one review round, ready, the checks
 passing, the Assistant told, the person's Accept merging it) through herdr-task and the real service, on main and on
-the branch, and fails where they differ. Each run has its own scratch store, settings file, data folder, git repo and
-remote, a fake `hc` (`test/flow/hc`, which also answers the service's `hc connect` link) and a fake `gh`
-(`test/flow/gh`); the two runs go side by side, in about 10 s. Per step it compares the command's output and exit
+the branch, and fails where they differ. Each run is a throwaway Shepherdr of the test harness (above): its own
+scratch store, settings file, data folder, git repo and remote, a fake `hc` (`test/flow/hc`, which also answers the
+service's `hc connect` link) and a fake `gh` (`test/flow/gh`); the two runs go side by side, in about 10 s. Per step it compares the command's output and exit
 status, every message an agent receives and who it went to, the pull requests, the service snapshot's actions and
 task rows, and its alerts. Main is `FLOW_BASE` (CI's `flow` job passes the pull request's base), else the merge-base
 with `origin/main`.
@@ -102,7 +139,8 @@ cd test && python3 -m unittest -v test_flow
 A change to the flow on purpose: add `"<key>": "why"` to `DIFFERENCES` at the top of the test, the one place a pull
 request lists it. A key is the one the failure names, e.g. `accept.out` or `ready.github.0.title`; a shorter one
 (`ready.github`) excuses everything under it. An entry main's own list already has word for word doesn't count, so
-nothing needs clearing after a merge. Facts compare type-exact (`true` is not `1`, a missing one is not `null`).
+nothing needs clearing after a merge; a branch that changes that same fact again gets a failure that says the entry
+is main's and to reword its reason. Facts compare type-exact (`true` is not `1`, a missing one is not `null`).
 
 The failure it protects: the first two steps also run on a copy of the branch whose herdr-task starts its worker with
 no parent, and must differ at exactly `start.sends.0.parent`. A change to how herdr-task starts a worker updates

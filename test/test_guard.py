@@ -141,6 +141,26 @@ class Refuses(Stand):
         self.assertEqual(self.ran(), ["hc HC_SESSION=shepherdr ls"])
 
 
+class TwoGuards(Stand):
+    """dmalis/shepherdr#324: a scratch store's guard folder put first on PATH inside a task's terminal (whose own guard
+    is next): each took the other's stand-in for the real hc, and every hc call handed itself back and forth forever."""
+
+    def test_a_guard_skips_every_guard_folder(self):
+        other = guard.guard_dir(os.path.join(self.tmp, "scratch-store"))
+        for line in (f'PATH="{other}:$PATH" hc ls', f'PATH="{other}:$PATH" HC_SESSION=x hc server stop',
+                     f'PATH="{other}:{self.dir}:$PATH" systemctl --user status x'):
+            with self.subTest(line):
+                r = subprocess.run(guard.guard_argv(["sh", "-c", line], "shepherdr", os.path.join(self.tmp, "store")),
+                                   env={"HOME": os.environ["HOME"], "PATH": f"{self.fake}:/usr/bin:/bin", "FAKE_LOG": self.log,
+                                        "HC_SESSION": "shepherdr"}, capture_output=True, text=True, timeout=20)
+                self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.ran(), ["hc HC_SESSION=shepherdr ls", "hc HC_SESSION=x server stop",
+                                      "systemctl HC_SESSION=shepherdr --user status x"])
+        # and both still refuse what they refuse
+        r = self.call(f'PATH="{other}:$PATH" hc server stop')
+        self.assertEqual(r.returncode, 77)
+
+
 class Launch(unittest.TestCase):
     def test_every_task_agent_starts_guarded(self):
         with open(os.path.join(ROOT, "mods", "tasks", "bin", "herdr_task", "launch.py")) as f:

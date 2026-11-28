@@ -240,15 +240,43 @@ def core_problem():
     return None
 
 
-def not_real():
-    """Why this environment isn't the account's own, or None when it is."""
+# dmalis/shepherdr#479: a test's throwaway Shepherdr (test/harness.py) runs herdr-task for real with a throwaway HOME.
+# THROWAWAY=1 lifts the HOME and HERDR_APP_HOME refusal for hc and herdr-core only, and only while everything else
+# says the core it reaches is a throwaway one: SHEPHERDR_SESSION names a session that isn't live, HC_SESSION is that
+# same one, HC_SOCKET is its own, and herdr-core's config pins no one socket for every session.
+THROWAWAY = "HERDR_TASK_THROWAWAY"
+LIVE_SESSIONS = ("shepherdr", "default")
+
+
+def throwaway_problem():
+    """Why THROWAWAY=1 can't count here, or None."""
+    env = os.environ
+    live = {*LIVE_SESSIONS, env.get("HERDR_GUARD_SESSION"), env.get("HERDR_GUARD_LIVE")}
+    if SESSION in live:
+        return f"SHEPHERDR_SESSION names the live session {SESSION}, not a throwaway one"
+    if pinned_socket():
+        return f"herdr-core's config ({hc_config()}) pins one socket for every session"
+    return None
+
+
+def home_problem():
+    """Why HOME or HERDR_APP_HOME isn't the account's own, or None."""
     env, home = os.environ, real_home()
     if env.get("HOME") and not _same(env["HOME"], home):
         return f"HOME is {env['HOME']}, not {home}"
     app = env.get("HERDR_APP_HOME")
     if app and not _same(app, os.path.join(home, ".config", "herdr-app")):
         return f"HERDR_APP_HOME is {app}"
-    return core_problem()
+    return None
+
+
+def not_real():
+    """Why this environment isn't the account's own, or None when it is, or when it is a test's throwaway one
+    (THROWAWAY; for hc and herdr-core only: guard keeps refusing herdr-app)."""
+    if os.environ.get(THROWAWAY) == "1":
+        why = throwaway_problem()
+        return f"{THROWAWAY}=1, but {why}" if why else core_problem()
+    return home_problem() or core_problem()
 
 
 def refusal(name, why):
@@ -272,6 +300,8 @@ def guard(args):
     """Refuses herdr-app and hc outside the real environment (see not_real)."""
     name = os.path.basename(args[0])
     why = not_real() if name in GUARDED else None
+    if not why and name == "herdr-app" and os.environ.get(THROWAWAY) == "1":
+        why = home_problem()   # the throwaway switch is for hc and herdr-core only
     if why:
         raise Fail(refusal(name, why))
 

@@ -21,6 +21,7 @@ list lacks count: own_differences).
 FLOW_REAL_CORE=1 runs the same path on throwaway real herdr-core sessions instead of the fake hc (docs/develop.md,
 "The flow check"): by hand before ready, never in CI."""
 import home_guard  # noqa: F401  (first: a throwaway HOME, the agent's own terminal dropped)
+import harness  # the throwaway Shepherdr each run is (test/harness.py)
 
 import ast
 import fcntl
@@ -28,7 +29,6 @@ import json
 import os
 import re
 import shutil
-import socket
 import subprocess
 import sys
 import tempfile
@@ -56,7 +56,7 @@ DIFFERENCES = {
 
 TITLE = "Fix the login"
 # every start limit a machine has (herdr_task/machine.py HOLD), all off in a run's settings
-START_LIMITS = ("start_load", "start_memory", "start_disk")
+START_LIMITS = harness.START_LIMITS
 # observation data cut off mid-write (dmalis/shepherdr#488): the stall view reads it as nothing
 TORN = '{"version": 1, "at": 1, "stalls": {"x#1": {"words": "went qu'
 # the sync's record, where the stall view reads held installs (service/stalls.ts; fork/sync/state.py Paths)
@@ -75,29 +75,9 @@ def base_ref():
     return ref or None
 
 
-# The longest socket a run makes under its runtime folder: "/flr-<8>/" and herdr-core's
-# "herdr-core/flow<pid, 7>x.holder.<8 hex>.sock"; a socket's path fits in 103 bytes on macOS (107 on Linux).
-RUN_SOCKET_ROOM, SOCKET_MAX = 14 + 44, 103
-
-
-def run_root():
-    """Where a run's own sockets go: the temp folder the test run started with (a task's own TMPDIR, the one a
-    reviewer's sandbox may write; home_guard moved TMPDIR into a longer folder of the run's), else tempfile's, when
-    they fit under it; else /tmp (a long macOS TMPDIR)."""
-    for d in (home_guard.SHARED_TMP, tempfile.gettempdir()):
-        if d and os.path.isabs(d) and len(d) + RUN_SOCKET_ROOM <= SOCKET_MAX:
-            return d
-    return "/tmp"
-
-
-def free_port():
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
-
-
-class Flow:
-    """One run of the path on one tree. run() -> its transcript, a record per step."""
+class Flow(harness.Throwaway):
+    """One run of the path on one tree, in a throwaway Shepherdr of its own (test/harness.py: its store, settings,
+    data, folders, session, and the stand-ins for hc, gh and the agents). run() -> its transcript, a record per step."""
 
     STEPS = ("add", "start", "round", "status", "busy-status", "kept", "reviewed", "ready", "checks", "told-ready", "accept")
     # the section each step leads to, as the snapshot's task row says it
@@ -108,64 +88,28 @@ class Flow:
     SAYS = {"status": "Fixing the login", "busy-status": "Fixing the login", "kept": "Checking the fix"}
 
     def __init__(self, tree, name, steps=None, tasks=None):
-        self.tree, self.name, self.steps = tree, name, steps or self.STEPS
+        # its sockets (the service's one-copy lock, a throwaway core's) go in the harness's short runtime folder, so a
+        # long TMPDIR never sends the service to the shared /tmp/shepherdr-<uid> (service/paths.ts sockPath). A Codex
+        # reviewer's sandbox still refuses unix sockets, though: there this check stops at the service's lock, and its
+        # worker runs it
+        super().__init__(tree, name, real_core=REAL_CORE, session=f"flow{os.getpid()}{name[0]}")
+        self.steps = steps or self.STEPS
         self.tasks_settings = tasks or {}  # more of Settings › Tasks for this run (a slice's case)
         self.raw = []  # Stalls 2d: what agents were sent, before normal() (a wait's id is checked as it is)
         self.records = {}  # the task's ask and wait after each of those steps, as kept
-        # short: a throwaway core's socket lives under it
-        self.root = tempfile.mkdtemp(prefix=f"fl{name[0]}-")
         d = lambda *p: os.path.join(self.root, *p)  # noqa: E731
-        self.bin, self.hcdir, self.store, self.data, self.tmp = d("bin"), d("hc"), d("store"), d("data"), d("tmp")
         # a unique repo name (a task's worktree folder is named after it), the same in both runs (so is its tasks' prefix)
         self.repo, self.remote, self.trees = d(f"flowshop-{os.getpid()}"), d("remote.git"), d("worktrees")
-        self.settings, self.mark = d("settings.json"), d("agent-started")
-        for p in (self.bin, self.hcdir, self.store, self.data, self.tmp, self.repo, self.trees):
+        for p in (self.repo, self.trees):
             os.makedirs(p)
-        os.makedirs(d("state"))
-        # the run's own sockets (the service's one-copy lock, a throwaway core's) live here: short and private, so a
-        # long TMPDIR never sends the service to the shared /tmp/shepherdr-<uid> (service/paths.ts sockPath); a short
-        # one (a task's) holds them, not a fixed /tmp. A Codex reviewer's sandbox still refuses unix sockets, though:
-        # there this check stops at the service's lock, and its worker runs it
-        self.run_dir = tempfile.mkdtemp(prefix="flr-", dir=run_root())
-        self.session = f"flow{os.getpid()}{name[0]}"
-        self.port = free_port()
+        self.gh_remote = self.remote
         self.service = self.log = self.held = None
         self.assistant = "a1"
         self.sent, self.seen, self.heard = 0, set(), 0
 
     # ---- setting up ----------------------------------------------------------------------------------------------
 
-    def env(self, **more):
-        e = {"HOME": os.environ["HOME"], "PATH": f"{self.bin}:{os.environ.get('PATH', '/usr/bin:/bin')}", "LANG": "C.UTF-8",
-             "TERM": "dumb", "TMPDIR": self.tmp, "TMP": self.tmp, "TEMP": self.tmp,
-             "SHEPHERDR_SESSION": self.session, "HC_SESSION": self.session, "SHEPHERDR_NO_MIGRATE": "1",
-             "HERDR_TASK_STORE": self.store, "HERDR_TASK_SETTINGS": self.settings, "HERDR_TASK_GH": os.path.join(self.bin, "gh"),
-             "SHEPHERDR_DATA": self.data, "SHEPHERDR_PORT": str(self.port), "SHEPHERDR_WEB": "off", "SHEPHERDR_JOBS": "off",
-             "FLOW_HC_DIR": self.hcdir, "FLOW_GH_DIR": self.hcdir, "FLOW_GH_REMOTE": self.remote,
-             "GIT_AUTHOR_NAME": "Flow", "GIT_AUTHOR_EMAIL": "flow@example.invalid", "GIT_COMMITTER_NAME": "Flow",
-             "GIT_COMMITTER_EMAIL": "flow@example.invalid", "GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0",
-             # the run's own state and runtime folders (a throwaway core's too): never the live session's
-             "XDG_STATE_HOME": os.path.join(self.root, "state"), "XDG_RUNTIME_DIR": self.run_dir}
-        return {**e, **more}
-
-    def hc(self, *args):
-        """The throwaway core, its session named on the call (FLOW_REAL_CORE)."""
-        return subprocess.run(["hc", *args], env=self.env(HC_SESSION=self.session), capture_output=True, text=True, timeout=60)
-
     def setup(self):
-        for name in ("gh",) if REAL_CORE else ("hc", "gh"):
-            shutil.copy(os.path.join(FLOW, name), os.path.join(self.bin, name))
-            os.chmod(os.path.join(self.bin, name), 0o755)
-        # herdr-task for the service and for anything herdr-task runs again by name: this tree's
-        with open(os.path.join(self.bin, "herdr-task"), "w") as f:
-            f.write(f'#!/bin/sh\nexec "{sys.executable}" "{FLOW}/ht.py" "{self.tree}" "$@"\n')
-        os.chmod(os.path.join(self.bin, "herdr-task"), 0o755)
-        # the task's agent, a script: herdr-task's own looks at it get a version; in a real core's terminal it leaves a
-        # mark (so the run knows this stand-in started, never an installed CLI) and only waits
-        for agent in ("claude", "codex"):
-            with open(os.path.join(self.bin, agent), "w") as f:
-                f.write(f'#!/bin/sh\n[ -t 0 ] && {{ echo "$0" > "{self.mark}"; exec sleep 600; }}\necho 1.0.0\n')
-            os.chmod(os.path.join(self.bin, agent), 0o755)
         # the start limits off (Settings > Machines; herdr_task/machine.py HOLD): a busy host (GitHub's 4-core runner)
         # would queue the start, and the path would depend on the machine instead of the code
         with open(self.settings, "w") as f:
@@ -238,29 +182,16 @@ class Flow:
             self.log.close()
         if self.held:
             self.held.close()
-        if REAL_CORE:
-            # only the throwaway session, named on the call
-            self.hc("server", "stop")
-        shutil.rmtree(self.root, True)
-        shutil.rmtree(self.run_dir, True)
+        # a real core stopped (only the throwaway session, named on the call), the folders removed
+        super().close()
 
     # ---- the path ------------------------------------------------------------------------------------------------
 
     def ht(self, *args, cwd=None, terminal=None):
-        env = self.env(**({"HC_TERMINAL_ID": terminal} if terminal else {}))
-        p = subprocess.run([sys.executable, os.path.join(FLOW, "ht.py"), self.tree, *args], cwd=cwd or self.repo, env=env,
-                           capture_output=True, text=True, timeout=120)
-        return {"code": p.returncode, "out": p.stdout, "err": p.stderr}
+        return super().ht(*args, cwd=cwd or self.repo, terminal=terminal)
 
     def task(self):
-        for name in sorted(os.listdir(self.store)):
-            if name.endswith(".json") and not name.startswith("."):
-                with open(os.path.join(self.store, name)) as f:
-                    d = json.load(f)
-                for t in d.get("tasks", []) if isinstance(d, dict) else []:
-                    if t.get("title") == TITLE:
-                        return t
-        return {}
+        return next((t for t in self.tasks() if t.get("title") == TITLE), {})
 
     def hold_list(self):
         """The task's list locked from here, as the scheduler or a slow command holds it (store.py lock_path)."""
@@ -839,35 +770,69 @@ class FlowCheck(unittest.TestCase):
 
     def test_branch_equals_main(self):
         branch, main = flatten(self.runs["branch"]), flatten(self.runs["main"])
-        own = own_differences(os.path.join(self.dir, "main"))
+        theirs = main_differences(os.path.join(self.dir, "main"))
+        own = own_differences(os.path.join(self.dir, "main"), theirs)
         keys = sorted(set(branch) | set(main))
         for key in keys:
             if excused(key, own):
                 continue
             with self.subTest(key):
-                self.assertEqual(fact(branch, key), fact(main, key), f"{key} differs from main ({self.ref[:12]}); "
-                                 "list it in DIFFERENCES with why, if the change is meant")
+                self.assertEqual(fact(branch, key), fact(main, key), differs(key, self.ref, theirs))
         for d in own:
             self.assertTrue(any(excused(k, [d]) and fact(branch, k) != fact(main, k) for k in keys),
                             f"{d} is listed in DIFFERENCES but equals main: drop it")
 
 
-def own_differences(main):
-    """This branch's own DIFFERENCES: the entries main's list doesn't have word for word. One a merged pull request
-    left behind is main's already, so it neither excuses a new change nor fails the next pull request; a branch that
-    changes the same field again rewords its why."""
+def main_differences(main):
+    """Main's own DIFFERENCES, as its test/test_flow.py lists them ({} when it can't be read)."""
     try:
         with open(os.path.join(main, "test", "test_flow.py")) as f:
             tree = ast.parse(f.read())
-        theirs = next(ast.literal_eval(n.value) for n in tree.body if isinstance(n, ast.Assign)
-                      and any(getattr(t, "id", None) == "DIFFERENCES" for t in n.targets))
+        return next(ast.literal_eval(n.value) for n in tree.body if isinstance(n, ast.Assign)
+                    and any(getattr(t, "id", None) == "DIFFERENCES" for t in n.targets))
     except (OSError, StopIteration, ValueError, SyntaxError):
-        theirs = {}
+        return {}
+
+
+def own_differences(main, theirs=None):
+    """This branch's own DIFFERENCES: the entries main's list doesn't have word for word. One a merged pull request
+    left behind is main's already, so it neither excuses a new change nor fails the next pull request; a branch that
+    changes the same field again rewords its why."""
+    theirs = main_differences(main) if theirs is None else theirs
     return {k: v for k, v in DIFFERENCES.items() if theirs.get(k) != v}
+
+
+def differs(key, ref, theirs):
+    """The failure's words for a fact that differs from main. When main's own DIFFERENCES already lists it (this list
+    has it word for word, or not at all), that entry is a merged pull request's: it excuses nothing now, and this
+    branch rewords it."""
+    where = f"{key} differs from main ({(ref or '')[:12]}); "
+    listed = [d for d in theirs if excused(key, [d])]
+    if listed:
+        d = listed[0]
+        return (where + f"main's DIFFERENCES already lists {d}, from a merged pull request (\"{theirs[d]}\"), so that "
+                "entry is main's and doesn't excuse this branch's change. If this branch changes it again on purpose, "
+                "reword that entry's reason in DIFFERENCES to say why this branch does")
+    return where + "list it in DIFFERENCES with why, if the change is meant"
 
 
 class TheComparison(unittest.TestCase):
     """How two runs' facts are told apart, and which main they are compared with: no flow run needed."""
+
+    def test_a_key_main_lists_already_says_so(self):
+        """A branch that changes a field main's DIFFERENCES already lists (a merged pull request's entry, carried
+        word for word) is told the entry is main's and to reword its reason, not to list it again."""
+        theirs = {"start.sends.0.argv.32": "an older pull request's why"}
+        with unittest.mock.patch.dict(DIFFERENCES, theirs, clear=True):
+            self.assertEqual(own_differences("/nowhere", theirs), {})
+            words = differs("start.sends.0.argv.32", "abcdef1234567890", theirs)
+        self.assertIn("main's DIFFERENCES already lists start.sends.0.argv.32", words)
+        self.assertIn("an older pull request's why", words)
+        self.assertIn("reword that entry's reason", words)
+        self.assertIn("(abcdef123456)", words)
+        # a shorter key of main's covers it too; one main doesn't list gets the plain words
+        self.assertIn("already lists start.sends", differs("start.sends.0.argv.3", "x", {"start.sends": "why"}))
+        self.assertIn("list it in DIFFERENCES with why", differs("ready.out", "x", theirs))
 
     def test_a_fact_is_type_exact(self):
         self.assertNotEqual(fact({"k": True}, "k"), fact({"k": 1}, "k"))
