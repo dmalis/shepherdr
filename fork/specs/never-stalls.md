@@ -1,5 +1,61 @@
 # Work never stalls unseen: the engine
 
+## What we build now
+
+This spec is the **long-term map**. After seven Codex rounds that kept finding holes in the parts that act on
+their own, and an independent Codex read ("Cut it down"), the person decided what is built now:
+
+- **First observe and show.** The parts that act come later.
+- **No engine machinery until something acts.** Each step below is its own small pull request, "Part of" the issue
+  "Work never stalls unseen" (#438), and merges on its own.
+- **The whole-flow regression check runs on every one,** on a throwaway session.
+
+1. **This spec, as the map,** with this section. [fork/REVERT.md](../REVERT.md) is cut down to what is actually
+   built. PR 0 is trimmed: no modes, lease, `mode.json`, reservations, fences or `engine-remove` until an acting
+   part needs them.
+   - **Then the flow check, cut down,** so every later PR can run it: `test/test_flow.py`, cases 1 to 5 of "The checks
+     every PR runs", against fake `hc` and `gh`. It runs main and the branch, and the branch must equal main except
+     for the differences the PR lists. It is a CI job, and also a real-core run on a throwaway session before ready.
+     Shadow, next, layer combinations and the revert point's run wait for an engine.
+2. **Fixes that need no engine,** each its own PR:
+   - **(a) The reviewer wording** (L7, 2380c01641, 157e99f1e2):
+     - catch up with main before the review, and record the commit actually reviewed;
+     - what to do when the base moves again before ready, by today's review rules;
+     - `herdr-task wait-for` wherever a worker waits on its own reviewer, `reviewer_start.py`'s notice included.
+   - **(b) The trust card names who asks** (#285): the role and task, from the terminal Shepherdr already knows, and
+     generic words when the match is unsure. It keeps the same card id, count, alerts and link.
+   - **(c) `status` under a busy task list** (631898790e): the success message says the line was kept, and the kept
+     file is removed only after the save that applies it.
+3. **One quiet, read-only stall view.**
+   - **What it shows,** in this order:
+     - an install already recorded as held, with its reason, its age and a link to the run;
+     - then the stall signal Shepherdr already computes (`stall_of()`).
+   - **Its switch:** a plugin, `stalls`, in Settings › Plugins, kept in the serving machine's settings like every
+     plugin switch (docs/plugins.md). It is on by default, since it is quiet only: never counted, never pushed. Off
+     stops its reads and hides it at once.
+   - **How it reads:**
+     - from cached snapshots;
+     - outside the scheduler's tick and outside every task-list lock;
+     - bounded in size and time.
+   - **Its proof:**
+     - a test that slow, missing or corrupt observation data changes nothing else: deliveries, task writes, the
+       existing cards and alerts;
+     - the latency, measured on a slow peer and recorded in the PR.
+4. **Then one red case at a time,** each its own PR.
+   - **What turns it red:** a fresh record of an action only the person can take. It reuses the existing card when
+     the same ask is already there, and clears when the cause is resolved.
+   - **In the app first.** Push is a separate change, on the existing push path.
+
+**Out for now:** the parts that act (retries, start recovery, the sync's re-merge, push replay), and the shadow
+records they would act on. Each comes later with its own spec and Codex rounds, once real data from step 3 says it's
+needed.
+
+The grouped trust card comes after 2(b), if it still earns its keep. The rest of this spec is the map those later
+specs start from: its invariant, its rules R1 to R7 and its layers hold for them. Its PR order and its engine switch
+are how they would be built, not what is built now.
+
+## The long-term map
+
 **The aim, in the person's words: autonomous operation until Shepherdr needs THEM.** Then they get an alert, come to
 the workstation and get things going by answering. Every row below is tested against it: does work go on by itself,
 and when it can't, does the alert reach the person wherever they are and open the one thing to answer?
@@ -10,7 +66,8 @@ flow. It is rebuilt here, on these conditions:
 
 - It is built beside today's engine, behind one switch.
 - It migrates layer by layer, and each layer has its own switch.
-- Going back is a flip ([fork/REVERT.md](../REVERT.md)).
+- Going back is a flip. Today's [fork/REVERT.md](../REVERT.md) covers only what is built now; an acting part's
+  spec brings the flip back with it.
 - The provider rules, herdr-core's independence and the untouched live Shepherdr hold as before.
 
 ## The invariant
@@ -884,8 +941,12 @@ merge method or sync adaptation can hide a change from it:
 
 ## The pull requests, in order
 
-Each PR is "Part of" the issue "Work never stalls unseen", titled "Engine: …", squash-merged, and revertible on its
-own. **Each PR starts with its own Codex round** on its slice's design against this spec. Implementation details that
+**This is the map's order, not what is built now** ("What we build now", at the top). Of it, only the trust card's
+naming (8), the install observed (12, as the stall view) and L7's wording (14) are built now, without the switch.
+PR 0 waits until an acting part needs it.
+
+Each PR is "Part of" the issue "Work never stalls unseen" (#438), titled "Engine: …", squash-merged, and revertible on
+its own. **Each PR starts with its own Codex round** on its slice's design against this spec. Implementation details that
 this spec leaves to the PR are settled there and recorded in the PR.
 
 **Supported layer combinations.** A layer acts only when the layers it relies on act too. Any other combination
@@ -1344,8 +1405,9 @@ The parts that only **observe and show** have had no blocker since round 3:
 - the prompt rules and their lint (L7);
 - the fresh check before a send (L2), which only withholds and never resends.
 
-**The recommendation:** build the observing parts first, behind the switch as specified, and keep every acting
-part in shadow.
+**The person's decision,** after an independent Codex read ("Cut it down"): observe and show first, with no engine
+machinery, each step its own small PR ("What we build now"). The recommendation it came from: build the observing
+parts first and keep every acting part in shadow.
 
 - **What the person gets:** every stall becomes visible, quietly or as a red item that opens the one thing to do,
   with nothing new acting on their work.

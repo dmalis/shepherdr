@@ -159,8 +159,9 @@ Herdr's news to an Assistant: `waiting` for an inferred wait (with its reason an
 
 ## The engine's stops (fork/specs/never-stalls.md)
 
-Under `classic` nothing here changes. With the engine switch at `next` (`everywhere.engine`; fork/REVERT.md goes
-back), stops beyond a task's own waits are a second source beside the wait record:
+**Not built now.** Built now is only the quiet stall view and one red case at a time (never-stalls.md, "What we
+build now"). Each red case reuses this file's existing card when the same ask is already there. What follows is
+the map, for when an engine switch exists:
 
 - **Where they live.** A task's stops are in `.engine/<list slug>/stops.json` beside its task list, and a machine's
   in `.engine/stops.json`. The engine never writes the task lists.
