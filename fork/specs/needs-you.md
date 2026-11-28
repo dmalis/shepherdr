@@ -156,3 +156,23 @@ Herdr's news to an Assistant: `waiting` for an inferred wait (with its reason an
 - **Until answered:** it clears when the person writes, not when the chat is read, as GitHub keeps a review request until you act on it.
 - **Idle** (`spaceIdle`): a space with nothing running and tasks Up next of its own shows "Idle · N" in grey on its row ("idle, N tasks up next" to a screen reader), only while it has no red count. Never counted, never pushed.
 - Left for later: open work outside tasks (a repo's GitHub issues) doesn't make a space idle; Shepherdr starting work within its remit on its own.
+
+## The engine's stops (fork/specs/never-stalls.md)
+
+**Not built now.** Built now is only the quiet stall view and one red case at a time (never-stalls.md, "What we
+build now"). Each red case reuses this file's existing card when the same ask is already there. What follows is
+the map, for when an engine switch exists:
+
+- **Where they live.** A task's stops are in `.engine/<list slug>/stops.json` beside its task list, and a machine's
+  in `.engine/stops.json`. The engine never writes the task lists.
+- **Their ids.** They are projected as `stop:<source core>:<cause>` actions, by the same owner rules above: quiet
+  while Shepherdr owns it, red when the person owns it and its deadline passed.
+- **Unchanged.** The wait record, its kinds, ids, generations and hand-up stay exactly as built in 6a and 6b.
+- **Precedence is by cause, and only within one cause.**
+  - **When a step owns a cause** (`owns.json`, pinned to ready's hand-in attempt), classic's wait for that same
+    cause is projected quiet. The ledger and alerts read the same ownership generation, so one cause never gives a
+    `wait:` and a `stop:` at once.
+  - **When classic records the same cause** (a wait, prompt, hand-up or review action), it wins over the stop.
+  - **A different cause on the same task** never hides a stop, and a stop never hides it.
+- **A plain ask** (`chat:`, above) stays as built: counted, never pushed. When a formal prompt or hand-up covers the
+  same decision, the formal one wins.
