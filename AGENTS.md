@@ -81,6 +81,8 @@ it, and say so in your summary.
   the service, on 127.0.0.1 (7799 unless named). `?case=empty` and `?case=down` show "nothing yet" and a machine
   that can't be reached. Open an artifact with `?artifact=<id>`, a task with `?task=<id>`. Run it in the background,
   or it dies with the shell call. Its data is `web/demo/data.ts`: add a row there to screenshot a new state.
+- Proof screenshots of the demo: never a script by hand; list named click paths and run `bun web/demo/shots.ts
+  <list.json> --out <scratch>` (phone and desktop, light and dark each; `web/demo/shots.example.json`, docs/develop.md).
 - A throwaway real service, with the real HOME: env `SHEPHERDR_SESSION=<throwaway> HC_SESSION=<same> SHEPHERDR_PORT=<port>
   SHEPHERDR_WEB=off SHEPHERDR_DATA=<scratch> HERDR_TASK_STORE=<scratch> HERDR_TASK_SETTINGS=<scratch file>
   SHEPHERDR_NO_MIGRATE=1 bun service/main.ts`, with wrapper scripts for herdr-task and herdr-artifact first on PATH

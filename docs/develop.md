@@ -73,6 +73,7 @@ bun web/demo/still-check.ts        # a still page does no work while pictures wa
 bun web/demo/motion-check.ts       # nothing moves with the device's reduced motion or Settings' Motion › Reduced alone (the same)
 bun web/demo/swipe-check.ts        # a task row's swipe to the left with real touch: open, close, Archive and Undo (the same)
 bun web/demo/fit-check.ts          # every card, row and bubble in a chat fits its column at 320 and 390 px (the same)
+bun web/demo/shots.ts --self-check # the proof-shots helper fails loudly on a bad path, a blank page or a crash (the same)
 for f in install.sh bin/herdr-browser bin/herdr-desktop hooks/*.sh service/restart.sh; do bash -n "$f"; done
 python3 -m unittest discover -s test
 ```
@@ -90,6 +91,25 @@ The demo, with a fictional day and no service:
 bun run build
 bun web/demo/serve.ts [port]      # then open it; ?case=empty and ?case=down show those states
 ```
+
+Proof screenshots of the demo, without a script of your own: list the states as named click paths and
+`web/demo/shots.ts` takes each at 390 px and desktop width, light and dark (`<name>-<phone|desktop>-<light|dark>.png`).
+`web/demo/shots.example.json` retakes six of Radar's states; copy it and change the paths:
+
+```bash
+bun run build
+bun web/demo/shots.ts my-shots.json --out <scratch>/shots [--only a,b] [--jobs 3] [--sizes phone] [--themes dark]
+```
+
+A path is a `name`, a `url` (`?place=…&page=…`, after the host), a `case`, `steps` (`click`, `type` with `text`,
+`press`, `wait`, `gone`, `scroll`, `spaces`, `goto`, `eval`, `sleep`; a step with `"on": "phone"` runs at that size
+only) and an optional `crop` (a selector or a box). Selectors are Playwright's: CSS, `text=…`,
+`role=button[name="Pause"]`. It does the demo's chores itself: the one-time notice, the spaces list on a phone when a
+click's target is in it, fonts, pictures and animations settled, reduced motion and Settings' Motion off
+(`--motion reduced` for both on). Each job has its own demo server and port and the run its own browser profile, so
+runs side by side never share a case cookie or the demo's day. It fails loudly, naming the path, size and step, on a
+missing element, a page with no app or no words, a picture of one colour, or a crashed tab or browser, and writes no
+picture for that shot; the run exits 1 after trying every path. The file's head says the rest.
 
 A real service that touches nothing of yours. It keeps your real HOME but its own herdr-core session and its own
 folders:
