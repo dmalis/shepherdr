@@ -43,6 +43,9 @@ their own, and an independent Codex read ("Cut it down"), the person decided wha
        removes it before the save.
      - **A holder that dies before saving** leaves its `.taking` file behind, and the next holder takes it again.
      - **A newer queued line** for the same task still wins over it.
+   - **(d) Typed asks and answers** (7ba1845af7): a worker asks with `herdr-task ask`, its Assistant answers that
+     exact wait with `herdr-task answer --wait <id>`, and a green pull request's quiet worker is told to run ready.
+     The design: [typed-asks.md](typed-asks.md).
 3. **One quiet, read-only stall view.**
    - **What it shows,** in this order:
      - an install already recorded as held, with its reason, its age and a link to the run;

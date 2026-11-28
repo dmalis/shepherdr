@@ -15,7 +15,7 @@ import sys
 from .base import hc_json, now, run, STORE
 from .settings import DEFAULTS, LOCAL_MACHINE, MUST_WORDS, REPO_SECTIONS, SETTINGS, agent_key, bare, read_settings, repo_own
 from .launch import coordinators, is_coordinator
-from . import asking, reactions, urgent
+from . import asking, asks, reactions, urgent
 
 # What an Assistant was last told, on its terminal: "review:1a2b3c,merge:…", a short hash of each line.
 LABEL = "herdr.settings"
@@ -185,6 +185,7 @@ def rows(space, d=None, folder=None):
              [("agents", "feedback"), ("agents", "feedback_repo")]),
             urgent.row(),  # dmalis/shepherdr#119: what urgent means (no setting sets it)
             asking.row(),  # "Shepherdr's asks in Needs you": ask with the question tool (no setting sets it)
+            asks.row(),  # Stalls 2d: answer a task's reply wait typed (herdr-task answer; no setting sets it)
         ]
     have = lines(resolve(ls))
     default = {x[0]: x[2] for x in lines(resolve([]))}
@@ -231,6 +232,7 @@ def notice(changed):
         words = (reactions.TURNED_ON if r["value"] == "on" else reactions.TURNED_OFF) if r["key"] == "reactions" else \
             INSTRUCTIONS_GONE if r["key"] == "instructions" else urgent.NOTICE if r["key"] == urgent.KEY else \
             asking.NOTICE if r["key"] == asking.KEY else \
+            asks.NOTICE if r["key"] == asks.KEY else \
             f"{r['label']} is now {r['text']}" + (f"; {BY[r['by']]}" if r["by"] else "; Herdr's default") + \
             ("." if r["key"] == "feedback" else ". Tasks you add from now on get it; running ones keep their brief.")
         if r["key"] == "repos":
@@ -306,6 +308,7 @@ def settings_pass(report, quiet):
             # started before Assistants were told their settings: the whole block, once
             rs = urgent.for_running(rs, k)  # dmalis/shepherdr#119: its row only to a running agent
             rs = asking.for_running(rs, k) or rs  # the whole block goes anyway: its row only to a running agent
+            rs = asks.for_running(rs, k) or rs  # Stalls 2d: the same for its row
             on = next(r for r in rs if r["key"] == "reactions")["value"] == "on"
             guide = reactions.GUIDE if on and labels.get(reactions.LABEL) != "on" else ""
             text = (f'<herdr-setting name="all">{block(rs)}' + (f"\n{guide}" if guide else "") + f" {NOTICE_END}</herdr-setting>")
@@ -316,6 +319,7 @@ def settings_pass(report, quiet):
                 changed.append({"key": "instructions", "value": "off", "scope": "everywhere"})
             changed = urgent.for_running(changed, k)  # dmalis/shepherdr#119: its row only to a running agent
             changed = asking.not_alone(changed, k)  # its row never sends a message of its own: its next start reads it
+            changed = asks.not_alone(changed, k)  # Stalls 2d: the same for its row
             if changed is None:
                 continue
             if not changed:  # a line no longer said: just note it

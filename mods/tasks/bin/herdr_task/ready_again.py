@@ -21,6 +21,9 @@ def due(s, t, v):
     pr = t.get("pr") or {}
     if t.get("state") != "running" or not (t.get("back") or {}).get("auto") or t.get("stopped_by") or t.get("kept_open"):
         return None
+    from .wait_record import open_ask
+    if open_ask(t):
+        return None  # Stalls 2d: it asked its Assistant (herdr-task ask) and waits on that answer, not on its ready
     head = (v or {}).get("headRefOid") or ""
     if (v or {}).get("state") != "OPEN" or not head or head == t.get("head") or pr.get("again_told") == head:
         return None
@@ -31,6 +34,59 @@ def due(s, t, v):
     if not ok or here != head or git(wt, "status", "--porcelain", "--untracked-files=no")[1]:
         return None
     return head
+
+
+def green(s, t, v, word):
+    """Stalls 2d (fork/specs/typed-asks.md, item 4): a Working task whose open pull request is green at a commit its
+    worker hasn't said ready on, its worktree clean there, and whose only wait is one Shepherdr inferred from its quiet
+    worker (no typed ask): the incident's shape, where the pull request waited hours on prose. The commit, else None.
+    Once per commit (pr.green_told), and never where due() speaks (a task back from Ready by itself)."""
+    from . import wait_record
+    pr = t.get("pr") or {}
+    if t.get("state") != "running" or t.get("stopped_by") or t.get("kept_open") or word != "passed":
+        return None
+    head = (v or {}).get("headRefOid") or ""
+    if (v or {}).get("state") != "OPEN" or not head or head == t.get("head") or head in (pr.get("green_told"), pr.get("again_told")):
+        return None
+    w = wait_record.open_wait(t)
+    if not w or w.get("kind") != "reply" or w.get("typed") or wait_record.open_ask(t) or t.get("own_work"):
+        return None  # own_work: a background job of its own runs (news_pass keeps it): Working, not waiting
+    wt = t.get("worktree") if t.get("mode") == "worktree" else None
+    if not wt or not os.path.isdir(wt):
+        return None
+    ok, here, _ = git(wt, "rev-parse", "HEAD")
+    if not ok or here != head:
+        return None
+    ok, dirty, _ = git(wt, "status", "--porcelain", "--untracked-files=no")
+    if not ok or dirty:
+        return None  # a status git couldn't read is no clean worktree
+    return head
+
+
+def green_nudge(s, t, v, report, word, problem=None):
+    """Tells its resting worker once per commit (green()) that its pull request is green and waits on its ready, or on a
+    typed ask: prose becomes one typed command. True when told. Never merges anything itself: only its ready does."""
+    if problem:
+        return False
+    head = green(s, t, v, word)
+    if not head:
+        return False
+    from .ghnews import attr, esc, resting
+    k = resting(s, t)
+    if not k or last_question(t, k.get("address")):
+        return False  # a question in plain words keeps today's path: its Assistant answers it (herdr-task answer)
+    pr = t["pr"]
+    text = (f"GitHub news on pull request #{pr.get('number')} ({pr.get('url') or ''}): every check passed at your commit "
+            f"{head[:9]}, but the task is still Working and merges only after you run your ready command again. If your "
+            f"work is done, run it now with your summary. If you need an answer first, ask it with your herdr-task ask "
+            f"command and end your turn. If you are still on it, carry on.")
+    if not news_send(k["address"], f'<herdr-github task="{attr(s.ref(t))}" pr="{pr.get("number")}">{esc(text)}</herdr-github>'):
+        return False
+    pr["green_told"] = head
+    t["handed_at"] = now()
+    s.dirty = True
+    report.setdefault("github", []).append({"task": s.ref(t), "green": head[:9], "to": k["address"]})
+    return True
 
 
 def failed_checks(v):

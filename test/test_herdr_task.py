@@ -6467,7 +6467,7 @@ class AssistantSettings(unittest.TestCase):
         # nothing differs from Herdr's default: no line says who set it
         self.assertNotIn("; set for", note)
         self.assertNotIn("; your setting", note)
-        self.assertEqual(len(note.split("\n")), 17)  # head, 14 lines (Suggested replies, Urgent tasks: dmalis/shepherdr#119, Asking the person, Repo settings), briefs that work as written (dmalis/shepherdr#442), the Reactions guide
+        self.assertEqual(len(note.split("\n")), 18)  # head, 15 lines (Suggested replies, Urgent tasks: dmalis/shepherdr#119, Asking the person, Answering a task's wait, Repo settings), briefs that work as written (dmalis/shepherdr#442), the Reactions guide
         self.assertIn("- Repo settings: none (every repo has the task lines above)", note)
         self.assertIn("the task lines below are Everywhere's", note)
         self.assertIn("- Suggested replies: on (end each reply with one to three replies", note)
@@ -6502,7 +6502,7 @@ class AssistantSettings(unittest.TestCase):
         labels = self.terminals["t5"]["labels"]
         self.assertEqual(labels["herdr.reactions"], "off")
         self.assertEqual(sorted(self.aset.parse(labels["herdr.settings"])),
-                         sorted(["review", "merge", "proof", "agent", "base", "worktrees", "notes", "setup", "reactions", "suggestions", "feedback", "urgent", "asking", "repos"]))
+                         sorted(["review", "merge", "proof", "agent", "base", "worktrees", "notes", "setup", "reactions", "suggestions", "feedback", "urgent", "asking", "answers", "repos"]))
         # a space on / (root), its file not moved yet: its task values are the / folder's, not the shop repo's
         self.assistant("t6", "sp2")
         other = self.aset.session_note("t6")
@@ -9844,7 +9844,7 @@ class WaitChangesHands(unittest.TestCase):
                 events.append([re.search(r'event="([^"]+)"', line).group(1) for _, text in self.sent for line in text.split("\n")])
                 if needs == "reply" and self.sent:
                     # the stock reason says "your" to whoever reads it: news of the Assistant's wait says it plainly
-                    self.assertIn('is waiting: Waits for a reply</herdr-news>', self.sent[0][1])
+                    self.assertIn('is waiting: Waits for a reply · Answer with herdr-task answer ', self.sent[0][1])  # Stalls 2d: how to answer it, typed
         self.assertEqual(events, [[], ["waiting"], [], ["needs-you"], ["failed"]])
 
     def test_a_record_from_before_still_sees_the_hand_change(self):
@@ -15759,6 +15759,48 @@ class NeedsOnlyYours(unittest.TestCase):
         self.assertFalse(ready_again.nudge(self.store, t, v, {}, "It conflicts with the base branch."))
         self.assertEqual(len(sent), 2)
 
+    # Stalls 2d (fork/specs/typed-asks.md, item 4): a green pull request never waits on an inferred reply wait unheard
+    def test_a_green_pull_request_tells_its_quiet_worker_once(self):
+        import herdr_task.ready_again as ready_again
+        wt, said, fix = self.git_worktree()
+        t = self.pr_task()
+        t["worktree"] = wt
+        t.update(state="running", head=said, wait={"id": "a" * 16, "gen": 1, "kind": "reply", "why": "Waits for your reply",
+                                                   "mark": "reply:t1:3", "first": 1, "deadline": 2})
+        t["pr"]["url"] = "https://github.com/o/r/pull/593"
+        self.live = [{"address": "t1", "status": {"state": "idle"}, "agent": "claude", "foreground": {"name": "claude"}}]
+        sent = []
+        for mod, name, value in ((ready_again, "news_send", lambda to, text: sent.append((to, text)) or True),
+                                 (ready_again, "last_question", lambda t, a=None: None)):
+            p = self.mock.patch.object(mod, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+        v = {"state": "OPEN", "mergeable": "MERGEABLE", "headRefOid": fix, "mergeStateStatus": "CLEAN",
+             "statusCheckRollup": [{"name": "check", "status": "COMPLETED", "conclusion": "SUCCESS"}]}
+        # not while its checks run or failed, nor with a problem, nor at the commit it said ready on
+        self.assertFalse(ready_again.green_nudge(self.store, t, v, {}, "running"))
+        self.assertFalse(ready_again.green_nudge(self.store, t, v, {}, "failed"))
+        self.assertFalse(ready_again.green_nudge(self.store, t, v, {}, "passed", "It conflicts with the base branch."))
+        self.assertFalse(ready_again.green_nudge(self.store, t, dict(v, headRefOid=said), {}, "passed"))
+        # nor when it asked in plain words (its Assistant answers that), nor with a typed ask of its own
+        with self.mock.patch.object(ready_again, "last_question", lambda t, a=None: "Should I also fix the lint?"):
+            self.assertFalse(ready_again.green_nudge(self.store, t, v, {}, "passed"))
+        t["ask"] = {"id": "a" * 16, "q": "Rename it?", "at": 1}
+        self.assertFalse(ready_again.green_nudge(self.store, t, v, {}, "passed"))
+        t.pop("ask")
+        self.assertEqual(sent, [])
+        report = {}
+        self.assertTrue(ready_again.green_nudge(self.store, t, v, report, "passed"))
+        self.assertEqual(sent[0][0], "t1")
+        self.assertTrue(sent[0][1].startswith('<herdr-github task="SHEP-7" pr="593">'))
+        self.assertIn(f"every check passed at your commit {fix[:9]}", sent[0][1])
+        self.assertIn("ask it with your herdr-task ask command", sent[0][1])
+        self.assertEqual((t["pr"]["green_told"], report["github"][0]["green"]), (fix, fix[:9]))
+        # once per commit: never merged on a guess, the next wait at the same commit is the person's at its deadline
+        self.assertFalse(ready_again.green_nudge(self.store, t, v, {}, "passed"))
+        self.assertEqual(len(sent), 1)
+        self.assertEqual(t["state"], "running")
+
     # 594bb1f0ac, 03bf0dbdb4, ddb89fa3f7, d3a815a64c: a read-only run in the folder is judged by its own commits
     def test_a_read_only_run_in_the_folder_is_unchanged_when_only_other_merges_moved_it(self):
         def g(d, *a):
@@ -16287,3 +16329,261 @@ class AskingThePerson(unittest.TestCase):
         self.assertIn("\n- Asking the person: ", sent["t5"])
         self.assertTrue(sent["t6"].startswith('<herdr-setting name="all">Your settings: '))
         self.assertNotIn("Asking the person", sent["t6"])
+
+
+class TypedAsks(unittest.TestCase):
+    """Stalls 2d (fork/specs/typed-asks.md): herdr-task ask and answer on Scheduled's real task list on disk, the
+    wait record they keep, and what counts as someone writing to the agent. hc, the caller's labels and delivery are
+    faked."""
+    run_cmd, add, task = Scheduled.run_cmd, Scheduled.add, Scheduled.task
+
+    def setUp(self):
+        Scheduled.setUp(self)
+        from unittest import mock
+        import herdr_task.asks as asks
+        import herdr_task.launch as launch
+        import herdr_task.news as news
+        import herdr_task.wait_record as wait_record
+        self.asks, self.wr, self.mock = asks, wait_record, mock
+        self.me, self.held, self.worker = {}, [], "t1"
+        patches = [mock.patch.object(asks, "own_core_check", lambda: None), mock.patch.object(asks, "caller_known", lambda: True),
+                   mock.patch.object(launch, "caller_labels", lambda: self.me),
+                   mock.patch.object(asks, "worker_of", lambda s, t: self.worker),
+                   mock.patch.object(news, "hold", lambda addr, text, how, task=None: self.held.append((addr, text, task))),
+                   mock.patch.object(news, "held_pass", lambda report, only=None: None)]
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+        self.ref = self.add("Sticker book", here=True)["ref"]
+        self.edit(state="running", started=1, agents=[{"address": "t1", "agent": "claude", "at": 1}])
+
+    def edit(self, **kw):
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            s.find(self.ref).update(kw)
+            s.dirty = True
+
+    def ask(self, q="Rename the flag or keep it?", choice=None):
+        return self.run_cmd(self.asks.cmd_ask, id=self.ref, question=q, choice=choice)
+
+    def answer(self, wait, text="", settled=False):
+        return self.run_cmd(self.asks.cmd_answer, id=self.ref, wait=wait, text=text, settled=settled)
+
+    def refused(self, fn, *words, **kw):
+        with self.assertRaises(self.Fail) as e:
+            fn(**kw)
+        for w in words:
+            self.assertIn(w, str(e.exception))
+
+    def test_an_ask_opens_its_typed_wait_at_once(self):
+        out = self.ask(choice=["Rename", "Keep"])
+        t = self.task(self.ref)
+        self.assertRegex(out["wait"], r"^[0-9a-f]{16}$")
+        self.assertEqual((t["ask"]["id"], t["ask"]["q"], t["ask"]["choices"]), (out["wait"], "Rename the flag or keep it?", ["Rename", "Keep"]))
+        w = t["wait"]
+        self.assertEqual((w["id"], w["kind"], w["typed"], w["mark"], w["why"]),
+                         (out["wait"], "reply", True, f"ask:{out['wait']}", "Rename the flag or keep it?"))
+        self.assertGreater(w["deadline"], w["first"], "Ask me after, as an inferred wait's")
+        # a newer ask replaces it: the old one says so, the wait is the new one's
+        again = self.ask("Keep the old name?")
+        t = self.task(self.ref)
+        self.assertEqual((t["wait"]["id"], t["wait"]["prev"]["id"]), (again["wait"], out["wait"]))
+
+    def test_an_ask_is_the_worker_s_own(self):
+        self.refused(self.ask, "Say the question", q="  ")
+        self.me = {"herdr.task": "other#1"}
+        self.refused(self.ask, "Ask only for your own task")
+        self.me = {"herdr.role": "reviewer"}
+        self.refused(self.ask, "a reviewer puts its question in its findings")
+        self.me = {}
+        self.edit(state="ready")
+        self.refused(self.ask, "isn't being worked on now (ready)")
+        self.assertNotIn("ask", self.task(self.ref))
+
+    def test_an_answer_settles_that_exact_wait_and_tells_its_worker(self):
+        wid = self.ask()["wait"]
+        self.refused(self.answer, "over or was replaced: nothing sent", wait="0" * 16, text="Rename it.")
+        self.refused(self.answer, "not both", wait=wid, text="Rename it.", settled=True)
+        self.refused(self.answer, "not both", wait=wid)
+        self.me = {"herdr.task": self.store_key(), "herdr.role": "worker"}
+        self.refused(self.answer, "Only \"Sticker book\"'s Assistant answers", wait=wid, text="Rename it.")
+        self.me = {"herdr.role": "coordinator"}
+        self.assertEqual(self.held, [])
+        out = self.answer(wid, "Rename <it>.")
+        self.assertEqual((out["wait"], out["how"], out["to"]), (wid, "answered", "t1"))
+        self.assertEqual(self.held, [("t1", f'<herdr-answer task="{self.ref}" wait="{wid}">Rename ‹it›.</herdr-answer>', self.store_key())])
+        t = self.task(self.ref)
+        self.assertEqual((t["ask"]["outcome"]["how"], t["wait"]["answer"]["how"]), ("answered", "answered"))
+        self.assertEqual((t["wait"]["up"]["lead"], t["wait"]["up"]["by"]), (wid, "answer"))
+        self.assertTrue(t["wait"]["up"]["settled"], "quiet, no deadline: web/shared/attention.ts")
+        # one answer per wait: a rerun sends nothing again
+        self.refused(self.answer, "answered already: nothing sent again", wait=wid, text="Rename it.")
+        self.assertEqual(len(self.held), 1)
+
+    def test_no_agent_running_keeps_the_answer_for_its_next(self):
+        wid = self.ask()["wait"]
+        self.worker = None
+        out = self.answer(wid, settled=True)
+        self.assertTrue(out["kept"])
+        [(addr, text, task)] = self.held
+        self.assertEqual((addr, task), ("t1", self.store_key()))
+        self.assertIn('settled="1">Your Assistant settled this without an answer', text)
+
+    def test_an_inferred_wait_settled_sends_nothing(self):
+        self.edit(wait={"id": "b" * 16, "gen": 1, "kind": "reply", "why": "Waits for your reply", "mark": "reply:t1:3",
+                        "first": 1, "deadline": 2})
+        out = self.answer("b" * 16, settled=True)
+        self.assertEqual((out["how"], out["sent"]), ("settled", False))
+        self.assertEqual(self.held, [])
+        self.assertTrue(self.task(self.ref)["wait"]["up"]["settled"])
+        # an attention or stopped wait is refused: those take fix or a restart
+        self.edit(wait={"id": "c" * 16, "gen": 2, "kind": "attention", "why": "Checks failing", "mark": "attention:1",
+                        "first": 1, "deadline": 2})
+        self.refused(self.answer, "takes herdr-task fix", wait="c" * 16, settled=True)
+
+    def store_key(self):
+        with self.store_mod.Store(self.store_mod.locate(self.folder), write=False) as s:
+            return s.key(s.find(self.ref))
+
+    # ---- the record, tick by tick -------------------------------------------------------------------------------
+
+    def typed_task(self):
+        t = {"id": 1, "state": "running", "agents": [{"address": "t1", "at": 1}],
+             "ask": {"id": "d" * 16, "q": "Rename it?", "at": 100}}
+        self.wr.open_typed(t, t["ask"])
+        return t
+
+    def test_a_typed_wait_outlives_its_worker_s_own_work(self):
+        t = self.typed_task()
+        working = {"status": "working"}
+        self.assertEqual(self.wr.track(t, working, [], wrote=lambda at: False), (False, None))
+        self.assertIsNone(t["wait"].get("outcome"))
+        # Herdr's own news is no one writing; someone who writes after the ask (plain chat) moves it on, as before
+        self.assertEqual(self.wr.track(t, working, [], wrote=lambda at: at == 100), (True, None))
+        self.assertEqual((t["wait"]["outcome"]["how"], t["ask"]["outcome"]["how"]), ("moved-on", "moved-on"))
+
+    def test_a_typed_wait_paused_by_a_prompt_comes_back_under_its_id(self):
+        t = self.typed_task()
+        self.wr.track(t, {"status": "needs", "needs": "asks"}, [])
+        self.assertEqual(t["wait"]["outcome"]["how"], "person")
+        self.assertNotIn("outcome", t["ask"], "a prompt of its agent's own only pauses the ask")
+        self.wr.track(t, {"status": "needs", "needs": "reply", "why": "Waits for a reply"}, [])
+        self.assertEqual((t["wait"]["id"], t["wait"].get("outcome"), t["wait"]["typed"]), ("d" * 16, None, True))
+
+    def test_an_answered_typed_wait_stays_quiet_until_its_worker_moves_on(self):
+        t = self.typed_task()
+        self.wr.settle_answered(t["wait"], "answered", 200)
+        t["ask"]["outcome"] = {"how": "answered", "at": 200}
+        resting = {"status": "needs", "needs": "reply", "why": "Waits for a reply"}
+        self.assertEqual(self.wr.track(t, resting, []), (False, None), "the same wait, never a new question in between")
+        # a background turn before the answer reached it is no moving on
+        self.assertEqual(self.wr.track(t, {"status": "working"}, [], wrote=lambda at: False), (False, None))
+        self.assertEqual(self.wr.track(t, resting, []), (False, None))
+        self.assertEqual(self.wr.track(t, {"status": "working"}, [], wrote=lambda at: at == 200), (True, None))
+        self.assertEqual(t["wait"]["outcome"]["how"], "moved-on")
+
+    def test_herdr_s_own_lines_are_no_one_writing_its_answer_is(self):
+        from herdr_task.agents import someone_wrote
+        gh = '<herdr-github task="A-1" pr="2">checks passed</herdr-github>'
+        setting = '<herdr-setting name="reactions" value="on" scope="everywhere">Reactions are on.</herdr-setting>'
+        answer = f'<herdr-answer task="A-1" wait="{"d" * 16}">Rename it.</herdr-answer>'
+        self.assertFalse(someone_wrote(f"{gh}\n\n{setting}", "d" * 16))
+        self.assertTrue(someone_wrote(f"{gh}\n\n{answer}", "d" * 16), "a held batch: the answer after GitHub's line")
+        self.assertFalse(someone_wrote(answer, "e" * 16), "an older ask's answer is not this one's")
+        self.assertTrue(someone_wrote(f"{gh}\n\nRename it, says the person", "e" * 16))
+
+    def test_a_paused_ask_ends_with_its_task_s_working(self):
+        t = self.typed_task()
+        self.wr.track(t, {"status": "needs", "needs": "stopped", "stopped_by": "you"}, [])
+        self.assertNotIn("outcome", t["ask"])
+        t["state"] = "ready"
+        self.assertEqual(self.wr.track(t, {"status": "ready"}, []), (True, None))
+        self.assertEqual(t["ask"]["outcome"]["how"], "gone")
+
+    def test_an_answer_that_landed_before_the_next_pass_ends_its_wait(self):
+        t = self.typed_task()
+        self.wr.settle_answered(t["wait"], "answered", 200)
+        t["ask"]["outcome"] = {"how": "answered", "at": 200}
+        # the pass's view still read the ask's question; the answer reached it and it rests again
+        resting = {"status": "needs", "needs": "reply", "why": "Rename it?"}
+        changed, gone = self.wr.track(t, resting, [], began=lambda: 300, wrote=lambda at: at == 200)
+        self.assertEqual((changed, gone), (True, "d" * 16))
+        self.assertEqual((t["wait"].get("typed"), t["wait"]["why"], t["wait"]["prev"]["how"]),
+                         (None, "Waits for your reply", "moved-on"))
+
+    def test_an_answer_leaves_the_person_s_card_to_them(self):
+        t = self.typed_task()
+        t["wait"]["up"] = {"at": 150, "what": "Rename it?", "lead": "f" * 16}
+        self.wr.settle_answered(t["wait"], "answered", 200)
+        self.assertNotIn("settled", t["wait"]["up"], "settled by its card (alert --settled), for all its tasks")
+        self.assertEqual(t["wait"]["answer"]["how"], "answered")
+
+    def test_a_terminal_herdr_core_cant_name_is_refused(self):
+        wid = self.ask()["wait"]
+        with self.mock.patch.object(self.asks, "caller_known", lambda: False):
+            self.refused(self.answer, "nothing was done", wait=wid, text="Rename it.")
+            self.refused(self.ask, "nothing was done")
+        self.assertEqual(self.held, [])
+
+    def test_a_plain_reply_between_two_passes_ends_the_ask(self):
+        t = self.typed_task()
+        resting = {"status": "needs", "needs": "reply", "why": "Waits for a reply"}
+        changed, gone = self.wr.track(t, resting, [], began=lambda: 300, wrote=lambda at: at == 100)
+        self.assertEqual((changed, gone), (True, "d" * 16), "its queued news goes unsaid")
+        self.assertEqual(t["ask"]["outcome"]["how"], "moved-on")
+        self.assertEqual((t["wait"].get("typed"), t["wait"]["mark"], t["wait"]["prev"]["id"]), (None, "reply:300", "d" * 16))
+
+    def test_a_typed_wait_keeps_its_id_and_deadline_across_a_stop_and_another_wait(self):
+        t = self.typed_task()
+        first, deadline = t["wait"]["first"], t["wait"]["deadline"]
+        resting = {"status": "needs", "needs": "reply", "why": "Waits for a reply"}
+        self.wr.track(t, {"status": "needs", "needs": "stopped", "stopped_by": "you"}, [])
+        self.assertNotIn("outcome", t["ask"])
+        self.wr.track(t, resting, [])
+        self.assertEqual((t["wait"]["id"], t["wait"].get("outcome"), t["wait"]["deadline"]), ("d" * 16, None, deadline))
+        t["attention"], t["attention_at"] = {"why": "Checks failing"}, 500
+        self.wr.track(t, {"status": "needs", "needs": "attention", "why": "Checks failing"}, [])
+        self.assertEqual(t["wait"]["kind"], "attention")
+        self.wr.track(t, resting, [])
+        self.assertEqual((t["wait"]["id"], t["wait"]["typed"], t["wait"]["first"], t["wait"]["deadline"]),
+                         ("d" * 16, True, first, deadline))
+
+    def test_an_answer_only_from_the_assistant_while_the_task_works(self):
+        wid = self.ask()["wait"]
+        for me in ({"herdr.task": "other#1"}, {"herdr.role": "helper"}, {"herdr.role": "reviewer"}):
+            self.me = me
+            self.refused(self.answer, "Only \"Sticker book\"'s Assistant answers", wait=wid, text="Rename it.")
+        self.me = {"herdr.role": "helper", "herdr.task": self.store_key()}
+        self.refused(self.ask, "a helper tells its worker")
+        self.me = {}
+        self.edit(stopped_by="you")
+        self.refused(self.answer, "isn't being worked on now (stopped)", wait=wid, text="Rename it.")
+        self.assertEqual(self.held, [])
+
+    def test_ask_and_answer_never_go_to_another_machine(self):
+        import herdr_task.cli as cli
+        for verb in ("ask", "answer"):
+            with self.mock.patch.object(sys, "argv", ["herdr-task", "--on", "mini", verb, "A-1", "x"]):
+                self.assertEqual(cli.main(), 1)
+
+    def test_news_is_never_pasted_onto_a_card_its_hook_holds(self):
+        import herdr_task.news as news
+        k = {"address": "t1", "status": {"state": "idle"}, "labels": {}}
+        sent = []
+        with self.mock.patch.object(news, "hc_json", lambda *a: k), \
+                self.mock.patch.object(news, "front", lambda k: "agent"), \
+                self.mock.patch.object(news, "asking", lambda k: True), \
+                self.mock.patch.object(news.subprocess, "run", lambda *a, **kw: sent.append(a)):
+            self.assertFalse(news.news_send("t1", "<herdr-answer>x</herdr-answer>", check=False))
+        self.assertEqual(sent, [])
+
+    def test_someone_writing_is_not_herdr_s_own_news(self):
+        import herdr_task.agents as agents
+        lines = [{"type": "user", "timestamp": "1970-01-01T00:00:00.200Z", "message": {"role": "user", "content": x}}
+                 for x in ('<herdr-github task="A-1" pr="2">checks passed</herdr-github>',)]
+        with self.mock.patch.object(agents, "log_tail", lambda path, n: lines), \
+                self.mock.patch.object(agents, "agent_log", lambda t, a=None: "x"):
+            self.assertFalse(agents.written_since({}, 100))
+            lines.append({"type": "user", "timestamp": "1970-01-01T00:00:00.300Z",
+                          "message": {"role": "user", "content": "Rename it, the Assistant says"}})
+            self.assertTrue(agents.written_since({}, 100))
+            self.assertFalse(agents.written_since({}, 300))

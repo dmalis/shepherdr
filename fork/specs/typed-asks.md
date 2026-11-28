@@ -1,0 +1,240 @@
+# Typed asks and answers (Stalls 2d)
+
+Step 2(d) of "Work never stalls unseen" (#438, [never-stalls.md](never-stalls.md), "What we build now"). A fix that
+needs no engine: classic gains a typed ask and a typed answer, and everything that works today keeps working.
+
+**The person's rule:** "Cross-agent communication must always be deterministic, with a command or typed news. Prose
+can be misinterpreted, which is not optimal for autonomy."
+
+## The incident
+
+A task waited hours on a reply after the Assistant answered its wait news with no-reply (finding 7ba1845af7):
+
+1. A worker ended its message with prose: "If it fails again… I'll tell you".
+2. Shepherdr inferred a reply wait from its quiet agent (`agents.task_status`: idle, no ready) and sent
+   `<herdr-news event="waiting" needs="reply" wait="…">`.
+3. The Assistant read the prose as no question and answered `<hc no-reply/>`.
+4. Nothing closed the wait. At its deadline (Ask me after) it was handed up: the task showed under Needs you, and its
+   green pull request didn't merge for hours, since only the worker's `ready` merges a changed head.
+
+Both sides guessed from prose: Shepherdr that the worker asked, the Assistant that nothing was asked.
+
+## What is typed today, and what is inferred
+
+- **Typed:** herdr-news events (`ready`, `waiting`, `needs-you`, `failed`, `stalled`, `working-again`, `done`,
+  `told`, `feedback`), `<herdr-github>` news, `<herdr-assistant>` (tell-assistant), and the worker's `status`,
+  `ready`, `alert`, `reviewed`, `wait-for`.
+- **Inferred from prose or screens:** whether a worker is asking (its idle terminal and its last words), whether the
+  Assistant's answer settled it (only the worker taking a new turn closes the wait), whether a reviewer is done.
+
+## The design
+
+### 1. The typed ask: `herdr-task ask`
+
+```
+herdr-task ask <task> "<question>" --choice "<an answer>" [--folder <f>]
+```
+
+`--choice` is optional and repeatable (up to four). Run by the task's worker. Under the task list's lock (a bounded
+wait, as `status`'s: a busy list fails loudly, nothing half-written), in one save:
+
+- **The ask.** `task["ask"] = {"id": <16 hex>, "q": <one line, at most 300>, "choices": [...], "at": <ms>}`. A newer
+  ask replaces an open one (its `outcome` is `replaced`).
+- **Its wait, opened at once.** The task's wait record (`task["wait"]`, wait_record.py) gets a reply wait whose id
+  *is* the ask's id, `typed: true`, mark `ask:<id>`, its words the question, first now and its deadline from Ask me
+  after, exactly as an inferred wait's. The open wait it replaces is kept as `prev`, and its queued news goes unsaid
+  (news.holds() drops a line whose wait is no longer the open one).
+- **Its output** names the wait id and says to end the turn: the answer comes as typed news.
+- **Refusals,** exit 1 with the reason: an empty or too long question, a task that isn't running, a terminal labelled
+  for another task, a reviewer, a helper or an Assistant (`herdr.role`), and `--on` (another machine can't see who
+  calls: `ask` and `answer` run where the task is). `ask` joins the worker's own commands that run without asking
+  (launch.py `OWN`).
+
+The worker then ends its turn. While the ask is open and nobody wrote to its agent since, the task reads as waiting
+on a reply even if a background job of its own runs or its turn goes on (output.typed_waits()): its Assistant hears
+the ask, and no "its earlier question cleared" goes out while it is open. news_pass sends the Assistant the usual
+`waiting` line, with the whole question (not the task row's short preview), one new attribute, `ask="typed"`, the
+choices, and how to answer it. A typed ask is told even on news_pass's first look at the list, which otherwise tells
+nothing old:
+
+```
+<herdr-news task="HAT-5" event="waiting" needs="reply" wait="3f9c2a7d1b0e4c56" ask="typed">"Sticker book" is waiting: Rename the flag or keep it? · Choices: Rename / Keep · Answer with herdr-task answer HAT-5 --wait 3f9c2a7d1b0e4c56 "‹the answer›", or --settled</herdr-news>
+```
+
+**A new wait id is news even between passes.** news_pass keeps the wait id it last told in its seen record, so an ask
+that replaces an announced wait between two ticks is told again under its own id.
+
+**When a typed wait closes** (wait_record.track, holds_typed):
+
+- **It outlives its worker's own work.** A background job's notice waking it, Herdr's own news lines, a moment of work:
+  the wait stays open under its id.
+- **It ends** with its `ready`, a newer ask, the task leaving Working, or **someone writing to its agent after the
+  ask** (`agents.written_since`: the person, or an Assistant that still answers in plain chat). Herdr's own
+  `<herdr-news>`/`<herdr-github>` lines and job notices don't count. That last rule keeps old prose working: a plain
+  answer closes a typed wait the way it closes an inferred one today, also when its worker read it and rests again
+  before the next pass (what it waits on then is a new, inferred wait, and the ask's queued line goes unsaid).
+- **It pauses** on a prompt of its agent's own (the person's) or the person's Stop, and comes back under the same id,
+  first time and deadline. So it does after another wait in between (failing checks): the ask keeps its first time
+  and deadline for that.
+- `settle_back()` never returns a task to Ready while its ask is open.
+
+An inferred wait still closes the moment its worker takes a new turn, as today.
+
+### 2. The typed answer: `herdr-task answer`
+
+```
+herdr-task answer <task> --wait <id> "<the answer>"
+herdr-task answer <task> --wait <id> --settled
+```
+
+Run by the Assistant, for a reply wait, typed or inferred. Under the task list's lock, in one save:
+
+- **Bound to the exact wait.** `--wait` must name the task's open wait, of kind `reply`. A wait that is over, was
+  replaced or is of another kind is refused (exit 1), and nothing is sent: "That wait is over or was replaced:
+  nothing sent. `herdr-task show <task>` says what it waits on now." Attention waits keep `herdr-task fix`; a Stopped
+  task keeps its restart. The words and `--settled` are exclusive (exactly one). A task that isn't running or that the
+  person stopped is refused, so an answer never wakes what the person stopped. Any task's own agent (a worker, a
+  reviewer, a helper) is refused; the Assistant answers, or the person from a terminal of their own. The wait id is
+  the capability: 64 random bits, told only in that task's news to its space's Assistant. A check of the Assistant's
+  space by label is left out on purpose: spaces are labelled in two ways (`herdr.space`, `herdr.coordinator.space`),
+  and a false refusal would block the one Assistant that should answer.
+- **One accepted answer per wait,** its own marker: `wait.answer = {at, how: answered | settled}`. A second answer is
+  refused as answered already, so a rerun never sends twice. It is not `up.settled`: a person's choice on a hand-up
+  card can take the hand-up back first, and the Assistant's answer after it is still accepted.
+- **It settles the wait, quiet.** A hand-up standing on the wait is marked settled and keeps its lead (one question over
+  several tasks). Else the record gets a settled hand-up, `up = {at, what, lead: <its id>, settled: at, by: "answer"}`:
+  the state `alert --settled` leaves today, which the service reads as Shepherdr's, quiet, with no deadline
+  (web/shared/attention.ts). The wait stays open, quiet, until the answer (or anyone's words after it) reached its
+  agent and it moved on, so a background turn before delivery never reads as a new question; a waiting line still
+  queued for it goes unsaid (news.holds()).
+- **A typed ask's outcome.** `ask.outcome = {how: "answered" | "settled", at}`.
+- **The worker gets it as typed news**, never by reading a chat screen:
+  `<herdr-answer task="HAT-5" wait="3f9c2a7d1b0e4c56">Rename it.</herdr-answer>`. With `--settled`, a typed ask's
+  worker hears `<herdr-answer … settled="1">` "Your Assistant settled this without an answer: carry on as you judge
+  best, or ask again"; an inferred wait's worker hears nothing (it asked nothing).
+- **Delivery is classic's hold, keyed to the task.** The line is handed to the hold file inside the lock (R1), keyed to
+  the task (`hold(…, task=<key>)`), then delivered at once to that worker only (`held_pass(only=…)`). The hold sends
+  through herdr-core's own send only with the agent in front of its terminal (never a shell), never onto a question
+  or permission card (its status, or the card Herdr's chat hook holds while its status misses it: `asking()`, now
+  checked by every news send too) or while someone types to it; it keeps the line for the task's next agent when this one ends
+  (`take_kept`), so nothing is lost and nothing restarts. The recipient is the task's latest worker agent, never its
+  reviewer or a helper. The output says sent, held or kept.
+
+**Why a new command, not `reply --wait`.** `reply` is the person's voice (never-stalls.md, "What must not change":
+"no system message goes through it"), and it starts an agent when none is left. An answer never restarts anything,
+and it says it is the Assistant's.
+
+### 3. The Assistant's no-reply
+
+**Chosen: the Assistant always answers a reply wait with `herdr-task answer`** (`--settled` when nothing is needed);
+a no-reply alone closes nothing.
+
+- **Why not "a no-reply closes the wait".** A no-reply answers a whole message, often several news lines of several
+  tasks at once, and Shepherdr can only find it by reading the Assistant's log (news_read()). Which wait it settles
+  would again be a guess from prose, the very thing the rule forbids.
+- **What an Assistant that still only no-replies gets:** today's behaviour, unchanged. The wait stays open and goes
+  to the person at its deadline, so nothing is lost.
+- **How every Assistant learns it, running ones too:** the `waiting` line itself says how to answer it, by its id (the
+  hint above). A new row in the settings note, "Answering a task's wait", says it in full at the next start; it never
+  sends a message of its own (asking.py's rule), and templates/assistant.md gains the same line.
+
+### 4. Inferred waits stay, as the fallback
+
+- **Unchanged:** an agent that still asks in prose is seen as today (`task_status`, `last_question`, `last_words`),
+  owned by Shepherdr (quiet) until its deadline, and its Assistant gets the same `waiting` line. `answer` now settles
+  it deterministically.
+- **A green pull request never waits on an inferred reply wait unheard.** The incident's shape: a running task with an
+  open pull request whose checks all passed (`checks_state` "passed", read fresh this tick, no problem), at a commit
+  its worker hasn't said ready on, its worktree clean there, its worker resting, its only wait an inferred reply wait
+  (no typed ask), and its last words ask nothing (no "?"). Its worker is told at once, as typed GitHub news
+  (ready_again.green_nudge, beside ready_again's own nudge, which keeps the task back from Ready by itself):
+  "Every check passed at your commit <commit>, but the task is still Working and merges only after you run your ready
+  command again. If your work is done, run it now with your summary. If you need an answer first, ask it with your
+  herdr-task ask command and end your turn. If you are still on it, carry on."
+  - **Once per commit** (`pr.green_told`), so prose answered with prose can't loop.
+  - **Never merged on a guess.** Merging still needs the worker's `ready` (never-stalls.md, "What must not change":
+    "A changed head still needs the worker's ready"); the nudge only turns prose into one typed command.
+  - **After the nudge, an inferred wait at the same commit is not made quiet.** Codex round 1 asked to keep it quiet
+    and non-gating. We don't: a quiet wait nobody acts on is the stall this whole spec exists to end, unseen. It
+    stays Shepherdr's until its deadline, then the person's, as today, and its Assistant can settle it with
+    `answer`. Codex round 2 agreed.
+  - **Its facts.** A clean worktree is one `git status` read without error (a failed read is not clean); untracked
+    files don't count, as for ready_again's own nudge (build output is common). It reads the wait record of the last
+    pass, so a wait that opened this pass is nudged on the next pull-request read: a delay, never a wrong nudge,
+    since its worker must still be resting now. ready_again's own nudge never fires while an ask is open.
+  - **A prose question ("?") keeps today's path:** the Assistant answers it, now with `answer`.
+
+### Templates, the brief and the settings note
+
+- **The brief's closing line** (launch.closing_line, our own text): ask the Assistant with `herdr-task ask`, then end
+  the turn; the answer comes as `<herdr-answer>`; a decision only the person can make keeps the question tool. The
+  prompt lint (test/test_prompts.py, L7) parses the command as written.
+- **worker.md:** the two lines that said to ask in the chat now name `herdr-task ask`.
+- **reviewer.md:** a reviewer runs read-only and can't write the task list, so a question it can't settle goes in its
+  findings under "Questions:", and its worker asks it with `herdr-task ask`. Added after the built-in text, as the
+  fork's other reviewer lines.
+- **assistant.md** and the settings-note row: answer a `needs="reply"` waiting line with `herdr-task answer`.
+- These are additions to texts the fork already edits (#206, #223); never-stalls.md's "templates untouched" (L7) is
+  the engine's rule, under next.
+
+### What must not change, checked
+
+- **Old prose keeps working.** No inferred wait changes until `answer` names it; a no-reply behaves as today; a plain
+  answer to a typed ask closes it as a plain answer closes a wait today; an older Assistant reads the new attribute
+  and hint as words.
+- **No new news events or queues.** `waiting` gains one optional attribute and a hint; `<herdr-answer>` goes through
+  the existing held and kept queues, with their owners and retention.
+- **The wait record keeps its fields;** `typed`, `answer` and the settled `up` are additive, read by the existing
+  parser (service/wait-record.ts keeps a settled hand-up today, and ignores the rest).
+- **The flow check** (test/test_flow.py) still equals main on its path, except the brief's allow-list and closing line
+  and the Assistant's settings note (DIFFERENCES). It gains:
+  - **a typed ask and answer:** `ask`, the Assistant's `waiting … ask="typed"` news, `answer`, the worker's
+    `<herdr-answer>`, the wait quiet with no deadline, and a later round sending nothing again. The wait's id is
+    checked raw end to end: the command's output, the stored ask and wait, the news line and the answer;
+  - **the stale-wait incident,** on main and on the branch: an inferred reply wait with Ask me after "now". On main,
+    a no-reply leaves it the person's; on the branch, `answer --settled` by its id leaves it Shepherdr's, quiet, and
+    the worker is told nothing.
+
+### The rules, site by site
+
+- **R1 (handoff):** an answer is in the hold file before `answer` returns, keyed to the task, and kept for a later
+  agent when none runs. The wait settles in the same save that records the answer. Hold file and task list are two
+  saves: the hold is written first, inside the list's lock, so a crash between them leaves a held answer for a wait
+  still open, never a settled wait with no answer. The Assistant's rerun then finds the same line held and holds it
+  once. Two narrower gaps stay the hold's own, as for every held line today: a crash right after a send, before the
+  hold file is rewritten, sends it again (the worker reads the same answer twice), and a kept line handed to a new
+  agent's brief (take_kept) is gone if that start fails. Delivery with receipts is never-stalls L2's, built with the
+  engine; this PR adds no second delivery path.
+- **R2 (idempotent):** one accepted answer per wait (`wait.answer`); a rerun is refused and sends nothing.
+- **R3, R4:** an inferred wait nobody answers keeps its deadline (today's owner and outcome).
+- **R5 (guard where authorized):** the wait id, its kind and the caller's role are checked under the list lock that
+  writes it.
+- **R6:** `ask` and `answer` each commit in one save of the task list.
+- **R7:** unchanged: a wait in a space with no Assistant is the person's at once (attention.ts), answered or not.
+- **Nothing that risks a ban:** answers go through herdr-core's own send, by the existing hold's rules; no keys, no
+  prompts answered, no agent settings touched (docs/agents-and-terms.md, "Typed asks and answers").
+
+## The other prose paths, mapped
+
+Built here: items 1 to 4. Each other path between the Assistant, workers and reviewers, with what would make it typed:
+
+| Path | Today | What would make it typed |
+|---|---|---|
+| The reviewer's findings (finding 77006d980e) | On the reviewer's screen; the worker scrapes it with `hc read --lines 400` | `herdr-task review-report <file>` written by the reviewer's last turn to a file its sandbox may write, read by `reviewed --report-file` (never-stalls PR 14) |
+| A reviewer's questions | "Questions:" in its findings (this PR), prose on its screen; its worker asks them typed | The typed report above, with a questions field |
+| A reviewer is done | `wait-for` returns on its idle screen; "done" is read from the screen | The report file's presence, by reviewer instance |
+| A worker is done | `ready` (typed) | Already typed; a quiet worker without ready is inferred (this PR's fallback and nudge) |
+| The Assistant answers a wait | `answer --wait` (this PR) | Typed |
+| The Assistant guides a worker unasked | `hc send <t> "<guidance>"`, prose with no binding | Unbound guidance stays prose (an Assistant may still talk); a plain message closes a typed wait as before |
+| The Assistant tells a worker to run ready | `hc send`, prose | `herdr-task fix`-style typed news; ready_again and the green nudge cover the pull-request cases |
+| `herdr-task fix` and `review-more` | Typed commands, their instructions to the worker prose | A typed `<herdr-fix>` line naming the problem and head |
+| A worker asks the person | The question tool (a card), typed | Unchanged |
+| The person's message to a worker | `reply`, the person's voice | Unchanged: the person's prose is the person's |
+| `tell-assistant` | Typed envelope `<herdr-assistant from=…>` with reply routing, its body prose | Intent fields where the recipient must act (L7 item 12) |
+| Reviewer notices (blank, frozen, error) | `send_or_hold` prose to the worker | Typed cause and instance (never-stalls L2) |
+| Stalled news handled by the Assistant | `hc send` a nudge | `answer` cannot apply (no wait); a typed `nudge` later, if data shows the need |
+| A worker's question in plain text | Inferred reply wait (kept as the fallback) | `herdr-task ask` |
+
+## Codex rounds
+
+Read-only design rounds (`codex exec --sandbox read-only`), recorded in the pull request.

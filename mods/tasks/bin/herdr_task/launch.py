@@ -35,7 +35,8 @@ from . import review_sandbox
 # How long Codex waits on the permission hook: as the chat's card waits (ask-hook.sh).
 ASK_TIMEOUT = 1800
 OWN = ["ready", "reviewed", "status", "alert", "feedback", "show", "list", "where", "tell-assistant",
-       "wait-for"]  # dmalis/shepherdr#215: its wait on its own reviewer
+       "wait-for",  # dmalis/shepherdr#215: its wait on its own reviewer
+       "ask"]  # Stalls 2d: its typed question to its Assistant (asks.py)
 # herdr-secret's agent commands (~/.config/herdr-app/bin/herdr-secret): asking for a secret and
 # using one by name never ask either, as Shepherdr's secret commands. Written by its full path or
 # its bare name. Reviewers get none (launch() skips own_argv for them; herdr-secret refuses them).
@@ -671,7 +672,11 @@ def closing_line(s, task, parent=None, argv=None):
              f"at each status, then minutes worked x (100 - done) / done, in your own working minutes and hours, never a person's "
              f"days; revise it honestly each time by as much as you were off; a rough guess beats none.")
     text += (f" Only for what truly can't wait, `{ht} alert \"<what, a few words>\" --body \"<why>\"` reaches the person at once "
-             f"(a toast and a sound); a question waits in your chat instead.")
+             f"(a toast and a sound). A question for your Assistant (a choice you can't settle from the code, a go-ahead) is typed: "
+             f"`{ht} ask {s.ref(task)} --folder {shlex.quote(s.loc['folder'])} \"<the question, one line>\" --choice \"<an answer>\"` "
+             f"(one `--choice` per answer you offer, up to four, or none), then end your turn; its answer comes as a "
+             f"`<herdr-answer wait=\"…\">` message. A decision only the person can make "
+             f"keeps your question tool.")
     from .feedback import feedback_on
     if feedback_on(task.get("space")):
         text += (f" A problem in Shepherdr itself, not this task's code: `{ht} feedback \"<one line>\" --details \"<goal, what was "

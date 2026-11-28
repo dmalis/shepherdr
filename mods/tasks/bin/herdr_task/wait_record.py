@@ -21,6 +21,9 @@ task (`task["wait"]`), written by news_pass inside the tick lock and the task li
 - **outcome**: confirmed progress past it, a replacement, the person's Stop, a prompt only the person can answer (it
   is theirs then), or the task gone. Only a fresh read of herdr-core closes or replaces one: when hc can't be read,
   every record stays as it was.
+- **typed** (Stalls 2d, fork/specs/typed-asks.md): the worker asked with `herdr-task ask`. Its id is the ask's, its
+  mark `ask:<id>`, and it stays open while its worker works: only `herdr-task answer`, a newer ask, its ready, the
+  person's Stop or the task ending closes it. `answer` settles a reply wait (typed or inferred) with a settled `up`.
 """
 
 import secrets
@@ -67,6 +70,9 @@ def mark_of(t, v, live, kind, began=lambda: None):
     if kind == "stopped":
         last = (t.get("agents") or [{}])[-1] or {}
         return f"stopped:{t.get('stopped_at') or last.get('at') or 0}"
+    typed = typed_mark(t)
+    if typed:
+        return typed
     why = " ".join(str(v.get("why") or "").split())
     if why and why not in STOCK:
         return f"words:{why.lower()}"
@@ -87,7 +93,83 @@ def open_wait(t):
     return w if isinstance(w, dict) and w.get("id") and not w.get("outcome") else None
 
 
-def track(t, v, live, settings=lambda: None, read_ok=True, began=lambda: None):
+# ---- typed asks (Stalls 2d: fork/specs/typed-asks.md) ------------------------------------------------------------
+
+def open_ask(t):
+    """The worker's typed ask (herdr-task ask) still waiting on its answer, else None."""
+    a = t.get("ask")
+    return a if isinstance(a, dict) and a.get("id") and not a.get("outcome") else None
+
+
+def typed_mark(t):
+    """`ask:<id>` while the task's ask holds its reply wait: the ask still open, or answered while the wait it opened is
+    still open (its worker hasn't moved on yet, so it never reads as a new question in between); else None."""
+    a = t.get("ask")
+    if not isinstance(a, dict) or not a.get("id"):
+        return None
+    if not a.get("outcome"):
+        return f"ask:{a['id']}"
+    w = open_wait(t)
+    if w and w["id"] == a["id"] and (a["outcome"] or {}).get("how") in ("answered", "settled"):
+        return f"ask:{a['id']}"
+    return None
+
+
+def holds_typed(t, v, wrote=lambda at: False):
+    """An open typed wait its worker's work doesn't close: its ask unanswered, the task running, not stopped by the
+    person, no prompt of its agent's own on screen (that is the person's, as for any wait), and nobody wrote to its
+    agent since it asked (wrote(at): agents.written_since; Herdr's own news and job notices don't count). A message
+    after the ask (an Assistant that still answers in plain chat, the person) closes it as any wait closes: the chat
+    moved on, as before typed asks."""
+    w, a = open_wait(t), t.get("ask") if isinstance(t.get("ask"), dict) else None
+    if not (w and a and w.get("typed") and w["id"] == a.get("id") and t.get("state") == "running"
+            and v.get("stopped_by") != "you" and not (v.get("status") == "needs" and v.get("needs") == "asks")):
+        return False
+    if not a.get("outcome"):
+        return not wrote(a.get("at") or 0)
+    # answered (herdr-task answer): quiet until the answer, or anyone's words after it, reached its agent (a background
+    # turn before that is no moving on, so it never reads as a new question in between)
+    ans = answered(w)
+    return bool(ans and (a["outcome"] or {}).get("how") in ("answered", "settled") and not wrote(ans["at"]))
+
+
+def open_typed(t, ask, settings=lambda: None):
+    """`herdr-task ask`: the task's reply wait opened at once under the ask's own id (its question, first now, its
+    deadline from Ask me after, as an inferred wait's). An open wait it replaces is closed as replaced. Returns the id of
+    the wait it replaced, or None."""
+    w = t.get("wait") if isinstance(t.get("wait"), dict) else None
+    superseded = open_wait(t)["id"] if open_wait(t) else None
+    at = now()
+    t["wait"] = {"id": ask["id"], "gen": (int(w.get("gen") or 0) if w else 0) + 1, "kind": "reply", "typed": True,
+                 "why": str(ask.get("q") or "")[:200], "mark": f"ask:{ask['id']}", "first": at,
+                 "deadline": at + ask_after_ms(settings()),
+                 **({"prev": {"id": w["id"], **(w.get("outcome") or {"how": "replaced", "at": at})}} if w and w.get("id") else {})}
+    ask["first"], ask["deadline"] = at, t["wait"]["deadline"]  # kept: the wait comes back with them after another one
+    return superseded
+
+
+def answered(w):
+    """The Assistant's accepted answer to this wait (herdr-task answer), else None: one per wait."""
+    a = (w or {}).get("answer")
+    return a if isinstance(a, dict) and a.get("at") else None
+
+
+def settle_answered(w, how="answered", at=None):
+    """`herdr-task answer`: the wait is Shepherdr's, quiet, with no deadline left (a settled hand-up, as `alert
+    --settled` leaves one: web/shared/attention.ts reads it so), and its answer is recorded (answered(): one per wait).
+    It stays open until its worker moves on. A hand-up standing on it is left as it is: its card is the person's until
+    they choose on it or `alert --settled` settles it, which also settles every task it holds (one question over
+    several tasks: settling only this one would hide its siblings' card)."""
+    at = at or now()
+    w["answer"] = {"at": at, "how": how}
+    up = w.get("up") if isinstance(w.get("up"), dict) else None
+    if up and up.get("what") and up.get("lead"):
+        return
+    w["up"] = {"at": at, "what": " ".join(str(w.get("why") or "Answered by Shepherdr").split())[:120] or "Answered by Shepherdr",
+               "lead": w["id"], "settled": at, "by": "answer"}
+
+
+def track(t, v, live, settings=lambda: None, read_ok=True, began=lambda: None, wrote=lambda at: False):
     """Keep the task's wait record in step with what news_pass just read. Returns (changed, superseded id or None):
     changed when the record was written; the id of an open wait this replaced (its queued news goes unsaid).
     settings(): the task's settings (read only for a new wait). read_ok: herdr-core answered this pass; when it didn't,
@@ -100,13 +182,45 @@ def track(t, v, live, settings=lambda: None, read_ok=True, began=lambda: None):
     at = now()
     if not kind:
         if not open_wait(t):
+            a = open_ask(t)
+            if a and t.get("state") != "running":
+                # Stalls 2d: an ask whose wait was paused (the person's Stop) ends with the task's Working: ready, done
+                a["outcome"] = {"how": "gone", "at": at}
+                return True, None
             return False, None
+        if not gone and holds_typed(t, v, wrote):
+            return False, None  # Stalls 2d: a typed ask waits on its answer while its worker works on
         how = ("gone" if gone else "paused" if v.get("stopped_by") == "you"
                else "person" if v.get("status") == "needs" and v.get("needs") == "asks" else "moved-on")
+        a = open_ask(t)
+        if a and a["id"] == w["id"] and how in ("gone", "moved-on"):
+            # Stalls 2d: its wait is over (ready, a message to its agent, the task ended): its ask too. A prompt of the
+            # agent's own or the person's Stop only pauses it: the same wait comes back under its id.
+            a["outcome"] = {"how": how, "at": at}
         w["outcome"] = {"how": how, "at": at}
         return True, None
+    a = open_ask(t)
+    closed = False
+    if kind == "reply" and a and wrote(a.get("at") or 0):
+        # Stalls 2d: someone wrote to its agent after it asked (a plain answer, the person), and it rests again before
+        # this pass: its ask is over as a message closes any wait; what it waits on now is a new wait, inferred
+        a["outcome"] = {"how": "moved-on", "at": at}
+        if open_wait(t) and w["id"] == a["id"]:
+            w["outcome"] = {"how": "moved-on", "at": at}
+            closed = True
+    ow, ask0 = open_wait(t), t.get("ask") if isinstance(t.get("ask"), dict) else {}
+    if (kind == "reply" and not a and ow and ow.get("typed") and answered(ow) and ow["id"] == ask0.get("id")
+            and wrote(answered(ow)["at"])):
+        # Stalls 2d: its answer reached it and it rests again before this pass: that wait is over; what it waits on now
+        # is a new one
+        ow["outcome"] = {"how": "moved-on", "at": at}
+        closed = True
     mark = mark_of(t, v, live, kind, began)
-    why = str(v.get("why") or "")[:200]
+    typed = str(mark).startswith("ask:")
+    why = str((t["ask"].get("q") if typed else v.get("why")) or "")[:200]
+    from .agents import fit
+    if closed and not typed and why and ask0.get("q") and why in (ask0["q"][:200], fit(" ".join(str(ask0["q"]).split()))):
+        why = STOCK[0]  # this pass's view still read the ask's question: the new wait's own words come next pass
     if w and w.get("kind") == kind and w.get("mark") == mark:
         out = w.get("outcome")
         if not out:
@@ -114,15 +228,23 @@ def track(t, v, live, settings=lambda: None, read_ok=True, began=lambda: None):
                 w["why"] = why  # the same question, its words read better now
                 return True, None
             return False, None
-        if out.get("how") in ("moved-on", "person") and (at - (out.get("at") or 0) < REOPEN_MS or at < (w.get("deadline") or 0)):
+        # a typed ask's wait is the same wait whenever it comes back (after its agent's own prompt, the person's Stop):
+        # its id is the ask's
+        if (out.get("how") in ("moved-on", "person") and (at - (out.get("at") or 0) < REOPEN_MS or at < (w.get("deadline") or 0))
+                or typed and out.get("how") in ("moved-on", "person", "paused")):
             # back with the same question, within a moment or before its deadline (a reply from Shepherdr that didn't
             # settle it): the same wait, its first and deadline kept
             w.pop("outcome")
             return True, None
-    superseded = open_wait(t)["id"] if open_wait(t) else None
+    superseded = open_wait(t)["id"] if open_wait(t) else (w["id"] if closed else None)
     gen = (int(w.get("gen") or 0) if w else 0) + 1
-    t["wait"] = {"id": secrets.token_hex(8), "gen": gen, "kind": kind, "why": why, "mark": mark,
-                 "first": at, "deadline": at + ask_after_ms(settings()),
+    ask = t.get("ask") if typed else None
+    # a typed ask's wait back after another one in between (attention) keeps its first time and deadline
+    first = (ask.get("first") or ask.get("at") or at) if typed else at
+    deadline = (ask.get("deadline") or at + ask_after_ms(settings())) if typed else at + ask_after_ms(settings())
+    t["wait"] = {"id": mark[4:] if typed else secrets.token_hex(8), "gen": gen, "kind": kind, **({"typed": True} if typed else {}),
+                 "why": why, "mark": mark,
+                 "first": first, "deadline": deadline,
                  # the one before and how it ended, so a late tap on it can say so
                  **({"prev": {"id": w["id"], **(w.get("outcome") or {"how": "replaced", "at": at})}} if w and w.get("id") else {})}
     return True, superseded

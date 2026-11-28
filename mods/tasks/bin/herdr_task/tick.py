@@ -28,7 +28,7 @@ from .archive import archive_pass
 from . import task_tmp
 from . import after_merge
 from . import checkwait
-from . import cutoff, ready_again
+from . import cutoff, ready_again, wait_record
 from .browsers import browser_pass
 from .output import progress_clock, say
 from .commands import back_to_work, begin, merge_failed, merge_now, merge_waits, MERGE_FAILED, restack, workers
@@ -263,7 +263,7 @@ def facts(s, t, report):
         try:
             pr_news(s, t, v, report)
             # back at work from Ready, its fix pushed: told to say ready again (with a check that failed on it)
-            ready_again.nudge(s, t, v, report, problem)
+            ready_again.nudge(s, t, v, report, problem) or ready_again.green_nudge(s, t, v, report, word, problem)
         except Exception as e:  # never stops the tick
             report.setdefault("github_error", []).append(f"{s.ref(t)}: {e}")
         # Kept up to date while it is back at work too (a fix pushed: the problem goes away), so its
@@ -424,6 +424,8 @@ def settle_back(s, t, report):
         return False
     if any(last_question(t, k.get("address")) for k in live) or own_work(t, live):
         return False
+    if wait_record.open_ask(t):
+        return False  # Stalls 2d: it asked its Assistant (herdr-task ask) and waits on the answer
     t["state"], t["ready_turns"] = "ready", ready_turns(live)
     if b.get("progress"):
         t["progress"] = b["progress"]

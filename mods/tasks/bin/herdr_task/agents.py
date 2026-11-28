@@ -636,6 +636,39 @@ def turn_began(task, address=None):
     return None
 
 
+SHEPHERDR_LINES = re.compile(r"<(herdr-news|herdr-github|herdr-setting|herdr-answer)\b([^>]*)>[\s\S]*?</\1\s*>")
+
+
+def someone_wrote(words, wait=None):
+    """Stalls 2d: whether a message to an agent is someone writing, line by line (a held batch joins several): Herdr's
+    own lines (<herdr-news>, <herdr-github>, <herdr-setting>) are not; a <herdr-answer> is, for the wait it names
+    (wait None: any); anything else left is."""
+    text = str(words or "")
+    for m in SHEPHERDR_LINES.finditer(text):
+        if m.group(1) == "herdr-answer" and (wait is None or f'wait="{wait}"' in m.group(2)):
+            return True
+    return bool(SHEPHERDR_LINES.sub("", text).strip())
+
+
+def written_since(task, at, address=None, wait=None):
+    """Stalls 2d: whether someone wrote to its agent after at (ms): the person, its Assistant, another terminal. Herdr's
+    own lines and background job notices are no one writing (a typed ask outlives them); an answer counts only for
+    `wait` (someone_wrote()); a log that can't be read says no."""
+    for d in reversed(log_tail(agent_log(task, address), 131072)):
+        words = from_person(d)
+        if words is None:
+            continue
+        try:
+            when = int(datetime.datetime.fromisoformat(str(d.get("timestamp")).replace("Z", "+00:00")).timestamp() * 1000)
+        except ValueError:
+            return False
+        if when <= at:
+            return False
+        if someone_wrote(words, wait):
+            return True
+    return False
+
+
 def own_line(task, address=None):
     """The agent's own words for why it waits: its latest status line (herdr-task status), when it
     set one since its turn began. Agents set it before they ask or stop to wait; what Herdr

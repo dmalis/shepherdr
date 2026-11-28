@@ -46,9 +46,12 @@ REAL_CORE = os.environ.get("FLOW_REAL_CORE") == "1"
 # code, out, err, sends, agent, github, merged, actions, tasks or alerts; the steps are Flow.STEPS. Empty: the branch
 # equals main.
 DIFFERENCES = {
+    "start.sends.0.argv.31": "Stalls 2d: herdr-task ask joins the worker's own commands that run without asking (launch.OWN)",
     "start.sends.0.argv.32": "Briefs that work as written (#441): a worktree task's brief says ready pushes its branch "
-                             "and opens its pull request itself, never gh pr create",
+                             "and opens its pull request itself, never gh pr create. Stalls 2d: its closing line says "
+                             "to ask the Assistant with herdr-task ask",
     "busy-status.out": "dmalis/shepherdr#474: a status kept behind a busy list says it was kept, nothing to rerun, never \"busy\"",
+    "round.sends.0.text": "Stalls 2d: the Assistant's settings note gains the row on answering a wait (herdr-task answer)",
 }
 
 TITLE = "Fix the login"
@@ -104,8 +107,11 @@ class Flow:
     # the status words the task row shows once the step is read
     SAYS = {"status": "Fixing the login", "busy-status": "Fixing the login", "kept": "Checking the fix"}
 
-    def __init__(self, tree, name, steps=None):
+    def __init__(self, tree, name, steps=None, tasks=None):
         self.tree, self.name, self.steps = tree, name, steps or self.STEPS
+        self.tasks_settings = tasks or {}  # more of Settings › Tasks for this run (a slice's case)
+        self.raw = []  # Stalls 2d: what agents were sent, before normal() (a wait's id is checked as it is)
+        self.records = {}  # the task's ask and wait after each of those steps, as kept
         # short: a throwaway core's socket lives under it
         self.root = tempfile.mkdtemp(prefix=f"fl{name[0]}-")
         d = lambda *p: os.path.join(self.root, *p)  # noqa: E731
@@ -163,7 +169,8 @@ class Flow:
         # the start limits off (Settings > Machines; herdr_task/machine.py HOLD): a busy host (GitHub's 4-core runner)
         # would queue the start, and the path would depend on the machine instead of the code
         with open(self.settings, "w") as f:
-            json.dump({"everywhere": {"tasks": {"worktree_root": self.trees, "review_rounds": 1, "merge": "ask", "proof": False},
+            json.dump({"everywhere": {"tasks": {"worktree_root": self.trees, "review_rounds": 1, "merge": "ask", "proof": False,
+                                                **self.tasks_settings},
                                       "machine": dict.fromkeys(START_LIMITS)}}, f)
         # dmalis/shepherdr#488, the failure the stall view protects: its observation data unreadable (a torn stalls
         # snapshot here, a torn sync record in the home: FlowCheck.setUpClass) changes nothing else on the path
@@ -306,10 +313,72 @@ class Flow:
                 r = self.ht("tick")
             elif step == "accept":
                 r = self.ht("accept", "1", terminal=self.assistant)
+            # Stalls 2d (fork/specs/typed-asks.md): a worker that rests without ready, its typed ask and the answer
+            elif step == "quiet":
+                # its agent started long enough ago to be past starting (agents.STARTING_MS): resting, it waits on a reply
+                self.agent_up()
+                self.age(200_000)
+                r = self.ht("tick")
+            elif step == "told-waiting":
+                time.sleep(SETTLE)
+                r = self.ht("tick")
+            elif step == "ask":
+                self.agent_up()
+                self.age(200_000)
+                r = self.ht("ask", "1", "Rename the flag or keep it?", "--choice", "Rename", "--choice", "Keep",
+                            cwd=worktree(), terminal=self.worker())
+            elif step in ("answer", "settle"):
+                # the id as its Assistant has it: from the waiting news it was sent, never from the task list
+                told = [re.search(r'event="waiting"[^>]* wait="([0-9a-f]+)"', x["text"]) for x in self.raw
+                        if x["to"] == self.assistant]
+                wait = ([m.group(1) for m in told if m] or ["none"])[-1]
+                r = self.ht("answer", "1", "--wait", wait, *(["Rename it."] if step == "answer" else ["--settled"]),
+                            terminal=self.assistant)
+                r["wait"] = wait
+            elif step == "after":
+                r = self.ht("tick")
+            if step in ("ask", "answer", "settle", "after"):
+                t = self.task()
+                r["record"] = {"ask": t.get("ask"), "wait": t.get("wait")}
+                self.records[step] = json.loads(json.dumps(r["record"]))  # as kept, before normal()
             # a real core: the stand-in's own mark that it is what started (never an installed CLI)
             started = {"agent": self.started()} if REAL_CORE and step == "start" else {}
             out.append({"step": step, **r, "sends": self.sends(), **started, **self.github(), **self.settled(step)})
         return out
+
+    def agent_up(self):
+        """The fake core shows the worker's terminal running its agent, at rest (a real core's agent field)."""
+        if REAL_CORE:
+            return
+        import fcntl
+        state = os.path.join(self.hcdir, "state.json")
+        with open(state + ".lock", "a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            with open(state) as f:
+                d = json.load(f)
+            d["terminals"][self.worker()]["agent"] = "claude"
+            with open(state + ".tmp", "w") as f:
+                json.dump(d, f, indent=1, sort_keys=True)
+            os.replace(state + ".tmp", state)
+
+    def age(self, ms):
+        """Its task's agent started ms earlier than it did (the task list as a test's own file, rewritten whole)."""
+        for name in sorted(os.listdir(self.store)):
+            path = os.path.join(self.store, name)
+            if not name.endswith(".json") or name.startswith("."):
+                continue
+            with open(path) as f:
+                d = json.load(f)
+            for t in d.get("tasks", []) if isinstance(d, dict) else []:
+                if t.get("title") == TITLE:
+                    for x in [t, *(t.get("agents") or [])]:
+                        for k in ("started", "at"):
+                            if isinstance(x.get(k), (int, float)):
+                                x[k] -= ms
+                    with open(path + ".flow", "w") as f:
+                        json.dump(d, f)
+                    os.replace(path + ".flow", path)
+                    return
 
     def started(self):
         until = time.time() + 15
@@ -332,6 +401,7 @@ class Flow:
         except OSError:
             lines = []
         new, self.sent = lines[self.sent:], len(lines)
+        self.raw += [{"to": x["to"], "text": x["text"]} for x in new if "text" in x]
         return [{"to": x["to"], **({"text": x["text"]} if "text" in x else
                                    {"argv": x.get("argv"), "labels": x.get("labels"), "parent": x.get("parent")})} for x in new]
 
@@ -422,7 +492,7 @@ class Flow:
         while time.time() < until:
             snap = self.fresh()
             rows = [t for t in snap.get("tasks") or [] if t.get("name") == TITLE]
-            if rows and rows[0].get("state") == self.WANT[step] and self.SAYS.get(step, "") in json.dumps(rows[0]):
+            if rows and rows[0].get("state") == self.WANT.get(step, rows[0].get("state")) and self.SAYS.get(step, "") in json.dumps(rows[0]):
                 break
             time.sleep(0.3)
         return project(snap or {})
@@ -538,6 +608,17 @@ def broken(into):
 
 NEEDS = [x for x in ("bun", "git") + (("hc",) if REAL_CORE else ()) if not shutil.which(x)]
 
+# Stalls 2d (fork/specs/typed-asks.md): each slice's own failure case, a run of its own (name: steps, Settings › Tasks)
+CASES = {
+    # the worker asks typed, its Assistant hears the wait's id and answers it by that id, the worker gets the answer
+    "typed": (("add", "start", "round", "ask", "quiet", "told-waiting", "answer", "after"), None),
+    # finding 7ba1845af7: a worker rests without ready, Shepherdr infers a reply wait and tells the Assistant. Main:
+    # the Assistant's no-reply closes nothing, so at its hand-up time (Ask me after: now) it is the person's.
+    "old-incident": (("add", "start", "round", "quiet", "told-waiting", "after"), {"ask_after": 0}),
+    # the branch: the Assistant settles that exact wait by its id, typed, and it stays Shepherdr's, quiet
+    "incident": (("add", "start", "round", "quiet", "told-waiting", "settle", "after"), {"ask_after": 0}),
+}
+
 
 @unittest.skipIf(NEEDS, f"the flow check needs {', '.join(NEEDS)}")
 class FlowCheck(unittest.TestCase):
@@ -551,7 +632,7 @@ class FlowCheck(unittest.TestCase):
             raise AssertionError("the flow check found no base to compare with: set FLOW_BASE to main's commit")
         main = os.path.join(cls.dir, "main")
         unpack(cls.ref, main)
-        cls.runs, cls.logs, errors = {}, {}, {}
+        cls.runs, cls.logs, cls.raw, cls.records, errors = {}, {}, {}, {}, {}
         # dmalis/shepherdr#488: a torn sync record in the (throwaway) home, read by the branch's stall view only
         os.makedirs(os.path.dirname(SYNC_STATE), exist_ok=True)
         with open(SYNC_STATE, "w") as f:
@@ -560,8 +641,10 @@ class FlowCheck(unittest.TestCase):
         def one(name, tree):
             f = None
             try:
-                f = Flow(tree, name, ("add", "start") if name == "break" else None)
+                steps, tasks = CASES.get(name, (("add", "start") if name == "break" else None, None))
+                f = Flow(tree, name, steps, tasks)
                 cls.runs[name] = normal(f.run(), f)
+                cls.raw[name], cls.records[name] = f.raw, f.records
             except BaseException as e:  # noqa: BLE001: said below, with the service's log
                 errors[name] = e
             finally:
@@ -572,6 +655,8 @@ class FlowCheck(unittest.TestCase):
         if not REAL_CORE:
             # the failure it protects: this tree with a worker that no longer reports to its Assistant
             runs.append(("break", broken(os.path.join(cls.dir, "break"))))
+            # Stalls 2d's cases (CASES): the typed ask and answer on this branch, the stale-wait incident on both
+            runs += [("typed", ROOT), ("incident", ROOT), ("old-incident", main)]
 
         both = [threading.Thread(target=one, args=x) for x in runs]
         for t in both:
@@ -691,6 +776,66 @@ class FlowCheck(unittest.TestCase):
         branch, broke = flatten(self.runs["branch"][:2]), flatten(self.runs["break"])
         differ = sorted(k for k in set(branch) | set(broke) if fact(branch, k) != fact(broke, k))
         self.assertEqual(differ, ["start.sends.0.parent"])
+
+    # ---- Stalls 2d (fork/specs/typed-asks.md): CASES ----------------------------------------------------------------
+
+    def at(self, run, name):
+        return next(e for e in self.runs[run] if e["step"] == name)
+
+    def waits(self, run, name):
+        """The step's wait actions: (owner, up, what, has a deadline)."""
+        return [(a["owner"], a.get("up"), a.get("what"), "deadline" in a)
+                for a in self.at(run, name)["actions"]["actions"] if a["kind"] == "wait"]
+
+    @unittest.skipIf(REAL_CORE, "the slice cases run on the fakes only")
+    def test_a_typed_ask_and_its_answer(self):
+        """The worker asks typed, its Assistant hears the wait's id, answers by it, the worker gets the answer as typed
+        news, and the wait is Shepherdr's, quiet, with no deadline left. One id end to end, as kept."""
+        ask = self.at("typed", "ask")
+        self.assertEqual((ask["code"], ask["err"]), (0, ""), ask["out"])
+        self.assertIn("asked your Assistant (wait <sha>). End your turn now", ask["out"])
+        rec = self.records["typed"]
+        aid = rec["ask"]["ask"]["id"]
+        self.assertRegex(aid, r"^[0-9a-f]{16}$")
+        self.assertEqual((rec["ask"]["wait"]["id"], rec["ask"]["wait"]["kind"], rec["ask"]["wait"]["typed"], rec["ask"]["wait"]["why"]),
+                         (aid, "reply", True, "Rename the flag or keep it?"))
+        told = [x["text"] for x in self.raw["typed"] if x["to"] == "a1" and "herdr-news" in x["text"]]
+        self.assertEqual(told, [f'<herdr-news task="FLOW-1" event="waiting" needs="reply" wait="{aid}" ask="typed">"Fix the login" '
+                                f"is waiting: Rename the flag or keep it? · Choices: Rename / Keep · Answer with herdr-task "
+                                f'answer FLOW-1 --wait {aid} "‹the answer›", or --settled</herdr-news>'])
+        self.assertEqual(self.waits("typed", "told-waiting"), [("shepherdr", None, "Rename the flag or keep it?", True)])
+        answer = self.at("typed", "answer")
+        self.assertEqual((answer["code"], answer["err"], answer["wait"]), (0, "", "<sha>"), answer["out"])
+        self.assertEqual(rec["answer"]["wait"]["id"], aid, "the answer named the wait the ask opened")
+        self.assertIn("answered; sent to its agent.", answer["out"])
+        got = [x["text"] for x in self.raw["typed"] if x["to"] != "a1"]
+        self.assertEqual(got, [f'<herdr-answer task="FLOW-1" wait="{aid}">Rename it.</herdr-answer>'])
+        self.assertEqual((rec["answer"]["ask"]["outcome"]["how"], rec["answer"]["wait"]["answer"]["how"]), ("answered", "answered"))
+        for name in ("answer", "after"):
+            self.assertEqual(self.waits("typed", name), [("shepherdr", None, "Rename the flag or keep it?", False)], name)
+        self.assertEqual(rec["after"]["wait"]["id"], aid, "a round after keeps the same wait, answered")
+        self.assertEqual([x for x in self.at("typed", "after")["sends"]], [], "nothing is told twice")
+
+    @unittest.skipIf(REAL_CORE, "the slice cases run on the fakes only")
+    def test_the_stale_wait_incident(self):
+        """Finding 7ba1845af7: a worker rests without ready, Shepherdr infers a reply wait and tells its Assistant. On
+        main a no-reply closes nothing, and at its hand-up time it is the person's; on this branch the Assistant
+        settles that exact wait by its id, and it stays Shepherdr's, quiet, with nothing sent to the worker."""
+        for run in ("old-incident", "incident"):
+            told = [x["text"] for x in self.raw[run] if x["to"] == "a1" and "herdr-news" in x["text"]]
+            self.assertEqual(len(told), 1, run)
+            self.assertIn('event="waiting" needs="reply" wait="', told[0], run)
+            self.assertEqual(self.waits(run, "told-waiting"), [("you", "deadline", "Waits for your reply", True)], run)
+        # main: the no-reply (nothing Shepherdr can bind to the wait) leaves it the person's
+        self.assertEqual(self.waits("old-incident", "after"), [("you", "deadline", "Waits for your reply", True)])
+        settle = self.at("incident", "settle")
+        self.assertEqual((settle["code"], settle["err"]), (0, ""), settle["out"])
+        self.assertIn("settled. It stays with Shepherdr, quiet, until its agent moves on; nothing was sent.", settle["out"])
+        wid = self.records["incident"]["settle"]["wait"]["id"]
+        self.assertIn(f'wait="{wid}"', told[0], "the news named the wait the answer settled")
+        for name in ("settle", "after"):
+            self.assertEqual(self.waits("incident", name), [("shepherdr", None, "Waits for your reply", False)], name)
+        self.assertEqual([x for x in self.raw["incident"] if x["to"] != "a1"], [], "an inferred wait's worker asked nothing: told nothing")
 
     def test_branch_equals_main(self):
         branch, main = flatten(self.runs["branch"]), flatten(self.runs["main"])

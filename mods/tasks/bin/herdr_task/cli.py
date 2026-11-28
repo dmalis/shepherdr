@@ -27,6 +27,7 @@ from .assistant_settings import cmd_session_note
 from .feedback import KINDS as FEEDBACK_KINDS, cmd_feedback
 from .sandbox import cmd_sandbox
 from .after_merge import cmd_follow_up
+from .asks import cmd_answer, cmd_ask
 
 # SHEP-370: a title a phone's task row shows uncut (only asked, never refused)
 TITLE_HELP = (f"at most {ROW_MAX} characters, so a phone's task row shows it uncut: the thing and the change in a few plain "
@@ -213,6 +214,11 @@ def main():
         sys.stderr.write(r.stderr or "")
         return r.returncode
     if argv[:1] == ["--on"] and len(argv) > 1:
+        if argv[2:3] in (["ask"], ["answer"]):
+            # Stalls 2d: who asks or answers is checked by the calling terminal's labels, which hc exec doesn't carry
+            print(f"herdr-task: {argv[2]} runs on the machine that has the task, from its own agent's terminal: "
+                  "nothing sent.", file=sys.stderr)
+            return 1
         if "feedback" in argv[2:] and person_flags(argv[2:]):
             # the person's own calls (#94) are made on that machine's Feedback page, never sent there from here
             print("herdr-task: The person decides feedback on that machine's own Feedback page: nothing sent.", file=sys.stderr)
@@ -384,6 +390,16 @@ def main():
                                   "one per task); a wait over by now sends nothing")
     c.add_argument("--choice", action="append", help="with --task: an answer its card offers as a button (up to 4, 40 characters each)")
     c.add_argument("--settled", action="store_true", help="with --task: take the hand-up back (you have the answer)")
+    # Stalls 2d (fork/specs/typed-asks.md): a worker's typed question and its Assistant's typed answer
+    c = cmd("ask", cmd_ask, "worker: ask your Assistant, typed: ask <task> \"Rename the flag or keep it?\" [--choice Rename "
+            "--choice Keep], then end your turn; the answer comes as a <herdr-answer> line with the same wait id")
+    c.add_argument("question", nargs="?", default="", help="the question, one line")
+    c.add_argument("--choice", action="append", help="an answer to offer (up to 4, 40 characters each)")
+    c = cmd("answer", cmd_answer, "Assistant: answer a task's reply wait by its id (its waiting news line's wait=\"…\"): "
+            "answer <task> --wait <id> \"<the answer>\", or --settled when nothing more is needed")
+    c.add_argument("text", nargs="?", default="", help="the answer, sent to its worker as typed news")
+    c.add_argument("--wait", required=True, help="the wait it answers, as its news line gave it (wait=\"…\"); one over by now sends nothing")
+    c.add_argument("--settled", action="store_true", help="nothing more is needed: the wait is settled, its worker told only if it asked")
     c = cmd("feedback", cmd_feedback, "a problem in Shepherdr itself (not the project's): feedback \"<one line>\" --details \"goal, what "
             "was tried, what went wrong, expected, suggested fix\" returns at once and your Assistant offers the person to file it "
             "on GitHub; an Assistant gets whether to offer, and files it only on the person's yes (--file)", id=False)
