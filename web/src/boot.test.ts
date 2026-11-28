@@ -1,13 +1,10 @@
-// fork #163: the page starts without waiting in line (boot.ts), its heavy parts come when first used (later.tsx), and
-// the built first screen stays under its budget (web/first-screen.ts).
+// fork #163: the page starts without waiting in line (boot.ts), and its heavy parts come when first used (later.tsx).
+// The built first screen's size check has its own tests (web/first-screen.test.ts).
 import { expect, test } from 'bun:test'
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { readFileSync } from 'node:fs'
 import { boot } from './boot.ts'
 import { later, warmLater } from './later.tsx'
 import type { ClientPlugin } from './kernel.ts'
-import { BUDGET, firstScreen } from '../first-screen.ts'
 
 const plugin = (name: string): ClientPlugin => ({ name, setup: () => undefined }) as ClientPlugin
 
@@ -145,24 +142,13 @@ test('pinned: the heavy views are fetched by import(), never imported where the 
   // no other part of the app takes Settings' rows from the window itself
   for (const f of ['../plugins/search/client.tsx', '../plugins/alerts/space.tsx', '../plugins/shortcuts/client.tsx', '../plugins/voice/settings.tsx', '../plugins/analytics/client.tsx'])
     expect(read(f)).not.toMatch(/from '@client\/settings\.tsx'/)
-})
-
-test('the size check counts the page’s module script and what it imports, sent compressed, not what comes later', () => {
-  const dist = mkdtempSync(join(tmpdir(), 'first-screen-'))
-  mkdirSync(join(dist, 'assets'))
-  const put = (f: string, body: string, br?: number) => {
-    writeFileSync(join(dist, f), body)
-    if (br) writeFileSync(join(dist, f + '.br'), 'x'.repeat(br))
-  }
-  put('index.html', '<script type="module" crossorigin src="./assets/index-a.js"></script><link rel="modulepreload" crossorigin href="./assets/pre-b.js">')
-  put('assets/index-a.js', 'import{a as b}from"./shared-c.js";import"./pre-b.js";const s=()=>import("./later-d.js");', 100)
-  put('assets/pre-b.js', 'export const x=1', 10)
-  put('assets/shared-c.js', 'export{y as a}from"./deep-e.js"', 20)
-  put('assets/deep-e.js', 'export const y=2')
-  put('assets/later-d.js', 'x'.repeat(999), 999)
-  const r = firstScreen(dist)
-  expect(r.chunks.map((c) => c.file).sort()).toEqual(['assets/deep-e.js', 'assets/index-a.js', 'assets/pre-b.js', 'assets/shared-c.js'])
-  // a file without a brotli copy counts as it is
-  expect(r.br).toBe(100 + 10 + 20 + 'export const y=2'.length)
-  expect(BUDGET).toBe(250 * 1024)
+  // a terminal's view comes when one first opens; the plugin keeps its rows, keys and banner
+  const term = read('../plugins/terminal/client.tsx')
+  expect(term).toContain("laterView(() => import('./term.tsx').then((m) => m.Term), (p) => p.onEnd?.(), 'terminal')")
+  expect(term).not.toMatch(/from '\.\/(term\.tsx|stream\.ts|linklayer\.ts|fit\.ts)'/)
+  // words only a later part says live apart from the first screen's: Rollup brings a shared file whole
+  expect(read('../plugins/feedback/report.ts')).not.toMatch(/from '\.\/words\.ts'/)
+  expect(read('../plugins/inbox/words.ts')).not.toContain('export function deviceOf')
+  // the voice agent's spec is built only where it is used, not when core/voice.js loads for dictation
+  expect(read('../../core/voice.js')).toContain('export const SPEC = /* @__PURE__ */ specTag();')
 })

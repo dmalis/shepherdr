@@ -10,7 +10,7 @@ import { choose, turnOn, type DeviceNow } from '@plugins/alerts/device.ts'
 import { registerWorker } from '@plugins/alerts/worker.ts'
 import { agoShort } from '@shared/view.ts'
 import { levelOf } from '@shared/reach.ts'
-import { advice, deviceName, deviceOf, lastWords } from './words.ts'
+import { advice, deviceName, deviceOf, lastWords } from './device-words.ts'
 import './inbox.css'
 
 type Device = { id: string; device: string; at: number; seen?: number; last?: { at: number; status: number }; topics: string[]; mine?: true }

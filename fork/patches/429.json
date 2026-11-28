@@ -1,0 +1,28 @@
+{
+  "issue": 429,
+  "name": "first-screen size check: room, same count everywhere, names what grew",
+  "files": [
+    "web/first-screen.ts",
+    "web/first-screen-map.ts",
+    "web/first-screen.base.json",
+    "web/compress.ts",
+    "web/vite.config.ts",
+    "core/voice.js",
+    "web/src/later.tsx",
+    "web/plugins/terminal/client.tsx",
+    "web/plugins/terminal/term.tsx",
+    "web/plugins/inbox/words.ts",
+    "web/plugins/inbox/device-words.ts",
+    "web/plugins/inbox/device-check.tsx",
+    "web/plugins/feedback/words.ts",
+    "web/plugins/feedback/report.ts",
+    "docs/design.md"
+  ],
+  "tests": [
+    "web/first-screen.test.ts",
+    "web/src/boot.test.ts",
+    "web/plugins/inbox/inbox.test.tsx",
+    "web/plugins/feedback/report.test.tsx",
+    "test/test_design.py::DesignTokens"
+  ]
+}
