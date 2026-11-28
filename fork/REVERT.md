@@ -16,7 +16,8 @@ In Settings › Plugins, switch **Stalls** off. It is on by default, so off is k
 `everywhere.plugins_off` in the serving machine's settings file (docs/plugins.md). An open page starts again when it
 flips.
 
-- **Off means:** its reads stop and its quiet lines are gone at once.
+- **Off means:** its reads stop and its quiet lines are gone at once, and herdr-task stops keeping `.stalls.json` on
+  that machine (a file left behind goes stale and is never shown).
 - **Nothing else changes:** it never writes a task list, a news queue, a card or an alert.
 - **Don't hand-edit the settings file:** the service's own writer keeps it consistent.
 
@@ -44,7 +45,7 @@ flips.
 | The reviewer wording | None: prompt and notice text only | The old words come back |
 | The trust card naming who asks | None: the card's title, its task row's line ("A reviewer asks to trust this folder") and the card's long-word wrapping. Its id, count, alerts and link are unchanged | The old title and row line come back, and a card without a tip no longer wraps a long word. Open cards keep their id, so nothing alerts again |
 | `status` under a busy task list | The kept status file, in today's format; a claimed one (`.taking`) left by a crash | Unchanged format. The old order (remove, then save) and the old "busy" note come back, with the crash gap. A leftover `.taking` file is ignored, never applied |
-| The stall view | In-memory cached snapshots only | Nothing to clean up. Its plugin id `stalls` in `plugins_off` is ignored |
+| The stall view | `.stalls.json` in each machine's task store (herdr-task's copy of the stalls its news found; never a task list), and the service's in-memory cached reads | Nothing to clean up: a leftover `.stalls.json` is read by nothing (it may be deleted). Its plugin id `stalls` in `plugins_off` is ignored |
 | The flow check | None: a test (`test/test_flow.py`, `test/flow/`) and CI's `flow` job | The test and the job are gone; take `flow` out of `check`'s needs |
 | A red case (step 4) | Its fresh record, listed in its own PR | Its PR says what to remove. Its card is gone; the existing card it reused stays |
 

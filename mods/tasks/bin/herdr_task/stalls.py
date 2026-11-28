@@ -8,11 +8,13 @@ the tick and every task-list lock, so this file is the only thing the stall view
 - Nothing new is worked out here: no heuristic, no hc call, no task-list write.
 - Written atomically (a temp file, then a rename), and only when it changed, so a reader never sees half of one.
 - Bounded: at most MAX entries, each word cut to WORDS characters.
-- A failure here never stops the news (news_pass calls keep() inside a try)."""
+- A failure here never stops the news (news_pass calls keep() inside a try).
+- Switched off (plugin `stalls` in this machine's plugins_off) it writes nothing; a file left behind goes stale and the
+  service drops it."""
 import json
 import os
 
-from .base import now, STORE
+from .base import now, plugin_off, STORE
 
 STALLS = os.path.join(STORE, ".stalls.json")
 VERSION = 1
@@ -56,6 +58,8 @@ def keep(found, read, unknown):
     """Saves the stalls news_pass found, when they changed, and at least every FRESH_MS (so a reader can tell a file
     the tick still keeps from one it left: service/stalls.ts drops an older one). found: {key: (mark, words)}; read:
     the slugs of the lists this pass read; unknown: the keys herdr-core couldn't be asked about."""
+    if plugin_off("stalls"):
+        return False
     old, at = load()
     stalls = merge(old, found, read, unknown)
     if stalls == old and at and now() - at < FRESH_MS:

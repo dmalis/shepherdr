@@ -1,10 +1,12 @@
-/* The quiet stall view (plugin stalls, dmalis/shepherdr#488): quiet lines, in the list's own row look (ds.css .row).
-   Never red: the tier's words say whose it is. */
+/* The quiet stall view (plugin stalls, dmalis/shepherdr#488): quiet lines, in the list's own row look (ds.css .row:
+   hover and press only on a button.row, so a held install without a run to open has neither). Never red: the tier's
+   words say whose it is. */
+
+/* a held install's reason wraps to two lines, as a task row's second line does (ds.css .row.tk .l2): what holds it is
+   the point, so a phone shows the patch and its cause, not "patch #1…" */
+.row.stall{padding-block:6px}
+.row.stall .l2{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;white-space:normal;overflow-wrap:anywhere}
 
 /* an open task's status line keeps one line: a stall's words end in … where they don't fit (the header and the row
    say the same) */
 .status .stall-w{min-width:0;overflow:hidden;text-overflow:ellipsis}
-
-/* the held install's line over Tasks › Now's groups; without a run to open it is no button, so no press look */
-.stalls>div.row{cursor:default}
-.stalls>div.row:hover,.stalls>div.row:active{background:none}

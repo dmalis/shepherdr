@@ -106,6 +106,8 @@ export class Stalls {
   private timer: ReturnType<typeof setInterval> | null = null;
   private here: Cached<string>;
   private sync: Cached<string>;
+  /** a linked machine's read is given up after this long (herdr-core's own timeout, plus room) */
+  deadlineMs = (THERE_S + 2) * 1000;
   /** told when what it shows changed */
   changed: () => void = () => {};
 
@@ -135,12 +137,12 @@ export class Stalls {
   private async readThere(now = Date.now()): Promise<boolean> {
     const before = this.stampThere();
     let known: string[] = [];
-    try { known = (await withDeadline(this.machines(), THERE_S * 1000)).filter((m) => m && typeof m.name === "string" && !m.temporary).map((m) => m.name); }
+    try { known = (await withDeadline(this.machines(), this.deadlineMs)).filter((m) => m && typeof m.name === "string" && !m.temporary).map((m) => m.name); }
     catch { known = []; }
     for (const m of [...this.there.keys()]) if (!known.includes(m)) this.there.delete(m);
     await Promise.all(known.map(async (m) => {
       try {
-        const r = await withDeadline(this.exec!(m, ["sh", "-c", readThereScript()], THERE_S), (THERE_S + 2) * 1000);
+        const r = await withDeadline(this.exec!(m, ["sh", "-c", readThereScript()], THERE_S), this.deadlineMs);
         const s = r.code === 0 ? stallsOf(r.stdout, now) : null;
         if (s) this.there.set(m, { stalls: s, at: now }); else this.there.delete(m);
       } catch {

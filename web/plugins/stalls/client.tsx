@@ -33,7 +33,7 @@ function HeldRow({ h, now }: { h: StallHeld; now: number }) {
       <I n="pause" />
       <span className="n">
         <span className="l1">{HELD_LABEL}</span>
-        <span className="l2 one">{sub}</span>
+        <span className="l2">{sub}</span>
       </span>
       <span className="v">
         <time dateTime={new Date(h.since).toISOString()}>{ago}</time>

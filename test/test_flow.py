@@ -54,6 +54,10 @@ DIFFERENCES = {
 TITLE = "Fix the login"
 # every start limit a machine has (herdr_task/machine.py HOLD), all off in a run's settings
 START_LIMITS = ("start_load", "start_memory", "start_disk")
+# observation data cut off mid-write (dmalis/shepherdr#488): the stall view reads it as nothing
+TORN = '{"version": 1, "at": 1, "stalls": {"x#1": {"words": "went qu'
+# the sync's record, where the stall view reads held installs (service/stalls.ts; fork/sync/state.py Paths)
+SYNC_STATE = os.path.join(os.environ["HOME"], ".local", "state", "shepherdr-fork", "sync", "state.json")
 # a news line waits 5 s for others of its moment (herdr_task/news.py NEWS_SETTLE_MS) before a round sends it
 SETTLE = 5.5
 
@@ -144,6 +148,10 @@ class Flow:
         with open(self.settings, "w") as f:
             json.dump({"everywhere": {"tasks": {"worktree_root": self.trees, "review_rounds": 1, "merge": "ask", "proof": False},
                                       "machine": dict.fromkeys(START_LIMITS)}}, f)
+        # dmalis/shepherdr#488, the failure the stall view protects: its observation data unreadable (a torn stalls
+        # snapshot here, a torn sync record in the home: FlowCheck.setUpClass) changes nothing else on the path
+        with open(os.path.join(self.store, ".stalls.json"), "w") as f:
+            f.write(TORN)
         git = lambda *a, cwd=self.repo: subprocess.run(["git", *a], cwd=cwd, env=self.env(), check=True, capture_output=True)  # noqa: E731
         git("init", "-q", "--bare", "-b", "main", self.remote, cwd=self.root)
         git("init", "-q", "-b", "main")
@@ -526,6 +534,10 @@ class FlowCheck(unittest.TestCase):
         main = os.path.join(cls.dir, "main")
         unpack(cls.ref, main)
         cls.runs, cls.logs, errors = {}, {}, {}
+        # dmalis/shepherdr#488: a torn sync record in the (throwaway) home, read by the branch's stall view only
+        os.makedirs(os.path.dirname(SYNC_STATE), exist_ok=True)
+        with open(SYNC_STATE, "w") as f:
+            f.write(TORN)
 
         def one(name, tree):
             f = None
