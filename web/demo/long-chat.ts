@@ -96,9 +96,15 @@ async function serve(page: Page, rows: Message[], older: Message[] = [], under?:
       const come = () => send?.(JSON.stringify({ type: 'chat', chat }))
       if (!late) setTimeout(come, 50)
       else void (async () => {
-        const drawn = () => page.evaluate(() => document.querySelectorAll('.msgs [data-msg]').length).catch(() => Infinity)
-        for (let i = 0; i < 1000 && (await drawn()) < late; i++) await new Promise((res) => setTimeout(res, 5))
-        come()
+        // the Everything chat's messages drawn, or -1 (a closed page, or one too slow to answer): never Infinity, so
+        // a page that never got there never gets the earlier page either, and its check fails on that
+        const drawn = () => Promise.race([
+          page.evaluate((ev) => document.querySelectorAll(`[data-scroll="${CSS.escape(ev)}"] .msgs [data-msg]`).length, EV),
+          new Promise<number>((res) => setTimeout(() => res(-1), 1000)),
+        ]).catch(() => -1)
+        for (const end = Date.now() + 10_000; Date.now() < end; await new Promise((res) => setTimeout(res, 5))) {
+          if ((await drawn()) >= late) return come()
+        }
       })()
     }
     // the page may be closed by now (its check is done)
@@ -107,8 +113,8 @@ async function serve(page: Page, rows: Message[], older: Message[] = [], under?:
 }
 
 export async function longChat(browser: Browser, base: string, name: string) {
-  /** `more.late`: the earlier page comes once that many messages are drawn (serve); `more.taller`: each message that
-   *  many px taller */
+  /** `more.late`: the earlier page comes once that many messages are drawn (serve); `more.taller`: each message's
+   *  bottom padding set to that many px (a fraction: rows whose heights aren't whole pixels) */
   async function open<T>(rows: Message[], check: AtFirst, older?: Message[], phone = false, under?: string, more: { late?: number; taller?: number } = {}) {
     const key = under ?? EV
     const ctx = await browser.newContext({ viewport: phone ? { width: 390, height: 844 } : { width: 1280, height: 844 }, isMobile: phone, hasTouch: phone, deviceScaleFactor: phone ? 3 : 1, serviceWorkers: 'block' })
@@ -186,11 +192,11 @@ export async function longChat(browser: Browser, base: string, name: string) {
 
   // the reader flings to the very top at the first paint, so an earlier page is asked for before the older rows are
   // in; it comes while they still come in, which keep the reader's row in place first: it isn't moved twice. It comes
-  // late, many steps on, and each message is a fraction of a pixel taller, so each step's whole-pixel scroll
+  // late, many steps on, and no message's height is a whole number of pixels, so each step's whole-pixel scroll
   // misses its aim by a different fraction: what the steps kept must not add up to a jump when the page comes
   // (dmalis/shepherdr#437: they did, by 2.2px here, and at random by 1.14px with whole-pixel rows and a quick page)
   {
-    const { out, close } = await open<Place & { filling: boolean }>(history(400, 5 * N).concat(quote), async (sc, h) => {
+    const { out, close } = await open<Place & { filling: boolean; midway?: boolean }>(history(400, 5 * N).concat(quote), async (sc, h) => {
       await new Promise((res) => setTimeout(res))
       // a fling up: the top is where it ends, frame after frame, until the earlier page is asked for
       const asked = () => !!(window as unknown as { __asked?: boolean }).__asked
@@ -202,17 +208,24 @@ export async function longChat(browser: Browser, base: string, name: string) {
         await h.frames(1)
       }
       const row = h.topRow(), before = h.rowAt(row)
+      // the page came before the rest was in when its newest row (h399) is drawn by a step, its oldest not yet: once
+      // they are all in, the page is drawn whole at once
+      let midway: boolean | undefined
       await new Promise<void>((res, no) => {
         let n = 0
-        const f = () => (sc.querySelector('[data-msg="h0"]') ? res() : ++n > 600 ? no(new Error('no earlier page came')) : requestAnimationFrame(f))
+        const f = () => {
+          if (midway === undefined && sc.querySelector('[data-msg="h399"]')) midway = !sc.querySelector('[data-msg="h0"]')
+          return sc.querySelector('[data-msg="h0"]') ? res() : ++n > 600 ? no(new Error('no earlier page came')) : requestAnimationFrame(f)
+        }
         f()
       })
       await h.whole()
-      return { id: row.querySelector('[data-msg]')?.getAttribute('data-msg') ?? row.className, before, after: h.rowAt(row), filling }
+      return { id: row.querySelector('[data-msg]')?.getAttribute('data-msg') ?? row.className, before, after: h.rowAt(row), filling, midway }
     }, history(0, 400), false, undefined, { late: 1000, taller: 10 / 64 })
     // WebKit draws a step before the reader's scroll event says they are at the top: there the page is asked for once
     // the rows are all in
     if (name !== 'WebKit') assert.ok(out.filling, `${name}: the earlier page was asked for while the older rows still came in`)
+    if (name !== 'WebKit') assert.ok(out.midway, `${name}: the earlier page came while the older rows still came in`)
     held('an earlier page comes in while the rest does', out)
     await close()
   }

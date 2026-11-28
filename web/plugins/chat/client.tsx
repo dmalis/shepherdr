@@ -842,12 +842,14 @@ function Messages({ thread }: { thread: Thread }) {
     if (anchor && anchor.first !== first) {
       earlierAnchor.current = null
       if (!stuck.current && sc.contains(anchor.row)) {
-        const at = anchor.row.getBoundingClientRect().top - sc.getBoundingClientRect().top
-        const moved = at + sc.scrollTop - anchor.top
+        const moved = anchor.row.getBoundingClientRect().top - sc.getBoundingClientRect().top + sc.scrollTop - anchor.top
+        const was = sc.scrollTop
         sc.scrollBy({ top: moved, behavior: 'instant' })
-        // the steps still to come aim where this did, not where its whole-pixel scroll left the row: else the next
-        // one aims afresh from there, and the misses of before and after the page add up
-        aim.current = { row: anchor.row, offset: at - moved, scrollTop: sc.scrollTop }
+        // the steps still to come aim where this did, not where its whole-pixel scroll left the rows: else the next
+        // one aims afresh from there, and the misses of before and after the page add up. Their aim is the row the
+        // reader sees now (the page's own row may be off screen by now, if they moved on up while it came)
+        const seen = rowAtTop(sc)
+        if (seen) aim.current = { row: seen.row, offset: seen.offset - (moved - (sc.scrollTop - was)), scrollTop: sc.scrollTop }
       }
     }
     if (stuck.current) sc.scrollTo({ top: sc.scrollHeight, behavior: 'instant' })
