@@ -11462,6 +11462,17 @@ class ReadyAndPrFlow(unittest.TestCase):
             self.commands.ready_words(self.ready_args(summary="Done", pr_title="Fix " * 70))
         self.assertIn("GitHub takes 256 at most", str(e.exception))
         self.assertEqual(self.commands.ready_words(self.ready_args(summary="Done", pr_title="Fix " * 60)), ("Done", ""))
+        # one kept on the task from before (ready took any length then) is fitted, so a retry never meets GitHub's refusal
+        import herdr_task.github as github
+        kept = github.pr_title(self.store, {**self.task, "pr_title": " ".join(["Fix"] * 70)})
+        self.assertLessEqual(len(kept), 256)
+        self.assertTrue(kept.endswith("…"))
+
+    def test_ready_counts_a_summary_as_the_card_does(self):
+        """The emoji case core/accept.test.js checks too: 160 code points, taken by ready and kept whole on the card."""
+        said = "x" * 158 + " 👇 https://example.org/?artifact=a1b2c3"
+        self.assertEqual(self.commands.summary_length(said), 160)
+        self.assertEqual(self.commands.ready_words(self.ready_args(summary=said)), (said, ""))
 
     def test_ready_opens_with_the_agents_own_title_body_and_as_a_draft(self):
         import argparse

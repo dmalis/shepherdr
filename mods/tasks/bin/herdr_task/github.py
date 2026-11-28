@@ -278,7 +278,7 @@ def pr_describe(s, task, summary=None):
         return
     n, repo = str(pr["number"]), pr["repo"]
     if task.pop("pr_title_new", None) and task.get("pr_title"):
-        gh("pr", "edit", n, "--repo", repo, "--title", task["pr_title"])
+        gh("pr", "edit", n, "--repo", repo, "--title", fit_title(task["pr_title"]))
     if task.pop("pr_body_new", None) and task.get("pr_body"):
         gh("pr", "edit", n, "--repo", repo, "--body", task["pr_body"])
         return
@@ -292,9 +292,10 @@ def pr_describe(s, task, summary=None):
 
 def pr_title(s, task):
     """The task's title (SHEP-322: no task number; a squash merge's commit then reads "Fix login (#945)"). An older
-    title that starts with its key keeps only the rest. Its agent's own (--pr-title, #1087) when given."""
+    title that starts with its key keeps only the rest. Its agent's own (--pr-title, #1087) when given; one kept from
+    before ready refused a title past PR_TITLE_MAX is fitted too, so the retry never meets GitHub's refusal again."""
     if task.get("pr_title"):
-        return task["pr_title"]
+        return fit_title(task["pr_title"])
     ref = s.ref(task)
     title = " ".join(str(task.get("title") or "").split())
     return fit_title(re.sub(rf"^{re.escape(ref)}\b[:\s-]*", "", title, flags=re.I) or title or "Task")

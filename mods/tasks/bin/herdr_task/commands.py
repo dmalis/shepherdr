@@ -666,7 +666,7 @@ def ready_words(args):
     title = " ".join(str(getattr(args, "pr_title", None) or "").split())
     if len(title) > PR_TITLE_MAX:
         raise Fail(f"That --pr-title is {len(title)} characters: GitHub takes {PR_TITLE_MAX} at most. Write a shorter one "
-                   "(or leave it out for the task's title), then run ready again.")
+                   "(or --pr-title \"\" for the task's own title), then run ready again.")
     return said, str(args.details or "").strip()
 
 

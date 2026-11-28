@@ -15,6 +15,10 @@ test("a summary that ready took with its artifact's link stays whole (dmalis/she
   expect(said.length).toBeGreaterThan(SUMMARY_MAX);
   expect(summaryLength(said)).toBe(words_.length);
   expect(words({ summary: said })).toEqual({ summary: said, details: "" });
+  // counted as ready counts it (code points): 160 with an emoji is taken there, so it stays whole here
+  const emoji = `${"x".repeat(158)} 👇 https://example.org/?artifact=a1b2c3`;
+  expect(summaryLength(emoji)).toBe(SUMMARY_MAX);
+  expect(words({ summary: emoji }).summary).toBe(emoji);
 });
 
 test("plain details become bullets, clear paths as code; markdown stays", () => {

@@ -65,7 +65,8 @@ export const SUMMARY_MAX = 160;
 // dmalis/shepherdr#272, #422: a link is no words to read, so it doesn't count toward SUMMARY_MAX (as herdr-task's
 // summary_length): a summary that ready took, its artifact's link and all, stays whole.
 const LINK = /(?:https?:\/\/|www\.)\S+/gi;
-export const summaryLength = (text) => String(text ?? "").replace(LINK, " ").replace(/\s+/g, " ").trim().length;
+// In characters as Python counts them (code points), never UTF-16 units: an emoji is one, as ready counted it.
+export const summaryLength = (text) => [...String(text ?? "").replace(LINK, " ").replace(/\s+/g, " ").trim()].length;
 
 // { summary, details }: a summary written before the limit, too long to read at a glance, keeps its first sentence
 // (or its first words) up top and the whole text under Details.
