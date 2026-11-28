@@ -136,8 +136,9 @@ with `origin/main`.
 cd test && python3 -m unittest -v test_flow
 ```
 
-A change to the flow on purpose: add `"<key>": "why"` to `DIFFERENCES` at the top of the test, the one place a pull
-request lists it. A key is the one the failure names, e.g. `accept.out` or `ready.github.0.title`; a shorter one
+A change to the flow on purpose: add a file `test/flow/differences/<its issue>.json` holding `{"<key>": "why"}`, the
+one place a pull request lists it. A file per pull request keeps tasks built side by side from conflicting on rebase;
+the test reads them all into `DIFFERENCES` (and, for a main from before the folder, its old list). A key is the one the failure names, e.g. `accept.out` or `ready.github.0.title`; a shorter one
 (`ready.github`) excuses everything under it. An entry main's own list already has word for word doesn't count, so
 nothing needs clearing after a merge; a branch that changes that same fact again gets a failure that says the entry
 is main's and to reword its reason. Facts compare type-exact (`true` is not `1`, a missing one is not `null`).

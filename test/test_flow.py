@@ -15,8 +15,8 @@ rows, and its alerts (the agents' own and the bell's list).
 
 Main is a `git archive` of the base: FLOW_BASE (a commit; CI passes the pull request's base), else the merge-base with
 origin/main, else main. Its herdr-task and service run with this branch's test/flow. The branch must equal main except
-for DIFFERENCES below, the one place a pull request lists what it changes on purpose (only the entries main's own
-list lacks count: own_differences).
+for DIFFERENCES (a file per pull request in test/flow/differences/), the one place a pull request lists what it
+changes on purpose (only the entries main's own list lacks count: own_differences).
 
 FLOW_REAL_CORE=1 runs the same path on throwaway real herdr-core sessions instead of the fake hc (docs/develop.md,
 "The flow check"): by hand before ready, never in CI."""
@@ -41,18 +41,35 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FLOW = os.path.join(ROOT, "test", "flow")
 REAL_CORE = os.environ.get("FLOW_REAL_CORE") == "1"
 
-# What this branch changes in the flow on purpose: {"<key>": "why"}, the key a failure names: "<step>.<field>" and on
-# down to one fact ("ready.github.0.title"); a shorter key excuses everything under it. A field is one of a step's
-# code, out, err, sends, agent, github, merged, actions, tasks or alerts; the steps are Flow.STEPS. Empty: the branch
-# equals main.
-DIFFERENCES = {
-    "start.sends.0.argv.31": "Stalls 2d: herdr-task ask joins the worker's own commands that run without asking (launch.OWN)",
-    "start.sends.0.argv.32": "Briefs that work as written (#441): a worktree task's brief says ready pushes its branch "
-                             "and opens its pull request itself, never gh pr create. Stalls 2d: its closing line says "
-                             "to ask the Assistant with herdr-task ask",
-    "busy-status.out": "dmalis/shepherdr#474: a status kept behind a busy list says it was kept, nothing to rerun, never \"busy\"",
-    "round.sends.0.text": "Stalls 2d: the Assistant's settings note gains the row on answering a wait (herdr-task answer)",
-}
+# What a branch changes in the flow on purpose: one file per pull request in test/flow/differences/ (<its issue>.json,
+# {"<key>": "why"}), so tasks built side by side never edit the same lines. The key is the one a failure names:
+# "<step>.<field>" and on down to one fact ("ready.github.0.title"); a shorter key excuses everything under it. A
+# field is one of a step's code, out, err, sends, agent, github, merged, actions, tasks or alerts; the steps are
+# Flow.STEPS. None: the branch equals main.
+DIFFERENCES_DIR = ("test", "flow", "differences")
+
+
+def read_differences(tree):
+    """A tree's DIFFERENCES: its differences folder's files, and (a tree from before that folder) the DIFFERENCES dict
+    in its test/test_flow.py. A folder file that isn't JSON fails the run."""
+    out = {}
+    try:
+        with open(os.path.join(tree, "test", "test_flow.py")) as f:
+            parsed = ast.parse(f.read())
+        out.update(next((ast.literal_eval(n.value) for n in parsed.body if isinstance(n, ast.Assign)
+                         and any(getattr(t, "id", None) == "DIFFERENCES" for t in n.targets)
+                         and isinstance(n.value, ast.Dict)), {}))
+    except (OSError, ValueError, SyntaxError):
+        pass
+    folder = os.path.join(tree, *DIFFERENCES_DIR)
+    for name in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
+        if name.endswith(".json"):
+            with open(os.path.join(folder, name)) as f:
+                out.update(json.load(f))
+    return out
+
+
+DIFFERENCES = read_differences(ROOT)
 
 TITLE = "Fix the login"
 # every start limit a machine has (herdr_task/machine.py HOLD), all off in a run's settings
@@ -784,14 +801,8 @@ class FlowCheck(unittest.TestCase):
 
 
 def main_differences(main):
-    """Main's own DIFFERENCES, as its test/test_flow.py lists them ({} when it can't be read)."""
-    try:
-        with open(os.path.join(main, "test", "test_flow.py")) as f:
-            tree = ast.parse(f.read())
-        return next(ast.literal_eval(n.value) for n in tree.body if isinstance(n, ast.Assign)
-                    and any(getattr(t, "id", None) == "DIFFERENCES" for t in n.targets))
-    except (OSError, StopIteration, ValueError, SyntaxError):
-        return {}
+    """Main's own DIFFERENCES: its differences folder, or the list in its test/test_flow.py."""
+    return read_differences(main)
 
 
 def own_differences(main, theirs=None):
@@ -818,6 +829,23 @@ def differs(key, ref, theirs):
 
 class TheComparison(unittest.TestCase):
     """How two runs' facts are told apart, and which main they are compared with: no flow run needed."""
+
+    def test_differences_are_one_file_per_pull_request(self):
+        """Tasks built side by side each add their own file, so none conflicts with another on rebase; a main from
+        before the folder still has its list in test_flow.py, and both count."""
+        with tempfile.TemporaryDirectory() as old, tempfile.TemporaryDirectory() as new:
+            os.makedirs(os.path.join(old, "test"))
+            with open(os.path.join(old, "test", "test_flow.py"), "w") as f:
+                f.write('DIFFERENCES = {\n    "busy-status.out": "an old why",\n}\n')
+            self.assertEqual(read_differences(old), {"busy-status.out": "an old why"})
+            folder = os.path.join(new, *DIFFERENCES_DIR)
+            os.makedirs(folder)
+            os.makedirs(os.path.join(new, "test"), exist_ok=True)
+            for n, entry in (("1.json", {"a.out": "one"}), ("2.json", {"b.err": "two"})):
+                with open(os.path.join(folder, n), "w") as f:
+                    json.dump(entry, f)
+            self.assertEqual(read_differences(new), {"a.out": "one", "b.err": "two"})
+        self.assertEqual(sorted(DIFFERENCES), sorted(read_differences(ROOT)), "this branch's, from its folder")
 
     def test_a_key_main_lists_already_says_so(self):
         """A branch that changes a field main's DIFFERENCES already lists (a merged pull request's entry, carried

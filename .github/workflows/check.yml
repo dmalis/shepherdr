@@ -155,7 +155,7 @@ jobs:
   flow:
     # fork/specs/never-stalls.md, "The checks every PR runs": one task's whole path (add, start, status, one review
     # round, ready, merge) through herdr-task and the service on a fake hc and gh, on main and on this branch, which
-    # must agree except for what test/test_flow.py's DIFFERENCES lists. Main is the pull request's base (a merge:
+    # must agree except for what test/flow/differences/ lists (test_flow.py's DIFFERENCES). Main is the pull request's base (a merge:
     # main just before it), unpacked by the test with git archive, so the checkout keeps the history.
     name: one task's path, the same as on main (the flow check)
     runs-on: ubuntu-latest
