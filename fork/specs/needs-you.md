@@ -174,5 +174,5 @@ the map, for when an engine switch exists:
     `wait:` and a `stop:` at once.
   - **When classic records the same cause** (a wait, prompt, hand-up or review action), it wins over the stop.
   - **A different cause on the same task** never hides a stop, and a stop never hides it.
-- **A plain ask** (`chat:`, above) stays as built: quiet, never pushed. When a formal prompt or hand-up covers the
+- **A plain ask** (`chat:`, above) stays as built: counted, never pushed. When a formal prompt or hand-up covers the
   same decision, the formal one wins.

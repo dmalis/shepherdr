@@ -13,26 +13,44 @@ their own, and an independent Codex read ("Cut it down"), the person decided wha
 1. **This spec, as the map,** with this section. [fork/REVERT.md](../REVERT.md) is cut down to what is actually
    built. PR 0 is trimmed: no modes, lease, `mode.json`, reservations, fences or `engine-remove` until an acting
    part needs them.
-   - **Then the flow check, cut down,** so every later PR can run it: `test/test_flow.py`, cases 1 to 5 of "The checks
-     every PR runs", against fake `hc` and `gh`. It runs main and the branch, and the branch must equal main except
-     for the differences the PR lists. It is a CI job, and also a real-core run on a throwaway session before ready.
-     Shadow, next, layer combinations and the revert point's run wait for an engine.
+   - **Then the flow check, cut down,** so every later PR can run it: `test/test_flow.py`.
+     - **It starts with one deterministic path** against fake `hc` and `gh`: add, start, status, one review round,
+       ready, merge. It runs on main and on the branch, and the branch must equal main except for the differences
+       the PR lists.
+     - **It is part of the required PR check.** Before ready, the same path also runs once on a throwaway real core.
+     - **Each later slice adds the failure case it protects,** from "The checks every PR runs". 2(c), for example,
+       adds a busy task list during `status`.
+     - **Deferred until an engine exists:** the other cases, shadow and next, layer combinations, mixed versions,
+       transitions, and the revert point's and the removal's runs.
 2. **Fixes that need no engine,** each its own PR:
    - **(a) The reviewer wording** (L7, 2380c01641, 157e99f1e2):
      - catch up with main before the review, and record the commit actually reviewed;
-     - what to do when the base moves again before ready, by today's review rules;
+     - what to do when the base moves again before ready, with today's review rules spelled out:
+       - **A clean merge of the base** onto a reviewed commit keeps the round. So do task changes identical to the
+         reviewed ones.
+       - **Changed task changes** need a new round while rounds are left.
+       - **Once the rounds are used,** ready takes the final commit unreviewed. The worker says so in ready's
+         details.
+       - **The sync's gate is unchanged:** it still requires a round on its exact head (`fork/sync/gate.py`);
      - `herdr-task wait-for` wherever a worker waits on its own reviewer, `reviewer_start.py`'s notice included.
-   - **(b) The trust card names who asks** (#285): the role and task, from the terminal Shepherdr already knows, and
-     generic words when the match is unsure. It keeps the same card id, count, alerts and link.
+   - **(b) The trust card names who asks** (#285): the role and task of the exact terminal that shows the prompt,
+     from its own `herdr.role` and `herdr.task` labels. A reviewer is labelled a reviewer, even though it is the
+     worker's child. When the match is unsure, the words stay generic. It keeps the same card id, count, alerts and
+     link.
    - **(c) `status` under a busy task list** (631898790e): the success message says the line was kept, and the kept
      file is removed only after the save that applies it.
+     - **Recoverable until that save succeeds.** Today `take_progress()` renames each file to a `.taking` name and
+       removes it before the save.
+     - **A holder that dies before saving** leaves its `.taking` file behind, and the next holder takes it again.
+     - **A newer queued line** for the same task still wins over it.
 3. **One quiet, read-only stall view.**
    - **What it shows,** in this order:
      - an install already recorded as held, with its reason, its age and a link to the run;
      - then the stall signal Shepherdr already computes (`stall_of()`).
-   - **Its switch:** a plugin, `stalls`, in Settings › Plugins, kept in the serving machine's settings like every
-     plugin switch (docs/plugins.md). It is on by default, since it is quiet only: never counted, never pushed. Off
-     stops its reads and hides it at once.
+   - **Its switch:** a plugin, `stalls`, in Settings › Plugins (docs/plugins.md). It is on by default, since it is
+     quiet only: never counted, never pushed.
+     - **Switched off,** it is kept in `everywhere.plugins_off` in the serving machine's settings file.
+     - **Off stops its reads,** and an open page starts again without it.
    - **How it reads:**
      - from cached snapshots;
      - outside the scheduler's tick and outside every task-list lock;
@@ -160,7 +178,7 @@ the person sees) and a **terminal outcome**, or an explicit exclusion.
 | The sync held after main moved | `fork/sync/gate.py` | The same sync run, under its own lease, behind branch protection | Its held record, quiet while retrying | Merged, or held to the person after the run's tries | 10 |
 | Triage post "unsure" | `triage_publish.reconcile` | The person: link the issue, or post anyway (a separate one-shot yes) | Its own card | Linked or posted | 11 |
 | Install held or broken | `fork/sync/install.py` phases | The install step | `stop:` from the phase record, read-only | Healthy, or the person's | 12 |
-| A plain ask by Shepherdr | `plain-ask.ts` (#426) | The person | Quiet `chat:` action, never pushed. A decision only the person can make goes through the question tool (L7) | Answered | — |
+| A plain ask by Shepherdr | `plain-ask.ts` (#426) | The person | A `chat:` action, counted but never pushed. A decision only the person can make goes through the question tool (L7) | Answered | — |
 | An alert reaching nobody | L6 typed route results, saved across restarts | The person (Settings) | One quiet warning | An accepted push | 13 |
 | A machine fault only the person can fix | A worker's `alert --kind env` | — | Shadow records only in this plan; a red stop is a later PR per fault (L1) | — | 15 |
 | A machine that can't be read; a queue or dependency waiting | `model.ts`; the queue | — | Neutral, with its age | Excluded: neutral by design, shown with how long | — |
@@ -303,7 +321,8 @@ These rules replace "a classic action for the same task wins", which Codex showe
 5. **Turning next on again** revalidates every step against the task's generation, commit, branch, base, repo and
    hand-in attempt. It cancels any step classic has moved past.
 6. **Off is exactly classic.** Each hook is one `engine.on("<layer>")` call at a call site in upstream's files,
-   marked `engine-hook` (REVERT.md removes the engine by those marks). Off, the rest (new files) never runs, except
+   marked `engine-hook`. An acting part's going-back guide would remove the engine by those marks; today's
+   REVERT.md has no such section, since nothing of it is built. Off, the rest (new files) never runs, except
    the reconcile of attempts already reserved (above).
 
 ### What must not change
@@ -545,7 +564,8 @@ either lands, or is kept and lands without a rerun, or fails loudly.**
   the task within a minute. Nothing to rerun".
   - **Kept until it lands.** The kept line stays on disk until the save that applies it is durable. Today the
     consumer (`take_progress()`) deletes the claimed file before saving the list, so a crash loses a write the worker
-    was told was saved. Under next: save first, then delete. A newer line for the same task supersedes it.
+    was told was saved. The fix is built now, without the engine ("What we build now", 2(c)): save first, then
+    delete, and a leftover `.taking` file is taken again. A newer line for the same task supersedes it.
   - **Drained in every mode.** Every holder of the list applies kept lines, as today, whatever the mode.
 - **Fails loudly: everything else,** a hand-up included. A hand-up is bound to its wait and its group, so it is never
   deferred. It exits non-zero with what landed and the one action (R6): "Handed up Fix login; Fix signup's task list
@@ -739,7 +759,8 @@ either lands, or is kept and lands without a rerun, or fails loudly.**
   find it without a task.
 - **Ownership by cause.** A wait a step owns shows quiet. Everything else on the task stays as it is.
 - **The trust card names who asks.** "Codex reviewer for Fix login: trust this folder?"
-  - The role and task come from the exact terminal's parent, `herdr.task` and `herdr.role`.
+  - The role and task come from the exact terminal that shows the prompt: its own `herdr.role` and `herdr.task`
+    labels, never its parent's (a reviewer is the worker's child, labelled reviewer).
   - Unknown stays "An agent: trust this folder?".
   - The words live in `core/screens.js TRUST.titleFor()`, and `TRUST.title` stays.
 - **The grouped card.** Two or more open trust prompts in one verified folder on one source core become one card
@@ -757,7 +778,7 @@ either lands, or is kept and lands without a rerun, or fails loudly.**
   So the ledger never sees a classic `wait:` and a `stop:` for one cause. A plain ask, a formal prompt and a hand-up
   for the same decision are one action: the formal one wins.
 - **One Web Push tag per prompt.**
-- **A plain ask stays as #426 built it:** a quiet `chat:` action, never pushed.
+- **A plain ask stays as #426 built it:** a `chat:` action, counted in Needs you but never pushed.
   - **Why it isn't pushed.** The detector (`web/shared/plain-ask.ts`) matches "Is the test flaky? I'll check now."
     The Assistant asked nobody there, and an answer from the person wouldn't prove the ask needed them.
   - **The pushed route is the formal one.** L7's row tells the Assistant to ask with its question tool when only the
@@ -829,7 +850,8 @@ number:
 - **Catch-up before review** (2380c01641), built on #419's reviewed-HEAD wording. In a worktree task with review on:
   "Before your review round, fetch and rebase onto `<base>`'s newest. Record the round on the commit the reviewer
   read. Before ready, if `<base>` moved, catch up again: ready takes the round if your own changes are unchanged, and
-  asks for one if they changed."
+  asks for one if they changed while rounds are left. Once they are used, ready takes your final commit unreviewed:
+  say so in its details." The sync's gate still requires a round on its exact head.
 
 **`test/test_prompts.py`** checks that every `herdr-task` and `hc` command line named in a template, the brief, a
 settings note or a refusal text parses with the real argument parser. It also keeps a list of known contradictions
@@ -941,9 +963,15 @@ merge method or sync adaptation can hide a change from it:
 
 ## The pull requests, in order
 
-**This is the map's order, not what is built now** ("What we build now", at the top). Of it, only the trust card's
-naming (8), the install observed (12, as the stall view) and L7's wording (14) are built now, without the switch.
-PR 0 waits until an acting part needs it.
+**This is the map's order, not what is built now** ("What we build now", at the top). Only these parts of it are
+built now, without the switch:
+
+- **From 8:** the trust card's title only. No Settings › General › Engine row.
+- **From 12:** the held install as a quiet line from its existing record. No `stop:` action.
+- **From 14:** L7's catch-up and `wait-for` wording. No reviewer's report.
+
+Everything else here is future work, PR 0 and the removal by `engine-hook` marks included: it waits until an acting
+part needs it.
 
 Each PR is "Part of" the issue "Work never stalls unseen" (#438), titled "Engine: …", squash-merged, and revertible on
 its own. **Each PR starts with its own Codex round** on its slice's design against this spec. Implementation details that

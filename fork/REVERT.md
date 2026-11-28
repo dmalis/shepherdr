@@ -12,8 +12,9 @@ switch, no lease and nothing to drain. Each piece is its own pull request, and g
 
 ## 1. The stall view, by its switch (seconds, nothing reinstalled)
 
-In Settings › Plugins, switch **Stalls** off. Like every plugin switch it is kept as `everywhere.plugins_off` in the
-serving machine's settings file (docs/plugins.md), and an open page starts again when it flips.
+In Settings › Plugins, switch **Stalls** off. It is on by default, so off is kept as `stalls` in
+`everywhere.plugins_off` in the serving machine's settings file (docs/plugins.md). An open page starts again when it
+flips.
 
 - **Off means:** its reads stop and its quiet lines are gone at once.
 - **Nothing else changes:** it never writes a task list, a news queue, a card or an alert.
@@ -21,13 +22,17 @@ serving machine's settings file (docs/plugins.md), and an open page starts again
 
 ## 2. Any piece, by a revert pull request
 
-1. Find the piece's pull request: each says `Part of #438`, and its `fork/patches/<n>.json` lists its files.
-2. On a branch from `origin/main`: `git switch -c revert-<piece> origin/main`, then `git revert -m 1 <its merge>` (or
-   `git revert <its squash commit>`).
-3. Remove its part of its `fork/patches/<n>.json`, keeping every path and test another carried fix still needs
-   (fork-patch skill: "Undoing a fix").
-4. Run that piece's own tests, and `bunx tsc` plus the web build if it touched the web or the service.
-5. Open the pull request on dmalis/shepherdr with `-R dmalis/shepherdr` and `Part of #438`. Once it merges, the
+1. **Find the piece's pull request.** Each says `Part of #438`. Its landed commit is
+   `gh pr view <pr> -R dmalis/shepherdr --json mergeCommit`.
+2. **Branch from a fresh main:** `git fetch origin`, then `git switch -c revert-<piece> origin/main`.
+3. **Revert it:** `git revert <its commit>`. Pull requests here are squash-merged, so that is one ordinary commit.
+   Use `-m 1` only after checking that it really is a merge commit (`git cat-file -p <it>` shows two parents).
+4. **Its patch file, if it has one.** A docs-only piece has none. Patch files are keyed by issue
+   (`fork/patches/<n>.json`), so remove only this piece's paths and tests. Keep every entry a later piece or another
+   carried fix still needs (fork-patch skill: "Undoing a fix").
+5. **Run the checks:** that piece's own tests and the flow check, plus `bunx tsc` and the web build if it touched
+   the web or the service.
+6. **Open the pull request** on dmalis/shepherdr with `-R dmalis/shepherdr` and `Part of #438`. Once it merges, the
    "Install each merge" schedule installs it. Only the install step installs.
 
 **Not supported:** reinstalling an older install tag by hand. The install step installs main's tip.
