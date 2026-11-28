@@ -30,7 +30,7 @@ artifact = load("herdr_artifact_never_typed", os.path.join(ROOT, "mods", "artifa
 
 class NoteNeverTypedIntoAShell(unittest.TestCase):
     def setUp(self):
-        self.fg, self.calls, self.kept = None, [], []
+        self.fg, self.calls, self.kept, self.menu = None, [], [], False
 
         def run(args, **kw):
             self.calls.append(list(args))
@@ -48,7 +48,8 @@ class NoteNeverTypedIntoAShell(unittest.TestCase):
                 return False
         for name, value in (("run", run), ("find_anywhere", lambda i: {"folder": "/w"}), ("Store", Store),
                             ("keeper", lambda a, folder: ("t5", "made it")),
-                            ("hold_note", lambda to, body: self.kept.append((to, body)) or True)):
+                            ("hold_note", lambda to, body: self.kept.append((to, body)) or True),
+                            ("on_own_menu", lambda to: self.menu)):
             p = mock.patch.object(artifact, name, value)
             p.start()
             self.addCleanup(p.stop)
@@ -67,6 +68,15 @@ class NoteNeverTypedIntoAShell(unittest.TestCase):
         self.assertIn("make the header blue", self.kept[0][1])
         self.assertTrue(out["held"])
         self.assertEqual(out["said"], artifact.STOPPED_NOTE)
+
+    def test_its_agent_on_its_own_menu_gets_nothing_typed_and_the_note_waits(self):
+        """never-stalls 4a (review round 1): Codex's rate-limit menu open there: the send's Enter would answer it"""
+        self.fg, self.menu = {"name": "codex", "argv": ["codex"]}, True
+        out = self.note()
+        self.assertEqual([c for c in self.calls if c[:2] == ["hc", "send"]], [])
+        self.assertEqual([to for to, _ in self.kept], ["t5"])
+        self.assertTrue(out["held"])
+        self.assertEqual(out["said"], artifact.HELD_NOTE)
 
     def test_its_agent_in_front_gets_the_note(self):
         for fg in ({"name": "claude", "argv": ["claude"]}, {"name": "fish", "argv": ["fish", "-ic", "claude; exec fish -i"]}):

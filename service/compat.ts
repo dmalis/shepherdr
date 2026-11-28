@@ -739,7 +739,7 @@ export class Compat {
     }
     // never-stalls 4a: an agent's own menu (Codex's rate-limit switch) names who waits, on what, in which terminal: the
     // same card, its choices only as text, answered in its terminal
-    const menu = c.dialog ? agentMenuOf(c) : null;
+    const menu = agentMenuOf(c);
     if (menu) {
       const name = (this as any).terminalsOf?.(c.addr)?.name ?? null;
       return { ...common, title: MENU.titleFor(this.trustAsker(c.addr), menu),

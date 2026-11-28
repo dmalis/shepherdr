@@ -5,9 +5,10 @@ One menu now: Codex's rate-limit model switch ("Approaching rate limits" / "Swit
 over "Switch to …", "Keep current model", "Keep current model (never show again)"). It is the person's to answer, in its
 terminal: Shepherdr and its agents never answer it, press a key in it, type a message into it, end the agent for it or
 read the plan usage behind it (AGENTS.md "Nothing that risks a ban"). Only while it is open: its heading line, then its
-numbered choice, then its footer among the screen's last lines with no input prompt after the choice, so an agent's own
-words about the menu (quoted findings, an echoed prompt) or a menu already answered are never it. The service's twin is
-core/screens.js agentMenuOf; both read test/agent-menu-screens.json.
+numbered choices with the selection cursor on one, then its footer among the screen's last lines (Codex 0.172, seen
+live: "enter select · esc back") with no input prompt after the choices, so an agent's own words about the menu (quoted
+findings, an echoed prompt) or a menu already answered are never it. The service's twin is core/screens.js
+agentMenuOf; both read test/agent-menu-screens.json.
 """
 
 import re
@@ -17,7 +18,8 @@ MENUS = (
      "head": re.compile(r"^\s*Approaching rate limits\s*$"),
      "choice": re.compile(r"^\s*(?:[❯›▶►➤→>]\s*)?\d{1,2}[.)]\s+Keep current model\b")},
 )
-FOOTER = re.compile(r"press enter to confirm", re.I)
+FOOTER = re.compile(r"press enter to confirm|^\s*enter select\b", re.I)
+CURSOR_CHOICE = re.compile(r"^\s*[❯›▶►➤→>]\s*\d{1,2}[.)]\s")
 PROMPT_LINE = re.compile(r"^\s*[❯›>](?!\s*\d{1,2}[.)]\s)")
 
 
@@ -29,7 +31,8 @@ def _open(m, lines):
     choice = [i for i in range(foot[-1]) if m["choice"].search(lines[i])]
     if not choice or any(PROMPT_LINE.search(line) for line in lines[choice[-1] + 1:]):
         return False
-    return any(m["head"].search(line) for line in lines[:choice[-1]])
+    head = [i for i in range(choice[-1]) if m["head"].search(lines[i])]
+    return bool(head) and any(CURSOR_CHOICE.search(line) for line in lines[head[-1] + 1:foot[-1]])
 
 
 def menu_of(text):

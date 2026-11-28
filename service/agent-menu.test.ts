@@ -7,6 +7,10 @@ import { Compat } from "./compat.ts";
 import { alertsOf } from "./push.ts";
 import { act, asking, onOwnMenu } from "./actions.ts";
 import { attentionOf } from "../web/shared/attention.ts";
+import { Hub } from "./hub.ts";
+import { askRecap, forgetAsks } from "./recap.ts";
+import { refusal } from "../core/send.js";
+import { screens } from "../test/agent-menu-screens.json";
 
 const ALL = "  Approaching rate limits\n  Switch to gpt-6-luna for lower credit usage?\n\n  1. Switch to gpt-6-luna   Uses fewer credits for upcoming turns\n" +
   "  2. Keep current model\n  3. Keep current model (never show again)   Hide future rate limit reminders about switching models";
@@ -77,4 +81,37 @@ test("nothing answers it: its card's answer is refused, and a message to its age
   expect(onOwnMenu(compatOf([worker], [card("t7", { all: "", words: "Pick one" })]), "t7")).toBe(false);
   expect(asking(hub, compatOf([worker], []), "t7")).toBe(false);
   await expect(act(hub, { type: "answer", chat: "SHOP-1/worker", question: "scr-t7-1", choice: 1 }, c)).rejects.toThrow("Answer it in its terminal.");
+});
+
+// Review round 1: every send leaves through Hub.send (a chat message, a reaction, a recap, a secret's or a notice's
+// line), which reads the screen last thing, so even one sent before the watch's two reads make the card types nothing.
+const MENU = screens.find((s: any) => s.menu === "rate-limit")!.text.join("\n");
+const QUOTED = screens.find((s: any) => s.menu === null)!.text.join("\n");
+const CODEX_T = { address: "t7", state: "live", agent: "codex", labels: { "herdr.agent": "codex", "herdr.task": "dev-shop#1" },
+  status: { state: "idle", app: "codex" }, foreground: { name: "codex", argv: ["codex"], pid: 10 } };
+const linkedOn = (screen: string) => {
+  const hub = new Hub("hc"), calls: string[] = [];
+  (hub as any).client = { call: async (m: string) => { calls.push(m); return m === "terminal.get" ? CODEX_T : m === "terminal.read" ? { text: screen } : { started: true }; } };
+  hub.terminals.set("t7", CODEX_T as any);
+  return { hub, calls };
+};
+
+test("its menu on the screen now: no send types into it, card or not; held as a question, its words say why", async () => {
+  const { hub, calls } = linkedOn(MENU);
+  const r = await hub.send("t7", "how is it going?");
+  expect(refusal(r)).toEqual({ kind: "blocked", message: "It waits on its own menu: answer that in its terminal first." });
+  // a page's message before the card shows (no card yet): held for the answer, nothing typed
+  const c = compatOf([worker], []);
+  expect(onOwnMenu(c, "t7")).toBe(false);
+  expect(await act(hub, { type: "send", addr: "t7", text: "how is it going?" }, c)).toMatchObject({ ok: true, waiting: true });
+  // a recap asked of it: refused in those words
+  forgetAsks();
+  await expect(askRecap(hub, "t7", [{ kind: "agent" }])).rejects.toThrow("It waits on its own menu");
+  expect(calls.filter((m) => m === "terminal.send")).toEqual([]);
+});
+
+test("words about the menu (quoted findings) are no menu: the send goes", async () => {
+  const { hub, calls } = linkedOn(QUOTED);
+  expect((await hub.send("t7", "hi")).code).toBe(0);
+  expect(calls).toEqual(["terminal.get", "terminal.read", "terminal.send"]);
 });

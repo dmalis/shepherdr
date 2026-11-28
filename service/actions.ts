@@ -62,7 +62,7 @@ export const asking = (hub: Hub, compat: Compat, addr: string) => carded(compat,
  *  now would answer it (hc send's Enter), so it waits for the person's answer in the terminal */
 export const onOwnMenu = (compat: Compat, addr: string) => {
   const c = (compat as any).watch?.openCard?.(addr);
-  return !!(c?.dialog && SCREENS.agentMenuOf(c));
+  return !!(c && SCREENS.agentMenuOf(c));
 };
 
 /** One page's message to its agent, its files' paths after its words. -> { ok, at } once it is in the agent's terminal

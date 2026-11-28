@@ -1120,9 +1120,12 @@ def tell(o, extra, lines):
         out.update(held=True, said=STOPPED_NOTE)
         print(json.dumps(out) if o.json else f"Kept for {to}: {STOPPED_NOTE}")
         return 0
-    r = run(["hc", "send", to, body])
-    if r.returncode != 0:
-        kind, msg = plain_error(r.stderr.strip() or r.stdout.strip())
+    # never-stalls 4a: its agent's own menu open on its screen (Codex's rate-limit switch): the send's Enter would answer
+    # it, the person's alone: held as for a question, never typed
+    menu = on_own_menu(to)
+    r = None if menu else run(["hc", "send", to, body])
+    if menu or r.returncode != 0:
+        kind, msg = ("blocked", "") if menu else plain_error(r.stderr.strip() or r.stdout.strip())
         if kind != "blocked":
             raise Fail(msg or f"Couldn't send it to {to}.")
         if not hold_note(to, body):
@@ -1200,6 +1203,17 @@ def plain_error(text):
             s = s.get("error") if "error" in s else s.get("message", "")
     msg = s if isinstance(s, str) else ""
     return kind, msg.strip()
+
+
+def on_own_menu(to):
+    """Whether terminal `to` shows its agent's own menu open now (herdr-task _on-menu, never-stalls 4a); False when
+    there is no herdr-task to ask or it can't tell."""
+    ht = shutil.which("herdr-task") or os.path.expanduser("~/.local/bin/herdr-task")
+    try:
+        return subprocess.run([ht, "_on-menu", to], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                              timeout=20).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
 
 
 def hold_note(to, body):

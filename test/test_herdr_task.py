@@ -15557,6 +15557,10 @@ class AgentOnItsMenu(unittest.TestCase):
     def menu_text(self):
         return "\n".join(self.screens()[0]["text"])
 
+    def no_menu_text(self):
+        """findings that quote the menu: no menu"""
+        return "\n".join(next(s["text"] for s in self.screens() if s["menu"] is None))
+
     def test_the_shared_screens(self):
         from herdr_task.agent_menu import menu_of
         for s in self.screens():
@@ -15594,7 +15598,7 @@ class AgentOnItsMenu(unittest.TestCase):
 
     def test_no_menu_no_note_and_an_exit_reads_nothing(self):
         done = {"ended": True, "status": "idle", "turn": 1, "terminal": "t2", "exit_code": None, "reason": "status"}
-        for screen in (None, "", "\n".join(self.screens()[2]["text"])):
+        for screen in (None, "", self.no_menu_text()):
             self.calls, self.reads, self.answers, self.screen = [], [], [dict(done)], screen
             out = self.wait()
             self.assertNotIn("menu", out)
@@ -15619,6 +15623,21 @@ class AgentOnItsMenu(unittest.TestCase):
         with mock.patch.object(hw, "run", return_value=types.SimpleNamespace(returncode=1, stdout="")):
             self.assertIsNone(hw.read_screen("t2"))
 
+    def test_on_menu_for_the_guard_and_artifact_notes(self):
+        """review round 1: `herdr-task _on-menu <t>` (the guard's hc send/keys, herdr-artifact's note): exit 0 and the
+        menu's id while it is open there, else 1 (words about it, a read that fails)."""
+        import io
+        from unittest import mock
+        from herdr_task import cli
+        self.addCleanup(mock.patch.stopall)
+        mock.patch.stopall()
+        for screen, code, said in ((self.menu_text(), 0, "rate-limit\n"), (self.no_menu_text(), 1, ""), (None, 1, "")):
+            with mock.patch.object(self.hw, "read_screen", return_value=screen) as read, \
+                    mock.patch.object(sys, "argv", ["herdr-task", "_on-menu", "t5"]), mock.patch("sys.stdout", new=io.StringIO()) as out:
+                self.assertEqual(cli.main(), code)
+            self.assertEqual(out.getvalue(), said)
+            read.assert_called_once_with("t5")
+
     def test_the_reviewer_check_never_calls_it_frozen(self):
         from herdr_task import reviewers
         k = {"state": "live", "status": {"app": "codex", "state": "blocked"}, "turn": 0, "created_ms": 1}
@@ -15626,7 +15645,7 @@ class AgentOnItsMenu(unittest.TestCase):
         for at in range(0, reviewers.FROZEN_MS * 3, 60_000):
             self.assertIsNone(reviewers.verdict(k, seen, at, text), at)
         # the same still screen without the menu is frozen, as before
-        seen, plain = {}, "\n".join(self.screens()[2]["text"])
+        seen, plain = {}, self.no_menu_text()
         self.assertEqual([reviewers.verdict(k, seen, at, plain) for at in (0, reviewers.FROZEN_MS)][-1][0], "frozen")
 
     def test_news_waits_while_it_is_open(self):

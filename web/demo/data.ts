@@ -314,6 +314,8 @@ export const NOTES_ASK = "Everything I started is finished and merged, and the n
 // never-stalls 4a: and SHOP-15's reviewer waits on Codex's own rate-limit menu, 6 minutes now: red under Needs you
 // (its card names who, what and the terminal), and one quiet line at the top of Tasks › Now
 export const MENU_CARD = 'scr-t51-1'
+// its task row's line, as the service writes it on the task's report too (service/compat.ts)
+const MENU_ROW = "A reviewer waits on Codex's rate-limit menu"
 const menuQ = (): Question => ({ id: MENU_CARD, title: 'A reviewer of Bigger checkout button on phones waits on Codex\'s rate-limit menu', kind: 'Question', to: '',
   screen: 'Codex asks whether to switch to a cheaper model as it nears its rate limit.\nOnly you answer it, in its terminal: Shepherdr and its agents never do.\nIt waits in the terminal shop-15-review.',
   choices: [{ label: 'Switch to gpt-6-luna · Uses fewer credits for upcoming turns' }, { label: 'Keep current model' }, { label: 'Keep current model (never show again) · Hide future rate limit reminders about switching models' }],
@@ -324,7 +326,7 @@ const stallsDay = (s: Snapshot): Snapshot => ({
   stalls: { held: [{ id: '12', what: 'v3.2.25 waits on patch #12: its tests fail on the new release', since: NOW - 3 * 60 * min, task: 'SHOP-16' }] },
   needs: [...(s.needs ?? []), { id: MENU_CARD, chat: 'SHOP-15/worker', place: P.shop, task: 'SHOP-15', at: NOW - 6 * min, question: menuQ() }],
   tasks: s.tasks.map((t) => (t.id === 'SHOP-22' ? { ...t, stall: { words: 'Went quiet: nothing for 25 min', since: NOW - 25 * min } }
-    : t.id === 'SHOP-15' ? { ...t, status: 'need' as const, state: 'need' as const, needsAt: NOW - 6 * min, sub: "A reviewer waits on Codex's rate-limit menu" } : t)),
+    : t.id === 'SHOP-15' ? { ...t, status: 'need' as const, state: 'need' as const, needsAt: NOW - 6 * min, sub: MENU_ROW, report: { ...t.report, msg: MENU_ROW, paused: true } } : t)),
 })
 
 const asksDay = (s: Snapshot): Snapshot => ({

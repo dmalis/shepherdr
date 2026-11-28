@@ -215,32 +215,39 @@ export const TRUST = {
 // screen shows, as the trust screen is. Shepherdr and its agents never answer one, press a key in it or read the plan
 // usage behind it (AGENTS.md "Nothing that risks a ban"): the card names who waits, on what, and opens the terminal.
 // One menu now: Codex's rate-limit model switch ("Approaching rate limits" / "Switch to <model> for lower credit
-// usage?" over "Switch to …", "Keep current model", "Keep current model (never show again)"), the words Codex 0.172
-// draws. Only while it is open: its heading line, then its numbered choice, then its footer among the screen's last
-// lines with no input prompt after the choice, so an agent's own words about the menu (quoted findings, an echoed prompt) or a
-// menu already answered are never it. Python's twin, for wait-for and news: mods/tasks/bin/herdr_task/agent_menu.py;
-// both read test/agent-menu-screens.json.
+// usage?" over "Switch to …", "Keep current model", "Keep current model (never show again)"), the words Codex draws
+// (0.172 seen live: footer "enter select · esc back"). Only while it is open: its heading line, then its numbered
+// choices with the selection cursor on one, then its footer among the screen's last lines with no input prompt after
+// the choices, so an agent's own words about the menu (quoted findings, an echoed prompt) or a menu already answered
+// are never it. Python's twin, for wait-for and news: mods/tasks/bin/herdr_task/agent_menu.py; both read
+// test/agent-menu-screens.json.
 const AGENT_MENUS = [
   { id: "rate-limit", cli: "Codex", what: "its rate-limit menu",
     head: /^\s*Approaching rate limits\s*$/, choice: /^\s*(?:[❯›▶►➤→>]\s*)?\d{1,2}[.)]\s+Keep current model\b/ },
 ];
-const MENU_FOOTER = /press enter to confirm/i;
+const MENU_FOOTER = /press enter to confirm|^\s*enter select\b/i;
+const CURSOR_CHOICE = /^\s*[❯›▶►➤→>]\s*\d{1,2}[.)]\s/;
 const PROMPT_LINE = /^\s*[❯›>](?!\s*\d{1,2}[.)]\s)/;
-const menuOpen = (m, lines) => {
+// picked: the selection cursor is known to be there (a card whose picker readScreen found: its text drops the mark)
+const menuOpen = (m, lines, picked = false) => {
   const filled = lines.flatMap((l, i) => (l.trim() ? [i] : []));
   const f = filled.slice(-3).findLast((i) => MENU_FOOTER.test(lines[i]));
   if (f === undefined) return false;
   const c = lines.slice(0, f).findLastIndex((l) => m.choice.test(l));
   if (c < 0 || lines.slice(c + 1).some((l) => PROMPT_LINE.test(l))) return false;
-  return lines.slice(0, c).some((l) => m.head.test(l));
+  const h = lines.slice(0, c).findLastIndex((l) => m.head.test(l));
+  return h >= 0 && (picked || lines.slice(h + 1, f).some((l) => CURSOR_CHOICE.test(l)));
 };
 // The known menu an agent shows ({ id, cli, what }), else null. text: its visible screen (the menu open now), or a
-// dialog card ({ all }: dialogScreen already found its footer, which the card's text leaves out).
+// screen card: a dialog card's `all` is the dialog alone (dialogScreen already found it open, footer and all, and
+// left the footer out); a start-screen card's (turn 0, before a status) is the whole screen, read as one, its picked
+// choices standing for the cursor its text drops (screenText).
 export function agentMenuOf(text) {
   if (!text) return null;
-  const card = typeof text !== "string";
-  const lines = cleaned(card ? text.all : text).slice(-40);
-  const m = AGENT_MENUS.find((x) => (card ? lines.some((l) => x.head.test(l)) && lines.some((l) => x.choice.test(l)) : menuOpen(x, lines)));
+  const card = typeof text === "string" ? null : text;
+  const lines = cleaned(card ? card.all : text).slice(-40);
+  const m = AGENT_MENUS.find((x) => (card?.dialog ? lines.some((l) => x.head.test(l)) && lines.some((l) => x.choice.test(l))
+    : menuOpen(x, lines, !!card?.choices?.length)));
   return m ? { id: m.id, cli: m.cli, what: m.what } : null;
 }
 // The menu card's words: plain, the same on the web card, the phone and the watch.

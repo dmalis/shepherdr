@@ -41,7 +41,10 @@ export async function askRecap(hub: Hub, addr: string, items: { kind: string }[]
   const r = await hub.send(addr, RECAP_ASK);
   if (r.code !== 0) {
     asked.delete(addr);
-    return no(RECAP_WORDS.gone);
+    // never-stalls 4a: refused because its own menu is open (Hub.send): its words, not "gone"
+    let why = RECAP_WORDS.gone;
+    try { const e = JSON.parse(r.stderr).error; if (e?.kind === "blocked" && e.message) why = e.message; } catch {}
+    return no(why);
   }
   return { ok: true, asked: true };
 }
