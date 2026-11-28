@@ -192,6 +192,6 @@ The checks run from the space's folder, the main checkout, so they run main's sc
 
 ## Later
 
-- A check for "Install each merge" (main's tip not yet installed), so a follow-up run whose merges the first run
-  already pinned starts no agent.
-- A quiet period (debounce) for an event schedule, if one needs it.
+- Built in dmalis/shepherdr#469 ([cheaper-install-runs.md](cheaper-install-runs.md)): a check for "Install each
+  merge" (`fork/bin/install-check`), a gap between runs (`--gap`, a throttle rather than a quiet period), and the
+  install's mechanical path as a script (`fork/bin/install-merged`).

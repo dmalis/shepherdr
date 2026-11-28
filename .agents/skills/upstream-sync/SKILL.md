@@ -196,6 +196,20 @@ step's terminal check (#25)". A held record the person already heard of ends `--
 The "Install each merge" schedule's run: a task merged in this space, and our main installs right away. No release is
 taken, no trial runs, and nothing waits for CI; the rest is the steps above.
 
+**The script walks it.** From this run's worktree: `fork/bin/install-merged --run <this task's key> --folder <this
+space's folder>`. It calls the steps below in their order, with step 6 and step 7 (issues, `fork/bin/found
+installed`, `fork/bin/found`, finish), and writes `--says` from the merged tasks' own summaries and the device-check
+lines. It prints one JSON line, by `outcome`:
+
+| `outcome` | Do |
+|---|---|
+| `done` | Run each command in `before`, then `command` exactly as printed (step 7.5). The run is over. |
+| `again` | Run `command` at once (a step waits, or a call ends after 7 minutes; the state keeps the place). |
+| `agent` | The step `at` needs you: `line` is that step's own JSON line, `do` says what to do, from the steps below. Then do as `then` says: call the script again, or with `--from finish`. |
+
+Only an `agent` outcome needs the steps below; a run that ends `done` needs nothing else. Never move on from an
+`agent` outcome without its `do`. The steps, as the script calls them:
+
 1. `fork/bin/sync preflight --pending "<the merged task's title, from Set off by>"`. `nothing` (or `broken`) with
    `pending: true`: the merge waits for the lease's owner, who installs it. Go to step 7 (it ends `--nothing`).
    `resume` set: carry on as in step 1's table (`settled`: this section's step 3).
@@ -273,4 +287,7 @@ is no hold: tell the person with `herdr-task alert "<what, a few words>" --body 
 - "Install each merge" runs each time a task in this space is merged: our own merges merge right away, without
   waiting for CI, and install right away; CI on main reports after, and no run waits for it (CI after the install).
   Merges that land during an install fold into one run after it, not one each (the schedule's `--fold`). Its health
-  check also reads the web app and herdr-task.
+  check also reads the web app and herdr-task. Its `--check fork/bin/install-check` ends a merge with nothing to
+  install before an agent starts (main installed, only files that install nothing, a tip quarantined or held, a run
+  holding the lease, which gets the merge in `pending`); a red CI result nobody was told of still starts a run. A
+  `--gap <minutes>` (the person's setting) lets one run start at most that often, the merges between in one run.

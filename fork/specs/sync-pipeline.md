@@ -687,8 +687,11 @@ doesn't clear it, but a change to a shipped file does. `settle` ends such a run 
   sync's install counts, since its checks passed before it installed. The person can ask to go back to it. Going back
   is an ordinary update of the install folder to that tag, run by the person or under their yes.
 
-**How often.** As soon as possible, with no quiet wait, no gap between installs, and no daily or per-run cap. Only
-one install runs at a time (the lease). Each install restarts the service for a few seconds, which the person accepts
+**How often.** As soon as possible, with no quiet wait and no daily or per-run cap. Only one install runs at a time
+(the lease). Two things keep it cheap (dmalis/shepherdr#469, [cheaper-install-runs.md](cheaper-install-runs.md)):
+the schedule's check (`fork/bin/install-check`) starts no agent when there is nothing to install, and an optional gap
+(`--gap <minutes>`, the person's setting) starts at most one run per gap, the merges in between in that one run. The
+run itself is `fork/bin/install-merged`, which walks the steps and hands only judgement to the agent. Each install restarts the service for a few seconds, which the person accepts
 for having every fix at once. `broken`, a quarantined tip, or a held gate stops it the same way as the release sync.
 
 **The rehearsal stays the gate for the pipeline's own code.** `install` refuses unless the state records a passing
