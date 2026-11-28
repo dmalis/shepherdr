@@ -6,12 +6,18 @@ SSH that works, and every other remote, are left as they are.
 Real git throughout: ssh is a fake one (GIT_SSH_COMMAND) that fails as OpenSSH does, or serves the repo locally as
 GitHub's SSH would; GitHub's HTTPS is a folder of bare repos (HERDR_TASK_GITHUB_HTTPS, file://). gh never runs."""
 import home_guard  # noqa: F401  (first: every test on a throwaway home, never the real one)
+import http.server
 import inspect
 import os
+import pty
+import select
+import signal
 import shutil
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from unittest import mock
 
@@ -36,6 +42,21 @@ echo "$*" >> "$SSH_LOG"
 for a; do last=$a; done
 cd "$SSH_REPOS" && exec sh -c "$last"
 """
+
+
+class SignInWanted(http.server.BaseHTTPRequestHandler):
+    """GitHub's HTTPS to someone it doesn't know: every request wants a sign-in."""
+
+    def do_GET(self):
+        self.send_response(401)
+        self.send_header("WWW-Authenticate", 'Basic realm="GitHub"')
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    do_POST = do_GET
+
+    def log_message(self, *args):
+        pass
 
 
 def sh(*args, cwd=None, env=None):
@@ -69,15 +90,20 @@ class GitHubOverHttps(unittest.TestCase):
         p.start()
         self.addCleanup(p.stop)
         if github_ssh:
-            p = mock.patch.object(github_ssh, "over_https", None)
+            p = mock.patch.object(github_ssh, "over_https", {})
             p.start()
             self.addCleanup(p.stop)
 
-    def ssh(self, script):
-        path = os.path.join(self.root, "ssh")
+    def script(self, name, text):
+        """A file in the scratch folder (or at a path), runnable: its path."""
+        path = name if os.sep in name else os.path.join(self.root, name)
         with open(path, "w") as f:
-            f.write(script)
+            f.write(text)
         os.chmod(path, 0o755)
+        return path
+
+    def ssh(self, script):
+        path = self.script("ssh", script)
         self.env["GIT_SSH_COMMAND"] = path
         os.environ["GIT_SSH_COMMAND"] = path
 
@@ -110,8 +136,8 @@ class GitHubOverHttps(unittest.TestCase):
         with open(os.path.join(os.environ["HOME"], ".gitconfig"), "w") as f:
             f.write("[user]\n\tname = The Person\n")
         self.addCleanup(os.remove, os.path.join(os.environ["HOME"], ".gitconfig"))
-        env = launch.github_ssh.shell_env(self.main, self.root)
-        self.assertEqual([e.split("=", 1)[0] for e in env], ["GIT_CONFIG_GLOBAL"])
+        env = launch.github_ssh.shell_env(self.main)
+        self.assertEqual([e.split("=", 1)[0] for e in env], ["GIT_CONFIG_PARAMETERS"])
         shell = dict(os.environ, **dict(e.split("=", 1) for e in env))
         shell.pop("HERDR_TASK_GITHUB_HTTPS")  # the shell's git reads only its config, never herdr-task's
         sh("git", "fetch", "-q", cwd=self.main, env=shell)
@@ -128,12 +154,11 @@ class GitHubOverHttps(unittest.TestCase):
         ok, _, err = base.git(self.main, "fetch", "origin", "main")
         self.assertTrue(ok, err)
         self.assertIn("git-upload-pack", " ".join(self.ssh_calls()))
-        self.assertEqual(launch.github_ssh.shell_env(self.main, self.root), [])
-        self.assertFalse(os.path.exists(os.path.join(self.root, ".github-https.gitconfig")))
+        self.assertEqual(launch.github_ssh.shell_env(self.main), [])
 
     def test_the_shell_probe_tries_ssh_once_without_a_terminal_and_works(self):
         self.ssh(WORKING_SSH)
-        self.assertEqual(launch.github_ssh.shell_env(self.main, self.root), [])
+        self.assertEqual(launch.github_ssh.shell_env(self.main), [])
         self.assertEqual(len(self.ssh_calls()), 1)
 
     def test_any_other_ssh_remote_is_left_alone(self):
@@ -143,24 +168,116 @@ class GitHubOverHttps(unittest.TestCase):
         self.assertIn("Host key verification failed", err)
         self.assertNotIn("HTTPS", err)
         self.assertEqual(len(self.ssh_calls()), 1)  # no second try
-        self.assertEqual(launch.github_ssh.shell_env(self.main, self.root), [])
+        self.assertEqual(launch.github_ssh.shell_env(self.main), [])
         self.assertEqual(len(self.ssh_calls()), 1)  # and no probe
 
     def test_an_https_remote_never_probes(self):
         sh("git", "-C", self.main, "remote", "set-url", "origin", "file://" + self.bare)
-        self.assertEqual(launch.github_ssh.shell_env(self.main, self.root), [])
+        self.assertEqual(launch.github_ssh.shell_env(self.main), [])
         self.assertEqual(self.ssh_calls(), [])
 
     def test_when_https_fails_too_ready_says_how_to_get_past_it(self):
-        os.environ["HERDR_TASK_GITHUB_HTTPS"] = "file://" + os.path.join(self.root, "nowhere") + "/"
+        """gh can't sign git in (here: GitHub's HTTPS asks for a sign-in and gh has none)."""
+        server = http.server.HTTPServer(("127.0.0.1", 0), SignInWanted)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        os.environ["HERDR_TASK_GITHUB_HTTPS"] = f"http://127.0.0.1:{server.server_port}/"
+        os.environ["HERDR_TASK_GH"] = self.script("gh", "#!/bin/sh\nexit 1\n")
         ok, _, err = github.git(self.main, "push", "origin", "HEAD:refs/heads/task/1")
         self.assertFalse(ok)
         self.assertIn("Host key verification failed", err)  # git's own words kept
         self.assertIn("gh auth login", err)
-        self.assertEqual(launch.github_ssh.shell_env(self.main, self.root), [])
+        self.assertEqual(launch.github_ssh.shell_env(self.main), [])
+
+    def test_githubs_own_refusal_over_https_is_what_ready_says(self):
+        hook = os.path.join(self.bare, "hooks", "pre-receive")
+        self.script(hook, "#!/bin/sh\necho 'Branch requires signed commits' >&2\nexit 1\n")
+        ok, _, err = github.git(self.main, "push", "origin", "HEAD:refs/heads/task/1")
+        self.assertFalse(ok)
+        self.assertIn("Branch requires signed commits", err)
+        self.assertNotIn("gh auth login", err)
+
+    def test_a_push_with_several_destinations_is_never_sent_again(self):
+        mirror = os.path.join(self.root, "mirror.git")
+        sh("git", "init", "-q", "--bare", mirror)
+        sh("git", "-C", self.main, "remote", "set-url", "--add", "--push", "origin", "file://" + mirror)
+        sh("git", "-C", self.main, "remote", "set-url", "--add", "--push", "origin", "git@github.com:o/r.git")
+        ok, _, err = github.git(self.main, "push", "origin", "HEAD:refs/heads/task/1")
+        self.assertFalse(ok)
+        self.assertIn("gh auth login", err)
+        self.assertFalse(base.git(self.root, "--git-dir", self.bare, "rev-parse", "--verify", "task/1")[0])  # no HTTPS try
+
+    def test_gh_alone_signs_in_so_its_token_never_reaches_another_helper(self):
+        """A `store` helper the person set would write every credential it's told worked to ~/.git-credentials."""
+        home = os.environ["HOME"]
+        with open(os.path.join(home, ".gitconfig"), "w") as f:
+            f.write("[credential]\n\thelper = store\n")
+        self.addCleanup(os.remove, os.path.join(home, ".gitconfig"))
+        os.environ["HERDR_TASK_GH"] = self.script("gh", "#!/bin/sh\necho username=x-access-token\necho password=t0k\n")
+        env = dict(os.environ, GIT_CONFIG_PARAMETERS=launch.github_ssh.config_env())
+        asked = "protocol=https\nhost=github.com\n\n"
+        got = subprocess.run(["git", "credential", "fill"], input=asked, env=env, capture_output=True, text=True,
+                             cwd=self.main)
+        self.assertIn("password=t0k", got.stdout, got.stderr)
+        subprocess.run(["git", "credential", "approve"], input=got.stdout + "\n", env=env, cwd=self.main, check=True,
+                       capture_output=True, text=True)
+        self.assertFalse(os.path.exists(os.path.join(home, ".git-credentials")))
+        self.assertTrue(any(a == "credential.https://github.com.helper=" for a in launch.github_ssh.config_args()))
+
+    def test_a_tasks_global_git_config_still_goes_to_the_persons_file(self):
+        env = launch.github_ssh.shell_env(self.main)
+        shell = dict(os.environ, **dict(e.split("=", 1) for e in env))
+        sh("git", "config", "--global", "user.name", "Worker test", cwd=self.main, env=shell)
+        self.addCleanup(os.remove, os.path.join(os.environ["HOME"], ".gitconfig"))
+        launch.github_ssh.shell_env(self.main)  # another start
+        self.assertEqual(sh("git", "config", "user.name", cwd=self.main, env=shell), "Worker test")
+
+    def test_ready_never_waits_on_sshs_question_in_a_terminal(self):
+        """In a terminal (an agent's pty), ssh asks "Are you sure you want to continue connecting?" on /dev/tty:
+        ready's git runs with no terminal, so ssh fails at once and HTTPS takes over."""
+        self.ssh("#!/bin/sh\necho \"$*\" >> \"$SSH_LOG\"\nif (exec 3</dev/tty) 2>/dev/null; then read x </dev/tty; fi\n"
+                 "echo 'Host key verification failed.' >&2\nexit 255\n")
+        run = self.script("run.py", "import sys\nsys.path.insert(0, sys.argv[1])\nfrom herdr_task import github\n"
+                          "print('RESULT', github.git(sys.argv[2], 'ls-remote', 'origin')[0])\n")
+        pid, fd = pty.fork()
+        if pid == 0:
+            os.execvpe(sys.executable, [sys.executable, run, os.path.join(ROOT, "mods", "tasks", "bin"), self.main],
+                       dict(os.environ))
+        seen, deadline = b"", time.time() + 20
+        while b"RESULT" not in seen and time.time() < deadline:
+            if select.select([fd], [], [], 0.5)[0]:
+                try:
+                    seen += os.read(fd, 4096)
+                except OSError:
+                    break
+        if b"RESULT" not in seen:
+            os.kill(pid, signal.SIGKILL)
+        os.waitpid(pid, 0)
+        self.assertIn(b"RESULT True", seen)
+
+    def test_a_repos_own_ssh_command_is_kept_by_a_starts_fetch(self):
+        """git_quick asks ssh not to prompt, but never in place of the repo's own core.sshCommand (a key for its
+        account), and one repo's answer is never another's."""
+        working = self.script("working-ssh", WORKING_SSH)
+        sh("git", "-C", self.main, "config", "core.sshCommand", working)
+        os.environ.pop("GIT_SSH_COMMAND")
+        bin_dir = os.path.join(self.root, "bin")
+        os.makedirs(bin_dir)
+        self.script(os.path.join(bin_dir, "ssh"), FAILING_SSH)
+        os.environ["PATH"] = bin_dir + os.pathsep + os.environ["PATH"]
+        ok, _, err = launch.git_quick(self.main, "ls-remote", "origin")
+        self.assertTrue(ok, err)
+        self.assertEqual(launch.github_ssh.shell_env(self.main), [])
+
+    def test_another_remotes_answer_is_not_origins(self):
+        mirror = os.path.join(self.root, "mirror.git")
+        sh("git", "clone", "-q", "--bare", self.bare, mirror)
+        sh("git", "-C", self.main, "remote", "add", "mirror", "file://" + mirror)
+        self.assertTrue(base.git(self.main, "fetch", "mirror")[0])
+        self.assertEqual([e.split("=", 1)[0] for e in launch.github_ssh.shell_env(self.main)], ["GIT_CONFIG_PARAMETERS"])
 
     def test_local_git_is_untouched(self):
-        with mock.patch.object(github_ssh, "remotes", side_effect=AssertionError("looked up remotes")):
+        with mock.patch.object(github_ssh, "urls", side_effect=AssertionError("looked up remotes")):
             self.assertTrue(base.git(self.main, "status", "--porcelain")[0])
 
     def test_seams(self):

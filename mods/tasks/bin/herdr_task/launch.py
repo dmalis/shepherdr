@@ -14,7 +14,7 @@ import subprocess
 import sys
 import time
 
-from .base import ASK_HOME, ENTRY, Fail, git, hc_json, HOME, now, run, SHARE, STORE, WORKTREES
+from .base import ASK_HOME, ENTRY, Fail, git, hc_json, HOME, now, run, SHARE, WORKTREES
 from .settings import agent_key, ASSISTANT_TEMPLATES, cli_env, tier_args, CLAUDE_PROFILE, REVIEW_TOOLS, REVIEW_TEMPLATES_READ, TASK_TMP, codex_too_old, codex_update_words, bare, BRANCH_PATTERN, branch_pattern_problem, keep_review, notes, notes_part, review_limits, settings_block, settings_for, TEMPLATES
 from .templates import instructions
 from .agents import detail, LINE_MAX, live_agents, ROW_MAX, SUMMARY_MAX
@@ -754,6 +754,8 @@ def git_quick(cwd, *args, timeout=15):
     """git that may reach the network (fetch, ls-remote): never asks for a password and gives up
     after `timeout` seconds, so an offline or slow remote costs a moment, not a hang."""
     env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_SSH_COMMAND": os.environ.get("GIT_SSH_COMMAND") or "ssh -o BatchMode=yes"}
+    if not os.environ.get("GIT_SSH_COMMAND") and github_ssh.ssh_configured(cwd):
+        env.pop("GIT_SSH_COMMAND")  # dmalis/shepherdr#376: the repo's own ssh command (a key for its account) stays
 
     def attempt(extra):
         try:
@@ -1116,7 +1118,7 @@ def launch(s, task, argv, space, message=None, parent=None, resume=None, role=No
     # shell after it run (task_tmp.py, dmalis/shepherdr#216).
     tmp = task_tmp.ensure(s, task)
     env = [*browser_env(key, bare(space)), f"HERDR_TASK_CODEX_AUTO_REVIEW={int(auto_review)}", *task_tmp.env_for(tmp),
-           *github_ssh.shell_env(folder_for(s, task), STORE)]  # dmalis/shepherdr#376: its own git fetch and push reach GitHub
+           *github_ssh.shell_env(folder_for(s, task))]  # dmalis/shepherdr#376: its own git fetch and push reach GitHub
     r = run(["hc", "run", "--bg", "--json", "--keep", "--cwd", folder_for(s, task), "--name", name, *labels, *rel, "--",
              *low_priority(clean_env(["env", *env, *task_tmp.take_argv(tmp, in_shell(guard_argv(cmd)))]), name)])
     try:
