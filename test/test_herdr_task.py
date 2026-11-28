@@ -14878,8 +14878,8 @@ class Urgent(unittest.TestCase):
         self.env = {"HOME": os.environ["HOME"], "PATH": f"{self.bin}:/usr/bin:/bin", "HC_SESSION": "urgent-t", "SHEPHERDR_SESSION": "urgent-t",
                     "HERDR_TASK_STORE": self.store, "HERDR_TASK_SETTINGS": os.path.join(self.tmp, "settings.json"),
                     "SHEPHERDR_NO_MIGRATE": "1", "TMPDIR": self.tmp,
-                    # on this run's throwaway HOME, hc on the throwaway session (this fake) goes through (#479)
-                    "HERDR_TASK_THROWAWAY": "1"}
+                    # on this run's throwaway HOME, hc on the throwaway session (this fake) goes through, its runtime folder its own (#479)
+                    "HERDR_TASK_THROWAWAY": "1", "XDG_RUNTIME_DIR": self.tmp}
 
     def ht(self, *args, env=None, ok=True):
         p = subprocess.run([sys.executable, os.path.join(BIN, "herdr-task"), *args], capture_output=True, text=True,

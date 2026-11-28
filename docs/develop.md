@@ -73,8 +73,11 @@ Import it after `home_guard`. Its parts:
   `bun service/main.ts`). `real_core=True` puts a real throwaway herdr-core behind `hc` instead, its session named on
   every call; `close()` (or `with`) stops it and removes every folder.
 - herdr-task's switch for it: `HERDR_TASK_THROWAWAY=1` (which `th.env()` sets) lets herdr-task run `hc` with a
-  throwaway HOME, only while `SHEPHERDR_SESSION` and `HC_SESSION` name the same session that isn't live, `HC_SOCKET`
-  is its own and herdr-core's config pins no one socket for every session. herdr-app stays refused.
+  throwaway HOME, only while every core hc can reach is a throwaway one: `XDG_RUNTIME_DIR` is a folder of the test's
+  own (each session's socket is there, so even another session named from here lands on a throwaway core),
+  `HC_SOCKET` and `HC_TERMINAL_SOCKET` are in it, `SHEPHERDR_SESSION` and `HC_SESSION` name the same session that
+  isn't `shepherdr` or `default`, herdr-core's config pins no one socket and `HERDR_APP_HOME` is unset. herdr-app
+  stays refused. `close()` raises when a real core won't stop.
 - `short_dir()`: a folder short enough for Unix sockets, removed when the run ends.
 - `as_person()`: inside it, none of the marks Shepherdr puts on an agent's terminal (`HERDR_GUARD_*`), for code that
   tells one apart, so a test runs the same in a task's terminal as in CI (the installer's in-place install cases).

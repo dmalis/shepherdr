@@ -25,10 +25,14 @@ from herdr_task import base  # noqa: E402
 class TheSwitch(unittest.TestCase):
     """base.not_real with HERDR_TASK_THROWAWAY=1, on this run's throwaway HOME."""
 
+    def setUp(self):
+        self.run = harness.short_dir("sw")  # the test's own runtime folder
+        self.addCleanup(shutil.rmtree, self.run, True)
+
     def env(self, session="th-x", **more):
-        e = {k: v for k, v in os.environ.items() if not k.startswith(("HC_", "HERDR_GUARD_", "HERDR_TASK_THROWAWAY"))}
-        e.update({"HC_SESSION": session, "HERDR_TASK_THROWAWAY": "1", **more})
-        return mock.patch.dict(os.environ, e, clear=True)
+        e = {k: v for k, v in os.environ.items() if not k.startswith(("HC_", "HERDR_GUARD_", "HERDR_TASK_THROWAWAY", "XDG_"))}
+        e.update({"HC_SESSION": session, "HERDR_TASK_THROWAWAY": "1", "XDG_RUNTIME_DIR": self.run, **more})
+        return mock.patch.dict(os.environ, {k: v for k, v in e.items() if v is not None}, clear=True)
 
     def why(self, name="hc", session="th-x", **more):
         """herdr-task's guard on running `name`: its refusal's words, or None when it would run it."""
@@ -47,29 +51,51 @@ class TheSwitch(unittest.TestCase):
     def test_a_throwaway_session_goes_through(self):
         self.assertIsNone(self.why("hc"))
         self.assertIsNone(self.why("herdr-core"))
-        self.assertIsNone(self.why("hc", HC_SOCKET=os.path.join(harness.short_dir("sw"), "th-x.sock")))
+        self.assertIsNone(self.why("hc", HC_SOCKET=os.path.join(self.run, "herdr-core", "th-x.sock")))
+
+    def test_from_its_own_workers_terminal_too(self):
+        """A worker the throwaway Shepherdr started carries the guard's marks for that same throwaway session
+        (launch.py): its own status and ready go through."""
+        self.assertIsNone(self.why("hc", HERDR_GUARD_SESSION="th-x"))
+        self.assertIsNone(self.why("hc", HERDR_GUARD_LIVE="th-x", HC_TERMINAL_SOCKET=os.path.join(self.run, "herdr-core", "th-x.sock")))
 
     def test_never_the_live_ones(self):
         for s in ("shepherdr", "default"):
             with self.subTest(s):
                 self.assertIn("names the live session", self.why("hc", session=s))
-        # the session the agent runs in (a task's, an Assistant's), whatever it is called
-        self.assertIn("names the live session", self.why("hc", HERDR_GUARD_SESSION="th-x"))
-        self.assertIn("names the live session", self.why("hc", HERDR_GUARD_LIVE="th-x"))
+
+    def test_never_the_accounts_runtime_folder(self):
+        """Every session's socket is in the runtime folder: only one of the test's own keeps every session hc can
+        name from here (carry-over's old one included: it keeps XDG_RUNTIME_DIR) on a throwaway core."""
+        account = f"/run/user/{os.getuid()}"
+        for run in (None, account, os.path.join(account, "x"), "/run", "/", "relative", os.path.join(self.run, "missing")):
+            with self.subTest(run):
+                self.assertIn("XDG_RUNTIME_DIR", self.why("hc", XDG_RUNTIME_DIR=run))
+        from herdr_task import carry_over
+        with self.env():
+            self.assertEqual(carry_over.session_env("default").get("XDG_RUNTIME_DIR"), self.run,
+                             "carry-over's hc for the old session keeps the runtime folder")
 
     def test_another_core_than_its_own(self):
         with self.env(HC_SESSION="th-other"), mock.patch.object(base, "SESSION", "th-x"):
             self.assertIn("HC_SESSION is th-other", base.not_real())
-        self.assertIn("HC_SOCKET is", self.why("hc", HC_SOCKET="/run/user/1/herdr-core/shepherdr.sock"))
+        self.assertIn("HC_SOCKET is", self.why("hc", HC_SOCKET="/run/user/1/herdr-core/th-x.sock"))
+        self.assertIn("HC_TERMINAL_SOCKET is", self.why("hc", HC_TERMINAL_SOCKET="/run/user/1/herdr-core/th-x.sock"))
+
+    def test_a_herdr_app_home_of_its_own_is_refused(self):
+        self.assertIn("HERDR_APP_HOME is", self.why("hc", HERDR_APP_HOME=self.run))
 
     def test_a_config_that_pins_one_socket_for_every_session(self):
-        """Then every session's core is the one listening there, the live one too."""
+        """Then every session's core is the one listening there, the live one too: the key bare or quoted."""
         cfg = os.path.join(os.environ["HOME"], ".config", "herdr-core", "config.toml")
         os.makedirs(os.path.dirname(cfg), exist_ok=True)
         self.addCleanup(os.remove, cfg)
-        with open(cfg, "w") as f:
-            f.write('socket = "/run/user/1/herdr-core/shepherdr.sock"\n')
-        self.assertIn("pins one socket for every session", self.why("hc"))
+        for line in ('socket = "/run/user/1/herdr-core/shepherdr.sock"', '"socket" = "/run/user/1/x.sock"',
+                     "'socket'='/run/user/1/x.sock'"):
+            with self.subTest(line):
+                with open(cfg, "w") as f:
+                    f.write(line + "\n")
+                self.assertIn("pins one socket for every session", self.why("hc"))
 
     def test_herdr_app_stays_refused(self):
         self.assertIn("HOME is", self.why("herdr-app"))
@@ -111,8 +137,15 @@ class Folders(unittest.TestCase):
         with mock.patch.object(home_guard, "SHARED_TMP", long), mock.patch.object(tempfile, "tempdir", long):
             d = harness.short_dir("t")
         self.addCleanup(shutil.rmtree, d, True)
-        sock = os.path.join(d, "herdr-core", f"{'s' * 20}.holder.12345678.sock")
-        self.assertLessEqual(len(sock), harness.SOCKET_MAX, sock)
+        sock = os.path.join(d, "herdr-core", f"{'s' * harness.SESSION_MAX}.holder.12345678.sock")
+        self.assertLessEqual(len(os.fsencode(sock)), harness.SOCKET_MAX, sock)
+        # right at the limit: a temp folder one byte too long for the room is passed over
+        fits = harness.SOCKET_MAX - harness.CORE_ROOM - 1 - 1 - len("t") - 8
+        edge = os.path.join("/", "x" * (fits - 1))
+        with mock.patch.object(home_guard, "SHARED_TMP", edge + "y"), mock.patch.object(tempfile, "tempdir", edge + "é"), \
+                mock.patch.object(tempfile, "mkdtemp", lambda prefix, dir: os.path.join(dir, prefix + "12345678")):
+            self.assertEqual(harness.short_dir("t"), "/tmp/t12345678", "both a byte too long (é is two bytes)")
+            harness._made.pop()
         self.assertIn(d, harness._made, "removed at the run's end if the test doesn't")
 
     def test_a_throwaway_is_never_a_live_session(self):
@@ -128,9 +161,30 @@ class Folders(unittest.TestCase):
             for k in ("HERDR_TASK_STORE", "HERDR_TASK_SETTINGS", "SHEPHERDR_DATA", "TMPDIR", "XDG_STATE_HOME"):
                 self.assertTrue(e[k].startswith(th.root), k)
             self.assertEqual(e["XDG_RUNTIME_DIR"], th.run_dir)
+            self.assertTrue(e["XDG_CONFIG_HOME"].startswith(th.root), "herdr-core's config its own: no pin")
             with open(th.settings) as f:
                 self.assertEqual(json.load(f)["everywhere"]["machine"], dict.fromkeys(harness.START_LIMITS))
             self.assertFalse(th.running(), "no real core: nothing listens")
+
+    def test_settings_merge_and_worktrees_stay_inside(self):
+        with harness.Throwaway(name="set", settings={"tasks": {"review_rounds": 1, "worktree_root": "/elsewhere"},
+                                                    "machine": {"start_load": 9}}) as th:
+            with open(th.settings) as f:
+                every = json.load(f)["everywhere"]
+            self.assertEqual(every["tasks"], {"review_rounds": 1, "worktree_root": th.worktrees()})
+            self.assertEqual(every["machine"], {**dict.fromkeys(harness.START_LIMITS), "start_load": 9})
+            self.assertTrue(th.worktrees().startswith(th.root))
+
+    def test_a_core_that_wont_stop_fails_close(self):
+        th = harness.Throwaway(name="stop", real_core=True)
+        self.addCleanup(shutil.rmtree, th.root, True)
+        self.addCleanup(shutil.rmtree, th.run_dir, True)
+        stop = mock.Mock(returncode=1, stderr="refused", stdout="")
+        with mock.patch.object(th, "running", return_value=True), mock.patch.object(th, "hc", return_value=stop), \
+                mock.patch.object(harness.time, "sleep"):
+            with self.assertRaisesRegex(RuntimeError, "didn't stop .*exit 1, refused"):
+                th.close()
+        self.assertTrue(os.path.isdir(th.run_dir), "its folders stay for a look")
 
     def test_as_person_drops_an_agents_marks_only_inside(self):
         with mock.patch.dict(os.environ, {"HERDR_GUARD_SESSION": "shepherdr", "HERDR_GUARD_LIVE": "x"}):

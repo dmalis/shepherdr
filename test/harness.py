@@ -27,14 +27,17 @@ import socket
 import subprocess
 import sys
 import tempfile
+import time
 from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FLOW = os.path.join(ROOT, "test", "flow")
 # a unix socket's path fits in 103 bytes on macOS (107 on Linux)
 SOCKET_MAX = 103
-# what herdr-core puts under a runtime folder: "herdr-core/<session>.holder.<8 hex>.sock", a 20-character session
-CORE_ROOM = 44
+# what herdr-core puts under a runtime folder: "herdr-core/<session>.holder.<8 hex>.sock" (11 + 24 + 21 bytes), for a
+# session of up to 24 bytes
+SESSION_MAX = 24
+CORE_ROOM = len("herdr-core/") + SESSION_MAX + len(".holder.12345678.sock")
 # the marks Shepherdr puts on an agent's terminal (herdr_task/guard.py)
 AGENT_MARKS = ("HERDR_GUARD_SESSION", "HERDR_GUARD_LIVE", "HERDR_GUARD_ASKED")
 # the sessions that are never a test's: Shepherdr's and the Herdr app's
@@ -54,11 +57,12 @@ def _remove_made():
 
 
 def short_dir(prefix="sh", room=CORE_ROOM + 1):
-    """A new folder short enough to hold unix sockets `room` characters below it (#330): under the temp folder the run
+    """A new folder short enough to hold unix sockets `room` bytes below it (#330): under the temp folder the run
     started with (a task's own TMPDIR, which a reviewer's sandbox may write) when it fits, else today's TMPDIR, else
     /tmp. Removed when the run ends; remove it sooner yourself when you can."""
     for d in (home_guard.SHARED_TMP, tempfile.gettempdir(), "/tmp"):
-        if d and os.path.isabs(d) and len(d) + 1 + len(prefix) + 8 + room <= SOCKET_MAX:
+        # the path's bytes, as the OS counts them: "<d>/<prefix><8 random>/" then the room
+        if d and os.path.isabs(d) and len(os.fsencode(d)) + 1 + len(os.fsencode(prefix)) + 8 + room <= SOCKET_MAX:
             break
     p = tempfile.mkdtemp(prefix=prefix, dir=d)
     _made.append(p)
@@ -114,21 +118,20 @@ class Throwaway:
         # never one of the live ones: herdr-task refuses hc then (base.not_real)
         self.session = session or f"th{os.getpid()}{name[0]}"
         assert self.session not in LIVE_SESSIONS, self.session
+        assert len(os.fsencode(self.session)) <= SESSION_MAX, f"{self.session}: its socket wouldn't fit (SESSION_MAX)"
         # short: a throwaway core's socket may live under it
         self.root = tempfile.mkdtemp(prefix=f"th{name[0]}-")
         d = lambda *p: os.path.join(self.root, *p)  # noqa: E731
         self.bin, self.hcdir, self.store, self.data, self.tmp = d("bin"), d("hc"), d("store"), d("data"), d("tmp")
         self.settings, self.mark = d("settings.json"), d("agent-started")
-        for p in (self.bin, self.hcdir, self.store, self.data, self.tmp, d("state")):
+        for p in (self.bin, self.hcdir, self.store, self.data, self.tmp, d("state"), d("config")):
             os.makedirs(p)
         # the run's own sockets (the service's one-copy lock, a throwaway core's): short and private
         self.run_dir = short_dir(f"thr{name[0]}-")
         self.port = free_port()
         self.gh_remote = None
         self._stand_ins()
-        # a task's worktrees here, never the real worktrees folder (a bare {"tasks": …} would be ignored)
-        self.write_settings({"machine": dict.fromkeys(START_LIMITS), "tasks": {"worktree_root": d("worktrees")},
-                             **(settings or {})})
+        self.write_settings(settings or {})
 
     def __enter__(self):
         return self
@@ -156,10 +159,19 @@ class Throwaway:
         os.chmod(p, 0o755)
         return p
 
+    def worktrees(self):
+        """Where this throwaway Shepherdr's task worktrees go: inside it, never the real worktrees folder."""
+        return os.path.join(self.root, "worktrees")
+
     def write_settings(self, everywhere):
-        """The settings file (HERDR_TASK_SETTINGS): {"everywhere": everywhere}."""
+        """The settings file (HERDR_TASK_SETTINGS): {"everywhere": ...}, `everywhere` merged section by section over the
+        harness's own (the start limits off, worktrees inside it). The worktree folder always stays inside."""
+        out = {"machine": dict.fromkeys(START_LIMITS), "tasks": {}}
+        for k, v in everywhere.items():
+            out[k] = {**out[k], **v} if isinstance(out.get(k), dict) and isinstance(v, dict) else v
+        out["tasks"] = {**(out["tasks"] if isinstance(out["tasks"], dict) else {}), "worktree_root": self.worktrees()}
         with open(self.settings, "w") as f:
-            json.dump({"everywhere": everywhere}, f)
+            json.dump({"everywhere": out}, f)
 
     def env(self, **more):
         """Every variable that points Shepherdr at this throwaway one, its stand-ins first on PATH (a guard folder
@@ -173,8 +185,10 @@ class Throwaway:
              "FLOW_HC_DIR": self.hcdir, "FLOW_GH_DIR": self.hcdir,
              "GIT_AUTHOR_NAME": "Test", "GIT_AUTHOR_EMAIL": "test@example.invalid", "GIT_COMMITTER_NAME": "Test",
              "GIT_COMMITTER_EMAIL": "test@example.invalid", "GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0",
-             # the run's own state and runtime folders (a throwaway core's too): never the live session's
-             "XDG_STATE_HOME": os.path.join(self.root, "state"), "XDG_RUNTIME_DIR": self.run_dir}
+             # the run's own state, config and runtime folders (a throwaway core's too): never the live session's.
+             # herdr-task's throwaway switch needs the runtime folder: every session hc names lands in it
+             "XDG_STATE_HOME": os.path.join(self.root, "state"), "XDG_CONFIG_HOME": os.path.join(self.root, "config"),
+             "XDG_RUNTIME_DIR": self.run_dir}
         if self.gh_remote:
             e["FLOW_GH_REMOTE"] = self.gh_remote
         return {**e, **more}
@@ -277,8 +291,17 @@ class Throwaway:
         return socket_up(self.socket())
 
     def close(self):
+        """Stops a real throwaway core and removes every folder. A core that won't stop raises, and its folders stay
+        (its socket with them) so the failure can be seen."""
         if self.real_core and self.running():
             # only the throwaway session, named on the call
-            self.hc("server", "stop")
+            r = self.hc("server", "stop")
+            for _ in range(50):
+                if not self.running():
+                    break
+                time.sleep(0.1)
+            else:
+                raise RuntimeError(f"the throwaway core {self.session} didn't stop (hc server stop: exit {r.returncode}, "
+                                   f"{(r.stderr or r.stdout).strip()[-200:]}); its socket: {self.socket()}")
         shutil.rmtree(self.root, True)
         shutil.rmtree(self.run_dir, True)

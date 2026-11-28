@@ -36,7 +36,7 @@ it, and say so in your summary.
   stopped one.
 - herdr-task's real commands (add, start, status, ready, accept) in a test, on fakes or a real throwaway core: the test
   harness, `test/harness.py`'s `Throwaway` ([docs/develop.md](docs/develop.md), "The test harness"). It patches
-  nothing (`HERDR_TASK_THROWAWAY=1` lets hc through on a throwaway session) and keeps worktrees in its own folder.
+  nothing (`HERDR_TASK_THROWAWAY=1` lets hc through only with a runtime folder of its own) and keeps worktrees in its own folder.
   Its `short_dir()` is for Unix sockets, `as_person()` for code that tells an agent's terminal apart.
 - A task runs only the tests for what it touched before ready (the test files for its area, plus `bunx tsc` or a
   build if its change could break one), never the whole suite: the full suite belongs to main (GitHub's run after
