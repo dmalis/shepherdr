@@ -195,7 +195,7 @@ class IssuePass(World):
                          " line.")
         self.assertEqual((sorted(x["name"] for x in gh.issues[12]["labels"]), gh.issues[12]["state"]),
                          (["device-check", "patch"], "open"))
-        self.assertEqual(out["device_checks"], [{"issue": 12, "check": "open the phone's chat"}])
+        self.assertEqual(out["device_checks"], [{"issue": 12, "check": "open the phone's chat", "prs": [50, 51]}])
         self.assertEqual(gh.issues[13]["comments"][0].split("\n\n")[0], "Live since `ours-1-2` (#51).")
         self.assertEqual(gh.issues[15]["comments"][0].split("\n\n")[0], "Live since `ours-1-2` (#54).")
         # nothing closes because the patch list names it, and the old labels aren't written

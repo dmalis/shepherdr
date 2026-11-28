@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """fork/bin/install-check: the "Install each merge" schedule's check (fork/sync/precheck.py). Run from the space's
 folder by the schedule (`herdr-task auto edit <it> --check fork/bin/install-check`): exit 0 and what it found when a
-run has work, 1 and one line why not when it has none (no task, no agent), 255 on an error (a failed check, said
-once by the schedule gate). --repo names the repo (default: here); --root the home (tests use a scratch one)."""
+run has work, 1 and one line why not when it has none (no task, no agent). An error is work too (exit 0, its words
+first), never a failed check: the schedule gate starts a run for a check's first failure only, and a merge must never
+wait unseen behind a second one (dmalis/shepherdr#469). --repo names the repo (default: here); --root the home (tests
+use a scratch one)."""
 import argparse
 import os
 import sys
@@ -19,10 +21,10 @@ def main(argv=None):
     a = ap.parse_args(argv)
     try:
         code, lines = precheck.check(state.Paths(a.root), os.path.abspath(a.repo))
-    except Exception as e:  # noqa: BLE001  (any error is a failed check, never "nothing to do")
+    except Exception as e:  # noqa: BLE001  (any error starts the run, never "nothing to do")
         why = e.why if isinstance(e, state.Refused) else f"{type(e).__name__}: {e}"
         print(f"install-check: {why}", file=sys.stderr)
-        return 255
+        code, lines = precheck.WORK, [f"The check couldn't decide ({why}): do the run as you would without it."]
     print("\n".join(lines))
     return code
 

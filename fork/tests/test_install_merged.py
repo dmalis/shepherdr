@@ -41,8 +41,13 @@ class Scripted(walk.Walk):
         left = self.answers.get(step) or [dict(OK)]
         return dict(left.pop(0) if len(left) > 1 else left[0])
 
+    healthy = None      # the state's healthy install of this run not yet told (healthy_untold), as a test sets it
+
     def pending_title(self):
         return "Fix the button"
+
+    def healthy_untold(self):
+        return self.healthy if self.healthy not in self.progress.get("told_for", []) else None
 
 
 class Walk(unittest.TestCase):
@@ -60,8 +65,9 @@ class Walk(unittest.TestCase):
             "-m", f"{title} (#{pr})")
         return git(self.repo, "rev-parse", "HEAD")
 
-    def walk(self, answers, start=None):
-        self.w = Scripted(answers, "SD-9", "/space", self.repo, tasks=self.tasks)
+    def walk(self, answers, start=None, healthy=None, now=None):
+        self.w = Scripted(answers, "SD-9", "/space", self.repo, tasks=self.tasks, **({"now": now} if now else {}))
+        self.w.healthy = healthy
         return self.w.go(start)
 
     def fresh(self):
@@ -123,8 +129,10 @@ class Walk(unittest.TestCase):
                                         "found installed", "found sweep", "finish", "settle", "install", "health",
                                         "issues", "found installed", "found sweep", "finish"])
         self.assertEqual(out["outcome"], "done")
-        self.assertEqual(self.finish_says(), "New on your Shepherdr, in this run's installs: The app's first screen is "
-                                             "lighter. A reviewer stopped by a usage limit asks you.")
+        self.assertEqual(self.finish_says(), "New on your Shepherdr: The app's first screen is lighter. A reviewer "
+                                             "stopped by a usage limit asks you.")
+        self.assertEqual(self.walk({}), out, "a call after the end gives the same line, never a second finish")
+        self.assertEqual(self.steps(), [])
 
     def test_a_failed_health_check_rolls_back_and_hands_the_pipeline_issue_to_the_agent(self):
         cand = self.merge("Phone box", 450)
@@ -180,9 +188,9 @@ class Walk(unittest.TestCase):
         self.tasks = {445: "A long chat no longer jumps"}
         out = self.walk({"settle": [self.settled(cand)], "issues": [{"ok": True, "unlinked": [445]}]})
         self.assertEqual((out["outcome"], out["at"]), ("agent", "7. Finish (issues: unlinked)"))
-        self.assertNotIn("finish", self.steps())
+        self.assertEqual(self.steps()[-1], "issues", "the issue step, the agent's part too, before the Feedback steps")
         self.walk({"finish": [{"ok": True, "outcome": "installed", "command": "ready --told u"}]})
-        self.assertEqual(self.steps(), ["finish"], "swept already in this run")
+        self.assertEqual(self.steps(), ["found installed", "found sweep", "finish"])
         self.assertEqual(self.finish_says(), "New on your Shepherdr: A long chat no longer jumps.")
 
     def test_a_hold_comes_back_to_finish(self):
@@ -192,15 +200,86 @@ class Walk(unittest.TestCase):
         self.walk({"finish": [{"ok": True, "outcome": "held", "command": "ready --told h"}]})
         self.assertEqual(self.steps(), ["found sweep", "finish"], "a call without --from goes on at finish too")
 
-    def test_a_refused_issues_pass_keeps_the_feedback_steps_and_the_words(self):
+    def test_a_refused_issues_pass_runs_again_after_the_agent_and_keeps_its_device_checks(self):
+        """Review, round 1: the retry's device checks are read, and no Feedback step runs before the issues pass."""
         cand = self.merge("Phone keyboard", 456)
         self.tasks = {456: "The phone keyboard no longer covers the box"}
         out = self.walk({"settle": [self.settled(cand)], "issues": [{"ok": False, "outcome": "stop", "why": "x"}]})
-        self.assertEqual(self.steps()[-3:], ["issues", "found installed", "found sweep"])
+        self.assertEqual(self.steps()[-1], "issues")
         self.assertEqual((out["outcome"], out["at"]), ("agent", "7. Finish (issues)"))
-        self.walk({"finish": [{"ok": True, "outcome": "installed", "command": "ready --told i"}]},
-                  start={"step": "finish"})
-        self.assertEqual(self.finish_says(), "New on your Shepherdr: The phone keyboard no longer covers the box.")
+        self.walk({"issues": [{"ok": True, "device_checks": [{"issue": 8, "check": "the phone's keyboard", "prs": [456]}]}],
+                   "finish": [{"ok": True, "outcome": "installed", "command": "ready --told i"}]})
+        self.assertEqual(self.steps(), ["issues", "found installed", "found sweep", "finish"])
+        self.assertEqual(self.finish_says(), "New on your Shepherdr: “Phone keyboard” is in, not seen on a device yet: "
+                                             "please check the phone's keyboard.")
+
+    def test_a_fix_waiting_on_a_device_is_never_told_as_done(self):
+        """Review, round 1: its summary's claim is left out; the device check stands in its place, said once."""
+        one = self.merge("Phone keyboard", 456)
+        self.merge("Radar", 457)
+        self.tasks = {456: "The phone keyboard no longer covers the box", 457: "Radar follows the space"}
+        self.walk({"settle": [self.settled(git(self.repo, "rev-parse", "HEAD"))],
+                   "issues": [{"ok": True, "device_checks": [{"issue": 8, "check": "the keyboard", "prs": [456]},
+                                                             {"issue": 9, "check": "the dock", "prs": []}]}]})
+        says = self.finish_says()
+        self.assertNotIn("no longer covers", says)
+        self.assertEqual(says, "New on your Shepherdr: “Phone keyboard” is in, not seen on a device yet: please check "
+                               "the keyboard. Radar follows the space. Not seen on a device yet: please check the dock.")
+        self.assertTrue(one)
+
+    def test_a_call_cut_off_after_health_still_runs_the_issues_and_feedback_steps(self):
+        """Review, round 1: health passed and the call died; the next call (no saved step, a fresh worktree file)
+        reads the state's healthy install of this run and goes through step 7.1, not straight to finish."""
+        cand = self.merge("Notes", 458)
+        self.walk({"settle": [self.settled(cand)], "health": [{"ok": True}], "issues": [{"ok": False, "outcome": "wait"}]})
+        self.fresh()
+        out = self.walk({"finish": [{"ok": True, "outcome": "installed", "command": "ready --told n"}]}, healthy=cand)
+        self.assertEqual(self.steps(), ["preflight", "issues", "found installed", "found sweep", "finish"])
+        self.assertEqual(dict(self.w.calls)["issues"][0], cand)
+        self.assertEqual(out["outcome"], "done")
+        self.assertIn("Notes", self.finish_says())
+
+    def test_health_saves_the_next_step_before_the_issues_pass(self):
+        cand = self.merge("Notes", 459)
+
+        class Cut(Exception):
+            pass
+        answers = {"settle": [self.settled(cand)]}
+        self.w = Scripted(answers, "SD-9", "/space", self.repo, tasks=self.tasks)
+        real = self.w.call
+
+        def cut(argv, run_args=True):
+            if os.path.basename(argv[0]) == "sync" and argv[1] == "issues":
+                raise Cut()
+            return real(argv, run_args)
+        self.w.call = cut
+        with self.assertRaises(Cut):
+            self.w.go()
+        out = self.walk({"finish": [{"ok": True, "outcome": "installed", "command": "ready --told n"}]})
+        self.assertEqual(self.steps(), ["issues", "found installed", "found sweep", "finish"])
+        self.assertEqual(out["command"], "ready --told n")
+
+    def test_a_slow_call_stops_before_the_issues_step_and_carries_on_in_the_next(self):
+        cand = self.merge("Notes", 460)
+        clock = iter([0, 0] + [10 ** 4] * 50)     # the call's start, the look before health, then 7 minutes on
+        out = self.walk({"settle": [self.settled(cand)]}, now=lambda: next(clock))
+        self.assertEqual((out["outcome"], self.steps()[-1]), ("again", "health"))
+        self.walk({})
+        self.assertEqual(self.steps()[:3], ["issues", "found installed", "found sweep"])
+
+    def test_many_merges_fit_ready_s_limit_with_every_device_check(self):
+        """Review, round 1: 42 merges with long titles and summaries made 5,010 characters; ready takes 4,000."""
+        for n in range(42):
+            self.merge(f"A long merged task title that says a great deal about what it changed, number {n:02d} here",
+                       600 + n)
+        self.tasks = {600 + n: "A summary that runs on and on about what the person now sees, " * 3 for n in range(42)}
+        cand = git(self.repo, "rev-parse", "HEAD")
+        self.walk({"settle": [self.settled(cand)],
+                   "issues": [{"ok": True, "device_checks": [{"issue": 9, "check": "the dock on a phone", "prs": []}]}]})
+        says = self.finish_says()
+        self.assertLessEqual(len(says), walk.SAYS_MAX)
+        self.assertTrue(says.endswith("Not seen on a device yet: please check the dock on a phone."), says[-200:])
+        self.assertRegex(says, r"and \d+ more\.")
 
     def test_an_unknown_outcome_finishes_with_finishs_alert(self):
         cand = self.merge("Notifications", 454)

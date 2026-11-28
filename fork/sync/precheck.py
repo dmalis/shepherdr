@@ -9,17 +9,25 @@ It decides what `settle` would, read only, from the same state and the same rule
   `preflight --pending` records it, and the lease's owner installs it (its `finish` says `again`). Nothing to do here.
   The pipeline `broken` records it the same way: nothing installs until the person clears it.
 - **work:** anything else. No baseline yet, an unfinished phase whose run is gone (the next run resumes it), main's
-  tip not installed, or a red or missing CI verdict nobody was told of yet (one shared read of main's runs, as every
-  later run's `settle` does: its words go in that run's `--told`).
+  tip not installed, a red or missing CI verdict nobody was told of yet (one shared read of main's runs, as every
+  later run's `settle` does: its words go in that run's `--told`), a Feedback post waiting for its handoff
+  (`fork/bin/found due`: the run's step 7.2 sends it), or the lease changing while the check read it. An error is
+  work too (fork/bin/install-check).
 
 It never takes the lease, never moves the install folder and writes nothing but the pending merge. It never reads an
-agent's state, usage or settings: git, the sync state, `herdr-task show` for the lease's owner, and the one read of
-main's CI runs that `settle` makes anyway."""
+agent's state, usage or settings: git, the sync state, `herdr-task show` for the lease's owner, herdr-task's own
+Feedback record, and the one read of main's CI runs that `settle` makes anyway."""
+import json
+import os
+import subprocess
+import sys
+
 from . import merged, release, state
 from .release import is_ancestor
 from .state import Refused
 
 NOTHING, WORK = 1, 0
+FOUND = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "bin", "found")
 TITLES = 5     # merged tasks named in the run's brief
 
 
@@ -28,7 +36,19 @@ def titles(repo, base, tip):
     return merged.install_titles(repo, tip, base)
 
 
-def check(p, repo, owner=state.task_state, glance=merged.ci_glance):
+def found_due(p, repo):
+    """How many Feedback handoffs `fork/bin/found`'s sweep would make or send now (read only), or None unreadable:
+    then nothing waits on it here (the next run's sweep, or the release sync's twice a day, sends them)."""
+    try:
+        r = subprocess.run([sys.executable, FOUND, "due", "--root", p.home], capture_output=True, text=True, cwd=repo,
+                           timeout=60)
+        n = json.loads((r.stdout.strip().splitlines() or ["{}"])[-1]).get("due")
+    except (OSError, ValueError, AttributeError, subprocess.TimeoutExpired):
+        return None
+    return n if isinstance(n, int) and not isinstance(n, bool) else None
+
+
+def check(p, repo, owner=state.task_state, glance=merged.ci_glance, due=found_due):
     """(exit code, lines) for the schedule's check."""
     with state.locked(p) as st:
         baseline = (st.get("baseline") or {}).get("sha")
@@ -38,11 +58,12 @@ def check(p, repo, owner=state.task_state, glance=merged.ci_glance):
     if not (baseline and state.SHA.match(baseline)):
         return WORK, ["No install is recorded yet: the run captures the baseline first."]
     if phase == "broken":
-        return pending(p, repo, "the last rollback failed (phase broken): only the person clears it")
+        return pending(p, repo, "the last rollback failed (phase broken): only the person clears it", lease, phase)
     if lease.get("run"):
         seen = owner(lease.get("run"), lease.get("folder"))
         if seen not in ("done", "missing"):
-            return pending(p, repo, f"run {lease.get('run')} holds the install's lease: it installs this merge")
+            return pending(p, repo, f"run {lease.get('run')} holds the install's lease: it installs this merge",
+                           lease, phase)
         if resume:
             return WORK, [f"An earlier run stopped at phase {phase}: this run resumes it."]
     tip = release.fetch_main(repo)
@@ -69,11 +90,18 @@ def check(p, repo, owner=state.task_state, glance=merged.ci_glance):
         untold = [w for _, w in merged.ci_untold(st, mark=False) if w]
     if untold:
         return WORK, [f"Nothing to install ({why}), but CI on main has a result nobody was told of yet:"] + untold
+    # the run's step 7.2 (fork/bin/found) hands each new Feedback post to the Assistant on every run: one waiting
+    # is work, so a merge that installs nothing never holds a handoff back
+    n = due(p, repo)
+    if n:
+        return WORK, [f"Nothing to install ({why}), but {n} Feedback post(s) wait to be handed to the Assistant."]
     return NOTHING, [f"Nothing to install: {why}."]
 
 
-def pending(p, repo, why):
-    """Records the merge for the lease's owner (preflight --pending's record), by the tip's title: nothing to do here."""
+def pending(p, repo, why, lease, phase):
+    """Records the merge for the lease's owner (preflight --pending's record), by the tip's title: nothing to do here.
+    The lease (and the phase) read before are read again under the lock that writes `pending`, the lock `finish`
+    lets go of the lease under: an owner that finished meanwhile can't strand the merge, since then a run starts."""
     try:
         title = merged.subject(repo, release.fetch_main(repo))
     except Refused:
@@ -84,5 +112,7 @@ def pending(p, repo, why):
     except Refused:
         pass
     with state.locked(p) as st:
+        if dict(st.get("lease") or {}) != lease or st.get("phase") != phase:
+            return WORK, ["The install's lease changed while the check read it: this run looks again."]
         merged.record_pending(st, title or "a merged task", cfg_hostname=cfg_hostname)
     return NOTHING, [f"Nothing to do now: {why}; the merge is recorded for it."]

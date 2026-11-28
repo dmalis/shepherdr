@@ -25,9 +25,12 @@ From this space's own task list (36 hours, read only):
    systemd `ExecCondition` pattern, already in herdr-task): exit 0 when settle would install, 1 when it would say
    nothing or skip. It reads what settle reads, the same way: main's tip against the baseline, the skip list, the
    quarantine and the held records. A run holding the lease gets the merge in `pending` (as preflight `--pending`
-   does), so its finish says `again` and installs it. A red CI result nobody was told of starts a run, since only a
-   run tells it. Any error is a failed check (255): the run starts, never a silent skip. A test checks that it says
-   nothing exactly where settle does.
+   does), so its finish says `again` and installs it; the lease is read again under the lock that writes `pending`,
+   so an owner that finished meanwhile can't strand the merge. A red CI result nobody was told of starts a run, since
+   only a run tells it, and so does a Feedback post waiting for its handoff (`fork/bin/found due`, read only), since
+   every run's step 7.2 sends those. Any error is work (exit 0), never a failed check: the gate starts a run for a
+   check's first failure only, so a second failing merge would wait unseen. A test checks that it says nothing
+   exactly where settle does.
 2. **A gap between runs, `--gap <minutes>`** (herdr-task's `schedule_gate.py`, for any schedule). At most one run
    starts per gap; merges inside it wait, kept with their reasons, and start one run when it ends. A merge after a
    quiet stretch starts at once: a throttle (GitHub Actions' concurrency group, a rate limit), not a quiet period
@@ -37,9 +40,12 @@ From this space's own task list (36 hours, read only):
    runs it and the `command` it ends with. It hands the agent only judgement: a hold, a rehearsal, a rolled-back
    report for the pipeline issue, an unlinked pull request's issue, a resumed release sync, or a step that refused.
    It writes the told summary itself, from the merged tasks' own ready summaries (plain words already written for
-   the person), by the pull request number in each merge's subject; three in full, the rest by title; plus each
-   "not seen on a device yet: please check …" line. A call ends within 7 minutes and says `again` with the exact
-   next call, its place kept in the worktree's git dir.
+   the person), by the pull request number in each merge's subject; three in full, the rest by title, then a count,
+   within 2,400 characters (`ready --told` takes 4,000, and finish adds its own words). A fix waiting on a device
+   check is never told from its summary: "“<title>” is in, not seen on a device yet: please check …". A call ends
+   within 7 minutes and says `again` with the exact next call. Its place is kept in the worktree's git dir, written
+   before each step after a healthy install, and an install of this run found healthy but not yet told goes through
+   the issues and Feedback steps first; a call after the end gives the same completion line again.
 
 The install itself still needs an agent's run: `herdr-task update-shepherdr` asks for the update only from a
 schedule run's own task terminal, and an automatic run must be Claude or Codex. So the check can't install, and a
@@ -76,7 +82,8 @@ place of a dozen steps with their tables. A cheaper model fits that: Sonnet, med
 - `fork/sync/precheck.py`, `fork/bin/install-check`, `fork/tests/test_install_check.py`.
 - `mods/tasks/bin/herdr_task/schedule_gate.py`, `automations.py`, `cli.py`, `docs/settings.md`,
   `test/test_herdr_task.py` (`ScheduleGap`); patch file `fork/patches/469.json`.
-- `fork/sync/walk.py`, `fork/bin/install-merged`, `fork/tests/test_install_merged.py`.
+- `fork/sync/walk.py`, `fork/bin/install-merged`, `fork/tests/test_install_merged.py`; `fork/bin/found due` and the
+  device checks' pull requests in `fork/sync/issues.py`'s line (their tests in test_found and test_issues).
 - The upstream-sync skill's "Install merged" leads with the script; its "Schedules" names the check and the gap.
 
 ## The person's setting

@@ -25,8 +25,35 @@ class InstallCheck(syncworld.World):
         self.edit(lease=None)       # no run holds the install: the usual state between runs
         self.glanced = []
 
-    def check(self, owner=lambda run, folder: "done"):
-        return precheck.check(self.p, self.space, owner=owner, glance=lambda p, repo: self.glanced.append(repo))
+    def check(self, owner=lambda run, folder: "done", due=0):
+        return precheck.check(self.p, self.space, owner=owner, glance=lambda p, repo: self.glanced.append(repo),
+                              due=lambda p, repo: due)
+
+    def test_the_lease_let_go_while_the_check_read_it_is_work(self):
+        """The owner's finish lets go of the lease between the check's read and its pending write (review, round 1):
+        the merge would wait for a run that is over, so the check starts one."""
+        self.edit(lease={"run": "SYNC-7", "folder": self.space, "at": state.stamp()})
+        self.our_merge("web/src/app.tsx", "app\n")
+
+        def owner(run, folder):
+            self.edit(lease=None)       # SYNC-7's finish, just now
+            return "open"
+        code, lines = self.check(owner=owner)
+        self.assertEqual(code, 0, lines)
+        self.assertIn("lease changed", lines[0])
+        self.assertFalse(self.st().get("pending"), "nothing recorded for a run that is gone")
+        with state.locked(self.p) as st:
+            state.take_lease(st, self.RUN, self.space, owner=lambda *a: "done")
+        self.assertEqual(merged.settle(self.p, self.RUN, self.space, self.wt)["path"], "install-merged")
+
+    def test_a_feedback_post_waiting_for_its_handoff_is_work(self):
+        """Every run hands new Feedback posts to the Assistant (step 7.2): a merge that installs nothing still starts
+        one while a post waits (review, round 1)."""
+        self.edit(baseline={"sha": self.main0})
+        code, lines = self.check(due=2)
+        self.assertEqual(code, 0)
+        self.assertIn("2 Feedback post(s) wait", lines[0])
+        self.assertEqual(self.check(due=None)[0], 1, "unreadable: the next run or the release sync sends them")
 
     def test_a_shipped_change_is_work_naming_what_merged(self):
         code, lines = self.check()
@@ -125,6 +152,7 @@ class InstallCheck(syncworld.World):
                 with state.locked(self.p) as st:
                     state.take_lease(st, self.RUN, self.space, owner=lambda *a: "done")
                 path = merged.settle(self.p, self.RUN, self.space, self.wt)["path"]
+                self.edit(lease=None)
                 self.assertEqual(code == 1, path in ("nothing", "skip"), (case, path))
                 self.edit(phase=None, candidate=None, run=None)
 
@@ -143,12 +171,16 @@ class TheCommand(syncworld.World):
         r = self.run_check(self.space)
         self.assertEqual((r.returncode, r.stdout.strip()), (1, "Nothing to install: main is installed."))
 
-    def test_an_error_is_a_failed_check_never_nothing(self):
+    def test_an_error_starts_the_run_never_nothing(self):
+        """Work, not a failed check: the gate starts a run for a check's first failure only, so a second failing
+        merge would wait unseen (review, round 1)."""
         self.edit(lease=None)
         syncworld.git(self.space, "remote", "set-url", "origin", "https://example.invalid/someone/else.git")
-        r = self.run_check(self.space)
-        self.assertEqual(r.returncode, 255)
-        self.assertIn("origin isn't dmalis/shepherdr", r.stderr)
+        for _ in range(2):
+            r = self.run_check(self.space)
+            self.assertEqual(r.returncode, 0)
+            self.assertIn("origin isn't dmalis/shepherdr", r.stderr)
+            self.assertIn("The check couldn't decide (origin isn't dmalis/shepherdr)", r.stdout)
 
 
 if __name__ == "__main__":

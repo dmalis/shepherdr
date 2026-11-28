@@ -197,9 +197,10 @@ The "Install each merge" schedule's run: a task merged in this space, and our ma
 taken, no trial runs, and nothing waits for CI; the rest is the steps above.
 
 **The script walks it.** From this run's worktree: `fork/bin/install-merged --run <this task's key> --folder <this
-space's folder>`. It calls the steps below in their order, with step 6 and step 7 (issues, `fork/bin/found
-installed`, `fork/bin/found`, finish), and writes `--says` from the merged tasks' own summaries and the device-check
-lines. It prints one JSON line, by `outcome`:
+space's folder> --title "<the merged task's title, from Set off by>"`. It calls the steps below in their order, with
+step 6 and step 7 (issues, `fork/bin/found installed`, `fork/bin/found`, finish), and writes `--says` from the merged
+tasks' own summaries, a fix waiting on a device check as "not seen on a device yet". It prints one JSON line, by
+`outcome`:
 
 | `outcome` | Do |
 |---|---|
