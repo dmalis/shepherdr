@@ -26,20 +26,22 @@ The new engine sits beside the classic one. At `classic`, none of its code acts.
 
 ```sh
 herdr-task engine classic    # on the serving machine: withdraws every machine's lease
-herdr-task engine status     # per machine: effective, fenced, reconciled, pending or unsupported
+herdr-task engine status     # per machine: effective, fenced, settled, pending or unsupported
 ```
 
 - **What `status` shows** per machine:
-  - *fenced*: no new work starts, and attempts already in flight finish and are reconciled;
-  - *reconciled*: no attempt is open. It runs classic;
-  - *pending*: it can't be reached. Its lease stopped its new work within 2 minutes, but its open attempts are
-    unknown. Wait for it;
+  - *fenced*: no new work starts, and the attempts the serving machine's registry still holds open finish and
+    settle;
+  - *settled*: no attempt is open in the registry. It runs classic;
+  - *pending*: it can't be reached, and the registry still holds an open attempt of its. Its lease stopped its new
+    work within 2 minutes;
   - *unsupported*: an older herdr-task, which has never run next.
-- **The flip is complete** when every machine is *reconciled* or *unsupported*. A *pending* machine is never
-  counted, however old its lease.
-  - **One that never comes back** is removed from the fleet with the person's yes. `herdr-task engine status` then
-    reconciles its reserved attempts from the serving machine, a PR by its branch on GitHub, and the flip
-    completes.
+- **The flip is complete** when every machine is *settled* or *unsupported*.
+  - **A pending machine needs no one to wait for it.** No machine can dispatch without the serving machine's
+    acknowledgement, so the registry knows every attempt. The serving machine settles a pending machine's attempts
+    itself once their deadlines have passed: a PR by its branch on GitHub, and a terminal it can't see recorded as
+    "gone with its machine". That takes a few minutes.
+  - **A machine that never comes back, or comes back with its store lost,** changes nothing.
 - **One layer only:** `herdr-task engine --layer <name> --off`, where the layers are stops, delivery, steps,
   liveness, projection, alerts and prompts. A layer that others depend on keeps those in shadow too (the spec's
   "Supported layer combinations").
@@ -53,7 +55,13 @@ herdr-task engine status     # per machine: effective, fenced, reconciled, pendi
 ## 2. Fully, by code (the engine code gone)
 
 The engine lives in its own paths, and every hook into another file is marked `engine-hook`. `test/test_repo.py`
-enforces both, and CI runs the removal below on every PR. So this route is proven at every commit of main.
+enforces both.
+
+- **CI runs the removal below on every PR,** with the classic checks and the fork's patch validation on the result.
+- **For each "Engine: …" PR,** the removal of its head must be identical to the removal of its base. So no engine
+  change can sit unmarked outside the engine paths.
+
+This route is therefore proven at every commit of main.
 
 1. **Flip to classic first** (section 1) and wait until it is complete. The reconcile of open attempts is engine
    code, so it must have finished before the code goes.
@@ -66,11 +74,12 @@ enforces both, and CI runs the removal below on every PR. So this route is prove
    ```
 
    - The engine paths: `herdr_task/engine/`, `service/engine/`, `fork/sync/engine/`, `web/shared/stops.ts`,
-     `web/plugins/engine/`.
+     `web/plugins/engine/`, and the engine's patch entry `fork/patches/engine*` with its tests.
    - If the script refuses (an unmatched `engine-hook begin`, or a reference to an engine path left over), fix that
      mark on main first, through its own PR. Never remove engine code by hand.
 3. **Run the checks:** the same ones CI's removal job runs. They are `bunx tsc`, the web build, `bin/sync-shared
-   --check`, `test/test_repo.py`, and `test/test_flow.py` on classic (it is kept, and must equal main's classic run).
+   --check`, `test/test_repo.py`, the fork's patch validation, and `test/test_flow.py` on classic (it is kept, and
+   must equal main's classic run).
 4. **Open the PR** on dmalis/shepherdr with `-R dmalis/shepherdr`, titled "Remove the new engine", with `Part of #<the
    engine's issue>`.
 5. **Install it.** Once it merges, the "Install each merge" schedule installs it the usual way. Only the install step
@@ -89,7 +98,7 @@ in-flight work back into classic's own state, so a flipped store needs no conver
 | `everywhere.engine`, `everywhere.engine_off` | The serving machine's settings | `next` | `classic`. The revert point's code ignores both |
 | Leases and acknowledged modes | `.engine/lease.json`, `.engine/mode.json` in each store | Renewed every 30 s on the service's own timer | Withdrawn, or lapsed within 2 min. Ignored once the engine is removed |
 | A task's own fields: `state`, `attention`, `attention_at`, `wait` (and its history), `pr` (its news, push and merge pins) | Task lists | Written only by classic's code | Unchanged. Classic carries on from them |
-| Reserved attempts (a PR create, an `hc run`) | `.engine/<list slug>/steps.json` | Reserved before dispatch | Reconciled before the flip completes. Classic's own `pr_open` keeps a PR that already exists |
+| Reserved attempts (a PR create, an `hc run`) | `.engine/<list slug>/steps.json`, and the serving machine's attempt registry | Reserved in both before dispatch | Settled before the flip completes. Classic's own `pr_open` keeps a PR that already exists |
 | Stops, steps, ownership entries | `.engine/<list slug>/stops.json`, `steps.json`, `owns.json`; a machine's stops in `.engine/stops.json` | Live | Ownership entries are removed by the drain after classic's save, and are void anyway once classic's record shows the cause resolved. Stops and steps stay, inert |
 | A rate-limited first PR | `steps.json`, and classic's `attention` and wait | The step opens it after the reset. The worker already has ready's "run ready again after HH:MM" | Nothing is sent. Classic's wait shows. If GitHub had created the PR, the drain reconciled it into classic's `pr` field with its continuation, in one save |
 | A start being recovered | `steps.json`, and the row back in todo or queued with "Couldn't start" | Retried by its caller | Classic's card. Start it as classic does |
@@ -97,7 +106,7 @@ in-flight work back into classic's own state, so a flipped store needs no conver
 | News, held messages, messages kept for a later agent, GitHub news, the reviewer watch's `asked` and `told` flags | `.news.json`, `.held.json`, task lists | Classic's own queues. The engine only skips a withdrawn notice | Unchanged. Classic delivers what is left |
 | The send log, lanes, shadow records | `.engine/<list slug>/sends.jsonl`, `.engine/lanes.json`, `.engine/shadow/` | Appended | Ignored |
 | The sync run's state and its dispatched, reconciled and verified checkpoints | `fork/sync`'s state file | Saved before each next step | A dispatched merge is reconciled first, and a landed one verified, before the flip completes. Before the next try's push, classic picks it up. After a pushed head merged with main, it is held for a fresh round on that head, with those words for the person |
-| A verification hold on a sync candidate | `fork/sync`'s state file | Both install routes refuse that candidate | Kept. The hold and the install routes' check are `fork/sync`'s own code, outside the engine paths, so they work under classic and survive the removal. Only the person's settle clears it |
+| A verification hold on a sync merge, or a sync merge not yet settled | `fork/sync`'s state file | Both install routes refuse any candidate containing it | Kept. The hold and the install routes' check are `fork/sync`'s own code, outside the engine paths, so they work under classic and survive the removal. Only the person's settle clears it |
 | Triage rows, approvals, receipts, attempts, a "post anyway" authorization not yet used | Triage's store | The fence is kept. Link and "post anyway" are separate records | An unused authorization is never used by classic. An unsure post stays unsure, as classic leaves it |
 | Alert ledger, `stop:` entries, push tags, pending and deferred routes | The service's data | Recorded | Never matched again, and they age out. Pending routes are dropped |
 | Agents' terminals and labels | herdr-core | Never changed by the engine | — |

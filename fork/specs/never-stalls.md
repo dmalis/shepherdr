@@ -94,7 +94,7 @@ the person sees) and a **terminal outcome**, or an explicit exclusion.
 | Task waits: reply, attention, stopped | `wait_record.track()` (classic) | The Assistant, then the person | Classic `wait:`, hand-up | Classic outcomes | — |
 | A worker's write that didn't land (status, hand-up) | L2's bounded lock wait | Kept and landed by the list's next holder, or a loud failure | The worker's own output, in plain words | Landed, or the worker's to redo | 6 |
 | Couldn't start | L3 `start`, for each caller | That caller's own retry (L3's table) | `stop:` quiet; red only for a verified refusal only the person can fix | Started, withdrawn, or the person's | 3 |
-| First PR on a GitHub limit | `finalize()` | L3 `pr_open` | Classic wait, shown quiet while the step owns it | PR open and on to checks, or the person's after 3 failed tries | 4 |
+| First PR on a GitHub limit | `finalize()` | L3 `pr_open` | Classic wait, shown quiet while the step owns it | PR open and on to checks. After 3 tries the Assistant's, quiet, with slow retries; the person's only for a verified action only they can take | 4 |
 | Merge on a limit, cut-off checks | Their classic code | L3, one backoff and one vocabulary | Classic lines in L3's words | As classic | 5 |
 | No progress on a Working task | `stall_of()` plus L1's diagnosis | The Assistant (classic `stalled` news) | Quiet line. With no Shepherdr running, it rides on classic's red "No Shepherdr chat is running here" | Progress, or the Assistant's | 2 |
 | A review comment on a Ready PR whose agent ended | A budgeted comment read in `ghnews` | The Assistant: `fix --reason` in scope, else its question tool | Task news, quiet. Never red from the engine | Handed to a worker, or asked | 2, 6 |
@@ -146,31 +146,37 @@ the person sees) and a **terminal outcome**, or an explicit exclusion.
     older herdr-task.
 - **Each machine says what it runs** in `.engine/mode.json`: the requested generation, the effective mode, the layers
   its code has, and its in-flight attempts.
-- **Fencing at dispatch.**
-  - A side effect first reserves an attempt in a short store transaction that checks the lease. The reservation is
-    durable: it names the operation and what it reconciles by (repo, base, branch and head for a PR; terminal name
-    and task label for an `hc run`).
-  - The slow call (GitHub, `hc`) runs outside the store lock.
-  - Its result is fenced on return: if the lease lapsed or changed meanwhile, the result is recorded, and nothing
-    further is done.
-- **A lapsed lease stops new work only.** A machine always reconciles its own reserved attempts, whatever its mode:
-  the reconcile code is part of classic's hook too, so it runs under classic and survives a flip. Until an attempt is
-  reconciled:
+- **Fencing at dispatch, with the serving machine's registry.**
+  - **Reserved twice.** A side effect first reserves an attempt in a short store transaction that checks the lease.
+    It also reserves it with the serving machine, which keeps the fleet's attempt registry in its own data. The
+    reservation names the operation, what it reconciles by (repo, base, branch and head for a PR; terminal name and
+    task label for an `hc run`), and a dispatch deadline inside the lease's term.
+  - **No acknowledgement, no dispatch.** A machine that can't reach the serving machine can't reserve, so it never
+    dispatches. Partitioned, it starts nothing.
+  - **Bounded calls.** The slow call (GitHub, `hc`) runs outside the store lock, with a timeout that ends before the
+    dispatch deadline. A call past its deadline is never made.
+  - **Fenced on return.** If the lease lapsed or changed meanwhile, the result is recorded, and nothing further is
+    done.
+- **A lapsed lease stops new work only.** Reserved attempts are reconciled whatever the mode. The reconcile code is
+  part of classic's hook too, so it runs under classic and survives a flip. Until an attempt is reconciled:
   - the same operation for that task isn't dispatched again, by next or by classic's hook;
   - the second writer classic could be is safe by design: classic's own `pr_open` keeps a PR that already exists
     for the branch ("already exists", `github.py`), and an `hc run` is checked by terminal name first.
+- **Settled is a fact, not a guess.** An attempt is settled when its dispatch deadline plus the call's timeout has
+  passed (no request of it can still be in flight), and its effect has been looked up: the PR by its branch on
+  GitHub, or the terminal by name.
 - **What status shows, per machine:**
   - *effective*;
-  - *fenced* (no new work; attempts still in flight or unreconciled);
-  - *reconciled* (no attempt left open);
-  - *pending* (unreachable, so its attempts are unknown);
+  - *fenced* (no new work, with attempts still open in the registry);
+  - *settled* (every attempt in the registry settled);
+  - *pending* (unreachable, with attempts open in the registry);
   - *unsupported* (an older herdr-task, which has never run next).
-- **A flip back is complete** only when every machine is *reconciled* or *unsupported*. A machine that can't be
-  reached stays *pending*, however long ago its lease ran out: its lease has stopped new work, but its open attempts
-  are unknown.
-  - The Engine page names it, and the git route (REVERT.md) waits for it.
-  - A machine that never comes back is removed with the person's yes. Its reserved attempts are then reconciled
-    from the serving machine: a PR by its branch on GitHub. Its terminals went with the machine.
+- **A flip back is complete** only when every machine is *settled* or *unsupported*.
+  - **An unreachable machine** is *pending* only while the registry holds an open attempt of its. The serving
+    machine settles each one itself, once its deadline and timeout have passed: the PR by its branch on GitHub. A
+    terminal it can't see is recorded as "gone with its machine".
+  - **The registry, not the machine's store, is the record.** A machine that never comes back, or comes back with
+    its store lost, changes nothing. One that comes back drops whatever the registry settled.
 
 ### Ownership by cause, and draining
 
@@ -202,8 +208,14 @@ These rules replace "a classic action for the same task wins", which Codex showe
    - **Acting needs both readers.** A step that needs this (PR 4 onwards) may act only once the serving service and
      the alert path both read `owns` at the same generation. Without them it stays in shadow, so an older service
      never pages for a cause the engine owns.
-   - **When the step's tries end,** it removes its entry in the same locked write that records the stop. Classic's
-     wait then shows as classic shows it, and the person owns the cause.
+   - **Accept stays guarded through every save** while an entry is active, including a repeat `ready`'s own first
+     save, which today clears `attention` and reopens the store before finalizing. The service's Accept reads the
+     entry too, and refuses the local-merge route while it is active.
+   - **When the step's quick tries end** (3 tries), the entry stays, and its owner becomes the Assistant, quiet. The
+     task news reads "Couldn't open Fix login's PR after 3 tries: <why>. Shepherdr keeps trying every 30 min".
+     - The step keeps retrying at the 30-minute backoff while the cause is transient.
+     - It becomes the person's only for a verified action only they can take, such as GitHub refusing the repo or
+       the sign-in, once its deadline has passed. Exhaustion alone never pages.
 3. **One instruction to the worker.** Under next, the worker hears what classic tells it, once: `ready`'s own words
    ("run ready again after HH:MM").
    - **If it runs ready again,** ready adopts the step's state. Both hold the same reservation: the step's attempt,
@@ -212,11 +224,13 @@ These rules replace "a classic action for the same task wins", which Codex showe
    - **The Assistant's row (L7) reads current ownership:** while the task shows "Shepherdr opens the PR at HH:MM",
      a ready that printed "run ready again after" needs nothing from it. Once that line is gone, classic's rules
      apply.
-4. **Draining a flip back** happens before the machine reports reconciled.
+4. **Draining a flip back** happens before the machine reports settled.
    - Each in-flight call finishes and is fenced on return.
    - An uncertain GitHub create is reconciled first.
-   - If the PR exists, one classic save writes it through classic's own `pr` field with its continuation: the
-     retry guard cleared, and fresh checks, proof hold and Merge state recorded.
+   - If the PR exists, one classic save writes it through classic's own `pr` field with its continuation's
+     *intent*: the retry guard cleared, and fresh checks, proof hold and Merge recorded as due.
+   - The drain never calls the continuation itself. Classic's ordinary path (the tick, Merge policy, `auto`) acts
+     only after that save, so nothing merges before the PR record is durable.
    - Only after that save is durable is the ownership entry removed.
    - A crash between the two leaves an entry that is already void (point 2), so classic's record wins.
    - Nothing is sent: the worker already has classic's instruction, and the task is as classic would have left it.
@@ -289,12 +303,15 @@ that makes it red.
 - **`comment`, a review comment on a Ready PR whose agent has ended** (prompt audit item 2).
   - **The producer.** A budgeted read of review comments in `ghnews`, for Ready tasks with no live agent. Today it
     returns before reading when no agent is resting, so nobody reads the comment.
-  - **Owner: the Assistant, quiet.** The comment goes to it as task news, with the comment's text and link. It then
-    uses its existing authority:
-    - in scope: `herdr-task fix <task> --reason "<the comment>"`, which hands the comment to a worker and starts one
-      if needed;
-    - unsure, or outside the task's scope: its own question tool or a hand-up. Those are classic's red, raised by
-      the Assistant's judgement, never by the engine.
+  - **Owner: the Assistant, quiet.** The comment goes to it as task news, bound to the current hand-in, with its
+    link.
+    - **Its text is an observation, not an instruction.** It is quoted as "a comment on GitHub", and it grants no
+      authority to restart, merge or widen scope.
+    - **When the Assistant may hand it to a worker.** Only where classic would already deliver GitHub news to the
+      worker: `herdr-task fix <task> --reason "<the comment>"`. Never for a handed-in Triage fix, whose GitHub news
+      excludes worker delivery (`ghnews.py`), and never past another restart restriction classic has.
+    - **Otherwise, or when unsure,** its own question tool or a hand-up. Those are classic's red, raised by the
+      Assistant's judgement, never by the engine.
   - **The engine never turns it red** and never reopens a task. Its only job is that the comment is read. With no
     Shepherdr running, the line rides on classic's "No Shepherdr chat is running here" card, like `progress`.
 - **`machine.<lane>`.** From L4.
@@ -359,9 +376,12 @@ L2 adds these:
     call failed and kept nothing (`reviewers.py`), so the worker never hears.
   - **Under next,** the flag is set only once classic accepted the notice: sent, or held in `.held.json`. A failed
     send is tried again on the next pass, and the notice keeps its typed identity through the hold and a restart.
-  - **When nobody receives it.** A terminal reviewer result (error, blank, frozen, ended) still undelivered when its
-    hold expires becomes a `review` stop owned by the Assistant, quiet, in its news: "Fix login's reviewer ended in
-    an error, and its worker never heard".
+  - **Kept apart from the live scan.** A terminal result (error, blank, frozen, ended) is written pending, by
+    reviewer instance, in `.engine/<list slug>/`, *before* the watch ends the reviewer. So it survives the reviewer
+    leaving the live list, a failed first send, and a restart.
+  - **When nobody receives it.** One bounded fallback covers both a result that never entered the hold and one that
+    entered it but was never delivered. It becomes a `review` stop owned by the Assistant, quiet, in its news: "Fix
+    login's reviewer ended in an error, and its worker never heard".
   - This is L2's one change to a producer, behind the delivery layer's switch.
 - **The reviewer's report** is deferred (PR 14). It is tied to the turn that began after the worker's request, and
   left out when that link is uncertain.
@@ -378,23 +398,30 @@ refused, is a lost message. Today (`store.py` `take_lock()`, `commands.py` `STAT
 L2 adds one rule for every command a worker or reviewer runs: **within a bounded wait (about 30 s), each write
 either lands, or is kept and lands without a rerun, or fails loudly.**
 
-- **Kept:** a note that says so in plain words, never beginning with "busy": "Saved; it shows on the task within a
-  minute. Nothing to rerun".
-- **Fails loudly:** a non-zero exit with the one action to take.
-- **No silent hang:** a wait past the limit names the holder (the scheduler, or which command), the same diagnosis as
-  L4's `.tick.lock`. A holder that stays stuck becomes L4's `tick` lane stop.
-- **Hand-ups are queued like status lines,** since an ask that doesn't land is a stop nobody sees.
+- **Kept: only a status line.** Its note says so in plain words, never beginning with "busy": "Saved; it shows on
+  the task within a minute. Nothing to rerun".
+  - **Kept until it lands.** The kept line stays on disk until the save that applies it is durable. Today the
+    consumer (`take_progress()`) deletes the claimed file before saving the list, so a crash loses a write the worker
+    was told was saved. Under next: save first, then delete. A newer line for the same task supersedes it.
+  - **Drained in every mode.** Every holder of the list applies kept lines, as today, whatever the mode.
+- **Fails loudly: everything else,** a hand-up included. A hand-up is bound to its wait and its group, so it is never
+  deferred. It exits non-zero with the one action: "Couldn't hand this up: the task list was busy for 30 s (the
+  scheduler holds it). Run the same command again".
+- **The wait covers every lock take** in the command, including a re-take after a slow call, not only the first.
+- **No silent hang.** A wait past the limit names the holder (the scheduler, or which command), the same diagnosis
+  as L4's.
 - The command list and the exact wait come from PR 6's own design round. `test/test_prompts.py` checks that no
   worker-facing note reads as a refusal when the write was kept.
 
 ### L3 Steps
 
-**A step** lives in `.engine/steps.json`, keyed by task id, generation and hand-in attempt.
+**A step** lives in `.engine/<list slug>/steps.json`, keyed by task id, generation and hand-in attempt.
 
 - **What it is pinned to:** the commit, branch, base and repo it was validated for.
 - **The one backoff:** the reset time for a GitHub limit; 1, 2, 5, 10 and 30 min otherwise.
-- **The one vocabulary:** quiet "Shepherdr retries at 04:40: <why>". To the person: "Couldn't <step> after 3 tries:
-  <why>. <exact action>".
+- **The one vocabulary:** quiet "Shepherdr retries at 04:40: <why>". To the Assistant, after 3 tries: "Couldn't
+  <step> after 3 tries: <why>. Shepherdr keeps trying every 30 min". To the person, only for a verified action only
+  they can take: "Couldn't <step>: <why>. <exact action>".
 - **How it runs:** in the tick. It reserves its attempt in a short store transaction, runs the slow call outside the
   lock, and fences the result on return (the lease and the task's generation). It is cancelled when the worker takes
   the task back.
@@ -466,9 +493,12 @@ either lands, or is kept and lands without a rerun, or fails loudly.**
   4. merges once `review_holds()` and the stricter checks pass.
 - **Bounded.** Up to 6 tries in 3 h, then it is held to the person. It never waits for the next scheduled run.
 - **A merge that landed but fails verification** is a terminal hold to the person, never retried.
-  - The hold names its candidate commit and outlives the run.
-  - Both install routes refuse that candidate while the hold is open: the release install, and "Install each merge"
-    (`install-main`).
+  - The hold names the sync's merge commit and outlives the run.
+  - **Both install routes refuse any candidate that contains it**, the commit itself or any descendant: the release
+    install, and "Install each merge" (`install-main`), which pins main's current tip. So an ordinary merge on top
+    can't ship it.
+  - **The same refusal holds while a sync merge is only *dispatched*** (its outcome unknown) or *reconciled* but not
+    yet *verified*. No candidate on main installs until it is settled.
   - Only the person's explicit settle clears it.
   - The hold and the install routes' check are `fork/sync`'s own code, outside the engine paths. So they hold under
     classic too, and survive the engine's removal.
@@ -485,6 +515,12 @@ either lands, or is kept and lands without a rerun, or fails loudly.**
 
   The run's lease is released only at *verified* or at a hold.
 
+- **When the sync's worker dies** with a checkpoint open (*dispatched*, or *reconciled* but not *verified*), the
+  scheduler's tick takes the checkpoint over, whatever the mode.
+  - Reconcile and verify are read-only: git and GitHub reads.
+  - The tick never merges and never pushes: a further try needs the sync task's own run.
+  - It then holds or releases the install refusal above, and the sync task's news says what it found.
+
 ### L4 Liveness
 
 - **Lanes, not one beat.** After each lane's successful pass, the scheduler writes `.engine/lanes.json`: each lane's
@@ -498,6 +534,8 @@ either lands, or is kept and lands without a rerun, or fails loudly.**
   - **Never behind what it watches.** It runs on its own timer, apart from `service/jobs.ts`'s awaited tick, with a
     timeout on every call. So a stuck task tick or a slow peer can't hide a stale lane, and the lease renewal (its
     own timer too) can't lapse behind it.
+  - **One peer can't starve the others.** Under next, `jobs.ts`'s work for each machine runs on its own, with its own
+    timeout. A hung helper on one machine then delays only that machine, and its lane shows it.
 - **Diagnosis, and when it stays quiet.**
   - What is stale: a lane older than 5 min while it has work, rechecked against the source at expiry.
   - Quiet:
@@ -514,12 +552,17 @@ either lands, or is kept and lands without a rerun, or fails loudly.**
     restore the folder";
   - settings the runner can't read;
   - a missing runner that `--ensure` failed to start twice, with the command it failed with;
-  - **a live runner stuck holding a lock.** This is a live process holding `.tick.lock`, or a folder's list lock,
-    for 15 min while its own lane hasn't moved.
-    - Shepherdr never kills it, so only the person can act.
-    - The words: "The scheduler on <machine> has held the task list for 25 min and isn't moving (it runs `<the
-      command>`). Open its terminal to stop it; Shepherdr starts a new one."
-    - Once the holder is gone, `--ensure` starts a new runner.
+  - **a live runner stuck holding a lock,** only on fresh evidence that it is idle, not busy. Time alone is never
+    enough, since a long operation looks the same.
+    - **What counts as idle:** read twice, 5 min apart, the holder's process shows no CPU time gained, no child
+      process and no lane progress, for 30 min in all.
+    - **Shepherdr never kills it,** so only the person can act. The words: "The scheduler on <machine> has held the
+      task list for 30 min and is doing nothing (it runs `<the command>`). Open its terminal to stop it; Shepherdr
+      starts a new one".
+    - **Anything less is a quiet diagnosis** on the Engine page and to the Assistant.
+    - **Once the holder is gone,** `--ensure` starts a new runner.
+  - **Grouped by cause.** Lanes stale because of one verified cause (one stuck holder, one unreachable machine) are
+    one stop, not one per lane.
   - It opens the scheduler's terminal only when one exists. There is one stop per source core, lane and outage.
 - **The event stream.** The service measures event-channel silence apart from terminal streams. It uses the
   heartbeat only once PR 7 has verified its cadence on a throwaway core, then resubscribes with backoff after three
@@ -569,11 +612,16 @@ either lands, or is kept and lands without a rerun, or fails loudly.**
   - **When it doesn't:** it waits for a deferred route to end. It never shows on the first snapshot, right after a
     toggle, or when every route was skipped on purpose.
   - **What clears it:** a later *accepted*.
-  - **No crash window.** For `stop:` alerts, each route's pending and deferred state is saved in the service's data,
-    apart from the ledger's dedupe record, under the same notification identity.
-    - Today the ledger is saved before the push is sent (`service/main.ts`), and native grace lives only in memory.
-    - A restart revalidates each pending route's action: still red, still the person's. It then settles the route
-      within a bounded time, sending at most once more under the same tag.
+  - **No crash window, for every red push:** `stop:` alerts and the formal prompts and hand-ups alike, since they
+    share the path.
+    - **Today** the ledger is saved before the push is sent (`service/main.ts`), and native grace lives only in
+      memory.
+    - **Under next,** the route intent is saved first, under the notification identity. Only then may the ledger's
+      dedupe suppress a later push for that identity. Then comes the send, then the result.
+    - **A restart** reads every open intent and revalidates its action: still red, still the person's.
+    - **A source that can't be read after the restart** keeps the intent pending until it can be read, or until the
+      push TTL (1 h) has passed.
+    - It then settles each route within a bounded time, sending at most once more under the same tag.
 - **The guarantee's limits, stated on the Engine page:**
   - the first-snapshot rule;
   - the one-hour push TTL;
@@ -600,13 +648,16 @@ number:
 - **Reviewer error notices and provider refusals** (Nothing that risks a ban). The reviewer watch's error notice
   (`reviewers.py` `message()`) tells the worker "start it once more; if it fails again, review with the other CLI
   instead", for any error.
-  - **Under next,** an error whose words classify as a provider refusal (usage limit, quota, sign-in) gets neither
-    the restart nor the other-CLI advice. It says "Its provider refused. Don't restart it or switch CLIs: ask the
-    person with your question tool".
-  - An error that isn't classified keeps "start it once more", without the other CLI.
-  - The other CLI is offered only for an error known not to come from the provider: the CLI missing, a blank screen,
-    a freeze.
-  - It is filed for classic too, as feedback, since classic sends it today.
+  - **Under next, a retry needs positive evidence of a local failure.** Either advice ("start it once more", or
+    the other CLI) is offered only then: the CLI not installed, its process exiting with a local error the code
+    recognises (a crash, a missing file), the prompt too large.
+  - **Everything else is observation and handoff:** a provider refusal, an unknown error, a blank screen, a freeze.
+    The words: "Your reviewer <name> stopped before its findings (<what it showed>). It is no review round. Don't
+    restart it or switch CLIs: ask the person with your question tool".
+  - **A screen nobody recognises is never ended** by the watch under next. It may be a trust, permission or sign-in
+    prompt (`reviewer_start.py`), so it is left for the person, and its worker hears that.
+  - **This applies before any other new reviewer behaviour acts** (PR 6's reviewer notices included). It is filed
+    for classic too, as feedback, since classic sends the old advice today.
 - **Catch-up before review** (2380c01641), built on #419's reviewed-HEAD wording. In a worktree task with review on:
   "Before your review round, fetch and rebase onto `<base>`'s newest. Record the round on the commit the reviewer
   read. Before ready, if `<base>` moved, catch up again: ready takes the round if your own changes are unchanged, and
@@ -669,7 +720,13 @@ resolved. It runs on classic too, since it is a test.
 
 - a flip between a call's dispatch and its result;
 - a flip after GitHub accepted the create but before the step saved it;
-- a partition with an attempt in flight, before and after the lease lapses, with the flip waiting for it;
+- a partition with an attempt in flight, before and after the lease lapses, and the serving machine settling it;
+- a partitioned machine that can't reserve, so dispatches nothing;
+- a repeat `ready` while the step owns the first PR: Accept stays guarded through its first save;
+- an ordinary merge on top of a sync merge whose verification failed: neither install route takes the new tip;
+- the sync's worker killed with a checkpoint open: the tick reconciles and verifies it;
+- a kept status line and a crash between its save and its file's removal: the line lands once;
+- a reviewer ended by the watch before its notice was sent: the notice still reaches its worker, or the Assistant;
 - a reboot or a suspend voiding the lease;
 - a crash between the drain's classic save and the removal of its ownership entry;
 - a sync merge dispatched, then the run killed, before it was reconciled;
@@ -689,15 +746,23 @@ resolved. It runs on classic too, since it is a test.
 merge method or sync adaptation can hide a change from it:
 
 - **Its own paths.** All engine code lives in `herdr_task/engine/`, `service/engine/`, `fork/sync/engine/`,
-  `web/shared/stops.ts` and `web/plugins/engine/`.
+  `web/shared/stops.ts`, `web/plugins/engine/` and its patch entry `fork/patches/engine*`, with that entry's
+  tests.
 - **Marked hooks.** Each hook in another file is one line marked `engine-hook`, or a block between `engine-hook
   begin` and `engine-hook end`. That covers the `engine.on()` calls, the L7 settings-note rows and the reviewer
   notice's refusal rule.
 - **Enforced.** `test/test_repo.py` refuses any reference to an engine path outside those paths, except on a marked
   line. That holds for an upstream sync's adaptations too.
 - **The removal.** `fork/bin/engine-remove` deletes the engine paths and the marked lines.
+- **Nothing escapes it.** For every PR titled "Engine: …", CI runs the removal on the PR's head and on its base. The
+  two results must be identical.
+  - So any change an engine PR makes outside its paths and marks fails the PR, including an unmarked change to a
+    default, a branch or a guard.
+  - A change meant to stay, like `review_holds()` or the sync's install refusal, lands in its own PR, not titled
+    "Engine: …". It is reviewed as a permanent change to classic.
 - **The CI job.** On a scratch copy, it runs the removal, then `bunx tsc`, the web build, `bin/sync-shared --check`,
-  `test/test_repo.py` and the flow check on classic, which must equal main's classic run.
+  `test/test_repo.py`, the fork's patch validation (`fork/sync/patches.py`) and the flow check on classic, which
+  must equal main's classic run.
 - **What it keeps.** The flow and prompt checks live outside the engine paths, so the removal keeps them.
 
 ## The pull requests, in order
@@ -813,8 +878,12 @@ The count for each adjacent pair of release tags is `git diff --numstat vA vB --
 - **Every release touched at least one** of these files.
 - **Six of the eleven** changed fewer than 30 lines.
 - **The median** is 22 lines added.
-- **The hooks are the conflict surface,** not these totals. A change that doesn't touch a marked line needs only a
-  read, and `test/test_repo.py`'s mark check and the CI removal job show at once when a hook moved.
+- **These totals are a sample:** the files named above, chosen by hand.
+  - **From PR 0 on,** the sync's pathspec is derived, not kept by hand. It is every file with an `engine-hook` mark
+    (`git grep -l engine-hook`), plus the files the engine's patch entry lists as relied on, the alert ledger and
+    hand-up paths among them.
+  - **The conflict surface is the marked lines,** not these totals. A change that doesn't touch one needs only a
+    read, and the mark check and the CI removal job show at once when a hook moved.
 
 **What each sync also does** while classic and next both live, even when those files are quiet:
 
@@ -1025,5 +1094,42 @@ authorized-only retries, the CI flow job, and Triage's one-shot authorization.
   within a bounded wait, never reading as a refusal when they were kept (L2).
 
 ### Round 5
+
+Round 5: 2 blockers and 9 majors, NOT CONVERGED. Resolved in design: plain asks unpushed, `env` in shadow only, and
+the bounded service read. What changed:
+
+- **The serving machine keeps the fleet's attempt registry (blocker 1).**
+  - An attempt is reserved there, with a dispatch deadline, before any dispatch, so a partitioned machine
+    dispatches nothing.
+  - Settling is a fact: the deadline plus the call's timeout has passed, and the effect has been looked up.
+  - The flip completes at *settled*, and a lost machine or a lost store changes nothing.
+- **The sync's hold blocks descendants (blocker 2).**
+  - Both install routes refuse any candidate containing an unverified or failed sync merge, including while its
+    outcome is unknown.
+  - The tick takes over a dead run's open checkpoint, read-only.
+- **The first PR.**
+  - Accept stays guarded through every save, a repeat ready's included.
+  - The drain writes the continuation's intent, and classic's ordinary path acts after it.
+- **After 3 tries a cause goes to the Assistant, quiet,** with slow retries. Exhaustion never pages, only a verified
+  action only the person can take does.
+- **The removal can't miss a change.** Each engine PR's stripped head must equal its stripped base. The engine's
+  patch entry is inside the engine paths, and the fork's patch validation runs on the result.
+- **Reviewer results are written pending, by instance, before the watch ends the reviewer.** One fallback covers a
+  result that never entered the hold and one that was never delivered.
+- **Ready-PR comments.** They are bound to the hand-in and quoted as observations. They are handed to a worker only
+  where classic already would: never for a handed-in Triage fix.
+- **A stuck holder pages only on fresh evidence that it is idle,** read twice 5 min apart. Under next one machine
+  can't starve another in `jobs.ts`, and stale lanes are grouped by cause.
+- **Route intent is saved before the ledger can dedupe,** for every red push, formal prompts included.
+- **Reviewer retries need positive evidence of a local failure.** Everything else is handed off, and an unrecognised
+  screen is never ended.
+- **Worker writes.**
+  - A kept status line is deleted only after its save.
+  - A hand-up fails loudly instead of being deferred.
+  - The wait covers every lock take.
+- **The churn figures are a sample.** From PR 0 the pathspec is derived from the `engine-hook` marks and the patch
+  entry.
+
+### Round 6
 
 (pending)
