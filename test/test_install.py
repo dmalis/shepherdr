@@ -1,6 +1,7 @@
 """The installer against scratch roots (--root): install, run again, update with a changed file, the switch from a
 3.1 Herdr-window install, uninstall. Never touches the real home."""
 import home_guard  # noqa: F401  (first: every test on a throwaway home, never the real one)
+import harness  # the person's own terminal for the in-place installs (test/harness.py as_person)
 import contextlib
 import io
 import re
@@ -902,6 +903,9 @@ class Install(unittest.TestCase):
         if fail_at:
             patches.append((sh, fail_at, boom))
         with contextlib.ExitStack() as st:
+            # the person's own terminal: in an agent's, guard_refuses (dmalis/shepherdr#247) takes this scratch root,
+            # which stands in for the real home here, for the live install and refuses (77)
+            st.enter_context(harness.as_person())
             for target, name, value in patches:
                 st.enter_context(mock.patch.object(target, name, value))
             code = sh.main(["install", "--root", self.root, "--no-build", "--yes"])
@@ -1768,10 +1772,14 @@ class DoctorSyncedMachines(unittest.TestCase):
                                "`herdr-task machines sync vm-demo` checks again"])
 
 
+# (never skipped on GitHub, CI set: its check builds the page first, so a missing one fails there)
+@unittest.skipUnless(os.path.exists(os.path.join(ROOT, "web", "dist", "index.html")) or os.environ.get("CI"),
+                     "needs the built web app: run `bun run build` first (dmalis/shepherdr#249)")
 class InstalledBuild(unittest.TestCase):
     """Friction loop, slice 6 (#94): the install's record names the commit it came from (its build), so the Feedback
     page can tell whether a fix is on this machine; none when it can't be known. A scratch git checkout of this tree
-    and throwaway roots only; another machine's install is pack() unpacked and installed as INSTALL_THERE does."""
+    and throwaway roots only; another machine's install is pack() unpacked and installed as INSTALL_THERE does. It
+    stamps the built page, so it needs one (CI builds it first)."""
 
     @classmethod
     def setUpClass(cls):

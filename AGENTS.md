@@ -32,7 +32,12 @@ it, and say so in your summary.
   terminal has HC_SESSION=shepherdr, the live session, and an `export HC_SESSION=...` is gone by the next shell call:
   name the throwaway session on every command (`HC_SESSION=<throwaway> hc ...`) and use a throwaway HOME (SHEP-323;
   `herdr_task/guard.py` refuses the rest from a task's terminal). `SHEPHERDR_REAL_CORE=1` runs `test/test_guard.py`'s
-  real throwaway-core repro.
+  real throwaway-core repro. To see whether a throwaway core stopped, look at its socket: `hc server status` starts a
+  stopped one.
+- herdr-task's real commands (add, start, status, ready, accept) in a test, on fakes or a real throwaway core: the test
+  harness, `test/harness.py`'s `Throwaway` ([docs/develop.md](docs/develop.md), "The test harness"). It patches
+  nothing (`HERDR_TASK_THROWAWAY=1` lets hc through only with a runtime folder of its own) and keeps worktrees in its own folder.
+  Its `short_dir()` is for Unix sockets, `as_person()` for code that tells an agent's terminal apart.
 - A task runs only the tests for what it touched before ready (the test files for its area, plus `bunx tsc` or a
   build if its change could break one), never the whole suite: the full suite belongs to main (GitHub's run after
   each merge) and the release. Quick ones are fine here (seconds): `bin/sync-shared --check`, one `test/test_*.py`,
@@ -179,9 +184,6 @@ it, and say so in your summary.
 
 - Review card screenshots with real evidence: run herdr_task.proof.evidence on a scratch repo (mock artifacts_of) and dump the JSON to see what the card gets. (from SHEP-273)
 
-- A real herdr-task CLI run with HERDR_TASK_STORE=<tmp>, a fake gh via HERDR_TASK_GH and a fake hc on PATH still makes worktrees under the real ~/.local/share/shepherdr/worktrees/<repo folder name>: give the scratch repo a unique name and rm that folder after. (from SHEP-271)
-
-- A real herdr-task start in worktree mode without touching people's tasks: env -i with HERDR_TASK_STORE, HERDR_TASK_SETTINGS (a file holding `{"everywhere": {"tasks": {"worktree_root": "<scratch>"}}}`; a bare `{"tasks": ...}` is ignored and the worktrees land in the real worktrees folder), SHEPHERDR_NO_MIGRATE=1 and SHEPHERDR_SESSION=<throwaway> (or a fake hc); start --argv '["sh","-c","..."]' stands in for the agent. (from SHEP-272)
 
 - Fake a dropped herdr-core link: hc machine add --via <script> --session b on a throwaway core, make the script fail while a flag file exists, kill the core's `herdr-core connect` child; hc machine login only retries with a terminal (give it a pty). (from SHEP-276)
 

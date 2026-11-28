@@ -1,0 +1,21 @@
+{
+  "issue": 479,
+  "name": "One test harness for throwaway runs",
+  "files": [
+    "test/harness.py",
+    "test/flow/ht.py",
+    "test/test_flow.py",
+    "test/test_install.py",
+    "fork/tests/test_trial.py",
+    "mods/tasks/bin/herdr_task/base.py",
+    "docs/develop.md",
+    "docs/agents-and-terms.md"
+  ],
+  "tests": [
+    "test/test_harness.py",
+    "test/test_flow.py",
+    "test/test_install.py",
+    "fork/tests/test_trial.py",
+    "test/test_herdr_task.py::Urgent"
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "issue": 324,
+  "name": "Two guard folders never hand hc to each other",
+  "files": [
+    "mods/tasks/bin/herdr_task/guard.py",
+    "docs/agents-and-terms.md"
+  ],
+  "tests": [
+    "test/test_guard.py"
+  ]
+}
