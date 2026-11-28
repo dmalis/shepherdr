@@ -365,7 +365,25 @@ export interface HandUp {
   settled?: number
 }
 
+/** dmalis/shepherdr#488 (plugin stalls): a Working task that went quiet or is far past its time, as herdr-task's news
+ *  found it (stall_of()): its words, and since when. Quiet: never counted, never pushed */
+export interface TaskStall {
+  words: string
+  since: number | null
+}
+
+/** dmalis/shepherdr#488 (plugin stalls): an install the sync recorded as held: its reason, since when, and the run
+ *  that held it (its task id), when that task is still listed */
+export interface StallHeld {
+  id: string
+  what: string
+  since: number
+  task?: string
+}
+
 export interface Task {
+  /** dmalis/shepherdr#488 (plugin stalls): went quiet or far past its time; none while the plugin is off */
+  stall?: TaskStall
   /** fork Needs you 5/6: its lead open action, whose it is and what about (web/shared/attention.ts withAttention):
    *  what its row, header and status say. None: nothing waits (working, paused, up next, done) */
   action?: TaskAction
@@ -1557,6 +1575,8 @@ export interface Snapshot {
   /** Triage (plugin triage, fork #235): what Settings › Triage shows beside its keys, and the cards waiting for your
    *  answer (Needs you). None while the plugin is off. */
   triage?: TriageView
+  /** the quiet stall view (plugin stalls, dmalis/shepherdr#488): installs recorded as held. None while it is off */
+  stalls?: { held: StallHeld[] }
 }
 
 /** One of Triage's yes cards: a draft it holds until you say (another machine's or space's words, or a privacy

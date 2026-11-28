@@ -1,0 +1,13 @@
+[
+  {"rec": {"blocker": "12", "release": {"tag": "v3.2.25"}, "line": "its tests  fail\n on the new release"},
+   "words": "v3.2.25 waits on patch #12: its tests fail on the new release"},
+  {"rec": {"blocker": "12", "release": {"tag": "v3.2.25"}}, "words": "v3.2.25 waits on patch #12"},
+  {"rec": {"blocker": "ci", "release": {"tag": "v3.2.25"}, "line": "main is red"}, "words": "v3.2.25 waits on the ci gate: main is red"},
+  {"rec": {"blocker": "ci"}, "words": "the release waits on the ci gate"},
+  {"rec": {"blocker": "permission", "kind": "permission", "release": {"tag": "v3.2.25"}}, "words": "3.2.25 is ready to install"},
+  {"rec": {"blocker": "main-health", "head": "0123456789abcdef", "line": "the page did not answer"},
+   "words": "our merged work (0123456789ab) waits on the health gate: the page did not answer"},
+  {"rec": {"blocker": "main-health", "head": "0123456789abcdef"}, "words": "our merged work (0123456789ab) waits on the health gate"},
+  {"rec": {"blocker": "main-permission", "kind": "permission", "head": "0123456789abcdef"},
+   "words": "our merged work (0123456789ab) is ready to install"}
+]

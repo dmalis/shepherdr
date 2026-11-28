@@ -167,6 +167,7 @@ def news_pass(report, folder=None):
     # wait records, fields and queued lines stay as they were, and their lines wait for a pass that reads them.
     unknown = set()
     marks = {}  # dmalis/shepherdr#119: key -> urgent now, for every list this pass reads
+    stalled, read = {}, set()  # dmalis/shepherdr#488: the stalls found, and the lists read, kept for the app (stalls.py)
     for path in store_files(folder):
         d = read_list(path)
         if not d or not os.path.isdir(d.get("folder") or ""):
@@ -176,6 +177,7 @@ def news_pass(report, folder=None):
                      for t in d.get("tasks") or [])
         with Store(locate(d["folder"]), write=active) as s:
             mine = seen.setdefault(s.slug, {})
+            read.add(s.slug)
             # The first look at a list only notes how its tasks are: old news isn't news.
             first = "_init" not in mine
             mine["_init"] = True
@@ -244,6 +246,8 @@ def news_pass(report, folder=None):
                     s.dirty = True
                 cur = {"status": v["status"], "why": v.get("why"), "stall": stall[0] if stall else None, "wait": wait}
                 current[key] = cur
+                if stall:
+                    stalled[key] = stall
                 marks[key] = urgent.urgent_now(t)
                 prev = mine.get(str(t["id"]))
                 mine[str(t["id"])] = {"status": cur["status"], "stall": cur["stall"] or (prev or {}).get("stall"),
@@ -354,6 +358,13 @@ def news_pass(report, folder=None):
     with open(tmp, "w") as f:
         json.dump(state, f)
     os.replace(tmp, NEWS)
+    # dmalis/shepherdr#488: the stalls found this pass, for the app's quiet stall view (stalls.py). Last, once the news
+    # and its outbox are saved: slow or failing, it never holds up or undoes what was sent
+    try:
+        from .stalls import keep
+        keep(stalled, read, unknown)
+    except Exception as e:  # never stops the news
+        report["stalls_error"] = str(e)
 
 
 READ = "herdr.chat.read"  # the Assistant's turn last read (mods/chat/unread.js)

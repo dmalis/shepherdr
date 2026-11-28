@@ -1,0 +1,34 @@
+{
+  "issue": 488,
+  "name": "Quiet stall view",
+  "umbrella": 438,
+  "files": [
+    "mods/tasks/bin/herdr_task/news.py",
+    "mods/tasks/bin/herdr_task/stalls.py",
+    "service/main.ts",
+    "service/next.ts",
+    "service/stalls.ts",
+    "web/demo/data.ts",
+    "web/demo/serve.ts",
+    "web/plugins.json",
+    "web/plugins/stalls/client.tsx",
+    "web/plugins/stalls/stalls.css",
+    "web/plugins/tasks/client.tsx",
+    "web/shared/types.ts",
+    "web/shared/view.ts",
+    "web/src/kernel.ts",
+    "docs/plugins.md",
+    "fork/REVERT.md",
+    "test/test_flow.py",
+    "test/stalls-held-words.json",
+    "fork/bin/sync",
+    "fork/sync/merged.py"
+  ],
+  "tests": [
+    "test/test_stalls.py",
+    "service/stalls.test.ts",
+    "web/plugins/stalls/stalls.test.tsx",
+    "test/test_flow.py",
+    "fork/tests/test_state.py"
+  ]
+}

@@ -190,7 +190,9 @@ def round_record(st, r):
     a later healthy install clears held records), the candidate, the quarantine and the baseline it went back to."""
     held_by = r.get("held") or {}
     return {"path": r.get("path"), "phase": st.get("phase"), "held": held_by or None,
-            "held_record": state.held_record(st, held_by.get("blocker")) if held_by else None,
+            # without its run (dmalis/shepherdr#488): the run's folder is a home path, never printed
+            "held_record": {k: v for k, v in (state.held_record(st, held_by.get("blocker")) or {}).items() if k != "run"} or None
+            if held_by else None,
             "candidate": st.get("candidate"), "baseline": st.get("baseline"),
             "quarantined": (st.get("quarantine") or [{}])[-1] if st.get("phase") == "rolled-back" else None}
 

@@ -606,6 +606,12 @@ class SyncCommand(Base):
         code, out = self.sync("hold", *args)
         self.assertEqual((code, out["new"]), (0, False))
         self.assertEqual(state.load(self.p)["phase"], "held")
+        # dmalis/shepherdr#488: the record names the run that held it (the quiet stall view opens it after the next
+        # run's select has replaced st["run"])
+        self.assertEqual(state.load(self.p)["held"][0]["run"], {"key": "RUN-B", "folder": self.space})
+        # never printed: its folder is a home path (the sync's lines name none)
+        self.assertNotIn("run", out["held"])
+        self.assertNotIn("run", self.sync("held")[1]["held"][0])
         code, out = self.sync("held")
         self.assertEqual(code, 0)
         self.assertEqual([(h["blocker"], h["due"]) for h in out["held"]], [("7", False)])
