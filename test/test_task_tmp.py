@@ -933,5 +933,61 @@ class RunInATasksTemp(unittest.TestCase):
         self.assertRefused(os.path.join(self.shared, "x"))  # the shared temp folder is the starting run's, not its
 
 
+# What a task's terminal runs: python3 -m unittest <tests> in a fresh process whose TMPDIR is a task's folder in the
+# (fake) real home. It says where the guard made the run's folder, runs the tests, then checks the rest of the home is
+# still refused.
+RUN_IN_A_TASK = r'''
+import os, pwd, sys, unittest
+fake, real = os.environ["FAKE_HOME"], pwd.getpwuid
+pwd.getpwuid = lambda uid: pwd.struct_passwd(tuple(real(uid)[:5]) + (fake, real(uid)[6]))
+sys.path.insert(0, os.environ["GUARD_DIR"])
+sys.path.insert(0, os.getcwd())
+import home_guard
+print("run in", os.path.relpath(os.path.dirname(os.environ[home_guard.RUN_VAR]), fake))
+ok = unittest.main(module=None, argv=["unittest"] + sys.argv[1:], exit=False).result.wasSuccessful()
+try:
+    open(os.path.join(fake, ".config", "shepherdr", "settings.json"), "w")
+except home_guard.RealHome:
+    print("refused the rest")
+sys.exit(0 if ok else 1)
+'''
+
+
+class TestsInATasksTerminal(unittest.TestCase):
+    """dmalis/shepherdr#372, #371, #373: every Python test failed in a task's terminal (RealHome on its own
+    shep-run-* folder, or at the run's end for test_rules_loaded, after its OK), since the task's TMPDIR sits in a
+    folder the guard keeps tests out of. Each reported test file, in a fresh run of its own, in each place a task's
+    TMPDIR lives under the home: it passes, says nothing of RealHome, and leaves the task's folder empty."""
+
+    REPORTED = (("test", "test_layout.ProjectId"), ("fork/tests", "test_rules_loaded"),
+                ("test", "test_herdr_task.Schedules32"))
+
+    def run_in(self, rel):
+        home = os.path.realpath(tempfile.mkdtemp(prefix="fh-"))
+        self.addCleanup(shutil.rmtree, home, True)
+        task = os.path.join(home, rel)
+        os.makedirs(task)
+        script = os.path.join(home, "run.py")
+        with open(script, "w") as f:
+            f.write(RUN_IN_A_TASK)
+        env = {k: v for k, v in os.environ.items() if k != home_guard.RUN_VAR}
+        env.update(HOME=home, FAKE_HOME=home, GUARD_DIR=os.path.join(ROOT, "test"), TMPDIR=task, TMP=task, TEMP=task)
+        for cwd, tests in self.REPORTED:
+            with self.subTest(tests=tests):
+                r = subprocess.run([sys.executable, script, tests], cwd=os.path.join(ROOT, cwd), env=env,
+                                   capture_output=True, text=True, timeout=300)
+                self.assertEqual(r.returncode, 0, r.stderr[-3000:])
+                self.assertNotIn("RealHome", r.stderr, r.stderr[-3000:])
+                self.assertEqual(r.stdout.split("\n")[0], f"run in {rel}")  # the guard used the task's folder
+                self.assertIn("refused the rest", r.stdout)
+                self.assertEqual(os.listdir(task), [])  # and its run's folder went at the end
+
+    def test_an_older_copys_task_folder_in_the_cache(self):
+        self.run_in(os.path.join(".cache", "shepherdr", "tmp", "sd-254-9f3a"))
+
+    def test_a_task_folder_in_the_home_on_macos(self):
+        self.run_in(os.path.join(".shep-tmp", "k3x9q2"))
+
+
 if __name__ == "__main__":
     unittest.main()
