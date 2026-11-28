@@ -219,11 +219,16 @@ def connect():
                 result = answer(method, params)
             except Exception as e:  # noqa: BLE001: the call's error, as a core says one
                 reply({"jsonrpc": "2.0", "id": mid, "error": {"message": str(e), "data": {"kind": getattr(e, "kind", "rpc")}}})
+                if method == "machine.exec":
+                    log(CALLS, ["connect-done", method])
                 continue
             if method == "events.subscribe":
                 events = result["channel"]
                 seen = stamp()
             reply({"jsonrpc": "2.0", "id": mid, "result": result})
+            if method == "machine.exec":
+                # one at a time, in order: the test knows a service's read has come back (test_flow.py Flow.fresh)
+                log(CALLS, ["connect-done", method])
             if method == "hello":
                 framed = True
 

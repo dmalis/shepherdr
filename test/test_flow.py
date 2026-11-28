@@ -38,8 +38,10 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FLOW = os.path.join(ROOT, "test", "flow")
 REAL_CORE = os.environ.get("FLOW_REAL_CORE") == "1"
 
-# What this branch changes in the flow on purpose: {"<step>.<field>": "why"}. A field is one of a step's code, out,
-# err, sends, github, merged, actions, tasks or alerts; the steps are Flow.STEPS. Empty: the branch equals main.
+# What this branch changes in the flow on purpose: {"<key>": "why"}, the key a failure names: "<step>.<field>" and on
+# down to one fact ("ready.github.0.title"); a shorter key excuses everything under it. A field is one of a step's
+# code, out, err, sends, agent, github, merged, actions, tasks or alerts; the steps are Flow.STEPS. Empty: the branch
+# equals main.
 DIFFERENCES = {}
 
 TITLE = "Fix the login"
@@ -80,13 +82,13 @@ class Flow:
         self.bin, self.hcdir, self.store, self.data, self.tmp = d("bin"), d("hc"), d("store"), d("data"), d("tmp")
         # a unique repo name (a task's worktree folder is named after it), the same in both runs (so is its tasks' prefix)
         self.repo, self.remote, self.trees = d(f"flowshop-{os.getpid()}"), d("remote.git"), d("worktrees")
-        self.settings = d("settings.json")
+        self.settings, self.mark = d("settings.json"), d("agent-started")
         for p in (self.bin, self.hcdir, self.store, self.data, self.tmp, self.repo, self.trees):
             os.makedirs(p)
-        if REAL_CORE:
-            os.makedirs(d("state"))
-            # its socket lives here: short, since a socket path has a length limit
-            self.run_dir = tempfile.mkdtemp(prefix="flr-", dir="/tmp")
+        os.makedirs(d("state"))
+        # the run's own sockets (the service's one-copy lock, a throwaway core's) live here: short and private, so a
+        # long TMPDIR never sends the service to the shared /tmp/shepherdr-<uid> (service/paths.ts sockPath)
+        self.run_dir = tempfile.mkdtemp(prefix="flr-", dir="/tmp")
         self.session = f"flow{os.getpid()}{name[0]}"
         self.port = free_port()
         self.service = self.log = None
@@ -103,10 +105,9 @@ class Flow:
              "SHEPHERDR_DATA": self.data, "SHEPHERDR_PORT": str(self.port), "SHEPHERDR_WEB": "off", "SHEPHERDR_JOBS": "off",
              "FLOW_HC_DIR": self.hcdir, "FLOW_GH_DIR": self.hcdir, "FLOW_GH_REMOTE": self.remote,
              "GIT_AUTHOR_NAME": "Flow", "GIT_AUTHOR_EMAIL": "flow@example.invalid", "GIT_COMMITTER_NAME": "Flow",
-             "GIT_COMMITTER_EMAIL": "flow@example.invalid", "GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0"}
-        if REAL_CORE:
-            # the throwaway core's own folders: never the live session's
-            e["XDG_STATE_HOME"], e["XDG_RUNTIME_DIR"] = os.path.join(self.root, "state"), self.run_dir
+             "GIT_COMMITTER_EMAIL": "flow@example.invalid", "GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0",
+             # the run's own state and runtime folders (a throwaway core's too): never the live session's
+             "XDG_STATE_HOME": os.path.join(self.root, "state"), "XDG_RUNTIME_DIR": self.run_dir}
         return {**e, **more}
 
     def hc(self, *args):
@@ -121,10 +122,11 @@ class Flow:
         with open(os.path.join(self.bin, "herdr-task"), "w") as f:
             f.write(f'#!/bin/sh\nexec "{sys.executable}" "{FLOW}/ht.py" "{self.tree}" "$@"\n')
         os.chmod(os.path.join(self.bin, "herdr-task"), 0o755)
-        # the task's agent, a script: herdr-task's own looks at it get a version; in a real core's terminal it only waits
+        # the task's agent, a script: herdr-task's own looks at it get a version; in a real core's terminal it leaves a
+        # mark (so the run knows this stand-in started, never an installed CLI) and only waits
         for agent in ("claude", "codex"):
             with open(os.path.join(self.bin, agent), "w") as f:
-                f.write('#!/bin/sh\n[ -t 0 ] && exec sleep 600\necho 1.0.0\n')
+                f.write(f'#!/bin/sh\n[ -t 0 ] && {{ echo "$0" > "{self.mark}"; exec sleep 600; }}\necho 1.0.0\n')
             os.chmod(os.path.join(self.bin, agent), 0o755)
         with open(self.settings, "w") as f:
             json.dump({"everywhere": {"tasks": {"worktree_root": self.trees, "review_rounds": 1, "merge": "ask", "proof": False}}}, f)
@@ -191,8 +193,7 @@ class Flow:
             # only the throwaway session, named on the call
             self.hc("server", "stop")
         shutil.rmtree(self.root, True)
-        if REAL_CORE:
-            shutil.rmtree(self.run_dir, True)
+        shutil.rmtree(self.run_dir, True)
 
     # ---- the path ------------------------------------------------------------------------------------------------
 
@@ -246,8 +247,20 @@ class Flow:
                 r = self.ht("tick")
             elif step == "accept":
                 r = self.ht("accept", "1", terminal=self.assistant)
-            out.append({"step": step, **r, "sends": self.sends(), **self.github(), **self.settled(step)})
+            # a real core: the stand-in's own mark that it is what started (never an installed CLI)
+            started = {"agent": self.started()} if REAL_CORE and step == "start" else {}
+            out.append({"step": step, **r, "sends": self.sends(), **started, **self.github(), **self.settled(step)})
         return out
+
+    def started(self):
+        until = time.time() + 15
+        while time.time() < until:
+            try:
+                with open(self.mark) as f:
+                    return f.read().strip()
+            except OSError:
+                time.sleep(0.2)
+        return None
 
     def sends(self):
         """Messages agents received since the last step: to whom, and its words (an hc send) or its argv and labels (a
@@ -307,12 +320,46 @@ class Flow:
             raise AssertionError(f"no snapshot: {p.stderr}\n{self.service_log()}")
         return json.loads(p.stdout)
 
+    def execs(self):
+        """The service's reads through the fake core: (begun, come back). The core answers one at a time, in order."""
+        begun = done = 0
+        try:
+            with open(os.path.join(self.hcdir, "calls.jsonl")) as f:
+                for line in f:
+                    if line.startswith('["connect", "machine.exec"'):
+                        begun += 1
+                    elif line.startswith('["connect-done", "machine.exec"'):
+                        done += 1
+        except OSError:
+            pass
+        return begun, done
+
+    def fresh(self):
+        """A snapshot read after this step was done. A page's socket gets the service's last one at once, and opening
+        it (the first page after none) starts a read of the task lists: look, wait until that read has come back and
+        the core is quiet, then look again. A real core's reads can't be seen: a pause stands in."""
+        if REAL_CORE:
+            self.look()
+            time.sleep(1.5)
+            return self.look()
+        before = self.execs()[1]
+        self.look()
+        until = time.time() + 10
+        while time.time() < until:
+            now = self.execs()
+            if now[1] > before and now[0] == now[1]:
+                time.sleep(0.15)
+                if self.execs() == now:
+                    break
+            time.sleep(0.05)
+        return self.look()
+
     def settled(self, step):
         """The snapshot once the service has read this step (its task row in the section the step leads to, its
         status words in), or the last one after 15 s: what was shown, never waited on forever."""
         until, snap = time.time() + 15, None
         while time.time() < until:
-            snap = self.look()
+            snap = self.fresh()
             rows = [t for t in snap.get("tasks") or [] if t.get("name") == TITLE]
             if rows and rows[0].get("state") == self.WANT[step] and (step != "status" or "Fixing the login" in json.dumps(rows[0])):
                 break
@@ -348,7 +395,8 @@ def normal(value, flow):
         # a task's own temp folder (task_tmp.py: a random name under the store's .tmp)
         s = re.sub(r"/\.tmp/[A-Za-z0-9_]+", "/.tmp/<tmp>", s)
         s = re.sub(r"\b\d{1,2}:\d{2}(:\d{2})?\b", "<hh:mm>", s)
-        return re.sub(r"\b\d+(\.\d+)? ?(s|ms|min|minutes?|seconds?)\b", "<dur>", s)
+        # measured timings only (milliseconds, fractions of a second): a brief's own "5 min" or "10 s" stays as written
+        return re.sub(r"\b(\d+(\.\d+)? ?ms|\d+\.\d+ ?s)\b", "<dur>", s)
 
     def walk(v):
         if isinstance(v, str):
@@ -377,7 +425,29 @@ def unpack(ref, into):
 
 
 def flatten(transcript):
-    return {f"{e['step']}.{k}": v for e in transcript for k, v in e.items() if k != "step"}
+    """{"<step>.<field>[.<key or index>...]": a leaf value}: one key per fact, so a DIFFERENCES entry excuses only what
+    it names (a pull request's title, not its body too)."""
+    out = {}
+
+    def walk(path, v):
+        if isinstance(v, dict) and v:
+            for k, x in v.items():
+                walk(f"{path}.{k}", x)
+        elif isinstance(v, list) and v:
+            for i, x in enumerate(v):
+                walk(f"{path}.{i}", x)
+        else:
+            out[path] = v
+    for e in transcript:
+        for k, v in e.items():
+            if k != "step":
+                walk(f"{e['step']}.{k}", v)
+    return out
+
+
+def excused(key, own):
+    """An entry names a fact, or everything under it ("ready.github" is every pull request's every field)."""
+    return any(key == d or key.startswith(d + ".") for d in own)
 
 
 NEEDS = [x for x in ("bun", "git") + (("hc",) if REAL_CORE else ()) if not shutil.which(x)]
@@ -398,14 +468,16 @@ class FlowCheck(unittest.TestCase):
         cls.runs, cls.logs, errors = {}, {}, {}
 
         def one(name, tree):
-            f = Flow(tree, name)
+            f = None
             try:
+                f = Flow(tree, name)
                 cls.runs[name] = normal(f.run(), f)
             except BaseException as e:  # noqa: BLE001: said below, with the service's log
                 errors[name] = e
             finally:
-                cls.logs[name] = f.service_log()
-                f.close()
+                if f:
+                    cls.logs[name] = f.service_log()
+                    f.close()
         both = [threading.Thread(target=one, args=x) for x in (("branch", ROOT), ("main", main))]
         for t in both:
             t.start()
@@ -448,6 +520,8 @@ class FlowCheck(unittest.TestCase):
                   "herdr-task ready FLOW-1"):
             self.assertIn(w, brief)
         self.assertEqual(worker["labels"].get("herdr.task.space"), "sp1")
+        if REAL_CORE:
+            self.assertEqual(e["agent"], "<run>/bin/claude", "the worker's terminal runs the stand-in")
         self.assertEqual(self.row("start")["state"], "working")
 
     def test_round_tells_the_assistant_its_settings(self):
@@ -464,13 +538,16 @@ class FlowCheck(unittest.TestCase):
     def test_one_review_round(self):
         e = self.said("reviewed", '"Fix the login": review round 1 of 1 recorded for commit <sha> (task/fix-the-login in ')
         self.assertEqual(e["sends"], [])
+        self.assertEqual(self.row("reviewed").get("review"), "passed")
 
     def test_ready_opens_the_pull_request(self):
         e = self.said("ready", '"Fix the login" is ready: pull request #1, https://github.com/flow/shop/pull/1.')
         self.assertEqual(e["sends"], [])
         self.assertEqual([(p["number"], p["state"], p["head"], p["base"]) for p in e["github"]], [(1, "OPEN", "task/fix-the-login", "main")])
         # Working until a round reads its checks
-        self.assertEqual(self.row("ready")["state"], "working")
+        row = self.row("ready")
+        self.assertEqual((row["state"], row.get("sub"), (row.get("pr") or {}).get("number"), row.get("summary")),
+                         ("working", "Waiting for GitHub's checks", 1, "The login page says fixed"))
         self.assertEqual(e["actions"]["actions"], [])
 
     def test_checks_pass_and_it_waits_for_the_person(self):
@@ -503,14 +580,16 @@ class FlowCheck(unittest.TestCase):
     def test_branch_equals_main(self):
         branch, main = flatten(self.runs["branch"]), flatten(self.runs["main"])
         own = own_differences(os.path.join(self.dir, "main"))
-        for key in sorted(set(branch) | set(main)):
-            if key in own:
+        keys = sorted(set(branch) | set(main))
+        for key in keys:
+            if excused(key, own):
                 continue
             with self.subTest(key):
                 self.assertEqual(branch.get(key), main.get(key), f"{key} differs from main ({self.ref[:12]}); "
                                  "list it in DIFFERENCES with why, if the change is meant")
-        for key in own:
-            self.assertNotEqual(branch.get(key), main.get(key), f"{key} is listed in DIFFERENCES but equals main: drop it")
+        for d in own:
+            self.assertTrue(any(excused(k, [d]) and branch.get(k) != main.get(k) for k in keys),
+                            f"{d} is listed in DIFFERENCES but equals main: drop it")
 
 
 def own_differences(main):

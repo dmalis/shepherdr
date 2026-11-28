@@ -98,13 +98,17 @@ with `origin/main`.
 cd test && python3 -m unittest -v test_flow
 ```
 
-A change to the flow on purpose: add `"<step>.<field>": "why"` to `DIFFERENCES` at the top of the test, the one place
-a pull request lists it (an entry main's own list already has doesn't count, so nothing needs clearing after a merge).
+A change to the flow on purpose: add `"<key>": "why"` to `DIFFERENCES` at the top of the test, the one place a pull
+request lists it. A key is the one the failure names, e.g. `accept.out` or `ready.github.0.title`; a shorter one
+(`ready.github`) excuses everything under it. An entry main's own list already has word for word doesn't count, so
+nothing needs clearing after a merge.
 
 By hand before ready, when a change touches herdr-core calls: the same path on throwaway real herdr-core sessions,
 with script agents. Each run's core gets its own `XDG_STATE_HOME` and `XDG_RUNTIME_DIR`, its session (`flow<pid><b|m>`)
 is named on every `hc` call, and the run stops that core and removes its folders, the scratch repo and its worktrees
-after. Never in CI. The Assistant there is a script, not an agent, so herdr-task's news to it isn't checked.
+after. Never in CI. The worker's stand-in leaves a mark when its terminal starts it, so an installed agent CLI never
+runs unnoticed. The Assistant there is a script that never reports an agent status, so herdr-task holds its news
+(news.py waits_for_news) and that delivery is checked only on the fake core.
 
 ```bash
 cd test && FLOW_REAL_CORE=1 python3 -m unittest -v test_flow
