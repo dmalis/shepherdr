@@ -253,7 +253,8 @@ def session_note(terminal):
     on = next(r for r in rs if r["key"] == "reactions")["value"] == "on"
     run(["hc", "label", terminal, f"{LABEL}={digest(rs)}"])
     run(["hc", "label", terminal, f"{reactions.LABEL}={'on' if on else 'off'}"])
-    return block(rs) + "\n" + (reactions.GUIDE if on else reactions.OFF)
+    from .brief_check import ASSISTANT_NOTE  # dmalis/shepherdr#275, #442: briefs that work as written
+    return block(rs) + "\n" + ASSISTANT_NOTE + "\n" + (reactions.GUIDE if on else reactions.OFF)
 
 
 def cmd_session_note(args):

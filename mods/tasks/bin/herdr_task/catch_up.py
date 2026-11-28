@@ -28,3 +28,13 @@ def review_words(ht, base, rounds, worktree):
     text += (f" Wait on your reviewer with `{ht} wait-for <its name> --timeout 600`, not a bare `hc wait`: that can end "
              "while it is still starting (turn 0).")
     return text
+
+
+def research_words(ht, ref, folder):
+    """dmalis/shepherdr "Briefs that work as written" (#423, #464): a task in the folder itself that commits nothing (a
+    research task) has its artifact reviewed, and its round recorded on it (research_review.py), never on the folder's
+    commit."""
+    return (f" No commit of your own (a research task, its work an artifact): give your reviewer the artifact's files "
+            f"(`herdr-artifact show <its id>` says where they are) in place of a diff, and record the round with `{ht} "
+            f"reviewed {ref} --folder {folder} --proof <its id> --report \"<its findings in a line>\"`: it is recorded on "
+            "that artifact's newest version, never on a commit.")

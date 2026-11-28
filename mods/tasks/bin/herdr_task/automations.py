@@ -376,6 +376,13 @@ def linked_worktree(s, args):
     return lines[1] if os.path.realpath(lines[1]) != os.path.realpath(s.loc["folder"]) else None
 
 
+def auto_brief_words(a):
+    """dmalis/shepherdr#475: a schedule's brief whose runs couldn't hand in as it says is refused (nothing kept); else
+    the heads-up for herdr-task lines this one doesn't have ("" when none)."""
+    from .brief_check import refuse
+    return refuse(a.get("prompt") or "", "This schedule's brief", schedule=True, worktree=a.get("mode") == "worktree")
+
+
 def set_auto_fields(s, a, args, adding=False):
     if getattr(args, "title", None):
         a["title"] = args.title.strip()
@@ -492,11 +499,12 @@ def cmd_auto(args):
         return
     with open_store(args) as s:
         autos = s.data.setdefault("automations", [])
-        msg = ""
+        msg, heads = "", ""
         if sub == "add":
             a = {"id": s.data.get("auto_next", 1), "title": args.title.strip(), "prompt": "", "created": now(), "paused": False,
                  "mode": "worktree" if s.loc["kind"] == "repo" else "here", "runs": []}
             set_auto_fields(s, a, args, adding=True)
+            heads = auto_brief_words(a)
             if not a.get("space"):
                 a["space"] = default_space()
             if not a.get("parent") and os.environ.get("HC_TERMINAL_ID"):
@@ -506,13 +514,18 @@ def cmd_auto(args):
             msg = f"{quoted(a['title'])} added: {trigger_words(a)}."
             if a.get("warning"):
                 msg += f"\nWarning: {a['warning']}"
+            if heads:
+                msg += f"\nHeads-up: {heads}"
         else:
             a = find_auto(s, args.id)
             if sub == "edit":
                 set_auto_fields(s, a, args)
+                heads = auto_brief_words(a) if args.prompt is not None or args.prompt_file or args.here or args.worktree else ""
                 msg = f"{quoted(a['title'])} saved: {trigger_words(a)}."
                 if a.get("warning"):
                     msg += f"\nWarning: {a['warning']}"
+                if heads:
+                    msg += f"\nHeads-up: {heads}"
             elif sub == "pause":
                 a["paused"] = True
                 msg = f"{quoted(a['title'])} paused."
@@ -537,6 +550,8 @@ def cmd_auto(args):
         v = auto_view(s, a)
         if warning:
             v["warning"] = warning
+        if heads:
+            v["brief_heads_up"] = heads
     if sub != "rm":
         ensure_scheduler(quiet=True)
     say(args, {**v, **({"removed": True} if sub == "rm" else {})}, msg)
@@ -574,8 +589,10 @@ def run_rules(s, t):
             f"what you found), run `{ht} ready {ref} --folder {folder} --told \"<the text, as they should read it>\"` (it is "
             "posted in the space's chat and the task is done). If it is a reminder for the person to do something themselves, "
             "say it in your message and end your turn: it waits for them until they mark it as done. If you changed anything "
-            "(files, commits), hand it in like any task with your usual ready and a summary: it is reviewed and merged as "
-            "its Settings say.")
+            # dmalis/shepherdr#380: --told is refused then; the words it would have told go in --details
+            "(files, commits), --nothing and --told are refused: hand it in like any task, with the ready command at the end "
+            "of this brief, its --summary and, for what you would have told, --details: it is reviewed and merged as its "
+            "Settings say.")
 
 
 def fire(s, a, why, brief=None):
