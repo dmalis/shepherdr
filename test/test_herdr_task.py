@@ -8350,6 +8350,100 @@ class DoubleStart(unittest.TestCase):
             self.run_cmd(self.commands.cmd_status, id="1", text="Working", done=None, left=None)
         self.assertIn("isn't being worked on", str(e.exception))
 
+    # dmalis/shepherdr#474 ("Kept status survives a crash"): a kept status line says it was kept, and stays on disk
+    # until the save that puts it on its task
+
+    def kept_files(self):
+        with self.store_mod.Store(self.store_mod.locate(self.folder), write=False) as s:
+            d = self.store_mod.progress_dir(s.path)
+        return sorted(os.listdir(d)) if os.path.isdir(d) else []
+
+    def working(self, title="Kept"):
+        self.add(title)
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            s.find(1)["state"] = "running"
+            s.dirty = True
+
+    def keep(self, text):
+        """A status said while the list is held: kept for its next holder."""
+        import fcntl
+        import time
+        from unittest import mock
+        held = self.hold_list()
+        time.sleep(0.002)  # a later `set` than the last line's
+        with mock.patch.object(self.commands, "STATUS_WAIT", 0.2):
+            r = self.run_cmd(self.commands.cmd_status, id="1", text=text, done=50, left="5m")
+        fcntl.flock(held, fcntl.LOCK_UN)
+        self.assertTrue(r["queued"])
+
+    def crash_holder(self):
+        """A holder that dies between claiming the kept lines and saving the list (its process gone, as in a crash)."""
+        from unittest import mock
+        pid = os.fork()
+        if pid == 0:
+            try:
+                with mock.patch.object(self.store_mod.os, "replace", lambda *a: os._exit(9)):
+                    with self.store_mod.Store(self.store_mod.locate(self.folder)):
+                        pass
+            finally:
+                os._exit(1)
+        _, status = os.waitpid(pid, 0)
+        self.assertEqual(os.waitstatus_to_exitcode(status), 9, "the holder died inside its save")
+
+    def test_a_busy_list_says_the_status_was_kept(self):
+        """The note reads as kept, never as a refusal, so a worker never runs it again by hand; the command succeeds."""
+        from unittest import mock
+        self.working()
+        self.hold_list()
+        out = self.io.StringIO()
+        with mock.patch.object(self.commands, "STATUS_WAIT", 0.2), self.redirect(out):
+            self.commands.cmd_status(self.argparse.Namespace(folder=self.folder, json=False, id="1", text="Fixing it",
+                                                             done=40, left="10m"))
+        said = out.getvalue()
+        self.assertIn('"Kept": Fixing it · 40% · ~10m left. Kept: it shows on the task once the task list is free, '
+                      "within a minute. Nothing to rerun.", said)
+        self.assertNotIn("busy", said)
+        self.assertEqual(len(self.kept_files()), 1)
+
+    def test_a_crash_before_the_save_keeps_the_line_and_the_next_holder_puts_it_on_once(self):
+        self.working()
+        self.keep("Writing the fix")
+        self.crash_holder()
+        # claimed, not lost: its .taking file is still there, and the list never got it
+        [left] = self.kept_files()
+        self.assertTrue(left.endswith(".taking"), left)
+        self.assertNotIn("progress", self.task(1))
+        # the next holder (the scheduler's next pass, any command) takes it again
+        with self.store_mod.Store(self.store_mod.locate(self.folder)):
+            pass
+        self.assertEqual((self.task(1)["progress"]["text"], self.task(1)["progress"]["done"]), ("Writing the fix", 50))
+        self.assertEqual(self.kept_files(), [])
+        # once: a newer status said directly isn't replaced by it later
+        self.run_cmd(self.commands.cmd_status, id="1", text="Running the tests", done=80, left="2m")
+        with self.store_mod.Store(self.store_mod.locate(self.folder)):
+            pass
+        self.assertEqual(self.task(1)["progress"]["text"], "Running the tests")
+
+    def test_a_newer_kept_line_wins_over_a_leftover_one(self):
+        self.working()
+        self.keep("Reading the code")
+        self.crash_holder()
+        self.keep("Writing the fix")
+        self.assertEqual(len(self.kept_files()), 2)  # the leftover and the newer one
+        with self.store_mod.Store(self.store_mod.locate(self.folder)):
+            pass
+        self.assertEqual(self.task(1)["progress"]["text"], "Writing the fix")
+        self.assertEqual(self.kept_files(), [])
+
+    def test_a_status_said_directly_wins_over_an_older_leftover(self):
+        self.working()
+        self.keep("Reading the code")
+        self.crash_holder()
+        # the direct status's own save is the next holder: the leftover is older, so it's let go, not shown
+        self.run_cmd(self.commands.cmd_status, id="1", text="Running the tests", done=80, left="2m")
+        self.assertEqual(self.task(1)["progress"]["text"], "Running the tests")
+        self.assertEqual(self.kept_files(), [])
+
     def test_the_scheduler_asks_github_with_the_list_free(self):
         """#1490: the scheduler held the list across a few gh calls per Ready task (seconds each on a busy machine),
         and agents' status lines gave up behind it. GitHub is asked first with the list let go: a status said

@@ -43,7 +43,7 @@ flips.
 |---|---|---|
 | The reviewer wording | None: prompt and notice text only | The old words come back |
 | The trust card naming who asks | None: the card's title only. Its id, count, alerts and link are unchanged | The old title comes back. Open cards keep their id, so nothing alerts again |
-| `status` under a busy task list | The kept status file, in today's format | Unchanged format. The old order (remove, then save) comes back with its crash gap |
+| `status` under a busy task list | The kept status file, in today's format; a claimed one (`.taking`) left by a crash | Unchanged format. The old order (remove, then save) and the old "busy" note come back, with the crash gap. A leftover `.taking` file is ignored, never applied |
 | The stall view | In-memory cached snapshots only | Nothing to clean up. Its plugin id `stalls` in `plugins_off` is ignored |
 | The flow check | None: a test (`test/test_flow.py`, `test/flow/`) and CI's `flow` job | The test and the job are gone; take `flow` out of `check`'s needs |
 | A red case (step 4) | Its fresh record, listed in its own PR | Its PR says what to remove. Its card is gone; the existing card it reused stays |

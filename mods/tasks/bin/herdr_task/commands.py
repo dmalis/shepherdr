@@ -1331,7 +1331,8 @@ def cmd_status(args):
         queued = True
     note = f" Cut to {LINE_MAX} characters: \"{shown}\". Keep it shorter next time." if shown != text else ""
     if queued:
-        note += " The task list is busy right now: it shows once it's free, within a minute."
+        # dmalis/shepherdr#474: said as kept, never as busy, so it is never run again by hand
+        note += " Kept: it shows on the task once the task list is free, within a minute. Nothing to rerun."
     # Every status gives the time left, a rough guess beats none (SHEP-13): one without it asks for it.
     if left is None:
         note += " Add --left with your best guess of the time left (like 20m) to every status."

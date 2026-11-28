@@ -85,7 +85,8 @@ pull request needs.
 
 ### The flow check
 
-`test/test_flow.py` runs one task's whole path (add, start, a round, status, one review round, ready, the checks
+`test/test_flow.py` runs one task's whole path (add, start, a round, status, a status kept while the task list is
+busy and the next round putting it on, one review round, ready, the checks
 passing, the Assistant told, the person's Accept merging it) through herdr-task and the real service, on main and on
 the branch, and fails where they differ. Each run has its own scratch store, settings file, data folder, git repo and
 remote, a fake `hc` (`test/flow/hc`, which also answers the service's `hc connect` link) and a fake `gh`

@@ -331,6 +331,7 @@ class Store:
         self.dirty = self.read_only = False
         self.read_as = None   # the list as read or saved last (save() writes when it differs)
         self.wait = wait  # seconds a change waits for the lock before it gives up (None: as long as it takes)
+        self.taken = []  # kept status lines claimed (take_progress()), removed once a save has applied them
 
     def __enter__(self):
         try:
@@ -478,31 +479,37 @@ class Store:
 
     def take_progress(self):
         """#1490: the status lines queued while the list was busy (queue_progress()), on their tasks: a newer one
-        than its task shows wins. Each file is claimed by a rename first, so one queued meanwhile waits for the next."""
+        than its task shows wins. Each file is claimed by a rename first, so one queued meanwhile waits for the next.
+        dmalis/shepherdr#474: a claimed file stays until the save that applies it (save() removes self.taken), so a
+        crash before it loses nothing: a `.taking` file seen here is a holder's that has gone (only the list's lock
+        holder claims), and is taken again, once."""
         d = progress_dir(self.path)
         try:
-            names = os.listdir(d)
+            names = sorted(os.listdir(d))
         except OSError:
             return False
         by_id = {t.get("id"): t for t in self.data.get("tasks") or [] if isinstance(t, dict)}
         changed = False
         for n in names:
-            if not n.endswith(".json"):
+            if n.endswith(".taking"):
+                mine = os.path.join(d, n)
+            elif n.endswith(".json"):
+                # its own name (a leftover from a gone holder with this pid is never written over)
+                mine = os.path.join(d, f".{n}.{os.getpid()}.{time.time_ns()}.taking")
+                try:
+                    os.rename(os.path.join(d, n), mine)
+                except OSError:
+                    continue
+            else:
                 continue
-            mine = os.path.join(d, f".{n}.{os.getpid()}.taking")
-            try:
-                os.rename(os.path.join(d, n), mine)
-            except OSError:
+            if mine in self.taken:
                 continue
+            self.taken.append(mine)
             try:
                 with open(mine) as f:
                     q = json.load(f)
             except (OSError, ValueError):
                 q = None
-            try:
-                os.remove(mine)
-            except OSError:
-                pass
             t = by_id.get(q.get("id")) if isinstance(q, dict) else None
             p = q.get("progress") if t else None
             if isinstance(p, dict) and t.get("state") in ("running", "ready") and \
@@ -519,12 +526,25 @@ class Store:
         if self.lock and self.take_progress():
             self.dirty = True
         text = self.text()
-        if self.dirty or text != self.read_as:
+        wrote = self.dirty or text != self.read_as
+        if wrote:
             tmp = f"{self.path}.{os.getpid()}.tmp"
             with open(tmp, "w") as f:
                 f.write(text + "\n")
+                if self.taken:
+                    # dmalis/shepherdr#474: on disk before the kept lines it applies are let go
+                    f.flush()
+                    os.fsync(f.fileno())
             os.replace(tmp, self.path)
             self.dirty, self.read_as = False, text
+        # dmalis/shepherdr#474: only now, with the list that holds them saved (or already holding something newer)
+        for mine in self.taken:
+            try:
+                os.remove(mine)
+            except OSError:
+                pass
+        self.taken = []
+        if wrote:
             # personal analytics (analytics.py): what changed, as ids and timings, on this machine only
             if self.before is not None:
                 analytics.saved(self.before, self.data)
