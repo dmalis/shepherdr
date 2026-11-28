@@ -14,8 +14,12 @@
 .row.tk>.tring::after{content:"";position:absolute;inset:-12px -4px -12px -12px}
 
 /* an open task's header: its ring is a button (HeadRing), no bigger than the ring was, with a 44px tall target */
-.hline>.hring{position:relative;flex:none;display:inline-flex;padding:0;border:0;border-radius:4px;background:none;color:inherit;font:inherit;cursor:pointer}
-.hline>.hring::after{content:"";position:absolute;inset:-15px -6px}
+.hline>.hring{position:relative;z-index:1;flex:none;display:inline-flex;padding:0;border:0;border-radius:4px;background:none;color:inherit;font:inherit;cursor:pointer}
+/* its line no longer cuts the pad off, and the pad (ds.css gives every button one on a touch screen, centred: here it
+   would cover the back button) stops at the ring's left, by the back button, and at the header's bottom (what
+   scrolls under it), so it grows over the title's plain words above and its own status word to the right */
+.t2:has(>.hline>.hring){overflow:visible}
+.hline>.hring::before{content:"";position:absolute;inset:-22px -31px -8px 0;width:auto;height:auto;transform:none}
 .hline>.hring>.tring{width:14px}.hline>.hring>.tring>.i{width:14px;height:14px}
 
 /* its popover (marks.tsx): a menu with only its top line, the mark's words, read in the text's own colour and only as
