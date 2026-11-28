@@ -199,6 +199,9 @@ export const TRUST = {
     if (!who.role || who.role === "worker") return `${task} asks to trust this folder`;
     return `A ${String(who.role).toLowerCase()} of ${task} asks to trust this folder`;
   },
+  // the same on its task's own row, which already names the task: a helper by its role, its task's agent (or unsure)
+  // the plain title
+  rowFor: (who) => (who?.task && who.role && who.role !== "worker" ? `A ${String(who.role).toLowerCase()} asks to trust this folder` : TRUST.title),
   waits: (cli, folder) => `${cli} won't start${folder ? ` in ${folder}` : " here"} until you trust this folder.`,
   allows: "Trusting it lets the folder's project settings and hooks run.",
   yes: "Trust this folder and start",

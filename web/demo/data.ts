@@ -181,7 +181,7 @@ export const tasks: Task[] = [
   // SHEP-321: a task just started (no % yet: the turning ring) and one stopped by an error part way
   task('SHOP-18', 'Product page copy', P.shop, 'work', { started: NOW - 2 * min, report: { msg: 'Reading the product pages' } }),
   // #1441: its agent stopped at Claude Code's folder-trust screen
-  task('BLOG-12', 'Add an RSS feed', P.blog, 'need', { needsAt: NOW - 3 * min, report: { msg: 'A reviewer of Add an RSS feed asks to trust this folder', paused: true } }),
+  task('BLOG-12', 'Add an RSS feed', P.blog, 'need', { needsAt: NOW - 3 * min, report: { msg: 'A reviewer asks to trust this folder', paused: true } }),
   task('BLOG-11', 'Newsletter signup form', P.blog, 'need', { needsAt: NOW - 12 * min, stopped: { by: 'error', why: 'its session ended' }, report: { msg: 'Adding the form', progress: 45, paused: true } }),
   // fork Needs you 5/6: one the person stopped: Paused, no one's, under Working
   task('BLOG-15', 'Tag pages', P.blog, 'need', { needsAt: NOW - 30 * min, stopped: { by: 'you' }, report: { msg: 'Listing the tags', progress: 30, paused: true } }),

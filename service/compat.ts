@@ -582,7 +582,7 @@ export class Compat {
       needs.push({ id: a.id, chat: key, place, ...(task ? { task } : {}), at: a.at, secret: this.secretAsk(a) });
     }
 
-    const startup = new Map<string, Need & { question: Question }>();
+    const startup = new Map<string, Need & { question: Question }>(), rowSub = new Map<string, string>();
     // dmalis/shepherdr#45: a task whose agent waits on a hook ask (a permission, a guard's confirmation, a Codex
     // approval) is held under Needs you as a start screen is, whatever its agent's own status says yet; and one whose
     // ask was just answered says so on its row
@@ -596,6 +596,8 @@ export class Compat {
       const need = { id: card.id, chat: w.chat, place, ...(w.task ? { task: w.task } : {}), at: card.opened, question };
       needs.push(need);
       if (w.task) startup.set(w.task, need);
+      // never-stalls 2(b): its task's own row names only the role (the row already names the task)
+      if (w.task && question.trust) rowSub.set(w.task, TRUST.rowFor(this.trustAsker(card.addr)));
     }
 
     for (const card of this.loginWatch()?.needs() ?? []) {
@@ -612,7 +614,7 @@ export class Compat {
       if (!need || task.archived || !["working", "ready", "needs"].includes(task.state ?? "")) continue;
       task.state = "needs";
       task.status = SECTION.needs;
-      task.sub = need.question.title;
+      task.sub = (need.question.trust && rowSub.get(task.id)) || need.question.title;
       task.needsAt = need.at;
       delete task.left;
       if (task.report) task.report = { msg: task.sub, progress: task.report.progress, paused: true };

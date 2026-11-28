@@ -33,12 +33,16 @@ test("the words: a task's agent by its task's title, a helper by its role and ta
   expect(TRUST.titleFor(null)).toBe(TRUST.title);
   expect(TRUST.titleFor({ role: "reviewer", task: " " })).toBe(TRUST.title);
   expect(TRUST.title).toBe("Trust this folder?");
+  expect(TRUST.rowFor({ role: "reviewer", task: "Fix login" })).toBe("A reviewer asks to trust this folder");
+  expect(TRUST.rowFor({ role: "worker", task: "Fix login" })).toBe(TRUST.title);
+  expect(TRUST.rowFor(null)).toBe(TRUST.title);
 });
 
 test("its worker's own labels name the task", () => {
   const snap = snapOf([worker()], [card("t7")]);
   expect(titles(snap)).toEqual(["Fix login asks to trust this folder"]);
-  expect(snap.tasks[0].sub).toBe("Fix login asks to trust this folder");
+  // its own row already names the task: the plain words there, as before
+  expect(snap.tasks[0].sub).toBe("Trust this folder?");
 });
 
 test("a reviewer, the worker's child, is named by its own reviewer label, and its link opens its own terminal", () => {
@@ -46,6 +50,8 @@ test("a reviewer, the worker's child, is named by its own reviewer label, and it
   expect(snap.needs).toHaveLength(1);
   expect(snap.needs[0]).toMatchObject({ id: "scr-t9-1", chat: "SHOP-1/worker", task: "SHOP-1" });
   expect(snap.needs[0].question).toMatchObject({ title: "A reviewer of Fix login asks to trust this folder", terminalChat: "t:t9" });
+  // the task's own row names only the role
+  expect(snap.tasks[0]).toMatchObject({ status: "need", sub: "A reviewer asks to trust this folder" });
 });
 
 test("a worker and its reviewer both asking: two cards, each named by its own terminal", () => {
