@@ -159,4 +159,18 @@ Herdr's news to an Assistant: `waiting` for an inferred wait (with its reason an
 
 ## The engine's stops (fork/specs/never-stalls.md)
 
-With the engine switch at `next` (`everywhere.engine`; fork/REVERT.md goes back), stops beyond a task's own waits are a second source beside the wait record: L1's stop record (`task["stops"]`, `.engine/stops.json`), with its own ids, projected as `stop:<id>` actions by the same owner rules above (quiet while Shepherdr owns it, red when the person owns it and its deadline passed). The wait record, its kinds, ids, generations and hand-up stay exactly as built in 6a and 6b, and a wait, prompt, hand-up or review action for the same task always wins over a stop. Under `classic` nothing here changes.
+Under `classic` nothing here changes. With the engine switch at `next` (`everywhere.engine`; fork/REVERT.md goes
+back), stops beyond a task's own waits are a second source beside the wait record:
+
+- **Where they live.** L1's stop record is `.engine/stops.json` in each task store. The engine never writes the task
+  lists.
+- **Their ids.** They are projected as `stop:<source core>:<cause>` actions, by the same owner rules above: quiet
+  while Shepherdr owns it, red when the person owns it and its deadline passed.
+- **Unchanged.** The wait record, its kinds, ids, generations and hand-up stay exactly as built in 6a and 6b.
+- **Precedence is by cause, not by source.**
+  - When an engine step owns a cause (`.engine/owns.json`, pinned to ready's hand-in attempt), classic's wait for
+    that same cause is projected quiet. The ledger and alerts read the same ownership generation, so one cause never
+    gives a `wait:` and a `stop:` at once.
+  - For every other cause, a wait, prompt, hand-up or review action for the same task wins over a stop.
+- **A plain ask** (`chat:`, above) stays unpushed unless the person turns on the engine's opt-in setting. When a
+  formal prompt or hand-up covers the same decision, the formal one wins.
