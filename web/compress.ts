@@ -14,6 +14,11 @@ const TEXT = /\.(js|mjs|css|html|svg|json|txt|xml|wasm|map)$/
 // under this, or saving under a tenth, a copy isn't worth a second file
 const MIN = 1024, GAIN = 0.9
 
+/** brotli at its strongest, for text: what the build writes, and what the first screen's check counts (first-screen.ts) */
+export const brotliOpts = (raw: Buffer) => ({ params: { [constants.BROTLI_PARAM_QUALITY]: constants.BROTLI_MAX_QUALITY, [constants.BROTLI_PARAM_SIZE_HINT]: raw.length, [constants.BROTLI_PARAM_MODE]: constants.BROTLI_MODE_TEXT } })
+/** a compressed copy is written only for a file big enough, that it shrinks by more than a tenth; else the file is sent as it is */
+export const worthIt = (raw: number, packed: number) => raw >= MIN && packed < raw * GAIN
+
 export async function compressDir(dir: string): Promise<string[]> {
   let names: string[]
   try { names = readdirSync(dir) } catch { return [] }
@@ -23,12 +28,9 @@ export async function compressDir(dir: string): Promise<string[]> {
     if (!statSync(p).isFile()) return
     const raw = readFileSync(p)
     if (raw.length < MIN) return
-    const [b, g] = await Promise.all([
-      br(raw, { params: { [constants.BROTLI_PARAM_QUALITY]: constants.BROTLI_MAX_QUALITY, [constants.BROTLI_PARAM_SIZE_HINT]: raw.length, [constants.BROTLI_PARAM_MODE]: constants.BROTLI_MODE_TEXT } }),
-      gz(raw, { level: 9 }),
-    ])
-    if (b.length < raw.length * GAIN) { writeFileSync(p + '.br', b); wrote.push(n + '.br') }
-    if (g.length < raw.length * GAIN) { writeFileSync(p + '.gz', g); wrote.push(n + '.gz') }
+    const [b, g] = await Promise.all([br(raw, brotliOpts(raw)), gz(raw, { level: 9 })])
+    if (worthIt(raw.length, b.length)) { writeFileSync(p + '.br', b); wrote.push(n + '.br') }
+    if (worthIt(raw.length, g.length)) { writeFileSync(p + '.gz', g); wrote.push(n + '.gz') }
   }))
   return wrote.sort()
 }

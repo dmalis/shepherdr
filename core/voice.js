@@ -157,7 +157,7 @@ export const TTS_MODEL = "eleven_v4_turbo";
 // 0.60-0.85 keeps delivery consistent), the same voice says every turn in every language.
 export const VOICE_ID = "cjVigY5qzO86Huf0OWal";
 export const TTS = { model_id: TTS_MODEL, voice_id: VOICE_ID, expressive_mode: false, stability: 0.75, similarity_boost: 0.75, speed: 1, agent_output_audio_format: "pcm_16000" };
-export const LANGUAGES = ("zh es hi pt pt-br fr de ja ar ko id it nl tr pl ru sv tl fil ms ro uk el cs da fi bg hr sk ta vi no hu af hy " +
+export const LANGUAGES = /* @__PURE__ */ ("zh es hi pt pt-br fr de ja ar ko id it nl tr pl ru sv tl fil ms ro uk el cs da fi bg hr sk ta vi no hu af hy " +
   "as ast az be bn bs ca yue et gl ka gu ha he is ga jv kn kk ky lv lt lb mk ml mt mi mr my mn ne oc or ps fa pa " +
   "sr sd sl so sw tg te th ur uz yo cy am lo lg sn ckb wo zu").trim().split(" ");
 
@@ -205,7 +205,7 @@ export function specTag(spec = agentSpec()) {
   for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
   return h.toString(16).padStart(8, "0");
 }
-export const SPEC = specTag();
+export const SPEC = /* @__PURE__ */ specTag();
 
 /**
  * The voice agent's id, up to this spec: the one kept here for this key (tag), else the one the machine that keeps the
@@ -346,8 +346,8 @@ export function hangUpGuard() {
     may: () => spoke && asked && toolsSince === 0,
   };
 }
-export const HUNG_UP = JSON.stringify({ ok: true, result: "The call ends once you've said Bye." });
-export const REFUSED = JSON.stringify({ ok: false, result: "Not ended: the person didn't just say yes to ending the call. Never end it on your own. If they asked to end it, ask exactly \"Are you sure you want to end the call?\" and use hang_up only after their yes; else carry on, say nothing about it." });
+export const HUNG_UP = /* @__PURE__ */ JSON.stringify({ ok: true, result: "The call ends once you've said Bye." });
+export const REFUSED = /* @__PURE__ */ JSON.stringify({ ok: false, result: "Not ended: the person didn't just say yes to ending the call. Never end it on your own. If they asked to end it, ask exactly \"Are you sure you want to end the call?\" and use hang_up only after their yes; else carry on, say nothing about it." });
 
 /** Why the voice agent's socket closed, in a few plain words for "Call ended: ..." (null: the agent hung up after the
  *  person's yes, nothing to say). ElevenLabs closes with 1000 at its limits and says which in the reason. */
