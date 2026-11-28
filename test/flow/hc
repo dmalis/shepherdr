@@ -3,14 +3,15 @@
 service speaks to (service/hc/client.ts). Nothing real runs: no terminal, no agent. Every call is logged.
 
 Its folder is FLOW_HC_DIR:
-- state.json: the terminals, {"next": n, "terminals": {address: record}}; a test adds the Assistant there first;
+- state.json: the terminals, {"next": n, "terminals": {address: record}}; a test adds the Assistant there first (and a
+  reviewer on its own menu later: a record's "screen" is what `hc read` shows of it);
 - calls.jsonl: every call's arguments;
 - sends.jsonl: every message an agent would receive ({"to": address, "text": ...}, from `hc send`, and an agent's
   first message, its argv, from `hc run`).
 
 `connect` answers hello, rpc.discover, events.subscribe (the terminals now, then the whole list again whenever
 state.json changes), machine.list (no other machine), machine.exec (here, as a plain program), doc.get and doc.set
-(kept in docs.json), server.status, terminal.get and terminal.list. Anything else is an error, so a new call shows."""
+(kept in docs.json), server.status, terminal.get, terminal.list and terminal.read (a "screen"). Anything else is an error, so a new call shows."""
 import base64, fcntl, json, os, select, struct, subprocess, sys, time
 
 D = os.environ.get("FLOW_HC_DIR") or os.path.dirname(os.path.abspath(__file__))
@@ -120,9 +121,22 @@ def cli(args):
     if a[:2] == ["machine", "ls"]:
         return out({"machines": []})
     if cmd == ["read"]:
-        return print("")
+        # a terminal's visible screen: its record's "screen" (a test sets it), else nothing; by address or name
+        want = a[1] if len(a) > 1 else ""
+        terms = read_state()["terminals"]
+        t = terms.get(want) or next((x for x in terms.values() if x.get("name") == want), None)
+        text = (t or {}).get("screen") or ""
+        return out({"text": text}) if "--json" in args else print(text)
     if cmd == ["connect"]:
         return connect()
+    if cmd == ["wait"]:
+        # a terminal the test made (by address or name): its turn ended where it is, as hc wait says it; else nothing
+        want = a[1] if len(a) > 1 else ""
+        terms = read_state()["terminals"]
+        t = terms.get(want) or next((x for x in terms.values() if x.get("name") == want), None)
+        if t and t.get("screen") is not None:
+            return out({"ended": True, "reason": "status", "status": (t.get("status") or {}).get("state"), "turn": t.get("turn"),
+                        "terminal": t["address"], "exit_code": None, "signal": None, "children": []})
     # wait, keys, server, label lookups and the rest: an empty answer, logged above
     return out({})
 
@@ -259,6 +273,11 @@ def answer(method, p):
         if not t:
             raise CoreError("not_found", "no such terminal")
         return t
+    if method == "terminal.read":
+        # its visible screen, as `hc read` shows it (never-stalls 4a: Hub.send looks before it types)
+        terms = read_state()["terminals"]
+        t = terms.get(p.get("terminal", "")) or next((x for x in terms.values() if x.get("name") == p.get("terminal")), None)
+        return {"text": (t or {}).get("screen") or ""}
     if method == "machine.list":
         return {"machines": []}
     if method == "server.status":

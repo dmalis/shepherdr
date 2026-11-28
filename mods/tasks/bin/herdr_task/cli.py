@@ -224,6 +224,15 @@ def main():
             return 2
         hold(argv[1], text, "send")
         return 0
+    if argv[:1] == ["_on-menu"] and len(argv) == 2:
+        # never-stalls 4a: whether terminal argv[1] shows its agent's own menu open now (agent_menu.py): exit 0 and its
+        # id, else 1 (also when it can't be read). The guard's `hc send`/`hc keys` and herdr-artifact's note ask it.
+        from .agent_menu import menu_of
+        from .helper_wait import read_screen
+        m = menu_of(read_screen(argv[1]))
+        if m:
+            print(m["id"])
+        return 0 if m else 1
     if argv[:1] == ["_job"]:
         # an action here that was still running (link.PENDING, machine ""): its result, waiting again
         r = link.local_follow(argv[1] if len(argv) > 1 else "", argv, time.monotonic() + link.wait_s(), started=False)

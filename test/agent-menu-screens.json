@@ -1,0 +1,148 @@
+{
+  "_": "Screens for an agent's own menu (core/screens.js agentMenuOf, herdr_task/agent_menu.py menu_of): Codex 0.172's rate-limit model switch (its live footer: 'enter select · esc back'), its words from its own text. Each 'menu' is what both must say: the menu's id, or null. Made-up content.",
+  "screens": [
+    {
+      "why": "a reviewer's findings, then the menu with its cursor on the first choice",
+      "menu": "rate-limit",
+      "text": [
+        "• Findings:",
+        "  - major: the save button is missing on the phone",
+        "",
+        "",
+        "  Approaching rate limits",
+        "  Switch to gpt-6-luna for lower credit usage?",
+        "",
+        "› 1. Switch to gpt-6-luna                      Uses fewer credits for upcoming turns",
+        "  2. Keep current model",
+        "  3. Keep current model (never show again)     Hide future rate limit reminders about switching models",
+        "",
+        "  Press enter to confirm or esc to go back"
+      ]
+    },
+    {
+      "why": "narrow: the descriptions wrap under their choices, the cursor on Keep",
+      "menu": "rate-limit",
+      "text": [
+        "  Approaching rate limits",
+        "  Switch to gpt-6-luna for lower",
+        "  credit usage?",
+        "",
+        "  1. Switch to gpt-6-luna",
+        "     Uses fewer credits for upcoming",
+        "     turns",
+        "› 2. Keep current model",
+        "  3. Keep current model (never show",
+        "     again)",
+        "",
+        "  Press enter to confirm or esc to go",
+        "  back"
+      ]
+    },
+    {
+      "why": "as Codex drew it live, its own footer",
+      "menu": "rate-limit",
+      "text": [
+        "• Findings:",
+        "  - major: the save button is missing on the phone",
+        "",
+        "  Worked for 5m 7s",
+        "",
+        "",
+        "  Approaching rate limits",
+        "  Switch to gpt-6-luna for lower credit usage?",
+        "",
+        "",
+        "› 1. Switch to gpt-6-luna                   Fast and affordable model for easier tasks.",
+        "  2. Keep current model",
+        "  3. Keep current model (never show again)  Hide future rate limit reminders about switching models",
+        "",
+        "  enter select · esc back"
+      ]
+    },
+    {
+      "why": "findings that quote the whole menu, footer and all, with no cursor on a choice and nothing after",
+      "menu": null,
+      "text": [
+        "• Findings: the menu it showed was",
+        "",
+        "    Approaching rate limits",
+        "    Switch to gpt-6-luna for lower credit usage?",
+        "",
+        "    1. Switch to gpt-6-luna",
+        "    2. Keep current model",
+        "    3. Keep current model (never show again)",
+        "",
+        "    enter select · esc back"
+      ]
+    },
+    {
+      "why": "an agent's own words about the menu, no menu on screen",
+      "menu": null,
+      "text": [
+        "• Codex showed Approaching rate limits earlier; I chose Keep current model.",
+        "",
+        "› Write tests for @filename",
+        "",
+        "  gpt-6.2-sol high · 80% context left"
+      ]
+    },
+    {
+      "why": "the heading alone, the menu gone (answered)",
+      "menu": null,
+      "text": [
+        "  Approaching rate limits",
+        "",
+        "• Keeping the current model.",
+        "",
+        "› ",
+        ""
+      ]
+    },
+    {
+      "why": "findings that quote the whole menu, its prompt back after them",
+      "menu": null,
+      "text": [
+        "• Codex's screen read:",
+        "    Approaching rate limits",
+        "    1. Switch to gpt-6-luna",
+        "    2. Keep current model",
+        "    Press enter to confirm or esc to go back",
+        "",
+        "› ",
+        "",
+        "  gpt-6.2-sol high · 80% context left"
+      ]
+    },
+    {
+      "why": "findings that quote the menu with nothing after them",
+      "menu": null,
+      "text": [
+        "• Findings: the menu reads Approaching rate limits, 2. Keep current model,",
+        "  Press enter to confirm or esc to go back.",
+        "  - minor: the label wraps"
+      ]
+    },
+    {
+      "why": "inside a box: its sides are no text",
+      "menu": "rate-limit",
+      "text": [
+        "│ Approaching rate limits                     │",
+        "│ › 1. Switch to gpt-6-luna                   │",
+        "│   2. Keep current model                     │",
+        "│ Press enter to confirm or esc to go back    │"
+      ]
+    },
+    {
+      "why": "another menu: the trust screen",
+      "menu": null,
+      "text": [
+        "  Trust this folder?",
+        "",
+        "› 1. Trust and continue",
+        "  2. Quit",
+        "",
+        "  Press enter to continue"
+      ]
+    }
+  ]
+}

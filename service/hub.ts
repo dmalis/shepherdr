@@ -4,6 +4,9 @@ import { SESSION } from "./session.ts";
 import { CoreClient } from "./hc/client.ts";
 import type { CoreNotification, CoreTerminal } from "./hc/protocol.ts";
 import { inFront, NOT_TYPED, restRecord, atRest } from "../core/send.js";
+import { agentMenuOf } from "../core/screens.js";
+
+const MENU_OPEN = "It waits on its own menu: answer that in its terminal first.";
 
 type Listener = (e: { type: string; terminal?: string; data?: any } | { type: "reset" }) => void;
 
@@ -47,9 +50,20 @@ export class Hub {
     // SHEP-324: never into a terminal whose agent isn't in front (a plain shell would run the words), checked last thing
     const f = await this.front(terminal);
     if (f && f !== "agent") return fail("no_agent", NOT_TYPED[f]);
+    // never-stalls 4a: never into an agent's own menu open on its screen (Codex's rate-limit switch): the send's Enter
+    // would answer it, and only the person does. Read afresh, last thing, so a send before its card shows can't either;
+    // refused as its own dialog ("blocked"), so a page's message waits for the answer as it does for a question.
+    if (await this.onMenu(terminal)) return fail("blocked", MENU_OPEN);
     // it waits for a person to pause typing there (~3 s), so longer than a plain call
     try { return { code: 0, stdout: JSON.stringify(await this.call("terminal.send", { terminal, text, ...(force ? { force } : {}) }, 120_000)), stderr: "" }; }
     catch (e: any) { return fail(e?.kind ?? null, e?.message ?? String(e)); }
+  }
+
+  /** never-stalls 4a: whether its screen shows its agent's own menu open now (core/screens.js agentMenuOf); false when
+   *  it can't be read (as before). */
+  async onMenu(terminal: string): Promise<boolean> {
+    const r = await this.call<{ text?: string }>("terminal.read", { terminal, lines: 0 }, 5000).catch(() => null);
+    return !!(r?.text && agentMenuOf(r.text));
   }
 
   /** What is in front of a terminal now (core/send.js inFront()), asked of herdr-core afresh: the live list's

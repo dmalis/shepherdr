@@ -134,6 +134,41 @@ class Refuses(Stand):
                 self.assertEqual(self.call(line).returncode, 0, line)
         self.assertEqual(len([x for x in self.ran() if " get " not in x]), 7)
 
+    def test_never_into_an_agents_own_menu(self):
+        """never-stalls 4a (review round 1): the Assistant's nudge or a worker's message (`hc send`) or keys into an
+        agent on its own menu (Codex's rate-limit switch) would answer it with its Enter: refused, even marked as the
+        person's ask. herdr-task (this checkout's, on PATH) reads the screen; words about the menu are no menu."""
+        with open(os.path.join(ROOT, "test", "agent-menu-screens.json")) as f:
+            shots = json.load(f)["screens"]
+        on = next(s for s in shots if s["menu"] == "rate-limit")["text"]
+        quoted = next(s for s in shots if s["menu"] is None)["text"]
+        with open(os.path.join(self.fake, "hc"), "w") as f:
+            f.write(FAKE + 'if [ "$1" = read ]; then case "$2" in\n'
+                    f"  shop-1-review|t5) printf '%s\\n' '{json.dumps({'text': chr(10).join(on)})}' ;;\n"
+                    f"  shop-2|t6) printf '%s\\n' '{json.dumps({'text': chr(10).join(quoted)})}' ;;\n"
+                    '  *) exit 1 ;;\nesac; fi\n')
+        # herdr-task's `_on-menu` (it refuses hc under this test's HOME): the same read and menu_of
+        with open(os.path.join(self.fake, "herdr-task"), "w") as f:
+            f.write('#!/bin/sh\n[ "$1" = _on-menu ] || exit 2\n'
+                    f'hc read "$2" --lines 0 --json 2>/dev/null | PYTHONPATH="{os.path.join(ROOT, "mods", "tasks", "bin")}" '
+                    f'"{sys.executable}" -c \'import json, sys\nfrom herdr_task.agent_menu import menu_of\n'
+                    'try:\n    t = json.load(sys.stdin).get("text")\nexcept ValueError:\n    t = None\n'
+                    "sys.exit(0 if menu_of(t) else 1)'\n")
+        os.chmod(os.path.join(self.fake, "herdr-task"), 0o755)
+        for line in ("hc send shop-1-review 'how is it going?'", "hc send t5 hi", "hc keys shop-1-review down enter",
+                     "HERDR_GUARD_ASKED=1 hc send t5 'Keep current model'"):
+            with self.subTest(line):
+                r = self.call(line, start=guard.assistant_argv)
+                self.assertEqual(r.returncode, 77, r.stderr)
+                self.assertIn("the person's to answer in its terminal", r.stderr)
+        self.assertFalse([x for x in self.ran() if " send " in x or " keys " in x])
+        # words about it, another session's agent, an unreadable screen, another machine: they go as before
+        for line in ("hc send shop-2 hi", "hc send t6 hi", "HC_SESSION=try4a hc send t5 hi", "hc send gone-1 hi",
+                     "hc send t5 --on vm hi", "hc read t5 --lines 400"):
+            with self.subTest(line):
+                self.assertEqual(self.call(line).returncode, 0, line)
+        self.assertEqual(len([x for x in self.ran() if " send " in x]), 5)
+
     def test_nested_guard_and_rc_files_putting_the_real_one_first_again(self):
         # a second launch inside the first (or an rc file prepending the real folder) still finds the real one
         r = self.call(f'PATH="{self.dir}:{self.dir}:$PATH" hc ls')

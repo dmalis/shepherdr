@@ -92,15 +92,26 @@ def base_ref():
     return ref or None
 
 
+with open(os.path.join(ROOT, "test", "agent-menu-screens.json")) as _f:
+    # never-stalls 4a: a reviewer's findings, then Codex's own rate-limit menu open under them (the shared screens)
+    MENU_SCREEN = "\n".join(json.load(_f)["screens"][0]["text"])
+# and once the person answered it in its terminal: its prompt back
+ANSWERED_SCREEN = "• Keeping the current model.\n\n› \n\n  gpt-6.2-sol high · 80% context left"
+REVIEWER = "flow-1-review"
+# the steps on the fake core only: a reviewer the test makes there, its screen what hc read shows
+FAKE_ONLY = ("menu", "menu-answered")
+
+
 class Flow(harness.Throwaway):
     """One run of the path on one tree, in a throwaway Shepherdr of its own (test/harness.py: its store, settings,
     data, folders, session, and the stand-ins for hc, gh and the agents). run() -> its transcript, a record per step."""
 
-    STEPS = ("add", "start", "round", "status", "busy-status", "kept", "reviewed", "ready", "checks", "told-ready", "accept")
+    STEPS = tuple(s for s in ("add", "start", "round", "status", "busy-status", "kept", "menu", "menu-answered", "reviewed",
+                              "ready", "checks", "told-ready", "accept") if not (REAL_CORE and s in FAKE_ONLY))
     # the section each step leads to, as the snapshot's task row says it
     WANT = {"add": "todo", "start": "working", "round": "working", "status": "working", "busy-status": "working",
-            "kept": "working", "reviewed": "working", "ready": "working", "checks": "ready", "told-ready": "ready",
-            "accept": "done"}
+            "kept": "working", "menu": "need", "menu-answered": "working", "reviewed": "working", "ready": "working",
+            "checks": "ready", "told-ready": "ready", "accept": "done"}
     # the status words the task row shows once the step is read
     SAYS = {"status": "Fixing the login", "busy-status": "Fixing the login", "kept": "Checking the fix"}
 
@@ -248,6 +259,15 @@ class Flow(harness.Throwaway):
                 fcntl.flock(self.held, fcntl.LOCK_UN)
                 self.held.close()
                 r = self.ht("tick")
+            elif step == "menu":
+                # never-stalls 4a, the failure it protects: the worker's Codex reviewer ended its turn on its own
+                # rate-limit menu, and the worker waits for it
+                self.reviewer(MENU_SCREEN)
+                r = self.ht("wait-for", REVIEWER, "--timeout", "5", cwd=worktree(), terminal=self.worker())
+            elif step == "menu-answered":
+                # the person answered it in its terminal: its prompt is back, and nothing else happens
+                self.reviewer(ANSWERED_SCREEN)
+                r = {"code": 0, "out": "", "err": ""}
             elif step == "reviewed":
                 with open(os.path.join(worktree(), "login.txt"), "w") as f:
                     f.write("login: fixed\n")
@@ -291,7 +311,8 @@ class Flow(harness.Throwaway):
                 self.records[step] = json.loads(json.dumps(r["record"]))  # as kept, before normal()
             # a real core: the stand-in's own mark that it is what started (never an installed CLI)
             started = {"agent": self.started()} if REAL_CORE and step == "start" else {}
-            out.append({"step": step, **r, "sends": self.sends(), **started, **self.github(), **self.settled(step)})
+            touched = {"touched": self.touched()} if step in FAKE_ONLY else {}
+            out.append({"step": step, **r, "sends": self.sends(), **started, **touched, **self.github(), **self.settled(step)})
         return out
 
     def agent_up(self):
@@ -327,6 +348,34 @@ class Flow(harness.Throwaway):
                         json.dump(d, f)
                     os.replace(path + ".flow", path)
                     return
+
+    def reviewer(self, screen):
+        """The worker's Codex reviewer on the fake core (a child, labelled as herdr-task starts one), its turn ended and
+        this its screen: made on the first call, its screen changed after."""
+        with open(os.path.join(self.hcdir, "state.json.lock"), "a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            with open(os.path.join(self.hcdir, "state.json")) as f:
+                s = json.load(f)
+            worker = s["terminals"][self.worker()]
+            t = s["terminals"].setdefault("r1", {
+                "address": "r1", "name": REVIEWER, "state": "live", "status": {"state": "idle", "app": "codex"}, "turn": 1,
+                "status_ms": 0, "created_ms": 0, "cols": 80, "rows": 24, "cwd": worker.get("cwd", ""), "argv": ["codex"],
+                "agent": "codex", "parent": worker["address"],
+                "labels": {"herdr.role": "reviewer", "herdr.task": worker["labels"].get("herdr.task", ""), "herdr.agent": "codex"}})
+            t["screen"] = screen
+            with open(os.path.join(self.hcdir, "state.json.tmp"), "w") as f:
+                json.dump(s, f, indent=1, sort_keys=True)
+            os.replace(os.path.join(self.hcdir, "state.json.tmp"), os.path.join(self.hcdir, "state.json"))
+
+    def touched(self):
+        """Every call that named the reviewer other than a look (get, read, wait, ls; the link's own terminal.get and
+        .list): a key, a send, an interrupt or a kill would show, from herdr-task's CLI or the service's link."""
+        with open(os.path.join(self.hcdir, "calls.jsonl")) as f:
+            calls = [json.loads(x) for x in f if x.strip()]
+        looks = ("get", "read", "wait", "ls", "connect", "connect-done", "terminal.get", "terminal.list", "terminal.read", "events.subscribe", "hello",
+                 "rpc.discover", "machine.list", "machine.exec", "server.status", "doc.get", "doc.set")
+        names = lambda c: any(x in ("r1", REVIEWER) for x in re.findall(r'[\w.-]+', json.dumps(c[1:])))  # noqa: E731
+        return [c for c in calls if isinstance(c, list) and c and (c[1] if c[0] == "connect" and len(c) > 1 else c[0]) not in looks and names(c)]
 
     def started(self):
         until = time.time() + 15
@@ -695,7 +744,7 @@ class FlowCheck(unittest.TestCase):
         self.assertEqual(self.row("checks")["state"], "ready")
         self.assertEqual([(a["kind"], a["owner"], a["task"], a["what"]) for a in e["actions"]["actions"]],
                          [("review", "you", "FLOW-1", "Ready for review")])
-        self.assertEqual([(a["topic"], a["title"], a["body"]) for a in e["alerts"]["inbox"]],
+        self.assertEqual([(a["topic"], a["title"], a["body"]) for a in e["alerts"]["inbox"] if a.get("topic") == "ready"],
                          [("ready", "Task · Fix the login · Ready for review", "The login page says fixed")])
 
     def test_the_assistant_is_told_it_is_ready(self):
@@ -713,9 +762,30 @@ class FlowCheck(unittest.TestCase):
         self.assertEqual(e["actions"]["actions"], [])
         self.assertEqual([a["title"] for a in e["alerts"]["inbox"] if a.get("topic") == "done"], ["Task · Fix the login · Done and merged"])
 
+    @unittest.skipIf(REAL_CORE, "the reviewer is made on the fake core")
+    def test_a_reviewer_on_its_own_menu(self):
+        """never-stalls 4a: the worker's wait-for says its reviewer waits on its own menu, the person's to answer, and
+        never to end it; the task is a red Needs you item naming who waits, on what and in which terminal, with one
+        alert; nothing presses a key in it, sends to it or ends it; answered in its terminal, all of it clears."""
+        e = self.said("menu")
+        got = json.loads(e["out"])
+        self.assertEqual(got["menu"], "rate-limit")
+        self.assertTrue(got["note"].startswith(f"Herdr: {REVIEWER} waits on Codex's own rate-limit menu."), got["note"])
+        self.assertIn("don't end it with `hc kill`", got["note"])
+        self.assertEqual((e["sends"], e["touched"]), ([], []))
+        title = "A reviewer of Fix login waits on Codex's rate-limit menu".replace("Fix login", TITLE)
+        self.assertEqual([(a["owner"], a["kind"], a["task"], a["what"]) for a in e["actions"]["actions"]], [("you", "prompt", "FLOW-1", title)])
+        self.assertEqual(self.row("menu").get("sub"), "A reviewer waits on Codex's rate-limit menu")
+        # one alert, the bell's, the same as main's plain dialog card but for its words
+        self.assertEqual([(a["topic"], a["title"], a["body"]) for a in e["alerts"]["inbox"]], [("needs", f"Task · {TITLE} · Needs you", title)])
+        gone = self.said("menu-answered")
+        self.assertEqual((gone["sends"], gone["touched"], gone["actions"]["actions"]), ([], [], []))
+        self.assertEqual(self.row("menu-answered")["state"], "working")
+
     def test_no_agent_alerts(self):
         for name in Flow.STEPS:
-            self.assertEqual(self.step(name)["alerts"]["agents"], [], name)
+            if name != "menu":  # its alert: test_a_reviewer_on_its_own_menu
+                self.assertEqual(self.step(name)["alerts"]["agents"], [], name)
 
     @unittest.skipIf(REAL_CORE, "the break runs on the fakes only")
     def test_a_worker_without_its_assistant_fails_it(self):
@@ -795,7 +865,9 @@ class FlowCheck(unittest.TestCase):
                 continue
             with self.subTest(key):
                 self.assertEqual(fact(branch, key), fact(main, key), differs(key, self.ref, theirs))
-        for d in own:
+        # an entry that differs nowhere is dropped, on the fake core's run: the real core's skips the fake-only steps
+        # (FAKE_ONLY) and what they leave in later steps (a bell entry), so an entry for them can't show there
+        for d in own if not REAL_CORE else ():
             self.assertTrue(any(excused(k, [d]) and fact(branch, k) != fact(main, k) for k in keys),
                             f"{d} is listed in DIFFERENCES but equals main: drop it")
 

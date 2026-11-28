@@ -1,0 +1,43 @@
+{
+  "issue": 495,
+  "name": "An agent on its own menu",
+  "umbrella": 438,
+  "files": [
+    "core/screens.js",
+    "mods/tasks/bin/herdr_task/agent_menu.py",
+    "mods/tasks/bin/herdr_task/base.py",
+    "mods/tasks/bin/herdr_task/brief_check.py",
+    "mods/tasks/bin/herdr_task/cli.py",
+    "mods/tasks/bin/herdr_task/guard.py",
+    "mods/tasks/bin/herdr_task/helper_wait.py",
+    "mods/tasks/bin/herdr_task/news.py",
+    "mods/tasks/bin/herdr_task/reviewers.py",
+    "mods/artifacts/bin/herdr-artifact",
+    "service/actions.ts",
+    "service/compat.ts",
+    "service/hub.ts",
+    "service/recap.ts",
+    "web/plugins/stalls/client.tsx",
+    "web/shared/types.ts",
+    "web/demo/data.ts",
+    "web/demo/serve.ts",
+    "docs/agents-and-terms.md",
+    "docs/plugins.md",
+    "fork/REVERT.md",
+    "test/agent-menu-screens.json",
+    "test/flow/differences/495.json",
+    "test/flow/hc",
+    "test/test_flow.py"
+  ],
+  "tests": [
+    "core/agent-menu.test.js",
+    "service/agent-menu.test.ts",
+    "service/hub.test.ts",
+    "web/plugins/stalls/stalls.test.tsx",
+    "test/test_herdr_task.py::AgentOnItsMenu",
+    "test/test_herdr_task.py::WorkersNeverStallWait",
+    "test/test_guard.py",
+    "test/test_artifact_never_typed.py",
+    "test/test_flow.py"
+  ]
+}

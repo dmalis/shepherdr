@@ -15,6 +15,7 @@ it and says, when it returns, how many came in and from whom."""
 
 import json
 import os
+import subprocess
 import time
 
 from .base import Fail, run
@@ -59,8 +60,11 @@ def wait_for(name, timeout, clock=time.monotonic, sleep=time.sleep):
     end, seen, messages = clock() + timeout, 0, []
 
     def out(res, **more):
-        got = {**res, "startup": seen, **({"messages": [sender(m) for m in messages]} if messages else {}), **more}
-        said = note(name, got)
+        # never-stalls 4a: still live, it may wait on its own menu (Codex's rate-limit switch), the person's to answer
+        menu = on_menu(name, res)
+        got = {**res, "startup": seen, **({"messages": [sender(m) for m in messages]} if messages else {}),
+               **({"menu": menu["id"]} if menu else {}), **more}
+        said = note(name, got, menu)
         return {**got, "note": said} if said else got
     while True:
         left = max(1, int(end - clock()))
@@ -80,13 +84,41 @@ def wait_for(name, timeout, clock=time.monotonic, sleep=time.sleep):
         sleep(PAUSE_S)
 
 
-def note(name, out):
-    """What the caller should do next, in words, or None."""
+READ_S = 10  # the one screen read after the wait: past it, the screen is unknown and the wait's answer stands
+
+
+def on_menu(name, res):
+    """The agent's own menu its screen shows once the wait ended with it still live (agent_menu.py), else None. One
+    read of the visible screen of the terminal the wait answered for (herdr-core's documented `hc read`, no history),
+    never a key; a read that fails, is slow or says nothing readable is no menu."""
+    res = res or {}
+    if res.get("exit_code") is not None or res.get("signal") or res.get("state") not in (None, "live"):
+        return None
+    from .agent_menu import menu_of
+    return menu_of(read_screen(res.get("terminal") or name))
+
+
+def read_screen(target):
+    """The visible screen's text of one terminal (`hc read <t> --lines 0 --json`), bounded to READ_S; None when unknown."""
+    try:
+        r = run(["hc", "read", target, "--lines", "0", "--json"], timeout=READ_S)
+        d = json.loads(r.stdout or "") if r.returncode == 0 else None
+    except (subprocess.TimeoutExpired, ValueError, OSError, Fail):
+        return None
+    return d.get("text") if isinstance(d, dict) else None
+
+
+def note(name, out, menu=None):
+    """What the caller should do next, in words, or None. menu: the agent's own menu on its screen (on_menu)."""
     said = []
+    if menu:
+        from .agent_menu import note as menu_note
+        # its turn ended (it may have given its findings), or it stopped mid-turn on the menu
+        said.append(menu_note(name, menu, findings=out.get("status") in ("idle", "done") and not out.get("still_working")))
     if out.get("still_startup"):
         said.append(f"{name} is still at turn 0 after the whole wait: `hc read {name}` to see why (a startup screen is "
                     "the person's to answer: tell them).")
-    if out.get("still_working"):
+    if out.get("still_working") and not menu:
         said.append(f"{name} is still working after the whole wait: wait for it again.")
     if out.get("messages"):
         n = len(out["messages"])

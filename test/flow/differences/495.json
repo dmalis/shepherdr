@@ -1,0 +1,15 @@
+{
+  "menu.out": "never-stalls 4a: wait-for says the reviewer waits on its own menu, the person's to answer, never to end it",
+  "menu.actions.actions.0.what": "never-stalls 4a: its Needs you item names who waits and on what",
+  "menu.actions.actions.0.need.question.title": "never-stalls 4a: its card names who waits and on what",
+  "menu.actions.actions.0.need.question.screen": "never-stalls 4a: its card says what the menu asks, whose it is and where",
+  "menu.actions.actions.0.need.question.menu": "never-stalls 4a: its card says which menu, whose CLI and which terminal",
+  "menu.tasks.0.sub": "never-stalls 4a: its task row says a reviewer waits on Codex's rate-limit menu",
+  "menu.alerts.inbox.0.body": "never-stalls 4a: the bell's entry names who waits and on what",
+  "menu-answered.alerts.inbox.0.body": "never-stalls 4a: the bell's entry for it, kept after",
+  "reviewed.alerts.inbox.0.body": "never-stalls 4a: the bell's entry for it, kept after",
+  "ready.alerts.inbox.0.body": "never-stalls 4a: the bell's entry for it, kept after",
+  "checks.alerts.inbox.1.body": "never-stalls 4a: the bell's entry for it, kept after",
+  "told-ready.alerts.inbox.1.body": "never-stalls 4a: the bell's entry for it, kept after",
+  "accept.alerts.inbox.2.body": "never-stalls 4a: the bell's entry for it, kept after"
+}
