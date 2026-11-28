@@ -28,6 +28,7 @@ printf '%%s\n' "$*" >> %(log)s
 case "$1" in get|snapshot|open)
   what=$(sed -n 1p %(fails)s 2>/dev/null)
   [ -n "$what" ] && sed -i.bak 1d %(fails)s
+  if [ "$what" = hang ]; then exec sleep 30; fi
   if [ "$what" = wedged ]; then echo "✗ page_wedged: the active tab (http://x/) stopped responding; close it or switch tabs to continue" >&2; exit 1; fi
   if [ "$what" = timeout ]; then echo "✗ Operation timed out. The page may still be loading or the element may not exist." >&2; exit 1; fi ;;
 esac
@@ -112,6 +113,15 @@ class Wedged(unittest.TestCase):
         subprocess.run([self.SH, HB, "--task", "dev-shop#2", "--space", "sp1", "close"], env=e, capture_output=True, text=True, timeout=60)
         self.assertFalse(os.path.exists(target))
 
+    def test_close_also_closes_a_tab_the_agent_moved_to(self):
+        # `tab new` moved the session to T2: the tab it remembers is closed too, never left hanging
+        self.run_it("get", "url")
+        with open(os.path.join(self.sockets, SESSION + ".target"), "w") as f:
+            f.write('{"targetId": "T2", "url": "http://x/"}')
+        open(self.log, "w").close()
+        self.run_it("close")
+        self.assertEqual([c for c in self.calls() if c.startswith("front")], ["front T1 close", "front T2 close"])
+
     def test_a_new_tab_forgets_what_the_session_remembered(self):
         target = self.remembered()
         self.assertEqual(self.run_it("get", "url").returncode, 0)
@@ -159,6 +169,20 @@ class Wedged(unittest.TestCase):
         p = self.run_it("open", "http://127.0.0.1:1/")
         self.assertEqual(p.returncode, 1)
         self.assertNotIn("stopped responding", p.stderr)
+        self.assertNotIn("front T1 close", self.calls())
+
+    def test_an_open_the_watchdog_stopped_on_a_page_that_doesnt_answer_is_a_wedge(self):
+        self.fail_with("hang")
+        p = self.run_it("open", "http://127.0.0.1:1/", FAKE_PAGE="", HERDR_BROWSER_OPEN_WAIT="1")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("opening your page there", p.stderr)
+        self.assertIn("front T1 close", self.calls())
+
+    def test_an_open_the_watchdog_stopped_on_a_page_that_answers_says_so_as_before(self):
+        self.fail_with("hang")
+        p = self.run_it("open", "http://127.0.0.1:1/", HERDR_BROWSER_OPEN_WAIT="1")
+        self.assertEqual(p.returncode, 124)
+        self.assertIn("didn't finish within 1 s", p.stderr)
         self.assertNotIn("front T1 close", self.calls())
 
     def test_an_open_that_timed_out_on_a_page_that_doesnt_answer_is_a_wedge(self):

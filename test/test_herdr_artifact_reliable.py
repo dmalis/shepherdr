@@ -41,7 +41,7 @@ class Picture(Base):
             t = time.time()
             shots = A.shoot(self.page())
             took = time.time() - t
-        self.assertLess(took, 8, "never twice SHOT_WAIT plus a sandbox-less try (#393 waited 90 s)")
+        self.assertLess(took, 4, "one deadline for both pictures, never a sandbox-less try after it (#393 waited 90 s)")
         self.assertNotIn(A.THUMB, shots)
         self.assertIn("still busy after 1 s", shots["why"])
         self.assertEqual(len(self.started()), 2, "light and dark once: a page still busy isn't tried again without the sandbox")
@@ -108,6 +108,29 @@ class ProofAgain(Base):
         self.assertNotEqual(self.publish(title="Fix login · Proof", task="SHOP-4", proof=True)["id"], a["id"])
         p = self.publish(title="Coverage", task="SHOP-4")
         self.assertNotEqual(self.publish(title="Coverage", task="SHOP-4")["id"], p["id"], "a page that is no proof: as before")
+
+    def test_decided_when_it_is_saved_not_before_the_picture(self):
+        # a Keep while the picture is taken: the publish is a new proof, not a version of the kept page
+        a = self.publish(title="Fix login · Proof", task="SHOP-4", proof=True)
+
+        def keep_meanwhile(folder, say=None):
+            self.run_cmd(A.cmd_keep, id=a["id"])
+            return {}
+        with mock.patch.object(A, "shoot", keep_meanwhile):
+            b = self.publish(self.page("again"), title="Fix login · Proof", task="SHOP-4", proof=True)
+        self.assertNotEqual(b["id"], a["id"])
+        self.assertTrue(b["proof"])
+        self.assertEqual(sorted(os.listdir(os.path.join(self.store, "files"))), sorted([a["id"], b["id"]]))
+
+    def test_two_first_publishes_at_once_make_one_proof(self):
+        def another_meanwhile(folder, say=None):
+            with mock.patch.object(A, "shoot", lambda f, say=None: {}):
+                self.publish(self.page("other"), title="Fix login · Proof", task="SHOP-4", proof=True)
+            return {}
+        with mock.patch.object(A, "shoot", another_meanwhile):
+            b = self.publish(title="Fix login · Proof", task="SHOP-4", proof=True)
+        self.assertEqual((b["version"], len(self.listed())), (2, 1))
+        self.assertEqual(os.listdir(os.path.join(self.store, "files")), [b["id"]], "the unused id's folder is gone")
 
     def test_it_says_so(self):
         self.publish(title="Fix login · Proof", task="SHOP-4", proof=True)

@@ -550,17 +550,19 @@ def shoot(folder, say=None):
                 break
             ps = []
             try:
-                ps = [start(n, d, sandbox) for n, d in todo]
+                for n, d in todo:
+                    ps.append(start(n, d, sandbox))  # kept as each starts: one that did is stopped below either way
             except OSError as e:
                 failed = f"Chrome didn't start ({e.strerror or e})"
+            while any(p.poll() is None for p in ps) and time.time() < end:
+                time.sleep(0.05)
             for p in ps:
-                try:
-                    p.wait(timeout=max(0.1, end - time.time()))
-                except subprocess.TimeoutExpired:
+                if p.poll() is None:
                     p.kill()
                     late = True  # still drawing at the limit: without the sandbox it would be no quicker
-                    with contextlib.suppress(subprocess.TimeoutExpired):
-                        p.wait(timeout=5)
+            for p in ps:
+                with contextlib.suppress(subprocess.TimeoutExpired):
+                    p.wait(timeout=2)
             if not late and not ok(THUMB):
                 failed = f"Chrome drew nothing (it ended with exit {ps[0].returncode})" if ps else failed
         for n in (THUMB, THUMB_DARK):
@@ -641,11 +643,10 @@ def cmd_publish(o):
     if as_proof and not task:
         raise Fail("--proof needs the task it proves: --task SHOP-4.")
     # A task has one proof (#365): publishing it again (its folder or its title) is its new version, not a second one.
+    # Which one is decided under the lock that saves it, from the list as it is then: a Keep or another publish of it
+    # during the picture counts.
     given = o.id
-    if not art and task and (as_proof or PROOF.search(title)):
-        with Store(loc, write=False) as s:
-            art = same_proof(s.data["artifacts"], task, title, src)
-        given = art and art["id"]
+    again = not art and bool(task) and bool(as_proof or PROOF.search(title))
     warnings = link_warnings(src, files)
     # The picture first, with no lock held: it takes a few seconds, and the folder's lock held through it would keep
     # every other publish waiting. The lock is taken only to save, from the list as it is then.
@@ -667,6 +668,11 @@ def cmd_publish(o):
                     raise
             art = {"id": aid, "created": now(), "versions": []}
         with Store(loc) as s:
+            had = same_proof(s.data["artifacts"], task, title, src) if again else None
+            if had:
+                with contextlib.suppress(OSError):
+                    os.rmdir(os.path.join(FILES, art["id"]))  # the new id's empty folder: not needed after all
+                art, given = had, had["id"]
             if not given:
                 s.data["artifacts"].insert(0, art)
             else:

@@ -564,7 +564,9 @@ s.sendall(("GET %s HTTP/1.1\r\nHost: %s:%d\r\nUpgrade: websocket\r\nConnection: 
            % (u.path, u.hostname, u.port, base64.b64encode(os.urandom(16)).decode())).encode())
 buf = b""
 while b"\r\n\r\n" not in buf:
-    buf += s.recv(4096)
+    c = s.recv(4096)
+    if not c: raise SystemExit(1)  # a browser that shut down meanwhile: an empty read is its end, not a wait
+    buf += c
 buf = buf.split(b"\r\n\r\n", 1)[1]
 def send(o):
     d = json.dumps(o).encode(); m = os.urandom(4)
@@ -767,25 +769,33 @@ tab_kill() {
   if [ -n "${HERDR_BROWSER_FRAME:-}" ]; then HERDR_BROWSER_FRAME_TAB=$2 $HERDR_BROWSER_FRAME close >/dev/null 2>&1
   else [ "$(python3 -c "$frame_py" "$1" "$2" 10 close 2>/dev/null)" = closed ]; fi
 }
-# agent-browser's memory of this session's tab, read when its session starts: dropped while no session runs.
+# agent-browser's memory of this session's tab, read when its session starts: dropped while no session runs. $1, the
+# Chrome: the tab it names is closed too when it isn't ours (one the agent opened with `tab new` and moved to).
 forget_target() {
+  _own=$(cat "$root/$name.tab" 2>/dev/null)
   for _d in "${AGENT_BROWSER_SOCKET_DIR-}" "${XDG_RUNTIME_DIR:+$XDG_RUNTIME_DIR/agent-browser}" "$HOME/.agent-browser"; do
-    [ -n "$_d" ] && rm -f "$_d/$session.target" 2>/dev/null
+    [ -n "$_d" ] && [ -f "$_d/$session.target" ] || continue
+    _rt=$(sed -n 's/.*"targetId"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$_d/$session.target" 2>/dev/null)
+    if [ -n "${1-}" ] && [ -n "$_rt" ] && [ "$_rt" != "$_own" ]; then tab_kill "$1" "$_rt"; fi
+    rm -f "$_d/$session.target" 2>/dev/null
   done
   return 0
 }
+# The page answers no frame within 5 s.
+frozen() { HERDR_BROWSER_FRAME_WAIT=5 shot_front; [ -z "$fw" ]; }
 # A command that found its tab wedged: that tab is closed and a new one opened (its viewport and media set again).
 # -> 0, or 1 with $why.
 wedged() {
+  [ -n "${stuck-}" ] && return 0
   grep -qiE 'page_wedged|tab is not responding' "$errf" "$errf.out" 2>/dev/null && return 0
   # an open on a wedged tab only times out: wedged when the page doesn't answer a frame either
   case "$verb" in open|goto|navigate|reload) ;; *) return 1 ;; esac
   grep -qi 'timed out' "$errf" 2>/dev/null || return 1
-  HERDR_BROWSER_FRAME_WAIT=5 shot_front
-  [ -z "$fw" ]
+  frozen
 }
 tab_renew() {
   tab_kill "$(cat "$root/$name.cdp" 2>/dev/null)" "$(cat "$root/$name.tab" 2>/dev/null)"
+  forget_target "$(cat "$root/$name.cdp" 2>/dev/null)"
   rm -f "${root:?}/${name:?}.cdp" "${root:?}/${name:?}.tab"
   : > "$root/$name.own"
   tab_up
@@ -822,7 +832,7 @@ tab_down() {
     "$bin" --session "$session" --cdp "$_c" --pin-tab tab close >/dev/null 2>&1
   fi
   if has "$session"; then "$bin" --session "$session" close >/dev/null 2>&1; fi
-  forget_target
+  forget_target "$_c"
   rm -f "${root:?}/${name:?}.cdp" "${root:?}/${name:?}.tab"
 }
 # Closes the space's browser: every tab session on it, then the Chrome itself. Sign-ins stay in the profile.
@@ -1019,7 +1029,7 @@ retried=
 shot_back() { if [ -n "${prev-}" ] && [ -f "$prev" ]; then mv -f "$prev" "$shot_file"; fi; prev=; }
 again_words() { if [ "$retried" = "$1" ]; then echo twice; else echo "after a retry"; fi; }
 wait_s=${HERDR_BROWSER_OPEN_WAIT:-90}
-tries=0; regone=; rewedged=
+tries=0; regone=; rewedged=; stuck=
 while :; do
   tries=$((tries + 1))
   case "$verb" in
@@ -1032,9 +1042,14 @@ while :; do
       wait "$pid"; rc=$?
       kill "$dog" 2>/dev/null; wait "$dog" 2>/dev/null
       if [ -f "$errf.late" ]; then
-        cat "$errf" >&2
-        echo "herdr-browser: $verb didn't finish within $wait_s s, so herdr-browser stopped waiting. The page may still be loading: get url and snapshot say where it is. If the next command hangs too, run: herdr-browser close, then open it again." >&2
-        exit 124
+        rm -f "$errf.late"
+        # a page that answers no frame either is wedged (#332): renewed below, once
+        if [ -n "$rewedged" ] || ! frozen; then
+          cat "$errf" >&2
+          echo "herdr-browser: $verb didn't finish within $wait_s s, so herdr-browser stopped waiting. The page may still be loading: get url and snapshot say where it is. If the next command hangs too, run: herdr-browser close, then open it again." >&2
+          exit 124
+        fi
+        rc=124; stuck=1
       fi ;;
     screenshot)
       # Its page in front and drawn first (shot_front). One that doesn't draw is brought to the front once more,
