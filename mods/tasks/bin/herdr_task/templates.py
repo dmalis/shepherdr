@@ -210,7 +210,14 @@ WORKER_MD_BEFORE_STARTUP = WORKER_MD_BEFORE_TRUST.replace(TRUST_OLD, TRUST_RULE)
 # A worker can't press keys in its reviewer (launch.helper_hc): the person answers its startup screen themselves.
 STARTUP_RULE = ('if it waits on a startup screen (trust, hooks, imports or sign-in), never answer it yourself: tell the person '
                 '"Your reviewer is waiting on a startup screen; answer it in its terminal", then wait again')
-WORKER_MD = WORKER_MD_BEFORE_STARTUP.replace(TRUST_RULE, STARTUP_RULE)
+WORKER_MD_BEFORE_WAITFOR = WORKER_MD_BEFORE_STARTUP.replace(TRUST_RULE, STARTUP_RULE)
+# dmalis/shepherdr#446, #444: a worker that waited with hc wait itself got idle at turn 0 back while its reviewer worked
+# (a brief's own words win over its Settings line, which names wait-for). Any worker template still saying the old
+# words gets the new ones (instructions()), the person's other edits kept.
+WAIT_OLD = "Wait for it with `hc wait <its name> --timeout 600` (again on a timeout"
+WAIT_RULE = ("Wait for it with `herdr-task wait-for <its name> --timeout 600` (`hc wait` alone can end at its startup or on "
+             "a message to you; again on a timeout")
+WORKER_MD = WORKER_MD_BEFORE_WAITFOR.replace(WAIT_OLD, WAIT_RULE)
 
 REVIEWER_MD_BEFORE_SUBAGENT = """You review one Herdr task's work before it can merge. Read only: never edit files, commit or push.
 - Read the task, then the diff of its branch against its base, and run the project's checks.
@@ -306,6 +313,8 @@ def instructions(role):
                                                     REVIEWER_MD_BEFORE_PAGES.strip(), REVIEWER_MD_BEFORE_DELTA.strip(),
                                                     REVIEWER_MD_BEFORE_FIXCHECK.strip())):
         body = WORKER_MD if role == "worker" else REVIEWER_MD
+    if role == "worker":
+        body = body.replace(WAIT_OLD, WAIT_RULE)
     new = head + body.strip() + "\n"
     if text is None or new.strip() != text.strip():
         try:

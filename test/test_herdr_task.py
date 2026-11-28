@@ -3714,8 +3714,26 @@ class ReviewAsAHelperAgent(unittest.TestCase):
             self.assertIn('"Your reviewer is waiting on a startup screen; answer it in its terminal"', words)
             self.assertNotIn("`hc keys <its name> enter`", words)
             self.assertIn("exactly as the Reviewer line gives it", words)
-            self.assertIn("hc wait <its name>", words)
             self.assertNotIn("< /dev/null", words)
+        # #446, #444: a worker that waited with hc wait itself got idle at turn 0 back while its reviewer worked (the
+        # brief's own words win over its Settings line, which named wait-for): the shipped template, the built-in
+        # words and any template still saying the old words (main's shipped one, an edited one) name wait-for
+        for words in (templates.WORKER_MD, worker):
+            self.assertIn("Wait for it with `herdr-task wait-for <its name> --timeout 600`", words)
+            self.assertNotIn("`hc wait <its name>", words)
+        self.assertIn(templates.WAIT_OLD, templates.WORKER_MD_BEFORE_WAITFOR)
+        old_shipped = worker.replace(templates.WAIT_RULE, templates.WAIT_OLD)
+        self.assertNotEqual(old_shipped, worker)
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(templates, "TEMPLATES", d):
+            self.assertEqual(templates.instructions("worker"), templates.WORKER_MD.strip())  # none yet: the built-in
+            for body, want in ((old_shipped, worker), (templates.WORKER_MD_BEFORE_WAITFOR, templates.WORKER_MD),
+                               ("My own words.\n" + old_shipped, "My own words.\n" + worker)):
+                with open(os.path.join(d, "worker.md"), "w") as f:
+                    f.write(templates.TEMPLATE_HEADS["worker"] + body)
+                self.assertEqual(templates.instructions("worker"), want.strip())
+                with open(os.path.join(d, "worker.md")) as f:
+                    self.assertNotIn("`hc wait <its name>", f.read())  # written back: hc templates shows the same
         self.assertIn(templates.WORKER_MD_BEFORE_STARTUP, templates.OLD_WORKERS)
         self.assertIn(templates.WORKER_MD_BEFORE_SUBAGENTS, templates.OLD_WORKERS)
         self.assertIn(templates.WORKER_MD_BEFORE_COMMAND, templates.OLD_WORKERS)
@@ -15393,7 +15411,7 @@ class WorkersNeverStallWait(unittest.TestCase):
         def hc(*args):
             self.calls.append(args)
             if args[0] == "get":
-                return dict(self.terminal)
+                return {"address": "t9", "name": "shepherdr-assistant", "state": "live"} if args[1] == "t9" else dict(self.terminal)
             return self.answers.pop(0)
         p = mock.patch.object(helper_wait, "hc", hc)
         p.start()
@@ -15424,6 +15442,39 @@ class WorkersNeverStallWait(unittest.TestCase):
             out = self.wait()
             self.assertEqual(out["startup"], 0, res)
             self.assertEqual(len([c for c in self.calls if c[0] == "wait"]), 1, res)
+
+    def message(self, status="working", sender="t9"):
+        # hc wait's answer when someone types into the waiting worker (hc schema, terminal.wait: "A message to the
+        # caller also ends it: ended false, reason message, from = sender"), as a throwaway core gave it
+        return {"children": [], "ended": False, "exit_code": None, "from": sender, "reason": "message", "signal": None,
+                "status": status, "terminal": "t2", "turn": 0}
+
+    def test_a_message_to_the_worker_never_ends_the_wait(self):
+        # #257, #421, #278: wait-for returned at once with reason message, status working, turn 0, the reviewer still
+        # mid-turn; it now waits on until the turn ends, and says who wrote (the message is the worker's next input)
+        done = {"ended": True, "status": "idle", "turn": 1, "terminal": "t2", "exit_code": None, "reason": "status"}
+        self.answers = [self.idle0(), self.message(), self.message(sender=None), dict(done)]
+        out = self.wait()
+        self.assertEqual((out["status"], out["turn"], out["reason"], out["startup"]), ("idle", 1, "status", 1))
+        self.assertEqual(len([c for c in self.calls if c[0] == "wait"]), 4)
+        self.assertEqual(out["messages"], [{"from": "t9", "name": "shepherdr-assistant"}, {"from": None}])
+        self.assertIn("2 messages for you came in while you waited", out["note"])
+        self.assertIn("your next input", out["note"])
+        # a message while it is still at its startup idle is the same: no return before its first turn ends
+        self.calls, self.answers = [], [self.message(status="idle"), self.idle0(), dict(done)]
+        out = self.wait()
+        self.assertEqual((out["turn"], len(out["messages"])), (1, 1))
+        self.assertIn("1 message for you came in", out["note"])
+        # no message, no note
+        self.calls, self.answers = [], [dict(done)]
+        self.assertNotIn("messages", self.wait())
+
+    def test_a_message_when_the_time_runs_out(self):
+        self.answers = [self.message() for _ in range(20)]
+        out = self.wait(timeout=10)
+        self.assertEqual((out["reason"], out["status"]), ("message", "working"))
+        self.assertTrue(out["still_working"])
+        self.assertIn("still working after the whole wait", out["note"])
 
     def test_still_at_startup_when_the_time_runs_out(self):
         self.answers = [self.idle0() for _ in range(20)]

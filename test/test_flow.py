@@ -46,8 +46,8 @@ REAL_CORE = os.environ.get("FLOW_REAL_CORE") == "1"
 # code, out, err, sends, agent, github, merged, actions, tasks or alerts; the steps are Flow.STEPS. Empty: the branch
 # equals main.
 DIFFERENCES = {
-    "start.sends.0.argv.32": "Reviewer catch-up wording (#475): the worker's brief says to catch up with main before "
-                             "its review round, what ready does when main moves again, and to wait with wait-for",
+    "start.sends.0.argv.32": "wait-for returns too early (#257, #446): the brief's Reviewer line says hc wait alone also "
+                             "ends on a message to the worker",
     "busy-status.out": "dmalis/shepherdr#474: a status kept behind a busy list says it was kept, nothing to rerun, never \"busy\"",
 }
 
