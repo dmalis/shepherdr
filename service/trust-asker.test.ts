@@ -62,6 +62,21 @@ test("a worker and its reviewer both asking: two cards, each named by its own te
   ]);
 });
 
+test("on another machine: a reviewer still asking after its worker was replaced keeps its name, alert and link", () => {
+  const far = row({ machine: "vm", worker: "vm/t6" });
+  const orphan = { address: "vm/t5", parent: "t4", labels: { "herdr.task": "dev-shop#1", "herdr.role": "reviewer" }, state: "live" };
+  const before = snapOf([{ ...orphan, labels: { "herdr.role": "reviewer" } }], [card("vm/t5")], [far]);
+  const after = snapOf([orphan], [card("vm/t5")], [far]);
+  expect(titles(before)).toEqual(["Trust this folder?"]);
+  expect(titles(after)).toEqual(["A reviewer of Fix login asks to trust this folder"]);
+  expect(after.needs.map((n: any) => [n.id, n.chat])).toEqual([["scr-vm/t5-1", "t:vm/t5"]]);
+  expect([...alertsOf(after).keys()]).toEqual([...alertsOf(before).keys()]);
+  expect([...alertsOf(after).values()].map((x: any) => x.url)).toEqual([...alertsOf(before).values()].map((x: any) => x.url));
+  // the same task key on this machine is another task: never borrowed across machines
+  const here = { ...orphan, address: "t5" };
+  expect(titles(snapOf([here], [card("t5")], [far]))).toEqual(["Trust this folder?"]);
+});
+
 test("unsure stays generic: no labels, another task's label, a label on the parent only, a role that disagrees", () => {
   const generic = (terms: any[], addr: string, rows?: any[]) => expect(titles(snapOf(terms, [card(addr)], rows))).toEqual(["Trust this folder?"]);
   generic([], "t7"); // no terminal known

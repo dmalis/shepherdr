@@ -53,7 +53,7 @@ function TerminalCard({ q, chat }: { q: Question; chat: string }) {
   const terminal = q.terminalChat ?? q.by?.chat ?? chat
   const context = q.screen?.startsWith(q.title + '\n') ? q.screen.slice(q.title.length).trimStart() : q.screen
   return (
-    <div className="card" data-card={q.id} data-ask="">
+    <div className="card" data-card={q.id} data-ask="" data-trust={q.trust ? '' : undefined}>
       <span className="t">{q.title || 'It asks you something'}</span>
       {q.trust ? <><span>{q.trust.waits}</span><span>{q.trust.allows}</span></>
         : context ? <span style={{ whiteSpace: 'pre-line' }}>{context}</span>

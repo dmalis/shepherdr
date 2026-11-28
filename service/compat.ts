@@ -688,18 +688,22 @@ export class Compat {
   }
 
   /** Who shows a trust screen (never-stalls 2(b)): the exact terminal's own herdr.role and herdr.task labels, never its
-   *  parent's (a reviewer is its worker's child, labelled reviewer), and only when they agree with the task trustWho
-   *  shows the card under: its task's own agent, or a helper whose parent is that task's agent. Else null (unsure). */
+   *  parent's (a reviewer is its worker's child, labelled reviewer). Its task is the one task on its machine its label
+   *  names, and agrees with the task trustWho shows the card under, if any: its task's own agent, or a helper (one that
+   *  outlived a replaced worker too). Else null (unsure). */
   trustAsker(addr: string): { role: string; task: string } | null {
     const k = (this as any).terminalsOf?.(addr);
     const label = k?.labels?.["herdr.task"];
     if (!label) return null;
+    const machine = String(addr).includes("/") ? String(addr).split("/")[0] : null;
+    const rows = this.rows.filter((r) => `${r.slug}#${r.id}` === label && (r.machine ?? null) === machine);
+    const row = rows.length === 1 ? rows[0] : null;
+    if (!row?.title) return null;
     const w = this.trustWho(addr);
-    const row = w?.task ? this.rows.find((r) => taskId(r) === w.task) : null;
-    if (!row?.title || `${row.slug}#${row.id}` !== label) return null;
+    if (w?.task && w.task !== taskId(row)) return null;
     const role = k.labels["herdr.role"] ?? null;
-    if (w!.worker) return !role || role === "worker" ? { role: "worker", task: row.title } : null;
-    return isHelper(k) && parentAddr(k) === row.worker ? { role, task: row.title } : null;
+    if (row.worker === addr) return !role || role === "worker" ? { role: "worker", task: row.title } : null;
+    return isHelper(k) ? { role, task: row.title } : null;
   }
 
   loginWatch(): SignInWatch | undefined { return (this as any).watch?.login; }

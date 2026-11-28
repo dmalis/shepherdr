@@ -6,8 +6,11 @@
     "core/screens.js",
     "service/compat.ts",
     "service/trust-asker.test.ts",
+    "web/plugins/chat/cards.tsx",
+    "web/plugins/chat/trust-tip.css",
     "web/demo/data.ts",
-    "docs/agents-and-terms.md"
+    "docs/agents-and-terms.md",
+    "fork/REVERT.md"
   ],
   "tests": [
     "service/trust-asker.test.ts",
