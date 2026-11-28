@@ -34,7 +34,8 @@
     "service/agent-menu.test.ts",
     "service/hub.test.ts",
     "web/plugins/stalls/stalls.test.tsx",
-    "test/test_herdr_task.py",
+    "test/test_herdr_task.py::AgentOnItsMenu",
+    "test/test_herdr_task.py::WorkersNeverStallWait",
     "test/test_guard.py",
     "test/test_artifact_never_typed.py",
     "test/test_flow.py"
