@@ -1056,7 +1056,8 @@ that **nothing in it needs to change for this engine**. These gaps would let a l
   one (L7).
 - **The reviewer's report.** It reads only the local transcript the chat view already reads. Its PR updates the
   dated table in `docs/agents-and-terms.md`, as does the trust card's.
-- **Only documented `hc` and the existing `gh` calls.** No retry on another agent after a quota refusal.
+- **Only documented `hc` and the existing `gh` calls.** No retry on another agent after a quota refusal. "No CLI
+  switch after quota" (#434) also removes Settings' Backup agent row, and the engine adds no such path.
 
 ## Codex's rounds on this plan
 
