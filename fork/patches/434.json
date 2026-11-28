@@ -5,9 +5,12 @@
     "mods/tasks/bin/herdr_task/refusals.py",
     "mods/tasks/bin/herdr_task/reviewers.py",
     "mods/tasks/bin/herdr_task/provider.py",
-    "docs/agents-and-terms.md"
+    "service/settings.ts",
+    "docs/agents-and-terms.md",
+    "docs/settings.md"
   ],
   "tests": [
-    "test/test_herdr_task.py::ReviewerThatNeverAnswers"
+    "test/test_herdr_task.py::ReviewerThatNeverAnswers",
+    "service/settings.test.ts"
   ]
 }
