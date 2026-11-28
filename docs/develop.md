@@ -83,6 +83,33 @@ installs into a new throwaway home: dry run, install, doctor, uninstall. Its par
 that share one build of the web app; the last job, `check`, passes when every part passed, and is the one check a
 pull request needs.
 
+### The flow check
+
+`test/test_flow.py` runs one task's whole path (add, start, a round, status, one review round, ready, the checks
+passing, the Assistant told, the person's Accept merging it) through herdr-task and the real service, on main and on
+the branch, and fails where they differ. Each run has its own scratch store, settings file, data folder, git repo and
+remote, a fake `hc` (`test/flow/hc`, which also answers the service's `hc connect` link) and a fake `gh`
+(`test/flow/gh`); the two runs go side by side, in about 10 s. Per step it compares the command's output and exit
+status, every message an agent receives and who it went to, the pull requests, the service snapshot's actions and
+task rows, and its alerts. Main is `FLOW_BASE` (CI's `flow` job passes the pull request's base), else the merge-base
+with `origin/main`.
+
+```bash
+cd test && python3 -m unittest -v test_flow
+```
+
+A change to the flow on purpose: add `"<step>.<field>": "why"` to `DIFFERENCES` at the top of the test, the one place
+a pull request lists it (an entry main's own list already has doesn't count, so nothing needs clearing after a merge).
+
+By hand before ready, when a change touches herdr-core calls: the same path on throwaway real herdr-core sessions,
+with script agents. Each run's core gets its own `XDG_STATE_HOME` and `XDG_RUNTIME_DIR`, its session (`flow<pid><b|m>`)
+is named on every `hc` call, and the run stops that core and removes its folders, the scratch repo and its worktrees
+after. Never in CI. The Assistant there is a script, not an agent, so herdr-task's news to it isn't checked.
+
+```bash
+cd test && FLOW_REAL_CORE=1 python3 -m unittest -v test_flow
+```
+
 ## Looking at the app
 
 The demo, with a fictional day and no service:
