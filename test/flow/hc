@@ -136,6 +136,10 @@ def run(a):
         if x == "--":
             i += 1
             break
+        if x == "--no-parent":
+            opts["no-parent"] = True
+            i += 1
+            continue
         if x in ("--name", "--cwd", "--parent", "--on", "--timeout"):
             opts[x[2:]] = a[i + 1] if i + 1 < len(a) else ""
             i += 2
@@ -147,15 +151,17 @@ def run(a):
             continue
         i += 1
     argv = a[i:]
+    # as herdr-core: --parent, else none with --no-parent, else the terminal it was run from
+    parent = opts.get("parent") or (None if opts.get("no-parent") else os.environ.get("HC_TERMINAL_ID") or None)
     with Locked() as s:
         n = s["next"]
         s["next"] = n + 1
         addr = f"t{n}"
         rec = {"address": addr, "name": opts.get("name"), "labels": opts["labels"], "argv": argv, "cwd": opts.get("cwd", ""),
                "state": "live", "status": {"state": "idle"}, "turn": 0, "status_ms": 0, "created_ms": 0, "cols": 80, "rows": 24,
-               "parent": opts.get("parent")}
+               "parent": parent}
         s["terminals"][addr] = rec
-    log(SENDS, {"to": addr, "argv": argv, "name": opts.get("name"), "labels": opts["labels"]})
+    log(SENDS, {"to": addr, "argv": argv, "name": opts.get("name"), "labels": opts["labels"], "parent": parent})
     return out(rec)
 
 

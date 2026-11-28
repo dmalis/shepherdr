@@ -33,6 +33,7 @@ import tempfile
 import threading
 import time
 import unittest
+import unittest.mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FLOW = os.path.join(ROOT, "test", "flow")
@@ -50,14 +51,13 @@ SETTLE = 5.5
 
 
 def base_ref():
-    """The commit main is taken from: FLOW_BASE, else the merge-base with origin/main, else main's."""
-    if os.environ.get("FLOW_BASE"):
-        return os.environ["FLOW_BASE"]
-    for args in (["merge-base", "HEAD", "origin/main"], ["rev-parse", "main"]):
-        r = subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True)
-        if r.returncode == 0 and r.stdout.strip():
-            return r.stdout.strip()
-    return None
+    """The commit main is taken from: FLOW_BASE, else the merge-base with origin/main, else main's. Never the commit
+    itself (a run on main, by hand or GitHub's workflow_dispatch, would compare it with itself): its parent then."""
+    git = lambda *a: subprocess.run(["git", *a], cwd=ROOT, capture_output=True, text=True).stdout.strip()  # noqa: E731
+    ref = os.environ.get("FLOW_BASE") or git("merge-base", "HEAD", "origin/main") or git("rev-parse", "-q", "--verify", "main")
+    if ref and git("rev-parse", "-q", "--verify", ref + "^{commit}") == git("rev-parse", "HEAD"):
+        ref = git("rev-parse", "-q", "--verify", "HEAD^")
+    return ref or None
 
 
 def free_port():
@@ -74,8 +74,8 @@ class Flow:
     WANT = {"add": "todo", "start": "working", "round": "working", "status": "working", "reviewed": "working",
             "ready": "working", "checks": "ready", "told-ready": "ready", "accept": "done"}
 
-    def __init__(self, tree, name):
-        self.tree, self.name = tree, name
+    def __init__(self, tree, name, steps=None):
+        self.tree, self.name, self.steps = tree, name, steps or self.STEPS
         # short: a throwaway core's socket lives under it
         self.root = tempfile.mkdtemp(prefix=f"fl{name[0]}-")
         d = lambda *p: os.path.join(self.root, *p)  # noqa: E731
@@ -222,7 +222,7 @@ class Flow:
         self.start_service()
         out = []
         worktree = lambda: self.task().get("worktree") or self.repo  # noqa: E731
-        for step in self.STEPS:
+        for step in self.steps:
             if step == "add":
                 r = self.ht("add", TITLE, "--space", "sp1", "--prompt", "The login page says broken. Make it say fixed.",
                             terminal=self.assistant)
@@ -273,7 +273,8 @@ class Flow:
         except OSError:
             lines = []
         new, self.sent = lines[self.sent:], len(lines)
-        return [{"to": x["to"], **({"text": x["text"]} if "text" in x else {"argv": x.get("argv"), "labels": x.get("labels")})} for x in new]
+        return [{"to": x["to"], **({"text": x["text"]} if "text" in x else
+                                   {"argv": x.get("argv"), "labels": x.get("labels"), "parent": x.get("parent")})} for x in new]
 
     def real_sends(self):
         """On a real core: each terminal started since (hc ls), and what the Assistant's script was given."""
@@ -285,7 +286,8 @@ class Flow:
                 g = self.hc("get", t["address"], "--json")
                 t = {**t, **(json.loads(g.stdout) if g.returncode == 0 and g.stdout.strip() else {})}
                 labels = {k: v for k, v in (t.get("labels") or {}).items() if k.startswith("herdr.")}
-                out.append({"to": t.get("name") or t["address"], "argv": t.get("argv"), "labels": labels})
+                parent = "flow-assistant" if t.get("parent") == self.assistant else t.get("parent")
+                out.append({"to": t.get("name") or t["address"], "argv": t.get("argv"), "labels": labels, "parent": parent})
         try:
             with open(os.path.join(self.root, "assistant.log"), encoding="utf-8", errors="replace") as f:
                 heard = f.read()
@@ -450,6 +452,31 @@ def excused(key, own):
     return any(key == d or key.startswith(d + ".") for d in own)
 
 
+def fact(flat, key):
+    """One fact as compared: type-exact (true is not 1, 1 is not 1.0) and a missing one is not null."""
+    return json.dumps(flat[key], sort_keys=True) if key in flat else "<absent>"
+
+
+def broken(into):
+    """This tree with one break: herdr-task starts a worker with no parent. Everything else is this tree's own,
+    linked; only herdr-task's folder is a copy."""
+    os.makedirs(into)
+    for name in os.listdir(ROOT):
+        if name not in (".git", "mods"):
+            os.symlink(os.path.join(ROOT, name), os.path.join(into, name))
+    shutil.copytree(os.path.join(ROOT, "mods"), os.path.join(into, "mods"), ignore=shutil.ignore_patterns("__pycache__"))
+    launch = os.path.join(into, "mods", "tasks", "bin", "herdr_task", "launch.py")
+    with open(launch) as f:
+        s = f.read()
+    was = 'rel = ["--parent", parent, "--outlive-parent"] if parent else ["--no-parent"]'
+    if was not in s:
+        raise AssertionError("the flow check's break no longer applies: herdr_task/launch.py starts a worker another way; "
+                             "update broken() in test/test_flow.py")
+    with open(launch, "w") as f:
+        f.write(s.replace(was, 'rel = ["--no-parent"]'))
+    return into
+
+
 NEEDS = [x for x in ("bun", "git") + (("hc",) if REAL_CORE else ()) if not shutil.which(x)]
 
 
@@ -470,7 +497,7 @@ class FlowCheck(unittest.TestCase):
         def one(name, tree):
             f = None
             try:
-                f = Flow(tree, name)
+                f = Flow(tree, name, ("add", "start") if name == "break" else None)
                 cls.runs[name] = normal(f.run(), f)
             except BaseException as e:  # noqa: BLE001: said below, with the service's log
                 errors[name] = e
@@ -478,7 +505,12 @@ class FlowCheck(unittest.TestCase):
                 if f:
                     cls.logs[name] = f.service_log()
                     f.close()
-        both = [threading.Thread(target=one, args=x) for x in (("branch", ROOT), ("main", main))]
+        runs = [("branch", ROOT), ("main", main)]
+        if not REAL_CORE:
+            # the failure it protects: this tree with a worker that no longer reports to its Assistant
+            runs.append(("break", broken(os.path.join(cls.dir, "break"))))
+
+        both = [threading.Thread(target=one, args=x) for x in runs]
         for t in both:
             t.start()
         for t in both:
@@ -520,6 +552,8 @@ class FlowCheck(unittest.TestCase):
                   "herdr-task ready FLOW-1"):
             self.assertIn(w, brief)
         self.assertEqual(worker["labels"].get("herdr.task.space"), "sp1")
+        # it reports to the Assistant that started it
+        self.assertEqual(worker["parent"], "flow-assistant" if REAL_CORE else "a1")
         if REAL_CORE:
             self.assertEqual(e["agent"], "<run>/bin/claude", "the worker's terminal runs the stand-in")
         self.assertEqual(self.row("start")["state"], "working")
@@ -577,6 +611,14 @@ class FlowCheck(unittest.TestCase):
         for name in Flow.STEPS:
             self.assertEqual(self.step(name)["alerts"]["agents"], [], name)
 
+    @unittest.skipIf(REAL_CORE, "the break runs on the fakes only")
+    def test_a_worker_without_its_assistant_fails_it(self):
+        """The failure this check protects: a herdr-task whose worker starts with no parent (it no longer reports to
+        its Assistant) differs from this branch exactly there, so the comparison with main would name it."""
+        branch, broke = flatten(self.runs["branch"][:2]), flatten(self.runs["break"])
+        differ = sorted(k for k in set(branch) | set(broke) if fact(branch, k) != fact(broke, k))
+        self.assertEqual(differ, ["start.sends.0.parent"])
+
     def test_branch_equals_main(self):
         branch, main = flatten(self.runs["branch"]), flatten(self.runs["main"])
         own = own_differences(os.path.join(self.dir, "main"))
@@ -585,10 +627,10 @@ class FlowCheck(unittest.TestCase):
             if excused(key, own):
                 continue
             with self.subTest(key):
-                self.assertEqual(branch.get(key), main.get(key), f"{key} differs from main ({self.ref[:12]}); "
+                self.assertEqual(fact(branch, key), fact(main, key), f"{key} differs from main ({self.ref[:12]}); "
                                  "list it in DIFFERENCES with why, if the change is meant")
         for d in own:
-            self.assertTrue(any(excused(k, [d]) and branch.get(k) != main.get(k) for k in keys),
+            self.assertTrue(any(excused(k, [d]) and fact(branch, k) != fact(main, k) for k in keys),
                             f"{d} is listed in DIFFERENCES but equals main: drop it")
 
 
@@ -604,6 +646,26 @@ def own_differences(main):
     except (OSError, StopIteration, ValueError, SyntaxError):
         theirs = {}
     return {k: v for k, v in DIFFERENCES.items() if theirs.get(k) != v}
+
+
+class TheComparison(unittest.TestCase):
+    """How two runs' facts are told apart, and which main they are compared with: no flow run needed."""
+
+    def test_a_fact_is_type_exact(self):
+        self.assertNotEqual(fact({"k": True}, "k"), fact({"k": 1}, "k"))
+        self.assertNotEqual(fact({"k": 1}, "k"), fact({"k": 1.0}, "k"))
+        self.assertEqual(fact({"k": {"a": 1, "b": 2}}, "k"), fact({"k": {"b": 2, "a": 1}}, "k"))
+
+    def test_a_missing_fact_is_not_null(self):
+        self.assertNotEqual(fact({}, "k"), fact({"k": None}, "k"))
+
+    def test_the_base_is_never_the_commit_itself(self):
+        head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True).stdout.strip()
+        parent = subprocess.run(["git", "rev-parse", "-q", "--verify", "HEAD^"], cwd=ROOT, capture_output=True, text=True).stdout.strip()
+        if not head:
+            self.skipTest("not a git checkout")
+        with unittest.mock.patch.dict(os.environ, {"FLOW_BASE": head}):
+            self.assertEqual(base_ref(), parent or None)
 
 
 if __name__ == "__main__":
