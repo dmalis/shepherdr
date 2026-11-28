@@ -185,7 +185,7 @@ def pr_news(s, t, v, report):
         c = collision(s, t, fetch=True) if news_conflict.endswith(":conflict") else None
         if c:
             # SHEP-320: the files and the base's commits that collided, so the fix round is quick
-            lines.append(f"  {collision_words(c)}")
+            lines.append(f"  {collision_words(c, s, t)}")
     for c in news_checks[:10]:
         name, url = c.get("name") or c.get("context") or "A check", c.get("detailsUrl") or c.get("targetUrl") or ""
         # cutoff.read(): run again once by itself, and cut off at its time limit again (a test that hangs, a slow step)
