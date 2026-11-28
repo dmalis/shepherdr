@@ -27,6 +27,7 @@ def view(s, task, live=None):
     v["key"] = s.key(task)
     v["folder"] = s.loc["folder"]
     v["status"], v["needs"], v["why"] = task_status(task, running)
+    base = v["status"]  # before a typed ask's override: its own background work is read from this (own_work below)
     if v["status"] == "working" and task.get("state") == "running" and running and typed_waits(task):
         # Stalls 2d (fork/specs/typed-asks.md): its worker asked typed (herdr-task ask) and nobody answered yet: it waits
         # on that answer even while a background job of its own runs (own_work) or its turn goes on, so its Assistant
@@ -52,7 +53,7 @@ def view(s, task, live=None):
     # Quiet but on its own background work (SHEP-53), or said ready but not at rest yet (SHEP-148):
     # Working; kept on the task for the Tasks panel (core/tasks.js place()).
     # A tick during a Monitor turn still records running jobs for the quiet gap after it.
-    v["own_work"] = (v["status"] == "working" and task["state"] in ("running", "ready") and bool(running)
+    v["own_work"] = (base == "working" and task["state"] in ("running", "ready") and bool(running)
                      and own_work(task, running, ready=task["state"] == "ready",
                                   background_only=any(status_word(k) not in ("idle", "done") for k in running)))
     if known:

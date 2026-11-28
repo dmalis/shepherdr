@@ -207,16 +207,24 @@ def news_pass(report, folder=None):
                 # dmalis/shepherdr "Needs you 6a": its inferred wait kept here, with its id, generation, first and deadline
                 # (wait_record.py); a new question in the same status is a new wait. Not while herdr-core can't be read.
                 waited = (wait_record.open_wait(t) or {}).get("id")
-                asked0 = (wait_record.open_ask(t) or {}).get("q")
+                # the ask whose wait is open now (unanswered, or answered and not yet landed): this view reads its words
+                w0 = wait_record.open_wait(t) or {}
+                asked0 = (t.get("ask") or {}).get("q") if w0.get("typed") and w0.get("id") == (t.get("ask") or {}).get("id") else None
                 if s.write:
                     changed, _ = wait_record.track(t, v, live, settings=lambda: settings_for(s, t.get("space")),
                                                    began=lambda: turn_began(t),
                                                    wrote=lambda at: written_since(t, at, wait=(t.get("ask") or {}).get("id")))
                     s.dirty = s.dirty or changed
-                    if asked0 and not wait_record.open_ask(t) and v.get("why") == fit(" ".join(str(asked0).split())):
-                        # Stalls 2d: its ask closed in this pass (someone wrote after it): this view's words were the
-                        # ask's, so the row and news take the new wait's own, never the old question again
-                        v["why"] = (wait_record.open_wait(t) or {}).get("why") or wait_record.STOCK[0]
+                    w1 = wait_record.open_wait(t) or {}
+                    if asked0 and not w1.get("typed") and v.get("why") == fit(" ".join(str(asked0).split())):
+                        # Stalls 2d: its ask's wait ended in this pass (someone wrote after it, or its answer landed):
+                        # this view's words were the ask's, so the row, the new wait and its news take its worker's
+                        # latest words, never the old question again
+                        from .agents import last_words, own_line
+                        v["why"] = own_line(t) or last_words(t) or wait_record.STOCK[0]
+                        if w1 and w1.get("why") != v["why"]:
+                            w1["why"] = str(v["why"])[:200]
+                            s.dirty = True
                 wait = (wait_record.open_wait(t) or {}).get("id")
                 # Stalls 2d: `herdr-task ask` opens its wait between passes, so the wait last told counts too
                 told_wait = ((mine.get(str(t["id"])) or {}).get("wait") if "wait" in (mine.get(str(t["id"])) or {}) else waited)

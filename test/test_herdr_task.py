@@ -15800,6 +15800,21 @@ class NeedsOnlyYours(unittest.TestCase):
         self.assertFalse(ready_again.green_nudge(self.store, t, v, {}, "passed"))
         self.assertEqual(len(sent), 1)
         self.assertEqual(t["state"], "running")
+        # a pull request its worker opened itself before ready (pr_seen): read while it rests, told once there too
+        seen = {"number": 594, "url": "https://github.com/o/r/pull/594", "repo": "o/r"}
+        t.pop("pr")
+        t["pr_seen"] = seen
+        views = []
+        with self.mock.patch("herdr_task.github.pr_view", lambda task: views.append(task["pr"]["number"]) or v):
+            report = {}
+            self.assertTrue(ready_again.green_seen(self.store, t, report))
+            self.assertEqual((views, seen["green_told"], sent[-1][1][:43]), ([594], fix, '<herdr-github task="SHEP-7" pr="594">GitHub'))
+            self.assertFalse(ready_again.green_seen(self.store, t, {}), "read at most once a minute")
+            seen["checked"] = 0
+            self.assertFalse(ready_again.green_seen(self.store, t, {}), "once per commit")
+            seen["checked"], t["own_work"] = 0, True
+            self.assertFalse(ready_again.green_seen(self.store, t, {}))
+            self.assertEqual((views, len(sent)), ([594, 594], 2), "no read while its own background work runs")
 
     # 594bb1f0ac, 03bf0dbdb4, ddb89fa3f7, d3a815a64c: a read-only run in the folder is judged by its own commits
     def test_a_read_only_run_in_the_folder_is_unchanged_when_only_other_merges_moved_it(self):
@@ -16582,6 +16597,37 @@ class TypedAsks(unittest.TestCase):
         t["state"] = "done"
         self.wr.track(t, {"status": "done"}, [])
         self.assertEqual((t["wait"]["outcome"]["how"], t["ask"]["outcome"]["how"]), ("gone", "gone"))
+
+    def test_a_paused_ask_comes_back_while_its_worker_works_on(self):
+        t = self.typed_task()
+        first, deadline = t["wait"]["first"], t["wait"]["deadline"]
+        self.wr.track(t, {"status": "needs", "needs": "asks", "why": "Allow Bash?"}, [])
+        self.assertEqual(t["wait"]["outcome"]["how"], "person")
+        # the person allowed it, the worker works on: the ask's wait is back, so the Assistant can still answer it
+        self.assertEqual(self.wr.track(t, {"status": "working"}, [], wrote=lambda at: False), (True, None))
+        self.assertEqual((t["wait"]["id"], t["wait"].get("outcome"), t["wait"]["first"], t["wait"]["deadline"]),
+                         ("d" * 16, None, first, deadline))
+        # after another wait in between, too
+        t["wait"]["outcome"] = {"how": "person", "at": 400}
+        t["wait"] = {"id": "e" * 16, "gen": 5, "kind": "attention", "mark": "attention:500", "outcome": {"how": "moved-on", "at": 600}}
+        self.wr.track(t, {"status": "working"}, [], wrote=lambda at: False)
+        self.assertEqual((t["wait"]["id"], t["wait"]["typed"], t["wait"]["deadline"], t["wait"]["prev"]["id"]), ("d" * 16, True, deadline, "e" * 16))
+        # someone who wrote after the ask ended it instead
+        t["wait"]["outcome"] = {"how": "person", "at": 700}
+        self.wr.track(t, {"status": "working"}, [], wrote=lambda at: True)
+        self.assertEqual(t["ask"]["outcome"]["how"], "moved-on")
+
+    def test_an_answered_wait_never_comes_back_for_the_same_words(self):
+        t = {"id": 1, "state": "running", "agents": [{"address": "t1", "at": 1}]}
+        resting = {"status": "needs", "needs": "reply", "why": "Rename it?"}
+        self.wr.track(t, resting, [], began=lambda: 300)
+        old = t["wait"]["id"]
+        self.wr.settle_answered(t["wait"], "answered", 400)
+        self.wr.track(t, {"status": "working"}, [])
+        self.assertEqual(t["wait"]["outcome"]["how"], "moved-on")
+        self.wr.track(t, resting, [], began=lambda: 300)
+        self.assertNotEqual(t["wait"]["id"], old, "a new question: a new wait, its own deadline, answerable")
+        self.assertIsNone(self.wr.answered(t["wait"]))
 
     def test_claude_s_paste_wrapper_is_no_one_writing(self):
         from herdr_task.agents import someone_wrote

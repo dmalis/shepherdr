@@ -75,7 +75,9 @@ that replaces an announced wait between two ticks is told again under its own id
   before the next pass (what it waits on then is a new, inferred wait, and the ask's queued line goes unsaid).
 - **It pauses** on a prompt of its agent's own (the person's) or the person's Stop, and comes back under the same id,
   first time and deadline. So it does after another wait in between (failing checks): the ask keeps its first time
-  and deadline for that. A paused ask ends with the task's Working (ready, done), so it never comes back later.
+  and deadline for that, as soon as its worker works on (an answered prompt, a fixed check), so it can be answered
+  while the worker runs. Someone who wrote since the ask ends it instead. A paused ask ends with the task's Working
+  (ready, done), so it never comes back later.
 - `settle_back()` never returns a task to Ready while its ask is open.
 
 An inferred wait still closes the moment its worker takes a new turn, as today.
@@ -168,6 +170,9 @@ a no-reply alone closes nothing.
   command again. If your work is done, run it now with your summary. If you need an answer first, ask it with your
   herdr-task ask command and end your turn. If you are still on it, carry on."
   - **Once per commit** (`pr.green_told`), so prose answered with prose can't loop.
+  - **A pull request its worker opened itself** before ready (`pr_seen`, #1176) gets the same nudge: read only while its
+    worker rests on an inferred reply wait, at most once a minute, and no checks yet is never green. Ready still adopts
+    it as the task's own (review round).
   - **Never merged on a guess.** Merging still needs the worker's `ready` (never-stalls.md, "What must not change":
     "A changed head still needs the worker's ready"); the nudge only turns prose into one typed command.
   - **After the nudge, an inferred wait at the same commit is not made quiet.** Codex round 1 asked to keep it quiet
@@ -267,12 +272,15 @@ round 2, the code on this branch. What each found and what was done is also in t
   answer in a batch is), a paused ask ending with Working, an answer that landed between passes ending its wait, the
   next wait not taking the ask's words, a hand-up's card left to `alert --settled`, an unknown terminal refused, the
   green nudge skipping a worker's own background work, the flow taking the id from the delivered news.
-- **Round 4:** 1 blocker, 6 majors. Taken: `ask` and `answer` refused before any `--on` or `--detach` (a job or another
+- **Round 4:** 1 blocker, 7 majors. Taken: `ask` and `answer` refused before any `--on` or `--detach` (a job or another
   machine carries no caller), the caller's labels from one look-up, `ask` only from its own task's terminal, a held
   answer kept while the person has the task stopped (`asks.held_back()`), Claude Code's `<pasted_content>` wrapper no
   one writing, a paused ask ending when the task leaves Working under another wait, a closed ask's words never the
   next wait's row or news, a typed ask told after an older herdr-task's news (no wait ids). Not converged: the two
   left are under "Kept as they are".
+- **Review round** (1 of 1, Codex): 5 majors, all fixed: the green nudge on a pull request its worker opened
+  (`pr_seen`), an answered wait never reopening for the same words, the next wait taking its worker's latest words
+  after an ask's answer, a paused ask back while its worker works on, `own_work` read before a typed ask's override.
 
 **Kept as they are, with why** (Codex re-raised several; these stay today's classic behaviour, which this PR doesn't
 make worse):
@@ -285,8 +293,8 @@ make worse):
 - **A line held for a worker the person then stops** is delivered as every held line is; `answer` itself refuses a
   stopped task.
 - **The app while its worker works on.** core/tasks.js shows a worker that asked and still runs its own background
-  job as Working, which it is; the Assistant hears the ask from news_pass, and the wait shows in the app when the
-  worker rests.
+  job as Working, which it is (`own_work` is read before a typed ask's needs, review round); the Assistant hears the
+  ask from news_pass, and the wait shows in the app when the worker rests.
 - **Any of the person's Assistants may answer** (above).
 - **An answer to an inferred wait has no receipt** (round 4): the worker asked nothing typed, so a turn of its own
   before the answer lands ends the wait as any turn does today, and the answer still reaches it. Asking typed is the

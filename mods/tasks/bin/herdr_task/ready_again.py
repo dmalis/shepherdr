@@ -36,13 +36,14 @@ def due(s, t, v):
     return head
 
 
-def green(s, t, v, word):
+def green(s, t, v, word, pr=None):
     """Stalls 2d (fork/specs/typed-asks.md, item 4): a Working task whose open pull request is green at a commit its
     worker hasn't said ready on, its worktree clean there, and whose only wait is one Shepherdr inferred from its quiet
     worker (no typed ask): the incident's shape, where the pull request waited hours on prose. The commit, else None.
-    Once per commit (pr.green_told), and never where due() speaks (a task back from Ready by itself)."""
+    Once per commit (pr.green_told), and never where due() speaks (a task back from Ready by itself). pr: one its
+    worker opened itself before ready (pr_seen), else the task's own."""
     from . import wait_record
-    pr = t.get("pr") or {}
+    pr = pr or t.get("pr") or {}
     if t.get("state") != "running" or t.get("stopped_by") or t.get("kept_open") or word != "passed":
         return None
     head = (v or {}).get("headRefOid") or ""
@@ -63,21 +64,21 @@ def green(s, t, v, word):
     return head
 
 
-def green_nudge(s, t, v, report, word, problem=None):
+def green_nudge(s, t, v, report, word, problem=None, pr=None):
     """Tells its resting worker once per commit (green()) that its pull request is green and waits on its ready, or on a
     typed ask: prose becomes one typed command. True when told. Never merges anything itself: only its ready does."""
     if problem:
         return False
-    head = green(s, t, v, word)
+    head = green(s, t, v, word, pr)
     if not head:
         return False
     from .ghnews import attr, esc, resting
     k = resting(s, t)
     if not k or last_question(t, k.get("address")):
         return False  # a question in plain words keeps today's path: its Assistant answers it (herdr-task answer)
-    pr = t["pr"]
+    pr = pr or t["pr"]
     text = (f"GitHub news on pull request #{pr.get('number')} ({pr.get('url') or ''}): every check passed at your commit "
-            f"{head[:9]}, but the task is still Working and merges only after you run your ready command again. If your "
+            f"{head[:9]}, but the task is still Working and merges only after you run your ready command. If your "
             f"work is done, run it now with your summary. If you need an answer first, ask it with your herdr-task ask "
             f"command and end your turn. If you are still on it, carry on.")
     if not news_send(k["address"], f'<herdr-github task="{attr(s.ref(t))}" pr="{pr.get("number")}">{esc(text)}</herdr-github>'):
@@ -87,6 +88,25 @@ def green_nudge(s, t, v, report, word, problem=None):
     s.dirty = True
     report.setdefault("github", []).append({"task": s.ref(t), "green": head[:9], "to": k["address"]})
     return True
+
+
+def green_seen(s, t, report):
+    """Stalls 2d: green() for a pull request its worker opened itself and hasn't said ready on (pr_seen, tick.seen_pr()):
+    read only while its worker rests on a wait Shepherdr inferred, at most once a PR_EVERY. True when told."""
+    from . import wait_record
+    from .base import PR_EVERY
+    from .github import checks_state, pr_view
+    seen, w = t.get("pr_seen"), wait_record.open_wait(t)
+    if (t.get("pr") or not seen or t.get("state") != "running" or not w or w.get("kind") != "reply" or w.get("typed")
+            or wait_record.open_ask(t) or t.get("own_work") or now() - (seen.get("checked") or 0) < PR_EVERY):
+        return False
+    seen["checked"] = now()
+    s.dirty = True
+    v = pr_view({"pr": seen})
+    if not v:
+        return False
+    # no checks yet is never green here: whether some will still come is read for its own pull request only
+    return green_nudge(s, t, v, report, checks_state(v, not v.get("statusCheckRollup")), pr=seen)
 
 
 def failed_checks(v):

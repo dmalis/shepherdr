@@ -180,6 +180,10 @@ def facts(s, t, report):
     """A worktree task whose own work merged anywhere is done (once its agent is between turns, and
     a Working one once its agent is gone or says ready); a pull request's problems need the person."""
     seen_pr(s, t)
+    try:
+        ready_again.green_seen(s, t, report)  # Stalls 2d: green on a pull request its worker opened before ready
+    except Exception as e:  # never stops the tick
+        report.setdefault("github_error", []).append(f"{s.ref(t)}: {e}")
     if t.get("pr"):
         pr = t["pr"]
         # dmalis/shepherdr#201: read in this pass's batch, it takes that answer even before its own time
@@ -354,7 +358,9 @@ def seen_pr(s, t):
     found = answer("branch", repo, t["branch"]) if repo else None
     found = pr_for_branch(t, repo) if found is _ASK else found
     if found:
-        t["pr_seen"] = {"number": found["number"], "url": found["url"], "repo": repo}
+        was = t.get("pr_seen") if (t.get("pr_seen") or {}).get("number") == found["number"] else {}
+        # Stalls 2d: what was read on it (green_told, checked) kept while it is the same pull request
+        t["pr_seen"] = {**was, "number": found["number"], "url": found["url"], "repo": repo}
     elif repo:
         t.pop("pr_seen", None)
 

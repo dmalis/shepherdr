@@ -187,6 +187,20 @@ def track(t, v, live, settings=lambda: None, read_ok=True, began=lambda: None, w
                 # Stalls 2d: an ask whose wait was paused (the person's Stop) ends with the task's Working: ready, done
                 a["outcome"] = {"how": "gone", "at": at}
                 return True, None
+            if a and v.get("status") == "working" and v.get("stopped_by") != "you":
+                # Stalls 2d: its prompt answered, or the wait in between over, and its worker works on: someone who
+                # wrote since the ask ended it; else the ask's wait is back under its id, first and deadline
+                if wrote(a.get("at") or 0):
+                    a["outcome"] = {"how": "moved-on", "at": at}
+                elif w and w.get("id") == a["id"]:
+                    w.pop("outcome", None)
+                else:
+                    t["wait"] = {"id": a["id"], "gen": (int(w.get("gen") or 0) if w else 0) + 1, "kind": "reply",
+                                 "typed": True, "why": str(a.get("q") or "")[:200], "mark": f"ask:{a['id']}",
+                                 "first": a.get("first") or a.get("at") or at,
+                                 "deadline": a.get("deadline") or at + ask_after_ms(settings()),
+                                 **({"prev": {"id": w["id"], **(w.get("outcome") or {})}} if w and w.get("id") else {})}
+                return True, None
             return False, None
         if not gone and holds_typed(t, v, wrote):
             return False, None  # Stalls 2d: a typed ask waits on its answer while its worker works on
@@ -233,8 +247,9 @@ def track(t, v, live, settings=lambda: None, read_ok=True, began=lambda: None, w
             return False, None
         # a typed ask's wait is the same wait whenever it comes back (after its agent's own prompt, the person's Stop):
         # its id is the ask's
-        if (out.get("how") in ("moved-on", "person") and (at - (out.get("at") or 0) < REOPEN_MS or at < (w.get("deadline") or 0))
+        if not answered(w) and (out.get("how") in ("moved-on", "person") and (at - (out.get("at") or 0) < REOPEN_MS or at < (w.get("deadline") or 0))
                 or typed and out.get("how") in ("moved-on", "person", "paused")):
+            # (an answered wait never comes back: the same words after its answer are a new question, Stalls 2d)
             # back with the same question, within a moment or before its deadline (a reply from Shepherdr that didn't
             # settle it): the same wait, its first and deadline kept
             w.pop("outcome")
