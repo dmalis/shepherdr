@@ -2,7 +2,8 @@
 whole path through herdr-task and the service, on main and on this branch, which must agree.
 
 The path, one deterministic run: an Assistant-like caller adds a task and starts it; a scheduler's round; its worker
-sends a status, commits, records one review round and says ready; a round reads the pull request's checks, and a later
+sends a status, then another while the task list is busy (kept, and a round puts it on: "What we build now", 2(c)),
+commits, records one review round and says ready; a round reads the pull request's checks, and a later
 one tells the Assistant; the person's Accept merges it. Each run has its own scratch store, settings file, data folder,
 git repo and remote, a fake hc (test/flow/hc: herdr-core's CLI, and the `hc connect` link the service speaks) and a
 fake gh (test/flow/gh). Nothing real runs: no herdr-core, no agent, no GitHub. The service is the real one
@@ -22,6 +23,7 @@ FLOW_REAL_CORE=1 runs the same path on throwaway real herdr-core sessions instea
 import home_guard  # noqa: F401  (first: a throwaway HOME, the agent's own terminal dropped)
 
 import ast
+import fcntl
 import json
 import os
 import re
@@ -46,6 +48,7 @@ REAL_CORE = os.environ.get("FLOW_REAL_CORE") == "1"
 DIFFERENCES = {
     "start.sends.0.argv.32": "Reviewer catch-up wording (#475): the worker's brief says to catch up with main before "
                              "its review round, what ready does when main moves again, and to wait with wait-for",
+    "busy-status.out": "dmalis/shepherdr#474: a status kept behind a busy list says it was kept, nothing to rerun, never \"busy\"",
 }
 
 TITLE = "Fix the login"
@@ -72,10 +75,13 @@ def free_port():
 class Flow:
     """One run of the path on one tree. run() -> its transcript, a record per step."""
 
-    STEPS = ("add", "start", "round", "status", "reviewed", "ready", "checks", "told-ready", "accept")
+    STEPS = ("add", "start", "round", "status", "busy-status", "kept", "reviewed", "ready", "checks", "told-ready", "accept")
     # the section each step leads to, as the snapshot's task row says it
-    WANT = {"add": "todo", "start": "working", "round": "working", "status": "working", "reviewed": "working",
-            "ready": "working", "checks": "ready", "told-ready": "ready", "accept": "done"}
+    WANT = {"add": "todo", "start": "working", "round": "working", "status": "working", "busy-status": "working",
+            "kept": "working", "reviewed": "working", "ready": "working", "checks": "ready", "told-ready": "ready",
+            "accept": "done"}
+    # the status words the task row shows once the step is read
+    SAYS = {"status": "Fixing the login", "busy-status": "Fixing the login", "kept": "Checking the fix"}
 
     def __init__(self, tree, name, steps=None):
         self.tree, self.name, self.steps = tree, name, steps or self.STEPS
@@ -94,7 +100,7 @@ class Flow:
         self.run_dir = tempfile.mkdtemp(prefix="flr-", dir="/tmp")
         self.session = f"flow{os.getpid()}{name[0]}"
         self.port = free_port()
-        self.service = self.log = None
+        self.service = self.log = self.held = None
         self.assistant = "a1"
         self.sent, self.seen, self.heard = 0, set(), 0
 
@@ -192,6 +198,8 @@ class Flow:
                 self.service.wait(10)
         if self.log:
             self.log.close()
+        if self.held:
+            self.held.close()
         if REAL_CORE:
             # only the throwaway session, named on the call
             self.hc("server", "stop")
@@ -216,6 +224,13 @@ class Flow:
                         return t
         return {}
 
+    def hold_list(self):
+        """The task's list locked from here, as the scheduler or a slow command holds it (store.py lock_path)."""
+        [name] = [n for n in os.listdir(self.store) if n.endswith(".json") and not n.startswith(".")]
+        held = open(os.path.join(self.store, f".{name}.lock"), "a")
+        fcntl.flock(held, fcntl.LOCK_EX)
+        return held
+
     def worker(self):
         agents = self.task().get("agents") or []
         return agents[-1]["address"] if agents else None
@@ -237,6 +252,16 @@ class Flow:
                 r = self.ht("tick")
             elif step == "status":
                 r = self.ht("status", "1", "Fixing the login", "--done", "40", "--left", "10m", cwd=worktree(), terminal=self.worker())
+            elif step == "busy-status":
+                # another command holds the task list past status's wait (5 s): the line is kept, not shown yet. The
+                # list stays held while the service is read, so nothing puts it on before the next step's round
+                self.held = self.hold_list()
+                r = self.ht("status", "1", "Checking the fix", "--done", "60", "--left", "5m", cwd=worktree(), terminal=self.worker())
+            elif step == "kept":
+                # the list free again: the next holder, a round, puts the kept line on its task
+                fcntl.flock(self.held, fcntl.LOCK_UN)
+                self.held.close()
+                r = self.ht("tick")
             elif step == "reviewed":
                 with open(os.path.join(worktree(), "login.txt"), "w") as f:
                     f.write("login: fixed\n")
@@ -366,7 +391,7 @@ class Flow:
         while time.time() < until:
             snap = self.fresh()
             rows = [t for t in snap.get("tasks") or [] if t.get("name") == TITLE]
-            if rows and rows[0].get("state") == self.WANT[step] and (step != "status" or "Fixing the login" in json.dumps(rows[0])):
+            if rows and rows[0].get("state") == self.WANT[step] and self.SAYS.get(step, "") in json.dumps(rows[0]):
                 break
             time.sleep(0.3)
         return project(snap or {})
@@ -571,6 +596,16 @@ class FlowCheck(unittest.TestCase):
         e = self.said("status", '"Fix the login": Fixing the login · 40% · ~10m left.')
         self.assertEqual(e["sends"], [])
         self.assertEqual(self.row("status").get("sub"), "Fixing the login")
+
+    def test_a_status_behind_a_busy_list_is_kept_and_shows_after(self):
+        """2(c): status under a busy task list exits 0 and says the line was kept; the next round puts it on."""
+        e = self.said("busy-status", '"Fix the login": Checking the fix · 60% · ~5m left. Kept: it shows on the task once the '
+                      "task list is free, within a minute. Nothing to rerun.")
+        self.assertNotIn("busy", e["out"])
+        self.assertEqual(e["sends"], [])
+        self.assertEqual(self.row("busy-status").get("sub"), "Fixing the login", "not on the list while it's held")
+        self.said("kept")
+        self.assertEqual(self.row("kept").get("sub"), "Checking the fix")
 
     def test_one_review_round(self):
         e = self.said("reviewed", '"Fix the login": review round 1 of 1 recorded for commit <sha> (task/fix-the-login in ')
