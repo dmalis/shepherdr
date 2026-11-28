@@ -641,6 +641,8 @@ def closing_line(s, task, parent=None, argv=None):
                  f"more; while rounds are left, ready takes your HEAD only when a round is recorded on it. Once all {rounds} are "
                  f"used, fix the last round's must-fix findings and say ready without another round, writing in --details that "
                  f"the last fix wasn't reviewed again.")
+        from .catch_up import review_words  # dmalis/shepherdr#475: catch up before the review; wait-for
+        text += review_words(ht, task.get("base") or "main", rounds, task.get("mode") == "worktree")
     text += (f" At the start, at each natural step and at least every 5 minutes while you work, say how it's going: `{ht} status {s.ref(task)} --folder {shlex.quote(s.loc['folder'])} "
              f"\"<what you're doing now, at most {ROW_MAX} characters, a few plain words>\" --done <% of the whole task> --left <your best guess of how long is left, like 20m>`: "
              f"always give `--left`, from your very first status on, from the clock, not a feeling: `date +%s` once at the start, again "
@@ -663,7 +665,7 @@ def closing_line(s, task, parent=None, argv=None):
     if argv and agent_key(argv) == "codex":
         # #1136 #1142: run in the sandbox, hc can't open Herdr's core and the browser's socket folder is read-only
         text += (" Codex's sandbox can't reach Herdr nor write git's data, so give those commands, herdr-browser's (your task's "
-                 "browser), herdr-desktop's (your desktop), herdr-artifact's (your proof), `git add`/`git commit` and your review's `hc run`/`hc wait`/`hc read`/"
+                 "browser), herdr-desktop's (your desktop), herdr-artifact's (your proof), `git add`/`git commit` and your review's `hc run`/`herdr-task wait-for`/`hc read`/"
                  "`hc get`/`hc kill` (its prompt in single quotes), `git fetch`/`git rebase` "
                  "sandbox_permissions \"require_escalated\" from the first try, each as one plain command (no && chains, no $(…), "
                  "no git options before the verb): then they run without asking.")

@@ -45,18 +45,21 @@ def message(k, why, words, end_ms=5 * 60 * 1000):
     """What its worker hears: what it waits on, that it is the person's, that it was left running and what to do."""
     name = k.get("name") or k["address"]
     cli = CLI.get(cli_of(k), "Its CLI")
+    # dmalis/shepherdr#475: the same wait as the brief's (#215): hc wait alone can end at its startup, turn 0
+    from .launch import own_path
+    wait = f"{own_path()} wait-for {name} --timeout 600"
     if why == "startup":
         return (f'Herdr: your reviewer {name} hasn\'t begun its review: {cli} is waiting on its start screen ("{words}") '
                 "and hasn't read your prompt yet. That screen is the person's to answer: Shepherdr shows them a card for "
                 "it under Needs you, and they can answer it in its terminal. Never press keys in it yourself, and don't "
                 "start another reviewer to get around it: it would stop on the same kind of screen. I left it running. "
-                f"Wait for it (`hc wait {name} --timeout 600`): it begins once they answer. If it ends because they said "
+                f"Wait for it (`{wait}`): it begins once they answer. If it ends because they said "
                 "No, ask the person with your question tool how to review.")
     return (f"Herdr: your reviewer {name} hasn't begun its session: {cli}'s screen has stayed the same for "
             f"{START_MS // 1000} s before it read your prompt" + (f' (its last line: "{words}")' if words else "") + ". "
             "It may be waiting on a start screen (trust, hooks, imports or sign-in), which is the person's to answer: "
             f"read it (`hc read {name}`) and, if it asks something, tell the person \"Your reviewer is waiting on a "
-            "startup screen; answer it in its terminal\", then wait again. Never press keys in it yourself. I left it "
+            f"startup screen; answer it in its terminal\", then wait again (`{wait}`). Never press keys in it yourself. I left it "
             f"running for now; if its screen still hasn't changed {end_ms // 60000} minutes in, I'll end it as frozen. "
             f"If it shows no question, end it now (`hc kill {name}`) and start it once more; it is no review round.")
 

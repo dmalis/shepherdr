@@ -13752,7 +13752,7 @@ class ReviewerAtItsStartScreen(unittest.TestCase):
         self.assertEqual(to, "t1")
         for words in ('Codex is waiting on its start screen ("Asks to trust this folder")', "hasn't read your prompt",
                       "the person's to answer", "card for it under Needs you", "Never press keys in it yourself",
-                      "don't start another reviewer", "I left it running", "`hc wait shop-t5-review --timeout 600`"):
+                      "don't start another reviewer", "I left it running", " wait-for shop-t5-review --timeout 600`"):
             self.assertIn(words, msg)
         self.assertNotIn("froze", msg)
         # it waits on the person for as long as it takes: never ended, never told again
