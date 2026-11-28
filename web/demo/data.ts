@@ -3,7 +3,7 @@
 // looked at, and compared with the design, without a single agent running.
 import type { Automation, Catalog, Chat, Config, MachineLimits, Message, Place, Snapshot, Task, InboxItem, FeedbackList, TriageBatchItem, TriageView } from '../shared/types.ts'
 import { demoFacts, outOfFileSlots } from './machine-facts.ts'
-import { radarDay, radarTriage } from './radar.ts'
+import { RADAR_SHEPHERDR, radarDay, radarTriage } from './radar.ts'
 import * as CW from '../../core/checks-wait.js'
 import { plainSuggests } from '../../core/plain-suggests.js'
 
@@ -401,7 +401,11 @@ const cardsDay = (s: Snapshot): Snapshot => ({ ...s, tasks: [...s.tasks,
 // ?case=radar (dmalis/shepherdr "Radar: one place for work coming in"): the clickable prototype's day (radar.ts). Its
 // one card that needs you is a Triage card in #shop's chat, so Needs you counts it as every other card. #shop's
 // payment question is answered that day (serve.ts answers it in the chat too): no "1 question below" covers its Yes
-const radarDayOf = (s: Snapshot): Snapshot => ({ ...s, triage: radarTriage(NOW, P.shop), radar: radarDay(NOW),
+// Radar follows the space: Shepherdr's own loop is #shepherdr's (a space of its own that day), shop's #shop's, blog's
+// (not set up) #blog's and garden-app's (paused) #garden-app's; #notes has none, and landing-page has no space
+const radarDayOf = (s: Snapshot): Snapshot => ({ ...s, triage: radarTriage(NOW, P.shop),
+  radar: radarDay(NOW, { shepherdr: RADAR_SHEPHERDR, shop: P.shop, blog: P.blog, garden: P.garden }),
+  places: [s.places[0]!, place(RADAR_SHEPHERDR, 'shepherdr', 'mac-mini', at('/Users/sam/dev/shepherdr', undefined, { git: 'main' })), ...s.places.slice(1)],
   tasks: s.tasks.map((t) => (t.id === RADAR_PAID ? { ...t, status: 'work', state: 'work', needsAt: undefined, blocked: undefined, ...(t.agent ? { agent: { ...t.agent, status: 'work' } } : {}), report: { msg: 'Switching to Stripe', progress: 45 } } : t)) } as Snapshot)
 /** the task whose question `?case=radar` shows answered */
 export const RADAR_PAID = 'SHOP-14'

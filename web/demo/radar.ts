@@ -1,9 +1,10 @@
-// `?case=radar` (dmalis/shepherdr "Radar: one place for work coming in"): the clickable prototype's fictional day. Four
-// projects: Shepherdr with a grey count (what its agents keep hitting, the queue, what shipped), shop with an error from
-// its error tracker that waits for your yes (red, the same card under Needs you), blog not set up yet, and garden-app
-// paused. Every name, number and error here is made up.
+// `?case=radar` (dmalis/shepherdr "Radar: one place for work coming in"): the clickable prototype's fictional day. Five
+// projects, each its space's Radar: Shepherdr in #shepherdr with a grey count (what its agents keep hitting, the queue,
+// upstream's releases, what shipped), shop in #shop with an error from its error tracker that waits for your yes (red,
+// the same card under Needs you), blog not set up yet, garden-app paused, and landing-page with no space (it shows under
+// Everything only). Every name, number and error here is made up.
 import type { TriageCard, TriageView } from '../shared/types.ts'
-import type { RadarDemo, RadarItem, Sighting } from '../plugins/radar/model.ts'
+import type { RadarDemo, RadarItem, RadarProject, Sighting } from '../plugins/radar/model.ts'
 
 const min = 60_000, hour = 60 * min, day = 24 * hour
 
@@ -11,6 +12,8 @@ const WHO = ['Sticker book', 'Search migration', 'Thumbnails', 'Gift cards at ch
 const seen = (now: number, n: number, note: string, every = 5 * hour): Sighting[] => Array.from({ length: n }, (_, i) => ({ who: WHO[i % WHO.length]!, at: now - 40 * min - i * every, note }))
 
 export const RADAR_REPO = 'example/shop'
+/** Shepherdr's own space that day: its loop and upstream's releases are its Radar */
+export const RADAR_SHEPHERDR = 'p:mac-mini:shepherdr'
 /** the error's yes card: a Triage draft in #shop's chat, so Needs you counts it as it counts every Triage card */
 export const radarCard = (now: number): TriageCard => ({
   // the newest thing in #shop's chat, so it opens with nothing below it (no "question below" pill over its Yes)
@@ -30,7 +33,10 @@ export function radarTriage(now: number, shopSpace: string): TriageView {
   }
 }
 
-export function radarDay(now: number): RadarDemo {
+/** each project's space (a place id) */
+export interface RadarSpaces { shepherdr: string; shop: string; blog: string; garden: string }
+
+export function radarDay(now: number, spaces?: RadarSpaces): RadarDemo {
   const days = (xs: number[]) => xs
   const items: RadarItem[] = [
     // Shepherdr: the grey count's three open items, the one 12 agents hit on top
@@ -83,12 +89,15 @@ export function radarDay(now: number): RadarDemo {
     { id: 'r-gdraft', short: 'Seed list order', changed: now - 27 * hour, project: 'garden', kind: 'problem', title: 'The seed list loses its order after a sync', sources: ['agents'], state: 'next', rank: 1, tasks: 2, draft: true,
       reason: 'Its issue draft was finished and scored 4 before the pause. It posts to example/garden-app once you Resume.' },
     { id: 'r-garden', short: 'Weather reminders', changed: now - 12 * day, project: 'garden', kind: 'idea', title: 'Water reminders by weather', sources: ['you'], state: 'later', reason: 'Parked until spring.', later: { until: now + 90 * day, trigger: 'Back on 1 Mar' } },
+    // landing-page: watched, with no space of its own, so only Everything shows it
+    { id: 'r-hero', short: 'Slow hero image', changed: now - 6 * hour, project: 'landing', kind: 'problem', title: 'The hero image loads slowly on phones', sources: ['github'], state: 'new', reason: 'New today: an issue opened on example/landing-page. Not sorted yet.' },
+    { id: 'r-footer', short: 'Footer link', project: 'landing', kind: 'problem', title: 'A footer link points to the old pricing page', sources: ['github'], state: 'shipped', shipped: { how: 'live', at: now - 4 * day, words: 'Deployed this week.' }, reason: 'Fixed.' },
   ]
   // each sighting's task: as many distinct tasks as the item says hit it
   for (const i of items) if (i.sightings && i.tasks) i.sightings = i.sightings.map((x, k) => ({ ...x, who: WHO[k % i.tasks!]! }))
   return {
     looked: now - 20 * hour,
-    projects: [
+    projects: ([
       { id: 'shepherdr', name: 'Shepherdr', repo: 'example/shepherdr', folder: '~/dev/shepherdr', machine: 'mac-mini', level: 'fix', fixes: { used: 2, cap: 2 }, next: '15:00',
         sources: [{ name: 'Agents', ok: true, words: 'Agents’ findings, read 2 min ago' }, { name: 'GitHub', ok: true, words: 'Issues, read 12 min ago' }, { name: 'Upstream', ok: false, words: 'Releases, no answer since yesterday 18:00' }] },
       { id: 'shop', name: 'shop', repo: RADAR_REPO, folder: '~/dev/shop', machine: 'mac-mini', level: 'fix', fixes: { used: 0, cap: 1 }, next: '15:00',
@@ -96,7 +105,9 @@ export function radarDay(now: number): RadarDemo {
       { id: 'blog', name: 'blog', repo: 'example/blog', folder: '~/dev/blog', machine: 'mac-mini', level: 'none', sources: [] },
       { id: 'garden', name: 'garden-app', repo: 'example/garden-app', folder: '~/dev/garden-app', machine: 'vm', level: 'score', paused: now - 26 * hour,
         sources: [{ name: 'Agents', ok: true, words: 'Paused: nothing read since yesterday 12:00' }] },
-    ],
+      { id: 'landing', name: 'landing-page', repo: 'example/landing-page', folder: '~/dev/landing-page', machine: 'studio', level: 'watch', next: '15:00',
+        sources: [{ name: 'GitHub', ok: true, words: 'Issues, read 20 min ago' }] },
+    ] as RadarProject[]).map((p) => ({ ...p, ...(spaces && p.id in spaces ? { space: spaces[p.id as keyof RadarSpaces] } : {}) })),
     items,
   }
 }

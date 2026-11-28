@@ -27,6 +27,7 @@ export default definePlugin({
         return <Before />
       }
     }
-    reg.middle.push({ when: (ui) => ui.page === PAGE, View: () => <RadarPage /> })
+    // it follows the selected space, as Files does: picking another space keeps Radar open, on that space's scope
+    reg.middle.push({ when: (ui) => ui.page === PAGE, View: () => <RadarPage />, follows: true })
   },
 })

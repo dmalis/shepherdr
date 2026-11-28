@@ -68,6 +68,9 @@ export interface RadarProject {
   fixes?: { used: number; cap: number }
   next?: string
   sources: { name: string; ok: boolean; words: string }[]
+  /** the space whose Radar it is (a place id): its folder's space. None: it has no space, so it shows under Everything
+   *  only, and what needs the person there goes to Everything, as every card without a space does */
+  space?: string
 }
 
 export interface RadarDemo {
@@ -92,8 +95,11 @@ export interface View {
   /** the prototype's clock: now, or a week later (parked ideas come back) */
   later: boolean
   tab: Tab
+  /** the project shown: never picked here, it follows the selected space (the page sets it from its scope, scopeOf) */
   project: string | null
   item: string | null
+  /** the space the page was last shown in: an item opened in one space closes once another is picked */
+  at?: string
   /** the prototype's fixture: today's day, or a new install (only the project not set up, nothing found yet) */
   fresh: boolean
   /** All items' filter: open, what the row's grey count counts (new and next), parked, or Not doing */
@@ -116,8 +122,13 @@ export function dayOf(seed: RadarDemo | undefined): RadarDemo | null {
   if (s.seed !== seed && !s.day) { s.seed = seed; s.day = structuredClone(seed) }
   return s.day
 }
-/** the new install's projects: the ones not set up in the day as it came, fixed, so setting one up keeps it there */
-export const freshIds = (d: RadarDemo) => new Set((s.seed ?? d).projects.filter((p) => p.level === 'none').map((p) => p.id))
+/** the new install's projects: the ones not set up in the day as it came, fixed, so setting one up keeps it there; and
+ *  the ones set up since in a space that had none (they are new to this install too) */
+export function freshIds(d: RadarDemo) {
+  const seed = s.seed ?? d
+  const was = new Set(seed.projects.map((p) => p.id))
+  return new Set([...seed.projects.filter((p) => p.level === 'none'), ...d.projects.filter((p) => !was.has(p.id))].map((p) => p.id))
+}
 /** the day the prototype shows: the whole day, or the new install's (the projects not set up, and what they found) */
 export function shownDay(d: RadarDemo | null, v: Pick<View, 'fresh'>): RadarDemo | null {
   if (!d || !v.fresh) return d
@@ -171,6 +182,25 @@ export function addItem(i: RadarItem) {
   s.day = { ...s.day, items: [i, ...s.day.items] }
   emit()
 }
+/** a space with no project set up gets one (Set it up) */
+export function addProject(p: RadarProject) {
+  if (!s.day) return
+  s.day = { ...s.day, projects: [...s.day.projects, p] }
+  emit()
+}
+
+/* ---------- the scope: the selected space, as Files follows it ---------- */
+
+/** what Radar shows: Everything (every project, each item once), or one space's project (none: not set up there) */
+export type Scope = { all: true; at: string } | { all: false; at: string; project: RadarProject | null }
+/** the scope of the selected space: Everything (or a space the list doesn't know) shows every project; a space shows the
+ *  project whose space it is */
+export function scopeOf(d: RadarDemo | null, at: string, everything: boolean): Scope {
+  if (everything) return { all: true, at }
+  return { all: false, at, project: d?.projects.find((p) => p.space === at) ?? null }
+}
+/** an item is in the scope: every item under Everything, its project's in a space */
+export const inScope = (i: { project: string }, sc: Scope) => sc.all || (!!sc.project && i.project === sc.project.id)
 
 /* ---------- what each screen shows, by plain rules ---------- */
 
@@ -201,11 +231,12 @@ export const waiting = (i: RadarItem, d: RadarDemo) => (i.state === 'new' || i.s
 /** the count's own words: what it counts, named (the row's label, the filter's) */
 export const waitingWords = (n: number) => `${n} new or next up`
 
-/** the sidebar row: red when something needs the person (the same Needs you item), else the grey count of what waits
- *  (new and next); with neither, the name alone */
-export function rowCount(d: RadarDemo | null, live: Live, now: number): { n: number; red: boolean } {
+/** the sidebar row, for its scope (the selected space, or Everything): red when something there needs the person (the
+ *  same Needs you item the space's badge counts, one more view of it, never added to a sum), else the grey count of
+ *  what waits (new and next); with neither, the name alone */
+export function rowCount(d: RadarDemo | null, live: Live, now: number, sc: Scope = { all: true, at: '' }): { n: number; red: boolean } {
   if (!d) return { n: 0, red: false }
-  const items = itemsAt(d, now, live)
+  const items = itemsAt(d, now, live).filter((i) => inScope(i, sc))
   const red = items.filter((i) => needsYou(i, live)).length
   return red ? { n: red, red: true } : { n: items.filter((i) => waiting(i, d)).length, red: false }
 }

@@ -46,6 +46,8 @@
 }
 @container (max-width:719px){.rdp.open:not(.full) .rd-main{display:none}}
 .rd-main{display:grid;gap:16px;min-width:0}
+/* each view in it shrinks with its column, so an open item beside All items never covers the list's ends */
+.rd-main>*{min-width:0}
 
 .rd-intro{padding-inline:8px;color:var(--fg);font-weight:600}
 .rd-note,.rd-q{color:var(--muted);font-size:var(--sec);line-height:var(--secl);text-wrap:pretty}

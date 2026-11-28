@@ -20,6 +20,7 @@ import { withLinks } from '../../service/artifact-links.ts'
 import { commandList } from '../../core/slash.js'
 import { artifacts, catalog, chats as seed, config, EV, foldersOf, newSpaceInfo, NOTES_ASK, NOTES_CHAT, snapshot } from './data.ts'
 import { demoBuild, demoBuilds } from './builds.ts'
+import { keepCase } from './keep-case.ts'
 // fork Needs you 5/6: what needs the person, worked out as the service does (service/attention.ts)
 import { withAttention } from '../shared/attention.ts'
 
@@ -559,11 +560,12 @@ Bun.serve<Sock['data'], never>({
       if (!p.endsWith('/')) return new Response(f)
       const cookies = new Headers([['set-cookie', `demo-case=${url.searchParams.get('case') ?? 'normal'}; Path=/; SameSite=Lax`], ['set-cookie', `demo-build=${demoBuild(url.searchParams.get('build') ?? '') ?? 'none'}; Path=/; SameSite=Lax`]])
       const build = demoBuild(url.searchParams.get('build') ?? '')
-      if (!build) return new Response(f, { headers: cookies })
       cookies.set('content-type', 'text/html; charset=utf-8')
-      return new Response(demoBuilds(build, await f.text()).page, { headers: cookies })
+      // a plain reload keeps the day the tab was opened with (keep-case.ts)
+      const html = keepCase(await f.text())
+      return new Response(build ? demoBuilds(build, html).page : html, { headers: cookies })
     }
-    return new Response(Bun.file(join(dist, 'index.html')))
+    return new Response(keepCase(await Bun.file(join(dist, 'index.html')).text()), { headers: { 'content-type': 'text/html; charset=utf-8' } })
   },
   websocket: {
     async open(ws) {
