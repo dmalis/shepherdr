@@ -4,6 +4,10 @@
    card's whole width with the primary under the other. A label too long for the card wraps inside its button rather
    than spill out of the card. A wide card on a desktop keeps them compact at its end. */
 .card.rvcard{container:rvcard/inline-size}
+/* dmalis/shepherdr#272, #422: a summary may carry its artifact's link (a link doesn't count toward its 160 characters):
+   a long link or path wraps inside the card rather than run past its edge on a phone. "anywhere", not "break-word": the
+   card is a grid, and only "anywhere" lets its column shrink below the link's width. */
+.card.rvcard>span{overflow-wrap:anywhere}
 .app.phone .card.rvcard>.acts>.btn{flex:1 1 0;min-width:fit-content;white-space:normal;overflow-wrap:anywhere;text-align:center;height:auto;min-height:var(--btn);padding-block:6px}
 @container rvcard (max-width:420px){
   .card.rvcard>.acts>.btn{flex:1 1 0;min-width:fit-content;white-space:normal;overflow-wrap:anywhere;text-align:center;height:auto;min-height:var(--btn);padding-block:6px}

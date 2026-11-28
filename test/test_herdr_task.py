@@ -11410,6 +11410,59 @@ class ReadyAndPrFlow(unittest.TestCase):
         github.pr_open(self.store, self.task, "o/r", "New")
         self.assertEqual([a for a in asked if a[:2] == ("pr", "edit")], [])
 
+    # ---- dmalis/shepherdr#272, #422: a link in the ready summary doesn't count toward its 160 characters -----------
+    LINK = "https://claude.ai/code/artifact/0f7c2a91-4b3e-4d8a-9c61-2e5b7d9a1f30?view=proof&from=task"
+
+    def ready_args(self, **k):
+        import argparse
+        return argparse.Namespace(**{"summary": None, "details": None, "pr_title": None, **k})
+
+    def test_a_summary_with_its_artifacts_link_is_taken_when_its_words_fit(self):
+        words = "Compared the five note apps on price, sync and offline use: Obsidian fits best, and the page shows why. Read it:"
+        said = f"{words} {self.LINK}"
+        self.assertGreater(len(said), 160)  # the reported case: refused before, though its words fit
+        self.assertLessEqual(len(words), 160)
+        self.assertEqual(self.commands.ready_words(self.ready_args(summary=said)), (said, ""))
+
+    def test_a_summary_whose_words_are_too_long_is_still_refused_with_or_without_a_link(self):
+        long = "word " * 40
+        for said in (long, f"{long} {self.LINK}"):
+            with self.assertRaises(self.commands.Fail) as e:
+                self.commands.ready_words(self.ready_args(summary=said))
+            self.assertIn("199 characters", str(e.exception))
+            self.assertIn("a link doesn't count", str(e.exception))
+
+    # ---- dmalis/shepherdr#261, #443: the pull request's title fits GitHub's 256 characters -------------------------
+    def test_a_long_task_title_opens_its_pull_request_with_its_first_sentence(self):
+        self.remote()
+        self.commit(self.task["worktree"], "work", "a.txt")
+        para = ("Make the ready summary take the artifact link. " + "The brief asks for it and the words then had to be cut " * 6)
+        self.task["title"] = para
+        self.assertGreater(len(para), 256)
+        github, asked = self.gh_with([""])
+        github.pr_open(self.store, self.task, "o/r", "Done")
+        create = next(a for a in asked if a[:2] == ("pr", "create"))
+        self.assertEqual(create[create.index("--title") + 1], "Make the ready summary take the artifact link")
+
+    def test_a_long_title_without_a_short_first_sentence_is_cut_at_a_word(self):
+        import herdr_task.github as github
+        title = "Fix the ready flow so that " + "every long title still opens its pull request and " * 8
+        got = github.pr_title(self.store, {**self.task, "title": title})
+        self.assertLessEqual(len(got), 256)
+        self.assertTrue(got.endswith("…"))
+        self.assertTrue(title.startswith(got[:-1]))
+        self.assertTrue(title[len(got) - 1] == " ")  # cut at a word
+        short = "Fix the login"
+        self.assertEqual(github.pr_title(self.store, {**self.task, "title": short}), short)
+        exact = "x" * 256
+        self.assertEqual(github.pr_title(self.store, {**self.task, "title": exact}), exact)
+
+    def test_an_agents_own_pr_title_past_256_is_refused_before_anything_changes(self):
+        with self.assertRaises(self.commands.Fail) as e:
+            self.commands.ready_words(self.ready_args(summary="Done", pr_title="Fix " * 70))
+        self.assertIn("GitHub takes 256 at most", str(e.exception))
+        self.assertEqual(self.commands.ready_words(self.ready_args(summary="Done", pr_title="Fix " * 60)), ("Done", ""))
+
     def test_ready_opens_with_the_agents_own_title_body_and_as_a_draft(self):
         import argparse
         self.remote()

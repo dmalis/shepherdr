@@ -449,6 +449,14 @@ ROW_MAX = 30
 # A ready summary: at most this many characters of plain words on what the person now sees or can
 # do (as Shepherdr's SUMMARY_MAX); the rest goes in --details or the proof.
 SUMMARY_MAX = 160
+# dmalis/shepherdr#272, #422: a link is no words to read (a research brief asks for its artifact's link in the summary,
+# ~85 characters): it doesn't count toward SUMMARY_MAX (as core/accept.js's summaryLength).
+LINK = re.compile(r"(?:https?://|www\.)\S+", re.I)
+
+
+def summary_length(text):
+    """How long a ready summary reads: its words, each link left out."""
+    return len(" ".join(LINK.sub(" ", str(text or "")).split()))
 REASONS = {"plan": "Plan to approve", "permission": "Asks permission", "question": "Question for you",
            "reply": "Waits for your reply", "signed_out": "Signed out", "trust": "Asks to trust this folder"}
 

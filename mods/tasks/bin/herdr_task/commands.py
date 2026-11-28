@@ -19,12 +19,12 @@ from .settings import (
 )
 from .agents import (
     agent_log, agent_running, background_jobs, busy_again, BY_YOU, NOT_TRUSTED, clear_stopped, job_names, own_jobs, detail, fit, LINE_MAX, live_agents, ready_turns,
-    status_word, STATUSES, SUMMARY_MAX, WORKING_AGAIN,
+    status_word, STATUSES, SUMMARY_MAX, summary_length, WORKING_AGAIN,
 )
 from .sessions import refresh_sessions
 from .github import (already_merged, checks_missing, collision, collision_reason, collision_words, github_unreachable, pr_for_branch, checks_since, drop_branch, expected_checks, finish, gh, github, landed, merged_here, needs_approval, note_checks, own_work, pr_adopt, pr_open,
                      merge_checks, merge_method, mid_turn, pr_pending, pr_problem, pr_view, queue_refusal, remote_of, update_main, watch_main)
-from .github import CHECKS_RUNNING as PR_CHECKS_RUNNING
+from .github import CHECKS_RUNNING as PR_CHECKS_RUNNING, PR_TITLE_MAX
 from .launch import (
     base_ref, brief, caller_labels, DETACHED, caller_space, current_base, default_branch, default_space, folder_for, handoff, launch,
     name_tabs, worktree_list,
@@ -655,10 +655,18 @@ def ready_words(args):
     """The ready summary in one line, refused past SUMMARY_MAX (as Shepherdr's) before anything
     changes; --details, any length, as written."""
     said = " ".join(str(args.summary or "").split())
-    if len(said) > SUMMARY_MAX:
-        raise Fail(f"That summary is {len(said)} characters: write a shorter one, {SUMMARY_MAX} at most, in plain words on "
-                   f"what the person now sees or can do (no file names, flags or jargon). Put the detail in --details \"…\" "
-                   f"(a few short bullets in plain words, folded on its review card) or in your proof, then run ready again.")
+    n = summary_length(said)
+    if n > SUMMARY_MAX:
+        raise Fail(f"That summary is {n} characters: write a shorter one, {SUMMARY_MAX} at most, in plain words on "
+                   f"what the person now sees or can do (no file names, flags or jargon; a link doesn't count). Put the "
+                   f"detail in --details \"…\" (a few short bullets in plain words, folded on its review card) or in your "
+                   f"proof, then run ready again.")
+    # #261, #443: GitHub refuses a pull request's title past PR_TITLE_MAX; the agent's own is refused here, before anything
+    # changes, rather than by GitHub after the push
+    title = " ".join(str(getattr(args, "pr_title", None) or "").split())
+    if len(title) > PR_TITLE_MAX:
+        raise Fail(f"That --pr-title is {len(title)} characters: GitHub takes {PR_TITLE_MAX} at most. Write a shorter one "
+                   "(or leave it out for the task's title), then run ready again.")
     return said, str(args.details or "").strip()
 
 

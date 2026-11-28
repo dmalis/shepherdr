@@ -7,7 +7,7 @@ import re
 import shutil
 
 from .base import Fail, GH, git, hc_json, now, run, STORE
-from .agents import agent_running, detail, live_agents, live_helpers, mid_turn_agents
+from .agents import agent_running, detail, fit, live_agents, live_helpers, mid_turn_agents
 from .after_accept import start as after_accept
 from . import rebased_push
 from . import ghbudget
@@ -297,7 +297,22 @@ def pr_title(s, task):
         return task["pr_title"]
     ref = s.ref(task)
     title = " ".join(str(task.get("title") or "").split())
-    return re.sub(rf"^{re.escape(ref)}\b[:\s-]*", "", title, flags=re.I) or title or "Task"
+    return fit_title(re.sub(rf"^{re.escape(ref)}\b[:\s-]*", "", title, flags=re.I) or title or "Task")
+
+
+# GitHub refuses a pull request title past this many characters ("Title is too long, maximum is 256 characters").
+PR_TITLE_MAX = 256
+
+
+def fit_title(title):
+    """#261, #443: a task's title can be its brief's whole first paragraph, past what GitHub takes: then its first
+    sentence when that fits, else its words cut at PR_TITLE_MAX ("…")."""
+    if len(title) <= PR_TITLE_MAX:
+        return title
+    first = re.match(r"(.{20,}?[.!?])\s", title)
+    if first and len(first.group(1)) <= PR_TITLE_MAX:
+        return first.group(1).rstrip(".")
+    return fit(title, PR_TITLE_MAX)
 
 
 def pr_body(s, task, summary=None):
