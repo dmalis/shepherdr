@@ -1,0 +1,610 @@
+"""The flow check (fork/specs/never-stalls.md, "What we build now", step 1; "The checks every PR runs"): one task's
+whole path through herdr-task and the service, on main and on this branch, which must agree.
+
+The path, one deterministic run: an Assistant-like caller adds a task and starts it; a scheduler's round; its worker
+sends a status, commits, records one review round and says ready; a round reads the pull request's checks, and a later
+one tells the Assistant; the person's Accept merges it. Each run has its own scratch store, settings file, data folder,
+git repo and remote, a fake hc (test/flow/hc: herdr-core's CLI, and the `hc connect` link the service speaks) and a
+fake gh (test/flow/gh). Nothing real runs: no herdr-core, no agent, no GitHub. The service is the real one
+(service/main.ts), on its own port, with its background work off; the rounds are herdr-task's own `tick`.
+
+What is compared, step by step: each command's output and exit status, every message an agent receives and who it
+went to (hc run's argv, hc send's text), the pull requests, the service snapshot's actions (`attention`) and task
+rows, and its alerts (the agents' own and the bell's list).
+
+Main is a `git archive` of the base: FLOW_BASE (a commit; CI passes the pull request's base), else the merge-base with
+origin/main, else main. Its herdr-task and service run with this branch's test/flow. The branch must equal main except
+for DIFFERENCES below, the one place a pull request lists what it changes on purpose (only the entries main's own
+list lacks count: own_differences).
+
+FLOW_REAL_CORE=1 runs the same path on throwaway real herdr-core sessions instead of the fake hc (docs/develop.md,
+"The flow check"): by hand before ready, never in CI."""
+import home_guard  # noqa: F401  (first: a throwaway HOME, the agent's own terminal dropped)
+
+import ast
+import json
+import os
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+FLOW = os.path.join(ROOT, "test", "flow")
+REAL_CORE = os.environ.get("FLOW_REAL_CORE") == "1"
+
+# What this branch changes in the flow on purpose: {"<key>": "why"}, the key a failure names: "<step>.<field>" and on
+# down to one fact ("ready.github.0.title"); a shorter key excuses everything under it. A field is one of a step's
+# code, out, err, sends, agent, github, merged, actions, tasks or alerts; the steps are Flow.STEPS. Empty: the branch
+# equals main.
+DIFFERENCES = {}
+
+TITLE = "Fix the login"
+# a news line waits 5 s for others of its moment (herdr_task/news.py NEWS_SETTLE_MS) before a round sends it
+SETTLE = 5.5
+
+
+def base_ref():
+    """The commit main is taken from: FLOW_BASE, else the merge-base with origin/main, else main's."""
+    if os.environ.get("FLOW_BASE"):
+        return os.environ["FLOW_BASE"]
+    for args in (["merge-base", "HEAD", "origin/main"], ["rev-parse", "main"]):
+        r = subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True)
+        if r.returncode == 0 and r.stdout.strip():
+            return r.stdout.strip()
+    return None
+
+
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+class Flow:
+    """One run of the path on one tree. run() -> its transcript, a record per step."""
+
+    STEPS = ("add", "start", "round", "status", "reviewed", "ready", "checks", "told-ready", "accept")
+    # the section each step leads to, as the snapshot's task row says it
+    WANT = {"add": "todo", "start": "working", "round": "working", "status": "working", "reviewed": "working",
+            "ready": "working", "checks": "ready", "told-ready": "ready", "accept": "done"}
+
+    def __init__(self, tree, name):
+        self.tree, self.name = tree, name
+        # short: a throwaway core's socket lives under it
+        self.root = tempfile.mkdtemp(prefix=f"fl{name[0]}-")
+        d = lambda *p: os.path.join(self.root, *p)  # noqa: E731
+        self.bin, self.hcdir, self.store, self.data, self.tmp = d("bin"), d("hc"), d("store"), d("data"), d("tmp")
+        # a unique repo name (a task's worktree folder is named after it), the same in both runs (so is its tasks' prefix)
+        self.repo, self.remote, self.trees = d(f"flowshop-{os.getpid()}"), d("remote.git"), d("worktrees")
+        self.settings, self.mark = d("settings.json"), d("agent-started")
+        for p in (self.bin, self.hcdir, self.store, self.data, self.tmp, self.repo, self.trees):
+            os.makedirs(p)
+        os.makedirs(d("state"))
+        # the run's own sockets (the service's one-copy lock, a throwaway core's) live here: short and private, so a
+        # long TMPDIR never sends the service to the shared /tmp/shepherdr-<uid> (service/paths.ts sockPath)
+        self.run_dir = tempfile.mkdtemp(prefix="flr-", dir="/tmp")
+        self.session = f"flow{os.getpid()}{name[0]}"
+        self.port = free_port()
+        self.service = self.log = None
+        self.assistant = "a1"
+        self.sent, self.seen, self.heard = 0, set(), 0
+
+    # ---- setting up ----------------------------------------------------------------------------------------------
+
+    def env(self, **more):
+        e = {"HOME": os.environ["HOME"], "PATH": f"{self.bin}:{os.environ.get('PATH', '/usr/bin:/bin')}", "LANG": "C.UTF-8",
+             "TERM": "dumb", "TMPDIR": self.tmp, "TMP": self.tmp, "TEMP": self.tmp,
+             "SHEPHERDR_SESSION": self.session, "HC_SESSION": self.session, "SHEPHERDR_NO_MIGRATE": "1",
+             "HERDR_TASK_STORE": self.store, "HERDR_TASK_SETTINGS": self.settings, "HERDR_TASK_GH": os.path.join(self.bin, "gh"),
+             "SHEPHERDR_DATA": self.data, "SHEPHERDR_PORT": str(self.port), "SHEPHERDR_WEB": "off", "SHEPHERDR_JOBS": "off",
+             "FLOW_HC_DIR": self.hcdir, "FLOW_GH_DIR": self.hcdir, "FLOW_GH_REMOTE": self.remote,
+             "GIT_AUTHOR_NAME": "Flow", "GIT_AUTHOR_EMAIL": "flow@example.invalid", "GIT_COMMITTER_NAME": "Flow",
+             "GIT_COMMITTER_EMAIL": "flow@example.invalid", "GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0",
+             # the run's own state and runtime folders (a throwaway core's too): never the live session's
+             "XDG_STATE_HOME": os.path.join(self.root, "state"), "XDG_RUNTIME_DIR": self.run_dir}
+        return {**e, **more}
+
+    def hc(self, *args):
+        """The throwaway core, its session named on the call (FLOW_REAL_CORE)."""
+        return subprocess.run(["hc", *args], env=self.env(HC_SESSION=self.session), capture_output=True, text=True, timeout=60)
+
+    def setup(self):
+        for name in ("gh",) if REAL_CORE else ("hc", "gh"):
+            shutil.copy(os.path.join(FLOW, name), os.path.join(self.bin, name))
+            os.chmod(os.path.join(self.bin, name), 0o755)
+        # herdr-task for the service and for anything herdr-task runs again by name: this tree's
+        with open(os.path.join(self.bin, "herdr-task"), "w") as f:
+            f.write(f'#!/bin/sh\nexec "{sys.executable}" "{FLOW}/ht.py" "{self.tree}" "$@"\n')
+        os.chmod(os.path.join(self.bin, "herdr-task"), 0o755)
+        # the task's agent, a script: herdr-task's own looks at it get a version; in a real core's terminal it leaves a
+        # mark (so the run knows this stand-in started, never an installed CLI) and only waits
+        for agent in ("claude", "codex"):
+            with open(os.path.join(self.bin, agent), "w") as f:
+                f.write(f'#!/bin/sh\n[ -t 0 ] && {{ echo "$0" > "{self.mark}"; exec sleep 600; }}\necho 1.0.0\n')
+            os.chmod(os.path.join(self.bin, agent), 0o755)
+        with open(self.settings, "w") as f:
+            json.dump({"everywhere": {"tasks": {"worktree_root": self.trees, "review_rounds": 1, "merge": "ask", "proof": False}}}, f)
+        git = lambda *a, cwd=self.repo: subprocess.run(["git", *a], cwd=cwd, env=self.env(), check=True, capture_output=True)  # noqa: E731
+        git("init", "-q", "--bare", "-b", "main", self.remote, cwd=self.root)
+        git("init", "-q", "-b", "main")
+        with open(os.path.join(self.repo, "login.txt"), "w") as f:
+            f.write("login: broken\n")
+        git("add", "-A")
+        git("commit", "-q", "-m", "First")
+        # its remote reads as GitHub's (so its tasks get worktrees and pull requests), and git sends it to the bare repo
+        git("remote", "add", "origin", "https://github.com/flow/shop.git")
+        git("config", f"url.{self.remote}.insteadOf", "https://github.com/flow/shop.git")
+        git("push", "-q", "-u", "origin", "main")
+        # the space's Assistant, which adds and starts the task: a live, idle terminal
+        if REAL_CORE:
+            # a script agent that keeps every message it is given
+            r = self.hc("run", "--bg", "--json", "--keep", "--no-parent", "--no-notify", "--name", "flow-assistant", "--cwd", self.repo,
+                        "--label", "herdr.role=coordinator", "--label", "herdr.coordinator.space=sp1", "--",
+                        "sh", "-c", f'exec cat >> "{self.root}/assistant.log"')
+            if r.returncode != 0:
+                raise AssertionError(f"the throwaway core didn't start the Assistant: {r.stderr or r.stdout}")
+            self.assistant = json.loads(r.stdout)["address"]
+            self.seen.add(self.assistant)
+            return
+        with open(os.path.join(self.hcdir, "state.json"), "w") as f:
+            json.dump({"next": 1, "terminals": {"a1": {
+                "address": "a1", "name": "assistant", "state": "live", "status": {"state": "idle"}, "turn": 1, "status_ms": 0,
+                "created_ms": 0, "cols": 80, "rows": 24, "cwd": self.repo, "argv": ["claude"], "parent": None,
+                "labels": {"herdr.role": "coordinator", "herdr.coordinator.space": "sp1"}}}}, f)
+
+    def start_service(self):
+        self.log = open(os.path.join(self.root, "service.log"), "w")
+        self.service = subprocess.Popen(["bun", "service/main.ts"], cwd=self.tree, env=self.env(), stdout=self.log,
+                                        stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+        token = os.path.join(self.data, "token")
+        until = time.time() + 30
+        while time.time() < until:
+            if self.service.poll() is not None:
+                raise AssertionError(f"{self.name}'s service ended: {self.service_log()}")
+            if os.path.exists(token) and self.look(quiet=True):
+                return
+            time.sleep(0.2)
+        raise AssertionError(f"{self.name}'s service never answered: {self.service_log()}")
+
+    def service_log(self):
+        try:
+            with open(os.path.join(self.root, "service.log")) as f:
+                return f.read()[-3000:]
+        except OSError:
+            return ""
+
+    def close(self):
+        if self.service and self.service.poll() is None:
+            self.service.terminate()
+            try:
+                self.service.wait(10)
+            except subprocess.TimeoutExpired:
+                self.service.kill()
+                self.service.wait(10)
+        if self.log:
+            self.log.close()
+        if REAL_CORE:
+            # only the throwaway session, named on the call
+            self.hc("server", "stop")
+        shutil.rmtree(self.root, True)
+        shutil.rmtree(self.run_dir, True)
+
+    # ---- the path ------------------------------------------------------------------------------------------------
+
+    def ht(self, *args, cwd=None, terminal=None):
+        env = self.env(**({"HC_TERMINAL_ID": terminal} if terminal else {}))
+        p = subprocess.run([sys.executable, os.path.join(FLOW, "ht.py"), self.tree, *args], cwd=cwd or self.repo, env=env,
+                           capture_output=True, text=True, timeout=120)
+        return {"code": p.returncode, "out": p.stdout, "err": p.stderr}
+
+    def task(self):
+        for name in sorted(os.listdir(self.store)):
+            if name.endswith(".json") and not name.startswith("."):
+                with open(os.path.join(self.store, name)) as f:
+                    d = json.load(f)
+                for t in d.get("tasks", []) if isinstance(d, dict) else []:
+                    if t.get("title") == TITLE:
+                        return t
+        return {}
+
+    def worker(self):
+        agents = self.task().get("agents") or []
+        return agents[-1]["address"] if agents else None
+
+    def run(self):
+        self.setup()
+        self.start_service()
+        out = []
+        worktree = lambda: self.task().get("worktree") or self.repo  # noqa: E731
+        for step in self.STEPS:
+            if step == "add":
+                r = self.ht("add", TITLE, "--space", "sp1", "--prompt", "The login page says broken. Make it say fixed.",
+                            terminal=self.assistant)
+            elif step == "start":
+                r = self.ht("start", "1", terminal=self.assistant)
+            elif step in ("round", "checks"):
+                # the scheduler's round (the service's background work is off here): it notes the task working, then
+                # reads its pull request's checks
+                r = self.ht("tick")
+            elif step == "status":
+                r = self.ht("status", "1", "Fixing the login", "--done", "40", "--left", "10m", cwd=worktree(), terminal=self.worker())
+            elif step == "reviewed":
+                with open(os.path.join(worktree(), "login.txt"), "w") as f:
+                    f.write("login: fixed\n")
+                subprocess.run(["git", "commit", "-qam", "Fix the login"], cwd=worktree(), env=self.env(), check=True, capture_output=True)
+                r = self.ht("reviewed", "1", "--report", "No findings", cwd=worktree(), terminal=self.worker())
+            elif step == "ready":
+                r = self.ht("ready", "1", "--summary", "The login page says fixed", cwd=worktree(), terminal=self.worker())
+            elif step == "told-ready":
+                # a later round, once the news line has settled: the Assistant is told
+                time.sleep(SETTLE)
+                r = self.ht("tick")
+            elif step == "accept":
+                r = self.ht("accept", "1", terminal=self.assistant)
+            # a real core: the stand-in's own mark that it is what started (never an installed CLI)
+            started = {"agent": self.started()} if REAL_CORE and step == "start" else {}
+            out.append({"step": step, **r, "sends": self.sends(), **started, **self.github(), **self.settled(step)})
+        return out
+
+    def started(self):
+        until = time.time() + 15
+        while time.time() < until:
+            try:
+                with open(self.mark) as f:
+                    return f.read().strip()
+            except OSError:
+                time.sleep(0.2)
+        return None
+
+    def sends(self):
+        """Messages agents received since the last step: to whom, and its words (an hc send) or its argv and labels (a
+        terminal started for it, its first message)."""
+        if REAL_CORE:
+            return self.real_sends()
+        try:
+            with open(os.path.join(self.hcdir, "sends.jsonl")) as f:
+                lines = [json.loads(x) for x in f if x.strip()]
+        except OSError:
+            lines = []
+        new, self.sent = lines[self.sent:], len(lines)
+        return [{"to": x["to"], **({"text": x["text"]} if "text" in x else {"argv": x.get("argv"), "labels": x.get("labels")})} for x in new]
+
+    def real_sends(self):
+        """On a real core: each terminal started since (hc ls), and what the Assistant's script was given."""
+        out = []
+        r = self.hc("ls", "--json")
+        for t in json.loads(r.stdout or "{}").get("terminals", []) if r.returncode == 0 else []:
+            if t["address"] not in self.seen:
+                self.seen.add(t["address"])
+                g = self.hc("get", t["address"], "--json")
+                t = {**t, **(json.loads(g.stdout) if g.returncode == 0 and g.stdout.strip() else {})}
+                labels = {k: v for k, v in (t.get("labels") or {}).items() if k.startswith("herdr.")}
+                out.append({"to": t.get("name") or t["address"], "argv": t.get("argv"), "labels": labels})
+        try:
+            with open(os.path.join(self.root, "assistant.log"), encoding="utf-8", errors="replace") as f:
+                heard = f.read()
+        except OSError:
+            heard = ""
+        if heard[self.heard:].strip():
+            out.append({"to": "flow-assistant", "text": heard[self.heard:].strip()})
+        self.heard = len(heard)
+        return out
+
+    def github(self):
+        """The pull requests as the fake gh keeps them, and whether the remote's main is the task's branch."""
+        try:
+            with open(os.path.join(self.hcdir, "gh.json")) as f:
+                prs = json.load(f)["prs"]
+        except (OSError, ValueError, KeyError):
+            prs = []
+        tip = lambda ref: subprocess.run(["git", "--git-dir", self.remote, "rev-parse", "-q", "--verify", ref],  # noqa: E731
+                                         capture_output=True, text=True).stdout.strip()
+        main = tip("refs/heads/main")
+        return {"github": [{k: p[k] for k in ("number", "state", "head", "base", "title", "body")} for p in prs],
+                "merged": any(p.get("merged") == main for p in prs)}
+
+    # ---- the service's snapshot ----------------------------------------------------------------------------------
+
+    def look(self, quiet=False):
+        p = subprocess.run(["bun", os.path.join(FLOW, "snapshot.ts"), str(self.port), os.path.join(self.data, "token")],
+                           capture_output=True, text=True, timeout=30, env=self.env())
+        if p.returncode != 0:
+            if quiet:
+                return None
+            raise AssertionError(f"no snapshot: {p.stderr}\n{self.service_log()}")
+        return json.loads(p.stdout)
+
+    def execs(self):
+        """The service's reads through the fake core: (begun, come back). The core answers one at a time, in order."""
+        begun = done = 0
+        try:
+            with open(os.path.join(self.hcdir, "calls.jsonl")) as f:
+                for line in f:
+                    if line.startswith('["connect", "machine.exec"'):
+                        begun += 1
+                    elif line.startswith('["connect-done", "machine.exec"'):
+                        done += 1
+        except OSError:
+            pass
+        return begun, done
+
+    def fresh(self):
+        """A snapshot read after this step was done. A page's socket gets the service's last one at once, and opening
+        it (the first page after none) starts a read of the task lists: look, wait until that read has come back and
+        the core is quiet, then look again. A real core's reads can't be seen: a pause stands in."""
+        if REAL_CORE:
+            self.look()
+            time.sleep(1.5)
+            return self.look()
+        before = self.execs()[1]
+        self.look()
+        until = time.time() + 10
+        while time.time() < until:
+            now = self.execs()
+            if now[1] > before and now[0] == now[1]:
+                time.sleep(0.15)
+                if self.execs() == now:
+                    break
+            time.sleep(0.05)
+        return self.look()
+
+    def settled(self, step):
+        """The snapshot once the service has read this step (its task row in the section the step leads to, its
+        status words in), or the last one after 15 s: what was shown, never waited on forever."""
+        until, snap = time.time() + 15, None
+        while time.time() < until:
+            snap = self.fresh()
+            rows = [t for t in snap.get("tasks") or [] if t.get("name") == TITLE]
+            if rows and rows[0].get("state") == self.WANT[step] and (step != "status" or "Fixing the login" in json.dumps(rows[0])):
+                break
+            time.sleep(0.3)
+        return project(snap or {})
+
+
+def project(snap):
+    """What the comparison reads of a snapshot: its actions, the task rows (the facts a page shows) and its alerts."""
+    keep = ("id", "name", "state", "status", "needs", "line", "sub", "why", "pr", "summary", "review")
+    tasks = [{k: t.get(k) for k in keep if k in t} for t in snap.get("tasks") or []]
+    return {"actions": snap.get("attention") or [], "tasks": tasks,
+            "alerts": {"agents": snap.get("alerts") or [], "inbox": [{k: v for k, v in a.items() if k not in ("at", "read")} for a in snap.get("inbox") or []]}}
+
+
+def normal(value, flow):
+    """A transcript with what differs between any two runs taken out: their scratch folders, trees, ports, times
+    and commit ids."""
+    marks = []
+    for path, mark in ((flow.root, "<run>"), (os.path.realpath(flow.root), "<run>"), (flow.tree, "<tree>"),
+                       (os.environ["HOME"], "<home>"), (flow.session, "<session>"), (str(flow.port), "<port>")):
+        marks.append((path, mark))
+        # a folder as a task list's slug names it (var-tmp-...-flowshop-1)
+        marks.append((re.sub(r"[^A-Za-z0-9._-]+", "-", path.strip("/")).strip("-"), mark.replace(">", "-slug>")))
+    marks.sort(key=lambda m: -len(m[0]))
+
+    def words(s):
+        for path, mark in marks:
+            s = s.replace(path, mark)
+        s = re.sub(r"\b[0-9a-f]{7,40}\b", "<sha>", s)
+        # a time in ms or s, also inside a link's escapes (%3A1795…)
+        s = re.sub(r"(?<!\d)\d{10,13}(?!\d)", "<t>", s)
+        # a task's own temp folder (task_tmp.py: a random name under the store's .tmp)
+        s = re.sub(r"/\.tmp/[A-Za-z0-9_]+", "/.tmp/<tmp>", s)
+        s = re.sub(r"\b\d{1,2}:\d{2}(:\d{2})?\b", "<hh:mm>", s)
+        # measured timings only (milliseconds, fractions of a second): a brief's own "5 min" or "10 s" stays as written
+        return re.sub(r"\b(\d+(\.\d+)? ?ms|\d+\.\d+ ?s)\b", "<dur>", s)
+
+    def walk(v):
+        if isinstance(v, str):
+            return words(v)
+        if isinstance(v, bool) or v is None:
+            return v
+        if isinstance(v, (int, float)):
+            return "<t>" if v >= 1e9 else v
+        if isinstance(v, list):
+            return [walk(x) for x in v]
+        return {words(k): walk(x) for k, x in v.items()}
+    return walk(value)
+
+
+def unpack(ref, into):
+    """The tree at ref, as git archive gives it, with this checkout's installed packages beside it."""
+    os.makedirs(into)
+    a = subprocess.Popen(["git", "archive", ref], cwd=ROOT, stdout=subprocess.PIPE)
+    subprocess.run(["tar", "-x", "-C", into], stdin=a.stdout, check=True)
+    a.stdout.close()
+    if a.wait() != 0:
+        raise AssertionError(f"git archive {ref} failed")
+    for p in ("node_modules", os.path.join("web", "generated")):
+        if os.path.isdir(os.path.join(ROOT, p)) and not os.path.exists(os.path.join(into, p)):
+            os.symlink(os.path.join(ROOT, p), os.path.join(into, p))
+
+
+def flatten(transcript):
+    """{"<step>.<field>[.<key or index>...]": a leaf value}: one key per fact, so a DIFFERENCES entry excuses only what
+    it names (a pull request's title, not its body too)."""
+    out = {}
+
+    def walk(path, v):
+        if isinstance(v, dict) and v:
+            for k, x in v.items():
+                walk(f"{path}.{k}", x)
+        elif isinstance(v, list) and v:
+            for i, x in enumerate(v):
+                walk(f"{path}.{i}", x)
+        else:
+            out[path] = v
+    for e in transcript:
+        for k, v in e.items():
+            if k != "step":
+                walk(f"{e['step']}.{k}", v)
+    return out
+
+
+def excused(key, own):
+    """An entry names a fact, or everything under it ("ready.github" is every pull request's every field)."""
+    return any(key == d or key.startswith(d + ".") for d in own)
+
+
+NEEDS = [x for x in ("bun", "git") + (("hc",) if REAL_CORE else ()) if not shutil.which(x)]
+
+
+@unittest.skipIf(NEEDS, f"the flow check needs {', '.join(NEEDS)}")
+class FlowCheck(unittest.TestCase):
+    """The one path on this branch: what each step must do, then that main did the same. Both run at once."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.dir = tempfile.mkdtemp(prefix="flow-")
+        cls.ref = base_ref()
+        if not cls.ref:
+            raise AssertionError("the flow check found no base to compare with: set FLOW_BASE to main's commit")
+        main = os.path.join(cls.dir, "main")
+        unpack(cls.ref, main)
+        cls.runs, cls.logs, errors = {}, {}, {}
+
+        def one(name, tree):
+            f = None
+            try:
+                f = Flow(tree, name)
+                cls.runs[name] = normal(f.run(), f)
+            except BaseException as e:  # noqa: BLE001: said below, with the service's log
+                errors[name] = e
+            finally:
+                if f:
+                    cls.logs[name] = f.service_log()
+                    f.close()
+        both = [threading.Thread(target=one, args=x) for x in (("branch", ROOT), ("main", main))]
+        for t in both:
+            t.start()
+        for t in both:
+            t.join()
+        for name, e in errors.items():
+            raise AssertionError(f"the {name} run failed: {e}\n{cls.logs.get(name, '')}") from e
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.dir, True)
+
+    def step(self, name):
+        return next(e for e in self.runs["branch"] if e["step"] == name)
+
+    def said(self, name, *words, to=None):
+        """The step's own words: exit 0, nothing on stderr, these words in its output."""
+        e = self.step(name)
+        self.assertEqual((e["code"], e["err"]), (0, ""), f"{name}: {e['out']}")
+        for w in words:
+            self.assertIn(w, e["out"], name)
+        return e
+
+    def row(self, name):
+        [t] = [t for t in self.step(name)["tasks"] if t.get("name") == TITLE]
+        return t
+
+    def test_add(self):
+        self.said("add", '"Fix the login" added (its key, for commands only: FLOW-1)')
+        self.assertEqual(self.step("add")["sends"], [])
+        self.assertEqual(self.row("add")["state"], "todo")
+        self.assertEqual(self.step("add")["actions"]["actions"], [])
+
+    def test_start(self):
+        e = self.said("start", '"Fix the login" started: ', "(task/fix-the-login)")
+        # the worker's first message is its brief, in its argv; then the scheduler, started by herdr-task
+        worker = e["sends"][0]
+        brief = worker["argv"][-1] if not REAL_CORE else " ".join(worker["argv"])
+        for w in ('Your task, "Fix the login":', "The login page says broken. Make it say fixed.", "Review rounds: at most 1",
+                  "herdr-task ready FLOW-1"):
+            self.assertIn(w, brief)
+        self.assertEqual(worker["labels"].get("herdr.task.space"), "sp1")
+        if REAL_CORE:
+            self.assertEqual(e["agent"], "<run>/bin/claude", "the worker's terminal runs the stand-in")
+        self.assertEqual(self.row("start")["state"], "working")
+
+    def test_round_tells_the_assistant_its_settings(self):
+        e = self.said("round")
+        if not REAL_CORE:
+            self.assertEqual([x["to"] for x in e["sends"]], ["a1"])
+            self.assertTrue(e["sends"][0]["text"].startswith('<herdr-setting name="all">Your settings:'))
+
+    def test_status(self):
+        e = self.said("status", '"Fix the login": Fixing the login · 40% · ~10m left.')
+        self.assertEqual(e["sends"], [])
+        self.assertEqual(self.row("status").get("sub"), "Fixing the login")
+
+    def test_one_review_round(self):
+        e = self.said("reviewed", '"Fix the login": review round 1 of 1 recorded for commit <sha> (task/fix-the-login in ')
+        self.assertEqual(e["sends"], [])
+        self.assertEqual(self.row("reviewed").get("review"), "passed")
+
+    def test_ready_opens_the_pull_request(self):
+        e = self.said("ready", '"Fix the login" is ready: pull request #1, https://github.com/flow/shop/pull/1.')
+        self.assertEqual(e["sends"], [])
+        self.assertEqual([(p["number"], p["state"], p["head"], p["base"]) for p in e["github"]], [(1, "OPEN", "task/fix-the-login", "main")])
+        # Working until a round reads its checks
+        row = self.row("ready")
+        self.assertEqual((row["state"], row.get("sub"), (row.get("pr") or {}).get("number"), row.get("summary")),
+                         ("working", "Waiting for GitHub's checks", 1, "The login page says fixed"))
+        self.assertEqual(e["actions"]["actions"], [])
+
+    def test_checks_pass_and_it_waits_for_the_person(self):
+        e = self.said("checks")
+        self.assertEqual(self.row("checks")["state"], "ready")
+        self.assertEqual([(a["kind"], a["owner"], a["task"], a["what"]) for a in e["actions"]["actions"]],
+                         [("review", "you", "FLOW-1", "Ready for review")])
+        self.assertEqual([(a["topic"], a["title"], a["body"]) for a in e["alerts"]["inbox"]],
+                         [("ready", "Task · Fix the login · Ready for review", "The login page says fixed")])
+
+    def test_the_assistant_is_told_it_is_ready(self):
+        e = self.said("told-ready")
+        if not REAL_CORE:
+            self.assertEqual(e["sends"], [{"to": "a1", "text": '<herdr-news task="FLOW-1" event="ready">"Fix the login" is ready · '
+                                           "The login page says fixed</herdr-news>"}])
+
+    def test_accept_merges(self):
+        e = self.said("accept", '"Fix the login" accepted: pull request #1 merged; done.')
+        self.assertEqual(e["sends"], [])
+        self.assertEqual([(p["number"], p["state"]) for p in e["github"]], [(1, "MERGED")])
+        self.assertTrue(e["merged"], "the remote's main is the task's commit")
+        self.assertEqual(self.row("accept")["state"], "done")
+        self.assertEqual(e["actions"]["actions"], [])
+        self.assertEqual([a["title"] for a in e["alerts"]["inbox"] if a.get("topic") == "done"], ["Task · Fix the login · Done and merged"])
+
+    def test_no_agent_alerts(self):
+        for name in Flow.STEPS:
+            self.assertEqual(self.step(name)["alerts"]["agents"], [], name)
+
+    def test_branch_equals_main(self):
+        branch, main = flatten(self.runs["branch"]), flatten(self.runs["main"])
+        own = own_differences(os.path.join(self.dir, "main"))
+        keys = sorted(set(branch) | set(main))
+        for key in keys:
+            if excused(key, own):
+                continue
+            with self.subTest(key):
+                self.assertEqual(branch.get(key), main.get(key), f"{key} differs from main ({self.ref[:12]}); "
+                                 "list it in DIFFERENCES with why, if the change is meant")
+        for d in own:
+            self.assertTrue(any(excused(k, [d]) and branch.get(k) != main.get(k) for k in keys),
+                            f"{d} is listed in DIFFERENCES but equals main: drop it")
+
+
+def own_differences(main):
+    """This branch's own DIFFERENCES: the entries main's list doesn't have word for word. One a merged pull request
+    left behind is main's already, so it neither excuses a new change nor fails the next pull request; a branch that
+    changes the same field again rewords its why."""
+    try:
+        with open(os.path.join(main, "test", "test_flow.py")) as f:
+            tree = ast.parse(f.read())
+        theirs = next(ast.literal_eval(n.value) for n in tree.body if isinstance(n, ast.Assign)
+                      and any(getattr(t, "id", None) == "DIFFERENCES" for t in n.targets))
+    except (OSError, StopIteration, ValueError, SyntaxError):
+        theirs = {}
+    return {k: v for k, v in DIFFERENCES.items() if theirs.get(k) != v}
+
+
+if __name__ == "__main__":
+    unittest.main()

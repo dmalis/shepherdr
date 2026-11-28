@@ -1,0 +1,290 @@
+#!/usr/bin/env python3
+"""The flow check's fake hc (test/test_flow.py): herdr-core's CLI as herdr-task calls it, and `hc connect`, the link the
+service speaks to (service/hc/client.ts). Nothing real runs: no terminal, no agent. Every call is logged.
+
+Its folder is FLOW_HC_DIR:
+- state.json: the terminals, {"next": n, "terminals": {address: record}}; a test adds the Assistant there first;
+- calls.jsonl: every call's arguments;
+- sends.jsonl: every message an agent would receive ({"to": address, "text": ...}, from `hc send`, and an agent's
+  first message, its argv, from `hc run`).
+
+`connect` answers hello, rpc.discover, events.subscribe (the terminals now, then the whole list again whenever
+state.json changes), machine.list (no other machine), machine.exec (here, as a plain program), doc.get and doc.set
+(kept in docs.json), server.status, terminal.get and terminal.list. Anything else is an error, so a new call shows."""
+import base64, fcntl, json, os, select, struct, subprocess, sys, time
+
+D = os.environ.get("FLOW_HC_DIR") or os.path.dirname(os.path.abspath(__file__))
+STATE, CALLS, SENDS, DOCS = (os.path.join(D, n) for n in ("state.json", "calls.jsonl", "sends.jsonl", "docs.json"))
+# what service/hc/client.ts requires of a core (REQUIRED), plus the version it accepts
+METHODS = ["terminal.run", "terminal.list", "terminal.get", "terminal.label", "terminal.attach", "terminal.send", "terminal.wait",
+           "terminal.read", "terminal.keys", "terminal.interrupt", "terminal.kill", "events.subscribe", "doc.get", "doc.set",
+           "file.read", "file.write", "machine.exec", "machine.list", "server.status"]
+
+
+class Locked:
+    """state.json under a lock, written back on exit when changed."""
+    def __enter__(self):
+        self.f = open(STATE + ".lock", "a")
+        fcntl.flock(self.f, fcntl.LOCK_EX)
+        self.data = read_state()
+        self.was = json.dumps(self.data, sort_keys=True)
+        return self.data
+
+    def __exit__(self, *exc):
+        if json.dumps(self.data, sort_keys=True) != self.was:
+            tmp = STATE + ".tmp"
+            with open(tmp, "w") as f:
+                json.dump(self.data, f, indent=1, sort_keys=True)
+            os.replace(tmp, STATE)
+        fcntl.flock(self.f, fcntl.LOCK_UN)
+        self.f.close()
+
+
+def read_state():
+    try:
+        with open(STATE) as f:
+            d = json.load(f)
+    except (OSError, ValueError):
+        d = {}
+    d.setdefault("next", 1)
+    d.setdefault("terminals", {})
+    return d
+
+
+def log(path, entry):
+    with open(path, "a") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        f.write(json.dumps(entry, sort_keys=True) + "\n")
+
+
+def out(obj):
+    print(json.dumps(obj))
+
+
+def fail(kind, message, code=1):
+    sys.stderr.write(json.dumps({"error": {"kind": kind, "message": message}}) + "\n")
+    sys.exit(code)
+
+
+def labelled(t, want):
+    labels = t.get("labels") or {}
+    for w in want:
+        k, _, v = w.partition("=")
+        if labels.get(k) != v:
+            return False
+    return True
+
+
+def cli(args):
+    log(CALLS, args)
+    a = [x for x in args if x != "--json"]
+    cmd = a[:1]
+    if cmd == ["ls"]:
+        want = [a[i + 1] for i, x in enumerate(a) if x == "--label" and i + 1 < len(a)]
+        terms = read_state()["terminals"]
+        return out({"terminals": [t for t in terms.values() if labelled(t, want)]})
+    if cmd == ["get"]:
+        t = read_state()["terminals"].get(a[1] if len(a) > 1 else "")
+        if not t:
+            fail("not_found", f"no terminal {a[1:2]}")
+        return out(t)
+    if cmd == ["run"]:
+        return run(a[1:])
+    if cmd == ["send"]:
+        rest = [x for x in a[1:] if not x.startswith("--")]
+        if not rest:
+            fail("usage", "hc send <terminal> <text>")
+        to, text = rest[0], " ".join(rest[1:])
+        if to not in read_state()["terminals"]:
+            fail("not_found", f"no terminal {to}")
+        log(SENDS, {"to": to, "text": text})
+        return out({"sent": True})
+    if cmd == ["label"]:
+        with Locked() as s:
+            t = s["terminals"].get(a[1] if len(a) > 1 else "")
+            if not t:
+                fail("not_found", "no such terminal")
+            for kv in a[2:]:
+                k, eq, v = kv.partition("=")
+                if eq and v:
+                    t["labels"][k] = v
+                elif eq or kv.startswith("-"):
+                    t["labels"].pop(k.lstrip("-"), None)
+        return out({})
+    if cmd == ["kill"]:
+        with Locked() as s:
+            t = s["terminals"].get(a[1] if len(a) > 1 else "")
+            if t:
+                t["state"] = "finished"
+        return out({})
+    if a[:2] == ["machine", "ls"]:
+        return out({"machines": []})
+    if cmd == ["read"]:
+        return print("")
+    if cmd == ["connect"]:
+        return connect()
+    # wait, keys, server, label lookups and the rest: an empty answer, logged above
+    return out({})
+
+
+def run(a):
+    """hc run --bg [--name n] [--cwd d] [--label k=v]... [--parent p] ... -- argv: a terminal record, live and idle."""
+    opts = {"labels": {}}
+    i = 0
+    while i < len(a):
+        x = a[i]
+        if x == "--":
+            i += 1
+            break
+        if x in ("--name", "--cwd", "--parent", "--on", "--timeout"):
+            opts[x[2:]] = a[i + 1] if i + 1 < len(a) else ""
+            i += 2
+            continue
+        if x == "--label":
+            k, _, v = (a[i + 1] if i + 1 < len(a) else "").partition("=")
+            opts["labels"][k] = v
+            i += 2
+            continue
+        i += 1
+    argv = a[i:]
+    with Locked() as s:
+        n = s["next"]
+        s["next"] = n + 1
+        addr = f"t{n}"
+        rec = {"address": addr, "name": opts.get("name"), "labels": opts["labels"], "argv": argv, "cwd": opts.get("cwd", ""),
+               "state": "live", "status": {"state": "idle"}, "turn": 0, "status_ms": 0, "created_ms": 0, "cols": 80, "rows": 24,
+               "parent": opts.get("parent")}
+        s["terminals"][addr] = rec
+    log(SENDS, {"to": addr, "argv": argv, "name": opts.get("name"), "labels": opts["labels"]})
+    return out(rec)
+
+
+# ---- hc connect: the service's link -----------------------------------------------------------------------------
+
+def frame(channel, kind, payload):
+    return struct.pack("<IBI", channel, kind, len(payload)) + payload
+
+
+def connect():
+    stdin, stdout = sys.stdin.buffer, sys.stdout.buffer
+    buf = b""
+    framed = False
+    events = None  # the events channel once subscribed
+    seen = None
+
+    def reply(obj):
+        data = json.dumps(obj).encode()
+        stdout.write(frame(0, 0, data) if framed else data + b"\n")
+        stdout.flush()
+
+    def stamp():
+        try:
+            return os.stat(STATE).st_mtime_ns
+        except OSError:
+            return 0
+
+    while True:
+        r, _, _ = select.select([stdin], [], [], 0.2)
+        if events is not None and stamp() != seen:
+            seen = stamp()
+            note = {"jsonrpc": "2.0", "method": "missed", "params": {"seq": seen, "terminals": list(read_state()["terminals"].values())}}
+            stdout.write(frame(events, 0, json.dumps(note).encode() + b"\n"))
+            stdout.flush()
+        if not r:
+            continue
+        chunk = os.read(stdin.fileno(), 65536)
+        if not chunk:
+            return
+        buf += chunk
+        while True:
+            if not framed:
+                nl = buf.find(b"\n")
+                if nl < 0:
+                    break
+                line, buf = buf[:nl], buf[nl + 1:]
+                msg = json.loads(line)
+            else:
+                if len(buf) < 9:
+                    break
+                ch, kind, n = struct.unpack("<IBI", buf[:9])
+                if len(buf) < 9 + n:
+                    break
+                payload, buf = buf[9:9 + n], buf[9 + n:]
+                if ch != 0 or kind != 0:
+                    continue  # credits for the events channel
+                msg = json.loads(payload)
+            method, params, mid = msg.get("method"), msg.get("params") or {}, msg.get("id")
+            log(CALLS, ["connect", method, params if method != "machine.exec" else {"argv": params.get("argv", [])[:2]}])
+            try:
+                result = answer(method, params)
+            except Exception as e:  # noqa: BLE001: the call's error, as a core says one
+                reply({"jsonrpc": "2.0", "id": mid, "error": {"message": str(e), "data": {"kind": getattr(e, "kind", "rpc")}}})
+                if method == "machine.exec":
+                    log(CALLS, ["connect-done", method])
+                continue
+            if method == "events.subscribe":
+                events = result["channel"]
+                seen = stamp()
+            reply({"jsonrpc": "2.0", "id": mid, "result": result})
+            if method == "machine.exec":
+                # one at a time, in order: the test knows a service's read has come back (test_flow.py Flow.fresh)
+                log(CALLS, ["connect-done", method])
+            if method == "hello":
+                framed = True
+
+
+class CoreError(Exception):
+    def __init__(self, kind, message):
+        super().__init__(message)
+        self.kind = kind
+
+
+def answer(method, p):
+    if method == "hello":
+        return {"version": "0.1.99", "generation": 1, "framed": True, "core": {"id": "flow", "name": "flow"}, "methods": METHODS, "features": []}
+    if method == "rpc.discover":
+        return {"info": {"version": "0.1.99"}, "methods": [{"name": m} for m in METHODS]}
+    if method == "events.subscribe":
+        return {"seq": 1, "channel": 1, "terminals": list(read_state()["terminals"].values())}
+    if method == "terminal.list":
+        return {"terminals": list(read_state()["terminals"].values())}
+    if method == "terminal.get":
+        t = read_state()["terminals"].get(p.get("terminal", ""))
+        if not t:
+            raise CoreError("not_found", "no such terminal")
+        return t
+    if method == "machine.list":
+        return {"machines": []}
+    if method == "server.status":
+        return {"version": "0.1.99", "core": {"id": "flow", "name": "flow"}}
+    if method == "machine.exec":
+        if p.get("on"):
+            raise CoreError("not_found", "no such machine")
+        r = subprocess.run(p["argv"], input=base64.b64decode(p["input"]) if p.get("input") else None, capture_output=True,
+                           timeout=p.get("timeout") or 60)
+        return {"code": r.returncode, "stdout": base64.b64encode(r.stdout).decode(), "stderr": base64.b64encode(r.stderr).decode()}
+    if method in ("doc.get", "doc.set"):
+        if p.get("on"):
+            raise CoreError("not_found", "no such machine")
+        try:
+            with open(DOCS) as f:
+                docs = json.load(f)
+        except (OSError, ValueError):
+            docs = {}
+        name = p.get("name", "")
+        if method == "doc.get":
+            if name not in docs:
+                raise CoreError("not_found", "no such document")
+            return docs[name]
+        have = docs.get(name, {"version": 0})
+        if p.get("version", 0) != have["version"]:
+            raise CoreError("conflict", "the document changed")
+        docs[name] = {"value": p.get("value"), "version": have["version"] + 1}
+        with open(DOCS, "w") as f:
+            json.dump(docs, f)
+        return {"version": docs[name]["version"]}
+    raise CoreError("unsupported", f"the flow check's fake core has no {method}")
+
+
+if __name__ == "__main__":
+    cli(sys.argv[1:])
