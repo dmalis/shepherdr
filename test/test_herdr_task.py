@@ -15883,6 +15883,89 @@ class ScheduleFold(unittest.TestCase):
         self.assertIn('the task "Second" was merged', self.task(self.started[1][0])["prompt"])
 
 
+class ScheduleGap(unittest.TestCase):
+    """dmalis/shepherdr#469: a gap between runs (--gap): the first event after a quiet spell starts at once; what comes
+    sooner after a run started waits for the gap and goes as one run, naming every reason."""
+    run_cmd, tick_at, task, auto = Scheduled.run_cmd, Scheduled.tick_at, Scheduled.task, Schedules32.auto
+    setUp, add, round, task_done, schedule = (ScheduleCheck.setUp, ScheduleCheck.add, ScheduleCheck.round,
+                                              ScheduleCheck.task_done, ScheduleCheck.schedule)
+    T0 = 1_800_000_000_000
+    MIN = 60_000
+
+    def merge(self, title, at):
+        """A task merges at that moment (ms): added and seen once, then merged and seen again."""
+        v = self.add(title)
+        self.round(at)
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            s.find(v["ref"]).update(state="done", merged=True)
+            s.dirty = True
+        return self.round(at)
+
+    def test_a_burst_within_the_gap_is_one_run_after_it(self):
+        self.auto("add", title="Install", prompt="Install it.", on="merged", fold=True, gap="15")
+        self.merge("First", self.T0)
+        self.assertEqual(len(self.started), 1)  # at once: no run before it
+        self.task_done(self.started[0][0])     # its run ended after a few minutes
+        for i, title in enumerate(("Second", "Third", "Fourth")):
+            self.merge(title, self.T0 + (5 + i) * self.MIN)
+        self.assertEqual(len(self.started), 1)  # within 15 minutes of the first run's start: they wait
+        line = self.au.auto_line(self.auto("show", id="1"))
+        self.assertIn("at most one run every 15 min; 3 waiting for the gap until", line)
+        self.round(self.T0 + 14 * self.MIN)
+        self.assertEqual(len(self.started), 1)
+        self.round(self.T0 + 15 * self.MIN + 1)
+        self.assertEqual(len(self.started), 2)  # one run for the three
+        t = self.task(self.started[1][0])
+        for title in ("Second", "Third", "Fourth"):
+            self.assertIn(f'the task "{title}" was merged', t["prompt"])
+        self.assertIsNone(self.schedule().get("spaced"))
+
+    def test_after_a_quiet_spell_a_merge_starts_at_once(self):
+        self.auto("add", title="Install", prompt="Install it.", on="merged", gap="15")
+        self.merge("First", self.T0)
+        self.task_done(self.started[0][0])
+        self.merge("Second", self.T0 + 16 * self.MIN)
+        self.assertEqual(len(self.started), 2)
+
+    def test_a_check_that_found_nothing_starts_no_gap(self):
+        self.auto("add", title="Install", prompt="Install it.", on="merged", gap="15", check="exit 1")
+        self.merge("Docs only", self.T0)
+        self.assertEqual((self.started, self.schedule()["runs"][-1].get("nothing")), ([], "check"))
+        self.auto("edit", id="1", check="echo go")
+        self.merge("A fix", self.T0 + 2 * self.MIN)
+        self.assertEqual(len(self.started), 1)  # no run started before it: no gap to wait for
+
+    def test_the_gap_holds_while_the_run_is_open_too_and_fold_keeps_it_one(self):
+        self.auto("add", title="Install", prompt="Install it.", on="merged", fold=True, gap="15")
+        self.merge("First", self.T0)
+        self.merge("Second", self.T0 + 2 * self.MIN)   # its run still open: folded
+        self.task_done(self.started[0][0])
+        self.round(self.T0 + 4 * self.MIN)            # the run ended, the gap still holds
+        self.assertEqual(len(self.started), 1)
+        self.merge("Third", self.T0 + 6 * self.MIN)
+        self.round(self.T0 + 15 * self.MIN + 1)
+        self.assertEqual(len(self.started), 2)
+        t = self.task(self.started[1][0])
+        self.assertIn('the task "Second" was merged', t["prompt"])
+        self.assertIn('the task "Third" was merged', t["prompt"])
+
+    def test_gap_0_starts_what_waits(self):
+        self.auto("add", title="Install", prompt="Install it.", on="merged", gap="15")
+        self.merge("First", self.T0)
+        self.task_done(self.started[0][0])
+        self.merge("Second", self.T0 + 3 * self.MIN)
+        self.assertEqual(len(self.started), 1)
+        self.auto("edit", id="1", gap="0")
+        self.round(self.T0 + 4 * self.MIN)
+        self.assertEqual(len(self.started), 2)
+        self.assertNotIn("gap", self.schedule())
+
+    def test_a_bad_gap_is_refused(self):
+        for bad in ("soon", "-5", str(24 * 60 + 1)):
+            with self.assertRaises(self.au.Fail):
+                self.auto("add", title="Install", prompt="Install it.", on="merged", gap=bad)
+
+
 class AskingThePerson(unittest.TestCase):
     """Shepherdr's asks in Needs you (dmalis/shepherdr): every Shepherdr chat's settings note says to wait on the person
     with its question tool, never only in plain chat words; it never sends a message of its own, a shell in front never (its

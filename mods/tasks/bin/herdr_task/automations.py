@@ -302,7 +302,7 @@ def run_ended(s, r):
 
 def auto_view(s, a):
     v = {k: a.get(k) for k in ("id", "title", "prompt", "mode", "agent", "set", "on", "match", "space", "paused",
-                                "next_run", "last_run", "last_task", "last_error", "from_error", "created", "check", "fold")}
+                                "next_run", "last_run", "last_task", "last_error", "from_error", "created", "check", "fold", "gap")}
     enabled = not plugin_off("schedules") and settings_for(s, a.get("space"))["automations"].get("enabled", True)
     runs = [{**r, "ended": run_ended(s, r)} for r in a.get("runs") or []]
     # 3.2, for the Scheduled tab: name, when (words `--when` takes back), what, once, active (it fires now: not paused,
@@ -315,7 +315,7 @@ def auto_view(s, a):
              trigger=trigger_words(a), enabled=enabled, may_update=bool(a.get("may_update")), last_update=a.get("last_update"))
     if a.get("from"):
         v.update(heard_words(a))
-    if a.get("check") or a.get("fold"):
+    if a.get("check") or a.get("fold") or a.get("gap"):
         v["gate_words"] = schedule_gate.words(a)
     return v
 

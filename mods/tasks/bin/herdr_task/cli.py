@@ -506,6 +506,9 @@ def main():
             c.add_argument("--fold", action="store_const", const=True, default=None,
                            help="one run at a time: what sets it off while its run is open is one run after it")
             c.add_argument("--no-fold", dest="fold", action="store_const", const=False, help="each reason its own run again")
+            c.add_argument("--gap", metavar="MINUTES",
+                           help="at most one run in that many minutes: what sets it off sooner waits and goes as one run "
+                                "(0 takes it away)")
             c.add_argument("--agent")
             c.add_argument("--space", help="the space its tasks start in (default: yours)")
             c.add_argument("--parent", help="its tasks' agents' parent (default: you)")
