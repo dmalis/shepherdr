@@ -1084,14 +1084,16 @@ def collision(s, task, fetch=False):
             "commits": commits, "by": by}
 
 
-def collision_words(c):
-    """What its agent is told: the files and the base's commits there, and how to fix it."""
+def collision_words(c, s=None, task=None):
+    """What its agent is told: the files and the base's commits there, and how to fix it; with its task, what the
+    rebase does to its review round (dmalis/shepherdr#398, review_rebase.ask_words)."""
+    from .review_rebase import ask_words
     files = ", ".join(c["files"][:12]) + (f" and {len(c['files']) - 12} more" if len(c["files"]) > 12 else "")
     words = f"Files that collide with {c['ref']}: {files}."
     if c["commits"]:
         words += f" {c['base']}'s commits there since your branch started: " + "; ".join(f"{sha} {subject}" for sha, subject in c["commits"][:6]) + "."
     return words + (f" Fetch, rebase onto {c['ref']} (git fetch, then git rebase {c['ref']}), keep both sides' intent, run the "
-                    "checks; your own branch may be force-pushed with lease, never the base.")
+                    "checks; your own branch may be force-pushed with lease, never the base.") + ask_words(s, task)
 
 
 def collision_reason(c, told=True):

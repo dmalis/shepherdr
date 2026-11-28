@@ -465,7 +465,7 @@ def heads_up(s, t, report):
         return
     from .news import send_or_hold
     msg = (f"Heads-up from Herdr: {c['base']} moved on" + (f" ({', '.join(c['by'][:3])} merged)" if c["by"] else "") +
-           f" and now conflicts with your branch {t.get('branch')}. {collision_words(c)} No need to stop what you're doing: "
+           f" and now conflicts with your branch {t.get('branch')}. {collision_words(c, s, t)} No need to stop what you're doing: "
            "rebase at a good point, before you say ready (ready refuses a branch that conflicts with its base).")
     if send_or_hold(live[-1]["address"], msg):
         t["collides"] = mark

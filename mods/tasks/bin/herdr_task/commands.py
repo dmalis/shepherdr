@@ -10,7 +10,7 @@ import subprocess
 import sys
 import time
 
-from . import after_merge, brief_rounds, cutoff, ghbudget, proof_hold, sandbox, stack, triage_fix, urgent
+from . import after_merge, brief_rounds, cutoff, ghbudget, proof_hold, review_rebase, sandbox, stack, triage_fix, urgent
 from .base import Fail, git, guard, now, own_core_check, run, STORE, stop_note, VERSION
 from .settings import (
     agent_argv, agent_key, bare, check_automatic_agent, merge_policy, review_limits, set_opts, set_task, settings_block, settings_for, space_base,
@@ -813,7 +813,7 @@ def cmd_ready(args):
             # base's newest is refused here, with what collided, rather than at its merge. Behind but clean passes.
             c = collision(s, t, fetch=True) if t.get("start") and not unmoved and not merged_pr else None
             collides = (f"{s.name(t)}'s branch conflicts with {c['ref']}, which moved on since it started"
-                        + (f" ({', '.join(c['by'][:3])} merged)" if c["by"] else "") + f". {collision_words(c)} "
+                        + (f" ({', '.join(c['by'][:3])} merged)" if c["by"] else "") + f". {collision_words(c, s, t)} "
                         "Then commit and run ready again.") if c else None
         else:
             collides = unmoved = None
@@ -987,8 +987,10 @@ def review_refusal(s, t, wt):
     # never the whole task again (its reviewer found fresh nits in code it had passed)
     last = next((r["head"] for r in reversed(revs) if wt and r.get("head")
                  and git(wt, "merge-base", "--is-ancestor", r["head"], head or "HEAD")[0]), None)
-    delta = (f" Since round on {last[:7]}, have only what changed reviewed (git diff {last[:7]}..HEAD, and any merge's "
-             "conflict resolutions), with that round's findings.") if last else ""
+    # dmalis/shepherdr#398: the newest round's commit rebased away (onto the base, as Herdr asked): its range-diff
+    delta = review_rebase.since_words(s, t, wt, revs, head) or ((
+        f" Since round on {last[:7]}, have only what changed reviewed (git diff {last[:7]}..HEAD, and any merge's "
+        "conflict resolutions), with that round's findings.") if last else "")
     # dmalis/shepherdr#388: the round is recorded right after the review, on the commit the reviewer read, never after
     # a fix (a plain `reviewed` then would stamp the unseen fix as reviewed)
     return (f"Review is on and {what} isn't reviewed.{checked_words(wt, head, revs)} Have your HEAD reviewed as your brief "
@@ -1173,7 +1175,7 @@ def cmd_reviewed(args):
             raise Fail(f"Review is off for {s.name(t)}: there is no round to record.")
         used = rounds_used(t)
         wt = t.get("worktree") if t.get("mode") == "worktree" else None
-        head = None
+        head, uncommitted = None, False
         # #1443: the task's own branch wherever it is checked out, never just the folder's HEAD
         where, ref = work_tree(s, t, getattr(args, "folder", None))
         named = getattr(args, "commit", None)
@@ -1187,9 +1189,9 @@ def cmd_reviewed(args):
                            f"or before it). If its work is on another branch, point the task at it first: herdr-task edit "
                            f"{s.ref(t)} --branch <that branch>.")
         elif where and ref == "HEAD" and where != s.loc["folder"]:
-            if git(where, "status", "--porcelain", "--untracked-files=no")[1]:
-                raise Fail(f"{where} has uncommitted changes: a review is of a commit. Commit first, then review it "
-                           "(or name the commit it reviewed with --commit).")
+            # dmalis/shepherdr#271: fixes made while the reviewer ran, not committed yet, were refused: the round is on
+            # HEAD, the commit the reviewer read, and those changes, once committed, are a newer commit (said below)
+            uncommitted = bool(git(where, "status", "--porcelain", "--untracked-files=no")[1])
             head = git(where, "rev-parse", "HEAD")[1]
         elif where:
             head = git(where, "rev-parse", ref)[1] or None
@@ -1212,8 +1214,17 @@ def cmd_reviewed(args):
         s.dirty = True
         v = view(s, t)
     on_what = f" for commit {head[:7]} ({work_words(s, where, ref)})" if head else ""
+    left = rounds - used - 1
+    dirty = (f" Your uncommitted changes aren't in it: committed, they are a newer commit, which {then_words(left)}."
+             if uncommitted and head else "")
     say(args, {**v, "round": used + 1, "rounds": rounds},
-        f"{s.name(t)}: review round {used + 1} of {rounds} recorded{on_what}." + newer_words(where, ref, head, rounds - used - 1))
+        f"{s.name(t)}: review round {used + 1} of {rounds} recorded{on_what}." + (dirty or newer_words(where, ref, head, left)))
+
+
+def then_words(left):
+    """What ready does with a commit newer than the newest round's (dmalis/shepherdr#388)."""
+    return (f"ready takes only once a round is recorded on it ({left} left)" if left > 0 else
+            "ready takes as it is, all rounds now used: say in --details that the last fix wasn't reviewed again")
 
 
 def newer_words(where, ref, head, left):
@@ -2163,7 +2174,7 @@ def merge_failed(s, t, why, args=None):
     if c:
         # SHEP-320: the card says what collided, and its agent gets the files and the base's commits
         t["merge_failed"] = collision_reason(c)
-    msg = (f"Task {s.name(t)} couldn't be merged: {why}\n" + (f"{collision_words(c)}\n" if c else "") +
+    msg = (f"Task {s.name(t)} couldn't be merged: {why}\n" + (f"{collision_words(c, s, t)}\n" if c else "") +
            f"Fix it in {wt}: for conflicts, rebase {br} onto {c['ref'] if c else base} (or merge it in) and resolve them; for failing "
            f"checks, find out why and fix them. Run the checks, commit, then run `herdr-task ready {t['id']} --folder "
            f"{shlex.quote(main)}` to hand it in again" + (": the merge already asked for then goes through by itself." if t.get("merge_asked") else "."))
@@ -2543,7 +2554,7 @@ def cmd_fix(args):
         problem = args.reason or t.get("attention") or "The pull request can't merge yet."
         main, wt, br, base = s.loc["folder"], t["worktree"], t["branch"], t.get("base") or "main"
         c = collision(s, t, fetch=True)
-        msg = (f"Task {s.name(t)} can't merge yet: {problem}\n" + (f"{collision_words(c)}\n" if c else "") +
+        msg = (f"Task {s.name(t)} can't merge yet: {problem}\n" + (f"{collision_words(c, s, t)}\n" if c else "") +
                f"Fix it in {wt}: for conflicts, rebase {br} onto {c['ref'] if c else base}; for failing checks, find out why and fix them. "
                f"Run the checks, commit, then run `herdr-task ready {t['id']} --folder {shlex.quote(main)}` to push the fix.")
         # Handed the problem: someone is on it while its agent starts (on_it()).
