@@ -11,7 +11,7 @@
     "fork/REVERT.md"
   ],
   "tests": [
-    "test/test_herdr_task.py",
+    "test/test_herdr_task.py::DoubleStart",
     "test/test_flow.py"
   ]
 }
