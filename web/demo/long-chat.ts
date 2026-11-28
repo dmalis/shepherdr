@@ -72,8 +72,9 @@ function install(ev: string, check: AtFirst, mark: string) {
 }
 
 /** the Everything chat holds `rows`; an "earlier" action gets `older` put in front, once. With `under`: that chat
- *  of the demo keeps its own messages, with `rows` before them */
-async function serve(page: Page, rows: Message[], older: Message[] = [], under?: string) {
+ *  of the demo keeps its own messages, with `rows` before them. The earlier page comes 50 ms after it is asked for,
+ *  or with `late`, once that many messages are drawn (steps, not time: the same on a slow machine) */
+async function serve(page: Page, rows: Message[], older: Message[] = [], under?: string, late = 0) {
   let chat: Chat = { key: EV, messages: rows, cli: 'claude', earlier: older.length > 0, top: !older.length }
   let send: ((s: string) => void) | undefined
   await page.routeWebSocket('**/api/ws', (ws) => {
@@ -92,7 +93,13 @@ async function serve(page: Page, rows: Message[], older: Message[] = [], under?:
       older = []
       // the page's check may wait on it
       await page.evaluate(() => { (window as unknown as { __asked: boolean }).__asked = true }).catch(() => undefined)
-      setTimeout(() => send?.(JSON.stringify({ type: 'chat', chat })), 50)
+      const come = () => send?.(JSON.stringify({ type: 'chat', chat }))
+      if (!late) setTimeout(come, 50)
+      else void (async () => {
+        const drawn = () => page.evaluate(() => document.querySelectorAll('.msgs [data-msg]').length).catch(() => Infinity)
+        for (let i = 0; i < 1000 && (await drawn()) < late; i++) await new Promise((res) => setTimeout(res, 5))
+        come()
+      })()
     }
     // the page may be closed by now (its check is done)
     await route.continue().catch(() => undefined)
@@ -100,12 +107,17 @@ async function serve(page: Page, rows: Message[], older: Message[] = [], under?:
 }
 
 export async function longChat(browser: Browser, base: string, name: string) {
-  async function open<T>(rows: Message[], check: AtFirst, older?: Message[], phone = false, under?: string) {
+  /** `more.late`: the earlier page comes once that many messages are drawn (serve); `more.taller`: each message that
+   *  many px taller */
+  async function open<T>(rows: Message[], check: AtFirst, older?: Message[], phone = false, under?: string, more: { late?: number; taller?: number } = {}) {
     const key = under ?? EV
     const ctx = await browser.newContext({ viewport: phone ? { width: 390, height: 844 } : { width: 1280, height: 844 }, isMobile: phone, hasTouch: phone, deviceScaleFactor: phone ? 3 : 1, serviceWorkers: 'block' })
     const page = await ctx.newPage()
     page.setDefaultTimeout(15000)
-    await serve(page, rows, older, under)
+    await serve(page, rows, older, under, more.late)
+    if (more.taller) {
+      await page.addInitScript({ content: `addEventListener('DOMContentLoaded', () => { const s = document.createElement('style'); s.textContent = '.msgs [data-msg] { padding-bottom: ${more.taller}px }'; document.head.append(s) })` })
+    }
     await page.addInitScript({ content: `(${install})(${JSON.stringify(key)}, ${check}, ${JSON.stringify(under ? '[data-msg]' : '[data-msg="quote"]')})` })
     await page.goto(base + '?place=' + encodeURIComponent(key), { waitUntil: 'commit' })
     const got = (await page.evaluate(() => (window as unknown as { __out: Promise<unknown> }).__out)) as { drawn: number; out: T }
@@ -114,7 +126,9 @@ export async function longChat(browser: Browser, base: string, name: string) {
     return { ...got, page, close: () => ctx.close() }
   }
   const all = [...history(0, N), quote]
-  // WebKit scrolls by whole pixels, and a row may be kept twice (a step, then an earlier page): a pixel each
+  // Chromium scrolls by whole CSS pixels, at every device scale: each place the chat keeps is within half a pixel of
+  // where it aimed it, so two of them are less than a pixel apart. WebKit scrolls by whole pixels too, and a row may be
+  // kept twice (a step, then an earlier page): a pixel each
   const near = name === 'WebKit' ? 2 : 1
   const held = (what: string, o: Place) =>
     assert.ok(Math.abs(o.after - o.before) <= near, `${name}: ${o.id} stays in place as ${what} (moved ${o.after - o.before}px)`)
@@ -171,7 +185,10 @@ export async function longChat(browser: Browser, base: string, name: string) {
   }
 
   // the reader flings to the very top at the first paint, so an earlier page is asked for before the older rows are
-  // in; it comes while they still come in, which keep the reader's row in place first: it isn't moved twice
+  // in; it comes while they still come in, which keep the reader's row in place first: it isn't moved twice. It comes
+  // late, many steps on, and each message is a fraction of a pixel taller, so each step's whole-pixel scroll
+  // misses its aim by a different fraction: what the steps kept must not add up to a jump when the page comes
+  // (dmalis/shepherdr#437: they did, by 2.2px here, and at random by 1.14px with whole-pixel rows and a quick page)
   {
     const { out, close } = await open<Place & { filling: boolean }>(history(400, 5 * N).concat(quote), async (sc, h) => {
       await new Promise((res) => setTimeout(res))
@@ -192,7 +209,7 @@ export async function longChat(browser: Browser, base: string, name: string) {
       })
       await h.whole()
       return { id: row.querySelector('[data-msg]')?.getAttribute('data-msg') ?? row.className, before, after: h.rowAt(row), filling }
-    }, history(0, 400))
+    }, history(0, 400), false, undefined, { late: 1000, taller: 10 / 64 })
     // WebKit draws a step before the reader's scroll event says they are at the top: there the page is asked for once
     // the rows are all in
     if (name !== 'WebKit') assert.ok(out.filling, `${name}: the earlier page was asked for while the older rows still came in`)
