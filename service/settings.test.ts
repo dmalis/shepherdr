@@ -197,7 +197,7 @@ test("Agents and Tasks say the window's words: the model button, Other CLI, Must
   s.start();
   s.choices = C.choicesFrom({ claude: { model: "opus[1m]", effort: "high", per: {} }, codex: { models: [{ id: "gpt-5", label: "GPT-5", efforts: ["low", "high"] }] } });
   const agents = s.sections(null).find((x) => x.name === "Agents" && x.level === "all")!;
-  expect(agents.rows.map((r) => r.label)).toEqual(["Assistant", "Workers", "Reviewer", "Backup agent", "Reactions", "Suggested replies", "Feedback offers", "Feedback repo", "Feedback note"]);
+  expect(agents.rows.map((r) => r.label)).toEqual(["Assistant", "Workers", "Reviewer", "Reactions", "Suggested replies", "Feedback offers", "Feedback repo", "Feedback note"]);
   expect(agents.rows[0].value).toBe("Opus 5.5 · 1M · High");
   expect(agents.rows[2]).toMatchObject({ value: "Other CLI (Codex)", agent: { unset: true, other: false } });
   const tasks = s.sections(null).find((x) => x.name === "Tasks" && x.level === "all")!;
@@ -206,6 +206,24 @@ test("Agents and Tasks say the window's words: the model button, Other CLI, Must
   const web = s.sections({ on: true, link: "https://box/shepherdr/", why: null }).find((x) => x.name === "Web")!;
   expect(web.rows.map((r) => r.label)).toEqual(["Shepherdr on the web", "Link"]);
   expect(web.rows[0].hint).toBe("On, private to your tailnet.");
+});
+
+// dmalis/shepherdr#434: no Backup agent row (it promised a takeover by the other CLI that nothing does): an old file's
+// backup.agent is read without trouble and ignored, kept as it is, and can't be set
+test("An old backup.agent is ignored: no row, kept in the file, not settable", () => {
+  const old = { everywhere: { backup: { agent: "off" } }, spaces: { sp7: { folder: "/shop", backup: { agent: "codex" } } } };
+  writeFileSync(file, JSON.stringify(old));
+  const s = new Settings();
+  s.start();
+  const sp = { id: "sp7", name: "shop", machine: null, folder: "/shop" };
+  for (const sec of s.sections(null, [sp])) {
+    expect(sec.rows.some((r) => r.key === "backup.agent" || r.label === "Backup agent")).toBe(false);
+  }
+  expect(() => s.set("backup.agent", "on", "all")).toThrow("That setting can't be changed here.");
+  s.set("agents.reactions", "off", "all");
+  const f = JSON.parse(readFileSync(file, "utf8"));
+  expect(f.everywhere.backup).toEqual({ agent: "off" });
+  expect(f.spaces.sp7.backup).toEqual({ agent: "codex" });
 });
 
 // SHEP-48: Reactions, one Agents row for every agent: on by default, off Everywhere, a space's own on, Reset back

@@ -254,13 +254,8 @@ export class Settings {
         agent: { role: r.id, pick: p.value ?? null, sel, unset, other: !s && r.id === "reviewer" && !unset },
         ...(s ? {} : { file: r.file }), ...this.follows(s, p, button, r.id, null) } as SettingRow;
     });
-    // Backup: the other CLI takes over a task once when its agent can't go on (on: unset or a CLI; off: "off"); a
-    // machine where the other CLI can't is one more line under it
-    const b = this.pick(scope, "backup", "agent");
-    const on = b.value !== "off";
-    const problem = on ? backupProblem(this.checks, s ? b.machine : null, b.value && b.value !== "off" ? b.value : otherCli(worker)) : "";
-    rows.push({ label: BACKUP.title, key: "backup.agent", value: ON(on), options: ["on", "off"], hint: problem ? `${BACKUP.about}\n${problem}` : BACKUP.about,
-      ...this.follows(s, b, (v) => ON(v !== "off"), "backup", "agent") });
+    // dmalis/shepherdr#434: no Backup agent row. It promised the other CLI takes a task over when its agent can't go on,
+    // which nothing does since 3.2 and AGENTS.md forbids after a provider's refusal; a file's old backup.agent is ignored.
     // Reactions, for every agent: each reacts to some of your messages with an emoji (herdr-task's reactions.py)
     const re = this.pick(scope, "agents", "reactions");
     rows.push({ label: REACTIONS.title, key: "agents.reactions", value: ON(re.value !== false), options: ["on", "off"], hint: REACTIONS.about,
@@ -518,11 +513,6 @@ export class Settings {
       const note = String(word ?? "").replace(/\s+/g, " ").trim();
       if (note.length > FEEDBACK.noteMax) throw new Error(`Keep it to one line of at most ${FEEDBACK.noteMax} characters.`);
       put("agents", "feedback_note", note || null);
-    } else if (key === "backup.agent") {
-      // off is "off"; on follows what it would get anyway when that is on, else names the other CLI (as the window's)
-      const parent = space ? file.everywhere?.backup?.agent ?? null : null;
-      const worker = (space ? file.spaces?.[space]?.worker?.agent : null) ?? file.everywhere?.worker?.agent ?? "claude";
-      put("backup", "agent", word === null ? null : word === "off" ? "off" : parent === "off" ? (worker === "codex" ? "claude" : "codex") : null);
     } else throw new Error("That setting can't be changed here.");
 
     writeSettings(next);
