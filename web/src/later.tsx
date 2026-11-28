@@ -45,8 +45,9 @@ export function laterFailed(e?: unknown) {
 }
 
 /** a view whose code comes later: nothing in its place until it is here, then the view itself. `failed` closes
- *  whatever it was opened in, when its code can't be fetched (so no empty layer is left over the app) */
-export function laterView<V extends FC<any>>(get: () => Promise<V>, failed?: () => void, of?: string): V {
+ *  whatever it was opened in, when its code can't be fetched (so no empty layer is left over the app); it gets the
+ *  view's props, so it can close the one place that opened it */
+export function laterView<V extends FC<any>>(get: () => Promise<V>, failed?: (props: Parameters<V>[0]) => void, of?: string): V {
   const part = later(get, of)
   function LaterView(props: Parameters<V>[0]) {
     const View = part()
@@ -56,7 +57,7 @@ export function laterView<V extends FC<any>>(get: () => Promise<V>, failed?: () 
         part.load().then(
           () => came((n) => n + 1),
           (e: unknown) => {
-            failed?.()
+            failed?.(props)
             laterFailed(e)
           },
         )

@@ -18,8 +18,9 @@ import { promptLabels, stuckWords, type Prompt } from './stuck.ts'
 import { laterView } from '@client/later.tsx'
 
 /** a terminal's view (term.tsx): its code, xterm's own apart, comes when a terminal first opens, or a second after the
- *  first screen is up (later.tsx) */
-export const Term = laterView(() => import('./term.tsx').then((m) => m.Term), undefined, 'terminal')
+ *  first screen is up (later.tsx). A failed fetch ends it where it was opened, as its own end does (a sign-in card goes
+ *  back to its button) */
+export const Term = laterView(() => import('./term.tsx').then((m) => m.Term), (p) => p.onEnd?.(), 'terminal')
 
 /** the terminal's key on the server: your own shell in a space or a task's folder, or an agent's own session */
 export const shellKey = (thread: Thread) => (thread.task ? `sh:task:${thread.task.id}` : `sh:${thread.place}`)

@@ -500,12 +500,14 @@ with a phone profile (4× slower CPU, 1.6 Mbps and 150 ms) unless they say other
   picks one (`service/static.ts`); the page itself is sent as it is. A proxy in front passes the bytes on as they are
   (`web/demo/live.ts` fetches with `decompress: false`).
 - **The first screen's script** is checked on every build: `bun web/first-screen.ts` sums the page's module script and
-  every chunk it imports, as sent with brotli, and fails above the 250 kB budget. It counts each chunk with its
-  hashed file names evened out, so every checkout of a commit counts the same (a shallow clone builds a different
-  changelog, whose name's hash then changes the bytes of the chunk that names it). A failure names the module that
-  grew, its chunk and the imports that bring it in, against `web/first-screen.base.json` (the check's save option
-  writes it after making room), and says when a part that comes later shares that file: Rollup brings a shared file
-  in whole, so what only the later part says goes in a file of its own. Under 5 kB left, a passing check says the same.
+  every chunk it imports, as their brotli copies, and fails above the 250 kB budget. Every checkout of a commit
+  builds the same first screen: the changelog's chunk, the one part built from git history (a shallow clone has
+  less), is named by the version, the commit and CHANGELOG.md, not by its content. A failure names the modules that
+  grew, by each one's own code as brotli (so one that got harder to compress counts too), with its chunk and the
+  imports that bring it in, against `web/first-screen.base.json` (the check's save option writes it after making
+  room, and never over the budget). It says when a part that comes later shares that file: the bundle brings a shared
+  file in whole, so what only the later part says goes in a file of its own. Under 5 kB left, a passing check says
+  the same.
 - **Nothing waits in line at the start:** `api/me` and the live link go out at once, and the plugins come in side by
   side (`web/src/boot.ts`).
 - **Features you open** load when opened: the terminal and xterm with its stylesheet, Settings, the agent, machine

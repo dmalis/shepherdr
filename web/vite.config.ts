@@ -9,7 +9,7 @@ import { STAMP_ID, stampJson } from './shared/build-stamp.ts'
 import { changelog, onTopCount } from './changelog.ts'
 import { CHANGELOG_ID } from './shared/changelog.ts'
 import { compressAssets } from './compress.ts'
-import { firstScreenMap } from './first-screen-map.ts'
+import { firstScreenMap, steadyNames } from './first-screen-map.ts'
 
 const at = (p: string) => fileURLToPath(new URL(p, import.meta.url))
 
@@ -37,6 +37,8 @@ export default defineConfig({
   // Zoom (Settings › General): every px of the CSS times --zoom
   css: { postcss: { plugins: [zoomCss()] } },
   resolve: { alias: { '@shared': at('./shared'), '@client': at('./src'), '@plugins': at('./plugins'), '@core': at('../core') } },
-  build: { outDir: at('./dist'), emptyOutDir: true, chunkSizeWarningLimit: 900 },
+  // the changelog's chunk named by what every checkout of a commit shares, so a shallow clone builds the same bytes
+  // (web/first-screen-map.ts)
+  build: { outDir: at('./dist'), emptyOutDir: true, chunkSizeWarningLimit: 900, rolldownOptions: { output: { chunkFileNames: steadyNames(VERSION, STAMP?.commit ?? '', readFileSync(at('../CHANGELOG.md'), 'utf8')) } } },
   server: { host: '127.0.0.1', allowedHosts: ['.ts.net'], proxy: { '/api': { target: process.env.SHEPHERDR_API_URL || `http://127.0.0.1:${process.env.SHEPHERDR_PORT || 7788}`, ws: true } } },
 })

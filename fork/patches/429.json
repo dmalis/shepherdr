@@ -8,6 +8,7 @@
     "web/compress.ts",
     "web/vite.config.ts",
     "core/voice.js",
+    "web/src/later.tsx",
     "web/plugins/terminal/client.tsx",
     "web/plugins/terminal/term.tsx",
     "web/plugins/inbox/words.ts",

@@ -1,21 +1,18 @@
 // The first screen's script, as the built app sends it (fork #163, docs/design.md Performance: "Script for the first
 // screen: 250 kB sent, compressed"): the page's own module script and every chunk it imports before it can run,
-// followed through each chunk's static imports, counted as brotli with the build's own settings (web/compress.ts).
-// What comes later (an `import()`) isn't counted. `bun web/first-screen.ts [dist]` after `bun run build` fails above the
-// budget, and then says which module grew, in which chunk, and the imports that bring it in.
+// followed through each chunk's static imports, counted as the brotli copies the build writes (web/compress.ts) and the
+// service sends. What comes later (an `import()`) isn't counted. `bun web/first-screen.ts [dist]` after `bun run build`
+// fails above the budget, and then says which module grew, in which chunk, and the imports that bring it in.
 //
-// The same commit counts the same here and on GitHub: each chunk is counted with every hashed file name in it made
-// alike first. A name's hash follows its file's content, and some content follows the checkout (the changelog's chunk
-// holds the git history it was built from, and a shallow clone has less), so the bytes sent differ by a few dozen
-// between two checkouts of one commit. Brotli itself gives the same bytes under Node and Bun.
+// The same commit counts the same here and on GitHub: the first screen's files are the same bytes on every checkout of
+// a commit, deep or shallow (the changelog's chunk, the one part built from git history, is named so;
+// first-screen-map.ts steadyNames), and brotli gives the same bytes under Node and Bun.
 //
-// What grew is told against web/first-screen.base.json, what the first screen held when it was last saved:
-// `bun web/first-screen.ts --save` after making room. Gzip (a browser without brotli) is shown, not checked.
+// What grew is told against web/first-screen.base.json, each first-screen module's own code as brotli when it was last
+// saved: `bun web/first-screen.ts --save` after making room. Gzip (a browser without brotli) is shown, not checked.
 import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { brotliCompressSync } from 'node:zlib'
-import { brotliOpts, worthIt } from './compress.ts'
 import { MAP, type BuildMap } from './first-screen-map.ts'
 
 /** docs/design.md's budget, which the check holds every build to */
@@ -27,7 +24,7 @@ export const BASE = fileURLToPath(new URL('./first-screen.base.json', import.met
 
 export interface Chunk { file: string; raw: number; br: number; gz: number }
 export interface Report { chunks: Chunk[]; raw: number; br: number; gz: number }
-/** what the first screen held: its size, and each module's part of it */
+/** what the first screen held: its size, and each module's own code as brotli */
 export interface Base { br: number; modules: Record<string, number> }
 
 /** the scripts a page loads before it can run: its module scripts and preloads, and what they import, in turn */
@@ -50,39 +47,12 @@ export function firstScripts(dist: string): string[] {
 const clean = (src: string) => src.replace(/^\.?\//, '')
 const size = (p: string) => (existsSync(p) ? statSync(p).size : 0)
 
-const HASH_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-'
-/** the n-th stand-in for a hash: as random-looking as a real one (so it compresses as one does), and the same each time */
-function standIn(n: number): string {
-  let x = (n + 1) * 0x9e3779b1
-  let s = ''
-  for (let i = 0; i < 8; i++) (x = Math.imul(x ^ (x >>> 15), 0x2c1b3c6d) >>> 0, (s += HASH_CHARS[x & 63]))
-  return s
-}
-
-/** every hashed file name in a chunk (name-AbC12_x9.js, as Vite names them) with a stand-in for its hash, by the order
- *  the hashes first appear in it (one hash named twice keeps one stand-in), so its count doesn't follow the content of
- *  the files it names */
-export function unhashed(js: string): string {
-  const seen = new Map<string, string>()
-  return js.replace(/-([\w-]{8})\.(js|css)\b/g, (_, h: string, ext: string) => {
-    if (!seen.has(h)) seen.set(h, standIn(seen.size))
-    return `-${seen.get(h)}.${ext}`
-  })
-}
-
-/** a script as sent with brotli, counted with its hashed names alike; one too small to gain is sent as it is */
-export function sent(raw: Buffer): number {
-  const even = Buffer.from(unhashed(raw.toString('utf8')))
-  const br = brotliCompressSync(even, brotliOpts(even)).length
-  return worthIt(even.length, br) ? br : raw.length
-}
-
-/** each first-screen script's size: as it is, sent with brotli, and its gzip copy (none: as it is) */
+/** each first-screen script's size: as it is, and its brotli and gzip copies (none: sent as it is) */
 export function firstScreen(dist: string): Report {
   const chunks = firstScripts(dist).map((file) => {
     const p = join(dist, file)
-    const raw = readFileSync(p)
-    return { file, raw: raw.length, br: sent(raw), gz: size(p + '.gz') || raw.length }
+    const raw = size(p)
+    return { file, raw, br: size(p + '.br') || raw, gz: size(p + '.gz') || raw }
   })
   const sum = (k: 'raw' | 'br' | 'gz') => chunks.reduce((s, c) => s + c[k], 0)
   return { chunks, raw: sum('raw'), br: sum('br'), gz: sum('gz') }
@@ -97,14 +67,11 @@ export function readMap(dist: string): BuildMap | null {
   }
 }
 
-/** each first-screen module's part of what is sent: its chunk's size shared by the bytes each module renders there */
+/** each first-screen module's own code as brotli: it grows when the module gets longer or harder to compress */
 export function shares(r: Report, map: BuildMap): Record<string, number> {
-  const br = new Map(r.chunks.map((c) => [c.file, c.br]))
-  const rendered = new Map<string, number>()
-  for (const m of Object.values(map.modules)) if (br.has(m.chunk)) rendered.set(m.chunk, (rendered.get(m.chunk) ?? 0) + m.size)
+  const first = new Set(r.chunks.map((c) => c.file))
   const out: Record<string, number> = {}
-  for (const [id, m] of Object.entries(map.modules))
-    if (br.has(m.chunk) && m.size) out[id] = Math.round((m.size / rendered.get(m.chunk)!) * br.get(m.chunk)!)
+  for (const [id, m] of Object.entries(map.modules)) if (first.has(m.chunk) && m.br) out[id] = m.br
   return out
 }
 
@@ -122,9 +89,10 @@ export function via(map: BuildMap, id: string): string[] {
   return chain
 }
 
-/** the parts that come later and import a module too: such a module comes whole, with what only they use */
+/** the parts that come later and import a module too (a module in no chunk is a dropped re-export, not a part): such a
+ *  module comes whole, with what only they use */
 export function laterUsers(map: BuildMap, first: Set<string>, id: string): string[] {
-  return Object.entries(map.modules).filter(([, m]) => !first.has(m.chunk) && m.imports.includes(id)).map(([u]) => u)
+  return Object.entries(map.modules).filter(([, m]) => m.chunk && !first.has(m.chunk) && m.imports.includes(id)).map(([u]) => u)
 }
 
 export interface Growth { id: string; chunk: string; was: number; now: number; via: string[]; later: string[]; lazy: boolean }
@@ -149,7 +117,7 @@ export function explain(r: Report, map: BuildMap | null, base: Base | null, top 
   if (!base) return ['(no web/first-screen.base.json to compare with: what grew is unknown)']
   const g = grew(r, map, base).slice(0, top)
   if (!g.length) return [`nothing grew since web/first-screen.base.json (${kB(base.br)})`]
-  const out = [`what grew since web/first-screen.base.json was saved at ${kB(base.br)}:`]
+  const out = [`what grew since web/first-screen.base.json was saved at ${kB(base.br)} (each module's own code, as brotli):`]
   for (const x of g) {
     out.push(`  ${`+${kB(x.now - x.was)}`.padStart(9)}  ${short(x.id)}  ${x.was ? `${kB(x.was)} → ${kB(x.now)}` : 'new in the first screen'}, in ${x.chunk}`)
     if (x.via.length > 1) out.push(`              brought in by ${x.via.slice(1, -1).map(short).join(' → ') || 'the page'}`)
@@ -186,8 +154,10 @@ if (import.meta.main) {
   console.log(`first screen: ${r.chunks.length} scripts, ${kB(r.raw)}, sent as ${kB(r.br)} (brotli), ${kB(r.gz)} (gzip); budget ${kB(BUDGET)}, ${r.br > BUDGET ? `${kB(r.br - BUDGET)} over` : `${kB(BUDGET - r.br)} left`}`)
   if (save) {
     if (!map) (console.error('no map of the chunks in this build: build it first (bun run build)'), process.exit(1))
+    // a base over the budget would hide what grew: make room first
+    if (r.br > BUDGET) (console.error(`not saved: ${kB(r.br - BUDGET)} over the budget`), process.exit(1))
     writeFileSync(basePath, baseText(r, map))
-    console.log("saved web/first-screen.base.json")
+    console.log(`saved ${basePath === BASE ? "web/first-screen.base.json" : basePath}`)
   }
   if (r.br > BUDGET) {
     console.error(`the first screen's script is ${kB(r.br)} sent, ${kB(r.br - BUDGET)} over the ${kB(BUDGET)} budget: move what it doesn't need into a part that comes later (web/src/later.tsx)`)

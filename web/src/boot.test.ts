@@ -144,7 +144,7 @@ test('pinned: the heavy views are fetched by import(), never imported where the 
     expect(read(f)).not.toMatch(/from '@client\/settings\.tsx'/)
   // a terminal's view comes when one first opens; the plugin keeps its rows, keys and banner
   const term = read('../plugins/terminal/client.tsx')
-  expect(term).toContain("laterView(() => import('./term.tsx').then((m) => m.Term), undefined, 'terminal')")
+  expect(term).toContain("laterView(() => import('./term.tsx').then((m) => m.Term), (p) => p.onEnd?.(), 'terminal')")
   expect(term).not.toMatch(/from '\.\/(term\.tsx|stream\.ts|linklayer\.ts|fit\.ts)'/)
   // words only a later part says live apart from the first screen's: Rollup brings a shared file whole
   expect(read('../plugins/feedback/report.ts')).not.toMatch(/from '\.\/words\.ts'/)
