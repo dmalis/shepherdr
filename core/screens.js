@@ -190,6 +190,15 @@ export function trustOf(card) {
 // The trust card's words: plain, the same on the web card, the phone and the watch.
 export const TRUST = {
   title: "Trust this folder?",
+  // who asks (dmalis/shepherdr never-stalls 2(b)), when the service is sure: { role, task } from the asking terminal's
+  // own labels, the task by its title. A task's agent goes by its task's title (SHEP-322), a helper by its role and
+  // task. Unsure (null): the plain title.
+  titleFor: (who) => {
+    const task = String(who?.task ?? "").trim();
+    if (!task) return TRUST.title;
+    if (!who.role || who.role === "worker") return `${task} asks to trust this folder`;
+    return `A ${String(who.role).toLowerCase()} of ${task} asks to trust this folder`;
+  },
   waits: (cli, folder) => `${cli} won't start${folder ? ` in ${folder}` : " here"} until you trust this folder.`,
   allows: "Trusting it lets the folder's project settings and hooks run.",
   yes: "Trust this folder and start",

@@ -181,7 +181,7 @@ export const tasks: Task[] = [
   // SHEP-321: a task just started (no % yet: the turning ring) and one stopped by an error part way
   task('SHOP-18', 'Product page copy', P.shop, 'work', { started: NOW - 2 * min, report: { msg: 'Reading the product pages' } }),
   // #1441: its agent stopped at Claude Code's folder-trust screen
-  task('BLOG-12', 'Add an RSS feed', P.blog, 'need', { needsAt: NOW - 3 * min, report: { msg: 'Asks to trust this folder', paused: true } }),
+  task('BLOG-12', 'Add an RSS feed', P.blog, 'need', { needsAt: NOW - 3 * min, report: { msg: 'A reviewer of Add an RSS feed asks to trust this folder', paused: true } }),
   task('BLOG-11', 'Newsletter signup form', P.blog, 'need', { needsAt: NOW - 12 * min, stopped: { by: 'error', why: 'its session ended' }, report: { msg: 'Adding the form', progress: 45, paused: true } }),
   // fork Needs you 5/6: one the person stopped: Paused, no one's, under Working
   task('BLOG-15', 'Tag pages', P.blog, 'need', { needsAt: NOW - 30 * min, stopped: { by: 'you' }, report: { msg: 'Listing the tags', progress: 30, paused: true } }),
@@ -625,10 +625,13 @@ export const chats: Record<string, Chat> = Object.fromEntries(
         { id: 'c:shop-21-review-2', kind: 'child', title: 'Reviewer · Codex', at: NOW - 18 * min, ended: NOW - 12 * min, status: 'done', role: 'reviewer', cli: 'codex' },
       ] }),
     chat('SHOP-12/worker', [a('Search is done. I added an index and cached the top queries.', { at: NOW - 8 * hour - min }), me('Does it still find misspelled names?', { at: NOW - hour }), a('Yes: the fuzzy match runs before the cache. I added a test for it.', { at: NOW - hour + 2 * min, suggests: ['Looks good, merge it', 'Show me the diff', 'status?'] })], opus),
-    chat('BLOG-12/worker', [ask('scr-t42-1', 'Trust this folder?', undefined, ['Trust this folder and start', 'No, stop the task'], { press: true, noNote: true,
+    // never-stalls 2(b): its reviewer, the worker's child, asks: the card names it by the reviewer's own labels and
+    // opens the reviewer's terminal
+    chat('BLOG-12/worker', [ask('scr-t43-1', 'A reviewer of Add an RSS feed asks to trust this folder', undefined, ['Yes, I trust this folder', 'No, exit'], { press: true, noNote: true, terminalChat: 't:t43',
       // its task folder is a worktree of the blog repo: the card's tip trusts the repo once (service/trust-tip.ts)
       trust: { cli: 'Claude Code', folder: '/Users/sam/.local/share/shepherdr/worktrees/blog/add-an-rss-feed', waits: "Claude Code won't start in /Users/sam/.local/share/shepherdr/worktrees/blog/add-an-rss-feed until you trust this folder.", allows: "Trusting it lets the folder's project settings and hooks run.",
-        tip: { key: 'mac-mini:claude:/Users/sam/dev/blog', machine: 'mac-mini', folder: '/Users/sam/dev/blog', lead: "Trust this repo once, so its next tasks don't ask:", command: 'cd /Users/sam/dev/blog && claude', then: 'answer “Yes, I trust this folder”, then type /exit.', covers: 'Its task folders are worktrees of it, so trusting it covers them.' } } })], opus),
+        tip: { key: 'mac-mini:claude:/Users/sam/dev/blog', machine: 'mac-mini', folder: '/Users/sam/dev/blog', lead: "Trust this repo once, so its next tasks don't ask:", command: 'cd /Users/sam/dev/blog && claude', then: 'answer “Yes, I trust this folder”, then type /exit.', covers: 'Its task folders are worktrees of it, so trusting it covers them.' } } })], opus, {
+      jobs: [{ id: 'c:blog-12-review', kind: 'child', title: 'Reviewer · Claude Code', at: NOW - 3 * min, chat: 't:t43', status: 'needs', role: 'reviewer', cli: 'claude' }] }),
     chat('BLOG-10/worker', [a('Fixed it straight in the blog folder, as this space is set up.')], opus),
     chat('NOTES-4/worker', [a('I read the three quotes in your notes folder and wrote up a comparison.')], opus),
     chat('DOCS-3/worker', docsQ(), opus),

@@ -685,6 +685,21 @@ export class Compat {
     return key ? { chat: key } : null;
   }
 
+  /** Who shows a trust screen (never-stalls 2(b)): the exact terminal's own herdr.role and herdr.task labels, never its
+   *  parent's (a reviewer is its worker's child, labelled reviewer), and only when they agree with the task trustWho
+   *  shows the card under: its task's own agent, or a helper whose parent is that task's agent. Else null (unsure). */
+  trustAsker(addr: string): { role: string; task: string } | null {
+    const k = (this as any).terminalsOf?.(addr);
+    const label = k?.labels?.["herdr.task"];
+    if (!label) return null;
+    const w = this.trustWho(addr);
+    const row = w?.task ? this.rows.find((r) => taskId(r) === w.task) : null;
+    if (!row?.title || `${row.slug}#${row.id}` !== label) return null;
+    const role = k.labels["herdr.role"] ?? null;
+    if (w!.worker) return !role || role === "worker" ? { role: "worker", task: row.title } : null;
+    return isHelper(k) && parentAddr(k) === row.worker ? { role, task: row.title } : null;
+  }
+
   loginWatch(): SignInWatch | undefined { return (this as any).watch?.login; }
 
   /** An agent that needs signing in, as a card that says what to run in its own terminal (no taps sign in). */
@@ -709,7 +724,7 @@ export class Compat {
     const choices = (c.choices ?? []).map((x: any) => ({ label: x.label, ...(x.description ? { description: x.description } : {}) }));
     const common = { id: c.id, kind: "Question" as const, to: key, press: true, choices, ...(by ? { by } : {}), ...(terminalChat ? { terminalChat } : {}) };
     if (trust) {
-      return { ...common, title: TRUST.title,
+      return { ...common, title: TRUST.titleFor(this.trustAsker(c.addr)),
         trust: { cli: c.cli, ...(trust.folder ? { folder: trust.folder } : {}), waits: TRUST.waits(c.cli, trust.folder), allows: TRUST.allows, ...this.trustTipOf(c, trust.folder) } };
     }
     const hooks = c.cli === "Codex" && /^\s*Hooks need review\s*$/m.test(c.all);
