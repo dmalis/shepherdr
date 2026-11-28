@@ -317,7 +317,25 @@ def queue_progress(path, task_id, progress):
     tmp = os.path.join(d, f".{task_id}.{os.getpid()}.tmp")
     with open(tmp, "w") as f:
         json.dump({"id": task_id, "progress": progress}, f)
+        # dmalis/shepherdr#474: on disk before the worker is told it was kept
+        f.flush()
+        os.fsync(f.fileno())
     os.replace(tmp, os.path.join(d, f"{task_id}.json"))
+    sync_dir(d)
+
+
+def sync_dir(d):
+    """A rename or a removal in d on disk (a machine that crashes after it keeps it)."""
+    try:
+        fd = os.open(d, os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
 
 
 class Store:
@@ -482,7 +500,7 @@ class Store:
         than its task shows wins. Each file is claimed by a rename first, so one queued meanwhile waits for the next.
         dmalis/shepherdr#474: a claimed file stays until the save that applies it (save() removes self.taken), so a
         crash before it loses nothing: a `.taking` file seen here is a holder's that has gone (only the list's lock
-        holder claims), and is taken again, once."""
+        holder claims), and is taken again, once; one its task already shows (a holder gone after the save) is let go."""
         d = progress_dir(self.path)
         try:
             names = sorted(os.listdir(d))
@@ -491,7 +509,8 @@ class Store:
         by_id = {t.get("id"): t for t in self.data.get("tasks") or [] if isinstance(t, dict)}
         changed = False
         for n in names:
-            if n.endswith(".taking"):
+            left = n.endswith(".taking")
+            if left:
                 mine = os.path.join(d, n)
             elif n.endswith(".json"):
                 # its own name (a leftover from a gone holder with this pid is never written over)
@@ -512,8 +531,10 @@ class Store:
                 q = None
             t = by_id.get(q.get("id")) if isinstance(q, dict) else None
             p = q.get("progress") if t else None
-            if isinstance(p, dict) and t.get("state") in ("running", "ready") and \
-                    (p.get("set") or 0) >= ((t.get("progress") or {}).get("set") or 0):
+            said, shown = (p.get("set") or 0) if isinstance(p, dict) else 0, ((t or {}).get("progress") or {}).get("set") or 0
+            # a leftover the same as its task shows was saved before its holder went: its task's line may have moved on
+            # since (paused_at, the time left), so it is only let go
+            if isinstance(p, dict) and t.get("state") in ("running", "ready") and (said > shown or said == shown and not left):
                 t["progress"] = p
                 changed = True
         return changed
@@ -536,6 +557,8 @@ class Store:
                     f.flush()
                     os.fsync(f.fileno())
             os.replace(tmp, self.path)
+            if self.taken:
+                sync_dir(os.path.dirname(self.path))
             self.dirty, self.read_as = False, text
         # dmalis/shepherdr#474: only now, with the list that holds them saved (or already holding something newer)
         for mine in self.taken:

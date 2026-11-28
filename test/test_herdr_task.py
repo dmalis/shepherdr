@@ -8376,13 +8376,14 @@ class DoubleStart(unittest.TestCase):
         fcntl.flock(held, fcntl.LOCK_UN)
         self.assertTrue(r["queued"])
 
-    def crash_holder(self):
-        """A holder that dies between claiming the kept lines and saving the list (its process gone, as in a crash)."""
+    def crash_holder(self, at="replace"):
+        """A holder that dies between claiming the kept lines and saving the list (its process gone, as in a crash), or
+        with at="remove", after the save but before it let the claimed files go."""
         from unittest import mock
         pid = os.fork()
         if pid == 0:
             try:
-                with mock.patch.object(self.store_mod.os, "replace", lambda *a: os._exit(9)):
+                with mock.patch.object(self.store_mod.os, at, lambda *a: os._exit(9)):
                     with self.store_mod.Store(self.store_mod.locate(self.folder)):
                         pass
             finally:
@@ -8434,6 +8435,21 @@ class DoubleStart(unittest.TestCase):
             pass
         self.assertEqual(self.task(1)["progress"]["text"], "Writing the fix")
         self.assertEqual(self.kept_files(), [])
+
+    def test_a_crash_after_the_save_never_applies_the_line_again(self):
+        """A leftover its task already shows was saved: let go, never put on again over what its line got since."""
+        self.working()
+        self.keep("Writing the fix")
+        self.crash_holder(at="remove")
+        [left] = self.kept_files()
+        self.assertTrue(left.endswith(".taking"), left)
+        self.assertEqual(self.task(1)["progress"]["text"], "Writing the fix")
+        # its line moved on since (a pause is noted on it), with the same `set`
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            s.find(1)["progress"]["paused_at"] = 123
+            s.dirty = True
+        self.assertEqual(self.kept_files(), [])  # that save was the next holder
+        self.assertEqual((self.task(1)["progress"]["text"], self.task(1)["progress"].get("paused_at")), ("Writing the fix", 123))
 
     def test_a_status_said_directly_wins_over_an_older_leftover(self):
         self.working()
