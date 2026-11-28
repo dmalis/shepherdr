@@ -1116,7 +1116,7 @@ def launch(s, task, argv, space, message=None, parent=None, resume=None, role=No
     # shell after it run (task_tmp.py, dmalis/shepherdr#216).
     tmp = task_tmp.ensure(s, task)
     env = [*browser_env(key, bare(space)), f"HERDR_TASK_CODEX_AUTO_REVIEW={int(auto_review)}", *task_tmp.env_for(tmp),
-           *github_ssh.shell_env(s.loc["folder"], STORE)]  # dmalis/shepherdr#376: its own git fetch and push reach GitHub
+           *github_ssh.shell_env(folder_for(s, task), STORE)]  # dmalis/shepherdr#376: its own git fetch and push reach GitHub
     r = run(["hc", "run", "--bg", "--json", "--keep", "--cwd", folder_for(s, task), "--name", name, *labels, *rel, "--",
              *low_priority(clean_env(["env", *env, *task_tmp.take_argv(tmp, in_shell(guard_argv(cmd)))]), name)])
     try:
