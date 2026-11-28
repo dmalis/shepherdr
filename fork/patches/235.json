@@ -11,6 +11,7 @@
     "mods/tasks/bin/herdr_task/triage_gh.py",
     "mods/tasks/bin/herdr_task/triage_public.py",
     "mods/tasks/bin/herdr_task/triage_publish.py",
+    "mods/tasks/bin/herdr_task/triage_stale.py",
     "mods/tasks/bin/herdr_task/feedback.py",
     "mods/tasks/bin/herdr_task/feedback_check.py",
     "mods/tasks/bin/herdr_task/feedback_post.py",

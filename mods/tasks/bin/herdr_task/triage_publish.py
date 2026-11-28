@@ -3,7 +3,8 @@ machine's service runs `herdr-task triage publish` at most every 10 minutes whil
 a repo, it is that repo's only publisher.
 
 - **What it posts:** the finding's line as the title, its report's words (goal, what happened, expected), its suggested
-  fix and the Shepherdr version. Never a log, space, machine, task title or key, or anything from settings. Labels:
+  fix and when and on what it was reported (triage_stale.reported_words). Never a log, space, machine, task title or
+  key, or anything from settings. A finding that may be fixed already on main waits instead (#428, hold_fixed). Labels:
   `needs-triage` and the kind (`bug` for bug, confusing, workaround and miss; `enhancement` for manual).
 - **When it posts by itself:** only when every field of the draft (title, details, fix) came from reports made in the
   repo's space (`sources`, kept per field by feedback.py), and the privacy check passes. A field from another space, or
@@ -27,6 +28,7 @@ from . import feedback as fbm
 from . import feedback_post as fpost
 from . import triage as tri
 from . import triage_gh as tgh
+from . import triage_stale as stale
 from .base import Fail, now
 from .settings import bare, read_settings
 
@@ -38,15 +40,17 @@ def kind_label(p):
     return KIND_LABEL.get(p.get("kind") or "bug", "bug")
 
 
-def compose(p):
-    """Triage's draft for a finding: {target, title, body, by: "triage", labels}, redacted (the marker comes when kept)."""
+def compose(p, folder=None):
+    """Triage's draft for a finding: {target, title, body, by: "triage", labels}, redacted (the marker comes when kept).
+    Its Reported part says when and on what its reports were made (triage_stale.reported_words; folder: the repo's
+    checkout, which dates the commits), never this machine's version at posting time."""
     title = fbm.redact(fbm.one_line(p.get("line") or "", fpost.TITLE_MAX))
     parts = []
     details = fbm.trim(p.get("details"))
     parts.append("## What happened\n\n" + (details or "_Not known._"))
     if p.get("fix"):
         parts.append("## Suggested fix\n\n" + fbm.trim(p["fix"]))
-    parts.append(f"## Shepherdr\n\n{fbm.shepherdr_version()}")
+    parts.append(f"## Reported\n\n{stale.reported_words(p, folder)}")
     parts.append("_Filed by Triage from a Shepherdr agent's report._")
     return {"title": title, "body": fbm.redact("\n\n".join(parts)), "labels": ["needs-triage", kind_label(p)]}
 
@@ -152,9 +156,12 @@ def copy_in(path):
                 if gone and not c:
                     continue
                 joined = fbm.id_of(r["line"]) in ids_here
+                # when and on what each report was made (#428): the other machine's times, never its spaces or words
+                reports = stale.slim(r.get("reports") or []) or ([{"at": r["at"]}] if r.get("at") else [])
                 fields = {"id": key, "machine": machine, "line": fbm.one_line(r["line"]), "details": r.get("details"),
                           "fix": r.get("fix"), "kind": r.get("kind"), "space": f"{machine}/{r.get('space') or ''}",
                           "count": r.get("count") or len(r.get("reports") or []) or 1, "_copy": True,
+                          **({"reports": reports} if reports else {}),
                           **({"joined": True} if joined else {}), **({"there_done": True} if gone else {})}
                 new = {**c, **fields}
                 if new != c:
@@ -324,6 +331,37 @@ def reconcile_all(repo, folder):
     return out
 
 
+# ---- may be fixed already (#428) ------------------------------------------------------------
+
+def hold_fixed(pub):
+    """The findings waiting to be filed whose newest report came from code older than a likely fix on the repo's main
+    (triage_stale.held): {key: evidence}. Kept in Triage's record (`maybe_fixed`, for the cards and the digest), whole
+    each pass, so one reported again from code that has the fix is live again at once."""
+    rows = {}
+    for copy, ps in ((False, fbm.problems_read()), (True, tri.record_read().get("copies") or {})):
+        for key, p in ps.items():
+            if isinstance(p, dict) and eligible(p) and not p.get("joined") and not p.get("there_done"):
+                rows[key] = p
+    fixed = stale.held(rows, pub["folder"]) if rows else {}
+    keep = {k: {**{x: ev[x] for x in ("short", "subject", "why", "at", "live")}, "line": fbm.one_line(rows[k].get("line"), 120)}
+            for k, ev in fixed.items()}
+    with tri.record() as d:
+        r = tri.repo_rec(d, pub["repo"])
+        if keep:
+            r["maybe_fixed"] = keep
+        else:
+            r.pop("maybe_fixed", None)
+    return fixed
+
+
+def maybe_fixed(repo):
+    """What the last pass held back as may be fixed already: {key: {short, subject, why, at, live, line}}."""
+    try:
+        return ((tri.record_read().get("repos") or {}).get(repo.lower()) or {}).get("maybe_fixed") or {}
+    except tri.Unreadable:
+        return {}
+
+
 # ---- the pass -------------------------------------------------------------------------------
 
 def _check(text, ctx):
@@ -387,10 +425,13 @@ def waiting_rows():
     def check(text):
         c = context()
         return public.check(text, c.get("deny"), c.get("known"), c.get("redact"))
+    held = maybe_fixed(pub["repo"]) if pub else {}
     for copy, rows in ((False, fbm.problems_read()), (True, (tri.record_read().get("copies") or {}))):
         for key, p in rows.items():
             if not isinstance(p, dict) or not eligible(p) or p.get("joined") or p.get("there_done"):
                 continue  # a copy whose finding is done on its own machine asks nothing any more
+            if key in held:
+                continue  # may be fixed already (#428): no card; reported again from code with the fix, it asks again
             dr = p.get("draft") if isinstance(p.get("draft"), dict) else None
             if not dr or (pub and str(dr["target"].get("repo") or "").lower() != pub["repo"].lower()):
                 continue
@@ -427,6 +468,7 @@ def publish(there=None, for_s=None):
     if there:
         out["copied"] = copy_in(there)
     ctx = tri.ctx_for(pub["folder"], pub["repo"])
+    fixed = hold_fixed(pub)
     for copy in (False, True):
         with rows_lock(copy) as ps:
             todo = []
@@ -438,7 +480,11 @@ def publish(there=None, for_s=None):
                     continue
                 if not eligible(p) or p.get("joined") or p.get("there_done"):  # decided on its own machine: no draft, no post
                     continue
-                dr = keep_draft(ps, key, compose(p), pub["repo"])
+                dr = keep_draft(ps, key, compose(p, pub["folder"]), pub["repo"])
+                # may be fixed already (#428): not filed as a live bug, unless the person said yes to this very text
+                if key in fixed and tri.yes_from(key, ps[key], pub["repo"]) not in ("card", "backlog"):
+                    out["fixed"] = out.get("fixed", 0) + 1
+                    continue
                 todo.append((key, "post"))
         for key, what in todo:
             if until and now() >= until:
