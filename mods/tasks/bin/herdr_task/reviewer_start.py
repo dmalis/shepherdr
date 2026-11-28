@@ -89,5 +89,6 @@ def withdraw(seen):
 def moved_on(name):
     """dmalis/shepherdr#346: what its worker hears once a reviewer it was told is waiting on its start screen has begun
     after all (the person answered it, or it started late): the notice it already read is out of date."""
+    from .launch import own_path
     return (f"Herdr: your reviewer {name} has begun now: it is past its start screen, so my notice that it hasn't begun "
-            f"is out of date and nobody needs to answer anything. Keep waiting for it (`hc wait {name} --timeout 600`).")
+            f"is out of date and nobody needs to answer anything. Keep waiting for it (`{own_path()} wait-for {name} --timeout 600`).")
