@@ -12,6 +12,7 @@ import zipfile
 
 
 from . import layout
+from . import github_ssh
 
 VERSION = "1"
 HOME = os.path.expanduser("~")
@@ -299,11 +300,15 @@ NO_SIGN_IN = ("terminal prompts disabled", "could not read username", "could not
 
 
 def git(cwd, *args):
-    r = run(["git", "-C", cwd, *args], env={**os.environ, **GIT_QUIET}, stdin=subprocess.DEVNULL)
-    err = r.stderr.strip()
-    if r.returncode != 0 and any(s in err.lower() for s in NO_SIGN_IN):
+    def attempt(extra):
+        r = run(["git", "-C", cwd, *extra, *args], env={**os.environ, **GIT_QUIET}, stdin=subprocess.DEVNULL)
+        return r.returncode == 0, r.stdout.strip(), r.stderr.strip()
+
+    # dmalis/shepherdr#376: a GitHub remote over SSH that this machine's SSH can't reach goes over HTTPS
+    ok, out, err = github_ssh.network(cwd, args, attempt)
+    if not ok and any(s in err.lower() for s in NO_SIGN_IN):
         err = f"git can't sign in to the remote: set up a credential helper or SSH key for it. ({err})"
-    return r.returncode == 0, r.stdout.strip(), err
+    return ok, out, err
 
 
 # Claude Code keeps reporting "working" after its turn ended while background work of its own still runs, its message
