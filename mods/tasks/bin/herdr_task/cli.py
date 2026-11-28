@@ -357,6 +357,9 @@ def main():
     c.add_argument("--commit", help="the commit the reviewer read, never a fix committed after it; only needed when you "
                                     "committed since (default: HEAD, the newest commit of the task's branch, wherever it is "
                                     "checked out)")
+    # dmalis/shepherdr#423, #464: a task with no commit of its own (a research task) has its artifact reviewed
+    c.add_argument("--proof", metavar="ID", help="a task with no commit of its own (a research task): the artifact the "
+                                                 "reviewer read; the round is recorded on its newest version")
     # dmalis/shepherdr#215: hc wait, waiting again through an agent's startup idle at turn 0
     c = cmd("wait-for", lambda a: __import__("herdr_task.helper_wait", fromlist=["cmd_wait_for"]).cmd_wait_for(a),
             "a task's agent waits on its own reviewer or helper until it really stops (hc wait, again through its startup)",

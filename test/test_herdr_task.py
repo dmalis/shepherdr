@@ -6467,7 +6467,7 @@ class AssistantSettings(unittest.TestCase):
         # nothing differs from Herdr's default: no line says who set it
         self.assertNotIn("; set for", note)
         self.assertNotIn("; your setting", note)
-        self.assertEqual(len(note.split("\n")), 16)  # head, 14 lines (Suggested replies, Urgent tasks: dmalis/shepherdr#119, Asking the person, Repo settings), the Reactions guide
+        self.assertEqual(len(note.split("\n")), 17)  # head, 14 lines (Suggested replies, Urgent tasks: dmalis/shepherdr#119, Asking the person, Repo settings), briefs that work as written (dmalis/shepherdr#442), the Reactions guide
         self.assertIn("- Repo settings: none (every repo has the task lines above)", note)
         self.assertIn("the task lines below are Everywhere's", note)
         self.assertIn("- Suggested replies: on (end each reply with one to three replies", note)

@@ -1,0 +1,21 @@
+{
+  "issue": 306,
+  "name": "Briefs that work as written",
+  "umbrella": 438,
+  "files": [
+    "mods/tasks/bin/herdr_task/brief_check.py",
+    "mods/tasks/bin/herdr_task/research_review.py",
+    "mods/tasks/bin/herdr_task/reply_note.py",
+    "mods/tasks/bin/herdr_task/catch_up.py",
+    "mods/tasks/bin/herdr_task/launch.py",
+    "mods/tasks/bin/herdr_task/commands.py",
+    "mods/tasks/bin/herdr_task/automations.py",
+    "mods/tasks/bin/herdr_task/cli.py",
+    "mods/tasks/bin/herdr_task/assistant_settings.py"
+  ],
+  "tests": [
+    "test/test_prompts.py",
+    "test/test_herdr_task.py::AssistantSettings",
+    "test/test_herdr_task.py::ReviewedFindsTheTaskWorktree"
+  ]
+}

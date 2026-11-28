@@ -46,9 +46,8 @@ REAL_CORE = os.environ.get("FLOW_REAL_CORE") == "1"
 # code, out, err, sends, agent, github, merged, actions, tasks or alerts; the steps are Flow.STEPS. Empty: the branch
 # equals main.
 DIFFERENCES = {
-    "start.sends.0.argv.32": "wait-for returns too early (#257, #446), and dmalis/shepherdr#252, #480: the brief's "
-                             "Reviewer line says hc wait alone also ends on a message to the worker, and gives the "
-                             "reviewer its sandbox for the change's checks (its own servers on 127.0.0.1, Claude's sandbox)",
+    "start.sends.0.argv.32": "Briefs that work as written (#441): a worktree task's brief says ready pushes its branch "
+                             "and opens its pull request itself, never gh pr create",
     "busy-status.out": "dmalis/shepherdr#474: a status kept behind a busy list says it was kept, nothing to rerun, never \"busy\"",
 }
 

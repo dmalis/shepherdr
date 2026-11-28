@@ -132,6 +132,7 @@ def cmd_add(args):
         set_branch(s, t, getattr(args, "branch", None))
         take_pr(s, t, getattr(args, "pr", None))
         detached_refusal(s, t)
+        heads = brief_words(t, "This brief", (s.ref(t),))  # dmalis/shepherdr#306: its hand-in and herdr-task lines work as written
         set_notes(t, args)
         urgent.mark(s, t, getattr(args, "urgent", None))  # dmalis/shepherdr#119
         if args.after:
@@ -149,6 +150,8 @@ def cmd_add(args):
         warn = shared_branch_warning(s, t)
         if warn:
             v["warning"] = warn
+        if heads:
+            v["brief_heads_up"] = heads
         # SHEP-335: what it got from its repo's settings (or Everywhere's), so the Assistant knows the repo's, not its own
         got = [x for x in task_settings(s, t) if x["by"] and x["by"] != "task" and x["label"] in ("Review", "Merge", "Proof", "Agent")]
     if at or t["state"] == "queued":
@@ -162,7 +165,37 @@ def cmd_add(args):
         + (f"\nIts settings: {said}." if said else "")
         + (f"\nIts brief names {rounds} review round{'s' if rounds > 1 else ''}: its Review rounds are {rounds} "
            "(--set review.rounds sets others)." if rounds else "")
-        + (f"\nHeads-up: {v['warning']}" if v.get("warning") else ""))
+        + (f"\nHeads-up: {v['warning']}" if v.get("warning") else "")
+        + (f"\nHeads-up: {heads}" if heads else ""))
+
+
+def brief_words(t, what, own=()):
+    """dmalis/shepherdr#306: refused when its brief hands in another way than the task can; else a heads-up for the
+    herdr-task lines this one doesn't have ("" when none). Its own prompt, before a schedule run's rules (run_rules)."""
+    from .brief_check import RUN_RULES_START, refuse
+    brief = (t.get("prompt") or "").split(RUN_RULES_START)[0]
+    return refuse(brief, what, schedule=bool(t.get("automation")), worktree=t.get("mode") == "worktree",
+                  taken_pr=bool((t.get("pr") or {}).get("taken")), own=own)
+
+
+def edit_brief_words(args):
+    """dmalis/shepherdr#306: brief_words for the task as this edit would leave it, read before the edit moves,
+    restacks or saves anything (a refusal changes nothing). None when the edit leaves its brief and hand-in alone."""
+    pr = getattr(args, "pr", None)
+    if args.prompt is None and not args.prompt_file and not args.here and not args.worktree and pr is None:
+        return None
+    with open_store(args, write=False) as s:
+        t, own = dict(s.find(args.id)), (s.ref(s.find(args.id)),)
+    if args.prompt is not None:
+        t["prompt"] = args.prompt
+    elif args.prompt_file:
+        with open(args.prompt_file) as f:
+            t["prompt"] = f.read()
+    if args.here or args.worktree:
+        t["mode"] = "here" if args.here else "worktree"
+    if pr is not None:
+        t["pr"] = {"taken": True} if str(pr).strip().lstrip("#") else None
+    return brief_words(t, "This brief", own)
 
 
 def detached_refusal(s, t):
@@ -742,8 +775,11 @@ def quiet_ready(args):
         elif not wt and t.get("folder_start") and not unchanged_folder(s, t):
             changed = f"{s.loc['folder']} changed since it started"
         if changed:
+            # dmalis/shepherdr#380: the whole command, and where the words it meant to tell go
             raise Fail(f"{s.name(t)} changed things ({changed}): a run that changed things is reviewed like any task. Hand it in "
-                       "with ready --summary \"…\" (or undo the changes first).")
+                       f"with `{own_path()} ready {ref} --folder {shlex.quote(s.loc['folder'])} --summary \"<what the person now "
+                       "sees or can do>\"`, and what you would have told in --details \"<one - bullet per line>\" (and --proof "
+                       "<its id> when your Settings block asks for proof). Or undo the changes first.")
         t["quiet"] = "told" if told else "nothing"
         if told:
             t["told"] = told
@@ -949,7 +985,13 @@ REVIEWED = ("report", "pass", "changes")  # a recorded review round (report: the
 
 
 def rounds_used(t):
-    return sum(1 for r in t.get("reviews") or [] if r.get("result") in REVIEWED)
+    # dmalis/shepherdr#423: a round on an artifact (a task with no commit of its own, research_review.py) is no round of
+    # its code: it neither spends its rounds nor clears ready for commits made after it
+    return sum(1 for r in t.get("reviews") or [] if r.get("result") in REVIEWED and not r.get("no_commit"))
+
+
+def artifact_rounds(t):
+    return sum(1 for r in t.get("reviews") or [] if r.get("result") in REVIEWED and r.get("no_commit"))
 
 
 def review_refusal(s, t, wt):
@@ -1097,7 +1139,8 @@ def unchanged_folder(s, t):
 
 
 def rounds_this_run(t):
-    return [r for r in t.get("reviews") or [] if r.get("result") in REVIEWED and (r.get("at") or 0) >= (t.get("started") or 0)]
+    return [r for r in t.get("reviews") or [] if r.get("result") in REVIEWED and (r.get("at") or 0) >= (t.get("started") or 0)
+            and not r.get("no_commit")]  # dmalis/shepherdr#423: an artifact's round never clears its code
 
 
 def carried_over(s, t, wt, reviewed, head):
@@ -1179,8 +1222,13 @@ def cmd_reviewed(args):
         head = None
         # #1443: the task's own branch wherever it is checked out, never just the folder's HEAD
         where, ref = work_tree(s, t, getattr(args, "folder", None))
+        # dmalis/shepherdr#423, #464: no commit of its own (a research task): its artifact's round, never the folder's HEAD
+        from .research_review import round_on, words as round_words
+        art = round_on(s, t, wt, args, where)
         named = getattr(args, "commit", None)
-        if named:
+        if art is not None:
+            used = artifact_rounds(t)  # its own count: they never spend, nor clear, the rounds of a commit
+        elif named:
             # The commit the round reviewed (#797), fixes perhaps committed since: one on this branch.
             ok, head, _ = git(where, "rev-parse", "--verify", "--quiet", f"{named}^{{commit}}") if where else (False, "", "")
             if not ok or not head:
@@ -1215,11 +1263,11 @@ def cmd_reviewed(args):
                        "the card (its details) that the last fix wasn't reviewed again.")
         text = " ".join(str(args.report or "").split())[:2000]
         t.setdefault("reviews", []).append({"round": used + 1, "result": "report", "text": text, "at": now(), "head": head,
-                                            "by": os.environ.get("HC_TERMINAL_ID")})
+                                            "by": os.environ.get("HC_TERMINAL_ID"), **(art or {})})
         t.pop("review_out", None)
         s.dirty = True
         v = view(s, t)
-    on_what = f" for commit {head[:7]} ({work_words(s, where, ref)})" if head else ""
+    on_what = round_words(art) if art is not None else f" for commit {head[:7]} ({work_words(s, where, ref)})" if head else ""
     say(args, {**v, "round": used + 1, "rounds": rounds},
         f"{s.name(t)}: review round {used + 1} of {rounds} recorded{on_what}." + newer_words(where, ref, head, rounds - used - 1))
 
@@ -1758,6 +1806,7 @@ def move_into(t, loc, old_ref, old_prefix):
 
 
 def cmd_edit(args):
+    heads = edit_brief_words(args)  # dmalis/shepherdr#306: a refused brief moves, restacks and saves nothing
     urgent.check_before_move(args)  # dmalis/shepherdr#119: a refused mark moves nothing
     moved = move_task(args) if getattr(args, "move_to", None) else None
     with open_store(args) as s:
@@ -1819,9 +1868,10 @@ def cmd_edit(args):
     left = name_tabs([(tab, tab_title(s, t)) for tab in tabs])
     if at:
         ensure_scheduler_quietly()
-    say(args, {**v, "rename": left, **({"moved_from": moved} if moved else {})},
+    say(args, {**v, "rename": left, **({"moved_from": moved} if moved else {}), **({"brief_heads_up": heads} if heads else {})},
         (f"{s.name(t)} moved to {s.loc['folder']} (its key for commands is {s.ref(t)} now)" if moved else f"{s.name(t)} saved")
-        + (f": {v['why']}." if v["status"] == "scheduled" else ".") + moved_words(s, t, restacked))
+        + (f": {v['why']}." if v["status"] == "scheduled" else ".") + moved_words(s, t, restacked)
+        + (f"\nHeads-up: {heads}" if heads else ""))
 
 
 def cmd_config(args):

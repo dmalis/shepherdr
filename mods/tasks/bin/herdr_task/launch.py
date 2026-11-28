@@ -646,6 +646,9 @@ def closing_line(s, task, parent=None, argv=None):
                  f"branch onto {base}'s newest (`git fetch`, then `git rebase {remote_of(s.loc['folder'])}/{base}`, or "
                  f"`git rebase {base}` without a remote) and resolve what collides; ready refuses a branch that conflicts "
                  f"with it. Your own branch may be force-pushed with lease, never {base}.")
+        # dmalis/shepherdr#441: who opens the pull request, said once (a brief had the agent open it by hand)
+        text += (" In a repo on GitHub, ready pushes your branch and opens its pull request itself: never `gh pr create` "
+                 "it yourself.")
     on, rounds = review_limits(s, task)
     if on:
         # dmalis/shepherdr#388: "--commit <sha> if you committed fixes since" was read two ways (the reviewed commit or
@@ -659,6 +662,9 @@ def closing_line(s, task, parent=None, argv=None):
                  f"the last fix wasn't reviewed again.")
         from .catch_up import review_words  # dmalis/shepherdr#475: catch up before the review; wait-for
         text += review_words(ht, task.get("base") or "main", rounds, task.get("mode") == "worktree")
+        if task.get("mode") != "worktree":
+            from .catch_up import research_words  # dmalis/shepherdr#423, #464: a round on its artifact, not a commit
+            text += research_words(ht, s.ref(task), shlex.quote(s.loc["folder"]))
     text += (f" At the start, at each natural step and at least every 5 minutes while you work, say how it's going: `{ht} status {s.ref(task)} --folder {shlex.quote(s.loc['folder'])} "
              f"\"<what you're doing now, at most {ROW_MAX} characters, a few plain words>\" --done <% of the whole task> --left <your best guess of how long is left, like 20m>`: "
              f"always give `--left`, from your very first status on, from the clock, not a feeling: `date +%s` once at the start, again "

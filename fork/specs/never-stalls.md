@@ -829,6 +829,12 @@ number:
 - **12:** `tell-assistant` carries the person's own words.
 - **13:** reminders end with `ready --told`.
 - **14 and 15** are checked before anything is built on them.
+- **The lint over every instruction** (built for classic: "Briefs that work as written", #306 and its siblings):
+  `brief_check.py` reads each herdr-task line a brief names with herdr-task's own parser. add, edit and a schedule's
+  add and edit refuse a hand-in the task can't do (`ready --told`/`--nothing` outside a schedule; in a worktree task,
+  `ready --pr` or `gh pr create`); a command or flag herdr-task lacks is only a heads-up. The Assistant's session note
+  carries the rest (only flags that exist; a done-when that needs what a don't forbids is settled in the brief), and a
+  task with no commit of its own records its review round on its artifact (`reviewed --proof`, `research_review.py`).
 - **Reviewer notices and provider refusals** (Nothing that risks a ban).
   - **Being fixed for classic** by its own task, "No CLI switch after quota" (#434, not yet on this branch). After it,
     the reviewer error notice no longer sends a worker to the other CLI after a quota, rate-limit, sign-in or
