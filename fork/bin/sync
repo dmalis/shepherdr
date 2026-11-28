@@ -148,6 +148,9 @@ def hold(a, p):
         state.set_phase(st, "held")
         rec, new = state.hold(st, a.tag, a.sha, a.kind, a.blocker, a.line, branch=a.branch, pr=a.pr,
                               head=a.head, files=a.files, issue=a.issue)
+        # dmalis/shepherdr#488: the run that last held it, on the record itself (st["run"] is the next run's once it
+        # selects), so the app's quiet stall view can still open it
+        rec["run"] = {"key": a.run, "folder": a.folder}
         # finish reads which record held this run, and whether the person hears of it now (only the first time)
         r = st.get("run") if (st.get("run") or {}).get("key") == a.run else {"key": a.run, "folder": a.folder}
         was = r.get("held") or {}

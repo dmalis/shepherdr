@@ -354,16 +354,17 @@ def news_pass(report, folder=None):
         report["reactions_error"] = str(e)
     news_read(quiet)
     held_pass(report)
-    # dmalis/shepherdr#488: the stalls found this pass, for the app's quiet stall view (stalls.py)
+    tmp = f"{NEWS}.{os.getpid()}.tmp"
+    with open(tmp, "w") as f:
+        json.dump(state, f)
+    os.replace(tmp, NEWS)
+    # dmalis/shepherdr#488: the stalls found this pass, for the app's quiet stall view (stalls.py). Last, once the news
+    # and its outbox are saved: slow or failing, it never holds up or undoes what was sent
     try:
         from .stalls import keep
         keep(stalled, read, unknown)
     except Exception as e:  # never stops the news
         report["stalls_error"] = str(e)
-    tmp = f"{NEWS}.{os.getpid()}.tmp"
-    with open(tmp, "w") as f:
-        json.dump(state, f)
-    os.replace(tmp, NEWS)
 
 
 READ = "herdr.chat.read"  # the Assistant's turn last read (mods/chat/unread.js)

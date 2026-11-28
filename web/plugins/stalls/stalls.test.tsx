@@ -41,6 +41,11 @@ test('the held install shows everywhere, and in a space only with its run there'
   expect(shown.length).toBeLessThan(spaces.length)
 })
 
+test('only under All: the Needs you view (or another) lists only its own rows', () => {
+  const s = withStalls()
+  expect(heldHere(s, { ...NO_FILTER, view: 'needs' }, 'p:mac-mini:~')).toEqual([])
+})
+
 test('its line: what holds it and for how long, a button to its run, never red', () => {
   const html = renderToStaticMarkup(<HeldLines snap={withStalls()} place="p:mac-mini:~" />)
   expect(html).toContain(HELD_LABEL)

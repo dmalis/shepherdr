@@ -150,7 +150,8 @@ class Flow:
                                       "machine": dict.fromkeys(START_LIMITS)}}, f)
         # dmalis/shepherdr#488, the failure the stall view protects: its observation data unreadable (a torn stalls
         # snapshot here, a torn sync record in the home: FlowCheck.setUpClass) changes nothing else on the path
-        with open(os.path.join(self.store, ".stalls.json"), "w") as f:
+        os.makedirs(os.path.join(self.store, ".stall-view"))
+        with open(os.path.join(self.store, ".stall-view", "stalls.json"), "w") as f:
             f.write(TORN)
         git = lambda *a, cwd=self.repo: subprocess.run(["git", *a], cwd=cwd, env=self.env(), check=True, capture_output=True)  # noqa: E731
         git("init", "-q", "--bare", "-b", "main", self.remote, cwd=self.root)

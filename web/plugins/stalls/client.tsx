@@ -13,8 +13,9 @@ import type { Snapshot, StallHeld } from '@shared/types.ts'
 import './stalls.css'
 
 /** the held installs Tasks › Now shows here: all of them where the list shows every space's tasks; in one space only
- *  those whose run is one of its tasks */
+ *  those whose run is one of its tasks. Only under All: a view (Needs you, or one from More) lists only its own rows */
 export function heldHere(snap: Snapshot, f: TaskFilter, place: string): StallHeld[] {
+  if (f.view) return []
   const held = snap.stalls?.held ?? []
   if (!hereOn(snap, f, place)) return held
   return held.filter((h) => {

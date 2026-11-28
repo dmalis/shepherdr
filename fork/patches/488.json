@@ -20,12 +20,14 @@
     "docs/plugins.md",
     "fork/REVERT.md",
     "test/test_flow.py",
-    "test/stalls-held-words.json"
+    "test/stalls-held-words.json",
+    "fork/bin/sync"
   ],
   "tests": [
     "test/test_stalls.py",
     "service/stalls.test.ts",
     "web/plugins/stalls/stalls.test.tsx",
-    "test/test_flow.py"
+    "test/test_flow.py",
+    "fork/tests/test_state.py"
   ]
 }

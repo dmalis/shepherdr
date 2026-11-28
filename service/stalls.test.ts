@@ -1,16 +1,18 @@
 // The quiet stall view's reads (dmalis/shepherdr#488): only what Shepherdr already recorded, from cached snapshots,
 // bounded in size and time. Whatever can't be read (missing, corrupt, too big, stale, a slow or lost peer) is no line,
-// and nothing else in the snapshot changes: tasks, counts, cards and alerts stay exactly as they were.
+// and nothing else in the snapshot changes: tasks, counts, cards and alerts stay exactly as they were. Building the
+// snapshot reads no file and waits on nothing: only read() reads, on its own clock.
 import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { heldOf, heldWords, Stalls, STALE_MS, STALLS_MAX, stallsOf, type Exec } from "./stalls.ts";
+import { heldOf, heldWords, Stalls, STALE_MS, STALLS_FILE, STALLS_MAX, stallsOf, type Exec } from "./stalls.ts";
 
-const NOW = Date.UTC(2026, 10, 28, 12);
+// whole seconds: the sync stamps its records to the second
+const NOW = Math.floor(Date.now() / 1000) * 1000;
 const MIN = 60_000;
 const stamp = (ms: number) => new Date(ms).toISOString().replace(/\.\d+Z$/, "Z");
-const file = (stalls: Record<string, unknown>, at = NOW - MIN) => JSON.stringify({ version: 1, at, stalls });
+const file = (stalls: Record<string, unknown>, at = Date.now() - MIN) => JSON.stringify({ version: 1, at, stalls });
 
 /** a snapshot as the chain hands it on: a Working task, one waiting on the person, a card and an alert */
 const snapOf = (): any => ({
@@ -29,15 +31,24 @@ const ROWS = [
   { ref: "SHOP-23", slug: "shop", id: 23, folder: "/w/shop", machine: null },
   { ref: "SHOP-9", slug: "shop", id: 9, folder: "/w/shop", machine: "vm" },
   { ref: "SHOP-1", slug: "shop", id: 1, folder: "/w/shop", machine: null },
+  // a run's task the snapshot no longer lists (done long ago)
+  { ref: "SHOP-2", slug: "shop", id: 2, folder: "/w/shop", machine: null },
 ];
 
 const scratch = () => {
   const d = mkdtempSync(join(tmpdir(), "stalls-"));
-  mkdirSync(join(d, "store"));
+  mkdirSync(join(d, "store", ".stall-view"), { recursive: true });
   return { store: join(d, "store"), sync: join(d, "state.json") };
 };
-const make = (s: ReturnType<typeof scratch>, on = { v: true }, exec: Exec | null = null, machines: string[] = []) =>
-  new Stalls(() => on.v, () => true, exec, async () => machines.map((name) => ({ name, state: "live" })), () => s.store, () => s.sync);
+const stallsAt = (s: ReturnType<typeof scratch>) => join(s.store, STALLS_FILE);
+const make = (s: ReturnType<typeof scratch>, on = { v: true }, exec: Exec | null = null, machines: () => Promise<string[]> | string[] = () => []) =>
+  new Stalls(() => on.v, () => true, exec, async () => (await machines()).map((name) => ({ name, state: "live" })), () => s.store, () => s.sync);
+/** read, then the snapshot */
+const shown = async (st: Stalls, snap = snapOf()) => { await st.read(); return st.apply(snap, ROWS) as any; };
+const heldState = (run: Record<string, unknown> | null, own?: Record<string, unknown>) => JSON.stringify({
+  held: [{ blocker: "12", release: { tag: "v3.2.25" }, first_seen: stamp(NOW - 180 * MIN), ...(own ? { run: own } : {}) }],
+  ...(run ? { run } : {}),
+});
 
 // ---- the files' words -----------------------------------------------------------------------------------------------
 
@@ -54,16 +65,21 @@ test("a stalls file that isn't whole, too big, stale or of another shape is no s
   expect([...stallsOf(file({ "a#1": { words: " " }, "a#2": { since: 1 } }), NOW)!]).toEqual([]);
 });
 
+test("its file is in a folder of its own, never a task list's name (a slug holds no /)", () => {
+  expect(STALLS_FILE).toBe(".stall-view/stalls.json");
+});
+
 test("a held record's words are the sync's own (fork/sync/gate.py held_words, without its Held: and full stop)", () => {
   const cases = JSON.parse(readFileSync(join(import.meta.dir, "..", "test", "stalls-held-words.json"), "utf8"));
   for (const c of cases) expect(heldWords(c.rec)).toBe(c.words);
 });
 
-test("held records come oldest first, each linked to the run that held it only when the run says so", () => {
+test("held records come oldest first, each with the run that held it: its own record's, else the current run's", () => {
   const state = {
     held: [
       { blocker: "ci", release: { tag: "v3.2.25" }, first_seen: stamp(NOW - 60 * MIN) },
       { blocker: "12", release: { tag: "v3.2.25" }, line: "its tests fail", first_seen: stamp(NOW - 180 * MIN) },
+      { blocker: "7", release: { tag: "v3.2.25" }, first_seen: stamp(NOW - 30 * MIN), run: { key: "SD-3", folder: "/w/dev" } },
       { blocker: "no-stamp" },
     ],
     run: { key: "SD-9", folder: "/w/dev", held: { blocker: "12" } },
@@ -71,21 +87,22 @@ test("held records come oldest first, each linked to the run that held it only w
   expect(heldOf(JSON.stringify(state))).toEqual([
     { id: "12", what: "v3.2.25 waits on patch #12: its tests fail", since: NOW - 180 * MIN, run: { key: "SD-9", folder: "/w/dev" } },
     { id: "ci", what: "v3.2.25 waits on the ci gate", since: NOW - 60 * MIN, run: null },
+    { id: "7", what: "v3.2.25 waits on patch #7", since: NOW - 30 * MIN, run: { key: "SD-3", folder: "/w/dev" } },
   ]);
   for (const text of ["", "{", "[]", '{"held": {}}']) expect(heldOf(text)).toEqual([]);
 });
 
 // ---- the snapshot ---------------------------------------------------------------------------------------------------
 
-test("a stalled Working task says so; nothing else in the snapshot changes", () => {
+test("a stalled Working task says so; nothing else in the snapshot changes", async () => {
   const s = scratch();
-  writeFileSync(join(s.store, ".stalls.json"), file({
+  writeFileSync(stallsAt(s), file({
     "shop#22": { words: "went quiet: nothing for 25 min", since: NOW - 25 * MIN },
     // one waiting on the person already says what it waits on; a done one isn't working
     "shop#23": { words: "went quiet", since: 1 }, "shop#1": { words: "went quiet", since: 1 },
   }));
   const before = snapOf();
-  const out = make(s).apply(before, ROWS, NOW) as any;
+  const out = await shown(make(s), before);
   expect(out.tasks[0].stall).toEqual({ words: "Went quiet: nothing for 25 min", since: NOW - 25 * MIN });
   expect(out.tasks.slice(1)).toEqual(snapOf().tasks.slice(1));
   // never counted, carded or alerted: those are the very same as before
@@ -96,57 +113,101 @@ test("a stalled Working task says so; nothing else in the snapshot changes", () 
   expect(before).toEqual(snapOf());
 });
 
-test("a held install shows with its run's task when that run is a task here", () => {
+test("building the snapshot reads no file: before a read it shows nothing, and a changed file waits for the next read", async () => {
   const s = scratch();
-  writeFileSync(s.sync, JSON.stringify({
-    held: [{ blocker: "12", release: { tag: "v3.2.25" }, first_seen: stamp(NOW - 180 * MIN) }],
-    run: { key: "SHOP-22", folder: "/w/shop", held: { blocker: "12" } },
-  }));
-  expect((make(s).apply(snapOf(), ROWS, NOW) as any).stalls).toEqual({
+  writeFileSync(stallsAt(s), file({ "shop#22": { words: "went quiet" } }));
+  const st = make(s);
+  expect(st.apply(snapOf(), ROWS)).toEqual(snapOf());
+  await st.read();
+  writeFileSync(stallsAt(s), file({}));
+  expect((st.apply(snapOf(), ROWS) as any).tasks[0].stall?.words).toBe("Went quiet");
+  expect(await st.read()).toBe(true);
+  expect(st.apply(snapOf(), ROWS)).toEqual(snapOf());
+});
+
+test("what it read goes stale: a read older than STALE_MS is no line", async () => {
+  const s = scratch();
+  writeFileSync(stallsAt(s), file({ "shop#22": { words: "went quiet" } }));
+  writeFileSync(s.sync, heldState(null));
+  const st = make(s);
+  await st.read();
+  expect(st.apply(snapOf(), ROWS, Date.now() + STALE_MS + MIN)).toEqual(snapOf());
+});
+
+test("a held install links its run while that run's task is in the snapshot", async () => {
+  const s = scratch();
+  writeFileSync(s.sync, heldState({ key: "SHOP-22", folder: "/w/shop", held: { blocker: "12" } }));
+  expect((await shown(make(s))).stalls).toEqual({
     held: [{ id: "12", what: "v3.2.25 waits on patch #12", since: NOW - 180 * MIN, task: "SHOP-22" }],
   });
 });
 
-test("missing, corrupt or too big observation data changes nothing: the very same snapshot", () => {
+test("a held install keeps its run's link after the next run selects (the record's own run)", async () => {
+  const s = scratch();
+  writeFileSync(s.sync, heldState({ key: "SHOP-23", folder: "/w/shop" }, { key: "SHOP-22", folder: "/w/shop" }));
+  expect((await shown(make(s))).stalls.held[0].task).toBe("SHOP-22");
+});
+
+test("a held install whose run's task the snapshot no longer lists only says it, no link", async () => {
+  const s = scratch();
+  writeFileSync(s.sync, heldState(null, { key: "SHOP-2", folder: "/w/shop" }));
+  const held = (await shown(make(s))).stalls.held[0];
+  expect(held.id).toBe("12");
+  expect(held.task).toBeUndefined();
+});
+
+test("missing, corrupt or too big observation data changes nothing: the very same snapshot", async () => {
   for (const [stalls, sync] of [
     [null, null],
     ['{"version": 1, "at": 1, "stalls": {"shop#22": {"words": "went qu', '{"held": [{"blocker": "12", "first'],
     [file({ "shop#22": { words: "x".repeat(STALLS_MAX) } }), JSON.stringify({ held: [], pad: "x".repeat(2 * 1024 * 1024) })],
-    [file({ "shop#22": { words: "went quiet" } }, NOW - STALE_MS - MIN), "[1, 2]"],
+    [file({ "shop#22": { words: "went quiet" } }, Date.now() - STALE_MS - MIN), "[1, 2]"],
   ] as const) {
     const s = scratch();
-    if (stalls !== null) writeFileSync(join(s.store, ".stalls.json"), stalls);
+    if (stalls !== null) writeFileSync(stallsAt(s), stalls);
     if (sync !== null) writeFileSync(s.sync, sync);
-    const before = snapOf();
-    expect(make(s).apply(before, ROWS, NOW)).toEqual(snapOf());
+    expect(await shown(make(s))).toEqual(snapOf());
   }
 });
 
 test("switched off it reads nothing and hands the snapshot on untouched, at once", async () => {
   const s = scratch();
-  writeFileSync(join(s.store, ".stalls.json"), file({ "shop#22": { words: "went quiet" } }));
-  writeFileSync(s.sync, JSON.stringify({ held: [{ blocker: "12", first_seen: stamp(NOW - MIN) }] }));
+  writeFileSync(stallsAt(s), file({ "shop#22": { words: "went quiet" } }));
+  writeFileSync(s.sync, heldState(null));
   const on = { v: true };
   let asked = 0;
-  const st = make(s, on, async () => { asked++; return { code: 0, stdout: "", stderr: "" }; }, ["vm"]);
-  expect((st.apply(snapOf(), ROWS, NOW) as any).tasks[0].stall).toBeDefined();
+  const st = make(s, on, async () => { asked++; return { code: 0, stdout: "", stderr: "" }; }, () => ["vm"]);
+  expect((await shown(st)).tasks[0].stall).toBeDefined();
   on.v = false;
   const before = snapOf();
-  expect(st.apply(before, ROWS, NOW)).toBe(before);
+  expect(st.apply(before, ROWS)).toBe(before);
   expect(await st.read()).toBe(false);
+  expect(asked).toBe(1);
+});
+
+test("switched off while the machines are listed: no machine is asked", async () => {
+  const s = scratch();
+  const on = { v: true };
+  let asked = 0;
+  const st = make(s, on, async () => { asked++; return { code: 0, stdout: "", stderr: "" }; }, async () => {
+    on.v = false;
+    return ["vm", "pi"];
+  });
+  await st.read();
   expect(asked).toBe(0);
 });
 
 // ---- other machines -------------------------------------------------------------------------------------------------
 
-test("a linked machine's stalls show on its own tasks", async () => {
+test("a linked machine's stalls show on its own tasks, read from its stalls file", async () => {
   const s = scratch();
-  const st = make(s, { v: true }, async () => ({ code: 0, stdout: file({ "shop#9": { words: "far past its 10m", since: 1 } }, Date.now()), stderr: "" }), ["vm"]);
+  const argv: string[][] = [];
+  const st = make(s, { v: true }, async (_m, a) => { argv.push(a); return { code: 0, stdout: file({ "shop#9": { words: "far past its 10m", since: 1 } }), stderr: "" }; }, () => ["vm"]);
   let told = 0;
   st.changed = () => { told++; };
-  expect(await st.read()).toBe(true);
+  const out = await shown(st);
   expect(told).toBe(1);
-  const out = st.apply(snapOf(), ROWS) as any;
+  expect(argv[0].join(" ")).toContain(".stall-view/stalls.json");
   expect(out.tasks[2].stall).toEqual({ words: "Far past its 10m", since: 1 });
   // the same key here isn't that machine's
   expect(out.tasks[0].stall).toBeUndefined();
@@ -154,35 +215,39 @@ test("a linked machine's stalls show on its own tasks", async () => {
 
 test("a slow peer: its read gives up at the deadline, reads never pile up, and the snapshot never waits", async () => {
   const s = scratch();
-  writeFileSync(join(s.store, ".stalls.json"), file({ "shop#22": { words: "went quiet" } }, Date.now()));
+  writeFileSync(stallsAt(s), file({ "shop#22": { words: "went quiet" } }));
   let calls = 0;
-  const st = make(s, { v: true }, () => { calls++; return new Promise(() => {}); }, ["vm"]);
+  const st = make(s, { v: true }, () => { calls++; return new Promise(() => {}); }, () => ["vm"]);
   st.deadlineMs = 300;
   const t0 = performance.now();
   const a = st.read(), b = st.read();
   expect(b).toBe(a);
-  // while the read hangs, the snapshot is built at once, from this machine's file
+  await Bun.sleep(30);
+  // while the peer hangs, the snapshot is built at once, with this machine's stalls
   const t1 = performance.now();
   const out = st.apply(snapOf(), ROWS) as any;
   const applyMs = performance.now() - t1;
   expect(out.tasks[0].stall?.words).toBe("Went quiet");
   expect(applyMs).toBeLessThan(50);
-  expect(await a).toBe(false);
+  // it changed: this machine's file was read
+  expect(await a).toBe(true);
   const readMs = performance.now() - t0;
   expect(readMs).toBeGreaterThanOrEqual(290);
   expect(readMs).toBeLessThan(1500);
+  expect(calls).toBe(1);
+  // its call is still out (a core that reconnects would only then answer it): the next rounds ask it nothing more
+  await st.read();
+  await st.read();
   expect(calls).toBe(1);
 });
 
 test("a peer out of reach keeps its last read while fresh; an error answer drops it", async () => {
   const s = scratch();
-  let answer: () => Promise<any> = async () => ({ code: 0, stdout: file({ "shop#9": { words: "went quiet" } }, Date.now()), stderr: "" });
-  const st = make(s, { v: true }, () => answer(), ["vm"]);
+  let answer: () => Promise<any> = async () => ({ code: 0, stdout: file({ "shop#9": { words: "went quiet" } }), stderr: "" });
+  const st = make(s, { v: true }, () => answer(), () => ["vm"]);
   await st.read();
   answer = async () => { throw new Error("link down"); };
-  await st.read();
-  expect((st.apply(snapOf(), ROWS) as any).tasks[2].stall?.words).toBe("Went quiet");
+  expect((await shown(st)).tasks[2].stall?.words).toBe("Went quiet");
   answer = async () => ({ code: 0, stdout: "{", stderr: "" });
-  await st.read();
-  expect(st.apply(snapOf(), ROWS)).toEqual(snapOf());
+  expect(await shown(st)).toEqual(snapOf());
 });
