@@ -10,7 +10,8 @@
     "test/flow/snapshot.ts",
     ".github/workflows/check.yml",
     "docs/develop.md",
-    "fork/REVERT.md"
+    "fork/REVERT.md",
+    "fork/tests/test_check_workflow.py"
   ],
   "tests": [
     "test/test_flow.py"
