@@ -16901,7 +16901,7 @@ class WorkersNeverStallWait(unittest.TestCase):
                  "sd-1-helper": {"address": "t36", "state": "live", "parent": "t26", "labels": {}}}   # its own, as before
         waited = []
         with unittest.mock.patch.object(self.hw, "hc", lambda *a: dict(terms[a[1]]) if a[0] == "get" and a[1] in terms else None), \
-                unittest.mock.patch.object(self.hw, "wait_for", lambda name, timeout: waited.append(name) or {}), \
+                unittest.mock.patch.object(self.hw, "wait_for", lambda name, timeout: waited.append(name) or {"why": "done"}), \
                 unittest.mock.patch.dict(os.environ, {"HC_TERMINAL_ID": "t26"}):
             for name in ("sd-1-design", "sd-1-review", "sd-1-helper"):
                 self.hw.cmd_wait_for(argparse.Namespace(name=name, timeout=5))
