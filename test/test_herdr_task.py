@@ -12727,6 +12727,17 @@ class Schedules32(unittest.TestCase):
         for words in ("Agent: codex", "Space: sp1", "Next run:", "Last run:", "APP-1", "Brief:", "  Read the open issues.",
                       "  Say what changed.", "Runs (1, newest first):", "run now", "-> working"):
             self.assertIn(words, text)
+        # its runs' agent as they start it (--set agent wins), no next run while it can't fire, the newest run last
+        v = self.auto("show", id="1")
+        detail = self.au.auto_detail
+        self.assertIn("Agent: claude", detail({**v, "set": {"agent": "claude"}}))
+        self.assertIn("Agent: Settings' default", detail({**v, "set": {"agent": "default"}}))
+        self.assertIn("Next run:", detail(v))
+        self.assertNotIn("Next run:", detail({**v, "paused": True, "active": False}))
+        checked = {**v, "runs": v["runs"] + [{"at": v["runs"][0]["at"] + 3_600_000, "why": "every", "nothing": "check", "ended": "checked"}]}
+        last = next(x for x in detail(checked).splitlines() if x.startswith("  Last run:"))
+        self.assertNotIn("APP-1", last)
+        self.assertIn("check said nothing to do", detail(checked))
 
     def test_when_in_plain_words(self):
         w = self.au.parse_when

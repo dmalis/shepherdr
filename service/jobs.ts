@@ -56,7 +56,8 @@ export class Jobs {
   private again = false;
   private rounds = 0;
   private soon: ReturnType<typeof setTimeout> | null = null;
-  private seen = "";
+  /** the task agents' states last seen; null until the first look (the service starting is no change) */
+  private seen: string | null = null;
   /** terminals a web page shows now (service/live.ts tells) */
   watched: () => string[] = () => [];
   private flagged = new Map<string, number>();
@@ -71,6 +72,8 @@ export class Jobs {
     this.hub.on((e) => {
       if (e.type === "reset" || newsOf(e)) this.onChange();
     });
+    // the first look now (a title no longer makes it, #292): the first status change after it is news
+    this.onChange();
     setInterval(() => this.flags(), 4000);
     // the Feedback page's filed issues on GitHub (friction loop #94, slice 5): hourly, only while something is followed
     const track = () => void feedback.track().catch(() => {});
@@ -117,7 +120,7 @@ export class Jobs {
     const now = [...this.hub.terminals.values()].filter((k) => k.labels?.["herdr.task"])
       .map((k) => `${k.address}:${k.state}:${typeof k.status === "object" ? k.status?.state : k.status}`).join(",");
     if (now === this.seen) return;
-    const first = !this.seen;
+    const first = this.seen === null;
     this.seen = now;
     if (first || this.soon) return;
     this.soon = setTimeout(() => { this.soon = null; void this.tick(true); }, 2000);

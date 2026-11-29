@@ -372,15 +372,25 @@ def auto_detail(v):
     where, its check), next and last run, its brief, and its kept runs (the last RUNS_KEPT), newest first."""
     clock = lambda ms: f"{datetime.datetime.fromtimestamp(ms / 1000):%a %b %d %H:%M}" if ms else "never"
     out = [auto_line(v)]
-    facts = [("When", v.get("trigger")), ("Agent", v.get("agent") or "the space's default"), ("Space", v.get("space") or "none"),
+    # its runs' agent as fire() gives it: a --set agent=... wins over --agent ("" or default: Settings' again)
+    agent = v.get("agent")
+    for k, x in (v.get("set") or {}).items():
+        if SET_KEYS.get(str(k).strip().lower()) == "agent":
+            x = str(x).strip().strip("\"'").strip().lower()
+            agent = None if x in ("", "default") else x
+    runs = v.get("runs") or []
+    last = runs[-1] if runs else None
+    last_words = (f"{clock(last.get('at'))} ({last['task']})" if last.get("task") else clock(last.get("at"))) if last else \
+        clock(v.get("last_run")) + (f" ({v['last_task']})" if v.get("last_task") else "")
+    facts = [("When", v.get("trigger")), ("Agent", agent or "Settings' default"), ("Space", v.get("space") or "none"),
              ("Runs in", "the folder itself" if v.get("mode") == "here" else "a worktree of its own per run"),
-             ("Check first", v.get("check")), ("Next run", clock(v.get("next_run")) if v.get("next_run") else None),
-             ("Last run", clock(v.get("last_run")) + (f" ({v['last_task']})" if v.get("last_task") else "")),
-             ("Last error", (v.get("last_error") or {}).get("message"))]
+             ("Check first", v.get("check")),
+             # a stored time can't fire while it isn't active (paused, its space stopped, schedules off): resume works it out again
+             ("Next run", clock(v.get("next_run")) if v.get("next_run") and v.get("active") else None),
+             ("Last run", last_words), ("Last error", (v.get("last_error") or {}).get("message"))]
     out += [f"  {k}: {w}" for k, w in facts if w]
     brief = (v.get("prompt") or "").rstrip()
     out += ["", "Brief:"] + (["  " + x if x else "" for x in brief.split("\n")] if brief else ["  (none)"])
-    runs = v.get("runs") or []
     out += ["", f"Runs ({len(runs)}, newest first):" if runs else "Runs: none yet."]
     for r in reversed(runs):
         ended = RUN_ENDED_WORDS.get(r.get("ended"), r.get("ended") or "")
