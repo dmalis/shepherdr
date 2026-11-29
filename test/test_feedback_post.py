@@ -247,7 +247,7 @@ class Posted(World):
         self.assertEqual(len(self.github.made), 1)
         p = self.one(key)
         self.assertEqual((p["state"], p["post"]["state"], p["url"]), ("filed", "posted", self.github.made[0]["html_url"]))
-        read = next(a for a in self.github.calls if a[1] == "api" and a[2].startswith("repos/"))
+        read = next(a for a in self.github.calls if a[1] == "api" and a[2].startswith("repos/") and "creator=" in a[2])
         self.assertIn(f"repos/{UP}/issues?creator=jdoe-test&state=all&since=", read[2])
         self.assertIn("--paginate", read)
         self.assertEqual(len(self.github.posts()), 1)

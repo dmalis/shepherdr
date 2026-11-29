@@ -442,12 +442,51 @@ def file_or_draft(args, key, line, d, agent, space=None):
         return cant_draft(p, d, key)
     dups = []
     if not getattr(args, "new", False) and getattr(args, "comment", None) in (None, ""):
+        held = gated(args, key, p, d)
+        if held:
+            return held
+        if getattr(args, "comment", None):  # already open: the gate made it a comment on that issue
+            data, words = write_draft(args, key, line, d, agent)
+            return data, f"Already open as #{args.comment}: drafted as a comment on it, not a new issue. {words}"
         from .feedback_check import public_terms
         try:  # upstream's duplicate search (open issues), from the shaped words when there are some (slice 3)
             dups = fbm.duplicates(feedback_repo(d), " ".join(public_terms(p["search"])) if p.get("search") else line or p["line"])
         except Fail:
             dups = []
     return write_draft(args, key, line, d, agent, dups)
+
+
+def gated(args, key, p, d):
+    """The filing gate before a draft (filing_gate.py): being fixed by a task, held as fixed before or maybe a
+    duplicate -> (data, words), nothing drafted; already open -> the draft becomes a comment on that issue (args.comment
+    set) and None; new, or GitHub unreadable (the person's yes still comes before any post) -> None. --new skips it."""
+    from . import filing_gate as gate
+    from .triage import destination
+    if not destination(d):  # upstream's own repo, or none set: its own duplicate search, as before
+        return None
+    v = gate.for_file(p, key, destination(d))
+    if not v:
+        return ({"key": key, "kept": False, "why": "gate-unread"},
+                "GitHub couldn't be read to check for duplicates: nothing drafted. Try again shortly; --new drafts a new "
+                "issue without the check.")
+    with problems() as ps:
+        if isinstance(ps.get(key), dict):
+            ps[key] = {**ps[key], "gate": v}
+    if v["go"] == "comment":
+        args.comment = str(v["issue"]["number"])
+        return None
+    n = (v.get("issue") or {}).get("number")
+    tail = {
+        "attach": "Nothing drafted: that task is on it. If this report adds something it needs, tell the person, who can "
+                  "pass it on in that task's chat" + (f", or add it to #{n} with --comment {n}" if n else "") + ".",
+        "held": "Nothing drafted. Only a report from a build that has that fix makes it new: then --new drafts a new issue, "
+                "saying so in --details.",
+        "maybe": "Nothing drafted: show the person the candidates. --comment <n> adds it to one of them; --new drafts a "
+                 "new issue.",
+    }.get(v["go"])
+    if not tail:
+        return None
+    return ({"key": key, "kept": False, "why": "gate", "gate": v}, f"{gate.words(v)}. {tail}")
 
 
 def file_rev(key, rev, d):

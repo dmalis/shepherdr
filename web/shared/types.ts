@@ -1713,6 +1713,18 @@ export interface FeedbackRow {
   /** it came back (slice 6): Still broken with its fix here, or reported again after Works or once its fix was here;
       issue: the issue it came back to, its comment's draft goes there */
   back?: { why: 'broken' | 'reported'; issue?: string }
+  /** the filing gate's last verdict (#235, herdr_task/filing_gate.py), while it waits under Found: being fixed by a
+      task (attach), already open (comment), may be fixed already (held), maybe the same as one of a few (maybe), or new
+      (post); why, in plain words. File it… is the person's own Yes, which posts it as a new issue whatever it says */
+  gate?: FeedbackGate
+}
+
+export interface FeedbackGate {
+  go: 'post' | 'attach' | 'comment' | 'held' | 'maybe'
+  why: string
+  issue?: { number: number; title: string; url: string; pr?: true }
+  task?: { title: string }
+  commit?: { short: string; subject: string }
 }
 
 /** a draft for GitHub: where it goes, its title and its body as posted (without the hidden line that finds it again) */

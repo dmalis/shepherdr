@@ -73,6 +73,28 @@ export const feedbackPost: FeedbackList = {
   ],
 }
 
+/** `?case=gate` (#235): the filing gate's verdicts on rows under Found: being fixed now by a task, already open (its
+ *  report went on that issue), fixed before, maybe the same as one (held for one judgement), and new */
+const gh = (n: number, title: string) => ({ number: n, title, url: `https://github.com/example/shepherdr/issues/${n}` })
+export const feedbackGate: FeedbackList = {
+  ...feedback,
+  found: 5,
+  rows: [
+    { id: 'm1a2b3', line: 'ready refuses a commit that was just reviewed', fix: 'Count the round recorded on HEAD', kind: 'bug', section: 'found', state: 'found', space: 'mac-mini/shop', from: { task: 'Sticker book' }, count: 4, at: NOW - 12 * min,
+      draft: draftOf(1, 'ready refuses a commit that was just reviewed'),
+      gate: { go: 'attach', why: 'the task lists #388', task: { title: 'Reviewed HEAD counts for ready' }, issue: gh(388, 'ready refuses a reviewed HEAD') } },
+    { id: 'm2b3c4', line: 'git fetch fails in a task terminal: host key not known', kind: 'bug', section: 'found', state: 'found', space: 'vm/garden-app', from: { agent: true }, count: 2, at: NOW - 50 * min,
+      gate: { go: 'comment', why: '5 telling words of its title', issue: gh(337, 'git fetch fails in task worktree: host key verification failed') } },
+    { id: 'm3c4d5', line: 'Proof publishing hangs without an artifact', kind: 'bug', section: 'found', state: 'found', space: 'mac-mini/blog', from: { task: 'Fix typo on the About page' }, count: 1, at: NOW - 2 * hour,
+      draft: draftOf(1, 'Proof publishing hangs without an artifact'),
+      gate: { go: 'held', why: 'fixed before, and every report is older (4 telling words of its title)', issue: gh(393, 'Proof publication hangs without returning an artifact') } },
+    { id: 'm4d5e6', line: 'wait-for on a reviewer returned before it answered', kind: 'bug', section: 'found', state: 'found', space: 'mac-mini/shop', from: { task: 'Sticker book' }, count: 1, at: NOW - 3 * hour,
+      draft: draftOf(1, 'wait-for on a reviewer returned before it answered'),
+      gate: { go: 'maybe', why: 'maybe a duplicate of #257 (3 telling words of its title)', issue: gh(257, 'wait-for returned at turn 0 while the reviewer was still working') } },
+    ...feedback.rows.slice(0, 1),
+  ],
+}
+
 /** `?case=ship` (friction loop slice 6, #94): a fix on this machine with what to try, one in a newer release, one this
  *  machine's build can't tell, one the person said works today, one folded under Fixed, and one that came back */
 const COMMENT_BODY = 'This still happens here with the fix installed.\n\n## Environment\n\n- Shepherdr: 3.2.23 (build 4f1c2a9e7b30)\n- Machine: macOS 15.1 (arm64)'
@@ -438,7 +460,7 @@ const HANDUP: Record<string, Partial<Task>> = {
     wait: { id: 'w-shop21', gen: 1, kind: 'attention', first: NOW - 9 * min, deadline: NOW - 4 * min } },
 }
 
-export function snapshot(mode: 'normal' | 'empty' | 'down' | 'more' | 'long' | 'one' | 'five' | 'post' | 'ship' | 'machines' | 'handup' | 'triage' | 'drafts' | 'cards' | 'radar' | 'asks' | 'stalls' = 'normal'): Snapshot {
+export function snapshot(mode: 'normal' | 'empty' | 'down' | 'more' | 'long' | 'one' | 'five' | 'post' | 'ship' | 'machines' | 'handup' | 'triage' | 'drafts' | 'cards' | 'radar' | 'asks' | 'stalls' | 'gate' = 'normal'): Snapshot {
   if (mode === 'asks') return asksDay(snapshot('normal'))
   if (mode === 'stalls') return stallsDay(snapshot('normal'))
   if (mode === 'radar') return radarDayOf(snapshot('normal'))
@@ -512,7 +534,7 @@ export function snapshot(mode: 'normal' | 'empty' | 'down' | 'more' | 'long' | '
     config,
     // the bell's list (fork #37): what the push alerts said this week, some read, some still waiting
     inbox: empty ? [] : inbox,
-    feedback: empty ? { rows: [], found: 0, off: false } : mode === 'post' ? feedbackPost : mode === 'ship' ? feedbackShip : mode === 'machines' ? feedbackMachines : feedback,
+    feedback: empty ? { rows: [], found: 0, off: false } : mode === 'post' ? feedbackPost : mode === 'ship' ? feedbackShip : mode === 'machines' ? feedbackMachines : mode === 'gate' ? feedbackGate : feedback,
     warnings: empty ? [] : down ? [{ id: 'm:vm', kind: 'machine', text: "Can't reach vm · last seen 14:02" }] : [{ id: 'u:elevenlabs', kind: 'usage', text: "You've used 76% of your ElevenLabs plan" }, { id: 'm:vm', kind: 'machine', text: 'vm: disk nearly full' }, ...(mode === 'more' ? [{ id: 'm:mini', kind: 'machine' as const, text: 'mac-mini: memory nearly full' }] : [])],
     screens: empty ? {} : {
       'task:SHOP-17': { b: { url: 'https://billing.example.com/login' }, d: { of: 'mac-mini', own: false, busy: 'Bigger checkout button on phones' }, active: true, driver: 'agent', hands: { what: 'Enter the sign-in code' } },

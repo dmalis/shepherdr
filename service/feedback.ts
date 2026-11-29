@@ -183,6 +183,23 @@ export function shipOf(p: any): FeedbackRow["ship"] | undefined {
     ...(!s && !known && fixed ? { unknown: true as const } : {}) };
 }
 
+const GOES = new Set(["post", "attach", "comment", "held", "maybe"]);
+const gateText = (v: unknown, max: number) => (typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, max) : "");
+
+/** the filing gate's verdict as the row shows it (#235): only its words and links; the first candidate of a maybe */
+export function gateOf(p: any): FeedbackRow["gate"] | undefined {
+  const g = p?.gate;
+  if (!g || typeof g !== "object" || !GOES.has(g.go)) return undefined;
+  const i = g.issue ?? (g.go === "maybe" ? (Array.isArray(g.candidates) ? g.candidates[0]?.issue : undefined) : undefined);
+  const t = g.task ?? (g.go === "maybe" && Array.isArray(g.candidates) ? g.candidates[0]?.task : undefined);
+  const url = githubUrl(i?.url);
+  const issue = url && Number.isInteger(i?.number) ? { number: i.number, title: gateText(i.title, 160), url, ...(i.pr ? { pr: true as const } : {}) } : undefined;
+  const task = t && gateText(t.title, 160) ? { title: gateText(t.title, 160) } : undefined;
+  const c = g.commit;
+  const commit = c && /^[0-9a-f]{4,40}$/.test(String(c.short ?? "")) ? { short: String(c.short), subject: gateText(c.subject, 160) } : undefined;
+  return { go: g.go, why: gateText(g.why, 240), ...(issue ? { issue } : {}), ...(task ? { task } : {}), ...(commit ? { commit } : {}) };
+}
+
 /** the person's Works or Still broken, when it was for the build installed now (a newer build is tried again) */
 export function triedOf(p: any): FeedbackRow["tried"] | undefined {
   const t = p?.tried;
@@ -243,6 +260,7 @@ export function rowsOf(list: unknown, settings: any, now = Date.now()): Feedback
       ...((x) => (x ? { ship: x } : {}))(shipOf(p)),
       ...((x) => (x ? { tried: x } : {}))(triedOf(p)),
       ...((x) => (x ? { back: x } : {}))(backOf(p)),
+      ...((x) => (x && section === "found" ? { gate: x } : {}))(gateOf(p)),
     });
   }
   rows.sort((a, b) => b.at - a.at);
