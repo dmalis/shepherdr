@@ -1,0 +1,3 @@
+{
+  "start.sends.0.argv.32": "reviewer socket split: the worker's brief says its reviewer's sandbox refuses unix sockets, so it runs those checks (herdr-core, a service, a browser) before the round and hands over their results"
+}

@@ -434,16 +434,33 @@ class ReviewerWords(unittest.TestCase):
         from herdr_task import templates
         with open(os.path.join(ROOT, "templates", "reviewer.md")) as f:
             text = f.read()
+        checks = templates.REVIEWER_CHECKS_RULE.replace(templates.REVIEWER_SOCKETS_OLD, templates.REVIEWER_SOCKETS_RULE).replace(
+            templates.REVIEWER_SERVER_OLD, templates.REVIEWER_SERVER_RULE)
         for words in (templates.REVIEWER_MD, text):
-            self.assertIn(templates.REVIEWER_CHECKS_RULE.strip(), words)
+            self.assertIn(checks.strip(), words)
             self.assertIn("NO_PROXY=127.0.0.1,localhost", words)
             self.assertNotIn("refuses any command that isn't read-only", words)
+            # the socket checks are its worker's, said before it tries one (a browser check is one of them)
+            self.assertLess(words.index("refuses every unix socket"), words.index("Run the change's other checks"))
+            self.assertNotIn("its own browser check", words)
         d = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, d, True)
         with mock.patch.object(templates, "TEMPLATES", d):
-            with open(os.path.join(d, "reviewer.md"), "w") as f:
-                f.write(templates.TEMPLATE_HEADS["reviewer"] + templates.REVIEWER_MD_BEFORE_CHECKS)
-            self.assertEqual(templates.instructions("reviewer"), templates.REVIEWER_MD.strip())
+            for old in (templates.REVIEWER_MD_BEFORE_CHECKS, templates.REVIEWER_MD_BEFORE_SOCKETS):
+                with open(os.path.join(d, "reviewer.md"), "w") as f:
+                    f.write(templates.TEMPLATE_HEADS["reviewer"] + old)
+                self.assertEqual(templates.instructions("reviewer"), templates.REVIEWER_MD.strip())
+
+    def test_its_worker_runs_the_socket_checks_first(self):
+        """A reviewer's sandbox refuses unix sockets (both CLIs'): its worker runs those checks before the round and
+        puts their results in its prompt; an unedited earlier worker template gets these words."""
+        from herdr_task import templates
+        with open(os.path.join(ROOT, "templates", "worker.md")) as f:
+            text = f.read()
+        for words in (templates.WORKER_MD, text):
+            self.assertIn(templates.SOCKETS_RULE, words)
+        self.assertNotIn(templates.SOCKETS_RULE, templates.WORKER_MD_BEFORE_SOCKETS)
+        self.assertIn(templates.WORKER_MD_BEFORE_SOCKETS, templates.OLD_WORKERS)
 
 
 if __name__ == "__main__":

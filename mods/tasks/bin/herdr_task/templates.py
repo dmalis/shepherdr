@@ -217,7 +217,14 @@ WORKER_MD_BEFORE_WAITFOR = WORKER_MD_BEFORE_STARTUP.replace(TRUST_RULE, STARTUP_
 WAIT_OLD = "Wait for it with `hc wait <its name> --timeout 600` (again on a timeout"
 WAIT_RULE = ("Wait for it with `herdr-task wait-for <its name> --timeout 600` (`hc wait` alone can end at its startup or on "
              "a message to you; again on a timeout")
-WORKER_MD = WORKER_MD_BEFORE_WAITFOR.replace(WAIT_OLD, WAIT_RULE)
+WORKER_MD_BEFORE_SOCKETS = WORKER_MD_BEFORE_WAITFOR.replace(WAIT_OLD, WAIT_RULE)
+# Since a reviewer's sandbox refuses every unix socket (REVIEWER_SOCKETS_RULE): its worker runs the checks that need
+# one before the round and hands it their results, instead of hearing "Not run in my sandbox" after it.
+SOCKETS_OLD = "to check each is fixed: code a round passed isn't reviewed again."
+SOCKETS_RULE = (SOCKETS_OLD + " Its sandbox refuses unix sockets, so before you start it, run the change's checks that "
+                "need one yourself (a throwaway herdr-core session or a test that starts one, a throwaway service, a "
+                "browser check, `herdr-browser`) and put what each showed in its prompt.")
+WORKER_MD = WORKER_MD_BEFORE_SOCKETS.replace(SOCKETS_OLD, SOCKETS_RULE)
 
 REVIEWER_MD_BEFORE_SUBAGENT = """You review one Herdr task's work before it can merge. Read only: never edit files, commit or push.
 - Read the task, then the diff of its branch against its base, and run the project's checks.
@@ -278,7 +285,21 @@ REVIEWER_CHECKS_RULE = (
     "writing its page, `shepherdr doctor` reaching the Shepherdr service, anything needing the internet, a window or "
     "writes outside that folder): don't retry it another way or wait on it. List it in your findings under \"Not run in "
     "my sandbox:\", and your worker runs it and checks the output.\n")
-REVIEWER_MD = REVIEWER_MD_BEFORE_CHECKS.replace(REVIEWER_CHECKS_OLD, REVIEWER_CHECKS_RULE)
+REVIEWER_MD_BEFORE_SOCKETS = REVIEWER_MD_BEFORE_CHECKS.replace(REVIEWER_CHECKS_OLD, REVIEWER_CHECKS_RULE)
+# Since both CLIs' sandboxes refuse every unix socket (Codex's seccomp; Claude's, with allowAllUnixSockets off), a
+# reviewer can't run a throwaway herdr-core or service, nor a browser check: its worker runs those before the round
+# and gives it their results, and the reviewer knows that up front instead of finding it out (SOCKETS_RULE below).
+REVIEWER_SOCKETS_OLD = "- Run the change's own checks: its tests, a type check or build, its own browser check. "
+REVIEWER_SOCKETS_RULE = (
+    "- Your sandbox refuses every unix socket, so these checks are your worker's, never yours: a throwaway herdr-core "
+    "session (`HC_SESSION=… hc`) or a test that starts one, a throwaway service, a headless browser or `herdr-browser`, "
+    "and tests that bind a socket. Your worker runs them before you start and gives you their results in your prompt: "
+    "read them, don't run them again. One your worker didn't give, list under \"Not run in my sandbox:\".\n"
+    "- Run the change's other checks: its tests, a type check or build. ")
+REVIEWER_SERVER_OLD = "a throwaway server for a browser check works inside one command with its client"
+REVIEWER_SERVER_RULE = "a throwaway HTTP server works inside one command with its client (curl or fetch, never a browser)"
+REVIEWER_MD = REVIEWER_MD_BEFORE_SOCKETS.replace(REVIEWER_SOCKETS_OLD, REVIEWER_SOCKETS_RULE).replace(
+    REVIEWER_SERVER_OLD, REVIEWER_SERVER_RULE)
 
 
 # Earlier worker defaults: a file still saying one, unedited, gets today's.
@@ -291,7 +312,7 @@ OLD_WORKER_READY = """You work on one Herdr task. Stay within the task's scope a
 - When the work is finished, run the `herdr-task ready` command given at the end of your brief, with a short summary. That puts the task in Ready for the person, who accepts it. Never mark a task done yourself.
 """
 OLD_WORKER_MD = OLD_WORKER_READY.split("- When the work is finished")[0]
-OLD_WORKERS = (WORKER_MD_BEFORE_STARTUP, WORKER_MD_BEFORE_TRUST,WORKER_MD_BEFORE_LIMIT_ROUNDS, WORKER_MD_BEFORE_TURN0, WORKER_MD_BEFORE_NOROUND, WORKER_MD_BEFORE_LIMIT, WORKER_MD_BEFORE_OPTIONS, WORKER_MD_BEFORE_REPLIES, WORKER_MD_BEFORE_DELTA, WORKER_MD_BEFORE_TESTS, WORKER_MD_BEFORE_ROW, WORKER_MD_BEFORE_CLOCK, WORKER_MD_BEFORE_LIVE, WORKER_MD_BEFORE_WAIT, WORKER_MD_BEFORE_ASK, WORKER_MD_BEFORE_OFTEN, WORKER_MD_BEFORE_SUGGEST, WORKER_MD_BEFORE_COMMAND, WORKER_MD_BEFORE_FEEDBACK, WORKER_MD_BEFORE_SUBAGENTS, WORKER_MD_BEFORE_LEFT, WORKER_MD_BEFORE_DETAILS, WORKER_MD_BEFORE_CUT, WORKER_MD_BEFORE_ESTIMATE, WORKER_MD_BEFORE_SUMMARY, WORKER_MD_BEFORE_GATE, WORKER_MD_BEFORE_TEMPLATES, WORKER_MD_BEFORE_NEWS, OLD_WORKER_READY, OLD_WORKER_MD, OLD_WORKER_MD.replace(OLD_WORKER_MD.split("\n")[0], OLD_WORKER_FIRST), OLD_WORKER_REVIEW)
+OLD_WORKERS = (WORKER_MD_BEFORE_SOCKETS, WORKER_MD_BEFORE_WAITFOR, WORKER_MD_BEFORE_STARTUP, WORKER_MD_BEFORE_TRUST,WORKER_MD_BEFORE_LIMIT_ROUNDS, WORKER_MD_BEFORE_TURN0, WORKER_MD_BEFORE_NOROUND, WORKER_MD_BEFORE_LIMIT, WORKER_MD_BEFORE_OPTIONS, WORKER_MD_BEFORE_REPLIES, WORKER_MD_BEFORE_DELTA, WORKER_MD_BEFORE_TESTS, WORKER_MD_BEFORE_ROW, WORKER_MD_BEFORE_CLOCK, WORKER_MD_BEFORE_LIVE, WORKER_MD_BEFORE_WAIT, WORKER_MD_BEFORE_ASK, WORKER_MD_BEFORE_OFTEN, WORKER_MD_BEFORE_SUGGEST, WORKER_MD_BEFORE_COMMAND, WORKER_MD_BEFORE_FEEDBACK, WORKER_MD_BEFORE_SUBAGENTS, WORKER_MD_BEFORE_LEFT, WORKER_MD_BEFORE_DETAILS, WORKER_MD_BEFORE_CUT, WORKER_MD_BEFORE_ESTIMATE, WORKER_MD_BEFORE_SUMMARY, WORKER_MD_BEFORE_GATE, WORKER_MD_BEFORE_TEMPLATES, WORKER_MD_BEFORE_NEWS, OLD_WORKER_READY, OLD_WORKER_MD, OLD_WORKER_MD.replace(OLD_WORKER_MD.split("\n")[0], OLD_WORKER_FIRST), OLD_WORKER_REVIEW)
 
 
 TEMPLATE_HEADS = {
@@ -327,7 +348,8 @@ def instructions(role):
             or (role == "reviewer" and body.strip() in (REVIEWER_MD_BEFORE_SUBAGENT.strip(), REVIEWER_MD_BEFORE_FEEDBACK.strip(),
                                                     REVIEWER_MD_BEFORE_SANDBOX.strip(), REVIEWER_MD_BEFORE_CLAUDE.strip(),
                                                     REVIEWER_MD_BEFORE_PAGES.strip(), REVIEWER_MD_BEFORE_DELTA.strip(),
-                                                    REVIEWER_MD_BEFORE_FIXCHECK.strip(), REVIEWER_MD_BEFORE_CHECKS.strip())):
+                                                    REVIEWER_MD_BEFORE_FIXCHECK.strip(), REVIEWER_MD_BEFORE_CHECKS.strip(),
+                                                    REVIEWER_MD_BEFORE_SOCKETS.strip())):
         body = WORKER_MD if role == "worker" else REVIEWER_MD
     if role == "worker":
         body = body.replace(WAIT_OLD, WAIT_RULE)
