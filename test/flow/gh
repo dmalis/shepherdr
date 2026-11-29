@@ -168,6 +168,14 @@ def main(a):
     if a[:1] == ["api"]:
         path = next((x for x in a[1:] if not x.startswith("-") and (x.startswith("repos/") or x == "graphql")), "")
         rows, required = checks()
+        if path == "graphql" and any("dequeuePullRequest" in x for x in a):
+            # A4 round 2: taken out of the merge queue (github.unqueue)
+            n = int(next(x for x in a if x.startswith("id=PR_"))[6:])
+            for p in d["prs"]:
+                if p["number"] == n:
+                    p["queued"] = False
+            save(d)
+            return show({"data": {"dequeuePullRequest": {"clientMutationId": None}}}, a)
         if path == "graphql" and any("isInMergeQueue" in x for x in a):
             # A4: the pull request in the merge queue, or dropped from it for a timeout (queue-dropped)
             n = int(next(x for x in a if x.startswith("n="))[2:])

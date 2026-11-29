@@ -43,9 +43,17 @@ def issues_of(t, repo=None):
 
 def take(t, values):
     """`ready --issue` (repeatable; "12", "#12", "12,13"; "" names none): kept on the task, replacing what its brief
-    said. None: not given, nothing changes."""
+    said. None: not given, nothing changes. Returns what puts the task's issues back as they were (a refused ready
+    keeps none of what it was given: A4 round 2), or None."""
     if values is None:
-        return
+        return None
+    had, before = "issues" in t, t.get("issues")
+
+    def undo():
+        if had:
+            t["issues"] = before
+        else:
+            t.pop("issues", None)
     out = []
     for v in values:
         for part in re.split(r"[\s,]+", str(v or "").strip()):
@@ -57,6 +65,7 @@ def take(t, values):
             if int(m.group(1)) not in out:
                 out.append(int(m.group(1)))
     t["issues"] = out
+    return undo
 
 
 def named_in(body):
@@ -107,13 +116,48 @@ def opened(task):
     task.pop(PENDING, None)
 
 
+def _owed(task, repo):
+    """The issues its description must show: the task's now, and the lines the last ready that went through asked for
+    and GitHub hasn't shown yet (A4 round 2: a refused ready's `--issue ""` or a new --pr-body never drops them; only a
+    ready that goes through sets them again, pending())."""
+    owed = {int(n) for line in task.get(PENDING) or [] for n in re.findall(r"#(\d+)", str(line))}
+    return sorted(set(issues_of(task, repo)) | owed)
+
+
+def out_of_queue(task):
+    """A4 round 2: GitHub merges a pull request in its merge queue (or set to merge by itself) without asking Herdr
+    again, so one whose link isn't confirmed leaves it until it is; the merge guard queues it again then. (ok, words
+    for the person when it couldn't)."""
+    if not task.get("merge_queued"):
+        return True, None
+    from .github import queue_entry, unqueue
+    q = queue_entry(task)
+    if q is None:
+        return False, "GitHub couldn't say whether it is in its merge queue"
+    if q.get("in") or q.get("auto"):
+        ok, err = unqueue(q)
+        if not ok:
+            return False, f"taking it out of GitHub's merge queue failed: {err}"
+    task.pop("merge_queued", None)
+    return True, None
+
+
+def queued_hold(t, gh):
+    """The tick, for a pull request Herdr put in GitHub's merge queue: its link not confirmed (looked for, and added,
+    first), it leaves the queue. True when it is held here (tick.queue_pass then leaves it alone)."""
+    if not t.get(PENDING) or not merge_hold(t, gh)[0]:
+        return False
+    out_of_queue(t)
+    return True
+
+
 def ensure(task, repo, gh):
     """An open pull request of the task's (one ready kept or adopted, or took with --pr) gets the `Part of #n` lines its
     description lacks; True when it edited. Nothing is read when the task names no issue. What GitHub shows decides:
     a failed read or edit raises Fail and keeps task[PENDING], so the merge guard holds every merge of it
     (merge_guard.pr_merge: ready's own, the tick's, Accept's, the queue's) and tries again first."""
     pr = task.get("pr") or {}
-    issues = issues_of(task, repo)
+    issues = _owed(task, repo)
     if not issues:
         task.pop(PENDING, None)
         return False
@@ -133,8 +177,10 @@ def ensure(task, repo, gh):
             task.pop(PENDING, None)
             return True
     task[PENDING] = missing
+    out, why = out_of_queue(task)
+    queue = "" if out else f" It may still be in GitHub's merge queue ({why}): Herdr tries again on its own."
     raise Fail(f"Couldn't add {', '.join(missing)} to pull request #{n}'s description ({err or 'gh failed'}); it "
-               "doesn't merge until they're there. Run ready again.")
+               f"doesn't merge until they're there. Run ready again.{queue}")
 
 
 LINK_WAIT = "Couldn't reach pull request #{n} on GitHub to add {lines} to its description: it merges once they're there."

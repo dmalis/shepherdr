@@ -851,7 +851,7 @@ def cmd_ready(args):
             if number is not None:
                 merged_pr = take_pr(s, t, number, ready=True)
             pr_words(t, args)
-            issue_link.take(t, getattr(args, "issue", None))  # dmalis/shepherdr#298: the issues its pull request names
+            undo_issues = issue_link.take(t, getattr(args, "issue", None))  # dmalis/shepherdr#298: the issues its pull request names
             own_work(s, t)
             # SHEP-320: other tasks run in parallel and may have merged meanwhile: a branch that conflicts with its
             # base's newest is refused here, with what collided, rather than at its merge. Behind but clean passes.
@@ -868,7 +868,7 @@ def cmd_ready(args):
             unlinked = None if collides or unmoved or holds or merged_pr or (t.get("start") and in_base(s, t)) else \
                 issue_link.refusal(s, t, github(s), shlex.quote(s.loc["folder"]), gh)
         else:
-            collides = unmoved = holds = unlinked = None
+            collides = unmoved = holds = unlinked = undo_issues = None
             if getattr(args, "pr", None):
                 if not wt:
                     raise Fail("--pr is for tasks in a worktree; this one works in the folder itself.")
@@ -880,6 +880,8 @@ def cmd_ready(args):
         # what came after is offered as a follow-up
         after = after_merge.merged_before(s, t) if wt and os.path.isdir(wt) and t.get("start") and not merged_pr else None
         if after is not None:
+            if undo_issues:
+                undo_issues()
             s.save()
             raise Fail(after_merge.ready_words(s, t, after))
         from . import review_records  # dmalis/shepherdr#4: its reviewer's own verdict on the final commit
@@ -890,6 +892,8 @@ def cmd_ready(args):
         gone_tree = bool(wt) and not os.path.isdir(wt) and not (t.get("start") and in_base(s, t))
         if refused or gone_tree:
             # Kept (the task's line says why it waits); refused after the store is saved.
+            if undo_issues:
+                undo_issues()  # A4 round 2: a refused ready's --issue is not kept
             s.dirty = True
         else:
             if said:

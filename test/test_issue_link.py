@@ -162,6 +162,54 @@ class OpenPullRequest(unittest.TestCase):
         held, _ = issue_link.merge_hold(t, FakeGh("Old prose, no link.", edit_ok=False))
         self.assertTrue(issue_link.waits(held), held)
 
+    def test_lines_still_owed_outlast_a_narrower_task(self):
+        """Round 2: #7 pending, then the task named none (a refused ready's --issue ""): the guard dropped #7 without
+        reading and merged it unlinked. What the last ready asked for holds until GitHub shows it."""
+        t = {"prompt": "Fix it.", "issues": [7], "pr": {"number": 3, "repo": REPO}}
+        issue_link.pending(t, REPO)
+        t["issues"] = []
+        held, _ = issue_link.merge_hold(t, FakeGh("No link.", edit_ok=False))
+        self.assertTrue(issue_link.waits(held), held)
+        self.assertEqual(t["link_missing"], ["Part of #7"])
+        there = FakeGh("No link.")
+        self.assertEqual(issue_link.merge_hold(t, there), (None, True))
+        self.assertNotIn("link_missing", t)
+        issue_link.pending(t, REPO)  # a ready that went through, naming none: nothing owed any more
+        self.assertNotIn("link_missing", t)
+
+    def test_a_refused_ready_puts_its_issues_back(self):
+        t = {"issues": [7]}
+        issue_link.take(t, [""])()
+        self.assertEqual(t["issues"], [7])
+        t = {}
+        issue_link.take(t, ["12"])()
+        self.assertNotIn("issues", t)
+        self.assertIsNone(issue_link.take(t, None))
+
+    def test_a_failed_edit_takes_it_out_of_the_merge_queue(self):
+        """Round 2: queued, then the edit failed at the same commit: GitHub's queue would merge it without the guard."""
+        t = {"issues": [7], "pr": {"number": 3, "repo": REPO}, "merge_queued": 1}
+        entry = {"in": True, "auto": False, "id": "PR_3"}
+        with mock.patch("herdr_task.github.queue_entry", lambda task: entry), \
+                mock.patch("herdr_task.github.unqueue", lambda q: (True, None)):
+            with self.assertRaises(issue_link.Fail) as e:
+                issue_link.ensure(t, REPO, FakeGh("No link.", edit_ok=False))
+        self.assertNotIn("merge_queued", t)
+        self.assertNotIn("merge queue", str(e.exception))
+        t["merge_queued"] = 1
+        with mock.patch("herdr_task.github.queue_entry", lambda task: None):
+            with self.assertRaises(issue_link.Fail) as e:
+                issue_link.ensure(t, REPO, FakeGh("No link.", edit_ok=False))
+        self.assertIn("still be in GitHub's merge queue", str(e.exception))
+        self.assertEqual(t["merge_queued"], 1)
+        with mock.patch("herdr_task.github.queue_entry", lambda task: entry), \
+                mock.patch("herdr_task.github.unqueue", lambda q: (True, None)):
+            self.assertTrue(issue_link.queued_hold(t, FakeGh("No link.", edit_ok=False)))
+        self.assertNotIn("merge_queued", t)
+        t["merge_queued"] = 1
+        self.assertFalse(issue_link.queued_hold(t, FakeGh("No link.")))  # added now: it stays queued
+        self.assertEqual(t["merge_queued"], 1)
+
 
 class Required(unittest.TestCase):
     def refusal(self, t, on=True, gh=None):

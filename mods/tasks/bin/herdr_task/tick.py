@@ -112,6 +112,11 @@ def queue_pass(s, t, v, report):
     if v.get("state") != "OPEN":
         t.pop("merge_queued", None)
         return
+    from .issue_link import queued_hold
+    if queued_hold(t, github_mod.gh):
+        # A4 round 2: its issue link isn't confirmed on GitHub: out of the queue until it is (the merge guard queues it
+        # again then), GitHub merging nothing unlinked meanwhile
+        return
     if now() - t["merge_queued"] < QUEUE_GRACE:
         return
     q = queue_entry(t)
