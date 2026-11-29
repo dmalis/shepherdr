@@ -46,6 +46,12 @@ test('a generic HTTP error and an answer that cannot be read are not yet confirm
   expect(await sentWith(() => new Response('Bad Gateway', { status: 502 }))).toMatchObject({ state: 'unsure', asked: 1 })
   expect(await sentWith(() => new Response('<html>proxy</html>', { status: 200 }))).toMatchObject({ state: 'unsure', error: "Shepherdr's answer couldn't be read.", asked: 1 })
   expect(await sentWith(() => Response.json({ waiting: true }))).toMatchObject({ state: 'unsure', asked: 1 })
+  // an answer whose fields are not what a send answers: its no without words, a yes held in a way no send is
+  expect(await sentWith(() => Response.json({ ok: false, error: {} }))).toMatchObject({ state: 'unsure', error: "Shepherdr said it didn't go in.", asked: 1 })
+  expect(await sentWith(() => Response.json({ ok: true, waiting: 'yes', waitsFor: 'unknown' }))).toMatchObject({ state: 'unsure', error: "Shepherdr's answer couldn't be read.", asked: 1 })
+  expect(await sentWith(() => Response.json({ ok: true, waiting: true, waitsFor: 'later' }))).toMatchObject({ state: 'unsure', asked: 1 })
+  expect(await sentWith(() => Response.json({ ok: true, at: 'now' }))).toMatchObject({ state: 'unsure', asked: 1 })
+  expect(await sentWith(() => Response.json([]))).toMatchObject({ state: 'unsure', asked: 1 })
 })
 
 test('a plain yes is sent', async () => {

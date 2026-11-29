@@ -11,6 +11,7 @@
     "web/plugins/chat/command.ts",
     "web/plugins/chat/queued.ts",
     "web/demo/live-check.ts",
+    "web/demo/send-check.ts",
     "web/demo/serve.ts",
     "docs/agents-and-terms.md",
     "docs/develop.md"

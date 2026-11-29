@@ -139,10 +139,19 @@ type Answer = { ok?: boolean; error?: string; waiting?: boolean; waitsFor?: Outg
 /** dmalis/shepherdr#598: only an answer that plainly says yes (`ok: true`) is sent. A no in its body, an answer that
  *  can't be read and any HTTP error leave it not yet confirmed: the service may have sent it before it said so */
 function unsureWhy(r: Answer | undefined): string | null {
-  if (!r || typeof r !== 'object') return "Shepherdr's answer couldn't be read."
-  if (r.ok === false) return r.error || "Shepherdr said it didn't go in."
-  return r.ok === true ? null : "Shepherdr's answer couldn't be read."
+  const unread = "Shepherdr's answer couldn't be read."
+  if (!r || typeof r !== 'object' || Array.isArray(r)) return unread
+  if (r.ok === false) return wordsOf(r.error) || "Shepherdr said it didn't go in."
+  if (r.ok !== true) return unread
+  // a yes whose fields are not what a send answers is not a yes
+  if (r.waiting !== undefined && typeof r.waiting !== 'boolean') return unread
+  if (r.waiting && r.waitsFor !== undefined && !WAITS.has(r.waitsFor)) return unread
+  if (r.at !== undefined && typeof r.at !== 'number') return unread
+  return null
 }
+const WAITS = new Set<unknown>(['menu', 'start', 'turn', 'queue', 'answer'] satisfies NonNullable<Outgoing['waitsFor']>[])
+/** the server's words, when they are words */
+const wordsOf = (v: unknown) => (typeof v === 'string' ? v.trim() : '')
 
 /** the live link to Shepherdr is up: a send waits for it before it goes (never one that may have gone, asked again).
  *  -> false once GIVE_UP has passed since `since` */
@@ -206,7 +215,7 @@ async function deliver(cid: string, pending: Promise<string>[]) {
   if (!asked) {
     if (now?.state === 'sending' && now.dispatch === 'none') {
       setOutbox((all) => all.map((x) => (x.cid === cid ? { ...x, dispatch: 'none' } : x)))
-      notDelivered("Storage is full, so it wasn't sent.")
+      notDelivered("The browser couldn't save it, so it wasn't sent.")
     }
     gates.delete(cid)
     opened()
@@ -267,10 +276,10 @@ export function send(key: string, chat: string, text: string, hold = false, alon
     how: how ?? (alone ? 'bubble' : 'typed'),
   }
   // dmalis/shepherdr#598: a message the outbox can't keep is never sent: after a reload nothing could show what became
-  // of it. It stays in the box (a suggested reply stays a bubble), and storage full is said
+  // of it. It stays in the box (a suggested reply stays a bubble), and that is said
   if (!setOutbox((all) => [...all, out])) {
     setOutbox((all) => all.filter((x) => x.cid !== cid))
-    notice(alone ? "Storage is full, so that reply wasn't sent." : "Storage is full, so it wasn't sent. Your message is still in the box.", { tone: 'error' })
+    notice(alone ? "The browser couldn't save that reply, so it wasn't sent." : "The browser couldn't save your message, so it wasn't sent. It's still in the box.", { tone: 'error' })
     return
   }
   // your send went into the outbox: a tap and, with sounds on, a quiet tick (fork #196). A Retry or one going on
@@ -357,7 +366,7 @@ export async function recheckWaiting() {
     try {
       const s = await act<{ state?: string; at?: number; error?: string }>({ type: 'send-state', cid: o.cid }, AbortSignal.timeout(SEND_TIMEOUT))
       if (s?.state === 'went') set({ waiting: undefined, waitsFor: undefined, wentAt: Date.now(), serverAt: typeof s.at === 'number' ? s.at : o.serverAt })
-      else if (s?.state === 'failed') doubt(s.error || "Shepherdr said it didn't go in.")
+      else if (s?.state === 'failed') doubt(wordsOf(s.error) || "Shepherdr said it didn't go in.")
       else if (s?.state === 'unknown') doubt('Shepherdr lost track of it while it waited.')
     } catch (e) {
       // the server's own no (its agent is gone): not yet confirmed; out of reach: asked again next time

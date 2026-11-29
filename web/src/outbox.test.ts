@@ -241,10 +241,18 @@ test('a stale stored copy from an older screen: still "sending" or "Not sent", i
     const refused = sent({ cid: 'no', state: 'failed', error: "That agent isn't running.", at: Date.now() })
     // this screen's own, never asked: as it was
     const never = sent({ cid: 'never', state: 'failed', dispatch: 'none', error: 'The file is gone.', at: Date.now() })
-    store.set('shepherdr.outbox.2', JSON.stringify([stuck, lost, refused, never, null]))
+    // never asked, cut off by the reload: not delivered, with Send again, never sent by itself (the write that said it
+    // failed may not have been kept)
+    const cut = sent({ cid: 'cut', state: 'sending', dispatch: 'none', serverAt: undefined, at: Date.now() })
+    // an older screen's "sent" took any answer but a plain no (an unreadable one too) for a yes; one the chat showed
+    // held is the server's (and stays past a day, until the page asks about it)
+    const took = sent({ cid: 'took', at: Date.now() })
+    const held = sent({ cid: 'held', waiting: true, waitsFor: 'answer', at: Date.now() - 2 * 24 * 60 * 60_000 })
+    store.set('shepherdr.outbox.2', JSON.stringify([stuck, lost, refused, never, cut, took, held, null]))
     const loaded = loadOutbox()
-    expect(loaded.map((o) => [o.cid, o.state])).toEqual([['old', 'unsure'], ['lost', 'unsure'], ['no', 'unsure'], ['never', 'failed']])
+    expect(loaded.map((o) => [o.cid, o.state])).toEqual([['old', 'unsure'], ['lost', 'unsure'], ['no', 'unsure'], ['never', 'failed'], ['cut', 'failed'], ['took', 'unsure'], ['held', 'sent']])
     expect(loaded[2]!.error).toBe("That agent isn't running.")
+    expect(loaded[4]).toMatchObject({ dispatch: 'none', error: 'The page reloaded before it was sent.' })
     expect(settle(loaded, chat([{ id: 'u7', who: 'you', text: 'cool', at: stuck.at + 2_000 }]))).toBe(loaded)
   } finally {
     g.localStorage = was

@@ -283,9 +283,9 @@ export function expire(out: Outgoing[], now: number, working: (chat: string) => 
 
 /** what a screen keeps when it loads: none older than a day, and none for a chat that is gone (exists: whether a chat
  *  is still there, once the screen knows). One not delivered or not yet confirmed stays however old, until you remove
- *  it (dmalis/shepherdr#598) */
+ *  it, and one held for its agent's answer until the page has asked about it (dmalis/shepherdr#598) */
 export function prune(out: Outgoing[], now: number, exists?: (chat: string) => boolean): Outgoing[] {
-  const next = out.filter((o) => (now - o.at < KEEP_OUT || o.state === 'failed' || o.state === 'unsure') && (!exists || exists(o.chat)))
+  const next = out.filter((o) => (now - o.at < KEEP_OUT || o.state === 'failed' || o.state === 'unsure' || !!o.waiting) && (!exists || exists(o.chat)))
   return next.length === out.length ? out : next
 }
 
@@ -303,11 +303,15 @@ export function newlyUnsure(prev: Outgoing[], next: Outgoing[]): Outgoing[] {
 
 /** a screen's kept outbox, as this one reads it (dmalis/shepherdr#598): one that Shepherdr may have been asked to send
  *  (on its way when the page went, or kept by an older screen, whose Retry and reload sent again) is not yet confirmed,
- *  never sent again; one never asked stays as it was (still sending goes on; not delivered keeps Send again) */
+ *  never sent again. One never asked is not delivered, with Send again: it never goes by itself after a reload (the
+ *  write that said what became of it may not have been kept). An older screen took any answer but a plain no for a yes:
+ *  its "sent" is not yet confirmed too, unless the chat showed it held. */
 export function fromSaved(o: Outgoing): Outgoing {
-  if (o.dispatch === 'none' && (o.state === 'sending' || o.state === 'failed')) return o
+  if (o.dispatch === 'none' && o.state === 'failed') return o
+  if (o.dispatch === 'none' && o.state === 'sending') return { ...o, state: 'failed', error: 'The page reloaded before it was sent.', offline: undefined }
   if (o.state === 'sending') return unsure(o, 'The page closed before Shepherdr answered.')
   if (o.state === 'failed') return unsure(o, o.error || 'It may not have gone in.')
+  if (o.state === 'sent' && o.dispatch === undefined && !o.waiting && !o.queued) return unsure(o, "Shepherdr's answer wasn't checked.")
   return o
 }
 
@@ -420,7 +424,7 @@ export function loadOutbox(): Outgoing[] {
     syncDone()
     // one another tab (or the screen before a reload) saw come back stays gone; one that may have gone in without an
     // answer is not yet confirmed, never sent again (dmalis/shepherdr#598)
-    return Array.isArray(v) ? prune(v.filter(isOut).map(fromSaved), Date.now()).filter((o: Outgoing) => !(o.state === 'sent' && cameBack(o.cid))) : []
+    return Array.isArray(v) ? prune(v.filter((o) => isOut(o) && !(o.state === 'sent' && cameBack(o.cid))).map(fromSaved), Date.now()) : []
   } catch {
     return []
   }
@@ -434,8 +438,13 @@ export function saveOutbox(out: Outgoing[]): boolean {
   // the others are settled only by their own answer, or by you)
   syncDone()
   out = out.filter((o) => !(o.state === 'sent' && cameBack(o.cid)))
-  // no storage on this page at all: nothing here outlives it, so nothing waits on the outbox being kept (fork #149)
-  if (typeof localStorage === 'undefined') return true
+  // no storage on this page at all (a test, a worker): nothing here outlives it, so nothing waits on the outbox being
+  // kept (fork #149). Storage the browser blocks (its getter throws) is a refusal like a full one
+  try {
+    if (typeof localStorage === 'undefined') return true
+  } catch {
+    return false
+  }
   try {
     if (out.length) localStorage.setItem(STORE, JSON.stringify(out))
     else localStorage.removeItem(STORE)

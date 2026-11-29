@@ -337,13 +337,15 @@ function CommandRow({ msg, state, failed, gap }: { msg: Message; state: CommandS
       <div className="cmdh">
         <I n="prompt" c="s16" />
         <code className="cmdc">{(msg.text ?? '').replace(/^\s*!\s*/, '')}</code>
-        <span className={cx('cmds', tone)}>{commandWord[state]}{(state === 'unsent' || state === 'unsure') && failed ? ` · ${failed}` : ''}</span>
+        <span className={cx('cmds', tone)}>{commandWord[state]}</span>
       </div>
       {out && <pre className="cmdo">{out}</pre>}
+      {/* its reason on a line of its own that wraps (the state's word stays on one line beside the command) */}
       {(state === 'unsent' || state === 'unsure') && cid && (
         <div className="cmdf">
-          {state === 'unsent' && <button type="button" className="lk" onClick={() => retry(cid)}>Send again</button>}
-          <button type="button" className="lk" onClick={() => dropOut(cid)}>Remove</button>
+          {failed && <span id={`sst-${cid}`} className={tone}>{failed}</span>}
+          {state === 'unsent' && <button type="button" className="lk" aria-describedby={failed ? `sst-${cid}` : undefined} onClick={() => retry(cid)}>Send again</button>}
+          <button type="button" className="lk" aria-describedby={failed ? `sst-${cid}` : undefined} onClick={() => dropOut(cid)}>Remove</button>
         </div>
       )}
     </div>
@@ -978,7 +980,8 @@ function Messages({ thread }: { thread: Thread }) {
     // last file: a message of files alone has its line too); a command says it in its own row
     const sc = !cmd && (failed !== undefined || unsure !== undefined) ? (m.cid ?? outCid(m)) : undefined
     const nx = shown[ri + 1]?.msg
-    if (sc && (!nx || (nx.cid ?? outCid(nx)) !== sc)) out.push(<SendState key={`s:${k}`} cid={sc} failed={failed} unsure={unsure} />)
+    // (only its own next part holds the line back: a message of the log the service gave its id never hides it)
+    if (sc && (!nx || outCid(nx) !== sc)) out.push(<SendState key={`s:${k}`} cid={sc} failed={failed} unsure={unsure} />)
     for (const [i, p] of registry.messageParts.entries()) out.push(<p.View key={`${k}:p${i}`} msg={m} chat={stub} thread={thread} />)
     // In the fictional shop conversation the review follows the mock-up, before the later task messages.
     if (snap.demo && !thread.task && m.artifact?.id === 'a-mock') cardsUntil(Infinity)
@@ -1295,7 +1298,8 @@ function Box({ thread, placeholder }: { thread: Thread; placeholder: string }) {
   const busy = !!chat?.working && !chat.finished
   const call = useUI((u) => u.call)
   const dictating = useDictating()
-  const sending = useStore((s) => s.outbox.some((o) => o.chat === key))
+  // (one on its way or just sent: one not delivered or not yet confirmed waits for you, and hides nothing, dmalis/shepherdr#598)
+  const sending = useStore((s) => s.outbox.some((o) => o.chat === key && (o.state === 'sending' || o.state === 'sent')))
   const sug = sg && !repliesHidden({ dictating, call, working: busy, sending, spent: spent.has(sg.id) }) ? sg : null
   const machine = snap.places.find((p) => p.id === thread.place)?.machine ?? snap.host
   const pick = pickOf(snap, chat, thread)
@@ -1357,9 +1361,9 @@ function Box({ thread, placeholder }: { thread: Thread; placeholder: string }) {
    *  no focus). Whatever is in the box (text, files, a quoted reply) is neither sent nor merged: it stays as it was */
   const sendSug = (t: string) => {
     if (!sug || (getState().ui.call && !TEXT_IN_CALL)) return
-    spent.add(sug.id)
-    // dmalis/shepherdr#51: a reply to the message the bubble came with
-    send(key, key, t, false, true, undefined, bubbleQuote(chat, sug.id))
+    // dmalis/shepherdr#51: a reply to the message the bubble came with. Used once the outbox kept it: one it couldn't
+    // keep is not sent, and its bubble stays (dmalis/shepherdr#598)
+    if (send(key, key, t, false, true, undefined, bubbleQuote(chat, sug.id))) spent.add(sug.id)
   }
   /** fork #186: a suggested reply held (or Shift+Enter on it): into the box at its caret, or over only what is
    *  selected, your words kept; a reply to the message it answers, asked first when the box replies to another */

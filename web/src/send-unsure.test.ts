@@ -5,6 +5,7 @@
 // outbox can't keep is not sent: the box keeps it.
 // Only names main had too (send, retry, resumeSending, recheckWaiting, loadOutbox, expire, settle), so the same file
 // runs against main for the before-check; the line's own controls are read from the chat plugin where it is drawn.
+// In a real browser, through the message box: web/demo/send-check.ts.
 import { afterEach, beforeEach, expect, test } from 'bun:test'
 import { getState, setOutbox, setUI } from './kernel.ts'
 import { expire, forgetDone, loadOutbox, partsOf, settle, showsAs, type Outgoing } from './outbox.ts'
@@ -247,9 +248,41 @@ test('kept, but the outbox cannot keep that it is about to go: not sent, Not del
   const p = send(K, K, 'this one')!
   await until(() => row(p.cid)?.state === 'failed')
   expect(posts.length).toBe(0)
-  expect(row(p.cid)).toMatchObject({ state: 'failed', dispatch: 'none', error: "Storage is full, so it wasn't sent." })
+  expect(row(p.cid)).toMatchObject({ state: 'failed', dispatch: 'none', error: "The browser couldn't save it, so it wasn't sent." })
+  // storage works again and the page reloads: what the device kept still says "sending", and it doesn't go by itself
   st.refuse(Infinity)
+  await reload()
+  expect(posts.length).toBe(0)
+  expect(row(p.cid)).toMatchObject({ state: 'failed', dispatch: 'none' })
+  // Send again is the person's: by its first id
   retry(p.cid)
   await until(() => row(p.cid)?.state === 'sent')
   expect(posts.map((b) => b.cid)).toEqual([p.cid])
+})
+
+test('storage the browser blocks (its getter throws): nothing is sent, the box keeps it', async () => {
+  serve(() => Response.json({ ok: true, at: 1 }))
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    get() {
+      throw new DOMException('blocked', 'SecurityError')
+    },
+  })
+  try {
+    expect(send(K, K, 'this one')).toBeUndefined()
+    await windows()
+    expect(posts.length).toBe(0)
+  } finally {
+    Object.defineProperty(globalThis, 'localStorage', { configurable: true, writable: true, value: realStorage })
+  }
+})
+
+// the chat's own seams this relies on: a suggested reply waits only on a send on its way (not one left for you to
+// settle), and is used up only once the outbox kept it; the line under a bubble is held back only by its own next part
+test('the seams in the chat plugin: suggested replies and the line under its bubble', async () => {
+  const { readFileSync } = await import('node:fs')
+  const src = readFileSync(new URL('../plugins/chat/client.tsx', import.meta.url), 'utf8')
+  expect(src).toContain("const sending = useStore((s) => s.outbox.some((o) => o.chat === key && (o.state === 'sending' || o.state === 'sent')))")
+  expect(src).toContain('if (send(key, key, t, false, true, undefined, bubbleQuote(chat, sug.id))) spent.add(sug.id)')
+  expect(src).toContain('if (sc && (!nx || outCid(nx) !== sc)) out.push(<SendState')
 })
