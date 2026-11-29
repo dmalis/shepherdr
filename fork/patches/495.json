@@ -17,6 +17,7 @@
     "service/compat.ts",
     "service/hub.ts",
     "service/recap.ts",
+    "service/restart.sh",
     "web/plugins/stalls/client.tsx",
     "web/shared/types.ts",
     "web/demo/data.ts",
@@ -38,6 +39,7 @@
     "test/test_herdr_task.py::WorkersNeverStallWait",
     "test/test_guard.py",
     "test/test_artifact_never_typed.py",
+    "test/test_restart.py::LateHandoff",
     "test/test_flow.py"
   ]
 }

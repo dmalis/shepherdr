@@ -27,7 +27,7 @@ The person's own terminals (the web app's Terminal, their shell) never have it.
 
 | Command | Refused when |
 | --- | --- |
-| `hc`, `herdr-core` | `server stop` or `restart`, `serve` or `hold` on a protected session; `update` anywhere; `keys` into a reviewer's or helper's own screen |
+| `hc`, `herdr-core` | `server stop` or `restart`, `serve` or `hold` on a protected session; `update` anywhere; `keys` into a reviewer's or helper's own screen; `send` or `keys` into an agent whose own menu is open on its screen (Codex's rate-limit switch, read with `herdr-task _on-menu`), with their options in any order or after `--`, and a `help` word no way through |
 | `systemctl` | stop, restart, kill, disable, mask and the like of herdr-core's (`hc-serve*`, `hc-hold*`) or Shepherdr's (`shepherdr*`, `herdr-*`) units |
 | `launchctl` | stop, kill, kickstart, bootout, unload, remove or disable of a `*shepherdr*` or `*herdr*` service (a Mac) |
 | `pkill`, `killall` | a name or pattern naming herdr-core, `hc`, Shepherdr or its service |
@@ -38,7 +38,7 @@ The person's own terminals (the web app's Terminal, their shell) never have it.
 
 The protected sessions: the one the agent runs in, Shepherdr's (`shepherdr`) and the Herdr app's (`default`). A
 throwaway session named on the same command goes through: `HC_SESSION=<throwaway> hc server stop`. Everything else
-passes untouched: `hc run`, `ls`, `get`, `read`, `send`, `wait`, `exec`, `kill <terminal>`, `systemctl status`,
+passes untouched: `hc run`, `ls`, `get`, `read`, `send` (to an agent with no menu open), `wait`, `exec`, `kill <terminal>`, `systemctl status`,
 `pkill -f vite`.
 
 ## When it lets one through

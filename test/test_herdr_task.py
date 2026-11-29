@@ -15709,18 +15709,53 @@ class AgentOnItsMenu(unittest.TestCase):
 
     def test_on_menu_for_the_guard_and_artifact_notes(self):
         """review round 1: `herdr-task _on-menu <t>` (the guard's hc send/keys, herdr-artifact's note): exit 0 and the
-        menu's id while it is open there, else 1 (words about it, a read that fails)."""
+        menu's id while it is open there, else 1 (words about it), and 3 for a read that fails (#495's sync review:
+        restart.sh's late handoff types only on a screen read clear; the guard and notes stop only on 0)."""
         import io
         from unittest import mock
         from herdr_task import cli
         self.addCleanup(mock.patch.stopall)
         mock.patch.stopall()
-        for screen, code, said in ((self.menu_text(), 0, "rate-limit\n"), (self.no_menu_text(), 1, ""), (None, 1, "")):
+        for screen, code, said in ((self.menu_text(), 0, "rate-limit\n"), (self.no_menu_text(), 1, ""), (None, 3, "")):
             with mock.patch.object(self.hw, "read_screen", return_value=screen) as read, \
                     mock.patch.object(sys, "argv", ["herdr-task", "_on-menu", "t5"]), mock.patch("sys.stdout", new=io.StringIO()) as out:
                 self.assertEqual(cli.main(), code)
             self.assertEqual(out.getvalue(), said)
             read.assert_called_once_with("t5")
+
+    def test_a_restart_handoff_held_on_the_menu_waits_for_the_person(self):
+        """#495's sync review: restart.sh's late handoff to an agent on its own menu is held with `_hold <t> --long`:
+        kept past the 6 hours other held messages get, while the menu waits on the person, and sent once, after it is
+        answered."""
+        import io
+        import shutil
+        from unittest import mock
+        from herdr_task import cli, news
+        self.addCleanup(mock.patch.stopall)
+        mock.patch.stopall()
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        clock = [1_000_000]
+        sent, menu = [], [True]
+        k = {"state": "live", "address": "t9", "labels": {}, "foreground": {"name": "codex"}, "status": {"app": "codex"}}
+        with mock.patch.object(news, "STORE", d), mock.patch.object(news, "HELD", os.path.join(d, "held.json")), \
+                mock.patch.object(news, "now", lambda: clock[0]), mock.patch.object(news, "hc_json", lambda *a: k), \
+                mock.patch.object(news, "typing", lambda *a: "asking" if menu[0] else None), \
+                mock.patch.object(news, "codex_busy", lambda k: False), mock.patch.object(news, "asking", lambda k: False), \
+                mock.patch.object(news, "plain_send", lambda a, t: sent.append((a, t)) or True):
+            for argv, text in ((["_hold", "t9", "--long"], "You are taking over this tab"), (["_hold", "t9"], "a note")):
+                with mock.patch.object(sys, "argv", ["herdr-task", *argv]), mock.patch("sys.stdin", new=io.StringIO(text)):
+                    self.assertEqual(cli.main(), 0)
+            clock[0] += news.NEWS_KEEP_MS + 60_000
+            news.held_pass({})
+            self.assertEqual(sent, [], "nothing typed while the menu is open")
+            with open(news.HELD) as f:
+                self.assertEqual([x["text"] for x in json.load(f)["t9"]], ["You are taking over this tab"],
+                                 "the plain note is gone after 6 hours; the handoff stays")
+            menu[0] = False
+            news.held_pass({})
+            news.held_pass({})
+            self.assertEqual(sent, [("t9", "You are taking over this tab")])
 
     def test_the_reviewer_check_never_calls_it_frozen(self):
         from herdr_task import reviewers

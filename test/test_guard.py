@@ -169,6 +169,65 @@ class Refuses(Stand):
                 self.assertEqual(self.call(line).returncode, 0, line)
         self.assertEqual(len([x for x in self.ran() if " send " in x]), 5)
 
+    def on_menu_fake(self):
+        """herdr-task's `_on-menu` stand-in: t5 shows its own menu, nothing else does; each terminal asked is logged."""
+        self.asked = os.path.join(self.tmp, "asked")
+        with open(os.path.join(self.fake, "herdr-task"), "w") as f:
+            f.write(f'#!/bin/sh\n[ "$1" = _on-menu ] || exit 2\necho "$2" >> "{self.asked}"\n[ "$2" = t5 ]\n')
+        os.chmod(os.path.join(self.fake, "herdr-task"), 0o755)
+
+    def test_495_every_send_form_checks_the_terminal_it_types_into(self):
+        """dmalis/shepherdr#495's review: the guard took the first word after `send` as the terminal, so `hc send --if
+        idle t5 msg` checked "idle", and `hc send t5 help` (a "help" word anywhere) skipped the check: both reached the
+        core while a plain send was refused. Now hc send's own options and their values are skipped in every order and
+        place, `--` ends them, and a help word is no way through."""
+        import itertools
+        self.on_menu_fake()
+        flags = (["--if", "idle"], ["--timeout", "5"], ["--force"], ["--wait"], ["--json"])
+        lines = []
+        for k in range(1, len(flags) + 1):
+            for combo in itertools.permutations(flags, k):
+                words = [w for f in combo for w in f]
+                lines.append(["send", *words, "t5", "msg"])   # every order, all before the terminal
+        for f in (*flags, ["--if=working"], ["--timeout=9"], ["--json", "--wait"]):
+            # each one between the terminal and the text, after the text, and before a `--`
+            lines += [["send", "t5", *f, "msg"], ["send", "t5", "msg", *f], ["send", *f, "--", "t5", "msg"]]
+        lines += [["send", "t5", "help"], ["send", "t5", "--help"], ["send", "-h", "t5", "msg"], ["send", "--", "t5", "msg"],
+                  ["--json", "send", "t5", "msg"], ["send", "t5", "--", "--help"],
+                  # an option hc doesn't know (one that may take a value): the word after it is checked too
+                  ["send", "--soon", "x", "t5", "msg"], ["send", "--soon", "t5", "msg"],
+                  ["keys", "t5", "down", "enter"], ["keys", "--json", "t5", "1"], ["keys", "--", "t5", "enter"],
+                  ["keys", "t5", "--help"], ["keys", "-h", "t5", "enter"]]
+        for words in lines:
+            line = "hc " + " ".join(words)
+            with self.subTest(line):
+                r = self.call(line)
+                self.assertEqual(r.returncode, 77, r.stderr)
+                self.assertIn(" t5` would answer the agent's own menu", r.stderr)
+        self.assertFalse([x for x in self.ran() if " send" in x or " keys" in x])
+        # the same forms to an agent with no menu open go through, each checked once on its own terminal
+        os.remove(self.asked)
+        for words in lines[:40] + lines[-13:-2]:
+            line = "hc " + " ".join(words).replace("t5", "t6")
+            with self.subTest(line):
+                self.assertEqual(self.call(line).returncode, 0, line)
+        with open(self.asked) as f:
+            self.assertEqual(set(f.read().split()) - {"x", "msg"}, {"t6"})
+        # `hc help send` is hc's help; a help line asks no screen
+        os.remove(self.asked)
+        for line in ("hc help send t5 msg", "hc send --help", "hc --help"):
+            with self.subTest(line):
+                self.assertEqual(self.call(line).returncode, 0, line)
+        self.assertFalse(os.path.exists(self.asked))
+
+    def test_495_a_help_word_no_longer_skips_the_other_checks(self):
+        # a "help" anywhere let everything through; now only -h/--help (hc prints its help) or `hc help …` does
+        self.on_menu_fake()
+        r = self.call("hc run --bg --name help --label herdr.role=reviewer -- codex review")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("herdr-guard", self.ran()[-1], "a reviewer named help is still started guarded")
+        self.assertEqual(self.call("hc server stop help").returncode, 77)
+
     def test_nested_guard_and_rc_files_putting_the_real_one_first_again(self):
         # a second launch inside the first (or an rc file prepending the real folder) still finds the real one
         r = self.call(f'PATH="{self.dir}:{self.dir}:$PATH" hc ls')
