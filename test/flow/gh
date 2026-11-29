@@ -147,6 +147,12 @@ def main(a):
                 # A4 (dmalis/shepherdr#298): GitHub refusing a description's edit just now
                 sys.stderr.write("HTTP 503: Service Unavailable\n")
                 return 1
+            once = os.path.join(D, "edit-fails-once")
+            if a[1] == "edit" and "--body" in a and os.path.exists(once):
+                # dmalis/shepherdr#576: GitHub refusing only the next description edit, then taking them again
+                os.remove(once)
+                sys.stderr.write("HTTP 503: Service Unavailable\n")
+                return 1
             if a[1] == "edit" and "--body" in a:
                 pr["body"] = opt(a, "--body")
             if a[1] == "edit" and "--title" in a:

@@ -22,12 +22,17 @@ HOLD = ("Pull request #{n}'s earlier entry in GitHub's merge queue may still be 
         "{err}): Herdr takes it out once GitHub answers, then merges it as asked.")
 
 
+UNSURE = "?"  # an older `true` no pull request can be named for, kept beside new ones until the tick says it
+
+
 def key(number, repo):
     return f"{str(repo or '').lower()}#{int(number)}"
 
 
 def owed(task):
-    """[(number, repo)] the task owes a dequeue for. An older `true` is its own pull request's; [] with none to name."""
+    """[(number, repo)] the task owes a dequeue for. An older `true` is its own pull request's, but only one ready opened:
+    a pull request it took (`taken`, which take_pr can point elsewhere) is no sure word on which one it was, and with
+    none to name it is []: said, never acted on (owed_pass)."""
     o = task.get("dequeue_owed")
     if isinstance(o, dict):
         out = []
@@ -37,15 +42,49 @@ def owed(task):
                 out.append((int(n), repo))
         return out
     pr = task.get("pr") or {}
-    return [(int(pr["number"]), pr["repo"])] if o and pr.get("number") and pr.get("repo") else []
+    sure = o and pr.get("number") and pr.get("repo") and not pr.get("taken")
+    return [(int(pr["number"]), pr["repo"])] if sure else []
 
 
-def owe(task, number, repo):
+def owe(task, number, repo, at=None):
     """A dequeue owed for this pull request, kept beside any other one owed."""
     o = task.get("dequeue_owed")
-    mine = {key(n, r): now() for n, r in owed(task)} if not isinstance(o, dict) else dict(o)
-    mine.setdefault(key(number, repo), now())
+    mine = dict(o) if isinstance(o, dict) else {key(n, r): now() for n, r in owed(task)} or ({UNSURE: now()} if o else {})
+    mine.setdefault(key(number, repo), at or now())
     task["dequeue_owed"] = mine
+
+
+def bind(task):
+    """Before the task's pull request changes (commands.take_pr): an older `true` becomes the pull request it is owed for,
+    so it stays there whatever `pr` says next. One it can't name stays as it is, said by the tick, never acted on."""
+    if task.get("dequeue_owed") is True and owed(task):
+        task["dequeue_owed"] = {key(n, r): now() for n, r in owed(task)}
+
+
+def take_over(s, task, number, repo):
+    """A task taking a pull request (commands.take_pr) takes over what another task still owes for it: its merge guard
+    settles it before Herdr queues or merges it, and the other task's tick no longer touches the entry this one makes."""
+    k = key(number, repo)
+    for o in s.data["tasks"]:
+        if o is task:
+            continue
+        bind(o)
+        theirs = o.get("dequeue_owed")
+        if isinstance(theirs, dict) and k in theirs:
+            owe(task, number, repo, theirs.pop(k))
+            if not theirs:
+                o.pop("dequeue_owed")
+            s.dirty = True
+
+
+def still_owed(task):
+    """The words a wait for GitHub's request limit (commands.merge_now) keeps when the task's pull request still owes
+    its earlier entry out: "" when nothing is owed for it."""
+    pr = task.get("pr") or {}
+    if not pr.get("number") or key(pr["number"], pr.get("repo")) not in {key(n, r) for n, r in owed(task)}:
+        return ""
+    return (f" Pull request #{pr['number']}'s earlier entry in GitHub's merge queue may still be active: Herdr takes it "
+            "out once GitHub answers, then merges it as asked.")
 
 
 def _settled(task, number, repo):
@@ -135,13 +174,16 @@ def owed_pass(s, t, report):
     """The tick, for a task that owes a dequeue: each pull request owed out once GitHub answers, then nothing more is
     owed for it. It never queues or merges anything; one it can't name (an older `true` with no pull request on the
     task) is said, never acted on another."""
-    if not owed(t):
+    o = t.get("dequeue_owed")
+    if (o is True and not owed(t)) or (isinstance(o, dict) and UNSURE in o):
         report.setdefault("github_error", []).append(
             f"{s.ref(t)}: a merge queue entry was owed out, but Herdr can't tell which pull request it was for; look on "
             "GitHub")
-        t.pop("dequeue_owed", None)
+        if isinstance(o, dict):
+            o.pop(UNSURE)
+        if not isinstance(o, dict) or not o:
+            t.pop("dequeue_owed", None)
         s.dirty = True
-        return
     for number, repo in owed(t):
         err, took = settle(t, number, repo)
         s.dirty = True

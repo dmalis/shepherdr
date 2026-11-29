@@ -150,18 +150,21 @@ def ensure(task, repo, gh):
 
 def after_unsaid(task, repo, gh, refused):
     """#576: ready's pull request couldn't be made to say its follow-up (or no-review) line (github.Unsaid, refused):
-    its Part of #n lines are made sure of the same way (ensure()). Missing or unconfirmed, it goes the way a failed link
-    goes: out of GitHub's merge queue, or owed, and the task list kept. -> (what ready raises, its original refusal
-    first; whether the link failed: commands.link_failed then)."""
-    if not (task.get("pr") or {}).get("number"):
+    its Part of #n lines, which that refused edit carried too, are read on GitHub (read only: an edit of its own now would
+    leave the failed hand-in queued with them). Missing or unconfirmed, it goes the way a failed link goes: out of
+    GitHub's merge queue, or owed, and the task list kept. -> (what ready raises, its original refusal first; whether
+    the link failed: commands.link_failed then)."""
+    pr = task.get("pr") or {}
+    issues = issues_of(task, repo)
+    if not issues or not pr.get("number"):
         return refused, False
-    try:
-        ensure(task, repo, gh)
-    except Unlinked as e:
-        both = type(refused)(f"{refused}\n{e}")
-        both.save_store = True  # what it owes is kept, as Unlinked keeps it
-        return both, True
-    return refused, False
+    ok, body, err = gh("pr", "view", str(pr["number"]), "--repo", pr.get("repo") or repo, "--json", "body", "-q", ".body")
+    if ok and not lines_for(body, issues):
+        return refused, False
+    e = unlinked(task, repo, (err or "").strip() if not ok else "GitHub refused the edit")
+    both = type(refused)(f"{refused}\n{e}")
+    both.save_store = True  # what it owes is kept, as Unlinked keeps it
+    return both, True
 
 
 def unlinked(task, repo, err):

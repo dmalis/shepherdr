@@ -165,10 +165,16 @@ class AfterUnsaid(unittest.TestCase):
                                               lambda *a: (True, "", ""), refused)
         self.assertEqual((out, failed), (refused, False))
 
-    def test_a_missing_line_takes_it_out_of_the_queue_or_owes_it_and_keeps_the_list(self):
-        def gh(*a):
-            return (True, "No link.", "") if a[:2] == ("pr", "view") else (False, "", "HTTP 503")
-        for refuse, owed in (((), False), ({"dequeue"}, True)):
+    def test_a_missing_or_unread_line_takes_it_out_of_the_queue_or_owes_it_and_keeps_the_list(self):
+        """Read only: GitHub would take an edit now, but the failed hand-in never edits on its own (it would stay queued
+        with its line, its follow-up line missing): out of the queue, or owed when GitHub won't take it out."""
+        for view, refuse, owed in (((True, "No link.", ""), (), False), ((False, "", "HTTP 502"), (), False),
+                                   ((True, "No link.", ""), {"dequeue"}, True)):
+            calls = []
+
+            def gh(*a):
+                calls.append(a[:2])
+                return view if a[:2] == ("pr", "view") else (True, "", "")
             t = {"prompt": "Issues: #7", "pr": {"number": 3, "repo": REPO}}
             q = Queue({3: {"in": True, "auto": False}}, refuse=refuse)
             with mock.patch.object(github, "gh", q):
@@ -176,6 +182,99 @@ class AfterUnsaid(unittest.TestCase):
             self.assertTrue(failed and isinstance(out, Unsaid) and out.save_store)
             self.assertTrue(str(out).startswith("Couldn't add the follow-up line\nCouldn't add Part of #7"), str(out))
             self.assertEqual(("dequeue_owed" in t, "may still be active" in str(out)), (owed, owed))
+            self.assertEqual((calls, ("dequeue", 3) in q.calls), ([("pr", "view")], True))  # no edit of its own
+
+    def test_a_line_github_shows_leaves_the_refusal_as_it_is(self):
+        refused = Unsaid("Couldn't add the follow-up line")
+        q = Queue({3: {"in": True, "auto": False}})
+        with mock.patch.object(github, "gh", q):
+            out, failed = issue_link.after_unsaid({"prompt": "Issues: #7", "pr": {"number": 3, "repo": REPO}}, REPO,
+                                                  lambda *a: (True, "Part of #7\n\nFix.", ""), refused)
+        self.assertEqual((out, failed, q.calls), (refused, False, []))
+
+
+class Identity(unittest.TestCase):
+    """What is owed stays on its own pull request (commands.take_pr): an older `true` is named before the task's pull
+    request changes, and a task taking a pull request takes over what another still owes for it."""
+
+    class Store:
+        def __init__(self, *tasks):
+            self.data, self.dirty = {"tasks": list(tasks)}, False
+
+    def test_an_older_true_is_named_before_the_pull_request_changes(self):
+        t = {"pr": {"number": 3, "repo": REPO}, "dequeue_owed": True}
+        queue_owed.bind(t)
+        t["pr"] = {"number": 5, "repo": REPO, "taken": True}
+        self.assertEqual(queue_owed.owed(t), [(3, REPO)])
+        gh = Queue({3: {"in": True, "auto": False}, 5: {"in": True, "auto": False}})
+        with mock.patch.object(github, "gh", gh):
+            queue_owed.owed_pass(S(), t, {})
+        self.assertEqual(([c for c in gh.calls if c[0] != "read"], gh.prs[5]["in"]), ([("dequeue", 3)], True))
+
+    def test_an_older_true_on_a_taken_pull_request_is_said_never_acted_on(self):
+        """take_pr may have pointed `pr` elsewhere before it was named: no sure word on which one, so no mutation."""
+        t = {"pr": {"number": 5, "repo": REPO, "taken": True}, "dequeue_owed": True}
+        gh, report = Queue({5: {"in": True, "auto": False}}), {}
+        with mock.patch.object(github, "gh", gh):
+            self.assertIsNone(queue_owed.hold(t))
+            queue_owed.owed_pass(S(), t, report)
+        self.assertEqual((gh.calls, "dequeue_owed" in t), ([], False))
+        self.assertIn("can't tell which pull request", report["github_error"][0])
+
+    def test_an_unsure_true_is_kept_beside_a_new_one_until_said(self):
+        t = {"pr": {"number": 5, "repo": REPO, "taken": True}, "dequeue_owed": True}
+        queue_owed.owe(t, 5, REPO)
+        self.assertEqual(sorted(t["dequeue_owed"]), [queue_owed.UNSURE, f"{REPO}#5"])
+        gh, report = Queue({5: {"in": False, "auto": False}}), {}
+        with mock.patch.object(github, "gh", gh):
+            queue_owed.owed_pass(S(), t, report)
+        self.assertEqual(("dequeue_owed" in t, len(report["github_error"])), (False, 1))
+
+    def test_a_task_taking_the_pull_request_takes_over_what_is_owed_for_it(self):
+        a = {"pr": {"number": 5, "repo": REPO, "taken": True}}
+        queue_owed.owe(a, 3, REPO)
+        b = {"pr": None}
+        s = self.Store(a, b)
+        queue_owed.take_over(s, b, 3, REPO)
+        b["pr"] = {"number": 3, "repo": REPO, "taken": True}
+        self.assertEqual(("dequeue_owed" in a, queue_owed.owed(b), s.dirty), (False, [(3, REPO)], True))
+        with mock.patch.object(github, "gh", Queue({})):
+            self.assertIn("may still be active", queue_owed.hold(b))  # B's merge waits for #3's old entry
+        gh = Queue({3: {"in": True, "auto": False}})
+        with mock.patch.object(github, "gh", gh):
+            queue_owed.owed_pass(S(), a, {})  # A's tick: nothing of #3's is A's any more
+        self.assertEqual(gh.calls, [])
+
+    def test_take_pr_names_and_hands_it_over(self):
+        """The seam: commands.take_pr calls bind() and take_over() before it sets the task's new pull request."""
+        import inspect
+        from herdr_task import commands
+        src = inspect.getsource(commands.take_pr)
+        self.assertLess(src.index("queue_owed.bind(t)"), src.index('t["pr"] = {"number": n'))
+        self.assertLess(src.index("queue_owed.take_over(s, t, n, repo)"), src.index('t["pr"] = {"number": n'))
+
+
+class LimitWait(unittest.TestCase):
+    """commands.merge_now: GitHub's request limit holds the merge; an old entry still owed out is said beside it."""
+
+    def test_the_wait_keeps_the_old_entry_s_words(self):
+        from herdr_task import commands, ghbudget
+        t = {"pr": {"number": 3, "repo": REPO}}
+        queue_owed.owe(t, 3, REPO)
+
+        class Store:
+            dirty = False
+        held = queue_owed.HOLD.format(n=3, err="HTTP 429: API rate limit exceeded")
+        with mock.patch.object(commands, "_merge_now", lambda *a, **k: held), \
+                mock.patch.object(ghbudget, "held", lambda *a: None):
+            err = commands.merge_now(Store(), t)
+        self.assertTrue(ghbudget.limited(err), err)
+        self.assertIn("Pull request #3's earlier entry in GitHub's merge queue may still be active", err)
+        self.assertEqual(t["pr"]["wait"], err)
+        t2 = {"pr": {"number": 3, "repo": REPO}}
+        with mock.patch.object(commands, "_merge_now", lambda *a, **k: "HTTP 429: API rate limit exceeded"), \
+                mock.patch.object(ghbudget, "held", lambda *a: None):
+            self.assertNotIn("earlier entry", commands.merge_now(Store(), t2))
 
 
 class Seam(unittest.TestCase):

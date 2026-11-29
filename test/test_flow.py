@@ -458,6 +458,8 @@ class Flow(harness.Throwaway):
                 # A4 (feedback a76d11cd87): refused for naming no issue, the worker names it as the refusal said
                 r = self.ht("ready", "1", "--summary", "The login page says fixed", "--issue", "7", cwd=worktree(),
                             terminal=self.worker())
+            elif step == "edit-once":
+                open(os.path.join(self.hcdir, "edit-fails-once"), "w").close()  # #576: only the next edit refused
             elif step in ("edit-down", "edit-up", "limit-down", "limit-up"):
                 # A4 (#298): GitHub refuses description edits (test/flow/gh's edit-fails), or reads past its request
                 # limit (limited), then takes them again; the limit's reset is Herdr's own wait, gone (ghbudget)
@@ -2335,12 +2337,12 @@ class FlowCheck(unittest.TestCase):
 # each, selectable alone). Merge on its own, links optional, the base with a merge queue. QUEUE_OWED: queued at ready;
 # ready --issue 7 under GitHub's request limit owes the dequeue; GitHub back, ready --issue "" at the same commit (no
 # issue line to add) queues it again; a later tick. FOLLOW_UP_REFUSED: queued at ready, then a must-fix moved to a
-# follow-up and ready --issue 7 at the same commit while GitHub refuses description edits; then ready again once it takes
-# them.
+# follow-up and ready --issue 7 at the same commit while GitHub refuses that one description edit (only that one: it
+# takes the next); then ready again.
 QUEUE_OWED = REVIEWED + ("queue-on", "ready", "look-queue-queued", "limit-down", "ready-issue", "look-queue-owed",
                          "limit-up", "ready-unlink", "look-queue-requeued", "tick-again", "look-queue-ticked")
-FOLLOW_UP_REFUSED = REVIEWED + ("queue-on", "ready", "follow-up-recorded", "look-queue-queued", "edit-down", "ready-issue",
-                                "look-queue-refused", "edit-up", "ready-issue-again", "look-queue-again")
+FOLLOW_UP_REFUSED = REVIEWED + ("queue-on", "ready", "follow-up-recorded", "look-queue-queued", "edit-once", "ready-issue",
+                                "look-queue-refused", "ready-issue-again", "look-queue-again")
 
 
 @unittest.skipIf(NEEDS, f"the flow check needs {', '.join(NEEDS)}")
@@ -2414,15 +2416,16 @@ class QueueAfterAFailure(unittest.TestCase):
 
     def test_a_refused_follow_up_edit_takes_it_out_of_the_queue(self):
         """Queued at ready, a must-fix moved to a follow-up, then ready --issue 7 at the same commit while GitHub refuses
-        the description edit: ready fails on that refusal, its missing Part of #7 takes it out of GitHub's queue as a
-        failed link does, and nothing asks for a merge; ready again once GitHub takes edits writes both lines first."""
+        that description edit alone: ready fails on that refusal, its missing Part of #7 (read, never added by an edit of
+        its own) takes it out of GitHub's queue as a failed link does, and nothing asks for a merge; ready again writes
+        both lines first."""
         self.run_case("follow-up-refused", FOLLOW_UP_REFUSED)
         q = self.queue("look-queue-queued")
         self.assertEqual(([p["queued"] for p in q["prs"]], q["merge_queued"], q["calls"]), ([True], True, ["merge"]), self.trail)
         e = self.ran("ready-issue", 1)
         self.assertIn("Couldn't add the follow-up line to pull request #1 (GitHub refused the edit)", e["err"], self.trail)
         q = self.queue("look-queue-refused")
-        self.assertIn("body", q["calls"], q)  # the GitHub path reached: the edit was asked for, and refused
+        self.assertEqual(q["calls"], ["merge", "body", "dequeue"], q)  # the GitHub path reached: the edit refused
         self.assertNotIn("Part of #7", q["prs"][0]["body"], q)
         # its Part of #7 missing too: out of GitHub's queue (nothing owed: GitHub took it out), Working, no merge asked
         self.assertEqual(([(p["number"], p["queued"]) for p in q["prs"]], q["owed"]), ([(1, False)], None), q)
@@ -2435,9 +2438,9 @@ class QueueAfterAFailure(unittest.TestCase):
         [pr] = q["prs"]
         self.assertIn("Part of #7", pr["body"], q)
         self.assertIn("Must-fix moved to a follow-up: #9.", pr["body"], q)
-        # the refused hand-in: its follow-up edit, then its Part of #7 edit, both refused, then out of the queue; this
-        # one: the description first, then queued again under Merge on its own
-        self.assertEqual(q["calls"], ["merge", "body", "body", "dequeue", "body", "merge"], q)
+        # the refused hand-in: its one edit (follow-up and Part of #7 lines) refused, then out of the queue, with no edit
+        # of its own between; this one: the description first, then queued again under Merge on its own
+        self.assertEqual(q["calls"], ["merge", "body", "dequeue", "body", "merge"], q)
         self.assertEqual((pr["number"], pr["queued"], q["merge_queued"]), (1, True, True), q)
 
 
