@@ -20144,7 +20144,7 @@ class ConfirmedSaves(unittest.TestCase):
 
     def fresh_process(self):
         """What a new herdr-task knows: no folder or list confirmed by it yet, none made."""
-        for kept in (self.durable._confirmed, self.durable._files, self.durable._made, self.durable.receipts):
+        for kept in (self.durable._confirmed, self.durable._files, self.durable.receipts):
             kept.clear()
 
     def steps(self, fail=None, where=None, err=None, then=None):
@@ -20170,6 +20170,10 @@ class ConfirmedSaves(unittest.TestCase):
 
     def path(self):
         return self.store_mod.Store(self.loc).path
+
+    def walk(self, store=None):
+        """The folders a save in the store confirms, the list's own first."""
+        return self.durable.chain(store or self.store_mod.STORE, self.store_mod.Store(self.loc).top())
 
     def raw(self, path=None):
         with open(path or self.path(), "rb") as f:
@@ -20201,9 +20205,10 @@ class ConfirmedSaves(unittest.TestCase):
         rev, op = s.receipt
         self.assertEqual((rev, self.data()["revision"], self.data()["operation_id"]), (1, 1, op))
         names = [n for n, _ in seen]
-        # synced before it is renamed over the list, the folders synced after: the list's own (made now) and each one above, up to the temp folder
+        # synced before it is renamed over the list, the folders synced after: the list's own (made now) and each one above, up to a folder there before (here the run's own, HERDR_TASK_SYNC_TOP)
         self.assertEqual(names[:3], ["temp-write", "file-sync", "replace"])
-        self.assertEqual([p for n, p in seen if n == "dir-sync"], [store, os.path.dirname(store), os.path.abspath(__import__("tempfile").gettempdir())])
+        self.assertEqual([p for n, p in seen if n == "dir-sync"], self.walk())
+        self.assertGreater(len(self.walk()), 2)
         self.assertGreater(names.index("dir-sync"), names.index("replace"))
         # the next save: the next revision and a new id; the folder above was confirmed already, the list's own again
         with self.steps() as seen:
@@ -20223,7 +20228,7 @@ class ConfirmedSaves(unittest.TestCase):
                 self.assertIsNone(s.save())
         self.assertIsNone(s.receipt)
         self.assertEqual(self.raw(), before)
-        self.assertEqual([n for n, _ in seen if n != "dir-open"], ["file-confirm", "dir-sync", "dir-sync", "dir-sync"])
+        self.assertEqual([n for n, _ in seen if n != "dir-open"], ["file-confirm"] + ["dir-sync"] * len(self.walk()))
         # a read never saves or confirms anything
         with self.steps() as seen:
             with self.store_mod.Store(self.loc, write=False) as s:
@@ -20317,8 +20322,7 @@ class ConfirmedSaves(unittest.TestCase):
     def test_folders_a_crashed_first_save_made_are_confirmed_by_the_next_save(self):
         """A first save in a store not there yet (new/nested/lists) whose process ended before the rename: it made those
         folders and never confirmed them. The next process, finding them there, confirms each one and the folder
-        holding them, up to one that was there before (the temp folder here; the home folder for a list in it)."""
-        import tempfile
+        holding them, up to one that was there before (the run's own folder here; the home folder for a list in it)."""
         from unittest import mock
         top = os.path.join(self.tmp, "new")
         store = os.path.join(top, "nested", "lists")
@@ -20339,11 +20343,25 @@ class ConfirmedSaves(unittest.TestCase):
                 with self.store_mod.Store(self.loc) as s:
                     s.new("Saved")
         synced = [p for n, p in seen if n == "dir-sync"]
-        tmp = os.path.abspath(tempfile.gettempdir())
-        for d in (store, os.path.dirname(store), top, self.tmp, tmp):
+        run = os.path.abspath(os.environ["HERDR_TASK_SYNC_TOP"])
+        for d in (store, os.path.dirname(store), top, self.tmp, os.path.dirname(self.tmp), run):
             self.assertIn(os.path.abspath(d), synced)
-        self.assertTrue(all((p + os.sep).startswith(tmp + os.sep) for p in synced), "never above the temp folder")
+        self.assertEqual(synced[-1], run, "up to the run's folder, never the guarded one above it")
         self.assertEqual(s.receipt[0], 1)
+
+    def test_a_store_made_again_has_the_folder_holding_it_confirmed_again(self):
+        """This process confirmed the store and the folders above; another removes the store and makes it again (a
+        backup, a cleanup). The next save confirms the folder holding it again: its entry for the store changed."""
+        import shutil
+        self.add("Before")
+        store = self.store_mod.STORE
+        shutil.move(store, store + "-backup")
+        shutil.copytree(store + "-backup", store)
+        with self.steps() as seen:
+            self.change("After")
+        synced = [p for n, p in seen if n == "dir-sync"]
+        self.assertEqual(synced[:2], [store, os.path.dirname(store)])
+        self.assertEqual(self.task(1)["title"], "After")
 
     def test_with_no_folder_known_to_be_there_it_confirms_up_to_its_file_systems_root(self):
         """A store set outside the home and temp folders (SHEPHERDR_HOME elsewhere): every folder up to the root of its
@@ -20355,7 +20373,7 @@ class ConfirmedSaves(unittest.TestCase):
         self.assertTrue(os.path.ismount(walk[-1]), walk[-1])
         for a, b in zip(walk, walk[1:]):
             self.assertEqual(os.path.dirname(a), b)
-        self.assertEqual(self.store_mod.Store(self.loc).top(), __import__("tempfile").gettempdir())
+        self.assertEqual(self.store_mod.Store(self.loc).top(), os.environ["HERDR_TASK_SYNC_TOP"])
 
     def test_a_folder_whose_sync_failed_is_synced_again_on_the_retry(self):
         self.add("Retry")
@@ -20365,7 +20383,7 @@ class ConfirmedSaves(unittest.TestCase):
             self.change("Uncertain")
         with self.steps() as seen:
             s = self.change("Retried")
-        self.assertEqual([p for n, p in seen if n == "dir-sync"], [self.store_mod.STORE, above, os.path.abspath(__import__("tempfile").gettempdir())])
+        self.assertEqual([p for n, p in seen if n == "dir-sync"], self.walk())
         self.assertEqual(s.receipt[0], self.data()["revision"])
 
     def test_revisions_count_on_from_what_is_on_disk(self):
@@ -20431,11 +20449,26 @@ class ConfirmedSaves(unittest.TestCase):
         self.assertIn("is another repo's", str(e.exception))
         self.assertEqual(self.raw(path), before)
         self.assertEqual(json.loads(before)["project_id"], mine)
-        # a repo with no id of its own yet (a list from before SHEP-141, a fresh clone): its folder's list, as before
+        # a repo with no id of its own (a fresh one put there, or the same project cloned again): refused the same way,
+        # the refusal naming the one command that makes it that list's repo
         subprocess.run(["git", "-C", self.folder, "config", "--local", "--unset", "shepherdr.id"], check=True)
+        with self.assertRaises(self.Fail) as e:
+            with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+                s.new("B's task")
+        self.assertIn(f"config --local shepherdr.id {mine}", str(e.exception))
+        self.assertEqual(self.raw(path), before)
+        subprocess.run(["git", "-C", self.folder, "config", "--local", "shepherdr.id", mine], check=True)
         with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
-            s.new("Same folder")
-        self.assertEqual(json.loads(self.raw(path))["tasks"][-1]["title"], "Same folder")
+            s.new("Same project")
+        self.assertEqual(json.loads(self.raw(path))["tasks"][-1]["title"], "Same project")
+        # a list from before ids (none recorded) keeps its folder's repo, as before
+        d = json.loads(self.raw(path))
+        d.pop("project_id")
+        self.write_raw(d, path)
+        subprocess.run(["git", "-C", self.folder, "config", "--local", "shepherdr.id", "another-repo"], check=True)
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            s.new("Older list")
+        self.assertEqual(json.loads(self.raw(path))["tasks"][-1]["title"], "Older list")
 
     def test_a_later_failed_save_says_what_this_command_already_saved(self):
         self.add("First")
@@ -20447,10 +20480,25 @@ class ConfirmedSaves(unittest.TestCase):
                 with self.steps(fail="replace") as seen:
                     s.save()
         self.assertEqual(seen[-1][0], "replace")
-        self.assertIn(f"this change wasn't kept: the list is as this command's last confirmed save left it (revision {rev})",
-                      str(e.exception))
+        self.assertIn(f"this change wasn't kept, and the list on disk is as it was (revision {rev}); this command's "
+                      f"earlier save of it (revision {rev}) was confirmed before this one", str(e.exception))
         self.assertNotIn("nothing this command changed", str(e.exception))
         self.assertEqual(self.task(1)["title"], "Saved first")
+        # another command saved it since (while this one let it go): the revision on disk is said, the earlier one as past
+        with self.assertRaises(self.durable.NotSaved) as e:
+            with self.store_mod.Store(self.loc) as s:
+                s.find(1)["title"] = "Mine"
+                rev = s.save()[0]
+                with s.released():  # another herdr-task's save, its next revision
+                    d = self.data()
+                    d["tasks"][0]["title"], d["revision"], d["operation_id"] = "Theirs", rev + 1, "theirs"
+                    self.write_raw(d)
+                s.find(1)["note"] = "never"
+                with self.steps(fail="replace"):
+                    s.save()
+        self.assertIn(f"as it was (revision {rev + 1}); this command's earlier save of it (revision {rev})",
+                      str(e.exception))
+        self.assertEqual(self.task(1)["title"], "Theirs")
 
     def test_a_kept_line_that_cant_be_read_stays_claimed(self):
         import builtins

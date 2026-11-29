@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -363,7 +364,7 @@ class Store:
 
     def __enter__(self):
         try:
-            durable.makedirs(STORE)  # dmalis/shepherdr#599: what it makes, the first save confirms
+            os.makedirs(STORE, exist_ok=True)
         except OSError:
             pass
         self.lock, can = open_lock(lock_path(self.path))
@@ -475,13 +476,16 @@ class Store:
         pid = project_id(self.loc["folder"]) if os.path.exists(os.path.join(self.loc["folder"], ".git")) else None
         if folder == self.loc["folder"]:
             theirs = d.get("project_id")
-            if pid and theirs and theirs != pid:
-                # another repo now in the folder this list's repo was in (each has its own id, SHEP-141): never mixed
+            if theirs and pid != theirs:
+                # the list names its repo (SHEP-141), and the one in its folder now isn't it (another id, or none: a
+                # repo put here since): never mixed. A list from before ids keeps its folder's repo, as before.
                 self.lock.close()
                 self.lock = None
+                q = shlex.quote
                 raise Fail(f"The task list for {folder} ({self.path}) is another repo's: the one that was in this folder "
-                           "before (its shepherdr.id differs from this repo's). Nothing was changed. Move that repo back "
-                           "here, or move its list out of the way, then try again.")
+                           "before (its shepherdr.id isn't this repo's). Nothing was changed. If this is that same "
+                           f"project (cloned again), give it that id: git -C {q(folder)} config --local shepherdr.id "
+                           f"{q(theirs)}. Else move that repo back here, or move its list out of the way. Then try again.")
             return True
         # the same repo, its old folder gone: its own list, moved with it (folder_store_path())
         return bool(pid) and d.get("project_id") == pid and not os.path.isdir(folder)
@@ -670,10 +674,13 @@ class Store:
                 d.pop("revision", None)
                 d.pop("operation_id", None)
                 d.update(before)
+                # what is on disk, read now (another command may have saved it since this one did)
+                now_rev = (read_list(self.path) or {}).get("revision") if os.path.exists(self.path) else None
                 last = durable.receipts.get(self.path)
-                kept = (f"this change wasn't kept: the list is as this command's last confirmed save left it (revision "
-                        f"{last[0]}), with what it changed before that" if last else
-                        "it is as it was, and nothing this command changed in it was kept")
+                kept = ("this change wasn't kept, and the list on disk is as it was"
+                        + (f" (revision {now_rev})" if type(now_rev) is int else "")
+                        + (f"; this command's earlier save of it (revision {last[0]}) was confirmed before this one"
+                           if last else ", with nothing this command changed in it"))
                 self.failed = durable.NotSaved(
                     f"Not saved: the task list for {self.loc['name']} couldn't be written ({why}): {kept}. {OUTSIDE}")
             raise self.failed
@@ -693,11 +700,11 @@ class Store:
             raise self.failed
 
     def top(self):
-        """Where the folders that lead to the list stop being confirmed: a folder that was there before herdr-task (the
-        home folder, the system's temp folder) when the list is inside it; else None, the root of its file system (a
-        store set elsewhere: SHEPHERDR_HOME, HERDR_TASK_STORE)."""
-        import tempfile
-        for top in (HOME, tempfile.gettempdir()):
+        """Where the folders that lead to the list stop being confirmed: the person's home folder (there long before
+        herdr-task) when the list is inside it; else None, the root of its file system (a store set elsewhere:
+        SHEPHERDR_HOME, HERDR_TASK_STORE). HERDR_TASK_SYNC_TOP names another such folder: the tests' own run folder
+        (test/home_guard.py), whose guard refuses opening the shared temp folder above it."""
+        for top in (HOME, os.environ.get("HERDR_TASK_SYNC_TOP")):
             if top and self.path.startswith(os.path.abspath(top) + os.sep):
                 return top
         return None

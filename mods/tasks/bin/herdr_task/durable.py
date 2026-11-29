@@ -54,8 +54,10 @@ class Failed(Exception):
         self.err, self.replaced = err, replaced
 
 
-# folders confirmed on disk by this process: {path: (device, inode)}. A folder replaced since (removed and made
-# again) has another inode, so it is confirmed again. The list's own folder is synced after every rename.
+# folders confirmed on disk by this process: {path: (device, inode, the folder under it on the way to the list, as
+# (device, inode))}. A folder replaced since (removed and made again, by any process) has another inode, so it is
+# confirmed again, and so is the one holding it: its entry for it changed. The list's own folder is synced after
+# every rename.
 _confirmed = {}
 # lists confirmed as they are now, by this process: {path: (device, inode, mtime, size)} (every save is a new file)
 _files = {}
@@ -111,29 +113,11 @@ def confirm(path, top=None):
     _files[path] = seen
 
 
-def makedirs(d):
-    """os.makedirs(d), each folder it makes noted, so the save after confirms it and its place in its parent."""
-    missing = []
-    p = os.path.abspath(d)
-    while not os.path.isdir(p) and os.path.dirname(p) != p:
-        missing.append(p)
-        p = os.path.dirname(p)
-    for p in reversed(missing):
-        try:
-            os.mkdir(p)
-            _made.add(p)
-        except FileExistsError:
-            pass
-
-
-_made = set()
-
-
 def chain(d, top=None):
     """The folders a list in d needs on disk to be found again: d and each one above it, up to top when d is in it
-    (a folder that was there before herdr-task: the home folder, the system's temp folder), else up to the root of
-    d's file system; and each folder this process made, with its parent. A folder left by a save that never finished
-    (its process gone) is in that walk, so the next save confirms it too."""
+    (the person's home folder, there long before herdr-task), else up to the root of d's file system (where it is
+    mounted). Any of them may be new (a first save; one that never finished, its process gone; a store made again),
+    so none is taken as on disk without being confirmed."""
     d = os.path.abspath(d)
     top = os.path.abspath(top) if top and (d + os.sep).startswith(os.path.abspath(top) + os.sep) else None
     out, p = [d], d
@@ -144,34 +128,27 @@ def chain(d, top=None):
             break
         p = up
         out.append(p)
-    for m in sorted(made_above(d), key=len, reverse=True):
-        out += [q for q in (m, os.path.dirname(m)) if q not in out]
     return out
 
 
-def made_above(d):
-    """The folders this process made that lead to d (d too), not confirmed yet."""
-    return [m for m in _made if d == m or d.startswith(m + os.sep)]
-
-
 def dirs(d, top=None):
-    """Syncs d, then each other folder of chain(d, top) this process hasn't confirmed since it was made. Any of them
-    that can't be opened or synced raises OSError: the list isn't confirmed."""
+    """Syncs d, then each other folder of chain(d, top) this process hasn't confirmed as it is now, holding the one
+    under it as it is now. Any of them that can't be opened or synced raises OSError: the list isn't confirmed."""
     d = os.path.abspath(d)
-    made = made_above(d)
+    below = None
     for p in chain(d, top):
         step("dir-open", p)
         fd = os.open(p, DIR_FLAGS)
         try:
             st = os.fstat(fd)
-            seen = (st.st_dev, st.st_ino)
+            seen = (st.st_dev, st.st_ino, below)
             if p == d or _confirmed.get(p) != seen:
                 step("dir-sync", p)
                 os.fsync(fd)
                 _confirmed[p] = seen
+            below = (st.st_dev, st.st_ino)
         finally:
             os.close(fd)
-    _made.difference_update(made)
 
 
 # ---- what a command says, held while it holds a list it will change ----------------------------------------------

@@ -1595,7 +1595,9 @@ def hand_up_settle(args, refs):
                     done.append(s.ref(t))
                     s.dirty = True
         except Busy:
-            raise Fail("Not saved: busy, try again. The task list is busy right now, so nothing was changed. Try again in a moment.")
+            # dmalis/shepherdr#599: only that list's change is refused; the ones before it are saved
+            raise Fail(f"Not saved: busy, try again. The task list for {one} is busy right now, so nothing was taken back "
+                       "there" + (f" (taken back already: {', '.join(done)})" if done else "") + ". Try again in a moment.")
     say(args, {"settled": done}, f"Taken back: {', '.join(done)}." if done else f"Nothing handed up on {', '.join(named)}.")
 
 
