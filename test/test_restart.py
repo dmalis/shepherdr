@@ -347,5 +347,73 @@ class InheritedWorkers(unittest.TestCase):
             self.assertNotRegex(r.stdout, moves, " ".join(cmd))
 
 
+# Codex's animated start: hc couldn't deliver the template's first message (first_message.sent false), so restart.sh
+# waits, then sends the handoff itself. t9 is the new Codex; FAKE_SEND_RC is hc send's answer.
+LATE_HC = r"""#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$FAKE_DIR/calls"
+case $1 in
+  get) case $2 in
+         t2) echo '{"address":"t2","cwd":"/tmp","labels":{"herdr.space":"s1","herdr.tab":"t1"},"status":{"app":"codex"}}' ;;
+         t9) echo '{"address":"t9","state":"live","foreground":{"name":"codex"}}' ;;
+       esac ;;
+  run) echo '{"address":"t9","first_message":{"sent":false}}' ;;
+  send) exit "${FAKE_SEND_RC:-0}" ;;
+esac
+"""
+
+# herdr-task's two hidden helpers it uses: `_on-menu <t>` (FAKE_MENU=1: its own menu is open) and `_hold <t>`
+LATE_HT = r"""#!/bin/sh
+printf '%s\n' "$*" >>"$FAKE_DIR/calls"
+case $1 in
+  _on-menu) [ "${FAKE_MENU:-}" = 1 ] ;;
+  _hold) cat >"$FAKE_DIR/held-$2" ;;
+  *) exit 2 ;;
+esac
+"""
+
+
+class LateHandoff(unittest.TestCase):
+    """dmalis/shepherdr#495's review: the late handoff (an agent whose start hc couldn't wait out) was typed with hc
+    send once its foreground was the agent, though that agent could be showing its own menu by then (Codex's
+    rate-limit model switch), whose highlighted choice the send's Enter would pick. It waits for the person now, as
+    every other send: held for herdr-task's scheduler, which sends it once the menu is answered."""
+
+    def restart(self, herdr_task=True, **env):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        os.makedirs(os.path.join(d, "bin"))
+        for name, body in (("hc", LATE_HC), *((("herdr-task", LATE_HT),) if herdr_task else ())):
+            with open(os.path.join(d, "bin", name), "w") as f:
+                f.write(body)
+            os.chmod(os.path.join(d, "bin", name), 0o755)
+        e = {"PATH": f"{d}/bin:/usr/bin:/bin", "HOME": d, "HERDR_APP_HOME": d, "FAKE_DIR": d, **env}
+        r = subprocess.run(["bash", SCRIPT, "t2", json.dumps(["codex"])], env=e, capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.strip(), "t9")
+        held = os.path.join(d, "held-t9")
+        return read(os.path.join(d, "calls")).splitlines(), (read(held) if os.path.exists(held) else None)
+
+    def test_on_its_own_menu_the_handoff_waits(self):
+        calls, held = self.restart(FAKE_MENU="1")
+        self.assertIn("_on-menu t9", calls)
+        self.assertFalse([c for c in calls if c.startswith("send ")], "nothing typed into the menu")
+        self.assertIn("You are taking over this tab from codex (t2)", held)
+
+    def test_with_no_menu_it_is_sent_as_before(self):
+        calls, held = self.restart()
+        self.assertEqual(calls.index("_on-menu t9") + 1, calls.index(next(c for c in calls if c.startswith("send t9 "))))
+        self.assertIsNone(held)
+
+    def test_one_hc_refused_waits_too(self):
+        # hc send refuses a program that's blocked (a start screen still open): held, not lost
+        calls, held = self.restart(FAKE_SEND_RC="1")
+        self.assertIn("You are taking over this tab", held)
+
+    def test_without_a_herdr_task_that_reads_screens_it_sends_as_before(self):
+        calls, held = self.restart(herdr_task=False)
+        self.assertTrue([c for c in calls if c.startswith("send t9 ")])
+        self.assertIsNone(held)
+
+
 if __name__ == "__main__":
     unittest.main()

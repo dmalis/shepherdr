@@ -184,9 +184,15 @@ else
     hc wait "$new" --timeout 90 >/dev/null 2>&1
     # SHEP-324: only into the agent itself, never a plain shell left where it was (it would run the words)
     fg=$(hc get "$new" --json 2>/dev/null | jq -r '.foreground.name // empty')
+    # dmalis/shepherdr#495's review: nor into the agent's own menu (Codex's rate-limit switch, whose highlighted
+    # choice the send's Enter would pick; `herdr-task _on-menu` reads its screen). It waits for the person, as every
+    # other send does: held (`_hold`), and herdr-task's scheduler sends it once the menu is answered; so does one hc
+    # refused (a start screen still open). A herdr-task too old to read the screen sends as before.
     case "${fg##*/}" in
       bash|zsh|fish|sh|dash|ksh|tcsh|csh|nu|xonsh|pwsh|powershell|elvish|"") ;;
-      *) hc send "$new" "$msg" >/dev/null 2>&1 ;;
+      *) if herdr-task _on-menu "$new" </dev/null >/dev/null 2>&1 || ! hc send "$new" "$msg" >/dev/null 2>&1; then
+           printf '%s\n' "$msg" | herdr-task _hold "$new" >/dev/null 2>&1
+         fi ;;
     esac
   fi
 fi

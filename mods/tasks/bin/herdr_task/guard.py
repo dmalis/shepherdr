@@ -117,30 +117,72 @@ on_menu() {
   "$ht" _on-menu "$1" </dev/null >/dev/null 2>&1
 }
 
+talk_to() {
+  # The terminal `hc send|keys` types into ($1: send or keys, then its words): the first word after the command that
+  # is neither an option nor an option's value (send: --if <status> and --timeout <s>, also as --if=idle; --force,
+  # --json, --wait and -h take none; keys: --json), in any order, and after `--` every word is one. An option hc
+  # doesn't know may take a value, so then the next word is checked too (first, second). A "help" or --help word is no
+  # way through either: the menu check runs all the same (dmalis/shepherdr#495's review: `hc send --if idle t9 msg`
+  # checked "idle", `hc send t9 help` skipped the check, and both reached the core).
+  first= second=
+  t_seen= t_end= t_val= t_odd=
+  for a in "$@"; do
+    if [ -z "$t_seen" ]; then
+      case "$a" in -*) ;; *) t_seen=1 ;; esac   # hc's own options, then the command's name
+      continue
+    fi
+    if [ -n "$t_val" ]; then t_val=; continue; fi
+    if [ -z "$t_end" ]; then
+      case "$a" in
+        --) t_end=1; continue ;;
+        --if|--timeout) t_val=1; continue ;;
+        --if=*|--timeout=*|--force|--json|--wait|-h|--help) continue ;;
+        -*) [ -n "$first" ] || t_odd=1; continue ;;
+      esac
+    fi
+    if [ -z "$first" ]; then
+      first=$a
+      [ -n "$t_odd" ] || return 0
+    else
+      second=$a
+      return 0
+    fi
+  done
+  return 0
+}
+
 hc_check() {
-  cmd= sub= on= kid= dash=
+  cmd= sub= on= kid= dash= help=
   for a in "$@"; do
     if [ -n "$dash" ]; then continue; fi
     case "$a" in
       --) dash=1 ;;
-      -h|--help|help) return 0 ;;
+      -h|--help) help=1 ;;
       --on|--on=*) on=1 ;;
       herdr.role=reviewer|herdr.role=helper|--label=herdr.role=reviewer|--label=herdr.role=helper) kid=1 ;;
       -*) ;;
       *) if [ -z "$cmd" ]; then cmd=$a; elif [ -z "$sub" ]; then sub=$a; fi ;;
     esac
   done
+  # `hc help …` is help (it matches nothing below); a later "help" word is a name, a key or text
   target=${HC_SESSION:-default}
   case "$cmd" in send|keys)
     # never-stalls 4a: nor type or press keys into any agent's own menu open on its screen (Codex's rate-limit switch:
     # the send's Enter would answer it). herdr-task reads its screen (`_on-menu`); none here, or no read, lets it go.
-    if [ -n "$sub" ] && [ -z "$on" ] && protected "$target" && on_menu "$sub"; then
-      echo "Shepherdr refused: \`$me $cmd $sub\` would answer the agent's own menu open on that screen (Codex's rate-limit menu)." >&2
-      echo "That menu is the person's to answer in its terminal (Shepherdr shows them where it waits under Needs you)," >&2
-      echo "never an agent's: don't send it messages or press keys in it. Wait for it (\`$me wait $sub --timeout 600\`)." >&2
-      exit 77
+    talk_to "$@"
+    sub=$first
+    if [ -z "$on" ] && protected "$target"; then
+      for t in "$first" "$second"; do
+        [ -n "$t" ] && on_menu "$t" || continue
+        echo "Shepherdr refused: \`$me $cmd $t\` would answer the agent's own menu open on that screen (Codex's rate-limit menu)." >&2
+        echo "That menu is the person's to answer in its terminal (Shepherdr shows them where it waits under Needs you)," >&2
+        echo "never an agent's: don't send it messages or press keys in it. Wait for it (\`$me wait $t --timeout 600\`)." >&2
+        exit 77
+      done
     fi ;;
   esac
+  # -h/--help prints hc's help and does nothing else
+  [ -n "$help" ] && return 0
   case "$cmd" in
     server)
       case "$sub" in stop|restart)
