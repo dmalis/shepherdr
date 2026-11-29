@@ -450,7 +450,15 @@ def pr_describe(s, task, summary=None):
         if gh("pr", "edit", n, "--repo", repo, "--title", fit_title(task["pr_title"]))[0]:
             edited(task)
     if task.pop("pr_body_new", None) and task.get("pr_body"):
-        if gh("pr", "edit", n, "--repo", repo, "--body", task["pr_body"])[0]:
+        if gh("pr", "edit", n, "--repo", repo, "--body", pr_body(s, task, summary))[0]:   # #548: with its no-review line
+            edited(task)
+        return
+    from .review_without import MARK, holds, with_note
+    if task.get("pr_body") and holds(task) and not pr.get("branch"):
+        # dmalis/shepherdr#548: handed in without review on an open pull request whose description is its agent's own:
+        # the no-review line is added to what it says now, once, its text kept
+        ok, body, _ = gh("pr", "view", n, "--repo", repo, "--json", "body", "-q", ".body")
+        if ok and MARK not in (body or "") and gh("pr", "edit", n, "--repo", repo, "--body", with_note(body, task, bullet=False))[0]:
             edited(task)
         return
     if pr.get("branch") or task.get("pr_body"):

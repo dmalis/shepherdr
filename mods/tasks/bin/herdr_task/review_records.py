@@ -407,10 +407,21 @@ def still_running_words(s, t):
                         f"when your agent restarted, and it is yours now. Don't start another: wait for it with `{ht} "
                         f"wait-for {name} --timeout 600`, then run {cmd}: Herdr records its own findings.")
             continue
-        words = answer_of(s, t, row, k)[0]
+        words, why = answer_of(s, t, row, k)[:2]
         if words is not None:
             said.append(f"Your reviewer {name} gave its answer on {which} (commit {row['sha'][:7]}) before your agent "
                         f"restarted: run {cmd} and Herdr records it.")
+            continue
+        if why == "an error" or ((k or {}).get("status") or {}).get("state") == "error":
+            # review round 1: an error (its log's, or hc's own status with no log) may be its provider's refusal: it stays
+            # one across the restart, never started again without the person (docs/agents-and-terms.md)
+            row["state"], row["why"], row["refused"] = "failed", "an error", True
+            s.dirty = True
+            choices = (f"Once they say to try again, run {cmd[:-1]} --report \"<their go-ahead>\"`; else build without "
+                       "the design round, and say so in your summary." if design else REFUSED_CHOICES.format(again=cmd[:-1]))
+            said.append(f"Your reviewer {name} on {which} (commit {row['sha'][:7]}) ended in an error before its findings, "
+                        "which can be its provider refusing it: no round used, and Herdr doesn't start it again on its own. "
+                        f"Ask the person with your question tool, saying what failed. {choices}")
             continue
         row["state"], row["why"] = "failed", "restarted"
         s.dirty = True
@@ -486,6 +497,8 @@ def collect(s, t, row, note=None):
         row["log"] = log
         s.dirty = True
     if words is None:
+        if error and why in ("no answer yet", "no log"):
+            why = "an error"   # review round 1: hc says it ended in an error before its log did: maybe a refusal
         if live and not error and why in ("no answer yet", "no log"):
             if not at_rest(k):
                 row.pop("quiet_since", None)

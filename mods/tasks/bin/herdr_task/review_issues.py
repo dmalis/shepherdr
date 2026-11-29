@@ -121,18 +121,23 @@ def write(s, t, wt, launch, clock=time.monotonic):
              "Part of issue asks for (its body and its comments), and that the planned description says what the change "
              "does and names its issues."]
     parts.append("## The planned pull request description\n\n"
-                 + (f"({whose})\n\n{cut(body, DESCRIPTION_MAX)}" if body else f"There is {whose}."))
+                 + (f"{whose[0].upper()}{whose[1:]}.\n\n{cut(body, DESCRIPTION_MAX)}" if body else f"There is {whose}."))
     if not repo:
         parts.append("## Issues\n\nThis repo has no GitHub remote, so Herdr read no issues.")
     elif not wanted:
         parts.append("## Issues\n\nThe brief and the planned description name none (no `Part of #n`, no `#n`).")
     else:
         end = clock() + BUDGET_S
+        # review round 1: each issue gets its own share of the room left, so a long one never pushes a later one out
+        share = max(2000, (TOTAL_MAX - len("\n\n".join(parts))) // len(wanted) - 2)
         for n, part in wanted:
             left = end - clock()
             d, why = fetch(repo, n, min(GH_S, max(1, int(left)))) if left >= 1 else (None, "Herdr's time for reading GitHub ran out")
-            parts.append(issue_text(n, part, d, why))
-    text = cut("\n\n".join(parts), TOTAL_MAX) + "\n"
+            text = issue_text(n, part, d, why)
+            if len(text) > share:
+                text = text[:share].rstrip() + f"\n(cut here: the rest of #{n} is longer than this file has room for)"
+            parts.append(text)
+    text = "\n\n".join(parts) + "\n"
     path = os.path.join(tmp, f"review-{launch}-issues.md")
     try:
         with open(path, "w") as f:

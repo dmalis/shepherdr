@@ -2328,6 +2328,40 @@ class DoneWorktreesGo(unittest.TestCase):
     def test_an_auto_merge_while_its_agent_asks_keeps_the_folder(self):
         self.assertTrue(self.auto_merge("blocked"))
 
+    def test_a_reviewer_that_outlived_its_worker_ends_with_the_task_never_mid_turn(self):
+        """dmalis/shepherdr#544 (review round 1): a reviewer Herdr started outlives its worker; once the task is Done it
+        ends as an agent does: left alone while at work on its turn, its worktree and temp folder kept till it has."""
+        from unittest import mock
+        import herdr_task.agents as agents
+        rv = {"address": "t7", "state": "live", "agent": "codex", "status": "working", "parent": "t1",
+              "labels": {"herdr.role": "reviewer"}}
+        orphans = [rv]
+        for mod in (agents, self.github):   # one of the task's helpers, as hc ls shows it
+            p = mock.patch.object(mod, "orphans" if mod is agents else "live_helpers", lambda key: list(orphans), create=True)
+            p.start()
+            self.addCleanup(p.stop)
+        real_end = self.end
+
+        def end(verb, k):
+            if k in orphans:
+                orphans.remove(k)
+            return real_end(verb, k)
+        p = mock.patch.object(self.tick, "quiet_hc", end)
+        p.start()
+        self.addCleanup(p.stop)
+        self.task["review_launches"] = [{"id": "rv-1", "address": "t7", "state": "running"}]
+        self.github.finish(self.store, self.task)
+        self.later(self.tick.DONE_GRACE_MS + 1000)
+        self.pass_()
+        self.pass_()
+        self.assertEqual(orphans, [rv], "mid-turn: left running")
+        self.assertTrue(os.path.isdir(self.task["worktree"]), "kept while it reads it")
+        rv["status"] = "idle"
+        self.pass_()
+        self.assertEqual(orphans, [], "at rest: ended")
+        self.pass_()
+        self.assertFalse(os.path.isdir(self.task["worktree"]))
+
     def test_an_auto_merge_with_its_agent_idle_still_removes_the_folder(self):
         self.assertFalse(self.auto_merge("idle"))                # as before: nothing mid-turn, gone at once
 
@@ -16741,17 +16775,23 @@ class WorkersNeverStallWait(unittest.TestCase):
                                  "labels": {"herdr.task": "f#1", "herdr.role": "reviewer"}},
                  "sd-2-review": {"address": "t32", "state": "live", "parent": "t21",
                                  "labels": {"herdr.task": "f#2", "herdr.role": "reviewer"}},
-                 "sd-1-shell": {"address": "t33", "state": "live", "parent": "t20", "labels": {"herdr.task": "f#1"}}}
+                 "sd-1-shell": {"address": "t33", "state": "live", "parent": "t20", "labels": {"herdr.task": "f#1"}},
+                 # review round 1: a plain shell its own child, and a parentless reviewer of another task
+                 "my-shell": {"address": "t34", "state": "live", "parent": "t26", "labels": {}},
+                 "sd-3-review": {"address": "t35", "state": "live", "labels": {"herdr.task": "f#3", "herdr.role": "reviewer"}},
+                 "sd-1-helper": {"address": "t36", "state": "live", "parent": "t26", "labels": {}}}   # its own, as before
         waited = []
         with unittest.mock.patch.object(self.hw, "hc", lambda *a: dict(terms[a[1]]) if a[0] == "get" and a[1] in terms else None), \
                 unittest.mock.patch.object(self.hw, "wait_for", lambda name, timeout: waited.append(name) or {}), \
                 unittest.mock.patch.dict(os.environ, {"HC_TERMINAL_ID": "t26"}):
-            for name in ("sd-1-design", "sd-1-review"):
+            for name in ("sd-1-design", "sd-1-review", "sd-1-helper"):
                 self.hw.cmd_wait_for(argparse.Namespace(name=name, timeout=5))
-            for name in ("sd-2-review", "sd-1-shell"):
-                with self.assertRaises(Fail):
+            for name, why in (("sd-2-review", "another task's"), ("sd-1-shell", "no reviewer or helper"),
+                              ("my-shell", "no reviewer or helper"), ("sd-3-review", "another task's")):
+                with self.assertRaises(Fail) as e:
                     self.hw.cmd_wait_for(argparse.Namespace(name=name, timeout=5))
-        self.assertEqual(waited, ["sd-1-design", "sd-1-review"])
+                self.assertIn(why, str(e.exception), name)
+        self.assertEqual(waited, ["sd-1-design", "sd-1-review", "sd-1-helper"])
 
     def test_hc_says_what_it_relies_on(self):
         """The seam: hc wait's own help says a terminal started with no launch task ends on idle (what wait-for works

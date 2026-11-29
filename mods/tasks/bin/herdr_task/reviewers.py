@@ -135,9 +135,12 @@ def message(k, why, words, ended, screen=None):
     if (k.get("labels") or {}).get("herdr.review"):
         # dmalis/shepherdr#4: Herdr started it (review_records.py): the same command starts it once more, never by hand
         # and never on the other CLI
-        task = name[:-len("-review")].upper() if name.endswith("-review") else "<your task>"  # its name: <ref>-review
+        design = name.endswith("-review-design")   # feedback c9ffcc8272: a design round's, started again as one
+        base = name[:-len("-design")] if design else name
+        task = base[:-len("-review")].upper() if base.endswith("-review") else "<your task>"  # its name: <ref>-review
         from .launch import own_path
-        parts.append(f"Run `{own_path()} reviewed {task}` (with your --folder) to start it once more; if that one fails "
+        again = f"{own_path()} reviewed {task}" + (" --design <your design file>" if design else "")
+        parts.append(f"Run `{again}` (with your --folder) to start it once more; if that one fails "
                      "too, ask the person with your question tool, saying what failed.")
         return " ".join(parts)
     if why == "error":

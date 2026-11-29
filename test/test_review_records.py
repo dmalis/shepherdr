@@ -547,7 +547,7 @@ class IssuesRestartsRefusalsAndDesign(unittest.TestCase):
         path = os.path.join(self.task["tmp"], f"review-{row['id']}-issues.md")
         with open(path) as f:
             got = f.read()
-        for w in ("## The planned pull request description", "(your worker's own (--pr-body))", "Says fixed on retry.",
+        for w in ("## The planned pull request description", "Your worker's own (--pr-body).", "Says fixed on retry.",
                   "## #7 (Part of): Login says broken", "State: open · https://x/7", "Retry must say fixed too.",
                   "pat, 2026-11-28:\nAnd the error page.", "## #12 (named in the brief): Old login bug", "(no body)"):
             self.assertIn(w, got)
@@ -570,6 +570,21 @@ class IssuesRestartsRefusalsAndDesign(unittest.TestCase):
             got = f.read()
         self.assertIn("## #5 (Part of)\n\nHerdr couldn't read it: GraphQL: Could not resolve to an issue.", got)
         self.assertIn("There is none yet: ready writes it", got)
+
+    def test_every_issue_keeps_its_share_of_the_file(self):
+        """Review round 1: a long description and two issues at their limits cut the third one out whole."""
+        from herdr_task import review_issues
+        long = {"title": "Long", "state": "OPEN", "body": "b" * review_issues.BODY_MAX,
+                "comments": [{"author": {"login": "p"}, "body": "c" * review_issues.COMMENT_MAX}] * review_issues.COMMENTS}
+        self.task["prompt"] = "Part of #1\nPart of #2\nPart of #3"
+        self.gh({1: dict(long, number=1), 2: dict(long, number=2), 3: dict(long, number=3, title="The third")})
+        self.task["pr_body"] = "d" * review_issues.DESCRIPTION_MAX
+        path, words = review_issues.write(self.store, self.task, self.wt, "rv-x")
+        with open(path) as f:
+            got = f.read()
+        self.assertLessEqual(len(got), review_issues.TOTAL_MAX + 500)
+        self.assertIn("## #3 (Part of): The third", got)
+        self.assertEqual(got.count("(cut here: the rest of #"), 3)
 
     def test_no_temp_folder_is_no_file_and_no_words(self):
         from herdr_task import review_issues
@@ -622,6 +637,38 @@ class IssuesRestartsRefusalsAndDesign(unittest.TestCase):
         self.assertIn(f"on commit {a[:7]} (round 1 of 2", text, "the same round, none counted")
         self.assertEqual(commands.rounds_used(self.task), 0)
 
+    def test_a_refusal_stays_one_across_a_restart(self):
+        """Review round 1: a finished reviewer whose log said an error was marked "restarted", and a plain reviewed
+        started another; one whose terminal said error before any log became "no log", never refused."""
+        from herdr_task.base import Fail
+        self.commit("fixed")
+        self.reviewed()
+        row = self.launch()
+        self.answer(row, None, end="error")
+        self.hc.terms[row["address"]]["state"] = "finished"
+        said = review_records.still_running_words(self.store, self.task)
+        self.assertIn("ended in an error before its findings, which can be its provider refusing it", said)
+        self.assertIn("--without", said)
+        self.assertEqual((row["state"], row["why"], row["refused"]), ("failed", "an error", True))
+        with self.assertRaises(Fail):
+            self.reviewed()
+        self.assertEqual(len([c for c in self.hc.calls if c[:2] == ["hc", "run"]]), 1, "never started again")
+
+    def test_an_error_hc_saw_before_any_log_is_a_refusal(self):
+        self.commit("fixed")
+        self.reviewed()
+        row = self.launch()
+        self.hc.terms[row["address"]].update(turn=1, status={"state": "error"})   # no log written
+        v, text = self.reviewed()
+        self.assertTrue(v.get("refused"))
+        self.assertEqual((row["why"], row["refused"]), ("an error", True))
+        # across a restart too: its terminal ended, hc's error status kept
+        self.task["review_launches"].append(dict(row, id="rv-2", state="running", address="t20"))
+        self.hc.terms["t20"] = {"address": "t20", "state": "finished", "turn": 1, "status": {"state": "error"}}
+        said = review_records.still_running_words(self.store, self.task)
+        self.assertIn("ended in an error", said)
+        self.assertEqual(self.task["review_launches"][-1]["why"], "an error")
+
     def test_no_launch_running_says_nothing(self):
         self.assertEqual(review_records.still_running_words(self.store, self.task), "")
 
@@ -669,6 +716,35 @@ class IssuesRestartsRefusalsAndDesign(unittest.TestCase):
         # a reviewer's own must-fix on the final commit still refuses it
         self.task["reviews"] = [{"head": a, "verdict": "must_fix", "text": "Verdict: must fix", "at": 1, "launch": "rv-1"}]
         self.assertIn("must be fixed", self.refused())
+
+    def test_an_open_pull_request_gets_the_no_review_line(self):
+        """Review round 1: ready's --pr-body edit of an open pull request sent the body without its no-review line, and a
+        body already on file got no edit at all."""
+        from herdr_task import github
+        a, *_ = self.refuse()
+        self.reviewed(without="Ready without review")
+        self.task["pr"] = {"number": 4, "repo": "o/r"}
+        self.task["pr_body"], self.task["pr_body_new"] = "My own words.\n\nPart of #7", True
+        sent, shown = [], {"body": "My own words.\n\nPart of #7"}
+
+        def gh(*args, cwd=None):
+            if args[:2] == ("pr", "view"):
+                return True, shown["body"], ""
+            if args[:2] == ("pr", "edit"):
+                sent.append(args[args.index("--body") + 1])
+                shown["body"] = sent[-1]
+            return True, "", ""
+        with mock.patch.object(github, "gh", gh), mock.patch("herdr_task.merge_guard.edited", lambda t: None):
+            github.pr_describe(self.store, self.task, "Says fixed")
+            self.assertIn("No review ran", sent[-1])
+            self.assertTrue(sent[-1].startswith("My own words.\n\nPart of #7"))
+            sent.clear()
+            shown["body"] = "My own words, edited on GitHub."   # a body on file, no new one given
+            github.pr_describe(self.store, self.task, "Says fixed")
+            self.assertEqual(len(sent), 1)
+            self.assertTrue(sent[0].startswith("My own words, edited on GitHub.\n\nNo review ran"))
+            github.pr_describe(self.store, self.task, "Says fixed")
+            self.assertEqual(len(sent), 1, "once")
 
     def test_no_hand_in_without_a_refused_reviewer(self):
         from herdr_task.base import Fail
