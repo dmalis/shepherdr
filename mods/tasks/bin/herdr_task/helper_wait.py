@@ -56,7 +56,18 @@ def at_startup(res):
     if (res or {}).get("status") != "idle" or (res or {}).get("turn") or res.get("exit_code") is not None or res.get("signal"):
         return False
     t = hc("get", res.get("terminal") or "")
-    return t is None or (t.get("state") == "live" and not t.get("turn"))
+    if t and t.get("state") not in (None, "live"):
+        # it ended since: the newer state is the answer (gone), never that idle at turn 0 (done)
+        res.update({"state": t["state"], **{k: t[k] for k in ("exit_code", "signal") if t.get(k) is not None}})
+        return False
+    return t is None or not t.get("turn")
+
+
+def blocked(res):
+    """It stopped mid-turn on something it waits on (a prompt, its own menu: the person's to answer), still running:
+    it goes on once answered, so the wait goes on too (#562), until its turn ends or the time is up."""
+    return res.get("status") == "blocked" and res.get("exit_code") is None and not res.get("signal") \
+        and res.get("reason") != "exit"
 
 
 def checked_in(res):
@@ -100,6 +111,9 @@ def wait_for(name, timeout, clock=time.monotonic, sleep=time.sleep):
         elif at_startup(res):
             seen += 1
             still = {"still_startup": True}
+        elif blocked(res) and not on_menu(name, res):
+            # a prompt goes on once the person answers it, so the wait goes on too; its own menu is told at once (#495)
+            still = {"still_blocked": True}
         elif checked_in(res):
             # hc's own wait ended before ours (a check-in): still working, so wait on until the time is up
             still = {"still_working": True}
@@ -120,14 +134,14 @@ def gone(res):
 
 
 def why(got, menu=None):
-    """Why the wait returned, a WHY key: done (its turn ended), timeout (the time ran out, it still at work or
-    starting), gone (it exited or was ended), stopped (it stopped mid-turn: blocked on a prompt, an error it reported,
-    its own menu: someone must look)."""
+    """Why the wait returned, a WHY key: done (its turn ended, on its own menu too), timeout (the time ran out, it
+    still at work, starting, or waiting on a prompt), gone (it exited or was ended), stopped (it stopped mid-turn: on
+    its own menu, the person's to answer, an error it reported, a word wait-for doesn't know)."""
     if gone(got):
         return "gone"
     if menu and (got.get("status") not in ("idle", "done") or got.get("still_working")):
         return "stopped"
-    if got.get("still_working") or got.get("still_startup") or got.get("reason") == "timeout":
+    if got.get("still_working") or got.get("still_startup") or got.get("still_blocked") or got.get("reason") == "timeout":
         return "timeout"
     return "done" if got.get("status") in ("idle", "done") else "stopped"
 
@@ -139,15 +153,17 @@ def line(name, got, timeout, secs):
     if w == "done":
         said = f"done: {name}'s turn ended (turn {n}) {after}. Its answer is in its terminal (`hc read {name} --lines 400`)."
     elif w == "timeout":
-        doing = "is still starting (turn 0)" if got.get("still_startup") else "is still working"
+        doing = ("is still starting (turn 0)" if got.get("still_startup") else
+                 f"still waits on something mid-turn (`hc read {name}` shows it; a prompt or menu there is the person's "
+                 "to answer)" if got.get("still_blocked") else "is still working")
         said = f"timeout: the {timeout} s ran out and {name} {doing}. Nothing ended: wait for it again."
     elif w == "gone":
         how = (f"exit code {got['exit_code']}" if got.get("exit_code") is not None else
                f"signal {got['signal']}" if got.get("signal") else got.get("state") or "it ended")
         said = f"gone: {name} has ended ({how}) {after}: no answer will come from it now."
     else:
-        said = (f"stopped: {name} stopped mid-turn {after}, saying \"{got.get('status') or 'nothing'}\": it waits on "
-                f"something (`hc read {name}` shows what; a prompt or menu there is the person's to answer).")
+        said = (f"stopped: {name} stopped mid-turn {after}, saying \"{got.get('status') or 'nothing'}\": `hc read {name}` "
+                "shows why.")
     if got.get("menu"):
         said += " Now it waits on its own menu, the person's to answer: read the note."
     k = len(got.get("messages") or [])
@@ -240,17 +256,6 @@ def mine(me, name, t):
 
 
 def cmd_wait_for(args):
-    me, t = os.environ.get("HC_TERMINAL_ID"), hc("get", args.name) if args.name else None
-    if me and t:
-        why = mine(me, args.name, t)
-        if why:
-            raise Fail(why)
-    elif ((t or {}).get("labels") or {}).get("herdr.task"):
-        # final check: with no terminal of its own the caller has no task, so none of a task's helpers is its
-        raise Fail(f"{args.name} is a task's reviewer or helper: wait for it from that task's own terminal.")
-    elif not HELPER.fullmatch(args.name or ""):
-        raise Fail("wait-for is for a reviewer or helper your task started (<your task's key, lower case>-review or "
-                   "-helper, or any other its task's labels say).")
     timeout, start = max(1, int(args.timeout)), time.monotonic()
 
     def ended(signum, _frame):
@@ -259,8 +264,20 @@ def cmd_wait_for(args):
     def stops(handler):
         for s in STOPS:
             signal.signal(getattr(signal, s), handler)
-    stops(ended)
+    before = {s: signal.getsignal(getattr(signal, s)) for s in STOPS}
+    stops(ended)   # from its first hc call on: a stop during the lookup says so too (#562)
     try:
+        me, t = os.environ.get("HC_TERMINAL_ID"), hc("get", args.name) if args.name else None
+        if me and t:
+            why = mine(me, args.name, t)
+            if why:
+                raise Fail(why)
+        elif ((t or {}).get("labels") or {}).get("herdr.task"):
+            # final check: with no terminal of its own the caller has no task, so none of a task's helpers is its
+            raise Fail(f"{args.name} is a task's reviewer or helper: wait for it from that task's own terminal.")
+        elif not HELPER.fullmatch(args.name or ""):
+            raise Fail("wait-for is for a reviewer or helper your task started (<your task's key, lower case>-review or "
+                       "-helper, or any other its task's labels say).")
         # #562: a run in the background shows this, never an empty output that reads as "it returned"
         say(f"wait-for: waiting until {args.name}'s turn ends, at most {timeout} s. This is not its answer: wait-for says "
             "why when it returns.")
@@ -275,3 +292,7 @@ def cmd_wait_for(args):
             f"before {args.name}'s turn ended: it may still be working, so wait for it again (in the foreground, with "
             f"a time limit past {timeout} s).")
         return 128 + e.signum
+    finally:
+        for s, handler in before.items():   # every line is out: a stop now ends it as it would have
+            if handler is not None:
+                signal.signal(getattr(signal, s), handler)

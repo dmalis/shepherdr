@@ -452,16 +452,20 @@ def main():
     # dmalis/shepherdr#562: it never returns in silence; helper_wait.WHY holds these codes
     c.formatter_class = argparse.RawDescriptionHelpFormatter
     c.epilog = ("It prints hc's last answer as JSON (its \"why\" says why), and on stderr a line as it starts and one plain\n"
-                "line saying why it returned. A message to you never ends it: it arrives once the wait returns.\n\n"
+                "line saying why it returned. A message to you never ends it: it arrives once the wait returns. A prompt\n"
+                "it waits on doesn't end it either: it goes on once the person answers. Its own menu (a rate-limit\n"
+                "switch) does, at once: the person must hear of it. A read of its screen for that menu may take up\n"
+                "to 10 s past the time.\n\n"
                 "Exit codes:\n"
                 "  0    done: its turn ended (read its answer)\n"
-                "  3    timeout: the time ran out while it still works or starts (wait again)\n"
+                "  3    timeout: the time ran out while it still works, starts or waits on a prompt (wait again)\n"
                 "  4    gone: it exited or was ended\n"
-                "  5    stopped: it stopped mid-turn on something (a prompt, an error, its own menu): `hc read` it\n"
+                "  5    stopped: it stopped mid-turn on its own menu or an error it reported: `hc read` it\n"
                 "  1    refused (not your reviewer or helper, hc failed)\n"
-                "  129  wait-for itself was ended from outside before the turn ended: 130 Ctrl-C, 143 its\n"
-                "  130  caller's time limit (terminated), 129 a hangup. Wait again, in the foreground, with\n"
-                "  143  a time limit past --timeout")
+                "  130  wait-for itself was ended by Ctrl-C (SIGINT) before the turn ended\n"
+                "  143  wait-for itself was ended by its caller (SIGTERM, a time limit) before the turn ended\n"
+                "  129  wait-for itself was ended by a hangup (SIGHUP) before the turn ended\n"
+                "  On 129, 130 or 143, wait again in the foreground, with a time limit past --timeout.")
     cmd("review-more", cmd_review_more, "the Assistant gives a task one more review round, once all are used (never its own agent)")
     c = cmd("status", cmd_status, "a task's agent says what it's doing now, at the start, each natural step and at least every 5 minutes: status 4 \"Fixing the two failing tests\" --done 40 --left 5m")
     c.add_argument("text", help=f"what it is doing, at most {ROW_MAX} characters to show uncut on a phone, a few plain words "

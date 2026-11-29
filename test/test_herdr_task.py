@@ -16822,8 +16822,8 @@ class WorkersNeverStallWait(unittest.TestCase):
     def test_a_turn_that_ended_an_exit_or_a_finished_terminal_returns_at_once(self):
         for res, terminal in (({"status": "idle", "turn": 3, "terminal": "t2"}, {"state": "live", "turn": 3}),
                               ({"status": "idle", "turn": 0, "terminal": "t2", "exit_code": 1}, {"state": "finished", "turn": 0}),
-                              ({"status": "idle", "turn": 0, "terminal": "t2"}, {"state": "finished", "turn": 0}),
-                              ({"status": "blocked", "turn": 0, "terminal": "t2"}, {"state": "live", "turn": 0})):
+                              ({"status": "idle", "turn": 0, "terminal": "t2"}, {"state": "finished", "turn": 0})):
+            # a block on a prompt waits on since #562 (WaitForSaysWhy); one on its own menu still returns at once
             self.calls, self.answers, self.terminal = [], [dict(res)], terminal
             out = self.wait()
             self.assertEqual(out["startup"], 0, res)
@@ -16937,6 +16937,8 @@ with open(os.path.join(d, "calls.log"), "a") as f:
     f.write(json.dumps(sys.argv[1:]) + "\n")
 a = [x for x in sys.argv[1:] if x != "--json"]
 if a[:1] == ["get"]:
+    if os.path.exists(os.path.join(d, "get.slow")):
+        time.sleep(60)
     print(json.dumps({"address": "t2", "name": a[1], "state": "live", "turn": 0}))
 elif a[:1] == ["wait"]:
     with open(os.path.join(d, "wait.json")) as f:
@@ -16970,7 +16972,7 @@ class WaitForSaysWhy(unittest.TestCase):
             ([self.done()], None, 600, "done", 0),
             ([self.done(status="done")], None, 600, "done", 0),
             ([self.done()], menu, 600, "done", 0),  # its turn ended on its menu: its findings may be there
-            ([{**self.done(), "status": "blocked", "turn": 0}], None, 600, "stopped", 5),
+            ([{**self.done(), "status": "blocked", "turn": 0} for _ in range(20)], None, 10, "timeout", 3),  # a prompt
             ([{**self.done(), "status": "error"}], None, 600, "stopped", 5),
             ([{**self.done(), "status": "blocked", "turn": 0}], menu, 600, "stopped", 5),
             ([{**self.done(), "reason": "exit", "exit_code": 1, "status": None}], None, 600, "gone", 4),
@@ -16985,6 +16987,28 @@ class WaitForSaysWhy(unittest.TestCase):
                 said = self.hw.line("sd-1-review", out, timeout, 9)
                 self.assertTrue(said.startswith(f"wait-for: {why}: "), said)
                 self.assertNotIn("\n", said)
+
+    def test_a_prompt_mid_turn_waits_on_until_its_turn_ends(self):
+        # review round 1: blocked on a prompt (no menu of its own) returned "stopped" at 0 s of 600; once the person
+        # answers, its turn goes on, so the wait does too, and its end is the answer
+        blocked = {**self.done(), "status": "blocked", "turn": 0}
+        self.answers = [dict(blocked), dict(blocked), self.done()]
+        out = self.wait()
+        self.assertEqual((len([c for c in self.calls if c[0] == "wait"]), out["turn"], out.get("why")), (3, 1, "done"))
+        # still blocked when the time is up: a timeout that says it waits on something
+        self.calls, self.answers = [], [dict(blocked) for _ in range(20)]
+        out = self.wait(10)
+        self.assertGreaterEqual(self.t[0], 10)
+        self.assertEqual((out.get("why"), out.get("still_blocked")), ("timeout", True))
+        self.assertIn("still waits on something mid-turn", self.hw.line("sd-1-review", out, 10, 10))
+
+    def test_an_exit_at_its_startup_is_gone_never_done(self):
+        # review round 1: an idle at turn 0 and then hc get saying it finished (exit code 7) passed for a turn that
+        # ended (exit 0); the newer state is the answer
+        self.answers, self.terminal = [self.idle0()], {"state": "finished", "turn": 0, "exit_code": 7}
+        out = self.wait()
+        self.assertEqual((out.get("why"), self.hw.WHY[out["why"]], out.get("exit_code")), ("gone", 4, 7))
+        self.assertIn("has ended (exit code 7)", self.hw.line("sd-1-review", out, 600, 1))
 
     def test_a_failed_get_at_its_startup_idle_waits_on(self):
         # an idle at turn 0 whose terminal hc couldn't show passed for a turn that ended: wait-for returned at once
@@ -17038,13 +17062,15 @@ class WaitForSaysWhy(unittest.TestCase):
 
     # ---- the real CLI, a fake hc ---------------------------------------------------------------
 
-    def cli(self, answer):
+    def cli(self, answer, slow_get=False):
         import shutil
-        tmp = tempfile.mkdtemp()
+        tmp = self.cli_dir = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, tmp, True)
         with open(os.path.join(tmp, "hc"), "w") as f:
             f.write(WAIT_HC)
         os.chmod(os.path.join(tmp, "hc"), 0o755)
+        if slow_get:
+            open(os.path.join(tmp, "get.slow"), "w").close()
         with open(os.path.join(tmp, "wait.json"), "w") as f:
             json.dump(answer, f)
         env = {"HOME": os.environ["HOME"], "PATH": f"{tmp}:/usr/bin:/bin", "HC_SESSION": "wfsw-t", "SHEPHERDR_SESSION": "wfsw-t",
@@ -17057,7 +17083,7 @@ class WaitForSaysWhy(unittest.TestCase):
     def test_every_return_says_why(self):
         for answer, why, code in ((self.done(), "done", 0),
                                   ({**self.done(), "reason": "exit", "exit_code": 2, "status": None}, "gone", 4),
-                                  ({**self.done(), "status": "blocked"}, "stopped", 5)):
+                                  ({**self.done(), "status": "error"}, "stopped", 5)):
             with self.subTest(why):
                 p = self.cli(answer)
                 out, err = p.communicate(timeout=60)
@@ -17085,6 +17111,22 @@ class WaitForSaysWhy(unittest.TestCase):
                 self.assertEqual(out, "")
                 self.assertIn(f"wait-for: ended from outside ({sig.name})", err)
                 self.assertIn("before sd-1-review's turn ended: it may still be working, so wait for it again", err)
+
+    def test_a_stop_during_its_lookup_says_so(self):
+        # review round 1: SIGTERM while its first `hc get` (the ownership check) still ran: it died with no output
+        import signal
+        p = self.cli({"sleep": 60}, slow_get=True)
+        log = os.path.join(self.cli_dir, "calls.log")
+        for _ in range(300):   # until the fake hc's get has started
+            if os.path.exists(log) and '"get"' in open(log).read():
+                break
+            time.sleep(0.05)
+        time.sleep(0.2)
+        p.send_signal(signal.SIGTERM)
+        out, err = p.communicate(timeout=30)
+        self.assertEqual(p.returncode, 128 + signal.SIGTERM, err)
+        self.assertEqual(out, "")
+        self.assertIn("wait-for: ended from outside (SIGTERM)", err)
 
 
 class AgentOnItsMenu(unittest.TestCase):
