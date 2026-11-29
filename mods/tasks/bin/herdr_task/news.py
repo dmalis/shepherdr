@@ -731,15 +731,16 @@ def held_messages():
         os.replace(tmp, HELD)
 
 
-def hold(address, text, how="send", task=None, keep_ms=None):
+def hold(address, text, how="send", task=None, keep_ms=None, mark=None):
     """Keeps a message for an agent the person is writing to, or one waiting on a question (a Mark up note, #1213);
     held_pass sends it once they've stopped, or it's answered. how: "send" (a plain hc send, as an agent's message)
     or "news" (news_send). task: the task whose agent it is for (its key), when that agent has stopped: kept for the
     agent that restarts the task (take_kept), however long that takes (TASK_KEEP_MS). keep_ms: kept this long instead
-    of NEWS_KEEP_MS (restart.sh's handoff to an agent on its own menu, which waits on the person: `_hold <t> --long`)."""
+    of NEWS_KEEP_MS (restart.sh's handoff to an agent on its own menu, which waits on the person: `_hold <t> --long`).
+    mark: what the page that sent it asks after it by (held_marks, dmalis/shepherdr#535)."""
     with held_messages() as held:
         held.setdefault(address, []).append({"text": text, "how": how, "at": now(), **({"task": task} if task else {}),
-                                             **({"keep": keep_ms} if keep_ms else {})})
+                                             **({"keep": keep_ms} if keep_ms else {}), **({"mark": mark} if mark else {})})
 
 
 def held_keep_ms(x):
@@ -793,6 +794,8 @@ def take_kept(key, addresses=()):
                 held.pop(addr)
     if not out:
         return None
+    from .held_marks import delivered
+    delivered(out)
     out.sort(key=lambda x: x.get("at") or 0)
     return KEPT_INTRO + "\n\n" + "\n\n".join(x["text"] for x in out)
 
@@ -855,6 +858,8 @@ def held_pass(report, only=None):
                 text = "\n\n".join(x["text"] for x in batch)
                 ok = news_send(addr, text, check=False) if how == "news" else plain_send(addr, text)
                 if ok:
+                    from .held_marks import delivered
+                    delivered(batch)
                     items[:] = [x for x in items if x not in batch]
                     report.setdefault("held", []).append({"to": addr, "messages": len(batch)})
             if not items:
@@ -864,8 +869,10 @@ def held_pass(report, only=None):
     for k, items in restart:
         new = restart_assistant(k, "\n\n".join(x["text"] for x in items))
         if new:
+            from .held_marks import delivered
+            delivered(items)
             with held_messages() as held:
-                left = [x for x in held.get(k["address"], []) if x not in items]
+                left =[x for x in held.get(k["address"], []) if x not in items]
                 if left:
                     held[k["address"]] = left
                 else:

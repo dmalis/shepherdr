@@ -37,9 +37,10 @@ sep=$(printf '\\037'); line=""; for a in "$@"; do line="$line$a$sep"; done; prin
 [ "$1" = "--on" ] && shift 2
 case "$1" in
   list) echo '{"artifacts": [{"id": "plan-1a2b", "title": "Plan", "version": 2, "folder": "/srv/shop", "at": 2, "files": ["index.html"], "proof": false, "pinned": true, "thumb": true, "versions": [{"v": 1, "at": 1, "thumb": true}, {"v": 2, "at": 2, "thumb": true}]}]}';;
-  note|say) case "$*" in *held*) echo '{"to": "t9", "why": "made it", "version": 2, "held": true, "said": "It waits."}';; *gone*) echo '{"error": "The agent that made this page has ended, and its space has no chat running."}'; exit 1;; *) echo '{"to": "t9", "why": "made it", "version": 2}';; esac;;
+  note|say) case "$*" in *held*) echo '{"to": "t9", "why": "made it", "version": 2, "held": true, "said": "It waits.", "mark": "ab12cd34ef56ab78"}';; *gone*) echo '{"error": "The agent that made this page has ended, and its space has no chat running."}'; exit 1;; *) echo '{"to": "t9", "why": "made it", "version": 2}';; esac;;
   restore) case "$*" in *"--version 9"*) echo '{"error": "v9 of plan-1a2b isn'"'"'t kept."}'; exit 1;; *) echo '{"id": "plan-1a2b", "version": 3}';; esac;;
   rm) echo '{"removed": "plan-1a2b"}';;
+  held) echo '{"marks": {"ab12cd34ef56ab78": "sent", "cd34ef56ab78ab12": "held", "ef56ab78ab12cd34": "lost"}}';;
   *) echo '{"id": "plan-1a2b"}';;
 esac
 `, { mode: 0o755 });
@@ -226,7 +227,19 @@ test("a note with its pin and an answer from the page go to the agent that keeps
   expect(await artifactAction({ type: "artifact-say", artifact: "plan-1a2b", v: 2, text: "Ship it" })).toEqual({ ok: true, to: "t9" });
   expect(lastAsked()).toEqual(["say", "--json", "--text=Ship it", "--version", "2", "--", "plan-1a2b"]);
   // its agent waits on a question: kept for it, and the app can say so
-  expect(await artifactAction({ type: "artifact-say", artifact: "plan-1a2b", v: 2, text: "held" })).toEqual({ ok: true, to: "t9", held: true, said: "It waits." });
+  expect(await artifactAction({ type: "artifact-say", artifact: "plan-1a2b", v: 2, text: "held" })).toEqual({ ok: true, to: "t9", held: true, said: "It waits.", mark: "ab12cd34ef56ab78" });
+});
+
+// dmalis/shepherdr#535: the page asks after its held answers by their marks, where the artifact is kept
+test("a page asks where its held answers are now, there", async () => {
+  expect(await artifactAction({ type: "artifact-held", artifact: "plan-1a2b", marks: ["ab12cd34ef56ab78", "cd34ef56ab78ab12", "ef56ab78ab12cd34", "../x", 7] }))
+    .toEqual({ ok: true, marks: { ab12cd34ef56ab78: "sent", cd34ef56ab78ab12: "held", ef56ab78ab12cd34: "lost" } });
+  expect(lastAsked()).toEqual(["held", "--json", "--", "ab12cd34ef56ab78", "cd34ef56ab78ab12", "ef56ab78ab12cd34"]);
+  await artifactAction({ type: "artifact-held", artifact: "far-9f9f", machine: "vm-2", marks: ["ab12cd34ef56ab78"] });
+  expect(lastAsked()).toEqual(["--on", "vm-2", "held", "--json", "--", "ab12cd34ef56ab78"]);
+  const n = asked().length;
+  expect(await artifactAction({ type: "artifact-held", artifact: "plan-1a2b", marks: [] })).toEqual({ ok: true, marks: {} });
+  expect(asked().length).toBe(n);
 });
 
 test("an action that fails says why in plain words; one on another machine goes there", async () => {

@@ -10898,6 +10898,67 @@ class HeldWhileOnAQuestion(unittest.TestCase):
             self.assertEqual([x["text"] for x in json.load(f)["t7"]], ["a note"])
 
 
+class HeldAnswerMarks(unittest.TestCase):
+    """dmalis/shepherdr#535: an artifact page's answer held for its agent carries a mark, and the page asks after it:
+    held while it waits, sent once it went (held_pass, or the first message of the agent that restarts its task), lost
+    once it was dropped. A throwaway store; hc is never run."""
+
+    def setUp(self):
+        import shutil
+        from unittest import mock
+        sys.path.insert(0, BIN)
+        import herdr_task.news as news
+        import herdr_task.held_marks as marks
+        self.news, self.marks = news, marks
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.state = {"state": "live", "status": {"app": "claude", "state": "blocked"}, "labels": {}}
+        self.sent = []
+        for obj, name, value in ((news, "HELD", os.path.join(self.tmp, "held.json")), (news, "STORE", self.tmp),
+                                 (marks, "SENT", os.path.join(self.tmp, "sent.json")), (marks, "STORE", self.tmp),
+                                 (news, "hc_json", lambda *a: self.state), (news, "typing", lambda *a, **k: None),
+                                 (news, "plain_send", lambda to, text: self.sent.append((to, text)) or True)):
+            p = mock.patch.object(obj, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_held_then_sent_once_its_agent_takes_it(self):
+        self.news.hold("t7", "Ship it", mark="ab12cd34ef56ab78")
+        self.news.hold("t7", "a plain note")
+        self.news.held_pass({})
+        self.assertEqual(self.marks.state(["ab12cd34ef56ab78", "0000000000000000"]), {"ab12cd34ef56ab78": "held", "0000000000000000": "lost"})
+        self.state["status"]["state"] = "idle"
+        self.news.held_pass({})
+        self.assertEqual(self.sent, [("t7", "Ship it\n\na plain note")])
+        self.assertEqual(self.marks.state(["ab12cd34ef56ab78"]), {"ab12cd34ef56ab78": "sent"})
+
+    def test_dropped_once_kept_too_long_or_its_agent_ended(self):
+        from unittest import mock
+        self.news.hold("t7", "Ship it", mark="ab12cd34ef56ab78")
+        self.news.hold("t8", "Later", mark="cd34ef56ab78ab12")
+        with mock.patch.object(self.news, "now", lambda: 10 ** 15):
+            self.news.held_pass({})
+        self.assertEqual(self.sent, [])
+        self.assertEqual(self.marks.state(["ab12cd34ef56ab78", "cd34ef56ab78ab12"]), {"ab12cd34ef56ab78": "lost", "cd34ef56ab78ab12": "lost"})
+
+    def test_a_stopped_tasks_next_agent_gets_it_in_its_first_message(self):
+        self.news.hold("t7", "Ship it", task="SHOP-2", mark="ab12cd34ef56ab78")
+        self.assertIn("Ship it", self.news.take_kept("SHOP-2"))
+        self.assertEqual(self.marks.state(["ab12cd34ef56ab78"]), {"ab12cd34ef56ab78": "sent"})
+
+    def test_the_cli_keeps_its_mark_and_says_where_it_is(self):
+        store = os.path.join(self.tmp, "store")
+        env = {**os.environ, "HERDR_TASK_STORE": store}
+        tool = os.path.join(BIN, "herdr-task")
+        r = subprocess.run([sys.executable, tool, "_hold", "t7", "--mark", "ab12cd34ef56ab78"], input="Ship it", env=env, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        with open(os.path.join(store, ".held.json")) as f:
+            self.assertEqual(json.load(f)["t7"][0]["mark"], "ab12cd34ef56ab78")
+        r = subprocess.run([sys.executable, tool, "_held-state", "ab12cd34ef56ab78", "cd34ef56ab78ab12"], env=env, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.loads(r.stdout), {"ab12cd34ef56ab78": "held", "cd34ef56ab78ab12": "lost"})
+
+
 class HeldForTheTrueReason(unittest.TestCase):
     """#12: a message to an Assistant with a question open (and nothing typed) was held as "the person is writing to
     it": the dialog's highlighted option (❯ 1. …) was read as its input line. It still waits, as hc send would answer

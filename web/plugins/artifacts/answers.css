@@ -1,0 +1,18 @@
+/* Your answers from an artifact's page, under it (answers-view.tsx): the chat's quiet Sent / Not sent line, one per
+   answer. Its word in its status colour with an icon (amber Held, red Not sent, green Sent), the rest muted; the
+   answer's own words on one line under it. Nothing moves: a line comes and goes as it is. */
+.ansl{display:grid;gap:4px;margin:0;padding:8px 0 0;list-style:none}
+.ans{display:flex;align-items:flex-start;gap:8px;min-width:0;color:var(--muted);font-size:14px;line-height:20px}
+.ani{flex:none;display:flex;height:20px;align-items:center}
+.ani svg{width:16px;height:16px}
+.ant{flex:1;min-width:0;overflow-wrap:anywhere}
+.ant>b{font-weight:600;color:var(--fg)}
+.anq{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.ans[data-tone="wait"] :is(.ani,.ant>b){color:var(--amber)}
+.ans[data-tone="bad"] :is(.ani,.ant>b){color:var(--red)}
+.ans[data-tone="ok"] .ani{color:var(--green)}
+.ana{flex:none;display:flex;gap:12px}
+.ana .lk{padding:0;border:0;background:none;font:inherit;line-height:20px}
+/* a finger's target: the row's height, as the chat's own Retry line on touch */
+.app.tap .ana .lk{min-height:var(--row);margin-block:calc((20px - var(--row)) / 2)}
+.ansl+.inp{margin-top:8px}

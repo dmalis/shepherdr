@@ -48,6 +48,8 @@ const days = () => Object.fromEntries(MODES.map((m) => [m, structuredClone(snaps
 const state = days()
 const chats: Record<string, Chat> = structuredClone(seed)
 let n = 1000
+/** the marks of the artifact answers held here, and when (action: artifact-say, artifact-held) */
+const heldAt = new Map<string, number>()
 /** the group a Remove group took, for its Undo */
 let gone: NonNullable<Snapshot['sections']>[number] | null = null
 const held = new Map<string, any>()
@@ -469,6 +471,15 @@ function action(a: Record<string, any>): unknown {
   if (a.type === 'artifact-delete') return each((snap) => { snap.artifacts = snap.artifacts.filter((x) => x.id !== a.artifact) }), { ok: true }
   if (a.type === 'artifact-pin') return each((snap) => { snap.artifacts = snap.artifacts.map((x) => (x.id === a.artifact ? { ...x, pinned: a.on } : x)) }), { ok: true }
   if (a.type === 'artifact-rename') return each((snap) => { snap.artifacts = snap.artifacts.map((x) => (x.id === a.artifact ? { ...x, title: a.name } : x)) }), { ok: true }
+  // an answer from an artifact's page or a Mark up note (web/plugins/artifacts/answers.ts): one that names "later" is
+  // held for its agent, and asked after once 2 s have passed it has gone; one that names "lunch" doesn't go through
+  if (a.type === 'artifact-say' || a.type === 'artifact-note') {
+    const t = String(a.text ?? a.note ?? '')
+    if (/lunch/i.test(t)) return { ok: false, error: "Couldn't reach mac-mini." }
+    if (/later/i.test(t)) { const mark = (Date.now().toString(16) + 'a0a0a0a0').slice(0, 16); heldAt.set(mark, Date.now()); return { ok: true, to: 't9', held: true, said: "its agent is waiting on a question, and this goes to it once that's answered.", mark } }
+    return { ok: true, to: 't9' }
+  }
+  if (a.type === 'artifact-held') return { ok: true, marks: Object.fromEntries((a.marks ?? []).map((m: string) => [m, heldAt.has(m) ? (Date.now() - heldAt.get(m)! > 2000 ? 'sent' : 'held') : 'lost'])) }
   if (a.type === 'react') { for (const c of Object.values(chats)) for (const m of c.messages) if (m.id === a.message && c.key === a.chat) { m.reactions = toggled(m.reactions ?? [], a.emoji); pushChat(c.key) } return { ok: true } }
   return { ok: true }
 }

@@ -1790,6 +1790,8 @@ export type Action =
   | { type: 'artifact-send'; place: string; artifact: string; v: number; text: string }
   | { type: 'artifact-note'; place: string; artifact: string; v: number; note: string; target?: string }
   | { type: 'artifact-say'; place: string; artifact: string; v: number; text: string }
+  /** where your held answers and notes on an artifact are now, by the marks their send gave (dmalis/shepherdr#535) */
+  | { type: 'artifact-held'; place: string; artifact: string; marks: string[] }
   | { type: 'artifact-delete'; place: string; artifact: string }
   /** Mark up's notes from the shared browser, sent together into the task's chat */
   | { type: 'browser-notes'; cid?: string; chat: string; url: string; title?: string; viewport?: { w: number; h: number }; notes: BrowserNote[] }
