@@ -293,6 +293,24 @@ test("a reply's suggest line rides on the reply, never shows, and a later reply 
   expect(c.items.filter((x) => x.kind === "agent").map((x) => x.suggests)).toEqual([["yes, merge it"], undefined]);
 });
 
+// dmalis/shepherdr#499: agents now suggest only when it saves the person a step, so most replies (a status update, a
+// report) end with no <hc suggest> line at all: each is an ordinary reply with its whole text and no suggests, and the
+// one asking something keeps its own.
+test("replies without any suggest line are ordinary replies with no suggestions", async () => {
+  const c = await read([
+    person,
+    reply("m1", [text("Tests pass; the fix is committed.")]),
+    reply("m2", [text("Started the review round.\n\nIt reads the diff against main.")]),
+    reply("m3", [text('Merge it now?\n<hc suggest="Merge the fix"/>')]),
+    reply("m4", [text("Merged.")]),
+  ]);
+  expect(said(c)).toEqual(["Tests pass; the fix is committed.", "Started the review round.\n\nIt reads the diff against main.",
+    "Merge it now?", "Merged."]);
+  const agents = c.items.filter((x) => x.kind === "agent");
+  expect(agents.map((x) => x.suggests)).toEqual([undefined, undefined, ["Merge the fix"], undefined]);
+  expect(agents.every((x) => !("suggests" in x) || x.suggests?.length)).toBe(true);
+});
+
 // The bubbles' bug: a reply with suggestions, then another Assistant's message or a news line answered with a no-reply.
 // The no-reply turn adds no agent words, so the reply stays the agent's newest words with its suggestions.
 test("a no-reply answer to another Assistant's message or a news line adds no words after the suggested reply", async () => {

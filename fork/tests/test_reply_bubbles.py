@@ -57,8 +57,11 @@ class Seams(unittest.TestCase):
             self.assertIn("Each at most 30 characters, a hard limit", src, name)
 
     def test_the_settings_line_says_it(self):
-        self.assertIn(SETTING, inspect.getsource(settings))
-        self.assertIn(SETTING, inspect.getsource(assistant_settings))
+        # dmalis/shepherdr#499: one line for the brief and the Assistant, reply_note.SETTINGS_ON
+        from herdr_task import reply_note
+        self.assertIn(SETTING, reply_note.SETTINGS_ON)
+        self.assertIn('add("Suggested replies", SETTINGS_ON if sug', inspect.getsource(settings))
+        self.assertIn('("suggestions", "Suggested replies", SETTINGS_ON', inspect.getsource(assistant_settings))
 
 
 if __name__ == "__main__":

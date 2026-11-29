@@ -82,7 +82,8 @@ export const otherCli = (worker) => (worker === "codex" ? "claude" : "codex");
 // some of your messages with an emoji; off, none does. Kept as agents.reactions; SHEP-42 kept it as assistant.reactions
 // (upgradeReactions moves it).
 export const REACTIONS = { title: "Reactions", about: "Agents react to some of your messages with an emoji, as a person would." };
-// Suggested replies (SHEP-186): an agent ends its reply with one to three replies you would likely send next, shown as
+// Suggested replies (SHEP-186): an agent ends a reply with one to three replies you would likely send next, only when they
+// save you a step (dmalis/shepherdr#499: never after one that only reports), shown as
 // bubbles above the box: a tap sends one, a press held puts it in the box to edit. Off: no agent suggests, none show.
 export const SUGGESTIONS = { title: "Suggested replies", about: "Your agents suggest up to three replies you'd likely send next, or one per option when they ask, as bubbles above the box: tap one to send it." };
 // A settings file's layers (everywhere, machines, spaces) with SHEP-42's assistant.reactions moved to agents.reactions

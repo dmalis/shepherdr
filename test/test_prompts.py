@@ -481,23 +481,71 @@ class ResearchRound(Words):
 
 
 class OneRepliesRule(unittest.TestCase):
-    """#440: the session note and the brief give one rule for suggested replies: every reply ends with them, never a
-    hand-in, a no-reply or a question with its own cards (it once said "only when your message asks the person
-    something")."""
+    """#440, #499: every place that tells an agent about suggested replies gives one rule, reply_note.WHEN: only when
+    they save the person a step (a question, options or a clear next action), never on a reply that only reports, never
+    a bare acknowledgement, and never a hand-in, a no-reply or a question with its own cards. It once said "end each
+    reply" and "always at least one", which put "Sounds good" bubbles under every status update."""
 
-    def test_the_note_and_the_template_agree(self):
+    OLD = ("end each reply", "Always at least one")
+
+    def places(self):
+        """Each place's words: the shipped templates, the built-in worker words, the session note, the Settings line."""
+        from herdr_task import reply_note, templates
+        out = {"WORKER_MD": templates.WORKER_MD, "FORM": reply_note.FORM, "SETTINGS_ON": reply_note.SETTINGS_ON}
+        for name in ("worker.md", "assistant.md"):
+            with open(os.path.join(H.ROOT, "templates", name)) as f:
+                out[name] = next(ln for ln in f if ln.startswith("- Suggested replies"))
+        return out
+
+    def test_every_place_says_the_same_rule(self):
+        from herdr_task.reply_note import WHEN
+        self.assertIn("only when they save the person a step", WHEN)
+        self.assertIn("never on a reply that only reports", WHEN)
+        for bare in ('"Sounds good"', '"Ok"', '"Thanks"'):
+            self.assertIn(bare, WHEN)
+        for name, words in self.places().items():
+            self.assertIn(WHEN, words, name)
+            for old in self.OLD:
+                self.assertNotIn(old, words, name)
+
+    def test_the_settings_lines_are_one(self):
+        """The brief's Settings line (settings.py) and the Assistant's (assistant_settings.py) are the same words."""
+        from herdr_task import assistant_settings, reply_note, settings
+        for mod in (settings, assistant_settings):
+            with open(mod.__file__) as f:
+                src = f.read()
+            self.assertIn("SETTINGS_ON", src, mod.__name__)
+            self.assertNotIn("one to three replies the person would likely send next", src, mod.__name__)
+        self.assertTrue(reply_note.SETTINGS_ON.startswith("on (end a reply with one to three replies"))
+
+    def test_the_hand_in_and_no_reply_get_none(self):
         from herdr_task.reply_note import FORM, HANDIN
-        # upstream's line, which FORM follows (the templates stay upstream's: the hand-in's exception is our note's)
-        with open(os.path.join(H.ROOT, "templates", "worker.md")) as f:
-            rule = next(ln for ln in f if ln.startswith("- Suggested replies"))
-        self.assertIn("end each reply with lines of their own", rule)
-        self.assertIn("Otherwise one to three", rule)
-        self.assertIn("Always at least one, except when you ask a multiple-choice question that already has its own "
-                      "cards, or the reply is a no-reply.", rule)
-        self.assertNotIn("only when your message asks", FORM)
-        self.assertIn("end each reply with one to three", FORM)
         self.assertIn("None in a hand-in (as above), in a no-reply, or when a question already has its own cards.", FORM)
         self.assertIn("no suggested replies", HANDIN)
+        for name in ("worker.md", "assistant.md"):
+            self.assertIn("None in a no-reply, or when you ask a multiple-choice question that already has its own "
+                          "cards.", self.places()[name])
+
+    def test_an_old_worker_template_gets_the_rule(self):
+        """An unedited old built-in gets today's; one the person edited, still saying the old words, gets the new ones
+        and keeps the person's own."""
+        import tempfile
+        from herdr_task import templates
+        self.assertIn(templates.WORKER_MD_BEFORE_WHEN, templates.OLD_WORKERS)
+        with open(os.path.join(H.ROOT, "templates", "worker.md")) as f:
+            shipped = templates.FRONT.sub("", f.read())
+        old_shipped = shipped
+        for old, new in templates.WHEN_PAIRS:
+            old_shipped = old_shipped.replace(new, old)
+        self.assertNotEqual(old_shipped, shipped)
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(templates, "TEMPLATES", d):
+            for body, want in ((templates.WORKER_MD_BEFORE_WHEN, templates.WORKER_MD),
+                               ("My own words.\n" + old_shipped, "My own words.\n" + shipped)):
+                with open(os.path.join(d, "worker.md"), "w") as f:
+                    f.write(templates.TEMPLATE_HEADS["worker"] + body)
+                self.assertEqual(templates.instructions("worker"), want.strip())
+                with open(os.path.join(d, "worker.md")) as f:
+                    self.assertNotIn("Always at least one", f.read())  # written back: hc templates shows the same
 
 
 class AssistantNote(unittest.TestCase):
