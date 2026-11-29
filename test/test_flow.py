@@ -343,7 +343,7 @@ class Flow(harness.Throwaway):
         for step in self.steps:
             if step == "add":
                 r = self.ht("add", TITLE, "--space", "sp1", "--prompt", "The login page says broken. Make it say fixed."
-                            + ("\n\nIssues: #12. Not #99, which only looked alike." if self.world == "issue" else ""),
+                            + ("\n\nIssues: #12\n\nLike #99 did, keep the page's title." if self.world == "issue" else ""),
                             terminal=self.assistant)
             elif step == "start":
                 r = self.ht("start", "1", terminal=self.assistant)

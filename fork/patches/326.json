@@ -1,0 +1,15 @@
+{
+  "issue": 326,
+  "name": "cleanup keeps work that exists nowhere else: Delete keeps a branch not pushed or merged, Done keeps new files",
+  "files": [
+    "mods/tasks/bin/herdr_task/keep_work.py",
+    "mods/tasks/bin/herdr_task/commands.py",
+    "mods/tasks/bin/herdr_task/github.py"
+  ],
+  "tests": [
+    "test/test_herdr_task.py::TaskFlow.test_delete_keeps_a_branch_with_commits_not_pushed_or_merged",
+    "test/test_herdr_task.py::TaskFlow.test_delete_removes_a_clean_worktree_but_keeps_local_files",
+    "test/test_herdr_task.py::WorktreeRemovalStopsItsServers",
+    "test/test_flow.py"
+  ]
+}

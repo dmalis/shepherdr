@@ -1,0 +1,10 @@
+{
+  "issue": 334,
+  "name": "the brief says one status covers a background command Herdr sees running: no hand-made heartbeats",
+  "files": [
+    "mods/tasks/bin/herdr_task/launch.py"
+  ],
+  "tests": [
+    "test/test_flow.py"
+  ]
+}
