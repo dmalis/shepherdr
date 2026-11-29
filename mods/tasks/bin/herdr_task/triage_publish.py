@@ -300,7 +300,7 @@ def posted(key, copy, post, url):
 
 
 def reconcile(key, copy, repo, ctx):
-    """A post whose answer was lost, looked for by its marker on GitHub (the person's own issues since it began, or the
+    """A post whose answer was lost, looked for by its marker on GitHub (the repo's issues by any author since it began, or the
     issue's comments), every page, through the wrapper. -> "posted" or "unsure" (never posted again)"""
     with rows_lock(copy) as ps:
         p = ps.get(key) or {}
@@ -314,12 +314,8 @@ def reconcile(key, copy, repo, ctx):
     read_at = now()
     if t["action"] == "comment":
         r = tgh.read(["api", f"repos/{t['repo']}/issues/{t['issue']}/comments?since={since}&per_page=100", "--paginate"], repo=repo, ctx=ctx)
-    else:
-        who = tgh.read(["api", "user", "--jq", ".login"], repo=repo, ctx=ctx)
-        login = (who.out or "").strip()
-        if not who.ok or not re.fullmatch(r"[A-Za-z0-9-]+", login):
-            return still_unsure(key, copy, post, "GitHub couldn't say who is signed in")
-        r = tgh.read(["api", f"repos/{t['repo']}/issues?creator={login}&state=all&since={since}&per_page=100", "--paginate"], repo=repo, ctx=ctx)
+    else:  # every author's issues, not only the signed-in one's: gh may be signed in as someone else since (#409)
+        r = tgh.read(["api", f"repos/{t['repo']}/issues?state=all&since={since}&per_page=100", "--paginate"], repo=repo, ctx=ctx)
     if not r.ok:
         return still_unsure(key, copy, post, fbm.one_line(r.err or r.why or "gh failed", 200))
     try:
@@ -500,9 +496,10 @@ def waiting_rows():
             else:
                 held = held_why(p, dr, copy, pub, check)
             found = held.get("found") if held["why"] == "private" else (privacy(p, dr, check) if pub else ["unsure"])
+            at = tri.retry_at(p) if again else 0  # a retry's Yes is bound to its proof too (tri.card_hash)
             out.append({"key": key, "copy": copy, "rev": dr["rev"], "title": dr["title"], "body": body,
-                        "target": dr["target"], "hash": tri.yes_hash(dr["target"], dr["title"], body),
-                        "at": int(dr.get("at") or p.get("at") or 0), **held,
+                        "target": dr["target"], "hash": tri.card_hash(tri.yes_hash(dr["target"], dr["title"], body), at),
+                        **({"retry_at": at} if at else {}), "at": int(dr.get("at") or p.get("at") or 0), **held,
                         **({"found": found} if found else {}), "kind": p.get("kind") or None, "label": kind_label(p),
                         "batch": not again and not found and dr["target"].get("action") == "create"})
     return out
@@ -589,7 +586,8 @@ def gate_one(key, copy, pub, facts, judged, recent, fixed=None):
         # Post it, or its own card), posts it whatever the gate says; a yes from before that, or the backlog's batch
         # Yes, never does
         shown = int(p.get("gate_shown") or 0)
-        if (dr.get("target") or {}).get("action") == "create" and shown and tri.yes_from(key, p, repo) in ("card", "backlog") \
+        # a retry's Yes (#409) answered "post it again", not the gate's why: the gate decides again
+        if not retry(p) and (dr.get("target") or {}).get("action") == "create" and shown and tri.yes_from(key, p, repo) in ("card", "backlog") \
                 and tri.yes_at(key, p, repo) > shown:
             ps[key] = {**p, "gate": gate.verdict("post", "your own Yes for this text", "person")}
             return "post"
@@ -754,7 +752,18 @@ def publish(there=None, for_s=None):
                 r = reconcile(key, copy, pub["repo"], ctx)
                 row = rows_now(copy).get(key) or {}
                 if r == "unsure" and retry(row) and tri.yes_for(key, row, pub["repo"]):
-                    # not on GitHub, proved by this very look, and the person's own Yes since that proof: posted once
+                    # not on GitHub, proved by this very look, and the person's own Yes since that proof: the filing
+                    # gate first, as for any post (an issue for it filed meanwhile makes it a comment, a changed text
+                    # a new draft: either asks again on its card), then posted once
+                    if facts is False:
+                        facts = gate_facts(pub, ctx)
+                        if facts is not None:
+                            facts.unsettled = unsettled
+                    g = gate_one(key, copy, pub, facts, judged, recent, fixed.get(key)) if facts is not None else "waits"
+                    if g != "post":
+                        out[g] = out.get(g, 0) + 1
+                        unsettled.append((key, rows_now(copy).get(key) or {}))
+                        continue
                     r = post_one(key, copy, pub, ctx)
                     if r == "posted":
                         after_post(key, copy, pub, facts or None, recent)

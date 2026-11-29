@@ -158,9 +158,15 @@ export const missing = (post: any) => post?.state === "unsure" && post.absent ==
 /** the time an answer must come after to count for a row (herdr-task's triage.since): its last Not now or Never, and
  *  for a post proved missing, that proof (a yes from before it never posts it again) */
 export function since(p: any): number {
-  const proved = p?.post?.state === "unsure" ? Number(p.post.absent_at) || 0 : 0;
-  return Math.max(Number(p?.unyes) || 0, proved);
+  return Math.max(Number(p?.unyes) || 0, retryAt(p));
 }
+
+/** when a look first proved the row's post in doubt isn't on GitHub (herdr-task's triage.retry_at), else 0 */
+const retryAt = (p: any) => (p?.post?.state === "unsure" ? Number(p.post.absent_at) || 0 : 0);
+
+/** the hash a card's answer is bound to (herdr-task's triage.card_hash): its text's, and a retry's bound to its proof
+ *  too, so the Yes of the card that sent the lost post (the same text) never answers its retry (#409) */
+export const cardHash = (h: string, at = 0) => (at ? createHash("sha256").update(`${h}\nretry ${Math.trunc(at)}`, "utf8").digest("hex") : h);
 
 /** the answer already kept for a card's exact text (the newest such row), or null */
 function said(dir: string, match: (y: any) => boolean): "yes" | "no" | null {
@@ -205,7 +211,7 @@ export function answerCard(b: any, dir = store(), settings: any = readSettings()
     if (p.there_done || p.joined || ["filed", "declined"].includes(p.state) || ["posted", "posting"].includes(post.state) || (post.state === "unsure" && !missing(post)) || ["declined", "following"].includes(p.decision))
       return { ok: false, error: "That finding doesn't wait for you any more." };
     if (String(dr.target?.repo ?? "").toLowerCase() !== repo.toLowerCase()) return { ok: false, error: "Where it goes changed in Settings: nothing was kept." };
-    if (dr.rev !== b.rev || yesHash(dr.target, dr.title, shown(dr.body)) !== b.hash) return { ok: false, error: CHANGED, changed: true };
+    if (dr.rev !== b.rev || cardHash(yesHash(dr.target, dr.title, shown(dr.body)), retryAt(p)) !== b.hash) return { ok: false, error: CHANGED, changed: true };
     // a card is answered once for its text: the same answer again (another device) changes nothing; the other one,
     // from a card left open elsewhere, doesn't overturn it (a Not now or Never since takes the earlier one back). A
     // batch's yes is no answer here: a draft on its own card after one is there because the privacy check held it back
@@ -346,7 +352,7 @@ export function viewOf(out: any): TriageViewOf {
       continue;
     }
     cards.push({ id: `draft:${d.copy ? "c" : "f"}:${d.key}`, kind: "draft", key: d.key, copy: !!d.copy, rev: Number(d.rev) || 0, repo: str(t.repo, 140), action, ...(issue ? { issue } : {}),
-      title, body, hash: d.hash, ...(yesHash(t, title, body) === d.hash ? {} : { cut: true }), at: Number(d.at) || 0,
+      title, body, hash: d.hash, ...(cardHash(yesHash(t, title, body), d.why === "retry" ? Number(d.retry_at) || 0 : 0) === d.hash ? {} : { cut: true }), at: Number(d.at) || 0,
       why: str(d.why, 20) || "unknown", ...(Array.isArray(d.found) && d.found.length ? { found: d.found.slice(0, 6).map((x: unknown) => str(x, 80)) } : {}),
       ...(d.why === "retry" && str(d.err, 200) ? { err: str(d.err, 200) } : {}) });
   }

@@ -14,7 +14,7 @@
   approval may post it again); anything else, a bare HTTP error too, is `unsure`, and an unsure post is never posted
   again, by anyone.
 - `--reconcile` (the page's Check again; `--file` on an unsure one): reads GitHub directly, never its search: the
-  person's own issues in the target repo since the attempt began, or the target issue's comments since then, every
+  target repo's issues, by any author, updated since the attempt began, or the target issue's comments since then, every
   page, for the marker. Found: posted. Not found: still unsure. Reads only. gh's own error from the attempt stays
   (`err`) beside the look's note (`why`). A whole read made SETTLE_MS or more after the attempt began that finds
   nothing proves it isn't there (`absent`, and `absent_at` from the first such look): Triage then asks the person
@@ -581,7 +581,7 @@ def iso(ms):
 
 def reconcile(key, d=None):
     """Looks on GitHub for a post whose answer was lost, by its marker, reading the repo directly (its search index can
-    lag or miss): the person's own issues since the attempt began, or the issue's comments since then, every page.
+    lag or miss): the repo's issues by any author since the attempt began, or the issue's comments since then, every page.
     Found: posted. Not found, or GitHub can't say: still unsure, and never posted again. -> (data, words)"""
     p = problems_read().get(key)
     if not p:
@@ -598,12 +598,8 @@ def reconcile(key, d=None):
     read_at = now()
     if t["action"] == "comment":
         r = gh(["api", f"repos/{t['repo']}/issues/{t['issue']}/comments?since={since}&per_page=100", "--paginate"])
-    else:
-        who = gh(["api", "user", "--jq", ".login"])
-        login = (who.stdout or "").strip()
-        if who.returncode != 0 or not re.fullmatch(r"[A-Za-z0-9-]+", login):
-            return still_unsure(key, post, "GitHub couldn't say who is signed in"), words
-        r = gh(["api", f"repos/{t['repo']}/issues?creator={login}&state=all&since={since}&per_page=100", "--paginate"])
+    else:  # every author's issues, not only the signed-in one's: gh may be signed in as someone else since (#409)
+        r = gh(["api", f"repos/{t['repo']}/issues?state=all&since={since}&per_page=100", "--paginate"])
     if r.returncode != 0:
         return still_unsure(key, post, one_line((r.stderr or r.stdout or "").strip() or "gh failed", 200)), words
     try:
@@ -617,7 +613,7 @@ def reconcile(key, d=None):
     if data.get("absent"):
         from .triage import legacy_fenced
         words = ("It isn't on GitHub: a full look found nothing. " + (
-            "Triage asks the person again on its own card in Needs you; only their Yes there posts it, once."
+            "While Triage runs (not paused), it asks the person again on its own card in Needs you; only their Yes there posts it, once."
             if legacy_fenced() else "It is never posted again from here: Never on its row and a new report start over."))
     return data, words
 

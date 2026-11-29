@@ -479,7 +479,7 @@ const NO_TRY: Record<string, string> = {
 };
 const STILL_UNSURE = "Still not found on GitHub, and it isn't posted again. Check on GitHub: if it isn't there, Never on this row and a new report start over.";
 /** Check again once a whole look proved it isn't on GitHub (#409): Triage asks again on its own card; the old posting doesn't */
-const NOT_THERE_TRIAGE = "It isn't on GitHub, so it wasn't posted. Triage asks you in Needs you before it posts it again.";
+const NOT_THERE_TRIAGE = "It isn't on GitHub, so it wasn't posted. While Triage runs (not paused), its card in Needs you asks you before it posts it again.";
 const NOT_THERE = "It isn't on GitHub, so it wasn't posted. It isn't posted again from here: Never on this row and a new report start over.";
 const REV_MAX = 9999;
 

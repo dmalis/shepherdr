@@ -315,10 +315,22 @@ def yes_at(key, p, repo):
     return int(said[-1].get("at") or 0) if said else 0
 
 
+def retry_at(p):
+    """When a look first proved the row's post in doubt isn't on GitHub (feedback_post's `absent_at`), else 0."""
+    post = p.get("post") if isinstance(p.get("post"), dict) else {}
+    return int(post.get("absent_at") or 0) if post.get("state") == "unsure" else 0
+
+
+def card_hash(h, at=0):
+    """The hash a card's answer is bound to: its text's (yes_hash), and for a retry (#409) that text's bound to the
+    proof it answers, so a Yes from the card that sent the lost post (the same text) never answers its retry."""
+    return hashlib.sha256(f"{h}\nretry {int(at)}".encode("utf-8")).hexdigest() if at else h
+
+
 def _draft_hash(p):
     from .feedback_post import shown
     dr = p.get("draft") if isinstance(p.get("draft"), dict) else None
-    return (dr, yes_hash(dr.get("target"), dr.get("title"), shown(dr.get("body")))) if dr else (None, None)
+    return (dr, card_hash(yes_hash(dr.get("target"), dr.get("title"), shown(dr.get("body"))), retry_at(p))) if dr else (None, None)
 
 
 def yes_for(key, p, repo, answer="yes", batch=False):

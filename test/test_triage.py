@@ -1026,10 +1026,13 @@ class LostPost(Triaged):
             post = ps[key]["post"]
             ps[key] = {**ps[key], "post": {**post, "started": post["started"] - tpub.fpost.SETTLE_MS - 60000}}
 
-    def card(self, key, at):
-        """the person's Yes on the row's card, as the service keeps it (answerCard: in place of the card's earlier one)"""
-        dr = fb.problems_read()[key]["draft"]
+    def card(self, key, at, bound=True):
+        """the person's Yes on the row's card, as the service keeps it (answerCard: in place of the card's earlier one);
+        bound: the retry card's hash (tri.card_hash), else the text's alone (the card that sent the lost post)"""
+        p = fb.problems_read()[key]
+        dr = p["draft"]
         h = tri.yes_hash(dr["target"], dr["title"], tpub.fpost.shown(dr["body"]))
+        h = tri.card_hash(h, tri.retry_at(p)) if bound else h
         with open(tri.YES, "w") as f:
             json.dump({"yes": [{"kind": "draft", "repo": REPO, "key": key, "rev": dr["rev"], "hash": h, "at": at, "by": "app", "from": "card"}]}, f)
 
@@ -1094,6 +1097,38 @@ class LostPost(Triaged):
         self.assertEqual((out["posted"], len(self.hub.creates()), p["state"]), (1, 1, "filed"), out)
         self.assertIn(f"/issues/{n}", p["url"])
 
+    def test_the_yes_of_the_card_that_sent_it_never_answers_its_retry(self):
+        key = self.proved()
+        (w,) = tpub.waiting_rows()
+        self.assertEqual(w["retry_at"], self.post(key)["absent_at"])
+        self.card(key, tri.now() + 1, bound=False)  # the same text's Yes, from a card still open since the first post
+        self.assertEqual((tpub.publish()["posted"], len(self.hub.creates())), (0, 1))
+        self.assertEqual([w["key"] for w in tpub.waiting_rows()], [key])
+        self.card(key, tri.now() + 1)
+        self.assertEqual((tpub.publish()["posted"], len(self.hub.creates())), (1, 2))
+
+    def test_a_post_made_under_another_login_is_found_never_posted_again(self):
+        key = self.report()
+        self.hub.mode = "lose"  # written on GitHub, its answer lost
+        self.assertEqual(tpub.publish()["unsure"], 1)
+        self.hub.mode, self.hub.login = "ok", "someone-else"  # gh signed in as another account since
+        self.age(key)
+        out = tpub.publish()
+        p = fb.problems_read()[key]
+        self.assertEqual((out["posted"], p["state"], len(self.hub.creates())), (1, "filed", 1), out)
+
+    def test_a_retry_goes_through_the_filing_gate_and_asks_again_when_it_changes(self):
+        key = self.proved()
+        n = self.hub.add(LINE, body="Filed by hand meanwhile.", user="acme")  # the same problem, open now
+        self.card(key, tri.now() + 1)
+        tpub.publish()
+        p = fb.problems_read()[key]
+        self.assertEqual(len(self.hub.creates()), 1)  # no second issue
+        self.assertEqual((p["draft"]["target"].get("action"), p["draft"]["target"].get("issue")), ("comment", n))
+        self.assertEqual(self.hub.comments, {})  # the Yes was for a new issue: the comment asks again
+        (w,) = tpub.waiting_rows()
+        self.assertEqual((w["key"], w["why"], w["target"]["action"]), (key, "retry", "comment"))
+
     def test_the_pages_check_again_proves_it_too_and_says_where_to_answer(self):
         key = self.lose_one()
         self.age(key)
@@ -1101,7 +1136,7 @@ class LostPost(Triaged):
         with mock.patch.object(tpub.fpost, "gh", lambda args, body=None: self.hub(["gh", *args])):
             data, words = tpub.fpost.reconcile(key)
         self.assertEqual((data["why"], data.get("absent")), ("unsure", True))
-        self.assertIn("Triage asks the person again", words)
+        self.assertIn("asks the person again on its own card", words)
         self.assertEqual(self.post(key)["err"], self.GH_ERR)
         self.assertEqual([w["why"] for w in tpub.waiting_rows()], ["retry"])
 
