@@ -1513,5 +1513,40 @@ class TheComparison(unittest.TestCase):
         self.assertIsNone(machine.hold_reason(full, given))
 
 
+class AfterTheMerge(unittest.TestCase):
+    """The install after Accept's merge (fork/bin/sync issues, the "Install each merge" run): each failure B2 fixed,
+    as a case. The flow's path ends at the merge, so these replay its next step on fork/tests/test_issues.py's scratch
+    repo and fake gh: the merged pull request names no issue."""
+
+    def scenario(self):
+        sys.path.insert(0, os.path.join(ROOT, "fork", "tests"))
+        import test_issues
+        world = test_issues.Owners("test_owner_of")
+        world.setUp()
+        self.addCleanup(world.doCleanups)
+        return world
+
+    def test_a_fix_to_a_patchs_own_files_finds_its_issue(self):
+        """#403: a fix to start_after.py (a carried patch's file) was listed as unlinked and an issue opened by hand."""
+        gh, out = self.scenario().run_prs(61)
+        self.assertEqual((out["inferred"], out["unlinked"]), ([{"pr": 61, "issues": [12, 17]}], []))
+        self.assertTrue(gh.prs[61]["body"].endswith("Part of #12\nPart of #17\n"))
+
+    def test_a_skills_only_merge_ships_nothing(self):
+        """#375: a .claude/skills change was counted as Shepherdr code and would get a patch issue."""
+        _, out = self.scenario().run_prs(64)
+        self.assertEqual(out["unlinked"], [])
+
+    def test_red_ci_names_the_merge_never_a_count_of_installs(self):
+        """Feedback 0a72ec49c3: "CI on main failed after 18 installs of 3.2.22, 3.2.25" read like 18 failed installs."""
+        sys.path.insert(0, os.path.join(ROOT, "fork"))
+        from sync import merged
+        g = {"state": "red", "by": "b" * 40, "title": "A3: one merge guard", "pr": 537, "merged": 1795955600}
+        said = merged.red_words((("check", "b" * 40),), [("1" * 40, {"names": {"check": g}, "version": "3.2.22"})] * 18,
+                                None)
+        self.assertTrue(said.startswith("Main has been red since “A3: one merge guard” (#537) merged at "), said)
+        self.assertNotIn("installs of", said)
+
+
 if __name__ == "__main__":
     unittest.main()

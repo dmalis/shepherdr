@@ -189,11 +189,13 @@ class CiLines(syncworld.World):
         code, out = self.finish_then_ci()
         self.assertEqual(code, 0, out)
         told = out["told"]
-        self.assertIn("CI on main failed after the install of “Fix 1: a plain title”, “Fix 0: a plain title”: "
-                      "GitHub's Check failed on “Fix 1: a plain title”. Nothing was rolled back", told)
+        # report 0a72ec49c3: "CI on main failed after 18 installs of …" read as 18 failed installs; one plain line
+        # names the merge that turned main red, its pull request, and since when
+        self.assertRegex(told, r"Main has been red since “Fix 1: a plain title” \(#101\) merged at \d\d:\d\d; "
+                               r"installs go on\.")
+        self.assertNotIn("installs of", told)
         for sha in (a, b, self.main0):
             self.assertNotIn(sha[:7], told)
-        self.assertNotIn("(#10", told, "titles without their pull request's number")
 
     def test_missing_verdicts_are_one_sentence_told_once(self):
         """Report 78406c8a1f: an old install's missing verdict is said once, then never again."""

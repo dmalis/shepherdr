@@ -337,6 +337,16 @@ def subject(repo, sha):
     return re.sub(r"\s*\(#\d+\)\s*$", "", out.strip()) if ok and out.strip() else None
 
 
+def merge_of(repo, sha):
+    """The merge a check failed on, as the person knows it: its title, its pull request's number and when it was
+    committed to main (epoch seconds), each only when git has it."""
+    ok, out, _ = git(repo, "log", "-1", "--format=%ct %s", sha)
+    stamp, _, said = out.strip().partition(" ") if ok else ("", "", "")
+    m = re.search(r"\s*\(#(\d+)\)\s*$", said)
+    return {"title": subject(repo, sha), **({"pr": int(m[1])} if m else {}),
+            **({"merged": int(stamp)} if stamp.isdigit() else {})}
+
+
 def install_titles(repo, sha, since):
     """The titles of the merges an install brought (main's first-parent line since the install before), newest
     first; its own title when there is no install before it."""
@@ -429,7 +439,7 @@ def ci_read(p, repo, now=time.time, runs_of=None, busy=None):
         verdict, names = ci_verdict(repo, i["sha"], tip, runs_of)
         for g in names.values():
             if g.get("state") == "red" and g.get("by"):
-                g["title"] = subject(repo, g["by"])
+                g.update(merge_of(repo, g["by"]))
         if i["sha"] in again:
             if verdict != "pending":
                 seen[i["sha"]] = {"verdict": verdict, "names": names, "at": state.stamp(now()), "late": True}
@@ -532,18 +542,30 @@ def failures(v):
                         if g.get("state") == "red"))
 
 
-def red_words(fails, installs, rec):
-    """One sentence for one failure, however many of our installs it covers: which check failed and on which merge,
-    by its title. CI never rolls anything back, whatever an install's health did earlier."""
-    titles = {}
+def clock(at, now=None):
+    """A merge's time as the person reads it: "14:40" today, "Nov 28 14:40" before."""
+    t, today = time.localtime(at), time.localtime(time.time() if now is None else now)
+    same = (t.tm_year, t.tm_yday) == (today.tm_year, today.tm_yday)
+    return time.strftime("%H:%M", t) if same else f"{time.strftime('%b', t)} {t.tm_mday} {time.strftime('%H:%M', t)}"
+
+
+def red_words(fails, installs, rec, now=None):
+    """One plain line for one failure, however many of our installs it covers: the merge that turned main red, by its
+    title and pull request, and since when (the earliest, when its checks failed on more than one). Never a count of
+    installs, which read as that many failed installs (report 0a72ec49c3). CI never rolls anything back, so installs
+    go on."""
+    merges = {}
     for _, v in installs:
         for n, g in (v.get("names") or {}).items():
-            if g.get("state") == "red" and g.get("by"):
-                titles[(n, str(g["by"]))] = g.get("title")
-    said = ", ".join(f"{CHECK_WORDS.get(n, n)} failed on “{titles[(n, by)]}”" if titles.get((n, by))
-                     else f"{CHECK_WORDS.get(n, n)} failed" for n, by in fails) or "a check failed"
-    return (f"CI on main failed after {what_of(installs)}: {said}. Nothing was rolled back: open a "
-            "task to fix it.")
+            if g.get("state") == "red" and g.get("by") and (n, str(g["by"])) in fails:
+                merges.setdefault(str(g["by"]), g)
+    known = sorted((g for g in merges.values() if g.get("title")), key=lambda g: g.get("merged") or 0)
+    if not known:
+        checks = ", ".join(dict.fromkeys(CHECK_WORDS.get(n, n) for n, _ in fails)) or "a check"
+        return f"Main is red: {checks} failed; installs go on."
+    g = known[0]
+    return ("Main has been red since “" + g["title"] + "”" + (f" (#{g['pr']})" if g.get("pr") else "") + " merged"
+            + (f" at {clock(g['merged'], now)}" if g.get("merged") else "") + "; installs go on.")
 
 
 def ci_untold(st, mark=True, only=None):

@@ -155,8 +155,10 @@ it found: report that, never a guess at why, and never repair `main` by force.
      `vX.Y.Z`; ours was dropped", once per release, and stays open for the person. A rollback changes nothing:
      this step runs only after a healthy install.
    - **Which issue a fix is part of:** its pull request's `Part of #n`, else the patch files its merge commit
-     changed (`fork/patches/<n>.json`, plus the `umbrella` a patch file names). A pull request whose body lacked the
-     line gets it added (`linked` in the step's line). Sync pull requests (`sync/*`) are left out. The fork check
+     changed (`fork/patches/<n>.json`, plus the `umbrella` a patch file names), else its owner: the one carried patch
+     whose line lists every Shepherdr file it changed (`inferred` in the step's line; a file no patch lists, or files
+     that leave more than one patch, infer nothing). A pull request whose body lacked the line gets it added (`linked`
+     in the step's line). Sync pull requests (`sync/*`) are left out. The fork check
      fails a pull request that changes a patch file without its `Part of #n`, so these are rare.
    - **A fix only a device can confirm** (its issue has a "Device check:" line, fork-patch skill: "Done means"): the
      step labels it `device-check`, its line says "not seen on a device yet", and `device_checks` in its line lists
@@ -164,7 +166,8 @@ it found: report that, never a guess at why, and never repair `main` by force.
      check>". When `finish` says `again`, keep these lines: the last healthy round's `--says` carries every round's.
      Only the person's confirmation takes `device-check` off; no install does.
    - **`unlinked` in its line:** a pull request that changes Shepherdr (any file outside `FORK.md`, `fork/`,
-     `.agents/` and the issue forms) and names no issue, in its body or by a patch file. It gets one now (fork-patch skill, step 1),
+     `.agents/`, `.claude/skills/` and the issue forms) and has no issue: none in its body, by a patch file or by a
+     single owner. It gets one now (fork-patch skill, step 1),
      labelled `patch`, its body "What it does: … Try it: …" from the pull request,
      and the issue's link commented on the pull request. It stays open until a `fork/patches/<n>.json` names it.
    - **`outcome: wait`:** GitHub refused a read or a write: call it again; it writes only what is still different.

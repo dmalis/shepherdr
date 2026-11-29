@@ -354,8 +354,8 @@ class CiAfterInstall(syncworld.World):
         code, out = self.sync("ci", paths_ok=True)
         self.assertEqual(code, 0, out)
         self.assertEqual(out["ci"], {self.main0: "red"})
-        self.assertIn("The button works CI on main failed after the install of 3.2.21: GitHub's Check failed on "
-                      "“our patch”. Nothing was rolled back: open a task to fix it.", out["told"])
+        self.assertRegex(out["told"], r"The button works Main has been red since “our patch” merged at \d\d:\d\d; "
+                                      r"installs go on\.")
         self.assertNotIn(self.main0[:7], out["told"], "no commit's hash in the person's words")
         self.assertIn("--told", out["command"])
         # told once: a later run's finish doesn't say it again
@@ -392,7 +392,7 @@ class CiAfterInstall(syncworld.World):
         self.assertEqual((code, out["next"], out["ci"]), (0, "ci", []), "nothing of its own to wait for")
         code, out = self.sync("ci", run="SYNC-2", paths_ok=True)
         self.assertEqual((code, out["outcome"]), (0, "reported"), out)
-        self.assertIn("CI on main failed", out["told"])
+        self.assertIn("Main has been red since", out["told"])
 
     def test_no_run_ever_is_missed(self):
         self.installed(self.main0, at=state.stamp(time.time() - merged.CI_MISSED_AFTER_S - 60))
@@ -494,11 +494,23 @@ class CiAfterInstall(syncworld.World):
         with state.locked(self.p) as st:
             said = merged.ci_untold(st, mark=False)
         words = [w for _, w in said if w]
-        self.assertEqual(words, ["CI on main failed after 5 installs of 3.2.22: the fork check failed. Nothing was "
-                                 "rolled back: open a task to fix it."])
+        self.assertEqual(words, ["Main is red: the fork check failed; installs go on."], "never “5 installs of”")
         self.assertEqual(sorted(s for s, _ in said), shas, "every install it covers is marked told with it")
         told, _ = merged.with_ci_words("The button works.", "installed", [w for _, w in said])
-        self.assertEqual(told.count("CI on main failed"), 1)
+        self.assertEqual(told.count("Main is red"), 1)
+
+    def test_the_merge_that_turned_main_red_and_since_when(self):
+        """Report 0a72ec49c3: "CI on main failed after 18 installs of 3.2.22, 3.2.25" read like 18 failed installs.
+        One plain line names the merge that turned main red (the earliest, when two failed) and when it merged."""
+        at = time.mktime((2026, 11, 29, 14, 40, 0, 0, 0, -1))
+        names = {"check": {"state": "red", "by": "b" * 40, "title": "A3: one merge guard", "pr": 537, "merged": at},
+                 "fork-check": {"state": "red", "by": "c" * 40, "title": "Later", "pr": 540, "merged": at + 600}}
+        installs = [(c * 40, {"names": names, "version": v}) for c, v in zip("123", ("3.2.22", "3.2.25", "3.2.25"))]
+        fails = (("check", "b" * 40), ("fork-check", "c" * 40))
+        self.assertEqual(merged.red_words(fails, installs, None, now=at + 3600),
+                         "Main has been red since “A3: one merge guard” (#537) merged at 14:40; installs go on.")
+        self.assertEqual(merged.red_words(fails, installs, None, now=at + 86400),
+                         "Main has been red since “A3: one merge guard” (#537) merged at Nov 29 14:40; installs go on.")
 
     def test_a_failure_told_once_isnt_told_again_by_another_run(self):
         """Several runs open at once: the one that told the failure marks it; a later run's install that the same
@@ -533,7 +545,7 @@ class CiAfterInstall(syncworld.World):
         text = " ".join(w for _, w in said if w)
         self.assertEqual(text.count("the fork check failed"), 1, text)
         self.assertEqual(text.count("GitHub's Check failed"), 1, text)
-        self.assertIn("2 installs of 3.2.22", text)
+        self.assertNotIn("installs of", text, "never a count of installs (report 0a72ec49c3)")
 
     def test_the_words_carry_no_commit_hash(self):
         e, c = "e" * 40, "c" * 40

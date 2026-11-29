@@ -138,7 +138,7 @@ class InstallCheck(syncworld.World):
         code, lines = self.check()
         self.assertEqual(code, 0)
         self.assertIn("CI on main has a result nobody was told of yet", lines[0])
-        self.assertIn("GitHub's Check failed on “our patch”", lines[1])
+        self.assertIn("Main has been red since “our patch” merged; installs go on.", lines[1])
         self.assertFalse(self.st()["ci"][self.main0]["told"], "the run tells it, not the check")
 
     def test_it_says_nothing_exactly_where_settle_does(self):

@@ -212,6 +212,17 @@ class IssuePass(World):
         self.assertEqual(gh.prs[51]["body"], "A slice.\n\nPart of #12\nPart of #13\n")
         self.assertEqual(out["unlinked"], [52])
 
+    def test_carried_issues_without_a_new_fix_get_no_write(self):
+        """#368: each install rewrote every carried patch's "carried since <tag>" line (~66 edits). Now only the
+        issues whose own pull request this install brought get a write: 60 carried, nothing new, nothing written."""
+        for n in range(100, 160):
+            self.put(f"fork/patches/{n}.json", patch(n))
+        c = self.commit("Sixty carried patches")
+        gh = FakeGh([issue(n, "Status: live since `ours-1-1`.", ["patch"]) for n in range(100, 160)], [])
+        out = issues.run(self.repo, c, self.c4, "ours-1-9", "v3.2.21", gh,
+                         links_path=os.path.join(self.repo, "none.json"))
+        self.assertEqual((out["carried"], gh.writes()), (64, []))
+
     def test_a_second_pass_writes_nothing(self):
         gh = FakeGh(self.issues(), self.prs())
         self.pass_(gh)
@@ -272,6 +283,70 @@ class IssuePass(World):
         self.assertFalse(issues.ships([".github/workflows/fork-check.yml", "fork/sync/issues.py", "FORK.md",
                                        ".github/ISSUE_TEMPLATE/bug.yml"]))
         self.assertTrue(issues.ships([".github/workflows/check.yml"]))
+
+
+class Owners(World):
+    """#403: a pull request that names no issue but changes only a carried patch's own files is that patch's; #375:
+    .claude/skills is the fork's own, so a skills-only pull request ships nothing."""
+
+    def setUp(self):
+        super().setUp()
+        self.put("fork/patches/17.json", json.dumps({
+            "issue": 17, "name": "start after", "umbrella": 12, "files": ["mods/start_after.py", "x.txt"],
+            "tests": ["test/test_start.py::StartAfter"]}))
+        self.put("mods/start_after.py", "a\n")
+        self.put("test/test_start.py", "t\n")
+        self.c5 = self.commit("Start after: the patch (#60)")
+        self.put("mods/start_after.py", "b\n")
+        self.put("test/test_start.py", "t2\n")
+        self.put("x.txt", "shared\n")
+        self.c6 = self.commit("Start after: a fix, no issue named (#61)")
+        self.put("x.txt", "shared again\n")
+        self.c7 = self.commit("A file every patch lists (#62)")
+        self.put("mods/start_after.py", "c\n")
+        self.put("web/z.ts", "z\n")
+        self.c8 = self.commit("Its file and one nobody lists (#63)")
+        self.put(".claude/skills/fork-patch/SKILL.md", "words\n")
+        self.put("FORK.md", "rules\n")
+        self.c9 = self.commit("Skills only (#64)")
+
+    def run_prs(self, *numbers):
+        at = {"mergedAt": "2026-11-02T00:00:00Z", "headRefName": "task/x", "body": "No issue named."}
+        commits = {60: self.c5, 61: self.c6, 62: self.c7, 63: self.c8, 64: self.c9}
+        prs = [{"number": n, "mergeCommit": {"oid": commits[n]}, **at} for n in numbers]
+        gh = FakeGh([issue(n, "Status: building.", ["patch"]) for n in (12, 17)], prs)
+        return gh, issues.run(self.repo, self.c9, self.c4, "ours-1-3", "v3.2.21", gh,
+                              links_path=os.path.join(self.repo, "none.json"))
+
+    def test_a_fix_to_one_patchs_files_is_linked_to_that_patch(self):
+        gh, out = self.run_prs(61)
+        self.assertEqual(out["inferred"], [{"pr": 61, "issues": [12, 17]}])
+        self.assertEqual(out["unlinked"], [])
+        self.assertEqual(gh.prs[61]["body"], "No issue named.\n\nPart of #12\nPart of #17\n")
+        self.assertEqual(gh.issues[17]["comments"][0].split("\n\n")[0], "Live since `ours-1-3` (#61).")
+
+    def test_no_single_owner_stays_unlinked(self):
+        gh, out = self.run_prs(62, 63)
+        self.assertEqual((out["inferred"], out["unlinked"]), ([], [62, 63]), "shared file; a file nobody lists")
+        self.assertEqual(gh.prs[62]["body"], "No issue named.")
+        self.assertNotIn("comments", gh.issues[17])
+
+    def test_a_skills_only_pull_request_ships_nothing(self):
+        gh, out = self.run_prs(64)
+        self.assertEqual((out["inferred"], out["unlinked"]), ([], []))
+        self.assertFalse(issues.ships([".claude/skills/fork-patch/SKILL.md", "FORK.md"]))
+        self.assertTrue(issues.ships([".claude/settings.json"]), "only the skills are ours")
+
+    def test_owner_of(self):
+        lines = [{"issue": 1, "files": ["a", "s"]}, {"issue": 2, "files": ["b", "s"], "tests": ["t.py::C"]},
+                 {"issue": 3, "files": ["s"], "umbrella": 9}]
+        self.assertEqual(issues.owner_of(lines, ["a"]), {1})
+        self.assertEqual(issues.owner_of(lines, ["s", "a", "fork/x.py"]), {1}, "the shared file narrowed by a")
+        self.assertEqual(issues.owner_of(lines, ["t.py"]), {2}, "a test entry's path")
+        self.assertEqual(issues.owner_of(lines, ["s"]), set(), "three patches list it")
+        self.assertEqual(issues.owner_of(lines, ["a", "b"]), set(), "two patches' own files")
+        self.assertEqual(issues.owner_of(lines, ["fork/x.py"]), set(), "only our own files")
+        self.assertEqual(issues.owner_of([{"issue": 3, "files": ["q"], "umbrella": 9}], ["q"]), {3, 9})
 
 
 class PartOf(World):
