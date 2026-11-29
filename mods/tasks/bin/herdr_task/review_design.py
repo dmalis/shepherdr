@@ -126,7 +126,7 @@ def cmd(args):
                 out.update(recorded=True, verdict=rec.get("verdict"))
             elif why == "waiting":
                 text = (f"{s.name(t)}: your design reviewer {name} hasn't finished its answer yet. Wait for it with "
-                        f"`{ht} wait-for {name} --timeout 600`, then run {again} again. If it waits on a start screen "
+                        f"`{ht} wait-for {name} --timeout 90`, then run {again} again. If it waits on a start screen "
                         "(trust, hooks, imports or sign-in), that screen is the person's to answer: tell them, and never "
                         "press keys in it yourself.")
                 out.update(waiting=name)
@@ -164,7 +164,7 @@ def cmd(args):
                 row["design_path"] = os.path.abspath(args.design)   # #544: a worker that takes over is told it
                 text = (f"{s.name(t)}: started your design reviewer {row['name']} on {args.design} (a design round: it "
                         f"uses none of your review rounds; not recorded yet). Wait for it with `{ht} wait-for {row['name']} "
-                        f"--timeout 600`, then run {again} again: Herdr records its own findings and verdict.")
+                        f"--timeout 90`, then run {again} again: Herdr records its own findings and verdict.")
                 out.update(started=row["name"], launch=row["id"], head=head)
         v = c.view(s, t)
     c.say(args, {**v, **out}, text)

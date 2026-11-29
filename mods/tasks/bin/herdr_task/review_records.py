@@ -70,8 +70,10 @@ def on(t):
 
 
 # dmalis/shepherdr#5 (fork/specs/review-risk-final-check.md): the Settings block's Final check line, only when on
+# #558: a must-fix there has its fix checked once more, on its own; only after that does the task wait
 FINAL_WORDS = ("on: once your review rounds are used, `reviewed` has your last fix reviewed once more, only what changed "
-               "since the last round; a must-fix there waits for the person")
+               "since the last round; a must-fix there has its fix checked once more the same way (at most two final "
+               "checks), and only a must-fix in the second waits for whoever decides")
 
 
 def final_check(s, t, space=None):
@@ -145,8 +147,11 @@ def brief_words(s, t, ht, folder):
             # #5: one more round of the last fix, which replaces "say ready without another round" above
             + (f" Final check is on: this replaces \"once all rounds are used, say ready without another round\" above. "
                f"Once they are used, commit your last fix and run `{cmd}` once more: Herdr has it reviewed one final time "
-               "(only what changed since the last round). If that finds what must be fixed, fix it, commit, set your status "
-               "line to \"Final check found a must-fix\" and end your turn: the task waits for the person."
+               "(only what changed since the last round). If that finds what must be fixed, fix it, commit and run "
+               f"`{cmd}` again: Herdr checks your fix once more the same way (at most two final checks). If the second "
+               "still finds what must be fixed, fix it, commit, set your status line to \"Final check found a must-fix\" "
+               "and end your turn: Herdr hands the findings to whoever decides for the task, and their answer comes to "
+               "you. Never ask for a review round yourself."
                if final_check(s, t)[0] else ""))
 
 
@@ -176,8 +181,12 @@ def records(t):
 def passed_for(s, t, wt, head, carried=None):
     """A round of this run (the final check's too) whose verdict isn't must fix speaks for head: on it, on a commit
     Herdr's own restack made it from (moved_reviewed), or one that carries over to it (carried: commands.carried_over).
-    One answer for reviewed and ready, so neither asks for a round the other refuses (#5)."""
+    One answer for reviewed and ready, so neither asks for a round the other refuses (#5). A must-fix the deciding side
+    moved to a follow-up on head (#558, review_decide) passes too."""
     from . import commands as c
+    from .review_decide import covers
+    if covers(s, t, wt, head, carried):
+        return True
     # a final check passes only on its own clear verdict (none given is no pass: the person reads it)
     heads = {r.get("head") for r in c.rounds_this_run(t) if r.get("head") and r.get("verdict") != "must_fix"
              and not (r.get("final") and r.get("verdict") != "clear")}
@@ -189,7 +198,8 @@ def passed_for(s, t, wt, head, carried=None):
 
 
 def finals(t):
-    """The final check's records (#5): one at most, ever (as rounds_used counts every round, not this run's)."""
+    """The final check's records (#5): at most review_decide.FINAL_MAX, ever (#558; as rounds_used counts every round,
+    not this run's)."""
     return [r for r in records(t) if r.get("final")]
 
 
@@ -250,8 +260,9 @@ def prompt_for(s, t, wt, sha, launch, round_no, rounds, context=None, note=None,
     fork = fork_of(wt, base, sha)
     rng = f"{last['head']}..{sha}" if last else f"{fork}..{sha}" if fork else sha
     stat = git(wt, "diff", "--stat", rng)[1] if fork or last else ""
-    which = (f"the final check: one more round after all {rounds}, of the last fix only (dmalis/shepherdr#5)" if final
-             else f"round {round_no} of {rounds}")
+    from .review_decide import finals_used, nth
+    which = (f"the final check ({nth(finals_used(t) + 1)}): one more round after all {rounds}, of the last fix only "
+             "(dmalis/shepherdr#5)" if final else f"round {round_no} of {rounds}")
     parts = [f"Review {launch} of {s.name(t)} at commit {sha}.",
              f"You review this task's change with fresh eyes, read-only: {which}. Your instructions are "
              f"in {os.path.join(TEMPLATES, 'reviewer.md')}: read them first. Must fix: {must_words(s, t)}.",
@@ -407,7 +418,7 @@ def still_running_words(s, t):
         if k and k.get("state") == "live":
             said.append(f"Your reviewer {name} is still at work on {which} (commit {row['sha'][:7]}): Herdr left it running "
                         f"when your agent restarted, and it is yours now. Don't start another: wait for it with `{ht} "
-                        f"wait-for {name} --timeout 600`, then run {cmd}: Herdr records its own findings.")
+                        f"wait-for {name} --timeout 90`, then run {cmd}: Herdr records its own findings.")
             continue
         words, why = answer_of(s, t, row, k)[:2]
         if words is not None:
@@ -592,7 +603,7 @@ def cmd_reviewed(args):
             from .review_without import hand_in
             if row:
                 raise Fail(f"Your reviewer {row.get('name')} is still running (commit {row['sha'][:7]}): wait for it with "
-                           f"`{ht} wait-for {row.get('name')} --timeout 600`, then run {again}. --without is only for after "
+                           f"`{ht} wait-for {row.get('name')} --timeout 90`, then run {again}. --without is only for after "
                            "a reviewer its provider refused.")
             text = hand_in(s, t, head, args.without, out)
             v = c.view(s, t)
@@ -603,32 +614,47 @@ def cmd_reviewed(args):
                 t.setdefault("reviews", []).append(rec)
                 t.pop("review_out", None)
                 tip = git(where, "rev-parse", branch)[1]
-                if rec.get("final") and (rec.get("verdict") != "clear" or (tip and tip != rec["head"])):
-                    # #5: Needs you, never ready: a must-fix, no verdict, or a newer commit it never read; only the
-                    # person adds a round
+                from . import review_decide
+                newer = bool(tip and tip != rec["head"])
+                more = review_decide.final_left(t)   # #558: one more final check may still read its fix
+                then, asked = "", None
+                if rec.get("final") and rec.get("verdict") is None:
+                    # #5: no verdict passes nothing: Needs you, its words in the wait
                     t["review_out"] = now()
+                    asked = review_decide.wait(s, t, f"the final check on {rec['head'][:7]} gave no verdict line")
+                    then = FINAL_NO_VERDICT
+                elif rec.get("final") and (rec.get("verdict") == "must_fix" or newer) and more:
+                    # #558: its fix (or what changed while it read) gets one more final check, on its own
+                    then = (FINAL_FOUND_AGAIN if rec.get("verdict") == "must_fix" else FINAL_NEWER_AGAIN.format(
+                        tip=tip[:7])).format(again=again, which=review_decide.nth(review_decide.finals_used(t) + 1))
+                elif rec.get("final") and (rec.get("verdict") == "must_fix" or newer):
+                    # #5, #558: the last final check: Needs you, never ready, its findings in the one wait
+                    t["review_out"] = now()
+                    asked = review_decide.wait(
+                        s, t, f"the last final check found a must-fix on {rec['head'][:7]}" if rec.get("verdict") == "must_fix"
+                        else f"the branch moved on to {tip[:7]} while the last final check read {rec['head'][:7]}")
+                    then = FINAL_FOUND if rec.get("verdict") == "must_fix" else FINAL_NEWER.format(tip=tip[:7])
+                if asked:
+                    then += review_decide.asked_words(asked)
                 if hasattr(s, "save"):
                     s.save()   # the round is kept before anything else can fail (its reviewer ended or not)
                 ended = end(row, k)
                 how = {"ended": f"{row.get('name')} ended", "gone": f"{row.get('name')} had ended",
                        "left": f"{row.get('name')} left running: it is at work on a later turn, so it wasn't interrupted; "
                                f"end it once it rests (`hc kill {row.get('name')}`)"}[ended]
-                which = (f"the final check (one more round after all {rounds})" if rec.get("final")
-                         else f"review round {used + 1} of {rounds}")
+                which = (f"the final check ({review_decide.nth(review_decide.finals_used(t))}, one more round after all "
+                         f"{rounds})" if rec.get("final") else f"review round {used + 1} of {rounds}")
                 text = (f"{s.name(t)}: {which} recorded for commit {rec['head'][:7]}, from your "
                         f"reviewer's own log ({how}). Its verdict: {verdict_word(rec)}.{risk_words(rec)}"
                         + (newer_words(where, branch, rec["head"], rounds - used - 1) if not rec.get("final") else "")
-                        + (FINAL_FOUND if rec.get("final") and rec.get("verdict") == "must_fix" else
-                           FINAL_NO_VERDICT if rec.get("final") and rec.get("verdict") is None else
-                           FINAL_NEWER.format(tip=tip[:7]) if rec.get("final") and tip and tip != rec["head"] else "")
-                        + f"\n\nIts own words, as recorded:\n{rec['text']}")
+                        + then + f"\n\nIts own words, as recorded:\n{rec['text']}")
                 out.update(round=used + 1, recorded=True, verdict=rec.get("verdict"), head=rec["head"],
                            **({"final": True} if rec.get("final") else {}),
                            **({"risk": rec["risk"]} if "risk" in rec else {}))
             elif why == "waiting":
                 name = row.get("name") or row.get("address")
                 text = (f"{s.name(t)}: your reviewer {name} hasn't finished its first answer yet (commit {row['sha'][:7]}): "
-                        f"no round yet. Wait for it with `{ht} wait-for {name} --timeout 600`, then run {again} again. If it "
+                        f"no round yet. Wait for it with `{ht} wait-for {name} --timeout 90`, then run {again} again. If it "
                         "waits on a start screen (trust, hooks, imports or sign-in), that screen is the person's to answer: "
                         "tell them \"Your reviewer is waiting on a startup screen; answer it in its terminal\", and never "
                         "press keys in it yourself.")
@@ -675,14 +701,21 @@ def cmd_reviewed(args):
                 raise Fail(f"{s.name(t)}: your reviewer's last start ended in an error, which can be its provider refusing "
                            "it (a limit, a sign-in or a content filter), so Herdr doesn't start it again on its own. Ask the "
                            f"person with your question tool. {REFUSED_CHOICES.format(again=again[:-1])}")
-            if done and not disputed:
-                wrong = ("all rounds are used, so ask the person with your question tool (only they add a round)"
-                         if fc and used >= rounds else "run reviewed with `--report \"<why>\"` to have it reviewed again "
+            from . import review_decide
+            more = review_decide.final_left(t)   # #558: a final check may still run (at most FINAL_MAX)
+            if review_decide.covers(s, t, wt, head):
+                # #558: the deciding side moved its must-fix to a follow-up on this commit: ready takes it
+                f = review_decide.moved(t)
+                text = (f"{s.name(t)}: the must-fix on this commit was moved to follow-up {f['issue']} by whoever decides "
+                        f"for the task, so commit {head[:7]} needs no more review. Say ready, naming {f['issue']} in --details.")
+                out.update(follow_up=f["issue"])
+            elif done and not disputed:
+                wrong = (DISPUTE_USED if fc and used >= rounds else "run reviewed with `--report \"<why>\"` to have it reviewed again "
                          "with your reasons (it uses a round)")
                 text = (f"{s.name(t)}: your reviewer already reviewed commit {head[:7]} ("
                         + ("the final check" if done.get("final") else f"round {done.get('round')}") + "); its "
                         f"verdict: {verdict_word(done)}. Fix what must be fixed and commit (a new commit gets a new round "
-                        "while rounds are left" + (", then the final check" if fc and not finals(t) else "") + "), or say "
+                        "while rounds are left" + (", then a final check" if fc and more else "") + "), or say "
                         f"ready. A must-fix finding you judge wrong: {wrong}.")
                 out.update(already=head)
             elif not done and passed_for(s, t, wt, head):
@@ -690,18 +723,20 @@ def cmd_reviewed(args):
                 text = (f"{s.name(t)}: commit {head[:7]} only adds the base branch to a reviewed commit: its review holds, no "
                         "round used. Say ready.")
                 out.update(carried=True)
-            elif used >= rounds and not (fc and not finals(t)):
+            elif used >= rounds and not (fc and more):
                 if fc:
-                    t["review_out"] = now()   # #5: Needs you: only the person adds a round
+                    t["review_out"] = now()   # #5: Needs you: the deciding side adds a round, or moves the must-fix
+                    asked = review_decide.wait(s, t, f"commit {head[:7]} changed after the last final check, unreviewed")
                     s.dirty = True
                     if hasattr(s, "save"):
                         s.save()   # kept, though refused
-                    raise Fail(FINAL_SPENT.format(name=s.name(t), rounds=rounds, sha=finals(t)[-1]["head"][:7]))
+                    raise Fail(FINAL_SPENT.format(name=s.name(t), rounds=rounds, sha=finals(t)[-1]["head"][:7])
+                               + review_decide.asked_words(asked))
                 raise Fail(f"All {rounds} review rounds of {s.name(t)} are used: that is the number the person asked for, so "
                            "no more review. Fix what the last round found at or above Must fix, commit, and say ready, writing "
                            "on the card (its details) that the last fix wasn't reviewed again.")
             else:
-                final = used >= rounds   # #5: all rounds used, Final check on, none yet: one more round of the last fix
+                final = used >= rounds   # #5, #558: all rounds used, Final check on, one left: a round of the last fix
                 context = None
                 if getattr(args, "context", None):
                     try:
@@ -710,10 +745,10 @@ def cmd_reviewed(args):
                     except OSError as e:
                         raise Fail(f"Herdr couldn't read --context {args.context}: {e.strerror or e}.")
                 row = start(s, t, wt, head, used + 1, rounds, context, getattr(args, "report", None), final)
-                which = (f"the final check: one more round after all {rounds}, of your last fix" if final
-                         else f"round {used + 1} of {rounds}")
+                which = (f"the final check ({review_decide.nth(review_decide.finals_used(t) + 1)}): one more round after "
+                         f"all {rounds}, of your last fix" if final else f"round {used + 1} of {rounds}")
                 text = (f"{s.name(t)}: started your reviewer {row['name']} on commit {head[:7]} ({which}, "
-                        f"not recorded yet). Wait for it with `{ht} wait-for {row['name']} --timeout 600`, then run {again} "
+                        f"not recorded yet). Wait for it with `{ht} wait-for {row['name']} --timeout 90`, then run {again} "
                         "again: Herdr records its own findings.")
                 out.update(started=row["name"], launch=row["id"], head=head, **({"final": True} if final else {}))
             v = c.view(s, t)
@@ -738,6 +773,10 @@ def refusal(s, t, wt, base_refusal, carried):
     used = c.rounds_used(t)
     # #5: Final check on, all rounds used: the last fix gets one more round before ready takes it
     fc = final_check(s, t)[0] and used >= rounds
+    from . import review_decide
+    more = review_decide.final_left(t)   # #558: a final check may still run (at most FINAL_MAX)
+    if review_decide.covers(s, t, wt, head, carried):
+        return None   # #558: the deciding side moved its must-fix to a follow-up on this commit
     if t.get("review_gate") and head and wt and os.path.isdir(wt):
         for r in reversed(records(t)):
             # the same reviewed work at its new commit after Herdr's own rebase (stack.move) keeps its verdict
@@ -745,18 +784,26 @@ def refusal(s, t, wt, base_refusal, carried):
             if head in mine or carried(s, t, wt, {r.get("head")}, head):
                 if r.get("final") and r.get("verdict") != "must_fix" and r.get("verdict") != "clear":
                     t["review_out"] = now()   # #5: a final check with no verdict passes nothing: Needs you
-                    return FINAL_NO_VERDICT.strip()
+                    asked = review_decide.wait(s, t, f"the final check on {r['head'][:7]} gave no verdict line")
+                    return FINAL_NO_VERDICT.strip() + review_decide.asked_words(asked)
                 if r.get("verdict") == "must_fix":
-                    if fc and finals(t):
-                        t["review_out"] = now()   # #5: Needs you, never ready
-                        return (FINAL_FOUND_READY if r.get("final") else ALL_USED).format(sha=r["head"][:7])
-                    then = ("then run {again}: Herdr runs the final check of your fix (all rounds are used and Final check "
-                            "is on)" if fc else "then run {again} while rounds are left (all used: say ready, and write in "
-                            "--details that the fix wasn't reviewed again)").format(again=again)
+                    if fc and not more:
+                        t["review_out"] = now()   # #5, #558: Needs you, never ready, its findings in the one wait
+                        asked = review_decide.wait(s, t, (f"the last final check found a must-fix on {r['head'][:7]}"
+                                                          if r.get("final") else f"its reviewer found a must-fix on "
+                                                          f"{r['head'][:7]} after the final checks"), r.get("text"))
+                        return ((FINAL_FOUND_READY if r.get("final") else ALL_USED).format(sha=r["head"][:7])
+                                + review_decide.asked_words(asked))
+                    then = ("then run {again}: Herdr runs a final check of your fix ({which}; all rounds are used and Final "
+                            "check is on)" if fc else "then run {again} while rounds are left (all used: say ready, and "
+                            "write in --details that the fix wasn't reviewed again)").format(
+                                again=again, which=review_decide.nth(review_decide.finals_used(t) + 1))
                     return (f"Your reviewer found what must be fixed on {r['head'][:7]} (its verdict: must fix), so ready "
-                            f"doesn't take that commit. Fix it and commit, {then}. A finding you judge "
-                            f"wrong: while rounds are left, run {again[:-1]} --report \"<why>\"` to have it reviewed again "
-                            "with your reasons; else ask the person with your question tool (only they add a round).")
+                            f"doesn't take that commit. Fix it and commit, {then}. "
+                            # #558: a final check left reads the fix; a dispute then waits for the second's verdict
+                            + ("Don't ask for a review round." if fc else
+                               f"A finding you judge wrong: while rounds are left, run {again[:-1]} --report \"<why>\"` "
+                               f"to have it reviewed again with your reasons; else {DISPUTE_USED}."))
                 break
     from .review_without import holds
     if holds(t):
@@ -771,40 +818,46 @@ def refusal(s, t, wt, base_refusal, carried):
     if row:
         return (f"Review is on and your final commit {(head or '')[:7]} has no round recorded yet. Your reviewer "
                 f"{row.get('name')} was started on {row['sha'][:7]}: wait for it (`{ht} wait-for {row.get('name')} --timeout "
-                f"600`), then run {again} to record its findings, then ready again.")
+                f"90`), then run {again} to record its findings, then ready again.")
     if not why:
-        if not finals(t):
+        if more:
             return (f"All {rounds} review rounds are used and Final check is on, so your last fix {head[:7]} gets one more "
-                    f"review before ready takes it. Run {again}: Herdr starts your reviewer on it (only what changed since "
-                    "the last round); wait for it, then run reviewed again to record its findings, then ready.")
+                    f"review before ready takes it (final check {review_decide.nth(review_decide.finals_used(t) + 1)}). Run "
+                    f"{again}: Herdr starts your reviewer on it (only what changed since the last round); wait for it, then "
+                    "run reviewed again to record its findings, then ready.")
         t["review_out"] = now()   # #5: changed after the final check: Needs you
-        return FINAL_SPENT.format(name=s.name(t), rounds=rounds, sha=finals(t)[-1]["head"][:7])
+        asked = review_decide.wait(s, t, f"commit {head[:7]} changed after the last final check, unreviewed")
+        return (FINAL_SPENT.format(name=s.name(t), rounds=rounds, sha=finals(t)[-1]["head"][:7])
+                + review_decide.asked_words(asked))
     return (f"Review is on and your final commit {(head or '')[:7]} isn't reviewed. Run {again}: Herdr starts your reviewer "
             f"on it; wait for it, then run reviewed again to record its findings, then ready. {rounds - used} of "
             f"{rounds} rounds left.")
 
 
-# #5: the final check's words to its worker (reviewed, ready)
-FINAL_FOUND = ("\n\nThe final check found what must be fixed, and all rounds are used: fix it and commit, then set your "
-               "status line to \"Final check found a must-fix\" and end your turn. The task waits for the person: only they "
-               "add a round (its reviewer then reads your fix) or turn Final check off for it.")
+# #5, #558: the final check's words to its worker (reviewed, ready). Once the final checks are used, the task waits for
+# whoever decides for it (review_decide.wait); asked_words says so, with the wait's id
+# #558: a must-fix the worker judges wrong once the rounds are used is for whoever decides, never a round it asks for
+DISPUTE_USED = ("all rounds are used, so say why in a line of your own, set your status line to \"Must-fix disputed\" and "
+                "end your turn: whoever decides for the task reads it and adds a round or moves it to a follow-up issue. "
+                "Don't ask for a round yourself")
+FINAL_FOUND_AGAIN = ("\n\nThe final check found what must be fixed: fix it and commit, then run {again}: Herdr checks your "
+                     "fix once more the same way, only what changed (final check {which}). Don't ask for a review round.")
+FINAL_NEWER_AGAIN = ("\n\nYour branch moved on to {tip} while the final check read this commit: run {{again}}: Herdr checks "
+                     "what changed the same way (final check {{which}}).")
+FINAL_FOUND = ("\n\nThe last final check found what must be fixed, and all rounds are used: fix it and commit, then set "
+               "your status line to \"Final check found a must-fix\" and end your turn.")
 FINAL_NO_VERDICT = ("\n\nThe final check ended with no verdict line, so it passes nothing, and all rounds are used. Set "
-                    "your status line to \"Final check gave no verdict\" and end your turn: the task waits for the person, "
-                    "who reads its words and adds a round or turns Final check off for it.")
-FINAL_NEWER = ("\n\nYour branch moved on to {tip} while the final check read this commit, and all rounds are used: set your "
-               "status line to \"Changed after the final check\" and end your turn. The task waits for the person, who adds "
-               "a round (its reviewer then reads what changed) or turns Final check off for it.")
-FINAL_FOUND_READY = ("The final check found what must be fixed on {sha}, so ready doesn't take it, and all rounds are used. "
-                     "Fix it and commit, set your status line to \"Final check found a must-fix\" and end your turn: the task "
-                     "waits for the person, who adds a round (its reviewer then reads your fix) or turns Final check off "
-                     "for it.")
-ALL_USED = ("Your reviewer found what must be fixed on {sha}, and all rounds and the final check are used, so ready doesn't "
-            "take it. Fix it and commit, set your status line to \"Review found a must-fix\" and end your turn: the task "
-            "waits for the person, who adds a round or turns Final check off for it.")
-FINAL_SPENT = ("All {rounds} review rounds of {name} and its final check (on {sha}) are used, and your final commit isn't "
-               "the one the final check passed: no more review on its own. Set your status line to \"Changed after the "
-               "final check\" and end your turn: the task waits for the person, who adds a round (its reviewer then reads "
-               "what changed) or turns Final check off for it.")
+                    "your status line to \"Final check gave no verdict\" and end your turn.")
+FINAL_NEWER = ("\n\nYour branch moved on to {tip} while the last final check read this commit, and all rounds are used: set "
+               "your status line to \"Changed after the final check\" and end your turn.")
+FINAL_FOUND_READY = ("The last final check found what must be fixed on {sha}, so ready doesn't take it, and all rounds and "
+                     "final checks are used. Fix it and commit, set your status line to \"Final check found a must-fix\" and "
+                     "end your turn.")
+ALL_USED = ("Your reviewer found what must be fixed on {sha}, and all rounds and final checks are used, so ready doesn't "
+            "take it. Fix it and commit, set your status line to \"Review found a must-fix\" and end your turn.")
+FINAL_SPENT = ("All {rounds} review rounds of {name} and its final checks (the last on {sha}) are used, and your final "
+               "commit isn't one they passed: no more review on its own. Set your status line to \"Changed after the "
+               "final check\" and end your turn.")
 
 
 def risk_words(rec):
@@ -844,6 +897,11 @@ def show_lines(t):
                    + f"): verdict {verdict_word(rec)}" + (f"; risky change: {risk_short(rec['risk'])}" if "risk" in rec else ""))
     if t.get("risk_held"):
         out.append(f"merge on its own held: {t['risk_held'].get('why')}")
+    from . import review_decide
+    if finals(t):
+        out.append(f"final checks: {len(finals(t))} of {review_decide.FINAL_MAX} used")   # #558
+    if review_decide.note(t):
+        out.append(review_decide.note(t))   # #558: a must-fix moved to a follow-up
     from .review_without import note
     if note(t):
         out.append(note(t))   # dmalis/shepherdr#548

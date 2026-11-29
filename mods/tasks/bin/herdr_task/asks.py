@@ -167,9 +167,12 @@ def cmd_answer(args):
     says nothing more is needed. Either way the wait is settled, quiet, and never handed up after."""
     text = " ".join(str(args.text or "").split()) if args.text else ""
     settled = bool(getattr(args, "settled", False))
+    follow = getattr(args, "follow_up", None)   # dmalis/shepherdr#558: a must-fix moved to a follow-up issue
     if not args.wait:
         raise Fail("Name the wait you answer: herdr-task answer <task> --wait <its id> \"<the answer>\" (or --settled).")
-    if bool(text) == settled:
+    if follow is not None and settled:
+        raise Fail("--follow-up is an answer of its own: give it alone or with your words, not with --settled.")
+    if bool(text) == settled and follow is None:
         raise Fail("Give the answer's words, or --settled when nothing more is needed (not both).")
     from .news import hold
     me = caller()
@@ -192,6 +195,10 @@ def cmd_answer(args):
                 raise Fail(f"{name} doesn't wait on a reply but on {w.get('kind')}: nothing sent. That takes {how}.")
             if wait_record.answered(w):
                 raise Fail(f"That wait on {name} is answered already: nothing sent again.")
+            if follow is not None:
+                # dmalis/shepherdr#558: the deciding side moves the must-fix to a follow-up: ready takes this commit
+                from .review_decide import follow_up
+                text = follow_up(s, t, follow, text, "assistant" if me.get("herdr.role") == "coordinator" else "person")
             at = now()
             how = "settled" if settled else "answered"
             wait_record.settle_answered(w, how, at)

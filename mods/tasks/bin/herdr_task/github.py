@@ -349,10 +349,13 @@ def pr_open(s, task, repo, summary=None):
         # its own repo: one kept from before #352 may be another than the remote ready pushes to now
         ok, out, _ = gh("pr", "view", str(pr["number"]), "--repo", pr.get("repo") or repo, "--json", "state", "-q", ".state")
         from .review_without import holds
-        if not ok and holds(task):
+        from .review_decide import moved
+        if not ok and (holds(task) or moved(task)):
             # dmalis/shepherdr#548 (review round 4): GitHub didn't say whether it is open (a limit, an outage): handed in
-            # without review, it isn't Ready (nor Accepted) until its description is known to say so
-            raise Unsaid(f"Couldn't read pull request #{pr['number']} on GitHub, so it isn't known to say no review ran: "
+            # without review, it isn't Ready (nor Accepted) until its description is known to say so; #558's final
+            # check: a must-fix moved to a follow-up, the same
+            says = "no review ran" if holds(task) else f"its must-fix moved to {moved(task)['issue']}"
+            raise Unsaid(f"Couldn't read pull request #{pr['number']} on GitHub, so it isn't known to say {says}: "
                          "its work is pushed, but it isn't Ready until it does; run ready again.")
         if ok and out == "OPEN":
             pr_describe(s, task, summary)
@@ -464,13 +467,16 @@ def pr_describe(s, task, summary=None):
         if gh("pr", "edit", n, "--repo", repo, "--title", fit_title(task["pr_title"]))[0]:
             edited(task)
     from .review_without import holds, note, with_note
-    held = holds(task)
+    from . import review_decide   # dmalis/shepherdr#558: a must-fix moved to a follow-up is named the same way
+    held = holds(task) or review_decide.moved(task)
 
     def unsaid(why):
         # review round 2: handed in without review, its pull request must say so: ready fails until it does, and its
         # agent's --pr-body is offered again then
-        raise Unsaid(f"Couldn't add the no-review line to pull request #{n} ({why}): its work is pushed, but it isn't "
-                     "Ready until its description says no review ran; run ready again.")
+        what, says = (("no-review line", "no review ran") if holds(task) else
+                      ("follow-up line", f"its must-fix moved to {review_decide.moved(task)['issue']}"))
+        raise Unsaid(f"Couldn't add the {what} to pull request #{n} ({why}): its work is pushed, but it isn't "
+                     f"Ready until its description says {says}; run ready again.")
     if task.pop("pr_body_new", None) and task.get("pr_body"):
         # #548: with its no-review line; dmalis/shepherdr#298: as written, its Part of #n lines on top
         ok, _, err = gh("pr", "edit", n, "--repo", repo, "--body", pr_body(s, task, summary, repo))
@@ -489,12 +495,15 @@ def pr_describe(s, task, summary=None):
         return
     # one Herdr wrote gets this ready's; its agent's own, a person's (an adopted one) or another branch's is left as it is
     own = not (pr.get("branch") or task.get("pr_body"))
-    new = described(s, task, body, pr_body(s, task, summary, repo)) if own else None
-    line = note(task) if held else None
-    if line and line not in (new if new is not None else body or ""):
+    new = described(s, task, body, pr_body(s, task, summary, repo)) if own else None  # dmalis/shepherdr#298: its issues
+    lines = [x for x in (note(task), review_decide.note(task)) if x]
+    line = next((x for x in lines if x not in (new if new is not None else body or "")), None)
+    if line:
         # dmalis/shepherdr#548: handed in without review: whoever wrote its description, this hand-in's line is added
-        # to what it says, once, its text kept (an older "No review ran" of another commit is no reason to skip it)
-        new = with_note(new if new is not None else body or "", task, bullet=False)
+        # to what it says, once, its text kept (an older "No review ran" of another commit is no reason to skip it);
+        # #558: a must-fix moved to a follow-up, the same way
+        new = review_decide.with_note(with_note(new if new is not None else body or "", task, bullet=False), task,
+                                      bullet=False)
     if new is not None:
         ok, _, err = gh("pr", "edit", n, "--repo", repo, "--body", new)
         if ok:
@@ -534,13 +543,15 @@ def pr_body(s, task, summary=None, repo=None):
     brief: that stays with the task in Shepherdr. Between its marks (#1208), so a later ready keeps what was added around
     it. Its agent's own (--pr-body, #1087) instead, as written, when given."""
     from .review_without import with_note   # dmalis/shepherdr#548: no review ran, said plainly
+    from . import review_decide   # dmalis/shepherdr#558: a must-fix moved to a follow-up, named
     issues = issue_link.issues_of(task, repo or (task.get("pr") or {}).get("repo"))  # dmalis/shepherdr#298
     if task.get("pr_body"):
-        return issue_link.with_part_of(with_note(task["pr_body"], task, bullet=False), issues)
+        return issue_link.with_part_of(review_decide.with_note(with_note(task["pr_body"], task, bullet=False), task,
+                                                               bullet=False), issues)
     lines = [MARK_START, *issue_link.lines_for("", issues), *([""] if issues else [])]
     if summary and summary.strip():
         lines += ["## Summary", "", summary.strip()]
-    details = with_note(task.get("details"), task)
+    details = review_decide.with_note(with_note(task.get("details"), task), task)
     if (details or "").strip():
         lines += ["", "## Details", "", details.strip()]
     proof = (task.get("proof") or {}).get("title")
