@@ -993,11 +993,14 @@ class FlowCheck(unittest.TestCase):
             runs += [(name, main if name.startswith("old-") else ROOT) for name in MERGE_GUARD
                      if cls.before_a3 or not name.startswith("old-")]
 
-        both = [threading.Thread(target=one, args=x) for x in runs]
-        for t in both:
-            t.start()
-        for t in both:
-            t.join()
+        # the compared pair first, on their own: their steps read real time (core's STARTING_MS, 90 s from the start),
+        # and every other case beside them on a 2-core runner pushed "menu-answered" past it ("Waits for your reply")
+        for batch in (runs[:2], runs[2:]):
+            both = [threading.Thread(target=one, args=x) for x in batch]
+            for t in both:
+                t.start()
+            for t in both:
+                t.join()
         for name, e in errors.items():
             raise AssertionError(f"the {name} run failed: {e}\n{cls.logs.get(name, '')}") from e
 
