@@ -641,12 +641,18 @@ def core_spaces():
     return [x for x in spaces if isinstance(x, dict) and x.get("id") and "/" not in str(x["id"]) and not x.get("machine") and x.get("folder")]
 
 
-def archived_spaces():
-    """#559: the ids of this machine's archived spaces, as the service keeps them (spaces-chat's archived, in its
-    shared "shepherdr" document; another machine's are "<machine>/<id>" and left out). [] where none is served."""
-    bar = core_doc("shepherdr").get("spaces-chat")
+def served_spaces():
+    """#559: this machine's spaces as the service that serves here keeps them now (its shared "shepherdr" document:
+    spaces, and spaces-chat's archived), as (spaces [{id, folder}], archived ids); another machine's are left out.
+    None where no service serves from this machine: those live on the machine that does."""
+    doc = core_doc("shepherdr")
+    spaces = doc.get("spaces")
+    if not isinstance(spaces, list):
+        return None
+    bar = doc.get("spaces-chat")
     archived = bar.get("archived") if isinstance(bar, dict) else None
-    return [str(x) for x in archived if isinstance(x, str) and "/" not in x] if isinstance(archived, list) else []
+    return ([x for x in spaces if isinstance(x, dict) and x.get("id") and "/" not in str(x["id"]) and not x.get("machine")],
+            [x for x in archived if isinstance(x, str) and "/" not in x] if isinstance(archived, list) else [])
 
 
 def _at_home(folder):

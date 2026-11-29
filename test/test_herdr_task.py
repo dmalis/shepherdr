@@ -13800,33 +13800,76 @@ class Schedules32(unittest.TestCase):
         with self.assertRaisesRegex(self.Fail, "never runs"):
             self.auto("add", title="Never", prompt="Go.", when="every 2 hours on ,")
         self.assertEqual(self.auto("list", all=False), [])
+        # an edit to a one-off time that has passed too (#559 review)
+        self.auto("add", title="Soon", prompt="Go.", when="once tomorrow 9:00")
+        with self.assertRaisesRegex(self.Fail, "That time has passed"):
+            self.auto("edit", id="1", when="once 2020-01-01 09:00")
+        self.assertIsNotNone(self.auto("show", id="1")["next_run"])
+        self.auto("edit", id="1", title="Sooner")  # an edit that leaves its time alone is as before
+        # an overnight window that ends at midnight keeps its hour in its words
+        self.assertEqual(self.au.trigger_words({"every": self.au.parse_every("every 2 hours from 20:00 to 00:00")}), "Every 2 hours, 20:00–0:00")
+
+    def stop_space(self, space):
+        with self.mock.patch.object(self.au, "store_files", lambda folder=None: self.store_mod.store_files(folder)):
+            self.auto("pause", space=space, all=True)
+
+    def served(self, doc):
+        """herdr-core's shared documents in Shepherdr's session (docs.json), in a throwaway state folder."""
+        import tempfile
+        from herdr_task.base import SESSION
+        if not getattr(self, "docs_state", None):
+            import shutil
+            self.docs_state = tempfile.mkdtemp()
+            self.addCleanup(shutil.rmtree, self.docs_state, True)
+        state = self.docs_state
+        os.makedirs(os.path.join(state, "herdr-core", SESSION), exist_ok=True)
+        with open(os.path.join(state, "herdr-core", SESSION, "docs.json"), "w") as f:
+            json.dump(doc, f)
+        p = self.mock.patch.dict(os.environ, {"XDG_STATE_HOME": state})
+        p.start()
+        self.addCleanup(p.stop)
 
     def test_resume_brings_back_a_schedule_stopped_with_its_space(self):
-        """#559: resume clears a space's stop too; refused, plainly, only while that space really is archived; a space
-        that is gone gives its schedule to the one space now in its folder."""
-        import herdr_task.launch as launch
+        """#559: resume clears a space's stop too; refused, plainly, while that space really is archived; a space that
+        is gone gives its schedule to the one live space now in its folder, from the service's current list."""
         self.auto("add", title="Sweep", prompt="Go.", when="every 30 minutes", space="sp1")
-        spaces = [{"id": "sp1", "folder": self.folder}]
-        archived = ["sp1"]
-        for name, value in (("core_spaces", lambda: spaces), ("archived_spaces", lambda: archived)):
-            p = self.mock.patch.object(launch, name, value, create=True)
-            p.start()
-            self.addCleanup(p.stop)
-        with self.mock.patch.object(self.au, "store_files", lambda folder=None: self.store_mod.store_files(folder)):
-            self.auto("pause", space="sp1", all=True)
+        mine = {"id": "sp1", "folder": self.folder, "machine": None}
+        self.served({"shepherdr": {"value": {"spaces": [mine], "spaces-chat": {"archived": ["sp1"]}}}})
+        self.stop_space("sp1")
         with self.assertRaisesRegex(self.Fail, "archived"):
             self.auto("resume", id="1")
         self.assertTrue(self.auto("show", id="1")["space_paused"])
-        archived.clear()
+        self.served({"shepherdr": {"value": {"spaces": [mine], "spaces-chat": {"archived": []}}}})
         v = self.auto("resume", id="1")
         self.assertEqual((v["space_paused"], v["paused"], v["active"], v["space"]), (False, False, True, "sp1"))
         self.assertIsNotNone(v["next_run"])
-        # removed, and its folder made a space again (a new id)
-        with self.mock.patch.object(self.au, "store_files", lambda folder=None: self.store_mod.store_files(folder)):
-            self.auto("pause", space="sp1", all=True)
-        spaces[:] = [{"id": "sp9", "folder": self.folder}]
+        # removed, and its folder made a space again (a new id); the retired herdr-app list still names the old one
+        self.stop_space("sp1")
+        self.served({"herdr-app": {"value": {"spaces": [mine]}},
+                     "shepherdr": {"value": {"spaces": [{**mine, "id": "sp9"}], "spaces-chat": {}}}})
         v = self.auto("resume", id="1")
         self.assertEqual((v["space_paused"], v["active"], v["space"]), (False, True, "sp9"))
+        # gone with no live space in its folder: it stays stopped
+        self.stop_space("sp9")
+        self.served({"shepherdr": {"value": {"spaces": [], "spaces-chat": {}}}})
+        with self.assertRaisesRegex(self.Fail, "is gone"):
+            self.auto("resume", id="1")
+        self.assertTrue(self.auto("show", id="1")["space_paused"])
+
+    def test_resume_on_a_machine_that_does_not_serve(self):
+        """#559 review: another machine can't see the archive (the serving machine keeps it): a schedule stopped with its
+        space stays stopped there until the service names its live space."""
+        self.auto("add", title="Sweep", prompt="Go.", when="every 30 minutes", space="sp1")
+        self.served({"herdr-app": {"value": {"spaces": [{"id": "sp1", "folder": self.folder}]}}})
+        self.stop_space("sp1")
+        with self.assertRaisesRegex(self.Fail, "machine that serves Shepherdr"):
+            self.auto("resume", id="1")
+        self.assertTrue(self.auto("show", id="1")["space_paused"])
+        v = self.auto("resume", id="1", space="sp7")
+        self.assertEqual((v["space_paused"], v["active"], v["space"]), (False, True, "sp7"))
+        # paused by hand only: no space needed, as before
+        self.auto("pause", id="1")
+        self.assertTrue(self.auto("resume", id="1")["active"])
 
     def test_done_and_checks_fail_are_events(self):
         d = self.au.diff_events

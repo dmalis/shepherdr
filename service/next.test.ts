@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { lastWords, nextWords, scheduleAgentArgs, scheduleId, scheduleOf, schedulesOf, warningsOf, whenWords, catalogOf } from "./next.ts";
+import { lastWords, nextWords, resumeSpaceArgs, scheduleAgentArgs, scheduleId, scheduleOf, schedulesOf, warningsOf, whenWords, catalogOf } from "./next.ts";
 
 test("a schedule says when it runs in words", () => {
   expect(whenWords({ every: { kind: "every", text: "mondays 9:00" } })).toBe("Mondays 9:00");
@@ -25,6 +25,18 @@ test("a schedule's id carries its machine, folder and own id, and nothing else p
   expect(scheduleOf(scheduleId({ machine: null, folder: "/a", id: 1 }))).toEqual({ machine: null, folder: "/a", id: "1" });
   expect(scheduleOf("vm|relative|1")).toBeNull();
   expect(scheduleOf("vm|/a|1; rm -rf")).toBeNull();
+});
+
+test("#559: Resume names the live space a schedule stopped with its space runs in, or says plainly why it can't", () => {
+  const spaces = [{ id: "vm/sp9", machine: "vm", folder: "/home/x/shop" }, { id: "sp1", machine: null, folder: "/home/x/shop" }, { id: "vm/sp2", machine: "vm", folder: "/home/x/blog" }];
+  const a = (o: any) => ({ space_paused: true, machine: "vm", folder: "/home/x/shop", ...o });
+  expect(resumeSpaceArgs({ machine: "vm", space: "sp1" }, spaces, [])).toEqual([]);  // paused by hand only: as before
+  expect(resumeSpaceArgs(a({ space: "sp9" }), spaces, [])).toEqual(["--space", "sp9"]);
+  // archived on this machine, for a schedule on another one
+  expect(() => resumeSpaceArgs(a({ space: "sp9" }), spaces, ["vm/sp9"])).toThrow("Its space is archived");
+  // removed, and its folder a space again under a new id on its own machine (sp1 here is another machine's)
+  expect(resumeSpaceArgs(a({ space: "sp4" }), spaces, [])).toEqual(["--space", "sp9"]);
+  expect(() => resumeSpaceArgs(a({ space: "sp4", folder: "/home/x/other" }), spaces, [])).toThrow("Its space is gone");
 });
 
 test("schedules sit under the space they were made for, else the one in their folder, else Everything", () => {

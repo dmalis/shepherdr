@@ -110,6 +110,10 @@ export class Model {
   gitOf(s: any) { return this.git.get(`${s.machine ?? ""}|${s.folder}`)?.info ?? null; }
   /** A space as last built (its id, name, machine, folder), or undefined. */
   spaceById(id: string) { return this.spaces.find((s) => s.id === id); }
+  /** A schedule as its machine's list was last read (herdr-task auto's record), or undefined. */
+  automationOf(machine: string | null, folder: string, id: string) {
+    return (this.lists.get(machine) ?? []).find((l: any) => l.folder === folder)?.automations?.find?.((a: any) => String(a.id) === id);
+  }
 
   /** Whether the person has other machines (connected or not): the main machine then has its own ~ space too. */
   hasOthers() { return this.known.length > 0; }

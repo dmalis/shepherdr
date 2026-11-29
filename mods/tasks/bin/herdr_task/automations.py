@@ -182,7 +182,7 @@ def trigger_words(a):
         if r["days"] != list(range(7)):
             every += f", {days_words(r['days']).lower() if r['days'] in (list(range(5)), [5, 6]) else days_words(r['days'])}"
         if (r["from"], r["to"]) != ("00:00", "23:59"):
-            every += f", {r['from'].lstrip('0') or '0'}–{r['to'].lstrip('0') or '0'}"
+            every += f", {int(r['from'][:2])}{r['from'][2:]}–{int(r['to'][:2])}{r['to'][2:]}"
         parts.append(every)
     if a.get("on"):
         words = " or ".join(EVENT_WORDS[e] for e in a["on"])
@@ -504,7 +504,7 @@ def set_auto_fields(s, a, args, adding=False):
         raise Fail("Say when it runs: --when \"weekdays 9:00\" or \"when a task is merged\" (or --every and/or --on ready,merged). " + HOW)
     if a.get("from") and not a.get("on"):
         raise Fail("--from says whose task events set it off: give --on too (merged, ready, ...).")
-    if a.get("every") and a["every"]["kind"] == "once" and not a.get("next_run") and adding:
+    if a.get("every") and a["every"]["kind"] == "once" and not a.get("next_run") and (adding or getattr(args, "when", None) is not None or args.every is not None):
         raise Fail("That time has passed.")
     schedule_gate.set_fields(a, args)  # dmalis/shepherdr#229: --check and --fold
 
@@ -535,26 +535,40 @@ def space_pause(args, stop):
     say(args, out, f"{len(out)} schedule{'' if len(out) == 1 else 's'} of space {space} " + ("stopped." if stop else "running again."))
 
 
-def resume_one(s, a):
-    """auto resume <id> (#559): runs it again whatever stopped it, its own pause or its space's; refused only while
-    its space really is archived. A space that is gone (removed, its folder made a space again under a new id)
-    hands its schedule to the one space now in its folder."""
-    note = ""
+def resume_one(s, a, space=None):
+    """auto resume <id> [--space <id>] (#559): runs it again whatever stopped it, its own pause or its space's. One
+    stopped with its space needs that space live: refused while it is archived; when it is gone (removed, its folder
+    made a space again under a new id) it goes to the one live space now in its folder, else it stays stopped. The
+    spaces are the serving machine's: on another machine the service names the live space with --space, and
+    without it the schedule stays stopped."""
+    note, space = "", bare(space or "") or None
     if a.get("space_paused"):
-        from . import launch
-        space = bare(a.get("space") or "")
-        if space and space in {bare(x) for x in launch.archived_spaces()}:
-            raise Fail(f"{quoted(a['title'])} stopped with its space {space}, which is archived: bring the space back and "
-                       "its schedules run again. Nothing was changed.")
-        spaces = launch.core_spaces()
-        if space and spaces and not any(x["id"] == space for x in spaces):
-            moved = launch.space_for_folder(s.loc["folder"])
-            if moved:
-                a["space"] = moved
-                note = f" Its space {space} is gone, so it runs in {moved} now."
-            else:
-                note = f" Its space {space} is gone: give it one with auto edit {auto_ref(s, a)} --space <space id>."
+        from .launch import _inside, served_spaces
+        had, served, why = bare(a.get("space") or ""), served_spaces(), None
+        target = space or had
+        if served is None:
+            if not space:
+                why = ("its space is kept by the machine that serves Shepherdr: resume it from the Schedules page, or "
+                       "name a live space with --space <space id>")
+        else:
+            live = [x for x in served[0] if x["id"] not in served[1]]
+            if target in served[1]:
+                why = f"its space {target} is archived: bring the space back and its schedules run again"
+            elif not any(x["id"] == target for x in live):
+                here = [x["id"] for x in live if _inside(x["folder"], s.loc["folder"])]
+                if space or len(here) != 1:
+                    why = (f"its space {target} is gone and no one live space has its folder: name one with --space <space id>"
+                           if not space else f"there is no live space {target} here")
+                else:
+                    target = here[0]
+        if why:
+            raise Fail(f"{quoted(a['title'])} stopped with its space, and {why}. Nothing was changed.")
+        if target != had:
+            note = f" It runs in space {target} now ({had or 'none'} is gone)." if not space else f" It runs in space {target} now."
+        a["space"] = target
         a.pop("space_paused", None)
+    elif space:
+        a["space"] = space
     a["paused"] = False
     a["next_run"] = next_run(a.get("every"), now())
     return f"{quoted(a['title'])} resumed: {trigger_words(a)}.{note}"
@@ -605,7 +619,7 @@ def cmd_auto(args):
                 a["paused"] = True
                 msg = f"{quoted(a['title'])} paused."
             elif sub == "resume":
-                msg = resume_one(s, a)
+                msg = resume_one(s, a, getattr(args, "space", None))
             elif sub == "rm":
                 autos.remove(a)
                 msg = f"{quoted(a['title'])} removed."

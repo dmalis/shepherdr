@@ -538,6 +538,21 @@ export function scheduleOf(id: string): { machine: string | null; folder: string
   return folder?.startsWith("/") && own && /^[\w.-]{1,60}$/.test(own) && (!machine || /^[\w.-]{1,80}$/.test(machine)) ? { machine: machine || null, folder, id: own } : null;
 }
 
+/** #559: Resume on a schedule that stopped with its space. This machine keeps every machine's spaces and archive, so
+ * it names the live space it runs in (`auto resume <id> --space <id>`): its own, else the one live space in its
+ * folder on its machine; refused, plainly, while its space is archived or when none is live. [] when its space
+ * didn't stop it. */
+export function resumeSpaceArgs(a: any, spaces: { id: string; machine: string | null; folder: string }[], archived: string[]): string[] {
+  if (!a?.space_paused) return [];
+  const machine = a.machine ?? null, place = machine ? `${machine}/${a.space}` : String(a.space ?? "");
+  if (archived.includes(place)) throw new Error("Its space is archived: unarchive the space and its schedules run again.");
+  const live = spaces.filter((s) => (s.machine ?? null) === machine && !archived.includes(s.id));
+  const own = live.find((s) => s.id === place);
+  const here = own ? [own] : live.filter((s) => s.folder && (a.folder === s.folder || String(s.folder).startsWith(`${String(a.folder).replace(/\/$/, "")}/`)));
+  if (here.length !== 1) throw new Error("Its space is gone, and no one space has its folder now: add one for its folder, then resume it.");
+  return ["--space", String(here[0].id).split("/").pop()!];
+}
+
 /** The agent settings each run copies into its task, using the same keys as auto edit --set. */
 export function scheduleAgentArgs(value: any): string[] {
   if (!["claude", "codex"].includes(value?.agent) || [value.model, value.effort, value.perm].some((x) => x != null && (typeof x !== "string" || !/^[\w.\[\]:/-]{1,80}$/.test(x)))) throw new Error("Pick a valid agent, model, effort and permissions.");
