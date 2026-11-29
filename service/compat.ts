@@ -426,6 +426,10 @@ export class Compat {
   /** The chat an agent's address shows in (dmalis/shepherdr#108: where its ask's card goes), else null. */
   chatOf(addr: string) { for (const [k, a] of this.chats) if (a === addr) return k; return null; }
 
+  /** dmalis/shepherdr#560: whether a task's saved startup wait names this agent (its CLI or shell holds it on a prompt
+   *  before it began; actions.asking() adds "and it has no status yet"). */
+  startupWaitOn(addr: string) { return this.rows.some((x) => x.x?.startup_wait === addr); }
+
   /** Whether this agent is a task's worker whose task has finished (Ready, merging, done or archived): what it asked
    *  for no longer waits (Secrets.sweep). */
   workerFinished(addr: string) {

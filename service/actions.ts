@@ -57,7 +57,12 @@ export const carded = (compat: Compat, addr: string) => (compat.asks?.of(addr).l
 /** its agent waits on its own question: a card in its chat, or blocked on one only its terminal shows (a permission,
  *  a menu). A message sent now waits for the answer (dmalis/shepherdr#59). */
 export const asking = (hub: Hub, compat: Compat, addr: string) => carded(compat, addr) || (hub.terminals.get(addr) as any)?.status?.state === "blocked" ||
-  onOwnMenu(compat, addr);
+  onOwnMenu(compat, addr) || heldAtStart(hub, compat, addr);
+/** dmalis/shepherdr#560: its task's startup wait names it and it has reported no status yet: its CLI's start screen
+ *  (a trust or imports Yes/No) or its shell's prompt holds it, and a message typed now would answer that (hc send's
+ *  Enter picks the highlighted choice), so it waits until the person answers there and the agent begins. */
+export const heldAtStart = (hub: Hub, compat: Compat, addr: string) =>
+  !!(compat as any).startupWaitOn?.(addr) && !(hub.terminals.get(addr) as any)?.status?.state;
 /** never-stalls 4a: its agent waits on its own menu (Codex's rate-limit switch), its open card says: a message typed
  *  now would answer it (hc send's Enter), so it waits for the person's answer in the terminal */
 export const onOwnMenu = (compat: Compat, addr: string) => {
