@@ -143,10 +143,11 @@ class Tick(unittest.TestCase):
         gh = Queue({})
         t = {"dequeue_owed": True}
         report, s = {}, S()
-        with mock.patch.object(github, "gh", gh):
+        with mock.patch.object(github, "gh", gh), mock.patch.object(queue_owed, "tell", lambda s, t: False):
             queue_owed.owed_pass(s, t, report)
         self.assertEqual(gh.calls, [])
-        self.assertEqual((t["attention"], report["github_error"]), (queue_owed.UNSURE_WORDS, [f"SD-1: {queue_owed.UNSURE_WORDS}"]))
+        self.assertEqual(report["github_error"], [f"SD-1: {queue_owed.UNSURE_WORDS}"])
+        self.assertEqual((t["dequeue_owed"].keys() == {queue_owed.UNSURE}, "attention" in t), (True, False))
 
 
 class AfterUnsaid(unittest.TestCase):
@@ -198,41 +199,38 @@ class Identity(unittest.TestCase):
         def ref(self, t):
             return "SD-1"
 
-    def test_an_older_true_is_kept_said_on_the_task_once_and_never_acted_on(self):
+    def test_an_older_true_is_kept_told_once_and_never_acted_on(self):
         """Its task's `pr` may have changed since it was written (#3 detached, #5 found again): no mutation on either.
-        The record stays; the task's own attention line says it once (the tick's report alone is never shown)."""
+        The record stays; its news waits on it until the space's Assistant takes it, once (the tick's report alone is
+        never shown), and the task's attention line is never used: it would hold #5's merge."""
         for pr in ({"number": 5, "repo": REPO}, {"number": 5, "repo": REPO, "taken": True}, None):
-            t = {"pr": pr, "dequeue_owed": True}
-            gh, report = Queue({3: {"in": True, "auto": False}, 5: {"in": True, "auto": False}}), {}
-            with mock.patch.object(github, "gh", gh):
+            t = {"pr": pr, "dequeue_owed": True, "space": "web"}
+            gh, report, told, free = Queue({3: {"in": True, "auto": False}, 5: {"in": True, "auto": False}}), {}, [], [False]
+            with mock.patch.object(github, "gh", gh), \
+                    mock.patch("herdr_task.launch.coordinator_in", lambda sp: sp == "web" and "assistant"), \
+                    mock.patch("herdr_task.news.news_send", lambda to, text: free[0] and not told.append((to, text))):
                 self.assertIsNone(queue_owed.hold(t))
+                queue_owed.owed_pass(S(), t, report)  # the Assistant busy: kept pending
+                self.assertNotIn(queue_owed.SAID, t["dequeue_owed"])
+                free[0] = True
+                queue_owed.owed_pass(S(), t, report)
                 queue_owed.owed_pass(S(), t, report)
                 self.assertIsNone(queue_owed.hold(t))
-                t.pop("attention")  # the next ready, Accept or queue request clears it
-                queue_owed.owed_pass(S(), t, report)
-            self.assertEqual((gh.calls, gh.prs[5]["in"], len(report["github_error"])), ([], True, 1), pr)
+            self.assertEqual((gh.calls, gh.prs[5]["in"], len(report["github_error"]), len(told)), ([], True, 1, 1), pr)
             self.assertEqual((sorted(t["dequeue_owed"]), "attention" in t),
-                             ([queue_owed.UNSURE, queue_owed.SAID], False), pr)  # kept, said once
-            self.assertIn("doesn't say which pull request it was", report["github_error"][0])
-
-    def test_an_older_true_waits_for_a_problem_the_task_already_shows(self):
-        t = {"pr": {"number": 5, "repo": REPO}, "dequeue_owed": True, "attention": "Checks failing"}
-        report = {}
-        queue_owed.owed_pass(S(), t, report)
-        self.assertEqual((t["attention"], report), ("Checks failing", {}))
-        t.pop("attention")
-        queue_owed.owed_pass(S(), t, report)
-        self.assertEqual(t["attention"], queue_owed.UNSURE_WORDS)
+                             ([queue_owed.UNSURE, queue_owed.SAID], False), pr)  # kept, told once
+            self.assertIn("doesn't say which pull request it was", told[0][1])
+            self.assertEqual(told[0][0], "assistant")
 
     def test_an_unsure_true_is_kept_beside_a_new_one(self):
         t = {"pr": {"number": 5, "repo": REPO}, "dequeue_owed": True}
         queue_owed.owe(t, 5, REPO)
         self.assertEqual(sorted(t["dequeue_owed"]), [queue_owed.UNSURE, f"{REPO}#5"])
         gh, report = Queue({5: {"in": False, "auto": False}}), {}
-        with mock.patch.object(github, "gh", gh):
+        with mock.patch.object(github, "gh", gh), mock.patch.object(queue_owed, "tell", lambda s, t: True):
             queue_owed.owed_pass(S(), t, report)
-        self.assertEqual((sorted(t["dequeue_owed"]), len(report["github_error"])),
-                         ([queue_owed.UNSURE, queue_owed.SAID], 1))  # #5 settled; the unsure one kept and said
+        self.assertEqual((sorted(t["dequeue_owed"]), len(report.get("github_error", []))),
+                         ([queue_owed.UNSURE, queue_owed.SAID], 0))  # #5 settled; the unsure one kept and told
 
     def test_the_guard_takes_over_what_another_task_owes_for_its_pull_request(self):
         """A owed #3's old entry out, then moved to #5; B found #3 again by its branch (no take_pr): B's merge of #3

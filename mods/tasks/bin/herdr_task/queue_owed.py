@@ -22,8 +22,8 @@ HOLD = ("Pull request #{n}'s earlier entry in GitHub's merge queue may still be 
         "{err}): Herdr takes it out once GitHub answers, then merges it as asked.")
 
 
-UNSURE = "?"  # an older `true`: no pull request can be named for it, so it is kept, said once, and never acted on
-SAID = "?said"  # when the tick said it on the task
+UNSURE = "?"  # an older `true`: no pull request can be named for it, so it is kept, told once, and never acted on
+SAID = "?said"  # when the space's Assistant took its news (tell())
 UNSURE_WORDS = ("An earlier entry in GitHub's merge queue may still be active: a failed ready couldn't take it out, and "
                 "Herdr's older record doesn't say which pull request it was. Look on GitHub.")
 
@@ -175,12 +175,12 @@ def owed_pass(s, t, report):
     o = t.get("dequeue_owed")
     if o is True:
         t["dequeue_owed"] = o = {UNSURE: now()}  # kept, never acted on: it names no pull request
-        s.dirty = True
-    if isinstance(o, dict) and UNSURE in o and SAID not in o and not t.get("attention"):
-        # said once on the task itself (its card's Needs you; the next ready, Accept or queue request clears it), never
-        # over a problem it already shows: the next pass says it once that one is gone
-        t["attention"], t["attention_at"], o[SAID] = UNSURE_WORDS, now(), now()
         report.setdefault("github_error", []).append(f"{s.ref(t)}: {UNSURE_WORDS}")
+        s.dirty = True
+    if isinstance(o, dict) and UNSURE in o and SAID not in o and tell(s, t):
+        # news for the space's Assistant, kept pending here until it took it (as ghnews' main-red): never the task's
+        # attention, which would hold a merge of the pull request it has now, and could be replaced before anyone saw it
+        o[SAID] = now()
         s.dirty = True
     for number, repo in owed(t):
         err, took = settle(t, number, repo)
@@ -191,6 +191,19 @@ def owed_pass(s, t, report):
             # GitHub's request limit, or no answer at all, before anything was asked of it: the next pass asks again
             report.setdefault("github_error", []).append(f"{s.ref(t)}: couldn't take pull request #{number} out of the "
                                                         f"merge queue: {err}")
+
+
+def tell(s, t):
+    """The unnamed entry's news, sent to the task's space's Assistant: True once it took it (idle, not being written
+    to: news_send), else tried again on the next pass."""
+    from .asks import attr, esc
+    from .launch import coordinator_in
+    from .news import news_send
+    to = coordinator_in(t.get("space"))
+    text = (f'<herdr-news event="queue-entry" task="{attr(s.ref(t))}">'
+            + esc(f"{s.ref(t)}: {UNSURE_WORDS} Herdr doesn't touch it. Tell the person in a line (nothing else shows it).")
+            + "</herdr-news>")
+    return bool(to and news_send(to, text))
 
 
 def quiet(err):
