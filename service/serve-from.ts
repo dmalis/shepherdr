@@ -16,7 +16,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import * as HC from "../core/host.js";
 import { buildId } from "./build.ts";
-import { underTest } from "./paths.ts";
+import { throwaway, underTest } from "./paths.ts";
+import { BACKUP_SH, pushRefused } from "./settings-safe.ts";
 import { SH, TEMPLATES_SH } from "../core/paths.js";
 
 const { HOST_DOC, NODE_DOC, newestHost, nodeAlive, renamer, relocateDoc, relocateSettings } = HC as any;
@@ -53,8 +54,11 @@ async function readSettingsOn(on: string | null): Promise<string | null> {
   return r.stdout;
 }
 async function writeSettingsOn(text: string, on: string | null) {
-  if (underTest()) throw new Error("A test may not write a real settings file.");
-  const r = await exec(["sh", "-c", SH + 'f="$SHEP_SETTINGS"; mkdir -p "$(dirname "$f")" && umask 077 && cat > "$f.host-tmp" && mv "$f.host-tmp" "$f"'], on, text);
+  if (underTest() || throwaway()) throw new Error("A test may not write a real settings file.");
+  // never an emptied file (settings-safe.ts): one that holds no setting leaves the copy there as it is. The one there
+  // before is kept as .1 to .5
+  if (pushRefused(JSON.parse(text))) return;
+  const r = await exec(["sh", "-c", SH + 'f="$SHEP_SETTINGS"; ' + BACKUP_SH + 'mkdir -p "$(dirname "$f")" && umask 077 && cat > "$f.host-tmp" && mv "$f.host-tmp" "$f"'], on, text);
   if (r.code !== 0) throw new Error(`couldn't write the settings${on ? ` on ${on}` : ""}`);
 }
 

@@ -205,6 +205,10 @@ At Score and fix, each run ends by starting at most one fix, an ordinary task in
 (another machine's as `repos["<machine>:<folder>"]`), and `spaces[<space id>]` for what is a space's own. The update to
 this version moved each space's task settings to its repo, or, for a space whose tasks all work elsewhere (root, on
 `/`), to each repo they work in; what went elsewhere is said once and listed in `settings-moved.md` beside the file.
+Every write keeps the file before it as `settings.json.1` (newest) to `.5` beside it, on every machine, and none
+empties it: one that would drop every setting or every Everywhere section is refused, and the settings sync never
+takes an emptied or missing copy for your removals (`service/settings-safe.ts`; a test or throwaway service is refused
+the real file). To get an earlier one back, copy a `.N` over it.
 `herdr-task` reads it each time, and turns Review, Merge and Proof into lines of each task's brief. When the app is
 served from another machine, its service keeps the file in step with that machine (`service/sync.ts`).
 

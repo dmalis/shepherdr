@@ -450,12 +450,19 @@ def move_repo_settings(r, a, root):
     if a.dry_run:
         say("  settings: would move each space's task settings to the repo its tasks work in")
         return
+    # the settings file's safe write (herdr_task/settings_safe.py): never emptied, the one before kept as .1 to .5
+    layout_mod()
+    from herdr_task import settings_safe
+    if settings_safe.emptied(d, moved):
+        r.notes.append("the spaces' task settings weren't moved to their repos: that would have emptied the settings")
+        return
     try:
         if record:
             had = (read(out) or b"").decode("utf-8", "replace")
             text = ("# Task settings moved to repos\n\nTask settings now follow the repo a task works in, not the space that "
                     "started it. The update moved what each space had set:\n\n" + "\n".join(record) + "\n")
             atomic_write(out, ((had.rstrip("\n") + "\n\n---\n\n") if had.strip() else "").encode() + text.encode(), 0o600)
+        settings_safe.back_up(real)
         atomic_write(real, (json.dumps(moved, indent=2, ensure_ascii=False) + "\n").encode(), os.stat(real).st_mode & 0o777)
     except OSError as e:
         r.notes.append(f"the spaces' task settings couldn't be moved to their repos ({e.strerror}); tasks get them as before")

@@ -187,7 +187,8 @@ export function configOf(input: { defaults: Defaults; spaces: string[]; secrets:
  *  null puts a row back to Everything's value (Reset). A task's setting asked of a space (a voice call) goes to the repo
  *  it sits on (scope.repo); on a repo, `scope` is a space sitting on it, if any (what a file not moved yet carries). */
 export function setConfig(place: string, key: string, value: unknown, scope?: { id: string; name: string; machine: string | null; folder?: string | null; repo?: string | null } | null) {
-  const next = structuredClone(file());
+  // read strictly: a file that can't be read now refuses the change, never a write of {} and one setting over all of it
+  const next = structuredClone(readSettings());
   if (key.startsWith("plugin.")) {
     const id = key.slice(7);
     if (!PLUGINS.some((p) => p.id === id && !p.always)) throw new Error("That plugin is always on.");

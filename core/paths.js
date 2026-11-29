@@ -99,6 +99,9 @@ export const SH = [
   "else",
   Object.entries(KINDS).map(([k, [old]]) => `${shVar(k)}="$HOME/${old}";`).join(" "),
   "fi",
+  // a throwaway's own settings file (HERDR_TASK_SETTINGS, as herdr-task and the service read it), never the real one
+  // its HOME names (2026-11-29: a throwaway service's settings sync wrote the person's real file through this)
+  'if [ -n "${HERDR_TASK_SETTINGS:-}" ]; then SHEP_SETTINGS="$HERDR_TASK_SETTINGS"; fi',
 ].join("\n") + "\n";
 
 // Python (3.8+), for scripts run on another machine (python3 -c): SHEP(".herdr/vault.json") is that path on that

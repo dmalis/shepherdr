@@ -3,7 +3,7 @@
 // ~/.config/shepherdr/settings.json, ... once this machine's data moved there, else the old ~/.herdr paths (which
 // then link to the new ones). The installer moves the data before it starts the service, so its paths are read once.
 // SHEPHERDR_DATA moves only the service's files (tests); it never changes HOME, so herdr-core and herdr-task stay the real ones.
-import { homedir } from "node:os";
+import { homedir, userInfo } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { mkdirSync, chmodSync, lstatSync, readlinkSync, realpathSync, readFileSync, existsSync } from "node:fs";
 import * as P from "../core/paths.js";
@@ -53,11 +53,25 @@ const realSettings = () => where().settings;
 export const settingsFile = () => process.env.HERDR_TASK_SETTINGS || realSettings();
 /** Running under bun test (test/preload.ts sets SHEPHERDR_TEST; bun sets NODE_ENV=test). */
 export const underTest = () => !!process.env.SHEPHERDR_TEST || process.env.NODE_ENV === "test";
-/** The settings file to write: a test is refused the real one, so it can never change the person's settings (nor have
- *  the window and herdr-task send them on to their Assistants and other machines). */
+/** A throwaway Shepherdr, not the person's: a test's service (its own data folder, task store or herdr-core session;
+ *  test/harness.py, AGENTS.md "A throwaway real service"), which bun test's guard alone never saw: a Python test's
+ *  `bun service/main.ts` runs without it. */
+export const throwaway = (env: Record<string, string | undefined> = process.env) =>
+  !!env.SHEPHERDR_DATA || !!env.HERDR_TASK_STORE || env.HERDR_TASK_THROWAWAY === "1"
+  || (env.SHEPHERDR_SESSION !== undefined && !["", "shepherdr", "default"].includes(env.SHEPHERDR_SESSION));
+/** The person's own settings files, by every name they have had: this home's, and the account's home's when HOME was
+ *  moved (a test's throwaway HOME). */
+function realSettingsFiles(): string[] {
+  let user = "";
+  try { user = userInfo().username; } catch {}
+  const homes = [...new Set([HOME, ...(user ? [`/home/${user}`, `/Users/${user}`] : [])])];
+  return [realSettings(), paths_new().settings, ...homes.flatMap((h) => [join(h, ".config", "shepherdr", "settings.json"), join(h, ".herdr", "shepherdr.json")])];
+}
+/** The settings file to write: a test or a throwaway service is refused the real one, so it can never change the
+ *  person's settings (nor have the window and herdr-task send them on to their Assistants and other machines). */
 export function writableSettings(path = settingsFile()): string {
-  if (underTest() && [realSettings(), join(HOME, ".herdr", "shepherdr.json"), paths_new().settings].some((p) => landing(path) === landing(p)))
-    throw new Error("A test may not write the real settings file.");
+  if ((underTest() || throwaway()) && realSettingsFiles().some((p) => landing(path) === landing(p)))
+    throw new Error(underTest() ? "A test may not write the real settings file." : "A throwaway service may not write the real settings file.");
   return path;
 }
 
