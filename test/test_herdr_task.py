@@ -16928,6 +16928,165 @@ class WorkersNeverStallWait(unittest.TestCase):
         self.assertIn("idle still counts as stopped", " ".join(r.stdout.split()))
 
 
+# A fake hc for wait-for's real CLI runs: `get` answers a live terminal, `wait` answers wait.json, or sleeps when it
+# holds {"sleep": s} (a reviewer still at work); every call is logged in calls.log beside it.
+WAIT_HC = r'''#!/usr/bin/env python3
+import json, os, sys, time
+d = os.path.dirname(os.path.abspath(__file__))
+with open(os.path.join(d, "calls.log"), "a") as f:
+    f.write(json.dumps(sys.argv[1:]) + "\n")
+a = [x for x in sys.argv[1:] if x != "--json"]
+if a[:1] == ["get"]:
+    print(json.dumps({"address": "t2", "name": a[1], "state": "live", "turn": 0}))
+elif a[:1] == ["wait"]:
+    with open(os.path.join(d, "wait.json")) as f:
+        res = json.load(f)
+    if "sleep" in res:
+        time.sleep(res["sleep"])
+        res = {"ended": False, "reason": "timeout", "status": "working", "turn": 0, "terminal": "t2"}
+    print(json.dumps(res))
+elif a[:1] == ["read"]:
+    print(json.dumps({"text": "> "}))
+else:
+    sys.exit(1)
+'''
+
+
+class WaitForSaysWhy(unittest.TestCase):
+    """dmalis/shepherdr#562: wait-for never returns in silence, nor before its reviewer's turn ends or the time is up.
+    The report: a worker ran it in the background, read its output file while it still waited, found it empty and took
+    that for an early return. Now it says it waits as it starts, and whenever it returns, one line saying why with an
+    exit code for each (helper_wait.WHY), even when it is ended from outside. A fake hc."""
+
+    setUp, wait, idle0 = WorkersNeverStallWait.setUp, WorkersNeverStallWait.wait, WorkersNeverStallWait.idle0
+
+    def done(self, **more):
+        return {"ended": True, "status": "idle", "turn": 1, "terminal": "t2", "exit_code": None, "reason": "status", **more}
+
+    def test_each_reason_and_its_code(self):
+        menu = "\n".join(next(s["text"] for s in json.load(open(os.path.join(ROOT, "test", "agent-menu-screens.json")))["screens"]
+                              if s["menu"] == "rate-limit"))
+        cases = (
+            ([self.done()], None, 600, "done", 0),
+            ([self.done(status="done")], None, 600, "done", 0),
+            ([self.done()], menu, 600, "done", 0),  # its turn ended on its menu: its findings may be there
+            ([{**self.done(), "status": "blocked", "turn": 0}], None, 600, "stopped", 5),
+            ([{**self.done(), "status": "error"}], None, 600, "stopped", 5),
+            ([{**self.done(), "status": "blocked", "turn": 0}], menu, 600, "stopped", 5),
+            ([{**self.done(), "reason": "exit", "exit_code": 1, "status": None}], None, 600, "gone", 4),
+            ([{**self.done(), "reason": "exit", "signal": 9, "status": None}], None, 600, "gone", 4),
+            ([self.idle0() for _ in range(20)], None, 10, "timeout", 3),
+        )
+        for answers, screen, timeout, why, code in cases:
+            with self.subTest(answers[0], screen=bool(screen)):
+                self.calls, self.answers, self.screen = [], [dict(a) for a in answers], screen
+                out = self.wait(timeout)
+                self.assertEqual((out["why"], self.hw.WHY[out["why"]]), (why, code))
+                said = self.hw.line("sd-1-review", out, timeout, 9)
+                self.assertTrue(said.startswith(f"wait-for: {why}: "), said)
+                self.assertNotIn("\n", said)
+
+    def test_a_failed_get_at_its_startup_idle_waits_on(self):
+        # an idle at turn 0 whose terminal hc couldn't show passed for a turn that ended: wait-for returned at once
+        def hc(*args):
+            self.calls.append(args)
+            return None if args[0] == "get" else self.answers.pop(0)
+        self.answers = [self.idle0(), self.done()]
+        with unittest.mock.patch.object(self.hw, "hc", hc):
+            out = self.wait()
+        self.assertEqual((out["turn"], out["startup"], out.get("why")), (1, 1, "done"))
+
+    def test_a_check_in_before_the_time_is_up_waits_on(self):
+        # hc's own wait ending first (reason timeout, not ended) is a check-in, never wait-for's end
+        check_in = {"ended": False, "reason": "timeout", "status": "working", "turn": 0, "terminal": "t2"}
+        self.answers = [dict(check_in), dict(check_in), self.done()]
+        out = self.wait()
+        self.assertEqual((len([c for c in self.calls if c[0] == "wait"]), out.get("why")), (3, "done"))
+        # hc honouring each wait's time: its check-in at the end is wait-for's timeout, after the whole time
+        def hc(*args):
+            self.calls.append(args)
+            if args[0] == "wait":
+                self.t[0] += int(args[3])
+            return dict(check_in)
+        self.t, self.calls = [0.0], []
+        with unittest.mock.patch.object(self.hw, "hc", hc):
+            out = self.wait(10)
+        self.assertEqual((out["why"], out["still_working"], self.t[0]), ("timeout", True, 10))
+
+    def test_never_back_before_the_time_is_up(self):
+        # a startup idle or a message answers at once: their pause never ends the wait early (it once returned up to
+        # its 2 s pause before the time was up)
+        for timeout in (3, 5, 9):
+            for answer in (self.idle0, WorkersNeverStallWait.message.__get__(self)):
+                self.t, self.calls, self.answers = [0.0], [], [answer() for _ in range(20)]
+                out = self.wait(timeout)
+                self.assertGreaterEqual(self.t[0], timeout, (timeout, answer))
+                self.assertEqual(out.get("why"), "timeout")
+        # its time left goes to hc rounded up: 0.5 s left is a 1 s wait, never 0
+        self.t, self.calls = [0.0], []
+        self.answers = [{"ended": False, "reason": "timeout", "status": "working", "turn": 0, "terminal": "t2"}, self.done()]
+        clock = iter([0.0, 0.0, 9.5, 9.5, 9.5, 9.5])  # its end, the first wait's time left, then 0.5 s left
+        self.hw.wait_for("sd-1-review", 10, clock=lambda: next(clock), sleep=lambda s: None)
+        self.assertEqual([c[3] for c in self.calls if c[0] == "wait"], ["10", "1"])
+
+    def test_says_what_its_codes_mean(self):
+        r = subprocess.run([sys.executable, os.path.join(BIN, "herdr-task"), "wait-for", "--help"], capture_output=True, text=True)
+        for code, why in self.hw.WHY.items():
+            self.assertRegex(r.stdout, rf"\n  {why}\s+{code}:")
+        for code in ("129", "130", "143"):
+            self.assertIn(f"  {code}", r.stdout)
+
+    # ---- the real CLI, a fake hc ---------------------------------------------------------------
+
+    def cli(self, answer):
+        import shutil
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        with open(os.path.join(tmp, "hc"), "w") as f:
+            f.write(WAIT_HC)
+        os.chmod(os.path.join(tmp, "hc"), 0o755)
+        with open(os.path.join(tmp, "wait.json"), "w") as f:
+            json.dump(answer, f)
+        env = {"HOME": os.environ["HOME"], "PATH": f"{tmp}:/usr/bin:/bin", "HC_SESSION": "wfsw-t", "SHEPHERDR_SESSION": "wfsw-t",
+               "HERDR_TASK_STORE": os.path.join(tmp, "store"), "SHEPHERDR_NO_MIGRATE": "1", "TMPDIR": tmp,
+               # on this run's throwaway HOME, hc on the throwaway session (this fake) goes through (as Urgent's)
+               "HERDR_TASK_THROWAWAY": "1", "XDG_RUNTIME_DIR": tmp}
+        return subprocess.Popen([sys.executable, os.path.join(BIN, "herdr-task"), "wait-for", "sd-1-review", "--timeout", "600"],
+                                env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+
+    def test_every_return_says_why(self):
+        for answer, why, code in ((self.done(), "done", 0),
+                                  ({**self.done(), "reason": "exit", "exit_code": 2, "status": None}, "gone", 4),
+                                  ({**self.done(), "status": "blocked"}, "stopped", 5)):
+            with self.subTest(why):
+                p = self.cli(answer)
+                out, err = p.communicate(timeout=60)
+                self.assertEqual(p.returncode, code, err)
+                self.assertEqual(json.loads(out)["why"], why)
+                lines = err.strip().split("\n")
+                self.assertEqual(len(lines), 2, err)
+                self.assertTrue(lines[0].startswith("wait-for: waiting until sd-1-review's turn ends, at most 600 s."), err)
+                self.assertTrue(lines[1].startswith(f"wait-for: {why}: "), err)
+
+    def test_ended_from_outside_says_so(self):
+        """The report's own shape: a caller that reads its output while it waits sees that it waits, and one that ends
+        it (its time limit, Ctrl-C, a hangup) gets a line saying so and 128 + the signal, never silence."""
+        import signal
+        for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+            with self.subTest(sig.name):
+                p = self.cli({"sleep": 60})
+                first = p.stderr.readline()   # what a background run's output shows while it waits
+                self.assertTrue(first.startswith("wait-for: waiting until sd-1-review's turn ends"), first)
+                self.assertIn("This is not its answer", first)
+                self.assertIsNone(p.poll())
+                p.send_signal(sig)
+                out, err = p.communicate(timeout=30)
+                self.assertEqual(p.returncode, 128 + sig, err)
+                self.assertEqual(out, "")
+                self.assertIn(f"wait-for: ended from outside ({sig.name})", err)
+                self.assertIn("before sd-1-review's turn ended: it may still be working, so wait for it again", err)
+
+
 class AgentOnItsMenu(unittest.TestCase):
     """dmalis/shepherdr never-stalls 4a: a reviewer or helper on its own menu (Codex's rate-limit model switch) is the
     person's to answer. Read only off its screen (test/agent-menu-screens.json, the service's twin reads the same);

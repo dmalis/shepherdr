@@ -1233,8 +1233,14 @@ class FlowCheck(unittest.TestCase):
         """never-stalls 4a: the worker's wait-for says its reviewer waits on its own menu, the person's to answer, and
         never to end it; the task is a red Needs you item naming who waits, on what and in which terminal, with one
         alert; nothing presses a key in it, sends to it or ends it; answered in its terminal, all of it clears."""
-        e = self.said("menu")
+        e = self.step("menu")
         got = json.loads(e["out"])
+        # #562: its exit code and stderr say why it returned (its turn ended on the menu), and that it waited
+        self.assertEqual((e["code"], got["why"]), (0, "done"), e["err"])
+        start, why = e["err"].strip().split("\n")
+        self.assertTrue(start.startswith(f"wait-for: waiting until {REVIEWER}'s turn ends"), start)
+        self.assertTrue(why.startswith(f"wait-for: done: {REVIEWER}'s turn ended (turn 1)"), why)
+        self.assertIn("it waits on its own menu, the person's to answer", why)
         self.assertEqual(got["menu"], "rate-limit")
         self.assertTrue(got["note"].startswith(f"Herdr: {REVIEWER} waits on Codex's own rate-limit menu."), got["note"])
         self.assertIn("don't end it with `hc kill`", got["note"])

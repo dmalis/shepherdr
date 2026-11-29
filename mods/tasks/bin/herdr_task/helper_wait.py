@@ -11,17 +11,33 @@ herdr-core's documented `hc wait` and `hc get`; the fix itself belongs in herdr-
 hc wait also ends when someone types into the waiting worker (its schema, terminal.wait: "A message to the caller also
 ends it: ended false, reason message, from = sender"), the reviewer still mid-turn (#257, #421, #278). That message is
 the worker's next input once the wait returns (hc's skill: "it is not output to fetch"), so wait-for waits on through
-it and says, when it returns, how many came in and from whom."""
+it and says, when it returns, how many came in and from whom.
+
+dmalis/shepherdr#562: it never returns in silence. It says on stderr that it waits as it starts (a run in the
+background then shows that line, not an empty output that reads as "returned"), and whenever it returns, one plain
+line saying why, with an exit code for each (WHY): its turn ended, the time ran out, it is gone, it stopped mid-turn
+for someone, or wait-for itself was ended from outside (Ctrl-C, its caller's time limit, a hangup: no wait can
+outlive that, so it says so). A check-in of hc's before the time is up, or a failed `hc get` at a startup idle, waits
+on instead of passing for a turn that ended."""
 
 import json
+import math
 import os
+import signal
 import subprocess
+import sys
 import time
 
+from .agent_menu import menu_of, note as menu_note  # loaded now: an install may swap the zipapp mid-wait
 from .base import Fail, run
 from .launch import HELPER  # a worker's own helpers, as it may wait on them (<its key>-review, -helper)
 
 PAUSE_S = 2  # before waiting again on an agent still at its startup idle, or after a message
+
+# Why wait-for returned, and its exit code for each (1: herdr-task refused, 2: a wrong command line, as everywhere).
+# Ended from outside: 128 + the signal, as a shell says it (130 Ctrl-C, 143 terminated, 129 hangup).
+WHY = {"done": 0, "timeout": 3, "gone": 4, "stopped": 5}
+STOPS = ("SIGINT", "SIGTERM", "SIGHUP")
 
 
 def hc(*args):
@@ -35,11 +51,17 @@ def hc(*args):
 
 
 def at_startup(res):
-    """A wait that ended only on the agent's startup idle: idle, no turn yet, still running."""
+    """A wait that ended only on the agent's startup idle: idle, no turn yet, still running. A `hc get` that fails
+    can't say its turn ended (#562: that idle at turn 0 once passed for a finished turn): it waits on."""
     if (res or {}).get("status") != "idle" or (res or {}).get("turn") or res.get("exit_code") is not None or res.get("signal"):
         return False
     t = hc("get", res.get("terminal") or "")
-    return bool(t) and t.get("state") == "live" and not t.get("turn")
+    return t is None or (t.get("state") == "live" and not t.get("turn"))
+
+
+def checked_in(res):
+    """hc's check-in (reason timeout: the terminal still running), which ends its wait, never wait-for's."""
+    return res.get("reason") == "timeout" and not res.get("ended")
 
 
 def a_message(res):
@@ -64,24 +86,89 @@ def wait_for(name, timeout, clock=time.monotonic, sleep=time.sleep):
         menu = on_menu(name, res)
         got = {**res, "startup": seen, **({"messages": [sender(m) for m in messages]} if messages else {}),
                **({"menu": menu["id"]} if menu else {}), **more}
+        got["why"] = why(got, menu)
         said = note(name, got, menu)
         return {**got, "note": said} if said else got
     while True:
-        left = max(1, int(end - clock()))
+        left = max(1, math.ceil(end - clock()))  # rounded up: never back before the time is up
         res = hc("wait", name, "--timeout", str(left))
         if res is None:
             raise Fail(f"hc wait {name} failed: is it a terminal of yours? (hc ls shows them)")
         if a_message(res):
             messages.append(res.get("from"))
-            if clock() + PAUSE_S >= end:
-                return out(res, still_working=True)
+            still = {"still_working": True}
         elif at_startup(res):
             seen += 1
-            if clock() + PAUSE_S >= end:
-                return out(res, still_startup=True)
+            still = {"still_startup": True}
+        elif checked_in(res):
+            # hc's own wait ended before ours (a check-in): still working, so wait on until the time is up
+            still = {"still_working": True}
         else:
             return out(res)
-        sleep(PAUSE_S)
+        # #562: back only once the whole time is up, never a pause before it
+        if clock() >= end:
+            return out(res, **still)
+        if not checked_in(res):  # hc's wait blocks by itself; a startup idle or a message answers at once
+            sleep(min(PAUSE_S, end - clock()))
+            if clock() >= end:
+                return out(res, **still)
+
+
+def gone(res):
+    return res.get("exit_code") is not None or bool(res.get("signal")) or res.get("reason") == "exit" \
+        or res.get("state") not in (None, "live")
+
+
+def why(got, menu=None):
+    """Why the wait returned, a WHY key: done (its turn ended), timeout (the time ran out, it still at work or
+    starting), gone (it exited or was ended), stopped (it stopped mid-turn: blocked on a prompt, an error it reported,
+    its own menu: someone must look)."""
+    if gone(got):
+        return "gone"
+    if menu and (got.get("status") not in ("idle", "done") or got.get("still_working")):
+        return "stopped"
+    if got.get("still_working") or got.get("still_startup") or got.get("reason") == "timeout":
+        return "timeout"
+    return "done" if got.get("status") in ("idle", "done") else "stopped"
+
+
+def line(name, got, timeout, secs):
+    """The one plain line wait-for ends with: why it returned, and what to do next."""
+    n, after = got.get("turn") or 0, f"after {round(secs)} s"
+    w = got.get("why")
+    if w == "done":
+        said = f"done: {name}'s turn ended (turn {n}) {after}. Its answer is in its terminal (`hc read {name} --lines 400`)."
+    elif w == "timeout":
+        doing = "is still starting (turn 0)" if got.get("still_startup") else "is still working"
+        said = f"timeout: the {timeout} s ran out and {name} {doing}. Nothing ended: wait for it again."
+    elif w == "gone":
+        how = (f"exit code {got['exit_code']}" if got.get("exit_code") is not None else
+               f"signal {got['signal']}" if got.get("signal") else got.get("state") or "it ended")
+        said = f"gone: {name} has ended ({how}) {after}: no answer will come from it now."
+    else:
+        said = (f"stopped: {name} stopped mid-turn {after}, saying \"{got.get('status') or 'nothing'}\": it waits on "
+                f"something (`hc read {name}` shows what; a prompt or menu there is the person's to answer).")
+    if got.get("menu"):
+        said += " Now it waits on its own menu, the person's to answer: read the note."
+    k = len(got.get("messages") or [])
+    more = f" {k} message{'s' if k > 1 else ''} for you came in meanwhile: read {'them' if k > 1 else 'it'} next." if k else ""
+    return f"wait-for: {said}{more}"
+
+
+class Ended(Exception):
+    """wait-for itself was ended from outside (STOPS)."""
+
+    def __init__(self, signum):
+        super().__init__(signum)
+        self.signum = signum
+
+
+def say(text):
+    """One line on stderr; a caller that went away (a hangup) can't stop the exit code."""
+    try:
+        print(text, file=sys.stderr, flush=True)
+    except (OSError, ValueError):
+        pass
 
 
 READ_S = 10  # the one screen read after the wait: past it, the screen is unknown and the wait's answer stands
@@ -94,7 +181,6 @@ def on_menu(name, res):
     res = res or {}
     if res.get("exit_code") is not None or res.get("signal") or res.get("state") not in (None, "live"):
         return None
-    from .agent_menu import menu_of
     return menu_of(read_screen(res.get("terminal") or name))
 
 
@@ -112,7 +198,6 @@ def note(name, out, menu=None):
     """What the caller should do next, in words, or None. menu: the agent's own menu on its screen (on_menu)."""
     said = []
     if menu:
-        from .agent_menu import note as menu_note
         # its turn ended (it may have given its findings), or it stopped mid-turn on the menu
         said.append(menu_note(name, menu, findings=out.get("status") in ("idle", "done") and not out.get("still_working")))
     if out.get("still_startup"):
@@ -166,4 +251,27 @@ def cmd_wait_for(args):
     elif not HELPER.fullmatch(args.name or ""):
         raise Fail("wait-for is for a reviewer or helper your task started (<your task's key, lower case>-review or "
                    "-helper, or any other its task's labels say).")
-    print(json.dumps(wait_for(args.name, max(1, int(args.timeout)))))
+    timeout, start = max(1, int(args.timeout)), time.monotonic()
+
+    def ended(signum, _frame):
+        raise Ended(signum)
+
+    def stops(handler):
+        for s in STOPS:
+            signal.signal(getattr(signal, s), handler)
+    stops(ended)
+    try:
+        # #562: a run in the background shows this, never an empty output that reads as "it returned"
+        say(f"wait-for: waiting until {args.name}'s turn ends, at most {timeout} s. This is not its answer: wait-for says "
+            "why when it returns.")
+        got = wait_for(args.name, timeout)
+        print(json.dumps(got), flush=True)
+        stops(signal.SIG_IGN)   # its answer is out: its last line too
+        say(line(args.name, got, timeout, time.monotonic() - start))
+        return WHY[got["why"]]
+    except Ended as e:
+        stops(signal.SIG_IGN)
+        say(f"wait-for: ended from outside ({signal.Signals(e.signum).name}) after {round(time.monotonic() - start)} s, "
+            f"before {args.name}'s turn ended: it may still be working, so wait for it again (in the foreground, with "
+            f"a time limit past {timeout} s).")
+        return 128 + e.signum

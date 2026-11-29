@@ -1,0 +1,4 @@
+{
+  "menu.out": "wait-for never returns in silence (#562): its answer says why it returned (\"why\": done, its turn ended on the menu)",
+  "menu.err": "wait-for never returns in silence (#562): a line as it starts (a run in the background shows it waits) and one plain line saying why it returned"
+}
