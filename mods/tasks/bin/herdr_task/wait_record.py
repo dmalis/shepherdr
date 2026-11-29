@@ -269,9 +269,15 @@ def track(t, v, live, settings=lambda: None, read_ok=True, began=lambda: None, w
     for a new reply wait from its words: statement())."""
     if not read_ok:
         return False, None
+    a, w = open_ask(t), t.get("wait") if isinstance(t.get("wait"), dict) else None
+    ended = bool(a and t.get("state") != "running" and (not w or w.get("id") != a["id"]))
+    if ended:
+        # Stalls 2d: hidden under another wait (failing checks) when the task left Working (Ready, done): it never
+        # comes back, even with that wait still open (feedback 5e26511521)
+        a["outcome"] = {"how": "gone", "at": now()}
     adopted = adopt(t)
     changed, superseded = _track(t, v, live, settings, began, wrote, asked)
-    return changed or adopted, superseded
+    return changed or adopted or ended, superseded
 
 
 def _track(t, v, live, settings, began, wrote, asked):

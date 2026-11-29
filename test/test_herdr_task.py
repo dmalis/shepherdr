@@ -10519,7 +10519,7 @@ class TypedAskOutlivesOtherWaits(unittest.TestCase):
 
     def test_never_told_once_its_task_is_ready_or_stopped(self):
         failing = {"status": "needs", "needs": "attention", "why": "A check fails."}
-        for change in ({"state": "ready"}, {"stopped_by": "you"}, {"stopped_by": "error"}):
+        for change in ({"state": "ready"}, {"stopped_by": "you"}):
             with self.subTest(change):
                 self.setUp()
                 self.begin()
@@ -10529,6 +10529,48 @@ class TypedAskOutlivesOtherWaits(unittest.TestCase):
                 self.news.NEWS_SETTLE_MS = -1
                 self.assertEqual(self.asked(self.tick(**failing)), [], "`answer` refuses it now: never told")
                 self.assertEqual(self.asked(self.tick(**failing)), [])
+                if change.get("state") == "ready":
+                    self.assertEqual(self.task["ask"]["outcome"]["how"], "gone", "it never comes back")
+                    self.task["state"] = "running"  # back to work on the same check
+                    self.assertEqual(self.asked(self.tick(**failing)), [], "never told again")
+
+    def test_a_crash_keeps_it_told(self):
+        """A crash or a usage limit (not the person's Stop): `answer` keeps the answer for the task's next agent."""
+        self.begin()
+        self.tick()
+        self.task["stopped_by"] = "error"
+        lines = self.tick(status="needs", needs="stopped", why="Its agent crashed.")
+        [again] = self.asked(lines)
+        self.assertIn("Still open, while it also waits on:", again)
+
+    def test_a_pass_that_never_read_its_task_never_sends_it(self):
+        self.begin()
+        self.news.NEWS_SETTLE_MS = 60_000
+        self.tick()  # queued
+        self.task["stopped_by"] = "you"
+        self.news.NEWS_SETTLE_MS = -1
+        with self.mock.patch.object(self.news, "store_files", lambda folder=None: []):
+            self.sent.clear()
+            self.news.news_pass({}, folder="/elsewhere")  # another folder's pass: this task not read
+        self.assertEqual(self.sent, [], "waits for a pass that reads it")
+        self.assertEqual(self.asked(self.tick()), [], "that pass finds it stopped by the person: unsaid")
+
+    def test_a_line_queued_before_this_still_goes(self):
+        """A news file written before ask marks: its typed line has only its wait id, past every other line's age."""
+        import json
+        self.begin()
+        self.news.NEWS_SETTLE_MS = 60_000
+        self.tick()  # queued
+        with open(self.news.NEWS) as f:
+            state = json.load(f)
+        [x] = [x for x in state["outbox"] if 'ask="typed"' in x["text"]]
+        x.pop("ask")
+        x["at"] = 1
+        with open(self.news.NEWS, "w") as f:
+            json.dump(state, f)
+        self.news.NEWS_SETTLE_MS = -1
+        lines = self.tick()  # nothing new to tell: only the kept line can go
+        self.assertEqual(len(self.asked(lines)), 1, "kept, though older than any other line")
 
 
 class TildeNewsGoesToEverything(AcceptCommandNews):
@@ -18833,6 +18875,27 @@ class TypedAsks(unittest.TestCase):
                          ("answered", conflict, None, None), "the conflict's wait is left as it is")
         self.refused(self.answer, "over or was replaced: nothing sent", wait=wid, text="Again.")
         self.assertEqual(len(self.held), 1)
+
+    def test_a_crash_keeps_its_ask_answerable(self):
+        """Its agent crashed (stopped_by error): the ask's answer is kept for the task's next agent, the crash's wait left
+        as it is. The person's Stop is still no time to answer."""
+        wid = self.ask()["wait"]
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            t = s.find(self.ref)
+            self.wr.track(t, {"status": "needs", "needs": "stopped", "why": "Its agent crashed."}, [])
+            t["stopped_by"] = "you"
+            s.dirty = True
+        self.me = {"herdr.role": "coordinator"}
+        self.refused(self.answer, "isn't being worked on now (stopped)", wait=wid, text="Herdr's merges only.")
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            s.find(self.ref)["stopped_by"] = "error"
+            s.dirty = True
+        self.refused(self.answer, "isn't being worked on now (stopped)", wait=self.task(self.ref)["wait"]["id"], text="Go on.")
+        out = self.answer(wid, "Herdr's merges only.")
+        self.assertEqual((out["wait"], out["how"]), (wid, "answered"))
+        t = self.task(self.ref)
+        self.assertEqual((t["ask"]["outcome"]["how"], t["wait"]["kind"], t["stopped_by"]), ("answered", "stopped", "error"))
+        self.assertIn(f'wait="{wid}">Herdr\'s merges only.', self.held[-1][1])
 
     def test_a_hidden_ask_takes_a_follow_up_too(self):
         """A review decision (review_decide) hidden by a conflict: its advertised --follow-up is recorded by its id."""

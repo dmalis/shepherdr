@@ -151,6 +151,12 @@ def ask_line(s, t):
             f'{urgent.attr(t)}>{text.replace("<", "‹").replace(">", "›")}</herdr-news>')
 
 
+def ask_of(x):
+    """The typed ask an outbox line tells, else None: its mark, or, for a line queued before marks (feedback
+    5e26511521), its typed waiting line's wait id (a typed wait's id is its ask's)."""
+    return x.get("ask") or (x.get("wait") if ' ask="typed"' in str(x.get("text") or "") else None)
+
+
 def untold(t):
     """A schedule's run that ended on ready --told, its words not passed on to its space's chat yet."""
     return t.get("quiet") == "told" and bool(t.get("told")) and not t.get("told_sent")
@@ -309,9 +315,10 @@ def news_pass(report, folder=None):
                     else:
                         t.pop("own_work", None)
                     s.dirty = True
-                # feedback 5e26511521: an open typed ask, told only while its task runs and nobody stopped it (the
-                # person's Stop, a crash: `answer` refuses it then; it comes back once the task runs again)
-                ask = wait_record.open_ask(t) if t.get("state") == "running" and not t.get("stopped_by") else None
+                # feedback 5e26511521: an open typed ask, told only while its task runs and the person didn't stop it
+                # (`answer` refuses it then; it comes back once the task runs again). A crash or a usage limit keeps it:
+                # its answer is kept for the task's next agent
+                ask = wait_record.open_ask(t) if t.get("state") == "running" and t.get("stopped_by") != "you" else None
                 cur = {"status": v["status"], "why": v.get("why"), "stall": stall[0] if stall else None, "wait": wait,
                        # Stalls 2d: a wait the Assistant answered (herdr-task answer) is no news any more
                        "answered": bool(wait_record.answered(wait_record.open_wait(t))),
@@ -395,7 +402,7 @@ def news_pass(report, folder=None):
                     mark = ask["id"] if ask and ' ask="typed"' in text else None
                     outbox[:] = [x for x in outbox if not (x["key"] == key and not APART & {ev, x["event"]}
                                                            and (x["event"] == ev or ev != "stalled")
-                                                           and x.get("ask") in ((mark,) if text is apart else (None, mark)))]
+                                                           and ask_of(x) in ((mark,) if text is apart else (None, mark)))]
                     outbox.append({"key": key, "space": told_in(bare(t["space"])), "folder": os.path.basename(s.loc["folder"]), "event": ev, "status": v["status"],
                                    "stall": stall[0] if ev == "stalled" else None, "text": text, "at": now(), "urgent": marks[key],
                                    **({"ask": mark, "wait": mark} if mark else
@@ -407,19 +414,21 @@ def news_pass(report, folder=None):
     # Still true? A line whose task moved on since (or was removed) goes unsaid.
     def holds(x):
         c = current.get(x["key"])
+        if ask_of(x):
+            # feedback 5e26511521: a typed ask's line holds while that ask is open, whatever its task shows now; one a
+            # pass didn't read (another folder's, a list not read) waits, unsent, for a pass that reads it
+            return c.get("ask") == ask_of(x) if c else bool(folder) or x["key"] in unknown
         if (folder and c is None) or x["event"] in APART or x["key"] in unknown:
             return True  # another folder's task: not looked at this time; a failed command's line is news either way
-        if x.get("ask"):
-            # feedback 5e26511521: a typed ask's line holds while that ask is open, whatever its task shows now
-            return bool(c) and c.get("ask") == x["ask"]
         # dmalis/shepherdr "Needs you 6a": a line about a wait a newer one replaced, or one that closed, goes unsaid
         if c and x.get("wait") and (c.get("wait") != x["wait"] or c.get("answered")):
             return False
         return bool(c) and (c["stall"] == x["stall"] if x["event"] == "stalled" else c["status"] == x["status"])
     # (a typed ask's line keeps while its ask is open: holds() drops it once it is over, feedback 5e26511521)
-    outbox[:] = [x for x in outbox if holds(x) and (x.get("ask") or now() - x["at"] < NEWS_KEEP_MS)]
+    outbox[:] = [x for x in outbox if holds(x) and (ask_of(x) or now() - x["at"] < NEWS_KEEP_MS)]
     for space in dict.fromkeys(x["space"] for x in outbox):
-        batch = [x for x in outbox if x["space"] == space and x["key"] not in unknown]
+        batch = [x for x in outbox if x["space"] == space and x["key"] not in unknown
+                 and not (ask_of(x) and x["key"] not in current)]  # (an ask's line: only once a pass read its task)
         if not batch:
             continue
         if now() - min(x["at"] for x in batch) < NEWS_SETTLE_MS:

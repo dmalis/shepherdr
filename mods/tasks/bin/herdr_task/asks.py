@@ -183,14 +183,17 @@ def cmd_answer(args):
             # a task's own agents (any task's worker, reviewer or helper) never answer: the Assistant does, or the person
             if me.get("herdr.role") != "coordinator" and (me.get("herdr.task") or me.get("herdr.role") in ("reviewer", "helper")):
                 raise Fail(f"Only {name}'s Assistant answers its waits: ask yours with herdr-task ask instead.")
-            if t.get("state") != "running" or t.get("stopped_by"):
+            hidden = wait_record.open_ask(t)
+            # feedback 5e26511521: a crash or a usage limit (not the person's Stop) leaves its typed ask answerable: the
+            # answer is kept for the task's next agent
+            crashed = t.get("stopped_by") not in (None, "you") and hidden and hidden["id"] == args.wait
+            if t.get("state") != "running" or t.get("stopped_by") and not crashed:
                 raise Fail(f"{name} isn't being worked on now ({'stopped' if t.get('stopped_by') else t.get('state')}): "
                            f"its wait is over, nothing sent.")
             w = wait_record.open_wait(t)
             a = t.get("ask") if isinstance(t.get("ask"), dict) else None
             at = now()
             how = "settled" if settled else "answered"
-            hidden = wait_record.open_ask(t)
             if hidden and hidden["id"] == args.wait and (not w or w["id"] != args.wait):
                 # feedback 5e26511521: its worker's typed ask, open while another wait (a conflict, failing checks)
                 # holds the task's wait record: answered by its own id, that other wait left as it is

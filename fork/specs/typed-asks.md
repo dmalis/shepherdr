@@ -86,9 +86,12 @@ that replaces an announced wait between two ticks is told again under its own id
   hidden were about that wait (the Assistant's "Your PR conflicts with main"): they never end it, and it comes back
   under its id once that wait is over (`ask.since`: only words after that end it, as above). An ask still untold
   20 s after it was asked (news.ASK_TELL_MS), whatever its task shows, is told on its own. Its queued line keeps while
-  it is open (never too old), and it is told only while its task runs and nobody stopped it (Ready, the person's Stop, a
-  crash: `answer` refuses it then). A record from before this (another wait under a different id, no `ask.hidden`)
-  counts as hidden from that wait's start (wait_record.adopt).
+  it is open (never too old, a line queued before marks known by its `ask="typed"` wait id: news.ask_of), and goes out
+  only from a pass that read its task. It is told only while its task runs and the person didn't stop it (their Stop
+  pauses it, as above; `answer` refuses it then). A crash or a usage limit keeps it told and answerable: the answer is
+  kept for the task's next agent, the crash's wait left as it is. A hidden ask ends when its task leaves Working
+  (Ready), even with the other wait still open. A record from before this (another wait under a different id, no
+  `ask.hidden`) counts as hidden from that wait's start (wait_record.adopt).
 - `settle_back()` never returns a task to Ready while its ask is open.
 
 An inferred wait still closes the moment its worker takes a new turn, as today.
