@@ -17,12 +17,17 @@ function Line({ a }: { a: Answer }) {
         <b>{l.word}</b>{l.why ? `: ${l.why}` : ''}
         <span className="anq">{a.kind === 'note' ? 'Your note' : 'Your answer'}: “{a.text}”</span>
       </span>
-      {a.state === 'failed' && (
+      {a.state === 'failed' ? (
         <span className="ana">
           <button type="button" className="lk" onClick={() => retryAnswer(a.cid)}>Retry</button>
           <button type="button" className="lk" onClick={() => removeAnswer(a.cid)}>Remove</button>
         </span>
-      )}
+      ) : a.state === 'held' && !a.mark ? (
+        // held by an older herdr-artifact, which gives nothing to ask after it by: this page can't tell when it went
+        <span className="ana">
+          <button type="button" className="lk" onClick={() => removeAnswer(a.cid)}>Remove</button>
+        </span>
+      ) : null}
     </li>
   )
 }

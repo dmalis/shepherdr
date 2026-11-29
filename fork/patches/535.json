@@ -13,6 +13,7 @@
     "mods/artifacts/bin/herdr-artifact",
     "mods/tasks/bin/herdr_task/held_marks.py",
     "mods/tasks/bin/herdr_task/news.py",
+    "mods/tasks/bin/herdr_task/commands.py",
     "mods/tasks/bin/herdr_task/cli.py",
     "mods/tasks/bin/herdr_task/brief_check.py"
   ],

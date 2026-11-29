@@ -328,6 +328,27 @@ export async function artifactRoute(req: Request, url: URL): Promise<Response | 
 export async function artifactAction(body: any): Promise<object | null> {
   const type = typeof body?.type === "string" ? body.type : "";
   if (type === "artifact-held") return heldNow(body);
+  // dmalis/shepherdr#535: a page's answer or note is told once per send id (its cid): a Retry after its answer was lost
+  // on the way gets the first send's result, as the chat's send does (service/actions.ts), unless that one failed
+  const cid = (type === "artifact-say" || type === "artifact-note") && typeof body.cid === "string" && CID.test(body.cid) ? body.cid : "";
+  if (!cid) return act(body, type);
+  for (const [k, s] of told) if (Date.now() - s.at > TOLD_KEEP_MS) told.delete(k);
+  const was = told.get(cid);
+  if (was) {
+    const r = await was.r;
+    if ((r as { ok?: boolean }).ok !== false) return r;
+  }
+  const r = act(body, type);
+  told.set(cid, { at: Date.now(), r });
+  return r;
+}
+
+const CID = /^[\w.-]{1,80}$/;
+/** each page send's result by its id (artifactAction), kept this long */
+const TOLD_KEEP_MS = 30 * 60_000;
+const told = new Map<string, { at: number; r: Promise<object | null> }>();
+
+async function act(body: any, type: string): Promise<object | null> {
   if (!["artifact-delete", "artifact-rename", "artifact-pin", "artifact-restore", "artifact-keep", "artifact-note", "artifact-say"].includes(type)) return null;
   try {
     const id = body.artifact;
@@ -356,9 +377,10 @@ export async function artifactAction(body: any): Promise<object | null> {
       args = ["note", "--json", `--text=${words(body.note, "Write the note first.", 4000)}`, "--version", version(), ...(pin ? [`--spot=${f(s.x)},${f(s.y)}`] : []), "--", id];
     } else args = ["say", "--json", `--text=${words(body.text, "Nothing to send.", 4000)}`, "--version", version(), "--", id];
     const out = await arts.tool(args, machine);
-    const told = type === "artifact-note" || type === "artifact-say";
+    const tells = type === "artifact-note" || type === "artifact-say";
     const mark = typeof out.mark === "string" && MARK.test(out.mark) ? { mark: out.mark } : {};
-    return { ok: true, ...(told && typeof out.to === "string" ? { to: out.to } : {}), ...(told && out.held ? { held: true, said: String(out.said ?? ""), ...mark } : {}) };
+    // held: the machine it waits on too, where the page asks after it (artifact-held), even once that machine's list is gone
+    return { ok: true, ...(tells && typeof out.to === "string" ? { to: out.to } : {}), ...(tells && out.held ? { held: true, said: String(out.said ?? ""), ...mark, ...(machine ? { machine } : {}) } : {}) };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : String(e) };
   }

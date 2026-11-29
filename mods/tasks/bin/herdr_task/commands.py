@@ -1981,15 +1981,18 @@ def start_again(s, t, space, key=None, argv_json=None, message=None, parent=None
     if clear_stopped(t):  # a restart: no longer stopped
         s.dirty = True
     # SHEP-324: messages that came while its agent was stopped (never typed into its shell) go with its first message
-    from .news import hold, take_kept
-    kept = take_kept(s.key(t), [k["address"] for k in live_agents(s.key(t))])
+    from .news import put_back, take_kept
+    from .held_marks import delivered
+    taken = []
+    kept = take_kept(s.key(t), [k["address"] for k in live_agents(s.key(t))], taken)
     try:
         first = message or (nudge if kept else None)
-        return _start_again(s, t, space, key, argv_json, "\n\n".join(x for x in (first, kept) if x) or None, parent, nudge)
+        out = _start_again(s, t, space, key, argv_json, "\n\n".join(x for x in (first, kept) if x) or None, parent, nudge)
     except BaseException:
-        if kept:
-            hold("", kept, "send", task=s.key(t))  # kept again for the next start
+        put_back(s.key(t), taken)  # kept again, as they were, for the next start
         raise
+    delivered([x for _, x in taken])  # dmalis/shepherdr#535: only once its agent started with them
+    return out
 
 
 def restart_argv(s, t, space, key, argv_json):

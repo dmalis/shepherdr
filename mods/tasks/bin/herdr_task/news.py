@@ -779,9 +779,10 @@ def not_typed(address, text, how, k):
     return None
 
 
-def take_kept(key, addresses=()):
+def take_kept(key, addresses=(), taken=None):
     """The messages kept for task `key`'s stopped agent (or held for one of its old terminals, `addresses`), taken out
-    for its new agent's first message: one text, or None."""
+    for its new agent's first message: one text, or None. taken: a list the taken entries are added to, as
+    (address, entry), for put_back if that agent doesn't start (dmalis/shepherdr#535)."""
     out = []
     with held_messages() as held:
         for addr, items in list(held.items()):
@@ -789,15 +790,30 @@ def take_kept(key, addresses=()):
             if not mine:
                 continue
             out += mine
+            if taken is not None:
+                taken += [(addr, x) for x in mine]
             items[:] = [x for x in items if x not in mine]
             if not items:
                 held.pop(addr)
+        # before the held list is saved without them: a page asking after one sees it held until its agent started
+        from .held_marks import going
+        going(out)
     if not out:
         return None
-    from .held_marks import delivered
-    delivered(out)
     out.sort(key=lambda x: x.get("at") or 0)
     return KEPT_INTRO + "\n\n" + "\n\n".join(x["text"] for x in out)
+
+
+def put_back(key, taken):
+    """take_kept's entries `taken` ((address, entry)) back in the held list as they were (their marks and times), each
+    kept for task `key`'s next agent, when the agent they were taken for didn't start (dmalis/shepherdr#535)."""
+    if not taken:
+        return
+    with held_messages() as held:
+        for addr, x in taken:
+            held.setdefault(addr, []).append({**x, "task": x.get("task") or key})
+    from .held_marks import not_going
+    not_going([x for _, x in taken])
 
 
 def send_or_hold(address, text, how="send"):

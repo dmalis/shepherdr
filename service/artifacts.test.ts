@@ -242,6 +242,24 @@ test("a page asks where its held answers are now, there", async () => {
   expect(asked().length).toBe(n);
 });
 
+// dmalis/shepherdr#535: one held on another machine says which, so the page asks there even once that machine is gone
+// from the list; and a Retry of a send whose answer was lost on the way is told once, as the chat's send is
+test("a held answer names its machine, and one send id is told once unless it failed", async () => {
+  expect(await artifactAction({ type: "artifact-say", artifact: "far-9f9f", machine: "vm-2", v: 1, text: "held" }))
+    .toEqual({ ok: true, to: "t9", held: true, said: "It waits.", mark: "ab12cd34ef56ab78", machine: "vm-2" });
+  const n = asked().length;
+  const first = await artifactAction({ type: "artifact-say", artifact: "plan-1a2b", v: 2, text: "Ship it", cid: "ans-1" });
+  expect(await artifactAction({ type: "artifact-say", artifact: "plan-1a2b", v: 2, text: "Ship it", cid: "ans-1" })).toEqual(first!);
+  expect(asked().length).toBe(n + 1);
+  // a send that failed goes again on its Retry
+  expect(await artifactAction({ type: "artifact-say", artifact: "plan-1a2b", v: 2, text: "gone", cid: "ans-2" })).toMatchObject({ ok: false });
+  await artifactAction({ type: "artifact-say", artifact: "plan-1a2b", v: 2, text: "gone", cid: "ans-2" });
+  expect(asked().length).toBe(n + 3);
+  // another send id is another send
+  await artifactAction({ type: "artifact-say", artifact: "plan-1a2b", v: 2, text: "Ship it", cid: "ans-3" });
+  expect(asked().length).toBe(n + 4);
+});
+
 test("an action that fails says why in plain words; one on another machine goes there", async () => {
   expect(await artifactAction({ type: "artifact-say", artifact: "plan-1a2b", v: 2, text: "gone" })).toEqual({ ok: false, error: "The agent that made this page has ended, and its space has no chat running." });
   expect(await artifactAction({ type: "artifact-restore", artifact: "plan-1a2b", v: 9 })).toEqual({ ok: false, error: "v9 of plan-1a2b isn't kept." });

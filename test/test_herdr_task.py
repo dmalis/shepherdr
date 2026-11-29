@@ -10916,6 +10916,7 @@ class HeldAnswerMarks(unittest.TestCase):
         self.sent = []
         for obj, name, value in ((news, "HELD", os.path.join(self.tmp, "held.json")), (news, "STORE", self.tmp),
                                  (marks, "SENT", os.path.join(self.tmp, "sent.json")), (marks, "STORE", self.tmp),
+                                 (marks, "GOING", os.path.join(self.tmp, "going.json")),
                                  (news, "hc_json", lambda *a: self.state), (news, "typing", lambda *a, **k: None),
                                  (news, "plain_send", lambda to, text: self.sent.append((to, text)) or True)):
             p = mock.patch.object(obj, name, value)
@@ -10941,9 +10942,42 @@ class HeldAnswerMarks(unittest.TestCase):
         self.assertEqual(self.sent, [])
         self.assertEqual(self.marks.state(["ab12cd34ef56ab78", "cd34ef56ab78ab12"]), {"ab12cd34ef56ab78": "lost", "cd34ef56ab78ab12": "lost"})
 
+    def start_again(self, fails=False):
+        from unittest import mock
+        import herdr_task.commands as commands
+        seen = []
+        s = types.SimpleNamespace(dirty=False, key=lambda t: "SHOP-2")
+
+        def start(s, t, space, key, argv, message, parent, nudge):
+            # while its agent starts, the page still sees it held
+            seen.append((message, self.marks.state(["ab12cd34ef56ab78"])["ab12cd34ef56ab78"]))
+            if fails:
+                raise commands.Fail("hc run failed")
+            return {"address": "t9"}, True
+        with mock.patch.object(commands, "live_agents", lambda key: []), mock.patch.object(commands, "_start_again", start):
+            if fails:
+                with self.assertRaises(commands.Fail):
+                    commands.start_again(s, {"id": 7, "state": "running"}, "sp1")
+            else:
+                commands.start_again(s, {"id": 7, "state": "running"}, "sp1")
+        return seen
+
     def test_a_stopped_tasks_next_agent_gets_it_in_its_first_message(self):
         self.news.hold("t7", "Ship it", task="SHOP-2", mark="ab12cd34ef56ab78")
-        self.assertIn("Ship it", self.news.take_kept("SHOP-2"))
+        seen = self.start_again()
+        self.assertIn("Ship it", seen[0][0])
+        self.assertEqual(seen[0][1], "held")
+        self.assertEqual(self.marks.state(["ab12cd34ef56ab78"]), {"ab12cd34ef56ab78": "sent"})
+
+    def test_a_start_that_fails_keeps_it_held_with_its_mark(self):
+        self.news.hold("t7", "Ship it", task="SHOP-2", mark="ab12cd34ef56ab78")
+        self.assertEqual(self.start_again(fails=True)[0][1], "held")
+        self.assertEqual(self.marks.state(["ab12cd34ef56ab78"]), {"ab12cd34ef56ab78": "held"})
+        with open(self.news.HELD) as f:
+            back = json.load(f)["t7"]
+        self.assertEqual([(x["text"], x["mark"], x["task"]) for x in back], [("Ship it", "ab12cd34ef56ab78", "SHOP-2")])
+        # and the next start that works takes it: sent
+        self.start_again()
         self.assertEqual(self.marks.state(["ab12cd34ef56ab78"]), {"ab12cd34ef56ab78": "sent"})
 
     def test_the_cli_keeps_its_mark_and_says_where_it_is(self):
