@@ -1,0 +1,13 @@
+{
+  "issue": 260,
+  "name": "ready never pushes the person's unpushed base commits",
+  "files": [
+    "mods/tasks/bin/herdr_task/github.py",
+    "mods/tasks/bin/herdr_task/commands.py"
+  ],
+  "tests": [
+    "test/test_herdr_task.py::UnpublishedBase",
+    "test/test_herdr_task.py::RebasedPush",
+    "test/test_flow.py"
+  ]
+}

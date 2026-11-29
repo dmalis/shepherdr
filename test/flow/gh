@@ -3,7 +3,7 @@
 pull requests live in gh.json in FLOW_GH_DIR. Checks always pass; a merge moves the scratch remote's base branch
 (FLOW_GH_REMOTE, a bare repo) to the pull request's head. Every call is logged in gh-calls.jsonl. A call it doesn't
 know fails, so a new one shows in the log."""
-import fcntl, json, os, subprocess, sys
+import fcntl, json, os, re, subprocess, sys
 
 D = os.environ["FLOW_GH_DIR"]
 STATE, CALLS = os.path.join(D, "gh.json"), os.path.join(D, "gh-calls.jsonl")
@@ -47,6 +47,29 @@ def show(obj, a):
         print(json.dumps(obj))
 
 
+def named(x):
+    """owner/name of a repo as gh takes it: owner/name, or a github.com URL (https or ssh, .git or not)."""
+    m = re.search(r"github\.com[:/]([^/\s]+/[^/\s]+?)(?:\.git)?/?$", x or "")
+    return m.group(1) if m else x
+
+
+def picked():
+    """The repo gh picks with no repo named, as real gh 2.x does with no `gh repo set-default`: the remote named upstream
+    first, then github, then origin (dmalis/shepherdr#352: in a fork's clone that is the parent)."""
+    r = subprocess.run(["git", "config", "--get-regexp", r"^remote\..*\.url$"], capture_output=True, text=True)
+    urls = dict(line.split(" ", 1) for line in r.stdout.splitlines() if " " in line)
+    for name in ("upstream", "github", "origin"):
+        if f"remote.{name}.url" in urls:
+            return named(urls[f"remote.{name}.url"])
+    return named(next(iter(urls.values()), REPO))
+
+
+# a fork world (FLOW_GH_PARENT): flow/shop is a fork of that repo, which holds none of the task's branches
+PARENT = os.environ.get("FLOW_GH_PARENT")
+# an archived world (FLOW_GH_ARCHIVED=1): flow/shop is read-only, as GitHub says (its remote refuses pushes too)
+ARCHIVED = os.environ.get("FLOW_GH_ARCHIVED") == "1"
+
+
 def head_sha(branch):
     r = subprocess.run(["git", "--git-dir", os.environ["FLOW_GH_REMOTE"], "rev-parse", f"refs/heads/{branch}"], capture_output=True, text=True)
     return r.stdout.strip()
@@ -59,9 +82,25 @@ def main(a):
     fcntl.flock(lock, fcntl.LOCK_EX)
     d = load()
     if a[:2] == ["repo", "view"]:
-        return show({"nameWithOwner": REPO, "defaultBranchRef": {"name": "main"}, "url": f"https://github.com/{REPO}"}, a)
+        want = named(a[2]) if len(a) > 2 and not a[2].startswith("-") else picked()
+        if want not in (REPO, PARENT):
+            sys.stderr.write(f"GraphQL: Could not resolve to a Repository with the name '{want}'. (repository)\n")
+            return 1
+        return show({"nameWithOwner": want, "defaultBranchRef": {"name": "main"}, "url": f"https://github.com/{want}",
+                     "isArchived": ARCHIVED and want == REPO, "isFork": bool(PARENT) and want == REPO}, a)
     if a[:2] == ["auth", "status"]:
         return print("Logged in to github.com")
+    if a[:1] == ["pr"] and opt(a, "--repo") and opt(a, "--repo") != REPO:
+        # the parent (a fork world): none of the task's branches are there, so no pull request can be opened from them
+        if a[1] == "create":
+            sys.stderr.write("pull request create failed: GraphQL: Head sha can't be blank, Base sha can't be blank, No commits "
+                             f"between {opt(a, '--base')} and {opt(a, '--head')}, Head ref must be a branch (createPullRequest)\n")
+            return 1
+        if a[1] == "list":
+            return show([], a)
+    if a[:2] == ["pr", "create"] and ARCHIVED:
+        sys.stderr.write("pull request create failed: GraphQL: Repository was archived so is read-only. (createPullRequest)\n")
+        return 1
     if a[:2] == ["pr", "list"]:
         head, state = opt(a, "--head"), (opt(a, "--state") or "open").upper()
         got = [view(p) for p in d["prs"] if (not head or p["head"] == head) and (state == "ALL" or p["state"] == state)]

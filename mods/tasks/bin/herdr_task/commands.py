@@ -22,7 +22,7 @@ from .agents import (
     status_word, STATUSES, SUMMARY_MAX, summary_length, WORKING_AGAIN,
 )
 from .sessions import refresh_sessions
-from .github import (already_merged, checks_missing, collision, collision_reason, collision_words, github_unreachable, pr_for_branch, checks_since, drop_branch, expected_checks, finish, gh, github, landed, merged_here, needs_approval, note_checks, own_work, pr_adopt, pr_open,
+from .github import (Unpublished, archived as repo_archived, unpublished, unpublished_words, already_merged, checks_missing, collision, collision_reason, collision_words, github_unreachable, pr_for_branch, checks_since, drop_branch, expected_checks, finish, gh, github, landed, merged_here, needs_approval, note_checks, own_work, pr_adopt, pr_open,
                      merge_checks, merge_method, mid_turn, none_coming_merges, pr_pending, pr_problem, pr_view, queue_refusal, remote_of, update_main, watch_main)
 from .github import CHECKS_RUNNING as PR_CHECKS_RUNNING, PR_TITLE_MAX
 from .launch import (
@@ -381,7 +381,9 @@ def take_pr(s, t, number, *, ready=False):
         raise Fail("--pr is for tasks in a worktree; this one works in the folder itself.")
     repo = github(s)
     if not repo:
-        raise Fail(github_unreachable(s) or "--pr needs a folder whose remote is on GitHub.")
+        frozen = repo_archived(s)  # dmalis/shepherdr#385
+        raise Fail(github_unreachable(s) or (f"Its GitHub repo {frozen} is archived (read-only): no pull request there can "
+                                             "take a push or merge." if frozen else "--pr needs a folder whose remote is on GitHub."))
     ok, out, err = gh("pr", "view", number, "--repo", repo, "--json", PR_FIELDS)
     try:
         v = json.loads(out) if ok else None
@@ -853,8 +855,13 @@ def cmd_ready(args):
             collides = (f"{s.name(t)}'s branch conflicts with {c['ref']}, which moved on since it started"
                         + (f" ({', '.join(c['by'][:3])} merged)" if c["by"] else "") + f". {collision_words(c, s, t)} "
                         "Then commit and run ready again.") if c else None
+            # dmalis/shepherdr#260: commits of its base that aren't on GitHub would go out with its pull request: refused
+            # here, its task still Working, nothing pushed (pr_push() refuses them too)
+            held = None if collides or unmoved or merged_pr or not t.get("start") or in_base(s, t) or not github(s) \
+                else unpublished(s, t)
+            holds = unpublished_words(s, t, held) if held else None
         else:
-            collides = unmoved = None
+            collides = unmoved = holds = None
             if getattr(args, "pr", None):
                 if not wt:
                     raise Fail("--pr is for tasks in a worktree; this one works in the folder itself.")
@@ -868,7 +875,7 @@ def cmd_ready(args):
         if after is not None:
             s.save()
             raise Fail(after_merge.ready_words(s, t, after))
-        refused = unmoved or collides or review_refusal(s, t, wt)
+        refused = unmoved or collides or holds or review_refusal(s, t, wt)
         # dmalis/shepherdr#388: its worktree gone with work of its own: kept as it is, as when refused (below: merged
         # already, else said that the worktree is gone), never its attention, fix asked for and progress cleared
         gone_tree = bool(wt) and not os.path.isdir(wt) and not (t.get("start") and in_base(s, t))
@@ -1562,6 +1569,8 @@ def finalize(s, t):
         # (#1007), and a Ready task without its pull request yet could be accepted (merged here) meanwhile.
         try:
             pr = pr_open(s, t, repo, t.get("summary"))
+        except Unpublished:
+            raise  # dmalis/shepherdr#260: nothing pushed, and never Ready for it (cmd_ready refuses it first, as a rule)
         except Fail as e:
             failed = str(e)
             if ghbudget.limited(failed) and (t.get("pr") or {}).get("number"):
@@ -1576,12 +1585,21 @@ def finalize(s, t):
         # #988: a GitHub repo gh couldn't reach just now: never on as if it had no GitHub (Accept would
         # merge it here while a pull request, its agent's, stays open there).
         failed = f"Couldn't reach GitHub to open its pull request: {github_unreachable(s)}"
+    # dmalis/shepherdr#385: GitHub keeps its repo archived (read-only): nothing can be pushed, opened or merged there, so it
+    # merges here as a repo without GitHub does; a pull request it already has there can't, said
+    frozen = repo_archived(s) if not local and not repo and not failed and os.path.isdir(wt) else None
+    if frozen:
+        try:
+            archived_pr(s, t)  # one open there (recorded, or its agent's): never merged here behind it
+        except Fail as e:
+            failed, frozen = str(e).replace("; nothing merged", ""), None
     t["state"], t["ready_at"] = "ready", now()
     for k in ("attention", "merge_requested", "review", "waits_why", "closed_alone"):
         t.pop(k, None)
     (t.get("pr") or {}).pop("wait", None)
     s.dirty = True
-    msg = f"{s.name(t)} is ready."
+    msg = f"{s.name(t)} is ready." + (f" Its GitHub repo {frozen} is archived (read-only), so nothing was pushed and no pull "
+                                      "request opened: it merges here, in this folder." if frozen else "")
     if local:
         # Nothing to merge (in the folder itself, or no commits beyond its base): it waits in Ready
         # for the person's Accept, whatever the merge setting; no pull request.
@@ -2377,6 +2395,19 @@ def _merge_now(s, t, accept=False):
     return None
 
 
+def archived_pr(s, t):
+    """dmalis/shepherdr#385: a task in an archived GitHub repo merges here only when GitHub (still readable) says no pull
+    request of its is open there: one is refused, with why (merging here would leave it open), and so is no answer."""
+    frozen = repo_archived(s)
+    if not frozen:
+        return
+    number = (t.get("pr") or t.get("pr_seen") or {}).get("number") or (pr_for_branch(t, frozen, strict=True) or {}).get("number")
+    if number:
+        raise Fail(f"{s.name(t)} has pull request #{number} on {frozen}, which is archived (read-only): it can't take a "
+                   "push or merge there, and merging here would leave it open; nothing merged. The person unarchives the "
+                   "repo on GitHub, or closes that pull request, then try again.")
+
+
 def own_open_pr(s, t):
     """#988: a task with no pull request on record, in a GitHub repo: the open one for its branch (its
     agent opened it, ready never knew) is recorded on the task, so it merges there, never here behind
@@ -2387,6 +2418,7 @@ def own_open_pr(s, t):
         why = github_unreachable(s)
         if why:
             raise Fail(f"Couldn't ask GitHub whether {s.name(t)} has a pull request ({why}); nothing merged. Try again.")
+        archived_pr(s, t)
         return None
     # dmalis/shepherdr#201: only GitHub's own "none" lets it merge here; a call it refused or held for its request limit
     # (or any failed call) is no answer, else an open pull request its agent made would be passed by

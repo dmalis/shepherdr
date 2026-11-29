@@ -10740,6 +10740,362 @@ class WorktreeRemovalStopsItsServers(unittest.TestCase):
         self.assertEqual(self.github.procs_in(self.wt, table), [(13, "bash"), (14, "next-server")])
 
 
+class UnpublishedBase(unittest.TestCase):
+    """dmalis/shepherdr#260: ready never pushes commits of its base the remote doesn't have (the person's own, unpushed),
+    against a real throwaway remote (a bare repo); gh never runs."""
+    setUp, patch, git, commit = TaskFlow.setUp, TaskFlow.patch, TaskFlow.git, TaskFlow.commit
+
+    def published(self):
+        """The remote holds main as it is now; the task's branch is rebuilt from main's tip (its start)."""
+        import herdr_task.github as github
+        self.github = github
+        self.remote = ReadyMergeGit.remote(self)
+        self.git(self.main, "push", "-q", "origin", "main")
+        return self.remote
+
+    def restart(self):
+        """The task's branch made again from local main's tip, as a start does."""
+        wt = self.task["worktree"]
+        self.git(wt, "reset", "-q", "--hard", "main")
+        self.task["start"] = self.git(wt, "rev-parse", "HEAD")
+
+    def held(self):
+        return [subject for _, _, subject in self.github.unpublished(self.store, self.task)]
+
+    def on_remote(self, ref="task/1"):
+        return subprocess.run(["git", "--git-dir", self.remote, "rev-parse", "-q", "--verify", ref], capture_output=True, text=True).stdout.strip()
+
+    def test_the_persons_unpushed_base_commit_is_refused_and_nothing_goes_out(self):
+        self.published()
+        self.commit(self.main, "owner's draft", "draft.txt")
+        self.restart()
+        self.commit(self.task["worktree"], "task work", "a.txt")
+        self.assertEqual(self.held(), ["owner's draft"])
+        asked = []
+        self.patch(self.github, "gh", lambda *a, **k: asked.append(a) or (True, "[]", ""))
+        # its pull request in GitHub's merge queue: a refused push never takes it out (the check comes first)
+        self.task["pr"] = {"number": 7, "url": "u7", "repo": "o/r"}
+        with self.assertRaises(self.github.Unpublished) as e:
+            self.github.pr_push(self.store, self.task, "o/r")
+        self.assertIn("task/1 holds 1 commit of main that isn't on origin yet", str(e.exception))
+        self.assertIn("owner's draft): its pull request would publish and merge it too. Nothing was pushed.", str(e.exception))
+        self.assertIn(f"`git rebase --onto origin/main {self.task['start'][:12]}`", str(e.exception))
+        self.assertEqual((self.on_remote(), asked), ("", []), "nothing pushed, GitHub never asked (no dequeue)")
+        self.assertNotIn("pushed", self.task)
+
+    def test_the_rebase_it_names_moves_only_the_tasks_own_commits(self):
+        self.published()
+        self.commit(self.main, "owner's draft", "draft.txt")
+        self.restart()
+        mine = self.commit(self.task["worktree"], "task work", "a.txt")
+        with self.assertRaises(self.github.Unpublished) as e:
+            self.github.pr_push(self.store, self.task, "o/r")
+        cmd = re.search(r"`(git rebase --onto [^`]+)`", str(e.exception)).group(1).split()
+        subprocess.run(cmd, cwd=self.task["worktree"], check=True, capture_output=True)
+        self.assertEqual(self.held(), [])
+        self.github.pr_push(self.store, self.task, "o/r")
+        log = self.git(self.root, "--git-dir", self.remote, "log", "--format=%s", "task/1")
+        self.assertEqual(log.splitlines(), ["task work", "base"])
+        self.assertNotEqual(self.on_remote(), mine, "rebased")
+
+    def test_a_base_the_person_pushed_since_passes(self):
+        self.published()
+        self.commit(self.main, "owner's draft", "draft.txt")
+        self.restart()
+        self.commit(self.task["worktree"], "task work", "a.txt")
+        self.git(self.main, "push", "-q", "origin", "main")
+        self.assertEqual(self.held(), [])
+
+    def test_one_pushed_rebased_under_another_id_passes(self):
+        """The person rebased their commit onto GitHub's main before pushing it: the same change under another id."""
+        self.published()
+        self.commit(self.main, "owner's draft", "draft.txt")
+        self.restart()
+        self.commit(self.task["worktree"], "task work", "a.txt")
+        other = os.path.join(self.root, "other")
+        self.git(self.root, "clone", "-q", "-b", "main", self.remote, other)
+        for k, v in (("user.name", "O"), ("user.email", "o@example.com"), ("commit.gpgsign", "false")):
+            self.git(other, "config", k, v)
+        self.commit(other, "someone else's", "other.txt")
+        self.git(other, "push", "-q", "origin", "main")
+        self.git(self.main, "pull", "-q", "--rebase", "origin", "main")
+        self.git(self.main, "push", "-q", "origin", "main")
+        self.assertEqual(self.held(), [], "its change is on the remote's main already")
+
+    def test_a_catch_up_merge_of_an_unpushed_base_is_refused(self):
+        self.published()
+        self.commit(self.task["worktree"], "task work", "a.txt")
+        self.commit(self.main, "owner's draft", "draft.txt")
+        self.git(self.task["worktree"], "merge", "-q", "--no-edit", "main")
+        self.assertEqual(self.held(), ["owner's draft"])
+
+    def test_a_branch_rebased_onto_the_persons_main_is_refused(self):
+        """Its branch started from GitHub's main, then was rebased onto the person's unpushed one: their commit is on its
+        own line now, and still refused."""
+        self.published()
+        self.commit(self.task["worktree"], "task work", "a.txt")
+        self.commit(self.main, "owner's draft", "draft.txt")
+        self.git(self.task["worktree"], "rebase", "-q", "main")
+        self.assertEqual(self.held(), ["owner's draft"])
+
+    def test_a_main_moved_onto_its_work_is_refused(self):
+        """The person fast-forwarded their main to part of the task's work, unpushed: refused (theirs to push, or not), and
+        the rebase it names leaves that commit out too."""
+        self.published()
+        first = self.commit(self.task["worktree"], "task work 1", "a.txt")
+        self.commit(self.task["worktree"], "task work 2", "b.txt")
+        self.git(self.main, "merge", "-q", "--ff-only", first)
+        self.assertEqual(self.held(), ["task work 1"])
+        words = self.github.unpublished_words(self.store, self.task, self.github.unpublished(self.store, self.task))
+        self.assertIn(f"`git rebase --onto origin/main {first[:12]}`", words)
+
+    def follow(self, words):
+        """Runs the rebase ready's words name, in the task's worktree."""
+        cmd = re.search(r"`(git rebase --onto [^`]+)`", words).group(1).split()
+        subprocess.run(cmd, cwd=self.task["worktree"], check=True, capture_output=True)
+
+    def test_the_rebase_after_a_catch_up_merge_leaves_the_draft_out(self):
+        """Review: its branch from GitHub's main, then the person's main (an unpushed draft) merged in. The rebase it names
+        starts after the draft (never where the branch began, which would replay the draft as its own), and then the push
+        has only the task's work."""
+        self.published()
+        self.commit(self.task["worktree"], "task work", "a.txt")
+        self.commit(self.main, "owner's draft", "draft.txt")
+        self.git(self.task["worktree"], "merge", "-q", "--no-edit", "main")
+        with self.assertRaises(self.github.Unpublished) as e:
+            self.github.pr_push(self.store, self.task, "o/r")
+        self.follow(str(e.exception))
+        self.assertEqual(self.held(), [])
+        self.github.pr_push(self.store, self.task, "o/r")
+        log = self.git(self.root, "--git-dir", self.remote, "log", "--format=%s", "task/1")
+        self.assertEqual(log.splitlines(), ["task work", "base"])
+
+    def test_the_draft_replayed_under_a_new_id_is_refused(self):
+        """Review: the draft rebased or cherry-picked onto the branch (a new id, the same change) is the draft still."""
+        self.published()
+        self.commit(self.task["worktree"], "task work", "a.txt")
+        draft = self.commit(self.main, "owner's draft", "draft.txt")
+        self.git(self.task["worktree"], "cherry-pick", draft)
+        self.assertEqual(self.held(), ["owner's draft"])
+        words = self.github.unpublished_words(self.store, self.task, self.github.unpublished(self.store, self.task))
+        self.assertIn("rebuild your branch on origin/main with only your own commits", words)
+        self.assertNotIn("git rebase --onto", words)
+
+    def test_an_unpushed_merge_commit_of_published_parents_is_refused(self):
+        """Review: a change made in a merge commit of the person's (both its parents on GitHub, the merge itself not)."""
+        self.published()
+        self.git(self.main, "checkout", "-q", "-b", "side")
+        self.commit(self.main, "side work", "side.txt")
+        self.git(self.main, "push", "-q", "origin", "side")
+        self.git(self.main, "checkout", "-q", "main")
+        self.git(self.main, "merge", "-q", "--no-ff", "--no-commit", "side")
+        with open(os.path.join(self.main, "private.txt"), "w") as f:
+            f.write("private\n")
+        self.git(self.main, "add", "private.txt")
+        self.git(self.main, "commit", "-q", "-m", "Merge side")
+        self.restart()
+        self.commit(self.task["worktree"], "task work", "a.txt")
+        # side work is on GitHub, but only on its own branch: the pull request would merge it into main too
+        self.assertEqual(self.held(), ["Merge side", "side work"])
+
+    def test_the_push_url_is_where_the_base_is_read(self):
+        """Review: a remote whose pushurl is another repo than its url: its base is read where the push goes."""
+        self.published()
+        fetched = os.path.join(self.root, "fetched.git")
+        self.git(self.root, "clone", "-q", "--bare", self.remote, fetched)
+        self.git(self.main, "remote", "set-url", "origin", fetched)
+        self.git(self.main, "remote", "set-url", "--push", "origin", self.remote)
+        self.commit(self.main, "owner's draft", "draft.txt")
+        self.git(self.main, "push", "-q", fetched, "main")  # on the fetch repo only
+        self.restart()
+        self.commit(self.task["worktree"], "task work", "a.txt")
+        self.assertEqual(self.held(), ["owner's draft"])
+        with self.assertRaises(self.github.Unpublished):
+            self.github.pr_push(self.store, self.task, "o/r")
+        self.assertEqual(self.on_remote(), "")
+        self.git(self.main, "push", "-q", "origin", "main")  # its push URL: the place the push goes has it now
+        self.assertEqual(self.held(), [])
+
+    def test_a_stacked_tasks_parent_not_pushed_yet_is_named(self):
+        """Review: its base is a live task's branch GitHub doesn't have yet: pushing this one would publish it (and what it
+        holds), so that task's ready goes first. One merged and gone from GitHub is the restack's."""
+        self.published()
+        self.git(self.main, "branch", "task/2", "main")
+        parent = {"id": 2, "title": "Parent", "state": "running", "branch": "task/2", "base": "main"}
+        self.store.data["tasks"].append(parent)
+        self.task["base"] = "task/2"
+        self.git(self.main, "checkout", "-q", "task/2")
+        self.commit(self.main, "parent work", "p.txt")
+        self.git(self.main, "checkout", "-q", "main")
+        self.restart_on("task/2")
+        self.commit(self.task["worktree"], "child work", "c.txt")
+        held = self.github.unpublished(self.store, self.task)
+        self.assertTrue(held)
+        with self.assertRaises(self.github.Unpublished) as e:
+            self.github.pr_push(self.store, self.task, "o/r")
+        self.assertIn("task/2 isn't on origin: its pull request would have no base there", str(e.exception))
+        self.assertIn('task/2 is the task "Parent"\'s branch: its own ready pushes it.', str(e.exception))
+        self.assertEqual(self.on_remote(), "")
+        parent["state"] = "done"
+        self.assertFalse(self.github.unpublished(self.store, self.task))
+
+    def test_a_published_base_and_no_base_on_the_remote_pass(self):
+        import herdr_task.github as github
+        self.github = github
+        self.remote = ReadyMergeGit.remote(self)  # nothing pushed: the remote has no main (GitHub says so at the PR)
+        self.commit(self.task["worktree"], "task work", "a.txt")
+        self.assertEqual(self.held(), [])
+        self.git(self.main, "push", "-q", "origin", "main")
+        self.assertEqual(self.held(), [])
+        self.task["base"] = self.task["start"][:9]  # a commit for a base (#1533): pr_open says that itself
+        self.assertEqual(self.held(), [])
+
+    def test_a_stacked_tasks_parent_is_named(self):
+        """Its base is another task's branch here: the commits on it that aren't pushed are that task's to push."""
+        self.published()
+        self.git(self.main, "branch", "task/2", "main")
+        self.git(self.main, "push", "-q", "origin", "task/2")
+        self.store.data["tasks"].append({"id": 2, "title": "Parent", "state": "running", "branch": "task/2", "base": "main"})
+        self.task["base"] = "task/2"
+        self.git(self.main, "checkout", "-q", "task/2")
+        self.commit(self.main, "parent work", "p.txt")
+        self.git(self.main, "checkout", "-q", "main")
+        self.restart_on("task/2")
+        self.commit(self.task["worktree"], "child work", "c.txt")
+        held = self.github.unpublished(self.store, self.task)
+        self.assertEqual([x[2] for x in held], ["parent work"])
+        words = self.github.unpublished_words(self.store, self.task, held)
+        self.assertIn('task/2 is the task "Parent"\'s branch: its own ready pushes them. Run ready again once it has.', words)
+
+    def restart_on(self, ref):
+        wt = self.task["worktree"]
+        self.git(wt, "reset", "-q", "--hard", ref)
+        self.task["start"] = self.git(wt, "rev-parse", "HEAD")
+
+    def test_ready_refuses_it_before_anything_and_the_task_stays_working(self):
+        """cmd_ready refuses it with the review and collision refusals: still Working, no summary taken, finalize never run."""
+        self.published()
+        self.commit(self.main, "owner's draft", "draft.txt")
+        self.restart()
+        self.commit(self.task["worktree"], "task work", "a.txt")
+        self.patch(self.commands, "github", lambda s: "o/r")
+        self.patch(self.commands, "finalize", lambda s, t: self.fail("finalize ran"))
+        self.patch(self.commands, "review_refusal", lambda s, t, wt: None)
+        self.patch(self.commands, "own_core_check", lambda: None)
+        self.patch(self.commands, "refresh_sessions", lambda *a, **k: None)
+        import argparse
+        args = argparse.Namespace(id="SHEP-1", json=True, folder=None, summary="Done", details=None, proof=None, pr=None,
+                                  agents_md=None, nothing=False, told=None, pr_title=None, pr_body=None, draft=False)
+        with self.assertRaises(self.github.Unpublished.__mro__[1]) as e:
+            self.commands.cmd_ready(args)
+        self.assertIn("isn't on origin yet", str(e.exception))
+        self.assertEqual((self.task["state"], self.task.get("summary"), self.on_remote()), ("running", None, ""))
+
+
+class PushedRepo(unittest.TestCase):
+    """dmalis/shepherdr#352: the GitHub repo ready works with is the one its remote pushes to, never gh's own pick (the
+    parent, in a fork's clone); #385: one GitHub says is archived merges here."""
+    setUp, patch, git, commit = TaskFlow.setUp, TaskFlow.patch, TaskFlow.git, TaskFlow.commit
+
+    def test_the_remote_url_forms(self):
+        import herdr_task.github as github
+        for url, want in (("https://github.com/me/shop.git", "me/shop"), ("https://github.com/me/shop", "me/shop"),
+                          ("git@github.com:me/shop.git", "me/shop"), ("ssh://git@github.com/me/my.shop.git", "me/my.shop"),
+                          ("https://github.com/me/shop/", "me/shop"), ("https://gitlab.com/me/shop.git", None)):
+            self.git(self.main, "remote", "remove", "origin") if "origin" in self.git(self.main, "remote").split() else None
+            self.git(self.main, "remote", "add", "origin", url)
+            self.assertEqual(github.pushed_repo(self.main), want, url)
+        self.git(self.main, "remote", "set-url", "--push", "origin", "git@github.com:me/fork.git")
+        self.assertEqual(github.pushed_repo(self.main), "me/fork", "its push URL first")
+        self.git(self.main, "remote", "remove", "origin")
+        self.assertIsNone(github.pushed_repo(self.main))
+
+    def asks(self, answers):
+        import herdr_task.github as github
+        asked = []
+        self.patch(github.shutil, "which", lambda x: "/usr/bin/gh")
+        self.patch(github, "gh", lambda *a, **k: asked.append(a) or answers.get(a[2] if len(a) > 2 and not a[2].startswith("-") else "", (False, "", "no")))
+        return github, asked
+
+    def test_a_forks_clone_asks_about_its_own_remote(self):
+        self.git(self.main, "remote", "add", "origin", "https://github.com/me/shop.git")
+        self.git(self.main, "remote", "add", "upstream", "https://github.com/them/shop.git")
+        github, asked = self.asks({"me/shop": (True, json.dumps({"nameWithOwner": "me/shop", "isArchived": False}), "")})
+        # an answer kept from before (gh's own pick: the parent) is asked again, never used for its hour
+        self.store.data["github"] = {"repo": "them/shop", "at": github.now()}
+        self.assertEqual(github.github(self.store), "me/shop")
+        self.assertEqual(asked, [("repo", "view", "me/shop", "--json", "nameWithOwner,isArchived")])
+        self.assertEqual(github.github(self.store), "me/shop")
+        self.assertEqual(len(asked), 1, "kept for its hour once asked about this remote")
+
+    def test_a_cache_from_before_naming_this_same_repo_stands(self):
+        """Review: one kept from before #352 (no "from") that names the repo its remote pushes to is still good: for its
+        hour, and as the answer when GitHub's request limit refuses the asking again."""
+        self.git(self.main, "remote", "add", "origin", "https://github.com/me/shop.git")
+        github, asked = self.asks({})
+        self.store.data["github"] = {"repo": "Me/Shop", "at": github.now()}
+        self.assertEqual((github.github(self.store), asked), ("Me/Shop", []))
+        self.store.data["github"] = {"repo": "me/shop", "at": github.now() - 2 * 3600000}
+        github, asked = self.asks({"me/shop": (False, "", "HTTP 403: API rate limit exceeded for user")})
+        self.assertEqual(github.github(self.store), "me/shop")
+        self.assertEqual(len(asked), 1)
+
+    def test_a_pull_request_kept_from_before_is_worked_on_its_own_repo(self):
+        """Review: a pull request recorded on another repo than the one asked now (gh's old pick): its view, description
+        and ready's summary all go to its own."""
+        github, asked = self.asks({"7": (True, "OPEN", "")})
+        self.patch(github, "pr_push", lambda *a: None)
+        self.task["pr"] = {"number": 7, "url": "u7", "repo": "old/shop"}
+        self.assertEqual(github.pr_open(self.store, self.task, "new/shop", "Changed summary")["number"], 7)
+        repos = {a[a.index("--repo") + 1] for a in asked if "--repo" in a}
+        self.assertEqual(repos, {"old/shop"}, asked)
+        self.assertTrue(any(a[:2] == ("pr", "comment") for a in asked), asked)
+
+    def test_an_archived_repo_merges_here(self):
+        self.git(self.main, "remote", "add", "origin", "https://github.com/me/shop.git")
+        github, asked = self.asks({"me/shop": (True, json.dumps({"nameWithOwner": "me/shop", "isArchived": True}), "")})
+        self.assertIsNone(github.github(self.store))
+        self.assertIsNone(github.github_unreachable(self.store))
+        self.assertEqual(github.archived(self.store), "me/shop")
+
+    def test_an_archived_repo_with_a_pull_request_already_is_said(self):
+        """One recorded, one its agent opened by hand (GitHub still lists them), or GitHub not answering: never merged here
+        behind it (ready, and Accept's own_open_pr())."""
+        self.git(self.main, "remote", "add", "origin", "https://github.com/me/shop.git")
+        view = (True, json.dumps({"nameWithOwner": "me/shop", "isArchived": True}), "")
+        self.asks({"me/shop": view, "": (True, "[]", "")})
+        self.commit(self.task["worktree"], "task work", "a.txt")
+        self.patch(self.commands, "merge_policy", lambda s, t: "ask")
+        self.task["pr"] = {"number": 7, "url": "u7", "repo": "me/shop"}
+        msg = self.commands.finalize(self.store, self.task)
+        self.assertIn("is ready, but: \"Flow\" has pull request #7 on me/shop, which is archived (read-only): it can't take "
+                      "a push or merge there, and merging here would leave it open.", msg)
+        self.task.pop("pr")
+        self.task.pop("attention")
+        mine = json.dumps([{"number": 8, "url": "u8", "isCrossRepository": False, "baseRefName": "main", "headRefOid": "x"}])
+        for answer, said in (((True, mine, ""), "has pull request #8 on me/shop"), ((False, "", "HTTP 502"), "Couldn't ask GitHub")):
+            self.store.data.pop("github", None)
+            self.asks({"me/shop": view, "": answer})
+            self.assertIn(said, self.commands.finalize(self.store, self.task))
+            self.task.pop("attention", None)
+            with self.assertRaises(Exception) as e:
+                self.commands.own_open_pr(self.store, self.task)
+            self.assertIn(said, str(e.exception))
+            self.assertIn("nothing merged", str(e.exception))
+        self.store.data.pop("github", None)
+        self.asks({"me/shop": view, "": (True, "[]", "")})
+        self.assertIsNone(self.commands.own_open_pr(self.store, self.task))
+        msg = self.commands.finalize(self.store, self.task)
+        self.assertIn("Its GitHub repo me/shop is archived (read-only), so nothing was pushed and no pull request opened", msg)
+        self.assertNotIn("attention", self.task)
+
+    def test_another_host_asks_gh_as_before(self):
+        self.git(self.main, "remote", "add", "origin", "https://ghe.example.com/me/shop.git")
+        github, asked = self.asks({"": (True, "me/shop", "")})
+        self.assertEqual(github.github(self.store), "me/shop")
+        self.assertEqual(asked, [("repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner")])
+
+
 class PushedForItsMerge(unittest.TestCase):
     """dmalis/shepherdr#74: pr_push() keeps the commit it pushed (or found already there) for its merge to be pinned
     to, and when; the same commit again keeps its time."""
@@ -10785,6 +11141,7 @@ class RebasedPush(unittest.TestCase):
         github.pr_push(self.store, self.task, "o/r")
         there = self.at(remote)
         self.commit(self.main, "main moved", "main.txt")
+        self.git(self.main, "push", "-q", "origin", "main")  # on GitHub: a commit only here is refused (#260)
         self.git(wt, "rebase", "-q", "main")
         return remote, there, self.git(wt, "rev-parse", "HEAD")
 
@@ -11799,6 +12156,7 @@ class ReadyAndPrFlow(unittest.TestCase):
         self.commands.take_pr(self.store, t, "12")
         taken = launch.folder_for(self.store, t)
         self.commit(self.main, "main moved", "main.txt")
+        self.git(self.main, "push", "-q", "origin", "main")  # on GitHub: a commit only here is refused (#260)
         self.git(taken, "rebase", "main")
         rebased = self.git(taken, "rev-parse", "HEAD")
         self.assertNotEqual(original, rebased)
