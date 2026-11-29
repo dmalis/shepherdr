@@ -236,19 +236,21 @@ def connect():
             method, params, mid = msg.get("method"), msg.get("params") or {}, msg.get("id")
             log(CALLS, ["connect", method, params if method != "machine.exec" else {"argv": params.get("argv", [])[:2]}])
             try:
-                result = answer(method, params)
-            except Exception as e:  # noqa: BLE001: the call's error, as a core says one
-                reply({"jsonrpc": "2.0", "id": mid, "error": {"message": str(e), "data": {"kind": getattr(e, "kind", "rpc")}}})
+                try:
+                    result = answer(method, params)
+                except Exception as e:  # noqa: BLE001: the call's error, as a core says one
+                    reply({"jsonrpc": "2.0", "id": mid, "error": {"message": str(e), "data": {"kind": getattr(e, "kind", "rpc")}}})
+                    continue
+                if method == "events.subscribe":
+                    events = result["channel"]
+                    seen = stamp()
+                reply({"jsonrpc": "2.0", "id": mid, "result": result})
+            finally:
                 if method == "machine.exec":
+                    # one at a time, in order: the test knows a service's read has come back (test_flow.py Flow.fresh).
+                    # Come back however its answer ended (#585): a service that dropped this connection meanwhile (its
+                    # own timeout, on a loaded runner) fails the reply, and an uncounted read never let the count agree
                     log(CALLS, ["connect-done", method])
-                continue
-            if method == "events.subscribe":
-                events = result["channel"]
-                seen = stamp()
-            reply({"jsonrpc": "2.0", "id": mid, "result": result})
-            if method == "machine.exec":
-                # one at a time, in order: the test knows a service's read has come back (test_flow.py Flow.fresh)
-                log(CALLS, ["connect-done", method])
             if method == "hello":
                 framed = True
 
