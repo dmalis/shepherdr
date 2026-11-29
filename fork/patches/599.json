@@ -1,0 +1,24 @@
+{
+  "issue": 599,
+  "name": "Confirm local task-list saves",
+  "umbrella": 595,
+  "files": [
+    "mods/tasks/bin/herdr_task/durable.py",
+    "mods/tasks/bin/herdr_task/store.py",
+    "mods/tasks/bin/herdr_task/output.py",
+    "mods/tasks/bin/herdr_task/cli.py",
+    "mods/tasks/bin/herdr_task/automations.py",
+    "mods/tasks/bin/herdr_task/schedule_gate.py",
+    "test/test_herdr_task.py",
+    "test/flow/ht_fault.py"
+  ],
+  "tests": [
+    "test/test_herdr_task.py::ConfirmedSaves",
+    "test/test_herdr_task.py::ConfirmedSavesCli",
+    "test/test_herdr_task.py::OlderHerdrTaskReadsNewLists",
+    "test/test_herdr_task.py::TaskListSaveSeams",
+    "test/test_herdr_task.py::DoubleStart",
+    "test/test_herdr_task.py::ReadOnlyStore",
+    "test/test_flow.py"
+  ]
+}

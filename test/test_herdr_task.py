@@ -20121,3 +20121,722 @@ class OlderOnAnotherMachine(unittest.TestCase):
         said = self.argparse_says("feedback", "--list", "--nope").replace("--nope", "--all")
         code, err = self.on_vm(subprocess.CompletedProcess([], 2, "", said), "feedback", "--list", "--all")
         self.assertEqual((code, err), (2, said))
+
+
+# ---- dmalis/shepherdr#599: a task-list save is confirmed on disk before anyone hears it was saved ------------------
+
+class ConfirmedSaves(unittest.TestCase):
+    """dmalis/shepherdr#599 ("Confirm local task-list saves"): Store.save() writes through a synced temp file, a rename
+    and synced folders, and only then returns its receipt (the list's revision and the write's operation id). A failure
+    before the rename is Not saved (the list as it was), after it Save not confirmed (the new list in place); either ends
+    the open, which never saves again. Scheduled's real list on disk; durable.step's hook fails or stops a save at one
+    step, and every test checks that its fault was reached."""
+    run_cmd, add, task = Scheduled.run_cmd, Scheduled.add, Scheduled.task
+    hold_list, kept_files, working, keep = DoubleStart.hold_list, DoubleStart.kept_files, DoubleStart.working, DoubleStart.keep
+
+    def setUp(self):
+        Scheduled.setUp(self)
+        import herdr_task.durable as durable
+        self.durable = durable
+        self.fresh_process()
+        self.addCleanup(self.fresh_process)
+        self.loc = self.store_mod.locate(self.folder)
+
+    def fresh_process(self):
+        """What a new herdr-task knows: no folder or list confirmed by it yet, none made."""
+        for kept in (self.durable._confirmed, self.durable._files, self.durable._made):
+            kept.clear()
+
+    def steps(self, fail=None, where=None, err=None, then=None):
+        """Every step of every save, in order, as (step, path), in the list it returns; fail: the step that raises
+        OSError(err, EIO by default), only at that path when where is given; then: run there instead (a crash)."""
+        import contextlib
+        import errno
+        from unittest import mock
+        seen = []
+
+        def step(name, path):
+            seen.append((name, path))
+            if name == fail and (where is None or path == where):
+                if then:
+                    return then()
+                raise OSError(err or errno.EIO, os.strerror(err or errno.EIO), path)
+
+        @contextlib.contextmanager
+        def hooked():
+            with mock.patch.object(self.durable, "step", step):
+                yield seen
+        return hooked()
+
+    def path(self):
+        return self.store_mod.Store(self.loc).path
+
+    def raw(self, path=None):
+        with open(path or self.path(), "rb") as f:
+            return f.read()
+
+    def data(self):
+        return json.loads(self.raw())
+
+    def write_raw(self, d, path=None):
+        """The list as an older herdr-task (or anything else) writes it."""
+        with open(path or self.path(), "w") as f:
+            f.write(d if isinstance(d, str) else json.dumps(d))
+
+    def temps(self):
+        return [n for n in os.listdir(self.store_mod.STORE) if n.endswith(".tmp")]
+
+    def change(self, title):
+        with self.store_mod.Store(self.loc) as s:
+            s.find(1)["title"] = title
+            s.dirty = True
+        return s
+
+    def test_a_first_save_is_on_disk_before_it_is_confirmed(self):
+        store = self.store_mod.STORE
+        self.assertFalse(os.path.exists(store), "a first save, with no list or store folder before it")
+        with self.steps() as seen:
+            with self.store_mod.Store(self.loc) as s:
+                s.new("First")
+        rev, op = s.receipt
+        self.assertEqual((rev, self.data()["revision"], self.data()["operation_id"]), (1, 1, op))
+        names = [n for n, _ in seen]
+        # synced before it is renamed over the list, the folders synced after: the list's own (made now) and its parent
+        self.assertEqual(names[:3], ["temp-write", "file-sync", "replace"])
+        self.assertEqual([p for n, p in seen if n == "dir-sync"], [store, os.path.dirname(store)])
+        self.assertGreater(names.index("dir-sync"), names.index("replace"))
+        # the next save: the next revision and a new id; the folder above was confirmed already, the list's own again
+        with self.steps() as seen:
+            with self.store_mod.Store(self.loc) as s:
+                s.find(1)["title"] = "Renamed"
+                got = s.save()  # its receipt, once confirmed
+        self.assertEqual(got[0], 2)
+        self.assertNotEqual(got[1], op)
+        self.assertEqual(s.receipt, got, "kept by the open, and its unchanged exit made none")
+        self.assertEqual((self.data()["revision"], self.data()["operation_id"]), got)
+        self.assertEqual([p for n, p in seen if n == "dir-sync"], [store])
+        # an unchanged open: no receipt and no write; a new process confirms the list as it is (it counts on it)
+        before = self.raw()
+        self.fresh_process()
+        with self.steps() as seen:
+            with self.store_mod.Store(self.loc) as s:
+                self.assertIsNone(s.save())
+        self.assertIsNone(s.receipt)
+        self.assertEqual(self.raw(), before)
+        self.assertEqual([n for n, _ in seen if n != "dir-open"], ["file-confirm", "dir-sync", "dir-sync"])
+        # a read never saves or confirms anything
+        with self.steps() as seen:
+            with self.store_mod.Store(self.loc, write=False) as s:
+                self.assertIsNone(s.save())
+            with self.store_mod.Store(self.loc, write="try"):
+                pass
+        self.assertEqual(seen, [])
+        # what a fresh open reads
+        self.assertEqual(self.task(1)["title"], "Renamed")
+
+    def test_a_plain_folders_list_is_confirmed_the_same_way(self):
+        plain = os.path.join(self.tmp, "notes")
+        os.makedirs(plain)
+        loc = self.store_mod.locate(plain)
+        self.assertEqual(loc["kind"], "folder")
+        with self.steps() as seen:
+            with self.store_mod.Store(loc) as s:
+                s.new("A note")
+        self.assertEqual(s.receipt[0], 1)
+        self.assertIn(("dir-sync", self.store_mod.STORE), seen)
+        self.assertEqual(json.loads(self.raw(s.path))["revision"], 1)
+
+    def test_a_failure_before_the_rename_leaves_the_list_as_it_was(self):
+        self.add("Keep me")
+        for name in ("temp-write", "file-sync", "replace"):
+            with self.subTest(step=name):
+                before = self.raw()
+                with self.steps(fail=name) as seen, self.assertRaises(self.durable.NotSaved) as e:
+                    self.change("Lost")
+                self.assertEqual(seen[-1][0], name, "the fault was reached")
+                self.assertEqual(self.raw(), before)
+                self.assertEqual(self.temps(), [], "no temp file left")
+                self.assertEqual(self.task(1)["title"], "Keep me")
+                self.assertTrue(str(e.exception).startswith("Not saved: the task list for app couldn't be written"), e.exception)
+                self.assertIn("still stands", str(e.exception), "what it did outside the list is said apart")
+                self.assertEqual(e.exception.details(), {"saved": False})
+
+    def test_a_failure_after_the_rename_is_said_as_not_confirmed(self):
+        self.add("Shown")
+        store = self.store_mod.STORE
+        for name, where in (("dir-open", store), ("dir-sync", store), ("dir-sync", os.path.dirname(store))):
+            with self.subTest(step=name, where=where):
+                self.fresh_process()
+                old = self.data()["revision"]
+                with self.steps(fail=name, where=where) as seen, self.assertRaises(self.durable.NotConfirmed) as e:
+                    self.change(f"Shown {name}")
+                self.assertEqual(seen[-1], (name, where), "the fault was reached")
+                ex = e.exception
+                self.assertEqual(ex.revision, old + 1)
+                # the new list is the one readers see, with the revision and operation it was said with
+                self.assertEqual((self.data()["revision"], self.data()["operation_id"]), (old + 1, ex.operation_id))
+                self.assertEqual(self.task(1)["title"], f"Shown {name}")
+                self.assertTrue(str(ex).startswith("Save not confirmed: the task list for app was written"), ex)
+                self.assertIn(f"Revision {old + 1}, operation {ex.operation_id}.", str(ex))
+                self.assertEqual(ex.details(), {"saved": None, "revision": old + 1, "operation_id": ex.operation_id})
+
+    def test_an_open_whose_save_failed_never_saves_again(self):
+        """No retry of its own: the fault gone, the same open still refuses, its exit writes nothing, and a caller that
+        swallows the error with `except Exception` or `except Fail` doesn't stop it."""
+        self.add("Once")
+        before = self.raw()
+        with self.assertRaises(self.durable.NotSaved):
+            with self.store_mod.Store(self.loc) as s:
+                s.find(1)["title"] = "Twice"
+                with self.steps(fail="replace"), self.assertRaises(self.durable.NotSaved) as first:
+                    try:
+                        s.save()
+                    except (Exception, self.Fail):  # a handler on the way: never this one's
+                        self.fail("a save's failure was caught as an ordinary error")
+                with self.steps() as seen:
+                    with self.assertRaises(self.durable.NotSaved) as again:
+                        s.save()
+                    with self.assertRaises(self.durable.NotSaved):
+                        with s.released():
+                            pass
+                self.assertIs(again.exception, first.exception)
+                self.assertEqual(seen, [])
+        self.assertEqual(self.raw(), before)
+
+    def test_a_folder_above_that_cant_be_read_is_passed_but_one_that_fails_to_sync_is_not(self):
+        import errno
+        self.add("Above")
+        above = os.path.dirname(self.store_mod.STORE)
+        with self.steps(fail="dir-open", where=above, err=errno.EACCES) as seen:
+            self.change("Passed")
+        self.assertIn(("dir-open", above), seen)
+        self.assertNotIn(("dir-sync", above), seen)
+        self.assertEqual(self.task(1)["title"], "Passed")
+        # the list's own folder can't be passed that way
+        with self.steps(fail="dir-open", where=self.store_mod.STORE, err=errno.EACCES), \
+                self.assertRaises(self.durable.NotConfirmed):
+            self.change("Not passed")
+
+    def test_a_folder_whose_sync_failed_is_synced_again_on_the_retry(self):
+        self.add("Retry")
+        above = os.path.dirname(self.store_mod.STORE)
+        self.fresh_process()
+        with self.steps(fail="dir-sync", where=above), self.assertRaises(self.durable.NotConfirmed):
+            self.change("Uncertain")
+        with self.steps() as seen:
+            s = self.change("Retried")
+        self.assertEqual([p for n, p in seen if n == "dir-sync"], [self.store_mod.STORE, above])
+        self.assertEqual(s.receipt[0], self.data()["revision"])
+
+    def test_revisions_count_on_from_what_is_on_disk(self):
+        self.add("Counted")
+        rev, op = self.data()["revision"], self.data()["operation_id"]
+        # an older herdr-task changes the list and keeps what it doesn't know as it was: the same revision and id
+        d = self.data()
+        d["tasks"][0]["title"] = "Older writer"
+        self.write_raw(d)
+        with self.store_mod.Store(self.loc) as s:
+            self.assertEqual(s.find(1)["title"], "Older writer", "its change is read")
+            s.find(1)["note"] = "kept"
+        self.assertEqual(s.receipt[0], rev + 1)
+        self.assertNotEqual(s.receipt[1], op)
+        self.assertEqual((self.task(1)["title"], self.task(1)["note"]), ("Older writer", "kept"))
+        # a list from before (no revision), or one whose revision isn't a count, starts at 1
+        for bad in (None, "7", -3, True, 2.5):
+            with self.subTest(revision=bad):
+                d = self.data()
+                d.pop("operation_id", None)
+                if bad is None:
+                    d.pop("revision", None)
+                else:
+                    d["revision"] = bad
+                d["tasks"][0]["title"] = f"Unversioned {bad}"
+                self.write_raw(d)
+                self.assertEqual(self.run_cmd(self.commands.cmd_show, id="1")["title"], f"Unversioned {bad}")
+                self.assertEqual(self.change(f"From {bad}").receipt[0], 1)
+                self.assertEqual(self.data()["revision"], 1)
+
+    def test_two_plain_folders_that_name_one_list_keep_their_own(self):
+        """Two folders whose names make the same list name: the second to open found the name free before the first's
+        list was there. It never takes the first's list over: it finds its own name again under the lock."""
+        a, b = os.path.join(self.tmp, "one two"), os.path.join(self.tmp, "one-two")
+        for p in (a, b):
+            os.makedirs(p)
+        first = self.store_mod.Store(self.store_mod.locate(a))  # its list's name found now, nothing there yet
+        named = first.path
+        with self.store_mod.Store(self.store_mod.locate(b)) as s:
+            s.new("B's task")
+        self.assertEqual(s.path, named, "the same name: b's list took it first")
+        with first as s:
+            s.new("A's task")
+        self.assertNotEqual(first.path, named)
+        theirs, mine = self.store_mod.read_list(named), self.store_mod.read_list(first.path)
+        self.assertEqual((theirs["folder"], [t["title"] for t in theirs["tasks"]]), (b, ["B's task"]))
+        self.assertEqual((mine["folder"], [t["title"] for t in mine["tasks"]]), (a, ["A's task"]))
+
+    def test_released_takes_in_what_others_saved_and_keeps_it(self):
+        self.add("Mine")
+        self.add("Theirs")
+        with self.store_mod.Store(self.loc) as s:
+            t = s.find(1)
+            t["title"] = "Mine, saved before it let go"
+            with s.released():
+                self.assertEqual(self.task(1)["title"], "Mine, saved before it let go")
+                with self.store_mod.Store(self.loc) as o:
+                    o.find(2)["title"] = "Theirs, changed meanwhile"
+                    o.new("Added meanwhile")
+                # an older writer too: its change kept, its unknown fields (revision, operation) as they were
+                d = self.data()
+                d["tasks"][1]["older"] = True
+                self.write_raw(d)
+            self.assertIs(s.find(1), t, "the caller's task dict stays the same object")
+            self.assertTrue(s.find(2)["older"])
+            t["note"] = "after"
+            rev = self.data()["revision"]
+        d = self.data()
+        self.assertEqual([x["title"] for x in d["tasks"]], ["Mine, saved before it let go", "Theirs, changed meanwhile",
+                                                           "Added meanwhile"])
+        self.assertEqual((d["tasks"][0]["note"], d["tasks"][1]["older"], d["revision"]), ("after", True, rev + 1))
+
+    def test_a_list_that_went_wrong_while_let_go_ends_the_command_and_is_left_as_it_is(self):
+        """Gone, unreadable, not a list, another folder's, or moved away: the command ends with Not saved, nothing after
+        is written, and what the other writer left stays byte for byte."""
+        moved = os.path.join(self.tmp, "moved.json")
+        cases = [("isn't valid JSON", "{not json"), ("isn't a task list", "[1, 2]"),
+                 ("now belongs to another folder", json.dumps({"folder": "/elsewhere", "tasks": [{"id": 1}]})),
+                 ("was removed", None), ("was removed", "move")]
+        if os.geteuid() != 0:
+            cases.append(("can't be read", "unreadable"))
+        self.add("Before")
+        path = self.path()
+        for why, other in cases:
+            with self.subTest(why=why, other=other):
+                after, saved = [], []
+                with self.assertRaises(self.durable.NotSaved) as e:
+                    with self.store_mod.Store(self.loc) as s:
+                        s.find(1)["title"] = "Saved before"
+                        with s.released():
+                            saved.append(self.raw(path))
+                            if other is None:
+                                os.remove(path)
+                            elif other == "move":
+                                os.rename(path, moved)
+                            elif other == "unreadable":
+                                os.chmod(path, 0)
+                            else:
+                                self.write_raw(other, path)
+                            left = None if other in (None, "move") else self.raw(path) if other != "unreadable" else "x"
+                        after.append(True)
+                        s.find(1)["title"] = "Never saved"
+                self.assertEqual(after, [], "the command went no further")
+                self.assertIn(f"({path}) {why}", str(e.exception))
+                self.assertTrue(str(e.exception).startswith("Not saved: "))
+                self.assertIn("what it saved before is kept", str(e.exception))
+                if other == "unreadable":
+                    os.chmod(path, 0o644)
+                    left = None
+                if other == "move":
+                    self.assertFalse(os.path.exists(path))
+                    self.assertEqual(json.loads(self.raw(moved))["tasks"][0]["title"], "Saved before")
+                    os.rename(moved, path)
+                elif left is not None:
+                    self.assertEqual(self.raw(path), left, "the other writer's bytes")
+                else:
+                    self.assertTrue(other == "unreadable" or not os.path.exists(path))
+                # what it saved before it let go was on disk; set back for the next case
+                self.assertEqual(json.loads(saved[0])["tasks"][0]["title"], "Saved before")
+                with open(path, "wb") as f:
+                    f.write(saved[0])
+        self.assertEqual(self.task(1)["title"], "Saved before")
+
+    def test_released_on_a_list_never_written_is_no_error(self):
+        plain = os.path.join(self.tmp, "fresh")
+        os.makedirs(plain)
+        with self.store_mod.Store(self.store_mod.locate(plain)) as s:
+            with s.released():
+                pass
+        self.assertFalse(os.path.exists(s.path), "an unchanged first open: nothing there before or after")
+
+    def test_a_kept_line_stays_claimed_until_the_list_that_shows_it_is_confirmed(self):
+        self.working()
+        self.keep("Writing the fix")
+        store = self.store_mod.STORE
+        with self.steps(fail="dir-sync", where=store) as seen, self.assertRaises(self.durable.NotConfirmed):
+            with self.store_mod.Store(self.loc):
+                pass  # only the kept line to save
+        self.assertIn("replace", [n for n, _ in seen])
+        [left] = self.kept_files()
+        self.assertTrue(left.endswith(".taking"), left)
+        self.assertEqual(self.task(1)["progress"]["text"], "Writing the fix", "the list readers see shows it")
+        # the next holder, a new process: the list shows it already, so it only lets the claim go, once the list is
+        # confirmed; that failing too keeps it
+        self.fresh_process()
+        with self.steps(fail="file-confirm"), self.assertRaises(self.durable.NotConfirmed):
+            with self.store_mod.Store(self.loc):
+                pass
+        self.assertEqual(len(self.kept_files()), 1)
+        with self.steps() as seen:
+            with self.store_mod.Store(self.loc) as s:
+                pass
+        names = [n for n, _ in seen]
+        self.assertNotIn("replace", names, "nothing new to write")
+        self.assertLess(names.index("file-confirm"), names.index("retire-claim"))
+        self.assertLess(max(i for i, n in enumerate(names) if n == "dir-sync"), names.index("retire-claim"))
+        self.assertEqual(self.kept_files(), [])
+        self.assertIsNone(s.receipt)
+        self.assertEqual(self.task(1)["progress"]["text"], "Writing the fix")
+
+    def crash_at(self, name, where=None):
+        """A holder of the list whose process ends at that save step (a crash: nothing after it runs)."""
+        pid = os.fork()
+        if pid == 0:
+            try:
+                with self.steps(fail=name, where=where, then=lambda: os._exit(9)):
+                    with self.store_mod.Store(self.loc) as s:
+                        s.find(1)["title"] = "Crashed"
+            finally:
+                os._exit(1)
+        _, status = os.waitpid(pid, 0)
+        self.assertEqual(os.waitstatus_to_exitcode(status), 9, "the holder died at that step")
+
+    def test_a_crash_before_the_rename_loses_nothing_saved(self):
+        self.working()
+        self.keep("Writing the fix")
+        before = self.raw()
+        self.crash_at("replace")
+        self.assertEqual(self.raw(), before)
+        self.assertNotEqual(self.task(1)["title"], "Crashed")
+        [left] = self.kept_files()
+        self.assertTrue(left.endswith(".taking"), left)
+        with self.store_mod.Store(self.loc):
+            pass
+        self.assertEqual(self.task(1)["progress"]["text"], "Writing the fix")
+        self.assertEqual(self.kept_files(), [])
+
+    def test_a_crash_after_the_rename_before_its_confirmation_is_confirmed_by_the_next_holder(self):
+        self.working()
+        self.keep("Writing the fix")
+        self.crash_at("dir-sync", self.store_mod.STORE)
+        # in place, as readers see it, its kept line claimed still
+        self.assertEqual((self.task(1)["title"], self.task(1)["progress"]["text"]), ("Crashed", "Writing the fix"))
+        self.assertEqual(len(self.kept_files()), 1)
+        rev = self.data()["revision"]
+        self.fresh_process()
+        with self.steps() as seen:
+            with self.store_mod.Store(self.loc):
+                pass
+        names = [n for n, _ in seen]
+        self.assertEqual(names[0], "file-confirm")
+        self.assertLess(names.index("file-confirm"), names.index("retire-claim"))
+        self.assertEqual((self.kept_files(), self.data()["revision"]), ([], rev), "let go, never written again")
+
+    def test_a_change_that_cant_get_the_list_says_not_saved_busy(self):
+        import time
+        self.add("Held")
+        self.hold_list()
+        with self.assertRaises(self.store_mod.Busy) as e:
+            with self.store_mod.Store(self.loc, wait=0.3):
+                pass
+        self.assertTrue(str(e.exception).startswith("Not saved: busy, try again. The task list for app is busy"), e.exception)
+        # a read never waits, and saves or confirms nothing
+        t = time.time()
+        with self.steps() as seen:
+            for write in (False, "try"):
+                with self.store_mod.Store(self.loc, write=write) as s:
+                    self.assertEqual(s.find(1)["title"], "Held")
+                    self.assertFalse(s.write)
+        self.assertLess(time.time() - t, 2)
+        self.assertEqual(seen, [])
+
+    def test_success_is_said_only_after_the_last_save(self):
+        """What a command says while it holds a list waits for that list's save: said after it, never before one that
+        fails (the refusal is its one answer); a list let go for slow work says what it held so far."""
+        self.add("Said")
+        args = self.argparse.Namespace(json=False)
+        out = self.io.StringIO()
+        with self.redirect(out):
+            from herdr_task.output import say
+            with self.store_mod.Store(self.loc) as s:
+                s.find(1)["title"] = "Saying"
+                say(args, None, "first")
+                self.assertEqual(out.getvalue(), "")
+                with s.released():
+                    self.assertEqual(out.getvalue(), "first\n")
+                say(args, None, "second")
+                self.assertEqual(out.getvalue(), "first\n")
+            self.assertEqual(out.getvalue(), "first\nsecond\n")
+            with self.steps(fail="replace"), self.assertRaises(self.durable.NotSaved):
+                with self.store_mod.Store(self.loc) as s:
+                    s.find(1)["title"] = "Never"
+                    say(args, None, "never said")
+            say(args, None, "after")
+        self.assertEqual(out.getvalue(), "first\nsecond\nafter\n")
+
+    def test_the_round_goes_on_past_a_folder_whose_list_cant_be_saved(self):
+        """The scheduler's round (one_pass): a folder whose save fails ends its own turn, never the others'."""
+        from unittest import mock
+        import herdr_task.automations as automations
+        other = os.path.join(self.tmp, "other")
+        subprocess.run(["git", "init", "-q", "-b", "main", other], check=True)
+        for folder in (self.folder, other):
+            with self.store_mod.Store(self.store_mod.locate(folder)) as s:
+                s.new("Queued")["state"] = "queued"
+        turns = []
+
+        def tick_store(s, report):
+            turns.append(s.loc["folder"])
+            s.find(1)["seen"] = True
+        bad = self.path()
+        with mock.patch.object(automations, "tick_store", tick_store), \
+                mock.patch.object(automations, "automations_pass", lambda *a: None), \
+                mock.patch.object(automations, "feeds_for", lambda lists: {}), \
+                mock.patch.object(automations, "SEEN", os.path.join(self.tmp, "seen.json")), \
+                mock.patch.object(automations, "STORE", self.store_mod.STORE), \
+                self.steps(fail="replace", where=bad) as seen, self.redirect(self.io.StringIO()) as said:
+            for name in ("stopped_pass", "archive_pass", "news_pass", "end_done_pass", "memory_guard", "lost_logs_pass",
+                         "cli_check_pass", "machines_pass"):
+                stack = mock.patch.object(automations, name, lambda *a, **k: None)
+                stack.start()
+                self.addCleanup(stack.stop)
+            automations.one_pass({"started": [], "done": [], "attention": [], "fired": []})
+        self.assertIn(("replace", bad), seen)
+        self.assertEqual(sorted(turns), sorted([self.folder, os.path.realpath(other)]))
+        self.assertIn("Not saved: the task list for app", said.getvalue())
+        self.assertTrue(self.store_mod.read_list(self.store_mod.Store(self.store_mod.locate(other)).path)["tasks"][0]["seen"])
+        self.assertNotIn("seen", self.task(1))
+
+
+class ConfirmedSavesCli(unittest.TestCase):
+    """dmalis/shepherdr#599 through herdr-task's real commands in a throwaway Shepherdr (test/harness.py), with one
+    save made to fail by test/flow/ht_fault.py: one refusal, exit 1, its JSON "error" kept, and no success said."""
+
+    def setUp(self):
+        import harness
+        self.th = harness.Throwaway(name="save", settings={"tasks": {"merge": "auto", "proof": False}})
+        self.addCleanup(self.th.close)
+        self.repo = self.th.repo("saves", github=True)
+        self.a = self.th.add_assistant("sp1", cwd=self.repo)
+        self.log = os.path.join(self.th.root, "steps.log")
+
+    def ht(self, *args, cwd=None, terminal=None, **fault):
+        env = self.th.env(FAULT_LOG=self.log, **({"HC_TERMINAL_ID": terminal} if terminal else {}),
+                          **{f"FAULT_{k.upper()}": str(v) for k, v in fault.items()})
+        if os.path.exists(self.log):
+            os.remove(self.log)
+        p = subprocess.run([sys.executable, os.path.join(ROOT, "test", "flow", "ht_fault.py"), ROOT, *args],
+                           cwd=cwd or self.repo, env=env, capture_output=True, text=True, timeout=120)
+        return p
+
+    def faulted(self):
+        with open(self.log) as f:
+            return [line.split()[1] for line in f if line.startswith("FAULT ")]
+
+    def lists(self):
+        return [os.path.join(self.th.store, n) for n in os.listdir(self.th.store) if n.endswith(".json") and not n.startswith(".")]
+
+    def test_one_refusal_in_text_and_json_and_the_list_as_readers_see_it(self):
+        p = self.ht("add", "Lost", "--here", "--json", step="replace")
+        self.assertEqual(self.faulted(), ["replace"])
+        self.assertEqual(p.returncode, 1, p.stderr)
+        [line] = p.stdout.splitlines()
+        said = json.loads(line)
+        self.assertEqual(said["saved"], False)
+        self.assertTrue(said["error"].startswith("Not saved: the task list for saves couldn't be written"), said)
+        self.assertEqual(self.th.tasks(), [])
+        p = self.ht("add", "Lost", "--here", step="temp-write")
+        self.assertEqual((p.returncode, p.stdout), (1, ""))
+        self.assertTrue(p.stderr.startswith("herdr-task: Not saved: "), p.stderr)
+        self.assertEqual(p.stderr.count("Not saved"), 1)
+        # after the rename: in place, not confirmed, with its revision and operation
+        p = self.ht("add", "Shown", "--here", "--json", step="dir-sync")
+        self.assertEqual(p.returncode, 1, p.stderr)
+        [line] = p.stdout.splitlines()
+        said = json.loads(line)
+        self.assertTrue(said["error"].startswith("Save not confirmed: "), said)
+        [path] = self.lists()
+        with open(path) as f:
+            d = json.load(f)
+        self.assertEqual([t["title"] for t in d["tasks"]], ["Shown"])
+        self.assertEqual((said["saved"], said["revision"], said["operation_id"]), (None, d["revision"], d["operation_id"]))
+        # free of faults: said as before, the next revision on
+        p = self.ht("add", "Kept", "--here", "--json")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(json.loads(p.stdout)["title"], "Kept")
+        with open(path) as f:
+            self.assertEqual(json.load(f)["revision"], d["revision"] + 1)
+
+    def test_a_queue_only_save_that_fails_is_the_one_answer(self):
+        """unarchive changes nothing here; its exit saves only a status line kept while the list was busy."""
+        import fcntl
+        self.assertEqual(self.th.ht("add", "Queue", "--here", cwd=self.repo, terminal=self.a)["code"], 0)
+        r = self.th.ht("start", "1", cwd=self.repo, terminal=self.a)
+        self.assertEqual(r["code"], 0, r["err"])
+        [path] = self.lists()
+        held = open(os.path.join(self.th.store, "." + os.path.basename(path) + ".lock"), "a")
+        self.addCleanup(held.close)
+        fcntl.flock(held, fcntl.LOCK_EX)
+        r = self.th.ht("status", "1", "Kept aside", "--done", "50", "--left", "5m", cwd=self.repo)
+        self.assertEqual(r["code"], 0, r["err"])
+        self.assertIn("Kept:", r["out"])
+        fcntl.flock(held, fcntl.LOCK_UN)
+        for json_mode in (True, False):
+            p = self.ht("unarchive", "1", *(["--json"] if json_mode else []), step="replace")
+            self.assertEqual(self.faulted(), ["replace"])
+            self.assertEqual(p.returncode, 1)
+            if json_mode:
+                [line] = p.stdout.splitlines()
+                self.assertTrue(json.loads(line)["error"].startswith("Not saved: "))
+            else:
+                self.assertEqual(p.stdout, "")
+                self.assertNotIn("isn't archived", p.stderr)
+            self.assertNotIn("progress", self.th.tasks()[0])
+        p = self.ht("unarchive", "1")
+        self.assertEqual((p.returncode, p.stdout.strip()), (0, '"Queue" isn\'t archived.'))
+        self.assertEqual(self.th.tasks()[0]["progress"]["text"], "Kept aside")
+        progress = os.path.join(self.th.store, "." + os.path.basename(path) + ".progress")
+        self.assertEqual(os.listdir(progress), [])
+
+    def started(self, title="Ship it"):
+        r = self.th.ht("add", title, "--prompt", "Do it.", "--json", cwd=self.repo, terminal=self.a)
+        self.assertEqual(r["code"], 0, r["err"])
+        n = str(json.loads(r["out"])["id"])
+        r = self.th.ht("start", n, cwd=self.repo, terminal=self.a)
+        self.assertEqual(r["code"], 0, r["err"])
+        [t] = [t for t in self.th.tasks() if str(t["id"]) == n]
+        self.assertEqual(t["mode"], "worktree")
+        return t
+
+    def test_ready_closing_alone_says_done_only_once_saved(self):
+        """Nothing to merge and Merge right away: ready closes it on its own, said inside the list's open (an early
+        return), its save on the way out. That save failing is the only answer, and it says apart what the command
+        already did outside the list (its worktree tidied away)."""
+        for json_mode in (True, False, None):
+            t = self.started(f"Nothing needed {json_mode}")
+            p = self.ht("ready", str(t["id"]), "--summary", "Nothing was needed", *(["--json"] if json_mode else []),
+                        cwd=t["worktree"], **({} if json_mode is None else {"step": "replace", "text": "closed_alone"}))
+            now = next(x for x in self.th.tasks() if x["id"] == t["id"])
+            if json_mode is None:  # no fault: said as before
+                self.assertEqual(p.returncode, 0, p.stderr)
+                self.assertTrue(p.stdout.strip())
+                self.assertEqual((now["state"], now.get("closed_alone")), ("done", "auto"))
+                continue
+            self.assertEqual(self.faulted(), ["replace"])
+            self.assertEqual(p.returncode, 1, p.stderr)
+            if json_mode:
+                [line] = p.stdout.splitlines()
+                err = json.loads(line)["error"]
+            else:
+                self.assertEqual(p.stdout, "", "no success said")
+                self.assertEqual(p.stderr.count("herdr-task: "), 1, p.stderr)
+                err = p.stderr
+            self.assertIn("Not saved: ", err)
+            self.assertIn("still stands", err)
+            self.assertNotIn("closed_alone", now)
+            self.assertEqual(now["state"], "running")
+
+    def test_a_save_before_the_push_that_fails_pushes_nothing(self):
+        t = self.started()
+        with open(os.path.join(t["worktree"], "it.txt"), "w") as f:
+            f.write("done\n")
+        subprocess.run(["git", "add", "-A"], cwd=t["worktree"], env=self.th.env(), check=True)
+        subprocess.run(["git", "commit", "-qm", "Ship it"], cwd=t["worktree"], env=self.th.env(), check=True)
+        mine = subprocess.run(["git", "rev-parse", "HEAD"], cwd=t["worktree"], capture_output=True, text=True,
+                              check=True).stdout.strip()
+
+        def on_remote():
+            """The remote's branches, and whether the task's commit is on any of them."""
+            heads = subprocess.run(["git", "ls-remote", "--heads", self.th.gh_remote], capture_output=True, text=True,
+                                   env=self.th.env(), check=True).stdout
+            self.assertIn("refs/heads/main", heads)
+            has = subprocess.run(["git", "--git-dir", self.th.gh_remote, "cat-file", "-e", f"{mine}^{{commit}}"],
+                                 capture_output=True).returncode == 0
+            return heads, has
+        p = self.ht("ready", "1", "--summary", "Shipped", "--json", cwd=t["worktree"], step="replace", stack="released")
+        self.assertEqual(self.faulted(), ["replace"], "the save before the list is let go for the push")
+        self.assertEqual(p.returncode, 1, p.stderr)
+        [line] = p.stdout.splitlines()
+        self.assertTrue(json.loads(line)["error"].startswith("Not saved: "), line)
+        heads, has = on_remote()
+        self.assertNotIn(t["branch"], heads, "nothing pushed")
+        self.assertFalse(has, "nothing pushed")
+        calls = os.path.join(self.th.hcdir, "gh-calls.jsonl")
+        gh = open(calls).read() if os.path.exists(calls) else ""
+        self.assertNotIn('"create"', gh, "no pull request opened")
+        self.assertNotIn('"merge"', gh, "nothing merged")
+        self.assertEqual(self.th.tasks()[0]["state"], "running")
+        # the fault gone: ready hands it in, and Merge on its own puts it on the remote
+        p = self.ht("ready", "1", "--summary", "Shipped", "--json", cwd=t["worktree"])
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertTrue(on_remote()[1], p.stdout)
+        self.assertEqual(self.th.tasks()[0]["state"], "done")
+
+
+class OlderHerdrTaskReadsNewLists(unittest.TestCase):
+    """dmalis/shepherdr#599: a list with a revision and operation id is read and written by herdr-task from before
+    (the pinned main, 3831ef97, when this checkout has it), which keeps both; this one counts on from them."""
+    BEFORE = "3831ef97"
+
+    def test_an_older_herdr_task_reads_and_writes_a_new_list(self):
+        import harness
+        import shutil
+        if subprocess.run(["git", "-C", ROOT, "cat-file", "-e", f"{self.BEFORE}^{{commit}}"], capture_output=True).returncode:
+            self.skipTest(f"{self.BEFORE} isn't in this checkout")
+        old = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, old, True)
+        archive = subprocess.run(["git", "-C", ROOT, "archive", self.BEFORE, "mods", "lib", "templates"],
+                                 capture_output=True, check=True).stdout
+        subprocess.run(["tar", "-x", "-C", old], input=archive, check=True)
+        with harness.Throwaway(name="old") as th:
+            repo = th.repo("oldnew")
+
+            def ht(tree, *args):
+                p = subprocess.run([sys.executable, os.path.join(ROOT, "test", "flow", "ht.py"), tree, *args], cwd=repo,
+                                   env=th.env(), capture_output=True, text=True, timeout=120)
+                self.assertEqual(p.returncode, 0, p.stderr)
+                return p.stdout
+            def the_list():
+                [n] = [n for n in os.listdir(th.store) if n.endswith(".json") and not n.startswith(".")]
+                with open(os.path.join(th.store, n)) as f:
+                    return json.load(f)
+            ht(ROOT, "add", "New list", "--here")
+            d = the_list()
+            rev, op = d["revision"], d["operation_id"]
+            self.assertEqual(rev, 1)
+            self.assertIn("New list", ht(old, "show", "1"))
+            ht(old, "edit", "1", "--title", "Older title")
+            d = the_list()
+            self.assertEqual((d["tasks"][0]["title"], d["revision"], d["operation_id"]), ("Older title", rev, op))
+            ht(ROOT, "edit", "1", "--title", "Newer title")
+            d = the_list()
+            self.assertEqual((d["tasks"][0]["title"], d["revision"]), ("Newer title", rev + 1))
+            self.assertNotEqual(d["operation_id"], op)
+
+
+class TaskListSaveSeams(unittest.TestCase):
+    """dmalis/shepherdr#599's seams in upstream's code: what the confirmed save relies on, so a release that moves one
+    fails here, naming it."""
+
+    def source(self, name):
+        with open(os.path.join(BIN, "herdr_task", name)) as f:
+            return f.read()
+
+    def test_the_hooks_are_where_the_patch_put_them(self):
+        import inspect
+        sys.path.insert(0, BIN)
+        import herdr_task.store as store
+        from herdr_task.base import Fail
+        for name in ("save", "released", "take_progress", "take_lock", "__enter__", "__exit__"):
+            self.assertTrue(callable(getattr(store.Store, name)), name)
+        self.assertEqual(list(inspect.signature(store.Store.__init__).parameters), ["self", "loc", "write", "wait"])
+        self.assertTrue(issubclass(store.Busy, Fail), "status's fallback catches Busy as a refusal it can keep aside")
+        # say() is where success is said; cli.main is where a save's failure becomes the one refusal
+        self.assertIn("if not durable.held(line):", self.source("output.py"))
+        cli = self.source("cli.py")
+        self.assertLess(cli.index("except durable.SaveError as e:"), cli.index("    except Fail as e:\n        return _refused"))
+        # the scheduler's round: one folder's failed save ends its turn, never the round
+        self.assertIn("except (Exception, SaveError) as e:  # SHEP-423", self.source("automations.py"))
+        self.assertIn("one bad list never stops the rest", self.source("automations.py"))
+        # saves go through durable; nothing else in Store writes the list with a bare rename
+        src = inspect.getsource(store.Store.save) + inspect.getsource(store.Store.commit)
+        self.assertIn("durable.replace(self.path", src)
+        self.assertNotIn("os.replace", src)
