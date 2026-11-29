@@ -1,0 +1,13 @@
+{
+  "issue": 578,
+  "name": "Later review rounds: findings, own diff",
+  "files": [
+    "mods/tasks/bin/herdr_task/review_since.py",
+    "mods/tasks/bin/herdr_task/review_records.py"
+  ],
+  "tests": [
+    "test/test_review_records.py::LaterRoundsReadTheirOwnChange",
+    "test/test_review_records.py::ReviewedStartsAndRecords",
+    "test/test_flow.py"
+  ]
+}

@@ -130,7 +130,7 @@ def earlier_words(rounds, limit, cut):
         who = "its reviewer's own words" if r.get("launch") else "as its worker recorded them"
         part = (f"{name}, on commit {(r.get('head') or '')[:12]}, verdict: {verdicts.get(r.get('verdict'), 'none given')}. "
                 f"Its findings ({who}):\n" + cut(r.get("text") or "(none recorded)", max(500, min(left, limit if i == 0 else ROUND_MAX))))
-        answer = r.get("answer") or r.get("note")
+        answer = r.get("answer")   # given when the next round started; a note given while recording is no answer
         if answer:
             part += "\nYour worker's own words on them (what it changed, or why not):\n" + cut(answer, ROUND_MAX)
         left -= len(part)
