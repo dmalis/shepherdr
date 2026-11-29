@@ -5,7 +5,7 @@
 // overdue wait (dmalis/shepherdr#597), oldest first: what waits, its kind and its recorded cause or "cause unknown", and
 // since when. All come only from what Shepherdr already recorded (service/stalls.ts). Quiet: never counted, never
 // pushed, never red. Switched off in Settings › Plugins, the service sends none of them and nothing here shows.
-import { useId } from 'react'
+import { useId, useState } from 'react'
 import { definePlugin, go, openTask, useUI } from '@client/kernel.ts'
 import { I } from '@client/ui.tsx'
 import { hereOn, type TaskFilter } from '@shared/task-filter.ts'
@@ -162,18 +162,29 @@ function WaitRow({ w, now }: { w: StallWait; now: number }) {
   )
 }
 
+/** the waits shown before "Show more": the oldest, so the list never pushes the tasks far down */
+export const WAITS_FIRST = 5
+
 export function HeldLines({ snap, place }: { snap: Snapshot; place: string }) {
   const f = useUI((u) => u.tf)
+  const [all, setAll] = useState(false)
   const held = heldHere(snap, f, place)
   const menus = menusHere(snap, f, place)
   const waits = waitsHere(snap, f, place)
   if (!held.length && !menus.length && !waits.length) return null
   const now = Date.now()
+  const rest = waits.length - WAITS_FIRST
   return (
     <div className="stalls">
       {held.map((h) => <HeldRow key={h.id} h={h} now={now} />)}
       {menus.map((n) => <MenuRow key={n.id} n={n} now={now} />)}
-      {waits.map((w) => <WaitRow key={w.id} w={w} now={now} />)}
+      {(all ? waits : waits.slice(0, WAITS_FIRST)).map((w) => <WaitRow key={w.id} w={w} now={now} />)}
+      {rest > 0 && (
+        <button type="button" className="fold stall-more" aria-expanded={all} onClick={() => setAll(!all)}>
+          <I n={all ? 'up' : 'down'} c="s16" />
+          {all ? 'Show fewer' : `Show ${rest} more`}
+        </button>
+      )}
     </div>
   )
 }

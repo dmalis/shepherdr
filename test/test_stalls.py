@@ -537,8 +537,10 @@ class Overdue(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp, True)
         self.held = os.path.join(self.tmp, "held.json")
         self.rstate = os.path.join(self.tmp, "reviewers.json")
+        # schedules switched off in one space's settings (starts_runs reads its space's: once a pass per space)
+        self.asked_runs = []
         for target, name, value in ((news, "HELD", self.held), (reviewers, "STATE", self.rstate),
-                                    (automations, "starts_runs", lambda s, a: not a.get("off"))):
+                                    (automations, "starts_runs", lambda s, a: self.asked_runs.append(a.get("space")) or a.get("space") != "off")):
             p = mock.patch.object(target, name, value)
             p.start()
             self.addCleanup(p.stop)
@@ -554,8 +556,12 @@ class Overdue(unittest.TestCase):
              "wait": {"id": "w1", "kind": "stopped", "first": 5100, "why": "x"}}
         self.assertEqual(self.rows(t), [{"id": "stopped:f#4:5000", "kind": "stopped", "since": 5000, "what": "Fix login",
                                          "cause": "Out of allowance: its plan's limit", "task": "f#4", "space": "sp1", "list": "f"}])
-        # the person's own Stop is theirs, no wait
-        self.assertEqual(self.rows({**t, "stopped_by": "you", "wait": None}), [])
+        # the person's own Stop, and No on its folder trust, are confirmed stops too: it waits for them to carry it on
+        from herdr_task.agents import BY_YOU, NOT_TRUSTED
+        for why in (BY_YOU, NOT_TRUSTED):
+            [r] = self.rows({**t, "stopped_by": "you", "stopped_why": why, "wait": None})
+            self.assertEqual((r["kind"], r["since"], r["cause"]), ("stopped", 5000, why))
+        self.assertEqual(self.rows({**t, "state": "ready"})[0]["kind"], "waiting")
         # an old record with no stop time: no start time, so keep() takes when it first saw it
         self.assertIsNone(self.rows({**t, "stopped_at": None})[0]["since"])
 
@@ -576,7 +582,13 @@ class Overdue(unittest.TestCase):
         [r] = self.rows(t)
         self.assertEqual((r["kind"], r["since"], r["cause"]), ("after", 900, 'after “Add the API route” on vm'))
         self.assertEqual(self.rows({**t, "state": "running"}), [])
-        t["after_ext"][0]["state"] = "done"
+        # each dependency from its own time: a newer one listed first never hides the older one
+        t["after_ext"].insert(0, {"ref": "API-9", "machine": "vm", "title": "New", "state": "todo", "since": 5000})
+        self.assertEqual([(r["id"], r["since"], r["cause"]) for r in self.rows(t)], [
+            ("after:f#6:vm:API-9", 5000, "after “New” on vm and 1 more"),
+            ("after:f#6:vm:API-3", 900, "after “Add the API route” on vm and 1 more")])
+        for x in t["after_ext"]:
+            x["state"] = "done"
         self.assertEqual(self.rows(t), [])
 
     def test_a_due_run_its_gate_holds_and_none_paused_off_spaced_or_checked(self):
@@ -586,14 +598,36 @@ class Overdue(unittest.TestCase):
             {"id": 2, "title": "Merges", "retry": {"at": 9e12, "whys": []}, "check_failing": {"since": 200, "message": "exit 2\nmore"}},
             {"id": 3, "title": "One at a time", "fold": True, "folded": {"since": 300, "whys": []}, "runs": runs},
             {"id": 4, "title": "Paused", "paused": True, "checking": {"since": 1}},
-            {"id": 5, "title": "Off", "off": True, "checking": {"since": 1}},
+            {"id": 5, "title": "Off", "space": "off", "checking": {"since": 1}},
+            {"id": 8, "title": "Off too", "space": "off", "retry": {"at": 1, "whys": []}, "check_failing": {"since": 1}},
             {"id": 6, "title": "Gap", "gap": 30, "spaced": {"since": 1, "whys": [["time", None]]}},
             {"id": 7, "title": "Found nothing", "check": "true", "runs": [{"nothing": "check", "at": 1}]}])
         rows = self.o.of_schedules(self.s)
-        self.assertEqual([(r["what"], r["since"], r["cause"], r.get("task")) for r in rows], [
-            ("Checks", 100, "its check is still running", None),
-            ("Merges", 200, "its check failed: exit 2", None),
-            ("One at a time", 300, "its last run is still open", "f#9")])
+        self.assertEqual([(r["id"], r["what"], r["since"], r["cause"], r.get("task")) for r in rows], [
+            ("schedule:f:1", "Checks", 100, "its check is still running", None),
+            ("schedule:f:2", "Merges", 200, "its check failed: exit 2", None),
+            ("schedule:f:3", "One at a time", 300, "its last run is still open", "f#9")])
+        # its space's settings read once this pass, only for schedules a gate holds
+        self.assertEqual(self.asked_runs, [None, "off"])
+
+    def test_a_blocked_run_keeps_its_age_while_its_gate_checks_it_again(self):
+        """A failed check's run, retried: its reasons move from retry to checking with a new since; the wait is the
+        same one, as old as it was, until a run starts."""
+        a = {"id": 2, "title": "Merges", "retry": {"at": 1, "whys": [["time", None]]}, "check_failing": {"since": 1000}}
+        self.s.data.update(automations=[a])
+        kept = {}
+        for at, state in ((2000, None), (3000, "checking"), (4000, "started")):
+            if state == "checking":
+                a.pop("retry")
+                a["checking"] = {"since": 3000, "whys": [["time", None]]}
+            elif state == "started":
+                a.pop("checking")
+            f = self.o.Found(full=True)
+            f.schedules(self.s)
+            kept = self.o.merge(kept, f, {"f"}, set(), at)
+            if state != "started":
+                self.assertEqual([(k, v["since"]) for k, v in kept.items()], [("schedule:f:2", 1000)], state)
+        self.assertEqual(kept, {})
 
     def write_held(self, held):
         with open(self.held, "w") as f:
@@ -608,17 +642,49 @@ class Overdue(unittest.TestCase):
                          "t3": [{"text": "gone", "how": "send", "at": 80, "task": "f#5"}, {"text": "x", "at": 90, "task": "f#77"}]})
         self.o.saw("t1", {"labels": {"herdr.coordinator.space": "sp1"}}, "typing")
         rows = self.o.of_held(tasks)
-        self.assertEqual([(r["id"], r["kind"], r["what"], r["cause"], r.get("space")) for r in rows], [
-            ("held:t1:50:0", "held", "A message for an Assistant", "the person is writing to it", "sp1"),
-            ("held:t1:50:1", "held", "A message for an Assistant", "the person is writing to it", "sp1"),
-            ("held:t1:60:0", "ask", "A request from shop", "the person is writing to it", "sp1"),
-            ("held:t2:70:0", "held", "A message for Fix login", "its agent stopped: kept for its next agent", "sp1")])
+        self.assertEqual([(r["kind"], r["what"], r["cause"], r.get("space")) for r in rows], [
+            ("held", "A message for an Assistant", "the person is writing to it", "sp1"),
+            ("held", "A message for an Assistant", "the person is writing to it", "sp1"),
+            ("ask", "A request from shop", "the person is writing to it", "sp1"),
+            ("held", "A message for Fix login", "its agent stopped: kept for its next agent", "sp1")])
+        ids = [r["id"] for r in rows]
+        self.assertEqual(len(set(ids)), 4)
+        self.assertTrue(all(i.startswith(f"held:{a}:{at}:") for i, (a, at) in zip(ids, (("t1", 50), ("t1", 50), ("t1", 60), ("t2", 70)))))
         text = json.dumps(rows)
         for words in ("same", "Please look", "a private note", "herdr-assistant"):
             self.assertNotIn(words, text)
         # nothing saw what holds them (an older pass, or none): no cause
         self.o._saw.clear()
         self.assertIsNone(self.o.of_held(tasks)[0]["cause"])
+
+    def test_a_held_message_keeps_its_key_when_another_of_the_same_time_clears(self):
+        self.write_held({"t1": [{"text": "first", "how": "news", "at": 50}, {"text": "second", "how": "news", "at": 50}]})
+        second = self.o.of_held({})[1]["id"]
+        self.write_held({"t1": [{"text": "second", "how": "news", "at": 50}]})
+        self.assertEqual([r["id"] for r in self.o.of_held({})], [second])
+
+    def test_a_restarting_assistant_or_a_stopped_tasks_agent_says_so(self):
+        self.write_held({"t1": [{"text": "hi", "how": "news", "at": 50}]})
+        self.o.saw("t1", {"labels": {"herdr.coordinator.space": "sp1"}}, "restart")
+        self.assertEqual(self.o.of_held({})[0]["cause"], "its Assistant exited: starting it again")
+
+    def test_switched_off_it_reads_nothing(self):
+        settings = os.path.join(self.tmp, "settings.json")
+        with open(settings, "w") as f:
+            json.dump({"everywhere": {"plugins_off": ["stalls"]}}, f)
+        self.write_held({"t1": [{"text": "hi", "how": "news", "at": 50}]})
+        self.s.data.update(automations=[{"id": 1, "checking": {"since": 1}}])
+        read = []
+        with mock.patch.dict(os.environ, {"HERDR_TASK_SETTINGS": settings}), \
+                mock.patch.object(self.o, "of_task", lambda *a: read.append("task") or []), \
+                mock.patch.object(self.o, "of_held", lambda *a: read.append("held") or []), \
+                mock.patch.object(self.o, "of_reviewers", lambda *a: read.append("reviewers") or []):
+            f = self.o.Found(full=True)
+            f.seen(self.s, {"id": 1})
+            f.task(self.s, {"id": 1, "state": "running", "stopped_by": "error"}, {})
+            f.schedules(self.s)
+            f.machine()
+        self.assertEqual((read, f.rows, f.tasks, self.asked_runs), ([], {}, {}, []))
 
     def test_a_reviewer_on_its_start_screen_with_its_reason_and_none_for_a_screen_nobody_places(self):
         with open(self.rstate, "w") as f:
@@ -645,6 +711,9 @@ class Overdue(unittest.TestCase):
                "c": {"id": "c", "since": 3}, "d": {"id": "d", "list": "f", "task": "f#2", "since": 4}}
         self.assertEqual(sorted(self.o.merge(old, self.o.Found(full=False), {"f"}, {"f#2"}, 9)), ["b", "c", "d"])
         self.assertEqual(sorted(self.o.merge(old, self.o.Found(full=True), {"f", "g"}, set(), 9)), [])
+        # a full pass that no longer reads a list (its project removed) keeps none of its waits, however often it runs;
+        # a task herdr-core couldn't be asked about keeps its own
+        self.assertEqual(sorted(self.o.merge(old, self.o.Found(full=True), {"f"}, {"f#2"}, 9)), ["d"])
 
     def test_the_whole_file_stays_under_its_bound_at_most_stalls_and_waits(self):
         path = os.path.join(self.tmp, ".stall-view", "stalls.json")
@@ -743,6 +812,17 @@ class OverdueInNews(unittest.TestCase):
                 mock.patch.object(overdue, "_saw", {}) as saw:
             self.news.held_pass({})
             self.assertEqual(saw["asst-1"]["why"], "typing")
+
+    def test_a_held_message_whose_agent_is_back_at_its_shell_keeps_its_space_and_cause(self):
+        from herdr_task import overdue, revive
+        with open(self.news.HELD, "w") as f:
+            json.dump({"asst-1": [{"text": "hello", "how": "news", "at": self.news.now()}]}, f)
+        k = {"address": "asst-1", "labels": {"herdr.coordinator.space": "sp1"}}
+        with mock.patch.object(self.news, "front", lambda k: "shell"), mock.patch.object(self.news, "hc_json", lambda *a: k), \
+                mock.patch.object(self.news, "is_assistant", lambda k: True), \
+                mock.patch.object(revive, "restart_assistant", lambda *a: None), mock.patch.object(overdue, "_saw", {}) as saw:
+            self.news.held_pass({})
+            self.assertEqual((saw["asst-1"]["why"], saw["asst-1"]["space"]), ("restart", "sp1"))
 
 
 class HeldWords(unittest.TestCase):

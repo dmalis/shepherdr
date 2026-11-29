@@ -8,7 +8,7 @@ import { NO_FILTER } from '@shared/task-filter.ts'
 import { attentionOf } from '@shared/attention.ts'
 import { isEverything, needsCount, taskInSpace, taskLine, taskOf } from '@shared/view.ts'
 import { EV, STALL_WAITS, snapshot } from '../../demo/data.ts'
-import { CAUSE_UNKNOWN, FIRST_SEEN, HELD_LABEL, HeldLines, MENU_LABEL, WAIT_LABEL, forWords, heldHere, menusHere, waitLine, waitsHere } from './client.tsx'
+import { CAUSE_UNKNOWN, FIRST_SEEN, HELD_LABEL, HeldLines, MENU_LABEL, WAITS_FIRST, WAIT_LABEL, forWords, heldHere, menusHere, waitLine, waitsHere } from './client.tsx'
 
 const withStalls = () => snapshot('stalls')
 /** the same day as the plugin off: the service sends neither field */
@@ -102,7 +102,11 @@ test('every overdue wait is a row in Everything, oldest first: what waits, its k
   const s = withStalls()
   const html = renderToStaticMarkup(<HeldLines snap={s} place={EV} />)
   const rows = [...html.matchAll(/data-wait="([^"]+)"/g)].map((m) => m[1])
-  expect(rows).toEqual(STALL_WAITS.map((w) => w.id))
+  // the oldest few, then the rest behind one "Show more" (the list never pushes the tasks far down)
+  expect(rows).toEqual(STALL_WAITS.slice(0, WAITS_FIRST).map((w) => w.id))
+  expect(html).toMatch(new RegExp(`<button type="button" class="fold stall-more" aria-expanded="false">.*Show ${STALL_WAITS.length - WAITS_FIRST} more</button>`))
+  const few = { ...s, stalls: { held: [], waits: STALL_WAITS.slice(0, WAITS_FIRST) } }
+  expect(renderToStaticMarkup(<HeldLines snap={few} place={EV} />)).not.toContain('stall-more')
   expect(new Set(STALL_WAITS.map((w) => w.kind)).size).toBe(8)
   expect(waitLine(STALL_WAITS.find((w) => w.kind === 'ask')!)).toBe(`${WAIT_LABEL.ask} · ${CAUSE_UNKNOWN}`)
   expect(CAUSE_UNKNOWN).toBe('cause unknown')
@@ -113,7 +117,8 @@ test('every overdue wait is a row in Everything, oldest first: what waits, its k
 })
 
 test('a wait row opens its task, else its space chat; with neither it only says it; its age is read in words', () => {
-  const html = renderToStaticMarkup(<HeldLines snap={withStalls()} place={EV} />)
+  const picked = ['|stopped:garden#4:1', '|held:t12:1:0', '|quiet:shop#22:1']
+  const html = renderToStaticMarkup(<HeldLines snap={{ ...withStalls(), stalls: { held: [], waits: STALL_WAITS.filter((w) => picked.includes(w.id)) } }} place={EV} />)
   const row = (id: string) => { const at = html.indexOf(`data-wait="${id}"`); return html.slice(html.lastIndexOf('<', at), html.indexOf('</time>', at)) }
   expect(row('|stopped:garden#4:1')).toMatch(/^<button/)
   expect(row('|held:t12:1:0')).toMatch(/^<button/)

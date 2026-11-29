@@ -10,3 +10,7 @@
 /* an open task's status line keeps one line: a stall's words end in … where they don't fit (the header and the row
    say the same) */
 .status .stall-w{min-width:0;overflow:hidden;text-overflow:ellipsis}
+
+/* dmalis/shepherdr#597: the overdue waits past the first few fold behind one quiet "Show N more" (the chat's .fold),
+   lined up with the rows' icons; a whole touch target on a phone */
+.stall-more{min-height:var(--row);padding-inline:8px}

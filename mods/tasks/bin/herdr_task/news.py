@@ -966,6 +966,8 @@ def held_pass(report, only=None):
                         x["task"] = task
                 if not task and is_assistant(k):
                     restart.append((k, list(items)))
+                from .overdue import saw
+                saw(addr, k, "stopped" if task else "restart")  # dmalis/shepherdr#597
                 continue
             # blocked: on a question card (#1213), and hc send would answer its dialog. Stalls 2d: so is a question
             # or permission its chat hook holds while its status misses it (asking(), #995)

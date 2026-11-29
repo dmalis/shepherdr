@@ -13,13 +13,13 @@ test('a held message with no recorded cause shows as "cause unknown"', async () 
   const d = mkdtempSync(join(tmpdir(), 'cause-unknown-'))
   mkdirSync(join(d, '.stall-view'))
   const since = Date.now() - 12 * 60_000
-  const held = { id: 'held:t12:1:0', kind: 'held', since, what: "A message for blog's Assistant", cause: null, space: 'mac-mini/blog' }
+  const held = { id: 'held:t12:1:0', kind: 'held', since, what: 'A message for an Assistant', cause: null, space: 'mac-mini/blog' }
   writeFileSync(join(d, '.stall-view', 'stalls.json'), JSON.stringify({ version: 1, at: Date.now(), stalls: {}, waits: { [held.id]: held } }))
   const st = new Stalls(() => true, () => true, null, async () => [], () => d, () => join(d, 'none.json'))
   await st.read()
   const base = snapshot('normal')
-  const snap = st.apply({ ...base, stalls: undefined, places: [...(base.places ?? []), { id: 'mac-mini/blog' } as never] }, [])
+  const snap = st.apply({ ...base, stalls: undefined, places: [...(base.places ?? []), { id: 'mac-mini/blog', name: 'blog' } as never] }, [])
   const html = renderToStaticMarkup(<HeldLines snap={snap} place="p:mac-mini:~" />)
   expect(html).toContain('Message held · cause unknown')
-  expect(html).toContain("A message for blog&#x27;s Assistant")
+  expect(html).toContain('A message for blog’s Assistant')
 })

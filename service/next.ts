@@ -22,7 +22,7 @@ import { repoApplies } from "../web/shared/applies.ts";
 /** the plugins: Tasks, Artifacts, Search and Alerts are always on; the rest each have a switch */
 /** offByDefault: off until switched on in Settings › Plugins (kept in everywhere.plugins_on). demo: only the demo
  *  (web/demo) shows it, a prototype: always off here, and not in Settings › Plugins, so it can't be switched on */
-export const PLUGINS: { id: string; name: string; always?: boolean; offByDefault?: boolean; demo?: boolean }[] = [
+export const PLUGINS: { id: string; name: string; hint?: string; always?: boolean; offByDefault?: boolean; demo?: boolean }[] = [
   { id: "tasks", name: "Tasks", always: true }, { id: "artifacts", name: "Artifacts", always: true }, { id: "terminal", name: "Terminal" },
   { id: "screens", name: "Screens" }, { id: "voice", name: "Voice" }, { id: "schedules", name: "Schedules" }, { id: "reactions", name: "Reactions" },
   { id: "recaps", name: "Recaps" }, { id: "mcp-apps", name: "MCP Apps" },
@@ -32,7 +32,8 @@ export const PLUGINS: { id: string; name: string; always?: boolean; offByDefault
   { id: "feedback", name: "Feedback" },
   { id: "triage", name: "Triage" },
   // dmalis/shepherdr#488: the quiet stall view, on by default (quiet only: never counted, never pushed)
-  { id: "stalls", name: "Stalls" },
+  // dmalis/shepherdr#597: its overdue list's built-in display limits (service/stalls.ts LIMITS), said where it is switched
+  { id: "stalls", name: "Stalls", hint: "Lists what holds work up: a stop at once, other waits after 5 minutes, a wait on another project’s task after 20. Only what it shows: retries and alerts keep their own times." },
   { id: "radar", name: "Radar (prototype)", offByDefault: true, demo: true },
 ];
 
@@ -193,7 +194,7 @@ export function configOf(input: { defaults: Defaults; spaces: string[]; secrets:
   return {
     all, spaces, repos,
     secrets: input.secrets.map((s) => ({ name: s.name, scope: s.space ?? "all" })),
-    plugins: PLUGINS.filter((p) => !p.demo).map((p) => ({ id: p.id, name: p.name, on: !off.includes(p.id), ...(p.always ? { always: true } : {}) })),
+    plugins: PLUGINS.filter((p) => !p.demo).map((p) => ({ id: p.id, name: p.name, on: !off.includes(p.id), ...(p.always ? { always: true } : {}), ...(p.hint ? { hint: p.hint } : {}) })),
     plans: input.plans,
     shortcuts: shortcutsOf(f),
     // Settings › Triage (fork #235): its keys, Everywhere's and each of this machine's repos'

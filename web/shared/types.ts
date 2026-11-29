@@ -2133,7 +2133,7 @@ export interface Config {
   /** secrets by name (never their values): for every space, or one space */
   secrets: { name: string; scope: string; at?: number }[]
   /** every feature is a plugin: the optional ones and whether each is on */
-  plugins: { id: string; name: string; on: boolean; always?: boolean }[]
+  plugins: { id: string; name: string; on: boolean; always?: boolean; hint?: string }[]
   /** each agent subscription's use for its current windows */
   plans: { name: string; windows: { name: string; used: number; resets?: string }[] }[]
   /** the one command to run on a new machine to link it */

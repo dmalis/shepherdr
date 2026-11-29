@@ -64,8 +64,19 @@ export const LIMITS: Record<WaitKind, number> = {
   waiting: 5 * 60_000, reviewer: 5 * 60_000, held: 5 * 60_000, ask: 5 * 60_000, schedule: 5 * 60_000,
   after: 20 * 60_000,
 };
-/** the rows the list shows at most (the oldest first) */
-export const WAITS_SHOWN = 50;
+/** the rows the snapshot carries at most, the oldest first: a bound only (each machine keeps at most 100); the page
+ *  scopes them to its space first and then shows a few, the rest behind "Show more" (web/plugins/stalls) */
+export const WAITS_MAX = 400;
+
+/** a stalls file's own time (when its tick saved it): its rows are fresh from that, never from when they were read */
+function fileAt(text: string): number {
+  try {
+    const at = JSON.parse(text)?.at;
+    return typeof at === "number" ? at : 0;
+  } catch {
+    return 0;
+  }
+}
 
 /** a wait as herdr-task kept it (herdr_task/overdue.py), or a stall made one: by its own machine's task key */
 export type RawWait = { id: string; kind: WaitKind; since: number; observed: boolean; what: string; cause: string | null; task: string | null; space: string | null };
@@ -85,6 +96,8 @@ export function waitsOf(text: string, now = Date.now()): RawWait[] {
     out.push({ id: v.id.slice(0, 160), kind: v.kind, since: v.since, observed: v.observed === true, what: str(v.what, 160) ?? "",
       cause: str(v.cause, 160), task: str(v.task, 200), space: str(v.space, 200) });
   }
+  // oldest first, its stalls after: a task's own row is its oldest wait past its limit, a stop or wait before its stall
+  out.sort((a, b) => a.since - b.since);
   const s = d.stalls && typeof d.stalls === "object" && !Array.isArray(d.stalls) ? d.stalls : {};
   for (const [k, v] of Object.entries(s as Record<string, any>)) {
     // as stallsOf: one without words is no stall, so no row
@@ -203,7 +216,7 @@ export class Stalls {
       withDeadline(readBounded(this.syncState(), SYNC_MAX), this.deadlineMs).catch(() => ""),
     ]);
     const s = stallsOf(stalls, now);
-    this.here = s ? { stalls: s, waits: waitsOf(stalls, now), at: now } : null;
+    this.here = s ? { stalls: s, waits: waitsOf(stalls, now), at: fileAt(stalls) } : null;
     const h = heldOf(sync);
     this.held = h.length ? { list: h, at: now } : null;
   }
@@ -222,7 +235,7 @@ export class Stalls {
       try {
         const r = await withDeadline(call, this.deadlineMs);
         const s = r.code === 0 ? stallsOf(r.stdout, now) : null;
-        if (s) this.there.set(m, { stalls: s, waits: waitsOf(r.stdout, now), at: now }); else this.there.delete(m);
+        if (s) this.there.set(m, { stalls: s, waits: waitsOf(r.stdout, now), at: fileAt(r.stdout) }); else this.there.delete(m);
       } catch {
         // out of reach or slow: its last read stays while it is still fresh, then goes
         this.dropStale(m, now);
@@ -237,7 +250,8 @@ export class Stalls {
 
   private stamp(now: number) {
     // each wait as it reads, and whether its kind's limit has passed (LIMITS): crossing one is a change too
-    const waits = (v: Read | null) => v?.waits.map((w) => [w.id, w.since, w.cause, w.what, now >= w.since + LIMITS[w.kind]]);
+    // and whether each machine's read is still fresh (from its file's own time): one going stale is a change too
+    const waits = (v: Read | null) => v && now - v.at <= STALE_MS && v.waits.map((w) => [w.id, w.since, w.cause, w.what, now >= w.since + LIMITS[w.kind]]);
     return JSON.stringify([[...this.there].map(([m, v]) => [m, [...v.stalls], waits(v)]), this.here && [...this.here.stalls], waits(this.here), this.held?.list]);
   }
 
@@ -248,7 +262,7 @@ export class Stalls {
   private waitRows(snap: Snapshot, rows: any[], now: number, fresh: (x: Read | null) => Read | null): StallWait[] {
     const byKey = new Map(rows.map((r) => [`${r.machine ?? ""}|${r.slug}#${r.id}`, r]));
     const tasks = new Map(snap.tasks.map((t) => [t.id, t]));
-    const places = new Set((snap.places ?? []).map((p) => p.id));
+    const places = new Map((snap.places ?? []).map((p) => [p.id, p]));
     const sources: [string | null, RawWait[]][] = [[null, fresh(this.here)?.waits ?? []],
       ...[...this.there].map(([m, v]): [string, RawWait[]] => [m, fresh(v)?.waits ?? []])];
     const out: StallWait[] = [];
@@ -259,7 +273,8 @@ export class Stalls {
         const r = w.task ? byKey.get(`${m ?? ""}|${w.task}`) : null;
         const t = r ? tasks.get(r.machine ? `${r.machine}:${r.ref}` : r.ref) : undefined;
         if (TASK_KINDS.has(w.kind)) {
-          if (t && (t.archived || t.status === "done")) continue;
+          // a task's own wait needs its task in the snapshot: one removed, done or archived waits on nothing
+          if (!t || t.archived || t.status === "done") continue;
           if ((w.kind === "quiet" || w.kind === "late") && (!t || t.status !== "work" || t.action || t.stopped || t.accepting)) continue;
           const k = `${m ?? ""}|${w.task}`;
           if (one.has(k)) continue;
@@ -267,12 +282,18 @@ export class Stalls {
         }
         const sp = w.space ? [m ? `${m}/${w.space}` : w.space, w.space].find((x) => places.has(x)) : undefined;
         const place = t?.place || sp;
-        const what = (TASK_KINDS.has(w.kind) && t?.name) || w.what || t?.name || "A task";
+        let what = (TASK_KINDS.has(w.kind) && t?.name) || w.what || t?.name || "A task";
+        // a message or request for an Assistant names where it goes: its space, and its machine when not this one
+        const to = !w.task && sp ? places.get(sp)?.name : undefined;
+        if (to && (w.kind === "held" || w.kind === "ask")) {
+          const dest = m ? `${to} on ${m}` : to;
+          what = w.kind === "held" ? `A message for ${dest}’s Assistant` : `${w.what || "A request"} to ${dest}`;
+        }
         out.push({ id: `${m ?? ""}|${w.id}`, kind: w.kind, what, since: w.since, cause: w.cause, ...(w.observed ? { observed: true as const } : {}),
           ...(t ? { task: t.id } : {}), ...(place ? { place } : {}) });
       }
     }
-    return out.sort((a, b) => a.since - b.since).slice(0, WAITS_SHOWN);
+    return out.sort((a, b) => a.since - b.since).slice(0, WAITS_MAX);
   }
 
   /** the snapshot with its quiet lines: each stalled Working task's `stall`, `stalls.held` and `stalls.waits`. Nothing

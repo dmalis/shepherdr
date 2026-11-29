@@ -6,7 +6,8 @@ import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { heldOf, heldWords, LIMITS, Stalls, STALE_MS, STALLS_FILE, STALLS_MAX, stallsOf, waitsOf, type Exec } from "./stalls.ts";
+import { heldOf, heldWords, LIMITS, Stalls, STALE_MS, STALLS_FILE, STALLS_MAX, stallsOf, WAITS_MAX, waitsOf, type Exec } from "./stalls.ts";
+import { PLUGINS } from "./next.ts";
 
 // whole seconds: the sync stamps its records to the second
 const NOW = Math.floor(Date.now() / 1000) * 1000;
@@ -21,6 +22,8 @@ const snapOf = (): any => ({
     { id: "SHOP-23", name: "Ask about it", status: "work", action: { kind: "ask", owner: "you" } },
     { id: "vm:SHOP-9", name: "Over there", status: "work" },
     { id: "SHOP-1", name: "Done one", status: "done" },
+    // dmalis/shepherdr#597: a task not started yet, waiting on another project's task
+    { id: "SHOP-30", name: "Waits on vm", status: "queued" },
   ],
   attention: { actions: [{ kind: "ask", owner: "you", task: "SHOP-23" }] },
   alerts: [{ id: "x" }],
@@ -31,6 +34,7 @@ const ROWS = [
   { ref: "SHOP-23", slug: "shop", id: 23, folder: "/w/shop", machine: null },
   { ref: "SHOP-9", slug: "shop", id: 9, folder: "/w/shop", machine: "vm" },
   { ref: "SHOP-1", slug: "shop", id: 1, folder: "/w/shop", machine: null },
+  { ref: "SHOP-30", slug: "shop", id: 30, folder: "/w/shop", machine: null },
   // a run's task the snapshot no longer lists (done long ago)
   { ref: "SHOP-2", slug: "shop", id: 2, folder: "/w/shop", machine: null },
 ];
@@ -261,7 +265,7 @@ const withWaits = (waits: Record<string, any>[], stalls: Record<string, unknown>
   JSON.stringify({ version: 1, at, stalls, waits: Object.fromEntries(waits.map((w) => [w.id, w])) });
 const wait = (id: string, kind: string, ago: number, more: Record<string, unknown> = {}) =>
   ({ id, kind, since: Date.now() - ago, what: "", cause: null, ...more });
-const PLACES = [{ id: "shop" }, { id: "vm/shop" }];
+const PLACES = [{ id: "shop", name: "shop" }, { id: "vm/shop", name: "shop" }];
 const waitsShown = async (st: Stalls, now?: number) => {
   await st.read();
   return ((st.apply({ ...snapOf(), places: PLACES }, ROWS, now) as any).stalls?.waits ?? []) as any[];
@@ -292,20 +296,44 @@ test("every kind is one row, oldest first, named, with its cause or none, linked
     wait("schedule:shop:3:fold:1", "schedule", 9 * MIN, { what: "Nightly export", cause: "its last run is still open", space: "shop" }),
     wait("wait:abc", "waiting", 10 * MIN, { what: "Ask about it", cause: "Checks failed", task: "shop#23" }),
     wait("stopped:shop#22:1", "stopped", 1, { what: "Share the review checklist", cause: "Out of allowance", task: "shop#22" }),
-    wait("after:shop#1::vm:SHOP-9", "after", 30 * MIN, { what: "Old title", cause: 'after “Over there” on vm', task: "shop#2", observed: true }),
+    wait("after:shop#30::vm:SHOP-9", "after", 30 * MIN, { what: "Old title", cause: 'after “Over there” on vm', task: "shop#30", observed: true }),
+    // a newer dependency of the same task, still under its limit, never hides the older overdue one
+    wait("after:shop#30::vm:SHOP-8", "after", 2 * MIN, { cause: 'after “Newer” on vm', task: "shop#30" }),
+    // a task the snapshot no longer has (its project removed): its own waits are none
+    wait("stopped:shop#2:1", "stopped", MIN, { task: "shop#2" }),
   ]));
   const rows = await waitsShown(make(s));
   expect(rows.map((w) => [w.kind, w.what, w.cause, w.task ?? null, w.place ?? null, w.observed ?? false])).toEqual([
-    ["after", "Old title", 'after “Over there” on vm', null, null, true],
+    ["after", "Waits on vm", 'after “Over there” on vm', "SHOP-30", null, true],
     ["waiting", "Ask about it", "Checks failed", "SHOP-23", null, false],
     ["schedule", "Nightly export", "its last run is still open", null, "shop", false],
     ["reviewer", "The reviewer of Share the review checklist", "Codex needs you to sign in", "SHOP-22", null, false],
-    ["ask", "A request from blog", null, null, "shop", false],
-    ["held", "A message for an Assistant", "the person is writing to it", null, "shop", false],
-    ["held", "A message for an Assistant", null, null, "shop", false],
+    // a message or request for an Assistant names where it goes
+    ["ask", "A request from blog to shop", null, null, "shop", false],
+    ["held", "A message for shop’s Assistant", "the person is writing to it", null, "shop", false],
+    ["held", "A message for shop’s Assistant", null, null, "shop", false],
     ["stopped", "Share the review checklist", "Out of allowance", "SHOP-22", null, false],
   ]);
   expect(new Set(rows.map((w) => w.id)).size).toBe(rows.length);
+});
+
+test("the snapshot keeps every space's waits (bounded only): a space's own wait is never crowded out by older ones", async () => {
+  const s = scratch();
+  const many = Array.from({ length: 60 }, (_, i) => wait(`held:t${i}:1:0`, "held", (100 + i) * MIN, { space: "vm-only" }));
+  writeFileSync(stallsAt(s), withWaits([...many, wait("held:t99:1:0", "held", 6 * MIN, { space: "shop" })]));
+  const rows = await waitsShown(make(s));
+  expect(rows).toHaveLength(61);
+  expect(rows.filter((w) => w.place === "shop")).toHaveLength(1);
+  expect(WAITS_MAX).toBeGreaterThanOrEqual(400);
+});
+
+test("Settings says the display limits where the Stalls switch is, as LIMITS has them", () => {
+  const hint = PLUGINS.find((p) => p.id === "stalls")!.hint!;
+  expect(LIMITS.stopped).toBe(0);
+  expect(hint).toContain("a stop at once");
+  expect(hint).toContain(`other waits after ${LIMITS.waiting / MIN} minutes`);
+  expect(hint).toContain(`task after ${LIMITS.after / MIN}`);
+  for (const k of ["reviewer", "held", "ask", "schedule"] as const) expect(LIMITS[k]).toBe(LIMITS.waiting);
 });
 
 test("under its limit no row; crossing it while the page is open is a change, shown on the next read", async () => {
@@ -358,6 +386,20 @@ test("a peer out of reach gives no fresh evidence: its last waits stay while fre
   answer = async () => { throw new Error("link down"); };
   expect(await waitsShown(st)).toHaveLength(1);
   expect(await waitsShown(st, Date.now() + STALE_MS + MIN)).toEqual([]);
+});
+
+test("a peer's rows go stale from its file's own time, not from when they were read, and going stale is a change", async () => {
+  const s = scratch();
+  // saved by its tick just before it would be stale: read fresh, then the peer drops
+  let answer: () => Promise<any> = async () => ({ code: 0, stdout: withWaits([wait("wait:x", "waiting", 10 * MIN, { task: "shop#9" })], {}, Date.now() - STALE_MS + 1000), stderr: "" });
+  const st = make(s, { v: true }, () => answer(), () => ["vm"]);
+  expect(await waitsShown(st)).toHaveLength(1);
+  answer = async () => { throw new Error("link down"); };
+  let told = 0;
+  st.changed = () => { told++; };
+  await Bun.sleep(1100);
+  expect(await waitsShown(st)).toEqual([]);
+  expect(told).toBe(1);
 });
 
 test("the waits are quiet: Needs you, cards and alerts are the very same; switched off, none", async () => {

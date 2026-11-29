@@ -8,9 +8,13 @@
     "mods/tasks/bin/herdr_task/reviewers.py",
     "mods/tasks/bin/herdr_task/queues.py",
     "service/stalls.ts",
+    "service/next.ts",
     "web/shared/types.ts",
+    "web/src/settings.tsx",
     "web/plugins/stalls/client.tsx",
-    "web/demo/data.ts"
+    "web/plugins/stalls/stalls.css",
+    "web/demo/data.ts",
+    "web/demo/serve.ts"
   ],
   "tests": [
     "test/test_stalls.py",
