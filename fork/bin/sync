@@ -19,8 +19,9 @@ when its step passed.
                                            (outcome again: merges are pending, settle again; next: ci)
   ci --run <key> --folder <space>          CI's verdict on this run's installs of our merges, the lease let go, then
                                            the completion command
-  issues <sha> --run <key> --folder <space> [--dry-run]   after a healthy install: our issues' status lines and
-                                           labels from the patch list there, one pass, writing only what changes
+  issues <sha> --run <key> --folder <space> [--dry-run]   after a healthy install: a live comment on each issue
+                                           whose fix it brought, device checks, linked Triage fixes closed, each merged
+                                           fix's issue (its owner inferred when it names none); never a body rewrite
   part-of --base <sha> --head <sha> --body-file <f>   the fork check: a pull request that changes a patch file
                                            names its issue (Part of #n); refused with the lines to add
   hold --run <key> --folder <space> ...    writes the held record (or records the 24-hour question, or its answer)

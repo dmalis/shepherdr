@@ -372,7 +372,9 @@ def run(repo, candidate, since, tag, release_tag, gh, dry_run=False, cfg_hostnam
         newly = bool(merged_in(repo, pr, candidate, since))
         said, from_files = pr_issues(repo, pr)
         paths = []
-        if newly and not said and not from_files:   # no issue named: the one patch that owns what it changed (#403)
+        # no issue named: the one patch that owns what it changed (#403), by the candidate's patch list (the patch that
+        # carries those files now), read once above
+        if newly and not said and not from_files:
             c = pr["mergeCommit"]["oid"]
             paths = changed_paths(repo, f"{c}^", c) or []
             from_files = owner_of(lines, paths)

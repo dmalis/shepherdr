@@ -108,7 +108,7 @@ Each step names its `fork/bin/sync` call. A step that fails ends the run in the 
 | Outcome | When | What is recorded | Completion |
 |---|---|---|---|
 | **Nothing new** | Release in main, main not beyond baseline; or another run owns the lease | Nothing (the lease is untouched) | `ready --nothing` |
-| **Installed** | Health passed on the candidate | Baseline := candidate. Tag `ours-<v>-<n>` pushed. Patch issues' status lines updated; retired patches closed. | `ready --told "<what's new>"` |
+| **Installed** | Health passed on the candidate | Baseline := candidate. Tag `ours-<v>-<n>` pushed. A "Live since" comment on each issue whose fix it brought; never a body rewrite. | `ready --told "<what's new>"` |
 | **Held** | A gate, a trial or a patch stopped it; or no update permission yet | Held record ([Held runs](#held-runs-codex-point-15)); `sync-blocked` issue | Draft pushed or merge aborted, own branch reset, then `ready --told "Held: …"` |
 | **Rolled back** | Health failed; rollback verified on the baseline | Candidate quarantined; `pipeline` issue with sanitized outcomes | `ready --told "Rolled back: …"` |
 | **Unknown: update** | The update's state can't be read, or still says running 40 minutes after it began | Phase stays `installing`; lease kept | `herdr-task alert`, then `ready --told "Update outcome unknown: …"`. The next run resumes. |
@@ -536,10 +536,11 @@ Only as far as the sync run needs them.
   `fork/patches.json`). Patches still being built aren't in it, so they are neither tested nor counted.
 - A patch dropped in the sync PR leaves the list there, and its issue gets `fixed-upstream`. It is closed only after the
   install that no longer has it is healthy.
-- After a healthy install, `fork/bin/sync issues` puts "live since `ours-…`" on each listed issue's status line that
-  lacks it, in one pass that writes only the issues whose line or labels change (`fork/sync/issues.py`). The tag is
-  the first install that carried the fix; later installs leave it. Since our own path (#233) the same pass closes
-  each listed issue, unless it waits on a device check or another waiting label.
+- After a healthy install, `fork/bin/sync issues` comments "Live since `ours-…`" once on each issue whose own pull
+  request this install brought, and never rewrites an issue's body, so a carried issue with no new fix gets no write
+  (#368). It closes only an issue whose linked Triage fix is live (upstream-sync skill, step 7.1). A merged pull
+  request that names no issue and changes no patch file is its owner's when one carried patch lists every Shepherdr
+  file it changed (#403); `.claude/skills/` is ours and ships nothing (#375).
 - Our pull requests say `Part of #n`, never `Closes`, so no merge closes a patch's issue before its fix is live.
 
 **Upstream issues (Codex point 17).** The run's report lists the person's upstream issues closed or answered since the
