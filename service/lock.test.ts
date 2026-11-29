@@ -30,6 +30,18 @@ test("one holder at a time; a left-over socket file is taken over; release frees
   again!();
 });
 
+test("a holder in another process is seen every time, never taken over (its reset still counts as an answer)", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "shep-lock-"));
+  const p = join(dir, "service.sock");
+  const holder = Bun.spawn(["bun", "-e", `const { holdLock } = await import(${JSON.stringify(join(import.meta.dir, "lock.ts"))});
+    await holdLock(${JSON.stringify(p)}); console.log("held"); setInterval(() => {}, 1000);`], { stdout: "pipe" });
+  try {
+    const r = holder.stdout.getReader();
+    expect(new TextDecoder().decode((await r.read()).value)).toContain("held");
+    for (let i = 0; i < 10; i++) expect(await holdLock(p)).toBeNull();
+  } finally { holder.kill(); await holder.exited; }
+});
+
 test("an old copy still answering on the shared fixed name blocks a start; a left-over file there doesn't (fork #519)", async () => {
   const dir = mkdtempSync(join(tmpdir(), "shep-lock-"));
   const mine = join(dir, "service-abc.sock"), old = join(dir, "service.sock");

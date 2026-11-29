@@ -8,7 +8,9 @@ function answers(path: string): Promise<boolean> {
     const s = connect(path);
     const done = (ok: boolean) => { s.destroy(); resolve(ok); };
     s.once("connect", () => done(true));
-    s.once("error", () => done(false));
+    // a holder ends each connection at once, so in another process the reset often comes before "connect": someone
+    // listened there all the same (nobody: ECONNREFUSED or ENOENT)
+    s.once("error", (e: NodeJS.ErrnoException) => done(e.code === "ECONNRESET" || e.code === "EPIPE"));
     setTimeout(() => done(false), 1000);
   });
 }
