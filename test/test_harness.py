@@ -11,8 +11,11 @@ import harness
 import json
 import os
 import shutil
+import signal
+import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -197,9 +200,152 @@ class Folders(unittest.TestCase):
 
 
 HC = shutil.which("hc", path=harness.unguarded(os.environ.get("PATH", "")))
+REAL_CORE = bool(HC) and os.environ.get("SHEPHERDR_REAL_CORE") == "1"
+
+# A test run of its own: a throwaway whose herdr-task start leaves its detached `_track` running (it asks hc every
+# 5 s), its mark and folders written down for the run outside, then the test fails, or waits to be signalled.
+INNER = '''
+import home_guard  # noqa: F401
+import harness
+
+import json
+import os
+import time
+import unittest
 
 
-@unittest.skipUnless(HC and os.environ.get("SHEPHERDR_REAL_CORE") == "1", "a real herdr-core: SHEPHERDR_REAL_CORE=1")
+class Inner(unittest.TestCase):
+    def test_it(self):
+        th = harness.Throwaway(name="inner", real_core=os.environ["INNER_CORE"] == "1")
+        if th.real_core:
+            r = th.hc("server", "start")
+            self.assertEqual(r.returncode, 0, r.stderr)
+        repo = th.repo()
+        a = th.add_assistant("sp1", cwd=repo)
+        for args in (("add", "Fix it", "--space", "sp1", "--prompt", "Fix it.", "--here"), ("start", "1")):
+            r = th.ht(*args, cwd=repo, terminal=a)
+            self.assertEqual(r["code"], 0, r["err"] + r["out"])
+        until = time.time() + 10
+        while not any("_track" in argv for argv in th.marked().values()) and time.time() < until:
+            time.sleep(0.1)
+        with open(os.environ["INNER_OUT"], "w") as f:
+            json.dump({"token": th.token, "root": th.root, "run_dir": th.run_dir, "socket": th.socket(),
+                       "running": sorted(" ".join(a[:3]) for a in th.marked().values())}, f)
+        if os.environ["INNER_END"] == "fail":
+            self.fail("on purpose: a test that fails with its throwaway open")
+        time.sleep(120)
+'''
+
+
+class EndsWithTheTest(unittest.TestCase):
+    """#530: what a throwaway started ends with its test, which fails or is interrupted with it open. Before, herdr-task's
+    detached `_track` outlived it, and once its fake hc was removed, its next `hc get` reached the real hc, which started
+    a real herdr-core for the test's session."""
+
+    def run_inner(self, end, core=False):
+        d = tempfile.mkdtemp(prefix="inner-")
+        self.addCleanup(shutil.rmtree, d, True)
+        with open(os.path.join(d, "test_inner.py"), "w") as f:
+            f.write(INNER)
+        out = os.path.join(d, "out.json")
+        env = {**os.environ, "PYTHONPATH": os.path.dirname(os.path.abspath(__file__)), "INNER_OUT": out,
+               "INNER_END": "fail" if end == "fail" else "wait", "INNER_CORE": "1" if core else "0"}
+        p = subprocess.Popen([sys.executable, "-m", "unittest", "test_inner"], cwd=d, env=env, stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, text=True)
+        self.addCleanup(lambda: p.poll() is None and p.kill())
+        if end != "fail":
+            until = time.time() + 60
+            while not os.path.exists(out) and p.poll() is None and time.time() < until:
+                time.sleep(0.1)
+            time.sleep(0.2)
+            p.send_signal(end)
+        text = p.communicate(timeout=120)[0]
+        with open(out) as f:
+            seen = json.load(f)
+        self.assertNotEqual(p.returncode, 0, text)
+        self.assertTrue(any("_track" in r for r in seen["running"]), f"its _track ran while it was open: {seen}\n{text}")
+        if core:
+            self.assertTrue(any(" serve" in r for r in seen["running"]), seen)
+        return seen, text
+
+    def assert_nothing_left(self, seen, text):
+        self.assertEqual(harness.throwaway.marked(seen["token"]), {}, text)
+        self.assertFalse(harness.socket_up(seen["socket"]), "no core answers for its session")
+        self.assertFalse(os.path.exists(seen["root"]), text)
+        self.assertFalse(os.path.exists(seen["run_dir"]), text)
+
+    def test_a_failing_test_leaves_nothing_running(self):
+        seen, text = self.run_inner("fail")
+        self.assertIn("on purpose", text)
+        self.assert_nothing_left(seen, text)
+
+    def test_sigterm_leaves_nothing_running(self):
+        self.assert_nothing_left(*self.run_inner(signal.SIGTERM))
+
+    def test_ctrl_c_leaves_nothing_running(self):
+        self.assert_nothing_left(*self.run_inner(signal.SIGINT))
+
+    @unittest.skipUnless(REAL_CORE, "a real herdr-core: SHEPHERDR_REAL_CORE=1")
+    def test_a_failing_test_with_a_real_core_leaves_no_server(self):
+        seen, text = self.run_inner("fail", core=True)
+        self.assert_nothing_left(seen, text)
+
+    def test_end_takes_only_its_own(self):
+        th = harness.Throwaway(name="own")
+        self.addCleanup(th.close)
+        mine = subprocess.Popen(["sleep", "60"], env=th.env())
+        other = subprocess.Popen(["sleep", "60"], env={**th.env(), harness.throwaway.MARK: "another"})
+        self.addCleanup(other.wait)
+        self.addCleanup(other.kill)
+        self.assertEqual(set(th.marked()), {mine.pid})
+        th.close()
+        self.assertIsNotNone(mine.wait(5))
+        self.assertIsNone(other.poll(), "another throwaway's process runs on")
+        self.assertFalse(os.path.exists(th.root))
+
+    def test_a_throwaway_never_closed_is_closed_at_the_end(self):
+        th = harness.Throwaway(name="open")
+        self.assertIn(th, harness._open)
+        harness._close_open()
+        self.assertNotIn(th, harness._open)
+        self.assertFalse(os.path.exists(th.root))
+
+    def test_two_throwaways_named_alike_have_their_own_sessions(self):
+        with harness.Throwaway(name="same") as a, harness.Throwaway(name="sibling") as b:
+            self.assertNotEqual(a.session, b.session)
+
+
+@unittest.skipUnless(REAL_CORE and shutil.which("bun"), "a real herdr-core and bun: SHEPHERDR_REAL_CORE=1")
+class ThrowawayService(unittest.TestCase):
+    """#530: one throwaway real service: it answers /api/state, and once closed nothing of it runs or stays."""
+
+    def test_it_answers_then_leaves_nothing(self):
+        with harness.Service(jobs=False) as s:
+            state = json.loads(s.get("/api/state"))
+            self.assertIsInstance(state, dict)
+            self.assertTrue(harness.socket_up(s.socket()))
+            self.assertTrue(os.path.isdir(s.state), "its core's state folder")
+            running = harness.throwaway.marked(s.token)
+            self.assertTrue(any(harness.throwaway.is_core(a) for a in running.values()), running)
+            self.assertTrue(any("service/main.ts" in a for a in running.values()), running)
+        self.assertEqual(harness.throwaway.marked(s.token), {})
+        self.assertFalse(harness.socket_up(s.socket()))
+        for p in (s.root, s.run_dir, s.state):
+            self.assertFalse(os.path.exists(p), p)
+
+
+class ServiceFolders(unittest.TestCase):
+    def test_a_state_folder_it_didnt_make_stays(self):
+        s = harness.Service(jobs=False)
+        self.addCleanup(s.close)
+        os.makedirs(s.state)
+        self.addCleanup(shutil.rmtree, s.state, True)
+        s2 = harness.Service(jobs=False, session=s.session)
+        s2.close()
+        self.assertTrue(os.path.isdir(s.state), "only names it created")
+
+
+@unittest.skipUnless(REAL_CORE, "a real herdr-core: SHEPHERDR_REAL_CORE=1")
 class RealCore(unittest.TestCase):
     """#276: `hc server status` starts a stopped core, so a harness never asks it: close() looks at the socket, stops
     the core only while it runs, and leaves it stopped."""
