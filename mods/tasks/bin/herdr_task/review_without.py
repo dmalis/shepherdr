@@ -68,7 +68,7 @@ def note(t):
 def with_note(text, t, bullet=True):
     """text with the no-review line added once (as a details bullet, or a paragraph)."""
     line = note(t)
-    if not line or MARK in str(text or ""):
+    if not line or line in str(text or ""):   # review round 2: this hand-in's own line, not any "No review ran"
         return text
     text = str(text or "").rstrip()
     if bullet:

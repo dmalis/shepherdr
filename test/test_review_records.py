@@ -781,6 +781,29 @@ class IssuesRestartsRefusalsAndDesign(unittest.TestCase):
                 self.assertTrue(sent[0].startswith("A person's words.\n\nNo review ran"), sent[0])
                 github.pr_describe(self.store, self.task, "Says fixed")
                 self.assertEqual(len(sent), 1, "once")
+            # review round 2: another "No review ran" (an older commit's) is not this hand-in's line
+            sent.clear()
+            shown["body"] = "A person's words. No review ran on the previous commit."
+            github.pr_describe(self.store, self.task, "Says fixed")
+            self.assertEqual(len(sent), 1)
+            self.assertIn("the person said to hand it in without review", sent[0])
+        # and GitHub refusing the read or the edit fails ready (its work pushed), never a silent success
+        from herdr_task.base import Fail
+        shown["body"] = "A person's words."
+        for refuse in ("view", "edit"):
+            def gh2(*args, cwd=None, refuse=refuse):
+                if args[1] == refuse:
+                    return False, "", "HTTP 403"
+                return gh(*args, cwd=cwd)
+            with mock.patch.object(github, "gh", gh2), mock.patch("herdr_task.merge_guard.edited", lambda t: None):
+                with self.assertRaises(Fail) as e:
+                    github.pr_describe(self.store, self.task, "Says fixed")
+            self.assertIn("Couldn't add the no-review line to pull request #4", str(e.exception))
+        self.task["pr_body"], self.task["pr_body_new"] = "Mine.", True
+        with mock.patch.object(github, "gh", lambda *a, cwd=None: (False, "", "HTTP 403")), \
+                mock.patch("herdr_task.merge_guard.edited", lambda t: None), self.assertRaises(Fail):
+            github.pr_describe(self.store, self.task, "Says fixed")
+        self.assertTrue(self.task.get("pr_body_new"), "offered again on the next ready")
 
     def test_no_hand_in_without_a_refused_reviewer(self):
         from herdr_task.base import Fail

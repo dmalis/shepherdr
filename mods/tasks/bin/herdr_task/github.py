@@ -7,7 +7,7 @@ import re
 import shutil
 
 from .base import Fail, GH, git, hc_json, now, run, STORE
-from .agents import agent_running, detail, fit, live_agents, live_helpers, mid_turn_agents
+from .agents import agent_running, detail, fit, live_agents, live_helpers, mid_turn_agents, status_word
 from .after_accept import start as after_accept
 from . import rebased_push
 from . import ghbudget
@@ -449,26 +449,42 @@ def pr_describe(s, task, summary=None):
     if task.pop("pr_title_new", None) and task.get("pr_title"):
         if gh("pr", "edit", n, "--repo", repo, "--title", fit_title(task["pr_title"]))[0]:
             edited(task)
-    if task.pop("pr_body_new", None) and task.get("pr_body"):
-        if gh("pr", "edit", n, "--repo", repo, "--body", pr_body(s, task, summary))[0]:   # #548: with its no-review line
-            edited(task)
-        return
-    from .review_without import MARK, holds, with_note
+    from .review_without import holds, note, with_note
     held = holds(task)
+
+    def unsaid(why):
+        # review round 2: handed in without review, its pull request must say so: ready fails until it does, and its
+        # agent's --pr-body is offered again then
+        raise Fail(f"Couldn't add the no-review line to pull request #{n} ({why}): its work is pushed; run ready again.")
+    if task.pop("pr_body_new", None) and task.get("pr_body"):
+        ok, _, err = gh("pr", "edit", n, "--repo", repo, "--body", pr_body(s, task, summary))   # #548: with its no-review line
+        if ok:
+            edited(task)
+        elif held:
+            task["pr_body_new"] = True
+            unsaid("GitHub refused the edit")
+        return
     if (pr.get("branch") or task.get("pr_body")) and not held:
         return
-    ok, body, _ = gh("pr", "view", n, "--repo", repo, "--json", "body", "-q", ".body")
+    ok, body, err = gh("pr", "view", n, "--repo", repo, "--json", "body", "-q", ".body")
     if not ok:
+        if held:
+            unsaid("GitHub didn't give its description")
         return
     # one Herdr wrote gets this ready's; its agent's own, a person's (an adopted one) or another branch's is left as it is
     own = not (pr.get("branch") or task.get("pr_body"))
     new = described(s, task, body, pr_body(s, task, summary)) if own else None
-    if held and MARK not in (new if new is not None else body or ""):
-        # dmalis/shepherdr#548: handed in without review: whoever wrote its description, the no-review line is added
-        # to what it says, once, its text kept
+    line = note(task) if held else None
+    if line and line not in (new if new is not None else body or ""):
+        # dmalis/shepherdr#548: handed in without review: whoever wrote its description, this hand-in's line is added
+        # to what it says, once, its text kept (an older "No review ran" of another commit is no reason to skip it)
         new = with_note(new if new is not None else body or "", task, bullet=False)
-    if new is not None and gh("pr", "edit", n, "--repo", repo, "--body", new)[0]:
-        edited(task)
+    if new is not None:
+        ok, _, err = gh("pr", "edit", n, "--repo", repo, "--body", new)
+        if ok:
+            edited(task)
+        elif line:
+            unsaid("GitHub refused the edit")
 
 
 def pr_title(s, task):
@@ -1321,7 +1337,20 @@ def mid_turn(s, task):
     """Its agent, or a helper of its own, is mid-turn (working, or asking): its folder stays until the
     turn ends (SHEP-188). Even when the merge came from Herdr itself (even_if_busy)."""
     key = s.key(task)
-    return bool(mid_turn_agents(live_agents(key) + live_helpers(key), detail))
+    helpers = live_helpers(key)
+    if mid_turn_agents(live_agents(key) + helpers, detail):
+        return True
+    # dmalis/shepherdr#544 (review round 2): a reviewer Herdr started counts until it says it is at rest or its agent
+    # has exited: on a start screen it has no status yet (the person's to answer), and its folder is what it reads
+    if not task.get("review_launches"):
+        return False
+    for k in helpers:
+        if status_word(k) in ("idle", "done"):
+            continue
+        d = detail(k)   # hc ls has no labels
+        if (d.get("labels") or {}).get("herdr.review") and status_word(d) not in ("idle", "done") and agent_running(d):
+            return True
+    return False
 
 
 def finish(s, task, even_if_busy=False, quiet=False):

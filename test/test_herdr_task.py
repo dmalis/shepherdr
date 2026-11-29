@@ -2333,8 +2333,8 @@ class DoneWorktreesGo(unittest.TestCase):
         ends as an agent does: left alone while at work on its turn, its worktree and temp folder kept till it has."""
         from unittest import mock
         import herdr_task.agents as agents
-        rv = {"address": "t7", "state": "live", "agent": "codex", "status": "working", "parent": "t1",
-              "labels": {"herdr.role": "reviewer"}}
+        rv = {"address": "t7", "state": "live", "agent": "codex", "status": None, "parent": "t1",
+              "labels": {"herdr.role": "reviewer", "herdr.review": "rv-1"}}   # review round 2: on its start screen, no status
         orphans = [rv]
         for mod in (agents, self.github):   # one of the task's helpers, as hc ls shows it
             p = mock.patch.object(mod, "orphans" if mod is agents else "live_helpers", lambda key: list(orphans), create=True)
@@ -2354,8 +2354,11 @@ class DoneWorktreesGo(unittest.TestCase):
         self.later(self.tick.DONE_GRACE_MS + 1000)
         self.pass_()
         self.pass_()
-        self.assertEqual(orphans, [rv], "mid-turn: left running")
+        self.assertEqual(orphans, [rv], "no status yet: left running")
         self.assertTrue(os.path.isdir(self.task["worktree"]), "kept while it reads it")
+        rv["status"] = "working"
+        self.pass_()
+        self.assertEqual(orphans, [rv], "mid-turn: left running")
         # final check: blocked is mid-turn too, and past the agents' 15 minutes it is still left (the reviewer
         # watchdog ends a frozen one)
         rv["status"] = "blocked"
