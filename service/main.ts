@@ -957,6 +957,7 @@ async function doAction(body: any): Promise<Response> {
     return json({ ok: false, error: SPm.EVERYTHING_STAYS });
   }
   // archive a space (out of the list, its schedules stopped, nothing deleted) or bring it back
+  let closing: (() => Promise<unknown>) | null = null;
   if ((body?.type === "space-archive" || (body?.type === "space-remove" && body.stop)) && typeof body.place === "string") {
     // the working tasks there are stopped first (the confirmation named them)
     const sp = (model.spaces as any[]).find((x) => x.id === body.place);
@@ -972,6 +973,9 @@ async function doAction(body: any): Promise<Response> {
       if (failed.length) return json({ ok: false, error: `Couldn't stop ${failed.map((t) => `“${t}”`).join(", ")}. Nothing was ${body.type === "space-remove" ? "removed" : "archived"}.${stoppedWords} Try again.` });
       // an archived or removed space's schedules stop
       const paused = await spawn(["herdr-task", ...(sp.machine ? ["--on", sp.machine] : []), "auto", "pause", "--space", bare, "--all", "--folder", sp.folder, "--json"], { stdout: "ignore", stderr: "ignore", stdin: "ignore" }).exited.catch(() => 1);
+      // dmalis/shepherdr#563: its close is saved once its state is written, or it gave up (a Resume waits for that)
+      closing = () => spawn(["herdr-task", ...(sp.machine ? ["--on", sp.machine] : []), "auto", "pause", "--space", bare, "--all", "--saved", "--folder", sp.folder, "--json"], { stdout: "ignore", stderr: "ignore", stdin: "ignore" }).exited.catch(() => null);
+      if (paused !== 0) await closing();
       if (paused !== 0) return json({ ok: false, error: `Couldn't stop its schedules. Nothing was ${body.type === "space-remove" ? "removed" : "archived"}.${stoppedWords} Try again.` });
     } else if (sp && body.type === "space-archive") {
       await spawn(["herdr-task", ...(sp.machine ? ["--on", sp.machine] : []), "auto", "resume", "--space", String(sp.id).split("/").pop()!, "--all", "--folder", sp.folder, "--json"], { stdout: "ignore", stderr: "ignore", stdin: "ignore" }).exited.catch(() => null);
@@ -981,7 +985,7 @@ async function doAction(body: any): Promise<Response> {
     const bar = { ...((model.value("spaces-chat") as any) ?? {}) };
     const was: string[] = Array.isArray(bar.archived) ? bar.archived : [];
     bar.archived = body.on === false ? was.filter((x) => x !== body.place) : [...new Set([...was, body.place])];
-    await store.set("spaces-chat", bar);
+    try { await store.set("spaces-chat", bar); } finally { await closing?.(); }
     model.rebuild();
     return json({ ok: true });
   }
@@ -1070,7 +1074,7 @@ async function doAction(body: any): Promise<Response> {
     // a task acted on: where its list is, to read it again once it is done (below)
     const ref = typeof body?.task === "string" ? body.task : typeof body?.chat === "string" ? body.chat.split("/")[0] : null;
     const onTask = TASK_ACTS.has(body?.type) && ref ? compat.taskOf(ref) : null;
-    const r = await act(hub, body, compat);
+    const r = await act(hub, body, compat).finally(() => closing?.());
     // fork Needs you 4/6: the person answered there (a card, a message, an accept, keys in its terminal): an action of
     // that chat or task that closes now was answered, not moved on by itself (a late tap on its alert says so)
     // An answer names its card: only that card was answered.

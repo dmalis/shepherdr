@@ -4,6 +4,9 @@
   "files": [
     "mods/tasks/bin/herdr_task/space_check.py",
     "mods/tasks/bin/herdr_task/space_resume.py",
+    "mods/tasks/bin/herdr_task/space_close.py",
+    "mods/tasks/bin/herdr_task/schedule_gate.py",
+    "mods/tasks/bin/herdr_task/cli.py",
     "mods/tasks/bin/herdr_task/automations.py",
     "service/schedule-tool.ts",
     "service/main.ts",
@@ -16,6 +19,7 @@
   ],
   "tests": [
     "test/test_herdr_task.py",
+    "test/test_schedule_action.py",
     "service/schedule-tool.test.ts",
     "service/voice-tools.test.ts"
   ]

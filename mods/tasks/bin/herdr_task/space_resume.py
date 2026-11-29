@@ -10,16 +10,15 @@ space's schedules could never run again.
   refused with why, nothing saved. Resume starts no run.
 - `auto edit <id> --space <id>` moves a schedule stopped with its space to another live space on its own machine (where
   its list is, so where its runs start): checked the same way, still stopped (Resume checks again), its old parent
-  dropped. A space named for a machine is read in the serving machine's words first; one of another machine is refused
-  before its prefix is taken off.
-- The check reads another machine, so it runs outside the list's lock; the schedule is saved only after it, and only if
-  nothing changed meanwhile (an edit, a pause, its space stopped again: each stop leaves a new `space_pause_mark`).
-  Nothing is active before that save. A stop in the last few minutes (`space_pause_at`) waits: Archive and Remove stop
-  the schedules before they save the space's state, so a check just after the stop can still see the space live.
-  A move is checked again once saved and put back if its new space no longer holds.
+  dropped. A space named for a machine ("vm/sp1") must name this machine in the serving machine's words, in the same
+  read as the space's; one of another machine is refused before its prefix is taken off.
+- Exact, not timed: a close of the space that isn't saved yet (space_close: the service says when Archive or Remove has
+  written its state) holds Resume and a move there, and a close or reopen meanwhile (its count moved) or any change to
+  the schedule (an edit, a pause, a stop again: each stop leaves a new `space_pause_mark`) refuses the save. The check
+  reads another machine, so it runs outside the list's lock, and nothing is active before that save.
 - Work from before it stopped never comes back aimed elsewhere: a queued run waiting for another space refuses the
-  resume until it is removed; a check from before it stopped that may still be running (schedule_gate's time limit)
-  holds the resume until it has ended, and the reasons a check, a fold or a gap held are dropped then.
+  resume until it is removed; the reasons a check, a fold or a gap held are dropped; and each recovery gets a new
+  `space_back`, so a check asked before it (schedule_gate) can't start a run with its answer.
 """
 
 import json
@@ -28,17 +27,10 @@ import shlex
 
 from .base import Fail
 from .settings import bare
-from . import space_check
+from . import space_check, space_close
 
 HELD = ("checking", "retry", "folded", "spaced")  # schedule_gate's kept reasons
 WATCHED = ("space", "space_paused", "space_pause_mark", "paused", "every", "on", "parent")
-SETTLE_MS = 5 * 60_000  # a stop this recent may be an Archive or Remove still saving the space's state
-
-
-def check_held_ms():
-    """How long a check from before the stop may still be running: its time limit, and a scheduler round to start it."""
-    from .schedule_gate import CHECK_TIMEOUT_S
-    return (CHECK_TIMEOUT_S + 180) * 1000
 
 
 def mark():
@@ -57,24 +49,25 @@ def _cmd(s, a, *rest):
 
 
 def own_space(value):
-    """--space for a schedule here: a bare id, or one named for this machine ("vm/sp1" in the serving machine's words,
-    or "@<its herdr-core id>"; its own name only when the serving machine names no machine so); a space of another
-    machine is refused (its runs start where its list is), and so is one whose machine can't be told now."""
+    """--space for a schedule here -> (its bare id, the machine name it was given with or None). A bare id, or one named
+    for this machine ("vm/sp1" in the serving machine's words, or "@<its herdr-core id>"; its own name only when the
+    serving machine names no machine so); a space of another machine is refused (its runs start where its list is), and
+    so is one whose machine can't be told now. A move checks the name again with the space (space_check's alias)."""
     v = str(value).strip()
     if "/" not in v:
-        return v
+        return v, None
     machine, rest = v.split("/", 1)
     if not machine or not rest or "/" in rest:
         raise Fail(f"{v} isn't a space id.")
     me = space_check.whoami()
     if machine == f"@{me['id']}":
-        return rest
+        return rest, None
     try:
         named = space_check.named_here(machine, me["id"])
     except space_check.Unknown as e:
         raise Fail(f"Can't check the space {v}: {e}. Nothing was changed.")
     if named == me["id"] or (named is None and machine == me["name"]):
-        return rest
+        return rest, machine
     raise Fail(f"{v} is a space of {machine}, which isn't this machine as far as it can tell. A schedule's runs start on "
                "the machine whose list holds it, so its space must be one of this machine's. Nothing was changed.")
 
@@ -95,6 +88,11 @@ def refusal(s, a, v, space, doing):
         return (f"{title} can't {doing}: the space {space_words(v, space)} is archived. Nothing was changed: unarchive "
                 f"that space, or {move}.")
     return f"{title} can't {doing}: the space {space} was removed. Nothing was changed: {move}."
+
+
+def _unsaved(a, space, doing):
+    return (f"{_quoted(a)} can't {doing} yet: the space {space} is being archived or removed, and that isn't saved yet. "
+            "Nothing was changed: try again in a moment. If it stopped part way, archive that space and unarchive it.")
 
 
 def _quoted(a):
@@ -124,30 +122,26 @@ def _pause_words(a):
     return "still paused by hand"
 
 
-def _clock(ms):
-    import datetime
-    return f"{datetime.datetime.fromtimestamp(ms / 1000):%H:%M}"
-
-
-def _waits(s, a, now):
-    """Why resuming this schedule must wait (words), or None: a one-off whose time has passed, a stop so recent its
-    space's new state may not be saved yet, a check from before it stopped that may still be running."""
+def _expired(s, a, now):
+    """A one-off whose time has passed: words, else None."""
     from . import automations as au
     rule = a.get("every") or {}
     if rule.get("kind") == "once" and not a.get("on") and au.next_run(rule, now) is None:
         return (f"{_quoted(a)} was a one-off whose time has passed, so it stays paused: give it a new time "
                 f"({_cmd(s, a, 'edit', '--when', shlex.quote('once <day> <time>'))}), then resume it. Nothing was changed.")
-    if not a.get("space_paused"):
-        return None
-    at = a.get("space_pause_at")
-    if isinstance(at, (int, float)) and now - at < SETTLE_MS:
-        return (f"{_quoted(a)} stopped with its space at {_clock(at)}, and that space's Archive or Remove may still be "
-                f"saving. Nothing was changed: try again after {_clock(at + SETTLE_MS)}.")
-    since = (a.get("checking") or {}).get("since") if isinstance(a.get("checking"), dict) else None
-    if isinstance(since, (int, float)) and now - since < check_held_ms():
-        return (f"{_quoted(a)} has a check from before it stopped that may still be running. Nothing was changed: try "
-                f"again after {_clock(since + check_held_ms())}.")
     return None
+
+
+def _checked(s, a, space, doing, closes, **kw):
+    """space_check's answer for `space`, or Fail: not live, or a close of it not saved yet (its archive or removal shown
+    as soon as the serving machine's list has it)."""
+    from . import automations as au
+    v = space_check.check(space, au.now(), **kw)
+    if v["state"] in ("archived", "removed") or (v["state"] == "unknown" and not closes["open"]):
+        raise Fail(refusal(s, a, v, space, doing))
+    if closes["open"]:
+        raise Fail(_unsaved(a, space, doing))
+    return v
 
 
 def resume(args):
@@ -156,32 +150,32 @@ def resume(args):
     with au.open_store(args) as s:
         a = au.find_auto(s, args.id)
         aid, before, space, stopped = a["id"], snapshot(a), a.get("space"), bool(a.get("space_paused"))
-        why = _waits(s, a, au.now())
+        why = _expired(s, a, au.now())
         if why:
             raise Fail(why)
         t, sp = _queued_elsewhere(s, a, space) if stopped else (None, None)
         if t:
             raise Fail(f"Its run {au.quoted(t['title'])} still waits to start in the space {sp}. Nothing was changed: remove "
                        f"that run ({au.own_path()} rm {s.ref(t)} --folder {shlex.quote(s.loc['folder'])}), then resume it.")
-    # outside the list's lock: it reads another machine (a stop meanwhile is seen by snapshot below)
+    closes = space_close.of(bare(space)) if stopped and space else None
+    # outside the list's lock: it reads another machine (a stop or close meanwhile is seen below)
     if space:
         at = (a.get("space_pause_at") or 0) if stopped else None  # 0: stopped before stops were timed
-        v = space_check.check(bare(space), au.now(), at)
-        if v["state"] != "live":
-            raise Fail(refusal(s, a, v, bare(space), "resume"))
+        v = _checked(s, a, bare(space), "resume", closes or {"open": 0}, stopped_at=at)
     with au.open_store(args) as s:
         a = _find(s, aid)
-        if snapshot(a) != before:
-            raise Fail(f"{_quoted(a)} changed while its space was checked (an edit, a pause, or its space stopped again), so "
-                       "nothing was changed: look at it again, then resume it.")
+        if snapshot(a) != before or (closes is not None and space_close.of(bare(space)) != closes):
+            raise Fail(f"{_quoted(a)} changed while its space was checked (an edit, a pause, or its space archived, removed "
+                       "or stopped again), so nothing was changed: look at it again, then resume it.")
         now = au.now()  # the clock its next time is worked out by
-        why = _waits(s, a, now)
+        why = _expired(s, a, now)
         if why:
             raise Fail(why)
         still = None
         if stopped:
             for k in ("space_paused", "space_pause_mark", "space_pause_at", *HELD):
                 a.pop(k, None)
+            a["space_back"] = mark()  # a check asked before this comes back with an answer for then (schedule_gate)
             if a.get("paused"):
                 still = _pause_words(a)
         if not still:
@@ -199,10 +193,9 @@ def resume(args):
 
 
 class Move:
-    """auto edit <id> --space <id> for a schedule stopped with its space: the new space checked first, and again once
-    saved (see the module)."""
+    """auto edit <id> --space <id> for a schedule stopped with its space: the new space checked first (see the module)."""
 
-    def __init__(self, args):
+    def __init__(self, args, alias=None):
         from . import automations as au
         self.before = None
         with au.open_store(args) as s:
@@ -210,50 +203,24 @@ class Move:
             if not a.get("space_paused") or bare(a.get("space") or "") == args.space:
                 return
             before = snapshot(a)
-        v = space_check.check(args.space, au.now())  # outside the list's lock, as resume's
-        if v["state"] != "live":
-            raise Fail(refusal(s, a, v, args.space, "move there"))
-        self.before, self.name, self.aid, self.to = before, space_words(v, args.space), a["id"], args.space
+        closes = space_close.of(args.space)
+        v = _checked(s, a, args.space, "move there", closes, alias=alias)  # outside the list's lock, as resume's
+        self.before, self.closes, self.name, self.to = before, closes, space_words(v, args.space), args.space
 
     def check(self, a):
-        """Inside the edit's store: still as it was when the space was checked."""
-        if self.before and snapshot(a) != self.before:
-            raise Fail(f"{_quoted(a)} changed while the space was checked (an edit, a pause, or its space stopped again), "
-                       "so nothing was changed: look at it again, then move it.")
-        if self.before:
-            self.old = {k: a.get(k) for k in ("space", "parent", "space_pause_at")}
+        """Inside the edit's store: the schedule and its new space's closes still as they were when it was checked."""
+        if self.before and (snapshot(a) != self.before or space_close.of(self.to) != self.closes):
+            raise Fail(f"{_quoted(a)} changed while the space was checked (an edit, a pause, or a space archived, removed "
+                       "or stopped again), so nothing was changed: look at it again, then move it.")
 
     def done(self, s, a, args):
         """After its fields are set: the old space's parent goes, and the words say it is still stopped."""
         if not self.before:
             return ""
+        from . import automations as au
         if not args.parent:
             a.pop("parent", None)
-        a.pop("space_pause_at", None)  # its new space was checked live after the stop: nothing there to settle
-        self.after = snapshot(a)
+        # its stop counts from now: the list's word on its new space is from now (space_check's stopped_at)
+        a["space_pause_at"] = au.now()
         return (f"\nIt moved to the space {self.name} and is still stopped: resume it to run it there "
                 f"({_cmd(s, a, 'resume')}).")
-
-    def confirm(self, args):
-        """Once saved: the new space checked again; if it no longer holds, the move is put back (it was stopped all along)."""
-        if not self.before:
-            return
-        from . import automations as au
-        v = space_check.check(self.to, au.now())
-        if v["state"] == "live":
-            return
-        with au.open_store(args) as s:
-            a = _find(s, self.aid)
-            if snapshot(a) == self.after:
-                for k, x in self.old.items():
-                    if x is None:
-                        a.pop(k, None)
-                    else:
-                        a[k] = x
-                s.dirty = True
-                back = "so it stays in its old space"
-            else:
-                back = "and it changed again meanwhile, so it is left as it is now"
-            words = refusal(s, a, v, self.to, "move there")
-        # raised outside the list: a Store left by an error saves nothing
-        raise Fail(f"Its new space changed while it moved, {back}. {words}")

@@ -161,10 +161,13 @@ if ((record?.id ?? me.id) !== toId && (was === null || connected.includes(was)))
 }
 
 // ---- 4. the record everywhere -------------------------------------------------------------------------------------
-// copied: false when step 3 was skipped (the old host offline): the new host's list may lack what changed there since
-// (dmalis/shepherdr#563: Resume then won't trust it for a schedule stopped before)
-const skipped = (record?.id ?? me.id) !== toId && !(was === null || connected.includes(was));
-const next = { id: toId, at: Date.now(), by: me.id, ...(skipped ? { copied: false } : {}) };
+// dmalis/shepherdr#563: where the shared data came from. moved: when it last moved host; copied: whether step 3 brought
+// it along (false: the old host was offline, so the new one's list may lack what changed there). Serving from the same
+// machine again keeps both. Resume trusts the list for a schedule stopped before `moved` only when copied is true.
+const now = Date.now(), same = (record?.id ?? me.id) === toId;
+const ran = !same && (was === null || connected.includes(was));
+const came = same ? { ...(typeof record?.copied === "boolean" ? { copied: record.copied } : {}), ...(Number.isFinite(record?.moved) ? { moved: record.moved } : {}) } : { copied: ran, moved: now };
+const next = { id: toId, at: now, by: me.id, ...came };
 await setDoc(HOST_DOC, next, null);
 for (const m of connected) await setDoc(HOST_DOC, next, m).catch(() => {});
 

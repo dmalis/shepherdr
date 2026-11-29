@@ -518,6 +518,12 @@ def space_pause(args, stop):
     back): every schedule of that space on this machine, in whichever folder. Kept apart from each one's own
     pause (space_paused), so resuming the space leaves a schedule the person paused by hand paused."""
     space, out = bare(args.space), []
+    # dmalis/shepherdr#563: the close (or reopen) is recorded before any list is touched (space_close)
+    from . import space_close
+    if stop and getattr(args, "saved", False):
+        space_close.saved(space, now())
+        return say(args, [], f"The close of space {space} is saved.")
+    (space_close.closing if stop else space_close.reopened)(space, now())
     for p in store_files():
         d = read_list(p)
         if not d or not os.path.isdir(d.get("folder") or "") or not any(bare(a.get("space") or "") == space for a in d.get("automations") or []):
@@ -567,8 +573,8 @@ def cmd_auto(args):
     if sub == "edit" and getattr(args, "space", None):
         # dmalis/shepherdr#563: a space of this machine only; one stopped with its space moves only to a live one
         from .space_resume import Move, own_space
-        args.space = own_space(args.space)
-        move = Move(args)
+        args.space, alias = own_space(args.space)
+        move = Move(args, alias)
     if sub == "feed":
         # Another machine's automation asks (fetch_feed): this folder's tasks now. Reads only.
         print(json.dumps(feed(args.folder)))
@@ -626,8 +632,6 @@ def cmd_auto(args):
             v["warning"] = warning
         if heads:
             v["brief_heads_up"] = heads
-    if move:
-        move.confirm(args)  # dmalis/shepherdr#563: its new space checked again now it is saved
     if sub != "rm":
         ensure_scheduler(quiet=True)
     say(args, {**v, **({"removed": True} if sub == "rm" else {})}, msg)

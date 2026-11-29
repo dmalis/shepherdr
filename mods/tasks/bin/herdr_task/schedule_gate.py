@@ -290,7 +290,8 @@ def job(s, a, report):
             return
     from .automations import auto_ref
     report.setdefault("checks", []).append({"folder": s.loc["folder"], "id": a["id"], "ref": auto_ref(s, a), "command": a["check"],
-                                            "why": [w[0] for w in a["checking"]["whys"]], "last_run": a.get("last_run")})
+                                            "why": [w[0] for w in a["checking"]["whys"]], "last_run": a.get("last_run"),
+                                            "back": a.get("space_back")})  # dmalis/shepherdr#563: see settle
 
 
 def start_checks(report, wait=False):
@@ -379,6 +380,8 @@ def settle(j, kind, said, report):
             return  # gone, or its check was taken away meanwhile: the next round starts what waits without one
         if j.get("command") is not None and a["check"] != j["command"]:
             return  # its check was changed meanwhile: this answer is the old one's, and the next round asks the new one
+        if j.get("back") != a.get("space_back"):
+            return  # dmalis/shepherdr#563: asked before it came back from a stopped space: an answer for reasons from then
         if a.get("paused") or a.get("space_paused") or not starts_runs(s, a):
             a.pop("checking")  # paused, or Schedules off (Settings, Plugins): no run, as for a reason heard while off
             s.dirty = True

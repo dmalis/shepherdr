@@ -7,13 +7,15 @@ another space). Its answer is one of:
 - live: the space is in the serving machine's list for this machine (the one whose list holds the schedule, where its
   runs start), and not archived there;
 - archived: the serving machine's list has it archived (spaces-chat's `archived`, the ids the web app shows that way);
-- removed: it isn't in the list, and the list is known to be complete for this machine;
+- removed: it isn't in the serving machine's own list, and this machine is the serving one (a list on another machine
+  can't show that one of this machine's spaces was removed: which of them it holds isn't recorded);
 - unknown ("Can't check the space"): anything that leaves this unproven. The record of who serves (shepherdr.host) is
   missing for a machine without a service of its own, or out of date; that machine isn't linked from here or can't be
   reached; its service isn't running or doesn't serve now; the link answered for another core part way through; the
   list isn't there, names this space for a machine the serving one can't name, or this machine's spaces were never
   carried into it; or an archived id with the same id names another machine (an older host's words after Serve from
-  moved the data: archived ids are never translated).
+  moved the data: archived ids are never translated); or, for a schedule stopped before Shepherdr last moved host, a move
+  that doesn't say it brought the list along (the host record's `copied`, written by Serve from).
 
 Nothing here writes. Reads go through herdr-core's API in Shepherdr's session (carry_over.rpc, guarded like every hc
 call), each step a call of its own, so the before and after reads of the link and of the serving machine's own node
@@ -92,33 +94,36 @@ def named_here(machine, me):
     return v["links"].get(machine)
 
 
-def check(space, now_ms, stopped_at=None):
+def check(space, now_ms, stopped_at=None, alias=None):
     """{"state": "live"|"archived"|"removed"|"unknown", "why": words, "name": the space's name or None, "host": the
     serving machine as named here (None: this one)} for `space` (a bare id) of this machine. stopped_at: when the
-    schedule stopped with it (0: before this was recorded), for Resume: a Serve from since then that couldn't copy the
-    old host's list (its record's `copied: false`) leaves the answer unproven."""
+    schedule stopped with it (0: before that was recorded), for Resume: the list must have come along with every host
+    move since. alias: the machine name the space was given with ("vm/sp1"): it must still name this machine in the same
+    read of the serving machine's words."""
     try:
-        return _check(str(space), now_ms, stopped_at)
+        return _check(str(space), now_ms, stopped_at, alias)
     except Unknown as e:
         return {"state": "unknown", "why": str(e), "name": None, "host": None, **({"hint": e.hint} if e.hint else {})}
     except Fail as e:
         return {"state": "unknown", "why": str(e).rstrip("."), "name": None, "host": None}
 
 
-def _check(space, now_ms, stopped_at=None):
+def _check(space, now_ms, stopped_at=None, alias=None):
     st, ml, here_rec = rpc([("server.status", {}), ("machine.list", {}), ("doc.get", {"name": HOST_DOC})])
     core = (st or {}).get("core") if not failed(st) else None
     if not isinstance(core, dict) or not core.get("id"):
         raise Unknown(f"herdr-core here didn't say who it is ({_why(st)})")
-    me, links = str(core["id"]), _links(ml)
+    me, my_name, links = str(core["id"]), str(core.get("name") or ""), _links(ml)
     rec = _record(here_rec)
     if failed(here_rec):
         raise Unknown(f"this machine's record of which machine serves Shepherdr couldn't be read ({_why(here_rec)})")
     host = rec["id"] if rec else me
-    if rec and rec.get("copied") is False and stopped_at is not None and stopped_at < rec["at"]:
-        raise Unknown("Shepherdr moved to the machine that serves it now while the one before was offline, after this "
-                      "schedule stopped, so its list may not hold that space's archive or removal",
-                      hint="move it to a live space")
+    if rec and stopped_at is not None:
+        moved = rec["moved"] if isinstance(rec.get("moved"), (int, float)) else rec["at"]
+        if stopped_at < moved and rec.get("copied") is not True:
+            raise Unknown("Shepherdr moved to the machine that serves it after this schedule stopped, and that move doesn't "
+                          "say it brought the list of spaces along (the machine before may have been offline), so that list "
+                          "may not hold this space's archive or removal", hint="move it to a live space")
     on = None
     if host != me:
         on = next((n for n, m in links.items() if m.get("id") == host), None)
@@ -152,6 +157,12 @@ def _check(space, now_ms, stopped_at=None):
     theirs = _record(their_rec)
     if on and not theirs or theirs and theirs["id"] != host:
         raise Unknown(f"{where} doesn't agree that it serves Shepherdr")
+    if alias is not None and not alias.startswith("@"):
+        # its words now: the serving machine's names (this machine's own link names when it serves)
+        words = {n: m.get("id") for n, m in _links(ml2).items()} if host == me else (n2.get("links") if isinstance(n2.get("links"), dict) else {})
+        bound = words.get(alias)
+        if not (bound == me or (bound is None and alias == my_name)):
+            raise Unknown(f"the serving machine doesn't name this machine {alias} now")
     return _decide(space, doc.get("value"), n2, me, host, on)
 
 
@@ -198,14 +209,10 @@ def _decide(space, value, node, me, host, on):
         return {**out, "state": "live", "why": "it is live"}
     if unclear:
         raise Unknown("the serving machine's list names this space for a machine it can't name")
-    # absent: removed only when the list is known to hold this machine's spaces now: the serving machine's own list, or
-    # one that carried this machine's over (spaces.imported, in its words) and still holds one of them, so its name for
-    # this machine is this core's and not an older one's behind the same name
+    # absent: removed only from the serving machine's own list. Another machine's list carries this machine's spaces
+    # over under a name an older core may have had, and keeps no record of which of them it holds: absence there proves
+    # nothing
     if me != host:
-        imported = value.get("spaces.imported")
-        imported = imported if isinstance(imported, list) else []
-        held = any(isinstance(x, dict) and owner(x.get("machine")) == me for x in spaces)
-        if not (mine and mine in imported and held):
-            raise Unknown("the serving machine's list doesn't hold this machine's spaces now, so it can't tell this one "
-                          "was removed")
+        raise Unknown("the serving machine's list doesn't have it, and it can't show that a space of this machine was "
+                      "removed", hint="move it to a live space")
     return {**out, "state": "removed", "why": "it was removed"}
