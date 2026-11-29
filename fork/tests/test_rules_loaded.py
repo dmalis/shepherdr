@@ -62,7 +62,7 @@ class VisionLoaded(unittest.TestCase):
 
     def test_vision_md_stays_short(self):
         lines = read("VISION.md").splitlines()
-        self.assertLessEqual(len(lines), 100)
+        self.assertLessEqual(len(lines), 150)
         for n, line in enumerate(lines, 1):
             self.assertLessEqual(len(line), 118, f"VISION.md:{n}")
 

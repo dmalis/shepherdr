@@ -14,10 +14,15 @@ YES = re.compile(r"^" + re.escape(LINE) + r"[^\n]*\w", re.M)
 COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.S)
 
 
+def hidden(m):
+    """A comment's stand-in: its line breaks, then a space, so the text after it never starts a line."""
+    return "\n" * m.group(0).count("\n") + " "
+
+
 def has_yes(body):
     """Whether the description has the line with words after it where a reader sees it: outside code (an example
-    isn't the yes) and outside HTML comments (GitHub hides those)."""
-    return bool(YES.search(prose(COMMENT.sub("", str(body or "")))))
+    isn't the yes, nor a comment opener shown in one) and outside HTML comments (GitHub hides those)."""
+    return bool(YES.search(COMMENT.sub(hidden, prose(body))))
 
 
 def yes_missing(repo, base, head, body):

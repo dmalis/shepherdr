@@ -75,6 +75,11 @@ class EditGate(unittest.TestCase):
                      "<!-- unclosed\nThe person's yes: go"):
             self.assertFalse(vision.has_yes(body), body)
         self.assertTrue(vision.has_yes("<!-- template -->\nThe person's yes: go"), "a comment elsewhere is fine")
+        # final check: a comment before the prefix on its line, and a comment opener shown in an example
+        self.assertFalse(vision.has_yes("<!-- x -->The person's yes: go"))
+        self.assertFalse(vision.has_yes("<!--\nx\n-->The person's yes: go"))
+        self.assertTrue(vision.has_yes("```\n<!-- an example\n```\nThe person's yes: go"))
+        self.assertTrue(vision.has_yes("Write `<!--` to hide a line.\nThe person's yes: go"))
 
     def run_step(self, body):
         f = os.path.join(self.repo, "body.md")
