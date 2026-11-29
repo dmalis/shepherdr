@@ -616,11 +616,18 @@ class OneWaitEverywhere(unittest.TestCase):
             if w.startswith("-"):
                 skip = "=" not in w and w in cls.VALUED
                 continue
-            if not w or w in cls.ABOUT or (i and words[i - 1].rstrip().endswith(("`", ".", ":", ";", ")"))):
+            if not w or w in cls.ABOUT or (i and words[i - 1].rstrip().endswith(cls.ENDS)):
                 return None   # the command ended before a terminal
-            after = words[i + 1].strip("`'\"\\(),.;:") if i + 1 < len(words) else ""
-            return None if after in cls.ABOUT else w   # "hc wait <t> ends when…": words about hc wait
+            if words[i].rstrip().endswith(cls.ENDS) or i + 1 == len(words):
+                return w      # the command ends at its terminal (`hc wait t5` on the machine…): nothing after counts
+            after = words[i + 1].strip("`'\"\\(),.;:")
+            return None if after in cls.AFTER else w   # "hc wait {name} failed", "hc wait t5 ends when…"
         return None
+
+    ENDS = ("`", ".", ":", ";", ")", ",")   # a word that ends the command it is in
+    # the words after a terminal that make the line about hc wait itself, not an instruction (never "on": "hc wait t5
+    # on the machine where it started" is one)
+    AFTER = {"alone", "also", "end", "ends", "ended", "returns", "return", "can", "failed", "itself", "does"}
 
     BOUND = re.compile(r"(?<=[.!?])\s+|\n\s*\n")   # a sentence's end: its stop, or a blank line
 
@@ -651,7 +658,10 @@ class OneWaitEverywhere(unittest.TestCase):
                      "f\"wait for it (`hc wait {name}`)\"", "Watch your helper: hc wait t9",
                      # the final check: an option before its terminal, a line break inside the sentence
                      "Wait for your reviewer with hc wait --timeout 90 t5.", "Wait for your reviewer with\nhc wait t5",
-                     "Wait for your helper (`hc wait --timeout=90 t5`).", "Then `hc wait --json sd-1-review`."):
+                     "Wait for your helper (`hc wait --timeout=90 t5`).", "Then `hc wait --json sd-1-review`.",
+                     # final check 2: the command ends at its backtick; the words after it are no warning
+                     "Wait for your reviewer with `hc wait t5` on the machine where it started.",
+                     "Wait for your reviewer with hc wait t5 on the machine where it started."):
             with self.subTest(line):
                 self.assertTrue(self.bare_waits(line), line)
         # words about hc wait itself, and a wait on a worker or for the person, are no such instruction
@@ -740,7 +750,8 @@ class OneWaitEverywhere(unittest.TestCase):
             self.assertEqual([m.group(2) for m in self.WAIT_FOR.finditer(text)], [str(ww.WAIT_S)], what)
 
     def installed(self):
-        """The worker template herdr-core's templates folder holds after a fresh install and a worker's start."""
+        """The worker template herdr-core's templates folder holds after a raw copy of the shipped one (an install
+        before #584's, or by hand) and a worker's start (the installer's own: test_install.OneWaitInstalled)."""
         import shutil
         import tempfile
         from unittest import mock

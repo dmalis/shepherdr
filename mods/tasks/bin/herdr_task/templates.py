@@ -5,7 +5,7 @@ import re
 
 from .reply_note import WHEN
 from .settings import OLD_INSTRUCTIONS, TEMPLATES
-from .wait_words import wait_for, wait_line  # #584: the one wait, in the same words everywhere
+from .wait_words import SHIPPED, worker_rule, worker_words  # #584: the one wait, in the same words everywhere
 
 
 WORKER_MD_BEFORE_NEWS = """You work on one Herdr task. Stay within the task's scope and folder.
@@ -278,21 +278,12 @@ FOREGROUND_RULE = ("Wait for it in the foreground with `herdr-task wait-for <its
                    "startup or on a message to you; again on each timeout, exit 3, until it says done")
 WORKER_MD_BEFORE_ONE = WORKER_MD_BEFORE_FOREGROUND.replace(FOREGROUND_OLD, FOREGROUND_RULE)
 # dmalis/shepherdr#584: the wait sentence is made from wait_words (wait_line: the command, in the foreground, again on
-# each exit 3), as every notice and refusal says it; any worker template still saying the #562 words gets these, and
-# any wait-for on <its name> in one takes wait_words' length (one_wait(): instructions()), the person's other edits kept.
-ONE_OLD = FOREGROUND_RULE + ", or when it returns"
-ONE_RULE = (f"Wait for it with {wait_line('<its name>')} (it fits a CLI's 2-minute command limit, so it is never "
-            "moved to the background; `hc wait` alone can end at its startup or on a message to you; "
-            "again on a timeout, or when it returns")
-WAIT_ANY = re.compile(r"`herdr-task wait-for <its name> --timeout \d+`")
-
-
-def one_wait(body):
-    """body with the #562 wait sentence made from wait_words (ONE_RULE), and every `herdr-task wait-for <its name>`
-    in it at wait_words' length; the person's other edits kept."""
-    return WAIT_ANY.sub(f"`{wait_for('<its name>')}`", body.replace(ONE_OLD, ONE_RULE))
-
-
+# each exit 3), as every notice and refusal says it: the installer writes the shipped template so (bin/shepherdr's
+# shipped()), and any worker template still saying the #562 sentence gets it (one_wait(): instructions()). Only that
+# sentence: a wait the person wrote is kept.
+ONE_OLD = SHIPPED
+ONE_RULE = worker_rule()
+one_wait = worker_words
 WORKER_MD = one_wait(WORKER_MD_BEFORE_ONE)
 
 REVIEWER_MD_BEFORE_SUBAGENT = """You review one Herdr task's work before it can merge. Read only: never edit files, commit or push.
