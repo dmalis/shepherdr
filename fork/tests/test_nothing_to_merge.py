@@ -72,7 +72,9 @@ class Seams(unittest.TestCase):
     def test_it_never_closes_over_new_files_and_old_cards_say_why(self):
         from herdr_task import tick
         self.assertIn("left_files(wt)", inspect.getsource(commands.cmd_ready))
-        self.assertIn('"--untracked-files=no"', inspect.getsource(github.remove_worktree))  # why: it removes new files
+        # dmalis/shepherdr#326 (A4): a Done task's cleanup now counts new files too and keeps them; left_files still
+        # says on the card which ones a nothing-to-merge task has
+        self.assertIn('"--untracked-files=normal"', inspect.getsource(github.remove_worktree))
         self.assertIn('"waits_why"', inspect.getsource(commands.back_to_work))
         self.assertIn("waits_now(s, t)", inspect.getsource(tick.tick_turn))
         model = read("service", "model.ts")  # the service reads the stored task: each field reaches the app
