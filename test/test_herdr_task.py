@@ -3740,12 +3740,19 @@ class WorkOnARenamedBranch(unittest.TestCase):
     def more_work(self):
         return self.commit("retry.txt", "retry keeps the login\n", "Retry keeps the login")
 
-    def done_with_more_work(self):
-        """More work after the merge, then the scheduler's round: Done, merged, its worktree kept for that work."""
-        self.more_work()
+    def done_after(self, change):
+        """change() after the merge, then the scheduler's round: Done, merged, its worktree kept for what change made."""
+        change()
         self.ok("tick")
         t = self.task()
         self.assertEqual((t["state"], t.get("merged"), os.path.isdir(self.wt)), ("done", True, True))
+
+    def open_pr(self, head, title, base="main"):
+        """A pull request opened by hand (as the agent did), on the fake GitHub: its number."""
+        r = subprocess.run(["gh", "pr", "create", "--repo", "flow/shop", "--head", head, "--base", base, "--title", title,
+                            "--body", "By hand"], env=self.th.env(), capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return int(r.stdout.strip().rsplit("/", 1)[1])
 
     def renamed_with_a_second_pr(self, more=True):
         """More work after the merge, the branch renamed, pushed and opened as pull request #2 (by hand, as the agent
@@ -3754,10 +3761,18 @@ class WorkOnARenamedBranch(unittest.TestCase):
             self.more_work()
         self.git(self.wt, "branch", "-m", self.branch, "login-part-2")
         self.git(self.wt, "push", "-q", "origin", "login-part-2")
-        r = subprocess.run(["gh", "pr", "create", "--repo", "flow/shop", "--head", "login-part-2", "--base", "main",
-                            "--title", "Retry keeps the login", "--body", "Part 2"], env=self.th.env(), capture_output=True, text=True)
-        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.open_pr("login-part-2", "Retry keeps the login"), 2)
         return self.git(self.wt, "rev-parse", "HEAD")
+
+    def set_task(self, **fields):
+        """The first task's record changed in its list (as an older add would have left it)."""
+        [name] = [n for n in os.listdir(self.th.store) if n.endswith(".json") and not n.startswith(".")]
+        path = os.path.join(self.th.store, name)
+        with open(path) as f:
+            d = json.load(f)
+        next(t for t in d["tasks"] if t["id"] == self.task()["id"]).update(fields)
+        with open(path, "w") as f:
+            json.dump(d, f)
 
     def refs(self):
         return {"local": self.git(self.repo, "for-each-ref", "--format=%(refname) %(objectname)", "refs/heads"),
@@ -3773,15 +3788,16 @@ class WorkOnARenamedBranch(unittest.TestCase):
 
     def commands(self, words):
         """The backquoted herdr-task commands ready said, as argv (its own path first)."""
-        return [shlex.split(c.replace("<its key>", "KEY")) for c in re.findall(r"`([^`]*herdr-task [^`]*)`", words)]
+        return [shlex.split(c.replace("<its key>", "KEY")) for c in re.findall(r"`([^`]*herdr-task[^`]*)`", words)]
 
     # ---- the cases ---------------------------------------------------------------------------------------------------
 
     def hand_in_as_said(self, words, head):
         """Runs the add and start ready said, as said; the new task starts at #2's head and hands it in."""
         add, start = [c for c in self.commands(words) if c[1] in ("add", "start")]
-        self.assertEqual(add[1:4], ["add", "Retry keeps the login", "--pr"])
-        self.assertEqual((add[4], add[add.index("--folder") + 1]), ("2", self.repo))
+        self.assertEqual((add[1], add[-2:]), ("add", ["--", "Retry keeps the login"]))
+        self.assertEqual((add[add.index("--pr") + 1], add[add.index("--folder") + 1], add[add.index("--space") + 1]),
+                         ("2", self.repo, "sp1"))
         self.assertEqual(start[1:5], ["start", "KEY", "--folder", self.repo])
         out = self.ok(*add[1:])
         new = re.search(r"its key, for commands only: ([A-Z]+-\d+)", out).group(1)
@@ -3803,12 +3819,13 @@ class WorkOnARenamedBranch(unittest.TestCase):
         self.assertIn("HEAD is on login-part-2, not on this task's branch", words)
         self.assertIn("Pull request #2 (login-part-2) goes in as a task of its own that takes it, no Assistant needed", words)
         self.assertNotIn(f"git switch {self.branch}", words)
+        self.assertNotIn("This checkout has", words, "everything it has is on #2")
         self.assertEqual(self.refs(), before, "ready moved nothing")
         self.hand_in_as_said(words, head)
         self.assertEqual(self.task()["pr"]["number"], 1, "the first task keeps its own pull request")
 
     def test_ready_pr_on_a_done_task_says_how_to_hand_it_in(self):
-        self.done_with_more_work()
+        self.done_after(self.more_work)
         head = self.renamed_with_a_second_pr(more=False)
         # one more commit only this checkout has: named, with the push that takes it to #2 first
         only = self.commit("retry.txt", "retry keeps the login, twice\n", "Retry twice")
@@ -3826,20 +3843,105 @@ class WorkOnARenamedBranch(unittest.TestCase):
         t = self.task()
         self.assertEqual((t["state"], t["pr"]["number"], t.get("merged")), ("done", 1, True), "its merge and history kept")
 
+    def test_another_branchs_pull_request_is_never_pushed_to(self):
+        """Review round 1: the checkout on login-part-2, ready --pr names #3, from another branch: its commits are
+        carried by cherry-pick in the new task, never pushed onto #3's branch."""
+        self.renamed_with_a_second_pr()
+        retry = self.git(self.wt, "rev-parse", "HEAD")
+        other = self.th.repo("prother")
+        self.git(other, "remote", "add", "origin", "https://github.com/flow/shop.git")
+        self.git(other, "config", f"url.{self.th.gh_remote}.insteadOf", "https://github.com/flow/shop.git")
+        self.git(other, "fetch", "-q", "origin", "main")
+        self.git(other, "switch", "-q", "-c", "other-fix", "FETCH_HEAD")
+        self.commit("other.txt", "another fix\n", "Another fix", cwd=other)
+        self.git(other, "push", "-q", "origin", "other-fix")
+        self.assertEqual(self.open_pr("other-fix", "Another fix"), 3)
+        # #3's head not fetched here: nothing to push, the commits go over in the new task
+        words = self.said("--pr", "3")
+        self.assertNotIn("git push", words)
+        self.assertIn("#3's head on GitHub isn't known here: any commit only this checkout has goes over in the new task",
+                      words)
+        self.git(self.wt, "fetch", "-q", "origin", "other-fix")
+        words = self.said("--pr", "3")
+        self.assertNotIn("git push", words)
+        self.assertIn(f"This checkout has 1 commit #3 doesn't (\"Retry keeps the login\"), and #3's branch other-fix isn't "
+                      f"this checkout's to push to: carry it over in the new task, in its worktree once it starts "
+                      f"(`git cherry-pick {retry}`)", words)
+
+    def test_a_done_tasks_checkout_is_checked_first(self):
+        """Review round 1: on a Done task too, uncommitted work and a detached HEAD away from its branch's tip are
+        refused before any words on handing it in, and a branch that's gone is never one to switch to."""
+        self.done_after(self.more_work)
+        self.renamed_with_a_second_pr(more=False)
+        with open(os.path.join(self.wt, "retry.txt"), "a") as f:
+            f.write("not committed\n")
+        for more in (("--pr", "2"), ()):
+            words = self.said(*more)
+            self.assertIn("has uncommitted changes. Commit them, then run ready again.", words)
+            self.assertNotIn(" add ", words)
+        self.git(self.wt, "checkout", "-q", "--", "retry.txt")
+        self.git(self.wt, "switch", "-q", "--detach", "HEAD~1")
+        for more in (("--pr", "2"), ()):
+            words = self.said(*more)
+            self.assertIn(f"HEAD is on a detached commit", words)
+            self.assertIn(f"{self.branch} is gone here, so put HEAD on a branch of its own", words)
+            self.assertNotIn(f"git switch {self.branch}", words)
+            self.assertNotIn("Assistant", words)
+            self.assertNotIn(" add ", words)
+
     def test_a_done_task_whose_branch_was_renamed_never_says_nothing_came_after(self):
-        self.done_with_more_work()
+        self.done_after(self.more_work)
         self.git(self.wt, "branch", "-m", self.branch, "login-part-2")
         words = self.said()
-        self.assertNotIn("Nothing on its branch came after it", words)
-        self.assertIn(f"Its branch {self.branch} is gone here; this checkout is on login-part-2, with 1 change after the "
-                      "merge that main doesn't have (\"Retry keeps the login\")", words)
-        self.assertIn(f"`git branch -m login-part-2 {self.branch}`", words)
-        # named back as it said, the follow-up it names carries the commit
-        self.git(self.wt, "branch", "-m", "login-part-2", self.branch)
+        self.assertNotIn("Nothing on", words)
+        self.assertIn(f"This checkout (login-part-2; its branch {self.branch} is gone here) has 1 change since that main "
+                      "doesn't have (\"Retry keeps the login\")", words)
+        # the follow-up it names carries the commit from the renamed checkout as it is
         follow = [c for c in self.commands(words) if c[1] == "follow-up"]
         self.assertEqual(len(follow), 1, words)
         self.ok(*follow[0][1:])
         self.assertEqual(self.task()["after_merge"]["follow_up"]["title"], "Retry keeps the login")
+        self.assertIn("Its follow-up task Retry keeps the login carries its later commits", self.said())
+
+    def test_a_follow_up_already_recorded_stays_after_a_rename(self):
+        """Review round 1: a follow-up started before the rename still carries them, and none other is offered."""
+        self.done_after(self.more_work)
+        self.ok("follow-up", self.key)
+        had = self.task()["after_merge"]
+        self.git(self.wt, "branch", "-m", self.branch, "login-part-2")
+        words = self.said()
+        self.assertIn("Its follow-up task Retry keeps the login carries its later commits. End your turn.", words)
+        self.assertNotIn("follow-up " + self.key, words)
+        self.assertEqual(self.task()["after_merge"]["follow_up"], had["follow_up"])
+
+    def test_merge_edits_on_a_renamed_checkout_are_never_nothing(self):
+        """Review round 1: a merge commit after the merge whose own edits main doesn't have (a conflict resolved, say)
+        is kept and said, with how to hand it in."""
+        def merged_with_an_edit():
+            self.git(self.wt, "fetch", "-q", "origin", "main")
+            self.git(self.wt, "merge", "-q", "--no-commit", "--no-ff", "FETCH_HEAD")
+            with open(os.path.join(self.wt, "README"), "w") as f:
+                f.write("resolved by hand\n")
+            self.git(self.wt, "commit", "-qam", "Merge main")
+        self.done_after(merged_with_an_edit)
+        self.git(self.wt, "branch", "-m", self.branch, "login-part-2")
+        words = self.said()
+        self.assertNotIn("Nothing on", words)
+        self.assertIn(f"This checkout (login-part-2; its branch {self.branch} is gone here) has merge commits after it "
+                      "whose edits main doesn't have", words)
+        self.assertIn("run ready again with --pr <its number>", words)
+
+    def test_the_pull_request_is_checked_as_its_new_task_will_take_it(self):
+        """Review round 1: the first task's base is release; #2 is from main into release. The new task's add --pr
+        (with this repo's base, main) refuses it as from its base, so ready does too, before printing it."""
+        self.git(self.repo, "push", "-q", "origin", "main:release")
+        self.more_work()
+        self.git(self.wt, "branch", "-m", self.branch, "login-part-2")
+        self.set_task(base="release", base_set=True)
+        self.assertEqual(self.open_pr("main", "Main into release", base="release"), 2)
+        words = self.said("--pr", "2")
+        self.assertIn("Pull request #2 is from this task's base branch.", words)
+        self.assertNotIn(" add ", words)
 
     def test_the_existing_checks_refuse_a_pull_request_it_cant_take(self):
         self.renamed_with_a_second_pr()
@@ -3861,6 +3963,7 @@ class WorkOnARenamedBranch(unittest.TestCase):
         words = self.said("--pr", "2")
         self.assertIn("HEAD is on a detached commit", words)
         self.assertNotIn(" add ", words)
+        self.assertNotIn("Assistant", words)
 
     def test_without_pr_it_names_the_way_with_no_assistant(self):
         self.renamed_with_a_second_pr()
@@ -3868,7 +3971,6 @@ class WorkOnARenamedBranch(unittest.TestCase):
         self.assertNotIn("Assistant for", words)
         self.assertIn(f"{self.branch} is gone here, so there is nothing to switch back to", words)
         self.assertIn(f"ready {self.key} --folder {self.repo} --pr <its number>`", words)
-
 
 class TimeLeft(unittest.TestCase):
     """Every status gives the time left, a rough guess beats none (SHEP-13): the minutes show from
