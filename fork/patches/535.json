@@ -1,0 +1,25 @@
+{
+  "issue": 535,
+  "name": "Held answers say held",
+  "files": [
+    "web/plugins/artifacts/answers.ts",
+    "web/plugins/artifacts/answers-view.tsx",
+    "web/plugins/artifacts/answers.css",
+    "web/plugins/artifacts/client.tsx",
+    "web/shared/types.ts",
+    "web/demo/serve.ts",
+    "service/artifacts.ts",
+    "service/main.ts",
+    "mods/artifacts/bin/herdr-artifact",
+    "mods/tasks/bin/herdr_task/held_marks.py",
+    "mods/tasks/bin/herdr_task/news.py",
+    "mods/tasks/bin/herdr_task/cli.py",
+    "mods/tasks/bin/herdr_task/brief_check.py"
+  ],
+  "tests": [
+    "web/plugins/artifacts/answers.test.ts",
+    "service/artifacts.test.ts",
+    "test/test_herdr_artifact.py",
+    "test/test_herdr_task.py"
+  ]
+}

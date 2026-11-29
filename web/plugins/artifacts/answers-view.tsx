@@ -31,8 +31,10 @@ export function Answers({ artifact }: { artifact: string }) {
   const list = useAnswers(artifact)
   if (!list.length) return null
   return (
-    <ul className="ansl" role="status" aria-label="Your answers from this page">
-      {list.map((a) => <Line key={a.cid} a={a} />)}
-    </ul>
+    <div aria-live="polite">
+      <ul className="ansl" aria-label="Your answers from this page">
+        {list.map((a) => <Line key={a.cid} a={a} />)}
+      </ul>
+    </div>
   )
 }
