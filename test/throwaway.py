@@ -19,6 +19,7 @@ imports it, under a test's throwaway HOME."""
 import argparse
 import os
 import pwd
+import re
 import secrets
 import shutil
 import signal
@@ -65,18 +66,24 @@ def _linux(tag):
     return out
 
 
+def parse_ps(text, tag, me=None):
+    """ps -axwwE's lines (macOS: each process's environment after its command, only this user's own) -> {pid: its
+    words} of those whose environment carries `tag`. The words are the command's, then its environment's."""
+    out, t = {}, tag.decode() if isinstance(tag, bytes) else tag
+    for line in text.splitlines():
+        pid, _, rest = line.strip().partition(" ")
+        words = rest.split()
+        if pid.isdigit() and int(pid) != me and t in words:
+            out[int(pid)] = words
+    return out
+
+
 def _ps(tag):
-    # macOS: ps -E adds each process's environment after its command (only this user's own)
     try:
         r = subprocess.run(["ps", "-axwwE", "-o", "pid=", "-o", "command="], capture_output=True, text=True, timeout=20)
     except (OSError, subprocess.SubprocessError):
         return {}
-    out, me, t = {}, os.getpid(), tag.decode()
-    for line in r.stdout.splitlines():
-        pid, _, rest = line.strip().partition(" ")
-        if pid.isdigit() and int(pid) != me and f" {t}" in f" {rest} ":
-            out[int(pid)] = rest.split(" ")[:2]
-    return out
+    return parse_ps(r.stdout, tag, os.getpid())
 
 
 def marked(token):
@@ -94,18 +101,42 @@ def end(token, keep=lambda argv: False, grace=3.0):
     """Ends every process with this throwaway's mark (but those `keep` keeps): TERM, then KILL after `grace` seconds.
     -> the argv of each that was still running."""
     found = {p: a for p, a in marked(token).items() if not keep(a)}
+    left = set(found)
     for sig in (signal.SIGTERM, signal.SIGKILL):
-        for pid in found:
+        for pid in left:
             try:
                 os.kill(pid, sig)
             except OSError:
                 pass
         until = time.time() + grace
-        while time.time() < until and set(found) & set(marked(token)):
+        while time.time() < until and left & set(marked(token)):
             time.sleep(0.05)
-        if not set(found) & set(marked(token)):
+        # only those that still carry the mark get KILL: a pid that ended meanwhile may be someone else's by now
+        left &= set(marked(token))
+        if not left:
             break
     return list(found.values())
+
+
+def pinned_socket(config):
+    """The one socket herdr-core's config names for every session (a top-level `socket = "…"`), or None: then every
+    session, a throwaway one too, would reach the core there (herdr_task/base.py pinned_socket)."""
+    try:
+        with open(config) as f:
+            lines = f.read().splitlines()
+    except (OSError, UnicodeDecodeError):
+        return None
+    for ln in lines:
+        ln = ln.strip()
+        if ln.startswith("["):
+            return None
+        m = _PIN.match(ln)
+        if m:
+            return os.path.expanduser(m.group(1))
+    return None
+
+
+_PIN = re.compile(r"""^(?:socket|"socket"|'socket')\s*=\s*["']([^"']+)["']""")
 
 
 # ---- folders and sockets --------------------------------------------------------------------------------------------
@@ -174,35 +205,51 @@ class Service:
     """One throwaway real service and its herdr-core session (the module's words). A context manager; close() ends it.
 
     tree: the checkout it runs (this one). page: also a page in front of it on 127.0.0.1:<page> (web/demo/live.ts).
-    jobs: the service's background work (the scheduler's rounds); off in a test.
+    jobs: the service's background work (the scheduler's rounds), off by default: service/jobs.ts runs the installed
+    herdr-task for them, not this checkout's.
 
-    With the account's own HOME (the command), its core lives in the account's runtime folder, as AGENTS.md's other
-    recipes expect (`HC_SESSION=<session> hc ...`). Under a test's throwaway HOME, the core gets a runtime folder of
-    its own and herdr-task its throwaway switch (HERDR_TASK_THROWAWAY), so nothing it does can reach a live core."""
+    It keeps HOME (the account's, from the command; a test's throwaway one in a test) but nothing else of yours: its
+    core is in a runtime folder of its own (`XDG_RUNTIME_DIR=<it> HC_SESSION=<session> hc ...` reaches it), with
+    herdr-task's throwaway switch (HERDR_TASK_THROWAWAY); Shepherdr's own folders (settings, artifacts, the service's
+    state) are under its root (SHEPHERDR_HOME), so a page's Delete never reaches your artifacts; and the service runs
+    the wrappers (SHEPHERDR_HERDR_TASK, SHEPHERDR_HERDR_ARTIFACT). A herdr-core config that pins one socket for every
+    session would put even a throwaway session on the live core: then it refuses to start."""
 
-    def __init__(self, tree=ROOT, port=None, page=None, jobs=True, session=None):
+    def __init__(self, tree=ROOT, port=None, page=None, jobs=False, session=None):
         self.tree, self.page_port, self.jobs = tree, page, jobs
         self.token = new_id()
         self.session = session or f"ts{os.getpid()}{secrets.token_hex(2)}"
         assert self.session not in LIVE_SESSIONS and len(self.session) <= SESSION_MAX, self.session
+        self.home = os.environ.get("HOME") or real_home()
+        config = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(self.home, ".config"), "herdr-core", "config.toml")
+        pin = pinned_socket(config)
+        if pin:
+            raise RuntimeError(f"herdr-core's config ({config}) pins one socket for every session ({pin}): a throwaway "
+                               "session would reach the core there, so no throwaway service here")
+        # a rolled-back layout sends every helper to ~/.herdr's folders whatever SHEPHERDR_HOME says (layout.py)
+        if os.path.lexists(os.path.join(self.home, ".herdr", ".layout-rollback")):
+            raise RuntimeError("Shepherdr's layout is rolled back here (~/.herdr/.layout-rollback): its helpers would "
+                               "use your own folders, so no throwaway service here")
         self.root = short_dir("shep-svc-")
         d = lambda *p: os.path.join(self.root, *p)  # noqa: E731
         self.bin, self.data, self.store, self.settings = d("bin"), d("data"), d("store"), d("settings.json")
-        for p in (self.bin, self.data, self.store):
+        self.shep = d("shepherdr")
+        for p in (self.bin, self.data, self.store, self.shep):
             os.makedirs(p)
         with open(self.settings, "w") as f:
             f.write("{}\n")
-        self.home = os.environ.get("HOME") or real_home()
-        self.own_home = os.path.realpath(self.home) == os.path.realpath(real_home())
-        # a test's HOME: a runtime folder of its own, which herdr-task's throwaway switch needs (base.throwaway_problem)
-        self.run_dir = None if self.own_home else short_dir("shep-svr-")
-        self.runtime = self.run_dir or os.environ.get("XDG_RUNTIME_DIR") or ""
+        # until data/LAYOUT says 2, Shepherdr's helpers use the old ~/.herdr folders, SHEPHERDR_HOME or not (layout.py)
+        os.makedirs(os.path.join(self.shep, "data"))
+        with open(os.path.join(self.shep, "data", "LAYOUT"), "w") as f:
+            f.write("2\n")
+        # its core's sockets: a short folder of its own (herdr-task's throwaway switch needs one: base.throwaway_problem)
+        self.run_dir = short_dir("shep-svr-")
         self.state = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.join(self.home, ".local", "state"),
                                   "herdr-core", self.session)
         # only a state folder it makes is its own to remove
         self.state_was = os.path.exists(self.state)
         self.port = port or free_port()
-        self.service = self.live = None
+        self.service = self.live = self.log = None
         self.closed = False
         self._wrappers()
 
@@ -221,20 +268,19 @@ class Service:
              "PATH": f"{self.bin}:{unguarded(os.environ.get('PATH', '/usr/bin:/bin'))}",
              "SHEPHERDR_SESSION": self.session, "HC_SESSION": self.session, "SHEPHERDR_PORT": str(self.port),
              "SHEPHERDR_WEB": "off", "SHEPHERDR_DATA": self.data, "HERDR_TASK_STORE": self.store,
-             "HERDR_TASK_SETTINGS": self.settings, "SHEPHERDR_NO_MIGRATE": "1", MARK: self.token}
-        if self.runtime:
-            e["XDG_RUNTIME_DIR"] = self.runtime
+             "HERDR_TASK_SETTINGS": self.settings, "SHEPHERDR_NO_MIGRATE": "1", "SHEPHERDR_HOME": self.shep,
+             "SHEPHERDR_HERDR_TASK": os.path.join(self.bin, "herdr-task"),
+             "SHEPHERDR_HERDR_ARTIFACT": os.path.join(self.bin, "herdr-artifact"),
+             "XDG_RUNTIME_DIR": self.run_dir, "HERDR_TASK_THROWAWAY": "1", MARK: self.token}
         for k in ("XDG_STATE_HOME", "XDG_CONFIG_HOME"):
             if os.environ.get(k):
                 e[k] = os.environ[k]
-        if self.run_dir:
-            e["HERDR_TASK_THROWAWAY"] = "1"
         if not self.jobs:
             e["SHEPHERDR_JOBS"] = "off"
         return {**e, **more}
 
     def socket(self):
-        return os.path.join(self.runtime, "herdr-core", f"{self.session}.sock")
+        return os.path.join(self.run_dir, "herdr-core", f"{self.session}.sock")
 
     def hc(self, *args, timeout=60):
         """hc on this throwaway session, named on the call."""
@@ -267,10 +313,26 @@ class Service:
         else:
             raise RuntimeError(f"the throwaway service never answered: {self.service_log()}")
         if self.page_port:
-            self.live = subprocess.Popen(["bun", "web/demo/live.ts", str(self.port), self.token_file(), str(self.page_port)],
-                                         cwd=self.tree, env=self.env(), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                         stderr=subprocess.DEVNULL, start_new_session=True)
+            if self._listens(self.page_port):
+                raise RuntimeError(f"127.0.0.1:{self.page_port} is taken: pick another --page")
+            log = os.path.join(self.root, "page.log")
+            with open(log, "w") as out:
+                self.live = subprocess.Popen(["bun", "web/demo/live.ts", str(self.port), self.token_file(), str(self.page_port)],
+                                             cwd=self.tree, env=self.env(), stdin=subprocess.DEVNULL, stdout=out,
+                                             stderr=subprocess.STDOUT, start_new_session=True)
+            until = time.time() + 20
+            while not self._listens(self.page_port):
+                if self.live.poll() is not None or time.time() > until:
+                    with open(log) as f:
+                        raise RuntimeError(f"the page on 127.0.0.1:{self.page_port} didn't start: {f.read()[-1500:]}")
+                time.sleep(0.2)
         return self
+
+    @staticmethod
+    def _listens(port):
+        with socket.socket() as s:
+            s.settimeout(1)
+            return s.connect_ex(("127.0.0.1", port)) == 0
 
     def token_file(self):
         return os.path.join(self.data, "token")
@@ -301,32 +363,44 @@ class Service:
         are ended), and the folders stay for a look."""
         if self.closed:
             return
-        self.closed = True
-        stop_group(self.live)
-        stop_group(self.service)
-        if getattr(self, "log", None):
-            self.log.close()
-        # the rest first (herdr-task's detached ones), so nothing asks hc again and starts the core anew
-        end(self.token, keep=is_core)
         stuck = None
-        if socket_up(self.socket()):
-            r = self.hc("server", "stop")
-            for _ in range(100):
-                if not socket_up(self.socket()):
-                    break
-                time.sleep(0.1)
-            else:
-                stuck = f"hc server stop: exit {r.returncode}, {(r.stderr or r.stdout).strip()[-200:]}"
-        # last resort: what still carries its mark (a core that didn't stop, an agent in one of its terminals)
-        left = end(self.token)
+        try:
+            stop_group(self.live)
+            stop_group(self.service)
+            if self.log:
+                self.log.close()
+            # the rest first (herdr-task's detached ones), so nothing asks hc again and starts the core anew
+            end(self.token, keep=is_core)
+            stuck = stop_core(self.hc, lambda: socket_up(self.socket()))
+        finally:
+            # last resort, whatever went wrong above: what still carries its mark (a core that didn't stop, an agent
+            # in one of its terminals)
+            left = end(self.token)
         if stuck:
             raise RuntimeError(f"the throwaway core {self.session} didn't stop ({stuck}); ended {len(left)} of its "
                                f"processes; its folders stay: {self.root}")
         shutil.rmtree(self.root, True)
-        if self.run_dir:
-            shutil.rmtree(self.run_dir, True)
+        shutil.rmtree(self.run_dir, True)
         if not self.state_was:
             shutil.rmtree(self.state, True)
+        self.closed = True
+
+
+def stop_core(hc, running, wait=10):
+    """`hc server stop` on a throwaway session (hc names it), while its runtime folder is there, then a wait until its
+    socket is gone. -> None once stopped (or never running), else why not."""
+    if not running():
+        return None
+    try:
+        r = hc("server", "stop", timeout=30)
+        said = f"exit {r.returncode}, {(r.stderr or r.stdout).strip()[-200:]}"
+    except subprocess.TimeoutExpired:
+        said = "no answer in 30 s"
+    for _ in range(int(wait * 10)):
+        if not running():
+            return None
+        time.sleep(0.1)
+    return f"hc server stop: {said}"
 
 
 def main(argv=None):
@@ -336,18 +410,23 @@ def main(argv=None):
     s.add_argument("--port", type=int, help="the service's port (a free one by default)")
     s.add_argument("--page", type=int, help="also a page in front of it on 127.0.0.1:PAGE (web/demo/live.ts)")
     s.add_argument("--tree", default=ROOT, help="the checkout to run (this one)")
+    s.add_argument("--jobs", action="store_true",
+                   help="the service's background work too (its scheduler runs the installed herdr-task)")
     a = p.parse_args(argv)
 
     def stop(signum, frame):
         raise KeyboardInterrupt
     signal.signal(signal.SIGTERM, stop)
-    svc = Service(tree=os.path.abspath(a.tree), port=a.port, page=a.page)
+    try:
+        svc = Service(tree=os.path.abspath(a.tree), port=a.port, page=a.page, jobs=a.jobs)
+    except RuntimeError as e:
+        print(e, file=sys.stderr)
+        return 1
     try:
         with svc:
-            run = f"XDG_RUNTIME_DIR={svc.runtime} " if svc.run_dir else ""
             print(f"A throwaway service on 127.0.0.1:{svc.port}, its core's session {svc.session}.\n"
                   f"  token:  {svc.token_file()}\n  data:   {svc.data}\n  store:  {svc.store}\n"
-                  f"  hc:     {run}HC_SESSION={svc.session} hc ls\n"
+                  f"  hc:     XDG_RUNTIME_DIR={svc.run_dir} HC_SESSION={svc.session} hc ls\n"
                   + (f"  page:   http://127.0.0.1:{a.page}\n" if a.page else "")
                   + "Ctrl-C ends it and removes it all.", flush=True)
             while svc.service.poll() is None:
@@ -357,6 +436,9 @@ def main(argv=None):
     except KeyboardInterrupt:
         print("Ended; its folders and its core's state are gone.", flush=True)
         return 0
+    except RuntimeError as e:
+        print(e, file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":

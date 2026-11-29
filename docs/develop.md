@@ -79,11 +79,14 @@ Import it after `home_guard`. Its parts:
   herdr-task's `_track` asks `hc get` every 5 s; once a test removed its fake `hc`, that call reached the real one,
   which started a real core for the test's session.
 - `Service()` (`test/throwaway.py`): a throwaway real service. A herdr-core session of its own, the service on its own
-  port, data folder, task store and settings file, and herdr-task and herdr-artifact wrappers that run this checkout's
-  copies. `s.get("/api/state")` calls its API with its token; `s.hc(...)` names its session. `close()` (or `with`)
-  ends every process it started and removes its folders and the core's state folder, when it made it. Under a test's
-  HOME its core gets a runtime folder of its own; `jobs=False` turns the service's background work off.
-  `python3 test/throwaway.py service` is the same from a shell, with your real HOME.
+  port, data folder, task store and settings file, Shepherdr's folders under its root (`SHEPHERDR_HOME`: a page's
+  Delete reaches only its own artifacts), its core in a runtime folder of its own, and herdr-task and herdr-artifact
+  wrappers that run this checkout's copies (the service is pointed at them by `SHEPHERDR_HERDR_TASK` and
+  `SHEPHERDR_HERDR_ARTIFACT`). `s.get("/api/state")` calls its API with its token; `s.hc(...)` names its session.
+  `close()` (or `with`) ends every process it started and removes its folders and the core's state folder, when it
+  made it. The service's background work is off unless `jobs=True` (its scheduler runs the installed herdr-task). A
+  herdr-core config that pins one socket for every session makes it refuse to start. `python3 test/throwaway.py
+  service` is the same from a shell, with your real HOME.
 - herdr-task's switch for it: `HERDR_TASK_THROWAWAY=1` (which `th.env()` sets) lets herdr-task run `hc` with a
   throwaway HOME, only while every core hc can reach is a throwaway one: `XDG_RUNTIME_DIR` is a folder of the test's
   own (each session's socket is there, so even another session named from here lands on a throwaway core),
@@ -216,12 +219,15 @@ missing element, a page with no app or no words or still loading, a picture of o
 or a taken port, and writes no picture for that shot; the run exits 1 after trying every path. The file's head says
 the rest.
 
-A real service that touches nothing of yours. It keeps your real HOME but its own herdr-core session and its own
-folders, and Ctrl-C (or SIGTERM) ends it all and removes it, its core's `~/.local/state/herdr-core/<session>` too:
+A real service that touches nothing of yours. It keeps your real HOME but its own herdr-core session, runtime folder
+and folders (artifacts and settings too), and Ctrl-C (or SIGTERM) ends it all and removes it, its core's
+`~/.local/state/herdr-core/<session>` too:
 
 ```bash
-python3 test/throwaway.py service --page 7802      # prints its port, token, data folder and session
+python3 test/throwaway.py service --page 7802      # prints its port, token, data folder and the hc line for its core
 ```
+
+`--jobs` turns on its background work, whose scheduler runs the installed herdr-task rather than this checkout's.
 
 Its herdr-task and herdr-artifact are wrappers that run this checkout's copies with the same variables. A page can't
 use the service on 127.0.0.1 by itself, so `--page` starts `web/demo/live.ts` between them, which adds the token

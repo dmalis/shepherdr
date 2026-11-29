@@ -309,20 +309,18 @@ class Throwaway:
         folders stay (its socket with them) so the failure can be seen."""
         if self.closed:
             return
-        throwaway.end(self.token, keep=throwaway.is_core)
-        if self.real_core and self.running():
-            # only the throwaway session, named on the call
-            r = self.hc("server", "stop")
-            for _ in range(50):
-                if not self.running():
-                    break
-                time.sleep(0.1)
-            else:
-                left = throwaway.end(self.token)
-                raise RuntimeError(f"the throwaway core {self.session} didn't stop (hc server stop: exit {r.returncode}, "
-                                   f"{(r.stderr or r.stdout).strip()[-200:]}; {len(left)} of its processes ended); its "
-                                   f"socket: {self.socket()}")
-        throwaway.end(self.token)
+        stuck = None
+        try:
+            throwaway.end(self.token, keep=throwaway.is_core)
+            if self.real_core:
+                # only the throwaway session, named on the call
+                stuck = throwaway.stop_core(self.hc, self.running, wait=5)
+        finally:
+            # last resort, whatever went wrong above
+            left = throwaway.end(self.token)
+        if stuck:
+            raise RuntimeError(f"the throwaway core {self.session} didn't stop ({stuck}; {len(left)} of its processes "
+                               f"ended); its socket: {self.socket()}")
         self.closed = True
         if self in _open:
             _open.remove(self)
