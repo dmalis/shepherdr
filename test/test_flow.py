@@ -143,6 +143,12 @@ class Flow(harness.Throwaway):
             "checks": "ready", "told-ready": "ready", "accept": "done"}
     # the status words the task row shows once the step is read
     SAYS = {"status": "Fixing the login", "busy-status": "Fixing the login", "kept": "Checking the fix"}
+    # a case's own (section, words) for a step that leads elsewhere than the path's (run: {step: ...}): read once shown,
+    # never at the 15 s cap, past Herdr's 20 s grace on a busy runner (agents.GRACE_MS: "back to its agent to fix"
+    # turns "Working again")
+    BACK = ("working", "back to its agent to fix")
+    READS = {"red-tick": {"checks": BACK}, "red-accept": {"checks": BACK}, "old-red-accept": {"checks": BACK},
+             "old-red-tick": {"checks": ("done", "")}}
 
     # A1 (#260, #352, #385): the repo a case's run sets up, other than the plain one (Flow.world); A3 (#327, finding
     # e84d70ba69): the checks GitHub shows (test/flow/gh's checks.json)
@@ -169,6 +175,7 @@ class Flow(harness.Throwaway):
         self.service = self.log = self.held = None
         self.assistant = "a1"
         self.sent, self.seen, self.heard = 0, set(), 0
+        self.resting = False  # agent_up(): the case rests its worker on purpose
 
     # ---- setting up ----------------------------------------------------------------------------------------------
 
@@ -454,16 +461,20 @@ class Flow(harness.Throwaway):
                 t = self.task()
                 r["record"] = {"ask": t.get("ask"), "wait": t.get("wait")}
                 self.records[step] = json.loads(json.dumps(r["record"]))  # as kept, before normal()
-            # its worker at work from its start, at rest once its ready went through (worker_at: never the runner's
-            # clock); a ready refused, or one whose merge went back to it, leaves it at work on that
+            # its worker at work from its start, at rest once its ready went through, and at work again on any message
+            # sent to it (a failing check, an answer), as a real agent is (worker_at: never the runner's clock); a ready
+            # refused, or one whose merge went back to it, leaves it at work on that
+            sends = self.sends()
             if step == "start":
                 self.worker_at("working")
             elif step.startswith("ready") and r["code"] == 0 and "is ready" in r["out"]:
                 self.worker_at("idle")
+            if step != "start" and not self.resting and any(x["to"] == self.worker() and "text" in x for x in sends):
+                self.worker_at("working")
             # a real core: the stand-in's own mark that it is what started (never an installed CLI)
             started = {"agent": self.started()} if REAL_CORE and step == "start" else {}
             touched = {"touched": self.touched()} if step in FAKE_ONLY else {}
-            out.append({"step": step, **r, "sends": self.sends(), **started, **touched, **self.github(), **self.settled(step),
+            out.append({"step": step, **r, "sends": sends, **started, **touched, **self.github(), **self.settled(step),
                         **({"remote": self.remote_log()} if self.world else {})})
         return out
 
@@ -517,14 +528,17 @@ class Flow(harness.Throwaway):
             os.replace(os.path.join(self.hcdir, "state.json.tmp"), os.path.join(self.hcdir, "state.json"))
 
     def agent_up(self):
-        """The fake core shows the worker's terminal running its agent, at rest (a real core's agent field)."""
+        """The fake core shows the worker's terminal running its agent, at rest (a real core's agent field): the case's
+        own rest, kept until its end (run() never sets it to work again)."""
+        self.resting = True
         self.worker_at("idle")
 
     def worker_at(self, status):
         """The fake core shows the worker's terminal running its agent with this status (a real core's agent field and
         status): "working" from its start, at work on its brief; "idle" once it rests (it said ready, or agent_up()). Never
         the clock: a terminal with no agent reads as starting for its first 90 s only (agents.STARTING_MS), then resting,
-        so a busy runner (main's red after A3: 160 s for every run at once) read the path's later steps as waiting."""
+        and its session tracker (`herdr-task _track`) marks it ended after 60 s (a round's logs_found). The path's runs
+        all go at once, so a busy runner crossed those at a different step in each run (main's red after A3, 160 s)."""
         if REAL_CORE:
             return
         state = os.path.join(self.hcdir, "state.json")
@@ -743,7 +757,8 @@ class Flow(harness.Throwaway):
         while time.time() < until:
             snap = self.fresh()
             rows = [t for t in snap.get("tasks") or [] if t.get("name") == TITLE]
-            if rows and rows[0].get("state") == self.WANT.get(step, rows[0].get("state")) and self.SAYS.get(step, "") in json.dumps(rows[0]):
+            want, says = (self.READS.get(self.name) or {}).get(step) or (self.WANT.get(step), self.SAYS.get(step, ""))
+            if rows and rows[0].get("state") == (want or rows[0].get("state")) and says in json.dumps(rows[0]):
                 break
             time.sleep(0.3)
         return project(snap or {})
@@ -1105,6 +1120,15 @@ class FlowCheck(unittest.TestCase):
         for name in Flow.STEPS:
             if name != "menu":  # its alert: test_a_reviewer_on_its_own_menu
                 self.assertEqual(self.step(name)["alerts"]["agents"], [], name)
+
+    @unittest.skipIf(REAL_CORE, "the stand-in worker is the fake core's")
+    def test_no_round_finds_a_lost_log(self):
+        """No agent ends on the way, so no round reports a lost log (tick's lost_logs_pass: logs_found). Its session
+        tracker (herdr-task _track) ends a worker whose terminal shows no agent for 60 s, on the wall clock: the stand-in
+        worker had none, and the line printed one round apart on main and the branch on a busy runner (worker_at)."""
+        for run in ("branch", "main"):  # the compared path, Done only at its last step
+            for e in self.runs[run]:
+                self.assertNotIn("logs_found", e["out"], f"{run} {e['step']}")
 
     @unittest.skipIf(REAL_CORE, "the break runs on the fakes only")
     def test_a_worker_without_its_assistant_fails_it(self):
