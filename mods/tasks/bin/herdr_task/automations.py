@@ -314,7 +314,8 @@ def run_ended(s, r):
 
 def auto_view(s, a):
     v = {k: a.get(k) for k in ("id", "title", "prompt", "mode", "agent", "set", "on", "match", "space", "paused",
-                                "next_run", "last_run", "last_task", "last_error", "from_error", "created", "check", "fold", "gap")}
+                                "next_run", "last_run", "last_task", "last_error", "from_error", "created", "check", "fold", "gap",
+                                "last_check")}
     enabled = not plugin_off("schedules") and settings_for(s, a.get("space"))["automations"].get("enabled", True)
     runs = [{**r, "ended": run_ended(s, r)} for r in a.get("runs") or []]
     # 3.2, for the Scheduled tab: name, when (words `--when` takes back), what, once, active (it fires now: not paused,
@@ -396,7 +397,7 @@ def auto_detail(v):
         clock(v.get("last_run")) + (f" ({v['last_task']})" if v.get("last_task") else "")
     facts = [("When", v.get("trigger")), ("Agent", agent or "Settings' default"), ("Space", v.get("space") or "none"),
              ("Runs in", "the folder itself" if v.get("mode") == "here" else "a worktree of its own per run"),
-             ("Check first", v.get("check")),
+             ("Check first", v.get("check")), ("Last check", schedule_gate.last_check_words(v)),  # dmalis/shepherdr#350
              # a stored time can't fire while it isn't active (paused, its space stopped, schedules off): resume works it out again
              ("Next run", clock(v.get("next_run")) if v.get("next_run") and v.get("active") else None),
              ("Last run", last_words), ("Last error", (v.get("last_error") or {}).get("message"))]

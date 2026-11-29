@@ -18696,6 +18696,105 @@ class ScheduleCheck(unittest.TestCase):
         self.assertIn('the task "Second" was merged', self.task(self.started[1][0])["prompt"])
         self.assertIsNone(self.schedule().get("retry"))
 
+    # dmalis/shepherdr#350: the schedule's latest settled check, kept apart from its runs for its row
+    def ticking(self):
+        """The gate's own clock, a step on at each call, so each settled check has a later time."""
+        tick = iter(range(10**12, 10**13, 1000))
+        self.mock.patch.object(self.gate, "now", lambda: next(tick)).start()
+        self.addCleanup(self.mock.patch.stopall)
+
+    def test_a_quiet_check_is_kept_across_a_reopen_and_run_nows(self):
+        _, at = self.due("echo all quiet; exit 1")
+        self.round(at)
+        lc = self.schedule()["last_check"]  # read again from the list on disk
+        self.assertEqual((lc["result"], lc["said"]), ("nothing", "all quiet"))
+        self.assertGreater(lc["at"], 0)
+        with self.store_mod.Store(self.store_mod.locate(self.folder), write=False) as s:
+            self.assertEqual(s.data["tasks"], [], "a quiet check adds no task")
+        self.assertEqual(self.started, [])
+        self.mock.patch.object(self.au, "RUNS_KEPT", 3).start()
+        self.addCleanup(self.mock.patch.stopall)
+        for _ in range(4):  # Run now goes around the check, and rolls its record out of the kept runs
+            self.auto("run-now", id="1")
+        a = self.schedule()
+        self.assertEqual((len(a["runs"]), [r.get("nothing") for r in a["runs"]]), (3, [None] * 3))
+        self.assertEqual(a["last_check"], lc, "Run now leaves the last check as it was")
+        shown = self.auto("show", id="1")
+        self.assertEqual(shown["last_check"], lc)
+        self.assertIn("nothing to do (all quiet)", self.au.auto_detail(shown))
+
+    def test_found_work_says_how_its_run_started(self):
+        _, at = self.due("echo go")
+        self.round(at)
+        self.assertEqual((self.schedule()["last_check"]["result"], len(self.started)), ("started", 1))
+        self.mock.patch.object(self.au, "queue_reason", lambda s, t: "two tasks already run").start()
+        self.addCleanup(self.mock.patch.stopall)
+        self.round(self.schedule()["next_run"] + 1000)
+        lc = self.schedule()["last_check"]
+        self.assertEqual((lc["result"], lc["said"], len(self.started)), ("queued", "two tasks already run", 1))
+        self.mock.patch.object(self.au, "queue_reason", lambda s, t: None).start()
+        self.mock.patch.object(self.au, "worker_argv", lambda *x, **k: (_ for _ in ()).throw(self.Fail("no agent here"))).start()
+        self.round(self.schedule()["next_run"] + 1000)
+        lc = self.schedule()["last_check"]
+        self.assertEqual((lc["result"], lc["said"]), ("not-started", "no agent here"))
+
+    def test_a_failed_check_is_its_last_check_and_each_retry_moves_its_time(self):
+        self.ticking()
+        self.auto("add", title="Install", prompt="Install it.", on="merged", check="no-such-check-command-350")
+        self.merge("First")
+        first = self.schedule()["last_check"]
+        self.assertEqual(len(self.started), 1, "its first failure starts the run anyway")
+        self.assertEqual(first["result"], "failed")
+        self.assertIn("wasn't found", first["said"])
+        self.task_done(self.started[0][0])
+        self.merge("Second")
+        a = self.schedule()
+        second = a["last_check"]
+        self.assertEqual(second["result"], "failed")
+        self.assertGreater(second["at"], first["at"])
+        runs = len(a["runs"])
+        self.round(a["retry"]["at"] + 1000)  # a retry of the same outage: one record in its runs, a later check
+        a = self.schedule()
+        self.assertEqual((len(a["runs"]), a["runs"][-1]["tries"]), (runs, 2))
+        self.assertGreater(a["last_check"]["at"], second["at"])
+        self.auto("edit", id="1", check="exit 1")
+        self.round(a["retry"]["at"] + 1000)
+        self.assertEqual(self.schedule()["last_check"]["result"], "nothing")
+
+    def test_an_answer_thrown_away_leaves_the_last_check(self):
+        """Paused mid-check, or its check changed or taken away: the answer is discarded, and the last one stays."""
+        _, at = self.due("exit 1")
+        self.round(at)
+        lc = self.schedule()["last_check"]
+        self.auto("edit", id="1", check="sleep 1; echo go")
+        self.round(self.schedule()["next_run"] + 1000, wait=False)
+        self.auto("pause", id="1")
+        for t in self.threads:
+            t.join()
+        self.assertEqual((self.started, self.schedule()["last_check"]), ([], lc))
+        self.auto("resume", id="1")
+        self.round(self.schedule()["next_run"] + 1000, wait=False)
+        self.auto("edit", id="1", check="sleep 1; exit 1")
+        for t in self.threads:
+            t.join()
+        self.assertEqual(self.schedule()["last_check"], lc, "the old check's answer")
+        self.auto("edit", id="1", check="")
+        self.assertNotIn("last_check", self.schedule(), "no check: no last check")
+
+    def test_triage_holding_its_run_is_no_run_started(self):
+        """Triage's schedule (#235): a check that found work while Triage may not run says so, apart from a run."""
+        _, at = self.due("echo go")
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            s.data["automations"][0]["triage"] = {"repo": "o/r"}
+            s.dirty = True
+        import importlib
+        triage = importlib.import_module(self.store_mod.__name__.rsplit(".", 1)[0] + ".triage")
+        self.mock.patch.object(triage, "fire_refusal", lambda s, a: "Triage is paused for this repo.").start()
+        self.addCleanup(self.mock.patch.stopall)
+        self.round(at)
+        lc = self.schedule()["last_check"]
+        self.assertEqual((lc["result"], lc["said"], self.started), ("refused", "Triage is paused for this repo.", []))
+
     # -- helpers for events --
     def merge(self, title, wait=True):
         """A task of this folder merges: added and seen once, then merged and seen again (one round each)."""
