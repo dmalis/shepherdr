@@ -70,6 +70,51 @@ class WhoDecides(unittest.TestCase):
         with self.assertRaises(Fail):
             self.settings_mod.set_task(self.task, "decides", "nobody")
 
+    def github_news(self):
+        """The notice a Ready task's worker gets for a review comment on its pull request."""
+        from herdr_task import base, ghnews
+        self.patch(ghnews, "resting", lambda s, t: {"address": "t1"})
+        self.patch(ghnews, "log_tail", lambda repo, rid: None)
+        self.patch(ghnews, "pr_comments", lambda repo, n: [{"id": "c1", "who": "someone", "body": "Should this be a menu?",
+                                                            "url": "u", "at": base.now()}])
+        self.task.update(state="ready", ready_at=base.now() - 1000, pr={"number": 7, "repo": "o/r", "url": "u"})
+        ghnews.pr_news(self.store, self.task, {"state": "OPEN", "headRefOid": "abc", "statusCheckRollup": []}, {})
+        return self.task["pr"].get("news", {}).get("text", "")
+
+    def test_github_news_after_ready_asks_the_assistant_and_the_ask_takes_it_back_to_work(self):
+        """Review finding: a review comment on a Ready task's pull request told the worker to ask the person, and its
+        typed ask was refused while Ready."""
+        self.use({})
+        self.assertIn("Anything else: ask the person with your CLI's question tool", self.github_news())
+        self.assertFalse(who_decides.ask_from_ready(self.store, self.task), "the person decides: as before")
+        self.assertEqual(self.task["state"], "ready")
+        self.use({"everywhere": {"tasks": {"decides": "assistant"}}})
+        news = self.github_news()
+        self.assertIn("Should this be a menu?", news)
+        self.assertIn("Anything else: ask your Assistant with your brief's `herdr-task ask` command", news)
+        self.assertNotIn("ask the person with your CLI's question tool", news)
+        self.assertTrue(who_decides.ask_from_ready(self.store, self.task))
+        self.assertEqual(self.task["state"], "running")
+        self.assertEqual(self.task["back"]["why"], "its agent asked its Assistant")
+        self.assertNotIn("auto", self.task["back"], "stays Working while its ask waits")
+
+    def test_the_session_note_says_it_again_after_a_compaction(self):
+        """Review finding: the note a compacted worker gets repeats the hand-in rule (the question tool) and said nothing
+        of the Assistant deciding. Its terminal carries the label from its start; the note then says it after the rule."""
+        from herdr_task import reply_note
+        self.use({})
+        self.assertEqual(who_decides.labels(self.store, self.task), [])
+        self.use({"repos": {self.main: {"tasks": {"decides": "assistant"}}}})
+        self.assertEqual(who_decides.labels(self.store, self.task), ["--label", "herdr.decides=assistant"])
+        worker = {"labels": {"herdr.task": "SHEP-1", "herdr.decides": "assistant"}}
+        note = reply_note.session_words(worker, False)
+        self.assertLess(note.index("ask with your CLI's question tool before ready"), note.index("Your Assistant decides"))
+        self.assertIn("the hand-in rule above too", note)
+        self.assertIn("anything upstream", note)
+        self.assertNotIn("Your Assistant decides", reply_note.session_words({"labels": {"herdr.task": "SHEP-1"}}, False))
+        # the brief: its override names the hand-in rule that follows it
+        self.assertIn("the hand-in rule below and GitHub news after ready too", self.brief()[1])
+
     def test_a_value_the_window_doesnt_write_is_the_default(self):
         self.use({"everywhere": {"tasks": {"decides": "me"}}})
         self.assertEqual(who_decides.decides(self.store, self.task), ("person", None))
@@ -94,7 +139,7 @@ class AssistantHearsIt(unittest.TestCase):
         self.assertIsNone(who_decides.not_new(None, {}))
 
     def test_repo_words(self):
-        self.assertEqual(who_decides.repo_words({"decides": "assistant"}), "Who decides the Assistant")
+        self.assertEqual(who_decides.repo_words({"decides": "assistant"}), "the Assistant decides")
         self.assertIsNone(who_decides.repo_words({}))
 
 
@@ -113,6 +158,11 @@ class Seams(unittest.TestCase):
         note = self.read(*bin_, "assistant_settings.py")
         self.assertIn("who_decides.row(cfg)", note)
         self.assertIn("changed = who_decides.not_new(changed, had)", note)
+        self.assertRegex(self.read(*bin_, "asks.py"), r"ask_from_ready\(s, t\)\n\s+if t\[\"state\"\] != \"running\":")
+        self.assertIn("Anything else: \" + (github_words(s, t) or", self.read(*bin_, "ghnews.py"))
+        self.assertIn("return HANDIN + (\" \" + decides if decides else \"\")", self.read(*bin_, "reply_note.py"))
+        self.assertRegex(self.read(*bin_, "launch.py"), r"labels \+= \[\"--label\", f\"herdr.role=\{role\}\"\]\n\s+else:\n"
+                                                         r"(\s+#.*\n|\s+from \.who_decides import .*\n)+\s+labels \+= decides_labels\(s, task\)")
 
     def test_the_window_writes_what_herdr_task_reads(self):
         shared = self.read("web", "shared", "decides.ts")

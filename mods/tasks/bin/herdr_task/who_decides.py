@@ -60,10 +60,49 @@ def brief_words(s, t, ht, folder):
     if decides(s, t)[0] != "assistant":
         return ""
     return (f" Your Assistant decides this task's questions: this replaces \"ask the person with your question tool\" "
-            f"wherever the rules above say it, while you work. Ask every decision (design, scope, how to finish or hand "
-            f"in) with `{ht} ask {s.ref(t)} --folder {folder}` and end your turn: your Assistant answers it, and brings "
-            f"the person only what it can't settle. Keep your question tool only for what only the person may decide: "
-            f"{ONLY_THE_PERSON}.")
+            f"everywhere in your rules and this brief, the hand-in rule below and GitHub news after ready too. Ask every "
+            f"decision (design, scope, how to finish or hand in) with `{ht} ask {s.ref(t)} --folder {folder}` and end "
+            f"your turn: your Assistant answers it, and brings the person only what it can't settle. Keep your question "
+            f"tool only for what only the person may decide: {ONLY_THE_PERSON}.")
+
+
+# The worker's terminal says it, so its session note can say it again after a compaction (reply_note.session_words)
+TERMINAL_LABEL = "herdr.decides"
+
+
+def labels(s, t):
+    """launch's extra hc labels for a task's worker: none while the person decides (its start as before)."""
+    return ["--label", f"{TERMINAL_LABEL}=assistant"] if decides(s, t)[0] == "assistant" else []
+
+
+SESSION_WORDS = ("Your Assistant decides this task's questions: ask it every decision (design, scope, how to finish or "
+                 "hand in, a choice after GitHub news) with your brief's `herdr-task ask` command and end your turn, "
+                 "instead of your question tool, the hand-in rule above too; it brings the person only what it can't "
+                 f"settle. Keep your question tool only for what only the person may decide: {ONLY_THE_PERSON}.")
+
+
+def session_words(k):
+    """The session note's reminder for a task's worker whose Assistant decides (its terminal's label), else ""."""
+    return SESSION_WORDS if ((k or {}).get("labels") or {}).get(TERMINAL_LABEL) == "assistant" else ""
+
+
+def github_words(s, t):
+    """GitHub news's words for what isn't a fix or a clear wish when the Assistant decides; None: ghnews's own (the
+    person's question tool)."""
+    if decides(s, t)[0] != "assistant":
+        return None
+    return ("ask your Assistant with your brief's `herdr-task ask` command and end your turn (it takes your task back to "
+            "work; your Assistant decides this task's questions); your question tool only for what only the person may "
+            f"decide: {ONLY_THE_PERSON}")
+
+
+def ask_from_ready(s, t):
+    """asks: a Ready task's worker asking its Assistant (GitHub news woke it) takes the task back to work first, when its
+    Assistant decides; True when it did."""
+    if t.get("state") != "ready" or decides(s, t)[0] != "assistant":
+        return False
+    from .commands import back_to_work
+    return back_to_work(s, t, "its agent asked its Assistant")
 
 
 def row(cfg):
@@ -75,7 +114,7 @@ def row(cfg):
 def repo_words(t):
     """assistant_settings.repo_lines' words for a repo's own tasks.decides, or None."""
     v = value_of(t.get(KEY))
-    return f"{LABEL} {'the Assistant' if v == 'assistant' else 'the person'}" if v else None
+    return ("the Assistant decides" if v == "assistant" else "the person decides") if v else None
 
 
 def not_new(changed, had):

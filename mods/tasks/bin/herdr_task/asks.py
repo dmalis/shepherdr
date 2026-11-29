@@ -145,6 +145,8 @@ def cmd_ask(args):
             if me.get("herdr.role") in ("reviewer", "helper", "coordinator"):
                 raise Fail("Only a task's worker asks this way: a reviewer puts its question in its findings, a helper "
                            "tells its worker, and an Assistant answers with herdr-task answer.")
+            from .who_decides import ask_from_ready  # dmalis/shepherdr#551: after ready too, when the Assistant decides
+            ask_from_ready(s, t)
             if t["state"] != "running":
                 raise Fail(f"{name} isn't being worked on now ({t['state']}): nothing was asked.")
             had = wait_record.open_ask(t)

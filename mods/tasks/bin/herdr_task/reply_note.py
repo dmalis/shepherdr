@@ -57,4 +57,6 @@ def session_words(k, on):
     """The session note's words for a task's own agent ("" for any other agent)."""
     if not is_task_agent(k):
         return ""
-    return HANDIN + (" " + FORM if on else "")
+    from .who_decides import session_words as decides_words  # dmalis/shepherdr#551: after HANDIN, which it overrides
+    decides = decides_words(k)
+    return HANDIN + (" " + decides if decides else "") + (" " + FORM if on else "")
