@@ -91,9 +91,10 @@ test('came back changed (two in one), the log moved past it: it goes a minute la
   expect(settle([past], moved, 51_000)).toEqual([past])
   expect(expire([past], 50_000 + KEEP_PAST - 1)).toEqual([past])
   expect(expire([past], 50_000 + KEEP_PAST + 1)).toEqual([])
-  // one that failed after it went in goes too
-  const [lost] = settle([{ ...o, state: 'failed', lost: true }], moved, 50_000)
-  expect(lost).toMatchObject({ pastAt: 50_000 })
+  // dmalis/shepherdr#598: one not yet confirmed stays: the log moving on is no proof of what became of it
+  const out = [{ ...o, state: 'unsure' as const, error: "It didn't show up in the chat." }]
+  expect(settle(out, moved, 50_000)).toBe(out)
+  expect(expire(out, 50_000 + 24 * 60 * 60_000)).toBe(out)
 })
 
 test('nothing of yours after it: it stays (the agent may take it later)', () => {
@@ -138,12 +139,16 @@ test('one on its way shows right after what was last when it was sent, in the or
   expect(places.get('gone')).toBe(3)
 })
 
-test('one still sending keeps trying by itself for minutes (a reload resumes it), then fails with its words kept', () => {
-  const o = sent({ state: 'sending', serverAt: undefined, at: 0 })
+test('one still sending waits for minutes, then is not delivered when it was never asked, else not yet confirmed', () => {
+  const o = sent({ state: 'sending', serverAt: undefined, at: 0, dispatch: 'none' })
   expect(expire([o], 5 * 60_000)[0].state).toBe('sending')
   const failed = expire([o], 12 * 60_000)[0]
-  expect(failed.state).toBe('failed')
-  expect(failed.text).toBe('cool')
+  expect(failed).toMatchObject({ state: 'failed', error: "Couldn't reach Shepherdr.", text: 'cool' })
+  expect(showsAs(failed)).toEqual({ failed: "Couldn't reach Shepherdr." })
+  // dmalis/shepherdr#598: asked, with no answer: it may have gone in
+  const asked = expire([{ ...o, dispatch: 'maybe' as const }], 12 * 60_000)[0]
+  expect(asked).toMatchObject({ state: 'unsure', error: 'No answer from Shepherdr.', text: 'cool', cid: 'c1' })
+  expect(showsAs(asked)).toEqual({ unsure: 'No answer from Shepherdr.' })
 })
 
 test('two sent at once: once the first is in the chat, the second stays under it', async () => {
@@ -196,35 +201,51 @@ test('two identical messages in a row stay two: each takes a message of its own'
   expect(settle(left, two)).toEqual([])
 })
 
-test("still 'sending' after a reload, though it went in: its words in the log clear it", () => {
-  const o = sent({ state: 'sending', serverAt: undefined, at: 20_000 })
-  expect(settle([o], chat([{ id: 'u2', who: 'you', text: 'cool', at: 21_000 }]), 30_000)).toEqual([])
+// dmalis/shepherdr#598: what the chat shows never settles one that may have gone in without an answer: the same words,
+// an id the service guessed from them (service/compat.ts sentAs), or the log moving on
+test("still 'sending' (its answer not back): the same words in the log, or its id, don't settle it", () => {
+  const o = sent({ state: 'sending', serverAt: undefined, at: 20_000, dispatch: 'maybe' })
+  const out = [o]
+  expect(settle(out, chat([{ id: 'u2', who: 'you', text: 'cool', at: 21_000 }]), 30_000)).toBe(out)
+  expect(settle(out, chat([{ id: 'u2', who: 'you', text: 'cool', at: 21_000, cid: 'c1' }]), 30_000)).toBe(out)
 })
 
-test("given up on (\"didn't show up\") but it came back late: it goes, never a dead copy", () => {
-  const o = sent({ state: 'failed', lost: true, error: "It didn't show up in the chat." })
-  expect(settle([o], chat([{ id: 'u2', who: 'you', text: 'cool', at: 200_000 }]), 250_000)).toEqual([])
+test("not yet confirmed (\"didn't show up\"), and the same words come later: it stays, shown apart from them", () => {
+  const o = sent({ state: 'unsure', error: "It didn't show up in the chat." })
+  const out = [o]
+  expect(settle(out, chat([{ id: 'u2', who: 'you', text: 'cool', at: 200_000 }]), 250_000)).toBe(out)
+  // the service's guess gave the log's message its id: it still shows, without the id, so the two never share a key
+  const guessed = chat([{ id: 'u2', who: 'you', text: 'cool', at: 200_000, cid: 'c1' }])
+  expect(settle(out, guessed, 250_000)).toBe(out)
+  const parts = partsOf(o, guessed)
+  expect(parts.map((m) => [m.id, m.cid, keyOf(m)])).toEqual([['out:c1', undefined, 'out:c1']])
+  expect(showsAs(o)).toEqual({ unsure: "It didn't show up in the chat." })
 })
 
-test('the timeout: one that never came back turns into "Not sent" with Retry, never a grey copy for good', () => {
-  const o = sent({ at: 0, serverAt: 0 })
+test('the timeout: one that never came back is not yet confirmed, its words kept, never a grey copy for good', () => {
+  const o = sent({ at: 0, serverAt: 0, dispatch: 'maybe' })
   const [f] = expire([o], 3 * 60_000)
-  expect(f).toMatchObject({ state: 'failed', lost: true, error: "It didn't show up in the chat." })
-  expect(f.text).toBe('cool')
+  expect(f).toMatchObject({ state: 'unsure', error: "It didn't show up in the chat.", cid: 'c1', text: 'cool' })
 })
 
-test('a stale stored copy from 3.2.1 clears itself on the next load once its message is in the log', () => {
+test('a stale stored copy from an older screen: still "sending" or "Not sent", it loads not yet confirmed and stays', () => {
   const store = new Map<string, string>()
   const g = globalThis as { localStorage?: unknown }
   const was = g.localStorage
   g.localStorage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => store.set(k, v), removeItem: (k: string) => store.delete(k) }
   try {
-    // kept by 3.2.1: still "sending" (a reload cut it off), no server time, no id in the log
+    // kept by 3.2.1: still "sending" (a reload cut it off), no server time, no id in the log; and one an older Retry
+    // would have sent again under a new id naming it (was), and one that failed by its words
     const stuck = sent({ cid: 'old', state: 'sending', serverAt: undefined, at: Date.now() - 10 * 60_000, prior: [] })
-    store.set('shepherdr.outbox.2', JSON.stringify([stuck]))
+    const lost = sent({ cid: 'lost', state: 'failed', lost: true, was: 'first', error: "It didn't show up in the chat.", at: Date.now() - 2 * 24 * 60 * 60_000 })
+    const refused = sent({ cid: 'no', state: 'failed', error: "That agent isn't running.", at: Date.now() })
+    // this screen's own, never asked: as it was
+    const never = sent({ cid: 'never', state: 'failed', dispatch: 'none', error: 'The file is gone.', at: Date.now() })
+    store.set('shepherdr.outbox.2', JSON.stringify([stuck, lost, refused, never, null]))
     const loaded = loadOutbox()
-    expect(loaded.map((o) => o.cid)).toEqual(['old'])
-    expect(settle(loaded, chat([{ id: 'u7', who: 'you', text: 'cool', at: stuck.at + 2_000 }]))).toEqual([])
+    expect(loaded.map((o) => [o.cid, o.state])).toEqual([['old', 'unsure'], ['lost', 'unsure'], ['no', 'unsure'], ['never', 'failed']])
+    expect(loaded[2]!.error).toBe("That agent isn't running.")
+    expect(settle(loaded, chat([{ id: 'u7', who: 'you', text: 'cool', at: stuck.at + 2_000 }]))).toBe(loaded)
   } finally {
     g.localStorage = was
   }
@@ -260,6 +281,7 @@ test('sent once it is in the agent, its queue included; dimmed only on its way o
   expect(showsAs(sent({ waiting: true, queued: true, waitsFor: 'queue' }))).toEqual({ mark: 'sent' })
   expect(showsAs(sent({ waiting: true, waitsFor: 'turn' }))).toEqual({ pending: true })
   expect(showsAs(sent({ state: 'failed', error: 'no' }))).toEqual({ failed: 'no' })
+  expect(showsAs(sent({ state: 'unsure', error: 'No answer from Shepherdr.' }))).toEqual({ unsure: 'No answer from Shepherdr.' })
 })
 
 test('read: yours from the log, not one in its queue nor one on its way', () => {

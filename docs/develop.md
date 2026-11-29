@@ -195,7 +195,7 @@ curl -d '{"tasks":"SHOP-12","set":{"status":"done"}}' 127.0.0.1:7799/demo/change
 
 Each tab keeps the case it was opened with (its calls carry it, and a cookie named by the demo's port backs them), so
 a before and an after demo on one host, or two tabs of one demo, never reset each other. `?case=fail` makes every action fail, and every send fail as the service refuses
-one (a failed bubble with Retry). `/demo/change` takes `{ "tasks" | "places" | "artifacts" | "cards": "<id>",
+one (a send Not yet confirmed, with Remove). `/demo/change` takes `{ "tasks" | "places" | "artifacts" | "cards": "<id>",
 "set": { … } }` or `"remove": true`, or `{ "say": "<chat key>", "text": "…" }`; a reload starts the day over.
 
 Proof screenshots of the demo, without a script of your own: list the states as named click paths and

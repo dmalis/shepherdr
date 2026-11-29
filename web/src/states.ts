@@ -34,10 +34,16 @@ export const LINK_LOST = "Can't reach Shepherdr. What you see stays, and it trie
 export const LINK_BACK = 'Shepherdr is back.'
 export const LINK_UPDATING = 'Shepherdr is updating. It is back in a moment.'
 
-/** what a failed send says to a screen reader, once (its bubble shows Not sent with Retry and Remove) */
+/** what a failed send says to a screen reader, once (its bubble shows Not delivered with Send again and Remove) */
 export function failedSendWords(error?: string): string {
   const why = (error ?? '').trim().replace(/\.$/, '')
-  return `Your message wasn't sent${why ? `: ${why}` : ''}. Retry or remove it in the chat.`
+  return `Your message wasn't delivered${why ? `: ${why}` : ''}. Send it again or remove it in the chat.`
+}
+/** dmalis/shepherdr#598: what a send not yet confirmed says to a screen reader, once (its bubble shows Not yet confirmed
+ *  with Remove: it may have gone in, so it is never sent again by itself) */
+export function unsureSendWords(error?: string): string {
+  const why = (error ?? '').trim().replace(/\.$/, '')
+  return `Your message is not yet confirmed${why ? `: ${why}` : ''}. It may have reached the agent; check the chat before you send it again.`
 }
 
 /** a filter's new count, said once as it changes */

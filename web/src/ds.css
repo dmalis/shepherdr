@@ -188,6 +188,10 @@ html{--cnt-quiet:color-mix(in srgb,var(--fg) 14%,var(--canvas))}
 button.b{cursor:pointer}
 .time{justify-self:center;margin:12px 0 4px;color:var(--muted);font-size:12px;line-height:16px}
 .ref{display:inline-flex;align-items:center;gap:6px;margin-top:12px;color:var(--muted);font-size:14px;line-height:20px}
+/* dmalis/shepherdr#598: under one of yours that didn't go through: Not delivered or Not yet confirmed, why, and its actions as
+   words (buttons, so Tab and Enter reach them); a long why wraps, its actions stay at the end */
+.sst{flex-wrap:wrap;justify-content:flex-end;row-gap:0;text-align:right}.sst .lk,.cmdf .lk{padding:0;border:0;background:none;font:inherit}
+.app.tap .sst .lk,.app.tap .cmdf .lk{min-height:var(--row);margin-block:calc((20px - var(--row)) / 2)}
 /* a link in words (SHEP-439): one link blue, --link, on every bubble in both themes (at least 6:1 on its background,
    test/link-color.test.ts checks), its own hue apart from --blue's sky and the amber and red of a status. Always
    underlined, the line fainter until a hover; no visited colour; a press dims it, a focus ring in its own blue */

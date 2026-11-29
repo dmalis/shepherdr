@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { KEEP_MS, onSaid, resetSaid, saidLines, say } from './live.ts'
-import { newlyFailed, type Outgoing } from './outbox.ts'
-import { failedSendWords, filterCountWords, LOADING, offlineWords, staleWords, timeWords, TRY_AGAIN, UNREACHABLE } from './states.ts'
+import { newlyFailed, newlyUnsure, type Outgoing } from './outbox.ts'
+import { failedSendWords, filterCountWords, LOADING, offlineWords, staleWords, timeWords, TRY_AGAIN, UNREACHABLE, unsureSendWords } from './states.ts'
 import { reset as resetToasts, toast } from './toasts.ts'
 import { Empty, Failed, LiveRegion, Loading, Stale } from './ui.tsx'
 
@@ -51,8 +51,13 @@ test('a send that just failed is said once; one already failed, or loaded failed
   const after = [out('a', 'failed', 'Shepherdr refused it.'), out('b', 'failed', 'gone')]
   expect(newlyFailed(before, after).map((o) => o.cid)).toEqual(['a'])
   expect(newlyFailed(after, after)).toEqual([])
-  expect(failedSendWords('Shepherdr refused it.')).toBe("Your message wasn't sent: Shepherdr refused it. Retry or remove it in the chat.")
-  expect(failedSendWords()).toBe("Your message wasn't sent. Retry or remove it in the chat.")
+  expect(failedSendWords('Shepherdr refused it.')).toBe("Your message wasn't delivered: Shepherdr refused it. Send it again or remove it in the chat.")
+  expect(failedSendWords()).toBe("Your message wasn't delivered. Send it again or remove it in the chat.")
+  // dmalis/shepherdr#598: one not yet confirmed is said once too, and never offers to send it again by itself
+  const unsure = [out('a', 'unsure', 'No answer from Shepherdr.'), out('b', 'failed', 'gone')]
+  expect(newlyUnsure(before, unsure).map((o) => o.cid)).toEqual(['a'])
+  expect(newlyUnsure(unsure, unsure)).toEqual([])
+  expect(unsureSendWords('No answer from Shepherdr.')).toBe('Your message is not yet confirmed: No answer from Shepherdr. It may have reached the agent; check the chat before you send it again.')
 })
 
 test('loading, saved from before, offline and try again are said apart, in the same words everywhere', () => {

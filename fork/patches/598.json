@@ -1,0 +1,28 @@
+{
+  "issue": 598,
+  "name": "an uncertain web send keeps its one id: Not yet confirmed, never sent again",
+  "files": [
+    "web/src/send.ts",
+    "web/src/outbox.ts",
+    "web/src/kernel.ts",
+    "web/src/states.ts",
+    "web/src/ds.css",
+    "web/plugins/chat/client.tsx",
+    "web/plugins/chat/command.ts",
+    "web/plugins/chat/queued.ts",
+    "web/demo/live-check.ts",
+    "web/demo/serve.ts",
+    "docs/agents-and-terms.md",
+    "docs/develop.md"
+  ],
+  "tests": [
+    "web/src/send-unsure.test.ts",
+    "web/src/send-refused.test.ts",
+    "web/src/outbox.test.ts",
+    "web/src/live.test.tsx",
+    "web/src/feel.test.ts",
+    "web/plugins/chat/asking-box.test.tsx",
+    "web/plugins/chat/command.test.ts"
+  ],
+  "umbrella": 595
+}
