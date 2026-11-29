@@ -1289,7 +1289,7 @@ class OneWaitInstalled(unittest.TestCase):
         text = self.text()
         self.assertEqual(text, self.text(os.path.join(ROOT, "templates", "worker.md")))
         self.assertIn(self.ww.worker_rule(), text)
-        self.assertNotIn(self.ww.SHIPPED, text)
+        self.assertNotIn(self.templates.ONE_OLD, text)
         self.start()
         self.assertEqual(self.text(), text, "a worker's start leaves it as installed")
 
@@ -1302,17 +1302,17 @@ class OneWaitInstalled(unittest.TestCase):
             with open(os.path.join(old, "templates", "worker.md")) as f:
                 mine = f.read()
             with open(os.path.join(old, "templates", "worker.md"), "w") as f:
-                f.write(mine.replace(self.ww.worker_rule(), self.ww.SHIPPED))
+                f.write(mine.replace(self.ww.worker_rule(), self.templates.ONE_OLD))
             p = subprocess.run([sys.executable, os.path.join(old, "bin", "shepherdr"), "install", "--root", self.root,
                                 "--yes", "--no-build"], capture_output=True, text=True, stdin=subprocess.DEVNULL)
             self.assertEqual(p.returncode, 0, p.stderr)
-            self.assertIn(self.ww.SHIPPED, self.text())
+            self.assertIn(self.templates.ONE_OLD, self.text())
             self.start()
-            self.assertIn(self.ww.SHIPPED, self.text(), "the start rewrote nothing")
+            self.assertIn(self.templates.ONE_OLD, self.text(), "the start rewrote nothing")
             self.update_from(copy_source(os.path.join(scratch, "new")))
             text = self.text()
             self.assertIn(self.ww.worker_rule(), text)
-            self.assertNotIn(self.ww.SHIPPED, text)
+            self.assertNotIn(self.templates.ONE_OLD, text)
             self.assertTrue(text.endswith("# release\n"))
             self.assertFalse(os.path.exists(self.tpl + ".new"))
         finally:

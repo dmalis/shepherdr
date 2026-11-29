@@ -21,21 +21,10 @@ def wait_line(name, ht="herdr-task"):
     return f"`{wait_for(name, ht)}` in the foreground, {AGAIN}"
 
 
-# The worker template's wait sentence as #562 shipped it. templates/worker.md now says worker_rule() (a test pins it
-# there, test_repo.OneWaitEverywhere), and the installer's own hash check updates an untouched one; the built-in words
-# are made with worker_words. Nothing rewrites a template at a task's start, so a wait the person wrote stays theirs.
-SHIPPED = ("Wait for it in the foreground with `herdr-task wait-for <its name> --timeout 90` (it fits a CLI's "
-           "2-minute command limit, so it is never moved to the background; `hc wait` alone can end at its startup "
-           "or on a message to you; again on each timeout, exit 3, until it says done, or when it returns")
-
-
 def worker_rule():
-    """The worker template's wait sentence (its start, up to the turn-0 case it goes on with), made from the above."""
+    """The worker template's wait sentence (its start, up to the turn-0 case it goes on with). templates/worker.md
+    says it as plain text, which the installer copies as it is; test_repo.OneWaitEverywhere fails on a new WAIT_S
+    until that file says the same."""
     return (f"Wait for it with {wait_line('<its name>')} (it fits a CLI's 2-minute command limit, so it is never "
             "moved to the background; `hc wait` alone can end at its startup or on a message to you; "
             "again on a timeout, or when it returns")
-
-
-def worker_words(text):
-    """A worker template's text with #562's wait sentence made from the words above; the rest kept as it is."""
-    return text.replace(SHIPPED, worker_rule())
