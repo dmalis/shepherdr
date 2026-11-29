@@ -85,7 +85,9 @@ ARCHIVED = os.environ.get("FLOW_GH_ARCHIVED") == "1"
 
 
 def head_sha(branch):
-    r = subprocess.run(["git", "--git-dir", os.environ["FLOW_GH_REMOTE"], "rev-parse", f"refs/heads/{branch}"], capture_output=True, text=True)
+    # --verify --quiet: a branch GitHub deleted gives nothing (its pull request keeps its head), never the ref's name
+    r = subprocess.run(["git", "--git-dir", os.environ["FLOW_GH_REMOTE"], "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"],
+                       capture_output=True, text=True)
     return r.stdout.strip()
 
 
