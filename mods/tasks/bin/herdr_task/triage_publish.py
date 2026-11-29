@@ -110,8 +110,10 @@ def keep_draft(ps, key, new, repo):
     for this repo stays as it is (the person may have said yes to it); one for anywhere else is replaced. -> the draft"""
     p = ps[key]
     old = p.get("draft") if isinstance(p.get("draft"), dict) else None
-    if old and old.get("by") != "triage" and str((old.get("target") or {}).get("repo") or "").lower() == repo.lower():
-        return old
+    there = (old or {}).get("target") or {}
+    if old and old.get("by") != "triage" and str(there.get("repo") or "").lower() == repo.lower() \
+            and (not retry(p) or there.get("action") == "create"):
+        return old  # a retry's (#409) only as a new issue, as the gate says now: its comment is replaced, and its card asks again
     want = {"target": {"repo": repo, "action": "create"}, "title": new["title"], "body": new["body"]}
     if old and old.get("by") == "triage" and fpost.same(old, want):
         return old

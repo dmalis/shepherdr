@@ -1142,6 +1142,21 @@ class LostPost(Triaged):
         (w,) = tpub.waiting_rows()
         self.assertEqual((w["key"], w["why"], w["target"]["action"]), (key, "retry", "comment"))
 
+    def test_an_assistants_comment_is_never_retried_where_the_gate_says_a_new_issue(self):
+        key = self.proved()
+        n = self.hub.add("The settings page forgets its scroll position", body="A different problem.", user="acme")
+        with tpub.rows_lock(False) as ps:  # the space's Assistant drafted a comment on #n, which isn't this problem
+            dr = ps[key]["draft"]
+            ps[key] = {**ps[key], "draft": {"rev": dr["rev"] + 1, "title": "", "body": "Seen here too.",
+                                            "target": {"repo": dr["target"]["repo"], "action": "comment", "issue": n}}}
+        self.card(key, tri.now() + 1)
+        tpub.publish()
+        p = fb.problems_read()[key]
+        self.assertEqual((len(self.hub.creates()), self.hub.comments), (1, {}))  # nothing on #n, no second issue
+        self.assertEqual(p["draft"]["target"].get("action"), "create")
+        (w,) = tpub.waiting_rows()
+        self.assertEqual((w["key"], w["why"], w["target"]["action"]), (key, "retry", "create"))
+
     def test_the_pages_check_again_proves_it_too_and_says_where_to_answer(self):
         key = self.lose_one()
         self.age(key)

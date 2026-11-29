@@ -106,7 +106,7 @@ minutes, while something waits. Once Triage is on for a repo, it is that repo's 
   minutes or more after the attempt finds no marker, it is proved missing (`absent`, #409): it asks again on its own
   card in Needs you (never by itself, never in a batch), and only the person's Yes given since that proof, on that
   card (its hash names the proof, so the first card's Yes can't answer it), posts it, once, right after the pass's own
-  look proves it again and the filing gate passes it (a changed text or a comment instead asks again). A look reads
+  look proves it again and the filing gate passes it, to where the gate says now (a changed text or destination, either way, asks again). A look reads
   every author's issues (gh may be signed in as someone else since); one that can't read GitHub proves nothing. The marker never names a machine: a copy of another machine's finding writes its key
   (`<machine>:<id>`) as a hash keyed with the store's own secret (`feedback_post.mark_key`), so a guess at a machine
   can't be checked against it; the old form, with the machine's name, is still read when
