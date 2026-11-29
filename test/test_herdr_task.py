@@ -13637,6 +13637,29 @@ class Next32(unittest.TestCase):
         with self.assertRaises(self.Fail):
             self.run_cmd(self.commands.cmd_reply, id="2", text="hello")
 
+    def test_a_reply_never_types_into_a_startup_prompt(self):
+        """dmalis/shepherdr#560 (review round 4): a worker its shell holds on a startup prompt has no chat; a reply to
+        it is refused, not sent, so the person's words can't answer "[Y/n]" by mistake. Once it began, it is sent."""
+        import herdr_task.news as news
+        self.begun()
+        wait = "Agent hasn't started: [oh-my-zsh] Would you like to update? [Y/n]"
+        self.agent(None, turn=0, foreground={"name": "zsh", "argv": ["/usr/bin/zsh", "-ic", '"$@"; exec "$0" -i', "/usr/bin/zsh", "claude"]})
+        self.live[0]["status"] = None
+        self.change(trust_ask="t9", waits=wait)
+        sent = []
+        with self.mock.patch.object(news, "person_send", lambda addr, text: (sent.append((addr, text)), "sent")[1]):
+            with self.assertRaises(self.Fail) as no:
+                self.run_cmd(self.commands.cmd_reply, id="1", text="y")
+            self.assertIn("[Y/n]", str(no.exception))
+            self.assertIn("wasn't sent", str(no.exception))
+            self.assertEqual(sent, [])
+            # its agent began: the same reply goes in, a stale wait no matter
+            self.agent("idle", turn=0)
+            self.run_cmd(self.commands.cmd_reply, id="1", text="y")
+        self.assertEqual(sent, [("t9", "y")])
+        self.assertIsNone(self.commands.held_at_start({"trust_ask": "t1"}, {"address": "t9", "status": None}))
+        self.assertEqual(self.commands.held_at_start({"trust_ask": "t9"}, {"address": "t9", "status": None}), "a prompt on its screen")
+
     # ---- the menu: done without merging, archive, move, rename, delete ----
 
     def test_done_from_the_menu_is_not_merged(self):

@@ -2184,11 +2184,24 @@ def workers(s, t):
             if agent_running(k) and (k.get("labels") or {}).get("herdr.role") != "reviewer"]
 
 
+def held_at_start(t, k):
+    """dmalis/shepherdr#560: what the agent k waits on before it began (its task's saved startup wait names it and it
+    has reported no status yet: its shell or CLI holds it on a prompt), else None. A message typed in there would
+    answer that prompt, not reach the agent."""
+    if k.get("status") or not t.get("trust_ask") or t["trust_ask"] != k.get("address"):
+        return None
+    return t.get("waits") or "a prompt on its screen"
+
+
 def tell(s, t, msg, args, person=False):
     """Sends the task's worker a message, or starts one with it when none is left. person: the person's own words
     (herdr-task reply), in at once even while it works (news.person_send). Returns (terminal, started)."""
     unarchive(s, t)
     live = workers(s, t)
+    held = live and held_at_start(t, live[-1])
+    if held:
+        raise Fail(f"{s.name(t)} hasn't started: its terminal waits on {held!r}. Answer that in its terminal; this "
+                   "message wasn't sent, so it can't answer that prompt by mistake. Send it again once its agent is up.")
     fresh = None if live else just_started(t)
     if fresh:
         # #1053: its agent is still starting (its brief on the way): never a second one beside it.

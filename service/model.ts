@@ -342,16 +342,19 @@ export class Model {
   /** A task's agents now: live terminals labelled with its key, on the folder's machine, not shells. */
   private agentsOf(list: List, task: any) {
     const key = `${list.slug}#${task.id}`;
-    const out: { address: string; status: string | null; role: string; turn: number; since: number }[] = [];
+    const out: { address: string; status: string | null; role: string; turn: number; since: number; held?: boolean }[] = [];
     for (const k of this.hub.terminals.values()) {
       if (k.state !== "live" || k.labels?.["herdr.task"] !== key || machineOf(k.address) !== (list.machine ?? null)) continue;
       const st = typeof k.status === "object" ? k.status?.state ?? null : null;
-      if (agentGone(k as any, st, task.trust_ask)) continue;
+      const gone = agentGone(k as any, st, null);
+      if (gone && agentGone(k as any, st, task.trust_ask)) continue;
       // its worker's own helper (SHEP-54: its reviewer, an hc child): never one of its agents (helpersOf)
       if (isHelper(k)) continue;
       // turn: its finished turns, for a Ready task back at work (core busyAgain()); since: when its status last
       // changed (hc's status_ms), for the grace before a quiet agent needs the person (core GRACE_MS, SHEP-133)
-      out.push({ address: k.address, status: st, role: k.labels?.["herdr.role"] ?? "worker", turn: Number((k as any).turn) || 0, since: Number((k as any).status_ms) || 0 });
+      out.push({ address: k.address, status: st, role: k.labels?.["herdr.role"] ?? "worker", turn: Number((k as any).turn) || 0, since: Number((k as any).status_ms) || 0,
+        // #560: kept only for its startup wait (agentGone): its shell holds it on a prompt, never a chat target
+        ...(gone ? { held: true } : {}) });
     }
     return out;
   }
@@ -377,9 +380,11 @@ export class Model {
       if (task.prompt) prompts.set(taskKey(list, task), String(task.prompt));
       // its startup wait's agent as this hub names it (onMachine), for all three of these
       const asked = task.trust_ask ? { ...task, trust_ask: onMachine(task.trust_ask, list.machine) } : task;
-      const live = this.agentsOf(list, asked);
-      const helpers = this.helpersOf(list, asked, live);
-      const p = place(list, asked, { live, helpers });
+      // held: a worker its shell holds on the startup prompt that wait names: place() shows the wait, but it is no
+      // agent anywhere else (no chat target, no worker, its reply refused by herdr-task until it begins)
+      const seen = this.agentsOf(list, asked), live = seen.filter((a) => !a.held);
+      const helpers = this.helpersOf(list, asked, seen);
+      const p = place(list, asked, { live: seen, helpers });
       if (p.settles) settles = Math.min(settles, p.settles);
       // the % its agent's terminal reports itself (OSC 7501's progress, core ownReport), beside herdr-task status --done
       const own = live.map((a) => ownReport(this.hub.terminals.get(a.address))).find(Boolean) ?? null;

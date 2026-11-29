@@ -72,6 +72,12 @@ describe("a task's helpers", () => {
     const worker = { address: "t1", state: "live", labels: { "herdr.task": "app#1", "herdr.role": "worker" }, foreground: zsh, created_ms: old };
     const [row] = rowsOf(null, [task], [worker]);
     expect([row.section, row.needs, row.why]).toEqual(["needs", "asks", why]);
+    // review round 4: it is no agent anywhere else: no worker, so no chat whose Send would type into that prompt
+    expect(row.worker).toBe(null);
+    expect(row.x.idle).not.toBe("idle");
+    // once it began (a status), it is its worker again, with its chat
+    const [up] = rowsOf(null, [{ ...task, trust_ask: null, waits: null }], [{ ...worker, status: { state: "working" } }]);
+    expect([up.section, up.worker]).toEqual(["working", "t1"]);
     // a linked machine's reviewer, its worker replaced since: its saved "t5" is "dev/t5" here
     const ask = "Its reviewer hasn't started: Allow external CLAUDE.md file imports?";
     const linked = { ...task, trust_ask: "t5", waits: ask };
