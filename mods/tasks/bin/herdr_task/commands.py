@@ -1584,9 +1584,9 @@ def finalize(s, t):
     merges: auto (now), checks (once its checks pass) or ask (the person). Returns what to say."""
     wt = t.get("worktree")
     local = t.get("mode") != "worktree" or not wt or t.get("nothing_to_merge")
-    kept = s.data.get("github")
-    if not local and (t.get("pr") or {}).get("number") and isinstance(kept, dict) and not kept.get("repo") \
-            and not kept.get("archived") and unsaid_says(t):
+    held = not local and (t.get("pr") or {}).get("number") and unsaid_says(t)
+    kept = s.data.get("github") if held else None
+    if held and isinstance(kept, dict) and not kept.get("repo") and not kept.get("archived"):
         # #548's final check: a hand-in with a pull request that a sign-out kept from Ready asks GitHub again on this
         # ready (one gh repo view), never the hour's kept "no GitHub" answer
         s.data.pop("github")
