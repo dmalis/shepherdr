@@ -11,7 +11,7 @@ import { PaneFrame } from '@client/App.tsx'
 import { Btn, Cnt, cx, Empty, Hd, I, useGrow } from '@client/ui.tsx'
 import type { FeedbackList, FeedbackMatch, FeedbackRow, Place, Snapshot } from '@shared/types.ts'
 import { everything, isEverything, machineLabel, spaceLabel } from '@shared/view.ts'
-import { backWords, cameBackWords, doneWords, elsewhereWords, filedWords, followingWords, fromAction, fromBox, LATER, lockWords, lookUrl, machineWords, matchWords, metaOf, newerWords, offWords, chatOfSpace, outcomeWords, postWords, sectionsOf, shipWords, spaceOfChat, tryable, tryWords, unknownOn, W, writeUpText } from './words.ts'
+import { backWords, cameBackWords, doneWords, elsewhereWords, filedWords, followingWords, fromAction, fromBox, gateNote, gateWords, LATER, lockWords, lookUrl, machineWords, matchWords, metaOf, newerWords, offWords, chatOfSpace, outcomeWords, postWords, sectionsOf, shipWords, spaceOfChat, tryable, tryWords, unknownOn, W, writeUpText } from './words.ts'
 import { openFileIt, sendPost } from './confirm.tsx'
 // fork #163: the page's look comes with the page, when it is first opened (page.ts)
 import './feedback.css'
@@ -90,6 +90,24 @@ function CheckView({ r, busy, onFollow }: { r: FeedbackRow; busy: boolean; onFol
       {newer && <li className="fb-m"><p className="fb-mw">{newer}</p></li>}
       {c.failed && <li className="fb-m"><p className="fb-mw quiet">{W.unreachable}</p></li>}
     </ul>
+  )
+}
+
+/** the filing gate's verdict (#235): which way it went, then why and what the person can do, as the check's matches and
+ *  the came-back line show theirs. A new problem shows nothing: it is filed as any other */
+function GateView({ r }: { r: FeedbackRow }) {
+  const g = r.gate
+  const w = g ? gateWords(g) : null
+  if (!g || !w) return null
+  const note = gateNote(g, !!r.draft && r.draft.target.action === 'create' && !r.readOnly)
+  return (
+    <>
+      <p className="fb-st">
+        <I n={w.icon} c="s16" />
+        <span>{w.lead}{w.tail}{w.link && <a className="fb-ml" href={w.link.url} target="_blank" rel="noreferrer">“{w.link.title}”</a>}</span>
+      </p>
+      {note && <p className="fb-note">{note}</p>}
+    </>
   )
 }
 
@@ -242,6 +260,7 @@ function RowView({ r, snap, now, note: setNote, leaving, leave }: { r: FeedbackR
             <span>{cameBackWords(r.back)}{r.back.issue && <>{' · '}<a className="fb-ml" href={r.back.issue} target="_blank" rel="noreferrer">{W.backIssue}</a></>}</span>
           </p>
         )}
+        {r.section === 'found' && !r.off && <GateView r={r} />}
         {r.section === 'found' && !r.off && <CheckView r={r} busy={!!busy} onFollow={(m) => void run('follow', () => follow(r, m), true)} />}
         {note && <p className={cx('fb-note', r.off && 'off')}>{note}</p>}
         {(r.section === 'filed' || r.section === 'fixed') && !postWords(r) && <ShipView r={r} on={on} />}

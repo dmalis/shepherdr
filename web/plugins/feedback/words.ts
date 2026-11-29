@@ -3,6 +3,9 @@
 import type { FeedbackDraft, FeedbackList, FeedbackMatch, FeedbackRow } from '@shared/types.ts'
 
 export const W = {
+  gateHeld: 'Not filed, so it isn’t filed twice.',
+  gateAsks: 'Not filed until the next Triage run decides.',
+  gateOverride: 'File it… files it as a new issue anyway.',
   title: 'Feedback',
   sub: 'Problems in Shepherdr itself',
   box: 'What should be better?',
@@ -174,6 +177,33 @@ const whichWords = (o: IssueState) =>
 /** a filed row's status line (slice 5): GitHub's side of its issue, read by herdr-task --track. A duplicate names the
  *  issue GitHub says it duplicates, and takes its look from that one: fixed there is fixed. Its icon only repeats the
  *  words (GitHub's issue states pair a mark with words too); fixed is the one green */
+type Gate = NonNullable<FeedbackRow['gate']>
+
+/** the filing gate's verdict on a row under Found (#235): which way it went, an issue's title linked; null for a new
+ *  problem (it is filed as any other). GitHub's "possible duplicate" hints and Linear's Triage "similar issues" say theirs
+ *  the same way: one line beside the problem, the person's own action still there */
+export function gateWords(g: Gate): { icon: 'clock' | 'copy' | 'check' | 'info'; lead: string; link?: { title: string; url: string }; tail?: string } | null {
+  const i = g.issue ? { title: g.issue.title, url: g.issue.url } : undefined
+  const task = g.task ? `the task “${g.task.title}”` : ''
+  if (g.go === 'attach') return { icon: 'clock', lead: `Being fixed now by ${task || 'a task'}`, ...(i ? { tail: ', on ', link: i } : {}) }
+  if (g.go === 'comment') return i ? { icon: 'copy', lead: 'Already open as ', link: i } : { icon: 'copy', lead: 'Already open on GitHub' }
+  if (g.go === 'held') {
+    if (g.commit) return { icon: 'check', lead: `May be fixed already: commit ${g.commit.short} “${g.commit.subject}” is on main` }
+    if (i) return { icon: 'check', lead: /^declined/i.test(g.why) ? 'Declined before as ' : 'Fixed before in ', link: i }
+    return { icon: 'check', lead: task ? `May be fixed already by ${task}` : 'May be fixed already' }
+  }
+  if (g.go === 'maybe') return i ? { icon: 'info', lead: 'Maybe the same as ', link: i } : { icon: 'info', lead: task ? `Maybe the same as ${task}` : 'Maybe a duplicate' }
+  return null
+}
+
+/** why the gate held it, and what the person can do: their own File it… posts it as a new issue */
+export function gateNote(g: Gate, canFile: boolean): string {
+  const why = g.why ? g.why.charAt(0).toUpperCase() + g.why.slice(1) : ''
+  const held = g.go !== 'post' && g.go !== 'comment'
+  return [why && `${why}.`, held && (g.go === 'maybe' ? W.gateAsks : W.gateHeld), held && canFile ? W.gateOverride : '']
+    .filter(Boolean).join(' ')
+}
+
 export function outcomeWords(o: Outcome): { icon: 'check' | 'x' | 'clock' | 'copy'; fixed: boolean; lead: string; link?: { title: string; url: string }; tail?: string } {
   const c = o.state === 'closed' && o.reason === 'duplicate' ? o.canonical : undefined
   const end: IssueState = c ?? o
