@@ -117,6 +117,14 @@ with open(os.path.join(ROOT, "test", "agent-menu-screens.json")) as _f:
 # and once the person answered it in its terminal: its prompt back
 ANSWERED_SCREEN = "• Keeping the current model.\n\n› \n\n  gpt-6.2-sol high · 80% context left"
 REVIEWER = "flow-1-review"
+# A3 (#327, e84d70ba69): check rows as GitHub lists them (test/flow/gh's checks.json): the required one, an optional one
+# red or running, and the fork's fork-check, red in a run started long before ready's edit
+_RUN = lambda n: f"https://github.com/flow/shop/actions/runs/{n}/job/{n}"  # noqa: E731
+CHECK_OK = {"__typename": "CheckRun", "name": "check", "workflowName": "Check", "status": "COMPLETED", "conclusion": "SUCCESS",
+            "startedAt": "2026-01-01T00:00:00Z", "detailsUrl": _RUN(1)}
+LINT_RED = {**CHECK_OK, "name": "lint", "workflowName": "Lint", "conclusion": "FAILURE", "detailsUrl": _RUN(2)}
+LINT_RUNS = {**LINT_RED, "status": "IN_PROGRESS", "conclusion": ""}
+FORK_CHECK_RED = {**CHECK_OK, "name": "fork-check", "workflowName": "Fork check", "conclusion": "FAILURE", "detailsUrl": _RUN(3)}
 # the steps on the fake core only: a reviewer the test makes there, its screen what hc read shows
 FAKE_ONLY = ("menu", "menu-answered")
 
@@ -134,8 +142,9 @@ class Flow(harness.Throwaway):
     # the status words the task row shows once the step is read
     SAYS = {"status": "Fixing the login", "busy-status": "Fixing the login", "kept": "Checking the fix"}
 
-    # A1 (#260, #352, #385): the repo a case's run sets up, other than the plain one (Flow.world)
-    WORLDS = ("fork", "unpushed", "archived")
+    # A1 (#260, #352, #385): the repo a case's run sets up, other than the plain one (Flow.world); A3 (#327, finding
+    # e84d70ba69): the checks GitHub shows (test/flow/gh's checks.json)
+    WORLDS = ("fork", "unpushed", "archived", "red-optional", "running-optional", "edit")
 
     def __init__(self, tree, name, steps=None, tasks=None, world=None):
         # its sockets (the service's one-copy lock, a throwaway core's) go in the harness's short runtime folder, so a
@@ -219,6 +228,27 @@ class Flow(harness.Throwaway):
             with open(hook, "w") as f:
                 f.write("#!/bin/sh\necho 'This repository was archived so it is read-only.' >&2\nexit 1\n")
             os.chmod(hook, 0o755)
+        elif self.world == "red-optional":
+            # #327: the base requires `check` only; an optional `lint` already failed at the pull request's head
+            self.set_checks([CHECK_OK, LINT_RED], ["check"])
+        elif self.world == "running-optional":
+            # and one that runs, never red: the merge setting decides, as before
+            self.set_checks([CHECK_OK, LINT_RUNS], ["check"])
+        elif self.world == "edit":
+            # e84d70ba69: the repo's fork-check runs on `edited`, it is required, and its last run at the head failed
+            os.makedirs(os.path.join(self.repo, ".github", "workflows"))
+            with open(os.path.join(self.repo, ".github", "workflows", "fork-check.yml"), "w") as f:
+                f.write("name: Fork check\non:\n  pull_request:\n    types: [opened, synchronize, reopened, edited]\n"
+                        "jobs:\n  fork-check:\n    runs-on: ubuntu-latest\n    steps:\n      - run: true\n")
+            git("add", "-A")
+            git("commit", "-q", "-m", "Fork check")
+            git("push", "-q", "origin", "main")
+            self.set_checks([CHECK_OK, FORK_CHECK_RED], ["check", "fork-check"])
+
+    def set_checks(self, rows, required):
+        """What GitHub shows for the pull request's checks from now on (test/flow/gh's checks.json)."""
+        with open(os.path.join(self.hcdir, "checks.json"), "w") as f:
+            json.dump({"rows": rows, "required": required}, f)
 
     def env(self, **more):
         world = {"fork": {"FLOW_GH_PARENT": "up/shop"}, "archived": {"FLOW_GH_ARCHIVED": "1"}}.get(getattr(self, "world", None), {})
@@ -348,6 +378,24 @@ class Flow(harness.Throwaway):
                 m = re.search(r"`(git rebase --onto [^`]+)`", said)
                 p = subprocess.run(m.group(1).split() if m else ["false"], cwd=worktree(), env=self.env(), capture_output=True, text=True)
                 r = {"code": p.returncode, "out": m.group(1) if m else "", "err": ""}
+            elif step == "pr-by-hand":
+                # e84d70ba69: its agent opened the pull request itself; ready then gives its description (--pr-body)
+                subprocess.run(["git", "push", "-q", "-u", "origin", "task/fix-the-login"], cwd=worktree(), env=self.env(),
+                               check=True, capture_output=True)
+                p = subprocess.run([sys.executable, os.path.join(FLOW, "gh"), "pr", "create", "--head", "task/fix-the-login", "--base",
+                                    "main", "--title", TITLE, "--body", "Opened by its agent."], cwd=worktree(), env=self.env(),
+                                   capture_output=True, text=True)
+                r = {"code": p.returncode, "out": p.stdout.strip(), "err": p.stderr.strip()}
+            elif step == "ready-body":
+                # ready edits the description: GitHub starts fork-check again (`edited`), its old red run still listed
+                r = self.ht("ready", "1", "--summary", "The login page says fixed", "--pr-body", "The login page says fixed.",
+                            cwd=worktree(), terminal=self.worker())
+            elif step == "rerun-passes":
+                # GitHub lists the run the edit started, and it passed
+                self.set_checks([CHECK_OK, {**FORK_CHECK_RED, "conclusion": "SUCCESS", "startedAt": time.strftime(
+                    "%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "detailsUrl": "https://github.com/flow/shop/actions/runs/9/job/9"}],
+                    ["check", "fork-check"])
+                r = {"code": 0, "out": "", "err": ""}
             elif step == "told-ready":
                 # a later round, once the news line has settled: the Assistant is told
                 time.sleep(SETTLE)
@@ -811,6 +859,22 @@ DROPPED = ("add", "start", "round", "reviewed", "ready", "checks", "schedule", "
 CASES.update({"kept-merge": (DROPPED, None), "dropped-merge": (DROPPED, None)})
 # the cases' runs and the tree each runs on: this branch's, or main's ("old-…")
 SAFE_PUSH = ("old-fork", "fork", "fork-auto", "old-unpushed", "unpushed", "unpushed-auto", "unpushed-tick", "old-archived", "archived")
+# A3: one merge guard. #327: an optional check red at the head, through an immediate merge (Merge on its own), the tick
+# (Merge once checks pass) and Accept; one that runs, never red, merges as before. e84d70ba69: ready --pr-body's edit
+# starts a red required check again. Each failure on main ("old-…"), then this branch
+REVIEWED = ("add", "start", "round", "reviewed")
+CASES.update({
+    "old-red-auto": (REVIEWED + ("ready",), {"merge": "auto"}, "red-optional"),
+    "red-auto": (REVIEWED + ("ready",), {"merge": "auto"}, "red-optional"),
+    "old-red-tick": (REVIEWED + ("ready", "checks"), {"merge": "checks"}, "red-optional"),
+    "red-tick": (REVIEWED + ("ready", "checks"), {"merge": "checks"}, "red-optional"),
+    "old-red-accept": (REVIEWED + ("ready", "checks", "accept"), None, "red-optional"),
+    "red-accept": (REVIEWED + ("ready", "checks", "accept"), None, "red-optional"),
+    "running-auto": (REVIEWED + ("ready",), {"merge": "auto"}, "running-optional"),
+    "old-edit": (REVIEWED + ("pr-by-hand", "ready-body", "rerun-passes", "checks"), {"merge": "auto"}, "edit"),
+    "edit": (REVIEWED + ("pr-by-hand", "ready-body", "rerun-passes", "checks"), {"merge": "auto"}, "edit"),
+})
+MERGE_GUARD = ("old-red-auto", "red-auto", "old-red-tick", "red-tick", "old-red-accept", "red-accept", "running-auto", "old-edit", "edit")
 
 
 @unittest.skipIf(NEEDS, f"the flow check needs {', '.join(NEEDS)}")
@@ -857,6 +921,10 @@ class FlowCheck(unittest.TestCase):
                 cls.before_a1 = "def unpublished(" not in f.read()
             runs += [(name, main if name.startswith("old-") else ROOT) for name in SAFE_PUSH
                      if cls.before_a1 or not name.startswith("old-")]
+            # A3's cases on this tree, and each failure on main while main is from before it
+            cls.before_a3 = not os.path.exists(os.path.join(main, "mods", "tasks", "bin", "herdr_task", "merge_guard.py"))
+            runs += [(name, main if name.startswith("old-") else ROOT) for name in MERGE_GUARD
+                     if cls.before_a3 or not name.startswith("old-")]
 
         both = [threading.Thread(target=one, args=x) for x in runs]
         for t in both:
@@ -1189,6 +1257,58 @@ class FlowCheck(unittest.TestCase):
     def row_of(self, run, name):
         [t] = [t for t in self.at(run, name)["tasks"] if t.get("name") == TITLE]
         return t
+
+    # ---- A3: one merge guard (CASES: MERGE_GUARD) -----------------------------------------------------------------
+
+    def sub(self, run, name):
+        return next(t for t in self.at(run, name)["tasks"] if t.get("name") == TITLE).get("sub")
+
+    @unittest.skipIf(REAL_CORE, "the A3 cases run on the fakes only")
+    def test_a_red_optional_check_holds_every_merge(self):
+        """#327: the base requires `check` only, and an optional `lint` already failed at the pull request's head. Main
+        merged it anyway, by itself at ready (Merge on its own), at the tick (Merge once checks pass), and at Accept
+        even while its card said lint went back to its agent; main went red. This branch merges it on none of these
+        paths: each says "Checks failing: lint." and it goes back to its agent, its pull request still open."""
+        if self.before_a3:
+            self.assertIn("Merged; done.", self.ran("old-red-auto", "ready")["out"])
+            self.assertTrue(self.at("old-red-auto", "ready")["merged"])
+            self.assertEqual((self.state("old-red-tick", "checks"), self.at("old-red-tick", "checks")["merged"]), ("done", True))
+            self.assertEqual(self.sub("old-red-accept", "checks"), "“lint” failed · back to its agent to fix")
+            self.assertIn("pull request #1 merged; done.", self.ran("old-red-accept", "accept")["out"])
+        auto = self.ran("red-auto", "ready", 1)
+        self.assertIn("is ready, but: merging it failed: Checks failing: lint.", auto["out"])
+        self.assertEqual(self.sub("red-tick", "checks"), "“lint” failed · back to its agent to fix")
+        accept = self.ran("red-accept", "accept", 1)
+        self.assertIn("Checks failing: lint. Its agent (", accept["err"])
+        for run, step in (("red-auto", "ready"), ("red-tick", "checks"), ("red-accept", "accept")):
+            e = self.at(run, step)
+            self.assertEqual(([(p["number"], p["state"]) for p in e["github"]], e["merged"], self.state(run, step)),
+                             ([(1, "OPEN")], False, "working"), run)
+
+    @unittest.skipIf(REAL_CORE, "the A3 cases run on the fakes only")
+    def test_a_running_optional_check_follows_the_setting(self):
+        """#327 keeps #1221's rule for a check that runs and was never red: Merge on its own merges without it."""
+        e = self.ran("running-auto", "ready")
+        self.assertIn("Merged; done.", e["out"])
+        self.assertEqual(([(p["number"], p["state"]) for p in e["github"]], e["merged"]), ([(1, "MERGED")], True))
+
+    @unittest.skipIf(REAL_CORE, "the A3 cases run on the fakes only")
+    def test_a_check_the_description_edit_restarts_is_a_wait(self):
+        """Finding e84d70ba69: the repo's required fork-check runs on `edited`; its last run at the head failed, and
+        ready --pr-body edits the description, so GitHub runs it again. Main read the old red run in the same ready:
+        "merging it failed: Checks failing: fork-check.", back to its agent, and it stayed there once the new run
+        passed. This branch waits on it as running, and merges once GitHub lists the new run green."""
+        if self.before_a3:
+            old = self.ran("old-edit", "ready-body", 1)
+            self.assertIn("merging it failed: Checks failing: fork-check.", old["out"])
+            self.assertEqual((self.state("old-edit", "checks"), self.at("old-edit", "checks")["merged"]), ("working", False))
+        e = self.ran("edit", "ready-body")
+        self.assertIn("Merging it waits: Checks are still running.", e["out"])
+        self.assertEqual(([(p["state"], p["body"]) for p in e["github"]], self.state("edit", "ready-body")),
+                         ([("OPEN", "The login page says fixed.")], "working"))
+        self.assertEqual(e["sends"], [], "nothing goes back to its agent")
+        done = self.ran("edit", "checks")
+        self.assertEqual((self.state("edit", "checks"), done["merged"]), ("done", True))
 
     def test_branch_equals_main(self):
         branch, main = flatten(self.runs["branch"]), flatten(self.runs["main"])
