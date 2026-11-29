@@ -165,6 +165,12 @@ def pr_merge(t, head, method="--squash", v=None, s=None, call=None, accept=False
     why = hold(t, head, v)
     if why:
         return False, why, True
+    from .issue_link import merge_hold, required
+    # dmalis/shepherdr#298: its description names its issues on GitHub, read now; where the repo requires one (its
+    # setting read here, at every merge: s comes with each of them), it names at least one
+    why = merge_hold(t, call or github.gh, s is not None and required(s, t))
+    if why:
+        return False, why, True
     pr = t["pr"]
     ok, _, err = (call or github.gh)("pr", "merge", str(pr["number"]), "--repo", pr["repo"], method, "--match-head-commit", head or "")
     return ok, err, False

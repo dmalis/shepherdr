@@ -94,9 +94,9 @@ so the cost of a patch is how often a release breaks it. Build for that.
 
 - The pull request links the issue with `Part of #n` (never `Closes`) and adds its `fork/patches/<n>.json`, CI's
   `check` passed, and the reviewer had no must-fix finding left. A slice of a bigger issue names it in its patch
-  file as `"umbrella": <n>`, and its pull request says `Part of #<umbrella>` too. `herdr-task ready` writes its own
-  description: give it the line with `--pr-body`, or add it after with `gh pr edit <pr> -R dmalis/shepherdr
-  --body-file <file>`. The fork check fails a pull request that changes a patch file without the line, and names
+  file as `"umbrella": <n>`, and its pull request says `Part of #<umbrella>` too. `herdr-task ready` writes the
+  line itself for each issue the task names (its brief's `Issues: #n` line, or `ready --issue <n>`, which replaces
+  it), also into a `--pr-body` or a description written by hand. The fork check fails a pull request that changes a patch file without the line, and names
   the line to add.
 - UI work: its proof has the 390px and desktop screenshots, light and dark, and its summary names the UI skills used.
 - **Only a real device can confirm it** (iOS home-screen behaviour, a real keyboard, push on a device, haptics:

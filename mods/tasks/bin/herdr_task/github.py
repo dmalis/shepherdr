@@ -10,7 +10,7 @@ import time
 from .base import Fail, GH, git, hc_json, now, run, STORE
 from .agents import agent_running, detail, fit, live_agents, live_helpers, mid_turn_agents, status_word
 from .after_accept import start as after_accept
-from . import rebased_push
+from . import issue_link, rebased_push
 from . import ghbudget
 
 
@@ -381,6 +381,7 @@ def pr_open(s, task, repo, summary=None):
             pr_describe(s, task, summary)
             if summary:
                 pr_note(task, pr.get("repo") or repo, summary)
+            issue_link.ensure(task, repo, gh)  # dmalis/shepherdr#298: its Part of #n lines, read back (else ready fails)
             return pr
         if ok and pr.get("taken"):
             # --pr (#1155): the pull request it took is closed: said, never a new one of its own instead.
@@ -394,6 +395,7 @@ def pr_open(s, task, repo, summary=None):
         pr_describe(s, task, summary)
         if summary:
             pr_note(task, repo, summary)
+        issue_link.ensure(task, repo, gh)  # dmalis/shepherdr#298
         return task["pr"]
     # SHEP-59: never a second pull request for a branch that already had one merged (one at its tip
     # is done before this: already_merged()); commits made since go on a new branch.
@@ -405,7 +407,7 @@ def pr_open(s, task, repo, summary=None):
         raise Fail(f"This task's base is a commit ({task['base'][:9]}), not a branch: its folder was on a detached commit "
                    f"when it started. Give it a branch to merge into (herdr-task edit <task> --base <branch>), then ready again.")
     ok, out, err = gh("pr", "create", "--repo", repo, "--head", br, "--base", task.get("base") or "main",
-                      "--title", pr_title(s, task), "--body", pr_body(s, task, summary),
+                      "--title", pr_title(s, task), "--body", pr_body(s, task, summary, repo),
                       *(["--draft"] if task.get("pr_draft") else []))
     task.pop("pr_title_new", None)
     task.pop("pr_body_new", None)
@@ -413,6 +415,7 @@ def pr_open(s, task, repo, summary=None):
         raise Fail(f"Couldn't open a pull request: {err}")
     url = out.split()[-1]
     task["pr"] = {"number": int(url.rstrip("/").split("/")[-1]), "url": url, "repo": repo}
+    issue_link.ensure(task, repo, gh)  # dmalis/shepherdr#298: pr_body() wrote them; read back from GitHub
     if summary and summary.strip():
         task["pr_note"] = {"number": task["pr"]["number"], "said": summary.strip()}  # its body says it already
     return task["pr"]
@@ -494,7 +497,8 @@ def pr_describe(s, task, summary=None):
         raise Unsaid(f"Couldn't add the {what} to pull request #{n} ({why}): its work is pushed, but it isn't "
                      f"Ready until its description says {unsaid_says(task)}; {again_words(err)}")
     if task.pop("pr_body_new", None) and task.get("pr_body"):
-        ok, _, err = gh("pr", "edit", n, "--repo", repo, "--body", pr_body(s, task, summary))   # #548: with its no-review line
+        # #548: with its no-review line; dmalis/shepherdr#298: as written, its Part of #n lines on top
+        ok, _, err = gh("pr", "edit", n, "--repo", repo, "--body", pr_body(s, task, summary, repo))
         if ok:
             edited(task)
         elif held:
@@ -510,7 +514,7 @@ def pr_describe(s, task, summary=None):
         return
     # one Herdr wrote gets this ready's; its agent's own, a person's (an adopted one) or another branch's is left as it is
     own = not (pr.get("branch") or task.get("pr_body"))
-    new = described(s, task, body, pr_body(s, task, summary)) if own else None
+    new = described(s, task, body, pr_body(s, task, summary, repo)) if own else None  # dmalis/shepherdr#298: its issues
     lines = [x for x in (note(task), review_decide.note(task)) if x]
     line = next((x for x in lines if x not in (new if new is not None else body or "")), None)
     if line:
@@ -555,15 +559,17 @@ def fit_title(title):
     return fit(title, PR_TITLE_MAX)
 
 
-def pr_body(s, task, summary=None):
+def pr_body(s, task, summary=None, repo=None):
     """Short: what ready said (summary), the details and its proof's title (SHEP-322: no task key; its marks find it). Never the
     brief: that stays with the task in Shepherdr. Between its marks (#1208), so a later ready keeps what was added around
     it. Its agent's own (--pr-body, #1087) instead, as written, when given."""
     from .review_without import with_note   # dmalis/shepherdr#548: no review ran, said plainly
     from . import review_decide   # dmalis/shepherdr#558: a must-fix moved to a follow-up, named
+    issues = issue_link.issues_of(task, repo or (task.get("pr") or {}).get("repo"))  # dmalis/shepherdr#298
     if task.get("pr_body"):
-        return review_decide.with_note(with_note(task["pr_body"], task, bullet=False), task, bullet=False)
-    lines = [MARK_START]
+        return issue_link.with_part_of(review_decide.with_note(with_note(task["pr_body"], task, bullet=False), task,
+                                                               bullet=False), issues)
+    lines = [MARK_START, *issue_link.lines_for("", issues), *([""] if issues else [])]
     if summary and summary.strip():
         lines += ["## Summary", "", summary.strip()]
     details = review_decide.with_note(with_note(task.get("details"), task), task)
@@ -1414,6 +1420,18 @@ def finish(s, task, even_if_busy=False, quiet=False):
         note_merged(s, task)  # dmalis/shepherdr#48: what comes after it on its branch is work after the merge
         record(s, task, force=True)  # ... said (offered, or Already on main) before its branch can go
         later = unsaved(s, task)  # ... kept: its branch is all that holds it (tidy_done looks again)
+    elif task.get("closed_unmerged") and task.get("branch"):
+        # dmalis/shepherdr#326: closed unmerged, a commit only its branch holds (made after its last push) keeps the
+        # worktree and branch (tidy_done looks again, and keeps them while that commit is newer than its own)
+        # (final check) and its worktree mid rebase or merge, or at a commit only its HEAD holds: kept, and Accept says why
+        from .keep_work import head_only_here, only_here
+        n = only_here(s.loc["folder"], task["branch"], task.get("base") or "main")
+        wt = task.get("worktree")
+        why = (f"its branch has {n} commit{'s' if n != 1 else ''} not pushed or merged" if n else
+               head_only_here(wt) if wt and os.path.isdir(wt) else "")
+        if why:
+            task["kept_why"] = why
+        later = bool(why)
     # The space's "When a task is accepted" command, in the background (after_accept.py): never waited on.
     # quiet: a schedule's run that ended with nothing to review (ready --nothing / --told): nothing was accepted.
     if not quiet:
@@ -1436,8 +1454,12 @@ def remove_worktree(s, task):
             return False
         reg = registered_worktree(main, wt)
         if reg:
-            ok, out, _ = git(wt, "status", "--porcelain", "--untracked-files=no")
+            # dmalis/shepherdr#326: new files not committed are work too (a notes file): kept, the leftovers check says so
+            ok, out, _ = git(wt, "status", "--porcelain", "--untracked-files=normal")  # whatever showUntrackedFiles says
             if not ok or out:
+                return False
+            from .keep_work import head_only_here
+            if head_only_here(wt):  # ... and a commit only its HEAD holds, or a rebase or merge under way (final check)
                 return False
         elif not (task.get("worktree_removing") or removal_leftover(wt)):
             return False  # a folder git doesn't list, not one of our own removals: never ours to delete

@@ -28,7 +28,7 @@ from .archive import archive_pass
 from . import task_tmp
 from . import after_merge
 from . import checkwait
-from . import cutoff, merge_guard, ready_again, wait_record
+from . import cutoff, issue_link, merge_guard, ready_again, wait_record
 from .browsers import browser_pass
 from .output import progress_clock, say
 from .commands import back_to_work, begin, merge_failed, merge_now, merge_waits, MERGE_FAILED, restack, workers
@@ -130,8 +130,9 @@ def queue_pass(s, t, v, report):
             t["requeued"], t["merge_queued"] = head, now()
             report.setdefault("requeued", []).append(s.ref(t))
             return
-        if merge_guard.checks_wait(err):
-            # dmalis/shepherdr#411: the guard held it only while its checks run: it merges by itself once they pass
+        if merge_guard.checks_wait(err) or issue_link.waits(err):
+            # dmalis/shepherdr#411: the guard held it only while its checks run (or, #298, its issue lines are missing on
+            # GitHub): it merges by itself once they pass, its Accept kept
             t["auto_merge"] = t.get("auto_merge") or "checks"
             return
         why += f"; queuing it again failed: {err}"
@@ -572,6 +573,11 @@ def tick_turn(s, report):
         if t.get("base_moved") or t.get("heads_up"):
             try:
                 heads_up(s, t, report)
+            except Exception as e:  # never stops the tick
+                report.setdefault("github_error", []).append(f"{s.ref(t)}: {e}")
+        if t.get("dequeue_owed"):
+            try:
+                issue_link.owed_dequeue(s, t, report)  # dmalis/shepherdr#298: a failed ready's queue entry, out once GitHub answers
             except Exception as e:  # never stops the tick
                 report.setdefault("github_error", []).append(f"{s.ref(t)}: {e}")
         if t.get("worktree") and t["state"] in ("running", "ready"):

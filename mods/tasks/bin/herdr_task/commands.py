@@ -10,7 +10,7 @@ import subprocess
 import sys
 import time
 
-from . import after_merge, brief_rounds, cutoff, ghbudget, merge_guard, proof_hold, review_rebase, sandbox, stack, triage_fix, urgent
+from . import after_merge, brief_rounds, cutoff, ghbudget, issue_link, merge_guard, proof_hold, review_rebase, sandbox, stack, triage_fix, urgent
 from .base import Fail, git, guard, now, own_core_check, run, STORE, stop_note, VERSION
 from .settings import (
     agent_argv, agent_key, bare, check_automatic_agent, merge_policy, review_limits, set_opts, set_task, settings_block, settings_for, space_base,
@@ -851,7 +851,9 @@ def cmd_ready(args):
             number = getattr(args, "pr", None)
             if number is not None:
                 merged_pr = take_pr(s, t, number, ready=True)
+            words_before = {k: t[k] for k in ("pr_title", "pr_title_new", "pr_body", "pr_body_new", "pr_draft") if k in t}
             pr_words(t, args)
+            undo_issues = issue_link.take(t, getattr(args, "issue", None))  # dmalis/shepherdr#298: the issues its pull request names
             own_work(s, t)
             # SHEP-320: other tasks run in parallel and may have merged meanwhile: a branch that conflicts with its
             # base's newest is refused here, with what collided, rather than at its merge. Behind but clean passes.
@@ -864,8 +866,16 @@ def cmd_ready(args):
             held = None if collides or unmoved or merged_pr or not t.get("start") or in_base(s, t) or not github(s) \
                 else unpublished(s, t)
             holds = unpublished_words(s, t, held) if held else None
+            # feedback a76d11cd87: a repo that requires it refuses a pull request naming no issue, before anything is pushed
+            unlinked = None if collides or unmoved or holds or merged_pr or (t.get("start") and in_base(s, t)) else \
+                issue_link.refusal(s, t, github(s), shlex.quote(s.loc["folder"]), gh)
+            if unlinked:
+                # A4 round 5: refused for naming no issue, it keeps the description it had (which may be what named it)
+                for k in ("pr_title", "pr_title_new", "pr_body", "pr_body_new", "pr_draft"):
+                    t.pop(k, None)
+                t.update(words_before)
         else:
-            collides = unmoved = holds = None
+            collides = unmoved = holds = unlinked = undo_issues = None
             if getattr(args, "pr", None):
                 if not wt:
                     raise Fail("--pr is for tasks in a worktree; this one works in the folder itself.")
@@ -877,16 +887,20 @@ def cmd_ready(args):
         # what came after is offered as a follow-up
         after = after_merge.merged_before(s, t) if wt and os.path.isdir(wt) and t.get("start") and not merged_pr else None
         if after is not None:
+            if undo_issues:
+                undo_issues()
             s.save()
             raise Fail(after_merge.ready_words(s, t, after))
         from . import review_records  # dmalis/shepherdr#4: its reviewer's own verdict on the final commit
-        refused = unmoved or collides or holds or (review_records.refusal(s, t, wt, review_refusal, carried_over)
+        refused = unmoved or collides or holds or unlinked or (review_records.refusal(s, t, wt, review_refusal, carried_over)
                                           if review_records.on(t) else review_refusal(s, t, wt))
         # dmalis/shepherdr#388: its worktree gone with work of its own: kept as it is, as when refused (below: merged
         # already, else said that the worktree is gone), never its attention, fix asked for and progress cleared
         gone_tree = bool(wt) and not os.path.isdir(wt) and not (t.get("start") and in_base(s, t))
         if refused or gone_tree:
             # Kept (the task's line says why it waits); refused after the store is saved.
+            if undo_issues:
+                undo_issues()  # A4 round 2: a refused ready's --issue is not kept
             s.dirty = True
         else:
             if said:
@@ -1581,6 +1595,15 @@ def back_to_work(s, t, why, said=WORKING_AGAIN, auto=False):
 READY_BUT = "is ready, but:"  # finalize() couldn't push or open its pull request
 
 
+def link_failed(s, t):
+    """dmalis/shepherdr#298: ready couldn't make GitHub show its Part of #n lines (issue_link.Unlinked): never Ready, and
+    nothing of Herdr's merges or queues it (an Accept's or a push's queue entry isn't carried on); its agent runs ready
+    again. Its push, pull request and issues are kept (Unlinked saves the list), so the merge guard knows them."""
+    back_to_work(s, t, "its pull request doesn't name its issue on GitHub yet", "Fixing: its issue link")
+    for k in ("auto_merge", "merge_queued", "dequeued"):
+        t.pop(k, None)
+
+
 def finalize(s, t):
     """Ready: on GitHub its pull request opens; then the merge policy in Settings decides who
     merges: auto (now), checks (once its checks pass) or ask (the person). Returns what to say."""
@@ -1604,8 +1627,15 @@ def finalize(s, t):
             # dmalis/shepherdr#260: nothing pushed, and never Ready for it (cmd_ready refuses it first, as a rule); #548: a
             # pull request handed in without review that doesn't say so yet is never Ready (nor Accepted) either
             raise
+        except issue_link.Unlinked:
+            link_failed(s, t)
+            raise
         except Fail as e:
             failed = str(e)
+            if ghbudget.limited(failed) and (t.get("pr") or {}).get("number") and issue_link.issues_of(t, repo):
+                # dmalis/shepherdr#298: never Ready on the limit's word while its issue lines aren't known to be on GitHub
+                link_failed(s, t)
+                raise issue_link.unlinked(t, repo, failed)
             if ghbudget.limited(failed) and (t.get("pr") or {}).get("number") and not unsaid_says(t):
                 # dmalis/shepherdr#201: pushed, its pull request already open, only GitHub's request limit kept Herdr from
                 # looking: Ready as usual, and the tick reads it and merges it once the limit resets
@@ -1778,7 +1808,7 @@ def cmd_state(args, state):
             if t["state"] == "done" and t.get("merged"):
                 t["kept_open"] = True
                 t["was_merged"] = True  # SHEP-423: its merge stays a fact (done again: merged, not "not merged")
-            for k in ("reviews", "review", "auto_merge", "merged", "nothing_to_merge", "accepted_at", "merge_asked", "merge_queued", "closed_unmerged",
+            for k in ("reviews", "review", "auto_merge", "merged", "nothing_to_merge", "accepted_at", "merge_asked", "merge_queued", "closed_unmerged", "kept_why",
                       "quiet", "told", "told_sent", "waits_why", "closed_alone", "left_files"):
                 t.pop(k, None)
         if state == "done" and (t.get("was_merged") or (t.get("worktree") and (merged_here(s, t) or landed(s, t)))):
@@ -1982,7 +2012,11 @@ def remove_deleted_worktree(s, t):
                 o is not t and branch in (o.get("branch"), o.get("base")) for o in s.data["tasks"]
                 if o.get("state") != "done"):
         return f"Its worktree {wt} and branch were kept."
-    if not git(folder, "worktree", "remove", wt)[0]:
+    from .keep_work import changed, head_only_here, kept_words, only_here  # dmalis/shepherdr#326: never work that exists only here
+    unsaved = only_here(folder, branch, t.get("base") or "main")
+    if unsaved:
+        return kept_words(wt, branch, unsaved)
+    if changed(wt) or head_only_here(wt) or not git(folder, "worktree", "remove", wt)[0]:
         return f"Its worktree {wt} and branch were kept. Check for local changes or files there."
     if not git(folder, "branch", "-D", "--", branch)[0]:
         return f"Its branch {branch} was kept."
@@ -2285,7 +2319,7 @@ def cmd_reply(args):
             s.dirty = True
         elif was == "done":
             # as reopen: Working again (not merged: closed without it, or nothing to merge)
-            for k in ("reviews", "review", "auto_merge", "merged", "nothing_to_merge", "accepted_at", "merge_asked", "merge_queued", "closed_unmerged",
+            for k in ("reviews", "review", "auto_merge", "merged", "nothing_to_merge", "accepted_at", "merge_asked", "merge_queued", "closed_unmerged", "kept_why",
                       "quiet", "told", "told_sent", "waits_why", "closed_alone", "left_files", "attention"):
                 t.pop(k, None)
             t["state"], t["reopened_at"] = "running", now()
@@ -2310,7 +2344,8 @@ def merge_waits(err):
     from .triage_fix import ASKS, PAUSED
     from .review_risk import HELD  # dmalis/shepherdr#266: parked for the person's Accept, never its agent's to fix
     return err in (IN_QUEUE, CHECKS_RUNNING, WAITS_APPROVAL, GITHUB_CATCHING_UP, PAUSED, ASKS, HELD) or str(err).startswith("Couldn't reach") \
-        or ghbudget.limited(err)  # dmalis/shepherdr#201: GitHub's request limit: it merges once it resets
+        or ghbudget.limited(err) \
+        or issue_link.waits(err)  # dmalis/shepherdr#201: GitHub's request limit; #298: its issue lines (it merges once there)
 
 
 def note_merge_failed(t, why):
@@ -2466,7 +2501,8 @@ def _merge_now(s, t, accept=False):
             gh("pr", "ready", n, "--repo", repo)
         # dmalis/shepherdr#411: the one merge guard, at the exact commit it merges (Triage's holds, #235; a check known
         # red there, #327)
-        ok, err, held = merge_guard.pr_merge(t, pinned(t, v), method, v, call=gh, accept=accept)
+        # dmalis/shepherdr#298 (final check): s, so the guard reads tasks.issue_required now (v is given: nothing reread)
+        ok, err, held = merge_guard.pr_merge(t, pinned(t, v), method, v, s, call=gh, accept=accept)
         if held:
             return err
         # Merged, or only queued (or set to merge by itself)? Asked again; a one-off GitHub error can
@@ -2658,6 +2694,9 @@ def cmd_accept(args):
             elif error in (CHECKS_RUNNING, WAITS_APPROVAL, GITHUB_CATCHING_UP):
                 # Accepted: it merges by itself once they pass, or once it's approved (Merging).
                 t["auto_merge"], how, error = "checks", "approval" if error == WAITS_APPROVAL else "checks", None
+            elif issue_link.waits(error):
+                # dmalis/shepherdr#298: accepted; it merges once GitHub shows its issue lines (its agent's ready adds them)
+                t["auto_merge"], how, error = "checks", "link", None
             elif error == triage_fix.PAUSED:
                 # dmalis/shepherdr#235: accepted while Triage is paused: it merges on Resume if its checks still pass
                 t["auto_merge"], how, error = "checks", "paused", None
@@ -2693,10 +2732,14 @@ def cmd_accept(args):
     text = {"done": f"{s.name(t)} accepted: done.",
             "merged": f"{s.name(t)} accepted: merged into {t.get('base') or 'main'}; done.",
             "github": f"{s.name(t)} accepted: pull request #{(t.get('pr') or {}).get('number')} " +
-                      ("was closed on GitHub, so nothing merged; done." if t.get("closed_unmerged") else "merged; done."),
+                      ("was closed on GitHub, so nothing merged; done." if t.get("closed_unmerged") else "merged; done.") +
+                      (f" Its worktree {t.get('worktree')} and branch were kept: {t['kept_why']}." if t.get("closed_unmerged")
+                       and t.get("kept_why") else ""),  # dmalis/shepherdr#326 (final check)
             "checks": f"{s.name(t)} accepted: it merges once its checks pass.",
             "paused": f"{s.name(t)} accepted: Triage is paused for this repo, so it merges once Triage resumes and its checks pass.",
             "approval": f"{s.name(t)} accepted: it merges once it's approved.",
+            "link": f"{s.name(t)} accepted: it merges once its pull request names its issue on GitHub (Part of #n; "
+                    "its agent's ready adds it).",
             "limit": f"{s.name(t)} accepted: {(t.get('pr') or {}).get('wait')}, by itself.",
             "queue": f"{s.name(t)} accepted: pull request #{(t.get('pr') or {}).get('number')} is in GitHub's merge queue; done once GitHub merges it.",
             "agent": f"{s.name(t)} accepted: merge asked of {sent}" + (" (a new agent)" if started else "")}[how]

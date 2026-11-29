@@ -7820,6 +7820,66 @@ class TaskFlow(unittest.TestCase):
         self.assertEqual(self.git(self.main, "branch", "--list", "task/1").strip("* "), "+ task/1")
         self.store.data["tasks"].append(task)
         os.remove(path)
+        # dmalis/shepherdr#326: its commit is on its remote, so the branch holds nothing only it has
+        remote = os.path.join(self.root, "remote.git")
+        self.git(self.root, "init", "-q", "--bare", remote)
+        self.git(self.main, "remote", "add", "origin", remote)
+        self.git(wt, "push", "-q", "origin", "task/1")
+        self.commands.cmd_rm(self.args())
+        self.assertFalse(os.path.exists(wt))
+        self.assertEqual(self.git(self.main, "branch", "--list", "task/1"), "")
+
+    def test_delete_keeps_a_branch_with_commits_not_pushed_or_merged(self):
+        """dmalis/shepherdr#326: Delete says "Its branch and files are left alone"; 3.2.22's cleanup deleted a clean
+        worktree's branch with commits nowhere else (git branch -D). Kept, with why; pushed or merged, it goes."""
+        wt = self.task["worktree"]
+        tip = self.commit(wt, "work only this branch has", "tracked.txt")
+        self.commands.cmd_rm(self.args())
+        self.assertTrue(os.path.isdir(wt))
+        self.assertEqual(self.git(self.main, "rev-parse", "task/1"), tip)
+        self.assertIn("1 commit not pushed or merged", self.said[-1])
+        # merged into its base: nothing only it has, so it goes
+        self.store.data["tasks"].append(self.task)
+        self.git(self.main, "merge", "-q", "--ff-only", "task/1")
+        self.commands.cmd_rm(self.args())
+        self.assertFalse(os.path.exists(wt))
+        self.assertEqual(self.git(self.main, "branch", "--list", "task/1"), "")
+
+    def test_delete_keeps_new_files_the_repo_s_status_hides(self):
+        """A4 review: with status.showUntrackedFiles=no, git status hid a new file and git worktree remove deleted it."""
+        wt = self.task["worktree"]
+        self.git(self.main, "config", "status.showUntrackedFiles", "no")
+        notes = os.path.join(wt, "notes.md")
+        with open(notes, "w") as f:
+            f.write("only here")
+        self.commands.cmd_rm(self.args())
+        self.assertTrue(os.path.isfile(notes))
+        self.assertIn("Check for local changes or files there", self.said[-1])
+
+    def test_delete_asks_the_remote_not_a_ref_left_from_a_deleted_base(self):
+        """A4 review: a stacked task's base was deleted on its remote; the remote-tracking ref left behind held its
+        commit, so Delete took the branch, and that ref was then the only one keeping it. And a task started on a
+        detached commit, untouched, was kept as if it had a commit of its own."""
+        wt = self.task["worktree"]
+        remote = os.path.join(self.root, "remote.git")
+        self.git(self.root, "init", "-q", "--bare", remote)
+        self.git(self.main, "remote", "add", "origin", remote)
+        self.task["base"] = "feature"
+        tip = self.commit(wt, "the base's work, then this task's", "tracked.txt")
+        self.git(self.main, "update-ref", "refs/remotes/origin/feature", tip)  # a fetch from before it was deleted there
+        self.commands.cmd_rm(self.args())
+        self.assertTrue(os.path.isdir(wt))
+        self.assertEqual(self.git(self.main, "rev-parse", "task/1"), tip)
+        # Final check: started on a detached commit (its base a sha) no branch holds: that sha is no ref, so it's kept
+        self.store.data["tasks"].append(self.task)
+        self.task["base"] = tip
+        self.commands.cmd_rm(self.args())
+        self.assertTrue(os.path.isdir(wt))
+        self.assertEqual(self.git(self.main, "for-each-ref", "--contains", tip, "--format=%(refname)", "refs/heads"),
+                         "refs/heads/task/1")
+        # another branch holds it: nothing only this one has, so it goes
+        self.store.data["tasks"].append(self.task)
+        self.git(self.main, "branch", "keep", tip)
         self.commands.cmd_rm(self.args())
         self.assertFalse(os.path.exists(wt))
         self.assertEqual(self.git(self.main, "branch", "--list", "task/1"), "")
@@ -11495,7 +11555,11 @@ class WorktreeRemovalStopsItsServers(unittest.TestCase):
         g = lambda *a, cwd=self.main: subprocess.run(["git", "-C", cwd, "-c", "user.name=T", "-c", "user.email=t@example.com", *a],
                                                      check=True, capture_output=True)  # noqa: E731
         g("init", "-q", "-b", "main", cwd=self.main)
-        g("commit", "-q", "--allow-empty", "-m", "start")
+        # a dev server's output is ignored, as a project ignores it (dmalis/shepherdr#326: new files not ignored keep it)
+        with open(os.path.join(self.main, ".gitignore"), "w") as f:
+            f.write(".next/\n")
+        g("add", ".gitignore")
+        g("commit", "-q", "-m", "start")
         self.wt = os.path.join(self.tmp, "wts", "app", "task-1")
         g("worktree", "add", "-q", "-b", "task/1", self.wt)
 
@@ -11542,6 +11606,27 @@ class WorktreeRemovalStopsItsServers(unittest.TestCase):
         self.assertTrue(self.github.removal_leftover(self.wt))
         self.assertTrue(self.github.remove_worktree(self.s, self.task))
         self.assertFalse(os.path.exists(self.wt))
+
+    def test_a_new_file_not_committed_keeps_it(self):
+        """dmalis/shepherdr#326: a Done task's cleanup kept tracked changes but force-removed new files (a notes file)."""
+        notes = os.path.join(self.wt, "notes.md")
+        with open(notes, "w") as f:
+            f.write("only here\n")
+        self.assertFalse(self.github.remove_worktree(self.s, self.task))
+        self.assertTrue(os.path.isfile(notes))
+        self.assertIn("task/1", subprocess.run(["git", "-C", self.main, "branch"], capture_output=True, text=True).stdout)
+        os.remove(notes)
+        self.assertTrue(self.github.remove_worktree(self.s, self.task))
+        self.assertFalse(os.path.exists(self.wt))
+
+    def test_a_new_file_the_repo_s_status_hides_keeps_it_too(self):
+        """A4 review: status.showUntrackedFiles=no hid it from a plain git status."""
+        subprocess.run(["git", "-C", self.main, "config", "status.showUntrackedFiles", "no"], check=True)
+        notes = os.path.join(self.wt, "notes.md")
+        with open(notes, "w") as f:
+            f.write("only here\n")
+        self.assertFalse(self.github.remove_worktree(self.s, self.task))
+        self.assertTrue(os.path.isfile(notes))
 
     def test_a_folder_git_never_listed_is_not_ours(self):
         other = os.path.join(self.tmp, "wts", "app", "someone-elses")
