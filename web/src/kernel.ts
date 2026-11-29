@@ -22,6 +22,7 @@ import { HttpError, wakeAll } from './uploads.ts'
 import { SHOW_AFTER } from './pending.ts'
 import { dismiss, toast, type ToastOpts } from './toasts.ts'
 import { widthUpTo } from './prefs.ts'
+import { markPast } from './past.ts'
 
 /* ---------- the places plugins fill ---------- */
 
@@ -727,7 +728,9 @@ export function connect() {
   ws = sock
   tried = Date.now()
   opening = setTimeout(() => drop(sock), OPEN_WITHIN)
+  // fork #596: a link given up and replaced may still call back: only the current one moves the state and its timers
   sock.onopen = () => {
+    if (sock !== ws) return
     clearTimeout(opening!)
     heard = Date.now()
     const back = downSince !== null
@@ -748,6 +751,7 @@ export function connect() {
     }
   }
   sock.onmessage = (ev) => {
+    if (sock !== ws) return
     heard = Date.now()
     if (pinging) clearTimeout(pinging)
     pinging = null
@@ -830,6 +834,11 @@ function shown(was: Chat | undefined, chat: Chat): Chat {
   if (!chat.fresh || !was?.messages.length || (was.fresh && !kept.has(was))) return chat
   const next = { ...chat, messages: was.messages, top: was.top, earlier: was.earlier }
   kept.add(next)
+  // its open asks belong to a conversation no agent goes on with: history, never answered from here (past.ts)
+  for (const m of was.messages) {
+    if (m.question && m.question.sent === undefined && !m.question.closed) markPast(m.question)
+    if (m.secret && !m.secret.saved) markPast(m.secret)
+  }
   return next
 }
 

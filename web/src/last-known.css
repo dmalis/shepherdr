@@ -12,4 +12,9 @@
 .card.past .pastc{margin:0;padding:0 0 0 20px;color:var(--sub)}
 .card.past .pastc>li{overflow-wrap:anywhere}
 .card.past .pastp{margin:0;color:var(--sub);white-space:pre-wrap;overflow-wrap:anywhere}
-.card.past .qt{overflow-wrap:anywhere}
+.card.past .qt{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.card.past .pastscr{max-height:12lh;overflow:auto}
+.card.past .pastd{display:block;color:var(--muted);font-size:12px;line-height:16px}
+
+/* words only a screen reader hears: a count said as last known */
+.past-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}

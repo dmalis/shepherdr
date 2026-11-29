@@ -7,7 +7,9 @@ import { dictatedInto, TEXT_IN_CALL, useDictating } from '@client/dictate.tsx'
 import { attr } from '@client/attr.ts'
 import { boxPart, focusBox, focusChat } from '@client/commands.ts'
 import { act, attempt, definePlugin, getDraft, getState, has, notice, openTask, registry, retryNow, setDraft, setUI, tryAct, useChat, useChatLastKnown, useDraft, useSnap, useStore, useUI, type MenuRow, type Thread } from '@client/kernel.ts'
+import { isPast } from '@client/past.ts'
 import { StillWork } from './last-known.tsx'
+import { LAST_KNOWN } from '@client/states.ts'
 import { endComposition, isEcho, type Sent } from './echo.ts'
 import { outCid, partsOf, placeOutgoing, placesOf, keyOf, readNow, showsAs, type Outgoing } from '@client/outbox.ts'
 import { confirm, openMenu } from '@client/overlay.tsx'
@@ -933,9 +935,9 @@ function Messages({ thread }: { thread: Thread }) {
       if (from && from !== lastRef) out.push(<TaskRef key={`r:${k}`} id={from} title={m.question.by!.title ?? m.question.by!.ref} t={taskOf(snap, from)} />)
       if (from) lastRef = from
       const place = (from && taskOf(snap, from)?.place) || thread.place
-      if (!past && m.question.title && !m.question.login && !m.question.trust && !m.question.command && !m.question.plan && !m.question.parts?.length && m.question.sent === undefined && !m.question.closed) out.push(<div key={`q:${k}`} className={cx('b', gap && 'gap')}>{m.question.title}</div>)
+      if (!past && !isPast(m.question) && m.question.title && !m.question.login && !m.question.trust && !m.question.command && !m.question.plan && !m.question.parts?.length && m.question.sent === undefined && !m.question.closed) out.push(<div key={`q:${k}`} className={cx('b', gap && 'gap')}>{m.question.title}</div>)
       out.push(<QuestionCard key={k} q={m.question} chat={m.question.by?.chat ?? thread.chat} place={place} past={past} />)
-    } else if (m.secret) out.push(<SecretCard key={k} ask={m.secret} chat={thread.chat} />)
+    } else if (m.secret) out.push(<SecretCard key={k} ask={m.secret} chat={thread.chat} past={past} />)
     else if (m.news) {
       // Herdr's news of a task, never a message (SHEP-365): one quiet row under the task's line, or nothing for what
       // the app shows by itself from the task's status (its review card, its Done line)
@@ -1133,8 +1135,11 @@ export function WorkingSign({ chat, thread }: { chat: Chat | undefined; thread?:
  *  last message, "1 background command running". No dots, no Stop: nobody is writing. Once that work wakes it, the
  *  working sign takes over as usual. */
 export function BackgroundNote({ chat }: { chat: Chat | undefined }) {
+  // fork #596: shown from before the link went: it says so, and is no live region (the loss is said once, by the app)
+  const past = useChatLastKnown(chat?.key)
   if (chat?.settingsUpdate) return <p className="bgnote" role="status">{chat.settingsUpdate}</p>
   if (!chat?.bgNote || chat.working || signOf(chat)) return null
+  if (past) return <p className="bgnote" data-past="">{LAST_KNOWN} · {chat.bgNote}</p>
   return <p className="bgnote" role="status">{chat.bgNote}</p>
 }
 

@@ -16,7 +16,8 @@ import { SignInCard } from './sign-in.tsx'
 import { TrustTip } from './trust-tip.tsx'
 import { Markdown } from './markdown.tsx'
 import { PromptBody } from './prompt-body.tsx'
-import { PastQuestion } from './last-known.tsx'
+import { PastQuestion, PastSecret } from './last-known.tsx'
+import { isPast } from '@client/past.ts'
 
 /** a quiet line where a card was, once it is settled */
 export function DoneRow({ icon = 'check', children }: { icon?: 'check' | 'warn'; children: React.ReactNode }) {
@@ -88,7 +89,7 @@ export function QuestionCard({ q, chat, place, past = false }: { q: Question; ch
   // "Other…" opened: a box on the card for your own answer
   const [other, setOther] = useState<string | null>(null)
   const down = downLine(snap, place)
-  if (past && q.sent === undefined && !q.closed) return <PastQuestion q={q} />
+  if ((past || isPast(q)) && q.sent === undefined && !q.closed) return <PastQuestion q={q} why={isPast(q) ? 'kept' : 'lost'} />
   if (q.login) return down || <SignInCard key={q.id} question={q} login={q.login} />
   if (q.sent !== undefined && q.command !== undefined) return <DoneRow>{q.sent === 0 ? 'You allowed this' : 'You declined this'}</DoneRow>
   // an answered question: the answer shows as your message (the agent's reply follows it in the chat)
@@ -262,11 +263,13 @@ function OtherBox({ value, set, busy, last, go, button }: { value: string; set: 
 
 /** An agent asks for a secret by name: you type it into a masked box and it goes straight to the vault. The agent
  *  never sees it. */
-export function SecretCard({ ask, chat }: { ask: SecretAsk; chat: string }) {
+export function SecretCard({ ask, chat, past = false }: { ask: SecretAsk; chat: string; past?: boolean }) {
   const [value, setValue] = useState('')
   const [level, setLevel] = useState(ask.levels[0]?.id ?? 'all')
   const acts = useCardActs(`secret:${ask.id}`, ask.saved ?? '')
   if (ask.saved) return <DoneRow>{ask.saved}</DoneRow>
+  // fork #596: shown from before the link went, or kept from before: what it asked, nothing to save or decline
+  if (past || isPast(ask)) return <PastSecret ask={ask} why={isPast(ask) ? 'kept' : 'lost'} />
   const put = (v: string | null) => attempt({ type: 'secret', level, name: ask.name, value: v, card: { chat, id: ask.id } })
   return (
     <div className="card" data-card={ask.id}>

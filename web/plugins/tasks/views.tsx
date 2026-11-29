@@ -11,6 +11,7 @@ import { nowGroups } from '@shared/view.ts'
 import { taskAlerts } from '@shared/needs-you.ts'
 import { needsAsks } from '@client/needs-count.tsx'
 import { setUI, useLastKnown, useUI } from '@client/kernel.ts'
+import { LAST_KNOWN } from '@client/states.ts'
 import { openMenu } from '@client/overlay.tsx'
 import { cx, I } from '@client/ui.tsx'
 import './views.css'
@@ -78,6 +79,7 @@ export function Views({ snap }: { snap: Snapshot }) {
           </span>
           {/* fork #596: last known while Shepherdr can't be reached: quiet, never red */}
           {needs > 0 && <span className={past ? 'cnt' : 'cnt needs'}>{needs}</span>}
+          {needs > 0 && past && <span className="past-sr">, {LAST_KNOWN.toLowerCase()}</span>}
         </button>
         <button
           type="button"

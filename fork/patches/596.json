@@ -9,6 +9,7 @@
     "web/src/ui.tsx",
     "web/src/states.ts",
     "web/src/offline-line.tsx",
+    "web/src/past.ts",
     "web/src/last-known.css",
     "web/src/main.tsx",
     "web/src/App.tsx",

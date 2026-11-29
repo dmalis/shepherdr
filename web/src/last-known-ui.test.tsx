@@ -13,9 +13,13 @@ mock.module('@plugins/chat/markdown.tsx', () => ({ ...realMarkdown, Markdown: ({
 const { getState, setUI } = await import('./kernel.ts')
 const { StatusIcon } = await import('@plugins/tasks/icon.tsx')
 const { ChecksCard } = await import('@plugins/tasks/checks-card.tsx')
-const { QuestionCard } = await import('@plugins/chat/cards.tsx')
+const { QuestionCard, SecretCard } = await import('@plugins/chat/cards.tsx')
 const { Jobs } = await import('@plugins/chat/jobs.tsx')
-const { WorkingSign } = await import('@plugins/chat/client.tsx')
+const { BackgroundNote, WorkingSign } = await import('@plugins/chat/client.tsx')
+const { GitStrip, HeadPr, ReviewCard, TaskRow } = await import('@plugins/tasks/client.tsx')
+const { markPast } = await import('./past.ts')
+const { send } = await import('./send.ts')
+const { tstate } = await import('@shared/view.ts')
 const { History } = await import('@plugins/schedules/history.tsx')
 const { MachineCard } = await import('./machine-card.tsx')
 const { NeedsCount } = await import('./needs-count.tsx')
@@ -122,14 +126,102 @@ test('a machine card: its health and work as Last known, its dot dimmed', () => 
 
 test('a history dialog left open: last known meanwhile, then the runs it has now, or that it is gone', () => {
   Object.assign(getState(), { snap })
-  const x = schedulesOf(snap).find((s) => !s.once)!
-  expect(html(<History id={x.id} name={x.name} close={() => {}} />)).toContain('<p>Earlier runs</p>')
+  const x = schedulesOf(snap).find((s) => !s.once && (s.runs?.length ?? 0) > 1)!
+  // one dialog, as opened: it reads its schedule from what shows, by id, each time it draws (the browser check,
+  // web/demo/live-check.ts, keeps one open in a page through a loss)
+  const dialog = <History id={x.id} name={x.name} close={() => {}} />
+  const rows = (h: string) => h.split('class="row').length - 1
+  const live = html(dialog)
+  expect(live).toContain('<p>Earlier runs</p>')
   lose()
-  expect(html(<History id={x.id} name={x.name} close={() => {}} />)).toContain('<p>Last known · earlier runs</p>')
+  expect(html(dialog)).toContain('<p>Last known · earlier runs</p>')
+  // back, and its runs moved on meanwhile: one more, and the schedule renamed
+  const runs = [{ at: Date.now(), task: x.runs![0]!.task }, ...x.runs!]
+  const each = (s: typeof snap, f: (list: NonNullable<typeof snap.automations>[string]) => typeof list) => ({ ...s, automations: Object.fromEntries(Object.entries(s.automations ?? {}).map(([k, list]) => [k, f(list)])) })
+  const moved = each(snap, (list) => list.map((s) => (s.id === x.id ? { ...s, name: `${x.name}, renamed`, runs } : s)))
+  Object.assign(getState(), { snap: moved })
   setUI({ offline: null })
-  const gone = html(<History id="p:gone|Nightly" name="Nightly" close={() => {}} />)
-  expect(gone).toContain('<h2>Nightly</h2>')
+  const back = html(dialog)
+  expect(back).toContain(`<h2>${x.name}, renamed</h2>`)
+  expect(rows(back)).toBe(rows(live) + 1)
+  // and then gone
+  Object.assign(getState(), { snap: each(moved, (list) => list.filter((s) => s.id !== x.id)) })
+  const gone = html(dialog)
   expect(gone).toContain('This schedule is gone')
+  expect(gone).toContain(`<h2>${x.name}</h2>`)
+})
+
+test('a question an unstarted Assistant kept from before: history with all its words, said as no longer waiting', () => {
+  const asked: Question = { ...q, id: 'q-kept', asks: 'Claude Code asks', why: 'The guard held it: it writes outside the folder.', screen: 'Do you want to proceed?\n❯ 1. Yes', choices: [{ label: 'Ship it', description: 'Deploys now' }, { label: 'Wait' }] }
+  expect(html(<QuestionCard q={asked} chat="p:x" />)).toContain('<button')
+  markPast(asked)
+  const kept = html(<QuestionCard q={asked} chat="p:x" />)
+  expect(kept).toContain('Asked earlier · nothing waits on it now')
+  for (const words of ['Claude Code asks', 'The guard held it', 'Do you want to proceed?', 'Deploys now', 'Wait']) expect(kept).toContain(words)
+  expect(kept).not.toContain('<button')
+  expect(kept).not.toContain('data-ask')
+})
+
+test('a secret asked for from before: its name and why, nothing to paste, save or decline', () => {
+  const ask = { id: 's1', name: 'STRIPE_KEY', why: 'To charge test cards', levels: [{ id: 'all', label: 'Everywhere' }] }
+  expect(html(<SecretCard ask={ask} chat="p:x" />)).toContain('<input')
+  for (const past of [html(<SecretCard ask={ask} chat="p:x" past />), (markPast(ask), html(<SecretCard ask={ask} chat="p:x" />))]) {
+    expect(past).toContain('A secret: STRIPE_KEY')
+    expect(past).toContain('To charge test cards')
+    expect(past).not.toContain('<input')
+    expect(past).not.toContain('<button')
+  }
+})
+
+test('a task\'s row and page, with a branch and in the folder alone: Last known, no time left, its PR state too', () => {
+  Object.assign(getState(), { snap })
+  const git = snap.tasks.find((t) => t.pr?.checks === 'running' && t.repo === 'branch' && tstate(t) !== 'done')!
+  const folder = snap.tasks.find((t) => t.repo === 'folder' && tstate(t) !== 'done')!
+  expect(git && folder).toBeTruthy()
+  lose()
+  for (const t of [git, folder]) {
+    const row = html(<TaskRow snap={snap} t={t} tag={false} />)
+    expect(row).toContain('Last known · ')
+    expect(row).not.toMatch(/\d+ min left|about \d+ min/)
+    expect(html(<StatusIcon t={t} />)).toContain('aria-label="Last known: ')
+  }
+  const strip = html(<GitStrip t={git} />)
+  expect(strip).toContain('Last known · checks running')
+  expect(html(<HeadPr t={git} />)).toContain('aria-label="Last known: pull request')
+  expect(html(<GitStrip t={folder} />)).toContain('Works in the folder itself')
+  setUI({ offline: null })
+  expect(html(<GitStrip t={git} />)).not.toContain('Last known')
+})
+
+test('a merge seen going: Last known · Merging, nothing turning, not busy', () => {
+  Object.assign(getState(), { snap })
+  const t = { ...snap.tasks.find((x) => tstate(x) === 'ready' && x.repo === 'branch')!, status: 'merging' } as Task
+  expect(html(<ReviewCard t={t} ctx="thread" />)).toContain('Merging…')
+  lose()
+  const past = html(<ReviewCard t={t} ctx="thread" />)
+  expect(past).toContain('Last known · Merging')
+  expect(past).not.toContain('aria-busy')
+  expect(past).not.toContain('Merging…')
+})
+
+test('a background command from before: said as Last known, no live region', () => {
+  const c = { key: 'p:bg', cli: 'claude', messages: [], working: false, bgNote: '1 background command running' } as unknown as Chat
+  expect(html(<BackgroundNote chat={c} />)).toContain('role="status"')
+  lose()
+  const past = html(<BackgroundNote chat={c} />)
+  expect(past).toContain('Last known · 1 background command running')
+  expect(past).not.toContain('role=')
+})
+
+test('a message sent from a chat still last known goes to the outbox as ever', () => {
+  const key = 'p:mac-mini:shop'
+  Object.assign(getState(), { snap, stale: { [key]: true } })
+  lose()
+  const before = getState().outbox.length
+  send(key, key, 'still here?')
+  const out = getState().outbox
+  expect(out.length).toBe(before + 1)
+  expect(out.at(-1)).toMatchObject({ chat: key, text: 'still here?' })
 })
 
 test('a line said before the live region is in the page is added once it is, so it is spoken', () => {

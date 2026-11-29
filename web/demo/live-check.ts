@@ -15,6 +15,14 @@ const check = (ok: boolean, what: string) => {
   console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`)
   if (!ok) failures++
 }
+/** fork #596: the top line shows (or goes) within `ms`. A miss is a failure, and the check goes on after a longer wait,
+ *  so a build without it (main, where the line came 3 s late) reaches every later step and says what else it misses */
+async function lineIs(p: Page, shown: boolean, ms: number, what: string) {
+  const state = shown ? 'visible' : 'detached'
+  const ok = await p.waitForSelector('.tline', { state, timeout: ms }).then(() => true, () => false)
+  check(ok, what)
+  if (!ok) await p.waitForSelector('.tline', { state, timeout: 10_000 }).catch(() => {})
+}
 
 /** every line added to any live region (aria-live, role=status, role=alert, role=log) from now on */
 async function listen(page: Page) {
@@ -41,18 +49,19 @@ const browser = await chromium.launch({ executablePath: chrome() })
 const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } })
 const page = await ctx.newPage()
 // the link to the demo: kept until `drop` closes it, then refused while `down`. fork #596: while `hold`, a new link
-// opens and passes everything but its snapshot, which waits until `release()`
+// opens and passes everything but its snapshot, which waits until `release()` (changed by `edit`, as if the service's
+// data moved on meanwhile)
 let down = false
 let hold = false
-let held: (() => void)[] = []
-const release = () => ((hold = false), held.splice(0).forEach((f) => f()))
+const held: { send(m: string): void; m: string }[] = []
+const release = (edit = (m: string) => m) => ((hold = false), held.splice(0).forEach((h) => h.send(edit(h.m))))
 const socks: { close(): void }[] = []
 await page.routeWebSocket(/api\/ws/, (ws) => {
   if (down) return void ws.close()
   const server = ws.connectToServer()
   server.onMessage((m) => {
     const whole = typeof m === 'string' && m.startsWith('{"type":"snapshot"')
-    if (hold && whole) held.push(() => ws.send(m))
+    if (hold && whole) held.push({ send: (x) => ws.send(x), m })
     else ws.send(m)
   })
   socks.push({ close: () => (ws.close(), server.close()) })
@@ -101,7 +110,7 @@ await page.keyboard.press('Escape')
 // fork #596: the link goes: at once the line says since when, with no button, and what shows is last known
 down = true
 socks.forEach((s) => s.close())
-await page.waitForSelector('.tline', { timeout: 3000 })
+await lineIs(page, true, 3000, 'cut off: the line shows at once')
 const line = (await page.locator('.tline').innerText()).replace(/\s+/g, ' ')
 check(/^Can't reach Shepherdr since \S.*$/.test(line), `the line says since when Shepherdr can't be reached (${line})`)
 check((await page.locator('.tline button').count()) === 0, 'the line has no button: it tries again by itself')
@@ -116,27 +125,82 @@ await page.waitForTimeout(2500)
 check(socks.length >= 2 && (await page.locator('.tline').count()) === 1, 'a link open with no snapshot yet keeps the line')
 // its snapshot: the line goes, at once
 release()
-await page.waitForSelector('.tline', { state: 'detached', timeout: 3000 })
+await lineIs(page, false, 3000, 'its snapshot: the line goes at once')
 await page.waitForTimeout(500)
 h = await heard(page)
 check(times(h, /^Can't reach Shepherdr\./) === 1, `going offline is said once (${JSON.stringify(h.slice(-3))})`)
 check(times(h, /^Shepherdr is back\./) === 1, 'coming back is said once')
 check(times(h, /^Your message is not yet confirmed/) === 2, 'the failed sends are not said again')
 
-// what shows while it can't be reached reads as last known: the Tasks list's marks and lines, the red count gone quiet
+// what shows while it can't be reached reads as last known, with motion on: the Tasks list's marks and lines, the red
+// count gone quiet, nothing turning; and it stays so while a new link is open but its snapshot hasn't come
+await page.emulateMedia({ reducedMotion: 'no-preference' })
 await page.goto(`${base}?place=p:mac-mini:~&pane=tasks`)
 await page.waitForSelector('.row.tk')
+check((await page.locator('.i.turn').count()) > 0, 'live, with motion on, a working ring turns (so its stopping below counts)')
+// a schedule's History dialog, left open through it all (Scheduled › Look for stuck work › View history)
+await page.getByRole('tab', { name: 'Scheduled' }).click()
+await page.getByRole('button', { name: 'More for Look for stuck work' }).click()
+await page.getByRole('menuitem', { name: 'View history' }).click()
+await page.waitForSelector('dialog h2, [role=dialog] h2')
+const dlg = page.locator('dialog, [role=dialog]').last()
+check((await dlg.getByText('Earlier runs', { exact: true }).count()) === 1, 'a schedule\'s history is open, live')
 down = true
 socks.forEach((s) => s.close())
-await page.waitForSelector('.tline', { timeout: 3000 })
-check((await page.locator('.tring.past').count()) > 0 && (await page.locator('.tring:not(.past)').count()) === 0, 'every task mark is last known')
-check((await page.locator('.row.tk .l2', { hasText: /^Last known · / }).count()) > 0, 'task rows say Last known')
-check((await page.locator('.cnt.needs').count()) === 0, 'no red count while last known')
-check((await page.locator('.i.turn, .wdots').count()) === 0, 'nothing turns or bounces')
+await lineIs(page, true, 3000, 'cut off: the line shows at once')
+check((await dlg.getByText('Last known · earlier runs').count()) === 1, 'the open history says its runs are last known')
+await page.keyboard.press('Escape')
+await page.getByRole('tab', { name: 'Now' }).click()
+await page.waitForSelector('.row.tk')
+/** the Tasks list reads as last known: what it says to the eye and to a screen reader, and nothing moves */
+async function lastKnownTasks(when: string) {
+  check((await page.locator('.tring.past').count()) > 0 && (await page.locator('.tring:not(.past)').count()) === 0, `${when}: every task mark is last known`)
+  const labels = await page.locator('.tring').evaluateAll((els) => els.map((e) => e.getAttribute('aria-label') ?? ''))
+  check(labels.length > 0 && labels.every((l) => l.startsWith('Last known: ')), `${when}: every mark is said as Last known`)
+  check((await page.locator('.row.tk .l2', { hasText: /^Last known · / }).count()) > 0, `${when}: task rows say Last known`)
+  check((await page.locator('.cnt.needs').count()) === 0, `${when}: no red count`)
+  check((await page.locator('.vrow .past-sr', { hasText: 'last known' }).count()) === 1, `${when}: the Needs you count is said as last known`)
+  check((await page.locator('.i.turn, .wdots, .tl').count()) === 0, `${when}: nothing turns or bounces, no time left`)
+}
+await lastKnownTasks('cut off')
+// a new link opens; its snapshot is held: still last known, all of it
+hold = true
 down = false
 await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
-await page.waitForSelector('.tline', { state: 'detached', timeout: 10_000 })
-check((await page.locator('.tring.past').count()) === 0, 'back: the marks are live again')
+for (let i = 0; i < 40 && !held.length; i++) await page.waitForTimeout(100)
+check(held.length > 0, 'the new link\'s snapshot is held')
+await lastKnownTasks('open, its snapshot held')
+// the snapshot comes, with data that moved on meanwhile: shown at once, live
+release((m) => m.replaceAll('Faster product search', 'Faster product search, renamed'))
+await lineIs(page, false, 3000, 'its snapshot: the line goes at once')
+check((await page.locator('.tring.past').count()) === 0 && (await page.locator('.cnt.needs').count()) > 0, 'back: the marks and the red count are live again')
+check((await page.getByText('Faster product search, renamed').count()) > 0, 'back: what changed meanwhile shows')
+check((await page.locator('.i.turn').count()) > 0, 'back: a working ring turns again')
+
+// a History dialog open through a loss follows its schedule by id once the link is back: renamed, then gone
+/** cut the link, open a new one with its snapshot held, then let it through changed by `edit` */
+async function cutAndBack(edit: (m: string) => string) {
+  down = true
+  socks.forEach((s) => s.close())
+  await lineIs(page, true, 3000, 'cut off again: the line shows at once')
+  hold = true
+  down = false
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+  for (let i = 0; i < 40 && !held.length; i++) await page.waitForTimeout(100)
+  release(edit)
+  await lineIs(page, false, 3000, 'its snapshot again: the line goes at once')
+}
+await page.getByRole('tab', { name: 'Scheduled' }).click()
+await page.getByRole('button', { name: 'More for Look for stuck work' }).click()
+await page.getByRole('menuitem', { name: 'View history' }).click()
+const hist = page.locator('dialog, [role=dialog]').last()
+await hist.locator('h2').waitFor()
+const runsLive = await hist.locator('.row').count()
+await cutAndBack((m) => m.replaceAll('Look for stuck work', 'Look for stuck work, renamed'))
+check((await hist.locator('h2').innerText()) === 'Look for stuck work, renamed' && (await hist.getByText('Earlier runs', { exact: true }).count()) === 1 && (await hist.locator('.row').count()) === runsLive, 'the open history follows its schedule: renamed, live, its runs')
+await cutAndBack((m) => m.replaceAll('"SHOP-S3"', '"SHOP-S3-gone"'))
+check((await hist.getByText('This schedule is gone, so it has no runs to show.').count()) === 1, 'the open history says its schedule is gone')
+await page.keyboard.press('Escape')
 
 // the Tasks filter's new count
 await page.goto(`${base}?place=p:mac-mini:~&pane=tasks`)
@@ -198,6 +262,24 @@ const machineDown = await ctx.newPage()
 await machineDown.goto(`${base}?case=down`)
 await machineDown.waitForTimeout(1500)
 check((await machineDown.locator('.tline').count()) === 0 && (await machineDown.getByText(/Can't reach (?!Shepherdr)/).count()) > 0, 'a machine down shows its own warning, with no page line')
+// its page loses Shepherdr too, then gets it back: the line comes and goes, the machine's own warning stays throughout
+const downSocks: { close(): void }[] = []
+let downCut = false
+await machineDown.routeWebSocket(/api\/ws/, (ws) => {
+  if (downCut) return void ws.close()
+  const server = ws.connectToServer()
+  downSocks.push({ close: () => (ws.close(), server.close()) })
+})
+await machineDown.reload()
+await machineDown.waitForTimeout(1500)
+downCut = true
+downSocks.forEach((s) => s.close())
+await lineIs(machineDown, true, 3000, 'a machine down, then the page cut off: the line shows at once')
+check((await machineDown.getByText(/Can't reach vm/).count()) > 0, 'cut off: the page line and the machine\'s warning, both')
+downCut = false
+await machineDown.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+await lineIs(machineDown, false, 10_000, 'a machine down, the page back: the line goes')
+check((await machineDown.getByText(/Can't reach vm/).count()) > 0, 'back: the page line goes, the machine\'s warning stays')
 
 await browser.close()
 console.log(failures ? `${failures} failed` : 'all passed')

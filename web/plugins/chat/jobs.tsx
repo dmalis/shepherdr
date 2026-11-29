@@ -3,7 +3,7 @@
 // opens one in place: a shell's command, what it printed last and Stop; a helper's last words and Stop. Nothing shows
 // when none run. 3.1's JobsTag, smaller.
 import { useEffect, useState } from 'react'
-import { tryAct, useChat, watchAlso } from '@client/kernel.ts'
+import { tryAct, useChat, useChatLastKnown, watchAlso } from '@client/kernel.ts'
 import { Btn, I } from '@client/ui.tsx'
 import type { IconName } from '@client/icons.ts'
 import type { Chat, Job } from '@shared/types.ts'
@@ -139,9 +139,11 @@ function Output({ chat, id }: { chat: string; id: string }) {
 function HelperWords({ chat }: { chat: string }) {
   useEffect(() => watchAlso(chat), [chat])
   const c = useChat(chat)
+  const past = useChatLastKnown(chat)
   if (!c) return <p className="qw">Loading…</p>
   const said = c.messages.filter((m) => m.who === 'agent' && typeof m.text === 'string' && m.text.trim()).slice(-2)
-  if (!said.length) return <p className="qw">{c.working ? c.doing || 'Working' : 'Nothing said yet.'}</p>
+  // fork #596: shown from before the link went: what it was doing then, said as last known
+  if (!said.length) return <p className="qw">{c.working ? (past ? `${LAST_KNOWN} · ${c.doing || 'Working'}` : c.doing || 'Working') : 'Nothing said yet.'}</p>
   return (
     <>
       {said.map((m) => <p key={m.id} className="qt jobw">{m.text}</p>)}

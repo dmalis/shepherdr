@@ -1,28 +1,56 @@
 // fork #596: a chat shown from before the link went, not live (kernel.ts chatLastKnown): its question stays readable as
 // history, with no answer buttons and no hints that it waits, and its working sign is one still line that says it is
-// last known (no bouncing dots, no Stop), until the link gives the chat again.
-import type { Question } from '@shared/types.ts'
+// last known (no bouncing dots, no Stop), until the link gives the chat again. An ask kept from a conversation no agent
+// goes on with (past.ts) reads the same way, saying it no longer waits.
+import type { Question, SecretAsk } from '@shared/types.ts'
 import { LAST_KNOWN } from '@client/states.ts'
 
-/** a question as last shown: its words and choices, kept to read; answered once Shepherdr is back */
-export function PastQuestion({ q }: { q: Question }) {
+/** why it can't be answered here: the link is gone (it can be once it is back), or it is kept from before */
+export type PastWhy = 'lost' | 'kept'
+const WHY: Record<PastWhy, string> = {
+  lost: `${LAST_KNOWN} · it can be answered once Shepherdr is back`,
+  kept: 'Asked earlier · nothing waits on it now',
+}
+
+/** a question as last shown: everything its live card said (who asks, why, the prompt it came from, each choice and
+ *  what it does), kept to read, with nothing to press */
+export function PastQuestion({ q, why = 'lost' }: { q: Question; why?: PastWhy }) {
   const parts = q.parts?.length ? q.parts : [{ title: q.title, choices: q.choices }]
   return (
     <div className="card past" data-card={q.id} data-past="">
-      <span className="s">{LAST_KNOWN} · it can be answered once Shepherdr is back</span>
+      <span className="s">{WHY[why]}</span>
+      {q.asks && <span className="s">{q.asks}</span>}
+      {q.why && <span className="s">{q.why}</span>}
       {parts.map((p, i) => (
         <div key={i} className="pastq">
           {/* its words, as the bubble over a live card would say them (the chat leaves that bubble out meanwhile) */}
           {(p.title || (!i && q.title)) && <span className="t">{p.title || q.title}</span>}
           {i === 0 && q.command !== undefined && <code className="qt">{q.command}</code>}
+          {i === 0 && q.screen && <pre className="qt pastscr">{q.screen}</pre>}
           {p.choices.length > 0 && (
             <ul className="pastc">
-              {p.choices.map((c, j) => <li key={j}>{c.label}</li>)}
+              {p.choices.map((c, j) => (
+                <li key={j}>
+                  {c.label}
+                  {c.description && <span className="pastd">{c.description}</span>}
+                </li>
+              ))}
             </ul>
           )}
         </div>
       ))}
       {q.plan && <p className="pastp">{q.plan}</p>}
+    </div>
+  )
+}
+
+/** a request for a secret as last shown: its name and why, with no box to paste into and nothing to save or decline */
+export function PastSecret({ ask, why = 'lost' }: { ask: SecretAsk; why?: PastWhy }) {
+  return (
+    <div className="card past" data-card={ask.id} data-past="">
+      <span className="s">{WHY[why]}</span>
+      <span className="t">A secret: {ask.name}</span>
+      {ask.why && <span className="s">{ask.why}</span>}
     </div>
   )
 }

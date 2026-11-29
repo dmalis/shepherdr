@@ -11,6 +11,9 @@ const { HEARTBEAT, OPEN_WITHIN, PONG_LATE, PONG_WITHIN, retryIn } = link
 const BASE_WITHIN = (link as { BASE_WITHIN?: number }).BASE_WITHIN ?? 8000
 import { resetSaid, saidLines } from './live.ts'
 import { LINK_BACK, LINK_LOST, LINK_UPDATING } from './states.ts'
+import { openCard } from '@plugins/chat/asking-box.tsx'
+// past.ts is new: on main nothing is ever kept as history
+const { isPast } = await import('./past.ts').catch(() => ({ isPast: (_: unknown) => false }))
 
 /* ---------- the fake clock ---------- */
 
@@ -307,6 +310,77 @@ test('an unstarted Assistant keeps the history it showed, with what goes on now,
   // a placeholder with nothing kept is shown as it is
   b.say({ type: 'chat', chat: chatOf({ key: 'p:new', fresh: true, messages: [] }) })
   expect(k.getState().chats['p:new']!.messages).toEqual([])
+})
+
+test('a second loss before every chat came back: each chat waits for its own again, the one confirmed too', () => {
+  const a = live()
+  const other = 'p:other'
+  a.say({ type: 'chat', chat: chatOf() })
+  a.say({ type: 'chat', chat: chatOf({ key: other }) })
+  const b = loseIt(a)
+  b.open()
+  b.say({ type: 'snapshot', snapshot: snap() })
+  b.say({ type: 'chat', chat: chatOf() })
+  expect(chatLastKnown(KEY)).toBe(false)
+  expect(chatLastKnown(other)).toBe(true)
+  // lost again before the other came: both are last known, and the line is back
+  const c = loseIt(b)
+  expect(lastKnown()).toBe(true)
+  expect(chatLastKnown(KEY)).toBe(true)
+  expect(chatLastKnown(other)).toBe(true)
+  c.open()
+  c.say({ type: 'snapshot', snapshot: snap() })
+  expect(lastKnown()).toBe(false)
+  // the snapshot alone confirms neither; each its own chat does
+  expect(chatLastKnown(KEY)).toBe(true)
+  expect(chatLastKnown(other)).toBe(true)
+  c.say({ type: 'chat', chat: chatOf({ key: other }) })
+  expect(chatLastKnown(other)).toBe(false)
+  expect(chatLastKnown(KEY)).toBe(true)
+})
+
+test('a link given up still calling back while its replacement waits for a snapshot changes nothing', () => {
+  const a = live()
+  const oldOpen = a.onopen!
+  const oldMessage = a.onmessage!
+  const b = loseIt(a)
+  b.open()
+  const timersNow = timers.map((t) => t.id).join()
+  // the old link's late open and its late snapshot: the outage stays, and no timer of the new one is touched
+  oldOpen()
+  oldMessage({ data: JSON.stringify({ type: 'snapshot', snapshot: snap() }) })
+  expect(lastKnown()).toBe(true)
+  expect(timers.map((t) => t.id).join()).toBe(timersNow)
+  expect(said()).toEqual([LINK_LOST])
+  // the current link's own snapshot ends it
+  b.say({ type: 'snapshot', snapshot: snap() })
+  expect(lastKnown()).toBe(false)
+})
+
+test('questions an unstarted Assistant kept from before are history, through its chat and its patch, never waiting', () => {
+  const ask = { id: 'q9', title: 'Deploy now?', kind: 'Question', to: KEY, choices: [{ label: 'Yes' }, { label: 'No' }] }
+  const secret = { id: 's9', name: 'API_KEY', levels: [{ id: 'all', label: 'Everywhere' }] }
+  const history = chatOf({ messages: [...demoChats[KEY]!.messages, { id: 'q9', who: 'agent', text: '', question: ask } as never, { id: 's9', who: 'agent', text: '', secret } as never] })
+  const a = live()
+  a.say({ type: 'chat', chat: history })
+  expect(openCard(k.getState().chats[KEY])?.id).toBe('q9')
+  const b = loseIt(a)
+  b.open()
+  b.say({ type: 'snapshot', snapshot: snap() })
+  b.say({ type: 'chat', chat: chatOf({ fresh: true, messages: [], working: false }) })
+  // live again, the history kept: its question and its secret request are history, nothing waits on them
+  expect(chatLastKnown(KEY)).toBe(false)
+  const kept = k.getState().chats[KEY]!
+  const q = kept.messages.find((m) => m.id === 'q9')!.question!
+  expect(isPast(q)).toBe(true)
+  expect(isPast(kept.messages.find((m) => m.id === 's9')!.secret)).toBe(true)
+  expect(openCard(kept)).toBe(undefined)
+  // its patch keeps them history too
+  b.say({ type: 'chatp', key: KEY, keep: 0, add: [], chat: { ...chatOf({ fresh: true, working: false }), messages: undefined } })
+  expect(openCard(k.getState().chats[KEY])).toBe(undefined)
+  // once its agent starts and asks, that question waits as ever
+  b.say({ type: 'chat', chat: chatOf({ messages: [{ id: 'q10', who: 'agent', text: '', question: { ...ask, id: 'q10' } } as never] }) })
+  expect(openCard(k.getState().chats[KEY])?.id).toBe('q10')
 })
 
 test('a tab off screen asks to be sent only counts after its own snapshot, so a restarted service sends one', () => {

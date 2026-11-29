@@ -127,9 +127,12 @@ export function RepoLine({ snap, t }: { snap: Snapshot; t: Task }) {
  *  "Merged #1314". Plain words (the strip under the title links to GitHub); it never gives way before the model. */
 export function HeadPr({ t }: { t: Task }) {
   const st = prState(t)
+  const past = useLastKnown()
   if (!t.pr || !st) return null
   const n = t.pr.number
-  const spoken = st === 'merged' ? `merged, pull request ${n}` : `pull request ${n}, ${PR_WORDS[st]}`
+  const said = st === 'merged' ? `merged, pull request ${n}` : `pull request ${n}, ${PR_WORDS[st]}`
+  // fork #596: its checks may have moved on since: said as last known (the header's line says it on screen)
+  const spoken = past ? lastKnownSaid(said) : said
   return (
     <span className="hpr" role="img" aria-label={spoken}>
       <span aria-hidden="true">·</span>{st === 'merged' ? <><I n="merged" /><span className="pn">Merged #{n}</span></> : <><span className="pn">PR #{n}</span><ChecksMark st={st} t={t} /></>}
@@ -141,9 +144,12 @@ export function HeadPr({ t }: { t: Task }) {
  *  GitHub), and where it works: its own worktree, or the folder itself. Nothing for a task outside a repo. */
 export function GitStrip({ t }: { t: Task }) {
   const on = useUI((u) => u.jump === `strip:${t.id}`)
+  // fork #596: a pull request's state from before the link went, still open on GitHub: said as last known
+  const past = useLastKnown()
   const branch = onBranch(t)
   if (!branch && t.repo !== 'folder' && !t.pr) return null
   const st = prState(t)
+  const prWords = past && st !== 'merged' && st !== 'closed' ? `${LAST_KNOWN} · ${PR_WORDS[st!]}` : PR_WORDS[st!]
   return (
     <div className={cx('gstrip', on && 'jump')} data-card={`strip:${t.id}`}>
       {branch && (
@@ -158,7 +164,7 @@ export function GitStrip({ t }: { t: Task }) {
           <I n={st === 'merged' ? 'merged' : 'pr'} />
           <span className="pn">PR #{t.pr.number}</span>
           <ChecksMark st={st} t={t} />
-          <span className={cx('tr', st === 'failed' ? failTone(t) : 'mu')}>{PR_WORDS[st!]}</span>
+          <span className={cx('tr', st === 'failed' ? failTone(t) : 'mu')}>{prWords}</span>
           <a className="gh" href={t.pr.url} target="_blank" rel="noreferrer" aria-label={`Pull request ${t.pr.number} on GitHub`}>GitHub<I n="ext" /></a>
         </div>
       ) : branch && (
@@ -349,6 +355,8 @@ export function ReviewCard({ t, ctx }: { t: Task; ctx: 'chat' | 'thread' }) {
   const Tile = registry.views.tile
   // its buttons answer at once and wait together (pending.ts): Mark as done holds until the server's state moves on
   const acts = useCardActs(`review:${t.id}`, `${tstate(t)}|${t.status ?? ''}|${t.mergeFailed ?? ''}`)
+  // fork #596: a merge seen going before the link went may be over by now: said as last known, nothing turning
+  const past = useLastKnown()
   if (!snap) return null
   const s = tstate(t)
   // closed by its Merge setting with nothing to merge: what it found stays in the line (dmalis/shepherdr#29)
@@ -428,7 +436,9 @@ export function ReviewCard({ t, ctx }: { t: Task; ctx: 'chat' | 'thread' }) {
         <>
           <div className="acts">
             <Btn disabled={waiting(acts.now) || merging} onClick={() => { later.add(t.id); bump((n) => n + 1) }}>{rw.later}</Btn>
-            {merging ? (
+            {merging && past ? (
+              <Btn kind={ctx === 'chat' ? 'str' : 'pri'} aria-disabled data-past="">{LAST_KNOWN} · Merging</Btn>
+            ) : merging ? (
               <Btn kind={ctx === 'chat' ? 'str' : 'pri'} className="busy" aria-disabled aria-busy><I n="working" c="s16" />Merging…</Btn>
             ) : (
               <ActBtn acts={acts} id="accept" kind={ctx === 'chat' ? 'str' : 'pri'} busy={rw.busy} run={() => attempt({ type: 'accept', task: t.id })}>
