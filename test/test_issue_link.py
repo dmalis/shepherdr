@@ -204,11 +204,38 @@ class OpenPullRequest(unittest.TestCase):
         self.assertEqual(t["merge_queued"], 1)
         with mock.patch("herdr_task.github.queue_entry", lambda task: entry), \
                 mock.patch("herdr_task.github.unqueue", lambda q: (True, None)):
-            self.assertTrue(issue_link.queued_hold(t, FakeGh("No link.", edit_ok=False)))
+            self.assertTrue(issue_link.link_pass(t, FakeGh("No link.", edit_ok=False)))
         self.assertNotIn("merge_queued", t)
         t["merge_queued"] = 1
-        self.assertFalse(issue_link.queued_hold(t, FakeGh("No link.")))  # added now: it stays queued
+        self.assertFalse(issue_link.link_pass(t, FakeGh("No link.")))  # added now: it stays queued
         self.assertEqual(t["merge_queued"], 1)
+
+    def test_a_queue_herdr_wasn_t_told_of_is_asked_too(self):
+        """Round 3: queued on GitHub by hand (no merge_queued here): GitHub is asked anyway, it leaves the queue, and
+        the merge asked for is kept (it merges by itself through the guard once the link is there)."""
+        t = {"issues": [7], "pr": {"number": 3, "repo": REPO}, "link_missing": ["Part of #7"]}
+        took = []
+        with mock.patch("herdr_task.github.queue_entry", lambda task: {"in": False, "auto": True, "id": "PR_3"}), \
+                mock.patch("herdr_task.github.unqueue", lambda q: (took.append(q["id"]), (True, None))[1]):
+            self.assertTrue(issue_link.link_pass(t, FakeGh("No link.", edit_ok=False)))
+        self.assertEqual((took, t["auto_merge"]), (["PR_3"], "checks"))
+        t["auto_merge"] = "auto"
+        with mock.patch("herdr_task.github.queue_entry", lambda task: {"in": True, "auto": False, "id": "PR_3"}), \
+                mock.patch("herdr_task.github.unqueue", lambda q: (True, None)):
+            issue_link.out_of_queue(t)
+        self.assertEqual(t["auto_merge"], "auto")  # Merge on its own stays as it was
+        with mock.patch("herdr_task.github.queue_entry", lambda task: {"in": False, "auto": False, "id": "PR_3"}):
+            self.assertEqual(issue_link.out_of_queue({"pr": {"number": 3, "repo": REPO}}), (True, None))
+
+    def test_the_failed_ready_s_attention_goes_once_the_link_is_there(self):
+        """Round 3: a failed ready's "Couldn't add" attention kept the tick from merging an accepted pull request."""
+        t = {"issues": [7], "pr": {"number": 3, "repo": REPO}, "link_missing": ["Part of #7"],
+             "attention": "Couldn't add Part of #7 to pull request #3's description (HTTP 503)", "attention_at": 1}
+        self.assertFalse(issue_link.link_pass(t, FakeGh("No link.")))
+        self.assertEqual({k for k in ("attention", "attention_at", "link_missing") if k in t}, set())
+        t = {"issues": [7], "pr": {"number": 3, "repo": REPO}, "link_missing": ["Part of #7"], "attention": "A check failed."}
+        issue_link.link_pass(t, FakeGh("No link."))
+        self.assertEqual(t["attention"], "A check failed.")  # anything else stays
 
 
 class Required(unittest.TestCase):

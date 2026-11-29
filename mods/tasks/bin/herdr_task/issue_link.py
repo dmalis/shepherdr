@@ -124,31 +124,44 @@ def _owed(task, repo):
     return sorted(set(issues_of(task, repo)) | owed)
 
 
-def out_of_queue(task):
-    """A4 round 2: GitHub merges a pull request in its merge queue (or set to merge by itself) without asking Herdr
-    again, so one whose link isn't confirmed leaves it until it is; the merge guard queues it again then. (ok, words
-    for the person when it couldn't)."""
-    if not task.get("merge_queued"):
+LINK_FAILED = "Couldn't add Part of #"  # ensure()'s words, kept as a failed ready's attention
+
+
+def _confirmed(task):
+    """GitHub shows every line: nothing owed, and the attention a ready that couldn't add them left goes (round 3: it
+    kept the tick from merging a pull request already accepted)."""
+    task.pop(PENDING, None)
+    if str(task.get("attention") or "").startswith(LINK_FAILED):
+        task.pop("attention", None)
+        task.pop("attention_at", None)
+
+
+def out_of_queue(task, repo=None):
+    """A4 rounds 2 and 3: GitHub merges a pull request in its merge queue (or set to merge by itself) without asking
+    Herdr again, whoever put it there (Herdr, an agent's gh pr merge, GitHub's button), so one whose link isn't
+    confirmed leaves it until it is. That merge was asked for: it merges by itself once the link is there, through the
+    merge guard (an Accept is never lost). (ok, words for the person when it couldn't)."""
+    pr = task.get("pr") or {}
+    if not pr.get("number") or not (pr.get("repo") or repo):
         return True, None
     from .github import queue_entry, unqueue
-    q = queue_entry(task)
+    q = queue_entry({**task, "pr": {**pr, "repo": pr.get("repo") or repo}})
     if q is None:
         return False, "GitHub couldn't say whether it is in its merge queue"
     if q.get("in") or q.get("auto"):
         ok, err = unqueue(q)
         if not ok:
             return False, f"taking it out of GitHub's merge queue failed: {err}"
+        task["auto_merge"] = task.get("auto_merge") or "checks"
     task.pop("merge_queued", None)
     return True, None
 
 
-def queued_hold(t, gh):
-    """The tick, for a pull request Herdr put in GitHub's merge queue: its link not confirmed (looked for, and added,
-    first), it leaves the queue. True when it is held here (tick.queue_pass then leaves it alone)."""
-    if not t.get(PENDING) or not merge_hold(t, gh)[0]:
-        return False
-    out_of_queue(t)
-    return True
+def link_pass(t, gh):
+    """The tick, for an open pull request whose link isn't confirmed: looked for, and added, first; still missing, it
+    leaves GitHub's merge queue, asked on every pass (round 3: one queued from outside Herdr; ensure()'s failure does
+    it). True while it is held (the tick's queue passes then leave it alone)."""
+    return bool(t.get(PENDING)) and bool(merge_hold(t, gh)[0])
 
 
 def ensure(task, repo, gh):
@@ -166,7 +179,7 @@ def ensure(task, repo, gh):
     n, there = str(pr["number"]), pr.get("repo") or repo
     ok, body, err = gh("pr", "view", n, "--repo", there, "--json", "body", "-q", ".body")
     if ok and not lines_for(body, issues):
-        task.pop(PENDING, None)
+        _confirmed(task)
         return False
     missing = lines_for(body if ok else "", issues)
     if ok:
@@ -174,13 +187,14 @@ def ensure(task, repo, gh):
         if ok:
             from .merge_guard import edited  # e84d70ba69: a workflow that runs on `edited` starts again
             edited(task)
-            task.pop(PENDING, None)
+            _confirmed(task)
             return True
     task[PENDING] = missing
-    out, why = out_of_queue(task)
+    out, why = out_of_queue(task, there)
     queue = "" if out else f" It may still be in GitHub's merge queue ({why}): Herdr tries again on its own."
-    raise Fail(f"Couldn't add {', '.join(missing)} to pull request #{n}'s description ({err or 'gh failed'}); it "
-               f"doesn't merge until they're there. Run ready again.{queue}")
+    raise Fail(f"Couldn't add {', '.join(missing)} to pull request #{n}'s description "
+               f"({err or 'gh failed'}); it doesn't merge until they're there. Herdr tries again on its own, or run ready "
+               f"again.{queue}")
 
 
 LINK_WAIT = "Couldn't reach pull request #{n} on GitHub to add {lines} to its description: it merges once they're there."

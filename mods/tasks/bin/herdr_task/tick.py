@@ -112,11 +112,6 @@ def queue_pass(s, t, v, report):
     if v.get("state") != "OPEN":
         t.pop("merge_queued", None)
         return
-    from .issue_link import queued_hold
-    if queued_hold(t, github_mod.gh):
-        # A4 round 2: its issue link isn't confirmed on GitHub: out of the queue until it is (the merge guard queues it
-        # again then), GitHub merging nothing unlinked meanwhile
-        return
     if now() - t["merge_queued"] < QUEUE_GRACE:
         return
     q = queue_entry(t)
@@ -243,7 +238,12 @@ def facts(s, t, report):
             v = merge_checks(t, v, now_=t["auto_merge"] == "auto")
         v = cutoff.read(s, t, v, rerun=True, report=report)  # a run cut off at its time limit runs again, once
         problem = pr_problem(v)
-        if t.get("merge_queued") and merge_guard.red_now(t, v) and refuse_queue(s, t, v, report):
+        from .issue_link import link_pass
+        if v.get("state") == "OPEN" and link_pass(t, github_mod.gh):
+            # A4 rounds 2 and 3: its issue link isn't confirmed on GitHub: out of GitHub's merge queue (whoever put it
+            # there) until it is, merging by itself through the guard then; GitHub merges nothing unlinked meanwhile
+            s.dirty = True
+        elif t.get("merge_queued") and merge_guard.red_now(t, v) and refuse_queue(s, t, v, report):
             # dmalis/shepherdr#327: Herdr queued it and a check turned red at its head: out of GitHub's queue before
             # the queue can merge it; its check goes back to its agent as any failed one
             t.pop("merge_queued", None)

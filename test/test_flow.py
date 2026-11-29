@@ -452,15 +452,18 @@ class Flow(harness.Throwaway):
                     os.remove(os.path.join(self.hcdir, "queue"))
                     self.later(lambda t: t.update(merge_queued=t["merge_queued"] - 5 * 60000))
                 r = {"code": 0, "out": "", "err": ""}
-            elif step in ("queue-merges", "queue-merges-again"):
-                # A4 round 2: GitHub's merge queue merges what is still in it, with no call from Herdr
+            elif step in ("queue-merges", "queue-merges-again", "queue-by-hand"):
+                # A4 round 2: GitHub's merge queue merges what is still in it, with no call from Herdr; round 3: someone
+                # queues it on GitHub (an agent's gh pr merge, GitHub's button), Herdr not told
                 lock = open(os.path.join(self.hcdir, "gh.json.lock"), "a")
                 fcntl.flock(lock, fcntl.LOCK_EX)
                 try:
                     with open(os.path.join(self.hcdir, "gh.json")) as f:
                         d = json.load(f)
                     for p in d["prs"]:
-                        if p.get("queued") and p["state"] == "OPEN":
+                        if step == "queue-by-hand" and p["state"] == "OPEN":
+                            p["queued"] = True
+                        elif p.get("queued") and p["state"] == "OPEN":
                             subprocess.run(["git", "--git-dir", self.remote, "update-ref", f"refs/heads/{p['base']}", p["sha"]],
                                            check=True)
                             p["state"], p["merged"], p["queued"] = "MERGED", p["sha"], False
@@ -495,7 +498,7 @@ class Flow(harness.Throwaway):
                     "auto_merge": t.get("auto_merge"), "merge_queued": bool(t.get("merge_queued")), "attention": t.get("attention"),
                     "queue_reads": sum(1 for c in calls if any("isInMergeQueue" in x for x in c)),
                     "merges": sum(1 for c in calls if c[:2] == ["pr", "merge"])})}
-            elif step == "tick-again":
+            elif step in ("tick-again", "tick-again-2"):
                 self.later(lambda t: None)  # the scheduler's next look at its pull request
                 r = self.ht("tick")
             elif step == "ready-body-link":
@@ -1164,11 +1167,20 @@ CASES.update({
     # still waits for #7, and the tick adds it and merges
     "issue-unlink-refused": (REVIEWED + ("ready", "edit-down", "ready-issue", "require-on", "ready-unlink", "accept", "edit-up",
                                          "checks"), None),
+    # round 3: queued on GitHub by hand (Herdr not told) after ready --issue 7 couldn't edit: the tick takes it out, so the
+    # queue merges nothing unlinked; once the edit goes, the tick adds the link and merges (the merge asked for kept)
+    "issue-queued-by-hand": (REVIEWED + ("ready", "edit-down", "ready-issue", "queue-by-hand", "tick-again", "queue-merges",
+                                         "look-task", "edit-up", "tick-again-2"), None),
+    # round 3: Accept queued it (Ask), then ready --issue 7 couldn't edit and took it out of the queue: once the edit goes,
+    # the tick adds the link, the failed ready's attention goes, and the guard queues it again; the queue merges it
+    "issue-accepted-queue": (REVIEWED + ("ready", "queue-on", "accept", "edit-down", "ready-issue", "queue-merges", "edit-up",
+                                         "tick-again", "queue-merges-again"), None),
     "old-delete": (REVIEWED + ("rm",), None),
     "delete": (REVIEWED + ("rm",), None),
 })
 ISSUE_LINK = ("issue-auto", "issue-tick", "issue-accept", "issue-required", "issue-edit-fails", "issue-limited", "issue-body-fails", "issue-queue",
-              "issue-queued-edit", "issue-unlink-refused", "old-delete", "delete")
+              "issue-queued-edit", "issue-unlink-refused", "issue-queued-by-hand", "issue-accepted-queue", "old-delete",
+              "delete")
 
 
 @unittest.skipIf(NEEDS, f"the flow check needs {', '.join(NEEDS)}")
@@ -1798,6 +1810,29 @@ class FlowCheck(unittest.TestCase):
         e = self.ran("issue-unlink-refused", "checks")
         self.assertIn("Part of #7\n", e["github"][0]["body"], self.steps_of("issue-unlink-refused"))
         self.assertEqual((e["merged"], self.state("issue-unlink-refused", "checks")), (True, "done"))
+
+    @unittest.skipIf(REAL_CORE, "the A4 cases run on the fakes only")
+    def test_a_pull_request_queued_by_hand_leaves_the_queue_until_its_link_is_there(self):
+        """Review round 3 (A4): #7 pending, then someone queued its pull request on GitHub (Herdr not told): the check
+        looked only at Herdr's own queue entries, and GitHub's queue merged it unlinked. Now the tick asks GitHub and
+        takes it out; once the edit goes, the tick adds the link and merges it (the merge asked for is kept)."""
+        e = self.ran("issue-queued-by-hand", "queue-merges")
+        self.assertFalse(e["merged"], self.steps_of("issue-queued-by-hand"))
+        seen = json.loads(self.ran("issue-queued-by-hand", "look-task")["out"])
+        self.assertEqual(seen["auto_merge"], "checks", seen)
+        e = self.ran("issue-queued-by-hand", "tick-again-2")
+        self.assertIn("Part of #7\n", e["github"][0]["body"], self.steps_of("issue-queued-by-hand"))
+        self.assertEqual((e["merged"], self.state("issue-queued-by-hand", "tick-again-2")), (True, "done"))
+
+    @unittest.skipIf(REAL_CORE, "the A4 cases run on the fakes only")
+    def test_an_accepted_pull_request_taken_out_for_its_link_still_merges(self):
+        """Review round 3 (A4): Accept queued it, then ready --issue 7 couldn't edit and took it out of the queue; once
+        GitHub took edits again it stayed open and unqueued for good (Accept's merge lost, the failed ready's attention
+        blocking the tick). Now the tick adds the link, that attention goes, and the guard queues it again."""
+        self.assertFalse(self.ran("issue-accepted-queue", "queue-merges")["merged"], self.steps_of("issue-accepted-queue"))
+        e = self.ran("issue-accepted-queue", "queue-merges-again")
+        self.assertIn("Part of #7\n", e["github"][0]["body"], self.steps_of("issue-accepted-queue"))
+        self.assertTrue(e["merged"], self.steps_of("issue-accepted-queue"))
 
     @unittest.skipIf(REAL_CORE, "the A4 cases run on the fakes only")
     def test_delete_keeps_a_branch_whose_work_is_nowhere_else(self):
