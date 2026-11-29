@@ -4,6 +4,8 @@
 //   bun run build && bun web/demo/shots.ts <list.json|list.ts> --out <dir> [--only a,b] [--jobs 3]
 //       [--sizes phone,desktop] [--themes light,dark] [--motion reduced]
 //   bun web/demo/shots.ts --self-check     # the helper's own check: a bad path, a blank page and a crash fail
+//   bun web/demo/shots.ts --crop <picture> <x,y,width,height> --out <file.png>
+//       # any picture you have (a herdr-browser screenshot) cut to a box in its own pixels, with no image library
 //
 // The list (JSON, or a .ts file whose default export is the same) is an array of paths, or { case, paths }:
 //
@@ -18,6 +20,7 @@
 // A step is one of (selectors are Playwright's: CSS, `text=…`, `role=button[name="…"]`; the first visible match):
 //   { "click": sel }  { "type": sel, "text": "…" }  { "press": "Escape" }  { "wait": sel }  { "gone": sel }
 //   { "scroll": sel }  { "spaces": true }  { "goto": "?…" }  { "eval": "js" }  { "sleep": ms }
+//   { "change": { "tasks": "SHOP-12", "set": { "status": "done" } } }   (a row changed elsewhere: serve.ts /demo/change)
 // and may carry `"on": "phone"` or `"on": "desktop"` to run at that size only.
 //
 // The chores it does itself:
@@ -46,10 +49,10 @@ export const SIZES = { phone: { width: 390, height: 844 }, desktop: { width: 128
 export type Size = keyof typeof SIZES
 export const THEMES = ['light', 'dark'] as const
 export type Theme = (typeof THEMES)[number]
-type Box = { x: number; y: number; width: number; height: number }
-const ACTS = ['click', 'type', 'press', 'wait', 'gone', 'scroll', 'spaces', 'goto', 'eval', 'sleep'] as const
+export type Box = { x: number; y: number; width: number; height: number }
+const ACTS = ['click', 'type', 'press', 'wait', 'gone', 'scroll', 'spaces', 'goto', 'eval', 'sleep', 'change'] as const
 type Act = (typeof ACTS)[number]
-export type Step = { [K in Act]?: string | number | boolean } & { text?: string; on?: Size }
+export type Step = { [K in Exclude<Act, 'change'>]?: string | number | boolean } & { change?: Record<string, unknown>; text?: string; on?: Size }
 export interface Shot {
   name: string
   url: string
@@ -99,7 +102,8 @@ export function parseList(raw: unknown, o: { sizes?: Size[]; themes?: Theme[] } 
       if (extra.length) return bad(`${where} has unknown key "${extra[0]}"`)
       const act = acts[0] as Act, v = s[act]
       if (s.on !== undefined && !(s.on in SIZES)) bad(`${where}: on is phone or desktop`)
-      if (act === 'sleep' ? typeof v !== 'number' || v < 0 || v > 30_000 : act === 'spaces' ? v !== true : typeof v !== 'string' || !v) bad(`${where}: ${act} ${act === 'sleep' ? 'takes milliseconds, at most 30000' : act === 'spaces' ? 'is true' : 'takes a string'}`)
+      if (act === 'change') { if (!v || typeof v !== 'object' || Array.isArray(v)) bad(`${where}: change takes what POST /demo/change takes, e.g. { "tasks": "SHOP-12", "set": { "status": "done" } }`) }
+      else if (act === 'sleep' ? typeof v !== 'number' || v < 0 || v > 30_000 : act === 'spaces' ? v !== true : typeof v !== 'string' || !v) bad(`${where}: ${act} ${act === 'sleep' ? 'takes milliseconds, at most 30000' : act === 'spaces' ? 'is true' : 'takes a string'}`)
       if (act === 'type' && typeof s.text !== 'string') bad(`${where}: type needs its "text"`)
       if (act === 'goto' && typeof v === 'string' && !/^[/?]/.test(v)) bad(`${where}: goto starts with / or ?`)
     })
@@ -257,6 +261,54 @@ async function runStep(page: Page, s: Step, size: Size) {
     await page.locator('.app').waitFor({ timeout: APP })
   } else if (s.eval !== undefined) await page.evaluate(String(s.eval))
   else if (s.sleep !== undefined) await page.waitForTimeout(Number(s.sleep))
+  else if (s.change !== undefined) {
+    // a row changed elsewhere while the page is open (serve.ts change()); a row it doesn't know fails the step
+    const r = await fetch(new URL('/demo/change', page.url()), { method: 'POST', body: JSON.stringify(s.change) })
+    if (!r.ok) throw new Error(`the demo did not change it: ${await r.text()}`)
+  }
+}
+
+/** "x,y,width,height" in a picture's own pixels */
+export function parseBox(s: string | undefined): Box {
+  const n = (s ?? '').split(',').map((x) => Number(x.trim()))
+  if (n.length !== 4 || n.some((x) => !Number.isInteger(x) || x < 0) || !n[2] || !n[3]) throw new Error(`the box is x,y,width,height in whole pixels, width and height above 0, not "${s ?? ''}"`)
+  return { x: n[0]!, y: n[1]!, width: n[2]!, height: n[3]! }
+}
+
+/** a PNG's width and height, from its header */
+export function pngSize(b: Uint8Array) {
+  const v = new DataView(b.buffer, b.byteOffset, b.byteLength)
+  if (b.length < 24 || v.getUint32(0) !== 0x89504e47) throw new Error('not a PNG')
+  return { width: v.getUint32(16), height: v.getUint32(20) }
+}
+
+/** a picture you already have (a herdr-browser screenshot, a tall shot) cut to a box in its own pixels, with this
+ *  helper's Chrome: no image library needed (the dev VM's python has no PIL). Writes a PNG */
+export async function cropFile(input: string, box: Box, out: string, browser?: Browser) {
+  if (!existsSync(input)) throw new Error(`no picture at ${input}`)
+  const type = /\.jpe?g$/i.test(input) ? 'image/jpeg' : /\.webp$/i.test(input) ? 'image/webp' : 'image/png'
+  const b64 = Buffer.from(await Bun.file(input).arrayBuffer()).toString('base64')
+  const own = !browser
+  const b = browser ?? (await chromium.launch({ executablePath: chrome() }))
+  try {
+    const page = await b.newPage()
+    const r = await page.evaluate(async ({ b64, type, box }) => {
+      const img = new Image()
+      img.src = `data:${type};base64,${b64}`
+      await img.decode()
+      if (box.x + box.width > img.naturalWidth || box.y + box.height > img.naturalHeight) return { error: `the box ends outside the picture, which is ${img.naturalWidth}×${img.naturalHeight}` }
+      const c = new OffscreenCanvas(box.width, box.height)
+      c.getContext('2d')!.drawImage(img, box.x, box.y, box.width, box.height, 0, 0, box.width, box.height)
+      const blob = await c.convertToBlob({ type: 'image/png' })
+      const url = await new Promise<string>((done) => { const f = new FileReader(); f.onload = () => done(String(f.result)); f.readAsDataURL(blob) })
+      return { png: url.slice(url.indexOf(',') + 1) }
+    }, { b64, type, box })
+    await page.close()
+    if ('error' in r) throw new Error(r.error)
+    await Bun.write(out, Buffer.from(r.png!, 'base64'))
+  } finally {
+    if (own) await b.close().catch(() => undefined)
+  }
 }
 
 const describe = (s: Step) => Object.entries(s).filter(([k]) => k !== 'on').map(([k, v]) => `${k} ${JSON.stringify(v)}`).join(', ')
@@ -453,6 +505,9 @@ async function selfCheck(out: string) {
       { name: 'fresh', url: '/', steps: [{ eval: `${api('{ type: "analytics", do: "state" }')}.then((r) => { if (r.on === false) throw new Error("the last path’s setting stayed") })` }], ...one },
       { name: 'slow', url: files, case: 'slowfiles', steps: [{ eval: `if (${busy}) throw new Error("still loading")` }], ...one },
       { name: 'loading', url: files, case: 'slowfiles', loading: true, steps: [{ eval: `if (!${busy}) throw new Error("not loading")` }], ...one },
+      // a row changed elsewhere while the page is open shows on it; a row the demo doesn't have fails the step
+      { name: 'changed', url: `?task=SHOP-12`, steps: [{ change: { tasks: 'SHOP-12', set: { name: 'Changed while you looked' } } }, { wait: 'text=Changed while you looked' }], ...one },
+      { name: 'nochange', url: '/', steps: [{ change: { tasks: 'NOPE-1', set: { status: 'done' } } }], ...one },
       { name: 'stopped', url: '/', ...one },
       { name: 'after', url: radar, ...one },
     ],
@@ -467,7 +522,16 @@ async function selfCheck(out: string) {
   }
   const results = [...first, ...second, ...third]
   const by = (n: string) => results.filter((r) => r.name.startsWith(`${n} `))
-  for (const [n, count] of [['good', 4], ['after', 1], ['change', 1], ['fresh', 1], ['slow', 1], ['loading', 1]] as const) {
+  // a picture cut to a box by the helper itself, in its own pixels; a box past its edge is refused
+  const good = join(out, 'good-desktop-light.png'), cut = join(out, 'cut.png')
+  if (existsSync(good)) {
+    await cropFile(good, { x: 10, y: 20, width: 300, height: 120 }, cut).catch((e) => fails.push(`crop: ${(e as Error).message}`))
+    const s = existsSync(cut) ? pngSize(new Uint8Array(await Bun.file(cut).arrayBuffer())) : null
+    if (s?.width !== 300 || s.height !== 120) fails.push(`crop: the cut picture is ${s ? `${s.width}×${s.height}` : 'missing'}, not 300×120`)
+    const past = await cropFile(good, { x: 0, y: 0, width: 5000, height: 10 }, cut).then(() => 'cut it', (e: Error) => e.message)
+    if (!/outside the picture/.test(past)) fails.push(`crop past the edge: ${past}`)
+  } else fails.push('crop: no good picture to cut')
+  for (const [n, count] of [['good', 4], ['after', 1], ['change', 1], ['fresh', 1], ['slow', 1], ['loading', 1], ['changed', 1]] as const) {
     const ok = by(n)
     if (ok.some((r) => r.error) || ok.reduce((k, r) => k + r.files.length, 0) !== count) fails.push(`${n}: did not give its ${count} picture${count === 1 ? '' : 's'}: ${JSON.stringify(ok)}`)
     for (const f of ok.flatMap((r) => r.files)) if (!existsSync(f) || Bun.file(f).size < 5000) fails.push(`${f} is missing or too small`)
@@ -479,6 +543,7 @@ async function selfCheck(out: string) {
     crash: /tab crashed/,
     wrongpage: /app never came/,
     stopped: /browser stopped/,
+    nochange: /step 1 \(change .*\) failed: the demo did not change it: No tasks row "NOPE-1"/,
     taken: /did not start on port \d+: its server stopped/,
   }
   for (const [n, re] of Object.entries(want)) {
@@ -496,7 +561,7 @@ async function selfCheck(out: string) {
     console.error(`✗ shots self-check:\n  ${fails.join('\n  ')}`)
     process.exit(1)
   }
-  console.log('✓ shots self-check: a good path gave its four pictures; a missing element, a page with no words, a blank picture, a wrong page, a crashed tab, a stopped browser and a taken port each failed by name and left no picture; the path after the stop still got its own; a setting one path changed did not reach the next; a slow Loading was waited out, or taken when asked; a bad jobs count was refused')
+  console.log('✓ shots self-check: a good path gave its four pictures; a missing element, a page with no words, a blank picture, a wrong page, a crashed tab, a stopped browser and a taken port each failed by name and left no picture; the path after the stop still got its own; a setting one path changed did not reach the next; a slow Loading was waited out, or taken when asked; a row changed while the page was open showed, and an unknown one failed its step; a picture was cut to a box, and a box past its edge refused; a bad jobs count was refused')
 }
 
 const arg = (k: string) => (process.argv.includes(k) ? process.argv[process.argv.indexOf(k) + 1] : undefined)
@@ -506,6 +571,17 @@ async function main() {
   if (process.argv.includes('--self-check')) {
     const out = join(process.env.TMPDIR || '/tmp', `shots-self-check-${process.pid}`)
     try { await selfCheck(out) } finally { rmSync(out, { recursive: true, force: true }) }
+    return
+  }
+  if (process.argv.includes('--crop')) {
+    const i = process.argv.indexOf('--crop'), input = process.argv[i + 1], box = process.argv[i + 2], out = arg('--out')
+    if (!input || !box || !out) {
+      console.error('usage: bun web/demo/shots.ts --crop <picture.png|.jpg> <x,y,width,height> --out <file.png>   (the box in the picture\'s own pixels)')
+      process.exit(2)
+    }
+    await cropFile(resolve(input), parseBox(box), resolve(out))
+    const s = pngSize(new Uint8Array(await Bun.file(resolve(out)).arrayBuffer()))
+    console.log(`✓ ${resolve(out)} (${s.width}×${s.height})`)
     return
   }
   const file = process.argv[2]

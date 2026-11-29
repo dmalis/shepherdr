@@ -50,8 +50,8 @@ test("a picture opened in Files sits in a frame the pane's height, fitted inside
 
 test('the still check finds what it measures: the demo refuses pictures on ?case=nopics, at the tile\'s address', () => {
   const serve = read('web/demo/serve.ts')
-  expect(serve).toContain("m?.[2] === 'thumb' && /(?:^|;\\s*)demo-case=nopics/")
-  expect(serve).toContain("`demo-case=${url.searchParams.get('case') ?? 'normal'}")
+  expect(serve).toContain("m?.[2] === 'thumb' && kase === 'nopics'")
+  expect(serve).toContain("`${CASE}=${url.searchParams.get('case') ?? 'normal'}")
   const check = read('web/demo/still-check.ts')
   expect(check).toContain('/\\/api\\/artifacts\\/[^/]+\\/thumb/')
   expect(renderToStaticMarkup(<Preview a={art({ thumb: true })} dark={false} />)).toContain('src="api/artifacts/plan-9z/thumb?v=3"')

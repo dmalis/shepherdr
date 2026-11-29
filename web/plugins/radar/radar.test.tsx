@@ -88,7 +88,8 @@ test('the plugin takes the Feedback row only while Feedback has it, so the shell
 
 test('the demo case loads: its five projects, and its one card counted under Needs you', () => {
   const serve = readFileSync(join(root, 'web', 'demo', 'serve.ts'), 'utf8')
-  expect(serve).toContain("c === 'radar'")
+  // one of the days a page can be opened on (?case=radar)
+  expect(serve).toMatch(/const MODES = \[[^\]]*'radar'/)
   const s = day()
   const r = radarOf(s)!
   expect(r.projects.map((p) => p.name)).toEqual(['Shepherdr', 'shop', 'blog', 'garden-app', 'landing-page'])

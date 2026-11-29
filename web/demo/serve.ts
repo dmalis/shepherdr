@@ -9,7 +9,11 @@
 // `?case=drafts` holds 150 drafts for you in #shop: one card says how many and opens their list, 85 in one batch Yes (fork #235).
 // `?case=cards` adds 4 more tasks waiting for a review and 4 stopped agents in #shop: each kind one card past 3 (fork #279).
 // `?case=machines` gives the Feedback page other machines' problems: read now, out of reach, older, none (#94, slice 8).
-// `?case=fail` makes every action answer with an error, so a failed action's Report can be tried (#94, slice 7).
+// `?case=fail` makes every action answer with an error, so a failed action's Report can be tried (#94, slice 7), and
+// every send fail as the service refuses one (a 400), so a failed bubble with Retry shows (dmalis/shepherdr#313).
+// Each page's case is its own (a cookie named by the demo's port: two demos on one host never mix, #466).
+// `POST /demo/change` changes a row while pages are open, as if elsewhere (#383; change() below, and shots.ts's
+// `change` step): `curl -d '{"tasks":"SHOP-12","set":{"status":"done"}}' 127.0.0.1:7799/demo/change`.
 // `?case=radar` is Radar's clickable prototype: its row, page and fixtures, and its one card in #shop and Needs you (radar.ts).
 // `?case=asks` has #notes' Shepherdr asking in plain words, nothing running there, and the portal space idle with a task up next.
 // `?case=stalls` is the quiet stall view (dmalis/shepherdr#488): an install held over Tasks, a task in #shop gone quiet.
@@ -21,15 +25,25 @@ import { withLinks } from '../../service/artifact-links.ts'
 import { commandList } from '../../core/slash.js'
 import { artifacts, catalog, chats as seed, config, EV, foldersOf, MENU_ASK, newSpaceInfo, NOTES_ASK, NOTES_CHAT, snapshot } from './data.ts'
 import { demoBuild, demoBuilds } from './builds.ts'
-import { keepCase } from './keep-case.ts'
+import { caseCookie, caseOf, keepCase } from './keep-case.ts'
 // fork Needs you 5/6: what needs the person, worked out as the service does (service/attention.ts)
 import { withAttention } from '../shared/attention.ts'
 
-const dist = join(fileURLToPath(new URL('../', import.meta.url)), 'dist')
+// the built app (DEMO_DIST: another folder, as a test's own start page)
+const dist = process.env.DEMO_DIST || join(fileURLToPath(new URL('../', import.meta.url)), 'dist')
 const port = Number(process.argv[2] || 7799)
-type Sock = { send(s: string): void; data: { mode: 'normal' | 'empty' | 'down' | 'more' | 'long' | 'one' | 'five' | 'post' | 'ship' | 'machines' | 'handup' | 'triage' | 'drafts' | 'cards' | 'radar' | 'asks' | 'stalls'; watch: string[]; app?: string; build?: string } }
+/** the cookies that hold a page's case and build: named by the port once it listens (below) */
+let CASE = caseCookie(port), BUILD = `demo-build-${port}`
+const cookieOf = (req: Request, name: string) => new RegExp(`(?:^|;\\s*)${name}=(\\w+)`).exec(req.headers.get('cookie') ?? '')?.[1]
+/** the days a page can be opened on (?case=…, each its own snapshot in data.ts); any other case (fail, nopics,
+ *  slowfiles) shows the normal day and changes only how the demo answers */
+const MODES = ['normal', 'empty', 'down', 'more', 'long', 'one', 'five', 'post', 'ship', 'machines', 'handup', 'triage', 'drafts', 'cards', 'radar', 'asks', 'stalls'] as const
+type Mode = (typeof MODES)[number]
+const modeOf = (c: string | undefined): Mode => ((MODES as readonly string[]).includes(c ?? '') ? (c as Mode) : 'normal')
+type Sock = { send(s: string): void; data: { mode: Mode; watch: string[]; app?: string; build?: string } }
 const socks = new Set<Sock>()
-const state = { normal: structuredClone(snapshot('normal')), empty: structuredClone(snapshot('empty')), down: structuredClone(snapshot('down')), more: structuredClone(snapshot('more')), long: structuredClone(snapshot('long')), one: structuredClone(snapshot('one')), five: structuredClone(snapshot('five')), post: structuredClone(snapshot('post')), ship: structuredClone(snapshot('ship')), machines: structuredClone(snapshot('machines')), handup: structuredClone(snapshot('handup')), triage: structuredClone(snapshot('triage')), drafts: structuredClone(snapshot('drafts')), cards: structuredClone(snapshot('cards')), radar: structuredClone(snapshot('radar')), asks: structuredClone(snapshot('asks')), stalls: structuredClone(snapshot('stalls')) }
+const days = () => Object.fromEntries(MODES.map((m) => [m, structuredClone(snapshot(m))])) as Record<Mode, Snapshot>
+const state = days()
 const chats: Record<string, Chat> = structuredClone(seed)
 let n = 1000
 /** the group a Remove group took, for its Undo */
@@ -60,7 +74,7 @@ function longChat() {
   c.messages = [...old, ...c.messages]
 }
 function resetDemo() {
-  for (const mode of ['normal', 'empty', 'down', 'more', 'long', 'one', 'five', 'post', 'ship', 'machines', 'handup', 'triage', 'drafts', 'cards', 'radar', 'asks', 'stalls'] as const) state[mode] = structuredClone(snapshot(mode))
+  Object.assign(state, days())
   for (const key of Object.keys(chats)) delete chats[key]
   Object.assign(chats, structuredClone(seed))
   longChat()
@@ -135,8 +149,39 @@ function demoEvents() {
   ]
 }
 
-/** ?case=fail (#94, slice 7): every action answers with an error */
-let failing = false
+/** ?case=fail (#94, slice 7): every action answers with an error, its words holding what a report must never carry.
+ *  A send is refused as the service refuses one (dmalis/shepherdr#313): its words, plain, with a 400, so the outbox
+ *  shows it failed with Retry */
+const FAILED = "Couldn't merge task/faster-product-search: a conflict in ~/dev/shop/src/checkout.ts"
+const FAILED_SEND = "That agent isn't running."
+
+/** dmalis/shepherdr#383: POST /demo/change changes a named row on every day while pages are open, as if it changed
+ *  elsewhere (another device, an agent), and pushes it to them; a reload starts the day over. One of:
+ *    { "tasks" | "places" | "artifacts" | "cards": "<its id>", "set": { …fields } }   (cards: Triage's yes cards)
+ *    { "tasks" | …: "<its id>", "remove": true }
+ *    { "say": "<chat key>", "text": "…", "who"?: "agent" | "you" }                   (a message in that chat)
+ *  -> { ok, days } (how many days had it), or the words why not (a 400: nothing by that id, a wrong shape) */
+const ROWS = ['tasks', 'places', 'artifacts', 'cards'] as const
+function change(b: Record<string, any> | null): { ok: true; days: number } | string {
+  if (typeof b?.say === 'string') {
+    if (typeof b.text !== 'string' || !b.text) return 'say needs its "text"'
+    say(b.say, { who: b.who === 'you' ? 'you' : 'agent', text: b.text })
+    return { ok: true, days: 1 }
+  }
+  const row = ROWS.find((k) => typeof b?.[k] === 'string')
+  if (!b || !row) return `name a row: { "${ROWS.join('" | "')}": "<its id>", "set": { … } } or "remove": true, or { "say": "<chat key>", "text": "…" }`
+  if (!b.remove && (!b.set || typeof b.set !== 'object' || Array.isArray(b.set))) return `${row} "${b[row]}": give "set": { …fields } or "remove": true`
+  let had = 0
+  each((snap) => {
+    const list: { id: string }[] | undefined = row === 'cards' ? snap.triage?.cards : snap[row]
+    if (!list?.some((x) => x.id === b[row])) return
+    had++
+    const next = list.flatMap((x) => (x.id !== b[row] ? [x] : b.remove ? [] : [{ ...x, ...b.set }]))
+    if (row === 'cards') snap.triage = { ...snap.triage!, cards: next as never }
+    else (snap as any)[row] = next
+  })
+  return had ? { ok: true, days: had } : `No ${row} row "${b[row]}" on any day.`
+}
 
 function action(a: Record<string, any>): unknown {
   // the Feedback box's report (#94): kept under Found at once, from the person or from the action Report named
@@ -451,15 +496,19 @@ const listening = Bun.serve<Sock['data'], never>({
     // how many times each stand-in terminal was resized (a check for pages trading sizes)
     if (path === '/demo/resizes') return Response.json(Object.fromEntries(termResizes))
     if (path === '/api/terminal') return server.upgrade(req, { data: { mode: 'normal', watch: [], term: url.searchParams.get('chat') ?? '' } as any }) ? undefined : new Response('no', { status: 400 })
+    // the page's case, from its own request (its tab's tag, else this demo's cookie: keep-case.ts), never the last
+    // page opened's
+    const kase = caseOf(req, CASE)
     if (path === '/api/ws') {
       // which day to show: the page was opened with ?case=empty or ?case=down (kept in a cookie: the app rewrites its address)
-      const c = /(?:^|;\s*)demo-case=(\w+)/.exec(req.headers.get('cookie') ?? '')?.[1]
       const app = `${req.headers.get('origin') ?? url.origin}${url.pathname.slice(0, -'api/ws'.length)}`
       // ?build=release|ahead|older: the build Settings › About names (builds.ts)
-      const build = /(?:^|;\s*)demo-build=(\w+)/.exec(req.headers.get('cookie') ?? '')?.[1]
-      // ?case=fail: the day of the page opened last (its cookie can be reset by a later fetch of the start page)
-      failing = c === 'fail'
-      return server.upgrade(req, { data: { mode: c === 'empty' || c === 'down' || c === 'more' || c === 'long' || c === 'one' || c === 'five' || c === 'post' || c === 'ship' || c === 'machines' || c === 'handup' || c === 'triage' || c === 'drafts' || c === 'cards' || c === 'radar' || c === 'asks' || c === 'stalls' ? c : 'normal', watch: [], app, build } }) ? undefined : new Response('no', { status: 400 })
+      const build = cookieOf(req, BUILD)
+      return server.upgrade(req, { data: { mode: modeOf(kase), watch: [], app, build } }) ? undefined : new Response('no', { status: 400 })
+    }
+    if (path === '/demo/change' && req.method === 'POST') {
+      const out = change((await req.json().catch(() => null)) as Record<string, any> | null)
+      return typeof out === 'string' ? new Response(out, { status: 400 }) : Response.json(out)
     }
     if (path === '/api/screen/shot') return new Response(Bun.file(shotFile(url.searchParams.get('key') ?? '')), { headers: { 'content-type': 'image/jpeg', 'cache-control': 'no-store' } })
     // a background shell's last lines (chat/jobs.tsx)
@@ -502,7 +551,7 @@ const listening = Bun.serve<Sock['data'], never>({
     // refusing to list it, so the empty and try-again states can be seen; ?case=slowfiles answers after 4 s (loading)
     if (path === '/api/files') {
       const space = url.searchParams.get('space') ?? '', what = url.searchParams.get('what'), file = url.searchParams.get('path') ?? ''
-      if (/(?:^|;\s*)demo-case=slowfiles/.test(req.headers.get('cookie') ?? '')) await Bun.sleep(4000)
+      if (kase === 'slowfiles') await Bun.sleep(4000)
       if (space.endsWith(':blog')) return Response.json({ error: "The folder couldn't be read on mac-mini." })
       const tree: Record<string, [string, 'dir' | 'file', number?][]> = space.endsWith(':notes') ? { '': [] } : {
         '': [['src', 'dir'], ['test', 'dir'], ['docs', 'dir'], ['package.json', 'file', 812], ['README.md', 'file', 2310]],
@@ -518,16 +567,16 @@ const listening = Bun.serve<Sock['data'], never>({
     // New space's folder list, as the service answers (a machine that can't be reached: its error, 400)
     if (path === '/api/newspace') {
       const m = url.searchParams.get('machine') ?? 'mac-mini'
-      const info = newSpaceInfo(m, /(?:^|;\s*)demo-case=down/.test(req.headers.get('cookie') ?? ''))
+      const info = newSpaceInfo(m, kase === 'down')
       return info ? Response.json(info) : Response.json({ error: `Couldn't reach ${m}. Try New space again once it's connected.` }, { status: 400 })
     }
     if (path === '/api/folders') return Response.json(foldersOf(url.searchParams.get('machine') ?? 'mac-mini', url.searchParams.get('path') ?? '~'))
     if (path === '/api/action') {
       const body = (await req.json()) as Record<string, any>
-      // ?case=fail (#94, slice 7): every action answers with an error, its words holding what a report must never
-      // carry; the Feedback page's own calls still work, so its Report can be followed to the page
-      if (failing && body.type !== 'feedback')
-        return Response.json({ ok: false, error: "Couldn't merge task/faster-product-search: a conflict in ~/dev/shop/src/checkout.ts" })
+      // ?case=fail (#94, slice 7): every action answers with an error (FAILED); the Feedback page's own calls still
+      // work, so its Report can be followed to the page
+      if (kase === 'fail' && body.type === 'send') return new Response(FAILED_SEND, { status: 400 })
+      if (kase === 'fail' && body.type !== 'feedback') return Response.json({ ok: false, error: FAILED })
       const out = (action(body) ?? { ok: true }) as Record<string, unknown>
       // a refusal as the service gives it: its words, plain, with its status
       return typeof out.status === 'number' && typeof out.text === 'string' ? new Response(out.text, { status: out.status }) : Response.json(out)
@@ -547,7 +596,7 @@ const listening = Bun.serve<Sock['data'], never>({
     const pic = /^\/api\/artifacts\/[^/]+\/page\/pic(\d)\.jpg$/.exec(path)
     if (pic) return new Response(Bun.file(shotFile(Number(pic[1]) % 2 ? 'SHOP-17' : '')), { headers: { 'content-type': 'image/jpeg' } })
     // ?case=nopics: no page has its picture (a machine with no browser): each tile shows its first lines instead
-    if (m?.[2] === 'thumb' && /(?:^|;\s*)demo-case=nopics/.test(req.headers.get('cookie') ?? '')) return new Response('no picture', { status: 404, headers: { 'cache-control': 'no-store' } })
+    if (m?.[2] === 'thumb' && kase === 'nopics') return new Response('no picture', { status: 404, headers: { 'cache-control': 'no-store' } })
     if (m?.[2] === 'thumb') return new Response(thumb(decodeURIComponent(m[1]!), url.searchParams.has('dark')), { headers: { 'content-type': 'image/svg+xml', 'cache-control': 'no-store' } })
     // the page is read only, as the service serves it
     if (m?.[2] === 'page' && req.method !== 'GET' && req.method !== 'HEAD') return new Response('read only', { status: 405, headers: { 'content-security-policy': 'sandbox allow-scripts allow-forms' } })
@@ -561,14 +610,14 @@ const listening = Bun.serve<Sock['data'], never>({
       if (!(await f.exists())) continue
       // the page itself says which day the demo shows
       if (!p.endsWith('/')) return new Response(f)
-      const cookies = new Headers([['set-cookie', `demo-case=${url.searchParams.get('case') ?? 'normal'}; Path=/; SameSite=Lax`], ['set-cookie', `demo-build=${demoBuild(url.searchParams.get('build') ?? '') ?? 'none'}; Path=/; SameSite=Lax`]])
+      const cookies = new Headers([['set-cookie', `${CASE}=${url.searchParams.get('case') ?? 'normal'}; Path=/; SameSite=Lax`], ['set-cookie', `${BUILD}=${demoBuild(url.searchParams.get('build') ?? '') ?? 'none'}; Path=/; SameSite=Lax`]])
       const build = demoBuild(url.searchParams.get('build') ?? '')
       cookies.set('content-type', 'text/html; charset=utf-8')
       // a plain reload keeps the day the tab was opened with (keep-case.ts)
-      const html = keepCase(await f.text())
+      const html = keepCase(await f.text(), CASE)
       return new Response(build ? demoBuilds(build, html).page : html, { headers: cookies })
     }
-    return new Response(keepCase(await Bun.file(join(dist, 'index.html')).text()), { headers: { 'content-type': 'text/html; charset=utf-8' } })
+    return new Response(keepCase(await Bun.file(join(dist, 'index.html')).text(), CASE), { headers: { 'content-type': 'text/html; charset=utf-8' } })
   },
   websocket: {
     async open(ws) {
@@ -636,6 +685,9 @@ const TERM_LINKS = [
   `Docs (see https://example.com/docs/getting-started).  ${osc8('https://example.com/changelog', 'What\'s new')}  ${osc8('file:///home/sam/shop/notes.md', 'notes.md')}`,
   '',
 ].join('\r\n')
-// the port it really has: 0 asks for a free one (shots.ts reads this line)
+// the port it really has: 0 asks for a free one (shots.ts reads this line). Its cookies are named by it
+// (dmalis/shepherdr#466): a browser keeps cookies by host, so two demos on one host would share them
+CASE = caseCookie(listening.port)
+BUILD = `demo-build-${listening.port}`
 console.log(`demo on http://127.0.0.1:${listening.port}/`)
 void config

@@ -1,6 +1,7 @@
 // fork #279: the demo's ?case=cards day answers what its grouped sheets ask, so a card can leave its sheet there
 import { expect, test } from 'bun:test'
 import { createServer } from 'node:net'
+import { caseCookie } from './keep-case.ts'
 
 test('?case=cards: a grouped review merges and a grouped stopped agent restarts', async () => {
   const listener = createServer()
@@ -15,7 +16,7 @@ test('?case=cards: a grouped review merges and a grouped stopped agent restarts'
       await Bun.sleep(50)
     }
     const snapshots: any[] = []
-    const ws = new WebSocket(`${url.replace('http:', 'ws:')}/api/ws`, { headers: { cookie: 'demo-case=cards' } } as never)
+    const ws = new WebSocket(`${url.replace('http:', 'ws:')}/api/ws`, { headers: { cookie: `${caseCookie(port)}=cards` } } as never)
     ws.onmessage = (e) => { const m = JSON.parse(String(e.data)); if (m.type === 'snapshot') snapshots.push(m.snapshot) }
     await new Promise<void>((resolve, reject) => { ws.onopen = () => resolve(); ws.onerror = () => reject(new Error('demo socket failed')) })
     const act = async (body: object) => (await fetch(`${url}/api/action`, { method: 'POST', body: JSON.stringify(body) })).json()

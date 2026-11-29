@@ -86,6 +86,7 @@ it, and say so in your summary.
   the service, on 127.0.0.1 (7799 unless named). `?case=empty` and `?case=down` show "nothing yet" and a machine
   that can't be reached. Open an artifact with `?artifact=<id>`, a task with `?task=<id>`. Run it in the background,
   or it dies with the shell call. Its data is `web/demo/data.ts`: add a row there to screenshot a new state.
+  `POST /demo/change` changes a row while a page is open (a shot's `change` step; serve.ts's head says how).
 - Proof screenshots of the demo: never a script by hand; list named click paths and run `bun web/demo/shots.ts
   <list.json> --out <scratch>` (phone and desktop, light and dark each; `web/demo/shots.example.json`, docs/develop.md).
 - A throwaway real service, with the real HOME: env `SHEPHERDR_SESSION=<throwaway> HC_SESSION=<same> SHEPHERDR_PORT=<port>
@@ -120,7 +121,8 @@ it, and say so in your summary.
 - Bun.spawn ignores a PATH changed inside a test: point the service at fakes with `SHEPHERDR_HC` /
   `SHEPHERDR_HERDR_ARTIFACT`.
 - `bun test` from service/ alone skips bunfig's preload (2 false failures): run `bun test service core web` from the repo root.
-- No ImageMagick on the dev VM: crop proof screenshots with python3 PIL. Stop a background server with
+- No ImageMagick or PIL on the dev VM: crop a picture with `bun web/demo/shots.ts --crop <picture>
+  <x,y,width,height> --out <file.png>` (its own pixels). Stop a background server with
   `kill $(lsof -t -i:<port> -sTCP:LISTEN)`, never `pkill -f` on its path (it matches the calling shell).
 - The app has no hover tooltips (`test/test_repo.py` checks); headless screenshots never show native `title=` ones.
 - Before/after web screenshots: `git worktree add <scratch> <the other commit>`, build there too, and run one demo per
