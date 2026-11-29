@@ -6,7 +6,8 @@
 //   state  ~/.local/state/shepherdr   service/, browser/, secret-drop/, secret-served/, cli-check.json, machine-hold.json
 // SHEPHERDR_HOME=<root> puts them under <root>/{config,data,state,cache}; else XDG_* are honoured. Until a machine's
 // data moved (data/LAYOUT says 2) every kind is its old ~/.herdr path; after, the old paths link to the new ones, so
-// a reader on either is right on any machine, old or new.
+// a reader on either is right on any machine, old or new. A SHEPHERDR_HOME root is on its own paths at once, unless a
+// move into it hasn't finished (its LAYOUT says 1; #530).
 // Shared core: the source is core/paths.js; bin/sync-shared copies it into the mods in lib/COPIES.
 
 export const LAYOUT = 2;

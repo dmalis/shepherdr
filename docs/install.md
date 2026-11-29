@@ -143,7 +143,8 @@ lists the hosts it could try, and tries each once only with `--go`.
 /var/tmp/shepherdr/           tasks' temp folders on Linux, macOS: ~/.shep-tmp/ (owner-only, safe to delete when no task runs)
 ```
 
-`SHEPHERDR_HOME=<folder>` puts all four under `<folder>/{config,data,state,cache}`. Otherwise `XDG_CONFIG_HOME`,
+`SHEPHERDR_HOME=<folder>` puts all four under `<folder>/{config,data,state,cache}`, at once: data still in `~/.herdr` is
+read there only while a move into the folder hasn't finished (its `data/LAYOUT` says 1). Otherwise `XDG_CONFIG_HOME`,
 `XDG_DATA_HOME`, `XDG_STATE_HOME` and `XDG_CACHE_HOME` are honoured. Set them before installing: the installer writes
 them into the service's unit. The unit also sets `HC_SESSION=shepherdr`, so the service's agents run in Shepherdr's
 own herdr-core session; `shepherdr doctor` says when a unit lacks it, and `shepherdr update` writes it. Task worktrees go to `~/.local/share/shepherdr/worktrees` unless `tasks.worktree_root`

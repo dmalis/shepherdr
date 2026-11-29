@@ -80,12 +80,14 @@ Import it after `home_guard`. Its parts:
   which started a real core for the test's session.
 - `Service()` (`test/throwaway.py`): a throwaway real service. A herdr-core session of its own, the service on its own
   port, data folder, task store and settings file, Shepherdr's folders under its root (`SHEPHERDR_HOME`: a page's
-  Delete reaches only its own artifacts), its core in a runtime folder of its own, and herdr-task and herdr-artifact
+  Delete reaches only its own artifacts), Herdr's app home of its own (`HERDR_APP_HOME`: chat attachments and first
+  messages), its core in a runtime folder of its own, and herdr-task and herdr-artifact
   wrappers that run this checkout's copies (the service is pointed at them by `SHEPHERDR_HERDR_TASK` and
   `SHEPHERDR_HERDR_ARTIFACT`). `s.get("/api/state")` calls its API with its token; `s.hc(...)` names its session.
   `close()` (or `with`) ends every process it started and removes its folders and the core's state folder, when it
   made it. The service's background work is off unless `jobs=True` (its scheduler runs the installed herdr-task). A
-  herdr-core config that pins one socket for every session makes it refuse to start. `python3 test/throwaway.py
+  herdr-core config that pins one socket for every session makes it refuse to start, and so does a `tree` whose service
+  or herdr-artifact would use the person's folders (a checkout from before SHEPHERDR_HOME alone moved them). `python3 test/throwaway.py
   service` is the same from a shell, with your real HOME.
 - herdr-task's switch for it: `HERDR_TASK_THROWAWAY=1` (which `th.env()` sets) lets herdr-task run `hc` with a
   throwaway HOME, only while every core hc can reach is a throwaway one: `XDG_RUNTIME_DIR` is a folder of the test's
