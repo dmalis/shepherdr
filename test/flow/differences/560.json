@@ -1,0 +1,21 @@
+{
+  "start.sends.0.argv.15": "Agent stuck before start (#560): an agent's launch environment gains DISABLE_AUTO_UPDATE=true (launch.SHELL_QUIET), so oh-my-zsh's update prompt in the person's shell never holds the agent before it runs",
+  "start.sends.0.argv.16": "Agent stuck before start (#560): one place later, after DISABLE_AUTO_UPDATE=true in the launch environment",
+  "start.sends.0.argv.17": "Agent stuck before start (#560): one place later, after DISABLE_AUTO_UPDATE=true in the launch environment",
+  "start.sends.0.argv.18": "Agent stuck before start (#560): one place later, after DISABLE_AUTO_UPDATE=true in the launch environment",
+  "start.sends.0.argv.19": "Agent stuck before start (#560): one place later, after DISABLE_AUTO_UPDATE=true in the launch environment",
+  "start.sends.0.argv.20": "Agent stuck before start (#560): one place later, after DISABLE_AUTO_UPDATE=true in the launch environment",
+  "start.sends.0.argv.21": "Agent stuck before start (#560): one place later, after DISABLE_AUTO_UPDATE=true in the launch environment",
+  "start.sends.0.argv.22": "Agent stuck before start (#560): one place later, after DISABLE_AUTO_UPDATE=true in the launch environment",
+  "start.sends.0.argv.23": "Agent stuck before start (#560): one place later, after DISABLE_AUTO_UPDATE=true in the launch environment",
+  "start.sends.0.argv.24": "Agent stuck before start (#560): one place later, after DISABLE_AUTO_UPDATE=true in the launch environment",
+  "start.sends.0.argv.25": "Agent stuck before start (#560): one place later, after DISABLE_AUTO_UPDATE=true in the launch environment",
+  "start.sends.0.argv.26": "Agent stuck before start (#560): one place later, after DISABLE_AUTO_UPDATE=true in the launch environment",
+  "start.sends.0.argv.27": "Agent stuck before start (#560): one place later, after DISABLE_AUTO_UPDATE=true in the launch environment",
+  "start.sends.0.argv.28": "Agent stuck before start (#560): one place later, after DISABLE_AUTO_UPDATE=true in the launch environment",
+  "start.sends.0.argv.29": "Agent stuck before start (#560): one place later, after DISABLE_AUTO_UPDATE=true in the launch environment",
+  "start.sends.0.argv.30": "Agent stuck before start (#560): one place later, after DISABLE_AUTO_UPDATE=true in the launch environment",
+  "start.sends.0.argv.31": "Agent stuck before start (#560): one place later, after DISABLE_AUTO_UPDATE=true in the launch environment",
+  "start.sends.0.argv.32": "Agent stuck before start (#560): one place later, after DISABLE_AUTO_UPDATE=true in the launch environment",
+  "start.sends.0.argv.33": "Agent stuck before start (#560): one place later, after DISABLE_AUTO_UPDATE=true in the launch environment"
+}

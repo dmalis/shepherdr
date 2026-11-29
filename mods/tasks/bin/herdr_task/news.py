@@ -285,7 +285,7 @@ def news_pass(report, folder=None):
                         t.pop("waits", None)
                     s.dirty = True
                 # Keep the address in the existing trust_ask field while the startup prompt waits.
-                startup = startup_asked(live) if v.get("needs") == "asks" else None
+                startup = startup_asked(live, t) if v.get("needs") == "asks" else None
                 trust = startup[0] if startup else None
                 if s.write and t.get("trust_ask") != trust:
                     if trust:

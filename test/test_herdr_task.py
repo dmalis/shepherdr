@@ -7526,6 +7526,8 @@ class CodexAsksOnTheCard(unittest.TestCase):
             self.assertIn(f"Read(/{tmp}/**)", self._allowed(argv), argv)
             self.assertIn(f"Edit(/{tmp}/**)", self._allowed(argv), argv)
         self.assertIn(f"TMPDIR={tmp}", ran[0])
+        # dmalis/shepherdr#560: oh-my-zsh's update prompt never holds an agent's start, a worker's or a reviewer's
+        self.assertTrue(all("DISABLE_AUTO_UPDATE=true" in argv for argv in ran), ran)
         self.assertIn("--resume", resumed)
         self.assertIn("low", restarted)
         self.assertNotIn(tmp, " ".join(reviewer), "a reviewer keeps its own launch settings (settings.reviewer_command)")
@@ -7871,6 +7873,30 @@ class TaskFlow(unittest.TestCase):
             self.commands.cmd_switch(self.args(space=None, agent=None, argv='["claude", "--model", "opus"]', parent=None,
                                                keep=False, when_idle=when_idle))
         return events
+
+    def test_a_restart_refuses_a_command_that_isnt_an_agent(self):
+        """dmalis/shepherdr#560 (upstream 1610): `switch --argv '["sleep", …]'` took over as `sleep`, which ended at once,
+        every restart. A restart starts only Claude Code or Codex, its argv given or resolved."""
+        self.live = [{"address": "t1", "status": {"state": "idle"}, "labels": {"herdr.task.space": "sp-a"}}]
+        self.task["agents"] = [{"address": "t1", "agent": "claude", "argv": ["claude"], "at": 1, "session": "S1"}]
+        started = []
+        for name, f in (("agent_running", lambda k: True), ("refresh_sessions", lambda *a: None), ("unarchive", lambda *a: None),
+                        ("stop_note", lambda *a, **k: None), ("parent_for", lambda parent, space: parent),
+                        ("run", lambda argv, **k: started.append(argv)), ("launch", lambda *a, **k: started.append(a))):
+            self.patch(self.commands, name, f)
+        for cmd in (self.commands.cmd_switch, self.commands.cmd_resume):
+            if cmd is self.commands.cmd_resume:
+                self.live = []  # its agent gone: resume starts one
+            with self.assertRaisesRegex(self.commands.Fail, r"^sleep isn't an agent CLI, so it can't take over .*Claude "
+                                                            r"Code \(claude\) or Codex \(codex\)"):
+                cmd(self.args(space="sp-a", agent=None, argv='["sleep", "600"]', parent=None, keep=False, when_idle=False))
+        self.assertEqual(started, [], "nothing ended, nothing started")
+        # resolved from its last start (an earlier `start --argv`): refused as before
+        self.live = [{"address": "t1", "status": {"state": "idle"}, "labels": {"herdr.task.space": "sp-a"}}]
+        self.task["agents"][0].update(argv=["sleep", "600"], agent="sleep")
+        with self.assertRaisesRegex(self.commands.Fail, "Unknown Agent 'sleep'"):
+            self.commands.cmd_switch(self.args(space=None, agent=None, argv=None, parent=None, keep=False, when_idle=False))
+        self.assertEqual(started, [])
 
     def test_switch_ends_the_old_agent_before_resuming_its_session(self):
         """SHEP-211: switch resumed the old agent's session while the old agent was mid-turn, then killed it: the
@@ -8601,6 +8627,55 @@ class TaskFlow(unittest.TestCase):
         self.assertEqual(agents.task_status(self.task, live), ("needs", "asks", "Hooks need review"))
         live[0]["status"] = "working"
         self.assertEqual(agents.task_status(self.task, live)[0], "working")
+
+    def test_an_agent_its_shell_holds_before_it_starts_needs_you(self):
+        """dmalis/shepherdr#560 (upstream 1663): oh-my-zsh's update prompt held the agent before it ran, and its task read
+        Working until the 20-minute stall notice. Now, STARTING_MS after its start with no status and no turn, it needs
+        the person, with its screen's last line; nothing answers it."""
+        from herdr_task import agents, base
+        shown = ["Last login: Sat\n[oh-my-zsh] Would you like to update? [Y/n] \n\n"]
+        reads = []
+        self.patch(agents, "_startup_seen", {})
+        self.patch(base, "run", lambda argv, **k: reads.append(argv) or subprocess.CompletedProcess(argv, 0, shown[0], ""))
+        self.task.update(started=base.now() - 60_000, agents=[{"address": "t1", "at": base.now() - 60_000}])
+        live = [{"address": "t1", "status": None, "turn": 0, "created_ms": base.now() - 60_000,
+                 "foreground": {"name": "zsh", "argv": ["/usr/bin/zsh", "-ic", '"$@"; exec "$0" -i']}}]
+        self.assertEqual(agents.task_status(self.task, live)[0], "working", "still starting")
+        self.task.update(started=base.now() - 100_000, agents=[{"address": "t1", "at": base.now() - 100_000}])
+        live[0]["created_ms"] = base.now() - 100_000
+        why = "Agent hasn't started: [oh-my-zsh] Would you like to update? [Y/n]"
+        self.assertEqual(agents.task_status(self.task, live), ("needs", "asks", why))
+        self.assertEqual(agents.startup_asked(live, self.task), ("t1", why), "news keeps its address (trust_ask)")
+        self.assertEqual({a[1] for a in reads}, {"read"}, "only read, never a key")
+        # a terminal started later beside it (a switch) is still starting
+        agents._startup_seen.clear()
+        self.assertEqual(agents.task_status(self.task, [{**live[0], "created_ms": base.now() - 5000}])[0], "working")
+        # fish keeps its agent behind it (#780): its screen tells
+        agents._startup_seen.clear()
+        fish = {**live[0], "foreground": {"name": "fish", "argv": ["fish", "-ic", "claude; exec fish -i"]}}
+        self.assertEqual(agents.task_status(self.task, [fish]), ("needs", "asks", why))
+        # its agent runs and drew its own screen: startup_reason's to place, never a guess here
+        agents._startup_seen.clear()
+        shown[0] = "Allow external CLAUDE.md file imports?\n❯ 1. Yes\n  2. No\n"
+        ran = {**live[0], "foreground": {"name": "claude", "argv": ["claude"]}}
+        self.assertEqual(agents.task_status(self.task, [ran])[0], "working")
+        # a blank screen says so, its agent in front or not
+        agents._startup_seen.clear()
+        shown[0] = "\n\n"
+        for k in (live[0], ran):
+            self.assertEqual(agents.task_status(self.task, [k]), ("needs", "asks", "Agent hasn't started: its screen is blank"))
+        # the space's "Before the agent starts" command still running: not yet
+        agents._startup_seen.clear()
+        shown[0] = "Before the agent starts, this space runs:\n  npm ci\n\nadded 1200 packages\n"
+        self.assertEqual(agents.task_status(self.task, live)[0], "working")
+        agents._startup_seen.clear()
+        shown[0] = "[oh-my-zsh] Would you like to update? [Y/n] "
+        setup = {**live[0], "foreground": {"name": "sh", "argv": ["sh", "-c", "…", "herdr-setup", "npm ci"]}}
+        self.assertEqual(agents.task_status(self.task, [setup])[0], "working")
+        # a reviewer's is reviewers.py's (its worker hears); once its agent reports, it began
+        agents._startup_seen.clear()
+        self.assertEqual(agents.task_status(self.task, [{**live[0], "labels": {"herdr.role": "reviewer"}}])[0], "working")
+        self.assertEqual(agents.task_status(self.task, [{**live[0], "status": {"state": "working"}}])[0], "working")
 
     def test_low_priority_says_nothing_without_proc(self):
         """#755: no "oom_score_adj: No such file" line where /proc isn't (a Mac)."""
@@ -13144,7 +13219,7 @@ class Next32(unittest.TestCase):
             out = json.dumps({"key": "esc", "outcome": "stopped"}) if args[:2] == ["hc", "interrupt"] else ""
             return subprocess.CompletedProcess(args, 0, out, "")
         for mod, name, value in ((self.commands, "live_agents", lambda key: list(self.live)), (self.commands, "detail", lambda k: k),
-                                 (self.commands, "run", run), (agents, "held_ask", lambda a: None), (agents, "startup_asked", lambda live: None),
+                                 (self.commands, "run", run), (agents, "held_ask", lambda a: None), (agents, "startup_asked", lambda live, task=None: None),
                                  (output, "subagents", lambda key: []), (self.commands, "refresh_sessions", lambda *a, **k: None),
                                  (self.commands, "task_tabs", lambda s, t: []), (agents, "own_work", lambda *a, **k: False)):
             p = mock.patch.object(mod, name, value)
@@ -15414,6 +15489,21 @@ class ReviewerAtItsStartScreen(unittest.TestCase):
         self.tick(5)
         self.assertEqual(len(self.sent), 2)   # told again, as before: it waits on its start screen once more
         self.assertNotIn("has begun", " ".join(m for _, m in self.sent))
+
+    def test_a_reviewer_its_shell_holds_before_it_starts_is_told_with_the_prompt(self):
+        """dmalis/shepherdr#560 (upstream 1663): a reviewer held by the person's shell (oh-my-zsh's update prompt) before
+        its CLI ran: its worker hears within START_MS, with the prompt's words, that it is the person's to answer."""
+        self.reviewer("t5")
+        self.screens["t5"] = "[oh-my-zsh] Would you like to update? [Y/n] "
+        self.assertEqual(self.tick(30), [])
+        self.assertEqual(self.tick(50), [])
+        got = self.tick(50)
+        self.assertEqual(got, [{"reviewer": "shop-t5-review", "why": "screen", "task": "dev-shop#1", "ended": False}])
+        msg = self.sent[0][1]
+        self.assertIn('its last line: "[oh-my-zsh] Would you like to update? [Y/n]"', msg)
+        self.assertIn("Your reviewer is waiting on a startup screen; answer it in its terminal", msg)
+        self.assertIn("Never press keys in it yourself", msg)
+        self.assertEqual(self.killed, [])
 
     def test_an_unknown_screen_before_its_session_is_the_persons_too(self):
         self.reviewer("t5", agent="claude")

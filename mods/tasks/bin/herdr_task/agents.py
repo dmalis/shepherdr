@@ -208,7 +208,7 @@ def task_status(task, live):
         return "needs", "stopped", error_words(live)
     if "blocked" in states:
         return "needs", "asks", REASONS["question"]
-    startup = startup_asked(live)
+    startup = startup_asked(live, task)
     if startup:
         return "needs", "asks", startup[1]
     # Out of review rounds (ready refused, review_out): its agent was told to end its turn and wait for its
@@ -505,9 +505,9 @@ def startup_reason(cli, screen):
     return None
 
 
-def startup_asked(live):
+def startup_asked(live, task=None):
     """An agent's address and startup prompt, if it hasn't reported status or taken a turn.
-    Read its screen at most every 5 seconds."""
+    Read its screen at most every 5 seconds. task: also one that hasn't begun (not_begun)."""
     from .base import run
     for k in live:
         cli = (k.get("labels") or {}).get("herdr.agent", "claude")
@@ -517,10 +517,49 @@ def startup_asked(live):
         seen = _startup_seen.get(address)
         if not seen or now() - seen[0] > 5000:
             screen = run(["hc", "read", address]).stdout or ""
-            seen = _startup_seen[address] = (now(), startup_reason(cli, screen))
+            seen = _startup_seen[address] = (now(), startup_reason(cli, screen), screen)
         if seen[1]:
             return address, seen[1]
+        why = not_begun(task, k, seen[2]) if task else None
+        if why:
+            return address, why
     return None
+
+
+# dmalis/shepherdr#560 (upstream 1663, 1610): an agent that never began read as Working until the 20-minute stall
+# notice: the person's shell held it on a prompt of its own before it ran (oh-my-zsh's "Would you like to update?").
+# Both CLIs report a status within seconds of reading their first message, and every start hands them one. So no
+# status and no turn STARTING_MS after its start, with its launch shell still in front (no agent process yet), or an
+# agent in front that drew nothing at all, is an agent that hasn't begun. Its task needs the person, with its screen's
+# last line: theirs to answer in its terminal. Nothing presses a key or answers it (AGENTS.md: no auto-answering).
+# Not while the space's "Before the agent starts" command runs (SETUP_SH). fish keeps its agent a child behind it
+# (#780), so there only its screen tells.
+NOT_BEGUN = "Agent hasn't started"
+SETUP_HEAD = "Before the agent starts, this space runs:"
+
+
+def screen_line(screen):
+    """Its screen's last line with words, in one line; "" when it has none."""
+    lines = [" ".join(x.split()) for x in str(screen or "").splitlines() if re.search(r"[A-Za-z]", x)]
+    return lines[-1] if lines else ""
+
+
+def not_begun(task, k, screen):
+    """Why agent k (a task's own, live, no status and no turn yet) hasn't begun, with its screen's last line; None
+    while it may still be starting, or when its agent runs and drew something (its own screen: startup_reason's)."""
+    if (k.get("labels") or {}).get("herdr.role") in HELPER_ROLES or starting(task):
+        return None  # a reviewer's own check is reviewers.py's (its worker hears)
+    born = k.get("created_ms")
+    if isinstance(born, (int, float)) and born and now() - born < STARTING_MS:
+        return None
+    fg = k.get("foreground") or {}
+    if "herdr-setup" in (fg.get("argv") or []) or (SETUP_HEAD in str(screen or "") and "so the agent was not started" not in str(screen)):
+        return None
+    line = screen_line(screen)
+    name = prog_name(fg.get("name")) or os.path.basename(str(k.get("agent") or ""))
+    if line and name and name != "fish" and name not in SHELLS:
+        return None
+    return fit(f"{NOT_BEGUN}: {line}" if line else f"{NOT_BEGUN}: its screen is blank", 100)
 
 
 def fit(text, n=LINE_MAX):
