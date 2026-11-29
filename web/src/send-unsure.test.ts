@@ -285,4 +285,22 @@ test('the seams in the chat plugin: suggested replies and the line under its bub
   expect(src).toContain("const sending = useStore((s) => s.outbox.some((o) => o.chat === key && (o.state === 'sending' || o.state === 'sent')))")
   expect(src).toContain('if (send(key, key, t, false, true, undefined, bubbleQuote(chat, sug.id))) spent.add(sug.id)')
   expect(src).toContain('if (sc && (!nx || outCid(nx) !== sc)) out.push(<SendState')
+  expect(src).toContain('const replied = useStore((s) => !!sg && s.outbox.some((o) => o.chat === key && o.reply?.id === sg.id))')
+  expect(src).toContain('spent: spent.has(sg.id) || replied')
+})
+
+test('a browser page with no storage at all: nothing is sent, the box keeps it', async () => {
+  serve(() => Response.json({ ok: true, at: 1 }))
+  const w = globalThis as { window?: unknown }
+  const hadWindow = 'window' in w
+  g.localStorage = undefined
+  w.window = globalThis
+  try {
+    expect(send(K, K, 'this one')).toBeUndefined()
+    await windows()
+    expect(posts.length).toBe(0)
+  } finally {
+    if (!hadWindow) delete w.window
+    g.localStorage = realStorage
+  }
 })

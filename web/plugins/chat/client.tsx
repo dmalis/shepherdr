@@ -1300,7 +1300,10 @@ function Box({ thread, placeholder }: { thread: Thread; placeholder: string }) {
   const dictating = useDictating()
   // (one on its way or just sent: one not delivered or not yet confirmed waits for you, and hides nothing, dmalis/shepherdr#598)
   const sending = useStore((s) => s.outbox.some((o) => o.chat === key && (o.state === 'sending' || o.state === 'sent')))
-  const sug = sg && !repliesHidden({ dictating, call, working: busy, sending, spent: spent.has(sg.id) }) ? sg : null
+  // a suggestion already sent (this page's, or one the outbox kept from before a reload, its reply naming the same
+  // message) is never offered again: a tap would send it a second time under a new id (dmalis/shepherdr#598)
+  const replied = useStore((s) => !!sg && s.outbox.some((o) => o.chat === key && o.reply?.id === sg.id))
+  const sug = sg && !repliesHidden({ dictating, call, working: busy, sending, spent: spent.has(sg.id) || replied }) ? sg : null
   const machine = snap.places.find((p) => p.id === thread.place)?.machine ?? snap.host
   const pick = pickOf(snap, chat, thread)
   // its agent asks something (a question, a permission, a plan): you can still write and send; it waits over the box

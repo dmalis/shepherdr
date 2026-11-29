@@ -5,7 +5,7 @@
 // confirmed and is never sent again by this screen.
 import type { ReplyQuote } from '@shared/types.ts'
 import { act, getState, holdReload, notice, setOutbox, setUI, type Outgoing } from './kernel.ts'
-import { anchorOf, priorOf, reasonOf, SEND_TIMEOUT, unsure } from './outbox.ts'
+import { anchorOf, priorOf, reasonOf, SEND_TIMEOUT, unsure, WAITS } from './outbox.ts'
 import { backoff, GIVE_UP, HttpError, nap, postFile, retrying } from './uploads.ts'
 import { dropFile, fileOf, keepFile, sweepFiles, uploadedFile } from './draft.ts'
 import { sentFelt } from './feel.ts'
@@ -149,7 +149,6 @@ function unsureWhy(r: Answer | undefined): string | null {
   if (r.at !== undefined && typeof r.at !== 'number') return unread
   return null
 }
-const WAITS = new Set<unknown>(['menu', 'start', 'turn', 'queue', 'answer'] satisfies NonNullable<Outgoing['waitsFor']>[])
 /** the server's words, when they are words */
 const wordsOf = (v: unknown) => (typeof v === 'string' ? v.trim() : '')
 

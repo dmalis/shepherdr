@@ -39,6 +39,17 @@ await page.route(/api\/upload/, async (r) => {
   return r.fulfill({ status: 400, body: 'Upload refused' })
 })
 
+// the live link to the demo: kept until step 3 closes it, then refused while `down`
+let down = false
+const socks: { close(): void }[] = []
+await page.routeWebSocket(/api\/ws/, (ws) => {
+  if (down) return void ws.close()
+  const server = ws.connectToServer()
+  socks.push({ close: () => (ws.close(), server.close()) })
+})
+// the page's clock, run on by hand past every retry window (it runs on its own meanwhile)
+await page.clock.install()
+
 const box = () => page.locator('.cbox textarea, .cbox [contenteditable]').first()
 await page.goto(`${base}?place=p:mac-mini:shop`)
 await box().waitFor()
@@ -65,17 +76,29 @@ await sees('its answer lost')
 await page.waitForTimeout(2500)
 check((await page.getByText('Ship the checkout fix tonight', { exact: true }).count()) === 2, 'the chat gave it back: its words show twice, the outbox copy and the copy in the chat')
 await sees('the chat has a message with its id')
-// 3. the network drops and comes back
-await ctx.setOffline(true)
-await page.waitForTimeout(2000)
-await ctx.setOffline(false)
-await page.waitForTimeout(4000)
-await sees('after the network came back')
-// 4. a reload, from what the device kept
+// 3. the live link drops and comes back: waited for on the app's own line ("Can't reach Shepherdr", then gone)
+down = true
+socks.splice(0).forEach((s) => s.close())
+const tline = page.locator('.tline')
+await tline.waitFor({ timeout: 15_000 })
+check(/^Can't reach Shepherdr/.test((await tline.innerText()).trim()), 'the app said the link was gone')
+down = false
+await tline.getByRole('button', { name: 'Try again' }).click()
+await tline.waitFor({ state: 'detached', timeout: 15_000 })
+check(true, 'and that it was back')
+await sees('after the link came back')
+// every window a send could go again in has passed: the page's clock run on past the longest (a day, more than every
+// retry, give-up and expiry time), with the link up
+await page.clock.fastForward('25:00:00')
+await page.waitForTimeout(500)
+await sees('a day later, every retry window past')
+// 4. a reload, from what the device kept, and its windows past again
 await page.reload()
 await box().waitFor()
-await page.waitForTimeout(2500)
-await sees('after a reload')
+await page.locator(`.sst[data-cid="${cid}"]`).waitFor({ timeout: 10_000 })
+await page.clock.fastForward('25:00:00')
+await page.waitForTimeout(500)
+await sees('after a reload, every retry window past')
 check(sends.length === 1, `still one message POST in all (${sends.length})`)
 
 // 5. a picture that fails to go up after Send: never asked, so Not delivered; Send again by keyboard sends it by its id

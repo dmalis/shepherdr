@@ -248,23 +248,21 @@ export function priorOf(chat: Chat | undefined): string[] {
     .map((m) => m.id)
 }
 
-/** one the log moved past goes; what didn't go through in time keeps its words and files: one still sending long after
+/** what didn't go through in time keeps its words and files: one still sending long after
  *  its time is not delivered when Shepherdr was never asked to send it (Send again), else not yet confirmed, as is one
- *  that went in but never showed in the chat (counted from when its agent last worked: a working CLI keeps it until its
+ *  that went in but never showed in the chat (the log moved past it, or counted from when its agent last worked: a working CLI keeps it until its
  *  next step), and one waiting for a machine out of reach for long. Neither is ever sent again by itself
  *  (dmalis/shepherdr#598). */
 export function expire(out: Outgoing[], now: number, working: (chat: string) => boolean = () => false): Outgoing[] {
   let changed = false
   const next = out.flatMap((o) => {
-    // the log moved past it a while ago: it is in the chat as the agent got it
-    if (o.pastAt && o.state === 'sent' && now - o.pastAt > KEEP_PAST) {
-      changed = true
-      return []
-    }
     const fail = (error: string) => {
       changed = true
       return o.state === 'sending' && o.dispatch === 'none' ? { ...o, state: 'failed' as const, error, offline: undefined } : unsure(o, error)
     }
+    // the log moved past it a while ago and never showed it: not yet confirmed, its words kept (dmalis/shepherdr#598:
+    // the log moving on is no proof it went in)
+    if (o.pastAt && o.state === 'sent' && now - o.pastAt > KEEP_PAST) return fail("It didn't show up in the chat.")
     if (o.state === 'sending' && now - o.at > KEEP_SENDING) return fail(o.dispatch === 'none' ? "Couldn't reach Shepherdr." : 'No answer from Shepherdr.')
     if (o.state === 'sent' && !o.waiting && now - (o.wentAt ?? o.at) > KEEP_BUSY) return fail("It didn't show up in the chat.")
     if (o.state === 'sent' && !o.waiting && working(o.chat)) {
@@ -311,9 +309,14 @@ export function fromSaved(o: Outgoing): Outgoing {
   if (o.dispatch === 'none' && o.state === 'sending') return { ...o, state: 'failed', error: 'The page reloaded before it was sent.', offline: undefined }
   if (o.state === 'sending') return unsure(o, 'The page closed before Shepherdr answered.')
   if (o.state === 'failed') return unsure(o, o.error || 'It may not have gone in.')
-  if (o.state === 'sent' && o.dispatch === undefined && !o.waiting && !o.queued) return unsure(o, "Shepherdr's answer wasn't checked.")
+  if (o.state === 'sent' && o.dispatch === undefined && !heldShape(o)) return unsure(o, "Shepherdr's answer wasn't checked.")
   return o
 }
+/** the ways a send is held, as the service answers them */
+export const WAITS = new Set<unknown>(['menu', 'start', 'turn', 'queue', 'answer'] satisfies NonNullable<Outgoing['waitsFor']>[])
+/** an older screen's row held as the service holds one (or that the chat showed waiting): not one an unreadable answer
+ *  made up */
+const heldShape = (o: Outgoing) => o.queued === true || (o.waiting === true && (o.waitsFor === undefined || WAITS.has(o.waitsFor)))
 
 /** how one you sent shows until the chat has it (SHEP-329): dimmed only while it is on its way or held on purpose for
  *  the agent's turn (or a menu, a start); once in the agent (its terminal, or its CLI's own queue, which takes it
@@ -403,9 +406,11 @@ export function reasonOf(e: unknown): string {
   const err = e as Error
   if (err?.name === 'TimeoutError' || err?.name === 'AbortError') return 'No answer from Shepherdr.'
   if (err instanceof TypeError) return "Can't reach Shepherdr."
-  let msg = err?.message ?? ''
+  let msg = typeof err?.message === 'string' ? err.message : ''
   try {
-    msg = (JSON.parse(msg) as { error?: string }).error ?? msg
+    // its words, when the body's error is words (dmalis/shepherdr#598: a body of another shape says nothing)
+    const body = JSON.parse(msg) as unknown
+    if (body && typeof body === 'object') msg = typeof (body as { error?: unknown }).error === 'string' ? (body as { error: string }).error : ''
   } catch {
     /* plain text */
   }
@@ -441,7 +446,8 @@ export function saveOutbox(out: Outgoing[]): boolean {
   // no storage on this page at all (a test, a worker): nothing here outlives it, so nothing waits on the outbox being
   // kept (fork #149). Storage the browser blocks (its getter throws) is a refusal like a full one
   try {
-    if (typeof localStorage === 'undefined') return true
+    // (a page in a browser with no storage at all can't keep it either)
+    if (typeof localStorage === 'undefined') return typeof window === 'undefined'
   } catch {
     return false
   }

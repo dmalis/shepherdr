@@ -83,14 +83,15 @@ test('pictures alone still need their files', () => {
   expect(settle(out, chat([{ id: 'u2:n', who: 'you', at: 10_800, images: 2 }]))).toBe(out)
 })
 
-test('came back changed (two in one), the log moved past it: it goes a minute later, never stuck under the rest', () => {
+test('came back changed (two in one), the log moved past it: a minute later it is not yet confirmed, never stuck sending or gone unseen', () => {
   const o = sent({ text: 'thumbnails broken', files: pics })
   const moved = chat([{ id: 'u2', who: 'you', at: 10_800, text: 'thumbnails brokenand more' }, { id: 'a1', who: 'agent', at: 20_000, text: 'ok' }, { id: 'u3', who: 'you', at: 30_000, text: 'hi' }])
   const [past] = settle([o], moved, 50_000)
   expect(past).toMatchObject({ pastAt: 50_000 })
   expect(settle([past], moved, 51_000)).toEqual([past])
   expect(expire([past], 50_000 + KEEP_PAST - 1)).toEqual([past])
-  expect(expire([past], 50_000 + KEEP_PAST + 1)).toEqual([])
+  // dmalis/shepherdr#598: the log moving on is no proof it went in: its words stay, under its id, for you to settle
+  expect(expire([past], 50_000 + KEEP_PAST + 1)).toMatchObject([{ cid: o.cid, state: 'unsure', error: "It didn't show up in the chat.", pastAt: undefined }])
   // dmalis/shepherdr#598: one not yet confirmed stays: the log moving on is no proof of what became of it
   const out = [{ ...o, state: 'unsure' as const, error: "It didn't show up in the chat." }]
   expect(settle(out, moved, 50_000)).toBe(out)
@@ -248,9 +249,11 @@ test('a stale stored copy from an older screen: still "sending" or "Not sent", i
     // held is the server's (and stays past a day, until the page asks about it)
     const took = sent({ cid: 'took', at: Date.now() })
     const held = sent({ cid: 'held', waiting: true, waitsFor: 'answer', at: Date.now() - 2 * 24 * 60 * 60_000 })
-    store.set('shepherdr.outbox.2', JSON.stringify([stuck, lost, refused, never, cut, took, held, null]))
+    // held in a way the service never holds one (an unreadable answer an older screen kept): not yet confirmed
+    const fake = sent({ cid: 'fake', waiting: 'yes' as unknown as boolean, waitsFor: 'unknown' as Outgoing['waitsFor'], at: Date.now() })
+    store.set('shepherdr.outbox.2', JSON.stringify([stuck, lost, refused, never, cut, took, held, fake, null]))
     const loaded = loadOutbox()
-    expect(loaded.map((o) => [o.cid, o.state])).toEqual([['old', 'unsure'], ['lost', 'unsure'], ['no', 'unsure'], ['never', 'failed'], ['cut', 'failed'], ['took', 'unsure'], ['held', 'sent']])
+    expect(loaded.map((o) => [o.cid, o.state])).toEqual([['old', 'unsure'], ['lost', 'unsure'], ['no', 'unsure'], ['never', 'failed'], ['cut', 'failed'], ['took', 'unsure'], ['held', 'sent'], ['fake', 'unsure']])
     expect(loaded[2]!.error).toBe("That agent isn't running.")
     expect(loaded[4]).toMatchObject({ dispatch: 'none', error: 'The page reloaded before it was sent.' })
     expect(settle(loaded, chat([{ id: 'u7', who: 'you', text: 'cool', at: stuck.at + 2_000 }]))).toBe(loaded)

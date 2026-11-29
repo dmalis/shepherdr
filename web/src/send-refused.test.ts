@@ -52,6 +52,8 @@ test('a generic HTTP error and an answer that cannot be read are not yet confirm
   expect(await sentWith(() => Response.json({ ok: true, waiting: true, waitsFor: 'later' }))).toMatchObject({ state: 'unsure', asked: 1 })
   expect(await sentWith(() => Response.json({ ok: true, at: 'now' }))).toMatchObject({ state: 'unsure', asked: 1 })
   expect(await sentWith(() => Response.json([]))).toMatchObject({ state: 'unsure', asked: 1 })
+  // an error whose body's error is not words: its words are not made up from it, and it is not yet confirmed
+  expect(await sentWith(() => Response.json({ error: { message: 'Bad gateway' } }, { status: 502 }))).toMatchObject({ state: 'unsure', error: 'Something went wrong.', asked: 1 })
 })
 
 test('a plain yes is sent', async () => {
