@@ -619,18 +619,34 @@ def default_space():
     raise Fail("Which space? Pass --space <space id>.")
 
 
-def core_spaces():
-    """This machine's spaces as Shepherdr keeps them: [{id, folder, ...}] from herdr-core's shared document in
-    Shepherdr's own session (its docs.json, read as a file). 3.2 has no Herdr window to ask."""
+def core_doc(name):
+    """One of herdr-core's shared documents in Shepherdr's own session (its docs.json, read as a file): its value, {} when none."""
     from .base import SESSION
     path = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.join(os.path.expanduser("~"), ".local", "state"),
                         "herdr-core", SESSION, "docs.json")
     try:
         with open(path) as f:
-            spaces = ((json.load(f).get("herdr-app") or {}).get("value") or {}).get("spaces") or []
+            value = (json.load(f).get(name) or {}).get("value") or {}
     except (OSError, ValueError, AttributeError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def core_spaces():
+    """This machine's spaces as Shepherdr keeps them: [{id, folder, ...}] from herdr-core's shared document in
+    Shepherdr's own session (its docs.json, read as a file). 3.2 has no Herdr window to ask."""
+    spaces = core_doc("herdr-app").get("spaces") or []
+    if not isinstance(spaces, list):
         return []
     return [x for x in spaces if isinstance(x, dict) and x.get("id") and "/" not in str(x["id"]) and not x.get("machine") and x.get("folder")]
+
+
+def archived_spaces():
+    """#559: the ids of this machine's archived spaces, as the service keeps them (spaces-chat's archived, in its
+    shared "shepherdr" document; another machine's are "<machine>/<id>" and left out). [] where none is served."""
+    bar = core_doc("shepherdr").get("spaces-chat")
+    archived = bar.get("archived") if isinstance(bar, dict) else None
+    return [str(x) for x in archived if isinstance(x, str) and "/" not in x] if isinstance(archived, list) else []
 
 
 def _at_home(folder):

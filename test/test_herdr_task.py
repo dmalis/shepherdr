@@ -13751,6 +13751,83 @@ class Schedules32(unittest.TestCase):
         with self.assertRaises(self.Fail):
             self.auto("pause")  # neither an id nor a space
 
+    def at(self, y, mo, d, h, mi=0):
+        import datetime
+        return int(datetime.datetime(y, mo, d, h, mi).timestamp() * 1000)
+
+    def test_an_overnight_window_runs_through_the_night(self):
+        """#559: a window whose end is before its start runs from its start to its end on the next day; a days filter
+        names the day it starts on; its words stay as people wrote them."""
+        import datetime
+        nxt = lambda rule, ms: datetime.datetime.fromtimestamp(self.au.next_run(rule, ms) / 1000).strftime("%a %H:%M")
+        night = self.au.parse_every("every 2 hours from 20:00 to 07:00")
+        # 2026-11-23 is a Monday
+        self.assertEqual(nxt(night, self.at(2026, 11, 23, 12)), "Mon 20:00")
+        self.assertEqual(nxt(night, self.at(2026, 11, 23, 23, 30)), "Tue 00:00")
+        self.assertEqual(nxt(night, self.at(2026, 11, 24, 3)), "Tue 04:00")
+        self.assertEqual(nxt(night, self.at(2026, 11, 24, 6, 30)), "Tue 20:00")
+        weekdays = self.au.parse_every("every 2 hours on weekdays from 20:00 to 07:00")
+        self.assertEqual(nxt(weekdays, self.at(2026, 11, 28, 1)), "Sat 02:00")  # Friday night's window
+        self.assertEqual(nxt(weekdays, self.at(2026, 11, 28, 6, 30)), "Mon 20:00")  # none starts on Saturday or Sunday
+        self.assertEqual(self.au.trigger_words({"every": night}), "Every 2 hours, 20:00–7:00")
+        self.assertEqual(self.au.trigger_words({"every": weekdays}), "Every 2 hours, weekdays, 20:00–7:00")
+        # a daytime window is as it was
+        day = self.au.parse_every("every 2 hours from 8:00 to 18:00")
+        self.assertEqual(nxt(day, self.at(2026, 11, 23, 18, 30)), "Tue 08:00")
+        self.assertEqual(nxt(day, self.at(2026, 11, 23, 17, 30)), "Mon 18:00")
+        self.assertEqual(nxt(day, self.at(2026, 11, 23, 15, 30)), "Mon 16:00")
+        # saved and run by the scheduler
+        self.clock = self.at(2026, 11, 23, 19)
+        a = self.auto("add", title="Night watch", prompt="Go.", when="every 2 hours from 20:00 to 07:00")
+        self.assertEqual(a["next_run"], self.at(2026, 11, 23, 20))
+        self.assertEqual([f["automation"] for f in self.round(self.at(2026, 11, 24, 2, 1))], ["APP-A1"])
+        self.assertEqual(self.auto("show", id="1")["next_run"], self.at(2026, 11, 24, 4))
+
+    def test_an_overnight_schedule_saved_before_the_fix_gets_its_next_run(self):
+        """#559: one saved while the window looked empty has no next run; the scheduler's next round gives it one."""
+        self.clock = self.at(2026, 11, 23, 12)
+        self.auto("add", title="Night watch", prompt="Go.", when="every 2 hours from 20:00 to 07:00")
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            s.data["automations"][0]["next_run"] = None
+            s.dirty = True
+        self.assertEqual(self.round(self.at(2026, 11, 23, 12, 1)), [])
+        self.assertEqual(self.auto("show", id="1")["next_run"], self.at(2026, 11, 23, 20))
+
+    def test_a_rule_that_can_never_run_is_refused(self):
+        """#559: a time rule with no run in it is refused when saved, never kept silently."""
+        with self.assertRaisesRegex(self.Fail, "never runs"):
+            self.au.parse_every("every 2 hours on ,")
+        with self.assertRaisesRegex(self.Fail, "never runs"):
+            self.auto("add", title="Never", prompt="Go.", when="every 2 hours on ,")
+        self.assertEqual(self.auto("list", all=False), [])
+
+    def test_resume_brings_back_a_schedule_stopped_with_its_space(self):
+        """#559: resume clears a space's stop too; refused, plainly, only while that space really is archived; a space
+        that is gone gives its schedule to the one space now in its folder."""
+        import herdr_task.launch as launch
+        self.auto("add", title="Sweep", prompt="Go.", when="every 30 minutes", space="sp1")
+        spaces = [{"id": "sp1", "folder": self.folder}]
+        archived = ["sp1"]
+        for name, value in (("core_spaces", lambda: spaces), ("archived_spaces", lambda: archived)):
+            p = self.mock.patch.object(launch, name, value, create=True)
+            p.start()
+            self.addCleanup(p.stop)
+        with self.mock.patch.object(self.au, "store_files", lambda folder=None: self.store_mod.store_files(folder)):
+            self.auto("pause", space="sp1", all=True)
+        with self.assertRaisesRegex(self.Fail, "archived"):
+            self.auto("resume", id="1")
+        self.assertTrue(self.auto("show", id="1")["space_paused"])
+        archived.clear()
+        v = self.auto("resume", id="1")
+        self.assertEqual((v["space_paused"], v["paused"], v["active"], v["space"]), (False, False, True, "sp1"))
+        self.assertIsNotNone(v["next_run"])
+        # removed, and its folder made a space again (a new id)
+        with self.mock.patch.object(self.au, "store_files", lambda folder=None: self.store_mod.store_files(folder)):
+            self.auto("pause", space="sp1", all=True)
+        spaces[:] = [{"id": "sp9", "folder": self.folder}]
+        v = self.auto("resume", id="1")
+        self.assertEqual((v["space_paused"], v["active"], v["space"]), (False, True, "sp9"))
+
     def test_done_and_checks_fail_are_events(self):
         d = self.au.diff_events
         seen = {}

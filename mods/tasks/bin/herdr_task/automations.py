@@ -107,13 +107,20 @@ def parse_every(text):
         if n < 5:
             raise Fail("At most every 5 minutes.")
         frm, to = (parse_hhmm(m.group(4)), parse_hhmm(m.group(5))) if m.group(4) else ("00:00", "23:59")
-        return {"text": text.strip(), "kind": "interval", "minutes": n, "days": parse_days(m.group(3) or m.group(6) or ""),
-                "from": frm, "to": to}
+        return runs_ever({"text": text.strip(), "kind": "interval", "minutes": n, "days": parse_days(m.group(3) or m.group(6) or ""),
+                          "from": frm, "to": to})
     m = re.fullmatch(r"(?:(.*?) )?((?:%s)(?: ?(?:,|and) ?(?:%s))*)" % (TIME, TIME), re.sub(r"(^| )at (?=\d)", r"\1", t).strip())
     if m:
         times = sorted({parse_hhmm(x) for x in re.split(r" ?(?:,|and) ?", m.group(2))})
-        return {"text": text.strip(), "kind": "at", "days": parse_days(m.group(1) or ""), "times": times}
+        return runs_ever({"text": text.strip(), "kind": "at", "days": parse_days(m.group(1) or ""), "times": times})
     raise Fail(HOW)
+
+
+def runs_ever(rule):
+    """#559: a repeating rule with no run in it is refused when it is saved, never kept to stay silent."""
+    if next_run(rule, now()) is None:
+        raise Fail(f"{rule['text']!r} never runs. " + HOW)
+    return rule
 
 
 def at_local(date, hhmm):
@@ -130,14 +137,18 @@ def next_run(rule, after):
         at = at_local(datetime.date.fromisoformat(d), hhmm)
         return at if at > after else None
     start = datetime.datetime.fromtimestamp(after / 1000).date()
-    for i in range(0, 9):
+    # from the day before: an overnight window that started yesterday may still be open
+    for i in range(-1, 9):
         day = start + datetime.timedelta(days=i)
         if day.weekday() not in rule["days"]:
             continue
         if rule["kind"] == "at":
             times = [at_local(day, x) for x in rule["times"]]
         else:
-            first, last = at_local(day, rule["from"]), at_local(day, rule["to"])
+            # #559: an end before its start is the next day's (20:00 to 7:00 runs through the night); the days
+            # filter names the day it starts on
+            end = day + datetime.timedelta(days=1) if rule["to"] < rule["from"] else day
+            first, last = at_local(day, rule["from"]), at_local(end, rule["to"])
             times = range(first, last + 1, rule["minutes"] * 60000)
         for at in times:
             if at > after:
@@ -353,7 +364,7 @@ def heard_words(a):
 
 
 def auto_line(v):
-    state = "paused" if v["paused"] else "its space is archived" if v.get("space_paused") else ("off in Settings" if not v["enabled"] else
+    state = "paused" if v["paused"] else "stopped with its space" if v.get("space_paused") else ("off in Settings" if not v["enabled"] else
                                           (f"next {datetime.datetime.fromtimestamp(v['next_run'] / 1000):%a %H:%M}" if v.get("next_run") else "on events"))
     err = (f"  ! {v['last_error']['message']}" if v.get("last_error") else
            f"  ~ {v['from_error']['message']} ({v['from_error']['misses']} round(s) so far)" if v.get("from_error") else "")
@@ -524,6 +535,31 @@ def space_pause(args, stop):
     say(args, out, f"{len(out)} schedule{'' if len(out) == 1 else 's'} of space {space} " + ("stopped." if stop else "running again."))
 
 
+def resume_one(s, a):
+    """auto resume <id> (#559): runs it again whatever stopped it, its own pause or its space's; refused only while
+    its space really is archived. A space that is gone (removed, its folder made a space again under a new id)
+    hands its schedule to the one space now in its folder."""
+    note = ""
+    if a.get("space_paused"):
+        from . import launch
+        space = bare(a.get("space") or "")
+        if space and space in {bare(x) for x in launch.archived_spaces()}:
+            raise Fail(f"{quoted(a['title'])} stopped with its space {space}, which is archived: bring the space back and "
+                       "its schedules run again. Nothing was changed.")
+        spaces = launch.core_spaces()
+        if space and spaces and not any(x["id"] == space for x in spaces):
+            moved = launch.space_for_folder(s.loc["folder"])
+            if moved:
+                a["space"] = moved
+                note = f" Its space {space} is gone, so it runs in {moved} now."
+            else:
+                note = f" Its space {space} is gone: give it one with auto edit {auto_ref(s, a)} --space <space id>."
+        a.pop("space_paused", None)
+    a["paused"] = False
+    a["next_run"] = next_run(a.get("every"), now())
+    return f"{quoted(a['title'])} resumed: {trigger_words(a)}.{note}"
+
+
 def cmd_auto(args):
     sub = args.auto
     if sub == "list":
@@ -569,9 +605,7 @@ def cmd_auto(args):
                 a["paused"] = True
                 msg = f"{quoted(a['title'])} paused."
             elif sub == "resume":
-                a["paused"] = False
-                a["next_run"] = next_run(a.get("every"), now())
-                msg = f"{quoted(a['title'])} resumed: {trigger_words(a)}."
+                msg = resume_one(s, a)
             elif sub == "rm":
                 autos.remove(a)
                 msg = f"{quoted(a['title'])} removed."
@@ -942,7 +976,11 @@ def automations_pass(s, seen, report, feeds=None):
     for a in autos:
         on = plugin and settings_for(s, a.get("space"))["automations"].get("enabled", True) if a.get("space") else enabled
         whys = []
-        if a.get("every") and a.get("next_run") and now() >= a["next_run"]:
+        if a.get("every") and a["every"]["kind"] != "once" and not a.get("next_run"):
+            # #559: an overnight window saved while it never ran gets its next run (not a run now)
+            a["next_run"] = next_run(a["every"], now())
+            s.dirty = s.dirty or bool(a["next_run"])
+        elif a.get("every") and a.get("next_run") and now() >= a["next_run"]:
             a["next_run"] = next_run(a["every"], now())
             s.dirty = True
             whys.append(("time", None))
