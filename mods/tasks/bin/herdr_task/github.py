@@ -1265,7 +1265,8 @@ def collision(s, task, fetch=False):
     by = list(dict.fromkeys(x for _, subject in commits if (x := merged_by(s, subject))))
     short = ref.replace("refs/remotes/", "").replace("refs/heads/", "")
     return {"base": task.get("base") or "main", "ref": short, "sha": git(main, "rev-parse", ref)[1], "files": files,
-            "commits": commits, "by": by}
+            "commits": commits, "by": by,
+            "newest": git(main, "log", "-1", "--format=%h %s", ref)[1]}  # dmalis/shepherdr#533: the heads-up names it
 
 
 def collision_words(c, s=None, task=None):

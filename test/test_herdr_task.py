@@ -13711,19 +13711,117 @@ class ParallelCollisions(unittest.TestCase):
         self.assertEqual(d["pr"]["checked"], 0)  # a Ready one's pull request is read at the next tick
         sent = []
         import herdr_task.news as news
-        self.patch(news, "send_or_hold", lambda address, text, how="send": (sent.append((address, text)), True)[1])
-        self.patch(self.tick, "workers", lambda s, t: [{"address": f"t{t['id']}"}])
+        import herdr_task.heads_up as hu
+        self.patch(news, "send_or_hold", lambda address, text, how="send": (sent.append((address, text)), "sent")[1])
+        self.patch(hu, "resting", lambda s, t: {"address": f"t{t['id']}"})  # its turn over: told now (#533)
         report = {}
         for t in (b, c):
             self.tick.heads_up(self.store, t, report)
         self.assertEqual(report["collides"], ["SHEP-2"])  # the clean one hears nothing
         self.assertEqual(sent[0][0], "t2")
-        self.assertIn("main moved on (\"Task 1\" merged) and now conflicts with your branch task/2", sent[0][1])
+        self.assertIn("main moved on to ", sent[0][1])
+        self.assertIn("SHEP-1: Task 1 (#11), and now conflicts with your branch task/2 (\"Task 1\" merged)", sent[0][1])
         self.assertIn("app.txt", sent[0][1])
         self.assertNotIn("base_moved", b)
         b["base_moved"] = 1  # another merge elsewhere, the same collision: not told twice
         self.tick.heads_up(self.store, b, report)
         self.assertEqual(len(sent), 1)
+
+    def move_main(self, words, name="other.txt"):
+        """Another merge lands on GitHub's main (after merge_first), changing only `name`: returns its short sha."""
+        self.write(self.other, name, words + "\n")
+        sha = self.commit(self.other, words)
+        self.git(self.other, "push", "-q", "origin", "main")
+        return sha[:7]
+
+    def heads_up_world(self):
+        """B collides with main once A merged; its agent's turn and what was typed to it, both faked."""
+        import herdr_task.heads_up as hu
+        import herdr_task.news as news
+        a, b = self.task(1, "A"), self.task(2, "B")
+        self.merge_first(a)
+        sent, rests = [], []
+        self.patch(news, "send_or_hold", lambda address, text, how="send": (sent.append((address, text)), "sent")[1])
+        self.patch(hu, "resting", lambda s, t: {"address": f"t{t['id']}"} if rests and rests[-1] else None)
+        return b, sent, rests
+
+    def test_one_move_of_main_is_one_heads_up_however_many_ticks_see_it(self):
+        # dmalis/shepherdr#533: the same move marked twice (finish() run again, a second tick) is still one notice,
+        # given at its agent's next turn end, never typed mid-turn
+        b, sent, rests = self.heads_up_world()
+        report = {}
+        for _ in range(3):
+            b["base_moved"] = 1
+            self.tick.heads_up(self.store, b, report)
+        self.assertEqual(sent, [])  # mid-turn: kept for its turn end
+        self.assertTrue(b.get("heads_up"))
+        rests.append(True)
+        for _ in range(3):
+            self.tick.heads_up(self.store, b, report)
+        self.assertEqual(len(sent), 1)
+        self.assertEqual(sent[0][0], "t2")
+        self.assertNotIn("heads_up", b)
+        self.assertEqual(report["collides"], ["SHEP-2"])
+
+    def test_two_moves_before_its_agent_acts_leave_one_heads_up_naming_the_newest(self):
+        # dmalis/shepherdr#533: "A1: safe push" collided, then "Suggestions only when useful" merged 39 s later
+        # without touching those files: the worker got the same notice twice, both naming the older main
+        b, sent, rests = self.heads_up_world()
+        report = {}
+        b["base_moved"] = 1
+        self.tick.heads_up(self.store, b, report)
+        newest = self.move_main("Suggestions only when useful (#523)")
+        b["base_moved"] = 1
+        self.tick.heads_up(self.store, b, report)
+        self.assertEqual(sent, [])
+        rests.append(True)
+        self.tick.heads_up(self.store, b, report)
+        self.assertEqual(len(sent), 1)
+        self.assertIn(f"main moved on to {newest} Suggestions only when useful (#523)", sent[0][1])
+        self.assertIn("now conflicts with your branch task/2", sent[0][1])
+        self.assertIn("app.txt", sent[0][1])
+        # told, and a later move that leaves the same collision says nothing new while it hasn't rebased yet
+        self.move_main("Another unrelated one (#524)")
+        b["base_moved"] = 1
+        self.tick.heads_up(self.store, b, report)
+        self.assertEqual(len(sent), 1)
+        self.assertNotIn("heads_up", b)
+        # a move that collides anew (another file, other commits) is a new notice
+        self.write(b["worktree"], "other.txt", "mine\n")
+        self.commit(b["worktree"], "task 2 more")
+        self.move_main("Touches other.txt again (#525)")
+        b["base_moved"] = 1
+        self.tick.heads_up(self.store, b, report)
+        self.assertEqual(len(sent), 2)
+        self.assertIn("other.txt", sent[1][1])
+
+    def test_a_kept_heads_up_goes_once_its_agent_rebased_or_the_task_left_working(self):
+        b, sent, rests = self.heads_up_world()
+        report = {}
+        b["base_moved"] = 1
+        self.tick.heads_up(self.store, b, report)
+        self.assertTrue(b.get("heads_up"))
+        # it rebased mid-turn on its own: nothing left to say at its turn end
+        self.git(b["worktree"], "fetch", "-q", "origin")
+        subprocess.run(["git", "-C", b["worktree"], "rebase", "origin/main"], capture_output=True)
+        self.write(b["worktree"], "app.txt", "title\nB\nend\n")
+        self.git(b["worktree"], "add", "-A")
+        subprocess.run(["git", "-C", b["worktree"], "-c", "core.editor=true", "rebase", "--continue"], capture_output=True,
+                       env={**os.environ, "GIT_EDITOR": "true", "GIT_AUTHOR_NAME": "T", "GIT_AUTHOR_EMAIL": "t@example.com",
+                            "GIT_COMMITTER_NAME": "T", "GIT_COMMITTER_EMAIL": "t@example.com"})
+        self.assertIsNone(self.github.collision(self.store, b))
+        rests.append(True)
+        self.tick.heads_up(self.store, b, report)
+        self.assertEqual(sent, [])
+        self.assertNotIn("heads_up", b)
+        # said ready meanwhile: ready and its pull request's news say the rest
+        rests.pop()
+        b2 = b
+        b2["heads_up"], b2["state"] = 1, "ready"
+        rests.append(True)
+        self.tick.heads_up(self.store, b2, report)
+        self.assertEqual(sent, [])
+        self.assertNotIn("heads_up", b2)
 
     def test_the_brief_and_the_assistant_say_so(self):
         t = self.task(1, "A")

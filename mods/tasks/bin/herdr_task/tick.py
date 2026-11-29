@@ -466,29 +466,7 @@ def due_pass(s, report):
             report.setdefault("due", []).append(s.ref(t))
 
 
-def heads_up(s, t, report):
-    """SHEP-320: a task merged into its base (finish() marked the others base_moved): a Working task whose committed
-    work now conflicts with the base's newest hears at once, with the files, rather than at its own ready or merge.
-    Once per base commit and set of files; only to an agent that is there (none is started for it)."""
-    if not t.pop("base_moved", None):
-        return
-    s.dirty = True
-    if t["state"] != "running" or t.get("mode") != "worktree":
-        return
-    c = collision(s, t, fetch=True)
-    mark = f"{c['sha']}:{','.join(c['files'])}" if c else None
-    if not c or t.get("collides") == mark:
-        return
-    live = workers(s, t)
-    if not live:
-        return
-    from .news import send_or_hold
-    msg = (f"Heads-up from Herdr: {c['base']} moved on" + (f" ({', '.join(c['by'][:3])} merged)" if c["by"] else "") +
-           f" and now conflicts with your branch {t.get('branch')}. {collision_words(c, s, t)} No need to stop what you're doing: "
-           "rebase at a good point, before you say ready (ready refuses a branch that conflicts with its base).")
-    if send_or_hold(live[-1]["address"], msg):
-        t["collides"] = mark
-        report.setdefault("collides", []).append(s.ref(t))
+from .heads_up import heads_up  # SHEP-320's heads-up; dmalis/shepherdr#533: once per collision, at its turn end
 
 
 def prefetch(s):
@@ -591,7 +569,7 @@ def tick_turn(s, report):
                 stack_pass(s, t, report)
             except Exception as e:  # never stops the tick
                 report.setdefault("github_error", []).append(f"{s.ref(t)}: {e}")
-        if t.get("base_moved"):
+        if t.get("base_moved") or t.get("heads_up"):
             try:
                 heads_up(s, t, report)
             except Exception as e:  # never stops the tick
