@@ -16964,3 +16964,67 @@ class TypedAsks(unittest.TestCase):
                           "message": {"role": "user", "content": "Rename it, the Assistant says"}})
             self.assertTrue(agents.written_since({}, 100))
             self.assertFalse(agents.written_since({}, 300))
+
+
+class OlderOnAnotherMachine(unittest.TestCase):
+    """dmalis/shepherdr#331: `herdr-task --on vm feedback --list --all` exited 2 with argparse's bare usage line: vm runs
+    its own Shepherdr install, whose herdr-task was older, without --all. Now it says so. In process: what vm answers
+    is faked (remote_run), its mark in a throwaway store."""
+
+    def setUp(self):
+        from unittest import mock
+        sys.path.insert(0, BIN)
+        import herdr_task.cli as cli
+        import herdr_task.remote_old as remote_old
+        self.cli, self.mock = cli, mock
+        self.store = tempfile.mkdtemp()
+        import shutil
+        self.addCleanup(shutil.rmtree, self.store, True)
+        os.makedirs(os.path.join(self.store, ".remote"))
+        p = mock.patch.object(remote_old, "STORE", self.store, create=True)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def mark(self, what):
+        with open(os.path.join(self.store, ".remote", "vm"), "w") as f:
+            f.write(what)
+
+    def argparse_says(self, *argv):
+        """What this herdr-task's own argparse says for argv (exit 2), as an older one there would."""
+        r = subprocess.run([sys.executable, os.path.join(BIN, "herdr-task"), *argv], capture_output=True, text=True,
+                           env={**os.environ, "HERDR_TASK_STORE": self.store})
+        self.assertEqual(r.returncode, 2, r.stderr)
+        return r.stderr
+
+    def on_vm(self, answer, *argv):
+        import io
+        from contextlib import redirect_stderr
+        err = io.StringIO()
+        with self.mock.patch.object(self.cli, "remote_run", lambda machine, a: answer), \
+                self.mock.patch.object(sys, "argv", ["herdr-task", "--on", "vm", *argv]), redirect_stderr(err):
+            code = self.cli.main()
+        return code, err.getvalue()
+
+    def test_a_command_its_own_older_install_doesnt_know_says_so(self):
+        self.mark("source")
+        # an older herdr-task's refusal, in argparse's own words (this one's for a flag neither knows, renamed)
+        said = self.argparse_says("feedback", "--list", "--nope").replace("--nope", "--all")
+        code, err = self.on_vm(subprocess.CompletedProcess([], 2, "", said), "feedback", "--list", "--all")
+        self.assertEqual(code, 1)
+        self.assertIn("vm's herdr-task doesn't know --all, which this machine's has", err)
+        self.assertIn("Update Shepherdr on vm", err)
+        self.assertNotIn("usage:", err)
+        # a command it doesn't know at all, said by argparse as an invalid choice
+        said = self.argparse_says("nope-cmd").replace("'nope-cmd'", "'feedback'")
+        code, err = self.on_vm(subprocess.CompletedProcess([], 2, "", said), "feedback", "--list")
+        self.assertIn("doesn't know feedback", err)
+
+    def test_a_typo_or_a_machine_running_this_herdr_task_keeps_argparses_words(self):
+        said = self.argparse_says("feedback", "--list", "--nope")
+        self.mark("source")
+        code, err = self.on_vm(subprocess.CompletedProcess([], 2, "", said), "feedback", "--list", "--nope")
+        self.assertEqual((code, err), (2, said))  # this one doesn't know it either: a typo
+        self.mark("0123abcd")  # this machine's own herdr-task copied there: its refusal is this one's too
+        said = said.replace("--nope", "--all")
+        code, err = self.on_vm(subprocess.CompletedProcess([], 2, "", said), "feedback", "--list", "--all")
+        self.assertEqual((code, err), (2, said))
