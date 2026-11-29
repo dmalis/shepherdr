@@ -865,14 +865,17 @@ def not_typed(address, text, how, k):
     return None
 
 
-def take_kept(key, addresses=(), taken=None):
+def take_kept(key, addresses=(), taken=None, t=None):
     """The messages kept for task `key`'s stopped agent (or held for one of its old terminals, `addresses`), taken out
     for its new agent's first message: one text, or None. taken: a list the taken entries are added to, as
-    (address, entry), for put_back if that agent doesn't start (dmalis/shepherdr#535)."""
+    (address, entry), for put_back if that agent doesn't start (dmalis/shepherdr#535). t: the task as it starts again:
+    a notice held behind its still open wait stays, to go with that wait's answer (dmalis/shepherdr#580)."""
+    from .answer_first import unsaved, waits_on
     out = []
     with held_messages() as held:
         for addr, items in list(held.items()):
-            mine = [x for x in items if x.get("task") == key or addr in addresses]
+            mine = [x for x in items if (x.get("task") == key or addr in addresses) and not waits_on(x, t)
+                    and not (t and unsaved(x, t=t))]
             if not mine:
                 continue
             out += mine
@@ -887,6 +890,8 @@ def take_kept(key, addresses=(), taken=None):
     if not out:
         return None
     out.sort(key=lambda x: x.get("at") or 0)
+    from .answer_first import first
+    out = first(out)  # dmalis/shepherdr#580: an answer before what came after it
     return KEPT_INTRO + "\n\n" + "\n\n".join(x["text"] for x in out)
 
 
@@ -910,7 +915,8 @@ def send_or_hold(address, text, how="send"):
     f = front(k)
     if f == "shell":
         return NO_AGENT
-    if f == "other" or typing(address, k) or codex_busy(k) or (how == "news" and waits_for_news(k)):
+    from .answer_first import answer_held  # dmalis/shepherdr#580: an answer held for it goes first
+    if f == "other" or typing(address, k) or codex_busy(k) or (how == "news" and waits_for_news(k)) or answer_held(address):
         hold(address, text, how)
         return "held"
     if how == "news":
@@ -926,12 +932,15 @@ def held_pass(report, only=None):
     if not os.path.exists(HELD):
         return
     from .asks import held_back
-    restart = []
+    from .answer_first import first, is_answer, rehome, unsaved, waiting
+    restart, tasks = [], {}
     with held_messages() as held:
+        rehome(held, tasks)  # dmalis/shepherdr#580: what waits on a wait goes to the task's worker now
         for addr, items in list(held.items()):
             if only is not None and addr not in only:
                 continue
-            items[:] = [x for x in items if now() - (x.get("at") or 0) < held_keep_ms(x)]
+            items[:] = [x for x in items if now() - (x.get("at") or 0) < held_keep_ms(x)
+                        and unsaved(x, tasks) != "drop"]  # dmalis/shepherdr#580: an answer whose save never came
             k = hc_json("get", addr) if items else None
             f = front(k)
             if f == "gone":
@@ -952,10 +961,16 @@ def held_pass(report, only=None):
                 # blocked: on a question card (#1213), and hc send would answer its dialog. Stalls 2d: so is a question
                 # or permission its chat hook holds while its status misses it (asking(), #995)
                 continue
+            if any(is_answer(x) and (held_back(x) or unsaved(x, tasks)) for x in items):
+                # dmalis/shepherdr#580: an answer that waits for the person's go, or for its decision's save, holds all
+                # that follows it
+                continue
             for how in ("news", "send"):
                 # Stalls 2d: an answer for a task the person stopped waits until they carry it on (asks.held_back)
-                batch = [x for x in items if x.get("how", "send") == how and not held_back(x)]
-                if not batch:
+                batch = [x for x in items if x.get("how", "send") == how and not held_back(x) and not waiting(x, tasks)]
+                # dmalis/shepherdr#580: an answer goes first, with what waited for it after it; nothing goes before it
+                batch = first(batch)
+                if not batch or how == "send" and any(is_answer(x) for x in items):
                     continue
                 text = "\n\n".join(x["text"] for x in batch)
                 ok = news_send(addr, text, check=False) if how == "news" else plain_send(addr, text)

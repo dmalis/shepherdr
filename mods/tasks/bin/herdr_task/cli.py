@@ -512,6 +512,11 @@ def main():
                    help="its reviewer's must-fix moves to this follow-up issue (548, '#548' quoted in a shell, "
                         "owner/repo#548 or its link): ready then takes the task's commit now as it is, and its card and "
                         "pull request name the issue")
+    c.add_argument("--review-more", dest="review_more", action="store_true",
+                   help="adds one review round (as review-more) with this answer: its worker gets the answer first, the "
+                        "round's notice right after it, in one message")
+    c.add_argument("--final-check", dest="final_check", choices=("on", "off"),
+                   help="turns the task's Final check on or off (as edit --set final_check=…) with this answer, which says so")
     c = cmd("feedback", cmd_feedback, "a problem in Shepherdr itself (not the project's): feedback \"<one line>\" --details \"goal, what "
             "was tried, what went wrong, expected, suggested fix\" returns at once and your Assistant offers the person to file it "
             "on GitHub; an Assistant gets whether to offer, and files it only on the person's yes (--file)", id=False)

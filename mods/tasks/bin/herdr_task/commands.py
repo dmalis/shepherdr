@@ -1325,6 +1325,32 @@ def newer_words(where, ref, head, left):
     return f" Your branch has a commit newer than it: {tip[:7]} (HEAD). {then}."
 
 
+def add_round(s, t, labels):
+    """Adds one review round to task t once all are used, never from the task's own agent or a reviewer. -> (its rounds
+    now, the notice for its worker). dmalis/shepherdr#580: answer --review-more adds it the same way."""
+    if labels.get("herdr.task") == s.key(t) or labels.get("herdr.role") == "reviewer":
+        raise Fail("A task's own agent can't add review rounds: say why in your chat and end your turn; your Assistant decides.")
+    on, rounds = review_limits(s, t)
+    if not on:
+        raise Fail(f"Review is off for {s.name(t)}.")
+    if t["state"] == "done":
+        raise Fail(f"{s.name(t)} is already done; it needs no more review.")
+    used = rounds_used(t)
+    if used < rounds:
+        raise Fail(f"{s.name(t)} has used {used} of {rounds} review rounds; add one only when they are all used.")
+    t["review_rounds_added"] = int(t.get("review_rounds_added") or 0) + 1
+    t.pop("review_out", None)
+    s.dirty = True
+    ht, folder = own_path(), shlex.quote(s.loc["folder"])
+    note = (f"Your Assistant added one review round to {s.name(t)}: {rounds + 1} in all. Have your final commit reviewed "
+            "(what changed since the last reviewed commit: does it fix that round's findings?), "
+            f"record it with `{ht} reviewed {s.ref(t)} --folder {folder} --report \"<findings, a line>\"`, then run ready again.")
+    from . import review_records  # dmalis/shepherdr#4: Herdr starts its reviewer
+    if review_records.on(t):
+        note = review_records.more_words(s, t, rounds)
+    return rounds + 1, note
+
+
 def cmd_review_more(args):
     """The Assistant gives a task exactly one more review round (as Shepherdr's `task review-more`), when the person
     asks for it (#1557: never on its own): only once all its rounds are used. The limit stops an agent reviewing for
@@ -1332,31 +1358,16 @@ def cmd_review_more(args):
     labels = caller_labels()
     with open_store(args) as s:
         t = s.find(args.id)
-        if labels.get("herdr.task") == s.key(t) or labels.get("herdr.role") == "reviewer":
-            raise Fail("A task's own agent can't add review rounds: say why in your chat and end your turn; your Assistant decides.")
-        on, rounds = review_limits(s, t)
-        if not on:
-            raise Fail(f"Review is off for {s.name(t)}.")
-        if t["state"] == "done":
-            raise Fail(f"{s.name(t)} is already done; it needs no more review.")
         used = rounds_used(t)
-        if used < rounds:
-            raise Fail(f"{s.name(t)} has used {used} of {rounds} review rounds; add one only when they are all used.")
-        t["review_rounds_added"] = int(t.get("review_rounds_added") or 0) + 1
-        t.pop("review_out", None)
-        s.dirty = True
+        more, note = add_round(s, t, labels)
+        rounds = more - 1
         live = workers(s, t)
-        told, held, kept = None, False, False
+        told, held, kept, behind = None, False, False, None
         if live:
-            ht, folder = own_path(), shlex.quote(s.loc["folder"])
             from .news import hold, NO_AGENT, send_or_hold
-            note = (f"Your Assistant added one review round to {s.name(t)}: {rounds + 1} in all. Have your final commit reviewed "
-                    "(what changed since the last reviewed commit: does it fix that round's findings?), "
-                    f"record it with `{ht} reviewed {s.ref(t)} --folder {folder} --report \"<findings, a line>\"`, then run ready again.")
-            from . import review_records  # dmalis/shepherdr#4: Herdr starts its reviewer
-            if review_records.on(t):
-                note = review_records.more_words(s, t, rounds)
-            r = send_or_hold(live[-1]["address"], note)
+            from . import answer_first  # dmalis/shepherdr#580: never ahead of the answer to the task's open wait
+            behind = answer_first.hold_behind(s, t, live[-1]["address"], note)
+            r = "held" if behind else send_or_hold(live[-1]["address"], note)
             if r == NO_AGENT:
                 # SHEP-324: its agent exited just now: kept for the agent that restarts the task
                 hold(live[-1]["address"], note, "send", task=s.key(t))
@@ -1371,7 +1382,13 @@ def cmd_review_more(args):
         raise Fail(f"{s.name(t)} still has {now_rounds} review rounds after adding one (it had {rounds}): the task list "
                    f"of {s.loc['folder']} didn't keep it. Run review-more again; if it says this again, it's a Shepherdr bug.")
     # #1207: "told" only once it went; held (someone writes to that agent) is said, as when it couldn't go
-    if kept:
+    if behind == "answer":
+        end = (f"; the message to {told} waits behind your answer, which its agent hasn't got yet: it goes right after "
+               "it, once its turn ends.")
+    elif behind:
+        end = (f"; the message to {told} waits for your answer to its wait {behind}, and goes right after it: "
+               f"`herdr-task answer {s.ref(t)} --wait {behind} \"<what to fix>\"` (or --settled to send it as it is).")
+    elif kept:
         end = (f"; its agent had stopped, so nothing was typed to it: the message is kept and goes to it once "
                f"{s.name(t)} is restarted.")
     elif told and held:
@@ -1384,7 +1401,7 @@ def cmd_review_more(args):
     else:
         end = "; no agent is running to tell."
     say(args, {**v, "rounds": rounds + 1, "was": rounds, "used": used, "told": None if held else told, "held": told if held else None,
-               **({"kept": True} if kept else {})},
+               **({"kept": True} if kept else {}), **({"behind": behind} if behind else {})},
         f"{s.name(t)} may now use {rounds + 1} review rounds (was {rounds}, {used} used)" + end)
 
 
@@ -1943,6 +1960,8 @@ def cmd_edit(args):
             with open(args.prompt_file) as f:
                 t["prompt"] = f.read()
         pick = [t.get(k) for k in ("agent", "model", "effort", "flags", "speed", "perm", "compact")]
+        from . import answer_first  # dmalis/shepherdr#580: its worker is told, after the answer to its open wait
+        review_was = answer_first.review_settings(s, t, getattr(args, "set", None))
         set_opts(t, args, s)
         if args.prompt is not None or args.prompt_file:
             brief_rounds.apply(t, t.get("prompt"))  # dmalis/shepherdr#215: its new brief's rounds
@@ -1973,14 +1992,19 @@ def cmd_edit(args):
         set_branch(s, t, getattr(args, "branch", None))
         take_pr(s, t, getattr(args, "pr", None))
         s.dirty = True
+        told, tell = answer_first.settings_note(s, t, review_was)
         tabs = task_tabs(s, t) if t["title"] != old else []
         v = view(s, t)
+    if tell:  # once its new settings are saved: through held_pass's guards, now if its agent rests
+        from .news import held_pass
+        held_pass({}, only={tell})
     left = name_tabs([(tab, tab_title(s, t)) for tab in tabs])
     if at:
         ensure_scheduler_quietly()
-    say(args, {**v, "rename": left, **({"moved_from": moved} if moved else {}), **({"brief_heads_up": heads} if heads else {})},
+    say(args, {**v, "rename": left, **({"moved_from": moved} if moved else {}), **({"brief_heads_up": heads} if heads else {}),
+               **({"worker_told": told.strip()} if told else {})},
         (f"{s.name(t)} moved to {s.loc['folder']} (its key for commands is {s.ref(t)} now)" if moved else f"{s.name(t)} saved")
-        + (f": {v['why']}." if v["status"] == "scheduled" else ".") + moved_words(s, t, restacked)
+        + (f": {v['why']}." if v["status"] == "scheduled" else ".") + told + moved_words(s, t, restacked)
         + (f"\nHeads-up: {heads}" if heads else ""))
 
 
@@ -2069,7 +2093,7 @@ def start_again(s, t, space, key=None, argv_json=None, message=None, parent=None
     from .news import put_back, take_kept
     from .held_marks import delivered
     taken = []
-    kept = take_kept(s.key(t), [k["address"] for k in live_agents(s.key(t))], taken)
+    kept = take_kept(s.key(t), [k["address"] for k in live_agents(s.key(t))], taken, t)
     try:
         first = message or (nudge if kept else None)
         out = _start_again(s, t, space, key, argv_json, "\n\n".join(x for x in (first, kept) if x) or None, parent, nudge)

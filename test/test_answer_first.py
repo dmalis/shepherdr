@@ -1,0 +1,547 @@
+"""An answer reaches the worker first (dmalis/shepherdr#580).
+
+A real task list on disk and the real held list (news.hold, held_pass, send_or_hold); only hc is faked: a worker that
+rests until a message reaches it, then works until the test ends its turn. What reaches it is recorded, one entry per
+message, in order. Scheduled's setUp is reused as a class attribute (never subclassed: its tests would run twice)."""
+import home_guard  # noqa: F401  (first: a throwaway HOME)
+
+import argparse
+import contextlib
+import io
+import os
+import sys
+import unittest
+from unittest import mock
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "mods", "tasks", "bin"))
+sys.path.insert(0, os.path.join(ROOT, "test"))
+
+import test_herdr_task  # noqa: E402  (Scheduled reused below, never imported by name: it would run here too)
+
+WAIT = "a1b2c3d4e5f60718"
+
+
+class Worker:
+    """A fake worker terminal: news goes only while it rests, a plain send any time (Claude Code queues it); either
+    starts its turn."""
+
+    def __init__(self):
+        self.state, self.got = "idle", []
+
+    def record(self, address):
+        return {"address": address, "status": self.state, "labels": {"herdr.role": "worker"}}
+
+    def news(self, address, text, check=True):
+        if self.state != "idle":
+            return False
+        self.got.append(text)
+        self.state = "working"
+        return True
+
+    def plain(self, address, text):
+        self.got.append(text)
+        self.state = "working"
+        return True
+
+
+class AnAnswerReachesTheWorkerFirst(unittest.TestCase):
+    _s = test_herdr_task.Scheduled
+    run_cmd, add, task = _s.run_cmd, _s.add, _s.task
+    del _s
+
+    def setUp(self):
+        test_herdr_task.Scheduled.setUp(self)
+        import herdr_task.asks as asks
+        import herdr_task.commands as commands
+        import herdr_task.news as news
+        self.asks, self.commands, self.news = asks, commands, news
+        self.w, self.me, self.rounds = Worker(), {"herdr.role": "coordinator"}, 1
+        patches = [
+            mock.patch.object(news, "HELD", os.path.join(self.tmp, ".held.json")),
+            mock.patch.object(news, "hc_json", lambda *a: self.w.record(a[1]) if len(a) > 1 else None),
+            mock.patch.object(news, "front", lambda k: "agent" if k else "gone"),
+            mock.patch.object(news, "typing", lambda address, k=None, there=None: False),
+            mock.patch.object(news, "asking", lambda k: False),
+            mock.patch.object(news, "codex_busy", lambda k: False),
+            mock.patch.object(news, "waits_for_news", lambda k: (k or {}).get("status") != "idle"),
+            mock.patch.object(news, "news_send", self.w.news),
+            mock.patch.object(news, "plain_send", self.w.plain),
+            mock.patch.object(asks, "own_core_check", lambda: None),
+            mock.patch.object(asks, "caller", lambda: self.me),
+            mock.patch.object(asks, "worker_of", lambda s, t: "t1"),
+            mock.patch.object(commands, "caller_labels", lambda: self.me),
+            mock.patch.object(commands, "workers", lambda s, t: [{"address": "t1"}]),
+            # its review: `rounds` allowed (or its --set review.rounds), all of them used, plus what review-more added
+            mock.patch.object(commands, "review_limits",
+                              lambda s, t: (True, int((t.get("set") or {}).get("review_rounds") or self.rounds)
+                                            + int(t.get("review_rounds_added") or 0))),
+            mock.patch.object(commands, "rounds_used", lambda t: self.rounds),
+        ]
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+        self.ref = self.add("Sticker book", here=True)["ref"]
+        self.edit(state="running", started=1, agents=[{"address": "t1", "agent": "claude", "at": 1}])
+        self.open_review_wait()
+
+    def edit(self, **kw):
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            s.find(self.ref).update(kw)
+            s.dirty = True
+
+    def open_review_wait(self, wid=WAIT):
+        """Herdr's used-up review wait (review_decide.wait's shape): a typed ask by Herdr, its wait opened under its id."""
+        from herdr_task import wait_record
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            t = s.find(self.ref)
+            t["ask"] = {"id": wid, "q": "Review is used up and the last final check found a must-fix. Add a round?",
+                        "at": 1, "by": "herdr", "review": "none"}
+            wait_record.open_typed(t, t["ask"])
+            s.dirty = True
+
+    def say(self, fn, **kw):
+        """Runs a command as the Assistant would, its words back."""
+        base = dict(folder=self.folder, json=False, id=self.ref, text="", wait=WAIT, settled=False, follow_up=None,
+                    review_more=False, final_check=None)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            fn(argparse.Namespace(**{**base, **kw}))
+        return out.getvalue()
+
+    def review_more(self):
+        return self.say(self.commands.cmd_review_more)
+
+    def answer(self, text="", **kw):
+        return self.say(self.asks.cmd_answer, text=text, **kw)
+
+    def turn_ends(self):
+        """The worker's turn ends; the scheduler's next held pass runs."""
+        self.w.state = "idle"
+        self.news.held_pass({})
+
+    def held(self):
+        with self.news.held_messages() as held:
+            return [x["text"] for x in held.get("t1") or []]
+
+    # ---- the reported order ---------------------------------------------------------------------------------------
+
+    def test_review_more_then_answer_reach_it_as_one_message_the_answer_first(self):
+        """The repro (feedback dec720318f): the Assistant runs review-more, then answers the wait with the scope. Before,
+        review-more's notice started the worker's turn and the answer came after it; now both come in one message,
+        the answer first."""
+        said = self.review_more()
+        self.assertIn(f"waits for your answer to its wait {WAIT}", said)
+        self.assertEqual(self.w.got, [], "nothing goes ahead of the answer")
+        said = self.answer("Fix findings 1 and 2 only; 3 and 4 move to a follow-up.")
+        self.assertIn("sent to its agent", said)
+        [message] = self.w.got
+        answer, notice = message.split("\n\n", 1)
+        self.assertTrue(answer.startswith(f'<herdr-answer task="{self.ref}" wait="{WAIT}">Fix findings 1 and 2 only'), answer)
+        self.assertTrue(notice.startswith("Your Assistant added one review round"), notice)
+        self.assertEqual(self.held(), [])
+
+    def test_review_more_alone_goes_once_the_wait_is_settled(self):
+        self.review_more()
+        self.turn_ends()
+        self.assertEqual(self.w.got, [], "still held: its wait is open")
+        self.answer(settled=True)
+        [message] = self.w.got
+        self.assertTrue(message.startswith(f'<herdr-answer task="{self.ref}" wait="{WAIT}" settled="1">'), message)
+        self.assertIn("Your Assistant added one review round", message)
+
+    def test_review_more_alone_goes_once_the_wait_closes(self):
+        self.review_more()
+        self.turn_ends()
+        self.assertEqual(self.w.got, [])
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:   # the worker moved on, the person stopped
+            t = s.find(self.ref)
+            t["wait"]["outcome"] = t["ask"]["outcome"] = {"how": "moved-on", "at": 2}
+            s.dirty = True
+        self.turn_ends()
+        [message] = self.w.got
+        self.assertTrue(message.startswith("Your Assistant added one review round"), message)
+
+    def inferred_wait(self, wid="b" * 16):
+        """Out of review rounds with no typed ask: the reply wait Herdr inferred from a quiet worker (review_out)."""
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            t = s.find(self.ref)
+            t.pop("ask")
+            t["review_out"] = 1
+            t["wait"] = {"id": wid, "gen": 2, "kind": "reply", "why": "Out of review rounds", "mark": "rounds:",
+                         "first": 1, "deadline": 2}
+            s.dirty = True
+        return wid
+
+    def test_an_inferred_wait_holds_it_too(self):
+        """Review finding: an inferred wait is answered by `answer --wait` too, so it holds review-more's notice."""
+        wid = self.inferred_wait()
+        said = self.review_more()
+        self.assertIn(f"waits for your answer to its wait {wid}", said)
+        self.turn_ends()
+        self.assertEqual(self.w.got, [])
+        self.answer("Fix the draft loss only.", wait=wid)
+        [message] = self.w.got
+        answer, notice = message.split("\n\n", 1)
+        self.assertTrue(answer.startswith(f'<herdr-answer task="{self.ref}" wait="{wid}">Fix the draft loss only.'))
+        self.assertTrue(notice.startswith("Your Assistant added one review round"), notice)
+
+    def test_an_inferred_wait_that_closes_lets_it_go(self):
+        """No answer: once the wait closes (its worker moved on), the notice goes alone."""
+        self.inferred_wait()
+        self.review_more()
+        self.turn_ends()
+        self.assertEqual(self.w.got, [])
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            t = s.find(self.ref)
+            t["wait"]["outcome"] = t["ask"]["outcome"] = {"how": "moved-on", "at": 2}
+            s.dirty = True
+        self.turn_ends()
+        [message] = self.w.got
+        self.assertTrue(message.startswith("Your Assistant added one review round"), message)
+
+    def test_herdrs_next_pass_keeps_an_inferred_wait_answerable(self):
+        """Final check's finding: review-more clears review_out, and Herdr's wait tracker read the quiet worker as a new
+        wait, so the id review-more named was refused. It is now a typed ask by Herdr under that id: the tracker keeps
+        it, and the answer to it brings the notice."""
+        from herdr_task import wait_record
+        wid = self.inferred_wait()
+        self.review_more()
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            t = s.find(self.ref)
+            self.assertNotIn("review_out", t)
+            wait_record.track(t, {"status": "needs", "needs": "reply", "why": "Waiting on the Assistant."}, [])
+            self.assertEqual(wait_record.open_wait(t)["id"], wid)
+            s.dirty = True
+        self.turn_ends()
+        self.assertEqual(self.w.got, [])
+        self.assertIn("answered; sent to its agent", self.answer("Fix the draft loss only.", wait=wid))
+        [message] = self.w.got
+        self.assertTrue(message.startswith(f'<herdr-answer task="{self.ref}" wait="{wid}">Fix the draft loss only.'))
+        self.assertIn("Your Assistant added one review round", message)
+
+    # ---- one unit, whatever happens between -------------------------------------------------------------------------
+
+    def test_a_settings_notice_behind_a_held_answer_waits_out_the_persons_stop(self):
+        """Final check's finding: answer held (the worker works), then edit --set, then the person's Stop: the settings
+        notice joins the answer's own entry, so nothing goes until they carry it on; then one message, answer first."""
+        self.edit(review_records=True, mode="worktree", set={"final_check": "on"})
+        self.w.state = "working"
+        self.answer("Fix 1 and 2.")
+        out = self.run_cmd(self.commands.cmd_edit, id=self.ref, set=["final_check=off", "review.rounds=2"])
+        self.assertEqual(out["worker_told"], "Its worker is told right after your answer.")
+        [entry] = self.held()
+        self.edit(stopped_by="you")
+        self.news.hold("t1", "A GitHub news line.", "news")
+        self.turn_ends()
+        self.assertEqual(self.w.got, [], "nothing goes while the answer waits for the person's go")
+        self.edit(stopped_by=None)
+        self.turn_ends()
+        answer, notice, github = self.w.got[0].split("\n\n")
+        self.assertTrue(answer.startswith("<herdr-answer"))
+        self.assertIn("Final check is now off", notice)
+        self.assertEqual(github, "A GitHub news line.")
+
+    def test_a_settings_notice_never_goes_onto_a_question(self):
+        """Final check's finding: the settings notice goes through held_pass's guards (a question or permission card
+        its chat hook holds), never typed at once."""
+        self.edit(review_records=True, mode="worktree")
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            t = s.find(self.ref)
+            t["wait"]["outcome"] = t["ask"]["outcome"] = {"how": "moved-on", "at": 2}
+            s.dirty = True
+        with mock.patch.object(self.news, "asking", lambda k: True):
+            out = self.run_cmd(self.commands.cmd_edit, id=self.ref, set=["final_check=on"])
+        self.assertEqual(out["worker_told"], "Its worker is told once it rests.")
+        self.assertEqual(self.w.got, [])
+        self.turn_ends()
+        [message] = self.w.got
+        self.assertIn("Final check is now on", message)
+
+    def test_a_settings_notice_on_its_own_waits_out_the_persons_stop(self):
+        """Last final check's finding: no wait, no answer held, the worker busy: edit --set, then the person's Stop. The
+        notice never starts a turn they stopped; it goes once they carry it on, or with the agent they restart."""
+        from herdr_task.news import take_kept
+        self.edit(review_records=True, mode="worktree")
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            t = s.find(self.ref)
+            t["wait"]["outcome"] = t["ask"]["outcome"] = {"how": "moved-on", "at": 2}
+            s.dirty = True
+        self.w.state = "working"
+        self.run_cmd(self.commands.cmd_edit, id=self.ref, set=["final_check=on"])
+        self.edit(stopped_by="you")
+        self.turn_ends()
+        self.assertEqual(self.w.got, [], "nothing wakes a worker the person stopped")
+        self.assertIn("Final check is now on", take_kept(self.key()), "its restart takes it")
+
+    def test_a_settings_notice_whose_answer_just_went_is_held_on_its_own(self):
+        """Last final check's follow-up: the answer it would join went out between the check and the lock: no error,
+        the notice is held on its own, after it."""
+        from herdr_task import answer_first
+        self.edit(review_records=True, mode="worktree")
+        with mock.patch.object(answer_first, "pending", lambda t: None), \
+                mock.patch.object(answer_first, "answer_held", lambda address: True):
+            out = self.run_cmd(self.commands.cmd_edit, id=self.ref, set=["final_check=on"])
+        self.assertEqual(out["worker_told"], "Its worker is told once it rests.")
+        [message] = self.w.got
+        self.assertIn("Final check is now on", message)
+
+    def crash_before_the_save(self, **kw):
+        """`answer` dies after it held its message and before the task list is saved."""
+        with mock.patch.object(self.store_mod.Store, "save", side_effect=RuntimeError("killed")):
+            with self.assertRaises(RuntimeError):
+                self.answer("Fix 1 and 2.", **kw)
+        self.assertNotIn("answer", self.task(self.ref)["wait"], "nothing saved")
+
+    def test_a_crash_between_queue_and_save_sends_nothing_and_a_rerun_sends_it_once(self):
+        """The Assistant's (3): the answer and its round go only once their decision is saved. A crash before the
+        save leaves them held, not sent; the same command again saves it and they go, once."""
+        self.crash_before_the_save(review_more=True)
+        self.assertEqual(len(self.held()), 1, "held: a crash after the save would never lose it")
+        self.turn_ends()
+        self.assertEqual(self.w.got, [], "never ahead of its saved decision")
+        self.assertIn("sent to its agent", self.answer("Fix 1 and 2.", review_more=True))
+        [message] = self.w.got
+        self.assertTrue(message.startswith("<herdr-answer"))
+        self.assertEqual(message.count("one review round added"), 1)
+        self.assertEqual(self.task(self.ref)["review_rounds_added"], 1)
+        self.assertEqual(self.held(), [])
+
+    def test_a_crashed_answer_whose_wait_closed_is_dropped(self):
+        """Never saved, and its wait is over (the worker moved on): that answer never took, so it never goes."""
+        self.crash_before_the_save()
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            t = s.find(self.ref)
+            t["wait"]["outcome"] = t["ask"]["outcome"] = {"how": "moved-on", "at": 2}
+            s.dirty = True
+        self.turn_ends()
+        self.assertEqual(self.w.got, [])
+        self.assertEqual(self.held(), [])
+
+    def test_a_crashed_answer_is_not_taken_by_a_restart(self):
+        from herdr_task.news import take_kept
+        self.crash_before_the_save()
+        self.assertIsNone(take_kept(self.key(), ["t1"], [], self.task(self.ref)))
+        self.assertEqual(len(self.held()), 1)
+
+    def test_a_crashed_worker_s_answer_keeps_the_settings_notice(self):
+        """Final check's finding: no worker runs (a crash) and its typed wait is still answerable: the settings notice,
+        held behind the wait at its last agent's address, comes inside the answer kept for its next agent."""
+        from herdr_task.news import take_kept
+        self.edit(review_records=True, mode="worktree", set={"final_check": "on"}, stopped_by="crash")
+        with mock.patch.object(self.commands, "workers", lambda s, t: []), \
+                mock.patch.object(self.asks, "worker_of", lambda s, t: None):
+            out = self.run_cmd(self.commands.cmd_edit, id=self.ref, set=["final_check=off"])
+            self.assertIn(f"once you answer its wait {WAIT}", out["worker_told"])
+            self.assertIn("kept for its next one", self.answer("Fix 1 and 2."))
+        text = take_kept(self.key())
+        self.assertLess(text.index("<herdr-answer"), text.index("Final check is now off"))
+        self.assertEqual(self.held(), [])
+
+    def test_the_answer_and_its_notices_are_one_held_entry(self):
+        """Review finding: never two entries a pass could split. review-more's notice, held behind the wait, goes inside
+        the answer's own entry; so does the one-command form's."""
+        self.w.state = "working"
+        self.review_more()
+        self.answer("Fix 1 and 2.")
+        [entry] = self.held()
+        self.assertTrue(entry.startswith("<herdr-answer"))
+        self.assertIn("Your Assistant added one review round", entry)
+
+    def test_the_persons_stop_holds_the_whole_answer(self):
+        """Review finding: answer --review-more while the worker works, then the person's Stop: nothing goes, not even
+        the round's notice, until they carry it on; then both in one message, the answer first."""
+        self.w.state = "working"
+        self.answer("Fix 1 and 2.", review_more=True)
+        self.edit(stopped_by="you")
+        self.turn_ends()
+        self.assertEqual(self.w.got, [], "a stopped task gets nothing")
+        self.edit(stopped_by=None)
+        self.turn_ends()
+        [message] = self.w.got
+        self.assertTrue(message.startswith("<herdr-answer"))
+        self.assertIn("Your Assistant added one review round", message)
+
+    def test_a_notice_behind_a_wait_waits_while_the_person_stopped_the_task(self):
+        self.review_more()
+        self.edit(stopped_by="you")
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:   # their Stop pauses the wait
+            s.find(self.ref)["wait"]["outcome"] = {"how": "paused", "at": 2}
+            s.dirty = True
+        self.turn_ends()
+        self.assertEqual(self.w.got, [])
+
+    # ---- a restarted worker ----------------------------------------------------------------------------------------
+
+    def test_a_restart_leaves_it_for_the_answer(self):
+        """Review finding: resume or switch takes what was kept for the task into its new agent's first message, but
+        not a notice whose wait is still open: that one comes with the answer, at the new worker's address."""
+        from herdr_task.news import take_kept
+        self.review_more()
+        t, key = self.task(self.ref), self.key()
+        self.assertIsNone(take_kept(key, ["t1"], [], t))
+        self.assertEqual(len(self.held()), 1)
+        self.answer("Fix 1 and 2.")
+        [message] = self.w.got
+        self.assertTrue(message.startswith("<herdr-answer"))
+        self.assertIn("Your Assistant added one review round", message)
+
+    def test_once_its_wait_closes_it_goes_to_the_new_worker(self):
+        self.review_more()
+        agents = self.task(self.ref)["agents"]
+        self.edit(agents=agents + [{"address": "t2", "agent": "claude", "at": 2}])
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            t = s.find(self.ref)
+            t["wait"]["outcome"] = t["ask"]["outcome"] = {"how": "moved-on", "at": 2}
+            s.dirty = True
+        sent = []
+        with mock.patch.object(self.news, "news_send", lambda a, text, check=True: sent.append((a, text)) or True):
+            self.turn_ends()
+        [(to, text)] = sent
+        self.assertEqual(to, "t2")
+        self.assertTrue(text.startswith("Your Assistant added one review round"))
+
+    def key(self):
+        with self.store_mod.Store(self.store_mod.locate(self.folder), write=False) as s:
+            return s.key(s.find(self.ref))
+
+    # ---- edit --set final_check / review.rounds ----------------------------------------------------------------------
+
+    def test_edit_set_tells_the_worker_after_the_answer(self):
+        """Review finding: with the wait open, `edit --set final_check=off --set review.rounds=2` tells the worker, right
+        after the answer to it, in the same message."""
+        self.edit(review_records=True, mode="worktree", set={"final_check": "on"})
+        out = self.run_cmd(self.commands.cmd_edit, id=self.ref, set=["final_check=off", "review.rounds=2"])
+        self.assertIn(f"once you answer its wait {WAIT}", out["worker_told"])
+        self.assertEqual(self.w.got, [])
+        self.answer("Fix 1 and 2.")
+        [message] = self.w.got
+        answer, notice = message.split("\n\n", 1)
+        self.assertTrue(answer.startswith("<herdr-answer"))
+        self.assertIn("Final check is now off", notice)
+        self.assertIn("it may now use 2 review rounds (was 1)", notice)
+
+    def test_edit_set_with_no_wait_tells_it_at_once_and_other_sets_say_nothing(self):
+        self.edit(review_records=True, mode="worktree")
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            t = s.find(self.ref)
+            t["wait"]["outcome"] = t["ask"]["outcome"] = {"how": "moved-on", "at": 2}
+            s.dirty = True
+        out = self.run_cmd(self.commands.cmd_edit, id=self.ref, set=["proof=off"])
+        self.assertNotIn("worker_told", out)
+        out = self.run_cmd(self.commands.cmd_edit, id=self.ref, set=["final_check=on"])
+        self.assertEqual(out["worker_told"], "Its worker is told once it rests.")
+        [message] = self.w.got
+        self.assertTrue(message.startswith('Your Assistant changed "Sticker book"\'s review settings: Final check is now on'),
+                        message)
+
+    def test_the_answer_goes_before_what_was_sent_while_it_waited(self):
+        """f103e3023c's shape: the answer is held (the worker works); a later message for it waits behind it."""
+        self.w.state = "working"
+        said = self.answer("Add a round; fix the linked-machine must-fix only.")
+        self.assertIn("held for its agent until its turn ends", said)
+        said = self.review_more()   # the wait is answered now: held behind the answer still on its way
+        self.assertIn("waits behind your answer", said)
+        self.assertEqual(self.news.send_or_hold("t1", "A plain message from another agent."), "held")
+        self.assertEqual(self.w.got, [], "nothing typed into its turn ahead of the answer")
+        self.turn_ends()
+        self.assertTrue(self.w.got[0].startswith(f'<herdr-answer task="{self.ref}" wait="{WAIT}">Add a round'))
+        self.assertIn("Your Assistant added one review round", self.w.got[0], "the same message")
+        self.turn_ends()
+        self.assertEqual(self.w.got[1:], ["A plain message from another agent."])
+
+    def test_a_held_answer_goes_first_whatever_was_held_before_it(self):
+        from herdr_task.news import hold
+        hold("t1", '<herdr-github task="x">checks failed</herdr-github>', "news")
+        hold("t1", "<herdr-answer task=\"x\" wait=\"w\">Do this.</herdr-answer>", "news")
+        hold("t1", "An agent's message.", "send")
+        self.w.state = "working"
+        self.news.held_pass({})
+        self.assertEqual(self.w.got, [], "a plain send waits too while an answer can't go")
+        self.turn_ends()
+        # the news first, the answer at its head; the agent's message after it (Claude Code queues it in that turn)
+        self.assertEqual(self.w.got, ['<herdr-answer task="x" wait="w">Do this.</herdr-answer>\n\n'
+                                      '<herdr-github task="x">checks failed</herdr-github>', "An agent's message."])
+
+    def test_kept_for_its_next_agent_the_answer_first(self):
+        from herdr_task.news import hold, take_kept
+        hold("t1", "Your Assistant added one review round.", "news", task="app#1")
+        hold("t1", '<herdr-answer task="x" wait="w">Only 1 and 2.</herdr-answer>', "news", task="app#1")
+        text = take_kept("app#1")
+        self.assertLess(text.index("<herdr-answer"), text.index("Your Assistant added"))
+
+    # ---- one command: answer --review-more / --final-check --------------------------------------------------------
+
+    def test_answer_with_review_more_adds_the_round_and_sends_both_answer_first(self):
+        said = self.answer("Fix only 1 and 2; 3 and 4 move to #600.", review_more=True)
+        self.assertIn("sent to its agent", said)
+        self.assertEqual(self.task(self.ref)["review_rounds_added"], 1)
+        [message] = self.w.got
+        answer, notice = message.split("\n\n", 1)
+        self.assertIn("Fix only 1 and 2; 3 and 4 move to #600. (Herdr recorded it: one review round added, 2 in all.)", answer)
+        self.assertTrue(answer.startswith("<herdr-answer"))
+        self.assertTrue(notice.startswith("Your Assistant added one review round to \"Sticker book\": 2 in all."), notice)
+        self.assertTrue(self.task(self.ref)["wait"]["answer"])
+
+    def test_answer_with_review_more_and_no_words(self):
+        self.answer(review_more=True)
+        self.assertIn("(Herdr recorded it: one review round added, 2 in all.)</herdr-answer>", self.w.got[0])
+
+    def test_answer_with_review_more_refused_records_nothing(self):
+        self.rounds = 1
+        with mock.patch.object(self.commands, "rounds_used", lambda t: 0):
+            with self.assertRaises(self.Fail) as e:
+                self.answer("Fix it.", review_more=True)
+        self.assertIn("has used 0 of 1 review rounds", str(e.exception))
+        t = self.task(self.ref)
+        self.assertNotIn("answer", t["wait"])
+        self.assertNotIn("review_rounds_added", t)
+        self.assertEqual(self.w.got, [])
+        for kw, words in (({"review_more": True, "settled": True}, "--review-more is an answer of its own"),
+                          ({"review_more": True, "follow_up": "#5"}, "Give one decision"),
+                          ({"final_check": "off", "review_more": True}, "Give one decision"),
+                          ({"final_check": "maybe"}, "--final-check is on or off")):
+            with self.assertRaises(self.Fail) as e:
+                self.answer(**kw)
+            self.assertIn(words, str(e.exception))
+
+    def test_answer_with_final_check_off(self):
+        self.edit(review_records=True, mode="worktree", set={"final_check": "on"})
+        self.answer("Fix 1 and 2, then hand it in.", final_check="off")
+        t = self.task(self.ref)
+        self.assertEqual(t["set"]["final_check"], "off")
+        [message] = self.w.got
+        self.assertIn("Fix 1 and 2, then hand it in. (Herdr recorded it: Final check is off: once your rounds are used, "
+                      "ready takes your last commit without another check", message)
+        # a task whose reviews Herdr doesn't record has no final check to turn off
+        self.edit(review_records=False)
+        self.open_review_wait("f" * 16)
+        with self.assertRaises(self.Fail) as e:
+            self.answer("x", wait="f" * 16, final_check="off")
+        self.assertIn("Final check doesn't apply", str(e.exception))
+
+    def test_review_more_from_the_task_s_own_agent_is_refused_either_way(self):
+        with self.store_mod.Store(self.store_mod.locate(self.folder), write=False) as s:
+            self.me = {"herdr.task": s.key(s.find(self.ref)), "herdr.role": "worker"}
+        with self.assertRaises(self.Fail):
+            self.review_more()
+        with self.assertRaises(self.Fail):
+            self.answer("x", review_more=True)
+        self.assertEqual(self.w.got, [])
+
+    # ---- seams this relies on --------------------------------------------------------------------------------------
+
+    def test_seams(self):
+        """dmalis/shepherdr#580 relies on: the wait's words naming the one-command forms, review-more's round in one
+        place (commands.add_round), and the held list's one message per agent and kind."""
+        import inspect
+        from herdr_task import commands, news, review_decide
+        src = inspect.getsource(review_decide.wait)
+        for form in ("--review-more", "--final-check off", "--follow-up"):
+            self.assertIn(form, src)
+        self.assertIn("add_round(s, t, labels)", inspect.getsource(commands.cmd_review_more))
+        self.assertIn('"\\n\\n".join(x["text"] for x in batch)', inspect.getsource(news.held_pass))
+
+
+if __name__ == "__main__":
+    unittest.main()
