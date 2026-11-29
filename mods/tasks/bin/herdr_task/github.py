@@ -343,6 +343,7 @@ def pr_open(s, task, repo, summary=None):
     by hand or by its agent for the branch: SHEP-13's "already exists"). Its description follows
     each ready (#1004) when Herdr wrote it."""
     br = task["branch"]
+    issue_link.pending(task, repo)  # dmalis/shepherdr#298: its Part of #n lines count as missing until GitHub shows them
     pr_push(s, task, repo)
     pr = task.get("pr") or {}
     if pr.get("number"):
@@ -392,6 +393,7 @@ def pr_open(s, task, repo, summary=None):
         raise Fail(f"Couldn't open a pull request: {err}")
     url = out.split()[-1]
     task["pr"] = {"number": int(url.rstrip("/").split("/")[-1]), "url": url, "repo": repo}
+    issue_link.opened(task)  # its description has them: pr_body() wrote them
     if summary and summary.strip():
         task["pr_note"] = {"number": task["pr"]["number"], "said": summary.strip()}  # its body says it already
     return task["pr"]

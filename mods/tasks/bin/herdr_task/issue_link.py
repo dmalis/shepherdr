@@ -29,13 +29,15 @@ def brief_issues(prompt, repo):
 
 
 def issues_of(t, repo=None):
-    """The task's issues, sorted: `ready --issue`'s when given, else its brief's Issues line, plus its Triage fix's."""
+    """The task's issues, sorted: `ready --issue`'s when given, else its brief's Issues line, plus its Triage fix's and
+    the ones its agent's own --pr-body links (GitHub must show those too: ensure())."""
     from .triage_fix import linked
     given = t.get("issues")
     out = {n for n in given if isinstance(n, int) and n > 0} if isinstance(given, list) else brief_issues(t.get("prompt"), repo)
     link = linked(t, repo)
     if link:
         out.add(int(link["issue"]))
+    out |= named_in(t.get("pr_body"))
     return sorted(out)
 
 
@@ -86,30 +88,51 @@ def inside_marks(body, issues, start):
     return start + "\n" + "\n".join(missing) + "\n\n" + body[len(start):].lstrip("\n")
 
 
+PENDING = "link_missing"  # task[PENDING]: the Part of #n lines GitHub hasn't shown on its pull request yet
+
+
+def pending(task, repo):
+    """Ready is about to push: the task's lines count as missing until GitHub shows them (ensure()) or ready writes them
+    into a pull request it opens (opened()). A read or an edit that fails, a request limit, anything that stops ready
+    before then, leaves them missing, and the merge guard holds every merge of it (merge_hold())."""
+    issues = issues_of(task, repo)
+    if issues:
+        task[PENDING] = lines_for("", issues)
+    else:
+        task.pop(PENDING, None)
+
+
+def opened(task):
+    """Ready just opened its pull request with them in its description (github.pr_body())."""
+    task.pop(PENDING, None)
+
+
 def ensure(task, repo, gh):
     """An open pull request of the task's (one ready kept or adopted, or took with --pr) gets the `Part of #n` lines its
-    description lacks. Nothing is read when the task names no issue. A failed edit raises Fail, and pr["link_missing"]
-    keeps the lines: the merge guard holds every merge of it (merge_guard.pr_merge: ready's own, the tick's, Accept's,
-    the queue's) and adds them before it merges."""
+    description lacks; True when it edited. Nothing is read when the task names no issue. What GitHub shows decides:
+    a failed read or edit raises Fail and keeps task[PENDING], so the merge guard holds every merge of it
+    (merge_guard.pr_merge: ready's own, the tick's, Accept's, the queue's) and tries again first."""
     pr = task.get("pr") or {}
     issues = issues_of(task, repo)
-    if not pr.get("number") or not issues:
-        pr.pop("link_missing", None)
-        return
+    if not issues:
+        task.pop(PENDING, None)
+        return False
+    if not pr.get("number"):
+        return False
     n, there = str(pr["number"]), pr.get("repo") or repo
     ok, body, err = gh("pr", "view", n, "--repo", there, "--json", "body", "-q", ".body")
     if ok and not lines_for(body, issues):
-        pr.pop("link_missing", None)
-        return
+        task.pop(PENDING, None)
+        return False
     missing = lines_for(body if ok else "", issues)
     if ok:
         ok, _, err = gh("pr", "edit", n, "--repo", there, "--body", with_part_of(body, issues))
         if ok:
             from .merge_guard import edited  # e84d70ba69: a workflow that runs on `edited` starts again
             edited(task)
-            pr.pop("link_missing", None)
-            return
-    pr["link_missing"] = missing
+            task.pop(PENDING, None)
+            return True
+    task[PENDING] = missing
     raise Fail(f"Couldn't add {', '.join(missing)} to pull request #{n}'s description ({err or 'gh failed'}); it "
                "doesn't merge until they're there. Run ready again.")
 
@@ -123,18 +146,18 @@ def waits(err):
 
 
 def merge_hold(t, gh):
-    """(What holds a merge of task t for its issue link or None, whether it just added it): lines ensure() couldn't add
-    are tried again first. Its words start with "Couldn't reach", so every merge path waits and tries again
-    (merge_guard.checks_wait)."""
-    pr = t.get("pr") or {}
-    if not pr.get("link_missing"):
+    """(What holds a merge of task t for its issue link or None, whether it just edited its description): lines not
+    confirmed on GitHub are looked for, and added, first. Its words start with "Couldn't reach", so every merge path
+    waits and tries again (merge_guard.checks_wait)."""
+    if not t.get(PENDING):
         return None, False
+    pr = t.get("pr") or {}
     try:
-        ensure(t, pr.get("repo"), gh)
+        added = ensure(t, pr.get("repo"), gh)
     except Fail:
-        pass
-    left = pr.get("link_missing")
-    return (LINK_WAIT.format(n=pr.get("number"), lines=", ".join(left)), False) if left else (None, True)
+        added = False
+    left = t.get(PENDING)
+    return (LINK_WAIT.format(n=pr.get("number"), lines=", ".join(left)), False) if left else (None, added)
 
 
 # ---- a repo that requires it ------------------------------------------------------------------------------------

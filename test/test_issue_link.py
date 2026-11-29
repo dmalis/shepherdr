@@ -121,17 +121,46 @@ class OpenPullRequest(unittest.TestCase):
         down = FakeGh("x", edit_ok=False)
         with self.assertRaises(Fail):
             issue_link.ensure(t, REPO, down)
-        self.assertEqual(t["pr"]["link_missing"], ["Part of #298"])
+        self.assertEqual(t["link_missing"], ["Part of #298"])
         ok, err, held = merge_guard.pr_merge(t, "abc", call=down)
         self.assertEqual((ok, held), (False, True))
         self.assertTrue(issue_link.waits(err) and err.startswith("Couldn't reach"), err)  # a wait on every merge path
         self.assertEqual([c[:2] for c in down.calls][-2:], [("pr", "view"), ("pr", "edit")])  # tried again
         up = FakeGh("x")
-        self.assertEqual(issue_link.merge_hold(t, up), (None, True))
-        self.assertNotIn("link_missing", t["pr"])
+        self.assertEqual(issue_link.merge_hold(t, up), (None, True))  # it edited: the merge reads GitHub fresh
+        self.assertNotIn("link_missing", t)
         self.assertTrue(up.body.startswith("Part of #298\n"))
         self.assertEqual(issue_link.merge_hold(t, up), (None, False))  # nothing missing: nothing read
         self.assertFalse(issue_link.waits("Checks are still running."))
+
+    def test_unconfirmed_until_github_shows_it(self):
+        """Final check: a request limit on ready's first read of its open pull request kept ensure() from running, so
+        nothing was missing and it merged unlinked. Ready marks the lines missing before it pushes; only GitHub showing
+        them (or ready opening the pull request with them) clears it."""
+        t = {"prompt": "Issues: #298", "pr": {"number": 7, "repo": REPO}}
+        issue_link.pending(t, REPO)
+        self.assertEqual(t["link_missing"], ["Part of #298"])
+        held, _ = issue_link.merge_hold(t, lambda *a: (False, "", "API rate limit exceeded"))
+        self.assertTrue(issue_link.waits(held), held)
+        there = FakeGh("Part of #298\n\nBy hand.")
+        self.assertEqual(issue_link.merge_hold(t, there), (None, False))  # already there: no edit
+        self.assertEqual([c[:2] for c in there.calls], [("pr", "view")])
+        t2 = {"prompt": "Issues: #298"}
+        issue_link.pending(t2, REPO)
+        issue_link.opened(t2)
+        self.assertNotIn("link_missing", t2)
+        t3 = {"prompt": "Fix it."}
+        issue_link.pending(t3, REPO)
+        self.assertNotIn("link_missing", t3)
+
+    def test_an_agent_s_own_body_links_count_and_must_reach_github(self):
+        """Final check: --pr-body said Part of #298 for a task naming none, its edit failed, and it merged unlinked: the
+        lines an agent's own description names are the task's too, so the guard confirms them on GitHub."""
+        t = {"prompt": "Fix it.", "pr_body": "Part of #298\n\nProse.", "pr": {"number": 7, "repo": REPO}}
+        self.assertEqual(issue_link.issues_of(t, REPO), [298])
+        issue_link.pending(t, REPO)
+        held, _ = issue_link.merge_hold(t, FakeGh("Old prose, no link.", edit_ok=False))
+        self.assertTrue(issue_link.waits(held), held)
 
 
 class Required(unittest.TestCase):

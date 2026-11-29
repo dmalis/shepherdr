@@ -2,10 +2,10 @@
 
 Deleting a task (herdr-task rm, the app's Delete: "Its branch and files are left alone") removed a clean worktree and
 then its branch with `git branch -D` (3.2.22), commits that were neither merged nor pushed going with it. Its branch
-and worktree are now kept unless git shows every commit is somewhere else: on its base (its local branch, the commit
-it started from, or the base as its remote has it now), or on its branch as the remote has it now. The remote is asked
-with ls-remote, never a remote-tracking ref (one left from a branch since deleted there would be the only ref keeping
-the commit). When that can't be told (the remote not answering), they are kept.
+and worktree are now kept unless git shows every commit is held by a ref that stays: another branch or a tag here, or
+the branch or its base as the remote has them now. The remote is asked with ls-remote, never a remote-tracking ref (one
+left from a branch since deleted there would be the only ref keeping the commit), and a base that is a commit (a task
+started on a detached one) holds nothing. When that can't be told (the remote not answering), they are kept.
 
 New files never committed are work too: `changed()` lists them whatever the repo's status.showUntrackedFiles says
 (git worktree remove follows that setting and would delete them)."""
@@ -29,30 +29,22 @@ def only_here(folder, branch, base):
     ok, tip, _ = git(folder, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}")
     if not ok or not tip:
         return 0
-    from .github import remote_of
-    remote = remote_of(folder)
-    bases = []
-    ok, sha, _ = git(folder, "rev-parse", "--verify", "--quiet", f"refs/heads/{base}")
-    if ok and sha:
-        bases.append(sha)
-    else:
-        ok, sha, _ = git(folder, "rev-parse", "--verify", "--quiet", f"{base}^{{commit}}")  # a detached start: a commit
-        if ok and sha:
-            bases.append(sha)
-    ok, out, _ = git(folder, "ls-remote", remote, f"refs/heads/{branch}", f"refs/heads/{base}")
-    there = {}
-    for line in (out.splitlines() if ok else []):
-        parts = line.split()
-        if len(parts) == 2:
-            there[parts[1]] = parts[0]
-    live_base = there.get(f"refs/heads/{base}")
-    if _here(folder, live_base):
-        bases.append(live_base)
-    saved = [b for b in bases if git(folder, "merge-base", "--is-ancestor", tip, b)[0]]
-    live = there.get(f"refs/heads/{branch}")
-    if saved or (_here(folder, live) and git(folder, "merge-base", "--is-ancestor", tip, live)[0]):
+    # Final check (A4): a base that is a commit (a task started on a detached one) is no ref: once the branch goes,
+    # nothing may hold that commit. Only refs that stay count: this repo's other branches and tags, and the remote's
+    # branch and base as it has them now.
+    ok, out, _ = git(folder, "for-each-ref", "--contains", tip, "--format=%(refname)", "refs/heads", "refs/tags")
+    if not ok:
+        return 1
+    if any(r for r in out.splitlines() if r and r != f"refs/heads/{branch}"):
         return 0
-    ok, n, _ = git(folder, "rev-list", "--count", tip, "--not", *bases)
+    from .github import remote_of
+    ok, out, _ = git(folder, "ls-remote", remote_of(folder), f"refs/heads/{branch}", f"refs/heads/{base}")
+    there = [line.split()[0] for line in (out.splitlines() if ok else []) if len(line.split()) == 2]
+    if any(_here(folder, sha) and git(folder, "merge-base", "--is-ancestor", tip, sha)[0] for sha in there):
+        return 0
+    others = [r for r in git(folder, "for-each-ref", "--format=%(objectname)", "refs/heads", "refs/tags")[1].splitlines()
+              if r and r != tip] + [sha for sha in there if _here(folder, sha)]
+    ok, n, _ = git(folder, "rev-list", "--count", tip, "--not", *others)
     return int(n) if ok and n.isdigit() and int(n) > 0 else 1
 
 

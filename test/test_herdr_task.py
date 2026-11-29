@@ -7864,9 +7864,16 @@ class TaskFlow(unittest.TestCase):
         self.commands.cmd_rm(self.args())
         self.assertTrue(os.path.isdir(wt))
         self.assertEqual(self.git(self.main, "rev-parse", "task/1"), tip)
-        # started on a detached commit (its base a sha), no commit of its own: nothing only it has, so it goes
+        # Final check: started on a detached commit (its base a sha) no branch holds: that sha is no ref, so it's kept
         self.store.data["tasks"].append(self.task)
         self.task["base"] = tip
+        self.commands.cmd_rm(self.args())
+        self.assertTrue(os.path.isdir(wt))
+        self.assertEqual(self.git(self.main, "for-each-ref", "--contains", tip, "--format=%(refname)", "refs/heads"),
+                         "refs/heads/task/1")
+        # another branch holds it: nothing only this one has, so it goes
+        self.store.data["tasks"].append(self.task)
+        self.git(self.main, "branch", "keep", tip)
         self.commands.cmd_rm(self.args())
         self.assertFalse(os.path.exists(wt))
         self.assertEqual(self.git(self.main, "branch", "--list", "task/1"), "")
