@@ -111,8 +111,8 @@ def wait_for(name, timeout, clock=time.monotonic, sleep=time.sleep):
         elif at_startup(res):
             seen += 1
             still = {"still_startup": True}
-        elif blocked(res) and not on_menu(name, res):
-            # a prompt goes on once the person answers it, so the wait goes on too; its own menu is told at once (#495)
+        elif blocked(res):
+            # a prompt or its own menu goes on once the person answers it (Needs you shows it), so the wait goes on too
             still = {"still_blocked": True}
         elif checked_in(res):
             # hc's own wait ended before ours (a check-in): still working, so wait on until the time is up
@@ -135,10 +135,12 @@ def gone(res):
 
 def why(got, menu=None):
     """Why the wait returned, a WHY key: done (its turn ended, on its own menu too), timeout (the time ran out, it
-    still at work, starting, or waiting on a prompt), gone (it exited or was ended), stopped (it stopped mid-turn: on
-    its own menu, the person's to answer, an error it reported, a word wait-for doesn't know)."""
+    still at work, starting, or waiting on a prompt or its own menu), gone (it exited or was ended), stopped (it
+    stopped mid-turn: an error it reported, its menu at hc's check-in, a word wait-for doesn't know)."""
     if gone(got):
         return "gone"
+    if got.get("still_blocked"):
+        return "timeout"
     if menu and (got.get("status") not in ("idle", "done") or got.get("still_working")):
         return "stopped"
     if got.get("still_working") or got.get("still_startup") or got.get("still_blocked") or got.get("reason") == "timeout":

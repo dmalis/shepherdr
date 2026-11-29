@@ -16974,7 +16974,7 @@ class WaitForSaysWhy(unittest.TestCase):
             ([self.done()], menu, 600, "done", 0),  # its turn ended on its menu: its findings may be there
             ([{**self.done(), "status": "blocked", "turn": 0} for _ in range(20)], None, 10, "timeout", 3),  # a prompt
             ([{**self.done(), "status": "error"}], None, 600, "stopped", 5),
-            ([{**self.done(), "status": "blocked", "turn": 0}], menu, 600, "stopped", 5),
+            ([{**self.done(), "status": "blocked", "turn": 0} for _ in range(20)], menu, 10, "timeout", 3),  # its menu
             ([{**self.done(), "reason": "exit", "exit_code": 1, "status": None}], None, 600, "gone", 4),
             ([{**self.done(), "reason": "exit", "signal": 9, "status": None}], None, 600, "gone", 4),
             ([self.idle0() for _ in range(20)], None, 10, "timeout", 3),
@@ -17170,9 +17170,18 @@ class AgentOnItsMenu(unittest.TestCase):
         self.assertEqual({c[0] for c in self.calls}, {"wait"})
 
     def test_it_stopped_mid_turn_on_the_menu(self):
-        self.answers, self.screen = [{"ended": True, "status": "blocked", "turn": 0, "terminal": "t2", "exit_code": None}], self.menu_text()
+        # #562 final check: the menu goes on once the person answers it (Needs you shows it), so the wait goes on
+        # too and reads the turn that then ends; one screen read, as it returns
+        blocked = {"ended": True, "status": "blocked", "turn": 0, "terminal": "t2", "exit_code": None}
+        done = {"ended": True, "status": "idle", "turn": 1, "terminal": "t2", "exit_code": None, "reason": "status"}
+        self.answers, self.screen = [dict(blocked), dict(done)], self.menu_text()
         out = self.wait()
-        self.assertEqual(out["menu"], "rate-limit")
+        self.assertEqual((out["turn"], out.get("why"), len(self.reads)), (1, "done", 1))
+        # still on it when the time is up: the menu note, and a timeout (wait again)
+        self.calls, self.reads, self.screen = [], [], self.menu_text()
+        self.answers = [dict(blocked) for _ in range(20)]
+        out = self.wait(timeout=10)
+        self.assertEqual((out["menu"], out.get("why"), len(self.reads)), ("rate-limit", "timeout", 1))
         self.assertIn("It stopped before its findings", out["note"])
         self.assertIn("wait-for sd-1-review --timeout 600", out["note"])
         # time ran out mid-turn on it: the menu note, never "still working, wait again" alone
