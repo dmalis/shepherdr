@@ -26,6 +26,13 @@ const { sidebarOf, lastAssistantOf, isUnread, inOrder, byMachineOrder, machineOr
 import { SHELL, runsCommand, inFront } from "../core/send.js";
 export { runsCommand };
 
+/** dmalis/shepherdr#560: a helper is its task's when a child of one of its agents (SHEP-54), or when it is the agent
+ * its recorded startup wait names (trust_ask): a reviewer held before it starts stays on the card after its worker
+ * was replaced. `mine`: its agents' terminal ids. */
+export function helperOfTask(k: { address: string; parent?: unknown }, mine: Set<string | undefined>, waitsOn?: string | null) {
+  return mine.has(String(k.parent).split("/").pop()) || (!!waitsOn && k.address === waitsOn);
+}
+
 /** Runs a command on a machine through herdr-core (null: here). Output comes back base64. */
 export async function exec(hub: Hub, argv: string[], on: string | null = null, timeout = 60) {
   const r = await hub.call<{ code: number; stdout: string; stderr: string }>("machine.exec", { argv, ...(on ? { on } : {}), timeout }, (timeout + 5) * 1000);
@@ -337,9 +344,9 @@ export class Model {
   /** Its worker's own helper agents now (SHEP-54): core place() counts one at work as the task at work. */
   private helpersOf(list: List, task: any, live: { address: string }[]) {
     const key = `${list.slug}#${task.id}`, mine = new Set(live.map((a) => a.address.split("/").pop()));
-    // on the folder's machine, a child of one of its agents
+    // on the folder's machine, a child of one of its agents (or the one its startup wait names, helperOfTask)
     return [...this.hub.terminals.values()].filter((k: any) => k.state === "live" && k.labels?.["herdr.task"] === key && isHelper(k)
-      && machineOf(k.address) === (list.machine ?? null) && mine.has(String(k.parent).split("/").pop()))
+      && machineOf(k.address) === (list.machine ?? null) && helperOfTask(k, mine, task.trust_ask))
       .map((k: any) => ({ address: k.address, status: typeof k.status === "object" ? k.status?.state ?? null : null }));
   }
 

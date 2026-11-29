@@ -587,15 +587,21 @@ def not_begun(task, k, screen):
 EXITED = "Agent exited before it started"
 
 
+# launch.in_shell's line between what the agent printed last and the shell's prompt (one line or more) after it
+EXITED_MARK = "[the agent exited]"
+
+
 def exit_line(screen):
     """What an agent that exited said last: its screen's last line with words above the shell's prompt it came back
-    to; "" when none. The prompt is the whole block at its end: from its last blank line on (a two-line prompt, which
-    starts with one), else only its last line."""
+    to; "" when none. That prompt's whole block is below launch.in_shell's EXITED_MARK; on a screen without one (a
+    launch from before it), from its last blank line on (a two-line prompt, which starts with one), else its last line."""
     rows = str(screen or "").splitlines()
     while rows and not rows[-1].strip():
         rows.pop()
+    mark = max((i for i, x in enumerate(rows) if x.strip() == EXITED_MARK), default=-1)
     blank = max((i for i, x in enumerate(rows) if not x.strip()), default=-1)
-    above = rows[:blank] if blank > 0 and any(x.strip() for x in rows[:blank]) else rows[:-1]
+    above = (rows[:mark] if mark >= 0 else
+             rows[:blank] if blank > 0 and any(x.strip() for x in rows[:blank]) else rows[:-1])
     lines = [" ".join(x.split()) for x in above if re.search(r"[A-Za-z]", x)]
     return lines[-1] if lines else ""
 

@@ -13423,7 +13423,20 @@ class Next32(unittest.TestCase):
         self.assertEqual([a[:2] for a in reads], [["hc", "read"]])
         # the final check's case: a two-line prompt is no error either
         from herdr_task.agents import exit_line
-        # the whole prompt block goes, not only its last row
+        # round 2's case: the launch's mark line sits between what it said and the shell's prompt, however many lines
+        # that prompt has and with no blank line before it
+        from unittest import mock
+        from herdr_task import launch
+        self.assertEqual(exit_line(f"Error: invalid config: unknown field modle\n{launch.EXITED_MARK}\nshop on main\n❯ \n"),
+                         "Error: invalid config: unknown field modle")
+        self.assertEqual(exit_line(f"Error: x\n\nsee the docs\n{launch.EXITED_MARK}\n\nshop\non main\n❯ "), "see the docs")
+        self.assertEqual(exit_line(f"{launch.EXITED_MARK}\nshop on main\n❯ "), "")
+        # every launch through a shell prints it after its agent, before the shell's prompt
+        with mock.patch.dict(os.environ, {"SHELL": "/bin/zsh"}):
+            self.assertIn(f'"$@"; echo "{launch.EXITED_MARK}"; exec "$0" -i', launch.in_shell(["claude"]))
+        with mock.patch.dict(os.environ, {"SHELL": "/usr/bin/fish"}):
+            self.assertTrue(launch.in_shell(["claude"])[2].endswith(f"; echo '{launch.EXITED_MARK}'; exec fish -i"))
+        # a screen from a launch before the mark: the whole prompt block goes, not only its last row
         self.assertEqual(exit_line("Error: invalid config: unknown field modle\n\nshop on main\n❯ \n\n\n"),
                          "Error: invalid config: unknown field modle")
         self.assertEqual(exit_line("Error: invalid config\nsee the docs at x\n\n~/shop main\n❯ "), "see the docs at x")
