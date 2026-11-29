@@ -4,7 +4,7 @@ A ready that couldn't make GitHub show its pull request's `Part of #n` lines (is
 refused its follow-up line: github.Unsaid) takes that pull request out of GitHub's merge queue. When GitHub couldn't say
 or couldn't take it out, the dequeue is owed: `dequeue_owed` on the task, {"<repo>#<number>": when} for each pull request
 it is owed for, so it stays on the pull request it belongs to whatever the task's `pr` says later (an older `true`, from
-before, names none: the tick says it, and nothing acts on it).
+before, names none: it becomes the task's notice, `queue_unsure`, and nothing acts on it: unsure()).
 
 It is settled (out of the queue and off merging by itself, as GitHub says when asked again) before Herdr asks GitHub to
 merge or queue that pull request (merge_guard.pr_merge: until then the guard holds it, saying the old entry may still be
@@ -22,9 +22,7 @@ HOLD = ("Pull request #{n}'s earlier entry in GitHub's merge queue may still be 
         "{err}): Herdr takes it out once GitHub answers, then merges it as asked.")
 
 
-UNSURE = "?"  # an older `true`: no pull request can be named for it, so it is kept, shown on the task, never acted on
-SAID = "?said"  # when its line was cleared by the person or its agent (unsure_shown())
-SHOWN = "?shown"  # while its words are on the task's attention line
+NOTICE = "queue_unsure"  # an older `true`'s notice on the task (unsure())
 UNSURE_WORDS = ("An earlier entry in GitHub's merge queue may still be active: a failed ready couldn't take it out, and "
                 "Herdr's older record doesn't say which pull request it was. Look on GitHub.")
 
@@ -35,7 +33,7 @@ def key(number, repo):
 
 def owed(task):
     """[(number, repo)] the task owes a dequeue for. An older `true` names none: its task's `pr` may have changed since
-    (--pr, --pr "" and a pull request found again, take_pr), so it is said by the tick, never acted on (owed_pass)."""
+    (--pr, --pr "" and a pull request found again, take_pr), so it is the task's notice, never acted on (unsure())."""
     o = task.get("dequeue_owed")
     out = []
     for k in o if isinstance(o, dict) else ():
@@ -47,8 +45,10 @@ def owed(task):
 
 def owe(task, number, repo, at=None):
     """A dequeue owed for this pull request, kept beside any other one owed."""
+    if task.get("dequeue_owed") is True:
+        unsure(task)  # an older `true` names none: the task's notice, beside this one
     o = task.get("dequeue_owed")
-    mine = dict(o) if isinstance(o, dict) else {key(n, r): now() for n, r in owed(task)} or ({UNSURE: now()} if o else {})
+    mine = dict(o) if isinstance(o, dict) else {}
     mine.setdefault(key(number, repo), at or now())
     task["dequeue_owed"] = mine
 
@@ -171,14 +171,15 @@ def waits(err):
 
 def owed_pass(s, t, report):
     """The tick, for a task that owes a dequeue: each pull request owed out once GitHub answers, then nothing more is
-    owed for it. It never queues or merges anything; one it can't name (an older `true` with no pull request on the
-    task) is said, never acted on another."""
-    o = t.get("dequeue_owed")
-    if o is True:
-        t["dequeue_owed"] = o = {UNSURE: now()}  # kept, never acted on: it names no pull request
+    owed for it. It never queues or merges anything; one it can't name (an older `true`) becomes the task's notice
+    (unsure()), never acted on."""
+    if t.get("dequeue_owed") is True:
+        unsure(t)
         report.setdefault("github_error", []).append(f"{s.ref(t)}: {UNSURE_WORDS}")
         s.dirty = True
-    if isinstance(o, dict) and UNSURE in o and SAID not in o and unsure_shown(t, o):
+    n = t.get(NOTICE)
+    if isinstance(n, dict) and not n.get("told") and tell(s, t):
+        n["told"] = now()
         s.dirty = True
     for number, repo in owed(t):
         err, took = settle(t, number, repo)
@@ -191,27 +192,44 @@ def owed_pass(s, t, report):
                                                         f"merge queue: {err}")
 
 
-def unsure_shown(t, o):
-    """The unnamed entry's words on the task's own attention line (its card's Needs you), kept pending while another
-    problem holds that line (Checks failing, a conflict) and shown again once that one clears, so the person always
-    sees it. Done (SAID) only once its own line was cleared by the person or its agent (the next ready, Accept or queue
-    request), never by a problem that replaced it. True when it changed anything. While shown, it holds the tick's
-    automatic merge like any other attention line (dmalis/shepherdr#624)."""
-    line = t.get("attention")
-    if line == UNSURE_WORDS:
-        if SHOWN in o:
-            return False
-        o[SHOWN] = now()  # on the line (set by an older pass, or put back by hand)
-    elif line:
-        if SHOWN not in o:
-            return False
-        o.pop(SHOWN)  # another problem replaced it: pending again, shown once that one clears
-    elif SHOWN in o:
-        o.pop(SHOWN)
-        o[SAID] = now()  # its own line cleared: seen
-    else:
-        t["attention"], t["attention_at"], o[SHOWN] = UNSURE_WORDS, now(), now()
-    return True
+def unsure(t):
+    """An older `dequeue_owed: true` (it names no pull request) as the task's own notice: `queue_unsure`, {"at": when,
+    "told": when its news reached the space's Assistant}. A field of its own, never `attention`: no other problem
+    replaces or clears it (a failing check, a conflict handed back to its agent), and it holds no merge of the pull
+    request the task has now (dmalis/shepherdr#624). Its card shows it beside any other problem, until someone says
+    they checked GitHub (`herdr-task queue-checked`, its card's button): Herdr can't confirm it gone itself, since it
+    doesn't know which pull request it was."""
+    t.pop("dequeue_owed", None) if t.get("dequeue_owed") is True else None
+    t.setdefault(NOTICE, {"at": now()})
+
+
+def tell(s, t):
+    """The notice's news, once, to the task's space's Assistant: True once it took it (idle, not being written to:
+    news_send), else tried again on the next pass. Never typed into a busy agent."""
+    from .asks import attr, esc
+    from .launch import coordinator_in
+    from .news import news_send
+    to = coordinator_in(t.get("space"))
+    text = (f'<herdr-news event="queue-entry" task="{attr(s.ref(t))}">'
+            + esc(f"{s.ref(t)} ({t.get('title') or 'a task'}): {UNSURE_WORDS} Herdr doesn't touch it, and its card shows "
+                  f"this until it's checked. Tell the person in a line; once they say they checked GitHub, run "
+                  f"herdr-task queue-checked {s.ref(t)} (or they press I checked GitHub on its card).")
+            + "</herdr-news>")
+    return bool(to and news_send(to, text))
+
+
+def cmd_queue_checked(args):
+    """The person checked GitHub for the earlier merge queue entry an older record couldn't name (unsure()): the
+    task's notice is cleared."""
+    from .output import say, view
+    from .store import open_store
+    with open_store(args) as s:
+        t = s.find(args.id)
+        had = bool(t.pop(NOTICE, None))
+        s.dirty = s.dirty or had
+        v = view(s, t)
+    say(args, v, f"{s.name(t)}: noted, the earlier merge queue entry was checked." if had
+        else f"{s.name(t)} has no earlier merge queue entry to check.")
 
 
 def quiet(err):

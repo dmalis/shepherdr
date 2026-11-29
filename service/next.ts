@@ -527,6 +527,8 @@ export function enrich(snap: Snapshot, f: Facts): Snapshot {
       ...(x.merge_failed ? { mergeFailed: String(x.merge_failed).slice(0, 200) } : {}),
       // dmalis/shepherdr#581: the vision it started with, only when one was used and the plugin is on
       ...(x.vision?.state === "used" && typeof x.vision.path === "string" && pluginOn("vision") ? { vision: { path: x.vision.path.slice(0, 300), ...(typeof x.vision.at === "number" ? { at: x.vision.at } : {}) } } : {}),
+      // dmalis/shepherdr#576: an earlier merge queue entry may still be active (its own card, beside any problem)
+      ...(x.queue_unsure ? { queueUnsure: true } : {}),
       // nothing to merge, closed by its Merge setting at ready, or why a Ready one waits for the person (herdr_task/waits.py)
       ...(x.nothing_to_merge ? { nothingToMerge: true, ...(Array.isArray(x.left_files) && x.left_files.length ? { leftFiles: x.left_files.slice(0, 20).map(String) } : {}) } : {}),
       ...(x.closed_alone && t.status === "done" ? { closedAlone: true } : {}),

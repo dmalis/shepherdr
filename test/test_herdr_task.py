@@ -1158,30 +1158,6 @@ class BackToWork(unittest.TestCase):
         got, report = self.queue_tick({"state": "MERGED", "mergeCommit": {"oid": "f00"}})
         self.assertEqual((t["state"], t.get("merged"), got["dropped"], report["done"]), ("done", True, [7], [7]))
 
-    def test_an_unnamed_queue_entry_stays_shown_through_a_failing_check(self):
-        """dmalis/shepherdr#576: an older `dequeue_owed: true` names no pull request. Each tick (owed pass, then facts,
-        as tick_turn) shows it on the task's own line; Checks failing replaces it, it stays pending, and once the checks
-        pass it shows again. Only its own line cleared (the next ready, Accept or queue request) ends it. It never acts
-        on the pull request; while shown it holds the automatic merge like any attention line (#624)."""
-        from herdr_task import queue_owed
-        t = self.pr_task(auto_merge="checks", dequeue_owed=True)
-        red = dict(self.FINE, statusCheckRollup=[{"name": "test", "status": "COMPLETED", "conclusion": "FAILURE"}])
-        ours, failing = queue_owed.UNSURE_WORDS, "Checks failing"
-        for v, line in ((self.FINE, ours), (red, failing), (red, failing), (self.FINE, None), (self.FINE, ours),
-                        (self.FINE, ours)):
-            queue_owed.owed_pass(self.store, t, {})
-            self.queue_tick(v)
-            got = t.get("attention")
-            self.assertEqual(got if got in (ours, None) else got[:len(failing)], line, v is red)
-            self.assertNotIn(queue_owed.SAID, t["dequeue_owed"])  # pending: nobody cleared its own line yet
-        self.assertEqual(self.agents.task_status(dict(t, attention_at=0), [])[:2], ("needs", "attention"))
-        t.pop("attention")  # the person's Accept (or the next ready) clears it: seen
-        for _ in range(2):
-            queue_owed.owed_pass(self.store, t, {})
-            self.queue_tick(self.FINE)
-            self.assertNotIn("attention", t)
-        self.assertEqual(sorted(t["dequeue_owed"]), [queue_owed.UNSURE, queue_owed.SAID])  # kept, never acted on
-
     def test_the_queue_removing_it_needs_you(self):
         t = self.pr_task()
         t["merge_queued"] = 1
@@ -5460,6 +5436,82 @@ class ReadyAfterARebase(PrLooks):
         with open(os.path.join(self.dir, "branch.json"), "w") as f:
             json.dump({"protection": {"required_status_checks": {"enforcement_level": "off", "contexts": ["ci"]}}}, f)
         self.assertEqual(self.merge_wait.required_names("o/r", "main"), set())
+
+
+class QueueEntryNotice(PrLooks):
+    """dmalis/shepherdr#576: an older `dequeue_owed: true` names no pull request. Through the scheduler's whole pass
+    (tick_turn(): the owed pass, its look, its merge on its own) it is the task's own notice, `queue_unsure`: a failing
+    check or a conflict handed back to its agent never replaces or clears it, it holds no merge of the pull request the
+    task has now (#624), and the space's Assistant is told once. ReadyAfterARebase's fake GitHub, whose merge merges."""
+
+    OLD, NEW, BUILD = ReadyAfterARebase.OLD, ReadyAfterARebase.NEW, ReadyAfterARebase.BUILD
+    gh_script, github_says, branch_at = ReadyAfterARebase.gh_script, ReadyAfterARebase.github_says, ReadyAfterARebase.branch_at
+    merges, tick_after, check = ReadyAfterARebase.merges, ReadyAfterARebase.tick_after, staticmethod(ReadyAfterARebase.check)
+
+    def setUp(self):
+        PrLooks.setUp(self)
+        import herdr_task.launch as launch
+        self.told, self.news_sent = [], []
+        for mod, name, value in ((self.commands, "watch_main", lambda *a, **k: None),
+                                 (self.commands, "update_main", lambda *a, **k: None),
+                                 (self.commands, "drop_branch", lambda s, t: None),
+                                 (self.commands, "finish", lambda s, t, even_if_busy=False, quiet=False: t.update(state="done")),
+                                 (self.commands, "tell", lambda s, t, msg, args=None: (self.told.append(msg), ("t1", False))[1]),
+                                 (self.tick, "finish", lambda s, t, even_if_busy=False, quiet=False: t.update(state="done")),
+                                 (self.tick, "due_pass", lambda s, report: None),
+                                 (launch, "coordinator_in", lambda space: space == "sp1" and "assistant"),
+                                 (self.news, "news_send", lambda to, text: self.news_sent.append((to, text)) or True)):
+            p = unittest.mock.patch.object(mod, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+        with open(os.path.join(self.dir, "rules.json"), "w") as f:
+            json.dump([{"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": self.BUILD}]}}], f)
+
+    def handed_in(self):
+        """Ready at NEW, set to merge on its own, carrying an older record's `dequeue_owed: true`."""
+        t = {"id": 9, "title": "Login", "state": "ready", "space": "sp1", "agents": [], "mode": "worktree", "worktree": self.dir,
+             "branch": "b", "base": "main", "set": {"merge": "auto", "proof": "off"}, "auto_merge": "auto", "head": self.NEW,
+             "ready_at": self.clock[0], "ready_turns": {"t1": 6}, "pushed": {"sha": self.NEW, "at": self.clock[0]},
+             "pr": {"number": 41, "url": "https://github.com/o/r/pull/41", "repo": "o/r", "head_sha": self.NEW, "head_at": 1},
+             "dequeue_owed": True}
+        self.store.data["tasks"] = [t]
+        self.branch_at(self.NEW)
+        return t
+
+    def notice_kept(self, t):
+        import herdr_task.queue_owed as queue_owed
+        self.assertIn(queue_owed.NOTICE, t)
+        self.assertNotEqual(t.get("attention"), queue_owed.UNSURE_WORDS)
+        self.assertNotIn("dequeue_owed", t)
+
+    def test_a_failing_check_then_green_merges_and_the_notice_stays(self):
+        t = self.handed_in()
+        self.github_says(self.NEW, [self.check(self.BUILD, conclusion="FAILURE")])
+        self.tick_after(t, 60_000)
+        self.assertTrue((t.get("attention") or "").startswith("Checks failing"), t.get("attention"))
+        self.notice_kept(t)
+        self.github_says(self.NEW, [self.check(self.BUILD)])
+        self.tick_after(t, 60_000)  # green: the same pass merges it, nothing of the old entry's holds it (#624)
+        self.assertEqual((t["state"], self.merges()), ("done", [self.NEW]))
+        self.notice_kept(t)
+        self.tick_after(t, 60_000)
+        self.notice_kept(t)  # Done, its card still says it: only "I checked GitHub" clears it
+        self.assertEqual([to for to, _ in self.news_sent if 'event="queue-entry"' in _], ["assistant"])
+
+    def test_a_conflict_handed_back_to_its_agent_never_clears_the_notice(self):
+        t = self.handed_in()
+        self.github_says(self.NEW, [self.check(self.BUILD)], "DIRTY")
+        with open(os.path.join(self.dir, "view.json")) as f:
+            v = json.load(f)
+        with open(os.path.join(self.dir, "view.json"), "w") as f:
+            json.dump(dict(v, mergeable="CONFLICTING"), f)
+        with unittest.mock.patch.object(self.tick, "collision", lambda *a, **k: None):
+            for _ in range(3):
+                self.tick_after(t, 60_000)
+                self.notice_kept(t)
+        self.assertEqual((t["state"], self.merges()), ("running", []))  # handed back to its resting agent
+        self.assertIn("conflicts", t["back"]["why"])  # its attention, the conflict's, is upstream's to keep or clear
+        self.assertEqual(len([1 for _, text in self.news_sent if 'event="queue-entry"' in text]), 1)
 
 
 class Store:
