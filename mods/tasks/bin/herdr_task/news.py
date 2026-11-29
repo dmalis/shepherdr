@@ -151,10 +151,13 @@ def ask_line(s, t):
             f'{urgent.attr(t)}>{text.replace("<", "‹").replace(">", "›")}</herdr-news>')
 
 
+TYPED_TAG = re.compile(r'<herdr-news [^>]*\bask="typed"')  # its opening tag only, never the words
+
+
 def ask_of(x):
     """The typed ask an outbox line tells, else None: its mark, or, for a line queued before marks (feedback
     5e26511521), its typed waiting line's wait id (a typed wait's id is its ask's)."""
-    return x.get("ask") or (x.get("wait") if ' ask="typed"' in str(x.get("text") or "") else None)
+    return x.get("ask") or (x.get("wait") if TYPED_TAG.match(str(x.get("text") or "")) else None)
 
 
 def untold(t):
@@ -381,7 +384,7 @@ def news_pass(report, folder=None):
                 # feedback 5e26511521: an open typed ask is told on its own when nothing else told it (its worker still
                 # at work, or another wait shown: a conflict "on it" read Working for an hour), and told again beside
                 # each later wait that hides it, so that wait's news never stands in for the question
-                typed = any(ev == "waiting" and ' ask="typed"' in text for ev, text in lines)
+                typed = any(ev == "waiting" and TYPED_TAG.match(text) for ev, text in lines)
                 # told before this pass: its own line, or its wait told as Needs you (a record from before this)
                 told = (prev or {}).get("ask") == (ask or {}).get("id") or (
                     (prev or {}).get("wait") == (ask or {}).get("id") and (prev or {}).get("status") == "needs")
@@ -399,7 +402,7 @@ def news_pass(report, folder=None):
                     # A failed command's line stands apart: it neither replaces nor is replaced.
                     # feedback 5e26511521: a typed ask's line is replaced only by a newer line of that same ask, and
                     # one told on its own (ask_line) replaces nothing else
-                    mark = ask["id"] if ask and ' ask="typed"' in text else None
+                    mark = ask["id"] if ask and TYPED_TAG.match(text) else None
                     outbox[:] = [x for x in outbox if not (x["key"] == key and not APART & {ev, x["event"]}
                                                            and (x["event"] == ev or ev != "stalled")
                                                            and ask_of(x) in ((mark,) if text is apart else (None, mark)))]

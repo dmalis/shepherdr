@@ -249,6 +249,16 @@ def remark(t, v, live, began=lambda: None, asked=lambda: True):
     return True
 
 
+def leave_working(t, at):
+    """The task left Working (ready, done) with its ask hidden under another wait (failing checks): the ask ends there,
+    and never comes back with that wait still open (Stalls 2d, feedback 5e26511521). Returns whether it ended."""
+    a, w = open_ask(t), t.get("wait") if isinstance(t.get("wait"), dict) else None
+    if not a or (w and w.get("id") == a["id"]):
+        return False
+    a["outcome"] = {"how": "gone", "at": at}
+    return True
+
+
 def adopt(t):
     """A record from before hidden asks (feedback 5e26511521): its open ask under another wait's id was hidden by that
     wait (an ask opens its own wait, and only a later wait takes the record). Marked hidden from that wait's start, so
@@ -269,12 +279,7 @@ def track(t, v, live, settings=lambda: None, read_ok=True, began=lambda: None, w
     for a new reply wait from its words: statement())."""
     if not read_ok:
         return False, None
-    a, w = open_ask(t), t.get("wait") if isinstance(t.get("wait"), dict) else None
-    ended = bool(a and t.get("state") != "running" and (not w or w.get("id") != a["id"]))
-    if ended:
-        # Stalls 2d: hidden under another wait (failing checks) when the task left Working (Ready, done): it never
-        # comes back, even with that wait still open (feedback 5e26511521)
-        a["outcome"] = {"how": "gone", "at": now()}
+    ended = t.get("state") != "running" and leave_working(t, now())
     adopted = adopt(t)
     changed, superseded = _track(t, v, live, settings, began, wrote, asked)
     return changed or adopted or ended, superseded

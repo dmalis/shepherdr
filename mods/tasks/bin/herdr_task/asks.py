@@ -223,10 +223,11 @@ def cmd_answer(args):
             line = answer_line(ref, args.wait, None if settled else text) if (typed or not settled) else None
             to = kept = None
             if line:
-                to = worker_of(s, t)
+                # a crash or a usage limit: never sent to the stopped agent, kept for the one the person starts
+                to = None if crashed else worker_of(s, t)
                 # handed to classic's hold before the list is saved (R1), keyed to the task: sent below or by the next
                 # round while its agent rests, and kept for the task's next agent if this one ends first (take_kept)
-                addr = to or ((t.get("agents") or [{}])[-1] or {}).get("address") or f"task:{key}"
+                addr = to or (None if crashed else ((t.get("agents") or [{}])[-1] or {}).get("address")) or f"task:{key}"
                 from .news import held_messages
                 with held_messages() as held:
                     again = any(x.get("text") == line for x in held.get(addr) or [])

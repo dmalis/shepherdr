@@ -10571,6 +10571,8 @@ class TypedAskOutlivesOtherWaits(unittest.TestCase):
         self.news.NEWS_SETTLE_MS = -1
         lines = self.tick()  # nothing new to tell: only the kept line can go
         self.assertEqual(len(self.asked(lines)), 1, "kept, though older than any other line")
+        plain = {"wait": "f" * 16, "text": '<herdr-news task="SHEP-4" event="waiting" needs="reply" wait="ffff">It says ask="typed"</herdr-news>'}
+        self.assertIsNone(self.news.ask_of(plain), "only its opening tag marks a typed line, never its words")
 
 
 class TildeNewsGoesToEverything(AcceptCommandNews):
@@ -18892,10 +18894,25 @@ class TypedAsks(unittest.TestCase):
             s.dirty = True
         self.refused(self.answer, "isn't being worked on now (stopped)", wait=self.task(self.ref)["wait"]["id"], text="Go on.")
         out = self.answer(wid, "Herdr's merges only.")
-        self.assertEqual((out["wait"], out["how"]), (wid, "answered"))
+        self.assertEqual((out["wait"], out["how"], out.get("kept")), (wid, "answered", True), "its CLI still open: never sent")
         t = self.task(self.ref)
         self.assertEqual((t["ask"]["outcome"]["how"], t["wait"]["kind"], t["stopped_by"]), ("answered", "stopped", "error"))
-        self.assertIn(f'wait="{wid}">Herdr\'s merges only.', self.held[-1][1])
+        addr, text, task = self.held[-1]
+        self.assertIn(f'wait="{wid}">Herdr\'s merges only.', text)
+        self.assertEqual((addr, task), (f"task:{task}", task), "kept for the agent the person starts, not its stopped one")
+
+    def test_ready_ends_a_hidden_ask(self):
+        """Ready with the ask hidden under failing checks: over at once, so back at work it is never answerable again."""
+        t = {"id": 1, "state": "running", "agents": [{"address": "t1", "at": 1}], "ask": {"id": "a" * 16, "q": "Keep?", "at": 1}}
+        self.wr.open_typed(t, t["ask"])
+        self.wr.track(t, {"status": "needs", "needs": "attention", "why": "A check fails."}, [])
+        self.assertTrue(t["ask"].get("hidden"))
+        t["state"] = "ready"
+        self.assertTrue(self.wr.leave_working(t, 5))
+        t["state"] = "running"
+        self.wr.track(t, {"status": "working"}, [])
+        self.wr.track(t, {"status": "working"}, [])
+        self.assertEqual((t["ask"]["outcome"]["how"], t["wait"]["kind"]), ("gone", "attention"))
 
     def test_a_hidden_ask_takes_a_follow_up_too(self):
         """A review decision (review_decide) hidden by a conflict: its advertised --follow-up is recorded by its id."""

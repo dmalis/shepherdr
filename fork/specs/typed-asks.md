@@ -89,9 +89,10 @@ that replaces an announced wait between two ticks is told again under its own id
   it is open (never too old, a line queued before marks known by its `ask="typed"` wait id: news.ask_of), and goes out
   only from a pass that read its task. It is told only while its task runs and the person didn't stop it (their Stop
   pauses it, as above; `answer` refuses it then). A crash or a usage limit keeps it told and answerable: the answer is
-  kept for the task's next agent, the crash's wait left as it is. A hidden ask ends when its task leaves Working
-  (Ready), even with the other wait still open. A record from before this (another wait under a different id, no
-  `ask.hidden`) counts as hidden from that wait's start (wait_record.adopt).
+  kept for the agent the person starts next (held under `task:<key>`, never sent to the stopped one), the crash's wait
+  left as it is. A hidden ask ends when its task leaves Working (ready's finalize and the tick:
+  wait_record.leave_working), even with the other wait still open. A record from before this (another wait under a
+  different id, no `ask.hidden`) counts as hidden from that wait's start (wait_record.adopt).
 - `settle_back()` never returns a task to Ready while its ask is open.
 
 An inferred wait still closes the moment its worker takes a new turn, as today.
