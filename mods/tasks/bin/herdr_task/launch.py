@@ -80,8 +80,10 @@ def own_rules(path):
     return rules
 
 
-# dmalis/shepherdr#528: a Claude worker's own temp folder, as tmp_rules() writes it
-TMP_RULE = re.compile(r"^(?:Read|Edit)\(/(/[\w@%+=:,./-]+)/\*\*\)$")
+# dmalis/shepherdr#528: a path a Read or Edit rule states literally (a space too: an install of its own's
+# SHEPHERDR_HOME may hold one; never a glob character, a parenthesis or a backslash), and the rules tmp_rules() writes
+RULE_PATH = r"[\w@%+=:,./ -]+"
+TMP_RULE = re.compile(rf"^(?:Read|Edit)\(/(/{RULE_PATH})/\*\*\)$")
 
 
 def tmp_rules(tmp, folder=None):
@@ -96,7 +98,7 @@ def tmp_rules(tmp, folder=None):
     if not own:
         return []
     return [f"{tool}(/{p}/**)" for p in dict.fromkeys([own, os.path.realpath(own)])
-            if re.fullmatch(r"[\w@%+=:,./-]+", p) for tool in ("Read", "Edit")]
+            if re.fullmatch(RULE_PATH, p) for tool in ("Read", "Edit")]
 
 
 def _tmp_rule(rule):
@@ -104,6 +106,54 @@ def _tmp_rule(rule):
     m = TMP_RULE.match(rule) if isinstance(rule, str) else None
     return bool(m) and task_tmp.NAME.match(os.path.basename(m.group(1))) is not None and \
         os.path.realpath(os.path.dirname(m.group(1))) in {os.path.realpath(r) for r in task_tmp.roots()}
+
+
+def _settings_in(out):
+    """(its --settings as a dict, the index of the flag) for a Claude argv; ({}, None) when it has none, or one it
+    can't read (that one is left as it is, and Shepherdr's go in a --settings of their own)."""
+    if "--settings" not in out[:-1]:
+        return {}, None
+    i = out.index("--settings")
+    try:
+        cur = json.loads(out[i + 1])
+    except ValueError:
+        try:
+            with open(os.path.expanduser(out[i + 1])) as f:
+                cur = json.load(f)
+        except (OSError, ValueError):
+            cur = None
+    return (cur, i) if isinstance(cur, dict) else ({}, None)
+
+
+def _allowing(cur, rules):
+    """Settings cur with rules allowed once each, and an earlier start's temp folder rule gone."""
+    merged = dict(cur)
+    old = list((cur.get("permissions") or {}).get("allow") or []) if isinstance(cur.get("permissions"), dict) else []
+    kept = [r for r in old if not _tmp_rule(r)]  # an earlier start's temp folder never stays allowed
+    if rules or kept != old:
+        perms = dict(cur.get("permissions") or {})
+        perms["allow"] = kept + [r for r in rules if r not in kept]
+        merged["permissions"] = perms
+    return merged
+
+
+def _with_settings(out, i, merged):
+    if i is not None:
+        out[i + 1] = json.dumps(merged)
+        return out
+    return out[:1] + ["--settings", json.dumps(merged)] + out[1:]
+
+
+def with_tmp_rules(argv, tmp, folder=None):
+    """A Claude worker's argv (from its claude word on) with its temp folder's rules (tmp_rules()) in its --settings:
+    for a start that doesn't go through own_argv, carry_over.py's resume of a worker started before them (#528).
+    Anything else, or nothing to add or drop, as it is."""
+    out = list(argv)
+    if agent_key(out) != "claude":
+        return out
+    cur, i = _settings_in(out)
+    merged = _allowing(cur, tmp_rules(tmp, folder))
+    return out if merged == cur else _with_settings(out, i, merged)
 
 
 def ask_command(path):
@@ -140,28 +190,9 @@ def own_argv(argv, folder=None, tmp=None):
         if dont_ask_default(out, folder):
             out = out[:1] + ["--permission-mode", "default"] + out[1:]
         rules = own_rules(path) + tmp_rules(tmp, folder)
-        hook ={"hooks": [{"type": "command", "command": ask_command(path), "timeout": ASK_TIMEOUT}]}
-        cur, i = {}, None
-        if "--settings" in out[:-1]:
-            i = out.index("--settings")
-            try:
-                cur = json.loads(out[i + 1])
-            except ValueError:
-                try:
-                    with open(os.path.expanduser(out[i + 1])) as f:
-                        cur = json.load(f)
-                except (OSError, ValueError):
-                    cur = None
-            if not isinstance(cur, dict):
-                # a settings file it can't read: left as it is, and these go in a --settings of their own
-                cur, i = {}, None
-        merged = dict(cur)
-        old = list((cur.get("permissions") or {}).get("allow") or []) if isinstance(cur.get("permissions"), dict) else []
-        kept = [r for r in old if not _tmp_rule(r)]  # an earlier start's temp folder never stays allowed
-        if rules or kept != old:
-            perms = dict(cur.get("permissions") or {})
-            perms["allow"] = kept + [r for r in rules if r not in kept]
-            merged["permissions"] = perms
+        hook = {"hooks": [{"type": "command", "command": ask_command(path), "timeout": ASK_TIMEOUT}]}
+        cur, i = _settings_in(out)
+        merged = _allowing(cur, rules)
         hooks = dict(cur.get("hooks") or {}) if isinstance(cur.get("hooks"), dict) else {}
         asks = list(hooks.get("PermissionRequest") or [])
         if not any(" _allow --command " in str(h.get("command", "")) for e in asks if isinstance(e, dict)
@@ -172,10 +203,7 @@ def own_argv(argv, folder=None, tmp=None):
         # #1021: a Ready worker rests for hours; Claude Code's idle compaction would start a turn
         # nobody asked for about hourly, and each one flips the task back to Working.
         merged.setdefault("idleCompaction", False)
-        if i is not None:
-            out[i + 1] = json.dumps(merged)
-            return out
-        return out[:1] + ["--settings", json.dumps(merged)] + out[1:]
+        return _with_settings(out, i, merged)
     if k == "codex":
         hook = codex_ask_command()
         # Codex gives the person the choice of trusting the folder and this hook.

@@ -279,6 +279,13 @@ def resume_command(k, rec):
     kind, base = base_argv(launch)
     if kind and kind == rec.get("kind", kind):
         at = next(i for i, a in enumerate(launch) if (i == 0 or not a.startswith("-")) and kind_of(a))
+        lb = k.get("labels") or {}
+        tmp = next((a.split("=", 1)[1] for a in launch[:at] if a.startswith("TMPDIR=")), None)
+        if lb.get("herdr.task") and lb.get("herdr.role") not in ("reviewer", "helper") and tmp:
+            # dmalis/shepherdr#528: a worker started before its temp folder's rules gets them here, as launch() gives
+            # them (one started with them keeps its own --settings, base_argv keeps it)
+            from .launch import with_tmp_rules
+            base = with_tmp_rules(base, tmp, k.get("cwd"))
         return [*launch[:at], *resume_argv(kind, base, sid)], bool(k.get("keep"))
     # typed into a shell: the agent alone, the terminal kept as a shell once it exits (as before)
     kind, base = rec.get("kind"), rec.get("argv")

@@ -7371,6 +7371,44 @@ class CodexAsksOnTheCard(unittest.TestCase):
         kept = launch.own_argv(["claude", "--settings", json.dumps({"permissions": {"allow": [theirs]}}), "go"], tree, tmp)
         self.assertIn(theirs, self._allowed(kept))
 
+    def test_a_temp_folder_under_a_path_with_a_space_gets_its_rules_too(self):
+        # an install of its own (SHEPHERDR_HOME) may sit under "My Shepherdr": its temp folders are made there
+        from unittest import mock
+        sys.path.insert(0, BIN)
+        from herdr_task import launch, task_tmp
+        root = os.path.join(tempfile.mkdtemp(), "My Shepherdr", ".shep-tmp")
+        tmp, tree = os.path.join(root, "abc123"), tempfile.mkdtemp()
+        os.makedirs(tmp)
+        with mock.patch.object(task_tmp, "roots", lambda: [root]):
+            argv = launch.own_argv(["claude", "go"], tree, tmp)
+            self.assertIn(f"Read(/{tmp}/**)", self._allowed(argv))
+            self.assertIn(f"Edit(/{tmp}/**)", self._allowed(argv))
+            self.assertTrue(launch._tmp_rule(f"Read(/{tmp}/**)"))
+            # never a path with a glob character or a parenthesis in it
+            odd = os.path.join(tempfile.mkdtemp(), "a*(b)")
+            os.makedirs(os.path.join(odd, "abc123"))
+            with mock.patch.object(task_tmp, "roots", lambda: [odd]):
+                self.assertEqual(launch.tmp_rules(os.path.join(odd, "abc123"), tree), [])
+
+    def test_a_carried_over_claude_worker_gets_its_temp_folder_rules(self):
+        # dmalis/shepherdr#528: carry-over (carry_over.py) resumes a worker from its saved argv, not through launch():
+        # one started before the rules gets them there; a reviewer, a helper and an Assistant don't
+        sys.path.insert(0, BIN)
+        from herdr_task import carry_over
+        root, tmp, other, tree = self._task_tmp_root()
+        wrap = ["env", "HERDR_BROWSER_TASK=dev#6", f"TMPDIR={tmp}", "sh", "-c", "take", "herdr-tmp", tmp]
+        k = {"argv": [*wrap, "claude", "--model", "sonnet", "the brief"], "labels": {"herdr.task": "dev#6"}, "cwd": tree}
+        argv, _ = carry_over.resume_command(k, {"session": "S1", "kind": "claude"})
+        self.assertEqual(argv[:len(wrap)], wrap)
+        self.assertEqual(argv[-2:], ["--resume", "S1"])
+        self.assertIn(f"Read(/{tmp}/**)", self._allowed(argv))
+        # started with them already: its own --settings carried, the rules once each
+        again, _ = carry_over.resume_command({**k, "argv": argv}, {"session": "S2", "kind": "claude"})
+        self.assertEqual(self._allowed(again).count(f"Edit(/{tmp}/**)"), 1)
+        for lb in ({"herdr.task": "dev#6", "herdr.role": "reviewer"}, {"herdr.task": "dev#6", "herdr.role": "helper"}, {}):
+            argv, _ = carry_over.resume_command({**k, "labels": lb}, {"session": "S1", "kind": "claude"})
+            self.assertNotIn("--settings", argv, lb)
+
     def test_launch_gives_a_claude_worker_its_temp_folder_on_start_resume_and_restart(self):
         # dmalis/shepherdr#528: every start of a task's Claude worker goes through launch(): a first start, a resume
         # (a carried-over or revived session) and a restart on another model or effort (herdr-task switch)
