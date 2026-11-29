@@ -16,7 +16,7 @@ rows, and its alerts (the agents' own and the bell's list).
 Main is a `git archive` of the base: FLOW_BASE (a commit; CI passes the pull request's base), else the merge-base with
 origin/main, else main. Its herdr-task and service run with this branch's test/flow. The branch must equal main except
 for DIFFERENCES (a file per pull request in test/flow/differences/), the one place a pull request lists what it
-changes on purpose (only the entries main's own list lacks count: own_differences).
+changes on purpose (only the entries main's copy of the same file lacks count: own_differences).
 
 FLOW_REAL_CORE=1 runs the same path on throwaway real herdr-core sessions instead of the fake hc (docs/develop.md,
 "The flow check"): by hand before ready, never in CI."""
@@ -47,29 +47,48 @@ REAL_CORE = os.environ.get("FLOW_REAL_CORE") == "1"
 # field is one of a step's code, out, err, sends, agent, github, merged, actions, tasks or alerts; the steps are
 # Flow.STEPS. None: the branch equals main.
 DIFFERENCES_DIR = ("test", "flow", "differences")
+# where a tree from before the differences folder kept its list: the DIFFERENCES dict in its test/test_flow.py
+IN_FILE = "test_flow.py"
 
 
-def read_differences(tree):
-    """A tree's DIFFERENCES: its differences folder's files, and (a tree from before that folder) the DIFFERENCES dict
-    in its test/test_flow.py. A folder file that isn't JSON fails the run."""
+def read_difference_files(tree):
+    """A tree's DIFFERENCES file by file: {"<file name>": {"<key>": "why"}}, its differences folder's files, and (a
+    tree from before that folder) the DIFFERENCES dict in its test/test_flow.py under IN_FILE. A folder file that isn't
+    JSON fails the run."""
     out = {}
     try:
         with open(os.path.join(tree, "test", "test_flow.py")) as f:
             parsed = ast.parse(f.read())
-        out.update(next((ast.literal_eval(n.value) for n in parsed.body if isinstance(n, ast.Assign)
-                         and any(getattr(t, "id", None) == "DIFFERENCES" for t in n.targets)
-                         and isinstance(n.value, ast.Dict)), {}))
+        old = next((ast.literal_eval(n.value) for n in parsed.body if isinstance(n, ast.Assign)
+                    and any(getattr(t, "id", None) == "DIFFERENCES" for t in n.targets)
+                    and isinstance(n.value, ast.Dict)), {})
+        if old:
+            out[IN_FILE] = old
     except (OSError, ValueError, SyntaxError):
         pass
     folder = os.path.join(tree, *DIFFERENCES_DIR)
     for name in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
         if name.endswith(".json"):
             with open(os.path.join(folder, name)) as f:
-                out.update(json.load(f))
+                out[name] = json.load(f)
     return out
 
 
-DIFFERENCES = read_differences(ROOT)
+def fold(files):
+    """Every file's entries in one dict, for what needs only the keys (and a why to quote)."""
+    out = {}
+    for entries in files.values():
+        out.update(entries)
+    return out
+
+
+def read_differences(tree):
+    """A tree's DIFFERENCES in one dict (read_difference_files, folded)."""
+    return fold(read_difference_files(tree))
+
+
+DIFFERENCE_FILES = read_difference_files(ROOT)
+DIFFERENCES = fold(DIFFERENCE_FILES)
 
 TITLE = "Fix the login"
 # every start limit a machine has (herdr_task/machine.py HOLD), all off in a run's settings
@@ -932,8 +951,8 @@ class FlowCheck(unittest.TestCase):
 
     def test_branch_equals_main(self):
         branch, main = flatten(self.runs["branch"]), flatten(self.runs["main"])
-        theirs = main_differences(os.path.join(self.dir, "main"))
-        own = own_differences(os.path.join(self.dir, "main"), theirs)
+        files = read_difference_files(os.path.join(self.dir, "main"))
+        theirs, own = fold(files), own_differences(os.path.join(self.dir, "main"), files)
         keys = sorted(set(branch) | set(main))
         for key in keys:
             if excused(key, own):
@@ -947,17 +966,18 @@ class FlowCheck(unittest.TestCase):
                             f"{d} is listed in DIFFERENCES but equals main: drop it")
 
 
-def main_differences(main):
-    """Main's own DIFFERENCES: its differences folder, or the list in its test/test_flow.py."""
-    return read_differences(main)
-
-
-def own_differences(main, theirs=None):
-    """This branch's own DIFFERENCES: the entries main's list doesn't have word for word. One a merged pull request
-    left behind is main's already, so it neither excuses a new change nor fails the next pull request; a branch that
-    changes the same field again rewords its why."""
-    theirs = main_differences(main) if theirs is None else theirs
-    return {k: v for k, v in DIFFERENCES.items() if theirs.get(k) != v}
+def own_differences(main, theirs=None, ours=None):
+    """This branch's own DIFFERENCES, one rule whatever the file names (dmalis/shepherdr#521): each file is read on its
+    own, and an entry is the branch's when main's copy of that same file doesn't have it word for word (a file new on
+    this branch has none). One a merged pull request left behind is main's already, so it neither excuses a new change
+    nor fails the next pull request; a branch that changes the same field again rewords its why, or names it in its
+    own file. A main from before the folder kept its list in test_flow.py (IN_FILE): an entry that list has word for
+    word is main's too. theirs and ours are file-by-file lists (read_difference_files): main's and this branch's."""
+    theirs = read_difference_files(main) if theirs is None else theirs
+    ours = DIFFERENCE_FILES if ours is None else ours
+    old = theirs.get(IN_FILE, {})
+    return {k: v for name, entries in sorted(ours.items()) for k, v in entries.items()
+            if theirs.get(name, {}).get(k) != v and old.get(k) != v}
 
 
 def differs(key, ref, theirs):
@@ -970,7 +990,8 @@ def differs(key, ref, theirs):
         d = listed[0]
         return (where + f"main's DIFFERENCES already lists {d}, from a merged pull request (\"{theirs[d]}\"), so that "
                 "entry is main's and doesn't excuse this branch's change. If this branch changes it again on purpose, "
-                "reword that entry's reason in DIFFERENCES to say why this branch does")
+                "reword that entry's reason in DIFFERENCES, or name it in this branch's own differences file, to say "
+                "why this branch does")
     return where + "list it in DIFFERENCES with why, if the change is meant"
 
 
@@ -992,15 +1013,17 @@ class TheComparison(unittest.TestCase):
                 with open(os.path.join(folder, n), "w") as f:
                     json.dump(entry, f)
             self.assertEqual(read_differences(new), {"a.out": "one", "b.err": "two"})
+            self.assertEqual(read_difference_files(new), {"1.json": {"a.out": "one"}, "2.json": {"b.err": "two"}})
+            self.assertEqual(read_difference_files(old), {IN_FILE: {"busy-status.out": "an old why"}})
         self.assertEqual(sorted(DIFFERENCES), sorted(read_differences(ROOT)), "this branch's, from its folder")
 
     def test_a_key_main_lists_already_says_so(self):
         """A branch that changes a field main's DIFFERENCES already lists (a merged pull request's entry, carried
         word for word) is told the entry is main's and to reword its reason, not to list it again."""
         theirs = {"start.sends.0.argv.32": "an older pull request's why"}
-        with unittest.mock.patch.dict(DIFFERENCES, theirs, clear=True):
-            self.assertEqual(own_differences("/nowhere", theirs), {})
-            words = differs("start.sends.0.argv.32", "abcdef1234567890", theirs)
+        files = {"reviewer-sockets.json": theirs}
+        self.assertEqual(own_differences("/nowhere", files, files), {})
+        words = differs("start.sends.0.argv.32", "abcdef1234567890", theirs)
         self.assertIn("main's DIFFERENCES already lists start.sends.0.argv.32", words)
         self.assertIn("an older pull request's why", words)
         self.assertIn("reword that entry's reason", words)
@@ -1008,6 +1031,37 @@ class TheComparison(unittest.TestCase):
         # a shorter key of main's covers it too; one main doesn't list gets the plain words
         self.assertIn("already lists start.sends", differs("start.sends.0.argv.3", "x", {"start.sends": "why"}))
         self.assertIn("list it in DIFFERENCES with why", differs("ready.out", "x", theirs))
+
+    def test_a_new_file_counts_whatever_its_name(self):
+        """dmalis/shepherdr#521: a branch's new file naming a key main already lists in another file is the branch's
+        own whether its name sorts before main's file or after it (folded by name, "0" lost to main's "m" and "z"
+        replaced it). Each file is read on its own, from a real folder on disk."""
+        key, mains = "start.sends.0.argv.32", "middle.json"
+        for name in ("0-before.json", "z-after.json"):
+            with self.subTest(name), tempfile.TemporaryDirectory() as main, tempfile.TemporaryDirectory() as branch:
+                for tree, files in ((main, {mains: {key: "main's why"}}),
+                                    (branch, {mains: {key: "main's why"}, name: {key: "this branch's why"}})):
+                    folder = os.path.join(tree, *DIFFERENCES_DIR)
+                    os.makedirs(folder)
+                    for n, entry in files.items():
+                        with open(os.path.join(folder, n), "w") as f:
+                            json.dump(entry, f)
+                own = own_differences(main, ours=read_difference_files(branch))
+                self.assertEqual(own, {key: "this branch's why"})
+                self.assertTrue(excused(key, own))
+
+    def test_own_entries_by_file(self):
+        """The other cases of the one rule: an entry main's same file has word for word is main's; one reworded there,
+        or added to a file main has, is the branch's; a main from before the folder (its list in test_flow.py) owns
+        what that list has word for word, wherever the branch keeps it now."""
+        theirs = {"438.json": {"a.out": "why a", "b.out": "why b"}}
+        ours = {"438.json": {"a.out": "why a", "b.out": "why b, reworded", "c.out": "why c"}}
+        self.assertEqual(own_differences("/nowhere", theirs, ours), {"b.out": "why b, reworded", "c.out": "why c"})
+        # the same key and why moved to another file is that file's, so it counts (and fails as equal to main if so)
+        self.assertEqual(own_differences("/nowhere", theirs, {"9.json": {"a.out": "why a"}}), {"a.out": "why a"})
+        old = {IN_FILE: {"a.out": "why a", "b.out": "why b"}}
+        self.assertEqual(own_differences("/nowhere", old, {"438.json": {"a.out": "why a", "b.out": "new"}}), {"b.out": "new"})
+        self.assertEqual(own_differences("/nowhere", {}, ours), fold(ours))
 
     def test_a_fact_is_type_exact(self):
         self.assertNotEqual(fact({"k": True}, "k"), fact({"k": 1}, "k"))
