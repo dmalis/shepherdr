@@ -30,6 +30,7 @@ import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -198,6 +199,7 @@ class Flow(harness.Throwaway):
         self.sent, self.seen, self.heard = 0, set(), 0
         self.resting = False  # agent_up(): the case rests its worker on purpose
         self.at = None  # the step it is on (a run that fails says where)
+        self.listener = None  # its core's socket (core_answers())
 
     # ---- its clock -----------------------------------------------------------------------------------------------
     # dmalis/shepherdr#585: a run's time moves 1 s at each step and never on its own (test/flow/clock.py), herdr-task's
@@ -221,8 +223,30 @@ class Flow(harness.Throwaway):
 
     # ---- setting up ----------------------------------------------------------------------------------------------
 
+    def core_answers(self):
+        """#585: the fake core's socket answers, as a live core's does. herdr-task's session tracker (`_track`, its own
+        process, on the real clock) asks hc only while a core listens there (base.core_listening): with none it counted
+        the core gone and ended the worker after 60 real seconds (CORE_GONE_GRACE), mid-path on a slow runner (a round's
+        logs_found). Every connection is taken and closed: nothing speaks on it, the fake hc answers the calls."""
+        if REAL_CORE:
+            return
+        path = self.socket()
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        self.listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.listener.bind(path)
+        self.listener.listen(64)
+
+        def answer(s):
+            while True:
+                try:
+                    s.accept()[0].close()
+                except OSError:
+                    return
+        threading.Thread(target=answer, args=(self.listener,), daemon=True).start()
+
     def setup(self):
         self.step_clock()  # on the real time, until the first step
+        self.core_answers()
         # the start limits off (Settings > Machines; herdr_task/machine.py HOLD): a busy host (GitHub's 4-core runner)
         # would queue the start, and the path would depend on the machine instead of the code
         with open(self.settings, "w") as f:
@@ -351,6 +375,12 @@ class Flow(harness.Throwaway):
                 self.log.close()
             if self.held:
                 self.held.close()
+            if self.listener:
+                try:
+                    self.listener.shutdown(socket.SHUT_RDWR)  # wakes its accept()
+                except OSError:
+                    pass
+                self.listener.close()
         finally:
             # what it started ended, a real core stopped (only the throwaway session, named on the call), the folders
             # removed
@@ -1688,8 +1718,9 @@ class FlowCheck(unittest.TestCase):
     @unittest.skipIf(REAL_CORE, "the stand-in worker is the fake core's")
     def test_no_round_finds_a_lost_log(self):
         """No agent ends on the way, so no round reports a lost log (tick's lost_logs_pass: logs_found). Its session
-        tracker (herdr-task _track) ends a worker whose terminal shows no agent for 60 s, on the wall clock: the stand-in
-        worker had none, and the line printed one round apart on main and the branch on a busy runner (worker_at)."""
+        tracker (herdr-task _track) ends a worker whose terminal shows no agent for 60 s, or whose core stays away 60 s,
+        on the wall clock: the stand-in worker had no agent (worker_at), and the fake core no socket (core_answers()), so
+        a slow runner printed the line mid-path (#585)."""
         for run in ("branch", "main"):  # the compared path, Done only at its last step
             for e in self.runs[run]:
                 self.assertNotIn("logs_found", e["out"], f"{run} {e['step']}")
