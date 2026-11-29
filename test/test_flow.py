@@ -47,6 +47,9 @@ import clock  # noqa: E402  (a run's own clock: test/flow/clock.py)
 sys.path.remove(FLOW)
 # a slow runner on purpose (Flow.settled): seconds each step's read starts late
 SLOW_READ = float(os.environ.get("FLOW_SLOW_READ") or 0)
+# how long a run waits for its service to answer, or for one snapshot, before it fails (#585: was 30 s and 10 s, which a
+# loaded runner can take with forty services starting at once)
+SLOW_LIMIT = 120
 
 # What a branch changes in the flow on purpose: one file per pull request in test/flow/differences/ (<its issue>.json,
 # {"<key>": "why"}), so tasks built side by side never edit the same lines. The key is the one a failure names:
@@ -300,10 +303,11 @@ class Flow(harness.Throwaway):
     def start_service(self, tries=5):
         self.log = open(os.path.join(self.root, "service.log"), "w")
         # the run's clock in the service (test/flow/clock.ts), on main's tree too
-        self.service = subprocess.Popen(["bun", "--preload", os.path.join(FLOW, "clock.ts"), "service/main.ts"], cwd=self.tree, env=self.env(), stdout=self.log,
-                                        stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+        self.service = subprocess.Popen(["bun", "--preload", os.path.join(FLOW, "clock.ts"), "service/main.ts"], cwd=self.tree,
+                                        env=self.env(), stdout=self.log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
         token = os.path.join(self.data, "token")
-        until = time.time() + 30
+        # #585: a limit that fails the run is for what never comes, not for a slow machine: forty services start at once
+        until = time.time() + SLOW_LIMIT
         while time.time() < until:
             if self.service.poll() is not None:
                 # its port was free when picked (harness.free_port) and taken before the service bound it: every run
@@ -818,6 +822,7 @@ class Flow(harness.Throwaway):
         os.makedirs(folder, exist_ok=True)
         with open(os.path.join(folder, name), "w") as f:
             f.writelines(json.dumps(x) + "\n" for x in rows)
+        os.utime(os.path.join(folder, name), (now.timestamp(),) * 2)  # written at the run's time, as its rows say
         with open(os.path.join(self.hcdir, "state.json.lock"), "a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             with open(os.path.join(self.hcdir, "state.json")) as f:
@@ -914,6 +919,7 @@ class Flow(harness.Throwaway):
         with open(log, "w") as f:
             f.write(json.dumps({"type": "assistant", "timestamp": "2026-11-29T12:00:00Z",
                                 "message": {"role": "assistant", "content": [{"type": "text", "text": text}]}}) + "\n")
+        os.utime(log, (self.now() / 1000,) * 2)  # written at the run's time (herdr-task reads a log's file time)
         for name in sorted(os.listdir(self.store)):
             path = os.path.join(self.store, name)
             if not name.endswith(".json") or name.startswith("."):
@@ -945,11 +951,15 @@ class Flow(harness.Throwaway):
                     return
 
     def wrote_to_worker(self, text):
-        """Someone (its Assistant) wrote to the worker now: a message row in its session log, kept as its agent's log."""
+        """Someone (its Assistant) wrote to the worker now: a message row in its session log, kept as its agent's log.
+        Now is the run's time, to the millisecond as Claude Code writes it, and the log's file time with it (#585: a
+        second ahead, or a real-time file, read as a message after the next step's)."""
         log = os.path.join(self.root, "worker-session.jsonl")
+        ms = self.now()
+        stamp = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(ms / 1000)) + f".{ms % 1000:03d}Z"
         with open(log, "a") as f:
-            f.write(json.dumps({"type": "user", "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(self.now() / 1000 + 1)),
-                                "message": {"role": "user", "content": text}}) + "\n")
+            f.write(json.dumps({"type": "user", "timestamp": stamp, "message": {"role": "user", "content": text}}) + "\n")
+        os.utime(log, (ms / 1000, ms / 1000))
         self.edit_task(lambda t: t["agents"][-1].update(log=log))
 
     def edit_list(self, change):
@@ -1089,8 +1099,8 @@ class Flow(harness.Throwaway):
     # ---- the service's snapshot ----------------------------------------------------------------------------------
 
     def look(self, quiet=False):
-        p = subprocess.run(["bun", os.path.join(FLOW, "snapshot.ts"), str(self.port), os.path.join(self.data, "token")],
-                           capture_output=True, text=True, timeout=30, env=self.env())
+        p = subprocess.run(["bun", os.path.join(FLOW, "snapshot.ts"), str(self.port), os.path.join(self.data, "token"),
+                            str(SLOW_LIMIT)], capture_output=True, text=True, timeout=SLOW_LIMIT + 30, env=self.env())
         if p.returncode != 0:
             if quiet:
                 return None

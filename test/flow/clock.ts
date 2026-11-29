@@ -23,6 +23,6 @@ if (dir) {
         stopped = null;
       }
     }
-    return Math.round((stopped ?? t) - lag);
+    return Math.floor((stopped ?? t) - lag); // as clock.py's int()
   };
 }
