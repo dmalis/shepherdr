@@ -168,6 +168,15 @@ The failure it protects: the first two steps also run on a copy of the branch wh
 no parent, and must differ at exactly `start.sends.0.parent`. A change to how herdr-task starts a worker updates
 `broken()` in the test, which says so when its break no longer applies.
 
+Same result on any machine: each run keeps its own clock (`test/flow/clock.py`), which passes only while one of its
+steps runs and stands still while the test reads what the step did. herdr-task takes it through `test/flow/ht.py`
+(`base.now`) and the service through a preload (`bun --preload test/flow/clock.ts`), so time-based lines (Herdr's
+20 s grace before Needs you, the 90 s an agent counts as starting, "Ready just now") read the same on a slow runner.
+The test's own times (a status line's age, a log row) come from `Flow.now()`, never `time.time()`. To see a slow
+runner on purpose, `FLOW_SLOW_READ=25` starts every read 25 s late; the result must not change. A real core keeps the
+real clock. When the setup of the cases fails (unittest then reports only the other classes' 11 tests), the error
+lists every run that failed, the step it was on and its service's log.
+
 A case that needs other checks than one passing `check`: write `checks.json` in the run's fake-gh folder (`Flow.set_checks`:
 the rows as GitHub lists them, and the names the base requires); the fake gh answers the pull request's view, the
 required-checks query and the check-runs read from it. The merge guard's cases (`MERGE_GUARD`) use it.
