@@ -117,6 +117,8 @@ def news_line(s, t, v, event, words=None):
             text = f"{title} is waiting: {q}"  # the whole question, not the task row's short preview
         picks = [str(c) for c in ((t.get("ask") or {}).get("choices") or []) if str(c).strip()]
         text = text + (f" · Choices: {' / '.join(picks)}" if picks else "")
+        from .who_decides import ask_words  # dmalis/shepherdr#551: what its brief said, whatever this Assistant's setting
+        text += ask_words(s, t)
     if event == "waiting" and w and w.get("kind") == "reply" == v.get("needs"):
         from .asks import hint
         text += hint(ref, w["id"])  # a running Assistant learns the typed answer from the line itself

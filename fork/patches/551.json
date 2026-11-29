@@ -1,0 +1,26 @@
+{
+  "issue": 551,
+  "name": "Who decides: Assistant or person",
+  "files": [
+    "mods/tasks/bin/herdr_task/who_decides.py",
+    "mods/tasks/bin/herdr_task/settings.py",
+    "mods/tasks/bin/herdr_task/launch.py",
+    "mods/tasks/bin/herdr_task/assistant_settings.py",
+    "mods/tasks/bin/herdr_task/asks.py",
+    "mods/tasks/bin/herdr_task/ghnews.py",
+    "mods/tasks/bin/herdr_task/reply_note.py",
+    "mods/tasks/bin/herdr_task/news.py",
+    "web/shared/decides.ts",
+    "web/shared/types.ts",
+    "web/src/decides-row.tsx",
+    "web/src/settings.tsx",
+    "web/src/settings-look.css",
+    "service/next.ts",
+    "docs/settings.md",
+    "test/flow/differences/551.json"
+  ],
+  "tests": [
+    "test/test_who_decides.py",
+    "service/decides.test.ts"
+  ]
+}

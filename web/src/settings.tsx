@@ -17,6 +17,7 @@ import { Appearance } from './appearance.tsx'
 import { Choice as Seg } from './choice.tsx'
 import { setChatSide, type Layout, type Side } from './sides.ts'
 import { ReviewRows } from './review-rows.tsx'
+import { DecidesRow } from './decides-row.tsx'
 import { About } from './about.tsx'
 import { SecretList } from './secrets-list.tsx'
 import { AGENT_USAGE, notRead } from '@core/agent-usage.js'
@@ -142,6 +143,8 @@ function TaskRows({ snap, place }: { snap: Snapshot; place: string }) {
         <Seg label="Merge" values={MERGE.map((m) => m[1])} value={MERGE.find((m) => m[0] === lv.merge)?.[1] ?? MERGE[0]![1]} onChange={(v) => void set(place, 'merge', MERGE.find((m) => m[1] === v)![0])} />
       </SRow>
       <SRow label={<>Proof<Own place={place} own={own('proof')} k="proof" /></>}><Tgl label="Proof" on={lv.proof} onChange={(v) => void set(place, 'proof', v)} /></SRow>
+      {/* fork #551: who answers a task's questions, you or Shepherdr */}
+      <DecidesRow place={place} lv={lv} own={own} />
       {/* fork Needs you 6b: a repo's own Ask me after (Everything's is on Settings › Notifications) */}
       {place.startsWith('repo:') && <AskAfterRow snap={snap} place={place} />}
     </>

@@ -1974,6 +1974,8 @@ export interface LevelConfig {
   /** fork Needs you 6b: Ask me after (tasks.ask_after), minutes: how long a wait stays Shepherdr's before it is the
    *  person's; 0: right away */
   askAfter?: number
+  /** fork #551: Who decides (tasks.decides): who answers a task's questions, the person (the default) or the Assistant */
+  decides?: 'person' | 'assistant'
 }
 
 export interface RepoConfig extends LevelConfig {
