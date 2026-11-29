@@ -303,6 +303,22 @@ class Roles(Base):
         self.assertIn("its answers to the 2 questions", prompt)
         self.assertTrue(row.get("vision"))
 
+    def test_a_crlf_file_reaches_the_worker_and_the_reviewer_like_an_lf_one(self):
+        self.put(self.wt, "VISION.md", TEXT.replace("\n", "\r\n"))
+        self.launch.brief(self.store, self.task, None, "sp1", ["codex"])
+        v = vision.kept(self.task)
+        self.assertEqual((v["state"], v["questions"]), ("used", 2))
+        self.assertEqual(vision.text_of(self.task), TEXT)
+        self.assertIn("Never hide what agents do.", vision.brief_part(self.store, self.task, "herdr-task", "/p"))
+        self.assertIn("1. Which promise does this serve? 2. Does it hide anything?",
+                      vision.brief_part(self.store, self.task, "herdr-task", "/p"))
+        cmd, row = self.reviewer()
+        self.assertIn("Never hide what agents do.", cmd[-1])
+        self.assertNotIn("\r", cmd[-1])
+        # the same file in LF counts as unchanged: no "changed while this task ran"
+        self.put(self.wt, "VISION.md", TEXT)
+        self.assertIsNone(vision.drift(self.store, self.task))
+
     def test_a_reviewer_gets_nothing_without_a_vision(self):
         self.launch.brief(self.store, self.task, None, "sp1", ["claude"])
         cmd, row = self.reviewer()
@@ -337,6 +353,22 @@ class Assistant(Base):
         self.assertLess(len(note) + a.HOOK_WORDS, a.NOTE_MAX + 1)
         self.off()
         self.assertNotIn("kiwi-orchard-7", a.session_note("t1"))
+
+    def test_a_long_vision_is_named_in_the_note_with_the_command_to_read_it_now(self):
+        # Claude Code keeps a hook's context whole only up to 10,000 characters, and Shepherdr's own note uses about
+        # half: a vision within the 16 KB cap but too long for what is left is named, never cut or dropped unsaid
+        from herdr_task import assistant_settings as a
+        self.put(self.main, "VISION.md", PLAIN + "A line of direction for this project.\n" * 240)
+        self.patch(a, "run", lambda *x, **y: None)
+        self.patch(a, "space_folder", lambda space, d=None: self.main)
+        for agent in ("claude", "codex"):
+            k = {"labels": {"herdr.role": "coordinator", "herdr.space": "sp1", "herdr.agent": agent}}
+            self.patch(a, "hc_json", lambda *x, k=k: k)
+            note = a.session_note("t1")
+            self.assertNotIn("kiwi-orchard-7", note)
+            self.assertIn("This space's project has one, VISION.md (9 KB, too long for this note): run "
+                          f"`herdr-task vision --folder {self.main}` now, before you shape any work here.", note)
+            self.assertLess(len(note) + a.HOOK_WORDS, a.NOTE_MAX + 1)
 
 
 class Ready(Base):
@@ -385,6 +417,43 @@ class Ready(Base):
         self.assertIn("Vision (VISION.md), Before ready:\n   1. Serves the calm promise.", body)
         self.assertEqual(body.count("Before ready:"), 1)
 
+    def test_a_later_hand_in_s_answers_replace_the_earlier_ones_on_the_card_and_the_pull_request(self):
+        self.put(self.wt, "VISION.md", TEXT)
+        self.launch.brief(self.store, self.task, None, "sp1", ["claude"])
+        self.task["vision_answers"] = ["Old one.", "Old two."]
+        card = vision.with_note(self.store, self.task, "- did it")
+        self.task["vision_answers"] = ["New one.", "New two."]
+        card = vision.with_note(self.store, self.task, card)
+        self.assertIn("1. New one.", card)
+        self.assertNotIn("Old one.", card)
+        self.assertEqual(card.count("Before ready:"), 1)
+        self.assertTrue(card.startswith("- did it\n"))
+        # a description its agent or a person wrote: only the vision part between its marks changes
+        from herdr_task import github
+        self.task.update(pr={"number": 7, "repo": "o/r", "branch": "theirs"}, vision_answers=["Old one.", "Old two."])
+        there = {"body": "Theirs, kept.\n\n" + vision.with_note(self.store, self.task, "", bullet=False) + "\n\nAfter, kept."}
+        self.task["vision_answers"] = ["New one.", "New two."]
+        calls = []
+
+        def gh(*a):
+            calls.append(a)
+            if a[:2] == ("pr", "view"):
+                return True, there["body"], ""
+            there["body"] = a[a.index("--body") + 1]
+            return True, "", ""
+        self.patch(github, "gh", gh)
+        github.pr_describe(self.store, self.task, "Done")
+        body = there["body"]
+        self.assertTrue(body.startswith("Theirs, kept.\n\n<!-- shepherdr:vision -->"))
+        self.assertTrue(body.endswith("<!-- /shepherdr:vision -->\n\nAfter, kept."))
+        self.assertIn("1. New one.", body)
+        self.assertNotIn("Old one.", body)
+        self.assertEqual([c[:2] for c in calls], [("pr", "view"), ("pr", "edit")])
+        # nothing new to say: no edit
+        calls.clear()
+        github.pr_describe(self.store, self.task, "Done")
+        self.assertEqual([c[:2] for c in calls], [("pr", "view")])
+
     def test_review_off_and_a_changed_file_are_said(self):
         self.put(self.wt, "VISION.md", PLAIN)
         self.launch.brief(self.store, self.task, None, "sp1", ["claude"])
@@ -398,14 +467,22 @@ class Ready(Base):
         self.assertEqual(vision.note(self.store, self.task)[-1][0],
                          "The vision file was removed while this task ran; it used the version from its start.")
         self.task.pop("brief_review")
-        self.assertEqual(vision.check_words(self.task), "Not checked: no review round ran")
+        self.assertEqual(vision.check_words(self.store, self.task), "Not checked: no review round ran")
 
     def test_a_reviewer_given_the_vision_is_said_to_have_checked_it(self):
         self.put(self.wt, "VISION.md", PLAIN)
         self.launch.brief(self.store, self.task, None, "sp1", ["claude"])
+        head = self.commit(self.wt, "work", "a.txt")
         self.task.update(started=1, review_launches=[{"id": "rv-1", "vision": True}],
-                         reviews=[{"launch": "rv-1", "result": "pass", "head": "x", "at": 5}])
-        self.assertEqual(vision.check_words(self.task), "Fit checked by its reviewer")
+                         reviews=[{"launch": "rv-1", "result": "changes", "head": head, "at": 5}])
+        self.assertEqual(vision.check_words(self.store, self.task), "Fit checked by its reviewer")
+        # the fix after its last round: never said to be checked
+        self.commit(self.wt, "the fix", "b.txt")
+        self.assertEqual(vision.check_words(self.store, self.task),
+                         "Fit checked by its reviewer on an earlier commit; the last change wasn't checked again")
+        # a round the worker recorded itself: Shepherdr gave it no vision
+        self.task["reviews"] = [{"result": "report", "head": head, "at": 5}]
+        self.assertEqual(vision.check_words(self.store, self.task), "Not checked: its review ran without the vision")
 
     def test_with_the_plugin_off_ready_asks_nothing(self):
         self.put(self.wt, "VISION.md", TEXT)

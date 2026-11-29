@@ -506,6 +506,8 @@ def pr_describe(s, task, summary=None):
             unsaid("GitHub refused the edit", err)
         return
     if (pr.get("branch") or task.get("pr_body")) and not held:
+        from . import vision   # dmalis/shepherdr#581: its vision part, kept up to this hand-in's
+        vision.pr_sync(s, task, n, repo, gh, edited)
         return
     ok, body, err = gh("pr", "view", n, "--repo", repo, "--json", "body", "-q", ".body")
     if not ok:

@@ -2,6 +2,7 @@
 // that comes from and its state) and, on Read, its text; and the copy a task kept from its start. herdr-task reads them
 // on the repo's own machine (`herdr-task vision --json`, mods/tasks/bin/herdr_task/vision.py). Read only, on demand.
 import { spawn } from "./spawn.ts";
+import { answer, type Exec, missing, older, THERE } from "./feedback-machines.ts";
 import type { VisionLook } from "../web/shared/vision.ts";
 
 const STATES = new Set(["used", "missing", "unreadable", "too_big", "outside", "off"]);
@@ -26,15 +27,24 @@ export function lookOf(j: any): VisionLook | null {
 }
 
 /** one repo's file now (its folder on its machine, null: here), with its text when asked; or, with task, the copy
- *  that task kept from its start */
-export async function visionLook(folder: string, machine: string | null, opts: { text?: boolean; task?: string } = {}, run = spawn): Promise<VisionLook> {
-  const argv = ["herdr-task", ...(machine ? ["--on", machine] : []), "vision", ...(opts.task ? [opts.task] : []), "--folder", folder, "--json", ...(opts.text && !opts.task ? ["--text"] : [])];
-  const p = run(argv, { stdout: "pipe", stderr: "pipe", stdin: "ignore" });
-  const [out, err] = await Promise.all([new Response(p.stdout as ReadableStream).text(), new Response(p.stderr as ReadableStream).text()]);
-  await p.exited;
-  let j: unknown = null;
-  try { j = JSON.parse(out.trim().split("\n").pop() || ""); } catch {}
-  const look = lookOf(j);
-  if (!look) throw new Error(err.trim().split("\n").pop()?.replace(/^herdr-task: /, "") || "Its vision file couldn't be checked.");
+ *  that task kept from its start. Here: herdr-task itself. Another machine: herdr-core's own exec of herdr-task there by
+ *  its path, its start-up data move off (feedback-machines.ts THERE): a Settings look never runs `herdr-task --on`,
+ *  which copies its bundle over, and never installs; a machine without it, or with one too old, says so. */
+export async function visionLook(folder: string, machine: string | null, opts: { text?: boolean; task?: string } = {},
+  there: Exec | null = null, run = spawn): Promise<VisionLook> {
+  const args = ["vision", ...(opts.task ? [opts.task] : []), "--folder", folder, "--json", ...(opts.text && !opts.task ? ["--text"] : [])];
+  let r: { code: number; stdout: string; stderr: string };
+  if (machine) {
+    if (!there) throw new Error(`${machine} can't be checked from here.`);
+    r = await there(machine, ["sh", "-c", THERE, "herdr-task", ...args], 20);
+    if (missing(r)) throw new Error(`Shepherdr isn't on ${machine}.`);
+    if (older(r)) throw new Error(`${machine}'s Shepherdr is older: update it there to see its vision file.`);
+  } else {
+    const p = run([process.env.SHEPHERDR_HERDR_TASK || "herdr-task", ...args], { stdout: "pipe", stderr: "pipe", stdin: "ignore" });
+    const [stdout, stderr] = await Promise.all([new Response(p.stdout as ReadableStream).text(), new Response(p.stderr as ReadableStream).text()]);
+    r = { code: await p.exited, stdout, stderr };
+  }
+  const look = lookOf(answer(r.stdout));
+  if (!look) throw new Error(r.stderr.trim().split("\n").pop()?.replace(/^herdr-task: /, "") || "Its vision file couldn't be checked.");
   return look;
 }

@@ -831,19 +831,20 @@ async function doAction(body: any): Promise<Response> {
   if (body?.type === "vision") {
     if (!pluginOn("vision")) return json({ ok: false, error: "Project vision is switched off in Settings › Plugins." });
     const remote = (m: string | null | undefined) => (m && m !== me?.host ? m : null);
+    // another machine is read through herdr-core's own exec, read only (never `herdr-task --on`, which copies its bundle)
+    const there = (m: string, argv: string[], timeout: number) => exec(hub, argv, m, timeout);
     // a task's: the copy it kept from its start
     if (typeof body.task === "string") {
       const t = compat.taskOf(body.task);
       if (!t) return json({ ok: false, error: "No such task." }, 404);
-      try { return json({ ok: true, look: await visionLook(t.folder, remote(t.machine), { task: t.ref }) }); }
+      try { return json({ ok: true, look: await visionLook(t.folder, remote(t.machine), { task: t.ref }, there) }); }
       catch (err) { return json({ ok: false, error: (err as Error).message }); }
     }
+    // a repo the Applies to picker lists (Settings' own list: spaces' repos and the folders tasks work in)
     const key = typeof body.repo === "string" ? body.repo : "";
-    let known = (model.spaces as any[]).some((x) => spaceRepo(x) === key);
-    try { known ||= !!key && Object.hasOwn(readSettings()?.repos ?? {}, key); } catch {}
-    if (!known) return json({ ok: false, error: "That repo isn't here any more." });
-    const { machine, folder } = (HCORE as any).repoOf(key);
-    try { return json({ ok: true, look: await visionLook(folder, remote(machine), { text: body.text === true }) }); }
+    const repo = (shown?.config?.repos ?? []).find((r) => r.key === key);
+    if (!repo) return json({ ok: false, error: "That repo isn't here any more." });
+    try { return json({ ok: true, look: await visionLook(repo.folder, remote(repo.machine), { text: body.text === true }, there) }); }
     catch (err) { return json({ ok: false, error: (err as Error).message }); }
   }
   // 3.2's settings window: one value for everything ("all") or a space; null puts a space's row back (Reset)

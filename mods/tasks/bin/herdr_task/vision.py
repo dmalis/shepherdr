@@ -29,7 +29,7 @@ import re
 import shlex
 import stat
 
-from .base import Fail, now, plugin_off, STORE
+from .base import Fail, git, now, plugin_off, STORE
 
 PLUGIN, KEY, LABEL = "vision", "vision", "Vision"
 DEFAULT = "VISION.md"
@@ -160,7 +160,8 @@ def read(root, rel, cap=CAP):
     if b"\0" in data:
         return {**out, "state": "unreadable", "why": "not a text file"}
     try:
-        text = data.decode("utf-8").lstrip("﻿")
+        # one kind of line end (a CRLF or CR file reads, parses, hashes and is kept the same as an LF one)
+        text = data.decode("utf-8").lstrip("﻿").replace("\r\n", "\n").replace("\r", "\n")
     except UnicodeDecodeError:
         return {**out, "state": "unreadable", "why": "not UTF-8 text"}
     if not text.strip():
@@ -234,7 +235,7 @@ def take(s, t, space=None):
         try:
             os.makedirs(os.path.dirname(p), exist_ok=True)
             tmp = f"{p}.{os.getpid()}.tmp"
-            with open(tmp, "w", encoding="utf-8") as f:
+            with open(tmp, "w", encoding="utf-8", newline="") as f:
                 f.write(got["text"])
             os.replace(tmp, p)
             snap["copy"] = p
@@ -258,7 +259,7 @@ def text_of(t):
     if v.get("inline"):
         return v["inline"]
     try:
-        with open(v.get("copy") or "", encoding="utf-8") as f:
+        with open(v.get("copy") or "", encoding="utf-8", newline="") as f:
             text = f.read(CAP + 1)
     except (OSError, UnicodeDecodeError):
         return None
@@ -415,14 +416,25 @@ def keep_answers(t, given):
         t.pop("vision_answers", None)
 
 
-def check_words(t):
-    """Whether a reviewer checked the change against the vision, in a plain line."""
+def check_words(s, t):
+    """Whether a reviewer checked the change against the vision, in a plain line: "checked" only for a round given the
+    vision on the commit handed in (or one whose review carries over to it, as ready's own rule: commands.carried_over);
+    a round on an earlier commit says the last change wasn't checked again. A round the worker recorded itself
+    (`reviewed --report`) wasn't given the vision by Shepherdr."""
     from .review_records import launches
-    from .commands import rounds_this_run
+    from .commands import carried_over, rounds_this_run
     with_vision = {x.get("id") for x in launches(t) if x.get(KEY)}
     rounds = rounds_this_run(t)
-    if any(r.get("launch") in with_vision for r in rounds):
-        return "Fit checked by its reviewer"
+    heads = {r.get("head") for r in rounds if r.get("launch") in with_vision and r.get("head")}
+    if heads:
+        where = checkout(s, t)
+        head = git(where, "rev-parse", "HEAD")[1].strip() if os.path.isdir(where) else ""
+        try:
+            held = bool(head) and (head in heads or carried_over(s, t, where, heads, head))
+        except Exception:  # noqa: BLE001: unknown is said as not checked again, never as checked
+            held = False
+        return ("Fit checked by its reviewer" if held else
+                "Fit checked by its reviewer on an earlier commit; the last change wasn't checked again")
     if rounds:
         return "Not checked: its review ran without the vision"
     if (t.get("brief_review") or {}).get("on") is False:
@@ -456,24 +468,52 @@ def note(s, t):
     if answers:
         out.append((f"{MARK} ({v['path']}), Before ready:", 0))
         out += [(f"{i}. {a}", 1) for i, a in enumerate(answers, 1)]
-    out.append((f"{check_words(t)}.", 0))
+    out.append((f"{check_words(s, t)}.", 0))
     d = drift(s, t)
     if d:
         out.append((f"{d}.", 0))
     return out
 
 
+PR_START, PR_END = "<!-- shepherdr:vision -->", "<!-- /shepherdr:vision -->"
+
+
 def with_note(s, t, text, bullet=True):
-    """text with the vision lines added once (details bullets, or a paragraph for a pull request description)."""
+    """text with this hand-in's vision lines, once: details bullets (the lines an earlier hand-in added there swapped
+    for these, kept as vision_note), or a pull request description's part between its own marks (an earlier part
+    replaced, whoever wrote the rest, which stays as it is)."""
     lines = note(s, t)
     text = str(text or "").rstrip()
-    if not lines or lines[0][0] in text:
-        return text
     if bullet:
+        old = t.get("vision_note")
+        if old and old in text:
+            text = text.replace(old, "").rstrip()
+        if not lines:
+            t.pop("vision_note", None)
+            return text
         add = "\n".join(("   " if ind else "- ") + ln for ln, ind in lines)
+        t["vision_note"] = add
         return f"{text}\n{add}" if text else add
-    add = "\n".join(("   " if ind else "") + ln for ln, ind in lines)
-    return f"{text}\n\n{add}" if text else add
+    a, b = text.find(PR_START), text.find(PR_END)
+    part = (PR_START + "\n" + "\n".join(("   " if ind else "") + ln for ln, ind in lines) + "\n" + PR_END) if lines else ""
+    if a >= 0 and b > a:
+        return (text[:a] + part + text[b + len(PR_END):]).rstrip()
+    if not lines:
+        return text
+    return f"{text}\n\n{part}" if text else part
+
+
+def pr_sync(s, t, n, repo, gh, edited):
+    """An open pull request whose description isn't Shepherdr's own (its agent's --pr-body, a person's, an adopted
+    branch's): its vision part brought up to this hand-in's (new answers, who checked them), the rest as it is."""
+    if not note(s, t):
+        return
+    ok, body, _ = gh("pr", "view", n, "--repo", repo, "--json", "body", "-q", ".body")
+    if not ok:
+        return
+    new = with_note(s, t, body, bullet=False)
+    if new.strip() != (body or "").strip() and gh("pr", "edit", n, "--repo", repo, "--body", new)[0]:
+        edited(t)
 
 
 # ---- the Assistant -----------------------------------------------------------------------------------------------

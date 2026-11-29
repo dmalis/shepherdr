@@ -82,24 +82,25 @@ function VisionText({ ask, title, close }: { ask: { repo: string } | { task: str
 
 /** a repo's file now: read again when its path or the setting changes, and on Try again; "Can't check right now"
  *  rather than an old answer */
-function useLook(repo: string, key: string) {
+function useLook(repo: string, key: string, skip: boolean) {
   const [look, setLook] = useState<VisionLook | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const [n, setN] = useState(0)
   useEffect(() => {
     let live = true
+    if (skip) return   // off: nothing to ask
     setLook(null)
     setErr(null)
     act<{ ok?: boolean; error?: string; look?: VisionLook }>({ type: 'vision', repo })
       .then((r) => { if (!live) return; if (r.look) setLook(r.look); else setErr(r.error ?? '') })
       .catch((e) => { if (live) setErr((e as Error).message) })
     return () => { live = false }
-  }, [repo, key, n])
+  }, [repo, key, n, skip])
   return { look, err, again: () => setN((x) => x + 1) }
 }
 
 function StateLine({ repo, name, path, pluginOn, offHere, place }: { repo: string; name: string; path: string; pluginOn: boolean; offHere: boolean; place: string }) {
-  const { look, err, again } = useLook(repo, `${path}|${pluginOn}|${offHere}`)
+  const { look, err, again } = useLook(repo, path, !pluginOn || offHere)
   // off: said at once, nothing to read
   if (!pluginOn || offHere) {
     const l: VisionLook = { state: 'off', path, ...(pluginOn ? { here: true as const } : {}) }
