@@ -523,7 +523,9 @@ def pr_describe(s, task, summary=None):
         ok, _, err = gh("pr", "edit", n, "--repo", repo, "--body", new)
         if ok:
             edited(task)
-        elif line:
+        elif any(x not in (body or "") for x in lines):
+            # #548 (its review): judged by what GitHub's description says now, never by the one it refused (a description
+            # Herdr wrote gets the line inside its new text, so the line was never "missing" from that)
             unsaid("GitHub refused the edit", err)
 
 

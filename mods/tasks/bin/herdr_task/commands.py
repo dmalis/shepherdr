@@ -1597,17 +1597,11 @@ def finalize(s, t):
             raise
         except Fail as e:
             failed = str(e)
-            says = unsaid_says(t)
-            if says:
-                # dmalis/shepherdr#548: any step before its description's (a push, GitHub's limit) failing leaves a hand-in
-                # without review, or a must-fix moved to a follow-up, out of Ready (so out of Accept) until it says so
-                raise Unsaid(f"{failed.rstrip()}\nIt isn't Ready until its pull request says {says}: "
-                             f"{again_words(failed)}")
-            if ghbudget.limited(failed) and (t.get("pr") or {}).get("number"):
+            if ghbudget.limited(failed) and (t.get("pr") or {}).get("number") and not unsaid_says(t):
                 # dmalis/shepherdr#201: pushed, its pull request already open, only GitHub's request limit kept Herdr from
                 # looking: Ready as usual, and the tick reads it and merges it once the limit resets
                 pr, failed = t["pr"], None
-            elif ghbudget.limited(failed):
+            elif ghbudget.limited(failed) and not unsaid_says(t):
                 failed = (f"{ghbudget.LIMIT}: its pull request couldn't be opened; run ready again after "
                           f"{ghbudget.clock(ghbudget.reset_at())}." if ghbudget.reset_at() else
                           f"{ghbudget.LIMIT}: its pull request couldn't be opened; run ready again in a few minutes.")
@@ -1623,6 +1617,12 @@ def finalize(s, t):
             archived_pr(s, t)  # one open there (recorded, or its agent's): never merged here behind it
         except Fail as e:
             failed, frozen = str(e).replace("; nothing merged", ""), None
+    says = unsaid_says(t) if failed else None
+    if says:
+        # dmalis/shepherdr#548: any step before its description's failing (a push, GitHub's limit, its repo unreachable)
+        # leaves a hand-in without review, or a must-fix moved to a follow-up, out of Ready (so out of Accept) until its
+        # pull request says so
+        raise Unsaid(f"{failed.rstrip()}\nIt isn't Ready until its pull request says {says}: {again_words(failed)}")
     t["state"], t["ready_at"] = "ready", now()
     for k in ("attention", "merge_requested", "review", "waits_why", "closed_alone"):
         t.pop(k, None)

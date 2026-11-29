@@ -848,6 +848,42 @@ class IssuesRestartsRefusalsAndDesign(unittest.TestCase):
             self.assertIn("isn't Ready until its pull request says no review ran", str(e.exception))
             self.assertEqual(self.task["state"], "running", "never Ready, so never Accepted")
 
+    def test_a_refused_edit_of_herdrs_own_description_is_no_ready(self):
+        """Review round 1: a description Herdr wrote got the line inside its new text, so GitHub refusing that edit read
+        as nothing missing, and the hand-in went Ready without the line on GitHub."""
+        from herdr_task import github
+        self.refuse()
+        self.reviewed(without="Ready without review")
+        mine = f"{github.MARK_START}\n## Summary\n\nSays fixed\n{github.MARK_END}"
+
+        def gh(*args, cwd=None):
+            if args[:2] == ("pr", "view") and "state" in args:
+                return True, "OPEN", ""
+            if args[:2] == ("pr", "view"):
+                return True, mine, ""
+            if args[:2] == ("pr", "edit"):
+                return False, "", "HTTP 503"
+            return True, "", ""
+        with self.assertRaises(github.Unsaid) as e:
+            self.held_ready(gh)
+        self.assertIn("Couldn't add the no-review line to pull request #4 (GitHub refused the edit)", str(e.exception))
+        self.assertEqual(self.task["state"], "running")
+
+    def test_an_unreachable_github_never_makes_a_hand_in_ready(self):
+        """Review round 1: GitHub not answering the repo lookup (gh repo view's 503) skipped the pull request step, and the
+        hand-in went Ready with a warning, its saved pull request open to Accept."""
+        from herdr_task import github
+        self.refuse()
+        self.reviewed(without="Ready without review")
+        self.task["pr"], self.task["state"] = {"number": 4, "repo": "o/r", "url": "https://x/pull/4"}, "running"
+        with mock.patch.object(commands, "github", lambda s: None), \
+                mock.patch.object(commands, "github_unreachable", lambda s: "HTTP 503"), \
+                self.assertRaises(github.Unsaid) as e:
+            commands.finalize(self.store, self.task)
+        self.assertIn("Couldn't reach GitHub to open its pull request: HTTP 503", str(e.exception))
+        self.assertIn("isn't Ready until its pull request says no review ran", str(e.exception))
+        self.assertEqual(self.task["state"], "running")
+
     def test_a_one_off_lookup_failure_is_looked_at_again(self):
         """A 503 from GitHub for the state lookup is asked once more, a few seconds later; the description then gets its
         line and the hand-in goes Ready."""
