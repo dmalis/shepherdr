@@ -10544,8 +10544,8 @@ class TypedAskOutlivesOtherWaits(unittest.TestCase):
     def tick(self, **view):
         v = {"status": "working", "needs": None, "why": None, **view}
         wrote = lambda t, at, wait=None: self.wrote is not None and self.wrote > at
-        with self.mock.patch.object(self.news, "live_agents", return_value=[]), \
-                self.mock.patch.object(self.news, "view", lambda s, t, live=None: dict(v)), \
+        with self.mock.patch.object(self.news, "live_agents", return_value=[]), self.mock.patch.object(self.news, "task_agents", return_value=([], [])), \
+                self.mock.patch.object(self.news, "view", lambda s, t, live=None, helpers=(): dict(v)), \
                 self.mock.patch.object(self.news, "stall_of", lambda *a: None), \
                 self.mock.patch.object(self.news, "turn_began", lambda t: None), \
                 self.mock.patch.object(self.news, "last_question", lambda t: None), \
