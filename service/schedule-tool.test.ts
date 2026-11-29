@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { resumeWords, scheduleTool } from "./schedule-tool.ts";
+import { forPeople, resumeWords, scheduleTool } from "./schedule-tool.ts";
 
 // dmalis/shepherdr#563: the web app's Resume runs the CLI and hands back its own words: a refusal as the action's
 // error, a success with what it did. A fake herdr-task (SHEPHERDR_HERDR_TASK) answers as the real one does.
@@ -35,6 +35,14 @@ test("Resume done: the CLI's words, and whether it is still paused", async () =>
   fake({ id: 1, active: false, still_paused: "still paused by hand", said: "“Sweep” is back in the space “Shop”, but it is still paused by hand: resume it again to run it." }, 0);
   expect(resumeWords(await scheduleTool({ id: 1, folder: "/w/app" }, ["resume", "1"])))
     .toEqual({ said: "“Sweep” is back in the space “Shop”, but it is still paused by hand: resume it again to run it.", still: true });
+});
+
+test("a refusal in the app leaves out the command it names: the person can't run it there", async () => {
+  fake({ error: "“Sweep” can't resume: the space “Shop” is archived. Nothing was changed: unarchive that space, or move it to a live space (/opt/x/mods/tasks/bin/herdr-task auto edit APP-A1 --space <space id> --folder /w/app), then resume it." }, 1);
+  await expect(scheduleTool({ id: 1, folder: "/w/app" }, ["resume", "1"])).rejects.toThrow(
+    /^“Sweep” can't resume: the space “Shop” is archived\. Nothing was changed: unarchive that space, or move it to a live space, then resume it\.$/);
+  expect(forPeople("give it a new time (herdr-task auto edit APP-A1 --when 'once <day> <time>' --folder /w/app), then resume it.")).toBe("give it a new time, then resume it.");
+  expect(forPeople("Can't check the space: mini can't be reached now (no answer).")).toBe("Can't check the space: mini can't be reached now (no answer).");
 });
 
 test("a schedule's Resume answer: its words, and whether it is still paused", () => {

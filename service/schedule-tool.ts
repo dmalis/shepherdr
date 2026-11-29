@@ -13,8 +13,14 @@ export async function scheduleTool(at: At, args: string[]): Promise<any> {
   const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
   let j: any = null;
   try { j = JSON.parse(out); } catch {}
-  if ((await p.exited) !== 0 || j?.error) throw new Error(j?.error ?? (err.trim().split("\n").pop()?.replace(/^herdr-task: /, "") || "The schedule didn't change."));
+  if ((await p.exited) !== 0 || j?.error) throw new Error(forPeople(j?.error ?? (err.trim().split("\n").pop()?.replace(/^herdr-task: /, "") || "The schedule didn't change.")));
   return j;
+}
+
+/** The CLI's words without the command it names in brackets ("(herdr-task auto edit … --folder …)"): the app and
+ *  voice can't run it, and its Edit (the space field) or Resume does the same. */
+export function forPeople(text: string): string {
+  return text.replace(/\s*\((?:[^()\s]*\/)?herdr-task [^()]*\)/g, "");
 }
 
 /** What `auto resume --json` answered: its words, and whether it is still paused (an older herdr-task: nothing). */

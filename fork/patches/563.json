@@ -1,0 +1,20 @@
+{
+  "issue": 563,
+  "name": "Resume a space-paused schedule safely",
+  "files": [
+    "mods/tasks/bin/herdr_task/space_check.py",
+    "mods/tasks/bin/herdr_task/space_resume.py",
+    "mods/tasks/bin/herdr_task/automations.py",
+    "service/schedule-tool.ts",
+    "service/main.ts",
+    "service/voice-tools.ts",
+    "web/src/kernel.ts",
+    "web/plugins/schedules/client.tsx",
+    "web/demo/serve.ts"
+  ],
+  "tests": [
+    "test/test_herdr_task.py",
+    "service/schedule-tool.test.ts",
+    "service/voice-tools.test.ts"
+  ]
+}

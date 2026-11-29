@@ -16995,6 +16995,25 @@ class SpaceResume(unittest.TestCase):
         self.seed()
         self.refused("resume", "1", "--space", "sp9", words=r"^Resume runs a schedule in the space it has\. Nothing was changed: to move it, run `.*auto edit 1 --space sp9 --folder .*`, then resume it\.")
 
+    def test_the_seams_it_relies_on(self):
+        """dmalis/shepherdr#563's seams: the documents core/host.js names (and how old a node record may be), herdr-core's
+        call through carry_over.rpc, every reason schedule_gate holds a run for, and the service's Resume call."""
+        import inspect
+        import herdr_task.carry_over as co
+        import herdr_task.space_check as sc
+        import herdr_task.space_resume as sr
+        host = open(os.path.join(ROOT, "core", "host.js")).read()
+        self.assertIn(f'HOST_DOC = "{sc.HOST_DOC}"', host)
+        self.assertIn(f'NODE_DOC = "{sc.NODE_DOC}"', host)
+        self.assertIn("NODE_STALE = 3 * 60_000", host)
+        self.assertEqual(sc.NODE_STALE_MS, 3 * 60_000)
+        self.assertEqual(list(inspect.signature(co.rpc).parameters)[:3], ["session", "calls", "timeout"])
+        gate = open(os.path.join(ROOT, "mods", "tasks", "bin", "herdr_task", "schedule_gate.py")).read()
+        self.assertEqual(set(re.findall(r'a\.pop\("(\w+)"\)\["whys"\]', gate)), set(sr.HELD))
+        main = open(os.path.join(ROOT, "service", "main.ts")).read()
+        self.assertIn('said = resumeWords(await tool(["resume", at.id]))', main)
+        self.assertIn("return json({ ok: true, ...said });", main)
+
     # ---- Edit: moving it ------------------------------------------------------------------------------------------
 
     def test_a_move_to_a_live_space_in_a_plain_folder_keeps_it_stopped_until_resume(self):
