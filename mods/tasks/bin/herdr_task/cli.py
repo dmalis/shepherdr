@@ -9,7 +9,7 @@ import subprocess
 import sys
 import time
 
-from . import analytics, link, urgent
+from . import analytics, durable, link, urgent
 from .base import bundle, ENTRY, Fail, guard, run, STORE, sync_held, VERSION
 from .agents import LINE_MAX, ROW_MAX, SUMMARY_MAX
 from .launch import cmd_allow, name_tabs
@@ -845,6 +845,9 @@ def main():
         return 1
     try:
         rc = args.fn(args)
+    except durable.SaveError as e:
+        # dmalis/shepherdr#599: the task list not saved, or saved but not confirmed on disk: the command's one answer
+        return _refused(args, str(e), e.details())
     except Fail as e:
         return _refused(args, str(e))
     except OSError as e:
@@ -856,9 +859,9 @@ def main():
     return rc if type(rc) is int else 0
 
 
-def _refused(args, why):
+def _refused(args, why, more=None):
     if getattr(args, "json", False):
-        print(json.dumps({"error": why}))
+        print(json.dumps({"error": why, **(more or {})}))
     else:
         print(f"herdr-task: {why}", file=sys.stderr)
     return 1

@@ -7,10 +7,11 @@ import json
 import os
 import re
 import time
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 
-from . import analytics
+from . import analytics, durable
 from .base import beside_store, Fail, git, hc_json, HOME, LEGACY, now, run, STORE
 from .settings import settings_for
 from .agents import agent_running, live_agents, live_helpers
@@ -305,6 +306,11 @@ class Busy(Fail):
     """The list's lock not free within a change's wait."""
 
 
+# dmalis/shepherdr#599: a save's failure is only about the task list
+OUTSIDE = ("Anything this command already did outside the list (git, GitHub, an agent) still stands. Look at the "
+           "task (herdr-task show) before running it again.")
+
+
 def progress_dir(path):
     """#1490: where status lines wait while their list is busy: one file per task, the newest replacing the last."""
     return os.path.join(STORE, "." + os.path.basename(path) + ".progress")
@@ -350,10 +356,14 @@ class Store:
         self.read_as = None   # the list as read or saved last (save() writes when it differs)
         self.wait = wait  # seconds a change waits for the lock before it gives up (None: as long as it takes)
         self.taken = []  # kept status lines claimed (take_progress()), removed once a save has applied them
+        # dmalis/shepherdr#599: the last confirmed save's (revision, operation_id); the save failure that ended this
+        # open (every later save refuses with it); whether what the command says waits for this list (durable.hold())
+        self.receipt = self.failed = None
+        self.holding = False
 
     def __enter__(self):
         try:
-            os.makedirs(STORE, exist_ok=True)
+            durable.makedirs(STORE)  # dmalis/shepherdr#599: what it makes, the first save confirms
         except OSError:
             pass
         self.lock, can = open_lock(lock_path(self.path))
@@ -371,6 +381,7 @@ class Store:
             self.lock = None
         elif self.lock:
             self.take_lock()
+            self.same_list()
         try:
             _, _, moved = resolve_store(self.loc["folder"]) if self.moved else (None, None, None)
             if moved and self.write:
@@ -385,6 +396,9 @@ class Store:
                 self.data = (read_list(self.path) if source != self.path else None) or {}
             except ValueError:
                 raise Fail(f"{self.path} isn't valid JSON. Fix it first.")
+            except OSError as e:
+                # dmalis/shepherdr#599: only a list that isn't there is new; one that can't be read is never written over
+                raise Fail(f"Can't read {source} ({e.strerror or e}). Fix it first.")
         except BaseException:
             if self.lock:
                 self.lock.close()
@@ -416,7 +430,51 @@ class Store:
                 d["prefix"] = base if n == 1 else f"{base}{n}"
                 self.dirty = self.new_prefix = bool(d["tasks"]) or os.path.exists(self.path)
         self.read_as = self.text() if self.write else None
+        if self.write:
+            durable.hold()
+            self.holding = True
         return self
+
+    def same_list(self):
+        """dmalis/shepherdr#599: the list at its path, read under its lock, is this folder's. Its path was found before
+        the lock was taken, and two plain folders can pick the same name (each before the other's list was there): a
+        list that turns out to be another folder's is never taken over, but its path found again and that lock taken."""
+        for _ in range(3):
+            if not self.lock or self.owns():
+                return
+            self.lock.close()
+            self.lock = None
+            self.slug, self.path, self.moved = resolve_store(self.loc["folder"])
+            self.lock, can = open_lock(lock_path(self.path))
+            if not can:
+                if self.lock:
+                    self.lock.close()
+                    self.lock = None
+                raise Fail(f"Can't change the task list here: {STORE} is read-only (a sandbox?). Run this outside it.")
+            self.take_lock()
+        self.lock.close()
+        self.lock = None
+        raise Fail(f"Can't open the task list for {self.loc['folder']}: its name keeps being taken by another folder's "
+                   "list. Nothing was changed. Try again.")
+
+    def owns(self):
+        try:
+            with open(self.path) as f:
+                d = json.load(f)
+        except FileNotFoundError:
+            return True
+        except ValueError:
+            return True   # said below, as before ("isn't valid JSON")
+        except OSError as e:
+            self.lock.close()
+            self.lock = None
+            raise Fail(f"Can't read {self.path} ({e.strerror or e}). Fix it first.")
+        folder = d.get("folder") if isinstance(d, dict) else None
+        if not isinstance(folder, str) or folder == self.loc["folder"]:
+            return True
+        # the same repo, its old folder gone: its own list, moved with it (folder_store_path())
+        pid = project_id(self.loc["folder"]) if os.path.exists(os.path.join(self.loc["folder"], ".git")) else None
+        return bool(pid) and d.get("project_id") == pid and not os.path.isdir(folder)
 
     def move(self, source):
         """Move under both locks. A reader can still use the old file until the move completes."""
@@ -491,8 +549,9 @@ class Store:
                 if time.time() >= end:
                     self.lock.close()
                     self.lock = None
-                    raise Busy(f"The task list for {self.loc['name']} is busy: another herdr-task has held it for over "
-                               f"{self.wait:g} s (the scheduler, or a slow command), so nothing was changed. Try again in a minute.")
+                    raise Busy(f"Not saved: busy, try again. The task list for {self.loc['name']} is busy: another "
+                               f"herdr-task has held it for over {self.wait:g} s (the scheduler, or a slow command), so "
+                               "nothing was changed. Try again in a minute.")
                 time.sleep(0.2)
 
     def take_progress(self):
@@ -541,27 +600,27 @@ class Store:
 
     def save(self):
         """Writes the list when anything in it changed since it was read or saved, flagged (`dirty`) or not
-        (#1489, #1488: ready's head, set without `dirty`, was dropped when released() read the list again)."""
+        (#1489, #1488: ready's head, set without `dirty`, was dropped when released() read the list again).
+        dmalis/shepherdr#599: returns its receipt, (revision, operation_id), once the list is confirmed on disk (None:
+        nothing to write); a save that fails raises durable.NotSaved or NotConfirmed and ends this open's saves."""
+        if self.failed:
+            raise self.failed
         if not self.write:
-            return
+            return None
         if self.lock and self.take_progress():
             self.dirty = True
         text = self.text()
         wrote = self.dirty or text != self.read_as
+        receipt = None
         if wrote:
-            tmp = f"{self.path}.{os.getpid()}.tmp"
-            with open(tmp, "w") as f:
-                f.write(text + "\n")
-                if self.taken:
-                    # dmalis/shepherdr#474: on disk before the kept lines it applies are let go
-                    f.flush()
-                    os.fsync(f.fileno())
-            os.replace(tmp, self.path)
-            if self.taken:
-                sync_dir(os.path.dirname(self.path))
-            self.dirty, self.read_as = False, text
+            receipt = self.commit()
+        elif self.lock and (self.taken or not self.best_effort):
+            # dmalis/shepherdr#599: nothing to write, so the list as it is (maybe a save whose holder was gone before it
+            # was confirmed) is what this command and its kept lines count on: confirmed on disk first
+            self.confirm()
         # dmalis/shepherdr#474: only now, with the list that holds them saved (or already holding something newer)
         for mine in self.taken:
+            durable.step("retire-claim", mine)
             try:
                 os.remove(mine)
             except OSError:
@@ -574,6 +633,53 @@ class Store:
                 from .start_after import saved  # dmalis/shepherdr#54: a task done now starts what waits for it
                 saved(self, self.before)
                 self.before = analytics.snapshot(self.data.get("tasks"))
+        return receipt
+
+    def commit(self):
+        """dmalis/shepherdr#599: the list written and confirmed on disk, with the next revision and a new operation id."""
+        d = self.data
+        before = {k: d[k] for k in ("revision", "operation_id") if k in d}
+        rev = d.get("revision")
+        rev = (rev if type(rev) is int and rev > 0 else 0) + 1
+        op = uuid.uuid4().hex
+        d["revision"], d["operation_id"] = rev, op
+        text = self.text()
+        try:
+            durable.replace(self.path, text + "\n", self.top())
+        except durable.Failed as e:
+            why = e.err.strerror or str(e.err)
+            if e.replaced:
+                self.failed = durable.NotConfirmed(
+                    f"Save not confirmed: the task list for {self.loc['name']} was written ({self.path}), but couldn't be "
+                    f"confirmed on disk ({why}), so a crash could still lose it. Revision {rev}, operation {op}. "
+                    f"{OUTSIDE}", rev, op)
+            else:
+                d.pop("revision", None)
+                d.pop("operation_id", None)
+                d.update(before)
+                self.failed = durable.NotSaved(
+                    f"Not saved: the task list for {self.loc['name']} couldn't be written ({why}): it is as it was, and "
+                    f"nothing this command changed in it was kept. {OUTSIDE}")
+            raise self.failed
+        self.dirty, self.read_as = False, text
+        self.receipt = (rev, op)
+        return self.receipt
+
+    def confirm(self):
+        try:
+            durable.confirm(self.path, self.top())
+        except OSError as e:
+            d = self.data
+            self.failed = durable.NotConfirmed(
+                f"Save not confirmed: the task list for {self.loc['name']} ({self.path}) couldn't be confirmed on disk "
+                f"({e.strerror or e}), so what it shows may still be lost in a crash. {OUTSIDE}",
+                d.get("revision"), d.get("operation_id"))
+            raise self.failed
+
+    def top(self):
+        """Where the folders that lead to the list stop being confirmed: the home folder, never made by herdr-task, for
+        a list inside it; else the store's parent (a store set elsewhere: HERDR_TASK_STORE)."""
+        return HOME if self.path.startswith(HOME + os.sep) else os.path.dirname(os.path.dirname(self.path))
 
     @contextmanager
     def released(self):
@@ -581,22 +687,47 @@ class Store:
         pre-push hook can take many minutes, and every other command here waited on it): what changed
         is saved first, and the list read again after, since others may have changed it meanwhile.
         Each task's dict stays the same object, updated in place, so a caller's `t` sees the new state.
-        Never inside a loop over the tasks (the list itself is a new one after)."""
+        Never inside a loop over the tasks (the list itself is a new one after).
+        dmalis/shepherdr#599: let go only once what changed is confirmed on disk; read again, a list that is gone,
+        unreadable or another folder's now ends this open (NotSaved), never written over with what it held."""
+        if self.failed:
+            raise self.failed
         if not (self.lock and self.write):
             yield
             return
         self.save()
+        had, pid = os.path.exists(self.path), self.data.get("project_id")
+        if self.holding:
+            durable.let_go(True)   # what it said so far is confirmed now; what runs meanwhile says its own
         fcntl.flock(self.lock, fcntl.LOCK_UN)
         try:
             yield
         finally:
             fcntl.flock(self.lock, fcntl.LOCK_EX)
+            if self.holding:
+                durable.hold()
+            why = fresh = None
             try:
                 with open(self.path) as f:
                     fresh = json.load(f)
-            except (OSError, ValueError):
-                fresh = None
-            if isinstance(fresh, dict) and isinstance(fresh.get("tasks"), list):
+            except FileNotFoundError:
+                why = "was removed" if had else None   # else: nothing there before or now, an unchanged first open
+            except OSError as e:
+                why = f"can't be read ({e.strerror or e})"
+            except ValueError:
+                why = "isn't valid JSON"
+            if fresh is not None and not is_task_list(fresh):
+                why = "isn't a task list"
+            elif fresh is not None and (fresh["folder"] != self.loc["folder"] or pid and fresh.get("project_id") != pid):
+                why = "now belongs to another folder"
+            if why:
+                if not os.path.isdir(self.loc["folder"]):
+                    why = "moved with its folder"
+                self.failed = durable.NotSaved(
+                    f"Not saved: the task list for {self.loc['name']} ({self.path}) {why} while this command let it go "
+                    f"for slow work, so nothing it did after that was saved (what it saved before is kept). {OUTSIDE}")
+                raise self.failed
+            if fresh is not None:
                 mine = {t.get("id"): t for t in self.data.get("tasks") or []}
                 tasks = []
                 for t in fresh["tasks"]:
@@ -613,21 +744,24 @@ class Store:
                 self.before = analytics.snapshot(tasks)
                 # what is on disk now: anything the caller changes after this is saved on the way out (save())
                 self.read_as = self.text()
-            elif not os.path.isdir(self.loc["folder"]):
-                self.write = False
-                raise Fail("The task folder moved while this command was running. Try again from the new folder.")
-            else:
-                self.dirty = True   # unreadable just now: what this command holds is saved on the way out
 
     def __exit__(self, kind, value=None, *_):
+        said = not (kind and issubclass(kind, durable.SaveError))
         try:
             # dmalis/shepherdr#235: a refusal that changed the list on purpose (triage_fix.Refused) keeps the change
             if kind is None or getattr(value, "save_store", False):
                 self.save()
+        except durable.SaveError:
+            said = False
+            raise
         finally:
             if self.lock:
                 fcntl.flock(self.lock, fcntl.LOCK_UN)
                 self.lock.close()
+            if self.holding:
+                # dmalis/shepherdr#599: what the command said is said now, after its last list's save, or never
+                self.holding = False
+                durable.let_go(said)
         if kind is None and self.new_prefix:
             # A list that just got its prefix: its running tasks' tabs say it too.
             retag_tabs(self)

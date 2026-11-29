@@ -39,6 +39,7 @@ import subprocess
 import threading
 
 from .base import Fail, now
+from .durable import SaveError
 
 CHECK_TIMEOUT_S = 120
 OUTPUT_KEPT = 4000
@@ -343,7 +344,7 @@ def check_then_run(j, report):
     try:
         kind, said = run_check(j)
         settle(j, kind, said, report)
-    except Exception as e:  # one schedule's check never stops the scheduler
+    except (Exception, SaveError) as e:  # one schedule's check never stops the scheduler
         print(f"check {j['folder']} {j['id']}: {e}", flush=True)
     finally:
         with _lock:
