@@ -57,8 +57,9 @@ async function writeSettingsOn(text: string, on: string | null) {
   if (underTest() || throwaway()) throw new Error("A test may not write a real settings file.");
   // the person's move: the settings go as they are (all defaults too, so none of the other machine's older ones
   // linger as the truth); the copy there before is kept as .1 to .5, and a backup that fails writes nothing. Its
-  // checksum after: the person's own move, as a checked write leaves it (settings-safe.ts)
-  const r = await exec(["sh", "-c", SH + 'f="$SHEP_SETTINGS"; ' + BACKUP_SH + 'mkdir -p "$(dirname "$f")" && umask 077 && cat > "$f.host-tmp" && mv "$f.host-tmp" "$f"'
+  // checksum after: the person's own move, as a checked write leaves it (settings-safe.ts). Through .sync-tmp:
+  // .host-tmp is the fence there against an older Shepherdr's write (settings-keeper.ts, #539)
+  const r = await exec(["sh", "-c", SH + 'f="$SHEP_SETTINGS"; ' + BACKUP_SH + 'mkdir -p "$(dirname "$f")" && umask 077 && cat > "$f.sync-tmp" && mv "$f.sync-tmp" "$f"'
     + ' && printf \'%s\\n\' "$1" > "$f.sum.host-tmp" && mv "$f.sum.host-tmp" "$f.sum"', "sh", sum(text)], on, text);
   if (r.code !== 0) throw new Error(`couldn't write the settings${on ? ` on ${on}` : ""}`);
 }
@@ -143,7 +144,7 @@ if ((record?.id ?? me.id) !== toId && (was === null || connected.includes(was)))
     let f: any = null;
     try { f = JSON.parse(settings); } catch { fail("the settings file there isn't valid JSON: fix it first"); }
     // a pushed copy holds only that machine's part: no truth to move
-    if (!("pushed_from" in f)) await writeSettingsOn(JSON.stringify({ ...relocateSettings(f, move), version: 1 }, null, 2) + "\n", to);
+    if (!("pushed_from" in f)) await writeSettingsOn(JSON.stringify({ ...relocateSettings(f, renamer(src, dst, true)), version: 1 }, null, 2) + "\n", to);
   } else {
     // none there: Herdr's defaults go, so none of the new host's older ones linger as the truth (its copy kept as .1)
     await writeSettingsOn(JSON.stringify({ version: 1 }, null, 2) + "\n", to);

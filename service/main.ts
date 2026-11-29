@@ -26,6 +26,7 @@ import { Hub } from "./hub.ts";
 import { Store } from "./store.ts";
 import { Host } from "./host.ts";
 import { Sync } from "./sync.ts";
+import { Keeper, oldPeers, useHost, useKeeper } from "./settings-keeper.ts";
 import { Live } from "./live.ts";
 import { webBuild } from "./webbuild.ts";
 import { Model } from "./model.ts";
@@ -147,6 +148,10 @@ noteVersion(VERSION);
 await Promise.race([host.start(), Bun.sleep(10_000)]);
 const store = new Store(hub, host);
 new Sync(hub, host).start();
+// #539: this machine's settings file kept safe from an older Shepherdr on a linked machine (its fence, and what an
+// unchecked write took out put back); the warnings line names each machine to update
+const keeper = new Keeper(settingsFile, join(DATA, "settings-last.json"), () => oldPeers(host).map((p) => p.name));
+useHost(host); useKeeper(keeper); keeper.start();
 let me: Me | null = await whoami();
 const g: Gate = { owner: me?.login ?? null, dns: me?.dns ?? null, port: PORT, token };
 // the 403 reason last logged for a Mac that can't see who connected (peer.ts refusedWhy), said once

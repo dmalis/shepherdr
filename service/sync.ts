@@ -9,7 +9,8 @@ import { join, dirname, resolve } from "node:path";
 import type { Hub } from "./hub.ts";
 import type { Host } from "./host.ts";
 import { DATA, HOME, settingsFile, throwaway, underTest, where, writableSettings } from "./paths.ts";
-import { BACKUP_SH, holds, sum, vouched, wiped, writeSettingsFile } from "./settings-safe.ts";
+import { BACKUP_SH, entries, holds, lost, sum, vouched, wiped, writeSettingsFile } from "./settings-safe.ts";
+import { putBack, SYNC_TMP } from "./settings-keeper.ts";
 import * as HC from "../core/host.js";
 import { SH, TEMPLATES_SH } from "../core/paths.js";
 
@@ -75,7 +76,10 @@ export class Sync {
     // the settings file there: its copy before kept as .1 to .5, its checksum after (settings-safe.ts)
     const to = rel === REL ? SH + 'f="$SHEP_SETTINGS"; ' + BACKUP_SH : rel.startsWith(`${TPL_REL}/`) ? TPL_SH : 'f="$1"; ';
     const then = rel === REL ? ' && printf \'%s\\n\' "$2" > "$f.sum.host-tmp" && mv "$f.sum.host-tmp" "$f.sum"' : "";
-    const r = await this.hub.call<{ code: number }>("machine.exec", { on, argv: ["sh", "-c", to + 'mkdir -p "$(dirname "$f")" && umask 077 && cat > "$f.host-tmp" && mv "$f.host-tmp" "$f"' + then, "sh", rel, sum(text)],
+    // the settings file goes through its own temporary name: "$f.host-tmp" is the fence there against an older
+    // Shepherdr's write (settings-keeper.ts)
+    const tmp = rel === REL ? SYNC_TMP : "host-tmp";
+    const r = await this.hub.call<{ code: number }>("machine.exec", { on, argv: ["sh", "-c", to + `mkdir -p "$(dirname "$f")" && umask 077 && cat > "$f.${tmp}" && mv "$f.${tmp}" "$f"` + then, "sh", rel, sum(text)],
       input: Buffer.from(text).toString("base64"), timeout: 20 }, 25_000);
     if (r.code !== 0) throw new Error(`couldn't write ${rel} there`);
   }
@@ -84,6 +88,14 @@ export class Sync {
     if (this.busy || this.host.serving() || !this.host.reachable()) return;
     const on = this.host.hubName();
     if (typeof on !== "string" || !this.host.hostNode) return;
+    // #539: a host too old to have the settings guard is no one to keep settings in step with (the warnings line says
+    // to update it, settings-keeper.ts)
+    if (!this.host.hostNode.settingsGuard) { this.last = { at: Date.now(), error: `Not synced: ${on}'s Shepherdr is too old to keep settings in step with.` }; return; }
+    // both machines' names, once, before anything is read (#539: 3.2.20 named them part-way through its round; a link
+    // that came back meanwhile named no machine, and every repo, space and machine entry read as removed). What either
+    // side can't name goes as "@<id>" (core/host.js renamer), never dropped
+    const back = this.host.fromHost(true), there = this.host.toHost(true);
+    if (back(null) === undefined || there(null) === undefined) return;
     this.busy = true;
     try {
       const base = readJson(BASE) ?? {};
@@ -95,7 +107,9 @@ export class Sync {
       try { theirsRaw = text === null ? {} : JSON.parse(text); } catch { theirsRaw = undefined; }
       // either side half-written or broken: wait for the next round, never merge over it
       if (mine !== undefined && theirsRaw !== undefined) {
-        let theirs = relocateSettings(theirsRaw, this.host.fromHost());
+        let theirs = relocateSettings(theirsRaw, back);
+        // what the host holds that it can't name itself (a machine it no longer links): kept there as it is
+        const unnamed = lost(own(theirsRaw), relocateSettings(theirs, there));
         let here = own(mine ?? {});
         // the first round after a move (no base yet): both sides' settings, the host's where both say something. Nothing
         // is removed then: what one side lacks is no one's removal (2026-11-29, #516: a throwaway's empty copy, read
@@ -112,8 +126,10 @@ export class Sync {
         const merged = merge3(was, here, theirs);
         const now = own(mine ?? {});
         if (!trustThere && wiped(now, merged)) throw new Error("Not synced: that would have wiped this machine's settings file.");
-        if (!same(merged, now)) writeSettingsFile(writableSettings(), { ...merged, version: 1 }, { trusted: trustThere, tmp: "host-tmp", mode: 0o600 });
-        const out = relocateSettings(merged, this.host.toHost());
+        if (!same(merged, now)) writeSettingsFile(writableSettings(), { ...merged, version: 1 }, { trusted: trustThere, tmp: SYNC_TMP, mode: 0o600 });
+        let out = relocateSettings(merged, there);
+        const have = new Set(entries(out));
+        if (unnamed.some((e) => !have.has(e))) out = putBack(out, own(theirsRaw), unnamed.filter((e) => !have.has(e)));
         // nothing set on either side yet: nothing to send. The person's removal of the last setting there still goes
         if ((!same(out, own(theirsRaw)) || "pushed_from" in theirsRaw) && (holds(out) || holds(own(theirsRaw)))) {
           if (!trustHere && wiped(own(theirsRaw), out)) throw new Error(`Not synced: that would have wiped ${on}'s settings file.`);
