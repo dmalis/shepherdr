@@ -138,11 +138,11 @@ def read(root, rel, cap=CAP):
         except OSError as e:
             if e.errno == errno.ELOOP:   # swapped for a link since it was resolved
                 return {**out, "state": "outside", "why": "it became a link"}
-            return {**out, "state": "unreadable", "why": e.strerror or "it can't be opened"}
+            return {**out, "state": "unreadable", "why": (e.strerror or "can't be opened").lower()}
         try:
             st = os.fstat(fd)
             if not stat.S_ISREG(st.st_mode):
-                return {**out, "state": "unreadable", "why": "it isn't a file"}
+                return {**out, "state": "unreadable", "why": "not a file"}
             if st.st_size > cap:
                 return {**out, "state": "too_big", "bytes": st.st_size, "changed": int(st.st_mtime)}
             data = b""
@@ -154,15 +154,15 @@ def read(root, rel, cap=CAP):
         finally:
             os.close(fd)
     except OSError as e:
-        return {**out, "state": "unreadable", "why": e.strerror or "it can't be read"}
+        return {**out, "state": "unreadable", "why": (e.strerror or "can't be read").lower()}
     if len(data) > cap:
         return {**out, "state": "too_big", "bytes": len(data)}
     if b"\0" in data:
-        return {**out, "state": "unreadable", "why": "it isn't text"}
+        return {**out, "state": "unreadable", "why": "not a text file"}
     try:
         text = data.decode("utf-8").lstrip("﻿")
     except UnicodeDecodeError:
-        return {**out, "state": "unreadable", "why": "it isn't UTF-8 text"}
+        return {**out, "state": "unreadable", "why": "not UTF-8 text"}
     if not text.strip():
         return {**out, "state": "missing", "why": "it is empty"}
     return {**out, "state": "used", "text": text, "bytes": len(data), "sha": sha(text), "changed": int(st.st_mtime)}

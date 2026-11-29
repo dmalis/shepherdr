@@ -23,7 +23,7 @@ import { repoApplies } from "../web/shared/applies.ts";
 /** the plugins: Tasks, Artifacts, Search and Alerts are always on; the rest each have a switch */
 /** offByDefault: off until switched on in Settings › Plugins (kept in everywhere.plugins_on). demo: only the demo
  *  (web/demo) shows it, a prototype: always off here, and not in Settings › Plugins, so it can't be switched on */
-export const PLUGINS: { id: string; name: string; always?: boolean; offByDefault?: boolean; demo?: boolean }[] = [
+export const PLUGINS: { id: string; name: string; always?: boolean; offByDefault?: boolean; demo?: boolean; about?: string }[] = [
   { id: "tasks", name: "Tasks", always: true }, { id: "artifacts", name: "Artifacts", always: true }, { id: "terminal", name: "Terminal" },
   { id: "screens", name: "Screens" }, { id: "voice", name: "Voice" }, { id: "schedules", name: "Schedules" }, { id: "reactions", name: "Reactions" },
   { id: "recaps", name: "Recaps" }, { id: "mcp-apps", name: "MCP Apps" },
@@ -35,7 +35,7 @@ export const PLUGINS: { id: string; name: string; always?: boolean; offByDefault
   // dmalis/shepherdr#488: the quiet stall view, on by default (quiet only: never counted, never pushed)
   { id: "stalls", name: "Stalls" },
   // dmalis/shepherdr#581: a project's vision file, read once as a task starts and given to its agents (herdr-task vision.py)
-  { id: "vision", name: "Project vision" },
+  { id: "vision", name: "Project vision", about: "Gives your agents the project’s vision file, when it has one." },
   { id: "radar", name: "Radar (prototype)", offByDefault: true, demo: true },
 ];
 
@@ -105,8 +105,10 @@ function levelOf(layer: any, base: LevelConfig): { lv: LevelConfig; own: string[
   if (has("ask_after")) own.push("ask_after");
   const decides = decidesOf(t.decides);  // fork #551
   if (decides) own.push("decides");
-  const vision = typeof t.vision === "string" && !visionPathProblem(t.vision) ? t.vision : null;  // fork #581
-  if (vision) own.push("vision");
+  // fork #581: a path, or false: off for this project
+  const vision = t.vision === false || (typeof t.vision === "string" && /^(off|false|none)$/i.test(t.vision.trim())) ? false
+    : typeof t.vision === "string" && !visionPathProblem(t.vision) ? t.vision.trim() : null;
+  if (vision !== null) own.push("vision");
   // fork Needs you 3/6: Space alerts, kept as "alerts": "muted" | "on" in a space's own settings
   const alerts = layer?.alerts === "muted" ? "Muted" : layer?.alerts === "on" ? "On" : null;
   if (alerts) own.push("alerts");
@@ -199,7 +201,7 @@ export function configOf(input: { defaults: Defaults; spaces: string[]; secrets:
   return {
     all, spaces, repos,
     secrets: input.secrets.map((s) => ({ name: s.name, scope: s.space ?? "all" })),
-    plugins: PLUGINS.filter((p) => !p.demo).map((p) => ({ id: p.id, name: p.name, on: !off.includes(p.id), ...(p.always ? { always: true } : {}) })),
+    plugins: PLUGINS.filter((p) => !p.demo).map((p) => ({ id: p.id, name: p.name, on: !off.includes(p.id), ...(p.always ? { always: true } : {}), ...(p.about ? { about: p.about } : {}) })),
     plans: input.plans,
     shortcuts: shortcutsOf(f),
     // Settings › Triage (fork #235): its keys, Everywhere's and each of this machine's repos'
@@ -313,10 +315,12 @@ export function setConfig(place: string, key: string, value: unknown, scope?: { 
     // fork #581: the project's vision file, a path inside the project as herdr-task checks it (vision.py); null: as
     // Everything's (Everything's own null: VISION.md)
     if (!pluginOn("vision")) throw new Error("Project vision is switched off in Settings › Plugins.");
-    if (value !== null && typeof value !== "string") throw new Error("Not a path.");
-    const p = value === null ? null : visionPathProblem(value as string);
+    // false: off for this project, a repo's own value only (Everything's off is the plugin's switch)
+    if (value === false && !repo) throw new Error("Turn Project vision off for everything in Settings › Plugins.");
+    if (value !== null && value !== false && typeof value !== "string") throw new Error("Not a path.");
+    const p = typeof value === "string" ? visionPathProblem(value) : null;
     if (p) throw new Error(p);
-    task("vision", value === null ? null : (value as string).trim());
+    task("vision", typeof value === "string" ? value.trim() : value);
   } else if (key === "alerts" && !repo) {
     // fork Needs you 3/6: Space alerts, On or Muted (null: as Everything's)
     if (value !== null && value !== "On" && value !== "Muted") throw new Error("Not one of its choices.");
@@ -520,6 +524,8 @@ export function enrich(snap: Snapshot, f: Facts): Snapshot {
       ...waitOf(x, r.needs, t.status === "need" || !!stopped),
       ...(t.status === "done" && r.ready_at ? { needsAtWas: r.ready_at } : {}),
       ...(x.merge_failed ? { mergeFailed: String(x.merge_failed).slice(0, 200) } : {}),
+      // dmalis/shepherdr#581: the vision it started with, only when one was used and the plugin is on
+      ...(x.vision?.state === "used" && typeof x.vision.path === "string" && pluginOn("vision") ? { vision: { path: x.vision.path.slice(0, 300), ...(typeof x.vision.at === "number" ? { at: x.vision.at } : {}) } } : {}),
       // nothing to merge, closed by its Merge setting at ready, or why a Ready one waits for the person (herdr_task/waits.py)
       ...(x.nothing_to_merge ? { nothingToMerge: true, ...(Array.isArray(x.left_files) && x.left_files.length ? { leftFiles: x.left_files.slice(0, 20).map(String) } : {}) } : {}),
       ...(x.closed_alone && t.status === "done" ? { closedAlone: true } : {}),

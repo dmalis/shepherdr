@@ -419,6 +419,8 @@ export class Model {
           // dmalis/shepherdr#48: commits on its branch after its merge (herdr_task/after_merge.py), and Working with no
           // agent of its own busy (its live state): a still mark, never the turning ring
           after_merge: task.after_merge ?? null,
+          // dmalis/shepherdr#581: the vision it kept from its start (its path and state only, never its text)
+          vision: task.vision && typeof task.vision === "object" ? { state: task.vision.state ?? null, path: task.vision.path ?? null, at: task.vision.at ?? null } : null,
           // still unless an agent or helper of its own says it's working: an unknown state is still, and only an agent
           // being launched (or one just handed a problem) turns it before it reports
           idle: p.section === "working" && !(live.length ? Date.now() - (task.handed_at ?? 0) < STARTING_MS || (starting(task) && live.some((a) => !a.status)) : starting(task))

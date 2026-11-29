@@ -830,12 +830,20 @@ async function doAction(body: any): Promise<Response> {
   // Settings › Project vision (dmalis/shepherdr#581): one repo's vision file now, as herdr-task reads it there
   if (body?.type === "vision") {
     if (!pluginOn("vision")) return json({ ok: false, error: "Project vision is switched off in Settings › Plugins." });
+    const remote = (m: string | null | undefined) => (m && m !== me?.host ? m : null);
+    // a task's: the copy it kept from its start
+    if (typeof body.task === "string") {
+      const t = compat.taskOf(body.task);
+      if (!t) return json({ ok: false, error: "No such task." }, 404);
+      try { return json({ ok: true, look: await visionLook(t.folder, remote(t.machine), { task: t.ref }) }); }
+      catch (err) { return json({ ok: false, error: (err as Error).message }); }
+    }
     const key = typeof body.repo === "string" ? body.repo : "";
     let known = (model.spaces as any[]).some((x) => spaceRepo(x) === key);
     try { known ||= !!key && Object.hasOwn(readSettings()?.repos ?? {}, key); } catch {}
     if (!known) return json({ ok: false, error: "That repo isn't here any more." });
     const { machine, folder } = (HCORE as any).repoOf(key);
-    try { return json({ ok: true, look: await visionLook(folder, machine && machine !== me?.host ? machine : null) }); }
+    try { return json({ ok: true, look: await visionLook(folder, remote(machine), { text: body.text === true }) }); }
     catch (err) { return json({ ok: false, error: (err as Error).message }); }
   }
   // 3.2's settings window: one value for everything ("all") or a space; null puts a space's row back (Reset)
