@@ -23,6 +23,7 @@ import { fileURLToPath } from 'node:url'
 import type { Chat, Message, Snapshot, Task } from '../shared/types.ts'
 import { withLinks } from '../../service/artifact-links.ts'
 import { commandList } from '../../core/slash.js'
+import { reachable } from '../../core/mentions.js'
 import { artifacts, catalog, chats as seed, config, EV, foldersOf, MENU_ASK, newSpaceInfo, NOTES_ASK, NOTES_CHAT, snapshot } from './data.ts'
 import { demoBuild, demoBuilds } from './builds.ts'
 import { caseCookie, caseOf, keepCase } from './keep-case.ts'
@@ -62,6 +63,15 @@ const holdRace = () => {
   const c = chats[RACE], i = c?.messages.findIndex((m) => m.question) ?? -1
   if (i >= 0) raced.set(RACE, c!.messages.splice(i, 1)[0]!)
 }
+/** the # list's map, as this machine's herdr-task draws it (service/main.ts reachOf): each other machine one herdr-core
+ *  link away. vm runs an older release that reads mac-mini's spaces from the window's old copy, which holds one stale
+ *  blank entry (#374): the list never offers it, and lists vm's spaces from what the service knows. */
+function demoReach(s: Snapshot) {
+  const node = (m: string) => ({ core: { id: `c-${m}`, name: m }, host: m, spaces: m === 'vm' ? [{ id: 'sp-stale', name: '', folder: '' }] : [], links: [] as unknown[] })
+  return { ...node(s.host), links: s.machines.filter((m) => m.machine !== s.host).map((m) => ({ how: 'herdr-core', to: m.machine, ok: true, id: `c-${m.machine}`, next: node(m.machine) })) }
+}
+/** the spaces the service knows (service/main.ts knownSpaces): this machine's with no machine */
+const demoKnown = (s: Snapshot) => s.places.map((p) => ({ id: p.id.split('/').pop()!, name: p.name, machine: p.machine && p.machine !== s.host ? p.machine : null, everything: p.id === EV, ...(p.emoji ? { emoji: p.emoji } : {}) }))
 const ownCard = (key: string) => chats[key]?.messages.some((m) => m.question && !m.question.by && m.question.sent === undefined && !m.question.closed)
 // DEMO_LONG_CHAT=400 puts that many more messages in #blog, the same each time, for web/demo/perf-check.ts's long chat:
 // a short line, bold, a list with code and a long paragraph, in turn, the agent and you taking turns
@@ -537,7 +547,7 @@ const listening = Bun.serve<Sock['data'], never>({
     // the # list's spaces (service/main.ts reachOf): every space but Everything, this machine's and the others'
     // the / list's commands (service/main.ts, core/slash.js): Claude Code's, and one of the person's own
     if (path === '/api/commands') return Response.json({ commands: commandList('claude', [{ name: 'ship', about: 'Commit, push and open a pull request' }]) })
-    if (path === '/api/reach') return Response.json({ from: state.normal.host, checked: Date.now(), spaces: state.normal.places.map((p) => { const id = p.id.split('/').pop()!, far = p.machine && p.machine !== state.normal.host; return { id, name: p.id === EV ? "Everything" : p.name, route: far ? p.machine : '', machine: p.machine ?? state.normal.host, target: far ? `${p.machine}/${id}` : id } }) })
+    if (path === '/api/reach') return Response.json({ from: state.normal.host, checked: Date.now(), spaces: reachable(demoReach(state.normal), demoKnown(state.normal)) })
     // the Diff viewer's Changes pane: a task's changes against main, or a space's folder's not committed yet
     if (path === '/api/worktree') {
       const task = url.searchParams.get('task'), what = url.searchParams.get('what'), file = url.searchParams.get('path') ?? ''

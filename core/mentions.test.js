@@ -61,6 +61,26 @@ test("a machine whose document lists no spaces still lists the spaces the servic
   expect(reachable(map, [{ id: "sp8c0069b90399cae8fb2944eccc07150a", name: "Plu home", folder: "/base/gamma", machine: "vm-b" }]).length).toBe(1);
 });
 
+// #374: an agent's machine on an older release reads another machine's spaces from the window's old copy, which holds
+// one stale entry with no name and no folder; the serving machine keeps its spaces in the shared document now. The
+// # list showed that entry as one "Space" (and, had its id been a real one, under that blank name).
+test("a machine an older release maps with one blank space lists its known spaces, never a blank 'Space'", () => {
+  const map = {
+    core: { id: "c-mac", name: "mac" }, host: "mac", home: "/base/mac", spaces: [{ id: "sp-mac", name: "notes" }], assistants: [],
+    links: [{ how: "herdr-core", to: "vm", ok: true, id: "c-vm", next: { core: { id: "c-vm", name: "vm" }, home: "/base/vm",
+      spaces: [{ id: "sp-stale", name: "", folder: "" }, { id: "sp-shop", name: "", folder: "" }], links: [] } }],
+  };
+  const known = [
+    { id: "sp-ev", name: "", folder: "/base/vm", machine: "@c-vm", everything: true },
+    { id: "sp-shop", name: "shop", folder: "/base/vm/dev/shop", machine: "@c-vm", assistant: true },
+  ];
+  expect(reachable(map, known).map((s) => [s.name, s.machine, s.target, s.assistant])).toEqual([
+    ["Everything", "vm", "vm/sp-ev", false], ["notes", "mac", "sp-mac", false], ["shop", "vm", "vm/sp-shop", true],
+  ]);
+  // with nothing known there, the blank one is still no space to offer
+  expect(reachable(map).map((s) => s.name)).toEqual(["notes"]);
+});
+
 test("Everything is offered on # even from a machine with many own spaces and a separate Home", () => {
   const graph = {
     core: { id: "vm", name: "vm" },
