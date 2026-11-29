@@ -6,7 +6,7 @@ import { mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Feedback, type Runner } from "./feedback.ts";
-import { answerBatch, answerCard, batchHash, CHANGED, itemId, PASS_S, destination, fenced, followLevel, keepYes, legacyFenced, PUBLISH_EVERY, Publisher, shown, TriageView, triageWhy, viewOf, yesHash } from "./triage.ts";
+import { answerBatch, answerCard, batchHash, cardHash, CHANGED, itemId, PASS_S, destination, fenced, followLevel, keepYes, legacyFenced, PUBLISH_EVERY, Publisher, shown, TriageView, triageWhy, viewOf, yesHash } from "./triage.ts";
 
 const REPO = "acme/shepherdr";
 const SETTINGS = { everywhere: { agents: { feedback_repo: REPO } } };
@@ -256,6 +256,33 @@ test("a finding that no longer waits takes no answer: posted, filed, done on its
   writeFileSync(join(dir, ".triage.json"), JSON.stringify({ repos: { [REPO]: { fenced: { at: 1 } } },
     copies: { "vm-b:b1": { id: "b1", there_done: true, draft: { rev: 1, target: { repo: REPO, action: "create" }, title: "T", body: "B" } } } }));
   expect(answerCard({ kind: "draft", key: "vm-b:b1", copy: true, rev: 1, hash: yesHash({ repo: REPO, action: "create" }, "T", "B"), answer: "yes" }, dir, SETTINGS).ok).toBe(false);
+});
+
+test("#409: a post in doubt takes a card's answer only once a look proved it isn't on GitHub, and only one given since", () => {
+  const dir = store();
+  const set = (post: Record<string, unknown>) => {
+    const p = JSON.parse(readFileSync(join(dir, ".feedback.json"), "utf8"));
+    p.problems.a1.post = { rev: 2, target: { repo: REPO, action: "create" }, started: 1, ...post };
+    writeFileSync(join(dir, ".feedback.json"), JSON.stringify(p));
+  };
+  // the Yes that sent the lost post, from before the proof
+  expect(answerCard({ kind: "draft", key: "a1", rev: 2, hash: HASH(), answer: "yes" }, dir, SETTINGS, 5)).toEqual({ ok: true });
+  set({ state: "unsure", why: "not found on GitHub", err: "dial tcp: i/o timeout" });
+  expect(answerCard({ kind: "draft", key: "a1", rev: 2, hash: HASH(), answer: "yes" }, dir, SETTINGS, 20).ok).toBe(false);
+  set({ state: "unsure", why: "not found on GitHub", err: "dial tcp: i/o timeout", absent: true, absent_at: 10 });
+  // the card that sent the lost post (its text's hash alone) never answers the retry: only the retry card does
+  expect(answerCard({ kind: "draft", key: "a1", rev: 2, hash: HASH(), answer: "yes" }, dir, SETTINGS, 20)).toEqual({ ok: false, error: CHANGED, changed: true });
+  const bound = cardHash(HASH(), 10);
+  expect(bound).not.toBe(HASH());
+  expect(answerCard({ kind: "draft", key: "a1", rev: 2, hash: bound, answer: "yes" }, dir, SETTINGS, 20)).toEqual({ ok: true });
+  expect(yeses(dir)).toEqual([{ kind: "draft", repo: REPO, key: "a1", rev: 2, hash: bound, at: 20, by: "app", from: "card" }]);
+  // herdr-task's view hands the retry card its proof's time: the card carries it whole (not cut)
+  const v = viewOf({ files: REPO, drafts: [{ key: "a1", copy: false, rev: 2, target: { repo: REPO, action: "create" }, title: "Reply bubble hides its message", body: BODY, hash: bound, retry_at: 10, why: "retry", err: "dial tcp: i/o timeout", batch: false }] });
+  expect(v.cards[0]).toMatchObject({ why: "retry", err: "dial tcp: i/o timeout", hash: bound });
+  expect(v.cards[0]!.cut).toBeUndefined();
+  // a later look that couldn't read GitHub: it waits again until one proves it
+  set({ state: "unsure", why: "error connecting to api.github.com", err: "dial tcp: i/o timeout", absent_at: 10 });
+  expect(answerCard({ kind: "draft", key: "a1", rev: 2, hash: bound, answer: "no" }, dir, SETTINGS, 21).ok).toBe(false);
 });
 
 test("a full answer file drops retired rows first: a No still in force stays", () => {

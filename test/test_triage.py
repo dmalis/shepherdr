@@ -998,6 +998,177 @@ class YesCards(Triaged):
         self.assertIn("on that machine itself", out.getvalue())
 
 
+class LostPost(Triaged):
+    """#409: gh failed during a post (nothing written), and the look that followed found nothing. A whole look made long
+    enough after the attempt proves it isn't on GitHub: gh's own error stays beside the look's note, the finding asks
+    again on its own card, and only the person's Yes given since posts it, once. Never by itself, never twice."""
+
+    GH_ERR = 'Post "https://api.github.com/graphql": dial tcp: i/o timeout'
+
+    def lose_one(self):
+        key = self.report()  # every field from the repo's space: it posts by itself
+
+        def gh(argv):  # the create fails fast: nothing is written, and its error doesn't say so (no refusal)
+            if argv[1:3] == ["issue", "create"]:
+                self.hub.calls.append(argv[1:])
+                return subprocess.CompletedProcess(argv, 1, "", self.GH_ERR)
+            return self.hub(argv)
+        with mock.patch.object(tgh, "runner", gh):
+            self.assertEqual(tpub.publish()["unsure"], 1)
+        return key
+
+    def post(self, key):
+        return fb.problems_read()[key]["post"]
+
+    def age(self, key):
+        """the attempt began long enough ago for a look to prove anything (as on the publisher's next pass)"""
+        with fb.problems() as ps:
+            post = ps[key]["post"]
+            ps[key] = {**ps[key], "post": {**post, "started": post["started"] - tpub.fpost.SETTLE_MS - 60000}}
+
+    def card(self, key, at, bound=True):
+        """the person's Yes on the row's card, as the service keeps it (answerCard: in place of the card's earlier one);
+        bound: the retry card's hash (tri.card_hash), else the text's alone (the card that sent the lost post)"""
+        p = fb.problems_read()[key]
+        dr = p["draft"]
+        h = tri.yes_hash(dr["target"], dr["title"], tpub.fpost.shown(dr["body"]))
+        h = tri.card_hash(h, tri.retry_at(p)) if bound else h
+        with open(tri.YES, "w") as f:
+            json.dump({"yes": [{"kind": "draft", "repo": REPO, "key": key, "rev": dr["rev"], "hash": h, "at": at, "by": "app", "from": "card"}]}, f)
+
+    def proved(self):
+        key = self.lose_one()
+        self.age(key)
+        tpub.publish()
+        self.assertTrue(tpub.fpost.absent(self.post(key)), self.post(key))
+        return key
+
+    def test_a_look_too_soon_proves_nothing_and_keeps_ghs_own_error(self):
+        key = self.lose_one()
+        self.assertEqual(self.post(key)["err"], self.GH_ERR)
+        self.assertEqual(tpub.publish()["unsure"], 1)  # looked at once: the marker isn't there, yet it proves nothing
+        post = self.post(key)
+        self.assertEqual((post["state"], post["why"], post["err"]), ("unsure", "not found on GitHub", self.GH_ERR))
+        self.assertFalse(tpub.fpost.absent(post))
+        self.assertEqual((tpub.waiting_rows(), len(self.hub.creates())), ([], 1))
+
+    def test_a_post_proved_missing_asks_again_on_its_own_card_with_ghs_error(self):
+        key = self.lose_one()
+        self.age(key)
+        out = tpub.publish()
+        post = self.post(key)
+        self.assertEqual((out["unsure"], out["posted"], len(self.hub.creates())), (1, 0, 1), out)  # never by itself
+        self.assertEqual((post["state"], post["why"], post["err"]), ("unsure", "not found on GitHub", self.GH_ERR))
+        self.assertTrue(post["absent"] and post["absent_at"])
+        (w,) = tpub.waiting_rows()
+        self.assertEqual((w["key"], w["why"], w["err"], w["batch"]), (key, "retry", self.GH_ERR, False))
+        # a later look keeps the first proof's time, so a Yes given after it still counts
+        first = post["absent_at"]
+        tpub.publish()
+        self.assertEqual(self.post(key)["absent_at"], first)
+        self.assertEqual(len(self.hub.creates()), 1)
+
+    def test_only_a_yes_given_since_the_proof_posts_it_once(self):
+        key = self.proved()
+        self.card(key, self.post(key)["absent_at"] - 1)  # a yes from before the proof (the card that sent the lost post)
+        self.assertEqual((tpub.publish()["posted"], len(self.hub.creates())), (0, 1))
+        self.assertEqual([w["key"] for w in tpub.waiting_rows()], [key])  # it still asks
+        self.card(key, tri.now() + 1)
+        self.assertEqual(tpub.waiting_rows(), [])  # answered: it waits only for the pass
+        out = tpub.publish()
+        self.assertEqual((out["posted"], len(self.hub.creates())), (1, 2), out)
+        p = fb.problems_read()[key]
+        self.assertEqual((p["state"], p["post"]["state"]), ("filed", "posted"))
+        self.assertEqual(p["post"]["retry_of"]["err"], self.GH_ERR)
+        self.assertEqual((tpub.publish()["posted"], len(self.hub.creates())), (0, 2))  # once
+
+    def test_a_yes_posts_nothing_while_github_cant_be_read_or_once_it_shows_up(self):
+        key = self.proved()
+        self.card(key, tri.now() + 1)
+        self.hub.mode = "down"  # the pass's own look can't read GitHub: it isn't proved now, nothing goes
+        tpub.publish()
+        self.assertFalse(tpub.fpost.absent(self.post(key)))
+        self.assertEqual(len(self.hub.creates()), 1)
+        self.hub.mode = "ok"
+        mark = tpub.fpost.mark_of(fb.problems_read()[key]["draft"]["body"])
+        n = self.hub.add(LINE, body="Late.\n\n" + mark, user=self.hub.login)  # it shows up on GitHub after all
+        out = tpub.publish()
+        p = fb.problems_read()[key]
+        self.assertEqual((out["posted"], len(self.hub.creates()), p["state"]), (1, 1, "filed"), out)
+        self.assertIn(f"/issues/{n}", p["url"])
+
+    def test_the_yes_of_the_card_that_sent_it_never_answers_its_retry(self):
+        key = self.proved()
+        (w,) = tpub.waiting_rows()
+        self.assertEqual(w["retry_at"], self.post(key)["absent_at"])
+        self.card(key, tri.now() + 1, bound=False)  # the same text's Yes, from a card still open since the first post
+        self.assertEqual((tpub.publish()["posted"], len(self.hub.creates())), (0, 1))
+        self.assertEqual([w["key"] for w in tpub.waiting_rows()], [key])
+        self.card(key, tri.now() + 1)
+        self.assertEqual((tpub.publish()["posted"], len(self.hub.creates())), (1, 2))
+
+    def test_a_post_made_under_another_login_is_found_never_posted_again(self):
+        key = self.report()
+        self.hub.mode = "lose"  # written on GitHub, its answer lost
+        self.assertEqual(tpub.publish()["unsure"], 1)
+        self.hub.mode, self.hub.login = "ok", "someone-else"  # gh signed in as another account since
+        self.age(key)
+        out = tpub.publish()
+        p = fb.problems_read()[key]
+        self.assertEqual((out["posted"], p["state"], len(self.hub.creates())), (1, "filed", 1), out)
+
+    def test_a_retry_goes_through_the_filing_gate_and_asks_again_when_it_changes(self):
+        key = self.proved()
+        n = self.hub.add(LINE, body="Filed by hand meanwhile.", user="acme")  # the same problem, open now
+        self.card(key, tri.now() + 1)
+        tpub.publish()
+        p = fb.problems_read()[key]
+        self.assertEqual(len(self.hub.creates()), 1)  # no second issue
+        self.assertEqual((p["draft"]["target"].get("action"), p["draft"]["target"].get("issue")), ("comment", n))
+        self.assertEqual(self.hub.comments, {})  # the Yes was for a new issue: the comment asks again
+        (w,) = tpub.waiting_rows()
+        self.assertEqual((w["key"], w["why"], w["target"]["action"]), (key, "retry", "comment"))
+
+    def test_an_assistants_own_draft_is_retried_only_where_the_gate_says(self):
+        key = self.proved()
+        with tpub.rows_lock(False) as ps:  # the space's Assistant wrote this draft, not Triage
+            ps[key] = {**ps[key], "draft": {k: v for k, v in ps[key]["draft"].items() if k != "by"}}
+        n = self.hub.add(LINE, body="Filed by hand meanwhile.", user="acme")
+        self.card(key, tri.now() + 1)
+        tpub.publish()
+        p = fb.problems_read()[key]
+        self.assertEqual((len(self.hub.creates()), self.hub.comments), (1, {}))  # neither a second issue nor a comment
+        self.assertEqual((p["draft"]["target"].get("action"), p["draft"]["target"].get("issue")), ("comment", n))
+        (w,) = tpub.waiting_rows()
+        self.assertEqual((w["key"], w["why"], w["target"]["action"]), (key, "retry", "comment"))
+
+    def test_an_assistants_comment_is_never_retried_where_the_gate_says_a_new_issue(self):
+        key = self.proved()
+        n = self.hub.add("The settings page forgets its scroll position", body="A different problem.", user="acme")
+        with tpub.rows_lock(False) as ps:  # the space's Assistant drafted a comment on #n, which isn't this problem
+            dr = ps[key]["draft"]
+            ps[key] = {**ps[key], "draft": {"rev": dr["rev"] + 1, "title": "", "body": "Seen here too.",
+                                            "target": {"repo": dr["target"]["repo"], "action": "comment", "issue": n}}}
+        self.card(key, tri.now() + 1)
+        tpub.publish()
+        p = fb.problems_read()[key]
+        self.assertEqual((len(self.hub.creates()), self.hub.comments), (1, {}))  # nothing on #n, no second issue
+        self.assertEqual(p["draft"]["target"].get("action"), "create")
+        (w,) = tpub.waiting_rows()
+        self.assertEqual((w["key"], w["why"], w["target"]["action"]), (key, "retry", "create"))
+
+    def test_the_pages_check_again_proves_it_too_and_says_where_to_answer(self):
+        key = self.lose_one()
+        self.age(key)
+        self.caller = None
+        with mock.patch.object(tpub.fpost, "gh", lambda args, body=None: self.hub(["gh", *args])):
+            data, words = tpub.fpost.reconcile(key)
+        self.assertEqual((data["why"], data.get("absent")), ("unsure", True))
+        self.assertIn("asks the person again on its own card", words)
+        self.assertEqual(self.post(key)["err"], self.GH_ERR)
+        self.assertEqual([w["why"] for w in tpub.waiting_rows()], ["retry"])
+
+
 class BatchYes(Triaged):
     """The backlog's one batch yes (fork/specs/issue-loop.md, "The backlog"): the service keeps one row per ticked draft,
     each bound to its revision and text and marked with the batch's hash. The publisher posts them one at a time, two

@@ -14,8 +14,11 @@
   approval may post it again); anything else, a bare HTTP error too, is `unsure`, and an unsure post is never posted
   again, by anyone.
 - `--reconcile` (the page's Check again; `--file` on an unsure one): reads GitHub directly, never its search: the
-  person's own issues in the target repo since the attempt began, or the target issue's comments since then, every
-  page, for the marker. Found: posted. Not found: still unsure. Reads only.
+  target repo's issues, by any author, updated since the attempt began, or the target issue's comments since then, every
+  page, for the marker. Found: posted. Not found: still unsure. Reads only. gh's own error from the attempt stays
+  (`err`) beside the look's note (`why`). A whole read made SETTLE_MS or more after the attempt began that finds
+  nothing proves it isn't there (`absent`, and `absent_at` from the first such look): Triage then asks the person
+  again on its own card (triage_publish, dmalis/shepherdr#409); only a yes given after that proof posts it, once.
 
 The record's fields are the spec's: `draft`, `approval`, `post`, and `decision: "approved"`."""
 
@@ -35,6 +38,7 @@ from .feedback import FIELDS, FILING_MS, feedback_on, feedback_repo, one_line, p
 
 TITLE_MAX = 120
 SINCE_SLACK_MS = 5 * 60000   # a reconcile reads from a little before the attempt began: GitHub's clock and ours differ
+SETTLE_MS = FILING_MS        # a look this long after the attempt began that finds nothing proves it never went out
 MARK = re.compile(r"\n*<!-- shepherdr-feedback [0-9A-Za-z_-]+ rev \d+(?: [0-9a-f]{8,32})? -->\s*$")
 # A refusal gh reports before anything is written: not signed in (gh checks before asking), bad credentials, no such
 # repo or issue (looked up before the write), no permission or issues off (the write itself turned down). A bare HTTP
@@ -577,7 +581,7 @@ def iso(ms):
 
 def reconcile(key, d=None):
     """Looks on GitHub for a post whose answer was lost, by its marker, reading the repo directly (its search index can
-    lag or miss): the person's own issues since the attempt began, or the issue's comments since then, every page.
+    lag or miss): the repo's issues by any author since the attempt began, or the issue's comments since then, every page.
     Found: posted. Not found, or GitHub can't say: still unsure, and never posted again. -> (data, words)"""
     p = problems_read().get(key)
     if not p:
@@ -591,14 +595,11 @@ def reconcile(key, d=None):
     since = iso((post.get("started") or 0) - SINCE_SLACK_MS)
     words = ("Couldn't tell whether it was posted. It is never posted again: the person can check on GitHub from the "
              "Feedback page; if it isn't there, Never on its row and a new report start over.")
+    read_at = now()
     if t["action"] == "comment":
         r = gh(["api", f"repos/{t['repo']}/issues/{t['issue']}/comments?since={since}&per_page=100", "--paginate"])
-    else:
-        who = gh(["api", "user", "--jq", ".login"])
-        login = (who.stdout or "").strip()
-        if who.returncode != 0 or not re.fullmatch(r"[A-Za-z0-9-]+", login):
-            return still_unsure(key, post, "GitHub couldn't say who is signed in"), words
-        r = gh(["api", f"repos/{t['repo']}/issues?creator={login}&state=all&since={since}&per_page=100", "--paginate"])
+    else:  # every author's issues, not only the signed-in one's: gh may be signed in as someone else since (#409)
+        r = gh(["api", f"repos/{t['repo']}/issues?state=all&since={since}&per_page=100", "--paginate"])
     if r.returncode != 0:
         return still_unsure(key, post, one_line((r.stderr or r.stdout or "").strip() or "gh failed", 200)), words
     try:
@@ -608,16 +609,51 @@ def reconcile(key, d=None):
     hit = next((x for x in items if isinstance(x, dict) and same_mark(mark_of(x.get("body")), mark, key) and x.get("html_url")), None)
     if hit:
         return posted(key, post, str(hit["html_url"]))
-    return still_unsure(key, post, "not found on GitHub"), words
+    data = still_unsure(key, post, "not found on GitHub", read_at)
+    if data.get("absent"):
+        from .triage import legacy_fenced
+        words = ("It isn't on GitHub: a full look found nothing. " + (
+            "While Triage runs (not paused), it asks the person again on its own card in Needs you; only their Yes there posts it, once."
+            if legacy_fenced() else "It is never posted again from here: Never on its row and a new report start over."))
+    return data, words
 
 
-def still_unsure(key, post, why):
+def still_unsure(key, post, why, read_at=None):
+    """The look found nothing (or couldn't read GitHub): still unsure, written by unsure_post. read_at: when the
+    look's whole read began, given only when it read every page and found no marker."""
+    gone = False
     with problems() as ps:
         p = ps.get(key) or {}
         cur = p.get("post") or {}
         if cur.get("started") == post.get("started") and cur.get("state") in ("posting", "unsure"):  # never undoes posted
-            ps[key] = {**p, "post": {**cur, "state": "unsure", "why": why, "looked": now()}}
-    return {"key": key, "filed": False, "why": "unsure", "unsure": True}
+            ps[key] = {**p, "post": unsure_post(cur, why, read_at)}
+            gone = absent(ps[key]["post"])
+    return {"key": key, "filed": False, "why": "unsure", "unsure": True, **({"absent": True} if gone else {})}
+
+
+def settled(post, read_at):
+    """A whole read that began at read_at (ms), found nothing, and began SETTLE_MS or more after the attempt did."""
+    return read_at is not None and read_at - int(post.get("started") or 0) >= SETTLE_MS
+
+
+def unsure_post(cur, why, read_at=None):
+    """A post in doubt after a look: unsure, the look's note in `why` and gh's own first error kept in `err` (an older
+    record's first `why`, before any look, is that error). `absent`: this look proved it isn't on GitHub (settled);
+    `absent_at`: when that was first proved, kept while later looks find nothing (a later look that couldn't read
+    GitHub leaves `absent` false until one reads it again)."""
+    err = cur.get("err") or (cur.get("why") if cur.get("state") == "unsure" and not cur.get("looked") else None)
+    gone = settled(cur, read_at)
+    out = {**{k: v for k, v in cur.items() if k not in ("err", "absent")}, "state": "unsure", "why": why, "looked": now(),
+           **({"err": err} if err else {}), **({"absent": True} if gone else {})}
+    if gone and not cur.get("absent_at"):
+        out["absent_at"] = now()
+    return out
+
+
+def absent(post):
+    """A post in doubt that the last look proved isn't on GitHub: Triage may ask the person again (triage_publish)."""
+    post = post or {}
+    return post.get("state") == "unsure" and post.get("absent") is True and int(post.get("absent_at") or 0) > 0
 
 
 # What the Assistant's settings block says on its Feedback offers line (assistant_settings.py), after slice 3's words.

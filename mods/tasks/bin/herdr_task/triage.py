@@ -277,6 +277,15 @@ def has_yes(key, rev, h, repo, after=0, answer="yes", batch=False):
     return any(not batch or bool(y.get("batch")) for y in _answers(key, rev, h, repo, after, answer))
 
 
+def since(p):
+    """The time an answer must come after to count for the row (ms): its last Not now or Never (`unyes`), and for a post
+    in doubt that a look proved isn't on GitHub (feedback_post.unsure_post's `absent_at`), that proof: a yes from
+    before it (a batch's, or the card's that sent the lost post) never posts it again, only one given since (#409)."""
+    post = p.get("post") if isinstance(p.get("post"), dict) else {}
+    proved = int(post.get("absent_at") or 0) if post.get("state") == "unsure" else 0
+    return max(int(p.get("unyes") or 0), proved)
+
+
 def yes_from(key, p, repo):
     """Where the app's yes for the row's draft, as it is now, was given (the service names it, `from`): "batch" (the
     backlog's one Yes), "backlog" (a held draft's own Yes in the backlog's review: the person meant it to go with the
@@ -285,7 +294,7 @@ def yes_from(key, p, repo):
     Yes belongs to a batch (`of`). A yes kept before the service named where reads as the backlog's only when given
     within BACKLOG_MS after this repo's batch Yes (the review after its Post all); any other is everyday."""
     dr, h = _draft_hash(p)
-    said = _answers(key, dr.get("rev"), h, repo, p.get("unyes") or 0) if dr else []
+    said = _answers(key, dr.get("rev"), h, repo, since(p)) if dr else []
     if not said:
         return None
     y = said[-1]
@@ -302,14 +311,26 @@ def yes_from(key, p, repo):
 def yes_at(key, p, repo):
     """When the app's last yes for the row's draft, as it is now, was given (ms), else 0."""
     dr, h = _draft_hash(p)
-    said = _answers(key, dr.get("rev"), h, repo, p.get("unyes") or 0) if dr else []
+    said = _answers(key, dr.get("rev"), h, repo, since(p)) if dr else []
     return int(said[-1].get("at") or 0) if said else 0
+
+
+def retry_at(p):
+    """When a look first proved the row's post in doubt isn't on GitHub (feedback_post's `absent_at`), else 0."""
+    post = p.get("post") if isinstance(p.get("post"), dict) else {}
+    return int(post.get("absent_at") or 0) if post.get("state") == "unsure" else 0
+
+
+def card_hash(h, at=0):
+    """The hash a card's answer is bound to: its text's (yes_hash), and for a retry (#409) that text's bound to the
+    proof it answers, so a Yes from the card that sent the lost post (the same text) never answers its retry."""
+    return hashlib.sha256(f"{h}\nretry {int(at)}".encode("utf-8")).hexdigest() if at else h
 
 
 def _draft_hash(p):
     from .feedback_post import shown
     dr = p.get("draft") if isinstance(p.get("draft"), dict) else None
-    return (dr, yes_hash(dr.get("target"), dr.get("title"), shown(dr.get("body")))) if dr else (None, None)
+    return (dr, card_hash(yes_hash(dr.get("target"), dr.get("title"), shown(dr.get("body"))), retry_at(p))) if dr else (None, None)
 
 
 def yes_for(key, p, repo, answer="yes", batch=False):
@@ -318,7 +339,7 @@ def yes_for(key, p, repo, answer="yes", batch=False):
     dr, h = _draft_hash(p)
     if not dr:
         return False
-    return has_yes(key, dr.get("rev"), h, repo, p.get("unyes") or 0, answer, batch)
+    return has_yes(key, dr.get("rev"), h, repo, since(p), answer, batch)
 
 
 def start_answer(repo, issue, title, body):

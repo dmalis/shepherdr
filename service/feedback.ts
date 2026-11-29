@@ -16,7 +16,7 @@ import { pluginOn } from "./next.ts";
 import { readSettings } from "./settings.ts";
 import { spawn } from "./spawn.ts";
 import { FeedbackMachines, isMachine, spaceThere } from "./feedback-machines.ts";
-import { FENCED, keepYes, legacyFenced } from "./triage.ts";
+import { FENCED, keepYes, legacyFenced, missing } from "./triage.ts";
 
 type Ran = { code: number; stdout: string; stderr: string };
 export type Runner = (args: string[]) => Promise<Ran>;
@@ -141,7 +141,10 @@ export function postOf(p: any, now: number): FeedbackRow["post"] | undefined {
   if (!x || !POSTS.has(x.state) || !Number.isInteger(x.rev)) return undefined;
   const state = x.state === "posting" && now - (Number(x.started) || 0) > POSTING_MS ? "unsure" : x.state;
   const why = typeof x.why === "string" && x.why ? x.why.split("\n")[0].slice(0, 200) : "";
-  return { state, rev: x.rev, ...(why && state === "refused" ? { why } : {}) };
+  // a post in doubt that a look proved isn't on GitHub (#409): said so, with gh's own answer when it gave one
+  const err = typeof x.err === "string" && x.err ? x.err.split("\n")[0].slice(0, 200) : "";
+  const gone = state === "unsure" && missing(x);
+  return { state, rev: x.rev, ...(why && state === "refused" ? { why } : {}), ...(gone ? { absent: true as const, ...(err ? { err } : {}) } : {}) };
 }
 
 // Slice 5: GitHub's side of a filed or followed problem's issue (herdr-task feedback --track, feedback_track.py).
@@ -443,7 +446,9 @@ export class Feedback {
       return { ok: true, key: out.key, changed: out.changed };
     }
     // Check again: found on GitHub (filed), or still not known (and never posted again)
-    if (b.do === "reconcile") return out.filed ? { ok: true, key: out.key, filed: true } : { ok: false, error: out.why === "unsure" ? STILL_UNSURE : "Nothing to look for: the list shows it as it is now." };
+    if (b.do === "reconcile") return out.filed ? { ok: true, key: out.key, filed: true }
+      : { ok: false, error: out.why !== "unsure" ? "Nothing to look for: the list shows it as it is now."
+        : !out.absent ? STILL_UNSURE : legacyFenced(this.settings(), dirname(this.file())) ? NOT_THERE_TRIAGE : NOT_THERE };
     // a decision already made (another device, a list that was old): said as it is, no Undo that would reverse theirs
     if (b.do !== "report" && b.do !== "works" && b.do !== "broken" && out.changed === false) return { ok: false, error: "That was already decided: the list shows it as it is now." };
     if ((b.do === "works" || b.do === "broken") && out.changed === false) return { ok: false, error: NO_TRY[out.why] ?? NO_TRY.said };
@@ -473,6 +478,9 @@ const NO_TRY: Record<string, string> = {
   off: "Feedback offers are off in its space: nothing more happens to it.",
 };
 const STILL_UNSURE = "Still not found on GitHub, and it isn't posted again. Check on GitHub: if it isn't there, Never on this row and a new report start over.";
+/** Check again once a whole look proved it isn't on GitHub (#409): Triage asks again on its own card; the old posting doesn't */
+const NOT_THERE_TRIAGE = "It isn't on GitHub, so it wasn't posted. While Triage runs (not paused), its card in Needs you asks you before it posts it again.";
+const NOT_THERE = "It isn't on GitHub, so it wasn't posted. It isn't posted again from here: Never on this row and a new report start over.";
 const REV_MAX = 9999;
 
 /** the person's call as herdr-task's arguments; anything else is refused */

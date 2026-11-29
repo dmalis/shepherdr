@@ -274,12 +274,15 @@ the person didn't see.
      shows it as `unsure`, and the next `--file` or `--reconcile` writes it so): `unsure`. An unsure post is never posted again, by anyone: another write is allowed only after a
      failure known to have happened before anything was written (step 3). Reconciling reads GitHub directly, not its
      search index (which can lag or miss), and reads everything since the attempt began, page by page: the
-     person's own issues in the target repo created since then (`gh api "repos/<repo>/issues?creator=<login>&state=all&since=<started>"
+     target repo's issues by any author updated since then, as gh may be signed in as someone else by now (`gh api "repos/<repo>/issues?state=all&since=<started>"
      --paginate`), or the target issue's comments since then (`gh api "repos/<repo>/issues/<n>/comments?since=<started>"
      --paginate`), looking for the marker. Found: `posted`. Not found: it stays `unsure`, and the row says
      "Couldn't tell whether it was posted" with **Check on GitHub ›** and **Check again** (`--reconcile`), both read-only. If the
      person sees it isn't there, they can only start over: Never on this row, and a new report. Posting twice in
-     public is worse than asking them to look once.
+     public is worse than asking them to look once. gh's own error stays (`err`) beside the look's note. A whole
+     look made 10 minutes or more after the attempt that finds nothing proves it missing (`absent`): the row says
+     "Not on GitHub, so it wasn't posted"; where Triage files the repo, it asks again on its own card (#409,
+     issue-loop.md).
 - **Not now, Never** (the service: `--later <when>`, `--no`, refused in an agent's terminal; the Assistant's existing
   `--no` stays for a No said in chat) clear any approval. An approval whose message reaches the Assistant after Never is
   refused by `--file`, and the Assistant says so in one line.
