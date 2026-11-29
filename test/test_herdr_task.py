@@ -8645,17 +8645,47 @@ class TaskFlow(unittest.TestCase):
         settings.keep_review(self.store, self.task)  # its brief: Review on (the task's), 4 rounds (Everywhere's)
         self.assertEqual(self.task["brief_review"], {"on": True, "by": "task", "rounds": 4, "rounds_by": "all",
                                                     "final_check": False})
-        for now in ({"everywhere": {"tasks": {"review_rounds": 1}}}, {}):
+        for now, usual in (({"everywhere": {"tasks": {"review_rounds": 1}}}, 1), ({}, 3)):
             self.settings(now)
             self.assertEqual(settings.review_limits(self.store, self.task), (True, 4), now)
             block = settings.settings_block(self.store, self.task, sources=True)
-            self.assertIn("- Review rounds: at most 4 (its brief's: your setting everywhere when it started)", block)
+            # dmalis/shepherdr#602: with what its repo's tasks get now beside it
+            self.assertIn(f"- Review rounds: at most 4 (its brief's: your setting everywhere when it started; usually {usual} here)", block)
             self.assertIn("- Review: on (set by the assistant for this task)", block)
         # its own --set review.rounds still wins at once, and says so
         settings.set_task(self.task, "review.rounds", "2")
         self.assertEqual(settings.review_limits(self.store, self.task), (True, 2))
-        self.assertIn("- Review rounds: at most 2 (set by the assistant for this task)",
+        self.assertIn("- Review rounds: at most 2 (set by the assistant for this task; usually 3 here)",
                       settings.settings_block(self.store, self.task, sources=True))
+
+    def test_rounds_inherited_overridden_and_kept_from_the_brief(self):
+        """dmalis/shepherdr#602: Review rounds says where its number comes from. Inherited: the repo's 2 (this repo's
+        setting), with no usual beside it. Overridden: the task's own 7, the repo's usual 2 beside it, in show only (its
+        brief says just who set it). Kept from its brief: the repo changes to 5 while it runs; it keeps 2, its brief's, with
+        the usual 5 beside it. A 0 in the settings is Review off, never the source of Herdr's 3."""
+        repo = self.store.loc["folder"]
+        settings = self.settings({"everywhere": {"tasks": {"review_rounds": 4}}, "repos": {repo: {"tasks": {"review_rounds": 2}}}})
+        rounds = lambda: next(x for x in settings.task_settings(self.store, self.task) if x["label"] == "Review rounds")
+        self.assertEqual((rounds()["value"], rounds()["by"], rounds().get("usual")), (2, "repo", None))
+        self.assertIn("- Review rounds: at most 2 (this repo's setting)\n", settings.settings_block(self.store, self.task, sources=True))
+        settings.set_task(self.task, "review.rounds", "7")
+        self.assertEqual((rounds()["value"], rounds()["by"], rounds()["usual"]), (7, "task", 2))
+        self.assertIn("- Review rounds: at most 7 (set by the assistant for this task; usually 2 here)",
+                      settings.settings_block(self.store, self.task, sources=True))
+        self.assertIn("- Review rounds: at most 7 (set by the assistant for this task)\n", settings.settings_block(self.store, self.task))
+        settings.set_task(self.task, "review.rounds", "")
+        self.task["agents"] = [{"argv": ["claude"], "agent": "claude"}]
+        settings.keep_review(self.store, self.task)
+        self.assertEqual((self.task["brief_review"]["rounds"], self.task["brief_review"]["rounds_by"]), (2, "repo"))
+        settings = self.settings({"repos": {repo: {"tasks": {"review_rounds": 5}}}})
+        self.assertEqual((rounds()["value"], rounds()["by"], rounds()["kept"], rounds()["usual"]), (2, "repo", True, 5))
+        self.assertIn("- Review rounds: at most 2 (its brief's: this repo's setting when it started; usually 5 here)",
+                      settings.settings_block(self.store, self.task, sources=True))
+        # Review off in the settings (0) and on for this task: Herdr's 3, from no layer
+        self.task.pop("brief_review")
+        settings = self.settings({"repos": {repo: {"tasks": {"review_rounds": 0}}}})
+        settings.set_task(self.task, "review", "on")
+        self.assertEqual((rounds()["value"], rounds()["by"]), (3, None))
 
     def test_a_broken_codex_sandbox_is_in_the_brief(self):
         """SHEP-227 (#998): Codex's sandbox can't start here: a Codex worker's or reviewer's brief says so and why, and
@@ -15830,6 +15860,27 @@ class RepoSettings(unittest.TestCase):
         self.assertIn("- Review: off (Herdr's default)", block)
         self.assertIn("(this repo's setting)", block)
         self.assertIn("(your setting everywhere)", block)
+
+    def test_a_value_set_by_hand_keeps_its_source_though_it_is_the_default(self):
+        """dmalis/shepherdr#602: Merge "ask me first" and Proof on set Everywhere are Herdr's defaults, still the person's
+        setting everywhere; a null in the repo inherits Everywhere's; a repo's false and 0 are its own (Proof off, Review
+        off), not Herdr's default."""
+        self.write({"everywhere": {"tasks": {"merge": "ask", "proof": True, "review_rounds": 2, "must_fix": "major"}},
+                    "repos": {self.repo: {"tasks": {"merge": None, "decides": None}}}})
+        rows = {x["label"]: x for x in self.settings.task_settings(self.store, {"mode": "worktree"})}
+        self.assertEqual((rows["Merge"]["value"], rows["Merge"]["by"]), ("ask", "all"))
+        self.assertEqual((rows["Proof"]["value"], rows["Proof"]["by"]), (True, "all"))
+        self.assertEqual((rows["Must fix"]["value"], rows["Must fix"]["by"]), ("major", "all"))
+        self.assertIn("- Merge: ask the person first: they mark it as done on its card, which merges it (your setting everywhere)",
+                      self.settings.settings_block(self.store, {"mode": "worktree"}, argv=["claude"]))
+        self.write({"everywhere": {"tasks": {"review_rounds": 2}}, "repos": {self.repo: {"tasks": {"proof": False, "review_rounds": 0}}}})
+        rows = {x["label"]: x for x in self.settings.task_settings(self.store, {"mode": "worktree"})}
+        self.assertEqual((rows["Review"]["value"], rows["Review"]["by"]), (False, "repo"))
+        self.assertEqual((rows["Proof"]["value"], rows["Proof"]["by"]), (False, "repo"))
+        # nothing set anywhere: Herdr's default, said so
+        self.write({})
+        rows = {x["label"]: x for x in self.settings.task_settings(self.store, {"mode": "worktree"})}
+        self.assertEqual([rows[k]["by"] for k in ("Review", "Merge", "Proof")], [None, None, None])
 
     def test_config_show_and_add_say_where_from(self):
         """The real CLI on a scratch repo, a fake hc (refusing) first on PATH: config lists each value's source, add says
