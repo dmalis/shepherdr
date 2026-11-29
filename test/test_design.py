@@ -71,6 +71,48 @@ RAW_MONO = {
 RAW_LAYERS = {
     "web/src/styles.css": 5,
 }
+# #405: a class two stylesheets each define on its own (`.grp{…}`, no ancestor before it), and which ones. A new
+# component that takes a name another file already defines gets that file's layout too (a card group named .grp came
+# out a flex row from the sidebar's .grp). These are today's: a class may leave this list, never join it, and a file
+# may leave a class's list, never join it. Styling another file's class in context (`.app.phone .grp`) is fine.
+SHARED_CLASSES = {
+    "app": ("web/plugins/installed/installed.css", "web/src/ds.css", "web/src/size.css"),
+    "b": ("web/src/ds.css", "web/src/size.css", "web/src/styles.css"),
+    "c-red": ("web/src/ds.css", "web/src/styles.css"),
+    "card": ("web/plugins/chat/kind.css", "web/plugins/chat/trust-tip.css", "web/src/ds.css"),
+    "cbar": ("web/src/dictate.css", "web/src/ds.css"),
+    "cbox": ("web/plugins/chat/mentions.css", "web/src/ds.css"),
+    "chip": ("web/src/ds.css", "web/src/size.css"),
+    "cin": ("web/src/ds.css", "web/src/size.css"),
+    "device": ("web/plugins/installed/installed.css", "web/src/ds.css", "web/src/styles.css"),
+    "dlg": ("web/src/ds.css", "web/src/sheets.css", "web/src/styles.css"),
+    "donerow": ("web/plugins/chat/kind.css", "web/src/ds.css", "web/src/size.css"),
+    "files": ("web/src/ds.css", "web/src/size.css"),
+    "gap": ("web/src/ds.css", "web/src/size.css"),
+    "inbx-it": ("web/plugins/inbox/inbox.css", "web/src/ds.css"),
+    "inbx-t": ("web/plugins/chat/kind.css", "web/plugins/inbox/inbox.css"),
+    "inp": ("web/src/ds.css", "web/src/styles.css"),
+    "layer": ("web/src/ds.css", "web/src/sheets.css"),
+    "mh": ("web/src/ds.css", "web/src/styles.css"),
+    "msgs": ("web/plugins/chat/rhythm.css", "web/src/ds.css", "web/src/size.css", "web/src/styles.css"),
+    "pic": ("web/src/ds.css", "web/src/styles.css"),
+    "pop": ("web/plugins/chat/attach.css", "web/plugins/inbox/inbox.css", "web/plugins/tasks/urgent.css", "web/src/ds.css",
+            "web/src/sheets.css", "web/src/styles.css"),
+    "quote": ("web/src/size.css", "web/src/styles.css"),
+    "ref": ("web/src/ds.css", "web/src/size.css"),
+    "rowx": ("web/plugins/tasks/where.css", "web/src/ds.css", "web/src/styles.css"),
+    "rpl": ("web/src/ds.css", "web/src/size.css"),
+    "scr": ("web/src/ds.css", "web/src/styles.css"),
+    "scrim": ("web/src/ds.css", "web/src/sheets.css"),
+    "scroll": ("web/plugins/mcp-apps/mcp-apps.css", "web/src/ds.css", "web/src/styles.css"),
+    "sheet": ("web/src/ds.css", "web/src/sheets.css"),
+    "shell": ("web/src/ds.css", "web/src/styles.css"),
+    "t2": ("web/plugins/tasks/urgent.css", "web/src/ds.css"),
+    "tcap": ("web/src/ds.css", "web/src/styles.css"),
+    "wdots": ("web/src/ds.css", "web/src/size.css"),
+    "win": ("web/src/ds.css", "web/src/styles.css"),
+    "wstep": ("web/src/ds.css", "web/src/size.css"),
+}
 
 NAMES = "white|black|red|green|blue|gray|grey|silver|orange|yellow|purple|pink|navy|teal|maroon|olive|lime|aqua|fuchsia"
 COLOUR = re.compile(r"#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?|hwb|oklch|oklab|lab|lch|color)\(|\b(?:" + NAMES + r")\b")
@@ -174,6 +216,56 @@ def raw_layers(rel):
     """z-index values above a component's own 1 to 3 (or under -1) written as a number, not a --z- layer"""
     return sum(1 for prop, value in declarations(rel) if prop == "z-index"
                and any(not -1 <= int(x) <= 3 for x in re.findall(r"-?\d+", no_tokens(value))))
+
+
+CLASS = re.compile(r"\.(-?[_a-zA-Z][\w-]*)")
+
+
+def own_classes(sel):
+    """the class a selector defines on its own: one compound, no ancestor or sibling before it, with exactly one class
+    (a tag, attributes and states may come with it: `button.row:hover`, `.grp[aria-expanded]`). A list in :is() or
+    :where() defines each of its own; what :not() and :has() name is context."""
+    s = re.sub(r"\[[^\]]*\]", "", sel).strip()
+    outside = re.sub(r"\((?:[^()]|\([^()]*\))*\)", "()", s)
+    if re.search(r"[\s>+~]", outside) or "&" in outside:
+        return set()
+    m = re.fullmatch(r"[\w*-]*:(?:is|where)\((.*)\)((?::[\w-]+(?:\([^()]*\))?)*)", s)
+    if m and not CLASS.search(re.sub(r"\(.*", "", s)):
+        return set().union(*(own_classes(x) for x in selectors(m.group(1))))
+    found = CLASS.findall(outside)
+    return set(found) if len(found) == 1 else set()
+
+
+def defines(rel):
+    """the classes a stylesheet defines on its own, at any @media or @supports depth (not inside another style rule,
+    where the rule around it is context)"""
+    out, stack, piece = set(), [], ""
+    for ch in bare(rel):
+        if ch == "{":
+            head = " ".join(piece.split())
+            if not head.startswith("@") and all(h.startswith("@") and not h.startswith("@keyframes") for h in stack):
+                for sel in selectors(head):
+                    out |= own_classes(sel)
+            stack.append(head)
+            piece = ""
+        elif ch == "}":
+            if stack:
+                stack.pop()
+            piece = ""
+        elif ch == ";":
+            piece = ""
+        else:
+            piece += ch
+    return out
+
+
+def shared_classes():
+    """{class: the stylesheets that each define it on its own}, for a class more than one does"""
+    owners = {}
+    for rel in files(".css"):
+        for c in defines(rel):
+            owners.setdefault(c, set()).add(rel)
+    return {c: owners[c] for c in owners if len(owners[c]) > 1}
 
 
 def no_tokens(value):
@@ -337,6 +429,18 @@ class DesignTokens(unittest.TestCase):
                     stale.append(f"{rel}: {measure(rel)} now, {cap} allowed")
         self.assertEqual(stale, [], "lower these counts in test/test_design.py")
 
+    def test_a_class_has_one_stylesheet(self):
+        # docs/design.md, Making a change: a new component's class names are its own (#405)
+        clash = [f".{c} is defined on its own in {', '.join(sorted(got))}" for c, got in sorted(shared_classes().items())
+                 if got - set(SHARED_CLASSES.get(c, ()))]
+        self.assertEqual(clash, [], "give the new class a name of its own, or style the other file's class in context")
+
+    def test_the_shared_classes_are_current(self):
+        got = shared_classes()
+        stale = [f".{c}: {', '.join(sorted(set(fs) - got.get(c, set())))} no longer defines it"
+                 for c, fs in SHARED_CLASSES.items() if set(fs) - got.get(c, set())]
+        self.assertEqual(stale, [], "take these out of SHARED_CLASSES in test/test_design.py")
+
     def test_the_document_names_real_tokens(self):
         # every `--token` docs/design.md names is declared in a stylesheet or set from script with setProperty
         doc = text("docs/design.md")
@@ -407,6 +511,14 @@ class Checks(unittest.TestCase):
         self.assertEqual(self.sample(".a{font-family:var(--mono,monospace)}", raw_mono), 1)  # a fallback is written out
         self.assertEqual(self.sample(".a{z-index:20}.b{z-index:1}.c{z-index:-1}.d{z-index:var(--z-layer)}", raw_layers), 1)
         self.assertEqual(self.sample(".a{z-index:var(--z-layer,20)}.b{z-index:calc(var(--z-layer) + 1)}.c{z-index:-5}", raw_layers), 2)
+
+    def test_defines(self):
+        css = (".grp{display:flex}.side .grp{x:1}.app.phone .row{x:1}button.tile:hover{x:1}.chip[aria-pressed]{x:1}"
+               ".a>.b{x:1}.c+.d{x:1}.e.f{x:1}:is(.g,.h .i):active{x:1}.j:not(.k){x:1}.l::before{x:1}"
+               "@media(max-width:600px){.m{x:1}}@keyframes n{from{x:1}}/* .o{} */.p[title=\".q{\"]{x:1}")
+        self.assertEqual(self.sample(css, defines), {"grp", "tile", "chip", "g", "j", "l", "m", "p"})
+        # nested in another rule, it is in that rule's context
+        self.assertEqual(self.sample(".a{x:1;.b{x:1}&.c{x:1}}", defines), {"a"})
 
     def test_inline(self):
         src = ("<a style={{ color: '#fff', ...(x ? { background: 'rgb(0 0 0)' } : {}) }} /> {/* style={{color:'#000'}} */}\n"
