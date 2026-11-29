@@ -17388,6 +17388,24 @@ class WorkersNeverStallWait(unittest.TestCase):
         # #584: its words from wait_words (rendered: test_prompts.ReviewerLine)
         self.assertIn("wait_line('<its name>'", __import__("pathlib").Path(settings.__file__).read_text())
 
+    def test_may_wait_is_wait_fors_own_check(self):
+        # #584, review round 1: the guard names wait-for only when the caller may run it (`_may-wait`: refusal(),
+        # the check wait-for itself makes)
+        import argparse
+        from herdr_task import cli
+        from herdr_task.base import Fail
+        argv = ["herdr-task", "_may-wait", "sd-1-review"]
+        with unittest.mock.patch.dict(os.environ, {"HC_TERMINAL_ID": "t26"}):
+            for terminal, code in (({"state": "live", "turn": 0, "parent": "t26"}, 0),   # its own child
+                                   ({"state": "live", "turn": 0, "parent": "t8"}, 1)):   # another agent's reviewer
+                self.terminal = terminal
+                with self.subTest(terminal=terminal), unittest.mock.patch.object(sys, "argv", argv):
+                    self.assertEqual(cli.main(), code)
+                    self.assertEqual(self.hw.refusal("sd-1-review") is None, code == 0)
+                    if code:   # wait-for itself refuses it the same
+                        with self.assertRaises(Fail):
+                            self.hw.cmd_wait_for(argparse.Namespace(name="sd-1-review", timeout=5))
+
     def test_any_helper_its_own_task_started_whatever_its_name_or_parent(self):
         """feedback 551e2f25ac, dmalis/shepherdr#544: wait-for refused <key>-design (not a -review/-helper name) and a
         reviewer that outlived the worker this one replaced (its parent the old worker). Both are its task's, by their
@@ -17588,9 +17606,10 @@ class WaitForSaysWhy(unittest.TestCase):
         self.assertIn(f"default {self.hw.WAIT_S}", r.stdout.replace("\n", " "))
         self.assertIn("in the foreground, and again on each exit 3 until it says done", r.stdout.replace("\n", " "))
         # #584: the Settings line takes its words from wait_words (rendered: test_prompts.ReviewerLine)
-        self.assertIn("in the foreground with {wait_line('<its name>'", open(settings.__file__).read())
-        for brief in (catch_up.review_words("herdr-task", "main", 1, True), templates.WORKER_MD):
-            self.assertRegex(brief, r"in the foreground with `[^`]*wait-for <its name> --timeout 90`")
+        self.assertIn("wait for it with {wait_line('<its name>'", open(settings.__file__).read())
+        self.assertRegex(catch_up.review_words("herdr-task", "main", 1, True),
+                         r"`[^`]*wait-for <its name> --timeout 90` in the foreground, again on each exit 3")
+        self.assertRegex(templates.WORKER_MD, r"in the foreground with `[^`]*wait-for <its name> --timeout 90`")
 
     def test_an_exit_at_its_startup_is_gone_never_done(self):
         # review round 1: an idle at turn 0 and then hc get saying it finished (exit code 7) passed for a turn that

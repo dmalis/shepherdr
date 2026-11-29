@@ -264,6 +264,11 @@ def main():
         if m:
             print(m["id"])
         return 0 if m else 1
+    if argv[:1] == ["_may-wait"] and len(argv) == 2:
+        # dmalis/shepherdr#584: whether the caller may wait on terminal argv[1] with wait-for (its own checks): exit 0
+        # when it may, 1 when not. The guard's refusals name wait-for only then.
+        from .helper_wait import refusal
+        return 1 if refusal(argv[1]) else 0
     if argv[:1] == ["_hold"] and len(argv) == 3 and argv[2] == "--long":
         # restart.sh's late handoff to an agent on its own menu: kept while the person takes their time (TASK_KEEP_MS)
         from .news import TASK_KEEP_MS, hold

@@ -927,7 +927,7 @@ def task_settings(s, t, space=None, argv=None, live=False):
             from .launch import own_path
             from .wait_words import wait_line
             # #562: 90 s fits a CLI's 2-minute command limit, so the wait is never moved to the background and read early
-            text += (f"; wait for it in the foreground with {wait_line('<its name>', own_path())} (hc wait alone can "
+            text += (f"; wait for it with {wait_line('<its name>', own_path())} (hc wait alone can "
                      "end at its startup, turn 0, or on a message to you)")
         add("Reviewer", text, {"agent": who, "model": rv.get("model"), "effort": rv.get("effort"), "command": cmd,
                               **({"speed": speed} if speed else {}),

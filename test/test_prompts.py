@@ -108,8 +108,8 @@ class CatchUpBeforeReview(Words):
     def test_a_task_in_the_folder_itself_has_nothing_to_catch_up_but_waits_the_same_way(self):
         line = self.brief({**self.task(1, "A"), "mode": "here"})
         self.assertNotIn("Catch up before you review", line)
-        self.assertIn(" in the foreground with `", line)  # #562: it fits a CLI's 2-minute command limit
-        self.assertIn(" wait-for <its name> --timeout 90`, again on each exit 3 until it says done, not a bare `hc wait`", line)
+        self.assertIn("` in the foreground, again on each exit 3", line)  # #562: it fits a CLI's 2-minute command limit
+        self.assertIn(" wait-for <its name> --timeout 90` in the foreground, again on each exit 3 until it says done, not a bare `hc wait`", line)
 
     def test_review_off_says_neither(self):
         line = self.brief(self.task(1, "A"), on=False)

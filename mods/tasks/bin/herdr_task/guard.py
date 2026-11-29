@@ -118,6 +118,14 @@ on_menu() {
   "$ht" _on-menu "$1" </dev/null >/dev/null 2>&1
 }
 
+may_wait() {
+  # 0: the caller may wait on terminal $1 with wait-for, its own reviewer or helper (herdr-task _may-wait, wait-for's
+  # own checks, dmalis/shepherdr#584). An older herdr-task, or none, says no: the refusal names no wait it can't run.
+  ht=$(command -v herdr-task 2>/dev/null) || ht=$HOME/.local/bin/herdr-task
+  [ -x "$ht" ] || return 1
+  "$ht" _may-wait "$1" </dev/null >/dev/null 2>&1
+}
+
 talk_to() {
   # The terminal `hc send|keys` types into ($1: send or keys, then its words): the first word after the command that
   # is neither an option nor an option's value (send: --if <status> and --timeout <s>, also as --if=idle; --force,
@@ -179,7 +187,7 @@ hc_check() {
         echo "That menu is the person's to answer in its terminal (Shepherdr shows them where it waits under Needs you)," >&2
         echo "never an agent's: don't send it messages or press keys in it." >&2
         # dmalis/shepherdr#584: your own reviewer or helper is waited on as the briefs say (wait_words.py)
-        if [ -n "$real" ] && "$real" get "$t" </dev/null 2>/dev/null | grep -Eq '"herdr\.role": ?"(reviewer|helper)"'; then
+        if may_wait "$t"; then
           echo "Wait for it (@WAIT_T@)." >&2
         else
           echo "Leave it until they have answered it." >&2
@@ -203,7 +211,11 @@ hc_check() {
          "$real" get "$sub" </dev/null 2>/dev/null | grep -Eq '"herdr\.role": ?"(reviewer|helper)"'; then
         echo "Shepherdr refused: \`$me keys $sub\` would press keys in your reviewer's or helper's own screen." >&2
         echo "Its trust, sign-in and start screens are the person's to answer: tell them \"Your reviewer is waiting on a" >&2
-        echo "startup screen; answer it in its terminal\", then wait for it (@WAIT_SUB@)." >&2
+        if may_wait "$sub"; then
+          echo "startup screen; answer it in its terminal\", then wait for it (@WAIT_SUB@)." >&2
+        else
+          echo "startup screen; answer it in its terminal\", then leave it to them." >&2
+        fi
         exit 77
       fi ;;
     run)

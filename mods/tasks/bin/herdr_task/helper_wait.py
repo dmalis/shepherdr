@@ -281,6 +281,21 @@ def mine(me, name, t):
     return f"{name} isn't yours (another agent started it): wait-for is for the reviewer or helper you started."
 
 
+def refusal(name):
+    """Why the caller (its HC_TERMINAL_ID) may not wait on name with wait-for, or None when it may. wait-for's own
+    check, and the guard's (`herdr-task _may-wait`, #584): it names wait-for only to a caller that may run it."""
+    me, t = os.environ.get("HC_TERMINAL_ID"), hc("get", name) if name else None
+    if me and t:
+        return mine(me, name, t)
+    if ((t or {}).get("labels") or {}).get("herdr.task"):
+        # final check: with no terminal of its own the caller has no task, so none of a task's helpers is its
+        return f"{name} is a task's reviewer or helper: wait for it from that task's own terminal."
+    if not HELPER.fullmatch(name or ""):
+        return ("wait-for is for a reviewer or helper your task started (<your task's key, lower case>-review or "
+                "-helper, or any other its task's labels say).")
+    return None
+
+
 def cmd_wait_for(args):
     timeout, start = max(1, int(args.timeout)), time.monotonic()
 
@@ -293,17 +308,9 @@ def cmd_wait_for(args):
     before = {s: signal.getsignal(getattr(signal, s)) for s in STOPS}
     stops(ended)   # from its first hc call on: a stop during the lookup says so too (#562)
     try:
-        me, t = os.environ.get("HC_TERMINAL_ID"), hc("get", args.name) if args.name else None
-        if me and t:
-            why = mine(me, args.name, t)
-            if why:
-                raise Fail(why)
-        elif ((t or {}).get("labels") or {}).get("herdr.task"):
-            # final check: with no terminal of its own the caller has no task, so none of a task's helpers is its
-            raise Fail(f"{args.name} is a task's reviewer or helper: wait for it from that task's own terminal.")
-        elif not HELPER.fullmatch(args.name or ""):
-            raise Fail("wait-for is for a reviewer or helper your task started (<your task's key, lower case>-review or "
-                       "-helper, or any other its task's labels say).")
+        why = refusal(args.name)
+        if why:
+            raise Fail(why)
         # #562: a run in the background shows this, never an empty output that reads as "it returned"
         say(f"wait-for: waiting until {args.name}'s turn ends, at most {timeout} s. This is not its answer: wait-for says "
             "why when it returns.")

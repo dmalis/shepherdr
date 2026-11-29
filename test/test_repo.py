@@ -591,9 +591,42 @@ class OneWaitEverywhere(unittest.TestCase):
     Code moved to the background, nor a bare `hc wait` on a reviewer or helper. Its words come from one place,
     wait_words.py; templates.py keeps older words only as the text its migrations look for in people's templates."""
 
-    # a plain hc wait on a reviewer or helper, as an instruction writes it (in backticks; the guard's `$me` is hc)
-    BARE = re.compile(r"`(?:hc|\$me) wait (?:<its name>|\{[^}]*\}|\$sub\b|\$t\b|\S*-review\b|\S*-helper\b)")
+    # a plain hc wait (the guard's `$me` is hc) with a terminal after it, quoted or not; its words about hc wait itself
+    # ("hc wait alone can end…", "a bare `hc wait`", "hc wait {name} failed") name none
+    WAIT_ON = re.compile(r"(?:\bhc|\$me) wait (?!-|alone\b|also\b|ends?\b|ended\b|returns?\b|can\b|on\b)(\S+)(?!\S)(?! failed)")
+    # ...on a reviewer or helper: its sentence says so, or its name does (a placeholder for it, a variable)
+    SAID = re.compile(r"review|helper", re.I)
+    NAMED = re.compile(r"review|helper|^`?<its\b|^`?\{|^`?\$(?:sub|t)\b", re.I)
     HERE = J("mods", "tasks", "bin", "herdr_task")
+    # the wait-for a line names, its target a word or a <placeholder of words>
+    WAIT_FOR = re.compile(r"wait-for (<[^>`]*>|[^`\s]+) --timeout (\d+)")
+
+    @classmethod
+    def bare_waits(cls, text):
+        """Each sentence of text that says to wait on a reviewer or helper with a plain hc wait."""
+        bad = []
+        for s in re.split(r"(?<=[.!?])\s+|\n", text):
+            if any(cls.SAID.search(s) or cls.NAMED.search(m.group(1)) for m in cls.WAIT_ON.finditer(s)):
+                bad.append(s.strip()[:200])
+        return bad
+
+    def test_the_check_sees_a_plain_wait(self):
+        # review round 1: both of these passed the first check
+        for line in ("Wait for your reviewer with `hc wait <reviewer>`.", "Wait for your reviewer with hc wait t5.",
+                     "Then wait for it (`hc wait sd-1-review --timeout 600`).", "Wait for it (\\`$me wait $sub\\`).",
+                     "Wait for it with `hc wait <its name> --timeout 90` (again on a timeout).",
+                     "f\"wait for it (`hc wait {name}`)\"", "Watch your helper: hc wait t9"):
+            with self.subTest(line):
+                self.assertTrue(self.bare_waits(line), line)
+        # words about hc wait itself, and a wait on a worker or for the person, are no such instruction
+        for line in ("Wait on your reviewer with `herdr-task wait-for <its name> --timeout 90`, not a bare `hc wait`: "
+                     "that can end while it is still starting (turn 0).",
+                     "(hc wait alone can end at its startup, turn 0, or on a message to you)",
+                     "raise Fail(f\"hc wait {name} failed: is it a terminal of yours?\")",
+                     "Workers it started are listed with their addresses: watch them with `hc wait <t>`.",
+                     "Between messages, `hc wait --children any` waits for the person or your workers."):
+            with self.subTest(line):
+                self.assertEqual(self.bare_waits(line), [], line)
 
     @classmethod
     def setUpClass(cls):
@@ -623,9 +656,9 @@ class OneWaitEverywhere(unittest.TestCase):
                 continue
             if "--timeout 600" in text:
                 bad.append(f"{os.path.relpath(p, ROOT)}: --timeout 600")
-            bad += [f"{os.path.relpath(p, ROOT)}: {m.group(0)}" for m in self.BARE.finditer(text)]
+            bad += [f"{os.path.relpath(p, ROOT)}: {s}" for s in self.bare_waits(text)]
             # one constant: herdr-task's own code says the wait only through wait_words, never a number of its own
-            if p.startswith(self.HERE) and not p.endswith("wait_words.py") and re.search(r"wait-for [^`\s]+ --timeout \d", text):
+            if p.startswith(self.HERE) and not p.endswith("wait_words.py") and self.WAIT_FOR.search(text):
                 bad.append(f"{os.path.relpath(p, ROOT)}: a wait-for --timeout of its own (use wait_words)")
         self.assertEqual(bad, [])
 
@@ -648,14 +681,22 @@ class OneWaitEverywhere(unittest.TestCase):
         }
         for what, text in live.items():
             self.assertFalse("--timeout 600" in text, what)
-            self.assertIsNone(self.BARE.search(text), what)
-            for m in re.finditer(r"wait-for (\S+) --timeout (\d+)", text):
+            self.assertEqual(self.bare_waits(text), [], what)
+            for m in self.WAIT_FOR.finditer(text):
                 self.assertEqual(m.group(2), str(ww.WAIT_S), what)
-        # the notices and refusals say when to wait again, as the briefs do
+        self.assertEqual(len(self.WAIT_FOR.findall(live["the shipped worker template"])), 1)   # <its name> seen too
+        # the notices and refusals say how and when to wait again, as the briefs do
         for what in ("the brief's catch-up", "the menu note", "the start-screen notices", "the guard's refusals"):
-            self.assertIn(f"--timeout {ww.WAIT_S}`, {ww.AGAIN}", live[what].replace("\\`", "`"), what)
-        self.assertIn(f"`{ww.wait_for('<its name>')}`", templates.WORKER_MD)
+            text = live[what].replace("\\`", "`")
+            self.assertIn(f"--timeout {ww.WAIT_S}` in the foreground, {ww.AGAIN}", text, what)
+        self.assertEqual(guard.SCRIPT.count(f"in the foreground, {ww.AGAIN}"), 2)   # both refusals
         self.assertNotIn("@WAIT", guard.SCRIPT)   # every placeholder filled
+        # the shipped template can't take a constant: it says the built-in words, made from wait_words (a template
+        # still saying older words gets these: templates.instructions)
+        self.assertIn(f"`{ww.wait_for('<its name>')}`", templates.FOREGROUND_RULE)
+        for what in ("the shipped worker template", "the built-in worker words"):
+            self.assertIn(templates.FOREGROUND_RULE, live[what], what)
+            self.assertIn("again on each timeout, exit 3, until it says done", live[what], what)
 
 
 class TerminalAndScreenInMenus(unittest.TestCase):

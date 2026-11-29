@@ -17,5 +17,5 @@ def wait_for(name, ht="herdr-task"):
 
 
 def wait_line(name, ht="herdr-task"):
-    """The wait in backticks with when to run it again, as every notice and refusal says it."""
-    return f"`{wait_for(name, ht)}`, {AGAIN}"
+    """The wait in backticks, how and when to run it again, as every brief, notice and refusal says it."""
+    return f"`{wait_for(name, ht)}` in the foreground, {AGAIN}"

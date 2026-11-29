@@ -26,7 +26,7 @@ def review_words(ht, base, rounds, worktree):
                  f"changed them, anything new) need a new round while rounds are left; once all {rounds} are used, ready "
                  f"takes your final commit unreviewed: say so in ready's --details.")
     from .wait_words import wait_line  # #584: the one wait, in the same words everywhere
-    text += (f" Wait on your reviewer in the foreground with {wait_line('<its name>', ht)}, not a bare `hc wait`: that "
+    text += (f" Wait on your reviewer with {wait_line('<its name>', ht)}, not a bare `hc wait`: that "
              "can end while it is still starting (turn 0).")
     return text
 

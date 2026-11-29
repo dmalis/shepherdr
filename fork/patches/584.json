@@ -13,7 +13,9 @@
     "mods/tasks/bin/herdr_task/helper_wait.py",
     "mods/tasks/bin/herdr_task/cli.py",
     "mods/tasks/bin/herdr_task/templates.py",
-    "docs/agents-and-terms.md"
+    "mods/tasks/bin/herdr_task/brief_check.py",
+    "docs/agents-and-terms.md",
+    "test/flow/differences/584.json"
   ],
   "tests": [
     "test/test_repo.py::OneWaitEverywhere",

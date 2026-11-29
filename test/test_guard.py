@@ -172,27 +172,36 @@ class Refuses(Stand):
     def test_584_its_refusals_name_the_one_wait(self):
         """dmalis/shepherdr#584: both refusals that say to wait name the briefs' wait on a reviewer or helper (#562:
         wait-for, 90 s, again on each exit 3), never `hc wait … --timeout 600`; a send to another agent on its menu
-        names no wait-for (it's no reviewer or helper of yours)."""
-        from herdr_task.wait_words import wait_for, AGAIN
+        names no wait-for, nor does either to a caller that may not wait on it (review round 1: another task's reviewer:
+        wait-for refused the very command the refusal named). herdr-task's `_may-wait` (wait-for's own checks) says."""
+        from herdr_task.wait_words import wait_line
         with open(os.path.join(self.fake, "hc"), "w") as f:
             f.write(FAKE + 'if [ "$1" = get ]; then case "$2" in\n'
-                    '  sd-4-review|t5) echo \'{"address":"t5","labels":{"herdr.role":"reviewer"}}\' ;;\n'
+                    '  sd-4-review|t5|other-9-review|t8) echo \'{"address":"t5","labels":{"herdr.role":"reviewer"}}\' ;;\n'
                     '  t7) echo \'{"address":"t7","labels":{"herdr.task":"x#4"}}\' ;;\n'
                     '  *) exit 1 ;;\nesac; fi\n')
+        # t5, t7 and t8 show their own menu; the caller may wait on sd-4-review and t5 only
         with open(os.path.join(self.fake, "herdr-task"), "w") as f:
-            f.write('#!/bin/sh\n[ "$1" = _on-menu ] || exit 2\ncase "$2" in t5|t7) exit 0 ;; esac\nexit 1\n')
+            f.write('#!/bin/sh\ncase "$1 $2" in\n  "_on-menu t5"|"_on-menu t7"|"_on-menu t8") exit 0 ;;\n'
+                    '  "_may-wait sd-4-review"|"_may-wait t5") exit 0 ;;\nesac\nexit 1\n')
         os.chmod(os.path.join(self.fake, "herdr-task"), 0o755)
         for line, name in (("hc keys sd-4-review enter", "sd-4-review"), ("hc send t5 hi", "t5")):
             with self.subTest(line):
                 r = self.call(line)
                 self.assertEqual(r.returncode, 77, r.stderr)
-                self.assertIn(f"(`{wait_for(name)}`, {AGAIN}).", r.stderr)
+                self.assertIn(f"({wait_line(name)}).", r.stderr)
+                self.assertIn("in the foreground, again on each exit 3 until it says done", r.stderr)
                 self.assertNotIn("--timeout 600", r.stderr)
                 self.assertNotIn("hc wait", r.stderr)
-        r = self.call("hc send t7 hi")
-        self.assertEqual(r.returncode, 77, r.stderr)
-        self.assertIn("Leave it until they have answered it.", r.stderr)
-        self.assertNotIn("wait", r.stderr.replace("where it waits", ""))
+        for line, end in (("hc send t7 hi", "Leave it until they have answered it."),
+                          ("hc send t8 hi", "Leave it until they have answered it."),
+                          ("hc keys other-9-review enter", "then leave it to them.")):
+            with self.subTest(line):
+                r = self.call(line)
+                self.assertEqual(r.returncode, 77, r.stderr)
+                self.assertIn(end, r.stderr)
+                self.assertNotIn("wait-for", r.stderr)
+                self.assertNotIn("hc wait", r.stderr)
 
     def on_menu_fake(self):
         """herdr-task's `_on-menu` stand-in: t5 shows its own menu, nothing else does; each terminal asked is logged."""
