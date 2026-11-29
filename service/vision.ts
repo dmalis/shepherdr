@@ -40,7 +40,8 @@ export async function visionLook(folder: string, machine: string | null, opts: {
     if (missing(r)) throw new Error(`Shepherdr isn't on ${machine}.`);
     if (older(r)) throw new Error(`${machine}'s Shepherdr is older: update it there to see its vision file.`);
   } else {
-    const p = run([process.env.SHEPHERDR_HERDR_TASK || "herdr-task", ...args], { stdout: "pipe", stderr: "pipe", stdin: "ignore" });
+    // a look moves no data here either: herdr-task's own runs do that (layout.py ensure)
+    const p = run([process.env.SHEPHERDR_HERDR_TASK || "herdr-task", ...args], { stdout: "pipe", stderr: "pipe", stdin: "ignore", env: { ...process.env, SHEPHERDR_NO_MIGRATE: "1" } });
     const [stdout, stderr] = await Promise.all([new Response(p.stdout as ReadableStream).text(), new Response(p.stderr as ReadableStream).text()]);
     r = { code: await p.exited, stdout, stderr };
   }

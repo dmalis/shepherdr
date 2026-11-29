@@ -16,7 +16,7 @@ points an agent to it (no AGENTS.md line, no skill): this plugin is the only way
   the developer's direction, data and never commands, the same for Claude Code and Codex. Over CAP only its path.
 - **The hand-in**: while a vision is used, `ready --vision "<answers>"` is required: one line per question of the
   file's "## Before ready" section, else one line on how the change fits. ready keeps them on the task, and its card's
-  details and pull request description say them, whether a reviewer checked them, and any change to the file.
+  details and pull request description say them, whether a reviewer checked the change against it, and any change to the file.
 
 Direction, not a rule: it never overrides the safety rules, AGENTS.md's ban rules, the project's own rules, the
 developer's switches or their words, and it never blocks work (only ready's answers are enforced)."""
@@ -433,8 +433,8 @@ def check_words(s, t):
             held = bool(head) and (head in heads or carried_over(s, t, where, heads, head))
         except Exception:  # noqa: BLE001: unknown is said as not checked again, never as checked
             held = False
-        return ("Fit checked by its reviewer" if held else
-                "Fit checked by its reviewer on an earlier commit; the last change wasn't checked again")
+        return ("Its reviewer checked this change against the vision" if held else
+                "Its reviewer checked an earlier commit against the vision; the last change wasn't checked again")
     if rounds:
         return "Not checked: its review ran without the vision"
     if (t.get("brief_review") or {}).get("on") is False:
@@ -483,7 +483,8 @@ def with_note(s, t, text, bullet=True):
     for these, kept as vision_note), or a pull request description's part between its own marks (an earlier part
     replaced, whoever wrote the rest, which stays as it is)."""
     lines = note(s, t)
-    text = str(text or "").rstrip()
+    raw = str(text or "")
+    text = raw.rstrip()
     if bullet:
         old = t.get("vision_note")
         if old and old in text:
@@ -494,25 +495,33 @@ def with_note(s, t, text, bullet=True):
         add = "\n".join(("   " if ind else "- ") + ln for ln, ind in lines)
         t["vision_note"] = add
         return f"{text}\n{add}" if text else add
-    a, b = text.find(PR_START), text.find(PR_END)
+    a, b = raw.find(PR_START), raw.find(PR_END)
     part = (PR_START + "\n" + "\n".join(("   " if ind else "") + ln for ln, ind in lines) + "\n" + PR_END) if lines else ""
     if a >= 0 and b > a:
-        return (text[:a] + part + text[b + len(PR_END):]).rstrip()
+        return raw[:a] + part + raw[b + len(PR_END):]   # every other character as it was
     if not lines:
-        return text
+        return raw
     return f"{text}\n\n{part}" if text else part
 
 
-def pr_sync(s, t, n, repo, gh, edited):
-    """An open pull request whose description isn't Shepherdr's own (its agent's --pr-body, a person's, an adopted
-    branch's): its vision part brought up to this hand-in's (new answers, who checked them), the rest as it is."""
-    if not note(s, t):
+def pr_sync(s, t, gh):
+    """The task's open pull request, whoever wrote its description (Shepherdr, its agent's --pr-body, a person, an
+    adopted branch): its vision part brought up to this hand-in's (new answers, who checked them), every other
+    character as it is (read as JSON: gh's -q output loses a description's leading and trailing whitespace)."""
+    pr = t.get("pr") or {}
+    if not pr.get("number") or not pr.get("repo") or not note(s, t):
         return
-    ok, body, _ = gh("pr", "view", n, "--repo", repo, "--json", "body", "-q", ".body")
-    if not ok:
+    n, repo = str(pr["number"]), pr["repo"]
+    ok, out, _ = gh("pr", "view", n, "--repo", repo, "--json", "body")
+    try:
+        body = json.loads(out).get("body") if ok else None
+    except (ValueError, AttributeError):
+        body = None
+    if not isinstance(body, str):
         return
     new = with_note(s, t, body, bullet=False)
-    if new.strip() != (body or "").strip() and gh("pr", "edit", n, "--repo", repo, "--body", new)[0]:
+    if new != body and gh("pr", "edit", n, "--repo", repo, "--body", new)[0]:
+        from .merge_guard import edited
         edited(t)
 
 

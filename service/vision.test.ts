@@ -35,7 +35,9 @@ test("herdr-task's answer: only what the page shows, the change time in ms, text
 });
 
 const seen: string[][] = [];
-const local = (out: string, err = "") => ((argv: string[]) => {
+const envs: Record<string, string | undefined>[] = [];
+const local = (out: string, err = "") => ((argv: string[], o: { env?: Record<string, string | undefined> }) => {
+  envs.push(o.env ?? {});
   seen.push(argv);
   return { stdout: new Response(out).body, stderr: new Response(err).body, exited: Promise.resolve(0) };
 }) as any;
@@ -44,12 +46,15 @@ const remote = (code: number, stdout: string, stderr = "") => async (machine: st
   return { code, stdout, stderr };
 };
 
-test("here: herdr-task itself; a task's kept copy by its id", async () => {
+test("here: herdr-task itself, moving no data; a task's kept copy by its id", async () => {
   seen.length = 0;
+  envs.length = 0;
   expect(await visionLook("/r", null, { text: true }, null, local('{"state":"missing","path":"VISION.md"}'))).toEqual({ state: "missing", path: "VISION.md" });
   expect(seen[0]).toEqual(["herdr-task", "vision", "--folder", "/r", "--json", "--text"]);
   await visionLook("/r", null, { task: "SD-1", text: true }, null, local('{"state":"used","path":"VISION.md"}'));
   expect(seen[1]).toEqual(["herdr-task", "vision", "SD-1", "--folder", "/r", "--json"]);
+  // a look moves no data (herdr-task's start-up move off), here as on another machine
+  expect(envs.map((e) => e.SHEPHERDR_NO_MIGRATE)).toEqual(["1", "1"]);
 });
 
 test("another machine: read only through herdr-core's exec by herdr-task's path, never --on, never an install", async () => {

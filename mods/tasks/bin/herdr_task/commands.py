@@ -929,8 +929,9 @@ def cmd_ready(args):
             if review_decide.with_note(t.get("details"), t) != t.get("details"):
                 t["details"] = review_decide.with_note(t.get("details"), t)
             vision.keep_answers(t, getattr(args, "vision", None))  # dmalis/shepherdr#581: its answers, who checked them
-            if vision.with_note(s, t, t.get("details")) != (t.get("details") or ""):
-                t["details"] = vision.with_note(s, t, t.get("details"))
+            seen = vision.with_note(s, t, t.get("details"))   # once: it swaps an earlier hand-in's lines for these
+            if seen != (t.get("details") or ""):
+                t["details"] = seen
             # Its proof artifact (--proof <id>, else its newest one titled "... · Proof"), linked from
             # the person's Accept card.
             proof = find_proof(s, t, getattr(args, "proof", None))

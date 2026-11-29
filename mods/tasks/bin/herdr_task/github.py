@@ -474,6 +474,14 @@ def described(s, task, body, want):
 
 
 def pr_describe(s, task, summary=None):
+    """Its description as below, then its vision part brought up to this hand-in's, whoever wrote the rest
+    (dmalis/shepherdr#581: vision.pr_sync, after every way the description is or isn't updated)."""
+    _describe(s, task, summary)
+    from . import vision
+    vision.pr_sync(s, task, gh)
+
+
+def _describe(s, task, summary=None):
     """#1004: an open pull request whose description Herdr wrote (pr_body()) gets the one this ready says (its summary,
     details and proof), only its own part (#1208); one written by a person or an agent, or another branch's it continues
     (#828), is left as it is. #1087: a title or description its agent gave (ready --pr-title/--pr-body) replaces the
@@ -506,8 +514,6 @@ def pr_describe(s, task, summary=None):
             unsaid("GitHub refused the edit", err)
         return
     if (pr.get("branch") or task.get("pr_body")) and not held:
-        from . import vision   # dmalis/shepherdr#581: its vision part, kept up to this hand-in's
-        vision.pr_sync(s, task, n, repo, gh, edited)
         return
     ok, body, err = gh("pr", "view", n, "--repo", repo, "--json", "body", "-q", ".body")
     if not ok:
@@ -576,8 +582,14 @@ def pr_body(s, task, summary=None, repo=None):
     if summary and summary.strip():
         lines += ["## Summary", "", summary.strip()]
     details = review_decide.with_note(with_note(task.get("details"), task), task)
+    from . import vision   # dmalis/shepherdr#581: its vision lines as their own marked part, not the card's bullets
+    if task.get("vision_note") and details:
+        details = details.replace(task["vision_note"], "").rstrip()
+    part = vision.with_note(s, task, "", bullet=False)
     if (details or "").strip():
         lines += ["", "## Details", "", details.strip()]
+    if part:
+        lines += ["", part]
     proof = (task.get("proof") or {}).get("title")
     if proof:
         proof = re.sub(rf"^{re.escape(s.ref(task))}\b[:\s-]*", "", proof, flags=re.I) or proof

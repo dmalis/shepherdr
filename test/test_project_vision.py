@@ -417,42 +417,70 @@ class Ready(Base):
         self.assertIn("Vision (VISION.md), Before ready:\n   1. Serves the calm promise.", body)
         self.assertEqual(body.count("Before ready:"), 1)
 
-    def test_a_later_hand_in_s_answers_replace_the_earlier_ones_on_the_card_and_the_pull_request(self):
+    def test_a_second_ready_with_only_new_answers_swaps_them_on_the_card(self):
         self.put(self.wt, "VISION.md", TEXT)
         self.launch.brief(self.store, self.task, None, "sp1", ["claude"])
-        self.task["vision_answers"] = ["Old one.", "Old two."]
-        card = vision.with_note(self.store, self.task, "- did it")
-        self.task["vision_answers"] = ["New one.", "New two."]
-        card = vision.with_note(self.store, self.task, card)
-        self.assertIn("1. New one.", card)
-        self.assertNotIn("Old one.", card)
-        self.assertEqual(card.count("Before ready:"), 1)
-        self.assertTrue(card.startswith("- did it\n"))
-        # a description its agent or a person wrote: only the vision part between its marks changes
+        self.task["state"] = "running"
+        self.commit(self.wt, "work", "a.txt")
+        self.ready("Old one.\nOld two.")
+        args = argparse.Namespace(id="SHEP-1", json=True, folder=None, summary=None, details=None, proof=None, pr=None,
+                                  agents_md=None, nothing=False, told=None, pr_title=None, pr_body=None, draft=False,
+                                  issue=None, vision="New one.\nNew two.")
+        self.commands.cmd_ready(args)
+        d = self.task["details"]
+        self.assertTrue(d.startswith("- did it\n"))
+        self.assertIn("1. New one.", d)
+        self.assertNotIn("Old one.", d)
+        self.assertEqual(d.count("Before ready:"), 1)
+
+    def gh(self, body):
+        """A pull request on a fake GitHub: (its description now, the calls)."""
         from herdr_task import github
-        self.task.update(pr={"number": 7, "repo": "o/r", "branch": "theirs"}, vision_answers=["Old one.", "Old two."])
-        there = {"body": "Theirs, kept.\n\n" + vision.with_note(self.store, self.task, "", bullet=False) + "\n\nAfter, kept."}
-        self.task["vision_answers"] = ["New one.", "New two."]
-        calls = []
+        there, calls = {"body": body}, []
 
         def gh(*a):
             calls.append(a)
             if a[:2] == ("pr", "view"):
-                return True, there["body"], ""
+                # gh's -q output is trimmed (github.gh strips it); --json alone is the description's JSON
+                return True, (there["body"].strip() if "-q" in a else json.dumps({"body": there["body"]})), ""
             there["body"] = a[a.index("--body") + 1]
             return True, "", ""
         self.patch(github, "gh", gh)
+        return there, calls
+
+    def test_any_open_pull_request_gets_this_hand_in_s_answers_its_other_text_as_it_was(self):
+        from herdr_task import github
+        self.put(self.wt, "VISION.md", TEXT)
+        self.launch.brief(self.store, self.task, None, "sp1", ["claude"])
+        # adopted from its own branch, written by a person (no branch, no --pr-body): a leading indented block kept
+        self.task.update(pr={"number": 7, "repo": "o/r"}, vision_answers=["Old one.", "Old two."])
+        theirs = "    an indented code block first\n\nTheirs, kept.\n"
+        there, calls = self.gh(theirs)
+        github.pr_describe(self.store, self.task, "Done")
+        self.assertTrue(there["body"].startswith(theirs.rstrip() + "\n\n<!-- shepherdr:vision -->"))
+        self.assertIn("1. Old one.", there["body"])
+        self.task["vision_answers"] = ["New one.", "New two."]
+        there["body"] += "\n\nAfter, kept.\n"
         github.pr_describe(self.store, self.task, "Done")
         body = there["body"]
-        self.assertTrue(body.startswith("Theirs, kept.\n\n<!-- shepherdr:vision -->"))
-        self.assertTrue(body.endswith("<!-- /shepherdr:vision -->\n\nAfter, kept."))
+        self.assertTrue(body.startswith("    an indented code block first\n"))
+        self.assertTrue(body.endswith("<!-- /shepherdr:vision -->\n\nAfter, kept.\n"))
         self.assertIn("1. New one.", body)
         self.assertNotIn("Old one.", body)
-        self.assertEqual([c[:2] for c in calls], [("pr", "view"), ("pr", "edit")])
         # nothing new to say: no edit
         calls.clear()
         github.pr_describe(self.store, self.task, "Done")
-        self.assertEqual([c[:2] for c in calls], [("pr", "view")])
+        self.assertFalse([c for c in calls if c[:2] == ("pr", "edit")])
+        # Shepherdr's own description: its vision part once, inside its own part, the card's bullets left out
+        self.task["details"] = vision.with_note(self.store, self.task, "- did it")
+        there, calls = self.gh(github.pr_body(self.store, self.task, "Done"))
+        self.task["vision_answers"] = ["Newer one.", "Newer two."]
+        self.task["details"] = vision.with_note(self.store, self.task, self.task["details"])
+        github.pr_describe(self.store, self.task, "Done")
+        body = there["body"]
+        self.assertEqual(body.count("Before ready:"), 1)
+        self.assertIn("1. Newer one.", body)
+        self.assertLess(body.index("<!-- /shepherdr:vision -->"), body.index(github.MARK_END))
 
     def test_review_off_and_a_changed_file_are_said(self):
         self.put(self.wt, "VISION.md", PLAIN)
@@ -475,11 +503,11 @@ class Ready(Base):
         head = self.commit(self.wt, "work", "a.txt")
         self.task.update(started=1, review_launches=[{"id": "rv-1", "vision": True}],
                          reviews=[{"launch": "rv-1", "result": "changes", "head": head, "at": 5}])
-        self.assertEqual(vision.check_words(self.store, self.task), "Fit checked by its reviewer")
+        self.assertEqual(vision.check_words(self.store, self.task), "Its reviewer checked this change against the vision")
         # the fix after its last round: never said to be checked
         self.commit(self.wt, "the fix", "b.txt")
         self.assertEqual(vision.check_words(self.store, self.task),
-                         "Fit checked by its reviewer on an earlier commit; the last change wasn't checked again")
+                         "Its reviewer checked an earlier commit against the vision; the last change wasn't checked again")
         # a round the worker recorded itself: Shepherdr gave it no vision
         self.task["reviews"] = [{"result": "report", "head": head, "at": 5}]
         self.assertEqual(vision.check_words(self.store, self.task), "Not checked: its review ran without the vision")
