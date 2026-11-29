@@ -13712,7 +13712,7 @@ class ParallelCollisions(unittest.TestCase):
         sent = []
         import herdr_task.news as news
         import herdr_task.heads_up as hu
-        self.patch(news, "send_or_hold", lambda address, text, how="send": (sent.append((address, text)), "sent")[1])
+        self.patch(news, "news_send", lambda address, text, check=True: (sent.append((address, text)), True)[1])
         self.patch(hu, "resting", lambda s, t: {"address": f"t{t['id']}"})  # its turn over: told now (#533)
         report = {}
         for t in (b, c):
@@ -13741,7 +13741,7 @@ class ParallelCollisions(unittest.TestCase):
         a, b = self.task(1, "A"), self.task(2, "B")
         self.merge_first(a)
         sent, rests = [], []
-        self.patch(news, "send_or_hold", lambda address, text, how="send": (sent.append((address, text)), "sent")[1])
+        self.patch(news, "news_send", lambda address, text, check=True: (sent.append((address, text)), True)[1])
         self.patch(hu, "resting", lambda s, t: {"address": f"t{t['id']}"} if rests and rests[-1] else None)
         return b, sent, rests
 
@@ -13815,13 +13815,48 @@ class ParallelCollisions(unittest.TestCase):
         self.assertEqual(sent, [])
         self.assertNotIn("heads_up", b)
         # said ready meanwhile: ready and its pull request's news say the rest
-        rests.pop()
-        b2 = b
-        b2["heads_up"], b2["state"] = 1, "ready"
-        rests.append(True)
-        self.tick.heads_up(self.store, b2, report)
+        b["heads_up"], b["state"] = {"at": 1}, "ready"
+        self.tick.heads_up(self.store, b, report)
         self.assertEqual(sent, [])
-        self.assertNotIn("heads_up", b2)
+        self.assertNotIn("heads_up", b)
+
+    def test_a_kept_heads_up_names_the_base_as_fetched_when_it_goes_and_never_waits_in_the_held_queue(self):
+        # review of #533: a move with no marker of its own here (merged elsewhere) before its turn ends is still named,
+        # and a notice that can't go yet (the person writes to its agent) stays on the task, replaced, never queued
+        import herdr_task.news as news
+        b, sent, rests = self.heads_up_world()
+        report = {}
+        b["base_moved"] = 1
+        self.tick.heads_up(self.store, b, report)
+        newest = self.move_main("Merged from another machine (#530)")
+        busy = []
+        self.patch(news, "news_send", lambda address, text, check=True: bool(busy) and (sent.append((address, text)), True)[1])
+        self.patch(news, "hold", lambda *a, **k: self.fail("a heads-up never waits in the held queue"))
+        rests.append(True)
+        self.tick.heads_up(self.store, b, report)  # the person is writing to it: not now
+        self.assertEqual(sent, [])
+        self.assertTrue(b.get("heads_up"))
+        newer = self.move_main("Yet another (#531)")
+        b["heads_up"]["fetched"] = 0  # a minute later
+        busy.append(True)
+        self.tick.heads_up(self.store, b, report)
+        self.assertEqual(len(sent), 1)
+        self.assertNotIn(newest, sent[0][1])
+        self.assertIn(f"main moved on to {newer} Yet another (#531)", sent[0][1])
+
+    def test_a_collision_told_before_533_is_not_told_again(self):
+        # its mark from before (the base's newest commit, then the files): the same files are the same collision
+        b, sent, rests = self.heads_up_world()
+        b["collides"] = "0123456789abcdef0123456789abcdef01234567:app.txt"
+        b["base_moved"], report = 1, {}
+        rests.append(True)
+        self.tick.heads_up(self.store, b, report)
+        self.assertEqual(sent, [])
+        self.assertNotIn("heads_up", b)
+        b["collides"] = "0123456789abcdef0123456789abcdef01234567:other.txt"  # another collision: told
+        b["base_moved"] = 1
+        self.tick.heads_up(self.store, b, report)
+        self.assertEqual(len(sent), 1)
 
     def test_the_brief_and_the_assistant_say_so(self):
         t = self.task(1, "A")
