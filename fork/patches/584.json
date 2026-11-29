@@ -1,0 +1,31 @@
+{
+  "issue": 584,
+  "name": "One wait length everywhere",
+  "files": [
+    "mods/tasks/bin/herdr_task/wait_words.py",
+    "templates/worker.md",
+    "mods/tasks/bin/herdr_task/guard.py",
+    "mods/tasks/bin/herdr_task/agent_menu.py",
+    "mods/tasks/bin/herdr_task/catch_up.py",
+    "mods/tasks/bin/herdr_task/reviewer_start.py",
+    "mods/tasks/bin/herdr_task/review_records.py",
+    "mods/tasks/bin/herdr_task/review_design.py",
+    "mods/tasks/bin/herdr_task/settings.py",
+    "mods/tasks/bin/herdr_task/helper_wait.py",
+    "mods/tasks/bin/herdr_task/cli.py",
+    "mods/tasks/bin/herdr_task/templates.py",
+    "mods/tasks/bin/herdr_task/brief_check.py",
+    "docs/agents-and-terms.md",
+    "test/flow/differences/584.json"
+  ],
+  "tests": [
+    "test/test_repo.py::OneWaitEverywhere",
+    "test/test_guard.py::Refuses",
+    "test/test_herdr_task.py::WaitForSaysWhy",
+    "test/test_herdr_task.py::WorkersNeverStallWait",
+    "test/test_herdr_task.py::ReviewAsAHelperAgent",
+    "test/test_prompts.py::OneRepliesRule",
+    "test/test_prompts.py::PlannedDescriptionToTheReviewer",
+    "test/test_install.py::OneWaitInstalled"
+  ]
+}

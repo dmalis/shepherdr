@@ -264,6 +264,11 @@ def main():
         if m:
             print(m["id"])
         return 0 if m else 1
+    if argv[:1] == ["_may-wait"] and len(argv) == 2:
+        # dmalis/shepherdr#584: whether the caller may wait on terminal argv[1] with wait-for (its own checks): exit 0
+        # when it may, 1 when not. The guard's refusals name wait-for only then.
+        from .helper_wait import refusal
+        return 1 if refusal(argv[1]) else 0
     if argv[:1] == ["_hold"] and len(argv) == 3 and argv[2] == "--long":
         # restart.sh's late handoff to an agent on its own menu: kept while the person takes their time (TASK_KEEP_MS)
         from .news import TASK_KEEP_MS, hold
@@ -457,8 +462,9 @@ def main():
             id=False)
     c.add_argument("name", help="its reviewer or helper's terminal name (<your task's key, lower case>-review), or any "
                                 "reviewer or helper your task started")
-    c.add_argument("--timeout", type=int, default=90, help="seconds to wait at most (default 90, helper_wait.WAIT_S: it fits a "
-                                                          "CLI's 2-minute command limit; run it again on exit 3)")
+    from .wait_words import WAIT_S  # #584: the one wait, in the same words everywhere
+    c.add_argument("--timeout", type=int, default=WAIT_S, help=f"seconds to wait at most (default {WAIT_S}: it fits a "
+                                                              "CLI's 2-minute command limit; run it again on exit 3)")
     # dmalis/shepherdr#562: it never returns in silence; helper_wait.WHY holds these codes
     c.formatter_class = argparse.RawDescriptionHelpFormatter
     c.epilog = ("It prints hc's last answer as JSON (its \"why\" says why), and on stderr a line as it starts and one plain\n"

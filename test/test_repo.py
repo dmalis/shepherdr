@@ -585,6 +585,193 @@ class TestsOnAThrowawayHome(unittest.TestCase):
         subprocess.run(["true"], check=True)
 
 
+class OneWaitEverywhere(unittest.TestCase):
+    """dmalis/shepherdr#584: every live line a worker or the Assistant reads names the one wait on a reviewer or helper
+    the briefs name (#562: `herdr-task wait-for <it> --timeout 90`, again on each exit 3), never the 600 s one Claude
+    Code moved to the background. Its words come from one place, wait_words.py; templates.py keeps older words only as
+    the text its migrations look for in people's templates.
+
+    The rule takes no reading of sentences: every hc wait command in the templates and in the strings herdr-task builds
+    stands inside one of the exact instructions in ALLOWED below, each found once and with its reason, and none of them
+    is a wait on a reviewer or helper (that wait is wait-for, whatever --timeout an hc wait carries); every wait length
+    written there is WAIT_S."""
+
+    HERE = J("mods", "tasks", "bin", "herdr_task")
+    # an hc wait command (the guard's `$me` is hc): up to its closing backtick or quote, a bracket or the line's end
+    HC_WAIT = re.compile(r"(?:\bhc|\$me) wait\b[^`'\"\n)]*")
+    # a wait length: a wait-for or hc wait command's --timeout
+    LENGTH = re.compile(r"(?:wait-for|\bhc wait|\$me wait)\b[^`'\"\n)]*?--timeout[ =](\d+)")
+    # Every hc wait there is, pinned to the exact instruction it stands in (a module's f-string values as {}):
+    # (where, that instruction) -> why it is no wait on a reviewer or helper. An hc wait outside them fails, as does
+    # an instruction found twice or not at all.
+    WHY_NOT_HC_WAIT = "`hc wait` alone can end at its startup or on a message to you"
+    ALLOWED = {
+        ("templates/assistant.md", "Between messages, `hc wait --children any` waits for the person or your workers."):
+            "the Assistant waiting for the person or its workers",
+        ("templates/assistant.md",
+         "Workers it started are listed with their addresses: watch them with `hc wait <t>`."):
+            "the Assistant watching the workers it started",
+        ("templates/worker.md", WHY_NOT_HC_WAIT): "the worker's wait sentence: why wait-for is the wait",
+        ("templates.WORKER_MD", WHY_NOT_HC_WAIT): "the built-in words of templates/worker.md: the same sentence",
+        ("herdr_task/wait_words.py", WHY_NOT_HC_WAIT): "worker_rule(), that same sentence",
+        ("herdr_task/catch_up.py", "Wait on your reviewer with {}, not a bare `hc wait`: that can end while it is still"
+                                   " starting"): "the brief's review line: why wait-for is the wait",
+        ("herdr_task/settings.py", "wait for it with {} (hc wait alone can end at its startup, turn 0, or on a "
+                                   "message to you)"): "the Settings block's Reviewer line: why wait-for is the wait",
+        ("herdr_task/cli.py", "until it really stops (hc wait, again through its startup)"):
+            "wait-for's --help: how it differs from hc wait",
+        ("herdr_task/helper_wait.py", "hc wait {} failed: is it a terminal of yours? (hc ls shows them)"):
+            "wait-for's own error when its hc wait fails",
+    }
+
+    @classmethod
+    def setUpClass(cls):
+        import sys
+        sys.path.insert(0, J("mods", "tasks", "bin"))
+        from herdr_task import wait_words
+        cls.ww = wait_words
+
+    @staticmethod
+    def read(path):
+        with open(path, encoding="utf-8") as f:
+            return f.read()
+
+    @staticmethod
+    def strings(src):
+        """Each string a module can emit: its string constants and f-strings (a value as {}), docstrings left out."""
+        import ast
+        tree = ast.parse(src)
+        docs, parts = set(), set()
+        for n in ast.walk(tree):
+            if isinstance(n, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and n.body:
+                first = n.body[0]
+                if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant):
+                    docs.add(id(first.value))
+            if isinstance(n, ast.JoinedStr):
+                parts.update(id(v) for v in n.values)
+        for n in ast.walk(tree):
+            if isinstance(n, ast.JoinedStr):
+                yield "".join(v.value if isinstance(v, ast.Constant) else "{}" for v in n.values)
+            elif isinstance(n, ast.Constant) and isinstance(n.value, str) and id(n) not in docs | parts:
+                yield n.value
+
+    def texts(self):
+        """(where, text): the shipped templates, the strings of every herdr-task module but templates.py (its older
+        words are migration text), and the words templates.py builds."""
+        import glob
+        from herdr_task import templates
+        for p in sorted(glob.glob(J("templates", "*.md"))):
+            yield f"templates/{os.path.basename(p)}", self.read(p)
+        for p in sorted(glob.glob(os.path.join(self.HERE, "*.py"))):
+            if os.path.basename(p) != "templates.py":
+                for s in self.strings(self.read(p)):
+                    yield f"herdr_task/{os.path.basename(p)}", s
+        yield "templates.WORKER_MD", templates.WORKER_MD
+        yield "templates.REVIEWER_MD", templates.REVIEWER_MD
+
+    def unallowed(self, texts):
+        """The hc waits in texts outside every ALLOWED instruction of their place, and the ALLOWED instructions not
+        found exactly once: both empty when the rule holds."""
+        import collections
+        extra, found = [], collections.Counter()
+        for where, text in texts:
+            spans = []
+            for key in self.ALLOWED:
+                if key[0] == where:
+                    for o in re.finditer(re.escape(key[1]), text):
+                        spans.append((o.start(), o.end()))
+                        found[key] += 1
+            for m in self.HC_WAIT.finditer(text):
+                cmd = m.group(0).rstrip()
+                if not any(s <= m.start() and m.start() + len(cmd) <= e for s, e in spans):
+                    extra.append(f"{where}: {cmd}")
+        return sorted(extra), sorted(f"{k[0]}: {k[1]} ({found[k]}×)" for k in self.ALLOWED if found[k] != 1)
+
+    def test_every_hc_wait_is_allowed(self):
+        extra, gone = self.unallowed(self.texts())
+        self.assertEqual(extra, [])
+        self.assertEqual(gone, [])
+
+    def test_every_wait_length_is_wait_s(self):
+        bad = [f"{where}: --timeout {n}" for where, text in self.texts() for n in self.LENGTH.findall(text)
+               if n != str(self.ww.WAIT_S)]
+        self.assertEqual(bad, [])
+        # one constant: herdr-task's own code says the wait only through wait_words, never a number of its own
+        own = [where for where, text in self.texts()
+               if where.startswith("herdr_task/") and where != "herdr_task/wait_words.py" and self.LENGTH.search(text)]
+        self.assertEqual(own, [])
+        # and nothing shipped says the 600 s wait (templates.py: its migrations' text)
+        old = []
+        for p in text_files():
+            if p != os.path.join(self.HERE, "templates.py"):
+                try:
+                    if "--timeout 600" in self.read(p):
+                        old.append(os.path.relpath(p, ROOT))
+                except (UnicodeDecodeError, OSError):
+                    pass
+        self.assertEqual(old, [])
+
+    def test_the_rule_sees_a_wrong_wait(self):
+        # a wait on a reviewer added to a template or to herdr-task's words fails, whatever its timeout, and so does an
+        # allowed command in another instruction (review rounds 2 and 3: the last two, in the Assistant's template)
+        texts = list(self.texts())
+        self.assertEqual(self.unallowed(texts), ([], []))
+        for line in ("Wait for your reviewer with `hc wait t5` on the machine where it started.",
+                     "Wait for your reviewer:\n```sh\nhc wait t5\n```", "Then `hc wait --timeout 600 sd-1-review`.",
+                     "Wait with 'hc wait t5' also on remote machines.", "Wait (`$me wait $sub`).",
+                     "Wait for your reviewer with hc wait --timeout 90 t5.",
+                     "Wait for your reviewer with `hc wait <t>`."):
+            for where in ("templates/assistant.md", "herdr_task/catch_up.py"):   # ALLOWED has an hc wait in both
+                with self.subTest(line, where=where):
+                    want = [f"{where}: {self.HC_WAIT.search(line).group(0).rstrip()}"]
+                    self.assertEqual(self.unallowed(texts + [(where, line)]), (want, []))
+        # an allowed instruction said twice fails too
+        twice = [(w, t + "\n" + t if w == "templates/assistant.md" else t) for w, t in texts]
+        self.assertEqual(len(self.unallowed(twice)[1]), 2)
+        self.assertEqual(self.LENGTH.findall("`herdr-task wait-for t5 --timeout 600`"), ["600"])
+
+    def test_every_live_wait_is_the_one_wait(self):
+        from herdr_task import agent_menu, catch_up, guard, reviewer_start, templates
+        ww = self.ww
+        self.assertEqual(ww.wait_for("x-review"), f"herdr-task wait-for x-review --timeout {ww.WAIT_S}")
+        menu = {"cli": "Codex", "what": "its rate-limit menu"}
+        k = {"name": "sd-1-review", "address": "t1", "labels": {"herdr.agent": "codex"}}
+        live = {
+            "the shipped worker template": self.read(J("templates", "worker.md")),
+            "the built-in worker words": templates.WORKER_MD,
+            "the guard's refusals": guard.SCRIPT,
+            "the brief's catch-up": catch_up.review_words("herdr-task", "main", 1, True),
+            "the menu note": agent_menu.note("sd-1-review", menu, findings=False),
+            "the start-screen notices": " ".join([reviewer_start.message(k, "startup", "Trust?"),
+                                                  reviewer_start.message(k, "screen", ""), reviewer_start.moved_on("sd-1-review")]),
+        }
+        for what, text in live.items():
+            self.assertNotIn("--timeout 600", text, what)
+            self.assertEqual([n for n in self.LENGTH.findall(text) if n != str(ww.WAIT_S)], [], what)
+        # the notices and refusals say how and when to wait again, as the briefs do
+        for what in ("the brief's catch-up", "the menu note", "the start-screen notices", "the guard's refusals"):
+            self.assertIn(f"--timeout {ww.WAIT_S}` in the foreground, {ww.AGAIN}", live[what].replace("\\`", "`"), what)
+        self.assertEqual(guard.SCRIPT.count(f"in the foreground, {ww.AGAIN}"), 2)   # both refusals
+        self.assertNotIn("@WAIT", guard.SCRIPT)   # every placeholder filled
+        # the shipped template says the wait as plain text, the installer copies it as it is: it is wait_words' own
+        # sentence (a new WAIT_S fails here until templates/worker.md says it too), as the built-in words are
+        for what in ("the shipped worker template", "the built-in worker words"):
+            self.assertIn(ww.worker_rule(), live[what], what)
+            self.assertNotIn(templates.ONE_OLD, live[what], what)
+            self.assertEqual(self.LENGTH.findall(live[what]), [str(ww.WAIT_S)], what)
+
+    def test_a_task_start_leaves_the_shipped_template(self):
+        # what the installer copies stays byte for byte as it is when a worker starts: nothing rewrites it
+        import shutil
+        import tempfile
+        from unittest import mock
+        from herdr_task import templates
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(templates, "TEMPLATES", d):
+            shutil.copy(J("templates", "worker.md"), os.path.join(d, "worker.md"))
+            templates.instructions("worker")
+            self.assertEqual(self.read(os.path.join(d, "worker.md")), self.read(J("templates", "worker.md")))
+
+
 class TerminalAndScreenInMenus(unittest.TestCase):
     """Terminal and Screen are rows of the space's name menu and the task's ⋯ menu, never header buttons."""
 

@@ -19,6 +19,7 @@ import os
 import shlex
 
 from .base import Fail, git
+from .wait_words import wait_line  # #584: the one wait, in the same words everywhere
 
 DESIGN_MAX = 60000   # characters of a design its reviewer is given
 ROUNDS = 3           # design rounds a task may have
@@ -126,7 +127,7 @@ def cmd(args):
                 out.update(recorded=True, verdict=rec.get("verdict"))
             elif why == "waiting":
                 text = (f"{s.name(t)}: your design reviewer {name} hasn't finished its answer yet. Wait for it with "
-                        f"`{ht} wait-for {name} --timeout 90`, then run {again} again. If it waits on a start screen "
+                        f"{wait_line(name, ht)}, then run {again} again. If it waits on a start screen "
                         "(trust, hooks, imports or sign-in), that screen is the person's to answer: tell them, and never "
                         "press keys in it yourself.")
                 out.update(waiting=name)
@@ -172,8 +173,8 @@ def cmd(args):
                 if go_ahead:
                     row["go_ahead"] = go_ahead[:2000]   # the person's words it was started again on
                 text = (f"{s.name(t)}: started your design reviewer {row['name']} on {args.design} (a design round: it "
-                        f"uses none of your review rounds; not recorded yet). Wait for it with `{ht} wait-for {row['name']} "
-                        f"--timeout 90`, then run {again} again: Herdr records its own findings and verdict.")
+                        f"uses none of your review rounds; not recorded yet). Wait for it with {wait_line(row['name'], ht)}, "
+                        f"then run {again} again: Herdr records its own findings and verdict.")
                 out.update(started=row["name"], launch=row["id"], head=head)
         v = c.view(s, t)
     c.say(args, {**v, **out}, text)

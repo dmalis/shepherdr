@@ -5,6 +5,7 @@ import re
 
 from .reply_note import WHEN
 from .settings import OLD_INSTRUCTIONS, TEMPLATES
+from .wait_words import worker_rule  # #584: the one wait, in the same words everywhere
 
 
 WORKER_MD_BEFORE_NEWS = """You work on one Herdr task. Stay within the task's scope and folder.
@@ -275,7 +276,13 @@ FOREGROUND_OLD = WAIT_RULE
 FOREGROUND_RULE = ("Wait for it in the foreground with `herdr-task wait-for <its name> --timeout 90` (it fits a CLI's "
                    "2-minute command limit, so it is never moved to the background; `hc wait` alone can end at its "
                    "startup or on a message to you; again on each timeout, exit 3, until it says done")
-WORKER_MD = WORKER_MD_BEFORE_FOREGROUND.replace(FOREGROUND_OLD, FOREGROUND_RULE)
+WORKER_MD_BEFORE_ONE = WORKER_MD_BEFORE_FOREGROUND.replace(FOREGROUND_OLD, FOREGROUND_RULE)
+# dmalis/shepherdr#584: the wait sentence made from wait_words (wait_line: the command, in the foreground, again on
+# each exit 3), as every notice and refusal says it; templates/worker.md says the same (ONE_RULE). Nothing here
+# rewrites a template at a task's start for it: an untouched installed one is updated by the installer's hash check.
+ONE_OLD = FOREGROUND_RULE + ", or when it returns"   # #562's sentence, which the built-in words had
+ONE_RULE = worker_rule()
+WORKER_MD = WORKER_MD_BEFORE_ONE.replace(ONE_OLD, ONE_RULE)
 
 REVIEWER_MD_BEFORE_SUBAGENT = """You review one Herdr task's work before it can merge. Read only: never edit files, commit or push.
 - Read the task, then the diff of its branch against its base, and run the project's checks.

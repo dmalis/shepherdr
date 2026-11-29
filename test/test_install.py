@@ -1254,6 +1254,90 @@ class Install(unittest.TestCase):
         self.assertIn("ctrl-shift-o opens Shepherdr", out)
 
 
+class OneWaitInstalled(unittest.TestCase):
+    """dmalis/shepherdr#584: the shipped worker template says the one wait (herdr_task/wait_words.py). An install
+    copies it; an update replaces an untouched default and keeps one the person changed (Shepherdr's beside it as
+    .new); a worker's start rewrites none of them."""
+
+    def setUp(self):
+        self.root = tempfile.mkdtemp(prefix="shepherdr-test-")
+        self.tpl = os.path.join(self.root, ".config/herdr-core/templates/worker.md")
+        sys.path.insert(0, os.path.join(ROOT, "mods", "tasks", "bin"))
+        from herdr_task import templates, wait_words
+        self.templates, self.ww = templates, wait_words
+
+    def tearDown(self):
+        shutil.rmtree(self.root, ignore_errors=True)
+
+    def text(self, path=None):
+        with open(path or self.tpl) as f:
+            return f.read()
+
+    def start(self):
+        """A worker's start: its instructions read from the installed templates."""
+        with mock.patch.object(self.templates, "TEMPLATES", os.path.dirname(self.tpl)):
+            return self.templates.instructions("worker")
+
+    def update_from(self, src_tree):
+        """An update from src_tree (a copy of a source), with one more line in its worker template (a release)."""
+        with open(os.path.join(src_tree, "templates", "worker.md"), "a") as f:
+            f.write("# release\n")
+        run("update", "--root", self.root, "--source", src_tree)
+
+    def test_fresh_install(self):
+        run("install", "--root", self.root, "--yes")
+        text = self.text()
+        self.assertEqual(text, self.text(os.path.join(ROOT, "templates", "worker.md")))
+        self.assertIn(self.ww.worker_rule(), text)
+        self.assertNotIn(self.templates.ONE_OLD, text)
+        self.start()
+        self.assertEqual(self.text(), text, "a worker's start leaves it as installed")
+
+    def test_upgrade_of_an_untouched_default(self):
+        # main's install (the #562 words), a worker's start, then this source: an update, the one wait, no .new
+        scratch = tempfile.mkdtemp(prefix="shepherdr-src-")
+        try:
+            old = os.path.join(scratch, "old")
+            shutil.copytree(ROOT, old, ignore=shutil.ignore_patterns(".git", "node_modules", "__pycache__"))
+            with open(os.path.join(old, "templates", "worker.md")) as f:
+                mine = f.read()
+            with open(os.path.join(old, "templates", "worker.md"), "w") as f:
+                f.write(mine.replace(self.ww.worker_rule(), self.templates.ONE_OLD))
+            p = subprocess.run([sys.executable, os.path.join(old, "bin", "shepherdr"), "install", "--root", self.root,
+                                "--yes", "--no-build"], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            self.assertIn(self.templates.ONE_OLD, self.text())
+            self.start()
+            self.assertIn(self.templates.ONE_OLD, self.text(), "the start rewrote nothing")
+            self.update_from(copy_source(os.path.join(scratch, "new")))
+            text = self.text()
+            self.assertIn(self.ww.worker_rule(), text)
+            self.assertNotIn(self.templates.ONE_OLD, text)
+            self.assertTrue(text.endswith("# release\n"))
+            self.assertFalse(os.path.exists(self.tpl + ".new"))
+        finally:
+            shutil.rmtree(scratch)
+
+    def test_a_template_the_person_changed_is_left_alone(self):
+        run("install", "--root", self.root, "--yes")
+        mine = self.text().replace(f"--timeout {self.ww.WAIT_S}`", "--timeout 60`")
+        self.assertNotEqual(mine, self.text())
+        with open(self.tpl, "w") as f:
+            f.write(mine)
+        self.assertIn("--timeout 60`", self.start())
+        self.assertEqual(self.text(), mine, "a worker's start keeps the person's wait")
+        scratch = tempfile.mkdtemp(prefix="shepherdr-src-")
+        try:
+            self.update_from(copy_source(os.path.join(scratch, "s")))
+            self.assertEqual(self.text(), mine, "an update keeps it")
+            self.assertTrue(self.text(self.tpl + ".new").endswith("# release\n"))
+        finally:
+            shutil.rmtree(scratch)
+
+    def p(self, *rel):
+        return os.path.join(self.root, *rel)
+
+
 class SwitchFromTheWindow(unittest.TestCase):
     """3.2 replaces 3.1 in one hard switch. An install or update that finds 3.1's record (the Herdr-window install,
     test/fixtures/window-3.1.46.py) waits for working tasks, takes out what 3.1 put in the Herdr app, leaves the

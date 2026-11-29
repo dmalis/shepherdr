@@ -3795,21 +3795,30 @@ class ReviewAsAHelperAgent(unittest.TestCase):
         # #446, #444: a worker that waited with hc wait itself got idle at turn 0 back while its reviewer worked (the
         # brief's own words win over its Settings line, which named wait-for): the shipped template, the built-in
         # words and any template still saying the old words (main's shipped one, an edited one) name wait-for
+        # #584: the shipped template says the wait made from wait_words, as the built-in does; nothing rewrites a
+        # template at a task's start for it (an untouched installed one is updated by the installer's hash check)
+        self.assertIn(templates.ONE_RULE, worker)
+        w562 = worker.replace(templates.ONE_RULE, templates.ONE_OLD)   # the shipped template as #562 left it
+        self.assertNotEqual(w562, worker)
         for words in (templates.WORKER_MD, worker):
-            self.assertIn("Wait for it in the foreground with `herdr-task wait-for <its name> --timeout 90`", words)  # #562
-            self.assertIn("again on each timeout, exit 3, until it says done", words)
+            self.assertIn("Wait for it with `herdr-task wait-for <its name> --timeout 90` in the foreground, again on "
+                          "each exit 3 until it says done (", words)
+        for words in (templates.WORKER_MD, worker, w562):
             self.assertNotIn("--timeout 600", words)
             self.assertNotIn("`hc wait <its name>", words)
         self.assertIn(templates.WAIT_OLD, templates.WORKER_MD_BEFORE_WAITFOR)
-        old_shipped = worker.replace(templates.FOREGROUND_RULE, templates.WAIT_OLD)
-        self.assertNotEqual(old_shipped, worker)
+        old_shipped = w562.replace(templates.FOREGROUND_RULE, templates.WAIT_OLD)
+        self.assertNotEqual(old_shipped, w562)
         from unittest import mock
         with tempfile.TemporaryDirectory() as d, mock.patch.object(templates, "TEMPLATES", d):
             self.assertEqual(templates.instructions("worker"), templates.WORKER_MD.strip())  # none yet: the built-in
-            for body, want in ((old_shipped, worker), (templates.WORKER_MD_BEFORE_WAITFOR, templates.WORKER_MD),
-                               (worker.replace(templates.FOREGROUND_RULE, templates.WAIT_RULE), worker),  # #562: 600 s
+            for body, want in ((old_shipped, w562), (templates.WORKER_MD_BEFORE_WAITFOR, templates.WORKER_MD),
+                               (w562.replace(templates.FOREGROUND_RULE, templates.WAIT_RULE), w562),  # #562: 600 s
                                (templates.WORKER_MD_BEFORE_FOREGROUND, templates.WORKER_MD),
-                               ("My own words.\n" + old_shipped, "My own words.\n" + worker)):
+                               (templates.WORKER_MD_BEFORE_ONE, templates.WORKER_MD_BEFORE_ONE),   # #584: no start-time rewrite
+                               (w562, w562),   # #584: a #562 template is left as it is
+                               (worker, worker),   # today's shipped one, as the installer copies it
+                               ("My own words.\n" + old_shipped, "My own words.\n" + w562)):
                 with open(os.path.join(d, "worker.md"), "w") as f:
                     f.write(templates.TEMPLATE_HEADS["worker"] + body)
                 self.assertEqual(templates.instructions("worker"), want.strip())
@@ -17385,7 +17394,26 @@ class WorkersNeverStallWait(unittest.TestCase):
             self.hw.cmd_wait_for(argparse.Namespace(name="other-9-review", timeout=5))
         self.assertIn("isn't yours", str(e.exception))
         self.assertIn("wait-for", launch.OWN)
-        self.assertIn("wait-for <its name> --timeout 90", __import__("pathlib").Path(settings.__file__).read_text())
+        # #584: its words from wait_words (rendered: test_prompts.ReviewerLine)
+        self.assertIn("wait_line('<its name>'", __import__("pathlib").Path(settings.__file__).read_text())
+
+    def test_may_wait_is_wait_fors_own_check(self):
+        # #584, review round 1: the guard names wait-for only when the caller may run it (`_may-wait`: refusal(),
+        # the check wait-for itself makes)
+        import argparse
+        from herdr_task import cli
+        from herdr_task.base import Fail
+        argv = ["herdr-task", "_may-wait", "sd-1-review"]
+        with unittest.mock.patch.dict(os.environ, {"HC_TERMINAL_ID": "t26"}):
+            for terminal, code in (({"state": "live", "turn": 0, "parent": "t26"}, 0),   # its own child
+                                   ({"state": "live", "turn": 0, "parent": "t8"}, 1)):   # another agent's reviewer
+                self.terminal = terminal
+                with self.subTest(terminal=terminal), unittest.mock.patch.object(sys, "argv", argv):
+                    self.assertEqual(cli.main(), code)
+                    self.assertEqual(self.hw.refusal("sd-1-review") is None, code == 0)
+                    if code:   # wait-for itself refuses it the same
+                        with self.assertRaises(Fail):
+                            self.hw.cmd_wait_for(argparse.Namespace(name="sd-1-review", timeout=5))
 
     def test_any_helper_its_own_task_started_whatever_its_name_or_parent(self):
         """feedback 551e2f25ac, dmalis/shepherdr#544: wait-for refused <key>-design (not a -review/-helper name) and a
@@ -17575,6 +17603,7 @@ class WaitForSaysWhy(unittest.TestCase):
         import glob
         import re
         from herdr_task import settings, catch_up, templates
+        from herdr_task.wait_words import wait_line
         self.assertLess(self.hw.WAIT_S + self.hw.READ_S, 120)
         said = set()
         texts = [open(p).read() for p in glob.glob(os.path.join(BIN, "herdr_task", "*.py"))
@@ -17586,10 +17615,11 @@ class WaitForSaysWhy(unittest.TestCase):
         r = subprocess.run([sys.executable, os.path.join(BIN, "herdr-task"), "wait-for", "--help"], capture_output=True, text=True)
         self.assertIn(f"default {self.hw.WAIT_S}", r.stdout.replace("\n", " "))
         self.assertIn("in the foreground, and again on each exit 3 until it says done", r.stdout.replace("\n", " "))
-        for brief in (open(settings.__file__).read(), catch_up.review_words.__code__.co_consts.__repr__(),
-                      templates.WORKER_MD):
-            self.assertRegex(re.sub(r'"\s*\n\s*f?"', "", brief), r"in the foreground with `[^`]*wait-for <its name> "
-                                                                  r"--timeout 90`")
+        # #584: the Settings line takes its words from wait_words (rendered: test_prompts.ReviewerLine)
+        self.assertIn("wait for it with {wait_line('<its name>'", open(settings.__file__).read())
+        self.assertRegex(catch_up.review_words("herdr-task", "main", 1, True),
+                         r"`[^`]*wait-for <its name> --timeout 90` in the foreground, again on each exit 3")
+        self.assertIn(f"Wait for it with {wait_line('<its name>')} (", templates.WORKER_MD)   # #584: wait_words.wait_line
 
     def test_an_exit_at_its_startup_is_gone_never_done(self):
         # review round 1: an idle at turn 0 and then hc get saying it finished (exit code 7) passed for a turn that
