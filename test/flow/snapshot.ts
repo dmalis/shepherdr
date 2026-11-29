@@ -20,7 +20,9 @@ const ws = new WebSocket(`ws://127.0.0.1:${port}/api/ws`, { headers: { authoriza
 const seconds = Number(wait) || 10;
 const limit = (what: string) => setTimeout(() => { console.error(`no ${what} within ${seconds} s`); process.exit(2); }, seconds * 1000);
 let cut = limit("snapshot");
-let first = true;
+// follow: the first snapshot, then only the one "take" asked for. A change the service can't send as a patch comes
+// whole too (service/live.ts sendSnap), and taken for the answer it ended the page before the test's probe
+let first = true, taking = false, done = false;
 
 async function probe() {
   const at = `http://127.0.0.1:${port}/api/folders?path=${encodeURIComponent(dirname(tokenFile))}`;
@@ -38,18 +40,19 @@ async function command(line: string) {
   } else if (line === "take") {
     await new Promise((done) => setTimeout(done, 300));
     await probe();
+    taking = true;
     ws.send(JSON.stringify({ type: "resync" }));
   }
 }
 
 ws.onmessage = (e) => {
   const m = JSON.parse(String(e.data));
-  if (m.type !== "snapshot") return;
+  if (m.type !== "snapshot" || (follow && !first && !taking)) return;
   clearTimeout(cut);
   const line = JSON.stringify(m.snapshot) + "\n";
   // bdb2c39efe: exit only once the line is out. A pipe holds 64 KB: a bigger snapshot a busy test read late was cut
   // there by the exit, and the test read half a snapshot
-  if (!follow || !first) { ws.close(); process.stdout.write(line, () => process.exit(0)); return; }
+  if (!follow || !first) { done = true; ws.close(); process.stdout.write(line, () => process.exit(0)); return; }
   process.stdout.write(line);
   first = false;
   let buf = "", queue = Promise.resolve();
@@ -65,3 +68,4 @@ ws.onmessage = (e) => {
   process.stdin.on("end", () => process.exit(0));
 };
 ws.onerror = () => { console.error("the service's socket failed"); process.exit(2); };
+ws.onclose = () => { if (done) return; console.error("the service closed the socket"); process.exit(2); };

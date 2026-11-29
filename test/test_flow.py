@@ -1196,8 +1196,13 @@ class Flow(harness.Throwaway):
                                  str(SLOW_LIMIT), "follow"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE, text=True, env=self.env())
         def tell(line):
-            page.stdin.write(line + "\n")
-            page.stdin.flush()
+            try:
+                page.stdin.write(line + "\n")
+                page.stdin.flush()
+            except BrokenPipeError:  # it ended: say why, not where the pipe broke
+                page.wait()
+                raise AssertionError(f"{self.name}, at its {self.at} step: the look ended (exit {page.returncode}): "
+                                     f"{page.stderr.read()}\n{self.service_log()}") from None
         try:
             self.line(page)  # it joined: its read is asked for
             until = time.time() + READ_LIMIT
@@ -2959,6 +2964,38 @@ class TheReads(unittest.TestCase):
         out, err = look.communicate(timeout=30)
         self.assertEqual(look.returncode, 0, err)
         self.assertEqual(len(json.loads(out)["tasks"]), 20000, f"{len(out)} bytes")
+
+    @unittest.skipIf(not shutil.which("bun"), "snapshot.ts needs bun")
+    def test_a_following_look_gives_only_the_snapshot_it_asked_for(self):
+        """One core shared with twelve busy loops: a change the service couldn't send as a patch came as a whole
+        snapshot, the look took it for its answer and ended, and the step's probe met a broken pipe. A stand-in service
+        sends one unasked between the first and the one asked for."""
+        server = os.path.join(self.dir, "service.ts")
+        with open(server, "w") as f:
+            f.write('const snap = (n) => JSON.stringify({ type: "snapshot", snapshot: { n } });\n'
+                    'const s = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: (req, s) => (s.upgrade(req) ? undefined : '
+                    'new Response("{}")), websocket: { open(ws) { ws.send(snap("first")); setTimeout(() => ws.send(snap('
+                    '"unasked")), 100); }, message(ws, m) { if (JSON.parse(String(m)).type === "resync") ws.send(snap('
+                    '"asked")); } } });\nconsole.log(s.port);\n')
+        token = os.path.join(self.dir, "token")
+        with open(token, "w") as f:
+            f.write("t")
+        srv = subprocess.Popen(["bun", server], stdout=subprocess.PIPE, text=True)
+        self.addCleanup(srv.wait)
+        self.addCleanup(srv.kill)
+        port = srv.stdout.readline().strip()
+        look = subprocess.Popen(["bun", os.path.join(FLOW, "snapshot.ts"), port, token, "20", "follow"],
+                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.addCleanup(look.wait)
+        self.addCleanup(look.kill)
+        self.assertEqual(json.loads(look.stdout.readline()), {"n": "first"})
+        time.sleep(0.5)  # the unasked one has come
+        look.stdin.write("probe\n")
+        look.stdin.flush()
+        self.assertEqual(look.stdout.readline(), "probed\n", look.poll() is not None and look.stderr.read())
+        look.stdin.write("take\n")
+        look.stdin.flush()
+        self.assertEqual(json.loads(look.stdout.readline()), {"n": "asked"})
 
 
 class AfterTheMerge(unittest.TestCase):
