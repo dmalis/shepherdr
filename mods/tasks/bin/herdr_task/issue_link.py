@@ -107,36 +107,16 @@ class Unlinked(Fail):
 def _out_of_queue(task, there):
     """A pull request already in GitHub's merge queue (or set to merge by itself) merges there without Herdr: out of it,
     with nothing recorded that puts it back. When GitHub couldn't say or take it out (its request limit), the dequeue is
-    owed (dequeue_owed: the tick's owed_dequeue()), never a merge. Words for the person when it couldn't, else ""."""
-    from .github import queue_entry, unqueue
-    q = queue_entry({**task, "pr": {**(task.get("pr") or {}), "repo": there}})
-    if q is None:
-        task["dequeue_owed"] = True  # A4 round 5
-        return " GitHub couldn't say whether it is in its merge queue: Herdr takes it out once GitHub answers."
-    if q.get("in") or q.get("auto"):
-        ok, err = unqueue(q)
-        if not ok:
-            task["dequeue_owed"] = True
-            return f" It may still be in GitHub's merge queue (taking it out failed: {err}): Herdr takes it out once GitHub answers."
-    task.pop("dequeue_owed", None)
-    return ""
+    owed for that pull request (queue_owed.py, #576), never a merge. Words for the person when it couldn't, else ""."""
+    from . import queue_owed
+    return queue_owed.out_of_queue(task, (task.get("pr") or {}).get("number"), there)
 
 
 def owed_dequeue(s, t, report):
     """The tick, for a task whose failed ready couldn't take its pull request out of GitHub's merge queue (A4 round 5):
-    out once GitHub answers, then nothing more is owed. It never queues or merges anything."""
-    from .github import queue_entry, unqueue
-    q = queue_entry(t) if (t.get("pr") or {}).get("number") else {}
-    if q is None:
-        return  # GitHub couldn't say (its request limit): the next pass asks again
-    if q.get("state") == "OPEN" and (q.get("in") or q.get("auto")):
-        ok, err = unqueue(q)
-        if not ok:
-            report.setdefault("github_error", []).append(f"{s.ref(t)}: couldn't take it out of the merge queue: {err}")
-            return
-        report.setdefault("unqueued", []).append(s.ref(t))
-    t.pop("dequeue_owed", None)
-    s.dirty = True
+    out once GitHub answers, then nothing more is owed (queue_owed.owed_pass). It never queues or merges anything."""
+    from . import queue_owed
+    queue_owed.owed_pass(s, t, report)
 
 
 def ensure(task, repo, gh):
@@ -162,9 +142,26 @@ def ensure(task, repo, gh):
             if ok and lines_for(body, issues):
                 ok, err = False, "GitHub's description still lacks them after the edit"
     if ok:
-        task.pop("dequeue_owed", None)  # linked: ready queues or merges it as asked
+        # linked; a dequeue a failed ready owed is still owed (#576): what the description says is no word on the queue,
+        # and the merge guard settles it before ready queues or merges it (queue_owed.hold)
         return added
     raise unlinked(task, repo, err)
+
+
+def after_unsaid(task, repo, gh, refused):
+    """#576: ready's pull request couldn't be made to say its follow-up (or no-review) line (github.Unsaid, refused):
+    its Part of #n lines are made sure of the same way (ensure()). Missing or unconfirmed, it goes the way a failed link
+    goes: out of GitHub's merge queue, or owed, and the task list kept. -> (what ready raises, its original refusal
+    first; whether the link failed: commands.link_failed then)."""
+    if not (task.get("pr") or {}).get("number"):
+        return refused, False
+    try:
+        ensure(task, repo, gh)
+    except Unlinked as e:
+        both = type(refused)(f"{refused}\n{e}")
+        both.save_store = True  # what it owes is kept, as Unlinked keeps it
+        return both, True
+    return refused, False
 
 
 def unlinked(task, repo, err):
@@ -185,10 +182,11 @@ NONE_WAIT = ("Pull request #{n} names no issue on GitHub (Settings: tasks.issue_
 
 
 def waits(err):
-    """A merge held only for the issue link (merge_hold's words)."""
+    """A merge held only for the issue link (merge_hold's words), or for a dequeue a failed ready owes (#576)."""
+    from .queue_owed import waits as owed
     err = str(err or "")
     tail = tuple(w.split("}")[-1] for w in (LINK_WAIT, READ_WAIT, NONE_WAIT))
-    return "Part of #" in err and err.endswith(tail)
+    return ("Part of #" in err and err.endswith(tail)) or owed(err)
 
 
 def merge_hold(t, gh, need_one=False):

@@ -3,6 +3,8 @@ that requires one refusing a pull request that names none (feedback a76d11cd87).
 import home_guard  # noqa: F401  (first: a throwaway HOME)
 
 import argparse
+import contextlib
+import json
 import os
 import sys
 import unittest
@@ -98,9 +100,25 @@ class OpenPullRequest(unittest.TestCase):
     """Ready adds the lines and reads them back, else fails (issue_link.Unlinked); Herdr's own merge reads them first."""
 
     def queue(self, entry=None, ok=True):
+        """GitHub's merge queue for one pull request (entry: in, auto, id, state; None: GitHub's request limit), as
+        queue_owed asks it (GraphQL); ok=False refuses taking it out. took: the ids taken out (or off merging alone)."""
         took = []
-        return took, (mock.patch("herdr_task.github.queue_entry", lambda task: entry),
-                      mock.patch("herdr_task.github.unqueue", lambda q: (took.append(q["id"]), (ok, None if ok else "HTTP 502"))[1]))
+        q = dict(entry) if entry else None
+
+        def gh(*a):
+            query = next((x for x in a if x.startswith("query=")), "")
+            if "isInMergeQueue" in query:
+                if q is None:
+                    return False, "", "HTTP 429: API rate limit exceeded"
+                return True, json.dumps({"data": {"repository": {"pullRequest": {
+                    "id": q["id"], "state": q.get("state", "OPEN"), "isInMergeQueue": q["in"],
+                    "autoMergeRequest": {"enabledAt": "x"} if q["auto"] else None}}}}), ""
+            if not ok:
+                return False, "", "HTTP 502"
+            took.append(q["id"])
+            q["in" if "dequeuePullRequest" in query else "auto"] = False
+            return True, "{}", ""
+        return took, (mock.patch("herdr_task.github.gh", gh), contextlib.nullcontext())
 
     def test_a_person_s_description_gets_the_missing_line_once_and_is_read_back(self):
         gh = FakeGh("Written by hand.")
@@ -147,25 +165,28 @@ class OpenPullRequest(unittest.TestCase):
         took, patches = self.queue({"in": False, "auto": True, "id": "PR_3"}, ok=False)
         with patches[0], patches[1], self.assertRaises(issue_link.Unlinked) as e:
             issue_link.ensure(t, REPO, FakeGh("No link.", edit_ok=False))
-        self.assertIn("may still be in GitHub's merge queue (taking it out failed: HTTP 502): Herdr takes it out once GitHub "
+        self.assertIn("Its entry in GitHub's merge queue may still be active (HTTP 502): Herdr takes it out once GitHub "
                       "answers", str(e.exception))
-        self.assertTrue(t.pop("dequeue_owed"))  # round 5: owed, never forgotten
-        with mock.patch("herdr_task.github.queue_entry", lambda task: None), self.assertRaises(issue_link.Unlinked) as e:
+        self.assertEqual(list(t.pop("dequeue_owed")), [f"{REPO}#3"])  # round 5: owed, never forgotten; #576: for #3
+        took, patches = self.queue(None)
+        with patches[0], patches[1], self.assertRaises(issue_link.Unlinked) as e:
             issue_link.ensure(t, REPO, FakeGh("No link.", edit_ok=False))
-        self.assertIn("couldn't say whether it is in its merge queue: Herdr takes it out once GitHub answers", str(e.exception))
+        self.assertIn("may still be active (HTTP 429: API rate limit exceeded): Herdr takes it out once GitHub answers",
+                      str(e.exception))
         self.assertTrue(t["dequeue_owed"])
         self.assertEqual({k for k in ("auto_merge", "dequeued") if k in t}, set())  # owed a dequeue, never a merge
         issue_link.ensure(t, REPO, FakeGh("Part of #7"))
-        self.assertNotIn("dequeue_owed", t)  # linked after all: ready queues or merges it as asked
+        self.assertTrue(t["dequeue_owed"])  # #576: linked, yet the old entry is no less owed: the merge guard settles it
 
     def test_the_tick_takes_out_an_owed_dequeue_once_github_answers(self):
         """Round 5: ready under GitHub's request limit couldn't even ask the queue. The tick asks on each pass until
         GitHub answers, takes it out when it is in, and then owes nothing; it never queues or merges."""
         report, s = {}, S()
         t = {"pr": {"number": 3, "repo": REPO}, "dequeue_owed": True, "state": "running"}
-        with mock.patch("herdr_task.github.queue_entry", lambda task: None):
+        took, patches = self.queue(None)
+        with patches[0], patches[1]:
             issue_link.owed_dequeue(s, t, report)
-        self.assertTrue(t["dequeue_owed"])
+        self.assertTrue(t["dequeue_owed"] and not report)
         took, patches = self.queue({"in": True, "auto": False, "id": "PR_3", "state": "OPEN"}, ok=False)
         with patches[0], patches[1]:
             issue_link.owed_dequeue(s, t, report)
