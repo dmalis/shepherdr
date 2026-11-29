@@ -499,6 +499,28 @@ class Ready(Base):
             github.pr_describe(self.store, self.task, "Done")
         self.assertIn("vision answers in pull request #7 (HTTP 502)", str(e.exception))
 
+    def test_handed_in_without_review_one_lossless_edit_carries_both_lines(self):
+        from herdr_task import github, review_without
+        self.put(self.wt, "VISION.md", TEXT)
+        self.launch.brief(self.store, self.task, None, "sp1", ["claude"])
+        self.task.update(pr={"number": 7, "repo": "o/r"}, vision_answers=["One.", "Two."])
+        self.patch(review_without, "holds", lambda t: True)
+        self.patch(review_without, "note", lambda t: "No review ran on this change.")
+        theirs = "    an indented code block first\n\nTheirs, with a hard break  "
+        there, calls = self.gh(theirs)
+        github.pr_describe(self.store, self.task, "Done")
+        edits = [c for c in calls if c[:2] == ("pr", "edit")]
+        self.assertEqual(len(edits), 1)
+        body = there["body"]
+        self.assertTrue(body.startswith(theirs + "\n\nNo review ran on this change.\n\n<!-- shepherdr:vision -->"))
+        self.assertIn("1. One.", body)
+        # GitHub refuses it: the hand-in stops with the reason, never Ready
+        self.patch(github, "gh", lambda *a: (True, json.dumps({"body": theirs}), "") if a[:2] == ("pr", "view")
+                   else (False, "", "HTTP 502"))
+        with self.assertRaises(github.Unsaid) as e:
+            github.pr_describe(self.store, self.task, "Done")
+        self.assertIn("isn't Ready until its description says no review ran", str(e.exception))
+
     def test_review_off_and_a_changed_file_are_said(self):
         self.put(self.wt, "VISION.md", PLAIN)
         self.launch.brief(self.store, self.task, None, "sp1", ["claude"])

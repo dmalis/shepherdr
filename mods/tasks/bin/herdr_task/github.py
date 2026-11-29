@@ -547,8 +547,14 @@ def _describe(s, task, summary=None):
         # dmalis/shepherdr#548: handed in without review: whoever wrote its description, this hand-in's line is added
         # to what it says, once, its text kept (an older "No review ran" of another commit is no reason to skip it);
         # #558: a must-fix moved to a follow-up, the same way
-        new = review_decide.with_note(with_note(new if new is not None else body or "", task, bullet=False), task,
-                                      bullet=False)
+        # dmalis/shepherdr#581: added after it, every character of the author's text kept (never trimmed)
+        base = new if new is not None else body or ""
+        new = appended(base, [x for x in lines if x not in base])
+    from . import vision   # dmalis/shepherdr#581: this hand-in's vision part in the same one edit
+    have = new if new is not None else body or ""
+    seen = vision.with_note(s, task, have, bullet=False)
+    if seen != have:
+        new = seen
     if new is not None:
         ok, _, err = gh("pr", "edit", n, "--repo", repo, "--body", new)
         if ok:
@@ -557,6 +563,17 @@ def _describe(s, task, summary=None):
             # #548 (its review): judged by what GitHub's description says now, never by the one it refused (a description
             # Herdr wrote gets the line inside its new text, so the line was never "missing" from that)
             unsaid("GitHub refused the edit", err)
+        elif seen != have:
+            raise Unsaid(f"Couldn't put this hand-in's vision answers in pull request #{n} ({err or 'GitHub refused the edit'}): "
+                         f"its work is pushed, but it isn't Ready until its description has them; {again_words(err)}")
+
+
+def appended(text, parts):
+    """dmalis/shepherdr#581: text with each part added as a paragraph after it, every character of text kept."""
+    for p in parts:
+        text = p if not text.strip() else (
+            text + ("" if text.endswith("\n\n") else "\n" if text.endswith("\n") else "\n\n") + p)
+    return text
 
 
 def pr_title(s, task):
