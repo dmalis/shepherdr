@@ -379,6 +379,16 @@ class AMustFixMovedToAFollowUp(Base):
         self.assertEqual(up.get("choices"), list(review_decide.CHOICES))
         self.assertEqual(up.get("lead"), w["id"])
 
+    def test_with_its_assistant_deciding_the_bound_is_the_assistants(self):
+        """#551's Who decides "Shepherdr" (as its brief said): the same wait, its Assistant's typed one, not handed up."""
+        self.task["brief_decides"] = {"value": "assistant", "by": "task"}
+        self.out_of_review()
+        w = self.task["wait"]
+        self.assertEqual(w["id"], self.task["ask"]["id"])
+        self.assertTrue(w.get("typed"))
+        self.assertNotIn("up", w)
+        self.assertIn("retry still loses the draft", self.task["ask"]["q"])
+
     def test_a_fix_no_reviewer_read_waits_for_the_persons_accept(self):
         """Round 1's finding 2: the worker commits its fix after the second final check (as it is told), then the
         follow-up is recorded on that commit: ready takes it, but it never merges on its own."""

@@ -4,9 +4,9 @@ The final check (#5, review_records.py) runs at most FINAL_MAX times per task: a
 worker's next `reviewed` has its fix checked once more, only what changed. Once that bound is reached and the review
 still holds ready (a must-fix, no verdict, or a commit changed after the last check), Herdr opens the task's wait
 itself, once per unanswered decision, with the findings in it (`wait`): a typed ask (its question, choices and
-findings), answered as any typed ask (`herdr-task answer`). Today the person decides it: it is handed up at once
-(hand_up.py), a Needs you card with the findings and the three choices; `route()` is where #551's setting will say
-who decides instead.
+findings), answered as any typed ask (`herdr-task answer`). Who decides (#551, `route()`): the person (the default)
+has it handed up at once (hand_up.py), a Needs you card with the findings and the three choices; the Assistant has it
+as its typed wait, answered by it or handed up as it judges.
 
 The deciding side (the person, in their own shell or through the Assistant) may move the must-fix to a follow-up issue:
 `herdr-task answer <task> --wait <id> --follow-up <issue> ["<words>"]` records it on the task (`review_follow_up`), bound
@@ -82,8 +82,8 @@ def wait(s, t, what, findings=None):
         from .settings import settings_for
         return settings_for(s, t.get("space"))
     wait_record.open_typed(t, ask, settings=settings)
-    # today the person decides it (#558): handed up at once, its card the findings and the three choices; #551's
-    # setting may leave it with the Assistant later (route())
+    # who decides (#551): the person has it handed up at once, its card the findings and the three choices; the
+    # Assistant has it as its typed wait (its settings note: answer it, hand up what it can't settle)
     if route(s, t) == "person":
         from . import hand_up
         hand_up.mark([t], secrets.token_hex(4), f"Review is used up: {what}"[:120], why=text, choices=CHOICES,
@@ -93,8 +93,11 @@ def wait(s, t, what, findings=None):
 
 
 def route(s, t):
-    """Who decides a used-up review (#558): "person" today. The one place #551's setting will answer instead."""
-    return "person"
+    """Who decides a used-up review: the task's Who decides (#551, what its brief said): "person" (the default) has
+    it handed up at once; "assistant" leaves it the Assistant's typed wait, which its settings note says to answer
+    itself, handing up only what it can't settle."""
+    from .who_decides import decides
+    return decides(s, t)[0]
 
 
 def asked_words(ask):

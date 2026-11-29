@@ -154,10 +154,11 @@ verdict, the branch moved while it read, a commit after it, or a round the perso
 characters; `show` has them all), its choices "Add a review round", "Move it to a follow-up issue", "Turn Final check
 off for it". Once per unanswered decision: ready's refusals and a fix after it keep the same wait while it is open
 and unanswered; once it was answered or closed and the review still holds ready (a commit after a follow-up, say), a
-new one, so the worker is never sent to a closed wait's id. Today the person decides it: Herdr hands it up at once
-(hand_up.py; `review_decide.route()` says "person"), a Needs you card whose line is "Review is used up: <why>", the
+new one, so the worker is never sent to a closed wait's id. Who decides (#551, `review_decide.route()`): the person,
+the default, gets it at once, handed up (hand_up.py), a Needs you card whose line is "Review is used up: <why>", the
 findings its next line (300 characters) and the three choices its chips; its Assistant still hears the typed wait's
-news. #551's setting answers `route()` instead. The worker is told the wait's id and never to ask for a round.
+news. With Who decides "Shepherdr" it stays the Assistant's typed wait, which its settings note says to answer itself
+or hand up. The worker is told the wait's id and never to ask for a round.
 
 **A must-fix moved to a follow-up.** The deciding side answers that wait (or any reply wait of the task) with
 `herdr-task answer <task> --wait <id> --follow-up <issue> ["<words>"]`: only its Assistant or the person in their own
