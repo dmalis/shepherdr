@@ -990,14 +990,19 @@ class IssuesRestartsRefusalsAndDesign(unittest.TestCase):
         """#578: a dispute's --report never counts as the person's go-ahead, in a design round either."""
         self.commit("base")
         d = self.design()
+        from herdr_task.base import Fail
+        with self.assertRaises(Fail):
+            self.reviewed(design=d, go_ahead="Try it.")   # nothing was refused yet
+        self.assertNotIn("review_launches", self.task)
         self.reviewed(design=d)
         self.answer(self.launch(), None, end="error")
         v, text = self.reviewed(design=d)
         self.assertIn('--go-ahead "<their own words>"', text)
         n = len(self.task["review_launches"])
-        from herdr_task.base import Fail
         with self.assertRaises(Fail):
             self.reviewed(design=d, report="The design is fine as it is.")
+        with self.assertRaises(Fail):
+            self.reviewed(design=d, go_ahead="   ")   # blank words are no one's go-ahead
         self.assertEqual(len(self.task["review_launches"]), n)
         v, text = self.reviewed(design=d, go_ahead="The person: try again.")
         self.assertIn("started your design reviewer", text)
@@ -1265,7 +1270,9 @@ class LaterRoundsReadTheirOwnChange(unittest.TestCase):
                 self.reviewed(**words)   # the same command again, or other words of its own
             self.assertIn("doesn't start it again on its own", str(e.exception))
         self.assertEqual(len([c for c in self.hc.calls if c[:2] == ["hc", "run"]]), starts)
-        v, text = self.reviewed(go_ahead="  The person: try it again. ", report=dispute)
+        # the command Herdr printed, word for word: no --report, yet the dispute the refused start was for goes on
+        self.assertIn("--go-ahead \"<their own words>\"", text)
+        v, text = self.reviewed(go_ahead="  The person: try it again. ")
         self.assertIn("started your reviewer", text)
         self.assertEqual(self.task["review_launches"][-1]["go_ahead"], "The person: try it again.")
         self.assertIn(dispute, self.prompt(), "the dispute still goes with it")
@@ -1277,6 +1284,29 @@ class LaterRoundsReadTheirOwnChange(unittest.TestCase):
             self.reviewed(go_ahead="Try again.")
         self.assertIn("--go-ahead is only for after a reviewer that ended in an error", str(e.exception))
         self.assertNotIn("review_launches", self.task)
+        self.reviewed()
+        self.answer(self.task["review_launches"][-1], None, end="error")
+        self.reviewed()
+        n = len(self.task["review_launches"])
+        with self.assertRaises(Fail):
+            self.reviewed(go_ahead="   ")   # blank words are no one's go-ahead
+        self.assertEqual(len(self.task["review_launches"]), n)
+
+    def test_an_answer_too_long_to_keep_whole_is_refused_before_anything_starts(self):
+        """The last final check: a 51,091-character answer lost its last finding's reply. Never cut: refused."""
+        self.round_one()
+        self.commit("the fix")
+        starts = len([c for c in self.hc.calls if c[:2] == ["hc", "run"]])
+        too_long = "1. Fixed: " + "x" * review_since.ANSWER_MAX + "\n9. The last one."
+        from herdr_task.base import Fail
+        with self.assertRaises(Fail) as e:
+            self.reviewed(answer=too_long)
+        self.assertIn("Nothing was started", str(e.exception))
+        self.assertEqual(len([c for c in self.hc.calls if c[:2] == ["hc", "run"]]), starts)
+        self.assertNotIn("answer", self.task["reviews"][-1])
+        whole = "1. Fixed: " + "x" * (review_since.ANSWER_MAX - 40) + "\n9. The last one."
+        self.reviewed(answer=whole)
+        self.assertEqual(self.task["reviews"][-1]["answer"], whole, "at the limit, kept whole")
 
     def test_a_change_that_wont_go_onto_the_new_main_falls_back_and_says_so(self):
         a, _ = self.round_one()

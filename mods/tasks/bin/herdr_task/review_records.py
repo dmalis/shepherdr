@@ -319,7 +319,12 @@ def start(s, t, wt, sha, round_no, rounds, context=None, note=None, final=False,
     design to review before it is built (review_design.py): a design round, which uses none of the review rounds.
     answer (#578, --answer): what its worker changed for each finding of the newest round, kept on that round."""
     from .review_since import ANSWER_MAX
-    answer = cut(answer, ANSWER_MAX) if answer else None
+    answer = str(answer).strip() if answer else None
+    if answer and len(answer) > ANSWER_MAX:
+        # never cut: a cut answer loses its last findings' replies, so it is refused before anything starts
+        raise Fail(f"Your --answer is {len(answer):,} characters, more than the {ANSWER_MAX:,} Herdr keeps whole: say for "
+                   "each finding what you changed, or why not, in fewer words (your reviewer reads the code itself), "
+                   "and run the same command again. Nothing was started.")
     # the Reviewer its brief gave (stamped by brief_words), so a later sign-in check never swaps its CLI
     rv = t.get("review_reviewer") or reviewer_row(s, t)
     if not rv:
@@ -387,7 +392,8 @@ def start(s, t, wt, sha, round_no, rounds, context=None, note=None, final=False,
            "hc": hc_argv[:-1],   # #255: the whole launch but its prompt (that is its file)
            **({"design": True, "design_file": design[0], "design_hash": design[2]} if design else
               {"risk_line": True}),    # #266: its prompt asks for the risk line, so its record must carry one
-           **({"final": True} if final else {})}
+           **({"final": True} if final else {}),
+           **({"dispute": note} if note and not design else {})}   # #578: carried into a retry on the person's go-ahead
     t.setdefault("review_launches", []).append(row)
     del t["review_launches"][:-20]
     prev = earlier_rounds(t, sha) if answer and not design else []
@@ -704,11 +710,9 @@ def cmd_reviewed(args):
             done = next((r for r in reversed(records(t)) if r.get("head") == head), None)
             # a must-fix verdict its worker disputes (--report: why) may be reviewed again, with those reasons, on a round
             fc = final_check(s, t)[0]
-            # #5: once the rounds are used, a dispute is the person's (they add a round), never the final check's
-            disputed = done and done.get("verdict") == "must_fix" and getattr(args, "report", None) and not (fc and used >= rounds)
             from .review_without import holds, refused
             go_ahead = " ".join(str(getattr(args, "go_ahead", None) or "").split())
-            if go_ahead and not refused(t):
+            if getattr(args, "go_ahead", None) is not None and not (go_ahead and refused(t)):
                 raise Fail(f"--go-ahead is only for after a reviewer that ended in an error (maybe its provider refusing "
                            f"it), with the person's own words to try again: run {again}.")
             # #578: only the person's --go-ahead starts it again, never a dispute's or an answer's words (--report, --answer)
@@ -721,6 +725,10 @@ def cmd_reviewed(args):
                 raise Fail(f"{s.name(t)}: your reviewer's last start ended in an error, which can be its provider refusing "
                            "it (a limit, a sign-in or a content filter), so Herdr doesn't start it again on its own. Ask the "
                            f"person with your question tool. {REFUSED_CHOICES.format(again=again[:-1])}")
+            # #578: the command Herdr prints for the retry carries no --report: a dispute the refused start was for goes on
+            report = getattr(args, "report", None) or (go_ahead and (refused(t) or {}).get("dispute")) or None
+            # #5: once the rounds are used, a dispute is the person's (they add a round), never the final check's
+            disputed = done and done.get("verdict") == "must_fix" and report and not (fc and used >= rounds)
             from . import review_decide
             more = review_decide.final_left(t)   # #558: a final check may still run (at most FINAL_MAX)
             if review_decide.covers(s, t, wt, head):
@@ -764,7 +772,7 @@ def cmd_reviewed(args):
                             context = f.read(CONTEXT_MAX + 1)
                     except OSError as e:
                         raise Fail(f"Herdr couldn't read --context {args.context}: {e.strerror or e}.")
-                row = start(s, t, wt, head, used + 1, rounds, context, getattr(args, "report", None), final,
+                row = start(s, t, wt, head, used + 1, rounds, context, report, final,
                             answer=getattr(args, "answer", None))
                 if go_ahead:
                     row["go_ahead"] = go_ahead[:2000]   # the person's words it was started again on, kept with it

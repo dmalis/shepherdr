@@ -145,11 +145,17 @@ def cmd(args):
             text_, h = read_design(args.design)
             done = next((r for r in reversed(records(t)) if r.get("hash") == h), None)
             last = next((x for x in reversed(rr.launches(t)) if x.get("design")), None)
+            # #578: the person's go-ahead, as in a code round: words of their own, only after a refused start
+            refused_last = bool(last and last.get("state") == "failed" and last.get("why") == "an error")
+            go_ahead = " ".join(str(getattr(args, "go_ahead", None) or "").split())
+            if getattr(args, "go_ahead", None) is not None and not refused_last:
+                raise Fail(f"--go-ahead is only for after a design reviewer that ended in an error (maybe its provider "
+                           f"refusing it), with the person's own words to try again: run {again}.")
             if done:
                 text = (f"{s.name(t)}: your reviewer already reviewed this design (the same text); its verdict: "
                         f"{rr.verdict_word(done)}. Change the design for another look, or build it.")
                 out.update(already=True, verdict=done.get("verdict"))
-            elif last and last.get("state") == "failed" and last.get("why") == "an error" and not getattr(args, "go_ahead", None):
+            elif refused_last and not go_ahead:
                 # a dispute's --report is never the person's go-ahead (#578): only --go-ahead starts it again
                 raise Fail(f"{s.name(t)}: your design reviewer's last start ended in an error, which can be its provider "
                            "refusing it, so Herdr doesn't start it again on its own. Ask the person with your question tool; "
@@ -163,6 +169,8 @@ def cmd(args):
                     raise Fail(f"Herdr couldn't read the newest commit in {wt}.")
                 row = rr.start(s, t, wt, head, None, None, design=(copy_of(t, text_, h, args.design), text_, h, os.path.abspath(args.design)))
                 row["design_path"] = os.path.abspath(args.design)   # #544: a worker that takes over is told it
+                if go_ahead:
+                    row["go_ahead"] = go_ahead[:2000]   # the person's words it was started again on
                 text = (f"{s.name(t)}: started your design reviewer {row['name']} on {args.design} (a design round: it "
                         f"uses none of your review rounds; not recorded yet). Wait for it with `{ht} wait-for {row['name']} "
                         f"--timeout 90`, then run {again} again: Herdr records its own findings and verdict.")
