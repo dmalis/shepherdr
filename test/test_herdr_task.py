@@ -13751,6 +13751,82 @@ class Schedules32(unittest.TestCase):
         with self.assertRaises(self.Fail):
             self.auto("pause")  # neither an id nor a space
 
+    def at(self, y, mo, d, h, mi=0):
+        import datetime
+        return int(datetime.datetime(y, mo, d, h, mi).timestamp() * 1000)
+
+    def test_an_overnight_window_runs_through_the_night(self):
+        """#559: a window whose end is before its start runs from its start to its end on the next day; a days filter
+        names the day it starts on; its words stay as people wrote them."""
+        import datetime
+        nxt = lambda rule, ms: datetime.datetime.fromtimestamp(self.au.next_run(rule, ms) / 1000).strftime("%a %H:%M")
+        night = self.au.parse_every("every 2 hours from 20:00 to 07:00")
+        # 2026-11-23 is a Monday
+        self.assertEqual(nxt(night, self.at(2026, 11, 23, 12)), "Mon 20:00")
+        self.assertEqual(nxt(night, self.at(2026, 11, 23, 23, 30)), "Tue 00:00")
+        self.assertEqual(nxt(night, self.at(2026, 11, 24, 3)), "Tue 04:00")
+        self.assertEqual(nxt(night, self.at(2026, 11, 24, 6, 30)), "Tue 20:00")
+        weekdays = self.au.parse_every("every 2 hours on weekdays from 20:00 to 07:00")
+        self.assertEqual(nxt(weekdays, self.at(2026, 11, 28, 1)), "Sat 02:00")  # Friday night's window
+        self.assertEqual(nxt(weekdays, self.at(2026, 11, 28, 6, 30)), "Mon 20:00")  # none starts on Saturday or Sunday
+        self.assertEqual(self.au.trigger_words({"every": night}), "Every 2 hours, 20:00–7:00")
+        self.assertEqual(self.au.trigger_words({"every": weekdays}), "Every 2 hours, weekdays, 20:00–7:00")
+        # a daytime window is as it was
+        day = self.au.parse_every("every 2 hours from 8:00 to 18:00")
+        self.assertEqual(nxt(day, self.at(2026, 11, 23, 18, 30)), "Tue 08:00")
+        self.assertEqual(nxt(day, self.at(2026, 11, 23, 17, 30)), "Mon 18:00")
+        self.assertEqual(nxt(day, self.at(2026, 11, 23, 15, 30)), "Mon 16:00")
+        # saved and run by the scheduler
+        self.clock = self.at(2026, 11, 23, 19)
+        a = self.auto("add", title="Night watch", prompt="Go.", when="every 2 hours from 20:00 to 07:00")
+        self.assertEqual(a["next_run"], self.at(2026, 11, 23, 20))
+        self.assertEqual([f["automation"] for f in self.round(self.at(2026, 11, 24, 2, 1))], ["APP-A1"])
+        self.assertEqual(self.auto("show", id="1")["next_run"], self.at(2026, 11, 24, 4))
+
+    def test_an_overnight_schedule_saved_before_the_fix_gets_its_next_run(self):
+        """#559: one saved while the window looked empty has no next run; the scheduler's next round gives it one."""
+        self.clock = self.at(2026, 11, 23, 12)
+        self.auto("add", title="Night watch", prompt="Go.", when="every 2 hours from 20:00 to 07:00")
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            s.data["automations"][0]["next_run"] = None
+            s.dirty = True
+        self.assertEqual(self.round(self.at(2026, 11, 23, 12, 1)), [])
+        self.assertEqual(self.auto("show", id="1")["next_run"], self.at(2026, 11, 23, 20))
+
+    def test_a_rule_that_can_never_run_is_refused(self):
+        """#559: a time rule with no run in it is refused when saved, never kept silently."""
+        with self.assertRaisesRegex(self.Fail, "never runs"):
+            self.au.parse_every("every 2 hours on ,")
+        with self.assertRaisesRegex(self.Fail, "never runs"):
+            self.auto("add", title="Never", prompt="Go.", when="every 2 hours on ,")
+        self.assertEqual(self.auto("list", all=False), [])
+        # an edit to a one-off time that has passed too (#559 review)
+        self.auto("add", title="Soon", prompt="Go.", when="once tomorrow 9:00")
+        with self.assertRaisesRegex(self.Fail, "That time has passed"):
+            self.auto("edit", id="1", when="once 2020-01-01 09:00")
+        self.assertIsNotNone(self.auto("show", id="1")["next_run"])
+        self.auto("edit", id="1", title="Sooner")  # an edit that leaves its time alone is as before
+        # an overnight window that ends at midnight keeps its hour in its words
+        self.assertEqual(self.au.trigger_words({"every": self.au.parse_every("every 2 hours from 20:00 to 00:00")}), "Every 2 hours, 20:00–0:00")
+
+    def stop_space(self, space):
+        with self.mock.patch.object(self.au, "store_files", lambda folder=None: self.store_mod.store_files(folder)):
+            self.auto("pause", space=space, all=True)
+
+    def test_resume_refuses_a_schedule_stopped_with_its_space(self):
+        """#559: resume can't bring back a schedule stopped with its space (archived or removed): it says so plainly and
+        changes nothing, instead of answering ok and leaving it stopped. Its own pause resumes as before."""
+        self.auto("add", title="Sweep", prompt="Go.", when="every 30 minutes", space="sp1")
+        self.stop_space("sp1")
+        with self.assertRaisesRegex(self.Fail, "stopped with its space sp1 .*unarchive that space, or add the schedule again"):
+            self.auto("resume", id="1")
+        v = self.auto("show", id="1")
+        self.assertEqual((v["space_paused"], v["active"]), (True, False))
+        with self.mock.patch.object(self.au, "store_files", lambda folder=None: self.store_mod.store_files(folder)):
+            self.auto("resume", space="sp1", all=True)  # its space back (unarchive)
+        self.auto("pause", id="1")
+        self.assertTrue(self.auto("resume", id="1")["active"])
+
     def test_done_and_checks_fail_are_events(self):
         d = self.au.diff_events
         seen = {}

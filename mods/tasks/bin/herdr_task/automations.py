@@ -107,13 +107,20 @@ def parse_every(text):
         if n < 5:
             raise Fail("At most every 5 minutes.")
         frm, to = (parse_hhmm(m.group(4)), parse_hhmm(m.group(5))) if m.group(4) else ("00:00", "23:59")
-        return {"text": text.strip(), "kind": "interval", "minutes": n, "days": parse_days(m.group(3) or m.group(6) or ""),
-                "from": frm, "to": to}
+        return runs_ever({"text": text.strip(), "kind": "interval", "minutes": n, "days": parse_days(m.group(3) or m.group(6) or ""),
+                          "from": frm, "to": to})
     m = re.fullmatch(r"(?:(.*?) )?((?:%s)(?: ?(?:,|and) ?(?:%s))*)" % (TIME, TIME), re.sub(r"(^| )at (?=\d)", r"\1", t).strip())
     if m:
         times = sorted({parse_hhmm(x) for x in re.split(r" ?(?:,|and) ?", m.group(2))})
-        return {"text": text.strip(), "kind": "at", "days": parse_days(m.group(1) or ""), "times": times}
+        return runs_ever({"text": text.strip(), "kind": "at", "days": parse_days(m.group(1) or ""), "times": times})
     raise Fail(HOW)
+
+
+def runs_ever(rule):
+    """#559: a repeating rule with no run in it is refused when it is saved, never kept to stay silent."""
+    if next_run(rule, now()) is None:
+        raise Fail(f"{rule['text']!r} never runs. " + HOW)
+    return rule
 
 
 def at_local(date, hhmm):
@@ -130,14 +137,18 @@ def next_run(rule, after):
         at = at_local(datetime.date.fromisoformat(d), hhmm)
         return at if at > after else None
     start = datetime.datetime.fromtimestamp(after / 1000).date()
-    for i in range(0, 9):
+    # from the day before: an overnight window that started yesterday may still be open
+    for i in range(-1, 9):
         day = start + datetime.timedelta(days=i)
         if day.weekday() not in rule["days"]:
             continue
         if rule["kind"] == "at":
             times = [at_local(day, x) for x in rule["times"]]
         else:
-            first, last = at_local(day, rule["from"]), at_local(day, rule["to"])
+            # #559: an end before its start is the next day's (20:00 to 7:00 runs through the night); the days
+            # filter names the day it starts on
+            end = day + datetime.timedelta(days=1) if rule["to"] < rule["from"] else day
+            first, last = at_local(day, rule["from"]), at_local(end, rule["to"])
             times = range(first, last + 1, rule["minutes"] * 60000)
         for at in times:
             if at > after:
@@ -171,7 +182,7 @@ def trigger_words(a):
         if r["days"] != list(range(7)):
             every += f", {days_words(r['days']).lower() if r['days'] in (list(range(5)), [5, 6]) else days_words(r['days'])}"
         if (r["from"], r["to"]) != ("00:00", "23:59"):
-            every += f", {r['from'].lstrip('0') or '0'}–{r['to'].lstrip('0') or '0'}"
+            every += f", {int(r['from'][:2])}{r['from'][2:]}–{int(r['to'][:2])}{r['to'][2:]}"
         parts.append(every)
     if a.get("on"):
         words = " or ".join(EVENT_WORDS[e] for e in a["on"])
@@ -353,7 +364,7 @@ def heard_words(a):
 
 
 def auto_line(v):
-    state = "paused" if v["paused"] else "its space is archived" if v.get("space_paused") else ("off in Settings" if not v["enabled"] else
+    state = "paused" if v["paused"] else "stopped with its space" if v.get("space_paused") else ("off in Settings" if not v["enabled"] else
                                           (f"next {datetime.datetime.fromtimestamp(v['next_run'] / 1000):%a %H:%M}" if v.get("next_run") else "on events"))
     err = (f"  ! {v['last_error']['message']}" if v.get("last_error") else
            f"  ~ {v['from_error']['message']} ({v['from_error']['misses']} round(s) so far)" if v.get("from_error") else "")
@@ -493,7 +504,7 @@ def set_auto_fields(s, a, args, adding=False):
         raise Fail("Say when it runs: --when \"weekdays 9:00\" or \"when a task is merged\" (or --every and/or --on ready,merged). " + HOW)
     if a.get("from") and not a.get("on"):
         raise Fail("--from says whose task events set it off: give --on too (merged, ready, ...).")
-    if a.get("every") and a["every"]["kind"] == "once" and not a.get("next_run") and adding:
+    if a.get("every") and a["every"]["kind"] == "once" and not a.get("next_run") and (adding or getattr(args, "when", None) is not None or args.every is not None):
         raise Fail("That time has passed.")
     schedule_gate.set_fields(a, args)  # dmalis/shepherdr#229: --check and --fold
 
@@ -522,6 +533,17 @@ def space_pause(args, stop):
     if not stop and out:
         ensure_scheduler(quiet=True)
     say(args, out, f"{len(out)} schedule{'' if len(out) == 1 else 's'} of space {space} " + ("stopped." if stop else "running again."))
+
+
+def resume_one(s, a):
+    """auto resume <id>: lets it fire again after its own pause. One stopped with its space (archived or removed) only
+    comes back with that space, so it is refused plainly instead of answering ok and staying stopped (#559)."""
+    if a.get("space_paused"):
+        raise Fail(f"{quoted(a['title'])} stopped with its space {a.get('space') or ''} (archived or removed), so resume can't "
+                   "bring it back. Nothing was changed: unarchive that space, or add the schedule again in a live space.")
+    a["paused"] = False
+    a["next_run"] = next_run(a.get("every"), now())
+    return f"{quoted(a['title'])} resumed: {trigger_words(a)}."
 
 
 def cmd_auto(args):
@@ -569,9 +591,7 @@ def cmd_auto(args):
                 a["paused"] = True
                 msg = f"{quoted(a['title'])} paused."
             elif sub == "resume":
-                a["paused"] = False
-                a["next_run"] = next_run(a.get("every"), now())
-                msg = f"{quoted(a['title'])} resumed: {trigger_words(a)}."
+                msg = resume_one(s, a)
             elif sub == "rm":
                 autos.remove(a)
                 msg = f"{quoted(a['title'])} removed."
@@ -942,7 +962,11 @@ def automations_pass(s, seen, report, feeds=None):
     for a in autos:
         on = plugin and settings_for(s, a.get("space"))["automations"].get("enabled", True) if a.get("space") else enabled
         whys = []
-        if a.get("every") and a.get("next_run") and now() >= a["next_run"]:
+        if a.get("every") and a["every"]["kind"] != "once" and not a.get("next_run"):
+            # #559: an overnight window saved while it never ran gets its next run (not a run now)
+            a["next_run"] = next_run(a["every"], now())
+            s.dirty = s.dirty or bool(a["next_run"])
+        elif a.get("every") and a.get("next_run") and now() >= a["next_run"]:
             a["next_run"] = next_run(a["every"], now())
             s.dirty = True
             whys.append(("time", None))
