@@ -16130,6 +16130,80 @@ class NeedsOnlyYours(unittest.TestCase):
                       "Never put code inside a shell command", text)
 
 
+class MergeReplay(unittest.TestCase):
+    """dmalis/shepherdr "A0: replay, prove fixed": the merge reports replayed on BackToWork's in-memory store (hc, git
+    and gh never run)."""
+
+    setUp = BackToWork.setUp
+    ready, args, pr_task, merging, NONE_YET = BackToWork.ready, BackToWork.args, BackToWork.pr_task, BackToWork.merging, BackToWork.NONE_YET
+
+    def merge_by_hand(self, policy, clock, views, merges, accept=False):
+        """herdr-task merge (or Accept) with Merge set to policy, at clock (ms), its repo's workflow running on pull
+        requests; GitHub answering views and merges in turn. What it said, and the tasks it finished."""
+        import herdr_task.github as github
+        done = self.merging(views, merges)
+        for mod, name, value in ((github, "now", lambda: clock), (self.commands, "merge_policy", lambda s, t: policy),
+                                 (self.commands, "expected_checks", lambda s, t, sha: "yes")):
+            p = self.mock.patch.object(mod, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+        try:
+            (self.commands.cmd_accept if accept else self.commands.cmd_merge)(self.args())
+            return None, done
+        except SystemExit:
+            return "refused", done
+
+    # a6cd92d2d7 (#357): the Assistant's `herdr-task merge` on a pull request with no checks at all ("[skip ci]", CI
+    # optional), GitHub saying CLEAN, said "Checks are still running" for 11 minutes, whatever Merge was set to
+    def test_a_merge_by_hand_with_no_checks_coming_merges_at_once(self):
+        none = dict(self.NONE_YET, runs_none=True)  # Actions said no run is on its way at its head
+        merged = {"state": "MERGED", "mergeCommit": {"oid": "f00"}, "headRefOid": "abc"}
+        for policy in ("ask", "checks"):
+            for accept in (False, True):
+                with self.subTest(policy=policy, accept=accept):
+                    t = self.pr_task(ready_at=1_000_000)
+                    said, done = self.merge_by_hand(policy, 1_000_000 + 5 * 60000, [none, merged], [(True, "", "")], accept)
+                    self.assertEqual((said, done, t["state"], t.get("merged")), (None, [7], "done", True))
+        # Actions still has a run on its way, or couldn't be read: it waits for it, as before
+        for v in (dict(self.NONE_YET, runs_pending=True), self.NONE_YET):
+            with self.subTest(v=v):
+                t = self.pr_task(ready_at=1_000_000)
+                said, done = self.merge_by_hand("ask", 1_000_000 + 5 * 60000, [v], [])
+                self.assertEqual((said, done, t["state"]), ("refused", [], "ready"))
+        # GitHub's first moment after the push: not yet
+        t = self.pr_task(ready_at=1_000_000)
+        said, done = self.merge_by_hand("ask", 1_010_000, [none], [])
+        self.assertEqual((said, done), ("refused", []))
+
+    # cec4c6a7c7 (#305): ready's merge read the repo's merge methods from REST and GitHub refused it for the limit
+    # ("Couldn't read merge methods ... API rate limit exceeded (HTTP 403)"); the task went back to its agent to "fix"
+    # it. The merge method goes through Herdr's own gh (ghbudget), GraphQL first: refused for the limit, it waits
+    def test_merge_methods_refused_for_the_limit_wait_and_never_go_back_to_the_agent(self):
+        import herdr_task.github as github
+        import herdr_task.ghbatch as ghbatch
+        limit = "HTTP 403: API rate limit exceeded for user ID 1. (https://docs.github.com/rest/overview/rate-limits)"
+        asked = []
+
+        def gh(*a, **k):
+            asked.append(a[:2])
+            return (False, "", "GraphQL: Something went wrong") if a[:2] == ("api", "graphql") else (False, "", limit)
+        ghbatch._METHODS.clear()
+        fine = dict(BackToWork.FINE, mergeStateStatus="CLEAN")
+        t = self.pr_task()
+        self.merging([fine], [])
+        told = []
+        with self.mock.patch.object(github, "run", lambda argv, **k: self.fail("gh ran outside github.gh")), \
+                self.mock.patch.object(github, "gh", gh), \
+                self.mock.patch.object(self.commands, "merge_method", github.merge_method), \
+                self.mock.patch.object(self.commands, "tell", lambda *a: told.append(a) or ("t9", False)), \
+                self.mock.patch.object(github.ghbudget, "refused", lambda args, err: None):
+            err = self.commands.merge_now(self.store, t)
+        self.assertEqual(asked, [("api", "graphql"), ("api", "repos/o/r")])
+        self.assertTrue(err.startswith("GitHub's request limit: merging"), err)
+        self.assertTrue(self.commands.merge_waits(err))
+        self.assertEqual((t["state"], t.get("merge_failed"), t.get("attention"), told), ("ready", None, None, []))
+
+
 class ScheduleCheck(unittest.TestCase):
     """dmalis/shepherdr#229: a schedule's check runs before its run: exit 0 starts it with the check's output, 1 to 125
     starts nothing (recorded as checked), and a failed check is said, never silent. A real list in a throwaway store

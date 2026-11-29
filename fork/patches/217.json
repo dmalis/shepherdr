@@ -15,6 +15,7 @@
   "tests": [
     "test/test_herdr_task.py::NeedsOnlyYours",
     "test/test_herdr_task.py::BackToWork",
-    "test/test_herdr_task.py::MergedWhileWaiting"
+    "test/test_herdr_task.py::MergedWhileWaiting",
+    "test/test_herdr_task.py::MergeReplay"
   ]
 }

@@ -102,6 +102,10 @@ commit, and GitHub saying it can merge (CLEAN, UNSTABLE or HAS_HOOKS), nothing i
 required check GitHub doesn't list yet still blocks it (BLOCKED), as before. When all checks pass keeps waiting and,
 when none ever start, says so once with why (its card), as before: there the person asked for checks.
 
+A merge by hand (`herdr-task merge`, Accept) goes by the same rule whatever Merge says (#357: the Assistant's
+merge said "Checks are still running" for 11 minutes on a pull request with none coming): the person asked for this
+merge now, and Actions said no run will come. Optional checks still running and a run on its way still hold it.
+
 ## 6. Workers edit files without a prompt only the person can answer
 
 Report e3d307e8ea. **Cause:** an agent that edits a file with `python3 -c "…"` (code quoted inside a shell command)
