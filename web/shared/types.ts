@@ -529,6 +529,14 @@ export interface Task {
 }
 
 /** An automation as a project's Tasks lists it: its name, when it runs, the task it adds */
+/** a schedule's latest settled check (dmalis/shepherdr#350): nothing to do; found work and its run started, queued,
+ *  couldn't start or was held back (Triage); or the check failed */
+export interface LastCheck {
+  at: number
+  result: 'nothing' | 'started' | 'queued' | 'not-started' | 'refused' | 'failed'
+  said?: string
+}
+
 export interface Automation {
   /** 3.2: its id within its space's list, and the space it runs in */
   id?: string
@@ -557,6 +565,10 @@ export interface Automation {
   next: string[]
   /** its latest runs, newest first: when (ms), and the task it added or why it couldn't */
   runs?: { at: number; task?: string; error?: string; checked?: boolean; checkFailed?: string }[]
+  /** dmalis/shepherdr#350: it checks first (--check); and its latest settled check, when one is recorded: when (ms), how
+   *  it ended and a line of what it said (why it failed, couldn't start or waits) */
+  checks?: boolean
+  lastCheck?: LastCheck
   /** why it didn't run as planned (its last error's message), and which way: it didn't run, didn't start its task, or
    *  the folder it watches on another machine (--from) hasn't answered for a while ("Can't reach vm-b since 23:03") */
   error?: string

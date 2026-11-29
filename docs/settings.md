@@ -137,7 +137,10 @@ Every run of a schedule starts an agent. Three options on `herdr-task auto add` 
   and it is said, never silent: the first one starts the run anyway with the failure in its brief, and the ones
   after it in a row start nothing and show as the schedule's error until a check works. What those set it off for
   waits and is checked again, after a minute, then twice as long each time, up to 30 minutes ("1 waiting to check
-  again at 14:05" in `auto show`), so a merge is never lost to an outage. The command gets
+  again at 14:05" in `auto show`), so a merge is never lost to an outage. Its row in Tasks › Scheduled says when the
+  latest check ended and how ("Last check today 3:05 · Nothing to do", "Run started", "Found work, waiting to
+  start", "Check failed"; "No check recorded" before the first), and `auto show` says it as "Last check"; a Run now
+  leaves it as it was. The command gets
   `HERDR_TASK_SCHEDULE` (its key), `HERDR_TASK_WHY` (what set it off, a line each) and `HERDR_TASK_LAST_RUN` (when its
   last run that started a task began, in ms). It is your own command: keep it cheap, and never make it read an
   agent's own state, usage, sign-in or settings. Run now skips it.

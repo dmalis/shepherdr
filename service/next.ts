@@ -539,6 +539,42 @@ export function lastWords(a: any, now = Date.now()): string {
   return `${day} ${clock(d)}${how ? ` · ${how}` : ""}`;
 }
 
+const CHECKED = ["nothing", "started", "queued", "not-started", "refused", "failed"];
+/** dmalis/shepherdr#350: a schedule's latest settled check, from its own record (last_check). An older list without one:
+ *  failed while it keeps check_failing (until a check works), at its newest trace; its check's error when no run but a
+ *  Run now came after it (a first failure starts its run anyway), else its newest
+ *  run but a Run now (which goes around the check) when that run is a check's own record. None without a check, or
+ *  when the list can't say (that run started a task, or Triage held it). */
+export function lastCheckOf(a: any): import("../web/shared/types.ts").LastCheck | undefined {
+  if (!a?.check) return undefined;
+  const said = (x: any) => (typeof x === "string" && x.trim() ? { said: x.trim().slice(0, 200) } : {});
+  const c = a.last_check;
+  if (c && typeof c === "object" && Number(c.at) > 0 && CHECKED.includes(c.result)) return { at: Number(c.at), result: c.result, ...said(c.said) };
+  const run = (Array.isArray(a.runs) ? a.runs : []).filter((r: any) => Number(r?.at) > 0 && r.why !== "run now")
+    .reduce((m: any, r: any) => (!m || Number(r.at) > Number(m.at) ? r : m), null);
+  const err = a.last_error?.kind === "check" && Number(a.last_error.at) > 0 ? a.last_error : null;
+  // check_failing: a check failed and none has worked since (one that works ends it), a Run now after it or not
+  const failing = a.check_failing && Number(a.check_failing.since) > 0 ? a.check_failing : null;
+  if (failing) {
+    // this outage's traces only: its retries' records and its error, none from an earlier one
+    const since = Number(failing.since);
+    const trace = (Array.isArray(a.runs) ? a.runs : []).filter((r: any) => r?.check_failed && Number(r.at) >= since)
+      .reduce((m: any, r: any) => (!m || Number(r.at) > Number(m.at) ? r : m), null);
+    const ownErr = err && Number(err.at) >= since ? err : null;
+    const at = Math.max(since, ownErr ? Number(err.at) : 0, trace ? Number(trace.at) : 0);
+    // a newer run that started no task and isn't a failure (Triage held it) says nothing of its check: none
+    if (run && Number(run.at) > at && !run.task && !run.check_failed) return undefined;
+    const text = trace && (!ownErr || Number(trace.at) >= Number(err.at)) ? trace.check_failed
+      : ownErr ? String(err.message ?? "").replace(/^Its check failed( since [\d:]+)?: /, "") : failing.message;
+    return { at, result: "failed", ...said(text) };
+  }
+  if (err && (!run || Number(err.at) >= Number(run.at)))
+    return { at: Number(err.at), result: "failed", ...said(String(err.message ?? "").replace(/^Its check failed( since [\d:]+)?: /, "")) };
+  if (run?.nothing === "check") return { at: Number(run.at), result: "nothing", ...said(run.said) };
+  if (run?.check_failed) return { at: Number(run.at), result: "failed", ...said(run.check_failed) };
+  return undefined;
+}
+
 /** a schedule's id for the app: its machine, its list's folder and its own id there */
 export const scheduleId = (a: any) => `${a.machine ?? ""}|${a.folder}|${a.id}`;
 export function scheduleOf(id: string): { machine: string | null; folder: string; id: string } | null {
@@ -566,7 +602,8 @@ export function schedulesOf(list: any[], spaces: any[], everything: string | und
     const s = named ?? spaces.find((x) => (x.machine ?? null) === machine && x.folder === a.folder);
     const place = s?.id ?? everything ?? "";
     const once = a.every?.kind === "once";
-    const runs = (Array.isArray(a.runs) ? a.runs : []).map((r: any) => ({ at: Number(r.at) || 0, ...(r.task ? { task: machine ? `${machine}:${r.task}` : String(r.task) } : {}), ...(r.error ? { error: String(r.error).slice(0, 200) } : {}),
+    const lastCheck = lastCheckOf(a);
+    const runs =(Array.isArray(a.runs) ? a.runs : []).map((r: any) => ({ at: Number(r.at) || 0, ...(r.task ? { task: machine ? `${machine}:${r.task}` : String(r.task) } : {}), ...(r.error ? { error: String(r.error).slice(0, 200) } : {}),
       ...(r.nothing === "check" ? { checked: true } : {}), ...(r.check_failed ? { checkFailed: String(r.check_failed).slice(0, 200) } : {}) }));
     const overrides = a.set ?? {};
     const base = defaults?.(a.folder, machine);
@@ -578,6 +615,7 @@ export function schedulesOf(list: any[], spaces: any[], everything: string | und
       ...(a.next_run && !a.paused ? { nextAt: a.next_run, nextWords: nextWords(a.next_run) } : {}),
       ...(lastWords(a) ? { last: lastWords(a) } : {}), ...(once ? { once: true } : {}), ...(runs.length ? { runs } : {}), ...(agent ? { agent } : {}),
       ...(a.last_error ? { error: String(a.last_error.message ?? "") } : {}), machine,
+      ...(a.check ? { checks: true } : {}), ...(lastCheck ? { lastCheck } : {}),
     });
     void taskOf;
   }

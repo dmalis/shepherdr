@@ -25,6 +25,11 @@
 
 All three are kept in the list, so a scheduler that re-execs keeps them: a `checking` schedule no thread here runs is
 checked again with the same reasons. Run now goes around them: the person asked for a run.
+
+- **Its last check** (`last_check`, dmalis/shepherdr#350): when the latest check the scheduler settled ended and how
+  (nothing, started, queued, not-started, refused or failed, with a line of what it said), kept on the schedule apart
+  from its runs, so a Run now or a history that rolls over never hides it. An answer settle() throws away (paused,
+  removed, its check changed) leaves it as it was.
 """
 
 import datetime
@@ -68,6 +73,7 @@ def set_fields(a, args):
             a["check"] = check.strip()
         else:
             # what waits on a check (`checking`) stays: the next round starts it without one (gate)
+            # its last_check stays, unshown without a check: the same check put back shows it again
             for k in ("check", "check_failing"):
                 a.pop(k, None)
             if (a.get("last_error") or {}).get("kind") == "check":
@@ -107,6 +113,25 @@ def words(a):
     if last and last is (a.get("runs") or [None])[-1]:
         out.append(f"last checked {datetime.datetime.fromtimestamp(last['at'] / 1000):%H:%M}: nothing to do")
     return out
+
+
+def checked(a, result, said=None):
+    """The schedule's latest settled check (dmalis/shepherdr#350): when, how it ended, and a line of what it said."""
+    said = " ".join(str(said or "").split())[:200]
+    a["last_check"] = {"at": now(), "result": result, **({"said": said} if said else {})}
+
+
+CHECKED_WORDS = {"nothing": "nothing to do", "started": "found work, run started", "queued": "found work, run queued",
+                 "not-started": "found work, run couldn't start", "refused": "found work, no run", "failed": "check failed"}
+
+
+def last_check_words(v):
+    """auto show's Last check line: "Sun Nov 29 09:00: nothing to do (all quiet)", or None."""
+    c = v.get("last_check") if v.get("check") else None
+    if not isinstance(c, dict) or not c.get("at"):
+        return None
+    said = f" ({c['said']})" if c.get("said") else ""
+    return f"{datetime.datetime.fromtimestamp(c['at'] / 1000):%a %b %d %H:%M}: {CHECKED_WORDS.get(c.get('result'), c.get('result'))}{said}"
 
 
 def run_open(s, a):
@@ -357,12 +382,14 @@ def settle(j, kind, said, report):
         from .triage import check_failed_alert, fire_refusal
         triage_said = fire_refusal(s, a) if isinstance(a.get("triage"), dict) else None
         if triage_said:
+            checked(a, *(("refused", triage_said) if kind == "work" else (kind, said)))  # found work, but no run
             a["runs"] = (a.get("runs") or [])[-(RUNS_KEPT - 1):] + [{"at": now(), "why": why, "nothing": "triage", "said": triage_said}]
             return
         if kind == "failed" and isinstance(a.get("triage"), dict) and not a.get("check_failing"):
             a["check_failing"] = {"since": now(), "message": said}
             check_failed_alert(a, said)
         if kind == "nothing" or (kind == "failed" and a.get("check_failing")):
+            checked(a, kind, said)
             rec = {"at": now(), "why": why}
             if kind == "nothing":
                 rec.update(nothing="check", **({"said": said} if said else {}))
@@ -393,6 +420,10 @@ def settle(j, kind, said, report):
             note = (f"The schedule's check failed: {said}. So this run started anyway: do it as you would without the check, "
                     "and say in your finish that the check failed and why.")
         t = fire(s, a, why, f"{brief}\n\n{note}" if brief else note)
+        run = (a.get("runs") or [{}])[-1]
+        # its first failure starts the run anyway: the check still failed; found work says how its run's start went
+        checked(a, *(("failed", said) if kind == "failed" else ("not-started", run["error"]) if run.get("error")
+                     else ("queued", run["queued"]) if run.get("queued") else ("started", None)))
         if kind == "failed":
             a["last_error"] = {"at": now(), "kind": "check", "message": f"Its check failed: {said}"}
         elif (a.get("last_error") or {}).get("kind") == "check":

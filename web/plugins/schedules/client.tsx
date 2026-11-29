@@ -8,7 +8,8 @@ import { openDialog, openForm, openMenu } from '@client/overlay.tsx'
 import { AgentField, pickFor, SpaceField, type Pick } from '@client/picker.tsx'
 import { Btn, Empty, I, IB, Row } from '@client/ui.tsx'
 import { dayLabel } from '@plugins/chat/days.ts'
-import { doneWords, isEverything, scheduleLine, schedulesOf, statusWord, taskLine, taskOf, tstate, whereWords, type Schedule } from '@shared/view.ts'
+import './schedules.css'
+import { checkLine, doneWords, isEverything, scheduleLine, schedulesOf, statusWord, taskLine, taskOf, tstate, whereWords, type Schedule } from '@shared/view.ts'
 
 /** what each does, said with a spinner while it takes longer than a moment (its menu is gone once tapped) */
 const DOING: Record<string, string> = { run: 'Starting a run…', pause: 'Pausing…', resume: 'Resuming…', edit: 'Sending the change…' }
@@ -109,19 +110,24 @@ function Scheduled({ place }: { place: string }) {
   if (!list.length) return <Empty>Nothing scheduled. Ask in a chat to set one up.</Empty>
   return (
     <>
-      {list.map((x) => (
-        <div className="rowx" key={x.id}>
-          <div className="row row2 tk">
-            <I n="clock" c="c-mute" />
-            <span className="n">
-              <span className="l1">{x.name}</span>
-              <span className="l2">{scheduleLine(x)}</span>
-              {!inSpace && <span className="l2">{whereWords(snap, x.place)}</span>}
-            </span>
+      {list.map((x) => {
+        // dmalis/shepherdr#350: when its check last ran and how it ended, as GitHub Actions pairs a run's result with its time
+        const check = checkLine(x)
+        return (
+          <div className="rowx" key={x.id}>
+            <div className="row row2 tk">
+              <I n="clock" c="c-mute" />
+              <span className="n">
+                <span className="l1">{x.name}</span>
+                <span className="l2">{scheduleLine(x)}</span>
+                {check && <span className="l2 sch-check">{check.lead}{check.warn ? <b className="c-working">{check.word}</b> : check.word}</span>}
+                {!inSpace && <span className="l2">{whereWords(snap, x.place)}</span>}
+              </span>
+            </div>
+            <IB icon="dots" label={`More for ${x.name}`} aria-haspopup="menu" onClick={(e) => menu(e.currentTarget, x)} />
           </div>
-          <IB icon="dots" label={`More for ${x.name}`} aria-haspopup="menu" onClick={(e) => menu(e.currentTarget, x)} />
-        </div>
-      ))}
+        )
+      })}
     </>
   )
 }
