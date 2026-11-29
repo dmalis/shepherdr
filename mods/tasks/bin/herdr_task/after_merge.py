@@ -66,28 +66,14 @@ def merged_head(s, t, ask=False):
     return t.get("merged_head")
 
 
-def tip_of(s, t):
-    """Its branch's tip. Its branch name gone here while its worktree is there (renamed after the merge,
-    dmalis/shepherdr#401): that checkout's HEAD, where its work is, so a follow-up still carries it and what one
-    carried stays said."""
-    br = t.get("branch")
-    if t.get("mode") != "worktree" or not br:
-        return None
-    tip = _rev(s.loc["folder"], f"refs/heads/{br}")
-    if tip:
-        return tip
-    from .pr_elsewhere import gone
-    there = gone(s, t)
-    return _rev(there[0], "HEAD") if there else None
-
-
-def left_after(s, t, ask=False, most=MOST):
+def left_after(s, t, ask=False, most=MOST, tip=None):
     """The commits on its branch after its change merged: {n, commits: [{sha, s}], tip, on_main}, or None (none, no
-    branch, or the merged commit unknown for a pull request: a squash merge leaves nothing else to tell by)."""
+    branch, or the merged commit unknown for a pull request: a squash merge leaves nothing else to tell by). tip: another
+    commit's instead of its branch's (dmalis/shepherdr#401: ready's words on its checkout, its branch renamed)."""
     main, br = s.loc["folder"], t.get("branch")
     if t.get("mode") != "worktree" or not br:
         return None
-    tip = tip_of(s, t)
+    tip = tip or _rev(main, f"refs/heads/{br}")
     if not tip:
         return None
     up = upstream(s, t)
@@ -138,13 +124,20 @@ def record(s, t, ask=False, force=False):
     if not t.get("merged") or t.get("state") != "done":
         return None
     main = s.loc["folder"]
-    tip = tip_of(s, t)
+    br = t.get("branch")
+    tip = _rev(main, f"refs/heads/{br}") if br else None
     key = f"{tip}:{_rev(main, upstream(s, t)) if tip else ''}"
     had = t.get("after_merge")
     if not force and (t.get("after_merge_key") == key):
         return had
-    got = left_after(s, t, ask)
     follow = (had or {}).get("follow_up")
+    if not tip and follow:
+        # dmalis/shepherdr#401: its branch name gone (renamed, deleted): nothing to read it by, so the follow-up that
+        # carries its commits stays said, never dropped (a second one would carry them again)
+        t["after_merge_key"] = key
+        s.dirty = True
+        return had
+    got = left_after(s, t, ask)
     if got is None and follow and follow.get("tip") == tip:
         got = {k: had[k] for k in ("n", "commits", "tip", "on_main") if k in had}  # carried by its follow-up: still said
     if got is not None and follow and follow.get("tip") == tip:
@@ -167,11 +160,12 @@ def unsaved(s, t):
     return bool(got and not got["on_main"]) or _merge_edits(s, t)
 
 
-def _merge_edits(s, t):
+def _merge_edits(s, t, tip=None):
     """Its branch has merge commits after its merge (git cherry leaves them out) and merging its tip into its base
-    would still change something: kept, never offered (a merge's own edits are conflict resolutions, not new work)."""
-    main = s.loc["folder"]
-    tip = tip_of(s, t)
+    would still change something: kept, never offered (a merge's own edits are conflict resolutions, not new work).
+    tip: another commit's instead of its branch's (as left_after's)."""
+    main, br = s.loc["folder"], t.get("branch")
+    tip = tip or (_rev(main, f"refs/heads/{br}") if br and t.get("mode") == "worktree" else None)
     head = t.get("merged_head")
     if not tip or not head or tip == head or not _in(main, head, tip):
         return False
@@ -279,24 +273,41 @@ def ready_words(s, t, got, number=None):
             if number and number != str(pr.get("number") or "") else None
         if said:
             return said
-    # its branch renamed in its worktree: that checkout is its branch now (tip_of)
-    whose = f"this checkout ({gone[1]}; its branch {t.get('branch')} is gone here)" if gone else "its branch"
     base = t.get("base") or "main"
+    tip = None
+    if gone and not got:
+        # its branch renamed in its worktree: only these words read that checkout (its record, follow-up and tidy-up
+        # read its branch, as before)
+        tip = _rev(gone[0], "HEAD")
+        got = left_after(s, t, tip=tip)
+    whose = f"this checkout ({gone[1]}; its branch {t.get('branch')} is gone here)" if tip else "its branch"
+    Whose = whose[0].upper() + whose[1:]
+    by_pr = ("push them to a new branch, open its pull request, and run ready again with --pr <its number>: it gives "
+             "the commands that hand it in as a task of its own.")
+    merge_edits = _merge_edits(s, t, tip)
     if not got:
-        if _merge_edits(s, t):
-            return (lead + f". {whose[0].upper() + whose[1:]} has merge commits after it whose edits {base} doesn't have "
-                    "(conflict resolutions, say): they stay where they are. To hand them in, push them to a new branch, "
-                    "open its pull request, and run ready again with --pr <its number>: it gives the commands that hand it "
-                    "in as a task of its own.")
+        if merge_edits:
+            return (lead + f". {Whose} has merge commits after it whose edits {base} doesn't have (conflict resolutions, "
+                    f"say): they stay where they are. To hand them in, {by_pr}")
         return lead + f". Nothing on {whose} came after it. End your turn."
     if got.get("follow_up"):
         return lead + f". Its follow-up task {fit(got['follow_up'].get('title'), TITLE_MAX)} carries its later commits. End your turn."
+    also = (f" {Whose} also has merge commits after it whose own edits {base} doesn't have, which a follow-up leaves "
+            f"out (it cherry-picks ordinary commits): to hand those in as well, {by_pr}" if merge_edits else "")
     if got["on_main"]:
-        return lead + f". Its {counted(got['n'])} since {'is' if got['n'] == 1 else 'are'} already on {base}: nothing to carry. End your turn."
+        return lead + (f". Its {counted(got['n'])} since {'is' if got['n'] == 1 else 'are'} already on {base}: nothing "
+                       "to carry." + (also or " End your turn."))
     subjects = "; ".join(f"\"{c['s']}\"" for c in got["commits"][:3]) + (" and more" if got["n"] > 3 else "")
-    return (lead + f", never a second pull request. {whose[0].upper() + whose[1:]} has {counted(got['n'])} since that "
-            f"{base} doesn't have ({subjects}). Start a follow-up task that carries {'it' if got['n'] == 1 else 'them'} "
-            f"from {base}: {follow_up_command(s, t)}. Its card offers the same to the person.")
+    them = "it" if got["n"] == 1 else "them"
+    if tip:
+        return (lead + f", never a second pull request. {Whose} has {counted(got['n'])} since that {base} doesn't have "
+                f"({subjects}). A follow-up reads only its branch {t.get('branch')}, so either give this checkout that "
+                f"name back (`git -C {shlex.quote(gone[0])} branch -m {shlex.quote(t.get('branch'))}`), then start a "
+                f"follow-up task that carries {them} from {base}: {follow_up_command(s, t)}; or, for a pull request of "
+                f"its own, {by_pr}{also}")
+    return (lead + f", never a second pull request. {Whose} has {counted(got['n'])} since that "
+            f"{base} doesn't have ({subjects}). Start a follow-up task that carries {them} "
+            f"from {base}: {follow_up_command(s, t)}. Its card offers the same to the person.{also}")
 
 
 def reply_note(s, t):

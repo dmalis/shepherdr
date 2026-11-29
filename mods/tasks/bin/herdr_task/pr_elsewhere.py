@@ -82,28 +82,79 @@ def carried(s, t, wt, v):
     # what its own pull request already has (merged or not) is never work to carry
     own = (t.get("merged_head"), (t.get("pushed") or {}).get("sha"))
     nots = [head, upstream(s, t)] + [x for x in own if x and _rev(main, f"{x}^{{commit}}")]
-    ok, out, _ = git(wt, "log", "--reverse", "--no-merges", "--format=%H %s", "HEAD", "--not", *nots)
-    rows = [(ln.split(" ", 1) + [""])[:2] for ln in out.splitlines() if ln.strip()] if ok else []
-    if not rows:
+    ok, out, _ = git(wt, "log", "--reverse", "--format=%H %P%x09%s", "HEAD", "--not", *nots)
+    every, merges = [], []
+    for ln in (out.splitlines() if ok else []):
+        shas, _, subject = ln.partition("\t")
+        one, *parents = shas.split() or [""]
+        if not one:
+            continue
+        if len(parents) > 1:
+            if not _own_edits(wt, one):
+                continue  # a clean merge has nothing of its own to carry
+            merges.append((one, subject))
+        every.append((one, subject))
+    rows = [r for r in every if r not in merges]
+    if not every:
         return ""
-    them = "it" if len(rows) == 1 else "them"
-    named = f" This checkout has {counted(len(rows))} #{n} doesn't ({subjects(rows)})"
+    them = "it" if len(every) == 1 else "them"
+    named = f" This checkout has {counted(len(every))} #{n} doesn't ({subjects(every)})"
     if here(wt) == branch and git(wt, "merge-base", "--is-ancestor", head, "HEAD")[0]:
         from .github import remote_of
         return (f"{named}: push {them} first (`git push {_q(remote_of(wt))} HEAD:{_q(branch)}` in {_q(wt)}), or the new "
                 f"task starts without {them}.")
-    return (f"{named}, and #{n}'s branch {branch} isn't this checkout's to push to: carry {them} over in the new task, "
-            f"in its worktree once it starts (`git cherry-pick {' '.join(r[0] for r in rows)}`).")
+    said = f"{named}, and #{n}'s branch {branch} isn't this checkout's to push to: carry {them} over in the new task, in its worktree once it starts"
+    if rows:
+        said += f" (`git cherry-pick {' '.join(r[0] for r in rows)}`)"
+    if merges:
+        # a cherry-pick leaves a merge's own edits (a conflict resolved, say) behind: named, never dropped
+        said += ((", and " if rows else ": ") + f"{'its merge commit' if len(merges) == 1 else 'its merge commits'} "
+                 f"{subjects(merges)} {'has' if len(merges) == 1 else 'have'} edits of {'its' if len(merges) == 1 else 'their'} "
+                 f"own that a cherry-pick leaves out: redo {'that merge' if len(merges) == 1 else 'each merge'} there and "
+                 f"bring those edits over ({'; '.join(f'`git show --remerge-diff {m[0]}`' for m in merges)} shows them)")
+    return said + "."
+
+
+def _own_edits(wt, sha):
+    """A merge commit whose tree isn't what merging its parents gives (a conflict resolved, an edit made in it)."""
+    ok, parents, _ = git(wt, "rev-list", "--parents", "-n", "1", sha)
+    ps = parents.split()[1:] if ok else []
+    if len(ps) != 2:
+        return True
+    ok, tree, _ = git(wt, "merge-tree", "--write-tree", ps[0], ps[1])
+    return not (ok and tree and tree.split()[0] == _rev(wt, f"{sha}^{{tree}}"))
+
+
+def base_there(main, base):
+    """Words when a branch add would take as its base isn't here or on its remote (launch.base_ref's), else None.
+    Read only: nothing is fetched or made."""
+    from .github import remote_of
+    if git(main, "show-ref", "--verify", "--quiet", f"refs/heads/{base}")[0]:
+        return None
+    remote = remote_of(main)
+    if remote not in git(main, "remote")[1].split():
+        return f"There is no branch {base} here."
+    if git(main, "show-ref", "--verify", "--quiet", f"refs/remotes/{remote}/{base}")[0] or \
+            git(main, "ls-remote", "--exit-code", "--heads", remote, base)[0]:
+        return None
+    return f"There is no branch {base} here or on {remote}."
 
 
 def as_added(s, t):
-    """A task as `add --space <its space>` makes it, never kept: the mode and base its add --pr is checked with."""
+    """A task as `add --space <its space>` makes it, never kept: the mode and base its add --pr is checked with, and
+    add's refusal of a base setting that names no branch (set_base(new=True)'s words)."""
     from .settings import space_base, worktrees_on
     from .launch import current_base
+    from .base import Fail
     space = t.get("space")
     probe = {"mode": "worktree" if worktrees_on(s, space) else "here", "agents": []}
     own = space_base(s, space)
-    if own and own != current_base(s.loc["folder"]):
+    if own and probe["mode"] == "worktree" and own != current_base(s.loc["folder"]):
+        missing = base_there(s.loc["folder"], own)
+        if missing:
+            raise Fail(f"This repo's base branch is {own} (Shepherdr settings > Tasks > Base branch), but: {missing} A "
+                       "new task taking this pull request would be refused for it too, so there's no command for one "
+                       "yet: the setting needs a branch that's there (the person changes it), then run ready again.")
         probe.update(base=own, base_set=True, base_by="space")  # set_base(new=True)'s, its branch not made here
     return probe
 
@@ -174,7 +225,8 @@ def off_branch(s, t, wt, number):
 
 def gone(s, t):
     """A task's branch name gone here (renamed in its worktree after the merge) while its worktree is there: (worktree,
-    the branch checked out there or None). after_merge reads that checkout as its branch then. None otherwise."""
+    the branch checked out there or None). Only ready's words read that checkout then (after_merge.ready_words); its
+    record, follow-up and tidy-up read its branch as before. None otherwise."""
     br = t.get("branch")
     wt = t.get("worktree") if t.get("mode") == "worktree" else None
     if not br or not wt or not os.path.isdir(wt) or _rev(s.loc["folder"], f"refs/heads/{br}") or not _rev(wt, "HEAD"):
