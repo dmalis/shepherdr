@@ -14,7 +14,10 @@ import { History } from './history.tsx'
 
 /** what each does, said with a spinner while it takes longer than a moment (its menu is gone once tapped) */
 const DOING: Record<string, string> = { run: 'Starting a run…', pause: 'Pausing…', resume: 'Resuming…', edit: 'Sending the change…' }
-const act = (x: Schedule, op: string, more: Record<string, unknown> = {}) => tryAct({ type: 'automation', op, id: x.id, place: x.place, name: x.name, ...more }, undefined, DOING[op])
+const act = (x: Schedule, op: string, more: Record<string, unknown> = {}) => tryAct({ type: 'automation', op, id: x.id, place: x.place, name: x.name, ...more }, op === 'resume' ? resumed : undefined, DOING[op])
+/** dmalis/shepherdr#563: Resume says what it did in the CLI's words: resumed, or its space back while its own pause
+ *  still holds (info: it isn't running yet). A refusal (its space archived, removed or not checkable) is the error notice. */
+const resumed = (r: Record<string, unknown>) => (typeof r.said === 'string' && r.said ? { text: r.said, tone: r.still ? ('info' as const) : ('ok' as const) } : null)
 
 /** Edit: when it runs and what it does (two plain text fields), the space (and so the machine) and the agent. Save
  *  sends the new words to that space's agent, which sets the trigger, exactly as when it is asked in a chat. */

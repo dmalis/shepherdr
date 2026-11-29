@@ -640,9 +640,10 @@ export async function act<T = { ok?: boolean; error?: string; [k: string]: unkno
 }
 
 /** an action asked of the server: null when it said yes, else its words why not (never thrown) */
-export async function attempt(a: { type: string } & Record<string, unknown>): Promise<string | null> {
+export async function attempt(a: { type: string } & Record<string, unknown>, got?: (r: Record<string, unknown>) => void): Promise<string | null> {
   try {
     const r = await act(a)
+    if (r.ok !== false) got?.(r)
     return r.ok === false ? r.error || 'That did not work.' : null
   } catch (e) {
     return e instanceof Error && e.message ? e.message : 'That did not work.'
@@ -651,14 +652,18 @@ export async function attempt(a: { type: string } & Record<string, unknown>): Pr
 
 /** an action whose failure is said in a small notice instead of thrown. `doing`: what it does, said in the notice with
  *  a spinner while it takes longer than a moment (a menu's row is gone once tapped: the notice is its answer) */
-export async function tryAct(a: { type: string } & Record<string, unknown>, done?: string, doing?: string): Promise<boolean> {
+// `done` may read the server's answer for its words (dmalis/shepherdr#563: a schedule's Resume says what it did)
+export async function tryAct(a: { type: string } & Record<string, unknown>, done?: string | ((r: Record<string, unknown>) => { text: string; tone?: ToastOpts['tone'] } | null), doing?: string): Promise<boolean> {
   let spin = 0
+  let answer: Record<string, unknown> = {}
   const busy = doing ? setTimeout(() => (spin = notice(doing, { busy: true })), SHOW_AFTER) : null
-  const error = await attempt(a)
+  const error = await attempt(a, (r) => (answer = r))
   if (busy) clearTimeout(busy)
   if (spin) dismiss(spin)
+  const said = typeof done === 'function' && error === null ? done(answer) : null
   if (error !== null) notice(error, { tone: 'error', act: registry.failAct?.(a) })
-  else if (done) notice(done, { tone: 'ok' })
+  else if (said) notice(said.text, { tone: said.tone ?? 'ok' })
+  else if (typeof done === 'string' && done) notice(done, { tone: 'ok' })
   return error === null
 }
 

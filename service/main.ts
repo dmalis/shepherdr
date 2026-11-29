@@ -10,6 +10,7 @@
 // reads and writes it there, keeps their settings in step (service/sync.ts) and doesn't share /shepherdr.
 import { useSession } from "./session.ts";
 import { spawn } from "./spawn.ts";
+import { resumeWords, scheduleTool } from "./schedule-tool.ts";
 useSession();
 import { existsSync, readFileSync, writeFileSync, mkdirSync, statSync, rmSync, watchFile } from "node:fs";
 import { join } from "node:path";
@@ -923,17 +924,13 @@ async function doAction(body: any): Promise<Response> {
   if (body?.type === "automation" && typeof body.id === "string") {
     const at = scheduleOf(body.id);
     if (!at) return json({ ok: false, error: "That schedule isn't here any more." });
-    const tool = async (args: string[]) => {
-      const p = spawn(["herdr-task", ...(at.machine ? ["--on", at.machine] : []), "auto", ...args, "--folder", at.folder, "--json"], { stdout: "pipe", stderr: "pipe", stdin: "ignore" });
-      const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
-      let j: any = null;
-      try { j = JSON.parse(out); } catch {}
-      if ((await p.exited) !== 0 || j?.error) throw new Error(j?.error ?? (err.trim().split("\n").pop()?.replace(/^herdr-task: /, "") || "The schedule didn't change."));
-    };
+    const tool = (args: string[]) => scheduleTool(at, args);
     try {
+      // dmalis/shepherdr#563: Resume's own words back (resumed, its space back while it is still paused, or why not)
+      let said: { said?: string; still?: boolean } = {};
       if (body.op === "run") await tool(["run-now", at.id]);
       else if (body.op === "pause") await tool(["pause", at.id]);
-      else if (body.op === "resume") await tool(["resume", at.id]);
+      else if (body.op === "resume") said = resumeWords(await tool(["resume", at.id]));
       // Settings › Triage shows the same Pause: read its view again (the snapshot keeps it, fork #235)
       if (body.op === "pause" || body.op === "resume") void triageView.read();
       else if (body.op === "edit") {
@@ -954,7 +951,7 @@ async function doAction(body: any): Promise<Response> {
         return json(await act(hub, { type: "send", chat: placeKey(sp.id), text, human: true, cid: `sched-${Date.now().toString(36)}` }, compat));
       } else return json({ ok: false, error: "A schedule can't do that." });
       void model.refresh();
-      return json({ ok: true });
+      return json({ ok: true, ...said });
     } catch (err) { return json({ ok: false, error: (err as Error).message }); }
   }
   // Everything is never removed or archived (SHEP-296): refused before any of its tasks is stopped

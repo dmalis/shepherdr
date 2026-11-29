@@ -1,0 +1,25 @@
+// A schedule's own menu runs `herdr-task [--on <machine>] auto <op> <id> --folder <its folder> --json` (main.ts's
+// automation action). dmalis/shepherdr#563: Resume's answer carries the CLI's own words back, for the Scheduled
+// notice and for voice: resumed; its space back while a pause by hand or the provider's still holds; or, as the
+// action's error, why it stays stopped (its space archived, removed, or not checkable now).
+import { spawn } from "./spawn.ts";
+
+type At = { id: string | number; folder: string; machine?: string | null };
+
+/** The CLI's JSON answer, or its refusal as an Error in its own words. */
+export async function scheduleTool(at: At, args: string[]): Promise<any> {
+  const bin = process.env.SHEPHERDR_HERDR_TASK || "herdr-task";
+  const p = spawn([bin, ...(at.machine ? ["--on", at.machine] : []), "auto", ...args, "--folder", at.folder, "--json"], { stdout: "pipe", stderr: "pipe", stdin: "ignore" });
+  const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
+  let j: any = null;
+  try { j = JSON.parse(out); } catch {}
+  if ((await p.exited) !== 0 || j?.error) throw new Error(j?.error ?? (err.trim().split("\n").pop()?.replace(/^herdr-task: /, "") || "The schedule didn't change."));
+  return j;
+}
+
+/** What `auto resume --json` answered: its words, and whether it is still paused (an older herdr-task: nothing). */
+export function resumeWords(j: unknown): { said?: string; still?: boolean } {
+  const v = j && typeof j === "object" ? (j as Record<string, unknown>) : {};
+  const said = typeof v.said === "string" ? v.said.replace(/\s+/g, " ").trim().slice(0, 400) : "";
+  return said ? { said, ...(v.still_paused ? { still: true } : {}) } : {};
+}
