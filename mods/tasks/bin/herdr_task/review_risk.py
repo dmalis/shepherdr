@@ -21,7 +21,7 @@ NO_LINE = "Waits for you to merge it: its reviewer gave no risk line, which is r
 MOVED = ("Waits for you to merge it: its pull request is at another commit than the one its reviewer's risk line was "
          "read for at ready")
 TOLD = " It won't merge on its own: the person reads it and merges it from its card."
-HELD = "Waits for your Accept: its pull request is at another commit than the one its reviewer's risk line was read for"
+HELD = "Waits for your Accept: its reviewer's risk line holds a merge on its own"
 
 
 def covered(s, t):
@@ -74,8 +74,14 @@ def policy(s, t, merge):
             t.pop(k, None)
         return merge
     head = t["head"]
+    rec = for_head(s, t, t.get("worktree"), head)
+    if not rec or "risk" not in rec:
+        # no record asked for the line (one from before it, or none): nothing new holds it, here or at the merge
+        for k in ("risk_held", "risk_checked"):
+            t.pop(k, None)
+        return merge
     t["risk_checked"] = head
-    why = hold_words(for_head(s, t, t.get("worktree"), head))
+    why = hold_words(rec)
     if not why:
         t.pop("risk_held", None)
         return merge
@@ -88,13 +94,17 @@ def merge_hold(t, head, accept=False):
     """At GitHub's merge call itself (merge_guard.pr_merge, the one merge guard): a merge Herdr makes on its own at
     another commit than the one ready read the risk line for is held, but Herdr's own restack of it (moved_heads, the
     same reviewed work on a new base). -> the wait's words, or None. The person's own Accept merges what they
-    accepted."""
-    checked = t.get("risk_checked")
-    if accept and checked and head:
-        t["risk_checked"] = head   # the person's Accept of this very commit: a later pass (re-queue) merges it too
-        t.pop("risk_held", None)
+    accepted. A risk ready held (risk_held) holds every merge Herdr makes on its own, whoever asks for it (a re-queue
+    too), until the person's Accept."""
+    if accept:
+        accepted(t, head)
         return None
-    if accept or not checked or not head or head == checked:
+    if t.get("risk_held"):
+        t.pop("auto_merge", None)
+        t["waits_why"] = t["risk_held"].get("why") or WHY + "."
+        return HELD
+    checked = t.get("risk_checked")
+    if not checked or not head or head == checked:
         return None
     from .commands import moved_reviewed
     if head in moved_reviewed(t, {checked}):
@@ -103,6 +113,18 @@ def merge_hold(t, head, accept=False):
     t.pop("auto_merge", None)
     t["waits_why"] = MOVED + "."
     return HELD
+
+
+def accepted(t, head=None):
+    """The person's Accept (commands._merge_now with accept, before anything can wait): theirs to merge, the risk
+    taken. The commit they accepted becomes the one judged, so a later pass (checks done, a re-queue) merges that very
+    commit, and nothing else."""
+    if not t.get("risk_checked") and not t.get("risk_held"):
+        return
+    t.pop("risk_held", None)
+    head = head or t.get("head")
+    if head:
+        t["risk_checked"] = head
 
 
 def card_words(t):

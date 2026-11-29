@@ -2325,6 +2325,9 @@ def _merge_now(s, t, accept=False):
     held = merge_hold(s, t, accept=accept)  # dmalis/shepherdr#235: a Triage fix waits while Triage is paused, Accept included
     if held:
         return held
+    if accept:
+        from . import review_risk  # dmalis/shepherdr#266: the person's Accept takes the risk, kept before any wait
+        review_risk.accepted(t)
     until = ghbudget.held(["pr", "merge"])
     if until:
         return ghbudget.wait_words(until)  # nothing asked of GitHub till the budget a merge spends resets
@@ -2344,6 +2347,12 @@ def _merge_now(s, t, accept=False):
     if v.get("state") != "MERGED":
         said = head_waits(t, v)  # dmalis/shepherdr#74: nothing read, nor merged, at another commit than the one pushed
         if said:
+            if said != GITHUB_CATCHING_UP and not accept:
+                # dmalis/shepherdr#266: a commit its risk line wasn't read for parks for the person, never its worker
+                from . import review_risk
+                held = review_risk.merge_hold(t, v.get("headRefOid"))
+                if held:
+                    return held
             if said != GITHUB_CATCHING_UP:
                 said = t["attention"] = f"{MERGE_FAILED}: {said}"
                 t["attention_at"] = now()

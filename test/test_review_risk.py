@@ -229,6 +229,143 @@ class FinalCheck(Base):
         self.assertTrue(review_records.passed_for(self.store, self.task, self.wt, "c" * 40, lambda *a: True))
 
 
+class TheReviewersFindings(Base):
+    """Round 1's must-fix findings (its reviewer, on the design's first build), each as it failed."""
+
+    def policy(self, merge="auto"):
+        self.task["head"] = self.git(self.wt, "rev-parse", "HEAD")
+        return review_risk.policy(self.store, self.task, merge)
+
+    def test_1_a_held_risk_holds_a_requeue_at_its_own_commit_till_the_persons_accept(self):
+        a = self.commit("fixed")
+        self.round(RISKY)
+        self.policy("auto")
+        self.assertEqual(self.task["risk_checked"], a)
+        # systemic's re-queue merges at risk_checked with auto_merge long gone: held all the same
+        self.assertEqual(review_risk.merge_hold(self.task, a), review_risk.HELD)
+        self.assertIn("database migration", self.task["waits_why"])
+        # the person's Accept, kept before anything else can wait (checks still running): a later pass merges it
+        review_risk.accepted(self.task)
+        self.assertNotIn("risk_held", self.task)
+        self.assertIsNone(review_risk.merge_hold(self.task, a))
+        self.assertEqual(review_risk.merge_hold(self.task, "f" * 40), review_risk.HELD, "never another commit")
+
+    def test_2_an_undecided_risk_line_is_no_no(self):
+        for line in ("Risky change: no idea whether this deletes data", "Risky change: no, but it may drop a table",
+                     "Risky change: no (unsure)"):
+            self.assertIsNone(review_log.risk(line + "\nVerdict: nothing to fix"), line)
+        for line in ("Risky change: no", "Risky change: no.", "**Risky change:** no"):
+            self.assertEqual(review_log.risk(line + "\nVerdict: nothing to fix"), {"risky": False}, line)
+
+    def test_3_a_changed_github_head_parks_for_the_person_never_its_worker(self):
+        a = self.commit("fixed")
+        self.round(CLEAR)
+        self.policy("auto")
+        self.task.update(pr={"number": 7, "repo": "o/r"}, pushed={"sha": a, "at": 0}, auto_merge="auto")
+        v = {"state": "OPEN", "headRefOid": "f" * 40}
+        with mock.patch.object(commands, "pr_view", lambda t: v), mock.patch.object(commands, "note_checks", lambda *x: None), \
+                mock.patch.object(commands.merge_guard, "read", lambda s, t, v: v), \
+                mock.patch.object(commands.merge_guard, "note", lambda t, v: None), \
+                mock.patch.object(commands.ghbudget, "held", lambda *x: None):
+            err = commands._merge_now(self.store, self.task)
+        self.assertEqual(err, review_risk.HELD)
+        self.assertTrue(commands.merge_waits(err), "a wait: the tick never sends it to its worker")
+        self.assertNotIn("auto_merge", self.task)
+        self.assertNotIn("attention", self.task)
+
+    def test_4_a_task_whose_record_never_asked_gets_no_hold(self):
+        self.commit("fixed")
+        rec = self.round(CLEAR)
+        rec.pop("risk")   # a record from before the risk line
+        self.assertEqual(self.policy("auto"), "auto")
+        self.assertNotIn("risk_checked", self.task)
+        self.assertIsNone(review_risk.merge_hold(self.task, "f" * 40), "a later re-queue at another commit merges as before")
+
+    def on(self):
+        self.task.setdefault("set", {})["final_check"] = "on"
+
+    def test_5_a_dispute_after_all_rounds_never_spends_the_final_check(self):
+        self.rounds = 1
+        self.on()
+        self.commit("fixed")
+        self.round("1. major: x.\nRisky change: no\nVerdict: must fix")
+        n = len(self.task["review_launches"])
+        v, text = self.reviewed(report="x is wrong: it was never reachable")
+        self.assertEqual(len(self.task["review_launches"]), n, "no reviewer started on the same must-fix commit")
+        self.assertIn("ask the person with your question tool", text)
+        self.assertFalse(review_records.finals(self.task))
+
+    def test_6_an_amended_fix_keeps_the_final_check_on_the_fix_and_its_findings(self):
+        self.rounds = 1
+        self.on()
+        self.commit("fixed")
+        a = self.round("1. major: the login never says fixed.\nRisky change: no\nVerdict: must fix")["head"]
+        with open(os.path.join(self.wt, "login.txt"), "a") as f:
+            f.write("the fix\n")
+        self.git(self.wt, "commit", "-q", "-a", "--amend", "-m", "fixed, amended")
+        b = self.git(self.wt, "rev-parse", "HEAD")
+        v, text = self.reviewed()
+        self.assertTrue(v.get("final"))
+        prompt = self.hc.calls[-1][-1]
+        self.assertIn(f"diff {a}..{b}", prompt, "only the fix, never the whole task again")
+        self.assertIn("the login never says fixed", prompt, "the last round's findings")
+        self.assertIn("no longer in this branch's history", prompt)
+
+    def test_7_a_final_check_with_no_verdict_passes_nothing(self):
+        self.rounds = 1
+        self.on()
+        self.commit("fixed")
+        self.round("1. major: x.\nRisky change: no\nVerdict: must fix")
+        b = self.commit("the fix")
+        self.reviewed()
+        self.answer(self.task["review_launches"][-1], "1. major: it deletes user data.")
+        v, text = self.reviewed()
+        self.assertIsNone(self.task["reviews"][-1]["verdict"])
+        self.assertIn("no verdict line", text)
+        self.assertTrue(self.task.get("review_out"), "Needs you")
+        self.assertFalse(review_records.passed_for(self.store, self.task, self.wt, b))
+        self.task.pop("review_out")
+        self.assertIn("no verdict line", self.refusal())
+        self.assertTrue(self.task.get("review_out"))
+
+    def test_8_a_handoff_keeps_the_final_check_its_words_promised(self):
+        self.task.pop("brief_review", None)
+        with mock.patch.object(review_records, "final_check", lambda s, t: (True, "repo")), \
+                mock.patch.object(review_records, "setting_on", lambda s, t: True):
+            self.assertTrue(review_records.brief_words(self.store, self.task, "herdr-task", "f"), "a handoff's words")
+        self.assertEqual(self.task["brief_final_check"], {"on": True, "by": "repo"})
+        with mock.patch("herdr_task.settings.settings_for", lambda s, sp: {"tasks": {"final_check": False}}):
+            self.assertEqual(review_records.final_check(self.store, self.task), (True, "repo"),
+                             "the repo setting changed after: the task keeps what it was told")
+
+    def test_9_an_error_maybe_its_providers_refusal_is_never_started_again_on_its_own(self):
+        self.commit("fixed")
+        self.reviewed()
+        self.answer(self.task["review_launches"][-1], None, end="error")
+        v, text = self.reviewed()
+        self.assertIn("Don't start it again", text)
+        n = len(self.task["review_launches"])
+        with self.assertRaises(Fail) as e:
+            self.reviewed()
+        self.assertIn("its provider refusing it", str(e.exception))
+        self.assertEqual(len(self.task["review_launches"]), n)
+        self.reviewed(report="The person said to try again.")
+        self.assertEqual(len(self.task["review_launches"]), n + 1, "on the person's word, through the worker")
+
+    def test_a_clear_final_check_on_an_older_commit_waits_for_the_person(self):
+        self.rounds = 1
+        self.on()
+        self.commit("fixed")
+        self.round("1. major: x.\nRisky change: no\nVerdict: must fix")
+        self.commit("the fix")
+        self.reviewed()
+        c = self.commit("a change while it read")
+        self.answer(self.task["review_launches"][-1], CLEAR)
+        v, text = self.reviewed()
+        self.assertTrue(self.task.get("review_out"))
+        self.assertIn(f"moved on to {c[:7]}", text)
+
+
 class TheBriefsFinalCheck(unittest.TestCase):
 
     def test_it_snapshots_its_setting_and_its_own_set_wins(self):

@@ -85,6 +85,9 @@ def final_check(s, t, space=None):
     brief = t.get("brief_review")
     if isinstance(brief, dict) and "final_check" in brief:
         return bool(brief["final_check"]), brief.get("final_check_by")
+    kept = t.get("brief_final_check")
+    if isinstance(kept, dict):
+        return bool(kept.get("on")), kept.get("by")
     try:
         from .settings import by_layer, settings_for
         space = space or t.get("space")
@@ -107,6 +110,10 @@ def brief_words(s, t, ht, folder):
         t.pop("review_records", None)
         return ""
     t["review_records"] = True
+    if "final_check" not in (t.get("brief_review") if isinstance(t.get("brief_review"), dict) else {}) and "brief_final_check" not in t:
+        # #5: a handoff (no keep_review) keeps what its words promise, as a brief does (keep_review)
+        on, by = final_check(s, t)
+        t["brief_final_check"] = {"on": on, **({"by": by} if on else {})}
     try:
         rv = reviewer_row(s, t)
     except Exception:  # noqa: BLE001: no Reviewer line to keep; start() reads the settings then
@@ -163,7 +170,9 @@ def passed_for(s, t, wt, head, carried=None):
     Herdr's own restack made it from (moved_reviewed), or one that carries over to it (carried: commands.carried_over).
     One answer for reviewed and ready, so neither asks for a round the other refuses (#5)."""
     from . import commands as c
-    heads = {r.get("head") for r in c.rounds_this_run(t) if r.get("head") and r.get("verdict") != "must_fix"}
+    # a final check passes only on its own clear verdict (none given is no pass: the person reads it)
+    heads = {r.get("head") for r in c.rounds_this_run(t) if r.get("head") and r.get("verdict") != "must_fix"
+             and not (r.get("final") and r.get("verdict") != "clear")}
     if not heads or not head:
         return False
     if head in heads or head in c.moved_reviewed(t, heads):
@@ -212,11 +221,14 @@ def cut(text, limit):
     return text if len(text) <= limit else text[:limit] + "\n(cut)"
 
 
-def last_round(t, wt, sha):
-    """The newest recorded round on an older commit of this branch (an ancestor of sha), else None."""
+def last_round(t, wt, sha, final=False):
+    """The newest recorded round on an older commit of this branch (an ancestor of sha), else None. The final check
+    (#5) reads the last fix even after an amend or a rebase rewrote it: the newest round on any other commit that is
+    still here (a diff of two commits needs no ancestry)."""
     return next((r for r in reversed(t.get("reviews") or []) if isinstance(r, dict) and r.get("head") and r["head"] != sha
                  and r.get("result") in ("report", "pass", "changes")
-                 and git(wt, "merge-base", "--is-ancestor", r["head"], sha)[0]), None)
+                 and (git(wt, "merge-base", "--is-ancestor", r["head"], sha)[0]
+                      or (final and git(wt, "cat-file", "-e", r["head"] + "^{commit}")[0]))), None)
 
 
 def prompt_for(s, t, wt, sha, launch, round_no, rounds, context=None, note=None, final=False):
@@ -225,7 +237,8 @@ def prompt_for(s, t, wt, sha, launch, round_no, rounds, context=None, note=None,
     risk line, then its verdict line)."""
     from .settings import TEMPLATES
     base = t.get("base") or "main"
-    last = last_round(t, wt, sha)
+    last = last_round(t, wt, sha, final)
+    rewritten = bool(last) and not git(wt, "merge-base", "--is-ancestor", last["head"], sha)[0]
     fork = fork_of(wt, base, sha)
     rng = f"{last['head']}..{sha}" if last else f"{fork}..{sha}" if fork else sha
     stat = git(wt, "diff", "--stat", rng)[1] if fork or last else ""
@@ -242,6 +255,10 @@ def prompt_for(s, t, wt, sha, launch, round_no, rounds, context=None, note=None,
         what += (f"A round was recorded on {last['head'][:12]}: review only what changed since, `git -C {wt} diff {rng}` (and "
                  "any merge's conflict resolutions), and check each of that round's findings: fixed, not fixed, or the fix "
                  "broke what it touches. Code that round passed isn't reviewed again.")
+        if rewritten:
+            what += (f" That commit is no longer in this branch's history (an amend or a rebase rewrote it), so this diff "
+                     f"may also show what its base brought in (`git -C {wt} range-diff {base} {last['head']} {sha}` "
+                     "compares the two versions of the task's own commits): review only the task's own change.")
     else:
         what += f"The change is `git -C {wt} diff {rng}`, against {base}."
     parts.append(what + (f"\n{stat}" if stat else ""))
@@ -262,7 +279,7 @@ def prompt_for(s, t, wt, sha, launch, round_no, rounds, context=None, note=None,
                  "that message with two lines of their own, in this order. First the risk line: the words Risky change and a "
                  "colon, then yes and a few words on why when merging the task's whole change (against its base, not only what this round reads) with no person looking could lose or "
                  "corrupt people's data, money or accounts, change security, sign-in, permissions or payments, migrate or "
-                 "delete stored data, or be hard to undo; else no. Herdr reads it: a yes, or no such line, waits for the person before an "
+                 "delete stored data, or be hard to undo; else just no, with nothing after it. Herdr reads it: a yes, anything but a plain no, or no such line, waits for the person before an "
                  "automatic merge. Then, last, the verdict line: the word Verdict and a colon, then must fix when any finding "
                  "is at or above the Must fix level, else nothing to fix. Herdr records that message as this round, word for "
                  "word.")
@@ -278,7 +295,7 @@ def start(s, t, wt, sha, round_no, rounds, context=None, note=None, final=False)
         raise Fail(f"{s.name(t)} has no Reviewer command in its settings, so Herdr can't start its reviewer: ask the person "
                    "with your question tool.")
     base = t.get("base") or "main"
-    if not last_round(t, wt, sha) and not fork_of(wt, base, sha):
+    if not last_round(t, wt, sha, final) and not fork_of(wt, base, sha):
         # every diff its reviewer reads has two commits, never the working files
         raise Fail(f"Herdr can't find {base} (this task's base branch) here, so it can't say what your change is: run "
                    f"`git -C {shlex.quote(wt)} fetch origin {base}`, then reviewed again. No reviewer started.")
@@ -486,8 +503,11 @@ def cmd_reviewed(args):
                 rec["round"] = used + 1
                 t.setdefault("reviews", []).append(rec)
                 t.pop("review_out", None)
-                if rec.get("final") and rec.get("verdict") == "must_fix":
-                    t["review_out"] = now()   # #5: Needs you, never ready: only the person adds a round
+                tip = git(where, "rev-parse", branch)[1]
+                if rec.get("final") and (rec.get("verdict") != "clear" or (tip and tip != rec["head"])):
+                    # #5: Needs you, never ready: a must-fix, no verdict, or a newer commit it never read; only the
+                    # person adds a round
+                    t["review_out"] = now()
                 if hasattr(s, "save"):
                     s.save()   # the round is kept before anything else can fail (its reviewer ended or not)
                 ended = end(row, k)
@@ -499,7 +519,9 @@ def cmd_reviewed(args):
                 text = (f"{s.name(t)}: {which} recorded for commit {rec['head'][:7]}, from your "
                         f"reviewer's own log ({how}). Its verdict: {verdict_word(rec)}.{risk_words(rec)}"
                         + (newer_words(where, branch, rec["head"], rounds - used - 1) if not rec.get("final") else "")
-                        + (FINAL_FOUND if rec.get("final") and rec.get("verdict") == "must_fix" else "")
+                        + (FINAL_FOUND if rec.get("final") and rec.get("verdict") == "must_fix" else
+                           FINAL_NO_VERDICT if rec.get("final") and rec.get("verdict") is None else
+                           FINAL_NEWER.format(tip=tip[:7]) if rec.get("final") and tip and tip != rec["head"] else "")
                         + f"\n\nIts own words, as recorded:\n{rec['text']}")
                 out.update(round=used + 1, recorded=True, verdict=rec.get("verdict"), head=rec["head"],
                            **({"final": True} if rec.get("final") else {}),
@@ -518,6 +540,14 @@ def cmd_reviewed(args):
                             f"{row['sha'][:7]}): no round yet. Run {again} again in {left} s or more: if there still is none "
                             "then, Herdr marks it failed (no round used) and the next reviewed starts it once more.")
                 out.update(waiting=row.get("name"))
+            elif why == "an error":
+                # an error may be its provider's refusal (a limit, a sign-in): never started again without the person
+                # (docs/agents-and-terms.md, "A reviewer its provider refused")
+                text = (f"{s.name(t)}: your reviewer {row.get('name')} (commit {row['sha'][:7]}) ended without its findings: "
+                        f"{WHY[why]}, which can be its provider refusing it (a limit or a sign-in). It is no review round. "
+                        "Don't start it again and don't review with the other CLI: ask the person with your question tool, "
+                        f"saying what failed. Once they say to try again, run {again[:-1]} --report \"<their go-ahead>\"`.")
+                out.update(failed=why)
             else:
                 text = (f"{s.name(t)}: your reviewer {row.get('name')} (commit {row['sha'][:7]}) ended without its findings: "
                         f"{WHY.get(why, why)}. It is no review round. Run {again} to start it once more; if that one fails "
@@ -530,15 +560,24 @@ def cmd_reviewed(args):
                            f"({head[:7]} is your HEAD now).")
             done = next((r for r in reversed(records(t)) if r.get("head") == head), None)
             # a must-fix verdict its worker disputes (--report: why) may be reviewed again, with those reasons, on a round
-            disputed = done and done.get("verdict") == "must_fix" and getattr(args, "report", None)
             fc = final_check(s, t)[0]
+            # #5: once the rounds are used, a dispute is the person's (they add a round), never the final check's
+            disputed = done and done.get("verdict") == "must_fix" and getattr(args, "report", None) and not (fc and used >= rounds)
+            last = (launches(t) or [None])[-1]
+            if last and last.get("state") == "failed" and last.get("why") == "an error" and not getattr(args, "report", None):
+                # its last start ended in an error, maybe its provider's refusal: started again only on the person's word
+                raise Fail(f"{s.name(t)}: your reviewer's last start ended in an error, which can be its provider refusing "
+                           "it (a limit or a sign-in), so Herdr doesn't start it again on its own. Ask the person with your "
+                           f"question tool; once they say to try again, run {again[:-1]} --report \"<their go-ahead>\"`.")
             if done and not disputed:
+                wrong = ("all rounds are used, so ask the person with your question tool (only they add a round)"
+                         if fc and used >= rounds else "run reviewed with `--report \"<why>\"` to have it reviewed again "
+                         "with your reasons (it uses a round)")
                 text = (f"{s.name(t)}: your reviewer already reviewed commit {head[:7]} ("
                         + ("the final check" if done.get("final") else f"round {done.get('round')}") + "); its "
                         f"verdict: {verdict_word(done)}. Fix what must be fixed and commit (a new commit gets a new round "
                         "while rounds are left" + (", then the final check" if fc and not finals(t) else "") + "), or say "
-                        "ready. A must-fix finding you judge wrong: run reviewed with "
-                        "`--report \"<why>\"` to have it reviewed again with your reasons (it uses a round).")
+                        f"ready. A must-fix finding you judge wrong: {wrong}.")
                 out.update(already=head)
             elif not done and passed_for(s, t, wt, head):
                 # #1178, #388: a clean merge of the base or Herdr's own restack of a reviewed commit: its review holds
@@ -598,6 +637,9 @@ def refusal(s, t, wt, base_refusal, carried):
             # the same reviewed work at its new commit after Herdr's own rebase (stack.move) keeps its verdict
             mine = {r.get("head")} | c.moved_reviewed(t, {r.get("head")})
             if head in mine or carried(s, t, wt, {r.get("head")}, head):
+                if r.get("final") and r.get("verdict") != "must_fix" and r.get("verdict") != "clear":
+                    t["review_out"] = now()   # #5: a final check with no verdict passes nothing: Needs you
+                    return FINAL_NO_VERDICT.strip()
                 if r.get("verdict") == "must_fix":
                     if fc and finals(t):
                         t["review_out"] = now()   # #5: Needs you, never ready
@@ -637,6 +679,12 @@ def refusal(s, t, wt, base_refusal, carried):
 FINAL_FOUND = ("\n\nThe final check found what must be fixed, and all rounds are used: fix it and commit, then set your "
                "status line to \"Final check found a must-fix\" and end your turn. The task waits for the person: only they "
                "add a round (its reviewer then reads your fix) or turn Final check off for it.")
+FINAL_NO_VERDICT = ("\n\nThe final check ended with no verdict line, so it passes nothing, and all rounds are used. Set "
+                    "your status line to \"Final check gave no verdict\" and end your turn: the task waits for the person, "
+                    "who reads its words and adds a round or turns Final check off for it.")
+FINAL_NEWER = ("\n\nYour branch moved on to {tip} while the final check read this commit, and all rounds are used: set your "
+               "status line to \"Changed after the final check\" and end your turn. The task waits for the person, who adds "
+               "a round (its reviewer then reads what changed) or turns Final check off for it.")
 FINAL_FOUND_READY = ("The final check found what must be fixed on {sha}, so ready doesn't take it, and all rounds are used. "
                      "Fix it and commit, set your status line to \"Final check found a must-fix\" and end your turn: the task "
                      "waits for the person, who adds a round (its reviewer then reads your fix) or turns Final check off "

@@ -131,7 +131,8 @@ def risk(words):
     if not m:
         return None
     if m.group(1).lower() == "no":
-        return {"risky": False}
+        # a plain no only: "no idea whether…" or a no with doubts after it is no decision, which holds as none given
+        return {"risky": False} if not m.group(2).strip(" .!") else None
     return {"risky": True, "why": " ".join(m.group(2).split())[:300]}
 
 

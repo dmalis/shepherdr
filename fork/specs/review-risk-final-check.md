@@ -181,3 +181,33 @@ changed:
     it; the brief snapshots the value, false included, with the same eligibility as reviewer records.
 12. **Retries and the terms table**: a failed final launch is retried by the same path (its start screens stay the
     person's); docs/agents-and-terms.md's table has a row.
+
+## What review round 1 changed
+
+Its reviewer (started by Herdr the visible way, `hc run`) found nine majors on the first build; each is fixed and is a
+case in test/test_review_risk.py (`TheReviewersFindings`) and, where a whole flow shows it, in test/test_flow.py.
+
+1. **A held risk merged on a re-queue at its own commit**: `merge_hold` now holds every merge Herdr makes on its own
+   while `risk_held` is set, whoever asks; the person's Accept is kept (`review_risk.accepted`) before anything else
+   can wait, so a later pass merges exactly the commit they accepted.
+2. **"Risky change: no idea whether…" read as a no**: only a plain no counts; anything after it is no decision, which
+   holds as a missing line. The prompt says "just no, with nothing after it".
+3. **A changed GitHub head went to the worker as a merge failure**: `_merge_now` asks the risk hold first, so the
+   task parks for the person (`auto_merge` cleared, Merge waits) instead.
+4. **Tasks with no risk record got `risk_checked`**: ready keeps it only when the record that speaks for its head
+   was asked for the line; older records and none change nothing.
+5. **A dispute spent the final check on the same must-fix commit**: once the rounds are used, `--report` on a
+   reviewed commit is the person's (they add a round); the worker is told to ask them.
+6. **An amended or rebased fix made the final check a whole-task review**: the final check now finds the last round
+   on any commit still here (a diff of two commits needs no ancestry), keeps its findings, and the prompt says the
+   history was rewritten and points at `git range-diff`.
+7. **A final check with no verdict line passed ready**: it passes only on its own clear verdict; none sends the task
+   to Needs you, in `reviewed` and in ready.
+8. **A handoff promised a final check it never kept**: the words' value is stamped on the task
+   (`brief_final_check`) the first time they are written, when its brief kept none.
+9. **An error, which can be a provider's refusal, started the final check again**: `reviewed` now refuses to start
+   a reviewer whose last start ended in an error until its worker passes on the person's go-ahead (`--report`).
+
+Of its follow-ups: a clear final check recorded while the branch moved on now sends the task to Needs you, and the
+Final check switch names its hint as its description (`aria-describedby`). Left as it was: `show` names a cap of 3
+set explicitly as the default's (the cap itself is right).

@@ -376,6 +376,14 @@ class Flow(harness.Throwaway):
                                    "Verdict: nothing to fix" if step == "review-risky"
                                    else "1. major: retry still says broken.\nRisky change: no\nVerdict: must fix")
                 r = self.ht("reviewed", "1", cwd=worktree(), terminal=self.worker())
+            # round 1's must-fix findings on #266/#5 (CASES "risk-undecided", "final-unsaid", "final-dispute")
+            elif step in ("review-undecided", "review-final-unsaid"):
+                self.review_answer("Nothing at or above major.\nRisky change: no idea whether this signs people out\n"
+                                   "Verdict: nothing to fix" if step == "review-undecided"
+                                   else "1. major: retry deletes the saved login.")
+                r = self.ht("reviewed", "1", cwd=worktree(), terminal=self.worker())
+            elif step == "review-dispute":
+                r = self.ht("reviewed", "1", "--report", "Retry never reaches that path", cwd=worktree(), terminal=self.worker())
             elif step == "ready-refused":
                 r = self.ht("ready", "1", "--summary", "The login page says fixed", cwd=worktree(), terminal=self.worker())
             elif step in ("ready", "ready-again"):
@@ -898,6 +906,14 @@ CASES = {
     # must-fix too, so ready refuses and the task waits for the person (before: ready took the fix unreviewed)
     "final-check": (("add", "start", "round", "review-start", "review-done", "review-fix", "review-final-found",
                      "ready-refused"), {"review_records": True, "review_rounds": 1, "final_check": True}),
+    # round 1's findings: "Risky change: no idea…" read as a no merged on its own; a final check with no verdict line
+    # passed ready; a dispute once the rounds were used spent the final check on the same must-fix commit
+    "risk-undecided": (("add", "start", "round", "review-start", "review-undecided", "ready"),
+                       {"review_records": True, "review_rounds": 1, "merge": "auto"}),
+    "final-unsaid": (("add", "start", "round", "review-start", "review-done", "review-fix", "review-final-unsaid",
+                      "ready-refused"), {"review_records": True, "review_rounds": 1, "final_check": True}),
+    "final-dispute": (("add", "start", "round", "review-start", "review-done", "review-dispute"),
+                      {"review_records": True, "review_rounds": 1, "final_check": True}),
 }
 # feedback b0a66147cb: Accept's merge sets off a schedule whose check is down. Before, the merge was dropped; now it is
 # kept, checked again, and a run names it once the check works (dropping() puts the old code back to compare)
@@ -964,7 +980,7 @@ class FlowCheck(unittest.TestCase):
             with open(os.path.join(main, "mods", "tasks", "bin", "herdr_task", "wait_record.py")) as f:
                 cls.before_4b = "def statement(" not in f.read()
             runs += [("statement", ROOT)] + ([("old-statement", main)] if cls.before_4b else [])
-            runs += [("risk", ROOT), ("final-check", ROOT)]   # dmalis/shepherdr#266, #5
+            runs += [(n, ROOT) for n in ("risk", "final-check", "risk-undecided", "final-unsaid", "final-dispute")]   # #266, #5
             # feedback b0a66147cb: this tree, and this tree with the merge dropped again (main has the fix once merged)
             runs += [("kept-merge", ROOT), ("dropped-merge", dropping(os.path.join(cls.dir, "dropped")))]
             # A1's cases on this tree, and each failure on main while main is from before it (once merged, main is this)
@@ -1348,6 +1364,31 @@ class FlowCheck(unittest.TestCase):
         self.assertIn("The final check found what must be fixed on <sha>", refused["out"] + refused["err"])
         self.assertEqual(refused["github"], [], "no pull request for that commit")
         self.assertEqual(self.state("final-check", "ready-refused"), "needs", "Needs you")
+
+    @unittest.skipIf(REAL_CORE, "the slice cases run on the fakes only")
+    def test_an_undecided_risk_line_waits_for_the_person(self):
+        """Round 1's finding 2: "Risky change: no idea whether…" was read as a no, and Merge on its own merged it."""
+        ready = self.ran("risk-undecided", "ready")
+        self.assertIn("its reviewer gave no risk line", ready["out"])
+        self.assertEqual([p.get("state") for p in ready["github"]], ["OPEN"], "opened, never merged")
+
+    @unittest.skipIf(REAL_CORE, "the slice cases run on the fakes only")
+    def test_a_final_check_with_no_verdict_waits_for_the_person(self):
+        """Round 1's finding 7: a final check whose answer had no verdict line passed ready."""
+        said = self.ran("final-unsaid", "review-final-unsaid")
+        self.assertIn("The final check ended with no verdict line", said["out"])
+        refused = self.at("final-unsaid", "ready-refused")
+        self.assertNotEqual(refused["code"], 0, refused["out"])
+        self.assertEqual(refused["github"], [], "no pull request")
+        self.assertEqual(self.state("final-unsaid", "ready-refused"), "needs", "Needs you")
+
+    @unittest.skipIf(REAL_CORE, "the slice cases run on the fakes only")
+    def test_a_dispute_after_all_rounds_is_the_persons(self):
+        """Round 1's finding 5: once the rounds were used, a dispute (--report) on the same must-fix commit started the
+        final check on it."""
+        d = self.ran("final-dispute", "review-dispute")
+        self.assertEqual(d["sends"], [], "no reviewer started")
+        self.assertIn("ask the person with your question tool", d["out"])
 
     def worker_of(self, run):
         return next(x["to"] for e in self.runs[run] if e["step"] == "start" for x in e["sends"] if "argv" in x)

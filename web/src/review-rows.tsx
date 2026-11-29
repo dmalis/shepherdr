@@ -32,8 +32,8 @@ export function ReviewRows({ place, lv, own }: { place: string; lv: LevelConfig;
         <Seg label="Must fix" values={must.map((w) => w[1])} value={m[1]} onChange={(v) => void set(place, 'must_fix', must.find((w) => w[1] === v)![0])} />
       </SRow>
       {/* fork #5: tasks.final_check, one more round of the last fix once all rounds are used */}
-      <SRow label={<>Final check<Own place={place} own={own('final_check')} k="final_check" /><small>{FINAL}</small></>}>
-        <Tgl label="Final check" on={!!lv.finalCheck} onChange={(v) => void set(place, 'final_check', v)} />
+      <SRow label={<>Final check<Own place={place} own={own('final_check')} k="final_check" /><small id={`final-check-hint-${place}`}>{FINAL}</small></>}>
+        <Tgl label="Final check" describedBy={`final-check-hint-${place}`} on={!!lv.finalCheck} onChange={(v) => void set(place, 'final_check', v)} />
       </SRow>
     </>
   )
