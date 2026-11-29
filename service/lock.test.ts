@@ -29,3 +29,17 @@ test("one holder at a time; a left-over socket file is taken over; release frees
   expect(again).not.toBeNull();
   again!();
 });
+
+test("an old copy still answering on the shared fixed name blocks a start; a left-over file there doesn't (fork #519)", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "shep-lock-"));
+  const mine = join(dir, "service-abc.sock"), old = join(dir, "service.sock");
+  const oldCopy = await holdLock(old);          // what a service from before #519 holds
+  expect(await holdLock(mine, [old])).toBeNull();
+  expect(existsSync(mine)).toBe(false);         // let go of its own name again
+  oldCopy!();
+  writeFileSync(old, "");                       // a crashed old copy's file, nobody answering
+  const now = await holdLock(mine, [old]);
+  expect(now).not.toBeNull();
+  expect(existsSync(old)).toBe(true);           // never removes a name it doesn't hold
+  now!();
+});
