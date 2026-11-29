@@ -18,7 +18,7 @@ const BASE = join(DATA, "host-base.json");
 // the serving machine's file: Everywhere and two repos, by their folders there
 const HOST = { version: 1, everywhere: { tasks: { review_rounds: 1, merge: "auto" } }, repos: { "/home/p/shop": { tasks: { proof: true } }, "/home/p/blog": { triage: { on: true, level: 2 } } } };
 // the laptop's copy of it: the same repos by "<the host's name>:<folder>"
-const LAPTOP = { version: 1, everywhere: HOST.everywhere, repos: { "fleet-box:/home/p/shop": HOST.repos["/home/p/shop"], "fleet-box:/home/p/blog": HOST.repos["/home/p/blog"] } };
+const LAPTOP = { version: 1, everywhere: HOST.everywhere, repos: { "mini:/home/p/shop": HOST.repos["/home/p/shop"], "mini:/home/p/blog": HOST.repos["/home/p/blog"] } };
 // 14:53:38's file: Everywhere intact, no repos
 const WIPED = { version: 1, everywhere: HOST.everywhere };
 const text = (o: unknown) => JSON.stringify(o, null, 2) + "\n";
@@ -40,7 +40,7 @@ afterEach(() => {
 // 3.2.20's own write of the host's file (service/sync.ts write(), its tail after SH sets f), as it runs there
 const OLD_WRITE = 'mkdir -p "$(dirname "$f")" && umask 077 && cat > "$f.host-tmp" && mv "$f.host-tmp" "$f"';
 const oldWrite = (to: string, body: string) => Bun.spawnSync(["sh", "-c", `f="$1"; ${OLD_WRITE}`, "sh", to], { stdin: Buffer.from(body), env: { PATH: process.env.PATH! } });
-const keeper = (settle = 0) => new Keeper(() => file, join(dir, "settings-last.json"), () => ["macbook-pro"], settle);
+const keeper = (settle = 0) => new Keeper(() => file, join(dir, "settings-last.json"), () => ["laptop"], settle);
 
 test("the replay: 3.2.20's write of 14:53:38 fails on the fence, and the file stays as it was", () => {
   writeSettingsFile(file, HOST);
@@ -74,7 +74,7 @@ test("the keeper puts back the repos an older peer's unchecked write dropped, it
   expect(JSON.parse(readFileSync(`${file}.1`, "utf8"))).toEqual(WIPED);
   expect(vouched(file)).toBe(true);
   useKeeper(k);
-  expect(settingsWarnings().map((w) => w.text)[0]).toMatch(/^Settings: put back 2 repo settings that the older Shepherdr on macbook-pro removed at \d\d:\d\d$/);
+  expect(settingsWarnings().map((w) => w.text)[0]).toMatch(/^Settings: put back 2 repo settings that the older Shepherdr on laptop removed at \d\d:\d\d$/);
 });
 
 test("the keeper keeps an unchecked write's own changes, and puts back only what it dropped", () => {
@@ -160,37 +160,37 @@ const node = (id: string, extra: object = {}) => ({ id, name: id, os: "darwin", 
 
 test("the serving machine names each linked machine whose Shepherdr is too old to keep settings in step with", () => {
   const h: any = { serving: () => true, hubName: () => null, hostNode: null,
-    machines: new Map([["macbook-pro", { id: "L", state: "connected" }], ["vm", { id: "V", state: "connected" }]]),
+    machines: new Map([["laptop", { id: "L", state: "connected" }], ["vm", { id: "V", state: "connected" }]]),
     nodes: new Map([["L", node("L")], ["V", node("V", { version: "3.2.25", settingsGuard: SETTINGS_GUARD })]]) };
-  expect(oldPeers(h)).toEqual([{ name: "macbook-pro", version: "3.2.20" }]);
+  expect(oldPeers(h)).toEqual([{ name: "laptop", version: "3.2.20" }]);
   useHost(h);
-  expect(settingsWarnings()).toEqual([{ id: "settings:old:macbook-pro", kind: "machine", text: "macbook-pro: update its Shepherdr (3.2.20). Until then its settings changes stay there" }]);
+  expect(settingsWarnings()).toEqual([{ id: "settings:old:laptop", kind: "machine", text: "laptop: update its Shepherdr (3.2.20). Until then its settings changes stay there" }]);
 });
 
 test("a machine that doesn't serve names the host when it is too old, and its sync leaves it alone", async () => {
-  const h: any = { serving: () => false, reachable: () => true, hubName: () => "fleet-box", hostNode: node("H", { version: "3.2.19", serving: true }),
-    machines: new Map([["fleet-box", { id: "H", state: "connected" }]]), nodes: new Map(),
+  const h: any = { serving: () => false, reachable: () => true, hubName: () => "mini", hostNode: node("H", { version: "3.2.19", serving: true }),
+    machines: new Map([["mini", { id: "H", state: "connected" }]]), nodes: new Map(),
     fromHost: () => (m: any) => m, toHost: () => (m: any) => m };
   useHost(h);
-  expect(settingsWarnings().map((w) => w.text)).toEqual(["fleet-box: update its Shepherdr (3.2.19). Until then settings aren't kept in step with it"]);
+  expect(settingsWarnings().map((w) => w.text)).toEqual(["mini: update its Shepherdr (3.2.19). Until then settings aren't kept in step with it"]);
   let calls = 0;
   const s: any = new Sync({ call: async () => { calls++; return { code: 3 }; } } as any, h);
   await s.round();
   expect(calls).toBe(0);
-  expect(s.last.error).toMatch(/fleet-box's Shepherdr is too old/);
+  expect(s.last.error).toMatch(/mini's Shepherdr is too old/);
 });
 
 // ---- the sync's names, both ways ------------------------------------------------------------------------------------
 const b64 = (s: string) => Buffer.from(s).toString("base64");
-/** A laptop ("L", which names the host "fleet-box") syncing with the host "H": the host's file `hostFile`, its
+/** A laptop ("L", which names the host "mini") syncing with the host "H": the host's file `hostFile`, its
  *  checksum when checked. flap: the link comes back while the round reads (the host's node record gone a moment). */
-function laptop(hostFile: any, base: any, { flap = false, hostLinks = { "macbook-pro": "L" } as Record<string, string>, checked = true } = {}) {
+function laptop(hostFile: any, base: any, { flap = false, hostLinks = { "laptop": "L" } as Record<string, string>, checked = true } = {}) {
   writeFileSync(BASE, JSON.stringify({ settings: base, templates: { "assistant.md": null, "worker.md": null, "reviewer.md": null } }));
   const hostText = text(hostFile);
-  const me = { id: "L", links: { "fleet-box": "H" } };
+  const me = { id: "L", links: { "mini": "H" } };
   const host: any = {
     hostNode: { id: "H", links: hostLinks, settingsGuard: SETTINGS_GUARD },
-    serving: () => false, reachable: () => true, hubName: () => "fleet-box",
+    serving: () => false, reachable: () => true, hubName: () => "mini",
     fromHost(keep = false) { return renamer(this.hostNode, me, keep); },
     toHost(keep = false) { return renamer(me, this.hostNode, keep); },
   };
@@ -215,7 +215,7 @@ test("the 14:53 round: the link comes back while it reads, and no repo is lost o
   await s.round();
   expect(s.last.error).toBeNull();
   for (const f of sent) expect(Object.keys(f.repos).sort()).toEqual(["/home/p/blog", "/home/p/shop"]);
-  expect(Object.keys(JSON.parse(readFileSync(file, "utf8")).repos).sort()).toEqual(["fleet-box:/home/p/blog", "fleet-box:/home/p/shop"]);
+  expect(Object.keys(JSON.parse(readFileSync(file, "utf8")).repos).sort()).toEqual(["mini:/home/p/blog", "mini:/home/p/shop"]);
 });
 
 test("a host that doesn't link this machine back keeps this machine's repos, as @<id>, and they come back by folder", async () => {
@@ -259,7 +259,7 @@ test("the settings file is written through .sync-tmp, never the fence's .host-tm
   try {
     delete process.env.SHEPHERDR_TEST; process.env.NODE_ENV = "production";
     delete process.env.SHEPHERDR_DATA; delete process.env.HERDR_TASK_STORE; delete process.env.HERDR_TASK_THROWAWAY;
-    await s.write("fleet-box", ".herdr/shepherdr.json", text(HOST));
+    await s.write("mini", ".herdr/shepherdr.json", text(HOST));
   } finally {
     for (const k of Object.keys(process.env)) if (!(k in env)) delete process.env[k];
     Object.assign(process.env, env);
@@ -275,9 +275,9 @@ test("the settings file is written through .sync-tmp, never the fence's .host-tm
 });
 
 test("relocateSettings with keep: a machine either side can't name goes as @<id> and comes back", () => {
-  const me = { id: "L", links: { "fleet-box": "H" } }, hostNode = { id: "H", links: { vm: "V" } };
+  const me = { id: "L", links: { "mini": "H" } }, hostNode = { id: "H", links: { vm: "V" } };
   const there = renamer(me, hostNode, true), back = renamer(hostNode, me, true);
-  const local = { repos: { "/Users/p/app": { a: 1 }, "fleet-box:/home/p/shop": { b: 2 } }, machines: { local: { c: 3 } }, spaces: { sp1: { d: 4 } } };
+  const local = { repos: { "/Users/p/app": { a: 1 }, "mini:/home/p/shop": { b: 2 } }, machines: { local: { c: 3 } }, spaces: { sp1: { d: 4 } } };
   const onHost = relocateSettings(local, there);
   expect(Object.keys(onHost.repos).sort()).toEqual(["/home/p/shop", "@L:/Users/p/app"]);
   expect(relocateSettings(onHost, back)).toEqual({ ...local });
