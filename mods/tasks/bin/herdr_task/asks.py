@@ -191,9 +191,12 @@ def cmd_answer(args):
             at = now()
             how = "settled" if settled else "answered"
             hidden = wait_record.open_ask(t)
-            if follow is None and hidden and hidden["id"] == args.wait and (not w or w["id"] != args.wait):
+            if hidden and hidden["id"] == args.wait and (not w or w["id"] != args.wait):
                 # feedback 5e26511521: its worker's typed ask, open while another wait (a conflict, failing checks)
                 # holds the task's wait record: answered by its own id, that other wait left as it is
+                if follow is not None:
+                    from .review_decide import follow_up
+                    text = follow_up(s, t, follow, text, "assistant" if me.get("herdr.role") == "coordinator" else "person")
                 hidden["outcome"] = {"how": how, "at": at}
                 hidden.pop("hidden", None)
                 typed = True

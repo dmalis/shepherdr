@@ -249,6 +249,17 @@ def remark(t, v, live, began=lambda: None, asked=lambda: True):
     return True
 
 
+def adopt(t):
+    """A record from before hidden asks (feedback 5e26511521): its open ask under another wait's id was hidden by that
+    wait (an ask opens its own wait, and only a later wait takes the record). Marked hidden from that wait's start, so
+    words written since never end it. Returns whether the ask changed."""
+    a, w = open_ask(t), t.get("wait") if isinstance(t.get("wait"), dict) else None
+    if not a or a.get("hidden") or not w or not w.get("id") or w["id"] == a["id"]:
+        return False
+    a["hidden"] = w.get("first") or now()
+    return True
+
+
 def track(t, v, live, settings=lambda: None, read_ok=True, began=lambda: None, wrote=lambda at: False,
           asked=lambda: True):
     """Keep the task's wait record in step with what news_pass just read. Returns (changed, superseded id or None):
@@ -258,6 +269,12 @@ def track(t, v, live, settings=lambda: None, read_ok=True, began=lambda: None, w
     for a new reply wait from its words: statement())."""
     if not read_ok:
         return False, None
+    adopted = adopt(t)
+    changed, superseded = _track(t, v, live, settings, began, wrote, asked)
+    return changed or adopted, superseded
+
+
+def _track(t, v, live, settings, began, wrote, asked):
     w = t.get("wait") if isinstance(t.get("wait"), dict) else None
     gone = t.get("archived") or t.get("state") in ("done", "gone") or t.get("state") not in ("running", "ready")
     kind = None if gone else inferred(v)

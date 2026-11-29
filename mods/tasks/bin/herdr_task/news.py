@@ -309,7 +309,9 @@ def news_pass(report, folder=None):
                     else:
                         t.pop("own_work", None)
                     s.dirty = True
-                ask = wait_record.open_ask(t)
+                # feedback 5e26511521: an open typed ask, told only while its task runs and nobody stopped it (the
+                # person's Stop, a crash: `answer` refuses it then; it comes back once the task runs again)
+                ask = wait_record.open_ask(t) if t.get("state") == "running" and not t.get("stopped_by") else None
                 cur = {"status": v["status"], "why": v.get("why"), "stall": stall[0] if stall else None, "wait": wait,
                        # Stalls 2d: a wait the Assistant answered (herdr-task answer) is no news any more
                        "answered": bool(wait_record.answered(wait_record.open_wait(t))),
@@ -414,7 +416,8 @@ def news_pass(report, folder=None):
         if c and x.get("wait") and (c.get("wait") != x["wait"] or c.get("answered")):
             return False
         return bool(c) and (c["stall"] == x["stall"] if x["event"] == "stalled" else c["status"] == x["status"])
-    outbox[:] = [x for x in outbox if holds(x) and now() - x["at"] < NEWS_KEEP_MS]
+    # (a typed ask's line keeps while its ask is open: holds() drops it once it is over, feedback 5e26511521)
+    outbox[:] = [x for x in outbox if holds(x) and (x.get("ask") or now() - x["at"] < NEWS_KEEP_MS)]
     for space in dict.fromkeys(x["space"] for x in outbox):
         batch = [x for x in outbox if x["space"] == space and x["key"] not in unknown]
         if not batch:

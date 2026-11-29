@@ -10491,6 +10491,45 @@ class TypedAskOutlivesOtherWaits(unittest.TestCase):
         self.assertEqual(len(self.asked(lines)), 1, "kept beside the conflict's line, once")
         self.assertEqual(len([x for x in lines if "conflicts" in x and 'ask="typed"' not in x]), 1)
 
+    def test_its_line_waits_for_its_assistant_as_long_as_it_is_open(self):
+        self.begin()
+        self.news.NEWS_SETTLE_MS = 60_000  # no Assistant takes news for hours
+        self.tick()
+        with self.mock.patch.object(self.news, "NEWS_KEEP_MS", -1):  # every other line would be too old by now
+            self.tick()
+        self.news.NEWS_SETTLE_MS = -1
+        self.assertEqual(len(self.asked(self.tick())), 1, "still open: still told")
+
+    def test_a_record_from_before_keeps_it_open(self):
+        """A store written before this change: the conflict's wait took the record with no ask.hidden. The Assistant's
+        message about the conflict, as the conflict ends on the first pass after the update, never ends the ask."""
+        self.begin()
+        t, ask = self.task, "d" * 16
+        t["wait"] = {"id": "e" * 16, "gen": 2, "kind": "attention", "why": "It conflicts with the base branch.",
+                     "mark": "attention", "first": self.now() - 30_000, "deadline": self.now() + 60_000,
+                     "prev": {"id": ask, "how": "replaced", "at": self.now() - 30_000}}
+        self.wrote = self.now() - 1000
+        self.tick()
+        self.assertEqual((t["wait"]["outcome"]["how"], t["ask"].get("outcome"), bool(t["ask"].get("hidden"))),
+                         ("moved-on", None, True))
+        self.tick()
+        self.assertEqual((t["wait"]["id"], t["wait"].get("outcome"), t["ask"].get("outcome")), (ask, None, None))
+        self.tick(status="needs", needs="reply", why="Main merged; waiting on Assistant")
+        self.assertEqual((t["wait"]["id"], t["ask"].get("outcome")), (ask, None), "never a new words wait")
+
+    def test_never_told_once_its_task_is_ready_or_stopped(self):
+        failing = {"status": "needs", "needs": "attention", "why": "A check fails."}
+        for change in ({"state": "ready"}, {"stopped_by": "you"}, {"stopped_by": "error"}):
+            with self.subTest(change):
+                self.setUp()
+                self.begin()
+                self.news.NEWS_SETTLE_MS = 60_000
+                self.tick()  # queued, not sent yet
+                self.task.update(change)
+                self.news.NEWS_SETTLE_MS = -1
+                self.assertEqual(self.asked(self.tick(**failing)), [], "`answer` refuses it now: never told")
+                self.assertEqual(self.asked(self.tick(**failing)), [])
+
 
 class TildeNewsGoesToEverything(AcceptCommandNews):
     """3.2.8: this computer's own ~ space sits beside Everything in the home folder. A task in it is told to Everything,
@@ -18794,6 +18833,22 @@ class TypedAsks(unittest.TestCase):
                          ("answered", conflict, None, None), "the conflict's wait is left as it is")
         self.refused(self.answer, "over or was replaced: nothing sent", wait=wid, text="Again.")
         self.assertEqual(len(self.held), 1)
+
+    def test_a_hidden_ask_takes_a_follow_up_too(self):
+        """A review decision (review_decide) hidden by a conflict: its advertised --follow-up is recorded by its id."""
+        wid = self.ask()["wait"]
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            t = s.find(self.ref)
+            self.wr.track(t, {"status": "needs", "needs": "attention", "why": "It conflicts with the base branch."}, [])
+            s.dirty = True
+        self.me = {"herdr.role": "coordinator"}
+        import herdr_task.review_decide as review_decide
+        from unittest import mock
+        with mock.patch.object(review_decide, "follow_up", lambda s, t, issue, words, by: f"moved to {issue} by {by}"):
+            out = self.run_cmd(self.asks.cmd_answer, id=self.ref, wait=wid, text="", settled=False, follow_up="#548")
+        self.assertEqual((out["wait"], out["how"]), (wid, "answered"))
+        self.assertIn("moved to #548 by assistant", self.held[-1][1])
+        self.assertEqual(self.task(self.ref)["wait"]["kind"], "attention", "the conflict's wait is left as it is")
 
     def test_an_answered_wait_never_comes_back_for_the_same_words(self):
         t = {"id": 1, "state": "running", "agents": [{"address": "t1", "at": 1}]}
