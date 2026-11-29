@@ -221,11 +221,9 @@ def expand(command, env=None):
 
 
 def fork_of(wt, base, sha):
-    for b in (f"origin/{base}", base):
-        ok, out, _ = git(wt, "merge-base", b, sha)
-        if ok and out:
-            return out
-    return None
+    """Where sha parted from its base: the newer of the remote's and the local base's merge-bases (#578)."""
+    from .review_since import fork
+    return fork(wt, base, sha)
 
 
 def must_words(s, t):
@@ -255,7 +253,7 @@ def earlier_rounds(t, sha):
     return [r for r in rounds_this_run(t) if r.get("head") and (r["head"] != sha or r.get("verdict") == "must_fix")]
 
 
-def prompt_for(s, t, wt, sha, launch, round_no, rounds, context=None, note=None, final=False, issues=None):
+def prompt_for(s, t, wt, sha, launch, round_no, rounds, context=None, note=None, final=False, issues=None, answer=None):
     """The reviewer's prompt, written by Herdr: the launch line first (its log is found and checked by it), the brief
     word for word, what to read by sha (a later round: only the task's own change since the last round, #578), the
     Must fix level, every earlier round's own words with its worker's answer to them, and the verdict contract (its
@@ -288,15 +286,17 @@ def prompt_for(s, t, wt, sha, launch, round_no, rounds, context=None, note=None,
     stat = git(wt, "diff", "--stat", *sides)[1] if sides else ""
     parts.append(what + (f"\n\n {stat}" if stat else ""))   # git()'s strip took its first line's indent
     earlier = earlier_rounds(t, sha)
-    if earlier and note:
-        earlier[-1] = {**earlier[-1], "answer": note}   # its worker's answer to the newest round, given with this start
+    if earlier and answer:
+        earlier[-1] = {**earlier[-1], "answer": answer}   # its worker's answer to the newest round, given with this start
+    tmp = t.get("tmp")
     if earlier:
-        parts.append(review_since.earlier_words(earlier, EARLIER_MAX, cut))
+        parts.append(review_since.earlier_words(earlier, os.path.join(tmp, f"review-{launch}-earlier.md")
+                                                if tmp and os.path.isdir(tmp) else None))
     if note and earlier and earlier[-1]["head"] == sha:
         parts.append("The newest round above, on this same commit, found what must be fixed, and your worker disputes it "
-                     "(its words under that round's findings): judge each finding again, on the code.")
-    elif note and not earlier:
-        parts.append("Your worker's own words (its reasons, not a reviewer's):\n" + cut(note, EARLIER_MAX))
+                     "below: judge each finding again, on the code.")
+    if note:
+        parts.append("Your worker's own words on those findings (its reasons, not a reviewer's):\n" + cut(note, EARLIER_MAX))
     if context:
         parts.append("What your worker's own checks showed (your sandbox can't run those that need a unix socket):\n"
                      + cut(context, CONTEXT_MAX))
@@ -313,10 +313,13 @@ def prompt_for(s, t, wt, sha, launch, round_no, rounds, context=None, note=None,
     return "\n\n".join(parts)
 
 
-def start(s, t, wt, sha, round_no, rounds, context=None, note=None, final=False, design=None):
+def start(s, t, wt, sha, round_no, rounds, context=None, note=None, final=False, design=None, answer=None):
     """Starts the reviewer on sha (the task's HEAD) as the worker's own child and keeps its launch row. Returns it.
     final: the final check (#5), one more round once all are used. design: (its copy's path, its text, its hash), a
-    design to review before it is built (review_design.py): a design round, which uses none of the review rounds."""
+    design to review before it is built (review_design.py): a design round, which uses none of the review rounds.
+    answer (#578, --answer): what its worker changed for each finding of the newest round, kept on that round."""
+    from .review_since import ANSWER_MAX
+    answer = cut(answer, ANSWER_MAX) if answer else None
     # the Reviewer its brief gave (stamped by brief_words), so a later sign-in check never swaps its CLI
     rv = t.get("review_reviewer") or reviewer_row(s, t)
     if not rv:
@@ -343,7 +346,7 @@ def start(s, t, wt, sha, round_no, rounds, context=None, note=None, final=False,
         from . import review_design
         prompt = review_design.prompt_for(s, t, wt, sha, launch, design, issues)
     else:
-        prompt = prompt_for(s, t, wt, sha, launch, round_no, rounds, context, note, final, issues)
+        prompt = prompt_for(s, t, wt, sha, launch, round_no, rounds, context, note, final, issues, answer)
     argv = expand(rv["command"])
     keep = None
     tmp = t.get("tmp")
@@ -387,9 +390,9 @@ def start(s, t, wt, sha, round_no, rounds, context=None, note=None, final=False,
            **({"final": True} if final else {})}
     t.setdefault("review_launches", []).append(row)
     del t["review_launches"][:-20]
-    prev = earlier_rounds(t, sha) if note and not design else []
+    prev = earlier_rounds(t, sha) if answer and not design else []
     if prev:
-        prev[-1]["answer"] = str(note)[:EARLIER_MAX]   # #578: its worker's answer to that round, for every later round
+        prev[-1]["answer"] = answer   # #578: its worker's answer to that round, for every later round
     s.dirty = True
     return row
 
@@ -756,7 +759,8 @@ def cmd_reviewed(args):
                             context = f.read(CONTEXT_MAX + 1)
                     except OSError as e:
                         raise Fail(f"Herdr couldn't read --context {args.context}: {e.strerror or e}.")
-                row = start(s, t, wt, head, used + 1, rounds, context, getattr(args, "report", None), final)
+                row = start(s, t, wt, head, used + 1, rounds, context, getattr(args, "report", None), final,
+                            answer=getattr(args, "answer", None))
                 which = (f"the final check ({review_decide.nth(review_decide.finals_used(t) + 1)}): one more round after "
                          f"all {rounds}, of your last fix" if final else f"round {used + 1} of {rounds}")
                 text = (f"{s.name(t)}: started your reviewer {row['name']} on commit {head[:7]} ({which}, "
@@ -852,7 +856,7 @@ def refusal(s, t, wt, base_refusal, carried):
 DISPUTE_USED = ("all rounds are used, so say why in a line of your own, set your status line to \"Must-fix disputed\" and "
                 "end your turn: whoever decides for the task reads it and adds a round or moves it to a follow-up issue. "
                 "Don't ask for a round yourself")
-ANSWER_WORDS = ("\n\nWhen you start the next round, say what you changed for each finding: {again} --report \"<each "
+ANSWER_WORDS = ("\n\nWhen you start the next round, say what you changed for each finding: {again} --answer \"<each "
                 "finding: what you changed, or why not>\"`. Its reviewer reads your words beside that round's findings.")
 FINAL_FOUND_AGAIN = ("\n\nThe final check found what must be fixed: fix it and commit, then run {again}: Herdr checks your "
                      "fix once more the same way, only what changed (final check {which}). Don't ask for a review round.")

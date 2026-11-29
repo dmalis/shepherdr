@@ -1233,7 +1233,7 @@ def cmd_reviewed(args):
     from .review_records import cmd_reviewed as from_reviewer
     if from_reviewer(args):
         return  # dmalis/shepherdr#4: Herdr starts the reviewer and records its own answer (review_records.py)
-    for flag, name in (("without", "--without"), ("pr_body", "--pr-body")):
+    for flag, name in (("without", "--without"), ("pr_body", "--pr-body"), ("answer", "--answer")):
         if getattr(args, flag, None) is not None:
             raise Fail(f"{name} is only for a task whose brief says Herdr starts its reviewer; this one records its "
                        "rounds as its brief says.")

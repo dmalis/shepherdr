@@ -61,7 +61,7 @@ each at most).
   later round or final check only the task's own change since the last reviewed commit: `git diff <last
   reviewed>..<sha>`, or after a rebase or merge of the base `git diff <tree> <sha>`, the tree being the last reviewed
   change put onto the base sha stands on (`git merge-tree --merge-base`), naming the task's commits it covers; and
-  every earlier round of this run, each with its commit, verdict, own recorded words and the worker's `--report`
+  every earlier round of this run, each with its commit, verdict, own recorded words and the worker's `--answer`
   answer given when the next round started: #578); the Must fix line's words;
   the path of `reviewer.md`; the worker's `--context` file, marked as the worker's words (the socket checks it ran:
   #514); and the verdict contract: its findings are its last message, ending with a line `Verdict: must fix` or

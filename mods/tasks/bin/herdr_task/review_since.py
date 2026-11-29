@@ -14,31 +14,36 @@ import subprocess
 
 from .base import git
 
-ROUND_MAX = 6000      # an older round's findings, and each answer, cut; the newest round's findings get the whole limit
+INLINE_MAX = 30000    # earlier rounds in the prompt itself; more goes in a file it names
+ANSWER_MAX = 8000     # the worker's answer to a round, as a record keeps its findings (review_log.TEXT_MAX)
 COMMITS_MAX = 30      # commits named in the prompt
 
 
 def fork(wt, base, sha):
-    """Where sha parted from the base branch (its remote's first, as review_records.fork_of)."""
+    """Where sha parted from the base branch: the newer of its merge-bases with the remote's base and the local one (a
+    local base ahead of a remote not fetched lately, or the other way round), else the remote's."""
+    got = []
     for b in (f"origin/{base}", base):
         ok, out, _ = git(wt, "merge-base", b, sha)
-        if ok and out:
-            return out
-    return None
+        if ok and out and out not in got:
+            got.append(out)
+    if len(got) == 2 and git(wt, "merge-base", "--is-ancestor", got[0], got[1])[0]:
+        return got[1]
+    return got[0] if got else None
 
 
 def patch_map(wt, revs):
     """{commit: its stable patch id} for the commits revs lists (no merges): how git range-diff matches a commit to its
-    rebased copy. Empty when git can't say."""
-    ok, log, _ = git(wt, "log", "--no-merges", "--no-color", "--no-ext-diff", "-p", "--format=commit %H", *revs)
-    if not ok or not log:
-        return {}
+    rebased copy. Bytes from git to git (a file in another encoding than UTF-8 is no error); empty when git can't say."""
     try:
-        r = subprocess.run(["git", "-C", wt, "patch-id", "--stable"], input=log + "\n", capture_output=True, text=True,
-                           timeout=30)
+        log = subprocess.run(["git", "-C", wt, "log", "--no-merges", "--no-color", "--no-ext-diff", "-p",
+                              "--format=commit %H", *revs], capture_output=True, stdin=subprocess.DEVNULL, timeout=30)
+        if log.returncode != 0 or not log.stdout:
+            return {}
+        r = subprocess.run(["git", "-C", wt, "patch-id", "--stable"], input=log.stdout, capture_output=True, timeout=30)
     except (OSError, subprocess.TimeoutExpired):
         return {}
-    pairs = [ln.split() for ln in r.stdout.splitlines()] if r.returncode == 0 else []
+    pairs = [ln.split() for ln in r.stdout.decode("ascii", "replace").splitlines()] if r.returncode == 0 else []
     return {p[1]: p[0] for p in pairs if len(p) == 2}
 
 
@@ -49,14 +54,15 @@ def listed(rows):
 
 def commits(wt, sha, old, old_fork, new_fork):
     """The task's own commits a later round covers, newest first, as "<sha12> <subject>": those of sha past its base and
-    past the reviewed commit old, less the rebased copies of commits old already had (the same patch id)."""
-    ok, out, _ = git(wt, "log", "--no-merges", "--format=%H %s", sha, f"^{new_fork}", f"^{old}")
-    rows = [ln for ln in out.splitlines() if ln.strip()] if ok else []
+    past the reviewed commit old (a merge too, marked: its conflict resolutions, or a fix made in it, are in the diff),
+    less the rebased copies of commits old already had (the same patch id)."""
+    ok, out, _ = git(wt, "log", "--format=%H %P|%s", sha, f"^{new_fork}", f"^{old}")
+    rows = [ln.split("|", 1) for ln in out.splitlines() if "|" in ln] if ok else []
     if rows and old_fork and not git(wt, "merge-base", "--is-ancestor", old, sha)[0]:
         seen = set(patch_map(wt, [old, f"^{old_fork}"]).values())
         mine = patch_map(wt, [sha, f"^{new_fork}", f"^{old}"]) if seen else {}
-        rows = [x for x in rows if mine.get(x.split()[0]) not in seen]
-    return [x[:12] + x[40:] for x in rows]
+        rows = [x for x in rows if mine.get(x[0].split()[0]) not in seen]
+    return [x[0][:12] + " " + x[1] + (" (a merge)" if len(x[0].split()) > 2 else "") for x in rows]
 
 
 def own_since(wt, base, old, sha):
@@ -112,31 +118,48 @@ def what_words(wt, base, last, sha, name):
 
 
 def first_words(wt, fork_sha, sha):
-    """The task's own commits a first round's diff (fork..sha) covers, newest first."""
-    ok, out, _ = git(wt, "log", "--no-merges", "--format=%H %s", sha, f"^{fork_sha}")
-    rows = [x[:12] + x[40:] for x in out.splitlines() if x.strip()] if ok else []
+    """The task's own commits a first round's diff (fork..sha) covers, newest first (a merge marked)."""
+    ok, out, _ = git(wt, "log", "--format=%H %P|%s", sha, f"^{fork_sha}")
+    rows = [x.split("|", 1) for x in out.splitlines() if "|" in x] if ok else []
+    rows = [x[0][:12] + " " + x[1] + (" (a merge)" if len(x[0].split()) > 2 else "") for x in rows]
     return "\nIt covers the task's own commits, newest first:\n" + listed(rows) if rows else ""
 
 
-def earlier_words(rounds, limit, cut):
-    """The earlier rounds (oldest first) for a later round's prompt: each one's commit, verdict, findings and what the
-    worker says it changed for them. The newest keeps up to limit; older ones up to ROUND_MAX each, within limit."""
+VERDICTS = {"must_fix": "must fix", "clear": "nothing to fix"}
+HEAD = ("The earlier rounds of this review, oldest first; check each finding (fixed, not fixed, or the fix broke what it "
+        "touches):")
+
+
+def round_words(r, whole=True):
+    name = "The final check" if r.get("final") else f"Round {r['round']}" if r.get("round") else "A round"
+    line = f"{name}, on commit {(r.get('head') or '')[:12]}, verdict: {VERDICTS.get(r.get('verdict'), 'none given')}."
+    if not whole:
+        return line
+    who = "its reviewer's own words" if r.get("launch") else "as its worker recorded them"
+    text = f"{line} Its findings ({who}):\n{r.get('text') or '(none recorded)'}"
+    if r.get("answer"):   # given when the next round started (--answer); a note given while recording is no answer
+        text += "\nYour worker's own words on them (what it changed, or why not):\n" + str(r["answer"])
+    return text
+
+
+def earlier_words(rounds, path=None):
+    """The earlier rounds (oldest first) for a later round's prompt: each one's commit, verdict, findings (as recorded,
+    never cut further) and what the worker says it changed for them. Longer than INLINE_MAX (a prompt is one argument
+    of hc run): all of it in a file at path, which the prompt names, with the newest round in full beside it."""
     if not rounds:
         return ""
-    verdicts = {"must_fix": "must fix", "clear": "nothing to fix"}
-    left, parts = limit, []
-    for i, r in enumerate(reversed(rounds)):
-        name = "The final check" if r.get("final") else f"Round {r['round']}" if r.get("round") else "A round"
-        who = "its reviewer's own words" if r.get("launch") else "as its worker recorded them"
-        part = (f"{name}, on commit {(r.get('head') or '')[:12]}, verdict: {verdicts.get(r.get('verdict'), 'none given')}. "
-                f"Its findings ({who}):\n" + cut(r.get("text") or "(none recorded)", max(500, min(left, limit if i == 0 else ROUND_MAX))))
-        answer = r.get("answer")   # given when the next round started; a note given while recording is no answer
-        if answer:
-            part += "\nYour worker's own words on them (what it changed, or why not):\n" + cut(answer, ROUND_MAX)
-        left -= len(part)
-        parts.append(part)
-        if left < 500 and i + 1 < len(rounds):
-            parts.append(f"({len(rounds) - i - 1} older round(s) left out for length.)")
-            break
-    return ("The earlier rounds of this review, oldest first; check each finding (fixed, not fixed, or the fix broke what "
-            "it touches):\n\n" + "\n\n".join(reversed(parts)))
+    whole = HEAD + "\n\n" + "\n\n".join(round_words(r) for r in rounds)
+    if len(whole) <= INLINE_MAX:
+        return whole
+    if path:
+        try:
+            with open(path, "w") as f:
+                f.write(whole + "\n")
+        except OSError:
+            path = None
+    older = "\n".join(round_words(r, False) for r in rounds[:-1])
+    if path:
+        return (f"{HEAD}\n\nEvery earlier round, word for word with your worker's answers, is in {path}: read it all "
+                f"before you judge them. In short:\n{older}\n\nThe newest, in full:\n\n{round_words(rounds[-1])}")
+    return (f"{HEAD}\n\nThe older ones (their findings left out for length; Herdr had no temp folder to keep them in):\n"
+            f"{older}\n\nThe newest, in full:\n\n{round_words(rounds[-1])}")
