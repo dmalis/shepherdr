@@ -1,0 +1,11 @@
+{
+  "issue": 352,
+  "name": "a fork's clone opens its pull requests on the fork",
+  "files": [
+    "mods/tasks/bin/herdr_task/github.py"
+  ],
+  "tests": [
+    "test/test_herdr_task.py::PushedRepo",
+    "test/test_flow.py"
+  ]
+}

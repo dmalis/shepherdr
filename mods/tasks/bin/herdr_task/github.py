@@ -61,17 +61,50 @@ def github(s):
     if s.loc["kind"] != "repo" or not shutil.which(GH):
         return None
     g = s.data.get("github") or {}
-    if g and now() - g.get("at", 0) < 3600000:
+    # dmalis/shepherdr#352: the repo of the remote ready pushes to, named; an answer kept from another remote's (every one
+    # from before: gh's own pick, the parent in a fork's clone) is asked again
+    mine = pushed_repo(s.loc["folder"])
+    if g and now() - g.get("at", 0) < 3600000 and g.get("from") == mine:
         return g.get("repo")
-    ok, out, err = gh("repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner", cwd=s.loc["folder"])
-    if not ok and g.get("repo") and ghbudget.limited(err):
+    archived = None
+    if mine:
+        ok, out, err = gh("repo", "view", mine, "--json", "nameWithOwner,isArchived", cwd=s.loc["folder"])
+        try:
+            got = json.loads(out) if ok and out else {}
+        except ValueError:
+            got = {}
+        ok, out = ok and bool((got or {}).get("nameWithOwner")), str((got or {}).get("nameWithOwner") or "")
+        if ok and got.get("isArchived"):
+            # dmalis/shepherdr#385: GitHub keeps it read-only (no push, pull request or merge there): its tasks merge here
+            archived, out = out, ""
+    else:
+        ok, out, err = gh("repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner", cwd=s.loc["folder"])
+    if not ok and g.get("repo") and g.get("from") == mine and ghbudget.limited(err):
         return g["repo"]  # dmalis/shepherdr#201: GitHub's request limit, not a new answer: the repo it said, asked again later
-    if not (ok and out) and not settled(err) and on_github(s.loc["folder"]):
+    if not (ok and (out or archived)) and not settled(err) and on_github(s.loc["folder"]):
         s.github_error = err or "gh couldn't read the repo"
         return None
-    s.data["github"] = {"repo": out if ok and out else None, "at": now()}
+    s.data["github"] = {"repo": out if ok and out else None, "at": now(), "from": mine,
+                        **({"archived": archived} if archived else {})}
     s.dirty = True
     return s.data["github"]["repo"]
+
+
+def archived(s):
+    """dmalis/shepherdr#385: the GitHub repo its remote names, when GitHub says it is archived (github() then None), else None."""
+    return (s.data.get("github") or {}).get("archived") if github(s) is None else None
+
+
+def pushed_repo(folder):
+    """dmalis/shepherdr#352: "owner/name" of the github.com repo the folder's remote (remote_of) pushes to, from its URL as
+    configured (its pushurl first; never rewritten by insteadOf), else None (another host, no remote)."""
+    remote = remote_of(folder)
+    for key in (f"remote.{remote}.pushurl", f"remote.{remote}.url"):
+        ok, url, _ = git(folder, "config", "--get", key)
+        if ok and url:
+            m = re.search(r"github\.com[:/]+([\w.-]+/[\w.-]+?)(?:\.git)?/*$", url.strip())
+            return m.group(1) if m else None
+    return None
 
 
 # gh's answers that say for sure it won't work here (never signed in, no such repo or no access): tasks
@@ -106,6 +139,75 @@ def remote_of(main):
     return "origin" if "origin" in names else (names[0] if names else "origin")
 
 
+class Unpublished(Fail):
+    """dmalis/shepherdr#260: its branch holds commits of its base that aren't on the remote: nothing was pushed."""
+
+
+def unpublished(s, task):
+    """dmalis/shepherdr#260: the commits of its base branch its push would publish: on its branch, in its base here (or
+    where it started), not on the remote's base, and no change the remote's base already has (patch-equal: the person
+    pushed them rebased).
+    Newest first, [sha, short, subject] each; [] when none, or when it can't be told (no such base on the remote: its
+    pull request can't open there either, as GitHub then says)."""
+    main, br, base = s.loc["folder"], task.get("branch"), task.get("base") or "main"
+    wt = task.get("worktree") if task.get("worktree") and os.path.isdir(task["worktree"]) else main
+    if not br or commit_base(task):
+        return []
+    ok, tip, _ = git(wt, "rev-parse", "--verify", "--quiet", f"refs/heads/{br}")
+    if not (ok and tip):
+        return []
+    remote = remote_of(main)
+    # the remote's base as it is now (fetched: its commits are needed here too); unreadable just now, where ready's own
+    # fetch (collision()) saw it moments ago
+    with released(s):
+        git(wt, "fetch", "-q", "--no-tags", remote, f"+refs/heads/{base}:refs/remotes/{remote}/{base}")
+    ok, there, _ = git(wt, "rev-parse", "--verify", "--quiet", f"refs/remotes/{remote}/{base}^{{commit}}")
+    if not (ok and there):
+        return []
+    start = task.get("start")
+    began = bool(start) and git(wt, "merge-base", "--is-ancestor", start, tip)[0]
+    points = git(wt, "merge-base", "--all", tip, f"refs/heads/{base}")[1].split() \
+        if git(wt, "rev-parse", "--verify", "--quiet", f"refs/heads/{base}")[0] else []
+    # never "its own" by place: a branch rebased onto the person's main has their commits on its own line too. A main
+    # the person moved onto its work is refused as well (theirs to push); the rebase it names keeps that work.
+    points = list(dict.fromkeys(points + ([start] if began else [])))
+    found = {}
+    for p in points:
+        ok, log, _ = git(wt, "log", "--cherry-pick", "--right-only", "--no-merges", "--format=%H%x09%h%x09%ct%x09%s", f"{there}...{p}")
+        for line in log.splitlines() if ok else []:
+            parts = line.split("\t", 3)
+            if len(parts) != 4:
+                continue
+            sha, short, at, subject = parts
+            if sha:
+                found[sha] = (at, [sha, short, subject])
+    return [x for _, x in sorted(found.values(), key=lambda v: v[0], reverse=True)]
+
+
+def unpublished_words(s, task, held):
+    """What ready says to the agent for unpublished(): which commits, why nothing went out, and how to move only its own
+    work onto the remote's base; a stacked task's base, its parent's commits, is that task's ready to push."""
+    br, base, remote = task.get("branch"), task.get("base") or "main", remote_of(s.loc["folder"])
+    wt = task.get("worktree") or s.loc["folder"]
+    n = len(held)
+    listed = "; ".join(f"{short} {subject}" for _, short, subject in held[:5]) + (f"; and {n - 5} more" if n > 5 else "")
+    words = (f"{br} holds {n} commit{'s' if n > 1 else ''} of {base} that {'aren' if n > 1 else 'isn'}'t on {remote} yet "
+             f"({listed}): its pull request would publish and merge {'them' if n > 1 else 'it'} too. Nothing was pushed. ")
+    parent = next((o for o in s.data.get("tasks") or [] if o is not task and o.get("branch") == base and o.get("state") != "done"), None)
+    if parent:
+        return words + (f"{base} is the task {s.name(parent)}'s branch: its own ready pushes them. Run ready again once it has.")
+    start = task.get("start")
+    tip = git(wt, "rev-parse", "--verify", "--quiet", f"refs/heads/{br}")[1]
+    began = bool(start and tip) and git(wt, "merge-base", "--is-ancestor", start, tip)[0]
+    point = start if began else (git(wt, "merge-base", tip, f"refs/heads/{base}")[1] if tip else "")
+    move = (f"move only your own commits onto {remote}/{base}: `git rebase --onto {remote}/{base} {point[:12]}` (it replays "
+            f"the commits after {point[:9]}, where your branch left {base}; check `git log {remote}/{base}..` after), "
+            "then run ready again.") if point else f"move only your own commits onto {remote}/{base}, then run ready again."
+    them, they = ("them", "They aren't") if n > 1 else ("it", "It isn't")
+    return words + (f"{they} this task's to publish: {move} If the person wants {them} published, pushing {base} is "
+                    "theirs to do, never yours; then ready again passes.")
+
+
 def pr_push(s, task, repo):
     """Push the task's branch, or the branch of a PR it explicitly took, under a branch-specific lease."""
     wt, br = task["worktree"], task["branch"]
@@ -115,6 +217,10 @@ def pr_push(s, task, repo):
     base = task.get("base") or "main"
     if to == base or pr.get("from_base") or (to != br and not pr.get("taken")):
         raise Fail(f"Can't push this task to {to}. Use the task's own branch or explicitly take its pull request.")
+    # dmalis/shepherdr#260: before anything goes out (a push, taking it out of GitHub's merge queue)
+    held = unpublished(s, task)
+    if held:
+        raise Unpublished(unpublished_words(s, task, held))
     ref = f"refs/heads/{to}"
     has, tip, _ = git(wt, "rev-parse", "--verify", "--quiet", f"refs/heads/{br}")
     seen, there, err = git(wt, "ls-remote", remote, ref)
@@ -174,7 +280,8 @@ def pr_open(s, task, repo, summary=None):
     pr_push(s, task, repo)
     pr = task.get("pr") or {}
     if pr.get("number"):
-        ok, out, _ = gh("pr", "view", str(pr["number"]), "--repo", repo, "--json", "state", "-q", ".state")
+        # its own repo: one kept from before #352 may be another than the remote ready pushes to now
+        ok, out, _ = gh("pr", "view", str(pr["number"]), "--repo", pr.get("repo") or repo, "--json", "state", "-q", ".state")
         if ok and out == "OPEN":
             pr_describe(s, task, summary)
             if summary:

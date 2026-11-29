@@ -115,7 +115,10 @@ class Flow(harness.Throwaway):
     # the status words the task row shows once the step is read
     SAYS = {"status": "Fixing the login", "busy-status": "Fixing the login", "kept": "Checking the fix"}
 
-    def __init__(self, tree, name, steps=None, tasks=None):
+    # A1 (#260, #352, #385): the repo a case's run sets up, other than the plain one (Flow.world)
+    WORLDS = ("fork", "unpushed", "archived")
+
+    def __init__(self, tree, name, steps=None, tasks=None, world=None):
         # its sockets (the service's one-copy lock, a throwaway core's) go in the harness's short runtime folder, so a
         # long TMPDIR never sends the service to the shared /tmp/shepherdr-<uid> (service/paths.ts sockPath). A Codex
         # reviewer's sandbox still refuses unix sockets, though: there this check stops at the service's lock, and its
@@ -123,6 +126,8 @@ class Flow(harness.Throwaway):
         super().__init__(tree, name, real_core=REAL_CORE, session=f"flow{os.getpid()}{name[0]}")
         self.steps = steps or self.STEPS
         self.tasks_settings = tasks or {}  # more of Settings › Tasks for this run (a slice's case)
+        assert world in (None, *self.WORLDS), world
+        self.world = world
         self.raw = []  # Stalls 2d: what agents were sent, before normal() (a wait's id is checked as it is)
         self.records = {}  # the task's ask and wait after each of those steps, as kept
         d = lambda *p: os.path.join(self.root, *p)  # noqa: E731
@@ -160,6 +165,7 @@ class Flow(harness.Throwaway):
         git("remote", "add", "origin", "https://github.com/flow/shop.git")
         git("config", f"url.{self.remote}.insteadOf", "https://github.com/flow/shop.git")
         git("push", "-q", "-u", "origin", "main")
+        self.set_world(git)
         # the space's Assistant, which adds and starts the task: a live, idle terminal
         if REAL_CORE:
             # a script agent that keeps every message it is given
@@ -176,6 +182,32 @@ class Flow(harness.Throwaway):
                 "address": "a1", "name": "assistant", "state": "live", "status": {"state": "idle"}, "turn": 1, "status_ms": 0,
                 "created_ms": 0, "cols": 80, "rows": 24, "cwd": self.repo, "argv": ["claude"], "parent": None,
                 "labels": {"herdr.role": "coordinator", "herdr.coordinator.space": "sp1"}}}}, f)
+
+    def set_world(self, git):
+        """A1's repos (WORLDS). fork (#352): origin is the person's fork, and a remote named upstream its parent, which gh
+        picks when no repo is named. unpushed (#260): the person's main holds a commit of theirs GitHub doesn't have
+        yet, which a task's branch starts from. archived (#385): GitHub says the repo is archived, and refuses pushes."""
+        if self.world == "fork":
+            git("remote", "add", "upstream", "https://github.com/up/shop.git")
+        elif self.world == "unpushed":
+            with open(os.path.join(self.repo, "draft.txt"), "w") as f:
+                f.write("the person's own draft, not published\n")
+            git("add", "draft.txt")
+            git("commit", "-q", "-m", "Owner's draft")
+        elif self.world == "archived":
+            hook = os.path.join(self.remote, "hooks", "pre-receive")
+            with open(hook, "w") as f:
+                f.write("#!/bin/sh\necho 'This repository was archived so it is read-only.' >&2\nexit 1\n")
+            os.chmod(hook, 0o755)
+
+    def env(self, **more):
+        world = {"fork": {"FLOW_GH_PARENT": "up/shop"}, "archived": {"FLOW_GH_ARCHIVED": "1"}}.get(getattr(self, "world", None), {})
+        return super().env(**{**world, **more})
+
+    def remote_log(self):
+        """The subjects on the remote's main, newest first: what GitHub's main holds."""
+        r = subprocess.run(["git", "--git-dir", self.remote, "log", "--format=%s", "refs/heads/main"], capture_output=True, text=True)
+        return r.stdout.split("\n")[:-1] if r.returncode == 0 else []
 
     def start_service(self):
         self.log = open(os.path.join(self.root, "service.log"), "w")
@@ -273,8 +305,14 @@ class Flow(harness.Throwaway):
                     f.write("login: fixed\n")
                 subprocess.run(["git", "commit", "-qam", "Fix the login"], cwd=worktree(), env=self.env(), check=True, capture_output=True)
                 r = self.ht("reviewed", "1", "--report", "No findings", cwd=worktree(), terminal=self.worker())
-            elif step == "ready":
+            elif step in ("ready", "ready-again"):
                 r = self.ht("ready", "1", "--summary", "The login page says fixed", cwd=worktree(), terminal=self.worker())
+            elif step == "rebase":
+                # A1 (#260): the worker does what ready's refusal said, word for word: its own commits onto the remote's base
+                said = next(e["out"] + e["err"] for e in reversed(out) if e["step"] == "ready")
+                m = re.search(r"`(git rebase --onto [^`]+)`", said)
+                p = subprocess.run(m.group(1).split() if m else ["false"], cwd=worktree(), env=self.env(), capture_output=True, text=True)
+                r = {"code": p.returncode, "out": m.group(1) if m else "", "err": ""}
             elif step == "told-ready":
                 # a later round, once the news line has settled: the Assistant is told
                 time.sleep(SETTLE)
@@ -328,7 +366,8 @@ class Flow(harness.Throwaway):
             # a real core: the stand-in's own mark that it is what started (never an installed CLI)
             started = {"agent": self.started()} if REAL_CORE and step == "start" else {}
             touched = {"touched": self.touched()} if step in FAKE_ONLY else {}
-            out.append({"step": step, **r, "sends": self.sends(), **started, **touched, **self.github(), **self.settled(step)})
+            out.append({"step": step, **r, "sends": self.sends(), **started, **touched, **self.github(), **self.settled(step),
+                        **({"remote": self.remote_log()} if self.world else {})})
         return out
 
     def agent_up(self):
@@ -663,11 +702,26 @@ CASES = {
     "old-incident": (("add", "start", "round", "quiet", "told-waiting", "after"), {"ask_after": 0}),
     # the branch: the Assistant settles that exact wait by its id, typed, and it stays Shepherdr's, quiet
     "incident": (("add", "start", "round", "quiet", "told-waiting", "settle", "after"), {"ask_after": 0}),
+    # A1: safe push. Each failure on main ("old-…"), then this branch on the same repo through ready, the tick, an
+    # immediate merge and Accept. #352: a fork's clone (origin the person's fork, upstream its parent)
+    "old-fork": (("add", "start", "round", "reviewed", "ready"), None, "fork"),
+    "fork": (("add", "start", "round", "reviewed", "ready", "checks", "accept"), None, "fork"),
+    "fork-auto": (("add", "start", "round", "reviewed", "ready"), {"merge": "auto"}, "fork"),
+    # #260: the person's main holds a commit of theirs GitHub doesn't have
+    "old-unpushed": (("add", "start", "round", "reviewed", "ready", "checks", "accept"), None, "unpushed"),
+    "unpushed": (("add", "start", "round", "reviewed", "ready", "rebase", "ready-again", "checks", "accept"), None, "unpushed"),
+    "unpushed-auto": (("add", "start", "round", "reviewed", "ready", "rebase", "ready-again"), {"merge": "auto"}, "unpushed"),
+    "unpushed-tick": (("add", "start", "round", "reviewed", "ready", "rebase", "ready-again", "checks"), {"merge": "checks"}, "unpushed"),
+    # #385: GitHub says the repo is archived and refuses its pushes
+    "old-archived": (("add", "start", "round", "reviewed", "ready"), None, "archived"),
+    "archived": (("add", "start", "round", "reviewed", "ready", "accept"), None, "archived"),
 }
 # feedback b0a66147cb: Accept's merge sets off a schedule whose check is down. Before, the merge was dropped; now it is
 # kept, checked again, and a run names it once the check works (dropping() puts the old code back to compare)
 DROPPED = ("add", "start", "round", "reviewed", "ready", "checks", "schedule", "looked", "accept", "scheduled", "fixed", "scheduled-again")
 CASES.update({"kept-merge": (DROPPED, None), "dropped-merge": (DROPPED, None)})
+# the cases' runs and the tree each runs on: this branch's, or main's ("old-…")
+SAFE_PUSH = ("old-fork", "fork", "fork-auto", "old-unpushed", "unpushed", "unpushed-auto", "unpushed-tick", "old-archived", "archived")
 
 
 @unittest.skipIf(NEEDS, f"the flow check needs {', '.join(NEEDS)}")
@@ -691,8 +745,8 @@ class FlowCheck(unittest.TestCase):
         def one(name, tree):
             f = None
             try:
-                steps, tasks = CASES.get(name, (("add", "start") if name == "break" else None, None))
-                f = Flow(tree, name, steps, tasks)
+                steps, tasks, *world = CASES.get(name, (("add", "start") if name == "break" else None, None))
+                f = Flow(tree, name, steps, tasks, *world)
                 cls.runs[name] = normal(f.run(), f)
                 cls.raw[name], cls.records[name] = f.raw, f.records
             except BaseException as e:  # noqa: BLE001: said below, with the service's log
@@ -709,6 +763,7 @@ class FlowCheck(unittest.TestCase):
             runs += [("typed", ROOT), ("incident", ROOT), ("old-incident", main)]
             # feedback b0a66147cb: this tree, and this tree with the merge dropped again (main has the fix once merged)
             runs += [("kept-merge", ROOT), ("dropped-merge", dropping(os.path.join(cls.dir, "dropped")))]
+            runs += [(name, main if name.startswith("old-") else ROOT) for name in SAFE_PUSH]
 
         both = [threading.Thread(target=one, args=x) for x in runs]
         for t in both:
@@ -929,6 +984,70 @@ class FlowCheck(unittest.TestCase):
         [prompt] = new["scheduled-again"]["started"]
         self.assertIn('the task "Fix the login" was merged', prompt)
         self.assertEqual(new["scheduled-again"]["retry"], [])
+    # ---- A1: safe push (CASES: SAFE_PUSH) -------------------------------------------------------------------------
+
+    def ran(self, run, name, code=0):
+        e = self.at(run, name)
+        self.assertEqual(e["code"], code, f"{run} {name}: {e['out']} {e['err']}")
+        return e
+
+    def state(self, run, name):
+        return next(t for t in self.at(run, name)["tasks"] if t.get("name") == TITLE)["state"]
+
+    @unittest.skipIf(REAL_CORE, "the A1 cases run on the fakes only")
+    def test_a_fork_opens_and_merges_its_pull_request_on_the_fork(self):
+        """#352: in a fork's clone gh picks the parent (its remote named upstream) when no repo is named. Main opened the
+        pull request there and failed; this branch asks GitHub about the remote it pushes to, the fork, and its pull
+        request opens, passes its checks (the tick), merges at Accept, and merges at once with Merge on its own."""
+        old = self.ran("old-fork", "ready", 1)
+        self.assertIn("is ready, but: Couldn't open a pull request: pull request create failed: GraphQL: Head sha can't be blank", old["out"])
+        self.assertEqual(old["github"], [])
+        ready = self.ran("fork", "ready")
+        self.assertIn('"Fix the login" is ready: pull request #1, https://github.com/flow/shop/pull/1.', ready["out"])
+        self.assertEqual(self.state("fork", "checks"), "ready")
+        self.assertIn("pull request #1 merged; done.", self.ran("fork", "accept")["out"])
+        self.assertEqual(self.at("fork", "accept")["remote"], ["Fix the login", "First"])
+        auto = self.ran("fork-auto", "ready")
+        self.assertIn("Merged; done.", auto["out"])
+        self.assertEqual([(p["number"], p["state"]) for p in auto["github"]], [(1, "MERGED")])
+        self.assertEqual(auto["remote"], ["Fix the login", "First"])
+
+    @unittest.skipIf(REAL_CORE, "the A1 cases run on the fakes only")
+    def test_ready_never_publishes_the_persons_unpushed_base_commits(self):
+        """#260: the person's main holds a commit GitHub doesn't have, and the task's branch started from it. Main pushed
+        it with the task's branch and Accept merged it onto GitHub's main. This branch refuses ready, the task still
+        Working and nothing pushed; the rebase its words name moves only the task's commit, and then ready opens the
+        pull request, and Accept, the tick (Merge once checks pass) and an immediate merge each land only that commit."""
+        self.ran("old-unpushed", "ready")
+        self.assertEqual(self.at("old-unpushed", "accept")["remote"], ["Fix the login", "Owner's draft", "First"])
+        for run in ("unpushed", "unpushed-auto", "unpushed-tick"):
+            refused = self.ran(run, "ready", 1)
+            self.assertIn("task/fix-the-login holds 1 commit of main that isn't on origin yet (<sha> Owner's draft): its pull "
+                          "request would publish and merge it too. Nothing was pushed.", refused["err"], run)
+            self.assertIn("`git rebase --onto origin/main <sha>`", refused["err"], run)
+            self.assertEqual((refused["github"], refused["remote"], self.state(run, "ready")), ([], ["First"], "working"), run)
+            self.ran(run, "rebase")
+            self.ran(run, "ready-again")
+        self.assertEqual(self.state("unpushed", "checks"), "ready")
+        self.assertIn("pull request #1 merged; done.", self.ran("unpushed", "accept")["out"])
+        self.assertIn("Merged; done.", self.at("unpushed-auto", "ready-again")["out"])
+        self.assertEqual(self.state("unpushed-tick", "checks"), "done")
+        for run, step in (("unpushed", "accept"), ("unpushed-auto", "ready-again"), ("unpushed-tick", "checks")):
+            self.assertEqual(self.at(run, step)["remote"], ["Fix the login", "First"], run)
+
+    @unittest.skipIf(REAL_CORE, "the A1 cases run on the fakes only")
+    def test_an_archived_repo_is_ready_and_merges_here(self):
+        """#385: GitHub refuses pushes to an archived repo. Main said "is ready, but" and left the task for the person;
+        this branch sees the repo archived, says so, pushes nothing, and the task is Ready and merges here at Accept."""
+        old = self.ran("old-archived", "ready", 1)
+        self.assertIn("is ready, but: Couldn't push task/fix-the-login: remote: This repository was archived", old["out"])
+        ready = self.ran("archived", "ready")
+        self.assertIn('"Fix the login" is ready. Its GitHub repo flow/shop is archived (read-only), so nothing was pushed and no '
+                      "pull request opened: it merges here, in this folder.", ready["out"])
+        self.assertEqual((ready["github"], self.state("archived", "ready")), ([], "ready"))
+        accept = self.ran("archived", "accept")
+        self.assertIn('"Fix the login" accepted: merged into main; done.', accept["out"])
+        self.assertEqual(accept["remote"], ["First"], "nothing went to the archived repo")
 
     def test_branch_equals_main(self):
         branch, main = flatten(self.runs["branch"]), flatten(self.runs["main"])
