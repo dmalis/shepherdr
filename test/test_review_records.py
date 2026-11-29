@@ -1196,24 +1196,26 @@ class LaterRoundsReadTheirOwnChange(unittest.TestCase):
         self.reviewed()
         self.rounds = 3
         c = self.commit("fix 2")
-        self.reviewed(answer="Fixed y.")
+        long_answer = "1. Fixed y: " + "because " * 1150 + "\n9. Fixed the ninth too."   # over 9,000 characters
+        self.reviewed(answer=long_answer)
         prompt = self.prompt()
         self.assertIn(f"at commit {c}", prompt.split("\n", 1)[0])
-        for w in ("the one at the very end", "Fixed x and the end one.", "Fixed y."):
-            self.assertIn(w, prompt, "every earlier round in full, round 1 too")
+        for w in ("the one at the very end", "Fixed x and the end one.", long_answer):
+            self.assertIn(w, prompt, "every earlier round and answer in full, round 1 too")
         self.assertNotIn("(cut)", prompt)
-        # more than a prompt holds (many rounds): all of it in a file the prompt names, the newest in full beside it
+        self.assertEqual(self.task["reviews"][1]["answer"], long_answer, "kept whole")
+        # more than a prompt holds (many rounds): all of it in a file the prompt names, the newest beside it
         with mock.patch.object(review_since, "INLINE_MAX", 10000):
-            prompt = review_records.prompt_for(self.store, self.task, self.wt, c, "rv-long", 3, 3, answer="Fixed y.")
+            prompt = review_records.prompt_for(self.store, self.task, self.wt, c, "rv-long", 3, 3, answer=long_answer)
         path = os.path.join(self.task["tmp"], "review-rv-long-earlier.md")
         self.assertIn(f"Every earlier round, word for word with your worker's answers, is in {path}", prompt)
         with open(path) as f:
             whole = f.read()
-        for w in ("the one at the very end", "Fixed x and the end one.", "Fixed y.", "more more"):
+        for w in ("the one at the very end", "Fixed x and the end one.", long_answer, "more more"):
             self.assertIn(w, whole)
-        self.assertIn(f"In short:\nRound 1, on commit {a[:12]}, verdict: must fix.\n\nThe newest, in full:", prompt)
+        self.assertIn(f"In short:\nRound 1, on commit {a[:12]}, verdict: must fix.\n\nThe newest:", prompt)
         self.assertIn(f"Round 2, on commit {b[:12]}, verdict: must fix. Its findings", prompt)
-        self.assertIn("Fixed y.", prompt)
+        self.assertIn("(cut here: the rest is in the file above)", prompt, "its start here, all of it in the file")
         self.assertLess(len(prompt), 100000, "one argument of hc run")
 
     def test_an_answer_never_starts_a_refused_reviewer_again(self):

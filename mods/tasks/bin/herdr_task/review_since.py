@@ -15,7 +15,7 @@ import subprocess
 from .base import git
 
 INLINE_MAX = 30000    # earlier rounds in the prompt itself; more goes in a file it names
-ANSWER_MAX = 8000     # the worker's answer to a round, as a record keeps its findings (review_log.TEXT_MAX)
+ANSWER_MAX = 50000    # the worker's answer to a round, kept whole (a longer one goes in the file, never cut in it)
 COMMITS_MAX = 30      # commits named in the prompt
 
 
@@ -158,8 +158,11 @@ def earlier_words(rounds, path=None):
         except OSError:
             path = None
     older = "\n".join(round_words(r, False) for r in rounds[:-1])
+    newest = round_words(rounds[-1])
+    if len(newest) > INLINE_MAX:   # a very long answer: its start here, all of it in the file
+        newest = newest[:INLINE_MAX] + ("\n(cut here: the rest is in the file above)" if path else "\n(cut)")
     if path:
         return (f"{HEAD}\n\nEvery earlier round, word for word with your worker's answers, is in {path}: read it all "
-                f"before you judge them. In short:\n{older}\n\nThe newest, in full:\n\n{round_words(rounds[-1])}")
+                f"before you judge them. In short:\n{older}\n\nThe newest:\n\n{newest}")
     return (f"{HEAD}\n\nThe older ones (their findings left out for length; Herdr had no temp folder to keep them in):\n"
-            f"{older}\n\nThe newest, in full:\n\n{round_words(rounds[-1])}")
+            f"{older}\n\nThe newest:\n\n{newest}")
