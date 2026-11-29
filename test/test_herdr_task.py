@@ -2356,6 +2356,14 @@ class DoneWorktreesGo(unittest.TestCase):
         self.pass_()
         self.assertEqual(orphans, [rv], "mid-turn: left running")
         self.assertTrue(os.path.isdir(self.task["worktree"]), "kept while it reads it")
+        # final check: blocked is mid-turn too, and past the agents' 15 minutes it is still left (the reviewer
+        # watchdog ends a frozen one)
+        rv["status"] = "blocked"
+        self.pass_()
+        rv["status"] = "working"
+        self.later(self.tick.DONE_WORKING_MS + 1000)
+        self.pass_()
+        self.assertEqual(orphans, [rv], "never mid-turn")
         rv["status"] = "idle"
         self.pass_()
         self.assertEqual(orphans, [], "at rest: ended")
@@ -16791,6 +16799,12 @@ class WorkersNeverStallWait(unittest.TestCase):
                 with self.assertRaises(Fail) as e:
                     self.hw.cmd_wait_for(argparse.Namespace(name=name, timeout=5))
                 self.assertIn(why, str(e.exception), name)
+            # final check: a shell with no terminal of its own has no task, so no task's reviewer is its
+            with unittest.mock.patch.dict(os.environ, {"HC_TERMINAL_ID": ""}):
+                for name in ("sd-2-review", "sd-1-review"):
+                    with self.assertRaises(Fail) as e:
+                        self.hw.cmd_wait_for(argparse.Namespace(name=name, timeout=5))
+                    self.assertIn("from that task's own terminal", str(e.exception))
         self.assertEqual(waited, ["sd-1-design", "sd-1-review", "sd-1-helper"])
 
     def test_hc_says_what_it_relies_on(self):

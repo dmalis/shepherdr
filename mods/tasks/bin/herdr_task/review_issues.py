@@ -77,20 +77,23 @@ def fetch(repo, n, timeout):
     return (d, None) if isinstance(d, dict) else (None, "GitHub's answer couldn't be read")
 
 
-def issue_text(n, part, d, why):
+def issue_text(n, part, d, why, room=TOTAL_MAX):
     head = f"## #{n}" + (" (Part of)" if part else " (named in the brief)")
     if d is None:
         return f"{head}\n\nHerdr couldn't read it: {why}."
     lines = [f"{head}: {d.get('title') or ''}".rstrip(),
              f"State: {str(d.get('state') or '').lower() or 'unknown'}" + (f" · {d['url']}" if d.get("url") else ""),
-             "", cut(d.get("body"), BODY_MAX) or "(no body)"]
+             "", cut(d.get("body"), min(BODY_MAX, max(200, room // 2))) or "(no body)"]
     comments = [c for c in d.get("comments") or [] if isinstance(c, dict)]
     if comments:
         older = len(comments) - COMMENTS
         lines += ["", f"### Comments ({len(comments)}" + (f", the newest {COMMENTS}" if older > 0 else "") + ")"]
-        for c in comments[-COMMENTS:]:
+        newest = comments[-COMMENTS:]
+        # final check: what the body left is shared by its comments, so a long body never cuts every one of them
+        each = max(100, (room - len("\n".join(lines))) // len(newest) - 40)
+        for c in newest:
             who = ((c.get("author") or {}).get("login") or "someone")
-            lines += ["", f"{who}, {str(c.get('createdAt') or '')[:10]}:", cut(c.get("body"), COMMENT_MAX)]
+            lines += ["", f"{who}, {str(c.get('createdAt') or '')[:10]}:", cut(c.get("body"), min(COMMENT_MAX, each))]
     return "\n".join(lines)
 
 
@@ -129,13 +132,15 @@ def write(s, t, wt, launch, clock=time.monotonic):
     else:
         end = clock() + BUDGET_S
         # review round 1: each issue gets its own share of the room left, so a long one never pushes a later one out
-        share = max(2000, (TOTAL_MAX - len("\n\n".join(parts))) // len(wanted) - 2)
+        # (final check: never past TOTAL_MAX, its cut notes counted in)
+        share = (TOTAL_MAX - len("\n\n".join(parts)) - 1) // len(wanted) - 2
         for n, part in wanted:
             left = end - clock()
             d, why = fetch(repo, n, min(GH_S, max(1, int(left)))) if left >= 1 else (None, "Herdr's time for reading GitHub ran out")
-            text = issue_text(n, part, d, why)
+            text = issue_text(n, part, d, why, share)
             if len(text) > share:
-                text = text[:share].rstrip() + f"\n(cut here: the rest of #{n} is longer than this file has room for)"
+                mark = f"\n(cut here: the rest of #{n} is longer than this file has room for)"
+                text = text[:max(0, share - len(mark))].rstrip() + mark
             parts.append(text)
     text = "\n\n".join(parts) + "\n"
     path = os.path.join(tmp, f"review-{launch}-issues.md")

@@ -160,7 +160,7 @@ def cmd(args):
                 ok, head, _ = git(wt, "rev-parse", "HEAD")
                 if not ok or not head:
                     raise Fail(f"Herdr couldn't read the newest commit in {wt}.")
-                row = rr.start(s, t, wt, head, None, None, design=(copy_of(t, text_, h, args.design), text_, h))
+                row = rr.start(s, t, wt, head, None, None, design=(copy_of(t, text_, h, args.design), text_, h, os.path.abspath(args.design)))
                 row["design_path"] = os.path.abspath(args.design)   # #544: a worker that takes over is told it
                 text = (f"{s.name(t)}: started your design reviewer {row['name']} on {args.design} (a design round: it "
                         f"uses none of your review rounds; not recorded yet). Wait for it with `{ht} wait-for {row['name']} "

@@ -454,17 +454,19 @@ def pr_describe(s, task, summary=None):
             edited(task)
         return
     from .review_without import MARK, holds, with_note
-    if task.get("pr_body") and holds(task) and not pr.get("branch"):
-        # dmalis/shepherdr#548: handed in without review on an open pull request whose description is its agent's own:
-        # the no-review line is added to what it says now, once, its text kept
-        ok, body, _ = gh("pr", "view", n, "--repo", repo, "--json", "body", "-q", ".body")
-        if ok and MARK not in (body or "") and gh("pr", "edit", n, "--repo", repo, "--body", with_note(body, task, bullet=False))[0]:
-            edited(task)
-        return
-    if pr.get("branch") or task.get("pr_body"):
+    held = holds(task)
+    if (pr.get("branch") or task.get("pr_body")) and not held:
         return
     ok, body, _ = gh("pr", "view", n, "--repo", repo, "--json", "body", "-q", ".body")
-    new = described(s, task, body, pr_body(s, task, summary)) if ok else None
+    if not ok:
+        return
+    # one Herdr wrote gets this ready's; its agent's own, a person's (an adopted one) or another branch's is left as it is
+    own = not (pr.get("branch") or task.get("pr_body"))
+    new = described(s, task, body, pr_body(s, task, summary)) if own else None
+    if held and MARK not in (new if new is not None else body or ""):
+        # dmalis/shepherdr#548: handed in without review: whoever wrote its description, the no-review line is added
+        # to what it says, once, its text kept
+        new = with_note(new if new is not None else body or "", task, bullet=False)
     if new is not None and gh("pr", "edit", n, "--repo", repo, "--body", new)[0]:
         edited(task)
 

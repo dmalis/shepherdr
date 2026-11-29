@@ -160,6 +160,9 @@ def cmd_wait_for(args):
         why = mine(me, args.name, t)
         if why:
             raise Fail(why)
+    elif ((t or {}).get("labels") or {}).get("herdr.task"):
+        # final check: with no terminal of its own the caller has no task, so none of a task's helpers is its
+        raise Fail(f"{args.name} is a task's reviewer or helper: wait for it from that task's own terminal.")
     elif not HELPER.fullmatch(args.name or ""):
         raise Fail("wait-for is for a reviewer or helper your task started (<your task's key, lower case>-review or "
                    "-helper, or any other its task's labels say).")

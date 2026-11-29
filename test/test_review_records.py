@@ -582,9 +582,19 @@ class IssuesRestartsRefusalsAndDesign(unittest.TestCase):
         path, words = review_issues.write(self.store, self.task, self.wt, "rv-x")
         with open(path) as f:
             got = f.read()
-        self.assertLessEqual(len(got), review_issues.TOTAL_MAX + 500)
+        self.assertLessEqual(len(got), review_issues.TOTAL_MAX)
         self.assertIn("## #3 (Part of): The third", got)
-        self.assertEqual(got.count("(cut here: the rest of #"), 3)
+        # final check: six at their limits kept every heading but cut every comment, and went past the cap
+        self.task["prompt"] = "\n".join(f"Part of #{n}" for n in range(1, 7))
+        self.gh({n: dict(long, number=n, title=f"Issue {n}") for n in range(1, 7)})
+        path, words = review_issues.write(self.store, self.task, self.wt, "rv-y")
+        with open(path) as f:
+            got = f.read()
+        self.assertLessEqual(len(got), review_issues.TOTAL_MAX)
+        for n in range(1, 7):
+            part = got.split(f"## #{n} (Part of): Issue {n}")[1].split("\n## #")[0]
+            self.assertIn("### Comments (10)", part)
+            self.assertIn("\np, :\ncc", part, "its comments get room too")
 
     def test_no_temp_folder_is_no_file_and_no_words(self):
         from herdr_task import review_issues
@@ -669,6 +679,21 @@ class IssuesRestartsRefusalsAndDesign(unittest.TestCase):
         self.assertIn("ended in an error", said)
         self.assertEqual(self.task["review_launches"][-1]["why"], "an error")
 
+    def test_an_error_after_a_turn_without_words_is_a_refusal_too(self):
+        """Final check: hc said error and its log's turn ended without words: a plain reviewed started a second one."""
+        from herdr_task.base import Fail
+        self.commit("fixed")
+        self.reviewed()
+        row = self.launch()
+        self.answer(row, None, end="aborted")   # its log: a turn cut off, no findings
+        self.hc.terms[row["address"]].update(state="finished", status={"state": "error"})
+        v, text = self.reviewed()
+        self.assertTrue(v.get("refused"))
+        self.assertEqual((row["why"], row["refused"]), ("an error", True))
+        with self.assertRaises(Fail):
+            self.reviewed()
+        self.assertEqual(len([c for c in self.hc.calls if c[:2] == ["hc", "run"]]), 1, "never started again")
+
     def test_no_launch_running_says_nothing(self):
         self.assertEqual(review_records.still_running_words(self.store, self.task), "")
 
@@ -745,6 +770,17 @@ class IssuesRestartsRefusalsAndDesign(unittest.TestCase):
             self.assertTrue(sent[0].startswith("My own words, edited on GitHub.\n\nNo review ran"))
             github.pr_describe(self.store, self.task, "Says fixed")
             self.assertEqual(len(sent), 1, "once")
+            # final check: an adopted one (its description only on GitHub, a person's) and another branch's it continues
+            for pr in ({"number": 4, "repo": "o/r"}, {"number": 4, "repo": "o/r", "branch": "theirs"}):
+                self.task.pop("pr_body", None)
+                self.task["pr"] = pr
+                sent.clear()
+                shown["body"] = "A person's words."
+                github.pr_describe(self.store, self.task, "Says fixed")
+                self.assertEqual(len(sent), 1, pr)
+                self.assertTrue(sent[0].startswith("A person's words.\n\nNo review ran"), sent[0])
+                github.pr_describe(self.store, self.task, "Says fixed")
+                self.assertEqual(len(sent), 1, "once")
 
     def test_no_hand_in_without_a_refused_reviewer(self):
         from herdr_task.base import Fail
@@ -787,6 +823,12 @@ class IssuesRestartsRefusalsAndDesign(unittest.TestCase):
         self.assertEqual(hc[hc.index("--name") + 1], "shep-1-review-design")
         self.assertIn("herdr.role=reviewer", hc)
         self.assertIn("--outlive-parent", hc)
+        self.assertIn(f"herdr.review.design={os.path.abspath(d)}", hc)
+        # final check: the watchdog's retry words name the design file, not a placeholder
+        from herdr_task import reviewers
+        k = {"address": "t9", "name": "shep-1-review-design",
+             "labels": {"herdr.review": row["id"], "herdr.review.design": os.path.abspath(d)}}
+        self.assertIn(f"reviewed SHEP-1 --design {os.path.abspath(d)}`", reviewers.message(k, "frozen", "", True))
         self.assertTrue(row["design"])
         with open(row["prompt"]) as f:
             prompt = f.read()

@@ -139,7 +139,10 @@ def message(k, why, words, ended, screen=None):
         base = name[:-len("-design")] if design else name
         task = base[:-len("-review")].upper() if base.endswith("-review") else "<your task>"  # its name: <ref>-review
         from .launch import own_path
-        again = f"{own_path()} reviewed {task}" + (" --design <your design file>" if design else "")
+        import shlex
+        file = (k.get("labels") or {}).get("herdr.review.design")
+        again = f"{own_path()} reviewed {task}" + ((f" --design {shlex.quote(file)}" if file else " --design <your design file>")
+                                                    if design else "")
         parts.append(f"Run `{again}` (with your --folder) to start it once more; if that one fails "
                      "too, ask the person with your question tool, saying what failed.")
         return " ".join(parts)

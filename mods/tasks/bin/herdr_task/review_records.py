@@ -342,7 +342,9 @@ def start(s, t, wt, sha, round_no, rounds, context=None, note=None, final=False,
     # worker (start_again tells it); the task's end ends it (end_orphans)
     hc_argv = ["hc", "run", "--bg", "--json", "--name", name, "--cwd", wt, *(["--parent", me, "--outlive-parent"] if me else []),
                "--label", f"herdr.task={key}", "--label", "herdr.role=reviewer", "--label", f"herdr.agent={agent}",
-               "--label", f"herdr.review={launch}", "--", *argv, prompt]
+               "--label", f"herdr.review={launch}",
+               # final check: its design file, for the watchdog's retry words (reviewers.message)
+               *(["--label", f"herdr.review.design={design[3]}"] if design and len(design) > 3 else []), "--", *argv, prompt]
     try:
         r = run(hc_argv, timeout=HC_S)
     except subprocess.TimeoutExpired:
@@ -497,8 +499,10 @@ def collect(s, t, row, note=None):
         row["log"] = log
         s.dirty = True
     if words is None:
-        if error and why in ("no answer yet", "no log"):
-            why = "an error"   # review round 1: hc says it ended in an error before its log did: maybe a refusal
+        if error:
+            # review rounds: hc says it ended in an error and its log has no findings (none yet, no log, or a turn
+            # that ended without words): maybe its provider's refusal, never started again without the person
+            why = "an error"
         if live and not error and why in ("no answer yet", "no log"):
             if not at_rest(k):
                 row.pop("quiet_since", None)

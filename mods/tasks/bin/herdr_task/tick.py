@@ -681,11 +681,12 @@ def end_done(s, t, report, pressed=False):
         return []
     me = os.environ.get("HC_TERMINAL_ID")
     # dmalis/shepherdr#544: a reviewer Herdr started outlives its worker (a restart keeps its round): once its worker
-    # ended, it ends with the task as an agent does (never mid-turn before DONE_WORKING_MS), and the task's temp folder,
-    # which it reads, stays until it has
+    # ended, it ends with the task once it is at rest, never mid-turn (working or blocked; the reviewer watchdog ends
+    # a frozen one), and the task's temp folder, which it reads, stays until it has
     from .agents import orphans
-    left = orphans(s.key(t)) if t.get("review_launches") else []
-    live = [detail(k) for k in live_agents(s.key(t)) + left]
+    kept = orphans(s.key(t)) if t.get("review_launches") else []
+    left = {k.get("address") for k in kept}
+    live = [detail(k) for k in live_agents(s.key(t)) + kept]
     live = [k for k in live if k.get("address") != me and (k.get("labels") or {}).get("herdr.role") != "coordinator"]
     if not live:
         t["ended_at"] = now()
@@ -695,6 +696,8 @@ def end_done(s, t, report, pressed=False):
     refresh_sessions(s, t, live)
     ended = []
     for k in live:
+        if k.get("address") in left and agent_running(k) and status_word(k) in ("working", "blocked"):
+            continue
         if agent_running(k) and status_word(k) == "working" and now() - done_at < DONE_WORKING_MS:
             continue
         if quiet_hc("kill", k).returncode == 0:
