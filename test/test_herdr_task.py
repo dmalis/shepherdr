@@ -1158,32 +1158,29 @@ class BackToWork(unittest.TestCase):
         got, report = self.queue_tick({"state": "MERGED", "mergeCommit": {"oid": "f00"}})
         self.assertEqual((t["state"], t.get("merged"), got["dropped"], report["done"]), ("done", True, [7], [7]))
 
-    def test_an_unnamed_queue_entry_is_told_through_a_failing_check_and_never_holds_the_merge(self):
-        """dmalis/shepherdr#576: an older `dequeue_owed: true` names no pull request. Each tick (owed pass, then facts)
-        keeps it, through checks failing and passing again, until the space's Assistant takes its news, once. It never
-        takes the task's attention line, so the merge of the pull request the task has now goes on as asked."""
-        from herdr_task import launch, news, queue_owed
+    def test_an_unnamed_queue_entry_stays_shown_through_a_failing_check(self):
+        """dmalis/shepherdr#576: an older `dequeue_owed: true` names no pull request. Each tick (owed pass, then facts,
+        as tick_turn) shows it on the task's own line; Checks failing replaces it, it stays pending, and once the checks
+        pass it shows again. Only its own line cleared (the next ready, Accept or queue request) ends it. It never acts
+        on the pull request; while shown it holds the automatic merge like any attention line (#624)."""
+        from herdr_task import queue_owed
         t = self.pr_task(auto_merge="checks", dequeue_owed=True)
-        sent, idle = [], [False]
         red = dict(self.FINE, statusCheckRollup=[{"name": "test", "status": "COMPLETED", "conclusion": "FAILURE"}])
-        with self.mock.patch.object(launch, "coordinator_in", lambda sp: "assistant"), \
-                self.mock.patch.object(news, "news_send", lambda to, text: idle[0] and not sent.append(text)):
-            for v, free in ((red, False), (self.FINE, False), (red, True), (self.FINE, True), (self.FINE, True)):
-                idle[0] = free
-                report = {}
-                queue_owed.owed_pass(self.store, t, report)
-                self.queue_tick(v)
-                self.assertNotEqual(t.get("attention"), queue_owed.UNSURE_WORDS)
-                if v is red:
-                    self.assertTrue((t.get("attention") or "").startswith("Checks failing"), t.get("attention"))
-                if v is self.FINE:  # the tick's auto-merge (tick_turn): nothing of the old entry's holds it
-                    self.assertTrue(t["state"] == "ready" and not t.get("attention") and t.get("_pr_fresh"), t)
-                if not free:
-                    self.assertNotIn(queue_owed.SAID, t["dequeue_owed"])  # kept pending: nobody took it yet
-        self.assertEqual(len(sent), 1)
-        self.assertIn(queue_owed.UNSURE_WORDS, sent[0])
-        self.assertIn('event="queue-entry"', sent[0])
-        self.assertEqual(sorted(t["dequeue_owed"]), [queue_owed.UNSURE, queue_owed.SAID])
+        ours, failing = queue_owed.UNSURE_WORDS, "Checks failing"
+        for v, line in ((self.FINE, ours), (red, failing), (red, failing), (self.FINE, None), (self.FINE, ours),
+                        (self.FINE, ours)):
+            queue_owed.owed_pass(self.store, t, {})
+            self.queue_tick(v)
+            got = t.get("attention")
+            self.assertEqual(got if got in (ours, None) else got[:len(failing)], line, v is red)
+            self.assertNotIn(queue_owed.SAID, t["dequeue_owed"])  # pending: nobody cleared its own line yet
+        self.assertEqual(self.agents.task_status(dict(t, attention_at=0), [])[:2], ("needs", "attention"))
+        t.pop("attention")  # the person's Accept (or the next ready) clears it: seen
+        for _ in range(2):
+            queue_owed.owed_pass(self.store, t, {})
+            self.queue_tick(self.FINE)
+            self.assertNotIn("attention", t)
+        self.assertEqual(sorted(t["dequeue_owed"]), [queue_owed.UNSURE, queue_owed.SAID])  # kept, never acted on
 
     def test_the_queue_removing_it_needs_you(self):
         t = self.pr_task()

@@ -22,8 +22,9 @@ HOLD = ("Pull request #{n}'s earlier entry in GitHub's merge queue may still be 
         "{err}): Herdr takes it out once GitHub answers, then merges it as asked.")
 
 
-UNSURE = "?"  # an older `true`: no pull request can be named for it, so it is kept, told once, and never acted on
-SAID = "?said"  # when the space's Assistant took its news (tell())
+UNSURE = "?"  # an older `true`: no pull request can be named for it, so it is kept, shown on the task, never acted on
+SAID = "?said"  # when its line was cleared by the person or its agent (unsure_shown())
+SHOWN = "?shown"  # while its words are on the task's attention line
 UNSURE_WORDS = ("An earlier entry in GitHub's merge queue may still be active: a failed ready couldn't take it out, and "
                 "Herdr's older record doesn't say which pull request it was. Look on GitHub.")
 
@@ -177,10 +178,7 @@ def owed_pass(s, t, report):
         t["dequeue_owed"] = o = {UNSURE: now()}  # kept, never acted on: it names no pull request
         report.setdefault("github_error", []).append(f"{s.ref(t)}: {UNSURE_WORDS}")
         s.dirty = True
-    if isinstance(o, dict) and UNSURE in o and SAID not in o and tell(s, t):
-        # news for the space's Assistant, kept pending here until it took it (as ghnews' main-red): never the task's
-        # attention, which would hold a merge of the pull request it has now, and could be replaced before anyone saw it
-        o[SAID] = now()
+    if isinstance(o, dict) and UNSURE in o and SAID not in o and unsure_shown(t, o):
         s.dirty = True
     for number, repo in owed(t):
         err, took = settle(t, number, repo)
@@ -193,17 +191,27 @@ def owed_pass(s, t, report):
                                                         f"merge queue: {err}")
 
 
-def tell(s, t):
-    """The unnamed entry's news, sent to the task's space's Assistant: True once it took it (idle, not being written
-    to: news_send), else tried again on the next pass."""
-    from .asks import attr, esc
-    from .launch import coordinator_in
-    from .news import news_send
-    to = coordinator_in(t.get("space"))
-    text = (f'<herdr-news event="queue-entry" task="{attr(s.ref(t))}">'
-            + esc(f"{s.ref(t)}: {UNSURE_WORDS} Herdr doesn't touch it. Tell the person in a line (nothing else shows it).")
-            + "</herdr-news>")
-    return bool(to and news_send(to, text))
+def unsure_shown(t, o):
+    """The unnamed entry's words on the task's own attention line (its card's Needs you), kept pending while another
+    problem holds that line (Checks failing, a conflict) and shown again once that one clears, so the person always
+    sees it. Done (SAID) only once its own line was cleared by the person or its agent (the next ready, Accept or queue
+    request), never by a problem that replaced it. True when it changed anything. While shown, it holds the tick's
+    automatic merge like any other attention line (dmalis/shepherdr#624)."""
+    line = t.get("attention")
+    if line == UNSURE_WORDS:
+        if SHOWN in o:
+            return False
+        o[SHOWN] = now()  # on the line (set by an older pass, or put back by hand)
+    elif line:
+        if SHOWN not in o:
+            return False
+        o.pop(SHOWN)  # another problem replaced it: pending again, shown once that one clears
+    elif SHOWN in o:
+        o.pop(SHOWN)
+        o[SAID] = now()  # its own line cleared: seen
+    else:
+        t["attention"], t["attention_at"], o[SHOWN] = UNSURE_WORDS, now(), now()
+    return True
 
 
 def quiet(err):
