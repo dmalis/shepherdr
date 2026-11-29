@@ -2,11 +2,15 @@
 // line of JSON on stdout. Run as: bun test/flow/snapshot.ts <port> <token file> [seconds to wait, 10 unless given] [follow].
 // Never the real service: the test starts its own on a free port with its own data folder.
 //
-// follow (#585, Flow.fresh): the page stays open after that first line. Each "go" line on stdin (the test saw the
-// service's read of the task lists come back whole) lets the service turn its event loop until it has built from that
-// read (two ping rounds, its 150 ms build timer, two more: service/model.ts soon), then asks for the snapshot whole
-// again (resync) and prints it as the next line, and exits.
+// follow (#585, Flow.fresh): the page stays open after that first line, and takes lines on stdin:
+// - "probe": the service lists a folder twice (GET /api/folders: a machine.exec on its link to the core, answered in
+//   order), then "probed" is printed. Its link reads the core's answers in order, so once a probe is answered every
+//   answer before it (the read of the task lists the test saw come back) was taken, and the reads that answer started
+//   were sent before the second probe's: the fake core has logged them.
+// - "take": once the service's 150 ms build timer (service/model.ts soon) has run (a pause, then one more probe), the
+//   snapshot whole again (resync), printed as the next line; then it exits.
 import { readFileSync } from "node:fs";
+import { dirname } from "node:path";
 
 const [port, tokenFile, wait, mode] = process.argv.slice(2);
 if (!port || !tokenFile) throw new Error("usage: bun test/flow/snapshot.ts <port> <token file> [seconds] [follow]");
@@ -17,25 +21,29 @@ const seconds = Number(wait) || 10;
 const limit = (what: string) => setTimeout(() => { console.error(`no ${what} within ${seconds} s`); process.exit(2); }, seconds * 1000);
 let cut = limit("snapshot");
 let first = true;
-let pong: (() => void) | null = null;
-let pings = 0;
 
-const round = () => new Promise<void>((done) => { pong = done; ws.send(JSON.stringify({ type: "ping", at: ++pings })); });
-const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
+async function probe() {
+  const at = `http://127.0.0.1:${port}/api/folders?path=${encodeURIComponent(dirname(tokenFile))}`;
+  const r = await fetch(at, { headers: { authorization: `Bearer ${token}`, "x-shepherdr": "1" } });
+  if (!r.ok) { console.error(`the service's folder list answered ${r.status}`); process.exit(2); }
+  await r.arrayBuffer();
+}
 
-async function settle() {
-  cut = limit("snapshot after the read");
-  // a ping sent after the read's answer was in the service's pipe is answered in a later turn than that answer
-  await round(); await round();
-  // a build the read asked for through its timer (soon: 150 ms) has run by then
-  await pause(300);
-  await round(); await round();
-  ws.send(JSON.stringify({ type: "resync" }));
+async function command(line: string) {
+  cut = limit(line);
+  if (line === "probe") {
+    await probe(); await probe();
+    clearTimeout(cut);
+    process.stdout.write("probed\n");
+  } else if (line === "take") {
+    await new Promise((done) => setTimeout(done, 300));
+    await probe();
+    ws.send(JSON.stringify({ type: "resync" }));
+  }
 }
 
 ws.onmessage = (e) => {
   const m = JSON.parse(String(e.data));
-  if (m.type === "pong") { const p = pong; pong = null; p?.(); return; }
   if (m.type !== "snapshot") return;
   clearTimeout(cut);
   const line = JSON.stringify(m.snapshot) + "\n";
@@ -44,10 +52,15 @@ ws.onmessage = (e) => {
   if (!follow || !first) { ws.close(); process.stdout.write(line, () => process.exit(0)); return; }
   process.stdout.write(line);
   first = false;
-  let buf = "";
+  let buf = "", queue = Promise.resolve();
   process.stdin.on("data", (d) => {
     buf += String(d);
-    if (buf.includes("go\n")) { buf = ""; void settle(); }
+    let nl;
+    while ((nl = buf.indexOf("\n")) >= 0) {
+      const line = buf.slice(0, nl).trim();
+      buf = buf.slice(nl + 1);
+      if (line) queue = queue.then(() => command(line));
+    }
   });
   process.stdin.on("end", () => process.exit(0));
 };
