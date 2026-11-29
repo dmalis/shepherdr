@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """The flow check's fake gh (test/test_flow.py; herdr-task finds it by HERDR_TASK_GH): one repo, flow/shop, whose
-pull requests live in gh.json in FLOW_GH_DIR. Checks always pass; a merge moves the scratch remote's base branch
-(FLOW_GH_REMOTE, a bare repo) to the pull request's head. Every call is logged in gh-calls.jsonl. A call it doesn't
-know fails, so a new one shows in the log."""
+pull requests live in gh.json in FLOW_GH_DIR. Checks always pass, unless checks.json there says otherwise (A3,
+dmalis/shepherdr#327: {"rows": a pull request's check rows as GitHub lists them, "required": the names its base
+requires}); a merge moves the scratch remote's base branch (FLOW_GH_REMOTE, a bare repo) to the pull request's head.
+Every call is logged in gh-calls.jsonl. A call it doesn't know fails, so a new one shows in the log."""
 import fcntl, json, os, re, subprocess, sys
 
 D = os.environ["FLOW_GH_DIR"]
@@ -28,12 +29,25 @@ def opt(a, name, default=None):
     return a[a.index(name) + 1] if name in a and a.index(name) + 1 < len(a) else default
 
 
+PASSING = [{"__typename": "CheckRun", "name": "check", "status": "COMPLETED", "conclusion": "SUCCESS"}]
+
+
+def checks():
+    """(rows, required names or None): checks.json's, else the one passing check and no answer on what is required."""
+    try:
+        with open(os.path.join(D, "checks.json")) as f:
+            c = json.load(f)
+        return c["rows"], c.get("required")
+    except (OSError, ValueError, KeyError):
+        return PASSING, None
+
+
 def view(pr):
     return {"number": pr["number"], "url": pr["url"], "state": pr["state"], "isCrossRepository": False, "isDraft": False,
             "headRefName": pr["head"], "headRefOid": pr["sha"], "baseRefName": pr["base"], "title": pr["title"], "body": pr["body"],
             "mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN", "reviewDecision": "", "autoMergeRequest": None,
             "mergeCommit": {"oid": pr["merged"]} if pr.get("merged") else None, "mergedAt": "2026-01-01T00:00:00Z" if pr.get("merged") else None,
-            "statusCheckRollup": [{"__typename": "CheckRun", "name": "check", "status": "COMPLETED", "conclusion": "SUCCESS"}],
+            "statusCheckRollup": checks()[0],
             "comments": [], "reviews": [], "latestReviews": [], "files": [], "commits": []}
 
 
@@ -140,10 +154,18 @@ def main(a):
             return print(f"Merged pull request #{n}")
     if a[:1] == ["api"]:
         path = next((x for x in a[1:] if not x.startswith("-") and (x.startswith("repos/") or x == "graphql")), "")
+        rows, required = checks()
         if path == "graphql":
-            return show({"data": {"repository": None}}, a)
+            if required is None or not any("isRequired" in x for x in a):
+                return show({"data": {"repository": None}}, a)
+            nodes = [{"__typename": "CheckRun", "name": c["name"], "isRequired": c["name"] in required} for c in rows]
+            return show({"data": {"repository": {"pullRequest": {"commits": {"nodes": [
+                {"commit": {"statusCheckRollup": {"contexts": {"nodes": nodes}}}}]}}}}}, a)
         if path.endswith("/check-runs") or "/check-runs?" in path:
-            return show({"total_count": 1, "check_runs": [{"name": "check", "status": "completed", "conclusion": "success"}]}, a)
+            runs = [{k: v for k, v in (("name", c["name"]), ("status", c["status"].lower()),
+                                       ("conclusion", (c.get("conclusion") or "").lower() or None), ("started_at", c.get("startedAt")),
+                                       ("html_url", c.get("detailsUrl"))) if v is not None or k == "conclusion"} for c in rows]
+            return show({"total_count": len(rows), "check_runs": runs}, a)
         if path.endswith("/status"):
             return show({"state": "success", "statuses": []}, a)
         if "/actions/runs" in path:

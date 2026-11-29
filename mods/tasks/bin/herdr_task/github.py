@@ -445,17 +445,20 @@ def pr_describe(s, task, summary=None):
     if not pr.get("number"):
         return
     n, repo = str(pr["number"]), pr["repo"]
+    from .merge_guard import edited  # e84d70ba69: a workflow that runs on `edited` starts again; its old red run waits
     if task.pop("pr_title_new", None) and task.get("pr_title"):
-        gh("pr", "edit", n, "--repo", repo, "--title", fit_title(task["pr_title"]))
+        if gh("pr", "edit", n, "--repo", repo, "--title", fit_title(task["pr_title"]))[0]:
+            edited(task)
     if task.pop("pr_body_new", None) and task.get("pr_body"):
-        gh("pr", "edit", n, "--repo", repo, "--body", task["pr_body"])
+        if gh("pr", "edit", n, "--repo", repo, "--body", task["pr_body"])[0]:
+            edited(task)
         return
     if pr.get("branch") or task.get("pr_body"):
         return
     ok, body, _ = gh("pr", "view", n, "--repo", repo, "--json", "body", "-q", ".body")
     new = described(s, task, body, pr_body(s, task, summary)) if ok else None
-    if new is not None:
-        gh("pr", "edit", n, "--repo", repo, "--body", new)
+    if new is not None and gh("pr", "edit", n, "--repo", repo, "--body", new)[0]:
+        edited(task)
 
 
 def pr_title(s, task):
@@ -807,13 +810,21 @@ def merge_checks(task, v, now_=False):
     passed (a red or running optional check never stops a merge, nor its queueing). The base requires none: merge
     "on its own" (now_) waits on nothing (the person wants it fast; main going red is a fix-forward task's), "after
     checks" on every check, as its name says. GitHub couldn't say: every check. A running optional one left out while
-    GitHub still blocks the merge (a required check it doesn't show yet): runs_pending, so it waits."""
+    GitHub still blocks the merge (a required check it doesn't show yet): runs_pending, so it waits.
+    dmalis/shepherdr#327: a red check is never left out, required or not, nor one red at this head before that runs
+    again (merge_guard.known_red()): a merge never lands on a check known red at the commit it merges. Only a running
+    optional check that was never red there is left to the setting, as above."""
     rows = v.get("statusCheckRollup") or []
     if not any(_unsettled(c) for c in rows):
         return v
+    from .merge_guard import known_red
     names = required_checks(task)
-    keep = [c for c in rows if (c.get("name") or c.get("context")) in (names or ())]
-    if names is None or len(keep) == len(rows) or (not keep and not now_):
+    req = [c for c in rows if (c.get("name") or c.get("context")) in (names or ())]
+    if names is None or (not req and not now_):
+        return v
+    red = [id(c) for c in sum(known_red(task, v), [])]
+    keep = [c for c in rows if c in req or id(c) in red]
+    if len(keep) == len(rows):
         return v
     out = {**v, "statusCheckRollup": keep, "optional_checks": [c.get("name") or c.get("context") for c in rows if c not in keep]}
     # dmalis/shepherdr#74: a running one, never a red one (that block is merge_wait's to bound, or to say)
@@ -945,15 +956,13 @@ def merge_method(repo):
     raise Fail(f"{repo} doesn't allow squash, merge commits or rebase. Enable a merge method in GitHub's repository settings.")
 
 
-def queue_merge(task, head):
+def queue_merge(task, head, v=None, s=None):
     """Asks GitHub to merge its pull request (squash) at exactly head: merged now, or queued in its
-    merge queue. Never --delete-branch (#1045: drop_branch() once it merged). (ok, err)."""
-    from .triage_fix import queue_hold
-    held = queue_hold(task, head)  # dmalis/shepherdr#235: a Triage fix's pause and merge=ask hold every merge call
-    if held:
-        return False, held
-    pr = task["pr"]
-    ok, _, err = gh("pr", "merge", str(pr["number"]), "--repo", pr["repo"], "--squash", "--match-head-commit", head or "")
+    merge queue. Never --delete-branch (#1045: drop_branch() once it merged). (ok, err). dmalis/shepherdr#411: through
+    the one merge guard (merge_guard.pr_merge(): Triage's holds, a check known red at head); v: the view its caller
+    just read at head (None: read there, fresh)."""
+    from .merge_guard import pr_merge
+    ok, err, _ = pr_merge(task, head, "--squash", v, s)
     return ok, err
 
 

@@ -4177,23 +4177,26 @@ class RequiredChecksOnly(PrLooks):
         with open(self.gh_log) as f:
             return any(a[:2] == ["pr", "merge"] for a in map(json.loads, f))
 
-    def test_a_red_optional_check_never_stops_it(self):
-        t = self.auto()
-        self.requires("build")
-        self.github_says(checks=[self.BUILD, self.LINT_RED])
-        self.look(t)
-        self.assertNotIn("attention", t)
-        self.assertNotIn("wait", t["pr"])
-        self.assertEqual(self.merge(t), self.commands.IN_QUEUE)  # merged on GitHub (this fake's pull request stays open)
-        self.assertTrue(self.merged())
+    def test_a_red_optional_check_holds_it(self):
+        # dmalis/shepherdr#327 (was #1221's "never stops it"): a check red at its head holds the merge, required or not,
+        # and goes back to its agent as any failed check
+        for how in ("checks", "auto"):
+            t = self.auto()
+            t["auto_merge"] = how
+            self.requires("build")
+            self.github_says(checks=[self.BUILD, self.LINT_RED])
+            self.look(t)
+            self.assertEqual(t["attention"], "Checks failing: lint.", how)
+            self.assertEqual(self.merge(t), "Checks failing: lint.", how)
+            self.assertFalse(self.merged(), how)
 
     def test_a_red_required_check_still_does(self):
         t = self.auto()
         self.requires("build")
         self.github_says(checks=[self.BUILD_RED, self.LINT_RED])
         self.look(t, after=1000)
-        self.assertEqual(t["attention"], "Checks failing: build.")
-        self.assertEqual(self.merge(t), "Checks failing: build.")
+        self.assertEqual(t["attention"], "Checks failing: build, lint.")
+        self.assertEqual(self.merge(t), "Checks failing: build, lint.")
         self.assertFalse(self.merged())
 
     def test_a_running_optional_check_isnt_waited_on(self):
@@ -4281,6 +4284,197 @@ class RequiredChecksOnly(PrLooks):
         self.requires("build")
         self.github_says(checks=[self.BUILD, self.LINT_RED])
         self.assertEqual(self.look(t, after=1000)[:2], ("working", "“lint” failed · back to its agent to fix"))  # dmalis/shepherdr#42
+
+
+class MergeGuard(PrLooks):
+    """dmalis/shepherdr#411, #327 and finding e84d70ba69: the one merge guard (merge_guard.py). A check known red at the
+    commit a merge lands holds it, on every path; one that runs again holds it as running until it passes; a running
+    one that was never red follows the setting; an older commit's green never decides for a newer one; a red run the
+    description's edit started again is a wait, never "Checks failing"."""
+
+    # RequiredChecksOnly's fake gh and helpers, reused (a subclass would run its tests again)
+    gh_script, requires, auto, merge, merged = (RequiredChecksOnly.gh_script, RequiredChecksOnly.requires, RequiredChecksOnly.auto,
+                                                RequiredChecksOnly.merge, RequiredChecksOnly.merged)
+    BUILD, LINT_RED, LINT_RUNS = RequiredChecksOnly.BUILD, RequiredChecksOnly.LINT_RED, RequiredChecksOnly.LINT_RUNS
+    LINT_OK = {"name": "lint", "status": "COMPLETED", "conclusion": "SUCCESS"}
+
+    def setUp(self):
+        super().setUp()
+        import herdr_task.merge_guard as guard
+        self.guard = guard
+        p = unittest.mock.patch.object(guard, "now", lambda: self.clock[0])
+        p.start()
+        self.addCleanup(p.stop)
+
+    def on_its_own(self):
+        t = self.auto()
+        t["auto_merge"] = "auto"
+        self.requires("build")
+        return t
+
+    def iso(self, ms):
+        import datetime
+        return datetime.datetime.fromtimestamp(ms / 1000, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    def test_a_red_check_that_runs_again_holds_it_until_it_passes(self):
+        t = self.on_its_own()
+        self.github_says(checks=[self.BUILD, self.LINT_RED])
+        self.look(t)
+        self.assertEqual(t["pr"]["checks_at"], {"head": "abc", "red": ["/lint"]})
+        # run again (by hand, or a rerun): a running optional check is no wait on its own, but this one was red here
+        self.github_says(checks=[self.BUILD, self.LINT_RUNS])
+        self.assertEqual(self.merge(t), self.commands.CHECKS_RUNNING)
+        self.assertFalse(self.merged())
+        self.github_says(checks=[self.BUILD, self.LINT_OK])
+        self.assertEqual(self.merge(t), self.commands.IN_QUEUE)  # merged on GitHub (this fake's pull request stays open)
+        self.assertTrue(self.merged())
+        self.assertEqual(t["pr"]["checks_at"], {"head": "abc", "red": []})
+
+    def test_a_running_check_never_red_follows_the_setting(self):
+        t = self.on_its_own()
+        self.github_says(checks=[self.BUILD, self.LINT_RUNS])
+        self.assertEqual(self.merge(t), self.commands.IN_QUEUE)
+        self.assertTrue(self.merged())
+
+    def test_an_older_commits_green_never_decides_for_a_newer_one(self):
+        t = self.on_its_own()
+        self.github_says(checks=[self.BUILD, self.LINT_OK])
+        self.look(t)
+        self.assertEqual(t["pr"]["checks_at"], {"head": "abc", "red": []})
+        green = {"state": "OPEN", "headRefOid": "abc", "statusCheckRollup": [self.BUILD, self.LINT_OK]}
+        self.assertEqual(self.guard.hold(t, "def", green), "Waiting for GitHub's checks.")
+        # read fresh at the merge call (the merge queue's requeue): GitHub still shows the older commit
+        self.assertEqual(self.guard.pr_merge(t, "def"), (False, "Waiting for GitHub's checks.", True))
+        self.assertFalse(self.merged())
+        # nor does an older commit's red hold a newer one
+        self.guard.note(t, {"headRefOid": "abc", "statusCheckRollup": [self.BUILD, self.LINT_RED]})
+        newer = {"state": "OPEN", "headRefOid": "def", "statusCheckRollup": [self.BUILD, self.LINT_RUNS]}
+        self.assertIsNone(self.guard.hold(t, "def", newer))
+
+    def test_a_check_red_at_head_holds_a_queue_requeue_read_fresh(self):
+        t = self.on_its_own()
+        self.github_says(checks=[self.BUILD, self.LINT_RED])
+        self.assertEqual(self.tick.queue_merge(t, "abc", s=self.store), (False, "Checks failing: lint."))
+        self.assertFalse(self.merged())
+        # the merge queue dropped it for a timeout while a check red there before runs again: no Needs you, it merges
+        # by itself once that passes
+        t.update(merge_queued=self.clock[0] - 10 * 60000, auto_merge=None)
+        self.github_says(checks=[self.BUILD, self.LINT_RUNS])
+        with open(os.path.join(self.dir, "view.json")) as f:
+            v = json.load(f)
+        with unittest.mock.patch.object(self.tick, "queue_entry", lambda t: {"in": False, "auto": False, "reason": "CHECKS_TIMED_OUT", "state": "OPEN"}):
+            self.tick.queue_pass(self.store, t, v, {"attention": []})
+        self.assertEqual((t.get("attention"), t.get("auto_merge"), self.merged()), (None, "checks", False))
+
+    def test_a_check_red_while_in_the_merge_queue_takes_it_out_once(self):
+        t = self.on_its_own()
+        v = {"state": "OPEN", "headRefOid": "abc", "mergeable": "MERGEABLE", "statusCheckRollup": [self.BUILD, self.LINT_RED]}
+        out = []
+        with unittest.mock.patch.object(self.tick, "queue_entry", lambda t: {"in": True, "auto": False, "id": "PR_1"}), \
+                unittest.mock.patch.object(self.tick, "unqueue", lambda q: (out.append(q["id"]), (True, None))[1]):
+            self.assertTrue(self.tick.refuse_queue(self.store, t, v, {}))
+            self.assertFalse(self.tick.refuse_queue(self.store, t, v, {}))
+        self.assertEqual(out, ["PR_1"])
+
+    def edit_restarts(self, t, *names):
+        t["pushed"] = {"sha": "abc", "at": self.clock[0]}
+        self.guard.edited(t)
+        p = unittest.mock.patch.object(self.guard, "edit_workflows", lambda s, t, sha: (set(names), {"Fork check", "Check"}))
+        p.start()
+        self.addCleanup(p.stop)
+
+    def fork_check(self, **row):
+        return {"name": "fork-check", "workflowName": "Fork check", "status": "COMPLETED", "conclusion": "FAILURE",
+                "detailsUrl": "https://github.com/o/r/actions/runs/5/job/6", "startedAt": self.iso(self.clock[0] - 120_000), **row}
+
+    def test_a_red_run_the_edit_starts_again_is_a_wait(self):
+        """e84d70ba69: ready --pr-body edits the description; fork-check (on edited) runs again, and the same ready
+        read its old red run: a wait now, and the merge goes through once the new run passed."""
+        t = self.on_its_own()
+        self.edit_restarts(t, "Fork check")
+        self.github_says(checks=[self.BUILD, self.fork_check()])
+        self.assertEqual(self.merge(t), self.commands.CHECKS_RUNNING)
+        self.assertNotIn("attention", t)
+        # GitHub lists the new run: still a wait (it was red here), then it passes
+        self.clock[0] += 30_000
+        self.github_says(checks=[self.BUILD, self.fork_check(status="IN_PROGRESS", conclusion="", startedAt=self.iso(self.clock[0]),
+                                                             detailsUrl="https://github.com/o/r/actions/runs/7/job/8")])
+        self.assertEqual(self.merge(t), self.commands.CHECKS_RUNNING)
+        self.github_says(checks=[self.BUILD, self.fork_check(conclusion="SUCCESS", startedAt=self.iso(self.clock[0]),
+                                                             detailsUrl="https://github.com/o/r/actions/runs/7/job/8")])
+        self.assertEqual(self.merge(t), self.commands.IN_QUEUE)
+        self.assertTrue(self.merged())
+
+    def test_an_edit_starts_no_other_workflow_again(self):
+        t = self.on_its_own()
+        self.edit_restarts(t, "Fork check")
+        lint = {**self.fork_check(), "name": "lint", "workflowName": "Check"}
+        self.github_says(checks=[self.BUILD, lint])
+        self.assertEqual(self.merge(t), "Checks failing: lint.")
+
+    def test_a_red_run_never_started_again_stands_after_a_while(self):
+        t = self.on_its_own()
+        self.edit_restarts(t, "Fork check")
+        self.github_says(checks=[self.BUILD, self.fork_check()])
+        self.clock[0] += self.guard.EDIT_RERUN_MS
+        self.assertEqual(self.merge(t), "Checks failing: fork-check.")
+        self.assertFalse(self.merged())
+
+    def test_which_workflows_run_on_edited(self):
+        with open(os.path.join(ROOT, ".github", "workflows", "fork-check.yml")) as f:
+            self.assertTrue(self.guard.reruns_on_edit(f.read()))
+        with open(os.path.join(ROOT, ".github", "workflows", "check.yml")) as f:
+            self.assertFalse(self.guard.reruns_on_edit(f.read()))
+        self.assertFalse(self.guard.reruns_on_edit("on: [pull_request, push]\njobs: {}\n"))
+        self.assertTrue(self.guard.reruns_on_edit("on:\n  pull_request_target:\n    types:\n      - opened\n      - edited\n"))
+        self.assertFalse(self.guard.reruns_on_edit("on:\n  push:\n    types: [edited]\n"))
+
+    # ---- the review round's findings ----------------------------------------------------------------------------
+
+    def test_a_read_that_leaves_a_red_check_out_holds_it(self):
+        """A partial read (checks_unknown) that doesn't list a check red at this commit: unknown, so a wait."""
+        t = self.on_its_own()
+        self.guard.note(t, {"headRefOid": "abc", "statusCheckRollup": [self.BUILD, self.LINT_RED]})
+        partial = {"state": "OPEN", "headRefOid": "abc", "checks_unknown": True, "statusCheckRollup": [self.BUILD]}
+        self.assertEqual(self.guard.hold(t, "abc", partial), self.commands.CHECKS_RUNNING)
+        self.guard.note(t, partial)
+        self.assertEqual(t["pr"]["checks_at"]["red"], ["/lint"], "a partial read keeps the record")
+        # a whole read that lists it passed lets it go
+        self.assertIsNone(self.guard.hold(t, "abc", {"headRefOid": "abc", "statusCheckRollup": [self.BUILD, self.LINT_OK]}))
+
+    def test_a_view_of_an_older_commit_never_wipes_the_record(self):
+        """GitHub still shows the commit before Herdr's push, green: what was red at the pushed one stays."""
+        t = self.on_its_own()
+        t["pushed"] = {"sha": "def", "at": self.clock[0]}
+        self.guard.note(t, {"headRefOid": "def", "statusCheckRollup": [self.BUILD, self.LINT_RED]})
+        self.assertFalse(self.guard.note(t, {"headRefOid": "abc", "statusCheckRollup": [self.BUILD, self.LINT_OK]}))
+        self.assertEqual(t["pr"]["checks_at"], {"head": "def", "red": ["/lint"]})
+        rerun = {"headRefOid": "def", "statusCheckRollup": [self.BUILD, self.LINT_RUNS]}
+        self.assertEqual(self.guard.hold(t, "def", rerun), self.commands.CHECKS_RUNNING)
+
+    def test_a_check_red_after_herdr_queued_it_takes_it_out(self):
+        """Herdr put it in GitHub's merge queue, then a check turned red at its head: taken out before the queue can
+        merge it, and it goes back to its agent."""
+        t = self.on_its_own()
+        t["merge_queued"] = self.clock[0]
+        self.github_says(checks=[self.BUILD, self.LINT_RED])
+        out = []
+        with unittest.mock.patch.object(self.tick, "queue_entry", lambda t: {"in": True, "auto": False, "id": "PR_1"}), \
+                unittest.mock.patch.object(self.tick, "unqueue", lambda q: (out.append(q["id"]), (True, None))[1]):
+            self.look(t)
+        self.assertEqual((out, t.get("merge_queued"), t["pr"].get("checks_at")), (["PR_1"], None, {"head": "abc", "red": ["/lint"]}))
+
+    def test_which_workflows_run_on_edited_inline(self):
+        self.assertTrue(self.guard.reruns_on_edit("on: {pull_request: {types: [opened, edited]}}\njobs: {}\n"))
+        self.assertFalse(self.guard.reruns_on_edit("on: {pull_request: {types: [opened]}, push: {}}\njobs: {}\n"))
+
+    def test_a_merge_here_has_one_guard(self):
+        """#411: a merge in the folder (Accept's fast-forward, its agent asked to merge) asks merge_guard.local()."""
+        t = {"id": 1, "triage_fix": {"repo": "o/r", "issue": 5, "kind": "own"}}
+        with unittest.mock.patch("herdr_task.triage_fix.linked", lambda t: t.get("triage_fix")):
+            self.assertEqual(self.guard.local(t), "A Triage fix merges only through its pull request, and this one has none: "
+                             "it waits for you (merge it by hand, or close it).")
+            self.assertIsNone(self.guard.local({"id": 2}))
 
 
 class ChecksUnreadable(PrLooks):
@@ -4589,14 +4783,14 @@ class ReadyAfterARebase(PrLooks):
         self.assertEqual(self.merges(), [self.NEW])
         self.assertNotIn("attention", t)
 
-    def test_a_red_optional_check_never_hides_a_policy_block(self):
+    def test_a_red_optional_check_holds_it_under_a_policy_block_too(self):
+        # dmalis/shepherdr#327 (was: merged once the block's wait ran out, and GitHub refused it): a check red at its
+        # head holds it, required or not, and goes back to its agent; GitHub is never asked to merge it
         t, _ = self.ready_again()
         self.github_says(self.NEW, [self.check(self.BUILD), self.check("lint", conclusion="FAILURE")], "BLOCKED")
         self.tick_after(t, 60_000)
-        self.assertEqual((t["state"], self.merges()), ("ready", []))
-        report = self.tick_after(t, 5 * 60_000)
-        self.assertEqual(self.merges(), [self.NEW])
-        self.assertIn("base branch policy prohibits the merge", report["merge_failed"][0]["why"])
+        self.tick_after(t, 5 * 60_000)
+        self.assertEqual((self.merges(), t["attention"]), ([], "Checks failing: lint."))
 
     def test_required_checks_from_branch_protection_and_rulesets(self):
         os.remove(os.path.join(self.dir, "rules.json"))
@@ -8890,7 +9084,7 @@ class ReadyMergeGit(unittest.TestCase):
         q = {"in": False, "auto": False, "reason": "CHECKS_TIMED_OUT", "state": "OPEN"}
         self.patch(tick, "queue_entry", lambda t: dict(q))
         merged = []
-        self.patch_new(tick, "queue_merge", lambda t, head: (merged.append(head), (True, ""))[1])
+        self.patch_new(tick, "queue_merge", lambda t, head, *a, **k: (merged.append(head), (True, ""))[1])
         v = {"state": "OPEN", "headRefOid": "abc", "mergeable": "MERGEABLE", "statusCheckRollup": []}
         report = {"attention": []}
         tick.queue_pass(self.store, self.task, v, report)
@@ -9541,7 +9735,7 @@ class Systemic(unittest.TestCase):
             [self.base["head"], "m0"],
             [{"headSha": self.base["red"] or self.base["head"], "status": "completed",
               "conclusion": "failure" if self.base["red"] else "success", "url": "u", "workflowName": "Check"}]))
-        self.patch(systemic, "queue_merge", lambda t, head: (self.merges.append((t["id"], head)), (True, ""))[1])
+        self.patch(systemic, "queue_merge", lambda t, head, *a, **k: (self.merges.append((t["id"], head)), (True, ""))[1])
         self.patch(systemic, "coordinator_in", lambda space: "coord" if space else None)
         self.patch(systemic, "news_send", lambda to, text: self.sent.append(text) or True)
         self.patch(systemic, "queue_entry", lambda t: {"in": False, "auto": False, "state": "OPEN"})
@@ -9573,6 +9767,18 @@ class Systemic(unittest.TestCase):
         self.drop(self.task)
         self.assertEqual(len(self.merges), 1)
         self.assertTrue(self.task["attention"].startswith("GitHub's merge queue removed it"))
+
+    def test_a_requeue_the_guard_holds_on_running_checks_waits_and_is_never_refused(self):
+        """dmalis/shepherdr#411: another pull request failed its group, and a check red at #7's head before runs again:
+        the guard holds the requeue only while it runs. No Needs you, no refusal at this commit: it merges by itself
+        once that check passes (Merge once checks pass)."""
+        import herdr_task.systemic as systemic
+        self.groups = [("g1", [3, 7], ["unit"])]
+        self.queue = {3: {"state": "OPEN", "in": False}}
+        self.patch(systemic, "queue_merge", lambda t, head, *a, **k: (False, "Checks are still running."))
+        report = self.drop(self.task)
+        self.assertEqual((self.task.get("attention"), self.task.get("queue_out"), self.task.get("auto_merge"), report.get("requeued")),
+                         (None, None, "checks", None))
 
     def test_the_one_ahead_merged_so_the_failure_is_its_own(self):
         """The other pull request in its group merged (its own group passed): #7 broke its group: Needs you."""

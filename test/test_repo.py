@@ -309,6 +309,24 @@ console.log(JSON.stringify(out));"""
                 for spec in re.findall(r'''from\s+["']([^"']+)["']''', src):
                     self.assertTrue(spec.startswith("./"), f"core/{f} imports {spec}")
 
+    def test_every_task_merge_goes_through_the_one_merge_guard(self):
+        """dmalis/shepherdr#411: a hold one kind of task needed was once added to four merge paths, and three were
+        missed. herdr-task asks GitHub to merge a task's pull request only in merge_guard.pr_merge(), and Triage's
+        merge-call hold (triage_fix.queue_hold) is asked only there (the fork's sync merges its own way: fork/sync)."""
+        bad = []
+        folder = J("mods", "tasks", "bin", "herdr_task")
+        for f in sorted(os.listdir(folder)):
+            if not f.endswith(".py"):
+                continue
+            with open(os.path.join(folder, f), encoding="utf-8") as fh:
+                src = fh.read()
+            # a call's first arguments ("pr", "merge", ...), not a list naming the command (ghbudget.held(["pr", "merge"]))
+            if f != "merge_guard.py" and re.search(r"""\(\s*["']pr["']\s*,\s*["']merge["']""", src):
+                bad.append(f"{f}: gh pr merge (use merge_guard.pr_merge)")
+            if f not in ("merge_guard.py", "triage_fix.py") and re.search(r"\bqueue_hold\s*\(", src):
+                bad.append(f"{f}: queue_hold (merge_guard.hold asks it)")
+        self.assertEqual(bad, [])
+
     def test_service_spawns_in_its_session(self):
         """Every program the service starts lands in Shepherdr's own herdr-core session (SHEP-294): Bun.spawn and
         Bun.spawnSync only in service/spawn.ts (its helpers give each child an explicit env with HC_SESSION), and node's

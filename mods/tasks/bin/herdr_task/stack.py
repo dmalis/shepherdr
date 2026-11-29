@@ -111,6 +111,9 @@ def move(s, t, into, tip=None, rebase=True):
         ok, _, err = gh("pr", "edit", str(pr["number"]), "--repo", pr["repo"], "--base", into)
         if not ok:
             res["pr_error"] = err or "gh pr edit failed"
+        elif pr is t.get("pr"):
+            from .merge_guard import edited
+            edited(t)  # e84d70ba69: a new base is an `edited` event too
     if not started or not os.path.isdir(wt):
         return res
     ref = base_tip_ref(s, t, fetch=True) or into
