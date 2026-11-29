@@ -40,7 +40,7 @@ OUTPUT_KEPT = 4000
 GAP_MAX_MIN = 24 * 60           # a gap of a day at most: a longer one is a schedule's time, not a gap
 RETRY_FIRST_S = 60              # a failed check's reasons are checked again this long after a failure in a row...
 RETRY_MAX_S = 30 * 60           # ...twice as long after each one after it, up to this
-RETRY_KEPT = 1000               # the reasons a retry keeps: every one, but for an outage of weeks (each event is seen once)
+PASSED = 200                    # the newest reasons a check and a run are given (a long outage keeps them all)
 OPEN = ("working", "queued")    # run_ended() of a run whose task is still open
 _running = set()                # (folder, schedule id) whose check a thread of this scheduler runs now
 _lock = threading.Lock()
@@ -198,12 +198,12 @@ def retry_due(a):
 
 
 def kept(r, whys):
-    """Adds reasons to a retry's, each why once (the newest brief), at most RETRY_KEPT."""
+    """Adds reasons to a retry's, each why once (the newest brief). All are kept: each event is seen once."""
     by = {}
     for w in list(r.get("whys") or []) + [list(w) for w in whys]:
         by.pop(w[0], None)
         by[w[0]] = list(w)
-    r["whys"] = list(by.values())[-RETRY_KEPT:]
+    r["whys"] = list(by.values())
 
 
 def keep_for_retry(a, whys):
@@ -227,7 +227,15 @@ def joined(whys):
             ws.append(why)
         if brief and brief not in bs:
             bs.append(brief)
-    return "; ".join(ws), "\n".join(bs) or None
+    return "; ".join(newest(ws)), "\n".join(newest(bs)) or None
+
+
+def newest(lines):
+    """At most PASSED lines, the newest, after one that counts the rest (a retry that waited out a long outage)."""
+    lines = list(lines)
+    if len(lines) <= PASSED:
+        return lines
+    return [f"... and {len(lines) - PASSED} earlier"] + lines[-PASSED:]
 
 
 def job(s, a, report):
@@ -281,7 +289,7 @@ def stop_group(p):
 
 def run_check(j):
     """(kind, words): ("work", its output), ("nothing", its first line) or ("failed", why)."""
-    env = {**os.environ, "HERDR_TASK_SCHEDULE": str(j.get("ref") or j["id"]), "HERDR_TASK_WHY": "\n".join(j["why"]),
+    env = {**os.environ, "HERDR_TASK_SCHEDULE": str(j.get("ref") or j["id"]), "HERDR_TASK_WHY": "\n".join(newest(j["why"])),
            "HERDR_TASK_LAST_RUN": str(j.get("last_run") or "")}
     try:
         p = subprocess.Popen(["sh", "-c", j["command"]], cwd=j["folder"], env=env, stdin=subprocess.DEVNULL,
@@ -367,7 +375,8 @@ def settle(j, kind, said, report):
                 a["last_error"] = {"at": now(), "kind": "check", "message":
                                    f"Its check failed since {datetime.datetime.fromtimestamp(since / 1000):%H:%M}: {said}"}
                 keep_for_retry(a, whys)
-                last = (a.get("runs") or [None])[-1]
+                # this outage's record, even with a Run now after it
+                last = next((x for x in reversed(a.get("runs") or []) if int(x.get("at") or 0) < since or x.get("check_failed")), None)
                 if last and last.get("check_failed") and int(last.get("at") or 0) >= since:
                     # one record per outage: its retries update it, so the schedule's real runs stay in its history
                     last.update(rec, tries=int(last.get("tries") or 1) + 1)

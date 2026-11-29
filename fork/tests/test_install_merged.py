@@ -227,6 +227,15 @@ class Walk(unittest.TestCase):
                                "the keyboard. Radar follows the space. Not seen on a device yet: please check the dock.")
         self.assertTrue(one)
 
+    def test_a_fix_waiting_on_a_device_with_code_in_its_title_keeps_its_check(self):
+        """Review of 023607e147's fix: a device check's title with code in it is plain words too; the check stays."""
+        self.merge("Fix herdr-task wait-for", 456)
+        self.tasks = {456: "`hc wait` ends at turn 0"}
+        self.walk({"settle": [self.settled(git(self.repo, "rev-parse", "HEAD"))],
+                   "issues": [{"ok": True, "device_checks": [{"issue": 8, "check": "the wait on a phone", "prs": [456]}]}]})
+        self.assertEqual(self.finish_says(), "New on your Shepherdr: A fix is in, not seen on a device yet: please check "
+                                             "the wait on a phone.")
+
     def test_a_call_cut_off_after_health_still_runs_the_issues_and_feedback_steps(self):
         """Review, round 1: health passed and the call died; the next call (no saved step, a fresh worktree file)
         reads the state's healthy install of this run and goes through step 7.1, not straight to finish."""

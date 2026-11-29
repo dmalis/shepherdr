@@ -16492,6 +16492,33 @@ class ScheduleCheck(unittest.TestCase):
         self.assertEqual((a.get("retry"), a.get("check_failing"), a["runs"][-1].get("nothing")), (None, None, "check"))
         self.assertEqual(a["runs"][-1]["why"], "merged: APP-3")
 
+    def test_a_run_now_during_an_outage_keeps_its_one_record(self):
+        """A Run now between two retries is a run of its own; the outage's retries still update its one record."""
+        self.auto("add", title="Install", prompt="Install it.", on="merged", check="no-such-check-command-469")
+        self.merge("First")
+        self.task_done(self.started[0][0])
+        self.merge("Second")
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            a = s.data["automations"][0]
+            a["runs"].append({"at": a["runs"][-1]["at"] + 1, "why": "run now", "task": "APP-9"})
+            at = a["retry"]["at"]
+            s.dirty = True
+        self.round(at + 1000)
+        runs = self.schedule()["runs"]
+        self.assertEqual([("check_failed" in r, r.get("tries")) for r in runs[-2:]], [(True, 2), (False, None)])
+
+    def test_newest_reasons_are_passed_and_the_rest_counted(self):
+        gate = self.store_mod.__name__.rsplit(".", 1)[0] + ".schedule_gate"
+        import importlib
+        g = importlib.import_module(gate)
+        lines = [f"merged: APP-{i}" for i in range(g.PASSED + 5)]
+        got = g.newest(lines)
+        self.assertEqual((len(got), got[0], got[-1]), (g.PASSED + 1, "... and 5 earlier", lines[-1]))
+        self.assertEqual(g.newest(lines[:3]), lines[:3])
+        r = {"whys": []}
+        g.kept(r, [(w, None) for w in lines] + [(lines[0], "again")])
+        self.assertEqual((len(r["whys"]), r["whys"][-1]), (len(lines), [lines[0], "again"]), "none dropped, each once")
+
     def test_a_kept_merge_goes_on_when_the_check_is_taken_away(self):
         self.auto("add", title="Install", prompt="Install it.", on="merged", check="no-such-check-command-469")
         self.merge("First")

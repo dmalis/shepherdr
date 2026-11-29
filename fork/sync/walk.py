@@ -407,9 +407,10 @@ class Walk:
                 checks.setdefault(n, []).append(d["check"])
 
         def told(it):
-            title = it.get("title") or "a merged task"
+            title = it.get("title")
             if it.get("pr") in checks:      # never called fixed before a device shows it
-                return f"“{title}” is in, not seen on a device yet: please check {'; '.join(checks[it['pr']])}."
+                what = f"“{title}” is" if plain(title) else "A fix is"
+                return f"{what} in, not seen on a device yet: please check {'; '.join(checks[it['pr']])}."
             # its task's own summary, its title when that carries code, and plain words when both do
             return sentence(next((t for t in (it.get("summary"), it.get("title")) if plain(t)), "One more fix is in"))
 

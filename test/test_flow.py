@@ -626,24 +626,30 @@ def fact(flat, key):
     return json.dumps(flat[key], sort_keys=True) if key in flat else "<absent>"
 
 
-def broken(into):
-    """This tree with one break: herdr-task starts a worker with no parent. Everything else is this tree's own,
-    linked; only herdr-task's folder is a copy."""
+def broken(into, module="launch.py", was='rel = ["--parent", parent, "--outlive-parent"] if parent else ["--no-parent"]',
+           now='rel = ["--no-parent"]', how="starts a worker another way"):
+    """This tree with one break (by default: herdr-task starts a worker with no parent). Everything else is this
+    tree's own, linked; only herdr-task's folder is a copy."""
     os.makedirs(into)
     for name in os.listdir(ROOT):
         if name not in (".git", "mods"):
             os.symlink(os.path.join(ROOT, name), os.path.join(into, name))
     shutil.copytree(os.path.join(ROOT, "mods"), os.path.join(into, "mods"), ignore=shutil.ignore_patterns("__pycache__"))
-    launch = os.path.join(into, "mods", "tasks", "bin", "herdr_task", "launch.py")
-    with open(launch) as f:
+    path = os.path.join(into, "mods", "tasks", "bin", "herdr_task", module)
+    with open(path) as f:
         s = f.read()
-    was = 'rel = ["--parent", parent, "--outlive-parent"] if parent else ["--no-parent"]'
     if was not in s:
-        raise AssertionError("the flow check's break no longer applies: herdr_task/launch.py starts a worker another way; "
-                             "update broken() in test/test_flow.py")
-    with open(launch, "w") as f:
-        f.write(s.replace(was, 'rel = ["--no-parent"]'))
+        raise AssertionError(f"the flow check's break no longer applies: herdr_task/{module} {how}; "
+                             "update broken() or its caller in test/test_flow.py")
+    with open(path, "w") as f:
+        f.write(s.replace(was, now))
     return into
+
+
+def dropping(into):
+    """This tree with feedback b0a66147cb back: a failed check in a row drops what it was asked about."""
+    return broken(into, "schedule_gate.py", "\n                keep_for_retry(a, whys)\n", "\n                pass  # the flow check's break: dropped\n",
+                  "keeps a failed check's reasons another way")
 
 
 NEEDS = [x for x in ("bun", "git") + (("hc",) if REAL_CORE else ()) if not shutil.which(x)]
@@ -658,10 +664,10 @@ CASES = {
     # the branch: the Assistant settles that exact wait by its id, typed, and it stays Shepherdr's, quiet
     "incident": (("add", "start", "round", "quiet", "told-waiting", "settle", "after"), {"ask_after": 0}),
 }
-# feedback b0a66147cb: Accept's merge sets off a schedule whose check is down. Main drops the merge; the branch keeps it
-# and checks it again, and a run names it once the check works
+# feedback b0a66147cb: Accept's merge sets off a schedule whose check is down. Before, the merge was dropped; now it is
+# kept, checked again, and a run names it once the check works (dropping() puts the old code back to compare)
 DROPPED = ("add", "start", "round", "reviewed", "ready", "checks", "schedule", "looked", "accept", "scheduled", "fixed", "scheduled-again")
-CASES.update({"kept-merge": (DROPPED, None), "old-kept-merge": (DROPPED, None)})
+CASES.update({"kept-merge": (DROPPED, None), "dropped-merge": (DROPPED, None)})
 
 
 @unittest.skipIf(NEEDS, f"the flow check needs {', '.join(NEEDS)}")
@@ -701,7 +707,8 @@ class FlowCheck(unittest.TestCase):
             runs.append(("break", broken(os.path.join(cls.dir, "break"))))
             # Stalls 2d's cases (CASES): the typed ask and answer on this branch, the stale-wait incident on both
             runs += [("typed", ROOT), ("incident", ROOT), ("old-incident", main)]
-            runs += [("kept-merge", ROOT), ("old-kept-merge", main)]
+            # feedback b0a66147cb: this tree, and this tree with the merge dropped again (main has the fix once merged)
+            runs += [("kept-merge", ROOT), ("dropped-merge", dropping(os.path.join(cls.dir, "dropped")))]
 
         both = [threading.Thread(target=one, args=x) for x in runs]
         for t in both:
@@ -905,10 +912,10 @@ class FlowCheck(unittest.TestCase):
 
     @unittest.skipIf(REAL_CORE, "the slice cases run on the fakes only")
     def test_a_merge_behind_a_failed_check_is_kept(self):
-        """Feedback b0a66147cb: Accept merges while a schedule's check is down. Main records the failed check and drops
+        """Feedback b0a66147cb: Accept merges while a schedule's check is down. The break (dropping(): the old code) drops
         the merge, so nothing installs it once the check works; the branch keeps it, and the first round after the
         check works again starts one run naming it."""
-        for run in ("old-kept-merge", "kept-merge"):
+        for run in ("dropped-merge", "kept-merge"):
             for name in ("schedule", "accept", "scheduled", "fixed", "scheduled-again"):
                 e = self.at(run, name)
                 self.assertEqual(e["code"], 0, f"{run} {name}: {e['out']} {e['err']}")
@@ -916,8 +923,8 @@ class FlowCheck(unittest.TestCase):
             last = self.records[run]["scheduled"]["last"]
             self.assertEqual(last.get("why"), "merged: FLOW-1", (run, self.records[run]))
             self.assertIn("wasn't found", last.get("check_failed") or "", run)
-        old, new = self.records["old-kept-merge"], self.records["kept-merge"]
-        self.assertEqual((old["scheduled"]["retry"], old["scheduled-again"]["started"]), ([], []), "main drops it")
+        old, new = self.records["dropped-merge"], self.records["kept-merge"]
+        self.assertEqual((old["scheduled"]["retry"], old["scheduled-again"]["started"]), ([], []), "the old code drops it")
         self.assertEqual((new["scheduled"]["retry"], new["scheduled"]["started"]), (["merged: FLOW-1"], []))
         [prompt] = new["scheduled-again"]["started"]
         self.assertIn('the task "Fix the login" was merged', prompt)
