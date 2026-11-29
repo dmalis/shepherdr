@@ -20,7 +20,7 @@ test('being fixed now: the task by its title, and the issue it lists linked', ()
   const row = rowOf('ready refuses a commit')
   expect(text(row)).toContain('Being fixed now by the task “Reviewed HEAD counts for ready”, on “ready refuses a reviewed HEAD”')
   expect(row).toContain('href="https://github.com/example/shepherdr/issues/388" target="_blank" rel="noreferrer"')
-  expect(text(row)).toContain(`The task lists #388. ${W.W.gateHeld} ${W.W.gateOverride}`)
+  expect(text(row)).toContain(`Why: the task lists #388. ${W.W.gateHeld} ${W.W.gateOverride}`)
 })
 
 test('already open, fixed before and maybe: each says so with its issue; File it… is the override only with a draft', () => {

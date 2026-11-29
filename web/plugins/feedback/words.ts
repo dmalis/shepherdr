@@ -198,7 +198,7 @@ export function gateWords(g: Gate): { icon: 'clock' | 'copy' | 'check' | 'info';
 
 /** why the gate held it, and what the person can do: their own File it… posts it as a new issue */
 export function gateNote(g: Gate, canFile: boolean): string {
-  const why = g.why ? g.why.charAt(0).toUpperCase() + g.why.slice(1) : ''
+  const why = g.why ? `Why: ${g.why}` : ''
   const held = g.go !== 'post' && g.go !== 'comment'
   return [why && `${why}.`, held && (g.go === 'maybe' ? W.gateAsks : W.gateHeld), held && canFile ? W.gateOverride : '']
     .filter(Boolean).join(' ')
