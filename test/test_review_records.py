@@ -892,6 +892,28 @@ class IssuesRestartsRefusalsAndDesign(unittest.TestCase):
             commands.finalize(self.store, self.task)
         self.assertIn("Couldn't ask GitHub about its pull request #4", str(e.exception))
         self.assertEqual(self.task["state"], "running")
+        # the last final check: signed in again, the next ready asks GitHub again instead of the hour's kept "no GitHub"
+        from herdr_task import base
+        self.store.data["github"] = {"repo": None, "at": base.now(), "from": "o/r"}
+        asked = []
+
+        def gh(*args, cwd=None):
+            asked.append(args[:2])
+            if args[:2] == ("repo", "view"):
+                return True, json.dumps({"nameWithOwner": "o/r", "isArchived": False}), ""
+            if args[:2] == ("pr", "view") and "state" in args:
+                return True, "OPEN", ""
+            if args[:2] == ("pr", "view"):
+                return True, "Mine.", ""
+            return True, "", ""
+        with mock.patch.object(github, "pushed_repo", lambda folder: "o/r"), mock.patch.object(github, "gh", gh), \
+                mock.patch.object(github.shutil, "which", lambda name: "/usr/bin/gh"), \
+                mock.patch.object(github, "pr_push", lambda *a: None), \
+                mock.patch("herdr_task.merge_guard.edited", lambda t: None):
+            commands.finalize(self.store, self.task)
+        self.assertIn(("repo", "view"), asked)
+        self.assertEqual(self.store.data["github"]["repo"], "o/r")
+        self.assertEqual(self.task["state"], "ready")
 
     def test_a_one_off_lookup_failure_is_looked_at_again(self):
         """A 503 from GitHub for the state lookup is asked once more, a few seconds later; the description then gets its
