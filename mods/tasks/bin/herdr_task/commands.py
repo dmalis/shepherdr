@@ -900,6 +900,9 @@ def cmd_ready(args):
             from .review_without import with_note
             if with_note(t.get("details"), t) != t.get("details"):
                 t["details"] = with_note(t.get("details"), t)   # dmalis/shepherdr#548: the card says no review ran
+            from . import review_decide   # dmalis/shepherdr#558: and names a must-fix moved to a follow-up
+            if review_decide.with_note(t.get("details"), t) != t.get("details"):
+                t["details"] = review_decide.with_note(t.get("details"), t)
             # Its proof artifact (--proof <id>, else its newest one titled "... · Proof"), linked from
             # the person's Accept card.
             proof = find_proof(s, t, getattr(args, "proof", None))
