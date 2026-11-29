@@ -64,9 +64,29 @@ export const LIMITS: Record<WaitKind, number> = {
   waiting: 5 * 60_000, reviewer: 5 * 60_000, held: 5 * 60_000, ask: 5 * 60_000, schedule: 5 * 60_000,
   after: 20 * 60_000,
 };
-/** the rows the snapshot carries at most, the oldest first: a bound only (each machine keeps at most 100); the page
- *  scopes them to its space first and then shows a few, the rest behind "Show more" (web/plugins/stalls) */
-export const WAITS_MAX = 400;
+/** the rows the snapshot carries at most per space (as herdr_task/overdue.py PER keeps per space on each machine), the
+ *  oldest first: one busy space never hides another's. The newest past it are counted on its last row (`more`, with
+ *  what its machine counted); the page scopes to its space, shows a few, the rest behind "Show more" (web/plugins/stalls) */
+export const WAITS_PER = 20;
+
+/** rows [space, row], oldest first: at most `per` of each space, the newest past it give way, counted on their space's
+ *  last row kept (`more`, with what each machine counted) */
+export function perSpace(rows: [string, StallWait][], per: number): StallWait[] {
+  const kept = new Map<string, { n: number; last: StallWait | null; more: number }>();
+  const out: StallWait[] = [];
+  for (const [space, { more, ...w }] of rows) {
+    const k = kept.get(space) ?? { n: 0, last: null, more: 0 };
+    kept.set(space, k);
+    k.more += more ?? 0;
+    if (k.n < per) {
+      k.n++;
+      k.last = w;
+      out.push(w);
+    } else k.more++;
+  }
+  for (const k of kept.values()) if (k.more && k.last) k.last.more = k.more;
+  return out;
+}
 
 /** a stalls file's own time (when its tick saved it): its rows are fresh from that, never from when they were read */
 function fileAt(text: string): number {
@@ -79,7 +99,7 @@ function fileAt(text: string): number {
 }
 
 /** a wait as herdr-task kept it (herdr_task/overdue.py), or a stall made one: by its own machine's task key */
-export type RawWait = { id: string; kind: WaitKind; since: number; observed: boolean; what: string; cause: string | null; task: string | null; space: string | null };
+export type RawWait = { id: string; kind: WaitKind; since: number; observed: boolean; what: string; cause: string | null; task: string | null; space: string | null; more?: number };
 
 /** the stalls file's text as its waits: herdr_task/overdue.py's rows, then each stall as a quiet or late row (a file
  *  from before the waits has only these); [] for one that isn't whole, too big, or left by a tick that stopped */
@@ -91,10 +111,11 @@ export function waitsOf(text: string, now = Date.now()): RawWait[] {
   const str = (x: unknown, n: number) => (typeof x === "string" && x.trim() ? x.trim().replace(/\s+/g, " ").slice(0, n) : null);
   const out: RawWait[] = [];
   const w = d.waits && typeof d.waits === "object" && !Array.isArray(d.waits) ? d.waits : {};
-  for (const v of Object.values(w as Record<string, any>).slice(0, 200)) {
+  for (const v of Object.values(w as Record<string, any>).slice(0, 1000)) {
     if (!v || typeof v !== "object" || typeof v.id !== "string" || !(v.kind in LIMITS) || typeof v.since !== "number") continue;
+    const more = Number.isSafeInteger(v.more) && v.more > 0 ? { more: v.more as number } : {};
     out.push({ id: v.id.slice(0, 160), kind: v.kind, since: v.since, observed: v.observed === true, what: str(v.what, 160) ?? "",
-      cause: str(v.cause, 160), task: str(v.task, 200), space: str(v.space, 200) });
+      cause: str(v.cause, 160), task: str(v.task, 200), space: str(v.space, 200), ...more });
   }
   // oldest first, its stalls after: a task's own row is its oldest wait past its limit, a stop or wait before its stall
   out.sort((a, b) => a.since - b.since);
@@ -251,7 +272,7 @@ export class Stalls {
   private stamp(now: number) {
     // each wait as it reads, and whether its kind's limit has passed (LIMITS): crossing one is a change too
     // and whether each machine's read is still fresh (from its file's own time): one going stale is a change too
-    const waits = (v: Read | null) => v && now - v.at <= STALE_MS && v.waits.map((w) => [w.id, w.since, w.cause, w.what, now >= w.since + LIMITS[w.kind]]);
+    const waits = (v: Read | null) => v && now - v.at <= STALE_MS && v.waits.map((w) => [w.id, w.since, w.cause, w.what, w.more, now >= w.since + LIMITS[w.kind]]);
     return JSON.stringify([[...this.there].map(([m, v]) => [m, [...v.stalls], waits(v)]), this.here && [...this.here.stalls], waits(this.here), this.held?.list]);
   }
 
@@ -265,7 +286,7 @@ export class Stalls {
     const places = new Map((snap.places ?? []).map((p) => [p.id, p]));
     const sources: [string | null, RawWait[]][] = [[null, fresh(this.here)?.waits ?? []],
       ...[...this.there].map(([m, v]): [string, RawWait[]] => [m, fresh(v)?.waits ?? []])];
-    const out: StallWait[] = [];
+    const out: [string, StallWait][] = [];
     const one = new Set<string>();
     for (const [m, list] of sources) {
       for (const w of list) {
@@ -289,11 +310,11 @@ export class Stalls {
           const dest = m ? `${to} on ${m}` : to;
           what = w.kind === "held" ? `A message for ${dest}’s Assistant` : `${w.what || "A request"} to ${dest}`;
         }
-        out.push({ id: `${m ?? ""}|${w.id}`, kind: w.kind, what, since: w.since, cause: w.cause, ...(w.observed ? { observed: true as const } : {}),
-          ...(t ? { task: t.id } : {}), ...(place ? { place } : {}) });
+        out.push([place ?? `${m ?? ""}|${w.space ?? ""}`, { id: `${m ?? ""}|${w.id}`, kind: w.kind, what, since: w.since, cause: w.cause, ...(w.observed ? { observed: true as const } : {}),
+          ...(t ? { task: t.id } : {}), ...(place ? { place } : {}), ...(w.more ? { more: w.more } : {}) }]);
       }
     }
-    return out.sort((a, b) => a.since - b.since).slice(0, WAITS_MAX);
+    return perSpace(out.sort((a, b) => a[1].since - b[1].since), WAITS_PER);
   }
 
   /** the snapshot with its quiet lines: each stalled Working task's `stall`, `stalls.held` and `stalls.waits`. Nothing

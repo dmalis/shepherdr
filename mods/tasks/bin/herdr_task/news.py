@@ -834,7 +834,8 @@ def hold(address, text, how="send", task=None, keep_ms=None, mark=None):
     mark: what the page that sent it asks after it by (held_marks, dmalis/shepherdr#535)."""
     with held_messages() as held:
         held.setdefault(address, []).append({"text": text, "how": how, "at": now(), **({"task": task} if task else {}),
-                                             **({"keep": keep_ms} if keep_ms else {}), **({"mark": mark} if mark else {})})
+                                             **({"keep": keep_ms} if keep_ms else {}), **({"mark": mark} if mark else {}),
+                                             "id": os.urandom(6).hex()})  # dmalis/shepherdr#597: its row's key
 
 
 def held_keep_ms(x):
@@ -967,7 +968,7 @@ def held_pass(report, only=None):
                 if not task and is_assistant(k):
                     restart.append((k, list(items)))
                 from .overdue import saw
-                saw(addr, k, "stopped" if task else "restart")  # dmalis/shepherdr#597
+                saw(addr, k, "stopped" if task else "restart" if is_assistant(k) else "shell")  # dmalis/shepherdr#597
                 continue
             # blocked: on a question card (#1213), and hc send would answer its dialog. Stalls 2d: so is a question
             # or permission its chat hook holds while its status misses it (asking(), #995)

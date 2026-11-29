@@ -174,6 +174,8 @@ export function HeldLines({ snap, place }: { snap: Snapshot; place: string }) {
   if (!held.length && !menus.length && !waits.length) return null
   const now = Date.now()
   const rest = waits.length - WAITS_FIRST
+  // each space lists its oldest waits up to a bound (service/stalls.ts WAITS_PER): the newer ones past it, counted
+  const over = waits.reduce((n, w) => n + (w.more ?? 0), 0)
   return (
     <div className="stalls">
       {held.map((h) => <HeldRow key={h.id} h={h} now={now} />)}
@@ -185,6 +187,7 @@ export function HeldLines({ snap, place }: { snap: Snapshot; place: string }) {
           {all ? 'Show fewer' : `Show ${rest} more`}
         </button>
       )}
+      {over > 0 && (all || rest <= 0) && <p className="stall-over">{over} newer {over === 1 ? 'wait' : 'waits'} not listed</p>}
     </div>
   )
 }

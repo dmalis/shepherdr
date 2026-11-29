@@ -6,7 +6,7 @@ import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { heldOf, heldWords, LIMITS, Stalls, STALE_MS, STALLS_FILE, STALLS_MAX, stallsOf, WAITS_MAX, waitsOf, type Exec } from "./stalls.ts";
+import { heldOf, heldWords, LIMITS, Stalls, STALE_MS, STALLS_FILE, STALLS_MAX, stallsOf, WAITS_PER, waitsOf, type Exec } from "./stalls.ts";
 import { PLUGINS } from "./next.ts";
 
 // whole seconds: the sync stamps its records to the second
@@ -317,23 +317,32 @@ test("every kind is one row, oldest first, named, with its cause or none, linked
   expect(new Set(rows.map((w) => w.id)).size).toBe(rows.length);
 });
 
-test("the snapshot keeps every space's waits (bounded only): a space's own wait is never crowded out by older ones", async () => {
+test("each space keeps its own oldest waits: one never crowded out by another's older ones, the newest past it counted", async () => {
   const s = scratch();
-  const many = Array.from({ length: 60 }, (_, i) => wait(`held:t${i}:1:0`, "held", (100 + i) * MIN, { space: "vm-only" }));
+  // a busy space with more than its bound, of which its machine already left 7 out (overdue.py PER)
+  const many = Array.from({ length: 30 }, (_, i) => wait(`held:t${i}:1:0`, "held", (100 + i) * MIN, { space: "vm-only", ...(i === 0 ? { more: 7 } : {}) }));
   writeFileSync(stallsAt(s), withWaits([...many, wait("held:t99:1:0", "held", 6 * MIN, { space: "shop" })]));
   const rows = await waitsShown(make(s));
-  expect(rows).toHaveLength(61);
-  expect(rows.filter((w) => w.place === "shop")).toHaveLength(1);
-  expect(WAITS_MAX).toBeGreaterThanOrEqual(400);
+  expect(rows).toHaveLength(WAITS_PER + 1);
+  expect(rows.filter((w) => w.place === "shop").map((w) => w.more ?? 0)).toEqual([0]);
+  // the busy space's oldest listed, its newest past the bound counted on its last row, with what its machine counted
+  const busy = rows.filter((w) => w.place !== "shop");
+  expect(busy.map((w) => w.since)).toEqual([...busy.map((w) => w.since)].sort((a, b) => a - b));
+  expect(busy.map((w) => w.more ?? 0)).toEqual([...Array(WAITS_PER - 1).fill(0), 30 - WAITS_PER + 7]);
 });
 
 test("Settings says the display limits where the Stalls switch is, as LIMITS has them", () => {
   const hint = PLUGINS.find((p) => p.id === "stalls")!.hint!;
   expect(LIMITS.stopped).toBe(0);
-  expect(hint).toContain("a stop at once");
-  expect(hint).toContain(`other waits after ${LIMITS.waiting / MIN} minutes`);
+  expect(hint).toContain("A stop shows at once");
+  expect(hint).toContain(`a waiting task, reviewer, held message or blocked schedule run after ${LIMITS.waiting / MIN} minutes`);
   expect(hint).toContain(`task after ${LIMITS.after / MIN}`);
   for (const k of ["reviewer", "held", "ask", "schedule"] as const) expect(LIMITS[k]).toBe(LIMITS.waiting);
+  // a stall keeps its own rules (herdr_task/news.py: QUIET_MS 20 minutes; stall_of's late estimate)
+  expect(LIMITS.quiet).toBe(0);
+  expect(LIMITS.late).toBe(0);
+  expect(hint).toContain("after 20 minutes with nothing happening");
+  expect(hint).toContain("runs past its own estimate by as much again (at least 20 minutes)");
 });
 
 test("under its limit no row; crossing it while the page is open is a change, shown on the next read", async () => {

@@ -405,6 +405,8 @@ export interface StallWait {
   task?: string
   /** the space it belongs to (a task's, or the Assistant a message is for): its chat opens when no task does */
   place?: string
+  /** on its space's newest row listed: how many newer waits there were left out (a bound per space) */
+  more?: number
 }
 
 export interface Task {

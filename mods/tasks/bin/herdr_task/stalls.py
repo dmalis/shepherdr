@@ -80,9 +80,12 @@ def keep(found, read, unknown, waits=None):
     def text():
         return json.dumps({"version": VERSION, "at": now(), "stalls": stalls, **({"waits": kept} if kept else {})})
     out = text()
-    # a file over BYTES is read as none at all: the newest waits give way first (kept oldest first, overdue.merge)
+    # a file over BYTES is read as none at all: each space's newest waits give way first, counted (overdue.bounded)
+    from .overdue import PER, bounded
+    per = PER
     while len(out) > BYTES and kept:
-        kept = dict(list(kept.items())[:len(kept) * 3 // 4])
+        per = per * 3 // 4
+        kept = bounded(kept, per) if per else {}
         out = text()
     os.makedirs(os.path.dirname(STALLS), exist_ok=True)
     tmp = f"{STALLS}.{os.getpid()}.tmp"

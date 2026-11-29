@@ -291,7 +291,7 @@ export const config: Config = {
   secrets: [{ name: 'GITHUB_TOKEN', scope: 'all' }, { name: 'STRIPE_KEY', scope: P.shop }],
   plugins: [['tasks', 'Tasks', true], ['artifacts', 'Artifacts', true], ['terminal', 'Terminal', false], ['screens', 'Screens', false], ['voice', 'Voice', false], ['schedules', 'Schedules', false], ['reactions', 'Reactions', false], ['search', 'Search', true], ['alerts', 'Alerts', true]].map(([id, name, always]) => ({ id: id as string, name: name as string, on: true, ...(always ? { always: true } : {}) }))
     // dmalis/shepherdr#597: the Stalls switch with its display limits, as service/next.ts PLUGINS says them
-    .concat({ id: 'stalls', name: 'Stalls', on: true, hint: 'Lists what holds work up: a stop at once, other waits after 5 minutes, a wait on another project’s task after 20. Only what it shows: retries and alerts keep their own times.' } as never),
+    .concat({ id: 'stalls', name: 'Stalls', on: true, hint: 'Lists what holds work up. A stop shows at once; a waiting task, reviewer, held message or blocked schedule run after 5 minutes; a wait on another project’s task after 20. A working task shows after 20 minutes with nothing happening, or once it runs past its own estimate by as much again (at least 20 minutes). Only the list: retries and alerts keep their own times.' } as never),
   plans: [{ name: 'ElevenLabs Creator', windows: [{ name: 'Characters', used: 76, resets: 'Resets Monday 9:00' }] }],
   addMachine: 'hc machine add <name>',
   desktops: ['mac-mini'],
@@ -366,12 +366,12 @@ export const MENU_ASK: Message = { id: `ask:${MENU_CARD}`, who: 'agent', questio
 export const STALL_WAITS: StallWait[] = [
   { id: '|after:blog#9::vm:PORTAL-3', kind: 'after', what: 'Dark mode for code blocks', since: NOW - 2 * 60 * min, observed: true, cause: 'after “Shared button styles” on vm', task: 'BLOG-9', place: P.blog },
   { id: '|stopped:garden#4:1', kind: 'stopped', what: 'Photo upload', since: NOW - 52 * min, cause: "Out of allowance: its plan's limit", task: 'vm:GARDEN-4', place: P.garden },
-  { id: 'vm|schedule:shop:3:retry:1', kind: 'schedule', what: 'Nightly price export', since: NOW - 41 * min, cause: 'its check failed: the price feed did not answer', place: P.vmShop },
+  { id: 'vm|schedule:shop:3', kind: 'schedule', what: 'Nightly price export', since: NOW - 41 * min, cause: 'its check failed: the price feed did not answer', place: P.vmShop },
   { id: '|quiet:shop#22:1', kind: 'quiet', what: 'Share the review checklist', since: NOW - 25 * min, cause: null, task: 'SHOP-22', place: P.shop },
   { id: '|wait:5e1d2c3b4a596877', kind: 'waiting', what: 'Switch payment provider', since: NOW - 18 * min, cause: 'Checks failed on its pull request', task: 'SHOP-14', place: P.shop },
   { id: '|held:t31:1:0', kind: 'ask', what: 'A request from shop on vm to notes', since: NOW - 12 * min, cause: null, place: P.notes },
   { id: '|reviewer:t52:1', kind: 'reviewer', what: 'The reviewer of Rewrite the setup guide', since: NOW - 9 * min, cause: 'Codex needs you to sign in', task: 'DOCS-3', place: P.docs },
-  { id: '|held:t12:1:0', kind: 'held', what: 'A message for blog’s Assistant', since: NOW - 7 * min, cause: 'the person is writing to it', place: P.blog },
+  { id: '|held:t12:1:0', kind: 'held', what: 'A message for blog’s Assistant', since: NOW - 7 * min, cause: 'the person is writing to it', place: P.blog, more: 2 },
 ]
 const stallsDay = (s: Snapshot): Snapshot => ({
   ...s,

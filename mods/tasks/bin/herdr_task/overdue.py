@@ -9,14 +9,15 @@ Each wait is one row, by its source and its instance, read only from what Herdr 
   "Waits for a reply" says nothing of why: none).
 - **reviewer**: a reviewer left on its start screen for the person (reviewers.py's watch, `asked`): since `asked_at`,
   its cause the start screen it named (trust, hooks, a sign-in); a screen nobody can place is no cause.
-- **held** / **ask**: a message held for an agent (news.py HELD), by its address, its time, a short digest of its
-  words and its place among the same (two with the same words are two waits). A request from another space or
+- **held** / **ask**: a message held for an agent (news.py HELD), by its address and the id news.hold gave it (one
+  held before ids: its time, a short digest of its words and its place among the same). A request from another space or
   machine (`<herdr-assistant …>`, tell-assistant) is an ask, shown once: its delivery is the wait. Its space is where
   it goes (the service names it). Its cause is what held_pass saw holding it this pass (saw()); none when it saw
   nothing. No message's words ever go in a row.
-- **schedule**: a due run a schedule's gate holds (schedule_gate.py): its check still running (`checking.since`), its
-  failed check's reasons waiting to be checked again (`check_failing.since`), or one run at a time waiting on the last
-  (`folded.since`). Paused, off, a gap's planned run, or a check that found nothing is no wait.
+- **schedule**: a due run a schedule's gate holds (schedule_gate.py): its check still running, or its failed check's
+  reasons waiting to be checked again, since those reasons first waited (`first`, kept across retries; else
+  `checking.since`), or one run at a time waiting on the last (`folded.since`). Paused, off, a gap's planned run, or a
+  check that found nothing is no wait.
 - **after**: a task not started yet that waits on a task in another folder or on another machine (`after_ext`):
   since its `since` (queues.set_after).
 
@@ -31,12 +32,15 @@ import os
 from .base import now
 
 KINDS = ("stopped", "waiting", "reviewer", "held", "ask", "schedule", "after")
+TASK_KINDS = ("stopped", "waiting", "after")  # a task's own waits: its task record says when they clear
 WORDS = 160          # a row's words at most
-MAX = 100            # rows at most, the oldest kept (the most overdue); stalls.keep trims more if its file would pass BYTES
+PER = 20             # rows at most per space (else per list), the oldest kept: one busy space never hides another's;
+                     # the newest past it are counted on its last row (`more`). stalls.keep lowers it to fit BYTES
 HELD_MAX = 2 * 1024 * 1024   # the held messages' file read whole only up to this
 ASK_TAG = "<herdr-assistant "
 
 _saw = {}  # what held_pass saw holding each address this pass: {address: {"why", "task", "space"}}
+_off = [False]  # the plugin switch as the last Found read it: switched off, saw() keeps nothing
 
 
 def cut(words, n=WORDS):
@@ -105,12 +109,15 @@ def of_schedules(s):
         if not on[a.get("space")]:
             continue
         base, task = f"schedule:{s.slug}:{a.get('id')}", None
+        # its run waits from when its reasons first did (schedule_gate keeps `first` across a failed check's retries,
+        # and drops it when a run starts or a check finds nothing); a retry from before `first` has no start on record
         if a.get("checking"):
-            since, cause, what = (a["checking"] or {}).get("since"), "its check is still running", "check"
+            c = a["checking"] or {}
+            since, cause, what = c.get("first") or c.get("since"), "its check is still running", "check"
         elif a.get("retry"):
             f = a.get("check_failing") or {}
             said = cut(str(f.get("message") or "").strip().splitlines()[0] if str(f.get("message") or "").strip() else "", 100)
-            since, cause, what = f.get("since"), "its check failed" + (f": {said}" if said else ""), "retry"
+            since, cause, what = (a["retry"] or {}).get("first"), "its check failed" + (f": {said}" if said else ""), "retry"
         else:
             since, cause, what = (a["folded"] or {}).get("since"), "its last run is still open", "fold"
             from .automations import run_ended
@@ -120,8 +127,7 @@ def of_schedules(s):
                     task = f"{s.slug}#{int(str(r['task']).rsplit('-', 1)[-1])}"
                 except ValueError:
                     task = None
-        # one pending run per schedule: its row keeps its id while the gate moves it on (a retry checked again is
-        # "checking" with a new since), and merge() keeps its first since until the run starts
+        # one pending run per schedule: its row keeps its id while the gate moves it on
         out.append(row(base, "schedule", since, a.get("title") or "A schedule", cause, task, a.get("space"), s.slug))
     return out
 
@@ -129,6 +135,8 @@ def of_schedules(s):
 def saw(address, k, why):
     """held_pass's observation (one hook point): what held `address`'s messages this pass (None: nothing it could
     name), with its terminal's task and space from its labels. Kept in this process for keep() later in the pass."""
+    if _off[0]:
+        return
     labels = (k or {}).get("labels") or {}
     _saw[address] = {"why": why, "task": labels.get("herdr.task"),
                      "space": labels.get("herdr.space") or labels.get("herdr.coordinator.space")}
@@ -136,7 +144,8 @@ def saw(address, k, why):
 
 HELD_WHY = {"typing": "the person is writing to it", "busy": "its agent is busy", "asking": "it is on a question",
             "other": "another program is in front of it", "stopped": "its agent stopped: kept for its next agent",
-            "answer": "an answer before it waits for its go", "restart": "its Assistant exited: starting it again"}
+            "answer": "an answer before it waits for its go", "restart": "its Assistant exited: starting it again",
+            "shell": "its agent exited: nothing is typed into its shell"}
 
 
 def _attr(tag, name):
@@ -165,10 +174,14 @@ def of_held(tasks):
         for x in items:
             if not isinstance(x, dict) or not isinstance(x.get("at"), (int, float)):
                 continue
-            # its instance: its time and a short digest of its words (never the words), then its place among the same:
-            # one clearing never hands its key to another still waiting
-            inst = f"{x['at']}:{hashlib.sha256(str(x.get('text') or '').encode()).hexdigest()[:8]}"
-            n[inst] = n.get(inst, -1) + 1
+            # its instance: the id news.hold gave it; one held before ids, its time and a short digest of its words
+            # (never the words), then its place among the same
+            if isinstance(x.get("id"), str) and x["id"]:
+                inst = x["id"][:32]
+                n[inst] = 0
+            else:
+                inst = f"{x['at']}:{hashlib.sha256(str(x.get('text') or '').encode()).hexdigest()[:8]}"
+                n[inst] = n.get(inst, -1) + 1
             key = x.get("task") or seen.get("task")
             t = tasks.get(key) if key else None
             if x.get("task") and (not t or t[1] in ("done", "gone") or t[3]):
@@ -220,7 +233,7 @@ class Found:
         from .base import plugin_off
         self.rows, self.tasks, self.full, self.error = {}, {}, full, None
         # switched off (plugin stalls) it reads nothing: no task, schedule, held message or reviewer is looked at
-        self.off = plugin_off("stalls")
+        self.off = _off[0] = plugin_off("stalls")
 
     def add(self, rows):
         for r in rows:
@@ -257,20 +270,37 @@ class Found:
 def merge(old, found, read, unknown, at):
     """The waits now, by id: those found this pass, plus the old ones of tasks herdr-core couldn't be asked about (as
     stalls.merge), and, in a pass over one folder, those of lists it didn't read and the machine's own rows. A pass over
-    every list keeps no other list's rows: a project that is gone has no waits. A row with no start time takes the
-    time an earlier pass first saw it (observed), else now; a schedule's pending run keeps its first since."""
+    every list keeps no other list's rows: a project that is gone has no waits. Only a task's own wait (TASK_KINDS) is
+    carried for a task herdr-core couldn't be asked about: a held message or a reviewer is its own file's to clear. A
+    row with no start time takes the time an earlier pass first saw it (observed), else now. At most PER a space."""
     old = {k: v for k, v in (old or {}).items() if isinstance(v, dict)}
     out = {}
     for k, v in old.items():
-        lst = v.get("list")
-        if v.get("task") in unknown and (not lst or lst in read) or not found.full and (not lst or lst not in read):
+        lst, mine = v.get("list"), v.get("kind") in TASK_KINDS
+        if mine and v.get("task") in unknown and (not lst or lst in read) or not found.full and (not lst or lst not in read):
             out[k] = v
     for k, v in found.rows.items():
         v = dict(v)
         was = old.get(k) or {}
         if not v.get("since"):
             v["since"], v["observed"] = (was.get("since") if was.get("observed") and was.get("since") else at), True
-        elif v.get("kind") == "schedule" and isinstance(was.get("since"), (int, float)) and was["since"] < v["since"]:
-            v["since"] = was["since"]
         out[k] = v
-    return dict(sorted(out.items(), key=lambda kv: kv[1].get("since") or 0)[:MAX])
+    return bounded(out, PER)
+
+
+def bounded(rows, per):
+    """rows {id: row} oldest first, at most `per` of each space (else list): the newest past it give way, counted on
+    their space's last row kept (`more`, with what earlier bounds counted)."""
+    out, scopes = {}, {}  # scopes: {scope: [rows kept, the last one's id, how many more]}
+    for k, v in sorted(rows.items(), key=lambda kv: kv[1].get("since") or 0):
+        sc = scopes.setdefault(v.get("space") or v.get("list") or "", [0, None, 0])
+        sc[2] += v["more"] if isinstance(v.get("more"), int) and v["more"] > 0 else 0
+        if sc[0] < per:
+            sc[0], sc[1] = sc[0] + 1, k
+            out[k] = {x: y for x, y in v.items() if x != "more"}
+        else:
+            sc[2] += 1
+    for _, last, more in scopes.values():
+        if more and last:
+            out[last]["more"] = more
+    return out

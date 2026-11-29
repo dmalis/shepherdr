@@ -107,6 +107,12 @@ test('every overdue wait is a row in Everything, oldest first: what waits, its k
   expect(html).toMatch(new RegExp(`<button type="button" class="fold stall-more" aria-expanded="false">.*Show ${STALL_WAITS.length - WAITS_FIRST} more</button>`))
   const few = { ...s, stalls: { held: [], waits: STALL_WAITS.slice(0, WAITS_FIRST) } }
   expect(renderToStaticMarkup(<HeldLines snap={few} place={EV} />)).not.toContain('stall-more')
+  // newer waits past a space's bound (service/stalls.ts WAITS_PER): counted in one quiet line, once all listed show
+  expect(html).not.toContain('stall-over')
+  const over = { ...s, stalls: { held: [], waits: [STALL_WAITS[0], { ...STALL_WAITS[1], more: 3 }] } }
+  expect(renderToStaticMarkup(<HeldLines snap={over} place={EV} />)).toContain('<p class="stall-over">3 newer waits not listed</p>')
+  const one = { ...s, stalls: { held: [], waits: [{ ...STALL_WAITS[1], more: 1 }] } }
+  expect(renderToStaticMarkup(<HeldLines snap={one} place={EV} />)).toContain('1 newer wait not listed')
   expect(new Set(STALL_WAITS.map((w) => w.kind)).size).toBe(8)
   expect(waitLine(STALL_WAITS.find((w) => w.kind === 'ask')!)).toBe(`${WAIT_LABEL.ask} · ${CAUSE_UNKNOWN}`)
   expect(CAUSE_UNKNOWN).toBe('cause unknown')
