@@ -94,8 +94,7 @@ class Replay(syncworld.World):
         settled, done = self.a_run("SYNC-2")
         self.assertEqual((settled["path"], done["outcome"]), ("skip", "reported"), (settled, done))
         words = self.told(done)
-        self.assertEqual(words, "CI on main failed after the install of “our patch”: GitHub's Check failed on “our "
-                                "patch”. Nothing was rolled back: open a task to fix it.")
+        self.assertRegex(words, r"^Main has been red since “our patch” merged at \d\d:\d\d; installs go on\.$")
         self.no_hash(words, self.main0)
 
         self.merge("docs/last.md", "Last notes")
@@ -118,10 +117,9 @@ class Replay(syncworld.World):
         settled, done = self.a_run("SYNC-5")
         self.assertEqual((settled["path"], done["outcome"]), ("skip", "reported"), (settled, done))
         words = self.told(done)
-        self.assertEqual(words.count("CI on main failed"), 1, words)
-        self.assertEqual(words, "CI on main failed after the install of “Fix 0: a plain title”, “Fix 1: a plain "
-                                "title”, “Fix 2: a plain title”: the fork check failed on “The fork check's new "
-                                "rule”. Nothing was rolled back: open a task to fix it.")
+        self.assertEqual(words.count("Main has been red"), 1, words)
+        self.assertRegex(words, r"^Main has been red since “The fork check's new rule” \(#110\) merged at "
+                                r"\d\d:\d\d; installs go on\.$")
         self.no_hash(words, *shas, later)
         self.assertEqual({s: self.st()["ci"][s]["verdict"] for s in shas}, dict.fromkeys(shas, "red"))
 

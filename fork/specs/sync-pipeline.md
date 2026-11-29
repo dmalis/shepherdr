@@ -677,10 +677,11 @@ doesn't clear it, but a change to a shipped file does. `settle` ends such a run 
   when it goes in, and stays there until its verdict is final, however far the installs history moves on. Then `ci` reads every such install's verdict, however
   many installs came after it, and waits for the run's own, in calls of at most 9 minutes, for up to 30 minutes after
   the install. It then gives the completion command.
-- A red result is told once per failure, in the run's `--told` words: which check failed and on which commit, that
-  CI never rolls back, and the recovery point. One failed run on a later merge decides the verdict of every install
-  before it, so those installs share one sentence ("CI on main failed after 5 installs of …: fork-check failed on
-  <commit>"), and a failure (check and commit) another run already told is said no more. The person's Assistant can
+- A red result is told once per failure, in the run's `--told` words, as one plain line naming the merge that turned
+  main red and since when: 'Main has been red since “A3: one merge guard” (#537) merged at 14:40; installs go on.'
+  (never a count of installs, which read as that many failed installs). One failed run on a later merge decides the
+  verdict of every install before it, so those installs share that line, and a failure (check and commit) another
+  run already told is said no more. The person's Assistant can
   then open a fix task. A result that comes later, or no finished run within 2 hours (missed), is told by a later
   run. Telling and marking told happen under one lock, the words made again there, so two runs never both tell it.
 - Nothing rolls back on red CI. The newest install whose CI passed is kept as `recovery`: its tag and SHA. A release
