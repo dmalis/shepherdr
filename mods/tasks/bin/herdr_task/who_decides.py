@@ -22,9 +22,12 @@ LINE = {"person": "the person: ask them a decision with your question tool; `her
 ROW = {"person": "the person (a task asks them its decisions with its question tool, and you for guidance with "
                  "`herdr-task ask`)",
        "assistant": "you (a task asks you every decision with `herdr-task ask`, as a waiting line with ask=\"typed\": "
-                    "answer it yourself from the person's instructions and the evidence, and hand up with "
-                    "`herdr-task alert` only what you can't settle; " + ONLY_THE_PERSON.replace(", or ", " and ")
-                    + " stay the person's)"}
+                    "answer it yourself from the person's instructions and the evidence. A choice between ways the "
+                    "person would notice (what the product does, how it looks or feels, what it costs them) that the "
+                    "repo's docs and their earlier decisions don't settle still goes to them with `herdr-task alert`, as "
+                    "one question with your recommendation first, as does anything else you can't settle; purely "
+                    "technical ones you settle, and the task lists them in its pull request as decided without the "
+                    "person; " + ONLY_THE_PERSON.replace(", or ", " and ") + " stay the person's)"}
 
 
 def value_of(v, loose=False):
@@ -73,8 +76,9 @@ def brief_words(s, t, ht, folder):
     return (f" Your Assistant decides this task's questions: this replaces \"ask the person with your question tool\" "
             f"everywhere in your rules and this brief, the hand-in rule below and GitHub news after ready too. Ask every "
             f"decision (design, scope, how to finish or hand in) with `{ht} ask {s.ref(t)} --folder {folder}` and end "
-            f"your turn: your Assistant answers it, and brings the person only what it can't settle. Keep your question "
-            f"tool only for what only the person may decide: {ONLY_THE_PERSON}.")
+            f"your turn: your Assistant answers it, and brings the person only what it can't settle. List what it decided "
+            f"for you in your ready details, under \"Decided without you\". Keep your question tool only for what only "
+            f"the person may decide: {ONLY_THE_PERSON}.")
 
 
 # The worker's terminal says it, so its session note can say it again after a compaction (reply_note.session_words)

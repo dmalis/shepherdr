@@ -56,6 +56,7 @@ class WhoDecides(unittest.TestCase):
         # after the ask sentence it replaces, before the hand-in rule
         self.assertLess(closing.index("keeps your question tool."), closing.index("Your Assistant decides"))
         self.assertLess(closing.index("Your Assistant decides"), closing.index("A hand-in asks nothing"))
+        self.assertIn("List what it decided for you in your ready details, under \"Decided without you\".", closing)
 
     def test_herdr_task_config_shows_it_and_its_source(self):
         """Review's follow-up: herdr-task config lists every key in DEFAULTS, with where it comes from."""
@@ -217,7 +218,14 @@ class AssistantHearsIt(unittest.TestCase):
         k, label, text, value, parts = who_decides.row({"tasks": {"decides": "assistant"}})
         self.assertEqual((k, label, value, parts), ("decides", "Who decides", "assistant", [("tasks", "decides")]))
         self.assertIn("answer it yourself", text)
-        self.assertIn("hand up with `herdr-task alert` only what you can't settle", text)
+        # the person's addition: a choice they would notice still goes to them, one question, recommendation first;
+        # technical ones it settles, listed in the pull request
+        self.assertIn("A choice between ways the person would notice (what the product does, how it looks or feels, "
+                      "what it costs them) that the repo's docs and their earlier decisions don't settle still goes to "
+                      "them with `herdr-task alert`, as one question with your recommendation first", text)
+        self.assertIn("purely technical ones you settle, and the task lists them in its pull request as decided "
+                      "without the person", text)
+        self.assertIn("anything upstream stay the person's", text)
         self.assertEqual(who_decides.row({"tasks": {}})[3], "person")
 
     def test_a_running_assistant_isnt_told_the_new_row_at_its_default(self):
