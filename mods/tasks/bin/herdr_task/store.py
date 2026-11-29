@@ -470,10 +470,20 @@ class Store:
             self.lock = None
             raise Fail(f"Can't read {self.path} ({e.strerror or e}). Fix it first.")
         folder = d.get("folder") if isinstance(d, dict) else None
-        if not isinstance(folder, str) or folder == self.loc["folder"]:
+        if not isinstance(folder, str):
+            return True
+        pid = project_id(self.loc["folder"]) if os.path.exists(os.path.join(self.loc["folder"], ".git")) else None
+        if folder == self.loc["folder"]:
+            theirs = d.get("project_id")
+            if pid and theirs and theirs != pid:
+                # another repo now in the folder this list's repo was in (each has its own id, SHEP-141): never mixed
+                self.lock.close()
+                self.lock = None
+                raise Fail(f"The task list for {folder} ({self.path}) is another repo's: the one that was in this folder "
+                           "before (its shepherdr.id differs from this repo's). Nothing was changed. Move that repo back "
+                           "here, or move its list out of the way, then try again.")
             return True
         # the same repo, its old folder gone: its own list, moved with it (folder_store_path())
-        pid = project_id(self.loc["folder"]) if os.path.exists(os.path.join(self.loc["folder"], ".git")) else None
         return bool(pid) and d.get("project_id") == pid and not os.path.isdir(folder)
 
     def move(self, source):
@@ -582,12 +592,15 @@ class Store:
                 continue
             if mine in self.taken:
                 continue
-            self.taken.append(mine)
             try:
                 with open(mine) as f:
                     q = json.load(f)
-            except (OSError, ValueError):
-                q = None
+            except OSError:
+                # dmalis/shepherdr#599: not read, so not applied: it stays claimed for the next holder, never let go
+                continue
+            except ValueError:
+                q = None  # written whole (queue_progress), so never a line: let go
+            self.taken.append(mine)
             t = by_id.get(q.get("id")) if isinstance(q, dict) else None
             p = q.get("progress") if t else None
             said, shown = (p.get("set") or 0) if isinstance(p, dict) else 0, ((t or {}).get("progress") or {}).get("set") or 0
@@ -657,12 +670,15 @@ class Store:
                 d.pop("revision", None)
                 d.pop("operation_id", None)
                 d.update(before)
+                last = durable.receipts.get(self.path)
+                kept = (f"this change wasn't kept: the list is as this command's last confirmed save left it (revision "
+                        f"{last[0]}), with what it changed before that" if last else
+                        "it is as it was, and nothing this command changed in it was kept")
                 self.failed = durable.NotSaved(
-                    f"Not saved: the task list for {self.loc['name']} couldn't be written ({why}): it is as it was, and "
-                    f"nothing this command changed in it was kept. {OUTSIDE}")
+                    f"Not saved: the task list for {self.loc['name']} couldn't be written ({why}): {kept}. {OUTSIDE}")
             raise self.failed
         self.dirty, self.read_as = False, text
-        self.receipt = (rev, op)
+        self.receipt = durable.receipts[self.path] = (rev, op)
         return self.receipt
 
     def confirm(self):
@@ -677,9 +693,14 @@ class Store:
             raise self.failed
 
     def top(self):
-        """Where the folders that lead to the list stop being confirmed: the home folder, never made by herdr-task, for
-        a list inside it; else the store's parent (a store set elsewhere: HERDR_TASK_STORE)."""
-        return HOME if self.path.startswith(HOME + os.sep) else os.path.dirname(os.path.dirname(self.path))
+        """Where the folders that lead to the list stop being confirmed: a folder that was there before herdr-task (the
+        home folder, the system's temp folder) when the list is inside it; else None, the root of its file system (a
+        store set elsewhere: SHEPHERDR_HOME, HERDR_TASK_STORE)."""
+        import tempfile
+        for top in (HOME, tempfile.gettempdir()):
+            if top and self.path.startswith(os.path.abspath(top) + os.sep):
+                return top
+        return None
 
     @contextmanager
     def released(self):
@@ -706,19 +727,20 @@ class Store:
             fcntl.flock(self.lock, fcntl.LOCK_EX)
             if self.holding:
                 durable.hold()
-            why = fresh = None
+            why, fresh, gone = None, None, False
             try:
                 with open(self.path) as f:
                     fresh = json.load(f)
             except FileNotFoundError:
+                gone = True
                 why = "was removed" if had else None   # else: nothing there before or now, an unchanged first open
             except OSError as e:
                 why = f"can't be read ({e.strerror or e})"
             except ValueError:
                 why = "isn't valid JSON"
-            if fresh is not None and not is_task_list(fresh):
+            if not (gone or why) and not is_task_list(fresh):   # whatever it holds (null too) once read
                 why = "isn't a task list"
-            elif fresh is not None and (fresh["folder"] != self.loc["folder"] or pid and fresh.get("project_id") != pid):
+            elif not (gone or why) and (fresh["folder"] != self.loc["folder"] or pid and fresh.get("project_id") != pid):
                 why = "now belongs to another folder"
             if why:
                 if not os.path.isdir(self.loc["folder"]):

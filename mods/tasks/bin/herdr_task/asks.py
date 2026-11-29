@@ -156,7 +156,7 @@ def cmd_ask(args):
             wait_record.open_typed(t, ask, settings=lambda: settings_for(s, t.get("space")))
             s.dirty = True
     except Busy:
-        raise Fail("The task list was busy, so nothing was asked. Run the same command again.")
+        raise Fail("Not saved: busy, try again. The task list was busy, so nothing was asked. Run the same command again.")
     say(args, {"ask": ask, "wait": ask["id"], "task": ref},
         f'{name}: asked your Assistant (wait {ask["id"]}). End your turn now: its answer comes as a '
         f'<herdr-answer wait="{ask["id"]}"> message.')
@@ -254,7 +254,7 @@ def cmd_answer(args):
             s.dirty = True
             worker = None if crashed or line else worker_of(s, t)
     except Busy:
-        raise Fail("The task list was busy, so nothing was answered. Run the same command again.")
+        raise Fail("Not saved: busy, try again. The task list was busy, so nothing was answered. Run the same command again.")
     from .answer_first import read_back
     read_back(lambda: open_store(args, wait=LOCK_WAIT), args.id, want)
     if not line:

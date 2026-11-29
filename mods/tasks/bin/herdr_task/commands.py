@@ -1559,7 +1559,7 @@ def hand_up_mark(args, refs, alert_id, title, body, choices):
                 if w:
                     seen.append(w)
         except Busy:
-            raise Fail("The task list is busy right now. Try again in a moment.")
+            raise Fail("Not saved: busy, try again. The task list is busy right now, so nothing was changed. Try again in a moment.")
     if not seen:
         return [], [], named
     lead = hand_up.lead_of(seen)
@@ -1577,7 +1577,7 @@ def hand_up_mark(args, refs, alert_id, title, body, choices):
     if missed and handed:
         print(f"{', '.join(missed)}: its task list was busy, so this question doesn't hold it. Hand it up again for it.", file=sys.stderr)
     elif missed:
-        raise Fail("The task list is busy right now. Try again in a moment.")
+        raise Fail("Not saved: busy, try again. The task list is busy right now, so nothing was changed. Try again in a moment.")
     return handed, fresh, named
 
 
@@ -1595,7 +1595,7 @@ def hand_up_settle(args, refs):
                     done.append(s.ref(t))
                     s.dirty = True
         except Busy:
-            raise Fail("The task list is busy right now. Try again in a moment.")
+            raise Fail("Not saved: busy, try again. The task list is busy right now, so nothing was changed. Try again in a moment.")
     say(args, {"settled": done}, f"Taken back: {', '.join(done)}." if done else f"Nothing handed up on {', '.join(named)}.")
 
 

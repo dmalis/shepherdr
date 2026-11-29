@@ -14,7 +14,6 @@ refuses every later save of that open, and herdr-task says it once, as its only 
 What a command says while it holds a list it will change (output.say()) is held until the list is confirmed, so a
 success is never said before a save that fails."""
 
-import errno
 import os
 import sys
 
@@ -60,6 +59,8 @@ class Failed(Exception):
 _confirmed = {}
 # lists confirmed as they are now, by this process: {path: (device, inode, mtime, size)} (every save is a new file)
 _files = {}
+# each list's last save this process confirmed: {path: (revision, operation_id)}, so a later failure says what is kept
+receipts = {}
 
 
 def replace(path, text, top=None):
@@ -128,13 +129,20 @@ def makedirs(d):
 _made = set()
 
 
-def chain(d, top):
-    """The folders a list in d needs on disk to be found again: d, each one above it up to top (where herdr-task's own
-    folders start: the home folder, else the store's parent), and each folder this process made, with its parent."""
-    d, top = os.path.abspath(d), os.path.abspath(top)
+def chain(d, top=None):
+    """The folders a list in d needs on disk to be found again: d and each one above it, up to top when d is in it
+    (a folder that was there before herdr-task: the home folder, the system's temp folder), else up to the root of
+    d's file system; and each folder this process made, with its parent. A folder left by a save that never finished
+    (its process gone) is in that walk, so the next save confirms it too."""
+    d = os.path.abspath(d)
+    top = os.path.abspath(top) if top and (d + os.sep).startswith(os.path.abspath(top) + os.sep) else None
     out, p = [d], d
-    while (p + os.sep).startswith(top + os.sep) and p != top and os.path.dirname(p) != p:
-        p = os.path.dirname(p)
+    dev = os.stat(d).st_dev
+    while p != top:
+        up = os.path.dirname(p)
+        if up == p or (top is None and os.stat(up).st_dev != dev):
+            break
+        p = up
         out.append(p)
     for m in sorted(made_above(d), key=len, reverse=True):
         out += [q for q in (m, os.path.dirname(m)) if q not in out]
@@ -147,18 +155,13 @@ def made_above(d):
 
 
 def dirs(d, top=None):
-    """Syncs d, then each other folder of chain(d, top) this process hasn't confirmed since it was made. One above d
-    that can't be opened for reading isn't one herdr-task made (it makes them readable), so it is passed."""
+    """Syncs d, then each other folder of chain(d, top) this process hasn't confirmed since it was made. Any of them
+    that can't be opened or synced raises OSError: the list isn't confirmed."""
     d = os.path.abspath(d)
     made = made_above(d)
-    for p in chain(d, top or os.path.dirname(d)):
-        try:
-            step("dir-open", p)
-            fd = os.open(p, DIR_FLAGS)
-        except OSError as e:
-            if p == d or e.errno not in (errno.EACCES, errno.EPERM):
-                raise
-            continue
+    for p in chain(d, top):
+        step("dir-open", p)
+        fd = os.open(p, DIR_FLAGS)
         try:
             st = os.fstat(fd)
             seen = (st.st_dev, st.st_ino)

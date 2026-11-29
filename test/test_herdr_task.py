@@ -20144,7 +20144,7 @@ class ConfirmedSaves(unittest.TestCase):
 
     def fresh_process(self):
         """What a new herdr-task knows: no folder or list confirmed by it yet, none made."""
-        for kept in (self.durable._confirmed, self.durable._files, self.durable._made):
+        for kept in (self.durable._confirmed, self.durable._files, self.durable._made, self.durable.receipts):
             kept.clear()
 
     def steps(self, fail=None, where=None, err=None, then=None):
@@ -20201,9 +20201,9 @@ class ConfirmedSaves(unittest.TestCase):
         rev, op = s.receipt
         self.assertEqual((rev, self.data()["revision"], self.data()["operation_id"]), (1, 1, op))
         names = [n for n, _ in seen]
-        # synced before it is renamed over the list, the folders synced after: the list's own (made now) and its parent
+        # synced before it is renamed over the list, the folders synced after: the list's own (made now) and each one above, up to the temp folder
         self.assertEqual(names[:3], ["temp-write", "file-sync", "replace"])
-        self.assertEqual([p for n, p in seen if n == "dir-sync"], [store, os.path.dirname(store)])
+        self.assertEqual([p for n, p in seen if n == "dir-sync"], [store, os.path.dirname(store), os.path.abspath(__import__("tempfile").gettempdir())])
         self.assertGreater(names.index("dir-sync"), names.index("replace"))
         # the next save: the next revision and a new id; the folder above was confirmed already, the list's own again
         with self.steps() as seen:
@@ -20223,7 +20223,7 @@ class ConfirmedSaves(unittest.TestCase):
                 self.assertIsNone(s.save())
         self.assertIsNone(s.receipt)
         self.assertEqual(self.raw(), before)
-        self.assertEqual([n for n, _ in seen if n != "dir-open"], ["file-confirm", "dir-sync", "dir-sync"])
+        self.assertEqual([n for n, _ in seen if n != "dir-open"], ["file-confirm", "dir-sync", "dir-sync", "dir-sync"])
         # a read never saves or confirms anything
         with self.steps() as seen:
             with self.store_mod.Store(self.loc, write=False) as s:
@@ -20303,19 +20303,59 @@ class ConfirmedSaves(unittest.TestCase):
                 self.assertEqual(seen, [])
         self.assertEqual(self.raw(), before)
 
-    def test_a_folder_above_that_cant_be_read_is_passed_but_one_that_fails_to_sync_is_not(self):
+    def test_a_folder_on_the_way_that_cant_be_opened_is_never_passed(self):
         import errno
         self.add("Above")
-        above = os.path.dirname(self.store_mod.STORE)
-        with self.steps(fail="dir-open", where=above, err=errno.EACCES) as seen:
-            self.change("Passed")
-        self.assertIn(("dir-open", above), seen)
-        self.assertNotIn(("dir-sync", above), seen)
-        self.assertEqual(self.task(1)["title"], "Passed")
-        # the list's own folder can't be passed that way
-        with self.steps(fail="dir-open", where=self.store_mod.STORE, err=errno.EACCES), \
-                self.assertRaises(self.durable.NotConfirmed):
-            self.change("Not passed")
+        for where in (os.path.dirname(self.store_mod.STORE), self.store_mod.STORE):
+            with self.subTest(where=where):
+                self.fresh_process()
+                with self.steps(fail="dir-open", where=where, err=errno.EACCES) as seen, \
+                        self.assertRaises(self.durable.NotConfirmed):
+                    self.change(f"Not confirmed {where}")
+                self.assertEqual(seen[-1], ("dir-open", where), "the fault was reached")
+
+    def test_folders_a_crashed_first_save_made_are_confirmed_by_the_next_save(self):
+        """A first save in a store not there yet (new/nested/lists) whose process ended before the rename: it made those
+        folders and never confirmed them. The next process, finding them there, confirms each one and the folder
+        holding them, up to one that was there before (the temp folder here; the home folder for a list in it)."""
+        import tempfile
+        from unittest import mock
+        top = os.path.join(self.tmp, "new")
+        store = os.path.join(top, "nested", "lists")
+        with mock.patch.object(self.store_mod, "STORE", store):
+            pid = os.fork()
+            if pid == 0:
+                try:
+                    with self.steps(fail="replace", then=lambda: os._exit(9)):
+                        with self.store_mod.Store(self.loc) as s:
+                            s.new("Crashed")
+                finally:
+                    os._exit(1)
+            _, status = os.waitpid(pid, 0)
+            self.assertEqual(os.waitstatus_to_exitcode(status), 9, "the holder died at the rename")
+            self.assertTrue(os.path.isdir(store))
+            self.fresh_process()
+            with self.steps() as seen:
+                with self.store_mod.Store(self.loc) as s:
+                    s.new("Saved")
+        synced = [p for n, p in seen if n == "dir-sync"]
+        tmp = os.path.abspath(tempfile.gettempdir())
+        for d in (store, os.path.dirname(store), top, self.tmp, tmp):
+            self.assertIn(os.path.abspath(d), synced)
+        self.assertTrue(all((p + os.sep).startswith(tmp + os.sep) for p in synced), "never above the temp folder")
+        self.assertEqual(s.receipt[0], 1)
+
+    def test_with_no_folder_known_to_be_there_it_confirms_up_to_its_file_systems_root(self):
+        """A store set outside the home and temp folders (SHEPHERDR_HOME elsewhere): every folder up to the root of its
+        file system (a mount point), none past it."""
+        store = self.store_mod.STORE
+        os.makedirs(store, exist_ok=True)
+        walk = self.durable.chain(store, None)
+        self.assertEqual(walk[0], os.path.abspath(store))
+        self.assertTrue(os.path.ismount(walk[-1]), walk[-1])
+        for a, b in zip(walk, walk[1:]):
+            self.assertEqual(os.path.dirname(a), b)
+        self.assertEqual(self.store_mod.Store(self.loc).top(), __import__("tempfile").gettempdir())
 
     def test_a_folder_whose_sync_failed_is_synced_again_on_the_retry(self):
         self.add("Retry")
@@ -20325,7 +20365,7 @@ class ConfirmedSaves(unittest.TestCase):
             self.change("Uncertain")
         with self.steps() as seen:
             s = self.change("Retried")
-        self.assertEqual([p for n, p in seen if n == "dir-sync"], [self.store_mod.STORE, above])
+        self.assertEqual([p for n, p in seen if n == "dir-sync"], [self.store_mod.STORE, above, os.path.abspath(__import__("tempfile").gettempdir())])
         self.assertEqual(s.receipt[0], self.data()["revision"])
 
     def test_revisions_count_on_from_what_is_on_disk(self):
@@ -20374,6 +20414,66 @@ class ConfirmedSaves(unittest.TestCase):
         self.assertEqual((theirs["folder"], [t["title"] for t in theirs["tasks"]]), (b, ["B's task"]))
         self.assertEqual((mine["folder"], [t["title"] for t in mine["tasks"]]), (a, ["A's task"]))
 
+    def test_another_repo_moved_into_a_lists_folder_never_takes_that_list(self):
+        """Repo A's list is kept by its folder's path. A moved aside and another repo (its own shepherdr.id) put in its
+        place: the list is A's still, so the new repo's change is refused, and A's list stays byte for byte."""
+        self.add("A's task")
+        path = self.path()
+        mine = self.data()["project_id"]
+        before = self.raw(path)
+        os.rename(self.folder, self.folder + "-aside")
+        os.makedirs(self.folder)
+        subprocess.run(["git", "init", "-q", "-b", "main", self.folder], check=True)
+        subprocess.run(["git", "-C", self.folder, "config", "--local", "shepherdr.id", "another-repo"], check=True)
+        with self.assertRaises(self.Fail) as e:
+            with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+                s.new("B's task")
+        self.assertIn("is another repo's", str(e.exception))
+        self.assertEqual(self.raw(path), before)
+        self.assertEqual(json.loads(before)["project_id"], mine)
+        # a repo with no id of its own yet (a list from before SHEP-141, a fresh clone): its folder's list, as before
+        subprocess.run(["git", "-C", self.folder, "config", "--local", "--unset", "shepherdr.id"], check=True)
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            s.new("Same folder")
+        self.assertEqual(json.loads(self.raw(path))["tasks"][-1]["title"], "Same folder")
+
+    def test_a_later_failed_save_says_what_this_command_already_saved(self):
+        self.add("First")
+        with self.assertRaises(self.durable.NotSaved) as e:
+            with self.store_mod.Store(self.loc) as s:
+                s.find(1)["title"] = "Saved first"
+                rev = s.save()[0]
+                s.find(1)["title"] = "Never saved"
+                with self.steps(fail="replace") as seen:
+                    s.save()
+        self.assertEqual(seen[-1][0], "replace")
+        self.assertIn(f"this change wasn't kept: the list is as this command's last confirmed save left it (revision {rev})",
+                      str(e.exception))
+        self.assertNotIn("nothing this command changed", str(e.exception))
+        self.assertEqual(self.task(1)["title"], "Saved first")
+
+    def test_a_kept_line_that_cant_be_read_stays_claimed(self):
+        import builtins
+        import errno
+        from unittest import mock
+        self.working()
+        self.keep("Writing the fix")
+        real = builtins.open
+
+        def fake(p, *a, **k):
+            if str(p).endswith(".taking"):
+                raise OSError(errno.EIO, "Input/output error (a test's fault)", p)
+            return real(p, *a, **k)
+        with mock.patch.object(self.store_mod, "open", fake, create=True):
+            with self.store_mod.Store(self.loc):
+                pass
+        [left] = self.kept_files()
+        self.assertTrue(left.endswith(".taking"), left)
+        self.assertNotEqual((self.task(1).get("progress") or {}).get("text"), "Writing the fix")
+        with self.store_mod.Store(self.loc):
+            pass
+        self.assertEqual((self.kept_files(), self.task(1)["progress"]["text"]), ([], "Writing the fix"))
+
     def test_released_takes_in_what_others_saved_and_keeps_it(self):
         self.add("Mine")
         self.add("Theirs")
@@ -20402,7 +20502,7 @@ class ConfirmedSaves(unittest.TestCase):
         """Gone, unreadable, not a list, another folder's, or moved away: the command ends with Not saved, nothing after
         is written, and what the other writer left stays byte for byte."""
         moved = os.path.join(self.tmp, "moved.json")
-        cases = [("isn't valid JSON", "{not json"), ("isn't a task list", "[1, 2]"),
+        cases = [("isn't valid JSON", "{not json"), ("isn't a task list", "[1, 2]"), ("isn't a task list", "null"),
                  ("now belongs to another folder", json.dumps({"folder": "/elsewhere", "tasks": [{"id": 1}]})),
                  ("was removed", None), ("was removed", "move")]
         if os.geteuid() != 0:
