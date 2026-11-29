@@ -91,11 +91,20 @@ test('came back changed (two in one), the log moved past it: a minute later it i
   expect(settle([past], moved, 51_000)).toEqual([past])
   expect(expire([past], 50_000 + KEEP_PAST - 1)).toEqual([past])
   // dmalis/shepherdr#598: the log moving on is no proof it went in: its words stay, under its id, for you to settle
-  expect(expire([past], 50_000 + KEEP_PAST + 1)).toMatchObject([{ cid: o.cid, state: 'unsure', error: "The chat doesn't show it as sent.", pastAt: undefined }])
+  expect(expire([past], 50_000 + KEEP_PAST + 1)).toMatchObject([{ cid: o.cid, state: 'unsure', error: "Shepherdr can't confirm it yet.", pastAt: undefined }])
   // dmalis/shepherdr#598: one not yet confirmed stays: the log moving on is no proof of what became of it
   const out = [{ ...o, state: 'unsure' as const, error: "It didn't show up in the chat." }]
   expect(settle(out, moved, 50_000)).toBe(out)
   expect(expire(out, 50_000 + 24 * 60 * 60_000)).toBe(out)
+})
+
+test('its pictures only as markers, then the log moved past it: a minute later it is not yet confirmed, its files kept (dmalis/shepherdr#598)', () => {
+  const o = sent({ text: '', files: pics })
+  const moved = chat([{ id: 'u2:n', who: 'you', at: 10_800, images: 2 }, { id: 'a1', who: 'agent', at: 20_000, text: 'ok' }, { id: 'u3', who: 'you', at: 30_000, text: 'hi' }])
+  const [past] = settle([o], moved, 50_000)
+  expect(past).toMatchObject({ pastAt: 50_000 })
+  expect(expire([past], 50_000 + KEEP_PAST + 1)).toMatchObject([{ cid: o.cid, state: 'unsure', error: "Shepherdr can't confirm it yet.", files: pics }])
+  expect(showsAs(expire([past], 50_000 + KEEP_PAST + 1)[0]!)).toEqual({ unsure: "Shepherdr can't confirm it yet." })
 })
 
 test('nothing of yours after it: it stays (the agent may take it later)', () => {

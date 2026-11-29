@@ -9,7 +9,6 @@ import { anchorOf, priorOf, reasonOf, SEND_TIMEOUT, unsure, WAITS } from './outb
 import { backoff, GIVE_UP, HttpError, nap, postFile, retrying } from './uploads.ts'
 import { dropFile, fileOf, keepFile, sweepFiles, uploadedFile } from './draft.ts'
 import { sentFelt } from './feel.ts'
-import { say } from './live.ts'
 
 /** an id of the screen's own (randomUUID needs https, and a tailnet link may be plain http) */
 const newCid = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
@@ -316,37 +315,6 @@ export function retry(cid: string) {
 }
 
 export const dropOut = (cid: string) => setOutbox((all) => all.filter((x) => x.cid !== cid))
-
-const checking = new Set<string>()
-/** Check again on one not yet confirmed (dmalis/shepherdr#598): Shepherdr is asked what it knows of it by its id (its
- *  own record of the send, never the chat's words), and never to send it. It went in: delivered, and it goes. Held for
- *  its agent: it waits again. Anything else: it stays, and why is said. Each answer is said once. */
-export async function checkAgain(cid: string) {
-  const o = getState().outbox.find((x) => x.cid === cid)
-  if (!o || o.state !== 'unsure' || checking.has(cid)) return
-  checking.add(cid)
-  const mine = (x: Outgoing) => x.cid === cid && x.state === 'unsure'
-  const still = (why: string) => {
-    setOutbox((all) => all.map((x) => (mine(x) ? { ...x, error: why } : x)))
-    say(`Your message is still not confirmed: ${why}`)
-  }
-  try {
-    const s = await act<{ state?: unknown; waitsFor?: unknown; error?: unknown }>({ type: 'send-state', cid }, AbortSignal.timeout(SEND_TIMEOUT))
-    if (s?.state === 'went') {
-      setOutbox((all) => all.filter((x) => !mine(x)))
-      say('Your message was delivered.')
-    } else if (s?.state === 'waiting') {
-      const waitsFor = WAITS.has(s.waitsFor) ? (s.waitsFor as Outgoing['waitsFor']) : 'turn'
-      setOutbox((all) => all.map((x) => (mine(x) ? { ...x, state: 'sent', error: undefined, waiting: true, waitsFor, at: Date.now() } : x)))
-      say('Your message is waiting for its agent.')
-    } else if (s?.state === 'failed') still(wordsOf(s.error) || "Shepherdr said it didn't go in.")
-    else still('Shepherdr has no record of it.')
-  } catch (e) {
-    say(`Couldn't check your message: ${reasonOf(e)}`)
-  } finally {
-    checking.delete(cid)
-  }
-}
 
 /** a reload (or the phone dropping the page) cut these off before Shepherdr was asked to send them: they go on, with
  *  the same id. One it may have been asked already is not yet confirmed (outbox.ts fromSaved), never sent again. */

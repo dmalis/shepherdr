@@ -69,8 +69,7 @@ const sees = async (what: string) => {
   const words = shown ? (await l.innerText()).replace(/\s+/g, ' ') : ''
   const again = shown ? await l.getByRole('button', { name: 'Send again' }).count() : -1
   const remove = shown ? await l.getByRole('button', { name: 'Remove' }).count() : 0
-  const checks = shown ? await l.getByRole('button', { name: 'Check again' }).count() : 0
-  check(shown && /^Not yet confirmed · /.test(words) && again === 0 && checks === 1 && remove === 1, `${what}: Not yet confirmed with Check again and Remove, no Send again (${words || 'not shown'})`)
+  check(shown && /^Not yet confirmed · /.test(words) && again === 0 && remove === 1, `${what}: Not yet confirmed with Remove, no Send again (${words || 'not shown'})`)
 }
 await sees('its answer lost')
 // 2. the chat gives it back by its id (as the service does, also when it only guessed the id from the words)
@@ -101,16 +100,9 @@ await page.clock.fastForward('25:00:00')
 await page.waitForTimeout(500)
 await sees('after a reload, every retry window past')
 check(sends.length === 1, `still one message POST in all (${sends.length})`)
-// Check again, by keyboard: Shepherdr is asked what became of it by its id; the demo took it, so it was delivered and
-// its line goes, said once. Nothing is sent.
-await page.locator(`.sst[data-cid="${cid}"]`).getByRole('button', { name: 'Check again' }).focus()
-await page.keyboard.press('Enter')
-await page.locator(`.sst[data-cid="${cid}"]`).waitFor({ state: 'detached', timeout: 10_000 })
-const heard = await page.locator('[aria-live]').first().innerText().catch(() => '')
-check(/Your message was delivered\./.test(heard), `Check again found it delivered and said so (${heard.replace(/\s+/g, ' ').trim()})`)
-check(sends.length === 1, `its line went, and it was not sent again: still one message POST (${sends.length})`)
 
 // 5. a picture that fails to go up after Send: never asked, so Not delivered; Send again by keyboard sends it by its id
+await page.locator(`.sst[data-cid="${cid}"]`).getByRole('button', { name: 'Remove' }).click()
 refuse = true
 await page.locator('.cbox input[type="file"]:not([data-pick])').first().setInputFiles({ name: 'header.png', mimeType: 'image/png', buffer: Buffer.from('89504e470d0a1a0a', 'hex') })
 await box().click()

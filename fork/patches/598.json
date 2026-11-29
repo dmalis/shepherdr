@@ -18,7 +18,6 @@
   ],
   "tests": [
     "web/src/send-unsure.test.ts",
-    "web/src/check-again.test.ts",
     "web/src/send-refused.test.ts",
     "web/src/outbox.test.ts",
     "web/src/live.test.tsx",
