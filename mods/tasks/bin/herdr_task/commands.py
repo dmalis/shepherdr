@@ -1667,6 +1667,8 @@ def finalize(s, t):
         # pull request says so
         raise Unsaid(f"{failed.rstrip()}\nIt isn't Ready until its pull request says {says}: {again_words(failed)}")
     t["state"], t["ready_at"] = "ready", now()
+    from .wait_record import leave_working
+    leave_working(t, t["ready_at"])  # feedback 5e26511521: a hidden ask ends with Ready, never back after it
     for k in ("attention", "merge_requested", "review", "waits_why", "closed_alone"):
         t.pop(k, None)
     (t.get("pr") or {}).pop("wait", None)
@@ -2741,6 +2743,8 @@ def withdraw_fix(s, t):
     b = t.get("back")
     if t["state"] == "running" and b and not b.get("auto"):
         t["state"], t["ready_turns"] = "ready", ready_turns([detail(k) for k in live_agents(s.key(t))])
+        from .wait_record import leave_working
+        leave_working(t, now())  # feedback 5e26511521: a hidden ask ends with Ready, never back after it
         t.pop("back")
         if (t.get("progress") or {}).get("by") == "herdr":
             t.pop("progress")

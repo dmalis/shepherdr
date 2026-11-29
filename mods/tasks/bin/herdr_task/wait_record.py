@@ -25,6 +25,10 @@ task (`task["wait"]`), written by news_pass inside the tick lock and the task li
 - **typed** (Stalls 2d, fork/specs/typed-asks.md): the worker asked with `herdr-task ask`. Its id is the ask's, its
   mark `ask:<id>`, and it stays open while its worker works: only `herdr-task answer`, a newer ask, its ready, the
   person's Stop or the task ending closes it. `answer` settles a reply wait (typed or inferred) with a settled `up`.
+  Another wait that takes the record (a conflict, failing checks, a stop) only hides the ask (`ask.hidden`, feedback
+  5e26511521): `answer` still takes its id, news tells it beside that wait, words written meanwhile were about that
+  wait and never end it, and its wait comes back under its id once that one is over (`ask.since`: from then on a
+  message ends it, as before).
 """
 
 import re
@@ -117,6 +121,30 @@ def typed_mark(t):
     return None
 
 
+def shown_since(a):
+    """Since when the ask's own wait is the one its task shows (its ask, or its return after another wait hid it):
+    only words written to its agent since then end it (feedback 5e26511521: a message about a conflict that hid the
+    question never answers it)."""
+    return a.get("since") or a.get("at") or 0
+
+
+def hide(t, at):
+    """Another wait (a conflict, failing checks, a stop) takes the task's one wait record while its ask is open and
+    unanswered: the ask stays open, hidden, until that wait is over or `herdr-task answer` answers it by its id
+    (feedback 5e26511521). Returns whether the ask changed."""
+    a = open_ask(t)
+    if not a or a.get("hidden"):
+        return False
+    a["hidden"] = at
+    return True
+
+
+def unhide(a, at):
+    """The ask's wait is shown again: only words written from now on end it."""
+    if a.pop("hidden", None) is not None:
+        a["since"] = at
+
+
 def holds_typed(t, v, wrote=lambda at: False):
     """An open typed wait its worker's work doesn't close: its ask unanswered, the task running, not stopped by the
     person, no prompt of its agent's own on screen (that is the person's, as for any wait), and nobody wrote to its
@@ -128,7 +156,7 @@ def holds_typed(t, v, wrote=lambda at: False):
             and v.get("stopped_by") != "you" and not (v.get("status") == "needs" and v.get("needs") == "asks")):
         return False
     if not a.get("outcome"):
-        return not wrote(a.get("at") or 0)
+        return not wrote(shown_since(a))
     # answered (herdr-task answer): quiet until the answer, or anyone's words after it, reached its agent (a background
     # turn before that is no moving on, so it never reads as a new question in between)
     ans = answered(w)
@@ -221,6 +249,27 @@ def remark(t, v, live, began=lambda: None, asked=lambda: True):
     return True
 
 
+def leave_working(t, at):
+    """The task left Working (ready, done) with its ask hidden under another wait (failing checks): the ask ends there,
+    and never comes back with that wait still open (Stalls 2d, feedback 5e26511521). Returns whether it ended."""
+    a, w = open_ask(t), t.get("wait") if isinstance(t.get("wait"), dict) else None
+    if not a or (w and w.get("id") == a["id"]):
+        return False
+    a["outcome"] = {"how": "gone", "at": at}
+    return True
+
+
+def adopt(t):
+    """A record from before hidden asks (feedback 5e26511521): its open ask under another wait's id was hidden by that
+    wait (an ask opens its own wait, and only a later wait takes the record). Marked hidden from that wait's start, so
+    words written since never end it. Returns whether the ask changed."""
+    a, w = open_ask(t), t.get("wait") if isinstance(t.get("wait"), dict) else None
+    if not a or a.get("hidden") or not w or not w.get("id") or w["id"] == a["id"]:
+        return False
+    a["hidden"] = w.get("first") or now()
+    return True
+
+
 def track(t, v, live, settings=lambda: None, read_ok=True, began=lambda: None, wrote=lambda at: False,
           asked=lambda: True):
     """Keep the task's wait record in step with what news_pass just read. Returns (changed, superseded id or None):
@@ -230,6 +279,13 @@ def track(t, v, live, settings=lambda: None, read_ok=True, began=lambda: None, w
     for a new reply wait from its words: statement())."""
     if not read_ok:
         return False, None
+    ended = t.get("state") != "running" and leave_working(t, now())
+    adopted = adopt(t)
+    changed, superseded = _track(t, v, live, settings, began, wrote, asked)
+    return changed or adopted or ended, superseded
+
+
+def _track(t, v, live, settings, began, wrote, asked):
     w = t.get("wait") if isinstance(t.get("wait"), dict) else None
     gone = t.get("archived") or t.get("state") in ("done", "gone") or t.get("state") not in ("running", "ready")
     kind = None if gone else inferred(v)
@@ -243,12 +299,15 @@ def track(t, v, live, settings=lambda: None, read_ok=True, began=lambda: None, w
                 return True, None
             if a and v.get("status") == "working" and v.get("stopped_by") != "you":
                 # Stalls 2d: its prompt answered, or the wait in between over, and its worker works on: someone who
-                # wrote since the ask ended it; else the ask's wait is back under its id, first and deadline
-                if wrote(a.get("at") or 0):
+                # wrote since the ask ended it; else the ask's wait is back under its id, first and deadline. Words
+                # written while another wait hid it were about that wait (feedback 5e26511521): it comes back.
+                if not a.get("hidden") and wrote(shown_since(a)):
                     a["outcome"] = {"how": "moved-on", "at": at}
                 elif w and w.get("id") == a["id"]:
                     w.pop("outcome", None)
+                    unhide(a, at)
                 else:
+                    unhide(a, at)
                     t["wait"] = {"id": a["id"], "gen": (int(w.get("gen") or 0) if w else 0) + 1, "kind": "reply",
                                  "typed": True, "why": str(a.get("q") or "")[:200], "mark": f"ask:{a['id']}",
                                  "first": a.get("first") or a.get("at") or at,
@@ -272,9 +331,10 @@ def track(t, v, live, settings=lambda: None, read_ok=True, began=lambda: None, w
         return True, None
     a = open_ask(t)
     closed = False
-    if kind == "reply" and a and wrote(a.get("at") or 0):
+    if kind == "reply" and a and not a.get("hidden") and wrote(shown_since(a)):
         # Stalls 2d: someone wrote to its agent after it asked (a plain answer, the person), and it rests again before
-        # this pass: its ask is over as a message closes any wait; what it waits on now is a new wait, inferred
+        # this pass: its ask is over as a message closes any wait; what it waits on now is a new wait, inferred. Not
+        # while another wait hides it: what was written then was about that wait (feedback 5e26511521)
         a["outcome"] = {"how": "moved-on", "at": at}
         if open_wait(t) and w["id"] == a["id"]:
             w["outcome"] = {"how": "moved-on", "at": at}
@@ -316,6 +376,10 @@ def track(t, v, live, settings=lambda: None, read_ok=True, began=lambda: None, w
     # a typed ask's wait back after another one in between (attention) keeps its first time and deadline
     first = (ask.get("first") or ask.get("at") or at) if typed else at
     deadline = (ask.get("deadline") or at + ask_after_ms(settings())) if typed else at + ask_after_ms(settings())
+    if typed:
+        unhide(ask, at)
+    else:
+        hide(t, at)  # feedback 5e26511521: an open ask outlives the wait that takes its place, hidden, never closed
     t["wait"] = {"id": mark[4:] if typed else secrets.token_hex(8), "gen": gen, "kind": kind, **({"typed": True} if typed else {}),
                  "why": why, "mark": mark,
                  "first": first, "deadline": deadline,

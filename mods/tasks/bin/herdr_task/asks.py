@@ -183,36 +183,51 @@ def cmd_answer(args):
             # a task's own agents (any task's worker, reviewer or helper) never answer: the Assistant does, or the person
             if me.get("herdr.role") != "coordinator" and (me.get("herdr.task") or me.get("herdr.role") in ("reviewer", "helper")):
                 raise Fail(f"Only {name}'s Assistant answers its waits: ask yours with herdr-task ask instead.")
-            if t.get("state") != "running" or t.get("stopped_by"):
+            hidden = wait_record.open_ask(t)
+            # feedback 5e26511521: a crash or a usage limit (not the person's Stop) leaves its typed ask answerable: the
+            # answer is kept for the task's next agent
+            crashed = t.get("stopped_by") not in (None, "you") and hidden and hidden["id"] == args.wait
+            if t.get("state") != "running" or t.get("stopped_by") and not crashed:
                 raise Fail(f"{name} isn't being worked on now ({'stopped' if t.get('stopped_by') else t.get('state')}): "
                            f"its wait is over, nothing sent.")
             w = wait_record.open_wait(t)
-            if not w or w["id"] != args.wait:
-                raise Fail(f"That wait on {name} is over or was replaced: nothing sent. herdr-task show {ref} says what "
-                           f"it waits on now.")
-            if w.get("kind") != "reply":
-                how = "herdr-task fix" if w.get("kind") == "attention" else "a restart (herdr-task resume)"
-                raise Fail(f"{name} doesn't wait on a reply but on {w.get('kind')}: nothing sent. That takes {how}.")
-            if wait_record.answered(w):
-                raise Fail(f"That wait on {name} is answered already: nothing sent again.")
-            if follow is not None:
-                # dmalis/shepherdr#558: the deciding side moves the must-fix to a follow-up: ready takes this commit
-                from .review_decide import follow_up
-                text = follow_up(s, t, follow, text, "assistant" if me.get("herdr.role") == "coordinator" else "person")
+            a = t.get("ask") if isinstance(t.get("ask"), dict) else None
             at = now()
             how = "settled" if settled else "answered"
-            wait_record.settle_answered(w, how, at)
-            a = t.get("ask") if isinstance(t.get("ask"), dict) else None
-            typed = bool(a and a.get("id") == w["id"] and w.get("typed"))
+            if hidden and hidden["id"] == args.wait and (not w or w["id"] != args.wait):
+                # feedback 5e26511521: its worker's typed ask, open while another wait (a conflict, failing checks)
+                # holds the task's wait record: answered by its own id, that other wait left as it is
+                if follow is not None:
+                    from .review_decide import follow_up
+                    text = follow_up(s, t, follow, text, "assistant" if me.get("herdr.role") == "coordinator" else "person")
+                hidden["outcome"] = {"how": how, "at": at}
+                hidden.pop("hidden", None)
+                typed = True
+            else:
+                if not w or w["id"] != args.wait:
+                    raise Fail(f"That wait on {name} is over or was replaced: nothing sent. herdr-task show {ref} says "
+                               f"what it waits on now.")
+                if w.get("kind") != "reply":
+                    fix = "herdr-task fix" if w.get("kind") == "attention" else "a restart (herdr-task resume)"
+                    raise Fail(f"{name} doesn't wait on a reply but on {w.get('kind')}: nothing sent. That takes {fix}.")
+                if wait_record.answered(w):
+                    raise Fail(f"That wait on {name} is answered already: nothing sent again.")
+                if follow is not None:
+                    # dmalis/shepherdr#558: the deciding side moves the must-fix to a follow-up: ready takes this commit
+                    from .review_decide import follow_up
+                    text = follow_up(s, t, follow, text, "assistant" if me.get("herdr.role") == "coordinator" else "person")
+                wait_record.settle_answered(w, how, at)
+                typed = bool(a and a.get("id") == w["id"] and w.get("typed"))
             if typed and not a.get("outcome"):
                 a["outcome"] = {"how": how, "at": at}
-            line = answer_line(ref, w["id"], None if settled else text) if (typed or not settled) else None
+            line = answer_line(ref, args.wait, None if settled else text) if (typed or not settled) else None
             to = kept = None
             if line:
-                to = worker_of(s, t)
+                # a crash or a usage limit: never sent to the stopped agent, kept for the one the person starts
+                to = None if crashed else worker_of(s, t)
                 # handed to classic's hold before the list is saved (R1), keyed to the task: sent below or by the next
                 # round while its agent rests, and kept for the task's next agent if this one ends first (take_kept)
-                addr = to or ((t.get("agents") or [{}])[-1] or {}).get("address") or f"task:{key}"
+                addr = to or (None if crashed else ((t.get("agents") or [{}])[-1] or {}).get("address")) or f"task:{key}"
                 from .news import held_messages
                 with held_messages() as held:
                     again = any(x.get("text") == line for x in held.get(addr) or [])
