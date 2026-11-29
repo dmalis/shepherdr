@@ -46,7 +46,7 @@ def asks(text):
     return bool(ASKS.search(screen_line(text)))
 
 
-def message(k, why, words, end_ms=5 * 60 * 1000):
+def message(k, why, words, end_ms=5 * 60 * 1000, asked=None):
     """What its worker hears: what it waits on, that it is the person's, that it was left running and what to do."""
     name = k.get("name") or k["address"]
     cli = CLI.get(cli_of(k), "Its CLI")
@@ -66,7 +66,7 @@ def message(k, why, words, end_ms=5 * 60 * 1000):
             f"read it (`hc read {name}`) and, if it asks something, tell the person \"Your reviewer is waiting on a "
             f"startup screen; answer it in its terminal\", then wait again (`{wait}`). Never press keys in it yourself. " +
             ("Its screen asks something, so I left it running for the person: its task shows under Needs you with that "
-             "line. " if asks(words) else
+             "line. " if (asks(words) if asked is None else asked) else
              f"I left it running for now; if its screen still hasn't changed {end_ms // 60000} minutes in, I'll end it as frozen. ") +
             f"If it shows no question, end it now (`hc kill {name}`) and start it once more; it is no review round.")
 

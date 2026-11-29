@@ -505,11 +505,25 @@ def startup_reason(cli, screen):
     return None
 
 
+def own_reviewers(task, live):
+    """dmalis/shepherdr#560: the reviewer Herdr started for it (its newest review launch, still running), as hc gets it:
+    a helper of its worker, so never among live (live_agents), yet its start screen is the person's too."""
+    have = {k.get("address") for k in live}
+    rows = [r for r in (task or {}).get("review_launches") or [] if isinstance(r, dict)][-1:]
+    out = []
+    for r in rows:
+        if r.get("state") == "running" and r.get("address") and r["address"] not in have:
+            k = hc_json("get", r["address"])
+            if isinstance(k, dict) and k.get("state") == "live" and agent_running(k):
+                out.append(k)
+    return out
+
+
 def startup_asked(live, task=None):
     """An agent's address and startup prompt, if it hasn't reported status or taken a turn.
     Read its screen at most every 5 seconds. task: also one that hasn't begun (not_begun)."""
     from .base import run
-    for k in live:
+    for k in [*live, *own_reviewers(task, live)]:
         cli = (k.get("labels") or {}).get("herdr.agent", "claude")
         if status_word(k) or k.get("turn") or cli not in ("claude", "codex"):
             continue
@@ -577,11 +591,15 @@ def not_begun(task, k, screen):
 EXITED = "Agent exited before it started"
 
 
+ERROR_WORDS = re.compile(r"error|fail|invalid|denied|not found|unknown|refused|cannot|can't|unable|missing", re.I)
+
+
 def exit_line(screen):
-    """What an agent that exited said last: its screen's last line with words above the shell's prompt (its last
-    line); "" when there is none."""
+    """What an agent that exited said last, above the shell's prompt it came back to (its last line, or more: a
+    two-line prompt): its last line naming an error, else its last line with words above that prompt; "" when none."""
     lines = [" ".join(x.split()) for x in [x for x in str(screen or "").splitlines() if x.strip()][:-1] if re.search(r"[A-Za-z]", x)]
-    return lines[-1] if lines else ""
+    errors = [x for x in lines if ERROR_WORDS.search(x)]
+    return (errors or lines or [""])[-1]
 
 
 def fit(text, n=LINE_MAX):

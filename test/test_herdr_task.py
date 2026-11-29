@@ -8691,6 +8691,24 @@ class TaskFlow(unittest.TestCase):
         self.assertEqual(agents.task_status(self.task, [worker, {**rv, "created_ms": base.now() - 30_000}])[0], "working")
         self.assertEqual(agents.task_status(self.task, [worker, {**rv, "created_ms": None}])[0], "working")
         self.assertEqual(agents.task_status(self.task, [worker, {**rv, "labels": {"herdr.role": "helper"}}])[0], "working")
+        # the final check's case: Herdr's reviewer is its worker's helper, never among live (live_agents): its newest
+        # review launch still running is asked for by its address (hc get), so news writes the wait the card reads
+        agents._startup_seen.clear()
+        shown[0] = "Allow external CLAUDE.md file imports?\n❯ 1. Yes\n  2. No\n\nEnter to confirm · Esc to exit\n"
+        got = {"t5": {**rv, "state": "live", "foreground": {"name": "claude", "argv": ["claude"]}}}
+        self.patch(agents, "hc_json", lambda *a: got.get(a[1]) if a[0] == "get" else None)
+        self.task["review_launches"] = [{"id": "r0", "address": "t4", "state": "recorded"},
+                                        {"id": "r1", "address": "t5", "state": "running"}]
+        why = "Its reviewer hasn't started: Allow external CLAUDE.md file imports?"
+        self.assertEqual(agents.task_status(self.task, [worker]), ("needs", "asks", why))
+        self.assertEqual(agents.startup_asked([worker], self.task), ("t5", why))
+        agents._startup_seen.clear()
+        self.task["review_launches"][-1]["state"] = "recorded"
+        self.assertEqual(agents.task_status(self.task, [worker])[0], "working")
+        self.task["review_launches"][-1]["state"] = "running"
+        got["t5"]["state"] = "finished"
+        self.assertEqual(agents.task_status(self.task, [worker])[0], "working")
+        del self.task["review_launches"]
         self.assertEqual(agents.task_status(self.task, [{**live[0], "status": {"state": "working"}}])[0], "working")
 
     def test_low_priority_says_nothing_without_proc(self):
@@ -13391,6 +13409,11 @@ class Next32(unittest.TestCase):
         v = self.listed()[1]
         self.assertEqual((v["status"], v["needs"], v["why"]), ("needs", "stopped", why))
         self.assertEqual([a[:2] for a in reads], [["hc", "read"]])
+        # the final check's case: a two-line prompt is no error either
+        from herdr_task.agents import exit_line
+        self.assertEqual(exit_line("Error: invalid config: unknown field modle\n\nshop on main\n❯ \n"),
+                         "Error: invalid config: unknown field modle")
+        self.assertEqual(exit_line("Bye\nshop on main\n❯ \n"), "shop on main")
         self.assertEqual(self.hc, [])
         # read once: what the person types in that shell afterwards changes nothing
         screen[0] = "➜  shop git:(main) ls\nREADME.md\n➜  shop git:(main) \n"
@@ -15566,14 +15589,14 @@ class ReviewerAtItsStartScreen(unittest.TestCase):
 
     def test_an_unknown_screen_before_its_session_is_the_persons_too(self):
         self.reviewer("t5", agent="claude")
-        self.screens["t5"] = "Allow external CLAUDE.md file imports?\n\n❯ 1. Yes, allow\n  2. No\n\nEnter to confirm"
+        self.screens["t5"] = "Allow external CLAUDE.md file imports?\n\n❯ 1. Yes, allow\n  2. No\n\nEnter to confirm · Esc to exit"
         self.assertEqual(self.tick(30), [])
         self.assertEqual(self.tick(50), [])
         got = self.tick(50)
         self.assertEqual(got, [{"reviewer": "shop-t5-review", "why": "screen", "task": "dev-shop#1", "ended": False}])
         msg = self.sent[0][1]
         self.assertIn("hasn't begun its session: Claude Code's screen has stayed the same for 90 s", msg)
-        self.assertIn('its last line: "Enter to confirm"', msg)
+        self.assertIn('its last line: "Enter to confirm · Esc to exit"', msg)
         self.assertIn("Your reviewer is waiting on a startup screen; answer it in its terminal", msg)
         # dmalis/shepherdr#560 (its review): a screen that asks something is the person's for as long as it takes, shown
         # on its task's card; never ended as frozen, never told again

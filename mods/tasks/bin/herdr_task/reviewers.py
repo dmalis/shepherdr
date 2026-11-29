@@ -197,7 +197,7 @@ def reviewer_pass(report, read=screen_text):
                     from .news import send_or_hold
                     # #434: a screen that states a refusal (an expired sign-in) gets no "start it once more"
                     send_or_hold(parent, message(k, why, words, False, text) if why == "screen" and refused_why(k, why, words, text)
-                                 else reviewer_start.message(k, why, words, FROZEN_MS))
+                                 else reviewer_start.message(k, why, words, FROZEN_MS, asked=reviewer_start.asks(text)))
                     seen["parent"], seen["name"] = parent, k.get("name") or row["address"]
                 seen["asked"] = why
                 report.setdefault("reviewers", []).append({"reviewer": k.get("name") or row["address"], "why": why,
