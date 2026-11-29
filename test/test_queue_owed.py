@@ -276,6 +276,13 @@ class Seam(unittest.TestCase):
         self.assertIn("dequeuePullRequest", github.DEQUEUE)
         self.assertIn("disablePullRequestAutoMerge", github.NO_AUTO)
 
+    def test_settings_shows_the_rule(self):
+        """Built in, never a setting: Settings › Tasks › Merge says it, beside upstream's own help line."""
+        with open(os.path.join(ROOT, "web", "src", "settings.tsx")) as f:
+            src = f.read()
+        self.assertIn("export const QUEUE_OUT_WORDS = \"A failed hand-in leaves GitHub's merge queue", src)
+        self.assertIn("<small>{nothingWords(lv.merge)} {QUEUE_OUT_WORDS}</small>", src)
+
 
 if __name__ == "__main__":
     unittest.main()

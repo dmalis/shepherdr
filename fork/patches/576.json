@@ -6,7 +6,8 @@
     "mods/tasks/bin/herdr_task/issue_link.py",
     "mods/tasks/bin/herdr_task/merge_guard.py",
     "mods/tasks/bin/herdr_task/commands.py",
-    "test/flow/gh"
+    "test/flow/gh",
+    "web/src/settings.tsx"
   ],
   "tests": [
     "test/test_queue_owed.py",
