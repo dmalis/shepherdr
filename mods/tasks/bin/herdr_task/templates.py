@@ -5,7 +5,7 @@ import re
 
 from .reply_note import WHEN
 from .settings import OLD_INSTRUCTIONS, TEMPLATES
-from .wait_words import wait_for  # #584: the one wait, in the same words everywhere
+from .wait_words import wait_for, wait_line  # #584: the one wait, in the same words everywhere
 
 
 WORKER_MD_BEFORE_NEWS = """You work on one Herdr task. Stay within the task's scope and folder.
@@ -273,10 +273,27 @@ WORKER_MD_BEFORE_FOREGROUND = when_rule(WORKER_MD_BEFORE_WHEN)
 # background, and its empty output was read as an early return. 90 s fits, again on each exit 3; any worker template
 # still saying the 600 s words gets these (instructions()), the person's other edits kept.
 FOREGROUND_OLD = WAIT_RULE
-FOREGROUND_RULE = (f"Wait for it in the foreground with `{wait_for('<its name>')}` (it fits a CLI's "
+FOREGROUND_RULE = ("Wait for it in the foreground with `herdr-task wait-for <its name> --timeout 90` (it fits a CLI's "
                    "2-minute command limit, so it is never moved to the background; `hc wait` alone can end at its "
                    "startup or on a message to you; again on each timeout, exit 3, until it says done")
-WORKER_MD = WORKER_MD_BEFORE_FOREGROUND.replace(FOREGROUND_OLD, FOREGROUND_RULE)
+WORKER_MD_BEFORE_ONE = WORKER_MD_BEFORE_FOREGROUND.replace(FOREGROUND_OLD, FOREGROUND_RULE)
+# dmalis/shepherdr#584: the wait sentence is made from wait_words (wait_line: the command, in the foreground, again on
+# each exit 3), as every notice and refusal says it; any worker template still saying the #562 words gets these, and
+# any wait-for on <its name> in one takes wait_words' length (one_wait(): instructions()), the person's other edits kept.
+ONE_OLD = FOREGROUND_RULE + ", or when it returns"
+ONE_RULE = (f"Wait for it with {wait_line('<its name>')} (it fits a CLI's 2-minute command limit, so it is never "
+            "moved to the background; `hc wait` alone can end at its startup or on a message to you; "
+            "again on a timeout, or when it returns")
+WAIT_ANY = re.compile(r"`herdr-task wait-for <its name> --timeout \d+`")
+
+
+def one_wait(body):
+    """body with the #562 wait sentence made from wait_words (ONE_RULE), and every `herdr-task wait-for <its name>`
+    in it at wait_words' length; the person's other edits kept."""
+    return WAIT_ANY.sub(f"`{wait_for('<its name>')}`", body.replace(ONE_OLD, ONE_RULE))
+
+
+WORKER_MD = one_wait(WORKER_MD_BEFORE_ONE)
 
 REVIEWER_MD_BEFORE_SUBAGENT = """You review one Herdr task's work before it can merge. Read only: never edit files, commit or push.
 - Read the task, then the diff of its branch against its base, and run the project's checks.
@@ -364,7 +381,7 @@ OLD_WORKER_READY = """You work on one Herdr task. Stay within the task's scope a
 - When the work is finished, run the `herdr-task ready` command given at the end of your brief, with a short summary. That puts the task in Ready for the person, who accepts it. Never mark a task done yourself.
 """
 OLD_WORKER_MD = OLD_WORKER_READY.split("- When the work is finished")[0]
-OLD_WORKERS = (WORKER_MD_BEFORE_FOREGROUND, WORKER_MD_BEFORE_WHEN, WORKER_MD_BEFORE_SOCKETS, WORKER_MD_BEFORE_WAITFOR, WORKER_MD_BEFORE_STARTUP, WORKER_MD_BEFORE_TRUST,WORKER_MD_BEFORE_LIMIT_ROUNDS, WORKER_MD_BEFORE_TURN0, WORKER_MD_BEFORE_NOROUND, WORKER_MD_BEFORE_LIMIT, WORKER_MD_BEFORE_OPTIONS, WORKER_MD_BEFORE_REPLIES, WORKER_MD_BEFORE_DELTA, WORKER_MD_BEFORE_TESTS, WORKER_MD_BEFORE_ROW, WORKER_MD_BEFORE_CLOCK, WORKER_MD_BEFORE_LIVE, WORKER_MD_BEFORE_WAIT, WORKER_MD_BEFORE_ASK, WORKER_MD_BEFORE_OFTEN, WORKER_MD_BEFORE_SUGGEST, WORKER_MD_BEFORE_COMMAND, WORKER_MD_BEFORE_FEEDBACK, WORKER_MD_BEFORE_SUBAGENTS, WORKER_MD_BEFORE_LEFT, WORKER_MD_BEFORE_DETAILS, WORKER_MD_BEFORE_CUT, WORKER_MD_BEFORE_ESTIMATE, WORKER_MD_BEFORE_SUMMARY, WORKER_MD_BEFORE_GATE, WORKER_MD_BEFORE_TEMPLATES, WORKER_MD_BEFORE_NEWS, OLD_WORKER_READY, OLD_WORKER_MD, OLD_WORKER_MD.replace(OLD_WORKER_MD.split("\n")[0], OLD_WORKER_FIRST), OLD_WORKER_REVIEW)
+OLD_WORKERS = (WORKER_MD_BEFORE_ONE, WORKER_MD_BEFORE_FOREGROUND, WORKER_MD_BEFORE_WHEN, WORKER_MD_BEFORE_SOCKETS, WORKER_MD_BEFORE_WAITFOR, WORKER_MD_BEFORE_STARTUP, WORKER_MD_BEFORE_TRUST,WORKER_MD_BEFORE_LIMIT_ROUNDS, WORKER_MD_BEFORE_TURN0, WORKER_MD_BEFORE_NOROUND, WORKER_MD_BEFORE_LIMIT, WORKER_MD_BEFORE_OPTIONS, WORKER_MD_BEFORE_REPLIES, WORKER_MD_BEFORE_DELTA, WORKER_MD_BEFORE_TESTS, WORKER_MD_BEFORE_ROW, WORKER_MD_BEFORE_CLOCK, WORKER_MD_BEFORE_LIVE, WORKER_MD_BEFORE_WAIT, WORKER_MD_BEFORE_ASK, WORKER_MD_BEFORE_OFTEN, WORKER_MD_BEFORE_SUGGEST, WORKER_MD_BEFORE_COMMAND, WORKER_MD_BEFORE_FEEDBACK, WORKER_MD_BEFORE_SUBAGENTS, WORKER_MD_BEFORE_LEFT, WORKER_MD_BEFORE_DETAILS, WORKER_MD_BEFORE_CUT, WORKER_MD_BEFORE_ESTIMATE, WORKER_MD_BEFORE_SUMMARY, WORKER_MD_BEFORE_GATE, WORKER_MD_BEFORE_TEMPLATES, WORKER_MD_BEFORE_NEWS, OLD_WORKER_READY, OLD_WORKER_MD, OLD_WORKER_MD.replace(OLD_WORKER_MD.split("\n")[0], OLD_WORKER_FIRST), OLD_WORKER_REVIEW)
 
 
 TEMPLATE_HEADS = {
@@ -410,7 +427,7 @@ def instructions(role):
     if role == "worker" and SOCKETS_RULE not in body:
         body = body.replace(SOCKETS_OLD, SOCKETS_RULE)
     if role == "worker":
-        body = when_rule(body)
+        body = one_wait(when_rule(body))
     if role == "reviewer" and REVIEWER_SOCKETS_RULE not in body:
         body = body.replace(REVIEWER_SOCKETS_OLD, REVIEWER_SOCKETS_RULE).replace(REVIEWER_SERVER_OLD, REVIEWER_SERVER_RULE)
     new = head + body.strip() + "\n"

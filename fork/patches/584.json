@@ -21,6 +21,9 @@
     "test/test_repo.py::OneWaitEverywhere",
     "test/test_guard.py::Refuses",
     "test/test_herdr_task.py::WaitForSaysWhy",
-    "test/test_herdr_task.py::WorkersNeverStallWait"
+    "test/test_herdr_task.py::WorkersNeverStallWait",
+    "test/test_herdr_task.py::ReviewAsAHelperAgent",
+    "test/test_prompts.py::OneRepliesRule",
+    "test/test_prompts.py::PlannedDescriptionToTheReviewer"
   ]
 }

@@ -3795,21 +3795,29 @@ class ReviewAsAHelperAgent(unittest.TestCase):
         # #446, #444: a worker that waited with hc wait itself got idle at turn 0 back while its reviewer worked (the
         # brief's own words win over its Settings line, which named wait-for): the shipped template, the built-in
         # words and any template still saying the old words (main's shipped one, an edited one) name wait-for
-        for words in (templates.WORKER_MD, worker):
-            self.assertIn("Wait for it in the foreground with `herdr-task wait-for <its name> --timeout 90`", words)  # #562
-            self.assertIn("again on each timeout, exit 3, until it says done", words)
+        # #584: the shipped .md keeps #562's words (upstream's file); instructions() makes the installed one, as the
+        # built-in, from wait_words
+        self.assertIn("Wait for it in the foreground with `herdr-task wait-for <its name> --timeout 90`", worker)  # #562
+        self.assertIn("again on each timeout, exit 3, until it says done", worker)
+        installed = templates.one_wait(worker)
+        for words in (templates.WORKER_MD, worker, installed):
             self.assertNotIn("--timeout 600", words)
             self.assertNotIn("`hc wait <its name>", words)
+        for words in (templates.WORKER_MD, installed):
+            self.assertIn("Wait for it with `herdr-task wait-for <its name> --timeout 90` in the foreground, again on "
+                          "each exit 3 until it says done (", words)
         self.assertIn(templates.WAIT_OLD, templates.WORKER_MD_BEFORE_WAITFOR)
         old_shipped = worker.replace(templates.FOREGROUND_RULE, templates.WAIT_OLD)
         self.assertNotEqual(old_shipped, worker)
         from unittest import mock
         with tempfile.TemporaryDirectory() as d, mock.patch.object(templates, "TEMPLATES", d):
             self.assertEqual(templates.instructions("worker"), templates.WORKER_MD.strip())  # none yet: the built-in
-            for body, want in ((old_shipped, worker), (templates.WORKER_MD_BEFORE_WAITFOR, templates.WORKER_MD),
-                               (worker.replace(templates.FOREGROUND_RULE, templates.WAIT_RULE), worker),  # #562: 600 s
+            for body, want in ((old_shipped, installed), (templates.WORKER_MD_BEFORE_WAITFOR, templates.WORKER_MD),
+                               (worker.replace(templates.FOREGROUND_RULE, templates.WAIT_RULE), installed),  # #562: 600 s
                                (templates.WORKER_MD_BEFORE_FOREGROUND, templates.WORKER_MD),
-                               ("My own words.\n" + old_shipped, "My own words.\n" + worker)):
+                               (templates.WORKER_MD_BEFORE_ONE, templates.WORKER_MD),   # #584: the #562 built-in
+                               (worker, installed),   # #584: today's shipped .md, as the installer copies it
+                               ("My own words.\n" + old_shipped, "My own words.\n" + installed)):
                 with open(os.path.join(d, "worker.md"), "w") as f:
                     f.write(templates.TEMPLATE_HEADS["worker"] + body)
                 self.assertEqual(templates.instructions("worker"), want.strip())
@@ -17594,6 +17602,7 @@ class WaitForSaysWhy(unittest.TestCase):
         import glob
         import re
         from herdr_task import settings, catch_up, templates
+        from herdr_task.wait_words import wait_line
         self.assertLess(self.hw.WAIT_S + self.hw.READ_S, 120)
         said = set()
         texts = [open(p).read() for p in glob.glob(os.path.join(BIN, "herdr_task", "*.py"))
@@ -17609,7 +17618,7 @@ class WaitForSaysWhy(unittest.TestCase):
         self.assertIn("wait for it with {wait_line('<its name>'", open(settings.__file__).read())
         self.assertRegex(catch_up.review_words("herdr-task", "main", 1, True),
                          r"`[^`]*wait-for <its name> --timeout 90` in the foreground, again on each exit 3")
-        self.assertRegex(templates.WORKER_MD, r"in the foreground with `[^`]*wait-for <its name> --timeout 90`")
+        self.assertIn(f"Wait for it with {wait_line('<its name>')} (", templates.WORKER_MD)   # #584: wait_words.wait_line
 
     def test_an_exit_at_its_startup_is_gone_never_done(self):
         # review round 1: an idle at turn 0 and then hc get saying it finished (exit code 7) passed for a turn that
