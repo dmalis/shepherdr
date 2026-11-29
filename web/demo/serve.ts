@@ -53,6 +53,8 @@ const heldAt = new Map<string, number>()
 /** the group a Remove group took, for its Undo */
 let gone: NonNullable<Snapshot['sections']>[number] | null = null
 const held = new Map<string, any>()
+/** the ids of messages the demo took (in the chat, by its id): what a page's Check again asks it about (dmalis/shepherdr#598) */
+const took = new Set<string>()
 // the devices taken off Settings › Notifications' list (fork #96), until the page loads again
 const removedDevices = new Set<string>()
 // dmalis/shepherdr#59: a message sent while its chat's own agent waits on a card (a question, a permission) waits for
@@ -287,7 +289,14 @@ function action(a: Record<string, any>): unknown {
   }
   // ?case=asks: your reply answers #notes' ask, as the service reads it off the log
   if (a.type === 'send' && a.chat === NOTES_CHAT) { const p = state.asks.places.find((x) => x.id === NOTES_CHAT); if (p?.asks) { delete p.asks; push() } }
+  // a page asking what became of its send, by its id, as the service's send-state answers it (dmalis/shepherdr#598)
+  if (a.type === 'send-state') {
+    const h = held.get(a.cid)
+    if (h) return { ok: true, state: 'waiting', waitsFor: h.answer ? 'answer' : 'turn' }
+    return took.has(a.cid) ? { ok: true, state: 'went', at: Date.now() } : { ok: true, state: 'unknown' }
+  }
   if (a.type === 'send') {
+    took.add(a.cid)
     // as the service gives your message back from the log: its words, then each file under them, a moment later
     const paths: string[] = Array.isArray(a.attachments) ? a.attachments.filter(Boolean) : []
     // a reply to a task quotes it (its title; the page shows its state)

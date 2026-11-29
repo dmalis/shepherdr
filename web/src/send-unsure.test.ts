@@ -120,7 +120,7 @@ test('its answer lost after Shepherdr took it: one POST, the same id, Not yet co
   expect(mine[0]).toMatchObject({ state: 'unsure', text: 'deploy it' })
 })
 
-test('Not yet confirmed shows its words; its line has Remove, never Send again; Not delivered has Send again, a real button', async () => {
+test('Not yet confirmed: neutral, its words, Check again and Remove, never Send again; Not delivered: red, Send again, real buttons', async () => {
   const { renderToStaticMarkup } = await import('react-dom/server')
   const { SendState } = await import('../plugins/chat/client.tsx')
   const unsure = { cid: 'u1', chat: K, text: 'deploy it', files: [], at: 1, state: 'unsure', dispatch: 'maybe', error: 'No answer from Shepherdr.' } as Outgoing
@@ -128,7 +128,8 @@ test('Not yet confirmed shows its words; its line has Remove, never Send again; 
   const html = renderToStaticMarkup(SendState({ cid: 'u1', ...s }))
   expect(html).toContain('Not yet confirmed · No answer from Shepherdr.')
   expect(html).not.toContain('Send again')
-  expect(html).toContain('<button type="button" class="lk" aria-describedby="sst-u1">Remove</button>')
+  expect(html).toContain('<span id="sst-u1" class="c-mute">Not yet confirmed · No answer from Shepherdr.</span>')
+  expect(html).toContain('<button type="button" class="lk" aria-describedby="sst-u1">Check again</button><button type="button" class="lk" aria-describedby="sst-u1">Remove</button>')
   expect(partsOf(unsure).map((m) => m.text)).toEqual(['deploy it'])
   const failed = renderToStaticMarkup(SendState({ cid: 'f1', failed: 'The file is gone.' }))
   expect(failed).toContain('<span id="sst-f1" class="c-red">Not delivered · The file is gone.</span>')

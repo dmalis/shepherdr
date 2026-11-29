@@ -262,7 +262,7 @@ export function expire(out: Outgoing[], now: number, working: (chat: string) => 
     }
     // the log moved past it a while ago and never showed it: not yet confirmed, its words kept (dmalis/shepherdr#598:
     // the log moving on is no proof it went in)
-    if (o.pastAt && o.state === 'sent' && now - o.pastAt > KEEP_PAST) return fail("It didn't show up in the chat.")
+    if (o.pastAt && o.state === 'sent' && now - o.pastAt > KEEP_PAST) return fail("The chat doesn't show it as sent.")
     if (o.state === 'sending' && now - o.at > KEEP_SENDING) return fail(o.dispatch === 'none' ? "Couldn't reach Shepherdr." : 'No answer from Shepherdr.')
     if (o.state === 'sent' && !o.waiting && now - (o.wentAt ?? o.at) > KEEP_BUSY) return fail("It didn't show up in the chat.")
     if (o.state === 'sent' && !o.waiting && working(o.chat)) {

@@ -91,7 +91,7 @@ test('came back changed (two in one), the log moved past it: a minute later it i
   expect(settle([past], moved, 51_000)).toEqual([past])
   expect(expire([past], 50_000 + KEEP_PAST - 1)).toEqual([past])
   // dmalis/shepherdr#598: the log moving on is no proof it went in: its words stay, under its id, for you to settle
-  expect(expire([past], 50_000 + KEEP_PAST + 1)).toMatchObject([{ cid: o.cid, state: 'unsure', error: "It didn't show up in the chat.", pastAt: undefined }])
+  expect(expire([past], 50_000 + KEEP_PAST + 1)).toMatchObject([{ cid: o.cid, state: 'unsure', error: "The chat doesn't show it as sent.", pastAt: undefined }])
   // dmalis/shepherdr#598: one not yet confirmed stays: the log moving on is no proof of what became of it
   const out = [{ ...o, state: 'unsure' as const, error: "It didn't show up in the chat." }]
   expect(settle(out, moved, 50_000)).toBe(out)

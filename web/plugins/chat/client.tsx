@@ -11,7 +11,7 @@ import { endComposition, isEcho, type Sent } from './echo.ts'
 import { outCid, partsOf, placeOutgoing, placesOf, keyOf, readNow, showsAs, type Outgoing } from '@client/outbox.ts'
 import { confirm, openMenu } from '@client/overlay.tsx'
 import { AgentLine, openPicker, pickFor, pickWords, reportedPick, type Pick } from '@client/picker.tsx'
-import { attach, detach, dropOut, retry, reupload, send, type Posted } from '@client/send.ts'
+import { attach, checkAgain, detach, dropOut, retry, reupload, send, type Posted } from '@client/send.ts'
 import { whenSafe } from '@client/draft.ts'
 import { calm } from '@client/motion.ts'
 import { ActBtn, ActError, Btn, cx, Empty, Failed, I, IB, Loading, useCardActs, useGrow } from '@client/ui.tsx'
@@ -322,7 +322,7 @@ function QuickBar({ msg, chat, mine, wrap, y, done, more, reply: onReply }: { ms
  *  failed), and what it printed under it; one that didn't go has Retry and Remove, as a message has */
 function CommandRow({ msg, state, failed, gap }: { msg: Message; state: CommandState; failed?: string; gap: boolean }) {
   const out = msg.command?.out ?? ''
-  const tone = state === 'failed' || state === 'unsent' ? 'c-red' : state === 'running' || state === 'sending' || state === 'unsure' ? 'c-ask' : 'c-mute'
+  const tone = state === 'failed' || state === 'unsent' ? 'c-red' : state === 'running' || state === 'sending' ? 'c-ask' : 'c-mute'
   const cid = msg.cid ?? outCid(msg)
   // how it went reaches screen readers through the app's one live region (live.ts), once per change: not sent is
   // said there by the outbox already (kernel.ts), so not again here
@@ -344,7 +344,7 @@ function CommandRow({ msg, state, failed, gap }: { msg: Message; state: CommandS
       {(state === 'unsent' || state === 'unsure') && cid && (
         <div className="cmdf">
           {failed && <span id={`sst-${cid}`} className={tone}>{failed}</span>}
-          {state === 'unsent' && <button type="button" className="lk" aria-describedby={failed ? `sst-${cid}` : undefined} onClick={() => retry(cid)}>Send again</button>}
+          {state === 'unsent' ? <button type="button" className="lk" aria-describedby={failed ? `sst-${cid}` : undefined} onClick={() => retry(cid)}>Send again</button> : <button type="button" className="lk" aria-describedby={failed ? `sst-${cid}` : undefined} onClick={() => void checkAgain(cid)}>Check again</button>}
           <button type="button" className="lk" aria-describedby={failed ? `sst-${cid}` : undefined} onClick={() => dropOut(cid)}>Remove</button>
         </div>
       )}
@@ -448,7 +448,8 @@ const Bubble = memo(function Bubble({ msg, chat, thread, gap, pending, mark, onR
 
 /** dmalis/shepherdr#598: under one of yours that didn't go through, after its words and files. Not delivered: Shepherdr
  *  was never asked to send it, so Send again sends the same message, by its id. Not yet confirmed: it may have reached
- *  the agent, so nothing sends it again; Remove takes it off this screen. Said once by the outbox (kernel.ts), so the
+ *  the agent, so nothing sends it again: Check again asks Shepherdr what it knows of it, by its id, and Remove takes it
+ *  off this screen. Not yet confirmed is a neutral state, never an error's red. Said once by the outbox (kernel.ts), so the
  *  line itself is no live region. */
 export function SendState({ cid, failed, unsure }: { cid: string; failed?: string; unsure?: string }) {
   const sure = failed !== undefined
@@ -456,8 +457,8 @@ export function SendState({ cid, failed, unsure }: { cid: string; failed?: strin
   // each line's buttons are described by its own words: a screen reader tells this Remove from the next one's
   return (
     <div className="ref sst" data-send={sure ? 'failed' : 'unsure'} data-cid={cid} style={{ justifySelf: 'end', marginTop: 0 }}>
-      <span id={`sst-${cid}`} className={sure ? 'c-red' : 'c-ask'}>{sure ? 'Not delivered' : 'Not yet confirmed'}{why ? ` · ${why}` : ''}</span>
-      {sure && <button type="button" className="lk" aria-describedby={`sst-${cid}`} onClick={() => retry(cid)}>Send again</button>}
+      <span id={`sst-${cid}`} className={sure ? 'c-red' : 'c-mute'}>{sure ? 'Not delivered' : 'Not yet confirmed'}{why ? ` · ${why}` : ''}</span>
+      {sure ? <button type="button" className="lk" aria-describedby={`sst-${cid}`} onClick={() => retry(cid)}>Send again</button> : <button type="button" className="lk" aria-describedby={`sst-${cid}`} onClick={() => void checkAgain(cid)}>Check again</button>}
       <button type="button" className="lk" aria-describedby={`sst-${cid}`} onClick={() => dropOut(cid)}>Remove</button>
     </div>
   )
