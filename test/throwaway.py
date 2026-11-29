@@ -17,6 +17,7 @@
 Python only, no home_guard: the command keeps your real HOME, as the service needs (docs/develop.md). harness.py
 imports it, under a test's throwaway HOME."""
 import argparse
+import json
 import os
 import pwd
 import re
@@ -233,8 +234,9 @@ class Service:
         self.root = short_dir("shep-svc-")
         d = lambda *p: os.path.join(self.root, *p)  # noqa: E731
         self.bin, self.data, self.store, self.settings = d("bin"), d("data"), d("store"), d("settings.json")
-        self.shep = d("shepherdr")
-        for p in (self.bin, self.data, self.store, self.shep):
+        # Shepherdr's folders, and Herdr's app home (the service's chat files: attachments, first messages, asks)
+        self.shep, self.app = d("shepherdr"), d("herdr-app")
+        for p in (self.bin, self.data, self.store, self.shep, self.app):
             os.makedirs(p)
         with open(self.settings, "w") as f:
             f.write("{}\n")
@@ -266,7 +268,7 @@ class Service:
              "SHEPHERDR_WEB": "off", "SHEPHERDR_DATA": self.data, "HERDR_TASK_STORE": self.store,
              "HERDR_TASK_SETTINGS": self.settings, "SHEPHERDR_NO_MIGRATE": "1", "SHEPHERDR_HOME": self.shep,
              "SHEPHERDR_HERDR_TASK": os.path.join(self.bin, "herdr-task"),
-             "SHEPHERDR_HERDR_ARTIFACT": os.path.join(self.bin, "herdr-artifact"),
+             "SHEPHERDR_HERDR_ARTIFACT": os.path.join(self.bin, "herdr-artifact"), "HERDR_APP_HOME": self.app,
              "XDG_RUNTIME_DIR": self.run_dir, "HERDR_TASK_THROWAWAY": "1", MARK: self.token}
         for k in ("XDG_STATE_HOME", "XDG_CONFIG_HOME"):
             if os.environ.get(k):
@@ -292,7 +294,30 @@ class Service:
     def __exit__(self, *exc):
         self.close()
 
+    def own_folders(self):
+        """None when its tree's service and helpers keep every folder under its root, else what doesn't. A checkout
+        older than dmalis/shepherdr#530 reads SHEPHERDR_HOME only with a LAYOUT file there and falls back to ~/.herdr:
+        its page would list and delete your real artifacts."""
+        probe = ("import { isMigrated } from './core/paths.js';"
+                 "console.log(isMigrated('', false, { SHEPHERDR_HOME: process.env.SHEPHERDR_HOME }))")
+        r = subprocess.run(["bun", "-e", probe], cwd=self.tree, env=self.env(), capture_output=True, text=True, timeout=60)
+        if r.stdout.strip() != "true":
+            return f"its service keeps your own folders ({(r.stdout + r.stderr).strip()[-200:]})"
+        a = subprocess.run([os.path.join(self.bin, "herdr-artifact"), "where"], cwd=self.root, env=self.env(),
+                           capture_output=True, text=True, timeout=60)
+        try:
+            store = json.loads(a.stdout)["store"]
+        except (ValueError, KeyError, TypeError):
+            return f"its herdr-artifact didn't say where ({(a.stdout + a.stderr).strip()[-200:]})"
+        if not store.startswith(self.shep + "/"):
+            return f"its herdr-artifact keeps artifacts in {store}"
+        return None
+
     def start(self, wait=60):
+        why = self.own_folders()
+        if why:
+            raise RuntimeError(f"{self.tree} isn't safe to run as a throwaway: {why}. Run this checkout instead "
+                               "(a before-shot swaps in the other build's web/dist).")
         r = self.hc("server", "start")
         if r.returncode != 0 or not socket_up(self.socket()):
             raise RuntimeError(f"the throwaway core {self.session} didn't start: {(r.stderr or r.stdout).strip()[-300:]}")

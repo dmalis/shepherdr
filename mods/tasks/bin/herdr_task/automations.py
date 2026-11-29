@@ -14,7 +14,7 @@ import threading
 import time
 
 from . import analytics
-from .base import core_socket, ENTRY, Fail, git, guard, hc_json, layout, now, plugin_off, STORE, WHERE
+from .base import core_listening, core_socket, ENTRY, Fail, git, guard, hc_json, layout, now, plugin_off, STORE, WHERE
 from .when import parse_at
 from .settings import bare, check_automatic_agent, set_task, settings_for, SET_KEYS, worker_argv, worktrees_on
 from .agents import agent_running, live_agents, starting, status_of, task_status
@@ -1148,8 +1148,9 @@ CORE_GONE_GRACE = 60   # s a core's socket may be away (a restart) before _track
 def cmd_track(args):
     """Background: records an agent's session while it runs. It ends once its task list or its herdr-core is gone
     (dmalis/shepherdr#530): it runs the hc it found when it started, never one found later on PATH (a test's fake hc,
-    once removed, fell through to the real one), and it doesn't ask a core whose socket went away, since any hc call
-    would start a new core."""
+    once removed, fell through to the real one), and it asks hc only while a core listens on its socket, since any hc
+    call would start a new core. A core that doesn't answer, or a lookup that fails (a restart mid-call), gets a grace
+    before the agent counts as ended; only a core's own answer ends it at once."""
     seen = None
     shell_since = None
     hc = shutil.which("hc")
@@ -1159,9 +1160,8 @@ def cmd_track(args):
         loc = locate(args.folder)
     except Fail:
         return None
-    sock = core_socket()
-    watch_sock = bool(sock) and os.path.exists(sock)
-    sock_gone = None
+    sock = core_socket()   # None: not known here (macOS without XDG_RUNTIME_DIR), so hc is asked as before
+    unanswered = None
 
     def ended(at):
         if not os.path.isdir(STORE):
@@ -1177,15 +1177,15 @@ def cmd_track(args):
             return None
         if not os.path.exists(hc):
             return ended(now())
-        if watch_sock and not os.path.exists(sock):
-            sock_gone = sock_gone or time.time()
-            if time.time() - sock_gone > CORE_GONE_GRACE:
-                return ended(int(sock_gone * 1000))
+        k = hc_json("get", args.address, hc=hc) if sock is None or core_listening(sock) else None
+        if k is None:
+            unanswered = unanswered or time.time()
+            if time.time() - unanswered > CORE_GONE_GRACE:
+                return ended(int(unanswered * 1000))
             time.sleep(5)
             continue
-        sock_gone = None
-        k = hc_json("get", args.address, hc=hc)
-        if not k or k.get("state") != "live":
+        unanswered = None
+        if k.get("state") != "live":
             return ended(now())
         if not agent_running(k):
             shell_since = shell_since or time.time()

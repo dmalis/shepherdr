@@ -549,8 +549,11 @@ class OwnRoot(Home):
                              cwd=self.home, capture_output=True, text=True)
         out["herdr-artifact"] = json.loads(art.stdout)["store"]
         if BUN:
-            js = subprocess.run([BUN, "-e", "import * as P from './core/paths.js'; const env = {SHEPHERDR_HOME: process.argv[1]}; "
-                                 "const p = P.pathsFrom(process.argv[2], P.roots(process.argv[2], env), P.isMigrated('', false, env)); "
+            # as service/paths.ts where() reads it
+            js = subprocess.run([BUN, "-e", "import * as P from './core/paths.js'; import { readFileSync } from 'node:fs'; "
+                                 "const env = {SHEPHERDR_HOME: process.argv[1]}; const r = P.roots(process.argv[2], env); "
+                                 "let t = ''; try { t = readFileSync(r.data + '/LAYOUT', 'utf8'); } catch {} "
+                                 "const p = P.pathsFrom(process.argv[2], r, P.isMigrated(t, false, env)); "
                                  "delete p.roots; delete p.migrated; delete p.templates; console.log(JSON.stringify(p))",
                                  self.one, self.home], cwd=ROOT, capture_output=True, text=True)
             out.update({f"js {k}": v for k, v in json.loads(js.stdout).items()})
@@ -575,6 +578,28 @@ class OwnRoot(Home):
     def test_a_rollback_still_means_the_old_paths(self):
         write(os.path.join(self.home, ".herdr", L.ROLLBACK), "")
         self.assertEqual(self.w().path("artifacts"), os.path.join(self.home, ".herdr", "artifacts"))
+
+    def test_an_install_whose_move_was_refused_keeps_finding_its_data(self):
+        """A real install on SHEPHERDR_HOME whose first move is refused (a network disk) keeps reading ~/.herdr, where
+        its data still is, in every reader, until a move finishes there."""
+        with mock.patch.object(L, "shared_disk", return_value="a network disk"):
+            self.assertEqual(L.migrate(home=self.home, env=self.env, mac=False)["state"], "refused")
+        with open(os.path.join(self.one, "data", "LAYOUT")) as f:
+            self.assertEqual(f.read(), "1\n")
+        roots = {"sh SHEP_CONFIG", "sh SHEP_DATA", "sh SHEP_STATE"}
+        paths = {k: v for k, v in self.every_path().items() if k not in roots}
+        self.assertGreaterEqual(len(paths), 3 * len(L.KINDS) + 3, sorted(paths))
+        for name, p in paths.items():
+            self.assertTrue(p.startswith(os.path.join(self.home, ".herdr") + "/"), f"{name} isn't on the old path: {p}")
+        self.assertEqual(L.migrate(home=self.home, env=self.env, mac=False, force=True)["state"], "migrated")
+        self.assert_own(self.every_path())
+
+    def test_a_finished_move_is_never_marked_back(self):
+        os.makedirs(os.path.join(self.one, "data"))
+        write(os.path.join(self.one, "data", "LAYOUT"), "2\n")
+        L.hold_old(self.w())
+        with open(os.path.join(self.one, "data", "LAYOUT")) as f:
+            self.assertEqual(f.read(), "2\n")
 
 
 class Healing(Home):

@@ -6,7 +6,9 @@ import json
 import os
 import pwd
 import re
+import socket
 import subprocess
+import sys
 import time
 import zipfile
 
@@ -193,8 +195,8 @@ def pinned_socket(path=None):
 
 def core_socket():
     """The socket hc reaches for this session, when it can be told without asking hc (any hc call starts a core that
-    isn't running): HC_SOCKET, the one the config pins, else <XDG_RUNTIME_DIR>/herdr-core/<HC_SESSION>.sock. None when
-    it can't be told here (no XDG_RUNTIME_DIR: macOS)."""
+    isn't running): HC_SOCKET, the one the config pins, else <XDG_RUNTIME_DIR, or Linux's /run/user/<uid>>/herdr-core/
+    <HC_SESSION>.sock. None when it can't be told here (macOS without XDG_RUNTIME_DIR)."""
     env = os.environ
     if env.get("HC_SOCKET"):
         return env["HC_SOCKET"]
@@ -202,9 +204,25 @@ def core_socket():
     if pin:
         return pin
     run_dir = env.get("XDG_RUNTIME_DIR") or ""
+    if not run_dir.startswith("/") and sys.platform.startswith("linux") and os.path.isdir(f"/run/user/{os.getuid()}"):
+        run_dir = f"/run/user/{os.getuid()}"
     if run_dir.startswith("/"):
         return os.path.join(run_dir, "herdr-core", f"{env.get('HC_SESSION') or 'default'}.sock")
     return None
+
+
+def core_listening(sock):
+    """Whether a core answers on this socket, asked without hc (which would start one): False when the socket is gone,
+    or is a leftover file no one listens on."""
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.settimeout(2)
+    try:
+        s.connect(sock)
+        return True
+    except OSError:
+        return False
+    finally:
+        s.close()
 
 
 def session_socket(name):

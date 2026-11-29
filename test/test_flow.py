@@ -1011,7 +1011,10 @@ class FlowCheck(unittest.TestCase):
             finally:
                 if f:
                     cls.logs[name] = f.service_log()
-                    f.close()
+                    try:
+                        f.close()
+                    except BaseException as e:  # noqa: BLE001: a clean-up that failed fails the check too (#530)
+                        errors.setdefault(name, e)
         runs = [("branch", ROOT), ("main", main)]
         if not REAL_CORE:
             # the failure it protects: this tree with a worker that no longer reports to its Assistant

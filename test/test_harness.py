@@ -357,7 +357,8 @@ class ServiceFolders(unittest.TestCase):
         s = harness.Service()
         self.addCleanup(s.close)
         e = s.env()
-        for k in ("SHEPHERDR_HOME", "SHEPHERDR_DATA", "HERDR_TASK_STORE", "HERDR_TASK_SETTINGS", "XDG_RUNTIME_DIR"):
+        for k in ("SHEPHERDR_HOME", "SHEPHERDR_DATA", "HERDR_TASK_STORE", "HERDR_TASK_SETTINGS", "XDG_RUNTIME_DIR",
+                  "HERDR_APP_HOME"):
             self.assertTrue(e[k].startswith(s.root) or e[k].startswith(s.run_dir), (k, e[k]))
         self.assertEqual(e["SHEPHERDR_HERDR_TASK"], os.path.join(s.bin, "herdr-task"))
         self.assertEqual(e["SHEPHERDR_HERDR_ARTIFACT"], os.path.join(s.bin, "herdr-artifact"))
@@ -367,6 +368,26 @@ class ServiceFolders(unittest.TestCase):
         self.assertNotIn(s.session, harness.LIVE_SESSIONS)
         with open(os.path.join(s.bin, "herdr-artifact")) as f:
             self.assertIn(os.path.join(harness.ROOT, "mods", "artifacts", "bin", "herdr-artifact"), f.read())
+
+    @unittest.skipUnless(shutil.which("bun"), "needs bun")
+    def test_an_older_checkout_is_refused(self):
+        """A tree whose service reads SHEPHERDR_HOME only with a LAYOUT file (before #530) would list and delete the
+        person's artifacts from its page: refused before anything starts, and nothing left."""
+        tree = tempfile.mkdtemp(prefix="shep-old-tree-")
+        self.addCleanup(shutil.rmtree, tree, True)
+        os.makedirs(os.path.join(tree, "core"))
+        with open(os.path.join(tree, "core", "paths.js"), "w") as f:
+            f.write("export const isMigrated = (t, r = false) => !r && Number(String(t ?? '').trim()) >= 2;\n")
+        os.makedirs(os.path.join(tree, "mods", "artifacts", "bin"))
+        shutil.copy(os.path.join(harness.ROOT, "mods", "artifacts", "bin", "herdr-artifact"),
+                    os.path.join(tree, "mods", "artifacts", "bin", "herdr-artifact"))
+        s = harness.Service(tree=tree)
+        self.addCleanup(s.close)
+        with self.assertRaisesRegex(RuntimeError, "isn't safe to run as a throwaway: its service keeps your own folders"):
+            with s:
+                pass
+        self.assertFalse(os.path.exists(s.root) or os.path.exists(s.run_dir), "its folders are removed")
+        self.assertFalse(os.path.exists(s.socket()), "no core started")
 
     def test_its_artifacts_are_its_own(self):
         """Its herdr-artifact's store is under its root, never the person's (~/.herdr's old folder or the new one)."""
