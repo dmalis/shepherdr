@@ -591,17 +591,17 @@ class OneWaitEverywhere(unittest.TestCase):
     Code moved to the background. Its words come from one place, wait_words.py; templates.py keeps older words only as
     the text its migrations look for in people's templates.
 
-    The rule takes no reading of sentences: every hc wait command in the templates and in the strings herdr-task
-    builds carries `--timeout <WAIT_S>`, or is one of ALLOWED below, each with its reason; every wait length written
-    there is WAIT_S."""
+    The rule takes no reading of sentences: the hc wait commands in the templates and in the strings herdr-task builds
+    are exactly ALLOWED below, each once and with its reason, and none of them is a wait on a reviewer or helper (that
+    wait is wait-for, with or without a --timeout on hc wait); every wait length written there is WAIT_S."""
 
     HERE = J("mods", "tasks", "bin", "herdr_task")
     # an hc wait command (the guard's `$me` is hc): up to its closing backtick or quote, a bracket or the line's end
     HC_WAIT = re.compile(r"(?:\bhc|\$me) wait\b[^`'\"\n)]*")
     # a wait length: a wait-for or hc wait command's --timeout
     LENGTH = re.compile(r"(?:wait-for|\bhc wait|\$me wait)\b[^`'\"\n)]*?--timeout[ =](\d+)")
-    # The hc waits that carry no --timeout: (where, the command as HC_WAIT reads it) -> why it is no wait on a reviewer
-    # or helper. Kept short: an entry no longer found fails test_every_allowed_wait_is_still_there.
+    # Every hc wait there is: (where, the command as HC_WAIT reads it) -> why it is no wait on a reviewer or helper.
+    # Each once: a second one in the same place fails, as does a new one anywhere or an entry no longer found.
     ALLOWED = {
         ("templates/assistant.md", "hc wait --children any"):
             "the Assistant waiting for the person or its workers between messages",
@@ -662,18 +662,19 @@ class OneWaitEverywhere(unittest.TestCase):
         yield "templates.WORKER_MD", templates.WORKER_MD
         yield "templates.REVIEWER_MD", templates.REVIEWER_MD
 
-    def test_every_hc_wait_carries_the_one_timeout(self):
-        bad = []
-        for where, text in self.texts():
-            for m in self.HC_WAIT.finditer(text):
-                cmd = m.group(0).strip()
-                if (where, cmd) not in self.ALLOWED and f"--timeout {self.ww.WAIT_S}" not in cmd:
-                    bad.append(f"{where}: {cmd}")
-        self.assertEqual(bad, [])
+    def unallowed(self, texts):
+        """The hc waits in texts beyond ALLOWED (a new one, or one more of an allowed one), and the ALLOWED ones not
+        found: both empty when the rule holds."""
+        import collections
+        seen = collections.Counter((where, m.group(0).strip()) for where, text in texts
+                                   for m in self.HC_WAIT.finditer(text))
+        allowed = collections.Counter(list(self.ALLOWED))   # each once
+        return sorted(f"{w}: {c}" for w, c in (seen - allowed).elements()), sorted((allowed - seen).elements())
 
-    def test_every_allowed_wait_is_still_there(self):
-        seen = {(where, m.group(0).strip()) for where, text in self.texts() for m in self.HC_WAIT.finditer(text)}
-        self.assertEqual(set(self.ALLOWED) - seen, set())
+    def test_every_hc_wait_is_allowed(self):
+        extra, gone = self.unallowed(self.texts())
+        self.assertEqual(extra, [])
+        self.assertEqual(gone, [])
 
     def test_every_wait_length_is_wait_s(self):
         bad = [f"{where}: --timeout {n}" for where, text in self.texts() for n in self.LENGTH.findall(text)
@@ -695,14 +696,18 @@ class OneWaitEverywhere(unittest.TestCase):
         self.assertEqual(old, [])
 
     def test_the_rule_sees_a_wrong_wait(self):
-        # a new wait on a reviewer without the one timeout, or with another length, fails
+        # a wait on a reviewer added to a template or to herdr-task's words fails, whatever its timeout, and so does
+        # an allowed command said once more (review rounds 2 and 3)
         for text in ("Wait for your reviewer with `hc wait t5` on the machine where it started.",
                      "Wait for your reviewer:\n```sh\nhc wait t5\n```", "Then `hc wait --timeout 600 sd-1-review`.",
-                     "Wait with 'hc wait t5' also on remote machines.", "Wait (`$me wait $sub`)."):
-            with self.subTest(text):
-                self.assertTrue(any(("x", m.group(0).strip()) not in self.ALLOWED
-                                    and f"--timeout {self.ww.WAIT_S}" not in m.group(0)
-                                    for m in self.HC_WAIT.finditer(text)), text)
+                     "Wait with 'hc wait t5' also on remote machines.", "Wait (`$me wait $sub`).",
+                     "Wait for your reviewer with hc wait --timeout 90 t5.",
+                     "Wait for your reviewer with `hc wait <t>`."):
+            for where in ("templates/assistant.md", "herdr_task/catch_up.py"):   # ALLOWED has an `hc wait` in both
+                with self.subTest(text, where=where):
+                    extra, gone = self.unallowed(list(self.texts()) + [(where, text)])
+                    self.assertTrue(extra, text)
+                    self.assertEqual(gone, [])
         self.assertEqual(self.LENGTH.findall("`herdr-task wait-for t5 --timeout 600`"), ["600"])
 
     def test_every_live_wait_is_the_one_wait(self):

@@ -3815,7 +3815,7 @@ class ReviewAsAHelperAgent(unittest.TestCase):
             for body, want in ((old_shipped, w562), (templates.WORKER_MD_BEFORE_WAITFOR, templates.WORKER_MD),
                                (w562.replace(templates.FOREGROUND_RULE, templates.WAIT_RULE), w562),  # #562: 600 s
                                (templates.WORKER_MD_BEFORE_FOREGROUND, templates.WORKER_MD),
-                               (templates.WORKER_MD_BEFORE_ONE, templates.WORKER_MD),   # #584: the #562 built-in
+                               (templates.WORKER_MD_BEFORE_ONE, templates.WORKER_MD_BEFORE_ONE),   # #584: no start-time rewrite
                                (w562, w562),   # #584: a #562 template is left as it is
                                (worker, worker),   # today's shipped one, as the installer copies it
                                ("My own words.\n" + old_shipped, "My own words.\n" + w562)):
