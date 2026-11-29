@@ -343,7 +343,6 @@ def pr_open(s, task, repo, summary=None):
     by hand or by its agent for the branch: SHEP-13's "already exists"). Its description follows
     each ready (#1004) when Herdr wrote it."""
     br = task["branch"]
-    issue_link.pending(task, repo)  # dmalis/shepherdr#298: its Part of #n lines count as missing until GitHub shows them
     pr_push(s, task, repo)
     pr = task.get("pr") or {}
     if pr.get("number"):
@@ -359,7 +358,7 @@ def pr_open(s, task, repo, summary=None):
             pr_describe(s, task, summary)
             if summary:
                 pr_note(task, pr.get("repo") or repo, summary)
-            issue_link.try_ensure(task, repo, gh)  # dmalis/shepherdr#298: its Part of #n lines, the ones it lacks
+            issue_link.ensure(task, repo, gh)  # dmalis/shepherdr#298: its Part of #n lines, read back (else ready fails)
             return pr
         if ok and pr.get("taken"):
             # --pr (#1155): the pull request it took is closed: said, never a new one of its own instead.
@@ -373,7 +372,7 @@ def pr_open(s, task, repo, summary=None):
         pr_describe(s, task, summary)
         if summary:
             pr_note(task, repo, summary)
-        issue_link.try_ensure(task, repo, gh)  # dmalis/shepherdr#298
+        issue_link.ensure(task, repo, gh)  # dmalis/shepherdr#298
         return task["pr"]
     # SHEP-59: never a second pull request for a branch that already had one merged (one at its tip
     # is done before this: already_merged()); commits made since go on a new branch.
@@ -393,7 +392,7 @@ def pr_open(s, task, repo, summary=None):
         raise Fail(f"Couldn't open a pull request: {err}")
     url = out.split()[-1]
     task["pr"] = {"number": int(url.rstrip("/").split("/")[-1]), "url": url, "repo": repo}
-    issue_link.opened(task)  # its description has them: pr_body() wrote them
+    issue_link.ensure(task, repo, gh)  # dmalis/shepherdr#298: pr_body() wrote them; read back from GitHub
     if summary and summary.strip():
         task["pr_note"] = {"number": task["pr"]["number"], "said": summary.strip()}  # its body says it already
     return task["pr"]

@@ -1584,6 +1584,15 @@ def back_to_work(s, t, why, said=WORKING_AGAIN, auto=False):
 READY_BUT = "is ready, but:"  # finalize() couldn't push or open its pull request
 
 
+def link_failed(s, t):
+    """dmalis/shepherdr#298: ready couldn't make GitHub show its Part of #n lines (issue_link.Unlinked): never Ready, and
+    nothing of Herdr's merges or queues it (an Accept's or a push's queue entry isn't carried on); its agent runs ready
+    again. Its push, pull request and issues are kept (Unlinked saves the list), so the merge guard knows them."""
+    back_to_work(s, t, "its pull request doesn't name its issue on GitHub yet", "Fixing: its issue link")
+    for k in ("auto_merge", "merge_queued", "dequeued"):
+        t.pop(k, None)
+
+
 def finalize(s, t):
     """Ready: on GitHub its pull request opens; then the merge policy in Settings decides who
     merges: auto (now), checks (once its checks pass) or ask (the person). Returns what to say."""
@@ -1600,8 +1609,15 @@ def finalize(s, t):
             # dmalis/shepherdr#260: nothing pushed, and never Ready for it (cmd_ready refuses it first, as a rule); #548: a
             # pull request handed in without review that doesn't say so yet is never Ready (nor Accepted) either
             raise
+        except issue_link.Unlinked:
+            link_failed(s, t)
+            raise
         except Fail as e:
             failed = str(e)
+            if ghbudget.limited(failed) and (t.get("pr") or {}).get("number") and issue_link.issues_of(t, repo):
+                # dmalis/shepherdr#298: never Ready on the limit's word while its issue lines aren't known to be on GitHub
+                link_failed(s, t)
+                raise issue_link.unlinked(t, repo, failed)
             if ghbudget.limited(failed) and (t.get("pr") or {}).get("number"):
                 # dmalis/shepherdr#201: pushed, its pull request already open, only GitHub's request limit kept Herdr from
                 # looking: Ready as usual, and the tick reads it and merges it once the limit resets
@@ -1646,8 +1662,7 @@ def finalize(s, t):
         from .checkwait import fresh  # dmalis/shepherdr#42: the checks of the commit before aren't this hand-in's
         fresh(pr)
         msg = (f"{s.name(t)} is ready: pull request #{pr['number']}, {pr['url']}. It shows Working until its checks "
-               "pass and GitHub says it can merge; a failing check or a conflict comes back to you to fix.") \
-            + issue_link.ready_words(t)  # dmalis/shepherdr#298 round 4: a line GitHub doesn't show yet
+               "pass and GitHub says it can merge; a failing check or a conflict comes back to you to fix.")
     # dmalis/shepherdr#215: Proof on and none found: a merge on its own waits for the person, never before its proof
     merge = merge_policy(s, t)
     policy = proof_hold.policy(s, t, merge)
@@ -2281,7 +2296,8 @@ def merge_waits(err):
     from .triage_fix import ASKS, PAUSED
     from .review_risk import HELD  # dmalis/shepherdr#266: parked for the person's Accept, never its agent's to fix
     return err in (IN_QUEUE, CHECKS_RUNNING, WAITS_APPROVAL, GITHUB_CATCHING_UP, PAUSED, ASKS, HELD) or str(err).startswith("Couldn't reach") \
-        or ghbudget.limited(err)  # dmalis/shepherdr#201: GitHub's request limit: it merges once it resets
+        or ghbudget.limited(err) \
+        or issue_link.waits(err)  # dmalis/shepherdr#201: GitHub's request limit; #298: its issue lines (it merges once there)
 
 
 def note_merge_failed(t, why):
@@ -2630,7 +2646,7 @@ def cmd_accept(args):
                 # Accepted: it merges by itself once they pass, or once it's approved (Merging).
                 t["auto_merge"], how, error = "checks", "approval" if error == WAITS_APPROVAL else "checks", None
             elif issue_link.waits(error):
-                # dmalis/shepherdr#298: accepted; the tick adds the issue link GitHub refused just now, then merges it
+                # dmalis/shepherdr#298: accepted; it merges once GitHub shows its issue lines (its agent's ready adds them)
                 t["auto_merge"], how, error = "checks", "link", None
             elif error == triage_fix.PAUSED:
                 # dmalis/shepherdr#235: accepted while Triage is paused: it merges on Resume if its checks still pass
@@ -2671,8 +2687,8 @@ def cmd_accept(args):
             "checks": f"{s.name(t)} accepted: it merges once its checks pass.",
             "paused": f"{s.name(t)} accepted: Triage is paused for this repo, so it merges once Triage resumes and its checks pass.",
             "approval": f"{s.name(t)} accepted: it merges once it's approved.",
-            "link": f"{s.name(t)} accepted: it merges once its issue link is on its pull request (GitHub refused the edit "
-                    "just now; Herdr tries again).",
+            "link": f"{s.name(t)} accepted: it merges once its pull request names its issue on GitHub (Part of #n; "
+                    "its agent's ready adds it).",
             "limit": f"{s.name(t)} accepted: {(t.get('pr') or {}).get('wait')}, by itself.",
             "queue": f"{s.name(t)} accepted: pull request #{(t.get('pr') or {}).get('number')} is in GitHub's merge queue; done once GitHub merges it.",
             "agent": f"{s.name(t)} accepted: merge asked of {sent}" + (" (a new agent)" if started else "")}[how]

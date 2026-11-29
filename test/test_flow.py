@@ -450,7 +450,7 @@ class Flow(harness.Throwaway):
                 else:
                     open(os.path.join(self.hcdir, "queue-dropped"), "w").close()
                     os.remove(os.path.join(self.hcdir, "queue"))
-                    self.later(lambda t: t.update(merge_queued=t["merge_queued"] - 5 * 60000))
+                    self.later(lambda t: t.get("merge_queued") and t.update(merge_queued=t["merge_queued"] - 5 * 60000))
                 r = {"code": 0, "out": "", "err": ""}
             elif step in ("queue-merges", "queue-merges-again", "queue-by-hand"):
                 # A4 round 2: GitHub's merge queue merges what is still in it, with no call from Herdr; round 3: someone
@@ -1157,46 +1157,47 @@ CASES.update({
     "issue-tick": (REVIEWED + ("ready", "checks"), {"merge": "checks"}, "issue"),
     "issue-accept": (REVIEWED + ("ready", "checks", "accept"), None, "issue"),
     "issue-required": (REVIEWED + ("ready-refused", "ready-issue", "checks", "accept"), {"issue_required": True}),
-    # its pull request opened naming none; ready --issue 7 can't edit its description (GitHub down): Accept waits, and
-    # once GitHub takes edits again the tick adds the link and merges (review finding: it merged unlinked)
-    "issue-edit-fails": (REVIEWED + ("ready", "edit-down", "ready-issue", "accept", "edit-up", "checks"), None),
-    # final check: GitHub's request limit on ready's first read of its open pull request, then the reset: never merged
-    # before its link is on it; and an agent's own --pr-body naming #7 whose edit GitHub refused
+    # The issue link's failures (review findings, final check, rounds 2-4), on the Assistant's simpler rule: ready adds the
+    # lines and reads them back, or fails (the task stays Working, nothing of Herdr's queued); Herdr's own merges read
+    # them first. Each ends unmerged.
+    # its pull request opened naming none; ready --issue 7 can't edit its description (GitHub down): ready fails, Accept is
+    # refused, the tick merges nothing; ready again once GitHub takes edits adds it (it waits for the person's Accept)
+    "issue-edit-fails": (REVIEWED + ("ready", "edit-down", "ready-issue", "accept", "edit-up", "checks", "ready-issue-again"), None),
+    # final check: GitHub's request limit on ready's first read of its open pull request; and an agent's own --pr-body
+    # naming #7 whose edit GitHub refused: ready fails, nothing merges it unlinked
     "issue-limited": (REVIEWED + ("ready", "limit-down", "ready-issue", "limit-up", "checks"), {"merge": "checks"}),
     "issue-body-fails": (REVIEWED + ("ready", "edit-down", "ready-body-link", "accept", "edit-up", "checks"), None),
-    # the merge queue: queued at ready; ready --issue 7 under a request limit leaves its link unconfirmed; the queue drops it
-    # (a timeout), GitHub refuses the edit, and the tick holds it out of the queue; once GitHub takes the edit, it merges
-    "issue-queue": (REVIEWED + ("queue-on", "ready", "limit-down", "ready-issue", "limit-up", "edit-down", "queue-drop", "checks", "look-task",
-                                "edit-up", "tick-again"), {"merge": "auto"}),
-    # round 2: queued at ready, ready --issue 7 at the same commit can't edit: it leaves the queue, so GitHub's queue merges
-    # nothing unlinked; once the edit goes, ready queues it again and the queue merges it with its link
-    "issue-queued-edit": (REVIEWED + ("queue-on", "ready", "edit-down", "ready-issue", "queue-merges", "look-task", "edit-up",
-                                      "ready-issue-again", "queue-merges-again"), {"merge": "auto"}),
-    # round 2: #7 pending (GitHub refused the edit), then the repo requires an issue and ready --issue "" is refused: Accept
-    # still waits for #7, and the tick adds it and merges
+    # the merge queue: queued at ready; ready --issue 7 under a request limit fails; the queue drops it (a timeout): the
+    # tick queues nothing again for a task its failed ready left Working
+    "issue-queue": (REVIEWED + ("queue-on", "ready", "limit-down", "ready-issue", "limit-up", "edit-down", "queue-drop", "checks",
+                                "edit-up", "tick-again", "look-task"), {"merge": "auto"}),
+    # round 2: queued at ready, ready --issue 7 at the same commit can't edit: ready takes it out of GitHub's queue, which
+    # merges nothing; nothing puts it back
+    "issue-queued-edit": (REVIEWED + ("queue-on", "ready", "edit-down", "ready-issue", "queue-merges", "edit-up", "tick-again",
+                                      "look-task"), {"merge": "auto"}),
+    # round 2: ready --issue 7 failed, then the repo requires an issue and ready --issue "" is refused: #7 is kept, so the
+    # next ready (no --issue) adds it
     "issue-unlink-refused": (REVIEWED + ("ready", "edit-down", "ready-issue", "require-on", "ready-unlink", "accept", "edit-up",
-                                         "checks"), None),
-    # round 3: queued on GitHub by hand (Herdr not told) after ready --issue 7 couldn't edit: the tick takes it out, so the
-    # queue merges nothing unlinked; once the edit goes, the tick adds the link and merges (the merge asked for kept)
-    "issue-queued-by-hand": (REVIEWED + ("ready", "edit-down", "ready-issue", "queue-by-hand", "tick-again", "queue-merges",
-                                         "look-task", "edit-up", "tick-again-2"), None),
-    # round 3: Accept queued it (Ask), then ready --issue 7 couldn't edit and took it out of the queue: once the edit goes,
-    # the tick adds the link, the failed ready's attention goes, and the guard queues it again; the queue merges it
+                                         "checks", "ready-again"), None),
+    # round 3: queued on GitHub by hand (Herdr not told) after ready --issue 7 failed: Herdr's tick and Accept never merge
+    # or queue it (a merge made outside Herdr is outside it, as for any Working task)
+    "issue-queued-by-hand": (REVIEWED + ("ready", "edit-down", "ready-issue", "queue-by-hand", "accept", "tick-again", "edit-up",
+                                         "tick-again-2", "look-task"), None),
+    # round 3: Accept queued it (Ask), then ready --issue 7 couldn't edit: out of the queue, Accept's merge not carried on
     "issue-accepted-queue": (REVIEWED + ("ready", "queue-on", "accept", "edit-down", "ready-issue", "queue-merges", "edit-up",
                                          "tick-again", "queue-merges-again"), None),
-    # round 4: #7 pending, its agent pushes a new commit itself and queues it on GitHub: the tick (before its wait for that
-    # head) takes it out, so the queue merges nothing unlinked; the link goes on, and nothing merges without an Accept
+    # round 4: ready --issue 7 failed, then its agent pushes a new commit itself and queues it: as above, Herdr never merges it
     "issue-pushed-by-hand": (REVIEWED + ("ready", "edit-down", "ready-issue", "push-by-hand", "queue-by-hand", "tick-again",
-                                         "queue-merges", "edit-up", "tick-again-2"), None),
+                                         "edit-up", "tick-again-2", "look-task"), None),
     # round 4: Accept queued it, a reviewed new commit, then ready --issue 7 pushes it (out of the queue) while edits fail:
-    # ready's merge policy still brings it back; once the edit goes, the tick links it and queues it; the queue merges it
+    # no dequeue record carried on, nothing queues it again
     "issue-accepted-new-head": (REVIEWED + ("ready", "queue-on", "accept", "commit-reviewed", "edit-down", "ready-issue",
                                             "queue-merges", "edit-up", "tick-again", "queue-merges-again"), None),
     # round 4: its reviewer said risky; its agent opened and queued the pull request itself, and ready --issue 7's edit
-    # failed: once the edit goes, the link is on and nothing merges (the risk waits for the person's Accept)
+    # failed: out of the queue, never made a merge of Herdr's; ready again once edits work keeps the risk hold
     "issue-risky-by-hand": (("add", "start", "round", "review-start", "review-risky", "pr-by-hand", "queue-by-hand",
-                             "edit-down", "ready-issue", "queue-merges", "edit-up", "tick-again", "queue-merges-again"),
-                            {"review_records": True, "review_rounds": 1, "merge": "auto"}),
+                             "edit-down", "ready-issue", "queue-merges", "edit-up", "tick-again", "ready-issue-again",
+                             "queue-merges-again"), {"review_records": True, "review_rounds": 1, "merge": "auto"}),
     "old-delete": (REVIEWED + ("rm",), None),
     "delete": (REVIEWED + ("rm",), None),
 })
@@ -1740,161 +1741,140 @@ class FlowCheck(unittest.TestCase):
         e = self.ran("issue-required", "accept")
         self.assertEqual((e["merged"], self.state("issue-required", "accept")), (True, "done"))
 
-    @unittest.skipIf(REAL_CORE, "the A4 cases run on the fakes only")
-    def test_a_link_it_couldn_t_add_holds_every_merge_until_it_is_there(self):
-        """Review finding (A4): ready --issue couldn't edit the open pull request's description (GitHub refused it just
-        then), said so, and Accept merged it unlinked. Now the merge guard tries the link again on every merge (ready's,
-        the tick's, Accept's, the queue's) and waits while it can't be added; once GitHub takes it, the tick merges."""
-        e = self.ran("issue-edit-fails", "ready-issue")  # round 4: ready goes through, the line owed
-        self.assertIn("GitHub doesn't show Part of #7 on its pull request yet", e["out"])
-        e = self.ran("issue-edit-fails", "accept")
-        self.assertIn("accepted: it merges once its issue link is on its pull request", e["out"])
-        self.assertEqual([(p["number"], p["state"]) for p in e["github"]], [(1, "OPEN")], e["out"] + e["err"])
-        self.assertFalse(e["merged"])
-        self.assertNotIn("Part of", e["github"][0]["body"])
-        e = self.ran("issue-edit-fails", "checks")
-        self.assertIn("Part of #7\n", e["github"][0]["body"], json.dumps(
-            [(x["step"], x["out"], x["err"], (next((t for t in x["tasks"] if t.get("name") == TITLE), {}).get("sub")))
-             for x in self.runs["issue-edit-fails"]][-6:], indent=1))
-        self.assertEqual((e["merged"], self.state("issue-edit-fails", "checks")), (True, "done"))
-
     def steps_of(self, run):
         return json.dumps([(x["step"], x["code"], x["out"], x["err"], [p["body"] for p in x["github"]], x["merged"])
                            for x in self.runs[run]][-6:], indent=1)
 
+    def unlinked(self, run, step="ready-issue"):
+        """Ready couldn't make GitHub show Part of #7: it failed, plainly, and the task stays Working."""
+        e = self.ran(run, step, 1)
+        self.assertIn("Couldn't add Part of #7 to pull request #1's description", e["err"], self.steps_of(run))
+        self.assertIn("so it isn't Ready: nothing of Herdr's merges or queues it. Run ready again", e["err"])
+        self.assertEqual(self.state(run, step), "working")
+        return e
+
+    def open_unlinked(self, e, run):
+        self.assertEqual([(p["number"], p["state"]) for p in e["github"]], [(1, "OPEN")], self.steps_of(run))
+        self.assertFalse(e["merged"], self.steps_of(run))
+        self.assertNotIn("Part of", e["github"][0]["body"])
+
+    @unittest.skipIf(REAL_CORE, "the A4 cases run on the fakes only")
+    def test_a_link_github_refuses_fails_ready_and_nothing_merges(self):
+        """Review finding (A4): ready --issue couldn't edit the open pull request's description, said so, and Accept merged
+        it unlinked. Now ready fails and the task stays Working: Accept is refused, the tick merges nothing; ready again,
+        once GitHub takes edits, adds the line and reads it back (and it waits for the person's Accept)."""
+        self.unlinked("issue-edit-fails")
+        e = self.ran("issue-edit-fails", "accept", 1)
+        self.assertIn("only a Ready task can be accepted", e["err"])
+        self.open_unlinked(self.ran("issue-edit-fails", "checks"), "issue-edit-fails")
+        e = self.ran("issue-edit-fails", "ready-issue-again")
+        self.assertIn("is ready: pull request #1", e["out"])
+        self.assertIn("Part of #7\n", e["github"][0]["body"], self.steps_of("issue-edit-fails"))
+        self.assertEqual([(p["number"], p["state"]) for p in e["github"]], [(1, "OPEN")])
+
     @unittest.skipIf(REAL_CORE, "the A4 cases run on the fakes only")
     def test_a_request_limit_on_its_first_read_never_merges_it_unlinked(self):
         """Final check (A4): GitHub's request limit on ready's first read of its open pull request kept the link from
-        being added or checked, ready went on as Ready, and once the limit reset it merged without Part of #7. Now the
-        link counts as missing until GitHub shows it: after the reset the tick adds the link, then merges."""
-        e = self.ran("issue-limited", "ready-issue")
-        self.assertFalse(e["merged"], self.steps_of("issue-limited"))
-        self.assertTrue(e["github"], self.steps_of("issue-limited"))
-        self.assertNotIn("Part of", e["github"][0]["body"])
-        e = self.ran("issue-limited", "checks")
-        self.assertIn("Part of #7\n", e["github"][0]["body"], self.steps_of("issue-limited"))
-        self.assertEqual((e["merged"], self.state("issue-limited", "checks")), (True, "done"))
+        being added or checked, ready went on as Ready, and once the limit reset it merged without Part of #7. Now ready
+        fails, and nothing merges it after the reset."""
+        e = self.ran("issue-limited", "ready-issue", 1)
+        self.assertIn("Couldn't add Part of #7", e["err"], self.steps_of("issue-limited"))
+        self.assertEqual(self.state("issue-limited", "ready-issue"), "working")
+        self.open_unlinked(self.ran("issue-limited", "checks"), "issue-limited")
 
     @unittest.skipIf(REAL_CORE, "the A4 cases run on the fakes only")
     def test_an_agent_s_own_link_must_reach_github_before_it_merges(self):
         """Final check (A4): the agent's --pr-body said Part of #7 for a task that names none, GitHub refused the edit,
-        and Accept merged it unlinked. Now its link is the task's too: Accept waits, and the tick merges once GitHub
-        shows it."""
-        e = self.ran("issue-body-fails", "accept")
-        self.assertIn("accepted: it merges once its issue link is on its pull request", e["out"], self.steps_of("issue-body-fails"))
-        self.assertFalse(e["merged"])
+        and Accept merged it unlinked. Now its link is the task's too: ready fails, Accept is refused, nothing merges."""
+        self.unlinked("issue-body-fails", "ready-body-link")
+        self.ran("issue-body-fails", "accept", 1)
         e = self.ran("issue-body-fails", "checks")
-        self.assertIn("Part of #7\n", e["github"][0]["body"], self.steps_of("issue-body-fails"))
-        self.assertEqual((e["merged"], self.state("issue-body-fails", "checks")), (True, "done"))
+        self.assertEqual([(p["number"], p["state"]) for p in e["github"]], [(1, "OPEN")], self.steps_of("issue-body-fails"))
+        self.assertFalse(e["merged"])
 
     @unittest.skipIf(REAL_CORE, "the A4 cases run on the fakes only")
     def test_the_queue_s_requeue_waits_for_the_link_too(self):
-        """A4: queued at ready, then ready --issue 7 under a request limit couldn't confirm its link; GitHub's merge queue
-        dropped it (a timeout) while GitHub refused description edits, and the tick's requeue (tick.queue_pass, through
-        the one merge guard) must not put it back unlinked: it waits, and merges once GitHub shows the link."""
-        e = self.ran("issue-queue", "checks")
-        self.assertFalse(e["merged"], self.steps_of("issue-queue"))
-        self.assertNotIn("Part of", e["github"][0]["body"])
-        # the tick read the queue (dropped: a timeout) and held it out of the queue for its link: one merge call so far
-        # (ready's, which queued it), still set to merge by itself, nothing for the person to do
+        """A4: queued at ready, then ready --issue 7 under a request limit failed; GitHub's merge queue dropped it (a
+        timeout): the tick queues nothing again (no requeue after an outage), and nothing merges it unlinked."""
+        self.ran("issue-queue", "ready-issue", 1)
+        self.open_unlinked(self.ran("issue-queue", "tick-again"), "issue-queue")
         seen = json.loads(self.ran("issue-queue", "look-task")["out"])
-        self.assertEqual(seen["merges"], 1, seen)
-        self.assertGreater(seen["queue_reads"], 0, seen)
-        self.assertEqual((seen["auto_merge"], seen["merge_queued"], seen["attention"]), ("auto", False, None), seen)
-        e = self.ran("issue-queue", "tick-again")
-        self.assertIn("Part of #7\n", e["github"][0]["body"], self.steps_of("issue-queue"))
-        self.assertEqual((e["merged"], self.state("issue-queue", "tick-again")), (True, "done"))
+        self.assertEqual(seen["merges"], 1, seen)  # ready's, which queued it: none since
+        self.assertEqual((seen["auto_merge"], seen["merge_queued"]), (None, False), seen)
 
     @unittest.skipIf(REAL_CORE, "the A4 cases run on the fakes only")
-    def test_a_queued_pull_request_leaves_the_queue_until_its_link_is_there(self):
+    def test_a_queued_pull_request_leaves_the_queue_when_ready_can_t_link_it(self):
         """Review round 2 (A4): queued at ready, then ready --issue 7 at the same commit couldn't edit its description;
-        GitHub's queue entry stayed and the queue merged it unlinked, no call through the merge guard. Now it leaves the
-        queue: the queue merges nothing, and once the edit goes ready queues it again with its link."""
-        e = self.ran("issue-queued-edit", "ready-issue")
-        self.assertIn("GitHub doesn't show Part of #7 on its pull request yet", e["out"])
-        e = self.ran("issue-queued-edit", "queue-merges")
-        self.assertFalse(e["merged"], self.steps_of("issue-queued-edit"))
+        GitHub's queue entry stayed and the queue merged it unlinked. Now the failed ready takes it out, and nothing
+        queues it again."""
+        self.unlinked("issue-queued-edit")
+        self.open_unlinked(self.ran("issue-queued-edit", "queue-merges"), "issue-queued-edit")
+        self.open_unlinked(self.ran("issue-queued-edit", "tick-again"), "issue-queued-edit")
         seen = json.loads(self.ran("issue-queued-edit", "look-task")["out"])
-        self.assertFalse(seen["merge_queued"], seen)
-        e = self.ran("issue-queued-edit", "queue-merges-again")
-        self.assertIn("Part of #7\n", e["github"][0]["body"], self.steps_of("issue-queued-edit"))
-        self.assertTrue(e["merged"], self.steps_of("issue-queued-edit"))
+        self.assertEqual((seen["merges"], seen["auto_merge"], seen["merge_queued"]), (1, None, False), seen)
 
     @unittest.skipIf(REAL_CORE, "the A4 cases run on the fakes only")
-    def test_a_refused_ready_never_drops_a_pending_link(self):
-        """Review round 2 (A4): #7 pending on its pull request, the repo then requires an issue, and ready --issue ""
-        was refused but kept no issues: the merge guard dropped #7 and Accept merged it unlinked. Now a refused ready
-        keeps nothing, and the lines the last ready asked for hold until GitHub shows them."""
+    def test_a_refused_ready_never_drops_the_issue(self):
+        """Review round 2 (A4): #7 not on its pull request yet, the repo then requires an issue, and ready --issue "" was
+        refused but kept no issues: Accept then merged it unlinked. Now a refused ready keeps nothing: #7 stays the
+        task's, and the next ready (no --issue) adds it."""
+        self.unlinked("issue-unlink-refused")
         e = self.ran("issue-unlink-refused", "ready-unlink", 1)
         self.assertIn("this task names none", e["out"] + e["err"])
-        e = self.ran("issue-unlink-refused", "accept")
-        self.assertFalse(e["merged"], self.steps_of("issue-unlink-refused"))
-        self.assertIn("accepted: it merges once its issue link is on its pull request", e["out"])
-        e = self.ran("issue-unlink-refused", "checks")
+        self.ran("issue-unlink-refused", "accept", 1)
+        self.open_unlinked(self.ran("issue-unlink-refused", "checks"), "issue-unlink-refused")
+        e = self.ran("issue-unlink-refused", "ready-again")
         self.assertIn("Part of #7\n", e["github"][0]["body"], self.steps_of("issue-unlink-refused"))
-        self.assertEqual((e["merged"], self.state("issue-unlink-refused", "checks")), (True, "done"))
+        self.assertEqual([(p["number"], p["state"]) for p in e["github"]], [(1, "OPEN")])
 
     @unittest.skipIf(REAL_CORE, "the A4 cases run on the fakes only")
-    def test_a_pull_request_queued_by_hand_leaves_the_queue_until_its_link_is_there(self):
-        """Review round 3 (A4): #7 pending, then someone queued its pull request on GitHub (Herdr not told): the check
-        looked only at Herdr's own queue entries, and GitHub's queue merged it unlinked. Now the tick asks GitHub and
-        takes it out; once the edit goes, the tick adds the link. Round 4: a queue entry made outside Herdr is never
-        made an automatic merge of Herdr's (it could pass a risk hold or Ask): it waits for the person's Accept."""
-        e = self.ran("issue-queued-by-hand", "queue-merges")
-        self.assertFalse(e["merged"], self.steps_of("issue-queued-by-hand"))
+    def test_a_pull_request_queued_by_hand_is_never_merged_by_herdr_unlinked(self):
+        """Review round 3 (A4): ready --issue 7 failed, then someone queued its pull request on GitHub (Herdr not told).
+        Herdr's own paths never merge or queue it: Accept is refused, and the tick asks GitHub for no merge."""
+        self.unlinked("issue-queued-by-hand")
+        self.ran("issue-queued-by-hand", "accept", 1)
+        self.open_unlinked(self.ran("issue-queued-by-hand", "tick-again-2"), "issue-queued-by-hand")
         seen = json.loads(self.ran("issue-queued-by-hand", "look-task")["out"])
-        self.assertEqual((seen["auto_merge"], seen["merge_queued"]), (None, False), seen)
-        e = self.ran("issue-queued-by-hand", "tick-again-2")
-        self.assertIn("Part of #7\n", e["github"][0]["body"], self.steps_of("issue-queued-by-hand"))
-        self.assertEqual([(p["number"], p["state"]) for p in e["github"]], [(1, "OPEN")], self.steps_of("issue-queued-by-hand"))
-        self.assertFalse(e["merged"])
+        self.assertEqual((seen["merges"], seen["auto_merge"]), (0, None), seen)
 
     @unittest.skipIf(REAL_CORE, "the A4 cases run on the fakes only")
-    def test_a_new_head_queued_by_hand_still_waits_for_its_link(self):
-        """Review round 4 (A4): #7 pending, its agent pushed a new commit itself and queued it: the tick returned at its
-        wait for the head ready pushed before it looked at the link, and GitHub's queue merged it unlinked. Now the
-        link comes first: out of the queue, linked once GitHub takes the edit, and no merge without an Accept."""
-        e = self.ran("issue-pushed-by-hand", "queue-merges")
-        self.assertFalse(e["merged"], self.steps_of("issue-pushed-by-hand"))
-        e = self.ran("issue-pushed-by-hand", "tick-again-2")
-        self.assertIn("Part of #7\n", e["github"][0]["body"], self.steps_of("issue-pushed-by-hand"))
-        self.assertEqual([(p["number"], p["state"]) for p in e["github"]], [(1, "OPEN")], self.steps_of("issue-pushed-by-hand"))
+    def test_an_accepted_pull_request_ready_can_t_link_leaves_the_queue(self):
+        """Review round 3 (A4): Accept queued it, then ready --issue 7 couldn't edit: out of GitHub's queue, and the
+        Accept's merge isn't carried on (nothing queues it again after an outage)."""
+        self.unlinked("issue-accepted-queue")
+        self.open_unlinked(self.ran("issue-accepted-queue", "queue-merges"), "issue-accepted-queue")
+        self.open_unlinked(self.ran("issue-accepted-queue", "queue-merges-again"), "issue-accepted-queue")
 
     @unittest.skipIf(REAL_CORE, "the A4 cases run on the fakes only")
-    def test_an_accepted_pull_request_ready_pushes_again_still_merges_once_linked(self):
+    def test_a_new_head_queued_by_hand_is_never_merged_by_herdr_unlinked(self):
+        """Review round 4 (A4): ready --issue 7 failed, then its agent pushed a new commit itself and queued it: the tick
+        went past its link. Now Herdr's tick asks GitHub for no merge of a task its failed ready left Working."""
+        self.unlinked("issue-pushed-by-hand")
+        self.open_unlinked(self.ran("issue-pushed-by-hand", "tick-again-2"), "issue-pushed-by-hand")
+        seen = json.loads(self.ran("issue-pushed-by-hand", "look-task")["out"])
+        self.assertEqual((seen["merges"], seen["auto_merge"]), (0, None), seen)
+
+    @unittest.skipIf(REAL_CORE, "the A4 cases run on the fakes only")
+    def test_an_accepted_pull_request_pushed_again_is_never_requeued_unlinked(self):
         """Review round 4 (A4): Accept queued it; ready --issue 7 pushed a reviewed new commit (out of the queue) while
-        edits failed, so ready stopped before its merge policy and the push's dequeue was lost: linked later, it stayed
-        open for good. Now ready goes through (the line owed), brings the accepted merge back, and it merges linked."""
-        e = self.ran("issue-accepted-new-head", "ready-issue")
-        self.assertIn("GitHub doesn't show Part of #7 on its pull request yet", e["out"])
-        self.assertIn("goes back in once its checks pass", e["out"])
-        self.assertFalse(self.ran("issue-accepted-new-head", "queue-merges")["merged"], self.steps_of("issue-accepted-new-head"))
-        e = self.ran("issue-accepted-new-head", "queue-merges-again")
-        self.assertIn("Part of #7\n", e["github"][0]["body"], self.steps_of("issue-accepted-new-head"))
-        self.assertTrue(e["merged"], self.steps_of("issue-accepted-new-head"))
+        edits failed. No dequeue record is carried on: ready fails, and nothing queues or merges it."""
+        self.unlinked("issue-accepted-new-head")
+        self.open_unlinked(self.ran("issue-accepted-new-head", "queue-merges"), "issue-accepted-new-head")
+        self.open_unlinked(self.ran("issue-accepted-new-head", "queue-merges-again"), "issue-accepted-new-head")
 
     @unittest.skipIf(REAL_CORE, "the A4 cases run on the fakes only")
-    def test_a_risky_change_queued_by_hand_never_merges_once_linked(self):
+    def test_a_risky_change_queued_by_hand_never_merges(self):
         """Review round 4 (A4): its reviewer said risky; its agent opened and queued the pull request itself, and ready
-        --issue 7's edit failed: taking it out of the queue set it to merge by itself before ready read the risk, and
-        the tick merged it once linked, no Accept. Now ready's risk hold applies, and a merge from outside Herdr is
-        never made Herdr's own."""
-        e = self.ran("issue-risky-by-hand", "ready-issue")
+        --issue 7's edit failed: taking it out of the queue made it Herdr's merge, past the risk. Now the failed ready
+        takes it out and records nothing; ready again adds the link and the risk still waits for the person."""
+        self.unlinked("issue-risky-by-hand")
+        self.open_unlinked(self.ran("issue-risky-by-hand", "queue-merges"), "issue-risky-by-hand")
+        e = self.ran("issue-risky-by-hand", "ready-issue-again")
         self.assertIn("risky change", e["out"])
         e = self.ran("issue-risky-by-hand", "queue-merges-again")
         self.assertIn("Part of #7\n", e["github"][0]["body"], self.steps_of("issue-risky-by-hand"))
         self.assertEqual([(p["number"], p["state"]) for p in e["github"]], [(1, "OPEN")], self.steps_of("issue-risky-by-hand"))
         self.assertFalse(e["merged"])
-
-    @unittest.skipIf(REAL_CORE, "the A4 cases run on the fakes only")
-    def test_an_accepted_pull_request_taken_out_for_its_link_still_merges(self):
-        """Review round 3 (A4): Accept queued it, then ready --issue 7 couldn't edit and took it out of the queue; once
-        GitHub took edits again it stayed open and unqueued for good (Accept's merge lost, the failed ready's attention
-        blocking the tick). Now the tick adds the link, that attention goes, and the guard queues it again."""
-        self.assertFalse(self.ran("issue-accepted-queue", "queue-merges")["merged"], self.steps_of("issue-accepted-queue"))
-        e = self.ran("issue-accepted-queue", "queue-merges-again")
-        self.assertIn("Part of #7\n", e["github"][0]["body"], self.steps_of("issue-accepted-queue"))
-        self.assertTrue(e["merged"], self.steps_of("issue-accepted-queue"))
 
     @unittest.skipIf(REAL_CORE, "the A4 cases run on the fakes only")
     def test_delete_keeps_a_branch_whose_work_is_nowhere_else(self):

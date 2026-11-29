@@ -9,7 +9,6 @@
     "mods/tasks/bin/herdr_task/launch.py",
     "mods/tasks/bin/herdr_task/filing_gate.py",
     "mods/tasks/bin/herdr_task/merge_guard.py",
-    "mods/tasks/bin/herdr_task/tick.py",
     "docs/settings.md"
   ],
   "tests": [

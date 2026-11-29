@@ -13,7 +13,7 @@ a76d11cd87). Ready never opens an issue itself: its agent checks for one already
 
 import re
 
-from .base import Fail, now
+from .base import Fail
 
 BRIEF_LINE = re.compile(r"^[ \t]*(?:[-*][ \t]+)?(?:\*\*)?issues?(?:\*\*)?[ \t]*:(?:\*\*)?(.*)$", re.I | re.M)
 
@@ -97,151 +97,88 @@ def inside_marks(body, issues, start):
     return start + "\n" + "\n".join(missing) + "\n\n" + body[len(start):].lstrip("\n")
 
 
-PENDING = "link_missing"  # task[PENDING]: the Part of #n lines GitHub hasn't shown on its pull request yet
+class Unlinked(Fail):
+    """Ready couldn't make its pull request's description show its `Part of #n` lines on GitHub (a read, the edit or the
+    read-back failed): it isn't Ready, nothing of Herdr's merges or queues it, and its agent runs ready again. The task
+    list keeps what ready did (its push, its pull request, its issues), so the merge guard still knows the lines."""
+    save_store = True
 
 
-def pending(task, repo):
-    """Ready is about to push: the task's lines count as missing until GitHub shows them (ensure()) or ready writes them
-    into a pull request it opens (opened()). A read or an edit that fails, a request limit, anything that stops ready
-    before then, leaves them missing, and the merge guard holds every merge of it (merge_hold())."""
-    issues = issues_of(task, repo)
-    if issues:
-        task[PENDING] = lines_for("", issues)
-    else:
-        task.pop(PENDING, None)
-
-
-def opened(task):
-    """Ready just opened its pull request with them in its description (github.pr_body())."""
-    task.pop(PENDING, None)
-
-
-def _owed(task, repo):
-    """The issues its description must show: the task's now, and the lines the last ready that went through asked for
-    and GitHub hasn't shown yet (A4 round 2: a refused ready's `--issue ""` or a new --pr-body never drops them; only a
-    ready that goes through sets them again, pending())."""
-    owed = {int(n) for line in task.get(PENDING) or [] for n in re.findall(r"#(\d+)", str(line))}
-    return sorted(set(issues_of(task, repo)) | owed)
-
-
-LINK_FAILED = "Couldn't add Part of #"  # ensure()'s words, kept as a failed ready's attention
-
-
-def _confirmed(task):
-    """GitHub shows every line: nothing owed, and the attention a ready that couldn't add them left goes (round 3: it
-    kept the tick from merging a pull request already accepted)."""
-    task.pop(PENDING, None)
-    if str(task.get("attention") or "").startswith(LINK_FAILED):
-        task.pop("attention", None)
-        task.pop("attention_at", None)
-
-
-def out_of_queue(task, repo=None):
-    """A4 rounds 2 and 3: GitHub merges a pull request in its merge queue (or set to merge by itself) without asking
-    Herdr again, whoever put it there (Herdr, an agent's gh pr merge, GitHub's button), so one whose link isn't
-    confirmed leaves it until it is. Only a merge Herdr made itself (an Accept, Merge on its own: merge_queued) comes
-    back, as a push's dequeue does (#1215's `dequeued`, which ready's merge policy reads), and never past a risk hold;
-    one queued from outside Herdr is never made an automatic merge of Herdr's (round 4). (ok, words for the person
-    when it couldn't)."""
-    pr = task.get("pr") or {}
-    if not pr.get("number") or not (pr.get("repo") or repo):
-        return True, None
+def _out_of_queue(task, there):
+    """A pull request already in GitHub's merge queue (or set to merge by itself) merges there without Herdr: out of it,
+    with nothing recorded, so nothing puts it back. Words for the person when it couldn't, else ""."""
     from .github import queue_entry, unqueue
-    q = queue_entry({**task, "pr": {**pr, "repo": pr.get("repo") or repo}})
+    q = queue_entry({**task, "pr": {**(task.get("pr") or {}), "repo": there}})
     if q is None:
-        return False, "GitHub couldn't say whether it is in its merge queue"
+        return " GitHub couldn't say whether it is in its merge queue: take it out there if it is."
     if q.get("in") or q.get("auto"):
         ok, err = unqueue(q)
         if not ok:
-            return False, f"taking it out of GitHub's merge queue failed: {err}"
-        if task.get("merge_queued"):
-            task["dequeued"] = now()
-            if not task.get("risk_held"):
-                task["auto_merge"] = task.get("auto_merge") or "checks"
-    task.pop("merge_queued", None)
-    return True, None
-
-
-def try_ensure(task, repo, gh):
-    """Ready (round 4): a link GitHub won't take just now never fails ready, so its merge policy and its reviewer's
-    risk hold apply as always; the line stays owed (task[PENDING]) and the merge guard holds every merge until GitHub
-    shows it."""
-    try:
-        return ensure(task, repo, gh)
-    except Fail:
-        return False
-
-
-def ready_words(task):
-    """What ready adds while a line is owed."""
-    left = task.get(PENDING)
-    if not left:
-        return ""
-    return (f" GitHub doesn't show {', '.join(left)} on its pull request yet (GitHub refused the edit or couldn't be "
-            "reached just now): it merges only once it does, and Herdr adds it on its own.")
-
-
-def link_pass(t, gh):
-    """The tick, for an open pull request whose link isn't confirmed: looked for, and added, first; still missing, it
-    leaves GitHub's merge queue, asked on every pass (round 3: one queued from outside Herdr; ensure()'s failure does
-    it). True while it is held (the tick's queue passes then leave it alone)."""
-    return bool(t.get(PENDING)) and bool(merge_hold(t, gh)[0])
+            return f" It may still be in GitHub's merge queue (taking it out failed: {err}): take it out there."
+    return ""
 
 
 def ensure(task, repo, gh):
-    """An open pull request of the task's (one ready kept or adopted, or took with --pr) gets the `Part of #n` lines its
-    description lacks; True when it edited. Nothing is read when the task names no issue. What GitHub shows decides:
-    a failed read or edit raises Fail and keeps task[PENDING], so the merge guard holds every merge of it
-    (merge_guard.pr_merge: ready's own, the tick's, Accept's, the queue's) and tries again first."""
+    """Ready, before it queues or merges anything: its open pull request's description gets the `Part of #n` lines it
+    lacks, and is read back from GitHub. A failed read, edit or read-back raises Unlinked (out of GitHub's merge queue
+    first). Nothing is read when the task names no issue. True when it edited."""
     pr = task.get("pr") or {}
-    issues = _owed(task, repo)
-    if not issues:
-        task.pop(PENDING, None)
-        return False
-    if not pr.get("number"):
+    issues = issues_of(task, repo)
+    if not issues or not pr.get("number"):
         return False
     n, there = str(pr["number"]), pr.get("repo") or repo
-    ok, body, err = gh("pr", "view", n, "--repo", there, "--json", "body", "-q", ".body")
-    if ok and not lines_for(body, issues):
-        _confirmed(task)
-        return False
-    missing = lines_for(body if ok else "", issues)
-    if ok:
+    view = ("pr", "view", n, "--repo", there, "--json", "body", "-q", ".body")
+    ok, body, err = gh(*view)
+    added = False
+    if ok and lines_for(body, issues):
         ok, _, err = gh("pr", "edit", n, "--repo", there, "--body", with_part_of(body, issues))
         if ok:
             from .merge_guard import edited  # e84d70ba69: a workflow that runs on `edited` starts again
             edited(task)
-            _confirmed(task)
-            return True
-    task[PENDING] = missing
-    out, why = out_of_queue(task, there)
-    queue = "" if out else f" It may still be in GitHub's merge queue ({why}): Herdr tries again on its own."
-    raise Fail(f"Couldn't add {', '.join(missing)} to pull request #{n}'s description "
-               f"({err or 'gh failed'}); it doesn't merge until they're there. Herdr tries again on its own, or run ready "
-               f"again.{queue}")
+            added = True
+            ok, body, err = gh(*view)  # read back: what GitHub shows decides
+            if ok and lines_for(body, issues):
+                ok, err = False, "GitHub's description still lacks them after the edit"
+    if ok:
+        return added
+    raise unlinked(task, repo, err)
 
 
-LINK_WAIT = "Couldn't reach pull request #{n} on GitHub to add {lines} to its description: it merges once they're there."
+def unlinked(task, repo, err):
+    """Ready's failure for a pull request whose lines GitHub doesn't show (or couldn't be asked: a request limit), out of
+    GitHub's merge queue first."""
+    pr = task.get("pr") or {}
+    there = pr.get("repo") or repo
+    missing = lines_for("", issues_of(task, there))
+    return Unlinked(f"Couldn't add {', '.join(missing)} to pull request #{pr.get('number')}'s description "
+                    f"({err or 'gh failed'}), so it isn't Ready: nothing of Herdr's merges or queues it. Run ready again "
+                    f"(the same command).{_out_of_queue(task, there)}")
+
+
+LINK_WAIT = "Pull request #{n} doesn't name {lines} on GitHub: it merges once its description does (ready adds them)."
+READ_WAIT = "Couldn't reach pull request #{n} on GitHub to read its issue lines ({lines}): it merges once they're there."
 
 
 def waits(err):
     """A merge held only for the issue link (merge_hold's words)."""
-    return str(err or "").endswith(LINK_WAIT.split("}")[-1]) and "to add Part of #" in str(err or "")
+    err = str(err or "")
+    tail = LINK_WAIT.split("}")[-1], READ_WAIT.split("}")[-1]
+    return "Part of #" in err and err.endswith(tail)
 
 
 def merge_hold(t, gh):
-    """(What holds a merge of task t for its issue link or None, whether it just edited its description): lines not
-    confirmed on GitHub are looked for, and added, first. Its words start with "Couldn't reach", so every merge path
-    waits and tries again (merge_guard.checks_wait)."""
-    if not t.get(PENDING):
-        return None, False
+    """Herdr's own merge (ready's, the tick's, Accept's, a queue entry it makes), after the risk verdict and the checks:
+    its description is read on GitHub, and a `Part of #n` line of the task's issues it lacks holds it, as a wait. Read
+    only: ready adds them. None when nothing holds it."""
     pr = t.get("pr") or {}
-    try:
-        added = ensure(t, pr.get("repo"), gh)
-    except Fail:
-        added = False
-    left = t.get(PENDING)
-    return (LINK_WAIT.format(n=pr.get("number"), lines=", ".join(left)), False) if left else (None, added)
+    issues = issues_of(t, pr.get("repo"))
+    if not issues or not pr.get("number"):
+        return None
+    ok, body, _ = gh("pr", "view", str(pr["number"]), "--repo", pr["repo"], "--json", "body", "-q", ".body")
+    missing = lines_for(body if ok else "", issues)
+    if not missing:
+        return None
+    return (LINK_WAIT if ok else READ_WAIT).format(n=pr["number"], lines=", ".join(missing))
 
 
 # ---- a repo that requires it ------------------------------------------------------------------------------------

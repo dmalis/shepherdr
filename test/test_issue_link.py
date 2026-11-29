@@ -95,87 +95,90 @@ class Body(unittest.TestCase):
 
 
 class OpenPullRequest(unittest.TestCase):
-    def test_a_person_s_description_gets_the_missing_line_once(self):
+    """Ready adds the lines and reads them back, else fails (issue_link.Unlinked); Herdr's own merge reads them first."""
+
+    def queue(self, entry=None, ok=True):
+        took = []
+        return took, (mock.patch("herdr_task.github.queue_entry", lambda task: entry),
+                      mock.patch("herdr_task.github.unqueue", lambda q: (took.append(q["id"]), (ok, None if ok else "HTTP 502"))[1]))
+
+    def test_a_person_s_description_gets_the_missing_line_once_and_is_read_back(self):
         gh = FakeGh("Written by hand.")
         t = {"prompt": BRIEF, "pr": {"number": 7, "repo": REPO}}
-        issue_link.ensure(t, REPO, gh)
+        self.assertTrue(issue_link.ensure(t, REPO, gh))
         self.assertEqual(gh.body, "Part of #298\nPart of #347\n\nWritten by hand.")
         self.assertIn("edited", t["pr"])  # the merge guard knows a check on `edited` starts again
-        issue_link.ensure(t, REPO, gh)
-        self.assertEqual([c[:2] for c in gh.calls], [("pr", "view"), ("pr", "edit"), ("pr", "view")])
+        self.assertFalse(issue_link.ensure(t, REPO, gh))
+        self.assertEqual([c[:2] for c in gh.calls], [("pr", "view"), ("pr", "edit"), ("pr", "view"), ("pr", "view")])
 
     def test_nothing_read_without_issues(self):
         gh = FakeGh()
         issue_link.ensure({"prompt": "Fix it.", "pr": {"number": 7}}, REPO, gh)
+        self.assertIsNone(issue_link.merge_hold({"prompt": "Fix it.", "pr": {"number": 7, "repo": REPO}}, gh))
         self.assertEqual(gh.calls, [])
 
-    def test_a_failed_edit_is_said(self):
-        with self.assertRaisesRegex(Fail, r"Couldn't add Part of #298, Part of #347 to pull request #7"):
-            issue_link.ensure({"prompt": BRIEF, "pr": {"number": 7}}, REPO, FakeGh("x", edit_ok=False))
+    def test_a_failed_read_edit_or_read_back_fails_ready(self):
+        """The Assistant's rule (after round 4): no recovery. Each failure is ready's, said plainly; ready runs again."""
+        t = {"prompt": BRIEF, "pr": {"number": 7, "repo": REPO}}
+        took, patches = self.queue({"in": False, "auto": False, "id": "PR_7"})
+        with patches[0], patches[1]:
+            with self.assertRaisesRegex(issue_link.Unlinked, r"Couldn't add Part of #298, Part of #347 to pull request #7"
+                                        r"'s description \(HTTP 502\), so it isn't Ready"):
+                issue_link.ensure(t, REPO, FakeGh("x", edit_ok=False))
+            with self.assertRaisesRegex(issue_link.Unlinked, r"API rate limit exceeded.*Run ready again"):
+                issue_link.ensure(t, REPO, lambda *a: (False, "", "API rate limit exceeded"))
+            never = mock.Mock(side_effect=lambda *a: (True, "x", "") if a[1] == "view" else (True, "", ""))
+            with self.assertRaisesRegex(issue_link.Unlinked, "still lacks them after the edit"):
+                issue_link.ensure(t, REPO, never)
+        self.assertEqual(took, [])  # in no queue: nothing taken out
+        self.assertTrue(issubclass(issue_link.Unlinked, Fail) and issue_link.Unlinked.save_store)
+        self.assertNotIn("link_missing", t)  # nothing carried on
 
-    def test_a_link_it_couldn_t_add_holds_every_merge_until_it_is_there(self):
-        """A4 review: the edit failed, ready said so, and Accept merged it unlinked. merge_guard.pr_merge (every merge)
-        asks merge_hold first: it tries again, waits while GitHub refuses, and lets it merge once the line is there."""
+    def test_a_failed_ready_takes_it_out_of_github_s_queue_and_records_nothing(self):
+        """Round 2's case, the simple way: queued (by Herdr or by hand), then the edit failed at the same commit: out of
+        GitHub's queue, which would merge it without Herdr, and nothing set that would queue or merge it again."""
+        t = {"prompt": "Issues: #7", "pr": {"number": 3, "repo": REPO}, "merge_queued": 1}
+        took, patches = self.queue({"in": True, "auto": False, "id": "PR_3"})
+        with patches[0], patches[1], self.assertRaises(issue_link.Unlinked) as e:
+            issue_link.ensure(t, REPO, FakeGh("No link.", edit_ok=False))
+        self.assertEqual(took, ["PR_3"])
+        self.assertNotIn("merge queue", str(e.exception))
+        self.assertEqual({k for k in ("auto_merge", "dequeued") if k in t}, set())
+        took, patches = self.queue({"in": False, "auto": True, "id": "PR_3"}, ok=False)
+        with patches[0], patches[1], self.assertRaises(issue_link.Unlinked) as e:
+            issue_link.ensure(t, REPO, FakeGh("No link.", edit_ok=False))
+        self.assertIn("may still be in GitHub's merge queue (taking it out failed: HTTP 502)", str(e.exception))
+        with mock.patch("herdr_task.github.queue_entry", lambda task: None), self.assertRaises(issue_link.Unlinked) as e:
+            issue_link.ensure(t, REPO, FakeGh("No link.", edit_ok=False))
+        self.assertIn("couldn't say whether it is in its merge queue", str(e.exception))
+
+    def test_herdr_s_own_merge_reads_the_lines_and_waits_without_them(self):
+        """Every merge of Herdr's goes through merge_guard.pr_merge: after the risk verdict and the checks, it reads the
+        description; a line missing (or a read that fails) holds it as a wait, and nothing is edited there."""
         from herdr_task import merge_guard
         t = {"prompt": "Issues: #298", "pr": {"number": 7, "repo": REPO}}
-        down = FakeGh("x", edit_ok=False)
-        with self.assertRaises(Fail):
-            issue_link.ensure(t, REPO, down)
-        self.assertEqual(t["link_missing"], ["Part of #298"])
-        ok, err, held = merge_guard.pr_merge(t, "abc", call=down)
+        gh = FakeGh("No link.")
+        with mock.patch.object(merge_guard, "hold", lambda t, head, v: None):
+            ok, err, held = merge_guard.pr_merge(t, "abc", v={"state": "OPEN"}, call=gh)
         self.assertEqual((ok, held), (False, True))
-        self.assertTrue(issue_link.waits(err) and err.startswith("Couldn't reach"), err)  # a wait on every merge path
-        self.assertEqual([c[:2] for c in down.calls][-2:], [("pr", "view"), ("pr", "edit")])  # tried again
-        up = FakeGh("x")
-        self.assertEqual(issue_link.merge_hold(t, up), (None, True))  # it edited: the merge reads GitHub fresh
-        self.assertNotIn("link_missing", t)
-        self.assertTrue(up.body.startswith("Part of #298\n"))
-        self.assertEqual(issue_link.merge_hold(t, up), (None, False))  # nothing missing: nothing read
+        self.assertEqual(err, "Pull request #7 doesn't name Part of #298 on GitHub: it merges once its description does "
+                              "(ready adds them).")
+        self.assertTrue(issue_link.waits(err))
+        self.assertEqual([c[:2] for c in gh.calls], [("pr", "view")])  # read only
+        self.assertEqual(gh.body, "No link.")
+        down = issue_link.merge_hold(t, lambda *a: (False, "", "API rate limit exceeded"))
+        self.assertTrue(issue_link.waits(down) and down.startswith("Couldn't reach"), down)
+        self.assertIsNone(issue_link.merge_hold(t, FakeGh("Part of #298\n\nBy hand.")))
         self.assertFalse(issue_link.waits("Checks are still running."))
+        with mock.patch("herdr_task.review_risk.merge_hold", lambda t, head, accept: "Risky: waits for the person."):
+            self.assertEqual(merge_guard.pr_merge(t, "abc", call=gh)[1], "Risky: waits for the person.")  # the risk first
+        self.assertEqual(len(gh.calls), 1)
 
-    def test_unconfirmed_until_github_shows_it(self):
-        """Final check: a request limit on ready's first read of its open pull request kept ensure() from running, so
-        nothing was missing and it merged unlinked. Ready marks the lines missing before it pushes; only GitHub showing
-        them (or ready opening the pull request with them) clears it."""
-        t = {"prompt": "Issues: #298", "pr": {"number": 7, "repo": REPO}}
-        issue_link.pending(t, REPO)
-        self.assertEqual(t["link_missing"], ["Part of #298"])
-        held, _ = issue_link.merge_hold(t, lambda *a: (False, "", "API rate limit exceeded"))
-        self.assertTrue(issue_link.waits(held), held)
-        there = FakeGh("Part of #298\n\nBy hand.")
-        self.assertEqual(issue_link.merge_hold(t, there), (None, False))  # already there: no edit
-        self.assertEqual([c[:2] for c in there.calls], [("pr", "view")])
-        t2 = {"prompt": "Issues: #298"}
-        issue_link.pending(t2, REPO)
-        issue_link.opened(t2)
-        self.assertNotIn("link_missing", t2)
-        t3 = {"prompt": "Fix it."}
-        issue_link.pending(t3, REPO)
-        self.assertNotIn("link_missing", t3)
-
-    def test_an_agent_s_own_body_links_count_and_must_reach_github(self):
-        """Final check: --pr-body said Part of #298 for a task naming none, its edit failed, and it merged unlinked: the
-        lines an agent's own description names are the task's too, so the guard confirms them on GitHub."""
+    def test_an_agent_s_own_body_links_count(self):
+        """Final check: --pr-body said Part of #298 for a task naming none: those are the task's lines too."""
         t = {"prompt": "Fix it.", "pr_body": "Part of #298\n\nProse.", "pr": {"number": 7, "repo": REPO}}
         self.assertEqual(issue_link.issues_of(t, REPO), [298])
-        issue_link.pending(t, REPO)
-        held, _ = issue_link.merge_hold(t, FakeGh("Old prose, no link.", edit_ok=False))
-        self.assertTrue(issue_link.waits(held), held)
-
-    def test_lines_still_owed_outlast_a_narrower_task(self):
-        """Round 2: #7 pending, then the task named none (a refused ready's --issue ""): the guard dropped #7 without
-        reading and merged it unlinked. What the last ready asked for holds until GitHub shows it."""
-        t = {"prompt": "Fix it.", "issues": [7], "pr": {"number": 3, "repo": REPO}}
-        issue_link.pending(t, REPO)
-        t["issues"] = []
-        held, _ = issue_link.merge_hold(t, FakeGh("No link.", edit_ok=False))
-        self.assertTrue(issue_link.waits(held), held)
-        self.assertEqual(t["link_missing"], ["Part of #7"])
-        there = FakeGh("No link.")
-        self.assertEqual(issue_link.merge_hold(t, there), (None, True))
-        self.assertNotIn("link_missing", t)
-        issue_link.pending(t, REPO)  # a ready that went through, naming none: nothing owed any more
-        self.assertNotIn("link_missing", t)
+        self.assertTrue(issue_link.waits(issue_link.merge_hold(t, FakeGh("Old prose, no link."))))
 
     def test_a_refused_ready_puts_its_issues_back(self):
         t = {"issues": [7]}
@@ -185,79 +188,6 @@ class OpenPullRequest(unittest.TestCase):
         issue_link.take(t, ["12"])()
         self.assertNotIn("issues", t)
         self.assertIsNone(issue_link.take(t, None))
-
-    def test_a_failed_edit_takes_it_out_of_the_merge_queue(self):
-        """Round 2: queued, then the edit failed at the same commit: GitHub's queue would merge it without the guard."""
-        t = {"issues": [7], "pr": {"number": 3, "repo": REPO}, "merge_queued": 1}
-        entry = {"in": True, "auto": False, "id": "PR_3"}
-        with mock.patch("herdr_task.github.queue_entry", lambda task: entry), \
-                mock.patch("herdr_task.github.unqueue", lambda q: (True, None)):
-            with self.assertRaises(issue_link.Fail) as e:
-                issue_link.ensure(t, REPO, FakeGh("No link.", edit_ok=False))
-        self.assertNotIn("merge_queued", t)
-        self.assertNotIn("merge queue", str(e.exception))
-        t["merge_queued"] = 1
-        with mock.patch("herdr_task.github.queue_entry", lambda task: None):
-            with self.assertRaises(issue_link.Fail) as e:
-                issue_link.ensure(t, REPO, FakeGh("No link.", edit_ok=False))
-        self.assertIn("still be in GitHub's merge queue", str(e.exception))
-        self.assertEqual(t["merge_queued"], 1)
-        with mock.patch("herdr_task.github.queue_entry", lambda task: entry), \
-                mock.patch("herdr_task.github.unqueue", lambda q: (True, None)):
-            self.assertTrue(issue_link.link_pass(t, FakeGh("No link.", edit_ok=False)))
-        self.assertNotIn("merge_queued", t)
-        t["merge_queued"] = 1
-        self.assertFalse(issue_link.link_pass(t, FakeGh("No link.")))  # added now: it stays queued
-        self.assertEqual(t["merge_queued"], 1)
-
-    def test_a_queue_herdr_wasn_t_told_of_is_asked_too(self):
-        """Round 3: queued on GitHub by hand (no merge_queued here): GitHub is asked anyway and it leaves the queue.
-        Round 4: a merge from outside Herdr is never made Herdr's own (it could pass Ask or a risk hold); Herdr's own
-        (merge_queued) comes back as a push's dequeue does, never past a risk hold."""
-        t = {"issues": [7], "pr": {"number": 3, "repo": REPO}, "link_missing": ["Part of #7"]}
-        took = []
-        with mock.patch("herdr_task.github.queue_entry", lambda task: {"in": False, "auto": True, "id": "PR_3"}), \
-                mock.patch("herdr_task.github.unqueue", lambda q: (took.append(q["id"]), (True, None))[1]):
-            self.assertTrue(issue_link.link_pass(t, FakeGh("No link.", edit_ok=False)))
-        self.assertEqual((took, t.get("auto_merge"), t.get("dequeued")), (["PR_3"], None, None))
-        with mock.patch("herdr_task.github.queue_entry", lambda task: {"in": True, "auto": False, "id": "PR_3"}), \
-                mock.patch("herdr_task.github.unqueue", lambda q: (True, None)):
-            issue_link.out_of_queue(dict(t, merge_queued=1, risk_held=True))
-            mine = dict(t, merge_queued=1)
-            issue_link.out_of_queue(mine)
-            t["auto_merge"], t["merge_queued"] = "auto", 1
-            issue_link.out_of_queue(t)
-        self.assertEqual((mine["auto_merge"], bool(mine["dequeued"])), ("checks", True))
-        held = dict(t, merge_queued=1, risk_held=True)
-        held.pop("auto_merge")
-        with mock.patch("herdr_task.github.queue_entry", lambda task: {"in": True, "auto": False, "id": "PR_3"}), \
-                mock.patch("herdr_task.github.unqueue", lambda q: (True, None)):
-            issue_link.out_of_queue(held)
-        self.assertNotIn("auto_merge", held)  # a risk the person hasn't seen: never merged by itself
-        self.assertEqual(t["auto_merge"], "auto")  # Merge on its own stays as it was
-
-    def test_a_link_github_won_t_take_never_fails_ready(self):
-        """Round 4: ready stopped at a failed edit before its merge policy and risk hold; now it goes through, the line
-        owed (the merge guard holds every merge), and says so."""
-        t = {"issues": [7], "pr": {"number": 3, "repo": REPO}, "link_missing": ["Part of #7"]}
-        with mock.patch("herdr_task.github.queue_entry", lambda task: {"in": False, "auto": False, "id": "PR_3"}):
-            self.assertFalse(issue_link.try_ensure(t, REPO, FakeGh("No link.", edit_ok=False)))
-        self.assertEqual(t["link_missing"], ["Part of #7"])
-        self.assertIn("GitHub doesn't show Part of #7 on its pull request yet", issue_link.ready_words(t))
-        self.assertTrue(issue_link.try_ensure(t, REPO, FakeGh("No link.")))
-        self.assertEqual(issue_link.ready_words(t), "")
-        with mock.patch("herdr_task.github.queue_entry", lambda task: {"in": False, "auto": False, "id": "PR_3"}):
-            self.assertEqual(issue_link.out_of_queue({"pr": {"number": 3, "repo": REPO}}), (True, None))
-
-    def test_the_failed_ready_s_attention_goes_once_the_link_is_there(self):
-        """Round 3: a failed ready's "Couldn't add" attention kept the tick from merging an accepted pull request."""
-        t = {"issues": [7], "pr": {"number": 3, "repo": REPO}, "link_missing": ["Part of #7"],
-             "attention": "Couldn't add Part of #7 to pull request #3's description (HTTP 503)", "attention_at": 1}
-        self.assertFalse(issue_link.link_pass(t, FakeGh("No link.")))
-        self.assertEqual({k for k in ("attention", "attention_at", "link_missing") if k in t}, set())
-        t = {"issues": [7], "pr": {"number": 3, "repo": REPO}, "link_missing": ["Part of #7"], "attention": "A check failed."}
-        issue_link.link_pass(t, FakeGh("No link."))
-        self.assertEqual(t["attention"], "A check failed.")  # anything else stays
 
 
 class Required(unittest.TestCase):

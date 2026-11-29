@@ -224,14 +224,6 @@ def facts(s, t, report):
             finish(s, t)
             report["done"].append(t["id"])
             return
-        # A4 (rounds 2-4): its issue link not confirmed on GitHub: looked for and added first, and still missing, out of
-        # GitHub's merge queue (whoever put it there) until it is; before the wait for a new head, which GitHub's queue
-        # doesn't wait for. Its merge on its own skips this pass (the guard would only hold it again).
-        from .issue_link import link_pass
-        link_held = v.get("state") == "OPEN" and link_pass(t, github_mod.gh)
-        if link_held:
-            t["_link_held"] = True
-            s.dirty = True
         said = head_waits(t, v) if t["state"] == "ready" else None
         if said == GITHUB_CATCHING_UP or (said and t.get("auto_merge")):
             # dmalis/shepherdr#74: the commit before its push is never read as its own: looked at again soon, and once that
@@ -246,9 +238,7 @@ def facts(s, t, report):
             v = merge_checks(t, v, now_=t["auto_merge"] == "auto")
         v = cutoff.read(s, t, v, rerun=True, report=report)  # a run cut off at its time limit runs again, once
         problem = pr_problem(v)
-        if link_held:
-            pass  # A4: held for its issue link above, out of GitHub's queue: the queue's passes leave it alone
-        elif t.get("merge_queued") and merge_guard.red_now(t, v) and refuse_queue(s, t, v, report):
+        if t.get("merge_queued") and merge_guard.red_now(t, v) and refuse_queue(s, t, v, report):
             # dmalis/shepherdr#327: Herdr queued it and a check turned red at its head: out of GitHub's queue before
             # the queue can merge it; its check goes back to its agent as any failed one
             t.pop("merge_queued", None)
@@ -591,8 +581,7 @@ def tick_turn(s, report):
                     pr_deliver(s, t, report)
                 except Exception as e:  # never stops the tick
                     report.setdefault("github_error", []).append(f"{s.ref(t)}: {e}")
-            if t["state"] == "ready" and t.get("auto_merge") and t.get("pr") and not t.get("attention") and t.get("_pr_fresh") \
-                    and not t.get("_link_held"):
+            if t["state"] == "ready" and t.get("auto_merge") and t.get("pr") and not t.get("attention") and t.get("_pr_fresh"):
                 err = merge_now(s, t)
                 if not err:
                     report["done"].append(t["id"])
@@ -600,7 +589,6 @@ def tick_turn(s, report):
                     # 3.2 (step 37): a merge that fails goes back to its agent, in every mode
                     report.setdefault("merge_failed", []).append({"task": s.ref(t), "why": err, "to": merge_failed(s, t, err)})
             t.pop("_pr_fresh", None)
-            t.pop("_link_held", None)
     due_pass(s, report)
     queued = sorted((t for t in s.data["tasks"] if t["state"] == "queued"), key=lambda t: t.get("queued_at") or 0)
     budget = [3]  # other machines asked this pass, at most
