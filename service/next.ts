@@ -33,7 +33,7 @@ export const PLUGINS: { id: string; name: string; hint?: string; always?: boolea
   { id: "triage", name: "Triage" },
   // dmalis/shepherdr#488: the quiet stall view, on by default (quiet only: never counted, never pushed)
   // dmalis/shepherdr#597: its overdue list's built-in display limits (service/stalls.ts LIMITS), said where it is switched
-  { id: "stalls", name: "Stalls", hint: "Lists what holds work up. A stop shows at once; a waiting task, reviewer, held message or blocked schedule run after 5 minutes; a wait on another project’s task after 20. A working task shows after 20 minutes with nothing happening, or once it runs past its own estimate by as much again (at least 20 minutes). Only the list: retries and alerts keep their own times." },
+  { id: "stalls", name: "Stalls", hint: "Lists what holds work up. A stop shows at once; a waiting task, reviewer, held message or blocked schedule run after 5 minutes; a wait on another project’s task after 20. A working task shows after 20 minutes with nothing happening, or once it runs past its own estimate by as much again (at least 20 minutes). A space lists up to 50 of each kind, and counts any newer ones. Only the list: retries and alerts keep their own times." },
   { id: "radar", name: "Radar (prototype)", offByDefault: true, demo: true },
 ];
 

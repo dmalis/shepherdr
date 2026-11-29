@@ -582,11 +582,11 @@ class Overdue(unittest.TestCase):
         [r] = self.rows(t)
         self.assertEqual((r["kind"], r["since"], r["cause"]), ("after", 900, 'after “Add the API route” on vm'))
         self.assertEqual(self.rows({**t, "state": "running"}), [])
-        # each dependency from its own time: a newer one listed first never hides the older one
+        # each dependency its own wait, from its own time, named: a newer one listed first never hides the older one
         t["after_ext"].insert(0, {"ref": "API-9", "machine": "vm", "title": "New", "state": "todo", "since": 5000})
         self.assertEqual([(r["id"], r["since"], r["cause"]) for r in self.rows(t)], [
-            ("after:f#6:vm:API-9", 5000, "after “New” on vm and 1 more"),
-            ("after:f#6:vm:API-3", 900, "after “Add the API route” on vm and 1 more")])
+            ("after:f#6:vm:API-9", 5000, "after “New” on vm"),
+            ("after:f#6:vm:API-3", 900, "after “Add the API route” on vm")])
         for x in t["after_ext"]:
             x["state"] = "done"
         self.assertEqual(self.rows(t), [])
@@ -605,11 +605,11 @@ class Overdue(unittest.TestCase):
             {"id": 7, "title": "Found nothing", "check": "true", "runs": [{"nothing": "check", "at": 1}]}])
         rows = self.o.of_schedules(self.s)
         self.assertEqual([(r["id"], r["what"], r["since"], r["cause"], r.get("task")) for r in rows], [
-            ("schedule:f:1", "Checks", 100, "its check is still running", None),
-            ("schedule:f:2", "Merges", 200, "its check failed: exit 2", None),
-            ("schedule:f:3", "One at a time", 300, "its last run is still open", "f#9"),
+            ("schedule:f:1:100", "Checks", 100, "its check is still running", None),
+            ("schedule:f:2:200", "Merges", 200, "its check failed: exit 2", None),
+            ("schedule:f:3:300", "One at a time", 300, "its last run is still open", "f#9"),
             # kept before its first wait was recorded: no start on record (merge shows when it was first seen)
-            ("schedule:f:9", "Kept before", None, "its check failed", None)])
+            ("schedule:f:9:", "Kept before", None, "its check failed", None)])
         # its space's settings read once this pass, only for schedules a gate holds
         self.assertEqual(self.asked_runs, [None, "off"])
 
@@ -662,10 +662,11 @@ class Overdue(unittest.TestCase):
         self.write_held({"t1": [{"text": "second", "how": "news", "at": 50}]})
         self.assertEqual([r["id"] for r in self.o.of_held({})], [second])
 
-    def test_a_restarting_assistant_or_a_stopped_tasks_agent_says_so(self):
+    def test_an_agent_back_at_its_shell_says_so_and_never_a_restart(self):
         self.write_held({"t1": [{"text": "hi", "how": "news", "at": 50}]})
-        self.o.saw("t1", {"labels": {"herdr.coordinator.space": "sp1"}}, "restart")
-        self.assertEqual(self.o.of_held({})[0]["cause"], "its Assistant exited: starting it again")
+        self.o.saw("t1", {"labels": {"herdr.coordinator.space": "sp1"}}, "shell")
+        self.assertEqual(self.o.of_held({})[0]["cause"], "its agent exited: nothing is typed into its shell")
+        self.assertFalse(any("restart" in w or "starting" in w for w in self.o.HELD_WHY.values()))
 
     def test_switched_off_it_reads_nothing(self):
         settings = os.path.join(self.tmp, "settings.json")
@@ -751,6 +752,15 @@ class Overdue(unittest.TestCase):
         # bounded again (a smaller file) adds what it gives way to the count
         again = self.o.bounded(out, 10)
         self.assertEqual((again["w10"]["more"], len(again)), (39, 11))
+
+    def test_waits_not_due_yet_never_crowd_out_another_kinds(self):
+        """The service applies each kind's limit after: older waits of a kind with a longer one (another project's task,
+        20 minutes) never take the place of a held message past its 5 minutes, in the same space."""
+        rows = {f"a{i}": {"id": f"a{i}", "kind": "after", "since": i, "space": "shop"} for i in range(1, 80)}
+        rows["held"] = {"id": "held", "kind": "held", "since": 500, "space": "shop"}
+        out = self.o.bounded(rows, self.o.PER)
+        self.assertIn("held", out)
+        self.assertEqual((len(out), out[f"a{self.o.PER}"]["more"], self.o.PER), (self.o.PER + 1, 79 - self.o.PER, 50))
 
     def test_a_file_from_before_the_waits_reads_and_none_kept_writes_no_key(self):
         path = os.path.join(self.tmp, ".stall-view", "stalls.json")
@@ -840,20 +850,28 @@ class OverdueInNews(unittest.TestCase):
         with open(self.news.HELD, "w") as f:
             json.dump({"asst-1": [{"text": "hello", "how": "news", "at": self.news.now()}]}, f)
         k = {"address": "asst-1", "labels": {"herdr.coordinator.space": "sp1"}}
-        for assistant, why, restarts in ((True, "restart", 1), (False, "shell", 0)):
+        # what it saw: its shell in front, for an Assistant too (its restart may wait on its cooldown, or fail; one
+        # that works takes the messages with it, so no row)
+        for assistant, why, restarts in ((True, "shell", 1), (False, "shell", 0)):
             started = []
             with mock.patch.object(self.news, "front", lambda k: "shell"), mock.patch.object(self.news, "hc_json", lambda *a: k), \
                     mock.patch.object(self.news, "is_assistant", lambda k, a=assistant: a), \
                     mock.patch.object(revive, "restart_assistant", lambda *a: started.append(a)), \
                     mock.patch.object(overdue, "_saw", {}) as saw, mock.patch.object(overdue, "_off", [False]):
                 self.news.held_pass({})
-                # a restart is said only for an Assistant, the one held_pass starts again
                 self.assertEqual((saw["asst-1"]["why"], saw["asst-1"]["space"], len(started)), (why, "sp1", restarts))
         self.assertEqual(overdue.HELD_WHY["shell"], "its agent exited: nothing is typed into its shell")
         # switched off, it keeps nothing
         with mock.patch.object(overdue, "_saw", {}) as saw, mock.patch.object(overdue, "_off", [True]):
             overdue.saw("asst-1", k, "typing")
             self.assertEqual(saw, {})
+        # a delivery pass on its own (no news pass read the switch yet): it reads it once, and keeps nothing while off
+        asked = []
+        with mock.patch.object(overdue, "_saw", {}) as saw, mock.patch.object(overdue, "_off", [None]), \
+                mock.patch("herdr_task.base.plugin_off", lambda p: asked.append(p) or True):
+            overdue.saw("asst-1", k, "typing")
+            overdue.saw("asst-2", k, "typing")
+            self.assertEqual((saw, asked), ({}, ["stalls"]))
 
     def test_a_held_message_has_its_own_id(self):
         self.news.hold("asst-1", "same")
@@ -910,6 +928,38 @@ class OverdueSchedule(unittest.TestCase):
         self.assertEqual((len(self.started), self.overdue()), (2, []), "its run started: no wait")
         a = self.schedule()
         self.assertNotIn("first", str(a.get("checking")) + str(a.get("retry")))
+
+    def test_reasons_folded_behind_an_open_run_keep_their_age_through_its_check(self):
+        """One run at a time (--fold) and a check: reasons that waited 40 minutes behind an open run are as old when the
+        run closes and their check starts; the next reasons, after a run took these, are a wait of their own."""
+        from herdr_task import overdue
+        self.auto("add", title="Install", prompt="Install it.", when="every 30 minutes", fold=True, check="echo go")
+        jobs = []
+        for p in (mock.patch.object(self.gate, "now", lambda: self.clock), mock.patch.object(self.gate, "job", lambda s, a, r: jobs.append(a["id"]))):
+            p.start()
+            self.addCleanup(p.stop)
+
+        def gate(at, open_run, whys):
+            self.clock = at
+            with self.store_mod.Store(self.store_mod.locate(self.folder)) as s, \
+                    mock.patch.object(self.gate, "run_open", lambda s, a: open_run), \
+                    mock.patch.object(self.au, "starts_runs", lambda s, a: True):
+                a = s.data["automations"][0]
+                self.gate.gate(s, a, whys, {"fired": []})
+                return [(r["id"].replace(s.slug, "app"), r["since"]) for r in overdue.of_schedules(s)]
+
+        t = 10 ** 12
+        self.assertEqual(gate(t, True, [("every 30 minutes", None)]), [("schedule:app:1:%d" % t, t)])
+        self.assertEqual(gate(t + 30 * 60000, True, [("every 30 minutes", None)]), [("schedule:app:1:%d" % t, t)])
+        # the run closes 40 minutes in: its check starts, the same wait, as old
+        self.assertEqual(gate(t + 40 * 60000, False, []), [("schedule:app:1:%d" % t, t)])
+        self.assertEqual((jobs, self.schedule()["checking"]["first"]), ([1], t))
+        # a run took them (its check found work); the next reasons are a new wait from their own time
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            s.data["automations"][0].pop("checking")
+            s.dirty = True
+        later = t + 50 * 60000
+        self.assertEqual(gate(later, True, [("every 30 minutes", None)]), [("schedule:app:1:%d" % later, later)])
 
 
 if __name__ == "__main__":

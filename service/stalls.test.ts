@@ -6,7 +6,7 @@ import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { heldOf, heldWords, LIMITS, Stalls, STALE_MS, STALLS_FILE, STALLS_MAX, stallsOf, WAITS_PER, waitsOf, type Exec } from "./stalls.ts";
+import { heldOf, heldWords, LIMITS, Stalls, STALE_MS, STALLS_FILE, STALLS_MAX, stallsOf, WAITS_KEPT, waitsOf, type Exec } from "./stalls.ts";
 import { PLUGINS } from "./next.ts";
 
 // whole seconds: the sync stamps its records to the second
@@ -317,18 +317,29 @@ test("every kind is one row, oldest first, named, with its cause or none, linked
   expect(new Set(rows.map((w) => w.id)).size).toBe(rows.length);
 });
 
-test("each space keeps its own oldest waits: one never crowded out by another's older ones, the newest past it counted", async () => {
+test("every wait past its limit reaches the page, after each kind's limit: none crowded out, a machine's count carried", async () => {
   const s = scratch();
-  // a busy space with more than its bound, of which its machine already left 7 out (overdue.py PER)
-  const many = Array.from({ length: 30 }, (_, i) => wait(`held:t${i}:1:0`, "held", (100 + i) * MIN, { space: "vm-only", ...(i === 0 ? { more: 7 } : {}) }));
-  writeFileSync(stallsAt(s), withWaits([...many, wait("held:t99:1:0", "held", 6 * MIN, { space: "shop" })]));
+  // a busy space whose machine kept its oldest and counted 7 newer (overdue.py PER, per kind), next to one wait in shop,
+  // and waits not due yet (a dependency under its 20 minutes): they never take an overdue wait's place
+  const many = Array.from({ length: 60 }, (_, i) => wait(`held:t${i}:1:0`, "held", (100 + i) * MIN, { space: "vm-only", ...(i === 0 ? { more: 7 } : {}) }));
+  const notYet = Array.from({ length: 60 }, (_, i) => wait(`after:shop#30::vm:SHOP-${i}`, "after", (15 + i / 100) * MIN, { task: "shop#30", space: "shop" }));
+  writeFileSync(stallsAt(s), withWaits([...many, ...notYet, wait("held:t99:1:0", "held", 6 * MIN, { space: "shop" })]));
   const rows = await waitsShown(make(s));
-  expect(rows).toHaveLength(WAITS_PER + 1);
-  expect(rows.filter((w) => w.place === "shop").map((w) => w.more ?? 0)).toEqual([0]);
-  // the busy space's oldest listed, its newest past the bound counted on its last row, with what its machine counted
-  const busy = rows.filter((w) => w.place !== "shop");
-  expect(busy.map((w) => w.since)).toEqual([...busy.map((w) => w.since)].sort((a, b) => a - b));
-  expect(busy.map((w) => w.more ?? 0)).toEqual([...Array(WAITS_PER - 1).fill(0), 30 - WAITS_PER + 7]);
+  expect(rows).toHaveLength(61);
+  expect(rows.filter((w) => w.place === "shop").map((w) => [w.kind, w.more ?? 0])).toEqual([["held", 0]]);
+  expect(rows.reduce((n, w) => n + (w.more ?? 0), 0)).toBe(7);
+  expect(WAITS_KEPT).toBe(50);
+});
+
+test("a task waiting on two other projects' tasks, both overdue: one row each, each named", async () => {
+  const s = scratch();
+  writeFileSync(stallsAt(s), withWaits([
+    wait("after:shop#30:vm:API-3", "after", 40 * MIN, { cause: "after “Add the API route” on vm", task: "shop#30" }),
+    wait("after:shop#30:vm:API-4", "after", 25 * MIN, { cause: "after “Rate limits” on vm", task: "shop#30" }),
+  ]));
+  const rows = await waitsShown(make(s));
+  expect(rows.map((w) => [w.kind, w.cause, w.task])).toEqual([
+    ["after", "after “Add the API route” on vm", "SHOP-30"], ["after", "after “Rate limits” on vm", "SHOP-30"]]);
 });
 
 test("Settings says the display limits where the Stalls switch is, as LIMITS has them", () => {
@@ -343,6 +354,8 @@ test("Settings says the display limits where the Stalls switch is, as LIMITS has
   expect(LIMITS.late).toBe(0);
   expect(hint).toContain("after 20 minutes with nothing happening");
   expect(hint).toContain("runs past its own estimate by as much again (at least 20 minutes)");
+  // the bound each machine keeps (herdr_task/overdue.py PER), and that the rest are counted
+  expect(hint).toContain(`A space lists up to ${WAITS_KEPT} of each kind, and counts any newer ones`);
 });
 
 test("under its limit no row; crossing it while the page is open is a change, shown on the next read", async () => {

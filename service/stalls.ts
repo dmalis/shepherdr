@@ -64,29 +64,11 @@ export const LIMITS: Record<WaitKind, number> = {
   waiting: 5 * 60_000, reviewer: 5 * 60_000, held: 5 * 60_000, ask: 5 * 60_000, schedule: 5 * 60_000,
   after: 20 * 60_000,
 };
-/** the rows the snapshot carries at most per space (as herdr_task/overdue.py PER keeps per space on each machine), the
- *  oldest first: one busy space never hides another's. The newest past it are counted on its last row (`more`, with
- *  what its machine counted); the page scopes to its space, shows a few, the rest behind "Show more" (web/plugins/stalls) */
-export const WAITS_PER = 20;
-
-/** rows [space, row], oldest first: at most `per` of each space, the newest past it give way, counted on their space's
- *  last row kept (`more`, with what each machine counted) */
-export function perSpace(rows: [string, StallWait][], per: number): StallWait[] {
-  const kept = new Map<string, { n: number; last: StallWait | null; more: number }>();
-  const out: StallWait[] = [];
-  for (const [space, { more, ...w }] of rows) {
-    const k = kept.get(space) ?? { n: 0, last: null, more: 0 };
-    kept.set(space, k);
-    k.more += more ?? 0;
-    if (k.n < per) {
-      k.n++;
-      k.last = w;
-      out.push(w);
-    } else k.more++;
-  }
-  for (const k of kept.values()) if (k.more && k.last) k.last.more = k.more;
-  return out;
-}
+/** each machine keeps at most this many waits of each kind in each space, the oldest (herdr_task/overdue.py PER), and
+ *  counts the newer ones on the last it keeps (`more`): what isn't due yet never crowds out another kind's wait, nor
+ *  one space another's. The service applies each kind's limit to every wait it reads and carries all past it: the page
+ *  scopes them to its space, shows a few, the rest behind "Show more" (web/plugins/stalls). Settings says it */
+export const WAITS_KEPT = 50;
 
 /** a stalls file's own time (when its tick saved it): its rows are fresh from that, never from when they were read */
 function fileAt(text: string): number {
@@ -278,7 +260,8 @@ export class Stalls {
 
   /** dmalis/shepherdr#597: the overdue list, oldest first: each wait read (this machine's and each linked one's, while
    *  fresh) whose kind's limit has passed, named, linked to its task or its space's chat when the page can open it, and
-   *  in its space. One row per task of a task's own waits (stopped, waiting, after, quiet, late), as its row shows one;
+   *  in its space. One row per task of its state's waits (stopped, waiting, quiet, late), as its row shows one, and one
+   *  for each other project's task it waits on (after), each named;
    *  a stall only for a plain Working task, as its row's line */
   private waitRows(snap: Snapshot, rows: any[], now: number, fresh: (x: Read | null) => Read | null): StallWait[] {
     const byKey = new Map(rows.map((r) => [`${r.machine ?? ""}|${r.slug}#${r.id}`, r]));
@@ -286,7 +269,7 @@ export class Stalls {
     const places = new Map((snap.places ?? []).map((p) => [p.id, p]));
     const sources: [string | null, RawWait[]][] = [[null, fresh(this.here)?.waits ?? []],
       ...[...this.there].map(([m, v]): [string, RawWait[]] => [m, fresh(v)?.waits ?? []])];
-    const out: [string, StallWait][] = [];
+    const out: StallWait[] = [];
     const one = new Set<string>();
     for (const [m, list] of sources) {
       for (const w of list) {
@@ -297,7 +280,7 @@ export class Stalls {
           // a task's own wait needs its task in the snapshot: one removed, done or archived waits on nothing
           if (!t || t.archived || t.status === "done") continue;
           if ((w.kind === "quiet" || w.kind === "late") && (!t || t.status !== "work" || t.action || t.stopped || t.accepting)) continue;
-          const k = `${m ?? ""}|${w.task}`;
+          const k = w.kind === "after" ? w.id : `${m ?? ""}|${w.task}`;
           if (one.has(k)) continue;
           one.add(k);
         }
@@ -310,11 +293,11 @@ export class Stalls {
           const dest = m ? `${to} on ${m}` : to;
           what = w.kind === "held" ? `A message for ${dest}’s Assistant` : `${w.what || "A request"} to ${dest}`;
         }
-        out.push([place ?? `${m ?? ""}|${w.space ?? ""}`, { id: `${m ?? ""}|${w.id}`, kind: w.kind, what, since: w.since, cause: w.cause, ...(w.observed ? { observed: true as const } : {}),
-          ...(t ? { task: t.id } : {}), ...(place ? { place } : {}), ...(w.more ? { more: w.more } : {}) }]);
+        out.push({ id: `${m ?? ""}|${w.id}`, kind: w.kind, what, since: w.since, cause: w.cause, ...(w.observed ? { observed: true as const } : {}),
+          ...(t ? { task: t.id } : {}), ...(place ? { place } : {}), ...(w.more ? { more: w.more } : {}) });
       }
     }
-    return perSpace(out.sort((a, b) => a[1].since - b[1].since), WAITS_PER);
+    return out.sort((a, b) => a.since - b.since);
   }
 
   /** the snapshot with its quiet lines: each stalled Working task's `stall`, `stalls.held` and `stalls.waits`. Nothing

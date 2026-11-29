@@ -134,6 +134,12 @@ def last_check_words(v):
     return f"{datetime.datetime.fromtimestamp(c['at'] / 1000):%a %b %d %H:%M}: {CHECKED_WORDS.get(c.get('result'), c.get('result'))}{said}"
 
 
+def earliest(*at):
+    """The earliest of these times, None for none (dmalis/shepherdr#597)."""
+    at = [x for x in at if isinstance(x, (int, float)) and x > 0]
+    return min(at) if at else None
+
+
 def run_open(s, a):
     """Whether this schedule's last run that added a task is still open."""
     from .automations import run_ended
@@ -146,7 +152,7 @@ def gate(s, a, whys, report):
     now; keeps the rest on the schedule. Without --check or --fold it fires each, as before."""
     from .automations import auto_ref, fire
     whys = [tuple(w) for w in whys]
-    first = None  # dmalis/shepherdr#597: a retried run's first wait, carried to its next check
+    first = None  # dmalis/shepherdr#597: when its reasons first waited (a retry's, a fold's), carried to its next check
     if a.get("retry"):
         # a failed check's reasons (b0a66147cb): a new reason waits with them for their time (an outage checks once a
         # wait, however often merges come), then all go through the check; with the check taken away, at once
@@ -170,17 +176,21 @@ def gate(s, a, whys, report):
         job(s, a, report)  # a check this scheduler doesn't run (it re-exec'd), or reasons it didn't see: asked again
         return
     if a.get("folded") and not a.get("fold"):
-        whys = [tuple(w) for w in a.pop("folded")["whys"]] + whys  # --no-fold: what was folded goes on now
+        f = a.pop("folded")
+        first = earliest(first, f.get("since"))
+        whys = [tuple(w) for w in f["whys"]] + whys  # --no-fold: what was folded goes on now
         s.dirty = True
     if a.get("fold"):
         if run_open(s, a):
             if whys:
-                f = a.setdefault("folded", {"since": now(), "whys": []})
+                f = a.setdefault("folded", {"since": first or now(), "whys": []})
                 f["whys"] = f["whys"] + [list(w) for w in whys]
                 s.dirty = True
             return
         if a.get("folded"):
-            whys = [tuple(w) for w in a.pop("folded")["whys"]] + whys
+            f = a.pop("folded")
+            first = earliest(first, f.get("since"))
+            whys = [tuple(w) for w in f["whys"]] + whys
             s.dirty = True
     if a.get("spaced") and not a.get("gap"):
         whys = [tuple(w) for w in a.pop("spaced")["whys"]] + whys  # --gap 0: what waited goes on now

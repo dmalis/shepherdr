@@ -34,13 +34,15 @@ from .base import now
 KINDS = ("stopped", "waiting", "reviewer", "held", "ask", "schedule", "after")
 TASK_KINDS = ("stopped", "waiting", "after")  # a task's own waits: its task record says when they clear
 WORDS = 160          # a row's words at most
-PER = 20             # rows at most per space (else per list), the oldest kept: one busy space never hides another's;
-                     # the newest past it are counted on its last row (`more`). stalls.keep lowers it to fit BYTES
+PER = 50             # rows at most of each kind in each space (else list), the oldest kept: what isn't due yet never
+                     # crowds out another kind's, nor one space another's (the service applies each kind's limit
+                     # after); the newest past it are counted on the last kept (`more`). stalls.keep lowers it to fit
+                     # BYTES. Settings says it (service/next.ts, the Stalls hint)
 HELD_MAX = 2 * 1024 * 1024   # the held messages' file read whole only up to this
 ASK_TAG = "<herdr-assistant "
 
 _saw = {}  # what held_pass saw holding each address this pass: {address: {"why", "task", "space"}}
-_off = [False]  # the plugin switch as the last Found read it: switched off, saw() keeps nothing
+_off = [None]  # the plugin switch as the last Found read it (None: none yet, saw() reads it once): off, saw() keeps nothing
 
 
 def cut(words, n=WORDS):
@@ -77,15 +79,13 @@ def of_task(s, t, v):
         return [row(f"wait:{w['id']}", "waiting", w.get("first"), title, None if why in STOCK else why, key, space, s.slug)]
     after = [x for x in t.get("after_ext") or [] if isinstance(x, dict) and x.get("state") not in ("done", "gone")]
     if after and t.get("state") in ("todo", "queued"):
-        # each dependency from its own time: a new one never hides an older, overdue one (the service shows the
-        # task's oldest past its limit)
+        # each dependency its own wait, from its own time, named: a new one never hides an older, overdue one
         out = []
         for x in after:
             on = f'“{x["title"]}”' if x.get("title") else "a task"
             where = f" on {x['machine']}" if x.get("machine") else " in another folder"
-            more = f" and {len(after) - 1} more" if len(after) > 1 else ""
             out.append(row(f"after:{key}:{x.get('machine') or ''}:{x.get('ref') or ''}", "after", x.get("since"), title,
-                           f"after {on}{where}{more}", key, space, s.slug))
+                           f"after {on}{where}", key, space, s.slug))
         return out
     return []
 
@@ -127,14 +127,18 @@ def of_schedules(s):
                     task = f"{s.slug}#{int(str(r['task']).rsplit('-', 1)[-1])}"
                 except ValueError:
                     task = None
-        # one pending run per schedule: its row keeps its id while the gate moves it on
-        out.append(row(base, "schedule", since, a.get("title") or "A schedule", cause, task, a.get("space"), s.slug))
+        # its pending reasons, by when they first waited: the same wait while the gate moves them on (folded, checking,
+        # a retry), a new one for the next reasons once a run takes these
+        out.append(row(f"{base}:{since or ''}", "schedule", since, a.get("title") or "A schedule", cause, task, a.get("space"), s.slug))
     return out
 
 
 def saw(address, k, why):
     """held_pass's observation (one hook point): what held `address`'s messages this pass (None: nothing it could
     name), with its terminal's task and space from its labels. Kept in this process for keep() later in the pass."""
+    if _off[0] is None:  # a delivery pass of its own (no news pass in this process): the switch read once
+        from .base import plugin_off
+        _off[0] = plugin_off("stalls")
     if _off[0]:
         return
     labels = (k or {}).get("labels") or {}
@@ -144,8 +148,7 @@ def saw(address, k, why):
 
 HELD_WHY = {"typing": "the person is writing to it", "busy": "its agent is busy", "asking": "it is on a question",
             "other": "another program is in front of it", "stopped": "its agent stopped: kept for its next agent",
-            "answer": "an answer before it waits for its go", "restart": "its Assistant exited: starting it again",
-            "shell": "its agent exited: nothing is typed into its shell"}
+            "answer": "an answer before it waits for its go", "shell": "its agent exited: nothing is typed into its shell"}
 
 
 def _attr(tag, name):
@@ -272,7 +275,8 @@ def merge(old, found, read, unknown, at):
     stalls.merge), and, in a pass over one folder, those of lists it didn't read and the machine's own rows. A pass over
     every list keeps no other list's rows: a project that is gone has no waits. Only a task's own wait (TASK_KINDS) is
     carried for a task herdr-core couldn't be asked about: a held message or a reviewer is its own file's to clear. A
-    row with no start time takes the time an earlier pass first saw it (observed), else now. At most PER a space."""
+    row with no start time takes the time an earlier pass first saw it (observed), else now. At most PER of a kind
+    in a space."""
     old = {k: v for k, v in (old or {}).items() if isinstance(v, dict)}
     out = {}
     for k, v in old.items():
@@ -289,11 +293,11 @@ def merge(old, found, read, unknown, at):
 
 
 def bounded(rows, per):
-    """rows {id: row} oldest first, at most `per` of each space (else list): the newest past it give way, counted on
-    their space's last row kept (`more`, with what earlier bounds counted)."""
-    out, scopes = {}, {}  # scopes: {scope: [rows kept, the last one's id, how many more]}
+    """rows {id: row} oldest first, at most `per` of each kind in each space (else list): the newest past it give way,
+    counted on the last row kept of that kind and space (`more`, with what earlier bounds counted)."""
+    out, scopes = {}, {}  # scopes: {(space, kind): [rows kept, the last one's id, how many more]}
     for k, v in sorted(rows.items(), key=lambda kv: kv[1].get("since") or 0):
-        sc = scopes.setdefault(v.get("space") or v.get("list") or "", [0, None, 0])
+        sc = scopes.setdefault((v.get("space") or v.get("list") or "", v.get("kind")), [0, None, 0])
         sc[2] += v["more"] if isinstance(v.get("more"), int) and v["more"] > 0 else 0
         if sc[0] < per:
             sc[0], sc[1] = sc[0] + 1, k

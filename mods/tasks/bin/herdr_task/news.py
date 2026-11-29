@@ -833,9 +833,14 @@ def hold(address, text, how="send", task=None, keep_ms=None, mark=None):
     of NEWS_KEEP_MS (restart.sh's handoff to an agent on its own menu, which waits on the person: `_hold <t> --long`).
     mark: what the page that sent it asks after it by (held_marks, dmalis/shepherdr#535)."""
     with held_messages() as held:
-        held.setdefault(address, []).append({"text": text, "how": how, "at": now(), **({"task": task} if task else {}),
-                                             **({"keep": keep_ms} if keep_ms else {}), **({"mark": mark} if mark else {}),
-                                             "id": os.urandom(6).hex()})  # dmalis/shepherdr#597: its row's key
+        held.setdefault(address, []).append(held_item(text, how, **({"task": task} if task else {}),
+                                                      **({"keep": keep_ms} if keep_ms else {}), **({"mark": mark} if mark else {})))
+
+
+def held_item(text, how, **more):
+    """A message to keep in HELD, as every enqueue makes it: held now, with its own id (the key of its row in the list
+    of overdue waits, dmalis/shepherdr#597: two the same, held at once, stay two)."""
+    return {"text": text, "how": how, "at": now(), **more, "id": os.urandom(6).hex()}
 
 
 def held_keep_ms(x):
@@ -968,7 +973,8 @@ def held_pass(report, only=None):
                 if not task and is_assistant(k):
                     restart.append((k, list(items)))
                 from .overdue import saw
-                saw(addr, k, "stopped" if task else "restart" if is_assistant(k) else "shell")  # dmalis/shepherdr#597
+                # dmalis/shepherdr#597: what it saw, its shell in front; a restart that works takes the messages with it
+                saw(addr, k, "stopped" if task else "shell")
                 continue
             # blocked: on a question card (#1213), and hc send would answer its dialog. Stalls 2d: so is a question
             # or permission its chat hook holds while its status misses it (asking(), #995)
