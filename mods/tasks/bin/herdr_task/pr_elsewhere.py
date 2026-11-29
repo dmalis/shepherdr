@@ -115,14 +115,31 @@ def carried(s, t, wt, v):
     return said + "."
 
 
-def _own_edits(wt, sha):
-    """A merge commit whose tree isn't what merging its parents gives (a conflict resolved, an edit made in it)."""
+def remerged(wt, sha):
+    """What merging a merge commit's two parents again gives: a tree, or None. None too for an octopus merge, which git
+    makes only when nothing conflicts, so it has no resolution of its own to carry."""
     ok, parents, _ = git(wt, "rev-list", "--parents", "-n", "1", sha)
     ps = parents.split()[1:] if ok else []
     if len(ps) != 2:
-        return True
+        return None
     ok, tree, _ = git(wt, "merge-tree", "--write-tree", ps[0], ps[1])
-    return not (ok and tree and tree.split()[0] == _rev(wt, f"{sha}^{{tree}}"))
+    return (tree.split() or [""])[0] or None if tree else None
+
+
+def _own_edits(wt, sha, onto=None):
+    """A two-parent merge commit whose tree isn't what merging its parents gives (a conflict resolved, an edit made in
+    it). onto: a base; then only when those edits aren't on it already (applied onto it, they'd change it). An
+    octopus merge has none. A git that can't remerge says it has some (named, never dropped)."""
+    ok, parents, _ = git(wt, "rev-list", "--parents", "-n", "1", sha)
+    if not ok or len(parents.split()) != 3:
+        return False
+    again = remerged(wt, sha)
+    if again and again == _rev(wt, f"{sha}^{{tree}}"):
+        return False
+    if not again or not onto:
+        return True
+    ok, tree, _ = git(wt, "merge-tree", "--write-tree", f"--merge-base={again}", onto, sha)
+    return not (ok and tree and tree.split()[0] == _rev(wt, f"{onto}^{{tree}}"))
 
 
 def base_there(main, base):
@@ -136,11 +153,29 @@ def base_there(main, base):
         return f"There is no branch {base} here."
     if git(main, "show-ref", "--verify", "--quiet", f"refs/remotes/{remote}/{base}")[0]:
         return None
-    # ls-remote matches a pattern's tail (team/<base> too): only refs/heads/<base> itself counts, as fetch finds it
-    ok, out, _ = git(main, "ls-remote", "--heads", remote, f"refs/heads/{base}")
-    if ok and any(ln.split("\t")[-1] == f"refs/heads/{base}" for ln in out.splitlines()):
-        return None
+    # add fetches it and then needs refs/remotes/<remote>/<base>: only when the remote's fetch refspecs map
+    # refs/heads/<base> there (a single-branch clone's don't), and only refs/heads/<base> itself (ls-remote matches a
+    # pattern's tail, team/<base> too)
+    if mapped(main, remote, base):
+        ok, out, _ = git(main, "ls-remote", "--heads", remote, f"refs/heads/{base}")
+        if ok and any(ln.split("\t")[-1] == f"refs/heads/{base}" for ln in out.splitlines()):
+            return None
     return f"There is no branch {base} here or on {remote}."
+
+
+def mapped(main, remote, base):
+    """Whether fetching <base> from remote updates refs/remotes/<remote>/<base> (its fetch refspecs)."""
+    src, want = f"refs/heads/{base}", f"refs/remotes/{remote}/{base}"
+    for spec in git(main, "config", "--get-all", f"remote.{remote}.fetch")[1].splitlines():
+        left, _, right = spec.strip().lstrip("+").partition(":")
+        if "*" in left and "*" in right:
+            pre, post = left.split("*", 1)
+            if src.startswith(pre) and src.endswith(post) and len(src) >= len(pre) + len(post):
+                if right.replace("*", src[len(pre):len(src) - len(post)], 1) == want:
+                    return True
+        elif left == src and right == want:
+            return True
+    return False
 
 
 def as_added(s, t):

@@ -4019,6 +4019,57 @@ class WorkOnARenamedBranch(unittest.TestCase):
         words = self.said()
         self.assertIn("Its branch has 1 change since that main doesn't have", words)
         self.assertNotIn("merge commit", words)
+        # last final check: an octopus merge (git makes one only when nothing conflicts) has no edits of its own either
+        for side in ("side-a", "side-b"):
+            self.git(self.wt, "branch", side, "HEAD")
+        for side in ("side-a", "side-b"):
+            self.git(self.wt, "switch", "-q", side)
+            self.commit(f"{side}.txt", f"{side}\n", f"Work on {side}")
+        self.git(self.wt, "switch", "-q", self.branch)
+        self.git(self.wt, "merge", "-q", "--no-ff", "-m", "Clean octopus", "side-a", "side-b")
+        self.assertNotIn("merge commit", self.said())
+
+    def to_main(self, sha):
+        """sha's change put on GitHub's main (cherry-picked there by hand, say), and this repo told."""
+        self.git(self.repo, "fetch", "-q", "origin", "main")
+        self.git(self.repo, "merge", "-q", "--ff-only", "FETCH_HEAD")
+        self.git(self.repo, "cherry-pick", sha)
+        self.git(self.repo, "push", "-q", "origin", "HEAD:main")
+        self.git(self.repo, "fetch", "-q", "origin")
+
+    def test_merge_edits_already_on_main_are_not_said(self):
+        """Last final check: main fast-forwarded to the very merge commit with an edit of its own, then one more
+        commit on the branch: the follow-up is offered for it, and the merge's edits are not said as missing."""
+        def merged_then_more():
+            self.merge_with_an_edit()
+            self.git(self.wt, "push", "-q", "origin", "HEAD:main")
+            self.git(self.repo, "fetch", "-q", "origin")
+            self.git(self.repo, "merge", "-q", "--ff-only", "origin/main")
+            self.more_work()
+        self.done_after(merged_then_more)
+        words = self.said()
+        self.assertIn("Its branch has 1 change since that main doesn't have (\"Retry keeps the login\")", words)
+        self.assertNotIn("merge commit", words)
+
+    def test_a_rebased_checkout_is_read_against_its_base(self):
+        """Last final check: renamed, rebased onto main after the squash merge (its merged head no longer under it),
+        then a merge with an edit of its own: never "nothing came after it"."""
+        self.done_after(self.more_work)
+        self.git(self.wt, "branch", "-m", self.branch, "login-part-2")
+        self.git(self.wt, "fetch", "-q", "origin", "main")
+        self.git(self.wt, "rebase", "-q", "FETCH_HEAD")
+        self.git(self.wt, "switch", "-q", "-c", "side")
+        self.commit("side.txt", "side\n", "Side work")
+        self.git(self.wt, "switch", "-q", "login-part-2")
+        self.git(self.wt, "merge", "-q", "--no-ff", "--no-commit", "side")
+        with open(os.path.join(self.wt, "only-in-merge.txt"), "w") as f:
+            f.write("saved only in the merge\n")
+        self.git(self.wt, "add", "only-in-merge.txt")
+        self.git(self.wt, "commit", "-qm", "Merge side")
+        words = self.said()
+        self.assertNotIn("Nothing on", words)
+        self.assertIn("(\"Merge side\")", words)
+        self.assertIn("run ready again with --pr <its number>", words)
 
     def test_commits_after_a_follow_up_on_a_renamed_checkout_are_said(self):
         """Final check: a follow-up carries the commits up to its tip; the checkout renamed and committed more after:
@@ -4034,6 +4085,9 @@ class WorkOnARenamedBranch(unittest.TestCase):
                       f"checkout (login-part-2; its branch {self.branch} is gone here) has 1 change since then that it doesn't carry "
                       "(\"Save another login fix\"): to hand it in, put it on a new branch", words)
         self.assertNotIn("End your turn", words)
+        # last final check: that change cherry-picked onto main by hand is on its base: not offered again
+        self.to_main(self.git(self.wt, "rev-parse", "HEAD"))
+        self.assertIn("carries its later commits. End your turn.", self.said())
 
     def test_a_base_setting_with_no_branch_gives_no_add(self):
         """Review round 2: this repo's Base branch setting names a branch that's gone: add --pr would refuse, so ready
@@ -4049,6 +4103,15 @@ class WorkOnARenamedBranch(unittest.TestCase):
         self.assertNotIn(" add ", words)
         self.assertEqual(self.refs(), before)
         self.assertEqual(self.git(self.repo, "for-each-ref", "refs/remotes/origin/release-removed"), "")
+        # last final check: a single-branch clone fetches only main, so add can't take release from the remote either
+        self.git(self.repo, "--git-dir", self.th.gh_remote, "branch", "release", "main")
+        self.th.write_settings({"tasks": {"base": "release"}})
+        self.git(self.repo, "config", "remote.origin.fetch", "+refs/heads/main:refs/remotes/origin/main")
+        self.assertIn("but: There is no branch release here or on origin.", self.said("--pr", "2"))
+        self.git(self.repo, "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*")
+        self.assertIn("goes in as a task of its own", self.said("--pr", "2"))
+        self.assertEqual(self.git(self.repo, "for-each-ref", "refs/remotes/origin/release", "refs/heads/release"), "",
+                         "nothing fetched or made")
 
     def test_the_pull_request_is_checked_as_its_new_task_will_take_it(self):
         """Review round 1: the first task's base is release; #2 is from main into release. The new task's add --pr

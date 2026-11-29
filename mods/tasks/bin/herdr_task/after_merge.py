@@ -160,12 +160,11 @@ def unsaved(s, t):
     return bool(got and not got["on_main"]) or _merge_edits(s, t)
 
 
-def _merge_edits(s, t, tip=None):
+def _merge_edits(s, t):
     """Its branch has merge commits after its merge (git cherry leaves them out) and merging its tip into its base
-    would still change something: kept, never offered (a merge's own edits are conflict resolutions, not new work).
-    tip: another commit's instead of its branch's (as left_after's)."""
+    would still change something: kept, never offered (a merge's own edits are conflict resolutions, not new work)."""
     main, br = s.loc["folder"], t.get("branch")
-    tip = tip or (_rev(main, f"refs/heads/{br}") if br and t.get("mode") == "worktree" else None)
+    tip = _rev(main, f"refs/heads/{br}") if br and t.get("mode") == "worktree" else None
     head = t.get("merged_head")
     if not tip or not head or tip == head or not _in(main, head, tip):
         return False
@@ -297,6 +296,12 @@ def ready_words(s, t, got, number=None):
         hand = f"to hand {'it' if one else 'them'} in, {by_pr(len(edits))}"
         also = f" {Whose} also has {merges}, which a follow-up leaves out (it cherry-picks ordinary commits): {hand}"
     if not got:
+        # a rebased checkout no longer has its merged head to count from: its commits read against its base instead
+        loose = _rows(s.loc["folder"], tip, t.get("merged_head"), upstream(s, t)) if tip else []
+        if loose:
+            return (lead + f", never a second pull request. {Whose} has {counted(len(loose))} that {base} doesn't have "
+                    f"({_subjects(loose)}): to hand {'it' if len(loose) == 1 else 'them'} in, {by_pr(len(loose))}"
+                    + (f" It also has {merges}, which that pull request carries too." if edits else ""))
         if edits:
             return lead + f". {Whose} has {merges}: {hand}"
         return lead + f". Nothing on {whose} came after it. End your turn."
@@ -329,10 +334,12 @@ def _subjects(rows):
     return "; ".join(f"\"{r[1]}\"" for r in rows[:3]) + (" and more" if len(rows) > 3 else "")
 
 
-def _rows(folder, tip, *nots):
-    """Ordinary commits on tip and none of nots (those known here), oldest first: [(sha, subject)]."""
-    nots = [x for x in nots if x and _rev(folder, f"{x}^{{commit}}")]
-    ok, out, _ = git(folder, "log", "--reverse", "--no-merges", "--format=%H %s", tip, "--not", *nots)
+def _rows(folder, tip, before, up):
+    """Ordinary commits on tip after before (when known here) whose change up doesn't have yet, by patch as git cherry
+    tells (one cherry-picked onto it isn't), oldest first: [(sha, subject)]."""
+    nots = [x for x in (before,) if x and _rev(folder, f"{x}^{{commit}}")]
+    ok, out, _ = git(folder, "log", "--reverse", "--no-merges", "--right-only", "--cherry-pick", "--format=%H %s",
+                     f"{up}...{tip}", *(f"^{x}" for x in nots))
     return [tuple((ln.split(" ", 1) + [""])[:2]) for ln in out.splitlines() if ln.strip()] if ok else []
 
 
@@ -344,13 +351,14 @@ def own_merges(s, t, tip=None):
     main, br = s.loc["folder"], t.get("branch")
     tip = tip or (_rev(main, f"refs/heads/{br}") if br and t.get("mode") == "worktree" else None)
     head = t.get("merged_head")
-    if not tip or not head or tip == head or not _in(main, head, tip):
+    if not tip or tip == head:
         return []
     up = upstream(s, t)
-    ok, out, _ = git(main, "log", "--merges", "--reverse", "--format=%H %s", f"{head}..{tip}")
+    # read against its base (a rebased checkout no longer has its merged head), its merged head left out when there
+    nots = [x for x in (up, head) if x and _rev(main, f"{x}^{{commit}}")]
+    ok, out, _ = git(main, "log", "--merges", "--reverse", "--format=%H %s", tip, "--not", *nots)
     rows = [tuple((ln.split(" ", 1) + [""])[:2]) for ln in out.splitlines() if ln.strip()] if ok else []
-    rows = [r for r in rows if _own_edits(main, r[0])]
-    return rows if rows and not _merges_to_nothing(main, up, tip) else []
+    return [r for r in rows if _own_edits(main, r[0], onto=up)]
 
 
 def reply_note(s, t):
