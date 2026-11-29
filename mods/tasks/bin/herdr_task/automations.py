@@ -535,42 +535,15 @@ def space_pause(args, stop):
     say(args, out, f"{len(out)} schedule{'' if len(out) == 1 else 's'} of space {space} " + ("stopped." if stop else "running again."))
 
 
-def resume_one(s, a, space=None):
-    """auto resume <id> [--space <id>] (#559): runs it again whatever stopped it, its own pause or its space's. One
-    stopped with its space needs that space live: refused while it is archived; when it is gone (removed, its folder
-    made a space again under a new id) it goes to the one live space now in its folder (or the live one --space
-    names), else it stays stopped. Only the machine that serves Shepherdr can check its spaces: elsewhere it stays
-    stopped, and the Schedules page brings it back (it checks the space, then resumes that space's schedules)."""
-    note, space = "", bare(space or "") or None
+def resume_one(s, a):
+    """auto resume <id>: lets it fire again after its own pause. One stopped with its space (archived or removed) only
+    comes back with that space, so it is refused plainly instead of answering ok and staying stopped (#559)."""
     if a.get("space_paused"):
-        from .launch import _inside, served_spaces
-        had, served, why = bare(a.get("space") or ""), served_spaces(), None
-        target = space or had
-        if served is None:
-            why = ("only the machine that serves Shepherdr can check its space: resume it on the Schedules page, "
-                   "which checks it first")
-        else:
-            live = [x for x in served[0] if x["id"] not in served[1]]
-            if target in served[1]:
-                why = f"its space {target} is archived: bring the space back and its schedules run again"
-            elif not any(x["id"] == target for x in live):
-                here = [x["id"] for x in live if _inside(x["folder"], s.loc["folder"])]
-                if space or len(here) != 1:
-                    why = (f"its space {target} is gone and no one live space has its folder: name one with --space <space id>"
-                           if not space else f"there is no live space {target} here")
-                else:
-                    target = here[0]
-        if why:
-            raise Fail(f"{quoted(a['title'])} stopped with its space, and {why}. Nothing was changed.")
-        if target != had:
-            note = f" It runs in space {target} now ({had or 'none'} is gone)." if not space else f" It runs in space {target} now."
-        a["space"] = target
-        a.pop("space_paused", None)
-    elif space and space != bare(a.get("space") or ""):
-        raise Fail("--space on resume is for a schedule stopped with its space; move one with auto edit --space.")
+        raise Fail(f"{quoted(a['title'])} stopped with its space {a.get('space') or ''} (archived or removed), so resume can't "
+                   "bring it back. Nothing was changed: unarchive that space, or add the schedule again in a live space.")
     a["paused"] = False
     a["next_run"] = next_run(a.get("every"), now())
-    return f"{quoted(a['title'])} resumed: {trigger_words(a)}.{note}"
+    return f"{quoted(a['title'])} resumed: {trigger_words(a)}."
 
 
 def cmd_auto(args):
@@ -618,7 +591,7 @@ def cmd_auto(args):
                 a["paused"] = True
                 msg = f"{quoted(a['title'])} paused."
             elif sub == "resume":
-                msg = resume_one(s, a, getattr(args, "space", None))
+                msg = resume_one(s, a)
             elif sub == "rm":
                 autos.remove(a)
                 msg = f"{quoted(a['title'])} removed."

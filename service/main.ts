@@ -32,7 +32,7 @@ import { webBuild } from "./webbuild.ts";
 import { Model } from "./model.ts";
 import { checkFlags } from "./flags.ts";
 import type { Snapshot } from "../web/shared/types.ts";
-import { catalogOf, configOf, enrich, offPlugins, pluginOn, plansOf, reposOf, resumeSpaceArgs, scheduleAgentArgs, scheduleOf, setConfig, spaceRepo } from "./next.ts";
+import { catalogOf, configOf, enrich, offPlugins, pluginOn, plansOf, reposOf, scheduleAgentArgs, scheduleOf, setConfig, spaceRepo } from "./next.ts";
 import { ensureShell, type ShellAt } from "./shells.ts";
 import { Chats, withForeground } from "./chats.ts";
 import { act, findMachines, hc as hcRun } from "./actions.ts";
@@ -911,19 +911,7 @@ async function doAction(body: any): Promise<Response> {
     try {
       if (body.op === "run") await tool(["run-now", at.id]);
       else if (body.op === "pause") await tool(["pause", at.id]);
-      // #559: one stopped with its space runs in a live space, checked here (this machine keeps every machine's spaces
-      // and archive). Another machine's herdr-task can't check it, so there its space's schedules run again, as when a
-      // space is unarchived (moved to the live one first when its own is gone), then its own pause is cleared.
-      else if (body.op === "resume") {
-        const archived = (model.value("spaces-chat") as any)?.archived;
-        const a: any = { ...model.automationOf(at.machine, at.folder, at.id), machine: at.machine, folder: at.folder };
-        const space = resumeSpaceArgs(a, model.spaces as any[], Array.isArray(archived) ? archived : []);
-        if (at.machine && space.length) {
-          if (space[1] !== String(a.space)) await tool(["edit", at.id, ...space]);
-          await tool(["resume", ...space, "--all"]);
-          await tool(["resume", at.id]);
-        } else await tool(["resume", at.id, ...space]);
-      }
+      else if (body.op === "resume") await tool(["resume", at.id]);
       // Settings › Triage shows the same Pause: read its view again (the snapshot keeps it, fork #235)
       if (body.op === "pause" || body.op === "resume") void triageView.read();
       else if (body.op === "edit") {

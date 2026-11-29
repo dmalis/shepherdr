@@ -584,8 +584,7 @@ def main():
         c = au.add_parser(name, help=help)
         if id == "maybe":
             c.add_argument("id", nargs="?", help="automation id (HAT-A1, A1 or 1); or --space <id> --all")
-            c.add_argument("--space", help="with --all: every schedule of this space on this machine; resume with an id: "
-                                           "the live space one stopped with its space runs in from now on (checked first)")
+            c.add_argument("--space", help="with --all: every schedule of this space on this machine")
             c.add_argument("--all", action="store_true", help="with --space: all of that space's schedules (an archived space's stop)")
         elif id:
             c.add_argument("id", help="automation id (HAT-A1, A1 or 1)")

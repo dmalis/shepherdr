@@ -619,51 +619,18 @@ def default_space():
     raise Fail("Which space? Pass --space <space id>.")
 
 
-def core_file(name):
-    """A JSON file of herdr-core's in Shepherdr's own session (docs.json, core.json), read as a file: {} when none."""
-    from .base import SESSION
-    path = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.join(os.path.expanduser("~"), ".local", "state"),
-                        "herdr-core", SESSION, name)
-    try:
-        with open(path) as f:
-            value = json.load(f)
-    except (OSError, ValueError):
-        return {}
-    return value if isinstance(value, dict) else {}
-
-
-def core_doc(name):
-    """One of herdr-core's shared documents in Shepherdr's own session (its docs.json, read as a file): its value, {} when none."""
-    value = (core_file("docs.json").get(name) or {})
-    value = value.get("value") if isinstance(value, dict) else None
-    return value if isinstance(value, dict) else {}
-
-
 def core_spaces():
     """This machine's spaces as Shepherdr keeps them: [{id, folder, ...}] from herdr-core's shared document in
     Shepherdr's own session (its docs.json, read as a file). 3.2 has no Herdr window to ask."""
-    spaces = core_doc("herdr-app").get("spaces") or []
-    if not isinstance(spaces, list):
+    from .base import SESSION
+    path = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.join(os.path.expanduser("~"), ".local", "state"),
+                        "herdr-core", SESSION, "docs.json")
+    try:
+        with open(path) as f:
+            spaces = ((json.load(f).get("herdr-app") or {}).get("value") or {}).get("spaces") or []
+    except (OSError, ValueError, AttributeError):
         return []
     return [x for x in spaces if isinstance(x, dict) and x.get("id") and "/" not in str(x["id"]) and not x.get("machine") and x.get("folder")]
-
-
-def served_spaces():
-    """#559: this machine's spaces as the service that serves here keeps them now (its shared "shepherdr" document:
-    spaces, and spaces-chat's archived), as (spaces [{id, folder}], archived ids); another machine's are left out.
-    None unless this machine serves (Serve from's record, shepherdr.host, names it, or there is none yet): another
-    machine keeps the truth, and a copy left here by a move is stale."""
-    host = core_doc("shepherdr.host").get("id")
-    if host and host != core_file("core.json").get("id"):
-        return None
-    doc = core_doc("shepherdr")
-    spaces = doc.get("spaces")
-    if not isinstance(spaces, list):
-        return None
-    bar = doc.get("spaces-chat")
-    archived = bar.get("archived") if isinstance(bar, dict) else None
-    return ([x for x in spaces if isinstance(x, dict) and x.get("id") and "/" not in str(x["id"]) and not x.get("machine")],
-            [x for x in archived if isinstance(x, str) and "/" not in x] if isinstance(archived, list) else [])
 
 
 def _at_home(folder):

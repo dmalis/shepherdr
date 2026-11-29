@@ -13813,77 +13813,18 @@ class Schedules32(unittest.TestCase):
         with self.mock.patch.object(self.au, "store_files", lambda folder=None: self.store_mod.store_files(folder)):
             self.auto("pause", space=space, all=True)
 
-    def served(self, doc):
-        """herdr-core's shared documents in Shepherdr's session (docs.json), in a throwaway state folder."""
-        import tempfile
-        from herdr_task.base import SESSION
-        if not getattr(self, "docs_state", None):
-            import shutil
-            self.docs_state = tempfile.mkdtemp()
-            self.addCleanup(shutil.rmtree, self.docs_state, True)
-        state = self.docs_state
-        os.makedirs(os.path.join(state, "herdr-core", SESSION), exist_ok=True)
-        with open(os.path.join(state, "herdr-core", SESSION, "docs.json"), "w") as f:
-            json.dump(doc, f)
-        with open(os.path.join(state, "herdr-core", SESSION, "core.json"), "w") as f:
-            json.dump({"id": "me"}, f)
-        p = self.mock.patch.dict(os.environ, {"XDG_STATE_HOME": state})
-        p.start()
-        self.addCleanup(p.stop)
-
-    def test_resume_brings_back_a_schedule_stopped_with_its_space(self):
-        """#559: resume clears a space's stop too; refused, plainly, while that space really is archived; a space that
-        is gone gives its schedule to the one live space now in its folder, from the service's current list."""
+    def test_resume_refuses_a_schedule_stopped_with_its_space(self):
+        """#559: resume can't bring back a schedule stopped with its space (archived or removed): it says so plainly and
+        changes nothing, instead of answering ok and leaving it stopped. Its own pause resumes as before."""
         self.auto("add", title="Sweep", prompt="Go.", when="every 30 minutes", space="sp1")
-        mine = {"id": "sp1", "folder": self.folder, "machine": None}
-        self.served({"shepherdr": {"value": {"spaces": [mine], "spaces-chat": {"archived": ["sp1"]}}}})
         self.stop_space("sp1")
-        with self.assertRaisesRegex(self.Fail, "archived"):
+        with self.assertRaisesRegex(self.Fail, "stopped with its space sp1 .*unarchive that space, or add the schedule again"):
             self.auto("resume", id="1")
-        self.assertTrue(self.auto("show", id="1")["space_paused"])
-        self.served({"shepherdr": {"value": {"spaces": [mine], "spaces-chat": {"archived": []}}}})
-        v = self.auto("resume", id="1")
-        self.assertEqual((v["space_paused"], v["paused"], v["active"], v["space"]), (False, False, True, "sp1"))
-        self.assertIsNotNone(v["next_run"])
-        # removed, and its folder made a space again (a new id); the retired herdr-app list still names the old one
-        self.stop_space("sp1")
-        self.served({"herdr-app": {"value": {"spaces": [mine]}},
-                     "shepherdr": {"value": {"spaces": [{**mine, "id": "sp9"}], "spaces-chat": {}}}})
-        v = self.auto("resume", id="1")
-        self.assertEqual((v["space_paused"], v["active"], v["space"]), (False, True, "sp9"))
-        # gone with no live space in its folder: it stays stopped
-        self.stop_space("sp9")
-        self.served({"shepherdr": {"value": {"spaces": [], "spaces-chat": {}}}})
-        with self.assertRaisesRegex(self.Fail, "is gone"):
-            self.auto("resume", id="1")
-        self.assertTrue(self.auto("show", id="1")["space_paused"])
-
-    def test_resume_on_a_machine_that_does_not_serve(self):
-        """#559 review: only the machine that serves Shepherdr (its host record) can check a space. Elsewhere, with no
-        list or a copy left by a move to another host, a schedule stopped with its space stays stopped, even with a
-        --space it can't check."""
-        self.auto("add", title="Sweep", prompt="Go.", when="every 30 minutes", space="sp1")
-        mine = {"id": "sp1", "folder": self.folder, "machine": None}
-        stale = {"shepherdr": {"value": {"spaces": [mine], "spaces-chat": {}}}}
-        for doc in ({"herdr-app": {"value": {"spaces": [mine]}}}, {**stale, "shepherdr.host": {"value": {"id": "another"}}}):
-            self.served(doc)
-            self.stop_space("sp1")
-            for space in (None, "sp1"):
-                with self.assertRaisesRegex(self.Fail, "machine that serves Shepherdr"):
-                    self.auto("resume", id="1", space=space)
-                self.assertTrue(self.auto("show", id="1")["space_paused"])
-        # this machine serves (its record names it): its own list counts
-        self.served({**stale, "shepherdr.host": {"value": {"id": "me"}}})
-        self.assertTrue(self.auto("resume", id="1", space="sp1")["active"])
-        # --space names a live space, checked: one that isn't is refused
-        self.stop_space("sp1")
-        with self.assertRaisesRegex(self.Fail, "no live space sp7"):
-            self.auto("resume", id="1", space="sp7")
-        # paused by hand only: no space needed, as before; --space moves nothing there
-        self.auto("resume", id="1")
+        v = self.auto("show", id="1")
+        self.assertEqual((v["space_paused"], v["active"]), (True, False))
+        with self.mock.patch.object(self.au, "store_files", lambda folder=None: self.store_mod.store_files(folder)):
+            self.auto("resume", space="sp1", all=True)  # its space back (unarchive)
         self.auto("pause", id="1")
-        with self.assertRaisesRegex(self.Fail, "auto edit --space"):
-            self.auto("resume", id="1", space="sp7")
         self.assertTrue(self.auto("resume", id="1")["active"])
 
     def test_done_and_checks_fail_are_events(self):
