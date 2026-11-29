@@ -152,7 +152,7 @@ def cmd_ask(args):
             had = wait_record.open_ask(t)
             if had:
                 had["outcome"] = {"how": "replaced", "at": ask["at"], "by": ask["id"]}
-            t["ask"] = ask
+            wait_record.new_ask(t, ask)
             wait_record.open_typed(t, ask, settings=lambda: settings_for(s, t.get("space")))
             s.dirty = True
     except Busy:

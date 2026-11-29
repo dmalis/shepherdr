@@ -77,6 +77,10 @@ def hold_behind(s, t, address, text):
         if x is None:  # it went out just now: the caller sends this one after it, as nothing were in its way
             return None
         x["text"] += "\n\n" + text
+        if x.get("gate"):
+            # dmalis/shepherdr#591: kept as its own entry too (it waits out the person's Stop, as settings_note's), so an
+            # answer whose save never came gives it back (prune), and a rerun of it carries it (stage)
+            x.setdefault("notices", []).append({"text": text, "how": "news", "at": now(), "task": s.key(t), "stop": True})
     return "answer"
 
 
@@ -87,8 +91,8 @@ def answerable(t):
     w = wait_record.open_wait(t)
     if not w or w.get("typed") or wait_record.open_ask(t):
         return
-    t["ask"] = {"id": w["id"], "q": w.get("why") or "Out of review rounds", "at": now(), "by": "herdr",
-                "first": w.get("first"), "deadline": w.get("deadline")}
+    wait_record.new_ask(t, {"id": w["id"], "q": w.get("why") or "Out of review rounds", "at": now(), "by": "herdr",
+                            "first": w.get("first"), "deadline": w.get("deadline")})
     w.update(typed=True, mark=f"ask:{w['id']}")
 
 
@@ -156,20 +160,24 @@ def waiting(x, tasks=None):
     if not x.get("after") and not x.get("stop"):
         return False
     t = _cached(x.get("task"), tasks)
-    if not t or t.get("state") != "running":
+    if not t:
+        return True  # dmalis/shepherdr#591: its task can't be read, so neither can its Stop: it waits
+    if t.get("state") != "running":
         return False
     # "stop": a review settings notice on its own waits out the person's Stop too, as an answer does (asks.held_back)
     return t.get("stopped_by") == "you" or bool(x.get("after")) and pending(t) == x["after"]
 
 
 def answers_to(t, wid):
-    """The answers task t's list holds to its wait `wid`: its wait's, the wait before it's (`prev`: replaced since its
-    answer, dmalis/shepherdr#591), its ask's outcome."""
-    w, a = t.get("wait") if isinstance(t.get("wait"), dict) else {}, t.get("ask") if isinstance(t.get("ask"), dict) else {}
-    p = w.get("prev") if isinstance(w.get("prev"), dict) else {}
-    out = [r["answer"] for r in (w, p) if r.get("id") == wid and wait_record.answered(r)]
-    if a.get("id") == wid and isinstance(a.get("outcome"), dict) and a["outcome"].get("how") in ("answered", "settled"):
-        out.append(a["outcome"])
+    """The answers task t's list holds to its wait `wid`: its wait's, its ask's outcome, and those of the wait and the
+    ask before them (`prev`: replaced since the answer, dmalis/shepherdr#591)."""
+    def rec(x):
+        return x if isinstance(x, dict) else {}
+    w, a = rec(t.get("wait")), rec(t.get("ask"))
+    out = [r["answer"] for r in (w, rec(w.get("prev"))) if r.get("id") == wid and wait_record.answered(r)]
+    for r in (a, rec(a.get("prev"))):
+        if r.get("id") == wid and isinstance(r.get("outcome"), dict) and r["outcome"].get("how") in ("answered", "settled"):
+            out.append(r["outcome"])
     return out
 
 

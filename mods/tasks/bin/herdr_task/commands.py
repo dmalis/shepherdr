@@ -2310,9 +2310,10 @@ def cmd_stop(args):
         # already sending finishes first (the interrupt stops what it started), one that comes meanwhile waits and then
         # reads the saved Stop (asks.held_back, answer_first.waiting), so no held message starts a turn in between. Every
         # held_messages() holder takes the task list's lock first, if at all, so this order never deadlocks; each
-        # interrupt is bounded (STOP_WAIT_S) as the rest of held delivery waits on it.
+        # interrupt and each hc read is bounded (STOP_WAIT_S) as the rest of held delivery waits on it.
+        from .base import hc_bounded
         from .news import held_messages
-        with held_messages():
+        with held_messages(), hc_bounded(STOP_WAIT_S):
             for k in live:
                 try:
                     r = run(["hc", "interrupt", k["address"], "--json"], timeout=STOP_WAIT_S)
@@ -2328,8 +2329,10 @@ def cmd_stop(args):
             triage_fix.block(s, t, "you stopped it")  # dmalis/shepherdr#235: a stopped Triage fix, even a Ready one, is blocked
             if t["state"] == "running":
                 t["stopped_by"], t["stopped_why"], t["stopped_at"] = "you", BY_YOU, now()
-                # its agents' turns now: a later one is the person's next message, and it carries on (agents.carried_on)
-                t["stopped_turns"] = {k["address"]: k.get("turn") or 0 for k in map(detail, live_agents(s.key(t))) if k.get("address")}
+                # its agents' turns now: a later one is the person's next message, and it carries on (agents.carried_on);
+                # a read that didn't answer in time keeps the turns read before the interrupt (dmalis/shepherdr#591)
+                t["stopped_turns"] = {**{k["address"]: k.get("turn") or 0 for k in live if k.get("address")},
+                                      **{k["address"]: k.get("turn") or 0 for k in map(detail, live_agents(s.key(t))) if k.get("address")}}
                 t.pop("retry", None)
             s.dirty = True
             s.save()  # on disk before the lock goes (Store's own save on the way out comes after it)

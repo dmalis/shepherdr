@@ -186,6 +186,18 @@ def prev_of(w, at=None):
     return {"id": w["id"], **out, **({"answer": w["answer"]} if answered(w) else {})}
 
 
+def new_ask(t, ask):
+    """Task t's ask is now `ask` (herdr-task ask, Herdr's review wait, an inferred wait made answerable). An answered
+    ask it replaces leaves its answer on the new one's `prev` (dmalis/shepherdr#591: an answer to it still held for its
+    worker goes once the next ask took the record, answer_first.saved)."""
+    old = t.get("ask") if isinstance(t.get("ask"), dict) else None
+    out = (old or {}).get("outcome")
+    if old and old.get("id") and old["id"] != ask.get("id") and isinstance(out, dict) \
+            and out.get("how") in ("answered", "settled"):
+        ask["prev"] = {"id": old["id"], "outcome": out}
+    t["ask"] = ask
+
+
 def answered(w):
     """The Assistant's accepted answer to this wait (herdr-task answer), else None: one per wait."""
     a = (w or {}).get("answer")
