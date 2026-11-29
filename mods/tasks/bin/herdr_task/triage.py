@@ -296,6 +296,13 @@ def yes_from(key, p, repo):
     return "backlog" if after_batch else "card"
 
 
+def yes_at(key, p, repo):
+    """When the app's last yes for the row's draft, as it is now, was given (ms), else 0."""
+    dr, h = _draft_hash(p)
+    said = _answers(key, dr.get("rev"), h, repo, p.get("unyes") or 0) if dr else []
+    return int(said[-1].get("at") or 0) if said else 0
+
+
 def _draft_hash(p):
     from .feedback_post import shown
     dr = p.get("draft") if isinstance(p.get("draft"), dict) else None

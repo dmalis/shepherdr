@@ -461,9 +461,14 @@ def gated(args, key, p, d):
     duplicate -> (data, words), nothing drafted; already open -> the draft becomes a comment on that issue (args.comment
     set) and None; new, or GitHub unreadable (the person's yes still comes before any post) -> None. --new skips it."""
     from . import filing_gate as gate
-    v = gate.for_file(p, key, feedback_repo(d))
-    if not v:
+    from .triage import destination
+    if not destination(d):  # upstream's own repo, or none set: its own duplicate search, as before
         return None
+    v = gate.for_file(p, key, destination(d))
+    if not v:
+        return ({"key": key, "kept": False, "why": "gate-unread"},
+                "GitHub couldn't be read to check for duplicates: nothing drafted. Try again shortly; --new drafts a new "
+                "issue without the check.")
     with problems() as ps:
         if isinstance(ps.get(key), dict):
             ps[key] = {**ps[key], "gate": v}

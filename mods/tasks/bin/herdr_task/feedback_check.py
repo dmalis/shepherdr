@@ -113,6 +113,10 @@ def shape(args):
     # the draft's own fields (--title, --goal, --happened, --comment …): the exact post for the person's yes (slice 4)
     drafted, more = ({}, "")
     if post.wants_draft(args):
+        if not getattr(args, "new", False) and getattr(args, "comment", None) in (None, ""):
+            held = post.gated(args, args.key, problems_read().get(args.key) or {}, fbm.read_settings())  # the filing gate
+            if held:
+                return held
         data, words = post.write_draft(args, args.key, "", None, None)
         drafted, more = {"draft": data.get("draft"), "kept": data.get("kept", False)}, "\n\n" + words
     if not has_search:

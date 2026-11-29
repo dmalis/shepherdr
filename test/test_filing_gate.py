@@ -70,10 +70,32 @@ class Decide(unittest.TestCase):
         p = {"line": "The reply bubble misses its quote in chat", "at": gate.now()}
         f = self.facts([self.issue(9, "The reply bubble misses which message it quotes")])
         self.assertEqual(gate.decide(p, f)["go"], "maybe")
-        new = {"same_as": None, "why": "a different part", "sig": gate.sig(p)}
+        new = {"same_as": None, "why": "a different part", "sig": gate.sig(p), "cands": ["#9"]}
         self.assertEqual(gate.decide(p, f, judged=new)["go"], "post")
+        self.assertEqual(gate.decide(p, f, judged={**new, "cands": []})["go"], "maybe")  # not shown #9: asks again
+        f.open[12] = self.issue(12, "Reply bubble misses on phones")  # a new candidate since: asks again
+        self.assertEqual(gate.decide(p, f, judged=new)["go"], "maybe")
+        del f.open[12]
         self.assertEqual(gate.decide(p, f, judged={**new, "same_as": 9})["go"], "comment")
         self.assertEqual(gate.decide({**p, "details": "new words"}, f, judged=new)["go"], "maybe")  # changed: asks again
+
+    def test_an_issue_named_in_passing_is_a_candidate_not_a_link(self):
+        t = self.task(title="Fix the settings page theme", issues=[40])
+        p = {"line": LINE, "details": "First seen while testing #40.", "at": gate.now()}
+        v = gate.decide(p, self.facts([self.issue(40, "Settings page forgets the chosen theme")], tasks=[t]))
+        self.assertEqual(v["go"], "maybe")
+        self.assertIn("in passing", v["why"])
+
+    def test_a_short_task_title_said_again_is_that_task(self):
+        v = gate.decide({"line": "Dictation cuts out", "at": gate.now()}, self.facts(tasks=[self.task(title="Dictation cuts out")]))
+        self.assertEqual(v["go"], "attach")
+
+    def test_the_same_story_under_another_title_is_held_as_maybe(self):
+        story = ("Open Settings, pick the dark theme, close the window and reload Shepherdr: the light theme is back. "
+                 "Happens on the phone and the desktop, after every restart of the browser, with nothing in the console.")
+        x = self.issue(8, "The app forgets my theme", body=f"## What happened\n\n{story}")
+        v = gate.decide({"line": "Dark mode won't stay", "details": story, "at": gate.now()}, self.facts([x]))
+        self.assertEqual(v["go"], "maybe", v)
 
 
 class Publisher(Triaged):
@@ -215,7 +237,7 @@ class Publisher(Triaged):
         p = self.row(key)
         dr = p["draft"]
         h = tri.yes_hash(dr["target"], dr["title"], tpub.fpost.shown(dr["body"]))
-        row = {"kind": "draft", "repo": REPO, "key": key, "rev": dr["rev"], "hash": h, "at": 1, "by": "app"}
+        row = {"kind": "draft", "repo": REPO, "key": key, "rev": dr["rev"], "hash": h, "at": tri.now() + 1, "by": "app"}
         with open(tri.YES, "w") as f:
             json.dump({"yes": [{**row, "from": "batch", "batch": "b" * 64}]}, f)
         tpub.publish()
@@ -224,6 +246,29 @@ class Publisher(Triaged):
         tpub.publish()
         self.assertEqual(len(self.hub.creates()), 1)
         self.assertEqual(self.row(key)["gate"]["how"], "person")
+
+    def test_a_lost_answer_holds_the_same_problem_in_other_words_until_it_is_found(self):
+        a, b = self.report(), self.report(line=COPIES[3])
+        self.assertNotEqual(a, b)
+        self.hub.mode = "lose"
+        out = tpub.publish()
+        self.assertEqual((out["unsure"], len(self.hub.creates())), (1, 1), out)
+        self.assertEqual({self.row(k)["gate"]["go"] for k in (a, b)}, {"post", "maybe"})
+        self.hub.mode = "ok"
+        tpub.publish()
+        tpub.publish()
+        self.assertEqual(len(self.hub.creates()), 1)
+
+    def test_the_assistant_is_told_only_once_the_news_is_sent(self):
+        self.tasks({"id": 5, "title": LINE, "prompt": "Show the quote above a reply.", "state": "queued"})
+        key = self.report()
+        with mock.patch.object(tri, "tell", lambda space, text: False):  # no Assistant there now
+            tpub.publish()
+        self.assertNotIn("told", self.row(key)["gate"])
+        tpub.publish()
+        tpub.publish()
+        self.assertEqual(len(self.told), 1)
+        self.assertEqual(self.row(key)["gate"]["told"], "AC-5")
 
     def test_nothing_new_posts_when_github_cant_be_read_for_the_check(self):
         self.report()
@@ -250,7 +295,9 @@ class FileGate(World):
         for p in (mock.patch.object(fb, "run", self.github),):
             p.start()
             self.addCleanup(p.stop)
-        self.repo = fb.REPO
+        from test_feedback_post import FORK
+        self.repo = FORK  # the gate runs only for a destination of the person's own (never upstream's)
+        self.settings({"here": "vm-test", "everywhere": {"agents": {"feedback_repo": FORK}}})
         self.checkout = os.path.realpath(tempfile.mkdtemp(prefix="gate-repo-"))
         self.addCleanup(shutil.rmtree, self.checkout, True)
         subprocess.run(["git", "-C", self.checkout, "init", "-q"], check=True)
@@ -302,3 +349,17 @@ class FileGate(World):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_nothing_is_drafted_when_github_cant_be_read(self):
+        key = self.report()
+        with mock.patch.object(gate, "read_issues", side_effect=OSError("down")):
+            out = self.file_it(key)
+        self.assertEqual((out["kept"], out["why"]), (False, "gate-unread"))
+        self.assertNotIn("draft", fb.problems_read()[key])
+
+    def test_upstreams_repo_gets_no_gate_so_nothing_is_ever_drafted_onto_its_issues(self):
+        self.settings({"here": "vm-test", "everywhere": {"agents": {}}})
+        self.repo = fb.REPO
+        self.open_issue("The reply bubble never shows which message it answers")
+        out = self.file_it(self.report())
+        self.assertEqual(out["draft"]["target"]["action"], "create")  # upstream's own feature, as before

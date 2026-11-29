@@ -2,11 +2,14 @@
 """fork/bin/gate-replay: replays a day of Triage's posts through the filing gate (herdr_task/filing_gate.py, #235) and
 says what each would have become. Read only: it reads saved JSON and writes nothing.
 
-  gate-replay --issues <file> [--pulls <file>] [--tasks <file>] [--day 2026-11-28] [--json]
+  gate-replay --issues <file> [--pulls <file>] [--tasks <file>] [--reports <file> ...] [--day 2026-11-28] [--json]
 
   --issues  the repo's issues, every state (`gh api --paginate "repos/<repo>/issues?state=all&per_page=100"`)
   --pulls   its closed pull requests (`gh api --paginate "repos/<repo>/pulls?state=closed&per_page=100"`)
   --tasks   the task lists (`herdr-task list --all --json`), for the tasks queued or running at each post's time
+  --reports copies of the feedback record (the store's .feedback.json) and Triage's (.triage.json, its copies): each
+            row's report times, found by the issue its receipt names. Without them a report counts as made when its
+            issue was opened, which makes a backlog's old reports look fresh.
 
 Each issue Triage filed that day ("Filed by Triage" in its body) is one report: its title the line, its What happened
 the details, its Suggested fix the fix, made when the issue was opened. The gate sees the repo as it was then: the
@@ -39,7 +42,22 @@ def at(s):
     return gate.iso_ms(s)
 
 
-def replay(issues, pulls, lists, day, repo):
+def report_times(paths):
+    """{issue number: [report times]} from feedback and Triage records (rows with a receipt)."""
+    out = {}
+    for path in paths or ():
+        with open(path) as f:
+            d = json.load(f)
+        for ps in (d.get("problems") or {}, d.get("copies") or {}):
+            for p in ps.values():
+                n = (p.get("receipt") or {}).get("number") if isinstance(p, dict) else None
+                ts = [int(r["at"]) for r in p.get("reports") or [] if isinstance(r, dict) and r.get("at")] if n else []
+                if ts:
+                    out[int(n)] = ts
+    return out
+
+
+def replay(issues, pulls, lists, day, repo, times=None):
     issues = [x for x in issues if isinstance(x, dict) and isinstance(x.get("number"), int) and not x.get("pull_request")]
     issues.sort(key=lambda x: x["created_at"])
     posts = [x for x in issues if str(x.get("created_at", "")).startswith(day) and "Filed by Triage" in (x.get("body") or "")]
@@ -67,8 +85,9 @@ def replay(issues, pulls, lists, day, repo):
             then.append({**k, "state": "done" if done and done <= t else ("running" if k["state"] == "done" else k["state"])})
         facts = gate.Facts(repo, opened, closed, then, at=t)
         facts.pending = pend
+        ts = [r for r in (times or {}).get(x["number"], []) if r <= t] or [t]  # its own reports, else its post's time
         p = {"line": x["title"], "details": section(x.get("body"), "What happened"),
-             "fix": section(x.get("body"), "Suggested fix"), "reports": [{"at": t}], "at": t}
+             "fix": section(x.get("body"), "Suggested fix"), "reports": [{"at": r} for r in ts], "at": min(ts)}
         v = gate.decide(p, facts, key=str(x["number"]))
         facts.held(str(x["number"]), p, v)
         if v["go"] == "post":
@@ -84,6 +103,7 @@ def main():
     ap.add_argument("--issues", required=True)
     ap.add_argument("--pulls")
     ap.add_argument("--tasks")
+    ap.add_argument("--reports", nargs="*")
     ap.add_argument("--day", default="2026-11-28")
     ap.add_argument("--repo", default="dmalis/shepherdr")
     ap.add_argument("--folder", default="shepherdr", help="the task lists whose folder name has this in it")
@@ -95,7 +115,7 @@ def main():
             lists = [d for d in json.load(f) if isinstance(d, dict) and a.folder in os.path.basename(str(d.get("folder") or ""))]
         lists = [{**d, "prefix": d.get("prefix") or next((t.get("prefix") for t in d.get("tasks") or [] if isinstance(t, dict) and t.get("prefix")), None)}
                  for d in lists]
-    rows = replay(load(a.issues), load(a.pulls) if a.pulls else [], lists, a.day, a.repo)
+    rows = replay(load(a.issues), load(a.pulls) if a.pulls else [], lists, a.day, a.repo, report_times(a.reports))
     counts = collections.Counter(r["go"] for r in rows)
     if a.json:
         print(json.dumps({"counts": counts, "rows": rows}))

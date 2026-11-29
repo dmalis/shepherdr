@@ -128,6 +128,12 @@ def rows_lock(copy):
     return Copies() if copy else fbm.problems()
 
 
+def rows_now(copy):
+    """The rows as they are now (a copy, read under their lock)."""
+    with rows_lock(copy) as ps:
+        return dict(ps)
+
+
 def copy_in(path):
     """Other machines' findings as the service read them ({machine: [rows]} in a file): each one not filed or decided
     there is copied in, keyed "<machine>:<id>"; its fields only, never the other machine's row. One with the same words
@@ -538,7 +544,7 @@ def commented(repo):
         return {}
 
 
-def gate_one(key, copy, pub, facts, judged, recent):
+def gate_one(key, copy, pub, facts, judged, recent, fixed=None):
     """The gate for one row, right before its post (so a post earlier in the pass counts). Writes the verdict on the
     row (`gate`) and the draft it posts. -> "post" (its draft goes: a new issue, or a comment on the issue it is),
     "covered" (an issue already got this problem's report today, or the space's Assistant was told about the task on
@@ -550,43 +556,46 @@ def gate_one(key, copy, pub, facts, judged, recent):
         if not isinstance(p, dict) or not eligible(p) or p.get("joined") or p.get("there_done"):
             return "waits"
         dr = p.get("draft") if isinstance(p.get("draft"), dict) else {}
-        # the person's own Yes to this very new-issue text (its card, or Post it on the Feedback page) posts it,
-        # whatever the gate said; the backlog's batch Yes never does
-        if (dr.get("target") or {}).get("action") == "create" and tri.yes_from(key, p, repo) in ("card", "backlog"):
+        # the person's own Yes to this very new-issue text, given after the row said why it isn't filed (File it… and
+        # Post it, or its own card), posts it whatever the gate says; a yes from before that, or the backlog's batch
+        # Yes, never does
+        shown = int(p.get("gate_shown") or 0)
+        if (dr.get("target") or {}).get("action") == "create" and shown and tri.yes_from(key, p, repo) in ("card", "backlog") \
+                and tri.yes_at(key, p, repo) > shown:
             ps[key] = {**p, "gate": gate.verdict("post", "your own Yes for this text", "person")}
             return "post"
         if facts is None:
             return "waits"
-        v = gate.decide(p, facts, key=key, judged=judged.get(key))
+        v = gate.decide(p, facts, key=key, fixed=fixed, judged=judged.get(key))
         to = gate.comment_target(repo, v)
         if to:
             last = recent.get(str(to["issue"]))
             if last and last.get("key") != key and now() - int(last.get("at") or 0) < COMMENT_GAP_MS:
                 v = {**v, "quiet": True}  # this problem's report went on that issue today: covered, not said again
         elif v["go"] == "attach" and (p.get("gate") or {}).get("told") != (v.get("task") or {}).get("key"):
-            tell = v
-        if v["go"] == "attach" and not to:
-            v = {**v, "told": (v.get("task") or {}).get("key")}
-        elif (p.get("gate") or {}).get("told"):
+            tell = v  # told once it is sent (below): a space with no Assistant now is told on a later pass
+        if (p.get("gate") or {}).get("told") and v["go"] == "attach":
             v = {**v, "told": p["gate"]["told"]}
-        ps[key] = {**p, "gate": v}
+        ps[key] = {**p, "gate": v, **({"gate_shown": int(p.get("gate_shown") or now())} if v["go"] != "post" else {})}
         facts.held(key, p, v)
         if v["go"] in ("post", "comment", "attach") and not v.get("quiet") and (v["go"] == "post" or to):
             gate_draft(ps, key, v, pub)
             go = "post"
         else:
-            go = "covered" if v["go"] in ("comment", "attach") else v["go"]
+            go = "covered" if v["go"] in ("comment", "attach") else "fixed" if v["go"] == "held" and v.get("commit") else v["go"]
         line = p.get("line") or ""
     if tell:
         task = tell.get("task") or {}
-        tri.tell(pub["space"], f"A new report of a problem the task “{task.get('title')}” is already fixing, not filed: "
-                               f"“{fbm.one_line(line, 160)}”. If it adds something that task needs, pass it on.")
+        if tri.tell(pub["space"], f"A new report of a problem the task “{task.get('title')}” is already fixing, not filed: "
+                                  f"“{fbm.one_line(line, 160)}”. If it adds something that task needs, pass it on."):
+            with rows_lock(copy) as ps:
+                p = ps.get(key)
+                if isinstance(p, dict) and (p.get("gate") or {}).get("go") == "attach":
+                    ps[key] = {**p, "gate": {**p["gate"], "told": task.get("key")}}
     return go
 
 
-def ref_of(c):
-    """A candidate as the judge names it: "#n" for an issue, "task:KEY" for a task."""
-    return f"#{c['issue']['number']}" if c.get("issue") else f"task:{(c.get('task') or {}).get('key')}"
+ref_of = gate.ref
 
 
 def maybe_rows(repo):
@@ -601,8 +610,9 @@ def maybe_rows(repo):
             v = p.get("gate") if isinstance(p, dict) else None
             if not isinstance(v, dict) or v.get("go") != "maybe" or not eligible(p) or p.get("joined"):
                 continue
-            if (judged.get(key) or {}).get("sig") == gate.sig(p):
-                continue
+            j = judged.get(key) or {}
+            if j.get("sig") == gate.sig(p) and {ref_of(c) for c in v.get("candidates") or []} <= set(j.get("cands") or []):
+                continue  # judged on these very words and candidates
             cands = [{"ref": ref_of(c), "title": (c.get("issue") or c.get("task") or {}).get("title") or "", "why": c.get("why") or "",
                       **({"closed": True} if c.get("closed") else {})} for c in v.get("candidates") or []]
             out.append({"key": key, "at": int(p.get("at") or 0), "line": fbm.one_line(p.get("line") or "", 200),
@@ -639,7 +649,7 @@ def judge(repo, answers):
         val = int(same[1:]) if isinstance(same, str) and same.startswith("#") else same
         for k in [key] + [k2 for k2, r2 in rows.items() if r2.get("joins") == key]:
             if k in every:
-                keep[k] = {"same_as": val, "why": why, "sig": gate.sig(every[k]), "at": now()}
+                keep[k] = {"same_as": val, "why": why, "sig": gate.sig(every[k]), "cands": refs, "at": now()}
         applied.append(key)
     if keep:
         with tri.record() as d:
@@ -664,6 +674,8 @@ def after_post(key, copy, pub, facts, recent):
     with rows_lock(copy) as ps:
         p = ps.get(key) or {}
     t = (p.get("post") or {}).get("target") or {}
+    if facts is None:  # the person's own yes went out while GitHub couldn't be read: the next pass reads it
+        return
     if t.get("action") == "create" and (p.get("receipt") or {}).get("number"):
         dr = p.get("draft") or {}
         facts.posted(int(p["receipt"]["number"]), dr.get("title") or p.get("line") or "", dr.get("body") or "")
@@ -689,7 +701,7 @@ def publish(there=None, for_s=None):
         out["copied"] = copy_in(there)
     ctx = tri.ctx_for(pub["folder"], pub["repo"])
     fixed = hold_fixed(pub, ctx)
-    facts, judged, recent = False, judged_of(pub["repo"]), dict(commented(pub["repo"]))
+    facts, judged, recent, unsettled = False, judged_of(pub["repo"]), dict(commented(pub["repo"])), []
     for copy in (False, True):
         with rows_lock(copy) as ps:
             todo = []
@@ -703,14 +715,8 @@ def publish(there=None, for_s=None):
                     continue
                 # the draft its last verdict posts (a comment on its issue, or a new issue): the gate decides again below
                 gate_draft(ps, key, p.get("gate") if isinstance(p.get("gate"), dict) else None, pub)
-                # may be fixed already (#428): not filed as a live bug, unless the person said yes to this very text
-                if key in fixed and tri.yes_from(key, ps[key], pub["repo"]) not in ("card", "backlog"):
-                    ev = fixed[key]
-                    ps[key]["gate"] = gate.verdict("held", f"a commit on main {ev.get('why') or 'may fix it'}", "rule",
-                                                   commit={x: ev[x] for x in ("short", "subject") if ev.get(x)})
-                    out["fixed"] = out.get("fixed", 0) + 1
-                    continue
-                todo.append((key, "post"))
+                todo.append((key, "post"))  # may be fixed already (#428): the gate weighs it, after a task or open issue
+        todo.sort(key=lambda x: x[1] != "reconcile")  # lost answers first: a paraphrase of one waits for it
         for key, what in todo:
             if until and now() >= until:
                 out["more"] = True
@@ -718,18 +724,24 @@ def publish(there=None, for_s=None):
             if what == "reconcile":
                 r = reconcile(key, copy, pub["repo"], ctx)
                 out["posted" if r == "posted" else "unsure"] += r in ("posted", "unsure")
+                if r == "unsure":
+                    unsettled.append((key, rows_now(copy).get(key) or {}))
                 continue
             if facts is False:  # read once, when the first row is about to post
                 facts = gate_facts(pub, ctx)
                 if facts is None:
                     out.setdefault("why", "GitHub couldn't be read to check for duplicates: nothing new is posted.")
-            g = gate_one(key, copy, pub, facts, judged, recent)
+                else:
+                    facts.unsettled = unsettled
+            g = gate_one(key, copy, pub, facts, judged, recent, fixed.get(key))
             if g != "post":
                 out[g] = out.get(g, 0) + 1
                 continue
             r = post_one(key, copy, pub, ctx)
             if r == "posted":
                 after_post(key, copy, pub, facts, recent)
+            elif r == "unsure":  # it may be on GitHub: the same problem in other words waits for its reconcile
+                unsettled.append((key, rows_now(copy).get(key) or {}))
             if r == "stop":
                 out["why"] = "Stopped: the level, the destination, the pause or GitHub's limit changed."
                 return out

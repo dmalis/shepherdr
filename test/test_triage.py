@@ -242,7 +242,7 @@ class Triaged(World):
         dr = p["draft"]
         h = tri.yes_hash(dr["target"], dr["title"], tpub.fpost.shown(dr["body"]))
         with open(tri.YES, "w") as f:
-            json.dump({"yes": [{"kind": "draft", "repo": REPO, "key": key, "rev": dr["rev"], "hash": h, "at": 1, "by": "app"}]}, f)
+            json.dump({"yes": [{"kind": "draft", "repo": REPO, "key": key, "rev": dr["rev"], "hash": h, "at": tri.now() + 1, "by": "app"}]}, f)
 
 
 class Filing(Triaged):
@@ -1378,10 +1378,18 @@ class StaleReports(Triaged):
 
     def test_the_persons_own_yes_on_its_card_still_posts_it(self):
         key = self.report(caller=OTHER)  # another space's: it waits for the app's yes
-        tpub.publish()
-        self.app_yes(key)
         self.commit("Reply bubbles quote the message they answer")
+        self.assertEqual(tpub.publish().get("fixed"), 1)  # the row says it may be fixed already
+        self.app_yes(key)  # the person files it anyway: their yes after that posts it
         self.assertEqual(tpub.publish()["posted"], 1)
+
+    def test_a_yes_from_before_the_hold_doesnt_post_it(self):
+        key = self.report(caller=OTHER)
+        tpub.publish()
+        self.app_yes(key)  # given while nothing said it may be fixed
+        self.commit("Reply bubbles quote the message they answer")
+        out = tpub.publish()
+        self.assertEqual((out["posted"], out.get("fixed")), (0, 1), out)
 
     def test_another_machines_report_times_come_in_without_its_words_or_spaces(self):
         there = os.path.join(self.dir, "there.json")

@@ -91,7 +91,7 @@ minutes, while something waits. Once Triage is on for a repo, it is that repo's 
   other machines' copies it joined. Such a finding waits as "may be fixed already · <commit>": no post and no card,
   kept in Triage's record (`maybe_fixed`) and listed in the digest (its title only when it passes the privacy check).
   One report from code that already has that commit keeps it live, and it posts as before. The person's own yes on its
-  card, for its exact text, still posts it. Upstream's commits count too: they reach main through the sync's merge.
+  card, for its exact text, given after the row said so, still posts it. Upstream's commits count too: they reach main through the sync's merge.
 - **The sweep** (`herdr-task triage stale`, read only): the repo's open issues filed from findings whose every report
   predates a likely fix on main, with the commit and why (it names the issue with "Fix #n" or "Part of #n", or the
   rules above). A copy's times come from the other machine's list, else the copy's own; an issue with reports that kept
@@ -120,32 +120,39 @@ minutes, while something waits. Once Triage is on for a repo, it is that repo's 
   holds decides:
   1. **Being fixed now:** a task not done (todo, queued, running, ready) in any checkout of the repo lists the issue it
      is (`#n` or its link in the title or brief, or a Triage fix's link), or its title and the head of its brief share
-     most of the finding's telling words. An issue more than 3 tasks name is an umbrella (`Part of #235`) and links
-     nothing. → `attach`: no new issue. With an open issue the task lists, the report goes there as a comment; else the
-     space's Assistant hears it once, as news (never the task's own chat: `herdr-task reply` is the person's). Once that
-     task is done, the finding with no report after it waits as fixed by it.
+     most of the finding's telling words (or its title is the finding's line). An issue more than 3 tasks name is an
+     umbrella (`Part of #235`) and links nothing; a `#n` the report names with fewer than 2 of that issue's or task's
+     title words is only a candidate (named in passing). → `attach`: no new issue. With an open issue the task lists,
+     the report goes there as a comment; else the space's Assistant hears it as news (never the task's own chat:
+     `herdr-task reply` is the person's), marked told only once it was sent.
   2. **Already open:** an open issue carries the finding's own marker, is named by it, or its title shares at least 4
      telling words (60% of the shorter). → `comment`: "Reported again" with the report's date and what it adds, through
      the same post, marker and reconcile as a create. One Triage comment per issue a day: later copies are covered by it.
-  3. **Already fixed:** a likely fix on main (the stale-report rule above), or an issue closed as completed or not
-     planned, or a merged pull request, from the last 90 days, on the same problem, that closed before every report
-     (plus 6 hours for the install that follows a merge). → `held` as may be fixed already. A report made after that
-     makes it new again.
+  3. **Already fixed:** the task that covered it is done, a likely fix on main (the stale-report rule above), or an
+     issue closed as completed (or declined: not planned, said so) or a merged pull request, from the last 90 days, on
+     the same problem, that closed before every report (plus 6 hours for the install that follows a merge: a stand-in
+     for install evidence, which a closed issue doesn't carry). → `held` as may be fixed already. A report made after
+     that makes it new again.
   4. Only then → `post`.
 
-  Likely is never enough: 3 shared title words (half of the shorter), or 2 plus much of what happened, is `maybe`,
-  held as "maybe the same as #n" with at most 3 candidates; so is a later copy of a held row (it joins that row). The
-  scoring run settles them in one bounded step: `triage maybe` lists them, it answers `[{key, same_as, why}]` with
-  `same_as` one of the candidates or null, and `triage judge` checks each against what it was offered and keeps it in
-  Triage's record (`judged`), bound to the finding's words. No second agent is started for it. GitHub unreadable for
-  the check: nothing new posts that pass. The verdict is kept on the row (`gate`: go, why, how: rule, words, judge or
-  person) and the Feedback page says it with its issue linked. A held row gets no card; the person's own Yes for its
-  exact text (File it… and Post it, or its own card) posts it as a new issue whatever the gate said. The backlog's
-  batch Yes never does: that is what posted the 182.
+  Likely is never enough: 3 shared title words (half of the shorter), every word of a short title, 2 plus much of what
+  happened, or what happened alone told the same way (12 telling words, half of it) is `maybe`, held as "maybe the
+  same as #n" with at most 3 candidates; so is a later copy of a held row (it joins that row), and of a create whose
+  answer was lost until it is reconciled (lost answers are reconciled first in each pass). The scoring run settles
+  them in one bounded step: `triage maybe` lists them, it answers `[{key, same_as, why}]` with `same_as` one of the
+  candidates or null, and `triage judge` checks each against what it was offered and keeps it in Triage's record
+  (`judged`), bound to the finding's words and the candidates it saw: a new candidate asks again. No second agent is
+  started for it. GitHub unreadable for the check: nothing new posts that pass, and `feedback --file` drafts nothing.
+  The verdict is kept on the row (`gate`: go, why, how: rule, words, judge or person) and the Feedback page says it
+  with its issue linked. A held row gets no card; the person's own Yes for its exact text given after the row said
+  why (File it… and Post it, or its own card) posts it as a new issue whatever the gate says. A yes from before that,
+  and the backlog's batch Yes, never do: the batch Yes is what posted the 182. `feedback --file` and `--shape` run the
+  gate only for a destination of the person's own, never on upstream's repo.
 
-  Replayed on the 182 (`fork/bin/gate-replay`, saved issues and task lists, the repo as it was at each post): 84 would
-  have posted at once, 59 waited for one judgement, and 39 were attached, commented or held. The commit-based hold
-  isn't in the replay, so 84 is an upper bound.
+  Replayed on the 182 (`fork/bin/gate-replay`, saved issues, task lists and the rows' own report times, the repo as it
+  was at each post): 73 would have posted at once, 81 waited for one judgement (73 questions), and 28 were attached,
+  commented or held. Of the 44 later closed as duplicates, 39 would not have been posted as new issues. The
+  commit-based hold isn't in the replay, so 73 is an upper bound.
 - **One publisher machine.** The serving machine publishes. Other machines' findings are read the way the Feedback
   page reads them (`service/feedback-machines.ts`, read only) and copied in, keyed by machine and id. The other
   machine's own row is never written.

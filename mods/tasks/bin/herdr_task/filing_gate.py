@@ -48,7 +48,9 @@ BRIEF_HEAD = 600                # a task's brief, its head only: a long brief sh
 UMBRELLA = 3                    # an issue more than this many open tasks name is an umbrella (Part of #235), never a link
 FRESH_MS = 6 * 3600000          # a report this long after its fix closed came from code with the fix (installs follow merges)
 CLOSED_DAYS = 90                # the closed issues and merged pull requests read: those changed in the last 90 days
-CANDIDATES = 3                  # a maybe row's candidates, for the judge
+CANDIDATES = 3
+NAMED_N = 2        # a #n the report names links it only with this many shared title words; fewer: a candidate
+BODY_N, BODY_F = 12, 0.5  # what happened alone, different titles: a candidate                  # a maybe row's candidates, for the judge
 
 
 # ---- the words ------------------------------------------------------------------------------
@@ -83,16 +85,22 @@ def likeness(p, title, body=""):
         return "same", f"{n} telling words of its title"
     if n >= MAYBE_N and f >= MAYBE_F:
         return "maybe", f"{n} telling words of its title"
-    if n >= 2 and body:
+    if n >= 2 and f >= 1.0:  # a short title, every telling word of it shared
+        return "maybe", f"all {n} telling words of the shorter title"
+    if body:
         mine = "\n".join(str(p.get(k) or "") for k in ("line", "details"))
         n2, f2 = overlap(mine, title + "\n" + happened(body))
-        if n2 >= MAYBE_DETAILS_N and f2 >= MAYBE_DETAILS_F:
+        if n >= 2 and n2 >= MAYBE_DETAILS_N and f2 >= MAYBE_DETAILS_F:
             return "maybe", f"{n} words of its title and {n2} of what happened"
+        if n2 >= BODY_N and f2 >= BODY_F:  # other words in the title, the same story
+            return "maybe", f"{n2} telling words of what happened"
     return None, None
 
 
 def task_likeness(p, t):
     """A finding against a task: its title and the head of its brief, as a share of the finding's own line."""
+    if fbm.id_of(p.get("line") or "") == fbm.id_of(t.get("title") or ""):
+        return "same", "the task's own title"
     line = stems(p.get("line") or "")
     head = stems(f"{t.get('title') or ''}\n{str(t.get('prompt') or '')[:BRIEF_HEAD]}")
     if not line or not head:
@@ -101,7 +109,7 @@ def task_likeness(p, t):
     f = n / len(line)
     if n >= STRONG_N and f >= STRONG_F:
         return "same", f"{n} telling words of its title and brief"
-    if n >= MAYBE_N and f >= MAYBE_F:
+    if n >= MAYBE_N and f >= MAYBE_F or n >= 2 and f >= 1.0:
         return "maybe", f"{n} telling words of its title and brief"
     return None, None
 
@@ -141,6 +149,7 @@ class Facts:
         self.at = at or now()
         self.marks = {}
         self.pending = []   # [(key, finding, verdict)]: rows held for a judgement this pass (`maybe`)
+        self.unsettled = []  # [(key, finding)]: creates whose answer was lost, not reconciled yet
         for n, x in self.open.items():
             k = mark_of(x.get("body"))
             if k:
@@ -321,9 +330,12 @@ def decide(p, facts, key=None, fixed=None, judged=None):
         own = (facts.open[facts.marks[k]], "it carries this finding's own key", "rule")
     if not own:
         for n in sorted(names):
-            if n in facts.open and overlap(p.get("line") or "", facts.open[n].get("title") or "")[0] >= 1:
+            if n not in facts.open:
+                continue
+            if overlap(p.get("line") or "", facts.open[n].get("title") or "")[0] >= NAMED_N:
                 own = (facts.open[n], f"it names #{n}", "rule")
                 break
+            maybes.append(((0, 0.0), {"issue": issue_ref(facts.open[n]), "why": f"it names #{n}, in passing maybe"}))
     if not own:
         best = None
         for n, x in facts.open.items():
@@ -345,10 +357,14 @@ def decide(p, facts, key=None, fixed=None, judged=None):
             return verdict("attach", f"the task lists #{own[0]['number']} ({own[1]})", own[2], task=task_ref(t), issue=issue_ref(own[0]))
     for n in sorted(names):
         t = next((t for t in listed.get(n, []) if t["state"] in ACTIVE), None)
-        if t:
-            x = facts.open.get(n)
+        if not t:
+            continue
+        x = facts.open.get(n)
+        about = f"{(x or {}).get('title') or ''}\n{t.get('title') or ''}\n{str(t.get('prompt') or '')[:BRIEF_HEAD]}"
+        if overlap(p.get("line") or "", about)[0] >= NAMED_N:
             return verdict("attach", f"it names #{n}, which the task lists", "rule", task=task_ref(t),
                            issue=issue_ref(x) if x else None)
+        maybes.append(((0, 0.0), {"task": task_ref(t), "why": f"it names #{n}, which the task lists, in passing maybe"}))
     best = None
     for t in facts.tasks:
         if t["state"] not in ACTIVE:
@@ -360,16 +376,16 @@ def decide(p, facts, key=None, fixed=None, judged=None):
                            issue=issue_ref(facts.open[mine[0]]) if len(mine) == 1 else None)
         if how == "maybe":
             maybes.append(((0, 0.0), {"task": task_ref(t), "why": why}))
-    # a task that covered it is done since, and no report came after: fixed by it
+    # 2. already open
+    if own:
+        return verdict("comment", own[1], own[2], issue=issue_ref(own[0]))
+
+    # 3. already fixed: the task that was fixing it is done, and no report came after it
     covered = (p.get("gate") or {}).get("task") if isinstance(p.get("gate"), dict) else None
     if covered:
         t = next((t for t in facts.tasks if t["key"] == covered.get("key")), None)
         if t and t["state"] == "done" and t.get("done_at") and last <= t["done_at"] + FRESH_MS:
             return verdict("held", "the task that was fixing it is done, and no report came after it", "rule", task=task_ref(t))
-
-    # 2. already open
-    if own:
-        return verdict("comment", own[1], own[2], issue=issue_ref(own[0]))
 
     # 3. already fixed: a likely fix on main (#428), or a closed issue or merged pull request before every report
     if fixed:
@@ -382,7 +398,7 @@ def decide(p, facts, key=None, fixed=None, judged=None):
         closed_at = iso_ms(x.get("closed_at"))
         if not closed_at or last > closed_at + FRESH_MS:
             continue  # reported again after its fix: it came back, and isn't held by this one
-        if x["number"] in names and overlap(p.get("line") or "", x.get("title") or "")[0] >= 1:
+        if x["number"] in names and overlap(p.get("line") or "", x.get("title") or "")[0] >= NAMED_N:
             how, why = "same", f"it names #{x['number']}"
         else:
             how, why = likeness(p, x.get("title") or "", x.get("body") or "")
@@ -398,9 +414,10 @@ def decide(p, facts, key=None, fixed=None, judged=None):
         return verdict("held", f"{what}, and every report is older ({best[2]})", "rule" if "names" in best[2] else "words", issue=issue_ref(x))
 
     # doubt: never posted on it
-    if maybes and not (judged and judged.get("same_as") is None):
-        maybes.sort(key=lambda m: m[0], reverse=True)
-        cands = [m[1] for m in maybes[:CANDIDATES]]
+    shown = set((judged or {}).get("cands") or []) if judged and judged.get("same_as") is None else set()
+    maybes.sort(key=lambda m: m[0], reverse=True)
+    cands = [m[1] for m in maybes[:CANDIDATES]]
+    if cands and not (shown and {ref(c) for c in cands} <= shown):  # a new candidate since the judgement: asked again
         first = cands[0]
         on = f"#{first['issue']['number']}" if first.get("issue") else f"the task “{first['task']['title']}”"
         return verdict("maybe", f"maybe a duplicate of {on} ({first['why']})", "words", candidates=cands)
@@ -412,9 +429,20 @@ def decide(p, facts, key=None, fixed=None, judged=None):
                 return verdict("maybe", f"the same as another report held for a judgement: “{fbm.one_line(p2.get('line'), 90)}”",
                                "words", candidates=v2.get("candidates"), joins=k2)
 
+    # a create whose answer was lost: the same problem waits until it is reconciled
+    for k2, p2 in facts.unsettled:
+        if k2 != key and likeness(p, p2.get("line") or "")[0]:
+            return verdict("maybe", f"the same as a report whose post isn't confirmed yet: “{fbm.one_line(p2.get('line'), 90)}”",
+                           "words", joins=k2)
+
     # 4. new
     return verdict("post", "the scoring run judged it new" if judged else "nothing open, fixed or being fixed is like it",
                    "judge" if judged else "rule")
+
+
+def ref(c):
+    """A candidate as the judge names it: "#n" for an issue, "task:KEY" for a task."""
+    return f"#{c['issue']['number']}" if c.get("issue") else f"task:{(c.get('task') or {}).get('key')}"
 
 
 def _comment_or_attach(facts, x, why, how):
