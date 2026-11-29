@@ -14087,8 +14087,7 @@ class ParallelCollisions(unittest.TestCase):
         self.assertEqual(sent, [])
         self.assertTrue(b.get("heads_up"))
         newer = self.move_main("Yet another (#531)")
-        b["heads_up"]["fetched"] = 0  # a minute later
-        busy.append(True)
+        busy.append(True)  # the next tick, seconds later
         self.tick.heads_up(self.store, b, report)
         self.assertEqual(len(sent), 1)
         self.assertNotIn(newest, sent[0][1])
@@ -14097,16 +14096,27 @@ class ParallelCollisions(unittest.TestCase):
     def test_a_collision_told_before_533_is_not_told_again(self):
         # its mark from before (the base's newest commit, then the files): the same files are the same collision
         b, sent, rests = self.heads_up_world()
-        b["collides"] = "0123456789abcdef0123456789abcdef01234567:app.txt"
+        self.git(self.main, "fetch", "-q", "origin")
+        then = self.git(self.main, "rev-parse", "origin/main")
+        b["collides"] = f"{then}:app.txt"  # told with main at `then`, its collision in app.txt
+        self.move_main("Unrelated (#526)")
         b["base_moved"], report = 1, {}
         rests.append(True)
         self.tick.heads_up(self.store, b, report)
         self.assertEqual(sent, [])
         self.assertNotIn("heads_up", b)
-        b["collides"] = "0123456789abcdef0123456789abcdef01234567:other.txt"  # another collision: told
+        # review of #533: a new change in the same file is a new collision, told
+        self.write(self.other, "app.txt", "title\nmain again\nend\n")
+        self.commit(self.other, "Main changes the line again (#527)")
+        self.git(self.other, "push", "-q", "origin", "main")
         b["base_moved"] = 1
         self.tick.heads_up(self.store, b, report)
         self.assertEqual(len(sent), 1)
+        self.assertIn("Main changes the line again (#527)", sent[0][1])
+        b["collides"] = f"{then}:other.txt"  # another set of files: another collision
+        b["base_moved"] = 1
+        self.tick.heads_up(self.store, b, report)
+        self.assertEqual(len(sent), 2)
 
     def test_the_brief_and_the_assistant_say_so(self):
         t = self.task(1, "A")

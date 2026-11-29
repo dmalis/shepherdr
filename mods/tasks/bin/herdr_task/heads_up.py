@@ -13,13 +13,11 @@ Words only, pasted at a turn end like every other news to an agent: nothing here
 """
 import re
 
-from .base import now
+from .base import git, now
 from .github import collision, collision_words
 from .ghnews import resting
 
-# while it can't be said (the person is writing to its agent, a dialog is open), its base is fetched again at most this often
-FETCH_EVERY = 60_000
-OLD_MARK = re.compile(r"^[0-9a-f]{40}:")  # SHEP-320's mark: the base's newest commit, then the files
+OLD_MARK = re.compile(r"^([0-9a-f]{40}):")  # SHEP-320's mark: the base's newest commit, then the files
 
 
 def mark(c):
@@ -27,10 +25,15 @@ def mark(c):
     return ",".join(sha for sha, _ in c["commits"]) + ":" + ",".join(c["files"])
 
 
-def told(t, c):
-    """Its agent already heard of this collision (a mark from before #533: the same files)."""
+def told(s, t, c):
+    """Its agent already heard of this collision. A mark from before #533 (the base's newest commit then, and the
+    files): the same files, and every base commit there was already in that commit."""
     was = t.get("collides") or ""
-    return was == mark(c) or (bool(OLD_MARK.match(was)) and was[41:] == ",".join(c["files"]))
+    if was == mark(c):
+        return True
+    old = OLD_MARK.match(was)
+    return bool(old) and was[41:] == ",".join(c["files"]) and all(
+        git(s.loc["folder"], "merge-base", "--is-ancestor", sha, old.group(1))[0] for sha, _ in c["commits"])
 
 
 def words(s, t, c):
@@ -55,12 +58,8 @@ def heads_up(s, t, report):
     k = resting(s, t)
     if not k:
         return  # mid-turn or asking: kept for its turn end
-    h = t["heads_up"] if isinstance(t["heads_up"], dict) else {}
-    fetch = now() - (h.get("fetched") or 0) >= FETCH_EVERY
-    c = collision(s, t, fetch=fetch)  # the branch as it is now
-    if fetch:
-        t["heads_up"], s.dirty = {**h, "fetched": now()}, True
-    if not c or told(t, c):
+    c = collision(s, t, fetch=True)  # the base fetched at each try, so it names the newest; the branch as it is now
+    if not c or told(s, t, c):
         t.pop("heads_up", None)  # clean (it rebased meanwhile), or already told
         s.dirty = True
         return
