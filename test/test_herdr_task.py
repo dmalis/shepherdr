@@ -12710,6 +12710,35 @@ class Schedules32(unittest.TestCase):
                 parent=None, set=None, here=True, worktree=False, all=False)))
         self.assertEqual(out.getvalue().strip(), '"Dependency check" paused.')
 
+    def test_show_prints_its_brief_and_runs(self):
+        """dmalis/shepherdr#478: auto show in words is more than its one line: its brief, next and last run and its runs."""
+        self.auto("add", title="Watch upstream issues", prompt="Read the open issues.\nSay what changed.", when="every 30 minutes",
+                  space="sp1", agent="codex")
+        self.auto("run-now", id="1")
+        out = self.io.StringIO()
+        with self.redirect(out):
+            self.au.cmd_auto(self.argparse.Namespace(**dict(auto="show", folder=self.folder, json=False, id="1", title=None,
+                prompt=None, prompt_file=None, every=None, on=None, when=None, match=None, from_=None, agent=None, space=None,
+                parent=None, set=None, here=True, worktree=False, all=False)))
+        text = out.getvalue()
+        lines = text.splitlines()
+        self.assertTrue(lines[0].startswith("Watch upstream issues  (Every 30 minutes;"), lines[0])
+        self.assertGreater(len(lines), 1, text)
+        for words in ("Agent: codex", "Space: sp1", "Next run:", "Last run:", "APP-1", "Brief:", "  Read the open issues.",
+                      "  Say what changed.", "Runs (1, newest first):", "run now", "-> working"):
+            self.assertIn(words, text)
+        # its runs' agent as they start it (--set agent wins), no next run while it can't fire, the newest run last
+        v = self.auto("show", id="1")
+        detail = self.au.auto_detail
+        self.assertIn("Agent: claude", detail({**v, "set": {"agent": "claude"}}))
+        self.assertIn("Agent: Settings' default", detail({**v, "set": {"agent": "default"}}))
+        self.assertIn("Next run:", detail(v))
+        self.assertNotIn("Next run:", detail({**v, "paused": True, "active": False}))
+        checked = {**v, "runs": v["runs"] + [{"at": v["runs"][0]["at"] + 3_600_000, "why": "every", "nothing": "check", "ended": "checked"}]}
+        last = next(x for x in detail(checked).splitlines() if x.startswith("  Last run:"))
+        self.assertNotIn("APP-1", last)
+        self.assertIn("check said nothing to do", detail(checked))
+
     def test_when_in_plain_words(self):
         w = self.au.parse_when
         every, on = w("Mondays 9:00")

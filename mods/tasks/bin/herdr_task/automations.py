@@ -362,6 +362,44 @@ def auto_line(v):
     return f"{v['title']}  ({v['trigger']}; {state}{here}{heard}{'; may update Shepherdr' if v.get('may_update') else ''}){err}  [key {v['ref']}]"
 
 
+RUN_ENDED_WORDS = {"error": "couldn't start", "check-failed": "its check failed", "checked": "check said nothing to do",
+                   "queued": "queued", "working": "working", "ready": "ready", "nothing": "nothing to do",
+                   "told": "told the person", "merged": "merged", "done": "done", "removed": "its task was removed"}
+
+
+def auto_detail(v):
+    """dmalis/shepherdr#478: auto show in words, what its help promises: its line, then what it runs (agent, space,
+    where, its check), next and last run, its brief, and its kept runs (the last RUNS_KEPT), newest first."""
+    clock = lambda ms: f"{datetime.datetime.fromtimestamp(ms / 1000):%a %b %d %H:%M}" if ms else "never"
+    out = [auto_line(v)]
+    # its runs' agent as fire() gives it: a --set agent=... wins over --agent ("" or default: Settings' again)
+    agent = v.get("agent")
+    for k, x in (v.get("set") or {}).items():
+        if SET_KEYS.get(str(k).strip().lower()) == "agent":
+            x = str(x).strip().strip("\"'").strip().lower()
+            agent = None if x in ("", "default") else x
+    runs = v.get("runs") or []
+    last = runs[-1] if runs else None
+    last_words = (f"{clock(last.get('at'))} ({last['task']})" if last.get("task") else clock(last.get("at"))) if last else \
+        clock(v.get("last_run")) + (f" ({v['last_task']})" if v.get("last_task") else "")
+    facts = [("When", v.get("trigger")), ("Agent", agent or "Settings' default"), ("Space", v.get("space") or "none"),
+             ("Runs in", "the folder itself" if v.get("mode") == "here" else "a worktree of its own per run"),
+             ("Check first", v.get("check")),
+             # a stored time can't fire while it isn't active (paused, its space stopped, schedules off): resume works it out again
+             ("Next run", clock(v.get("next_run")) if v.get("next_run") and v.get("active") else None),
+             ("Last run", last_words), ("Last error", (v.get("last_error") or {}).get("message"))]
+    out += [f"  {k}: {w}" for k, w in facts if w]
+    brief = (v.get("prompt") or "").rstrip()
+    out += ["", "Brief:"] + (["  " + x if x else "" for x in brief.split("\n")] if brief else ["  (none)"])
+    out += ["", f"Runs ({len(runs)}, newest first):" if runs else "Runs: none yet."]
+    for r in reversed(runs):
+        ended = RUN_ENDED_WORDS.get(r.get("ended"), r.get("ended") or "")
+        extra = r.get("error") or r.get("queued") or ""
+        out.append(f"  {clock(r.get('at'))}  {r.get('task') or '-'}  {r.get('why') or ''}"
+                   + (f"  -> {ended}" if ended else "") + (f": {' '.join(str(extra).split())}" if extra else ""))
+    return "\n".join(out)
+
+
 def linked_worktree(s, args):
     """#1446: the folder this command names (--folder, else the current one) when it is a linked worktree of
     the repo whose list it works on, else None. A repo's schedules live in its one list and run in its main
@@ -540,7 +578,7 @@ def cmd_auto(args):
                 t = fire(s, a, "run now")
                 msg = f"{quoted(a['title'])} added {s.name(t)}" + (f", but: {a['last_error']['message']}" if a.get("last_error") else ".")
             elif sub == "show":
-                msg = auto_line(auto_view(s, a))
+                msg = auto_detail(auto_view(s, a))
 
         s.dirty = s.dirty or sub != "show"
         # The panel shows these as stored: what sets it off, in words.
