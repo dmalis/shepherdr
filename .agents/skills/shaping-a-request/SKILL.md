@@ -114,6 +114,10 @@ The fix is done when the screen makes the behaviour clear, not when the person h
   lost `took` is still found by that link; a repeated reply lands in the same running task. The issue's text stays as
   the person approved it: the why, acceptance criteria and where it lives go in the task's brief, and only its labels
   go on the issue (fork-patch skill).
+- **Before any issue by hand,** run `herdr-task triage gate --folder <this space> --title "<line>" --details "<what
+  happened>"` (read only). Anything but "new" means no new issue: a task already on it gets the news instead, an open
+  issue gets the new details as a comment, a fixed one waits for a report made after its install. It's the same gate
+  Triage and `feedback --file` go through (fork/specs/issue-loop.md, "The gate").
 - **A pick or a yes in chat that posted nothing** (the person asked for a fix without filing): an issue here, a task
   with a brief (this skill first), an install right after the merge.
   - A change to Shepherdr is a patch (fork-patch skill): labelled `patch`.

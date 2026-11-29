@@ -27,7 +27,9 @@ so the cost of a patch is how often a release breaks it. Build for that.
      "Upstream already has it"). We write no fix of our own.
    - **Declined upstream:** we build our own, shaped by the maintainer's reasons (upstream-issue skill).
    - **Reported upstream by someone else, still open:** we build our own here. Nothing is posted there.
-2. Open or update an issue on dmalis/shepherdr, labelled `patch`. It holds:
+2. Open or update an issue on dmalis/shepherdr, labelled `patch`. Before opening one, `herdr-task triage gate
+   --folder <this space> --title "<line>"` (read only): when it names a task or an issue already on it, update that
+   one instead. The issue holds:
    - **Why:** the person's words and their pain.
    - **What it does.**
    - **Acceptance criteria:** things a person can see or do.
