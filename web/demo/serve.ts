@@ -25,11 +25,12 @@ import { withLinks } from '../../service/artifact-links.ts'
 import { commandList } from '../../core/slash.js'
 import { artifacts, catalog, chats as seed, config, EV, foldersOf, MENU_ASK, newSpaceInfo, NOTES_ASK, NOTES_CHAT, snapshot } from './data.ts'
 import { demoBuild, demoBuilds } from './builds.ts'
-import { caseCookie, keepCase } from './keep-case.ts'
+import { caseCookie, caseOf, keepCase } from './keep-case.ts'
 // fork Needs you 5/6: what needs the person, worked out as the service does (service/attention.ts)
 import { withAttention } from '../shared/attention.ts'
 
-const dist = join(fileURLToPath(new URL('../', import.meta.url)), 'dist')
+// the built app (DEMO_DIST: another folder, as a test's own start page)
+const dist = process.env.DEMO_DIST || join(fileURLToPath(new URL('../', import.meta.url)), 'dist')
 const port = Number(process.argv[2] || 7799)
 /** the cookies that hold a page's case and build: named by the port once it listens (below) */
 let CASE = caseCookie(port), BUILD = `demo-build-${port}`
@@ -495,8 +496,9 @@ const listening = Bun.serve<Sock['data'], never>({
     // how many times each stand-in terminal was resized (a check for pages trading sizes)
     if (path === '/demo/resizes') return Response.json(Object.fromEntries(termResizes))
     if (path === '/api/terminal') return server.upgrade(req, { data: { mode: 'normal', watch: [], term: url.searchParams.get('chat') ?? '' } as any }) ? undefined : new Response('no', { status: 400 })
-    // the page's case, from its own request (every call a page makes carries its cookie): never the last page opened's
-    const kase = cookieOf(req, CASE)
+    // the page's case, from its own request (its tab's tag, else this demo's cookie: keep-case.ts), never the last
+    // page opened's
+    const kase = caseOf(req, CASE)
     if (path === '/api/ws') {
       // which day to show: the page was opened with ?case=empty or ?case=down (kept in a cookie: the app rewrites its address)
       const app = `${req.headers.get('origin') ?? url.origin}${url.pathname.slice(0, -'api/ws'.length)}`

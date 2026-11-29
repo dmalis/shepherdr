@@ -1,16 +1,24 @@
-// The demo's days (?case=…) as a browser meets them: each page keeps the day it was opened with, even with two demos
-// on one host (dmalis/shepherdr#466), a send on ?case=fail fails as the service's would (#313), and a row can be
-// changed while a page is open (#383, POST /demo/change). A day's own tasks taking Merge and Restart (#407): cards.test.ts.
-// Needs the built app (bun run build): the start page is web/dist's.
+// The demo's days (?case=…) as a browser meets them: each page keeps the day it was opened with, with two demos on one
+// host or two tabs of one demo (dmalis/shepherdr#466), a send on ?case=fail fails as the service's would (#313), and a
+// row can be changed while a page is open (#383, POST /demo/change). A day's own tasks taking Merge and Restart
+// (#407): cards.test.ts. The demo serves a start page of the test's own (DEMO_DIST): no build needed.
 import { afterAll, expect, test } from 'bun:test'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 type Demo = { url: string; port: number; stop: () => Promise<void> }
 const running: Demo[] = []
-afterAll(async () => { for (const d of running) await d.stop() })
+const dist = mkdtempSync(join(tmpdir(), 'demo-dist-'))
+writeFileSync(join(dist, 'index.html'), '<!doctype html><html><head><title>Shepherdr</title></head><body></body></html>')
+afterAll(async () => {
+  for (const d of running) await d.stop()
+  rmSync(dist, { recursive: true, force: true })
+})
 
 /** a demo of its own on a free port (its first line names it) */
 async function demo(): Promise<Demo> {
-  const child = Bun.spawn(['bun', 'web/demo/serve.ts', '0'], { stdout: 'pipe', stderr: 'ignore' })
+  const child = Bun.spawn(['bun', 'web/demo/serve.ts', '0'], { stdout: 'pipe', stderr: 'ignore', env: { ...process.env, DEMO_DIST: dist } })
   const reader = child.stdout.getReader()
   let out = ''
   while (!/demo on (http:\/\/[\d.]+:(\d+))\//.test(out)) {
@@ -27,44 +35,51 @@ async function demo(): Promise<Demo> {
 /** a browser's cookies for one host: by name only, whatever the port (RFC 6265: cookies don't isolate by port) */
 class Jar {
   kept = new Map<string, string>()
-  take(r: Response) { for (const c of r.headers.getSetCookie()) { const [pair] = c.split(';'); const i = pair!.indexOf('='); this.kept.set(pair!.slice(0, i), pair!.slice(i + 1)) } }
-  /** what the page's own script (keep-case.ts) writes: `name=value; Path=/…` */
+  take(r: Response) { for (const c of r.headers.getSetCookie()) this.write(c) }
+  /** a cookie set, by the server or the page's own script (keep-case.ts): `name=value; Path=/…` */
   write(line: string) { const [pair] = line.split(';'); const i = pair!.indexOf('='); this.kept.set(pair!.slice(0, i), pair!.slice(i + 1)) }
   get header() { return [...this.kept].map(([k, v]) => `${k}=${v}`).join('; ') }
 }
 
-/** a page opened at this address: its start page, the cookie its first script writes, then its socket's snapshots */
+/** a tab opened at this address in the browser whose cookies are `jar`: its start page, its first script (run as a
+ *  browser would, with this tab's address, storage and window), then its socket's snapshots. Its socket and calls
+ *  go through the window that script left, and carry the jar's cookies, as a browser's do */
 async function open(d: Demo, jar: Jar, address: string) {
-  const r = await fetch(`${d.url}${address}`, { headers: { accept: 'text/html', cookie: jar.header } })
+  const here = new URL(`${d.url}${address}`)
+  const r = await fetch(here, { headers: { accept: 'text/html', cookie: jar.header } })
   jar.take(r)
   const html = await r.text()
-  // the keep-case script's own line: run as a browser would, with this tab's address
   const script = /<script>((?:(?!<\/script>)[\s\S])*?sessionStorage(?:(?!<\/script>)[\s\S])*?)<\/script>/.exec(html)?.[1]
-  if (script) {
-    const g = globalThis as Record<string, unknown>
-    const was = { location: g.location, sessionStorage: g.sessionStorage, document: g.document }
-    const doc = { set cookie(v: string) { jar.write(v) }, get cookie() { return jar.header } }
-    g.location = new URL(`${d.url}${address}`)
-    g.sessionStorage = { getItem: () => null, setItem: () => undefined }
-    g.document = doc
-    try { new Function(script)() } finally { Object.assign(g, was) }
+  if (!script) throw new Error('the start page has no keep-case script')
+  const tab = new Map<string, string>()
+  const win: { fetch: typeof fetch; WebSocket: typeof WebSocket } = { fetch, WebSocket }
+  const g = globalThis as Record<string, unknown>
+  /** run as the page, with its address, storage and window */
+  const asPage = <T>(f: () => T): T => {
+    const was = { location: g.location, sessionStorage: g.sessionStorage, document: g.document, window: g.window }
+    g.location = here
+    g.sessionStorage = { getItem: (k: string) => tab.get(k) ?? null, setItem: (k: string, v: string) => void tab.set(k, v) }
+    g.document = { set cookie(v: string) { jar.write(v) }, get cookie() { return jar.header } }
+    g.window = win
+    try { return f() } finally { Object.assign(g, was) }
   }
+  asPage(() => new Function(script)())
   const snaps: any[] = []
   let ws!: WebSocket
   /** the page's socket (again: the app opens a new one after a dropped link, its start page untouched) */
   const connect = async () => {
     ws?.close()
     snaps.length = 0
-    ws = new WebSocket(`${d.url.replace('http:', 'ws:')}/api/ws`, { headers: { cookie: jar.header } } as any)
+    ws = asPage(() => new win.WebSocket(`${d.url.replace('http:', 'ws:')}/api/ws`, { headers: { cookie: jar.header } } as any))
     ws.onmessage = (e) => { const m = JSON.parse(String(e.data)); if (m.type === 'snapshot') snaps.push(m.snapshot) }
     await new Promise<void>((ok, no) => { ws.onopen = () => ok(); ws.onerror = () => no(new Error('the demo socket failed')) })
     for (let i = 0; i < 50 && !snaps.length; i++) await Bun.sleep(20)
   }
   await connect()
-  // the page's own calls carry its cookies, as a browser's fetch does
-  const act = (body: Record<string, unknown>) => fetch(`${d.url}/api/action`, { method: 'POST', headers: { cookie: jar.header, 'content-type': 'application/json' }, body: JSON.stringify(body) })
+  const call = (path: string, init: RequestInit = {}) => asPage(() => win.fetch(`${d.url}${path}`, { ...init, headers: { ...init.headers as Record<string, string>, cookie: jar.header } }))
+  const act = (body: Record<string, unknown>) => call('/api/action', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
   const until = async (ok: (s: any) => boolean) => { for (let i = 0; i < 100 && !ok(snaps.at(-1)); i++) await Bun.sleep(20); return snaps.at(-1) }
-  return { snaps, act, until, connect, close: () => ws.close() }
+  return { snaps, act, call, until, connect, close: () => ws.close() }
 }
 
 const tasksOf = (s: any) => (s.tasks as { id: string; status: string }[])
@@ -83,23 +98,37 @@ test('#466: two demos on one host each keep the day their page was opened with',
   // and a's own calls are a's day's: a slow Files on b's ?case=slowfiles doesn't slow a's
   await open(b, jar, '/?case=slowfiles')
   const t0 = Date.now()
-  await fetch(`${a.url}/api/files?space=p:mac-mini:shop&what=ls&path=`, { headers: { cookie: jar.header } })
+  await pa.call('/api/files?space=p:mac-mini:shop&what=ls&path=')
   expect(Date.now() - t0).toBeLessThan(2000)
   for (const p of [pa, pb]) p.close()
 })
 
+test('#466: two tabs of one demo in one browser each keep their own day', async () => {
+  const d = await demo()
+  const jar = new Jar()
+  const empty = await open(d, jar, '/?case=empty')
+  // a second tab on the normal day: its start page sets the one cookie this demo has
+  const normal = await open(d, jar, '/')
+  expect(tasksOf(normal.snaps[0]).length).toBeGreaterThan(0)
+  // the first tab's socket opens again: its own day still
+  await empty.connect()
+  expect(tasksOf(empty.snaps[0])).toHaveLength(0)
+  empty.close(); normal.close()
+})
+
 test('#313: a send on ?case=fail fails as the service refuses one; a normal page beside it still sends', async () => {
   const d = await demo()
-  const failing = await open(d, new Jar(), '/?case=fail')
+  const jar = new Jar()
+  const failing = await open(d, jar, '/?case=fail')
   // the service's refusal: plain words with a 4xx, which the outbox shows as failed with Retry
   const r = await failing.act({ type: 'send', chat: 'p:mac-mini:shop', text: 'hello', cid: 'c-fail' })
   expect(r.status).toBe(400)
   expect(await r.text()).toBeTruthy()
   // another action on that day: its error in the answer, as before (a failed action's Report)
   expect(await (await failing.act({ type: 'accept', task: 'SHOP-12' })).json()).toMatchObject({ ok: false })
-  // a second page on the normal day, opened later in another browser: it doesn't make the first one's sends go,
-  // and its own go
-  const normal = await open(d, new Jar(), '/')
+  // a second tab on the normal day, opened later in the same browser: it doesn't make the first one's sends go, and
+  // its own go
+  const normal = await open(d, jar, '/')
   expect((await normal.act({ type: 'send', chat: 'p:mac-mini:shop', text: 'hello', cid: 'c-ok' })).status).toBe(200)
   expect((await failing.act({ type: 'send', chat: 'p:mac-mini:shop', text: 'again', cid: 'c-fail2' })).status).toBe(400)
   failing.close(); normal.close()
