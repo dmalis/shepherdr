@@ -32,6 +32,14 @@ test("a schedule's last check comes from its own record, else only an older list
   const first = row({ check: "x", last_error: { at: at + 2, kind: "check", message: "Its check failed: its command wasn't found (127)" }, runs: [{ at: at + 1, why: "time", task: "A-1" }] });
   expect(first.lastCheck).toEqual({ at: at + 2, result: "failed", said: "its command wasn't found (127)" });
   expect(row({ check: "x", last_error: { at, kind: "check", message: "Its check failed: x" }, runs: [{ at: at + 1, why: "time", task: "A-1" }] }).lastCheck).toBeUndefined();
+  // a first failure, then a Run now (which clears last_error): check_failing still says the check failed
+  const after = row({ check: "x", check_failing: { since: at, message: "its command wasn't found (127)" },
+    runs: [{ at: at + 1, why: "time", task: "A-1" }, { at: at + 5, why: "run now", task: "A-2" }] });
+  expect(after.lastCheck).toEqual({ at, result: "failed", said: "its command wasn't found (127)" });
+  // its retries: the newest one's time, through a Run now
+  expect(row({ check: "x", check_failing: { since: at, message: "a" }, last_error: { at: at + 9, kind: "check", message: "Its check failed since 9:00: b" },
+    runs: [{ at: at + 1, why: "time", task: "A-1" }, { at: at + 9, why: "time", check_failed: "b", tries: 2 }, { at: at + 10, why: "run now", task: "A-2" }] }).lastCheck)
+    .toEqual({ at: at + 9, result: "failed", said: "b" });
   expect(row({ check: "x", last_error: { at: at + 2, kind: "start", message: "No agent" }, runs: [{ at: at + 1, why: "time", task: "A-1" }] }).lastCheck).toBeUndefined();
   expect(row({ check: "x", runs: [{ at, why: "time", nothing: "triage", said: "Triage is off" }] }).lastCheck).toBeUndefined();
   expect(row({ check: "x", last_check: { at, result: "made-up" } }).lastCheck).toBeUndefined();
