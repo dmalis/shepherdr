@@ -51,6 +51,9 @@ SLOW = float(os.environ.get("FLOW_SLOW") or 0)
 # how long a run waits for its service to answer, or for one snapshot, before it fails (#585: was 30 s and 10 s, which a
 # loaded runner can take with forty services starting at once)
 SLOW_LIMIT = 120
+# how long a step waits for the service's read of the task lists to come back before its run fails: a read stuck this
+# long is broken, not slow (one core shared with twelve busy loops took more than 120 s before a first read began)
+READ_LIMIT = 600
 
 # What a branch changes in the flow on purpose: one file per pull request in test/flow/differences/ (<its issue>.json,
 # {"<key>": "why"}), so tasks built side by side never edit the same lines. The key is the one a failure names:
@@ -1130,7 +1133,7 @@ class Flow(harness.Throwaway):
         """A snapshot read after this step was done. A page's socket gets the service's last one at once, and opening
         it (the first page after none) starts a read of the task lists: look, wait until that read has come back and
         the core is quiet, then look again. A real core's reads can't be seen: a pause stands in. A read that hasn't come
-        back within SLOW_LIMIT fails the run at this step (#585: before, the snapshot from before the step was read as
+        back within READ_LIMIT fails the run at this step (#585: before, the snapshot from before the step was read as
         this step's)."""
         if REAL_CORE:
             self.look()
@@ -1138,7 +1141,7 @@ class Flow(harness.Throwaway):
             return self.look()
         before = self.execs()[1]
         self.look()
-        until = time.time() + SLOW_LIMIT
+        until = time.time() + READ_LIMIT
         while True:
             now = self.execs()
             if now[1] > before and now[0] == now[1]:
@@ -1147,7 +1150,7 @@ class Flow(harness.Throwaway):
                     return self.look()
             if time.time() >= until:
                 raise AssertionError(f"{self.name}, at its {self.at} step: the service's read of the task lists hadn't "
-                                     f"come back after {SLOW_LIMIT} s (began, came back: {now})")
+                                     f"come back after {READ_LIMIT} s (began, came back: {now})")
             time.sleep(0.05)
 
     def settled(self, step):
