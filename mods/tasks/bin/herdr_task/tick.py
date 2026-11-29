@@ -672,6 +672,14 @@ GUARD_ALERT_EVERY_MS = 30 * 60000
 GUARD_BACK_UNDER = 75          # memory (%) the guard's alert time is forgotten under: dips around GUARD_MEMORY keep it (#1047)
 
 
+def at_rest_reviewer(t, k):
+    """dmalis/shepherdr#544: a reviewer Herdr started (k: its hc get) says it is at rest (idle or done), or ended in an
+    error its refusal is recorded for (review round 3: the watchdog leaves it running, so nothing else would end it)."""
+    st = status_word(k)
+    return st in ("idle", "done") or (st == "error" and any(
+        r.get("refused") and r.get("address") == k.get("address") for r in t.get("review_launches") or []))
+
+
 def end_done(s, t, report, pressed=False):
     """Ends what is left of one Done task's agents now, or what may end: a shell at once, an agent
     once it's idle (or working past DONE_WORKING_MS); under memory pressure (pressed) every idle
@@ -697,7 +705,7 @@ def end_done(s, t, report, pressed=False):
     refresh_sessions(s, t, live)
     ended = []
     for k in live:
-        if k.get("address") in left and agent_running(k) and status_word(k) not in ("idle", "done"):
+        if k.get("address") in left and agent_running(k) and not at_rest_reviewer(t, k):
             continue   # review round 2: only on its word that it is at rest (no status yet: a start screen, the person's)
         if agent_running(k) and status_word(k) == "working" and now() - done_at < DONE_WORKING_MS:
             continue

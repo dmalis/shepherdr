@@ -804,6 +804,13 @@ class IssuesRestartsRefusalsAndDesign(unittest.TestCase):
                 mock.patch("herdr_task.merge_guard.edited", lambda t: None), self.assertRaises(Fail):
             github.pr_describe(self.store, self.task, "Says fixed")
         self.assertTrue(self.task.get("pr_body_new"), "offered again on the next ready")
+        # review round 3: never Ready (so never Accepted) while its pull request doesn't say so
+        self.task["state"] = "running"
+        with mock.patch.object(commands, "github", lambda s: "o/r"), \
+                mock.patch.object(commands, "pr_open", mock.Mock(side_effect=github.Unsaid("Couldn't add the no-review line"))), \
+                self.assertRaises(github.Unsaid):
+            commands.finalize(self.store, self.task)
+        self.assertEqual(self.task["state"], "running")
 
     def test_no_hand_in_without_a_refused_reviewer(self):
         from herdr_task.base import Fail

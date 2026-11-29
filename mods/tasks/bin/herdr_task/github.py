@@ -145,6 +145,11 @@ class Unpublished(Fail):
     """dmalis/shepherdr#260: its branch holds commits of its base that aren't on the remote: nothing was pushed."""
 
 
+class Unsaid(Fail):
+    """dmalis/shepherdr#548 (review round 3): handed in without review, its pull request's description couldn't be made to
+    say so: never Ready (nor Accept) until it does."""
+
+
 class Held(list):
     """unpublished()'s answer: the held commits, newest first; absent: its base isn't on the remote at all."""
     absent = False
@@ -455,7 +460,8 @@ def pr_describe(s, task, summary=None):
     def unsaid(why):
         # review round 2: handed in without review, its pull request must say so: ready fails until it does, and its
         # agent's --pr-body is offered again then
-        raise Fail(f"Couldn't add the no-review line to pull request #{n} ({why}): its work is pushed; run ready again.")
+        raise Unsaid(f"Couldn't add the no-review line to pull request #{n} ({why}): its work is pushed, but it isn't "
+                     "Ready until its description says no review ran; run ready again.")
     if task.pop("pr_body_new", None) and task.get("pr_body"):
         ok, _, err = gh("pr", "edit", n, "--repo", repo, "--body", pr_body(s, task, summary))   # #548: with its no-review line
         if ok:
@@ -1344,11 +1350,12 @@ def mid_turn(s, task):
     # has exited: on a start screen it has no status yet (the person's to answer), and its folder is what it reads
     if not task.get("review_launches"):
         return False
+    from .tick import at_rest_reviewer
     for k in helpers:
         if status_word(k) in ("idle", "done"):
             continue
         d = detail(k)   # hc ls has no labels
-        if (d.get("labels") or {}).get("herdr.review") and status_word(d) not in ("idle", "done") and agent_running(d):
+        if (d.get("labels") or {}).get("herdr.review") and not at_rest_reviewer(task, d) and agent_running(d):
             return True
     return False
 

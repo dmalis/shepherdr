@@ -2373,6 +2373,38 @@ class DoneWorktreesGo(unittest.TestCase):
         self.pass_()
         self.assertFalse(os.path.isdir(self.task["worktree"]))
 
+    def test_a_refused_reviewer_that_outlived_its_worker_ends_with_the_task(self):
+        """dmalis/shepherdr#544, review round 3: one whose refusal is recorded stays in error (the watchdog leaves it
+        running), so waiting for it to be at rest kept it, and the task's folders, for good."""
+        from unittest import mock
+        import herdr_task.agents as agents
+        rv = {"address": "t7", "state": "live", "agent": "codex", "status": "error", "parent": "t1",
+              "labels": {"herdr.role": "reviewer", "herdr.review": "rv-1"}}
+        orphans = [rv]
+        for mod in (agents, self.github):
+            p = mock.patch.object(mod, "orphans" if mod is agents else "live_helpers", lambda key: list(orphans), create=True)
+            p.start()
+            self.addCleanup(p.stop)
+        real_end = self.end
+
+        def end(verb, k):
+            if k in orphans:
+                orphans.remove(k)
+            return real_end(verb, k)
+        p = mock.patch.object(self.tick, "quiet_hc", end)
+        p.start()
+        self.addCleanup(p.stop)
+        self.task["review_launches"] = [{"id": "rv-1", "address": "t7", "state": "failed", "why": "an error"}]
+        self.github.finish(self.store, self.task)
+        self.later(self.tick.DONE_GRACE_MS + 1000)
+        self.pass_()
+        self.assertEqual(orphans, [rv], "an error with no refusal recorded: left for the person")
+        self.task["review_launches"][0]["refused"] = True
+        self.pass_()
+        self.assertEqual(orphans, [], "its refusal recorded: ended")
+        self.pass_()
+        self.assertFalse(os.path.isdir(self.task["worktree"]))
+
     def test_an_auto_merge_with_its_agent_idle_still_removes_the_folder(self):
         self.assertFalse(self.auto_merge("idle"))                # as before: nothing mid-turn, gone at once
 
