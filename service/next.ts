@@ -556,9 +556,17 @@ export function lastCheckOf(a: any): import("../web/shared/types.ts").LastCheck 
   // check_failing: a check failed and none has worked since (one that works ends it), a Run now after it or not
   const failing = a.check_failing && Number(a.check_failing.since) > 0 ? a.check_failing : null;
   if (failing) {
-    const traces = (Array.isArray(a.runs) ? a.runs : []).filter((r: any) => r?.check_failed && Number(r.at) > 0);
-    const at = Math.max(Number(failing.since), err ? Number(err.at) : 0, ...traces.map((r: any) => Number(r.at)));
-    return { at, result: "failed", ...said(traces.at(-1)?.check_failed ?? failing.message) };
+    // this outage's traces only: its retries' records and its error, none from an earlier one
+    const since = Number(failing.since);
+    const trace = (Array.isArray(a.runs) ? a.runs : []).filter((r: any) => r?.check_failed && Number(r.at) >= since)
+      .reduce((m: any, r: any) => (!m || Number(r.at) > Number(m.at) ? r : m), null);
+    const ownErr = err && Number(err.at) >= since ? err : null;
+    const at = Math.max(since, ownErr ? Number(err.at) : 0, trace ? Number(trace.at) : 0);
+    // a newer run that started no task and isn't a failure (Triage held it) says nothing of its check: none
+    if (run && Number(run.at) > at && !run.task && !run.check_failed) return undefined;
+    const text = trace && (!ownErr || Number(trace.at) >= Number(err.at)) ? trace.check_failed
+      : ownErr ? String(err.message ?? "").replace(/^Its check failed( since [\d:]+)?: /, "") : failing.message;
+    return { at, result: "failed", ...said(text) };
   }
   if (err && (!run || Number(err.at) >= Number(run.at)))
     return { at: Number(err.at), result: "failed", ...said(String(err.message ?? "").replace(/^Its check failed( since [\d:]+)?: /, "")) };

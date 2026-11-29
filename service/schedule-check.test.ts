@@ -40,6 +40,12 @@ test("a schedule's last check comes from its own record, else only an older list
   expect(row({ check: "x", check_failing: { since: at, message: "a" }, last_error: { at: at + 9, kind: "check", message: "Its check failed since 9:00: b" },
     runs: [{ at: at + 1, why: "time", task: "A-1" }, { at: at + 9, why: "time", check_failed: "b", tries: 2 }, { at: at + 10, why: "run now", task: "A-2" }] }).lastCheck)
     .toEqual({ at: at + 9, result: "failed", said: "b" });
+  // a newer check Triage held (its plugin off) says nothing of how that check went: no stale Check failed
+  expect(row({ check: "x", check_failing: { since: at, message: "a" }, runs: [{ at, why: "time", check_failed: "a" }, { at: at + 20, why: "time", nothing: "triage", said: "The Triage plugin is off" }] }).lastCheck).toBeUndefined();
+  // a new outage after a recovery: its own message, not the last outage's
+  expect(row({ check: "x", check_failing: { since: at + 30, message: "it couldn't run (126)" }, last_error: { at: at + 30, kind: "check", message: "Its check failed: it couldn't run (126)" },
+    runs: [{ at, why: "time", check_failed: "its command wasn't found (127)", tries: 2 }, { at: at + 20, why: "time", nothing: "check" }, { at: at + 30, why: "time", task: "A-3" }] }).lastCheck)
+    .toEqual({ at: at + 30, result: "failed", said: "it couldn't run (126)" });
   expect(row({ check: "x", last_error: { at: at + 2, kind: "start", message: "No agent" }, runs: [{ at: at + 1, why: "time", task: "A-1" }] }).lastCheck).toBeUndefined();
   expect(row({ check: "x", runs: [{ at, why: "time", nothing: "triage", said: "Triage is off" }] }).lastCheck).toBeUndefined();
   expect(row({ check: "x", last_check: { at, result: "made-up" } }).lastCheck).toBeUndefined();
