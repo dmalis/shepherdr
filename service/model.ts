@@ -33,6 +33,17 @@ export function helperOfTask(k: { address: string; parent?: unknown }, mine: Set
   return mine.has(String(k.parent).split("/").pop()) || (!!waitsOn && k.address === waitsOn);
 }
 
+/** A shell in front of a task's terminal: its agent is gone, whatever status hc kept (#1022: one that died mid-turn
+ * keeps "working" for good); a shell that runs a command (fish -ic "claude ...", #780) still holds its agent once it
+ * reports a status. dmalis/shepherdr#560: and before, when it is the one its task's startup wait names (`waitsOn`,
+ * trust_ask as this hub names it): its launch shell holds it on a prompt from the person's rc files, so place() shows
+ * that wait as herdr-task list does, not "Agent stopped". Back at a plain shell (`zsh -i`), it is gone. */
+export function agentGone(k: { address: string; foreground?: any }, status: string | null, waitsOn?: string | null) {
+  const fg = k.foreground;
+  if (!SHELL.test(String(fg?.name ?? "").split("/").pop() ?? "") || (status && runsCommand(fg?.argv))) return false;
+  return !(!!waitsOn && k.address === waitsOn && runsCommand(fg?.argv));
+}
+
 /** dmalis/shepherdr#560: an address a task list's scheduler saved (trust_ask: "t5", its own machine's) as this hub
  * sees it ("dev/t5" for a linked machine's list), so it matches that machine's terminals here. */
 export function onMachine(address: unknown, machine?: string | null) {
@@ -335,10 +346,7 @@ export class Model {
     for (const k of this.hub.terminals.values()) {
       if (k.state !== "live" || k.labels?.["herdr.task"] !== key || machineOf(k.address) !== (list.machine ?? null)) continue;
       const st = typeof k.status === "object" ? k.status?.state ?? null : null;
-      // a plain shell in front: its agent is gone, whatever status hc kept (#1022: one that died mid-turn keeps
-      // "working" for good); a shell that runs a command (fish -ic "claude ...", #780) still holds its agent
-      const fg = (k as any).foreground;
-      if (SHELL.test(String(fg?.name ?? "").split("/").pop() ?? "") && (!st || !runsCommand(fg?.argv))) continue;
+      if (agentGone(k as any, st, task.trust_ask)) continue;
       // its worker's own helper (SHEP-54: its reviewer, an hc child): never one of its agents (helpersOf)
       if (isHelper(k)) continue;
       // turn: its finished turns, for a Ready task back at work (core busyAgain()); since: when its status last
@@ -367,9 +375,9 @@ export class Model {
     const prompts = new Map<string, string>();
     const read = lists.flatMap((list) => list.tasks.map((task: any) => {
       if (task.prompt) prompts.set(taskKey(list, task), String(task.prompt));
-      const live = this.agentsOf(list, task);
-      // its startup wait's agent as this hub names it (onMachine), for both of these
+      // its startup wait's agent as this hub names it (onMachine), for all three of these
       const asked = task.trust_ask ? { ...task, trust_ask: onMachine(task.trust_ask, list.machine) } : task;
+      const live = this.agentsOf(list, asked);
       const helpers = this.helpersOf(list, asked, live);
       const p = place(list, asked, { live, helpers });
       if (p.settles) settles = Math.min(settles, p.settles);

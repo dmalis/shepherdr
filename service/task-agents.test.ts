@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { helperOfTask, onMachine, runsCommand } from "./model";
+import { agentGone, helperOfTask, onMachine, runsCommand } from "./model";
 import * as T from "../core/tasks.js";
 const { place } = T as any;
 
@@ -33,6 +33,52 @@ describe("a task's helpers", () => {
     expect(helperOfTask({ address: "t5", parent: "t1" }, mine, "t5")).toBe(true);
     expect(helperOfTask({ address: "t6", parent: "t1" }, mine, "t5")).toBe(false);
     expect(helperOfTask({ address: "t6", parent: "t1" }, mine, null)).toBe(false);
+  });
+  // the web row of a worker its launch shell holds on a startup prompt shows that wait, as herdr-task list does
+  test("a worker its shell holds before it starts keeps its saved wait on its row", () => {
+    const launch = ["/usr/bin/zsh", "-ic", '"$@"; printf "\\n%s\\n" "[the agent exited]"; exec "$0" -i', "/usr/bin/zsh", "claude"];
+    const held = { address: "t1", foreground: { name: "zsh", argv: launch } };
+    expect(agentGone(held, null, "t1")).toBe(false);
+    // as before: without that wait, or back at a plain shell after it exited, or a plain shell keeping "working"
+    expect(agentGone(held, null, null)).toBe(true);
+    expect(agentGone({ address: "t1", foreground: { name: "zsh", argv: ["zsh", "-i"] } }, null, "t1")).toBe(true);
+    expect(agentGone({ address: "t1", foreground: { name: "zsh", argv: ["zsh", "-i"] } }, "working", null)).toBe(true);
+    expect(agentGone({ address: "t1", foreground: { name: "claude", argv: ["claude"] } }, null, null)).toBe(false);
+    const task = { id: 1, state: "running", trust_ask: "t1", waits: "Agent hasn't started: [oh-my-zsh] Would you like to update? [Y/n]" };
+    const live = [{ address: "t1", status: null, role: "worker", turn: 0, since: 0 }];
+    const p = place({ machine: null }, task, { live, helpers: [] });
+    expect([p.section, p.needs, p.why]).toEqual(["needs", "asks", task.waits]);
+    // its row without it (what the model gave before): no agent, "Agent stopped"
+    expect(place({ machine: null }, task, { live: [], helpers: [] }).why).not.toBe(task.waits);
+  });
+  // the whole path: the stored task and hc's terminals through the model's own row
+  test("the model's row shows the wait for a worker its shell holds, and a linked machine's reviewer", async () => {
+    const { Model } = await import("./model.ts");
+    const why = "Agent hasn't started: [oh-my-zsh] Would you like to update? [Y/n]";
+    const rowsOf = (machine: string | null, stored: any[], terminals: any[]) => {
+      const m = new Model({ terminals: new Map(terminals.map((k) => [k.address, k])), on: () => () => {} } as any, { put: () => {} } as any) as any;
+      m.lists = new Map([[machine, [{ slug: "app", name: "app", prefix: "APP", folder: "/srv/app", machine, tasks: stored }]]]);
+      if (machine) m.machines = [machine];
+      m.value = () => undefined;
+      let rows: any[] = [];
+      m.onBuild = (b: any) => { rows = b.rows; };
+      try { m.build(); } catch { /* the spaces half needs more of the service; the rows are made first */ }
+      if (m.settleTimer) clearTimeout(m.settleTimer);
+      return rows.length ? rows : m.rows;
+    };
+    const old = Date.now() - 10 * 60 * 1000;
+    const task = { id: 1, title: "Fix it", state: "running", mode: "worktree", started_at: old, handed_at: old, trust_ask: "t1", waits: why };
+    const zsh = { name: "zsh", argv: ["/usr/bin/zsh", "-ic", '"$@"; exec "$0" -i', "/usr/bin/zsh", "claude"] };
+    const worker = { address: "t1", state: "live", labels: { "herdr.task": "app#1", "herdr.role": "worker" }, foreground: zsh, created_ms: old };
+    const [row] = rowsOf(null, [task], [worker]);
+    expect([row.section, row.needs, row.why]).toEqual(["needs", "asks", why]);
+    // a linked machine's reviewer, its worker replaced since: its saved "t5" is "dev/t5" here
+    const ask = "Its reviewer hasn't started: Allow external CLAUDE.md file imports?";
+    const linked = { ...task, trust_ask: "t5", waits: ask };
+    const w2 = { address: "dev/t9", state: "live", labels: { "herdr.task": "app#1", "herdr.role": "worker" }, status: { state: "working" }, foreground: { name: "claude", argv: ["claude"] } };
+    const rev = { address: "dev/t5", state: "live", parent: "dev/t1", labels: { "herdr.task": "app#1", "herdr.role": "reviewer", "herdr.helper": "1" }, foreground: { name: "claude", argv: ["claude"] } };
+    const [row2] = rowsOf("dev", [linked], [w2, rev]);
+    expect([row2.section, row2.needs, row2.why]).toEqual(["needs", "asks", ask]);
   });
   // the final check's case: a linked machine's scheduler saves "t5", this hub sees that reviewer as "dev/t5"
   test("a linked machine's saved wait names its reviewer as this hub sees it", () => {
