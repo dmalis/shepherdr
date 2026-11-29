@@ -873,7 +873,6 @@ def cmd_ready(args):
                 for k in ("pr_title", "pr_title_new", "pr_body", "pr_body_new", "pr_draft"):
                     t.pop(k, None)
                 t.update(words_before)
-            issue_link.note_required(s, t, github(s))
         else:
             collides = unmoved = holds = unlinked = undo_issues = None
             if getattr(args, "pr", None):
@@ -1622,16 +1621,9 @@ def finalize(s, t):
         # (#1007), and a Ready task without its pull request yet could be accepted (merged here) meanwhile.
         try:
             pr = pr_open(s, t, repo, t.get("summary"))
-        except (Unpublished, Unsaid) as e:
+        except (Unpublished, Unsaid):
             # dmalis/shepherdr#260: nothing pushed, and never Ready for it (cmd_ready refuses it first, as a rule); #548: a
             # pull request handed in without review that doesn't say so yet is never Ready (nor Accepted) either
-            words = issue_link.out_if_unlinked(t, repo, gh) if isinstance(e, Unsaid) else None
-            if words is not None:
-                # dmalis/shepherdr#298 (final check, round 6): it stopped before its issue lines were read back: read
-                # now (never a partial edit), and lines GitHub doesn't show take it out of GitHub's merge queue
-                link_failed(s, t)
-                if words:
-                    raise Unsaid(f"{e} {words}") from e
             raise
         except issue_link.Unlinked:
             link_failed(s, t)
@@ -1812,7 +1804,7 @@ def cmd_state(args, state):
             if t["state"] == "done" and t.get("merged"):
                 t["kept_open"] = True
                 t["was_merged"] = True  # SHEP-423: its merge stays a fact (done again: merged, not "not merged")
-            for k in ("reviews", "review", "auto_merge", "merged", "nothing_to_merge", "accepted_at", "merge_asked", "merge_queued", "closed_unmerged",
+            for k in ("reviews", "review", "auto_merge", "merged", "nothing_to_merge", "accepted_at", "merge_asked", "merge_queued", "closed_unmerged", "kept_why",
                       "quiet", "told", "told_sent", "waits_why", "closed_alone", "left_files"):
                 t.pop(k, None)
         if state == "done" and (t.get("was_merged") or (t.get("worktree") and (merged_here(s, t) or landed(s, t)))):
@@ -2307,7 +2299,7 @@ def cmd_reply(args):
             s.dirty = True
         elif was == "done":
             # as reopen: Working again (not merged: closed without it, or nothing to merge)
-            for k in ("reviews", "review", "auto_merge", "merged", "nothing_to_merge", "accepted_at", "merge_asked", "merge_queued", "closed_unmerged",
+            for k in ("reviews", "review", "auto_merge", "merged", "nothing_to_merge", "accepted_at", "merge_asked", "merge_queued", "closed_unmerged", "kept_why",
                       "quiet", "told", "told_sent", "waits_why", "closed_alone", "left_files", "attention"):
                 t.pop(k, None)
             t["state"], t["reopened_at"] = "running", now()
@@ -2489,8 +2481,8 @@ def _merge_now(s, t, accept=False):
             gh("pr", "ready", n, "--repo", repo)
         # dmalis/shepherdr#411: the one merge guard, at the exact commit it merges (Triage's holds, #235; a check known
         # red there, #327)
-        issue_link.note_required(s, t, repo)  # dmalis/shepherdr#298 (final check): the repo's setting, now, for every merge
-        ok, err, held = merge_guard.pr_merge(t, pinned(t, v), method, v, call=gh, accept=accept)
+        # dmalis/shepherdr#298 (final check): s, so the guard reads tasks.issue_required now (v is given: nothing reread)
+        ok, err, held = merge_guard.pr_merge(t, pinned(t, v), method, v, s, call=gh, accept=accept)
         if held:
             return err
         # Merged, or only queued (or set to merge by itself)? Asked again; a one-off GitHub error can
@@ -2720,7 +2712,9 @@ def cmd_accept(args):
     text = {"done": f"{s.name(t)} accepted: done.",
             "merged": f"{s.name(t)} accepted: merged into {t.get('base') or 'main'}; done.",
             "github": f"{s.name(t)} accepted: pull request #{(t.get('pr') or {}).get('number')} " +
-                      ("was closed on GitHub, so nothing merged; done." if t.get("closed_unmerged") else "merged; done."),
+                      ("was closed on GitHub, so nothing merged; done." if t.get("closed_unmerged") else "merged; done.") +
+                      (f" Its worktree {t.get('worktree')} and branch were kept: {t['kept_why']}." if t.get("closed_unmerged")
+                       and t.get("kept_why") else ""),  # dmalis/shepherdr#326 (final check)
             "checks": f"{s.name(t)} accepted: it merges once its checks pass.",
             "paused": f"{s.name(t)} accepted: Triage is paused for this repo, so it merges once Triage resumes and its checks pass.",
             "approval": f"{s.name(t)} accepted: it merges once it's approved.",

@@ -1423,8 +1423,15 @@ def finish(s, task, even_if_busy=False, quiet=False):
     elif task.get("closed_unmerged") and task.get("branch"):
         # dmalis/shepherdr#326: closed unmerged, a commit only its branch holds (made after its last push) keeps the
         # worktree and branch (tidy_done looks again, and keeps them while that commit is newer than its own)
-        from .keep_work import only_here
-        later = bool(only_here(s.loc["folder"], task["branch"], task.get("base") or "main"))
+        # (final check) and its worktree mid rebase or merge, or at a commit only its HEAD holds: kept, and Accept says why
+        from .keep_work import head_only_here, only_here
+        n = only_here(s.loc["folder"], task["branch"], task.get("base") or "main")
+        wt = task.get("worktree")
+        why = (f"its branch has {n} commit{'s' if n != 1 else ''} not pushed or merged" if n else
+               head_only_here(wt) if wt and os.path.isdir(wt) else "")
+        if why:
+            task["kept_why"] = why
+        later = bool(why)
     # The space's "When a task is accepted" command, in the background (after_accept.py): never waited on.
     # quiet: a schedule's run that ended with nothing to review (ready --nothing / --told): nothing was accepted.
     if not quiet:

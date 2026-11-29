@@ -48,27 +48,28 @@ def only_here(folder, branch, base):
     return int(n) if ok and n.isdigit() and int(n) > 0 else 1
 
 
-BUSY = ("rebase-merge", "rebase-apply", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG")
+BUSY = (("rebase-merge", "a rebase"), ("rebase-apply", "a rebase"), ("MERGE_HEAD", "a merge"),
+        ("CHERRY_PICK_HEAD", "a cherry-pick"), ("REVERT_HEAD", "a revert"), ("BISECT_LOG", "a bisect"))
 
 
 def head_only_here(wt):
-    """True when removing the worktree could lose a commit (final check): git is mid rebase, merge, cherry-pick, revert
-    or bisect there, or its HEAD is a commit no branch or tag here holds (a rebase paused at `edit` commits on a
+    """Why removing the worktree could lose a commit, else "" (final check): git is mid rebase, merge, cherry-pick,
+    revert or bisect there, or its HEAD is a commit no branch or tag here holds (a rebase paused at `edit` commits on a
     detached HEAD, so its branch's tip says nothing of it). Kept when git can't tell."""
     import os
-    for name in BUSY:
+    for name, what in BUSY:
         ok, path, _ = git(wt, "rev-parse", "--git-path", name)
         if not ok:
-            return True
+            return "git couldn't say what is under way there"
         if os.path.exists(path if os.path.isabs(path) else os.path.join(wt, path)):
-            return True
+            return f"{what} is under way there"
     ok, head, _ = git(wt, "rev-parse", "--verify", "--quiet", "HEAD")
     if not ok or not head:
-        return False  # no commit yet: nothing to lose
+        return ""  # no commit yet: nothing to lose
     # Round 6: a remote-tracking ref can be stale (its branch since deleted there): only this repo's own branches and
     # tags count (its task branch's own removal is checked by only_here)
     ok, out, _ = git(wt, "for-each-ref", "--contains", head, "--format=%(refname)", "refs/heads", "refs/tags")
-    return not ok or not out.strip()
+    return "" if ok and out.strip() else f"its HEAD ({head[:7]}) is a commit no branch or tag holds"
 
 
 def kept_words(wt, branch, n):

@@ -2089,6 +2089,8 @@ class FlowCheck(unittest.TestCase):
         request: the clean worktree went, and that commit with it. Now it stays."""
         e = self.ran("closed-rebase", "accept-closed")
         self.assertTrue(e["kept"]["worktree"], self.steps_of("closed-rebase"))
+        self.assertIn("was closed on GitHub, so nothing merged; done. Its worktree ", e["out"])
+        self.assertIn(" and branch were kept: a rebase is under way there.", e["out"])
 
     @unittest.skipIf(REAL_CORE, "the A4 cases run on the fakes only")
     def test_herdr_task_merge_after_a_refused_ready_never_merges_it_unlinked(self):
