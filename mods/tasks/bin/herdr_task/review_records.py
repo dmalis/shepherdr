@@ -442,7 +442,7 @@ def still_running_words(s, t):
             # one across the restart, never started again without the person (docs/agents-and-terms.md)
             row["state"], row["why"], row["refused"] = "failed", "an error", True
             s.dirty = True
-            choices = (f"Once they say to try again, run {cmd[:-1]} --report \"<their go-ahead>\"`; else build without "
+            choices = (f"Once they say to try again, run {cmd[:-1]} --go-ahead \"<their own words>\"`; else build without "
                        "the design round, and say so in your summary." if design else REFUSED_CHOICES.format(again=cmd[:-1]))
             said.append(f"Your reviewer {name} on {which} (commit {row['sha'][:7]}) ended in an error before its findings, "
                         "which can be its provider refusing it: no round used, and Herdr doesn't start it again on its own. "
@@ -562,7 +562,7 @@ WHY = {"cut off": "its turn was cut off", "an error": "it ended in an error", "n
        "no answer yet": "it ended before its answer",
        "restarted": "it ended with the agent it belonged to (a restart)"}   # #544
 # dmalis/shepherdr#548: the person's two answers to a refused reviewer, each one command ({again}: reviewed, unclosed)
-REFUSED_CHOICES = ("Offer them two choices. Try again: once they say so, run {again} --report \"<their go-ahead>\"`. Hand it "
+REFUSED_CHOICES = ("Offer them two choices. Try again: once they say so, run {again} --go-ahead \"<their own words>\"`. Hand it "
                    "in without review: once they say so, run {again} --without \"<their own words>\"`, then say ready (its "
                    "card and pull request say no review ran and why, and the person merges it).")
 
@@ -707,12 +707,17 @@ def cmd_reviewed(args):
             # #5: once the rounds are used, a dispute is the person's (they add a round), never the final check's
             disputed = done and done.get("verdict") == "must_fix" and getattr(args, "report", None) and not (fc and used >= rounds)
             from .review_without import holds, refused
-            if refused(t) and not getattr(args, "report", None):
+            go_ahead = " ".join(str(getattr(args, "go_ahead", None) or "").split())
+            if go_ahead and not refused(t):
+                raise Fail(f"--go-ahead is only for after a reviewer that ended in an error (maybe its provider refusing "
+                           f"it), with the person's own words to try again: run {again}.")
+            # #578: only the person's --go-ahead starts it again, never a dispute's or an answer's words (--report, --answer)
+            if refused(t) and not go_ahead:
                 # its last start ended in an error, maybe its provider's refusal: started again only on the person's word
                 if holds(t):
                     raise Fail(f"{s.name(t)}: the person said to hand it in without review after your reviewer was refused "
                                "(recorded): say ready. To have it reviewed after all, only on their word, run "
-                               f"{again[:-1]} --report \"<their go-ahead>\"`.")
+                               f"{again[:-1]} --go-ahead \"<their own words>\"`.")
                 raise Fail(f"{s.name(t)}: your reviewer's last start ended in an error, which can be its provider refusing "
                            "it (a limit, a sign-in or a content filter), so Herdr doesn't start it again on its own. Ask the "
                            f"person with your question tool. {REFUSED_CHOICES.format(again=again[:-1])}")
@@ -761,6 +766,8 @@ def cmd_reviewed(args):
                         raise Fail(f"Herdr couldn't read --context {args.context}: {e.strerror or e}.")
                 row = start(s, t, wt, head, used + 1, rounds, context, getattr(args, "report", None), final,
                             answer=getattr(args, "answer", None))
+                if go_ahead:
+                    row["go_ahead"] = go_ahead[:2000]   # the person's words it was started again on, kept with it
                 which = (f"the final check ({review_decide.nth(review_decide.finals_used(t) + 1)}): one more round after "
                          f"all {rounds}, of your last fix" if final else f"round {used + 1} of {rounds}")
                 text = (f"{s.name(t)}: started your reviewer {row['name']} on commit {head[:7]} ({which}, "

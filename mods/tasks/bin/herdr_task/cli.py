@@ -428,6 +428,10 @@ def main():
     # dmalis/shepherdr#578: the worker's answer to the last round's findings, for the next round's reviewer
     c.add_argument("--answer", help="where Herdr starts the reviewer: what you changed for each finding of the last "
                                     "round, or why not, for the next round's reviewer to read beside them")
+    # dmalis/shepherdr#578: the person's word to try a refused reviewer again (never --report's or --answer's words)
+    c.add_argument("--go-ahead", dest="go_ahead", metavar="WORDS",
+                   help="only after your reviewer ended in an error (maybe its provider refusing it): the person's own "
+                        "words saying to try it again; nothing else starts it again")
     # dmalis/shepherdr#548: the person's word to hand it in without review, after its reviewer's provider refused it
     c.add_argument("--without", metavar="WORDS", help="only after your reviewer ended in an error (maybe its provider "
                                                       "refusing it): the person's own words saying to hand it in without "

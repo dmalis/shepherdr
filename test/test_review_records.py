@@ -986,6 +986,23 @@ class IssuesRestartsRefusalsAndDesign(unittest.TestCase):
             f.write(words)
         return path
 
+    def test_a_refused_design_reviewer_starts_again_only_on_the_persons_go_ahead(self):
+        """#578: a dispute's --report never counts as the person's go-ahead, in a design round either."""
+        self.commit("base")
+        d = self.design()
+        self.reviewed(design=d)
+        self.answer(self.launch(), None, end="error")
+        v, text = self.reviewed(design=d)
+        self.assertIn('--go-ahead "<their own words>"', text)
+        n = len(self.task["review_launches"])
+        from herdr_task.base import Fail
+        with self.assertRaises(Fail):
+            self.reviewed(design=d, report="The design is fine as it is.")
+        self.assertEqual(len(self.task["review_launches"]), n)
+        v, text = self.reviewed(design=d, go_ahead="The person: try again.")
+        self.assertIn("started your design reviewer", text)
+        self.assertEqual(len(self.task["review_launches"]), n + 1)
+
     def test_a_design_round_is_started_waited_on_and_recorded_apart_from_review_rounds(self):
         self.commit("base")
         d = self.design()
@@ -1231,6 +1248,35 @@ class LaterRoundsReadTheirOwnChange(unittest.TestCase):
             self.reviewed(answer="Changed retry.")
         self.assertIn("doesn't start it again on its own", str(e.exception))
         self.assertEqual(len([c for c in self.hc.calls if c[:2] == ["hc", "run"]]), starts)
+
+    def test_a_dispute_never_starts_a_refused_reviewer_again_only_the_persons_go_ahead(self):
+        """Found by this task's final check, older than it: a dispute's --report counted as the person's go-ahead."""
+        a, _ = self.round_one()
+        dispute = "The finding reads an old file."
+        self.reviewed(report=dispute)   # round 2, on the same commit, with the worker's reasons
+        self.assertIn(dispute, self.prompt())
+        self.answer(self.task["review_launches"][-1], None, end="error")
+        v, text = self.reviewed()
+        self.assertIn('--go-ahead "<their own words>"', text)
+        starts = len([c for c in self.hc.calls if c[:2] == ["hc", "run"]])
+        from herdr_task.base import Fail
+        for words in ({"report": dispute}, {"report": "Another reason."}, {"answer": "Fixed it."}):
+            with self.assertRaises(Fail) as e:
+                self.reviewed(**words)   # the same command again, or other words of its own
+            self.assertIn("doesn't start it again on its own", str(e.exception))
+        self.assertEqual(len([c for c in self.hc.calls if c[:2] == ["hc", "run"]]), starts)
+        v, text = self.reviewed(go_ahead="  The person: try it again. ", report=dispute)
+        self.assertIn("started your reviewer", text)
+        self.assertEqual(self.task["review_launches"][-1]["go_ahead"], "The person: try it again.")
+        self.assertIn(dispute, self.prompt(), "the dispute still goes with it")
+
+    def test_a_go_ahead_with_no_refused_reviewer_is_refused(self):
+        self.commit("fixed")
+        from herdr_task.base import Fail
+        with self.assertRaises(Fail) as e:
+            self.reviewed(go_ahead="Try again.")
+        self.assertIn("--go-ahead is only for after a reviewer that ended in an error", str(e.exception))
+        self.assertNotIn("review_launches", self.task)
 
     def test_a_change_that_wont_go_onto_the_new_main_falls_back_and_says_so(self):
         a, _ = self.round_one()
