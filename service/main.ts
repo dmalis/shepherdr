@@ -813,7 +813,8 @@ async function doAction(body: any): Promise<Response> {
   // an artifact's own actions: delete, rename, pin, restore a version, keep a proof, a note with its spot, an answer
   if (typeof body?.type === "string" && body.type.startsWith("artifact-")) {
     const done = await artifactAction(body).catch((e) => ({ ok: false, error: (e as Error).message }));
-    if (done) { void artifacts.read(); return json(done); }
+    // asking after held answers changes nothing: the list isn't read again for it
+    if (done) { if (body.type !== "artifact-held") void artifacts.read(); return json(done); }
   }
   // Settings › Personal analytics, and the page's own events for it (service/analytics.ts)
   if (body?.type === "analytics") {

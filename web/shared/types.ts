@@ -1788,8 +1788,10 @@ export type Action =
   /** an artifact's page sent something, you noted on it, or wrote about it in its viewer: to its keeper. By its place,
       so another machine's goes there */
   | { type: 'artifact-send'; place: string; artifact: string; v: number; text: string }
-  | { type: 'artifact-note'; place: string; artifact: string; v: number; note: string; target?: string }
-  | { type: 'artifact-say'; place: string; artifact: string; v: number; text: string }
+  | { type: 'artifact-note'; place: string; artifact: string; v: number; note: string; target?: string; cid?: string }
+  | { type: 'artifact-say'; place: string; artifact: string; v: number; text: string; cid?: string }
+  /** where your held answers and notes on an artifact are now, by the marks their send gave (dmalis/shepherdr#535) */
+  | { type: 'artifact-held'; place: string; artifact: string; marks: string[]; machine?: string }
   | { type: 'artifact-delete'; place: string; artifact: string }
   /** Mark up's notes from the shared browser, sent together into the task's chat */
   | { type: 'browser-notes'; cid?: string; chat: string; url: string; title?: string; viewport?: { w: number; h: number }; notes: BrowserNote[] }

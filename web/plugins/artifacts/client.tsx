@@ -15,6 +15,8 @@ import type { Artifact, Chat, Message } from '@shared/types.ts'
 import { agoShort, artifactsIn, isEverything, spaceLabel } from '@shared/view.ts'
 import { failed, firstLines, loaded, startShot, type Shot } from './preview.ts'
 import { askInChat } from '@client/commands.ts'
+import { sendAnswer, useAnswers } from './answers.ts'
+import { Answers } from './answers-view.tsx'
 
 const on = (a: Artifact) => (a.machine ? `&on=${encodeURIComponent(a.machine)}` : '')
 /** the page itself, at a version */
@@ -235,7 +237,7 @@ function Page({ a, v, markup, setPin }: { a: Artifact; v: number; markup: boolea
       const spot = marking.current ? spotOf(d) : null
       if (spot) setPin(spot)
       if (d?.shepherdr !== 'answer' || typeof d.text !== 'string' || !d.text.trim()) return
-      void tryAct({ type: 'artifact-say', place: a.place, artifact: a.id, v, text: d.text.slice(0, 4000) }, 'Sent to the agent that made it')
+      void sendAnswer({ kind: 'say', place: a.place, artifact: a.id, v, text: d.text.slice(0, 4000) })
     }
     addEventListener('message', on)
     return () => removeEventListener('message', on)
@@ -277,6 +279,8 @@ function Open({ a, where }: { a: Artifact; where: 'pane' | 'middle' }) {
   const [note, setNote] = useState('')
   const input = useRef<HTMLInputElement>(null)
   const v = ui.artV ?? a.v
+  // your answers from this page and notes on it, each until its agent has it (answers.ts)
+  const said = useAnswers(a.id)
   useEffect(() => {
     if (markup) input.current?.focus()
     else setPin(null)
@@ -286,7 +290,7 @@ function Open({ a, where }: { a: Artifact; where: 'pane' | 'middle' }) {
     if (!t) return
     // the note goes to the agent that made it, with the spot pointed at; if that agent is gone, to its space's chat.
     // One that did not go through stays in the box, with its pin, to send again
-    if (!(await tryAct({ type: 'artifact-note', place: a.place, artifact: a.id, v, note: t, ...(pin ? { spot: pin } : {}) }, 'Sent to the agent that made it'))) return
+    if ((await sendAnswer({ kind: 'note', place: a.place, artifact: a.id, v, text: t, ...(pin ? { spot: pin } : {}) })) === 'failed') return
     setNote('')
     setMarkup(false)
   }
@@ -306,7 +310,7 @@ function Open({ a, where }: { a: Artifact; where: 'pane' | 'middle' }) {
           {where === 'pane' && !ui.phone && <IB icon="x" label="Close" onClick={() => togglePane(null)} />}
         </Hd>
       )}
-      foot={markup ? <input ref={input} className="inp" name="note" aria-label="Say what to change" placeholder="Say what to change. It goes to the agent that made this." enterKeyHint="send" autoComplete="off" value={note} onChange={(e) => setNote(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && void send()} /> : undefined}
+      foot={markup || said.length ? <><Answers artifact={a.id} />{markup && <input ref={input} className="inp" name="note" aria-label="Say what to change" placeholder="Say what to change. It goes to the agent that made this." enterKeyHint="send" autoComplete="off" value={note} onChange={(e) => setNote(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && void send()} />}</> : undefined}
     >
       <Page a={a} v={v} markup={markup} setPin={setPin} />
     </PaneFrame>

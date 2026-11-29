@@ -2,6 +2,7 @@
 version (the last 20), a task's proof stays on its task until kept, and the person's note or answer goes to the agent
 that made it, else its task's worker, else its space's Assistant. Runs in a throwaway store; no browser, no hc."""
 import home_guard  # noqa: F401  (first: every test on a throwaway home, never the real one)
+import argparse
 import glob
 import importlib.machinery
 import importlib.util
@@ -366,11 +367,44 @@ class Told(Base):
     def test_a_note_to_an_agent_waiting_on_a_question_is_held(self):
         a = self.publish(title="Plan")
         hc = Hc(live=["t9"], blocked=True)
-        with mock.patch.object(A, "hold_note", return_value=True) as hold:
+        with mock.patch.object(A, "hold_note", return_value="ab12cd34ef56ab78") as hold:
             out = self.tell(hc, id=a["id"], text="Later")
         self.assertTrue(out["held"])
         self.assertEqual(hold.call_args[0][0], "t9")
         self.assertIn("Later", hold.call_args[0][1])
+        # dmalis/shepherdr#535: the page says why it waits, and asks after it by its mark
+        self.assertEqual(out["mark"], "ab12cd34ef56ab78")
+        self.assertEqual(out["said"], A.HELD_NOTE)
+        with mock.patch.object(A, "hold_note", return_value=""):
+            self.assertNotIn("mark", self.tell(hc, id=a["id"], text="Later"))
+        with mock.patch.object(A, "hold_note", return_value=None), self.assertRaisesRegex(A.Fail, "couldn't be kept"):
+            self.tell(hc, id=a["id"], text="Later")
+
+    def test_a_held_note_gets_a_mark_or_none_from_an_older_herdr_task(self):
+        calls = []
+
+        def fake(args, **k):
+            calls.append(args[1:])
+            return subprocess.CompletedProcess(args, 0 if (len(args) == 3 or ok_marked) else 2)
+        ok_marked = True
+        with mock.patch.object(A.subprocess, "run", fake):
+            mark = A.hold_note("t9", "body")
+        self.assertRegex(mark, r"^[0-9a-f]{16}$")
+        self.assertEqual(calls, [["_hold", "t9", "--mark", mark]])
+        ok_marked, calls[:] = False, []
+        with mock.patch.object(A.subprocess, "run", fake):
+            self.assertEqual(A.hold_note("t9", "body"), "")
+        self.assertEqual([c[:2] for c in calls], [["_hold", "t9"], ["_hold", "t9"]])
+
+    def test_held_says_where_each_mark_is(self):
+        def fake(args, **k):
+            self.assertEqual(args[1:], ["_held-state", "ab12cd34ef56ab78"])
+            return subprocess.CompletedProcess(args, 0, stdout='{"ab12cd34ef56ab78": "sent"}', stderr="")
+        with mock.patch.object(A.subprocess, "run", fake), mock.patch("sys.stdout", new=io.StringIO()) as out:
+            A.cmd_held(argparse.Namespace(marks=["ab12cd34ef56ab78", "../x"], json=True))
+        self.assertEqual(json.loads(out.getvalue()), {"marks": {"ab12cd34ef56ab78": "sent"}})
+        with mock.patch.object(A.subprocess, "run", side_effect=OSError), self.assertRaisesRegex(A.Fail, "Couldn't tell"):
+            A.cmd_held(argparse.Namespace(marks=["ab12cd34ef56ab78"], json=True))
 
 
 class CommandLine(unittest.TestCase):

@@ -237,13 +237,19 @@ def main():
             sys.stdout.write(r.stdout or "")
             sys.stderr.write(r.stderr or "")
             return r.returncode
-    if argv[:1] == ["_hold"] and len(argv) == 2:
-        # herdr-artifact's note to an agent on a question (#1213): kept, held_pass sends it once that's answered
+    if argv[:1] == ["_hold"] and (len(argv) == 2 or (len(argv) == 4 and argv[2] == "--mark" and argv[3])):
+        # herdr-artifact's note to an agent on a question (#1213): kept, held_pass sends it once that's answered. Its
+        # mark (dmalis/shepherdr#535): what the page that sent it asks after it by (_held-state)
         from .news import hold
         text = sys.stdin.read()
         if not text.strip():
             return 2
-        hold(argv[1], text, "send")
+        hold(argv[1], text, "send", mark=argv[3][:64] if len(argv) == 4 else None)
+        return 0
+    if argv[:1] == ["_held-state"]:
+        # where each held message with one of these marks is now: {mark: held | sent | lost} (held_marks.state)
+        from .held_marks import state
+        print(json.dumps(state([m[:64] for m in argv[1:65] if m])))
         return 0
     if argv[:1] == ["_on-menu"] and len(argv) == 2:
         # never-stalls 4a: whether terminal argv[1] shows its agent's own menu open now (agent_menu.py): exit 0 and its
