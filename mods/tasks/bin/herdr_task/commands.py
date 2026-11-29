@@ -1951,11 +1951,11 @@ def remove_deleted_worktree(s, t):
                 o is not t and branch in (o.get("branch"), o.get("base")) for o in s.data["tasks"]
                 if o.get("state") != "done"):
         return f"Its worktree {wt} and branch were kept."
-    from .keep_work import kept_words, only_here  # dmalis/shepherdr#326: never commits that exist only on its branch
+    from .keep_work import changed, kept_words, only_here  # dmalis/shepherdr#326: never work that exists only here
     unsaved = only_here(folder, branch, t.get("base") or "main")
     if unsaved:
         return kept_words(wt, branch, unsaved)
-    if not git(folder, "worktree", "remove", wt)[0]:
+    if changed(wt) or not git(folder, "worktree", "remove", wt)[0]:
         return f"Its worktree {wt} and branch were kept. Check for local changes or files there."
     if not git(folder, "branch", "-D", "--", branch)[0]:
         return f"Its branch {branch} was kept."
@@ -2605,6 +2605,9 @@ def cmd_accept(args):
             elif error in (CHECKS_RUNNING, WAITS_APPROVAL, GITHUB_CATCHING_UP):
                 # Accepted: it merges by itself once they pass, or once it's approved (Merging).
                 t["auto_merge"], how, error = "checks", "approval" if error == WAITS_APPROVAL else "checks", None
+            elif issue_link.waits(error):
+                # dmalis/shepherdr#298: accepted; the tick adds the issue link GitHub refused just now, then merges it
+                t["auto_merge"], how, error = "checks", "link", None
             elif error == triage_fix.PAUSED:
                 # dmalis/shepherdr#235: accepted while Triage is paused: it merges on Resume if its checks still pass
                 t["auto_merge"], how, error = "checks", "paused", None
@@ -2644,6 +2647,8 @@ def cmd_accept(args):
             "checks": f"{s.name(t)} accepted: it merges once its checks pass.",
             "paused": f"{s.name(t)} accepted: Triage is paused for this repo, so it merges once Triage resumes and its checks pass.",
             "approval": f"{s.name(t)} accepted: it merges once it's approved.",
+            "link": f"{s.name(t)} accepted: it merges once its issue link is on its pull request (GitHub refused the edit "
+                    "just now; Herdr tries again).",
             "limit": f"{s.name(t)} accepted: {(t.get('pr') or {}).get('wait')}, by itself.",
             "queue": f"{s.name(t)} accepted: pull request #{(t.get('pr') or {}).get('number')} is in GitHub's merge queue; done once GitHub merges it.",
             "agent": f"{s.name(t)} accepted: merge asked of {sent}" + (" (a new agent)" if started else "")}[how]

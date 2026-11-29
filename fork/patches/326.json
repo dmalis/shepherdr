@@ -9,6 +9,8 @@
   "tests": [
     "test/test_herdr_task.py::TaskFlow.test_delete_keeps_a_branch_with_commits_not_pushed_or_merged",
     "test/test_herdr_task.py::TaskFlow.test_delete_removes_a_clean_worktree_but_keeps_local_files",
+    "test/test_herdr_task.py::TaskFlow.test_delete_keeps_new_files_the_repo_s_status_hides",
+    "test/test_herdr_task.py::TaskFlow.test_delete_asks_the_remote_not_a_ref_left_from_a_deleted_base",
     "test/test_herdr_task.py::WorktreeRemovalStopsItsServers",
     "test/test_flow.py"
   ]

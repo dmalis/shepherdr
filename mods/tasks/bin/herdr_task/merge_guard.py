@@ -155,6 +155,12 @@ def pr_merge(t, head, method="--squash", v=None, s=None, call=None, accept=False
     held = risk_hold(t, head, accept)  # dmalis/shepherdr#266: on its own only at the commit its risk line was read for
     if held:
         return False, held, True
+    from .issue_link import merge_hold
+    held, added = merge_hold(t, call or github.gh)  # dmalis/shepherdr#298: never merged without the link ready couldn't add
+    if held:
+        return False, held, True
+    if added:
+        v = None  # its description was just edited (the link added): read it fresh, as an edit restarts checks
     if v is None:
         v = github.pr_view(t)
         if v and s is not None:

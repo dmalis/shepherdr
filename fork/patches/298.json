@@ -8,6 +8,7 @@
     "mods/tasks/bin/herdr_task/cli.py",
     "mods/tasks/bin/herdr_task/launch.py",
     "mods/tasks/bin/herdr_task/filing_gate.py",
+    "mods/tasks/bin/herdr_task/merge_guard.py",
     "docs/settings.md"
   ],
   "tests": [
