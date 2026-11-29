@@ -113,6 +113,26 @@ class OpenPullRequest(unittest.TestCase):
         with self.assertRaisesRegex(Fail, r"Couldn't add Part of #298, Part of #347 to pull request #7"):
             issue_link.ensure({"prompt": BRIEF, "pr": {"number": 7}}, REPO, FakeGh("x", edit_ok=False))
 
+    def test_a_link_it_couldn_t_add_holds_every_merge_until_it_is_there(self):
+        """A4 review: the edit failed, ready said so, and Accept merged it unlinked. merge_guard.pr_merge (every merge)
+        asks merge_hold first: it tries again, waits while GitHub refuses, and lets it merge once the line is there."""
+        from herdr_task import merge_guard
+        t = {"prompt": "Issues: #298", "pr": {"number": 7, "repo": REPO}}
+        down = FakeGh("x", edit_ok=False)
+        with self.assertRaises(Fail):
+            issue_link.ensure(t, REPO, down)
+        self.assertEqual(t["pr"]["link_missing"], ["Part of #298"])
+        ok, err, held = merge_guard.pr_merge(t, "abc", call=down)
+        self.assertEqual((ok, held), (False, True))
+        self.assertTrue(issue_link.waits(err) and err.startswith("Couldn't reach"), err)  # a wait on every merge path
+        self.assertEqual([c[:2] for c in down.calls][-2:], [("pr", "view"), ("pr", "edit")])  # tried again
+        up = FakeGh("x")
+        self.assertEqual(issue_link.merge_hold(t, up), (None, True))
+        self.assertNotIn("link_missing", t["pr"])
+        self.assertTrue(up.body.startswith("Part of #298\n"))
+        self.assertEqual(issue_link.merge_hold(t, up), (None, False))  # nothing missing: nothing read
+        self.assertFalse(issue_link.waits("Checks are still running."))
+
 
 class Required(unittest.TestCase):
     def refusal(self, t, on=True, gh=None):
@@ -138,6 +158,32 @@ class Required(unittest.TestCase):
         self.assertIsNone(self.refusal({"prompt": "Fix it.", "pr_body": "Part of #5"}))
         self.assertIsNone(self.refusal({"prompt": "Fix it.", "pr": {"number": 7}}, gh=FakeGh("Part of #9")))
         self.assertTrue(self.refusal({"prompt": "Fix it.", "pr": {"number": 7}}, gh=FakeGh("No link")))
+
+    def test_what_ready_will_write_decides_not_the_old_description(self):
+        """A4 review: an open pull request said Part of #9, the agent's --pr-body replaced it with prose, and the check
+        had read the old one. Now the description ready leaves is checked: its --pr-body, else the open one with
+        Shepherdr's own marked part written again."""
+        pr = {"number": 7, "repo": REPO}
+        self.assertTrue(self.refusal({"prompt": "Fix it.", "pr": pr, "pr_body": "Prose only."}, gh=FakeGh("Part of #9")))
+        ours = f"{github.MARK_START}\nPart of #9\n\n## Summary\n\nOld\n{github.MARK_END}"
+        self.assertTrue(self.refusal({"prompt": "Fix it.", "pr": pr}, gh=FakeGh(ours)))
+        self.assertIsNone(self.refusal({"prompt": "Fix it.", "pr": pr}, gh=FakeGh("Part of #9\n\n" + ours)))
+
+    def test_on_for_a_repo_in_the_settings_file(self):
+        """The fork turns it on for its own repo only: settings.json's repos.<folder>.tasks.issue_required (the
+        hierarchy every task setting uses), read as ready reads it; another repo stays off."""
+        import json
+        import tempfile
+        from herdr_task import settings
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "settings.json")
+            with open(path, "w") as f:
+                json.dump({"repos": {"/repo": {"tasks": {"issue_required": True}}}}, f)
+            with mock.patch.object(settings, "SETTINGS", path):
+                self.assertTrue(issue_link.required(S(), {}))
+                other = S()
+                other.loc = {"folder": "/other"}
+                self.assertFalse(issue_link.required(other, {}))
 
     def test_the_brief_says_it_only_where_it_is_required(self):
         with mock.patch.object(issue_link, "required", lambda s, t: True):

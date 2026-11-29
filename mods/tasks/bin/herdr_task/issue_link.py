@@ -88,15 +88,18 @@ def inside_marks(body, issues, start):
 
 def ensure(task, repo, gh):
     """An open pull request of the task's (one ready kept or adopted, or took with --pr) gets the `Part of #n` lines its
-    description lacks. Nothing is read when the task names no issue. A failed edit raises Fail: ready then says it isn't
-    ready the way it meant (its pull request names no issue yet)."""
+    description lacks. Nothing is read when the task names no issue. A failed edit raises Fail, and pr["link_missing"]
+    keeps the lines: the merge guard holds every merge of it (merge_guard.pr_merge: ready's own, the tick's, Accept's,
+    the queue's) and adds them before it merges."""
     pr = task.get("pr") or {}
     issues = issues_of(task, repo)
     if not pr.get("number") or not issues:
+        pr.pop("link_missing", None)
         return
     n, there = str(pr["number"]), pr.get("repo") or repo
     ok, body, err = gh("pr", "view", n, "--repo", there, "--json", "body", "-q", ".body")
     if ok and not lines_for(body, issues):
+        pr.pop("link_missing", None)
         return
     missing = lines_for(body if ok else "", issues)
     if ok:
@@ -104,9 +107,34 @@ def ensure(task, repo, gh):
         if ok:
             from .merge_guard import edited  # e84d70ba69: a workflow that runs on `edited` starts again
             edited(task)
+            pr.pop("link_missing", None)
             return
-    raise Fail(f"Couldn't add {', '.join(missing)} to pull request #{n}'s description ({err or 'gh failed'}). "
-               "Run ready again.")
+    pr["link_missing"] = missing
+    raise Fail(f"Couldn't add {', '.join(missing)} to pull request #{n}'s description ({err or 'gh failed'}); it "
+               "doesn't merge until they're there. Run ready again.")
+
+
+LINK_WAIT = "Couldn't reach pull request #{n} on GitHub to add {lines} to its description: it merges once they're there."
+
+
+def waits(err):
+    """A merge held only for the issue link (merge_hold's words)."""
+    return str(err or "").endswith(LINK_WAIT.split("}")[-1]) and "to add Part of #" in str(err or "")
+
+
+def merge_hold(t, gh):
+    """(What holds a merge of task t for its issue link or None, whether it just added it): lines ensure() couldn't add
+    are tried again first. Its words start with "Couldn't reach", so every merge path waits and tries again
+    (merge_guard.checks_wait)."""
+    pr = t.get("pr") or {}
+    if not pr.get("link_missing"):
+        return None, False
+    try:
+        ensure(t, pr.get("repo"), gh)
+    except Fail:
+        pass
+    left = pr.get("link_missing")
+    return (LINK_WAIT.format(n=pr.get("number"), lines=", ".join(left)), False) if left else (None, True)
 
 
 # ---- a repo that requires it ------------------------------------------------------------------------------------
@@ -122,14 +150,24 @@ def required(s, t):
 
 def refusal(s, t, repo, folder, gh):
     """Ready's refusal of a pull request that would name no issue, where the repo requires one; None to go on. A pull
-    request already open that names one passes (a person or its agent linked it)."""
-    if not repo or not required(s, t) or issues_of(t, repo) or named_in(t.get("pr_body")):
+    request already open passes when the description ready leaves it names one (a person or its agent linked it): its
+    agent's own --pr-body replaces it, and Shepherdr's marked part is written again (github.pr_describe)."""
+    if not repo or not required(s, t) or issues_of(t, repo):
         return None
+    if t.get("pr_body"):
+        return None if named_in(t["pr_body"]) else _words(repo, folder)
     pr = t.get("pr") or {}
     if pr.get("number"):
         ok, body, _ = gh("pr", "view", str(pr["number"]), "--repo", pr.get("repo") or repo, "--json", "body", "-q", ".body")
-        if ok and named_in(body):
-            return None
+        if ok:
+            from .github import described, pr_body
+            new = None if pr.get("branch") else described(s, t, body, pr_body(s, t, t.get("summary"), repo))
+            if named_in(body if new is None else new):
+                return None
+    return _words(repo, folder)
+
+
+def _words(repo, folder):
     return (f"This repo's pull requests name their issue (Settings: tasks.issue_required), and this task names none. "
             f"Name it: run ready again with --issue <its number>. No issue yet? Look for one already open on {repo} "
             f"(`herdr-task triage gate --folder {folder} --title \"<what it fixes, one line>\"` reads them; one that names only "

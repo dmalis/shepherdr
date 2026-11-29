@@ -7839,6 +7839,38 @@ class TaskFlow(unittest.TestCase):
         self.assertFalse(os.path.exists(wt))
         self.assertEqual(self.git(self.main, "branch", "--list", "task/1"), "")
 
+    def test_delete_keeps_new_files_the_repo_s_status_hides(self):
+        """A4 review: with status.showUntrackedFiles=no, git status hid a new file and git worktree remove deleted it."""
+        wt = self.task["worktree"]
+        self.git(self.main, "config", "status.showUntrackedFiles", "no")
+        notes = os.path.join(wt, "notes.md")
+        with open(notes, "w") as f:
+            f.write("only here")
+        self.commands.cmd_rm(self.args())
+        self.assertTrue(os.path.isfile(notes))
+        self.assertIn("Check for local changes or files there", self.said[-1])
+
+    def test_delete_asks_the_remote_not_a_ref_left_from_a_deleted_base(self):
+        """A4 review: a stacked task's base was deleted on its remote; the remote-tracking ref left behind held its
+        commit, so Delete took the branch, and that ref was then the only one keeping it. And a task started on a
+        detached commit, untouched, was kept as if it had a commit of its own."""
+        wt = self.task["worktree"]
+        remote = os.path.join(self.root, "remote.git")
+        self.git(self.root, "init", "-q", "--bare", remote)
+        self.git(self.main, "remote", "add", "origin", remote)
+        self.task["base"] = "feature"
+        tip = self.commit(wt, "the base's work, then this task's", "tracked.txt")
+        self.git(self.main, "update-ref", "refs/remotes/origin/feature", tip)  # a fetch from before it was deleted there
+        self.commands.cmd_rm(self.args())
+        self.assertTrue(os.path.isdir(wt))
+        self.assertEqual(self.git(self.main, "rev-parse", "task/1"), tip)
+        # started on a detached commit (its base a sha), no commit of its own: nothing only it has, so it goes
+        self.store.data["tasks"].append(self.task)
+        self.task["base"] = tip
+        self.commands.cmd_rm(self.args())
+        self.assertFalse(os.path.exists(wt))
+        self.assertEqual(self.git(self.main, "branch", "--list", "task/1"), "")
+
     def test_unknown_agent_and_reviewer_settings_say_how_to_fix_them(self):
         from herdr_task import settings
         for key in ("agent", "reviewer"):
@@ -11280,6 +11312,15 @@ class WorktreeRemovalStopsItsServers(unittest.TestCase):
         os.remove(notes)
         self.assertTrue(self.github.remove_worktree(self.s, self.task))
         self.assertFalse(os.path.exists(self.wt))
+
+    def test_a_new_file_the_repo_s_status_hides_keeps_it_too(self):
+        """A4 review: status.showUntrackedFiles=no hid it from a plain git status."""
+        subprocess.run(["git", "-C", self.main, "config", "status.showUntrackedFiles", "no"], check=True)
+        notes = os.path.join(self.wt, "notes.md")
+        with open(notes, "w") as f:
+            f.write("only here\n")
+        self.assertFalse(self.github.remove_worktree(self.s, self.task))
+        self.assertTrue(os.path.isfile(notes))
 
     def test_a_folder_git_never_listed_is_not_ours(self):
         other = os.path.join(self.tmp, "wts", "app", "someone-elses")

@@ -1410,7 +1410,7 @@ def remove_worktree(s, task):
         reg = registered_worktree(main, wt)
         if reg:
             # dmalis/shepherdr#326: new files not committed are work too (a notes file): kept, the leftovers check says so
-            ok, out, _ = git(wt, "status", "--porcelain")
+            ok, out, _ = git(wt, "status", "--porcelain", "--untracked-files=normal")  # whatever showUntrackedFiles says
             if not ok or out:
                 return False
         elif not (task.get("worktree_removing") or removal_leftover(wt)):

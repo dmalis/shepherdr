@@ -137,6 +137,10 @@ def main(a):
         if a[1] == "view":
             return show(view(pr), a)
         if a[1] in ("edit", "comment", "ready"):
+            if a[1] == "edit" and "--body" in a and os.path.exists(os.path.join(D, "edit-fails")):
+                # A4 (dmalis/shepherdr#298): GitHub refusing a description's edit just now
+                sys.stderr.write("HTTP 503: Service Unavailable\n")
+                return 1
             if a[1] == "edit" and "--body" in a:
                 pr["body"] = opt(a, "--body")
             if a[1] == "edit" and "--title" in a:

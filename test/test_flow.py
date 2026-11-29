@@ -412,6 +412,14 @@ class Flow(harness.Throwaway):
                 # A4 (feedback a76d11cd87): refused for naming no issue, the worker names it as the refusal said
                 r = self.ht("ready", "1", "--summary", "The login page says fixed", "--issue", "7", cwd=worktree(),
                             terminal=self.worker())
+            elif step in ("edit-down", "edit-up"):
+                # A4 (#298): GitHub refuses description edits (test/flow/gh's edit-fails), then takes them again
+                flag = os.path.join(self.hcdir, "edit-fails")
+                if step == "edit-down":
+                    open(flag, "w").close()
+                elif os.path.exists(flag):
+                    os.remove(flag)
+                r = {"code": 0, "out": "", "err": ""}
             elif step == "rm":
                 # A4 (#326): the person deletes the task; its branch holds a commit that is nowhere else
                 tree = worktree()
@@ -1055,10 +1063,15 @@ CASES.update({
     "issue-tick": (REVIEWED + ("ready", "checks"), {"merge": "checks"}, "issue"),
     "issue-accept": (REVIEWED + ("ready", "checks", "accept"), None, "issue"),
     "issue-required": (REVIEWED + ("ready-refused", "ready-issue", "checks", "accept"), {"issue_required": True}),
+    # its pull request opened naming none; ready --issue 7 can't edit its description (GitHub down): Accept waits, and
+    # once GitHub takes edits again the tick adds the link and merges (review finding: it merged unlinked)
+    "issue-edit-fails": (REVIEWED + ("ready", "edit-down", "ready-issue", "accept", "edit-up", "checks"), None),
     "old-delete": (REVIEWED + ("rm",), None),
     "delete": (REVIEWED + ("rm",), None),
 })
 ISSUE_LINK = ("issue-auto", "issue-tick", "issue-accept", "issue-required", "old-delete", "delete")
+ISSUE_LINK = ("issue-auto", "issue-tick", "issue-accept", "issue-required", "issue-edit-fails", "old-delete", "delete")
+MERGE_GUARD = ("old-red-auto","red-auto", "old-red-tick", "red-tick", "old-red-accept", "red-accept", "running-auto", "old-edit", "edit")
 
 
 @unittest.skipIf(NEEDS, f"the flow check needs {', '.join(NEEDS)}")
@@ -1594,6 +1607,24 @@ class FlowCheck(unittest.TestCase):
         self.assertIn("Part of #7\n", e["github"][0]["body"])
         e = self.ran("issue-required", "accept")
         self.assertEqual((e["merged"], self.state("issue-required", "accept")), (True, "done"))
+
+    @unittest.skipIf(REAL_CORE, "the A4 cases run on the fakes only")
+    def test_a_link_it_couldn_t_add_holds_every_merge_until_it_is_there(self):
+        """Review finding (A4): ready --issue couldn't edit the open pull request's description (GitHub refused it just
+        then), said so, and Accept merged it unlinked. Now the merge guard tries the link again on every merge (ready's,
+        the tick's, Accept's, the queue's) and waits while it can't be added; once GitHub takes it, the tick merges."""
+        e = self.at("issue-edit-fails", "ready-issue")
+        self.assertIn("Couldn't add Part of #7 to pull request #1's description", e["out"] + e["err"])
+        e = self.ran("issue-edit-fails", "accept")
+        self.assertIn("accepted: it merges once its issue link is on its pull request", e["out"])
+        self.assertEqual([(p["number"], p["state"]) for p in e["github"]], [(1, "OPEN")], e["out"] + e["err"])
+        self.assertFalse(e["merged"])
+        self.assertNotIn("Part of", e["github"][0]["body"])
+        e = self.ran("issue-edit-fails", "checks")
+        self.assertIn("Part of #7\n", e["github"][0]["body"], json.dumps(
+            [(x["step"], x["out"], x["err"], (next((t for t in x["tasks"] if t.get("name") == TITLE), {}).get("sub")))
+             for x in self.runs["issue-edit-fails"]][-6:], indent=1))
+        self.assertEqual((e["merged"], self.state("issue-edit-fails", "checks")), (True, "done"))
 
     @unittest.skipIf(REAL_CORE, "the A4 cases run on the fakes only")
     def test_delete_keeps_a_branch_whose_work_is_nowhere_else(self):
