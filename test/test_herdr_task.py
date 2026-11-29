@@ -3795,29 +3795,30 @@ class ReviewAsAHelperAgent(unittest.TestCase):
         # #446, #444: a worker that waited with hc wait itself got idle at turn 0 back while its reviewer worked (the
         # brief's own words win over its Settings line, which named wait-for): the shipped template, the built-in
         # words and any template still saying the old words (main's shipped one, an edited one) name wait-for
-        # #584: the shipped .md keeps #562's words (upstream's file); instructions() makes the installed one, as the
-        # built-in, from wait_words
-        self.assertIn("Wait for it in the foreground with `herdr-task wait-for <its name> --timeout 90`", worker)  # #562
-        self.assertIn("again on each timeout, exit 3, until it says done", worker)
-        installed = templates.one_wait(worker)
-        for words in (templates.WORKER_MD, worker, installed):
-            self.assertNotIn("--timeout 600", words)
-            self.assertNotIn("`hc wait <its name>", words)
-        for words in (templates.WORKER_MD, installed):
+        # #584: the shipped template says the wait made from wait_words, as the built-in does; nothing rewrites a
+        # template at a task's start for it (an untouched installed one is updated by the installer's hash check)
+        self.assertIn(templates.ONE_RULE, worker)
+        w562 = worker.replace(templates.ONE_RULE, templates.ONE_OLD)   # the shipped template as #562 left it
+        self.assertNotEqual(w562, worker)
+        for words in (templates.WORKER_MD, worker):
             self.assertIn("Wait for it with `herdr-task wait-for <its name> --timeout 90` in the foreground, again on "
                           "each exit 3 until it says done (", words)
+        for words in (templates.WORKER_MD, worker, w562):
+            self.assertNotIn("--timeout 600", words)
+            self.assertNotIn("`hc wait <its name>", words)
         self.assertIn(templates.WAIT_OLD, templates.WORKER_MD_BEFORE_WAITFOR)
-        old_shipped = worker.replace(templates.FOREGROUND_RULE, templates.WAIT_OLD)
-        self.assertNotEqual(old_shipped, worker)
+        old_shipped = w562.replace(templates.FOREGROUND_RULE, templates.WAIT_OLD)
+        self.assertNotEqual(old_shipped, w562)
         from unittest import mock
         with tempfile.TemporaryDirectory() as d, mock.patch.object(templates, "TEMPLATES", d):
             self.assertEqual(templates.instructions("worker"), templates.WORKER_MD.strip())  # none yet: the built-in
-            for body, want in ((old_shipped, installed), (templates.WORKER_MD_BEFORE_WAITFOR, templates.WORKER_MD),
-                               (worker.replace(templates.FOREGROUND_RULE, templates.WAIT_RULE), installed),  # #562: 600 s
+            for body, want in ((old_shipped, w562), (templates.WORKER_MD_BEFORE_WAITFOR, templates.WORKER_MD),
+                               (w562.replace(templates.FOREGROUND_RULE, templates.WAIT_RULE), w562),  # #562: 600 s
                                (templates.WORKER_MD_BEFORE_FOREGROUND, templates.WORKER_MD),
                                (templates.WORKER_MD_BEFORE_ONE, templates.WORKER_MD),   # #584: the #562 built-in
-                               (worker, installed),   # #584: today's shipped .md, as the installer copies it
-                               ("My own words.\n" + old_shipped, "My own words.\n" + installed)):
+                               (w562, w562),   # #584: a #562 template is left as it is
+                               (worker, worker),   # today's shipped one, as the installer copies it
+                               ("My own words.\n" + old_shipped, "My own words.\n" + w562)):
                 with open(os.path.join(d, "worker.md"), "w") as f:
                     f.write(templates.TEMPLATE_HEADS["worker"] + body)
                 self.assertEqual(templates.instructions("worker"), want.strip())

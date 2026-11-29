@@ -743,38 +743,25 @@ class OneWaitEverywhere(unittest.TestCase):
             self.assertIn(f"--timeout {ww.WAIT_S}` in the foreground, {ww.AGAIN}", text, what)
         self.assertEqual(guard.SCRIPT.count(f"in the foreground, {ww.AGAIN}"), 2)   # both refusals
         self.assertNotIn("@WAIT", guard.SCRIPT)   # every placeholder filled
-        # the shipped template stays as upstream's Markdown (a .md can't take a constant): what herdr-core's
-        # templates folder holds once a worker starts is made from it by templates.instructions(), its wait sentence
-        # from wait_words, as the built-in words are
-        self.assertIn(templates.ONE_OLD, live["the shipped worker template"])   # the migration still finds it
-        for what in ("the installed worker template", "the built-in worker words"):
-            text = self.installed() if what.startswith("the installed") else live[what]
-            self.assertIn(templates.ONE_RULE, text, what)
+        # the shipped template says the wait made from wait_words, as the built-in words do (a .md can't take a
+        # constant: this fails on a new WAIT_S until templates/worker.md says it too); the installer copies it as it is
+        for what in ("the shipped worker template", "the built-in worker words"):
+            text = live[what]
+            self.assertIn(ww.worker_rule(), text, what)
             self.assertIn(f"Wait for it with {ww.wait_line('<its name>')} (", text, what)
             self.assertNotIn(templates.ONE_OLD, text, what)
-            self.assertEqual(self.bare_waits(text), [], what)
             self.assertEqual([m.group(2) for m in self.WAIT_FOR.finditer(text)], [str(ww.WAIT_S)], what)
 
-    def installed(self):
-        """The worker template herdr-core's templates folder holds after a raw copy of the shipped one (an install
-        before #584's, or by hand) and a worker's start (the installer's own: test_install.OneWaitInstalled)."""
+    def test_a_task_start_leaves_the_shipped_template(self):
+        # what the installer copies stays byte for byte as it is when a worker starts: nothing rewrites it
         import shutil
         import tempfile
         from unittest import mock
         from herdr_task import templates
         with tempfile.TemporaryDirectory() as d, mock.patch.object(templates, "TEMPLATES", d):
-            shutil.copy(J("templates", "worker.md"), os.path.join(d, "worker.md"))   # what the installer copies
+            shutil.copy(J("templates", "worker.md"), os.path.join(d, "worker.md"))
             templates.instructions("worker")
-            return self.read(os.path.join(d, "worker.md"))
-
-    def test_a_new_length_reaches_the_installed_template(self):
-        # one constant: a different WAIT_S reaches the installed template's wait, no .md edited
-        from unittest import mock
-        from herdr_task import templates, wait_words  # noqa: F401  (imported first: its built-in words keep 90)
-        with mock.patch.object(wait_words, "WAIT_S", 75):
-            text = self.installed()
-        self.assertEqual([m.group(2) for m in self.WAIT_FOR.finditer(text)], ["75"])
-        self.assertNotIn("--timeout 90", text)
+            self.assertEqual(self.read(os.path.join(d, "worker.md")), self.read(J("templates", "worker.md")))
 
 
 class TerminalAndScreenInMenus(unittest.TestCase):

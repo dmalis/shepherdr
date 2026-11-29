@@ -541,7 +541,7 @@ class OneRepliesRule(unittest.TestCase):
         self.assertNotEqual(old_shipped, shipped)
         with tempfile.TemporaryDirectory() as d, mock.patch.object(templates, "TEMPLATES", d):
             for body, want in ((templates.WORKER_MD_BEFORE_WHEN, templates.WORKER_MD),
-                               ("My own words.\n" + old_shipped, "My own words.\n" + templates.one_wait(shipped))):
+                               ("My own words.\n" + old_shipped, "My own words.\n" + shipped)):
                 with open(os.path.join(d, "worker.md"), "w") as f:
                     f.write(templates.TEMPLATE_HEADS["worker"] + body)
                 self.assertEqual(templates.instructions("worker"), want.strip())
@@ -564,7 +564,7 @@ class PlannedDescriptionToTheReviewer(unittest.TestCase):
         old = shipped.replace(templates.PR_BODY_RULE + " ", "")
         self.assertNotIn("--pr-body \"<it>\"", old)
         with tempfile.TemporaryDirectory() as d, mock.patch.object(templates, "TEMPLATES", d):
-            for body, want in ((old, templates.one_wait(shipped)), ("My own words.\n" + old, "My own words.\n" + templates.one_wait(shipped)),
+            for body, want in ((old, shipped), ("My own words.\n" + old, "My own words.\n" + shipped),
                                (templates.WORKER_MD_BEFORE_WHEN, templates.WORKER_MD)):
                 with open(os.path.join(d, "worker.md"), "w") as f:
                     f.write(templates.TEMPLATE_HEADS["worker"] + body)

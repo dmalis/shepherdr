@@ -3,7 +3,7 @@
   "name": "One wait length everywhere",
   "files": [
     "mods/tasks/bin/herdr_task/wait_words.py",
-    "bin/shepherdr",
+    "templates/worker.md",
     "mods/tasks/bin/herdr_task/guard.py",
     "mods/tasks/bin/herdr_task/agent_menu.py",
     "mods/tasks/bin/herdr_task/catch_up.py",

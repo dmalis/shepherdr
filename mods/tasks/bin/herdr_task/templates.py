@@ -277,14 +277,12 @@ FOREGROUND_RULE = ("Wait for it in the foreground with `herdr-task wait-for <its
                    "2-minute command limit, so it is never moved to the background; `hc wait` alone can end at its "
                    "startup or on a message to you; again on each timeout, exit 3, until it says done")
 WORKER_MD_BEFORE_ONE = WORKER_MD_BEFORE_FOREGROUND.replace(FOREGROUND_OLD, FOREGROUND_RULE)
-# dmalis/shepherdr#584: the wait sentence is made from wait_words (wait_line: the command, in the foreground, again on
-# each exit 3), as every notice and refusal says it: the installer writes the shipped template so (bin/shepherdr's
-# shipped()), and any worker template still saying the #562 sentence gets it (one_wait(): instructions()). Only that
-# sentence: a wait the person wrote is kept.
+# dmalis/shepherdr#584: the wait sentence made from wait_words (wait_line: the command, in the foreground, again on
+# each exit 3), as every notice and refusal says it; templates/worker.md says the same (ONE_RULE). Nothing here
+# rewrites a template at a task's start for it: an untouched installed one is updated by the installer's hash check.
 ONE_OLD = SHIPPED
 ONE_RULE = worker_rule()
-one_wait = worker_words
-WORKER_MD = one_wait(WORKER_MD_BEFORE_ONE)
+WORKER_MD = worker_words(WORKER_MD_BEFORE_ONE)
 
 REVIEWER_MD_BEFORE_SUBAGENT = """You review one Herdr task's work before it can merge. Read only: never edit files, commit or push.
 - Read the task, then the diff of its branch against its base, and run the project's checks.
@@ -418,7 +416,7 @@ def instructions(role):
     if role == "worker" and SOCKETS_RULE not in body:
         body = body.replace(SOCKETS_OLD, SOCKETS_RULE)
     if role == "worker":
-        body = one_wait(when_rule(body))
+        body = when_rule(body)
     if role == "reviewer" and REVIEWER_SOCKETS_RULE not in body:
         body = body.replace(REVIEWER_SOCKETS_OLD, REVIEWER_SOCKETS_RULE).replace(REVIEWER_SERVER_OLD, REVIEWER_SERVER_RULE)
     new = head + body.strip() + "\n"

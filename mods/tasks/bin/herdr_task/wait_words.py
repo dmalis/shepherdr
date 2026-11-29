@@ -21,9 +21,9 @@ def wait_line(name, ht="herdr-task"):
     return f"`{wait_for(name, ht)}` in the foreground, {AGAIN}"
 
 
-# The worker template's wait sentence as #562 shipped it (templates/worker.md stays upstream's file). The installer
-# writes it made from the words above (worker_words: bin/shepherdr's shipped()), and instructions() makes the same of
-# any worker template still saying it; nothing else in a template is touched, so a wait the person wrote stays theirs.
+# The worker template's wait sentence as #562 shipped it. templates/worker.md now says worker_rule() (a test pins it
+# there, test_repo.OneWaitEverywhere), and the installer's own hash check updates an untouched one; the built-in words
+# are made with worker_words. Nothing rewrites a template at a task's start, so a wait the person wrote stays theirs.
 SHIPPED = ("Wait for it in the foreground with `herdr-task wait-for <its name> --timeout 90` (it fits a CLI's "
            "2-minute command limit, so it is never moved to the background; `hc wait` alone can end at its startup "
            "or on a message to you; again on each timeout, exit 3, until it says done, or when it returns")

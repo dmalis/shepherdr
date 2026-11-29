@@ -1255,11 +1255,13 @@ class Install(unittest.TestCase):
 
 
 class OneWaitInstalled(unittest.TestCase):
-    """dmalis/shepherdr#584: the installed worker template says the one wait (herdr_task/wait_words.py), made at
-    install; a worker's start leaves it as installed, so the next update still sees it unedited and updates it."""
+    """dmalis/shepherdr#584: the shipped worker template says the one wait (herdr_task/wait_words.py). An install
+    copies it; an update replaces an untouched default and keeps one the person changed (Shepherdr's beside it as
+    .new); a worker's start rewrites none of them."""
 
     def setUp(self):
         self.root = tempfile.mkdtemp(prefix="shepherdr-test-")
+        self.tpl = os.path.join(self.root, ".config/herdr-core/templates/worker.md")
         sys.path.insert(0, os.path.join(ROOT, "mods", "tasks", "bin"))
         from herdr_task import templates, wait_words
         self.templates, self.ww = templates, wait_words
@@ -1267,65 +1269,73 @@ class OneWaitInstalled(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.root, ignore_errors=True)
 
-    def test_fresh_install_start_and_update(self):
-        tpl = os.path.join(self.root, ".config/herdr-core/templates/worker.md")
+    def text(self, path=None):
+        with open(path or self.tpl) as f:
+            return f.read()
+
+    def start(self):
+        """A worker's start: its instructions read from the installed templates."""
+        with mock.patch.object(self.templates, "TEMPLATES", os.path.dirname(self.tpl)):
+            return self.templates.instructions("worker")
+
+    def update_from(self, src_tree):
+        """An update from src_tree (a copy of a source), with one more line in its worker template (a release)."""
+        with open(os.path.join(src_tree, "templates", "worker.md"), "a") as f:
+            f.write("# release\n")
+        run("update", "--root", self.root, "--source", src_tree)
+
+    def test_fresh_install(self):
         run("install", "--root", self.root, "--yes")
-        text = open(tpl).read()
-        self.assertIn(self.ww.SHIPPED, open(os.path.join(ROOT, "templates", "worker.md")).read())   # upstream's file
+        text = self.text()
+        self.assertEqual(text, self.text(os.path.join(ROOT, "templates", "worker.md")))
         self.assertIn(self.ww.worker_rule(), text)
         self.assertNotIn(self.ww.SHIPPED, text)
-        self.assertEqual(text.count(f"`{self.ww.wait_for('<its name>')}` in the foreground, {self.ww.AGAIN}"), 1)
-        # a worker's start: its instructions are the installed ones, the file untouched
-        with mock.patch.object(self.templates, "TEMPLATES", os.path.dirname(tpl)):
-            self.templates.instructions("worker")
-        self.assertEqual(open(tpl).read(), text, "a worker's start leaves the installed template as it is")
-        # the next release's template: an update, not "kept yours" with a .new beside it
-        src = tempfile.mkdtemp(prefix="shepherdr-src-")
-        try:
-            s = copy_source(os.path.join(src, "s"))
-            with open(os.path.join(s, "templates", "worker.md"), "a") as f:
-                f.write("# release\n")
-            run("update", "--root", self.root, "--source", s)
-            self.assertTrue(open(tpl).read().endswith("# release\n"))
-            self.assertIn(self.ww.worker_rule(), open(tpl).read())
-            self.assertFalse(os.path.exists(tpl + ".new"))
-        finally:
-            shutil.rmtree(src)
+        self.start()
+        self.assertEqual(self.text(), text, "a worker's start leaves it as installed")
 
-    def test_a_new_length_alone_reaches_the_installed_template(self):
-        # review round 2: the next source changes only WAIT_S; the installer running is this one (beside it: 90), the
-        # template is made with the source's own words
-        tpl = os.path.join(self.root, ".config/herdr-core/templates/worker.md")
+    def test_upgrade_of_an_untouched_default(self):
+        # main's install (the #562 words), a worker's start, then this source: an update, the one wait, no .new
+        scratch = tempfile.mkdtemp(prefix="shepherdr-src-")
+        try:
+            old = os.path.join(scratch, "old")
+            shutil.copytree(ROOT, old, ignore=shutil.ignore_patterns(".git", "node_modules", "__pycache__"))
+            with open(os.path.join(old, "templates", "worker.md")) as f:
+                mine = f.read()
+            with open(os.path.join(old, "templates", "worker.md"), "w") as f:
+                f.write(mine.replace(self.ww.worker_rule(), self.ww.SHIPPED))
+            p = subprocess.run([sys.executable, os.path.join(old, "bin", "shepherdr"), "install", "--root", self.root,
+                                "--yes", "--no-build"], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            self.assertIn(self.ww.SHIPPED, self.text())
+            self.start()
+            self.assertIn(self.ww.SHIPPED, self.text(), "the start rewrote nothing")
+            self.update_from(copy_source(os.path.join(scratch, "new")))
+            text = self.text()
+            self.assertIn(self.ww.worker_rule(), text)
+            self.assertNotIn(self.ww.SHIPPED, text)
+            self.assertTrue(text.endswith("# release\n"))
+            self.assertFalse(os.path.exists(self.tpl + ".new"))
+        finally:
+            shutil.rmtree(scratch)
+
+    def test_a_template_the_person_changed_is_left_alone(self):
         run("install", "--root", self.root, "--yes")
-        src = tempfile.mkdtemp(prefix="shepherdr-src-")
+        mine = self.text().replace(f"--timeout {self.ww.WAIT_S}`", "--timeout 60`")
+        self.assertNotEqual(mine, self.text())
+        with open(self.tpl, "w") as f:
+            f.write(mine)
+        self.assertIn("--timeout 60`", self.start())
+        self.assertEqual(self.text(), mine, "a worker's start keeps the person's wait")
+        scratch = tempfile.mkdtemp(prefix="shepherdr-src-")
         try:
-            s = copy_source(os.path.join(src, "s"))
-            ww = os.path.join(s, "mods", "tasks", "bin", "herdr_task", "wait_words.py")
-            with open(ww) as f:
-                text = f.read()
-            self.assertEqual(text.count(f"WAIT_S = {self.ww.WAIT_S} "), 1)
-            with open(ww, "w") as f:
-                f.write(text.replace(f"WAIT_S = {self.ww.WAIT_S} ", "WAIT_S = 75 "))
-            run("update", "--root", self.root, "--source", s)
-            with open(tpl) as f:
-                now = f.read()
-            self.assertIn("`herdr-task wait-for <its name> --timeout 75` in the foreground", now)
-            self.assertNotIn("--timeout 90", now)
-            self.assertFalse(os.path.exists(tpl + ".new"))
-            self.assertFalse(os.path.exists(os.path.join(os.path.dirname(ww), "__pycache__")), "nothing written in the source")
+            self.update_from(copy_source(os.path.join(scratch, "s")))
+            self.assertEqual(self.text(), mine, "an update keeps it")
+            self.assertTrue(self.text(self.tpl + ".new").endswith("# release\n"))
         finally:
-            shutil.rmtree(src)
+            shutil.rmtree(scratch)
 
-    def test_a_wait_the_person_wrote_is_kept(self):
-        mine = self.templates.WORKER_MD.replace(f"--timeout {self.ww.WAIT_S}`", "--timeout 60`")
-        self.assertNotEqual(mine, self.templates.WORKER_MD)
-        d = os.path.join(self.root, "templates")
-        os.makedirs(d)
-        with open(os.path.join(d, "worker.md"), "w") as f:
-            f.write(self.templates.TEMPLATE_HEADS["worker"] + mine)
-        with mock.patch.object(self.templates, "TEMPLATES", d):
-            self.assertIn("--timeout 60`", self.templates.instructions("worker"))
-        self.assertIn("--timeout 60`", open(os.path.join(d, "worker.md")).read())
+    def p(self, *rel):
+        return os.path.join(self.root, *rel)
 
 
 class SwitchFromTheWindow(unittest.TestCase):
