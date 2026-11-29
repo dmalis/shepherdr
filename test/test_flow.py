@@ -507,6 +507,12 @@ class Flow(harness.Throwaway):
                 has = subprocess.run(["git", "-C", self.repo, "rev-parse", "-q", "--verify", "refs/heads/task/fix-the-login"],
                                      capture_output=True, text=True)
                 r["kept"] = {"worktree": os.path.isdir(tree), "branch": has.returncode == 0}
+            elif step == "rebase-edit":
+                # A4 final check (#326): its agent pauses a rebase at `edit` and commits there (a detached HEAD)
+                g = dict(self.env(), GIT_SEQUENCE_EDITOR="sed -i 1s/^pick/edit/")
+                subprocess.run(["git", "rebase", "-q", "-i", "HEAD~1"], cwd=worktree(), env=g, check=True, capture_output=True)
+                self.commit(worktree(), "login: fixed mid rebase\n")
+                r = {"code": 0, "out": "", "err": ""}
             elif step == "ready-body-plain":
                 # A4 round 5: its agent's own description, naming no issue
                 r = self.ht("ready", "1", "--summary", "The login page says fixed", "--pr-body", "The login page says fixed.",
@@ -1286,13 +1292,19 @@ CASES.update({
     # round 5 (#326): a commit after ready, then its pull request closed on GitHub: Accept closes the task unmerged and
     # keeps the worktree and branch that alone hold that commit
     "closed-accept": (REVIEWED + ("ready", "commit-reviewed", "close-by-hand", "accept-closed"), None),
+    # final check (#326): a rebase paused at edit with a commit on its detached HEAD, then Accept on the closed pull
+    # request: the worktree stays
+    "closed-rebase": (REVIEWED + ("ready", "close-by-hand", "rebase-edit", "accept-closed"), None),
+    # final check: the repo requires an issue, ready refused one naming none; `herdr-task merge` must not merge it
+    "issue-required-merge": (REVIEWED + ("pr-by-hand", "ready-refused", "merge-cmd"), {"issue_required": True}),
     "old-delete": (REVIEWED + ("rm",), None),
     "delete": (REVIEWED + ("rm",), None),
 })
 ISSUE_LINK = ("issue-auto", "issue-tick", "issue-accept", "issue-required", "issue-edit-fails", "issue-limited", "issue-body-fails", "issue-queue",
               "issue-queued-edit", "issue-unlink-refused", "issue-queued-by-hand", "issue-accepted-queue", "issue-pushed-by-hand",
               "issue-accepted-new-head", "issue-risky-by-hand", "issue-limited-queued", "issue-required-body",
-              "issue-required-by-hand", "issue-queue-timeout", "closed-accept", "old-delete",
+              "issue-required-by-hand", "issue-queue-timeout", "closed-accept", "closed-rebase", "issue-required-merge",
+              "old-delete",
               "delete")
 
 
@@ -2070,6 +2082,22 @@ class FlowCheck(unittest.TestCase):
         e = self.ran("closed-accept", "accept-closed")
         self.assertEqual((self.state("closed-accept", "accept-closed"), e["kept"]), ("done", {"worktree": True, "branch": True}),
                          self.steps_of("closed-accept"))
+
+    @unittest.skipIf(REAL_CORE, "the A4 cases run on the fakes only")
+    def test_accepting_a_closed_pull_request_mid_rebase_keeps_the_worktree(self):
+        """Final check (#326): a rebase paused at `edit`, a commit on its detached HEAD, then Accept on the closed pull
+        request: the clean worktree went, and that commit with it. Now it stays."""
+        e = self.ran("closed-rebase", "accept-closed")
+        self.assertTrue(e["kept"]["worktree"], self.steps_of("closed-rebase"))
+
+    @unittest.skipIf(REAL_CORE, "the A4 cases run on the fakes only")
+    def test_herdr_task_merge_after_a_refused_ready_never_merges_it_unlinked(self):
+        """Final check: the repo requires an issue; ready refused a pull request naming none, then `herdr-task merge`
+        adopted and merged it. The merge reads the setting itself now: it waits while GitHub's description names none."""
+        self.ran("issue-required-merge", "ready-refused", 1)
+        e = self.at("issue-required-merge", "merge-cmd")
+        self.assertIn("names no issue on GitHub", e["out"] + e["err"], self.steps_of("issue-required-merge"))
+        self.open_unlinked(e, "issue-required-merge")
 
     @unittest.skipIf(REAL_CORE, "the A4 cases run on the fakes only")
     def test_delete_keeps_a_branch_whose_work_is_nowhere_else(self):

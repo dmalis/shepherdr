@@ -1430,6 +1430,9 @@ def remove_worktree(s, task):
             ok, out, _ = git(wt, "status", "--porcelain", "--untracked-files=normal")  # whatever showUntrackedFiles says
             if not ok or out:
                 return False
+            from .keep_work import head_only_here
+            if head_only_here(wt):  # ... and a commit only its HEAD holds, or a rebase or merge under way (final check)
+                return False
         elif not (task.get("worktree_removing") or removal_leftover(wt)):
             return False  # a folder git doesn't list, not one of our own removals: never ours to delete
         task["worktree_removing"] = True

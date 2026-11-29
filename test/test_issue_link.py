@@ -162,7 +162,7 @@ class OpenPullRequest(unittest.TestCase):
         """Round 5: ready under GitHub's request limit couldn't even ask the queue. The tick asks on each pass until
         GitHub answers, takes it out when it is in, and then owes nothing; it never queues or merges."""
         report, s = {}, S()
-        t = {"pr": {"number": 3, "repo": REPO}, "dequeue_owed": True}
+        t = {"pr": {"number": 3, "repo": REPO}, "dequeue_owed": True, "state": "running"}
         with mock.patch("herdr_task.github.queue_entry", lambda task: None):
             issue_link.owed_dequeue(s, t, report)
         self.assertTrue(t["dequeue_owed"])
@@ -179,6 +179,64 @@ class OpenPullRequest(unittest.TestCase):
         with patches[0], patches[1]:
             issue_link.owed_dequeue(s, t, report)
         self.assertEqual((took, "dequeue_owed" in t), ([], False))
+
+    def test_a_ready_that_succeeds_owes_no_dequeue(self):
+        """Final check: after an owed dequeue, ready --issue "" (no lines needed) went Ready and queued it; the next tick
+        took it out of the queue. A successful ready clears it, and the tick owes nothing to a task that is Ready again
+        or queued by Herdr."""
+        t = {"prompt": "Fix it.", "issues": [], "pr": {"number": 3, "repo": REPO}, "dequeue_owed": True}
+        issue_link.ensure(t, REPO, FakeGh())
+        self.assertNotIn("dequeue_owed", t)
+        never = mock.Mock(side_effect=AssertionError("GitHub asked"))
+        for t in ({"state": "ready", "dequeue_owed": True, "pr": {"number": 3, "repo": REPO}},
+                  {"state": "running", "merge_queued": 5, "dequeue_owed": True, "pr": {"number": 3, "repo": REPO}}):
+            with mock.patch("herdr_task.github.queue_entry", never):
+                issue_link.owed_dequeue(S(), t, {})
+            self.assertNotIn("dequeue_owed", t)
+
+    def test_a_ready_stopped_by_its_review_note_still_checks_the_link(self):
+        """Final check: GitHub refused the description edit that says a must-fix moved to a follow-up (Unsaid), before
+        the issue lines were read back, so a pull request queued before stayed queued unlinked. Now the link is read
+        then too: lines GitHub won't show fail ready as Unlinked (out of the queue), and the task goes back to Working."""
+        import tempfile
+        from herdr_task import commands
+        t = {"mode": "worktree", "worktree": tempfile.mkdtemp(), "prompt": "Issues: #7", "pr": {"number": 3, "repo": REPO}}
+        back = []
+        with mock.patch.object(commands, "github", lambda s: REPO), \
+                mock.patch.object(commands, "pr_open", mock.Mock(side_effect=github.Unsaid("GitHub refused the edit"))), \
+                mock.patch.object(commands, "link_failed", lambda s, t: back.append(t["pr"]["number"])), \
+                mock.patch.object(issue_link, "ensure", mock.Mock(side_effect=issue_link.Unlinked("out of the queue"))):
+            with self.assertRaises(issue_link.Unlinked):
+                commands.finalize(S(), t)
+        self.assertEqual(back, [3])
+        with mock.patch.object(commands, "github", lambda s: REPO), \
+                mock.patch.object(commands, "pr_open", mock.Mock(side_effect=github.Unsaid("GitHub refused the edit"))), \
+                mock.patch.object(issue_link, "ensure", lambda *a: False):
+            with self.assertRaisesRegex(github.Unsaid, "refused"):
+                commands.finalize(S(), t)  # linked: its own refusal stands
+
+    def test_a_worktree_whose_head_only_it_holds_is_kept(self):
+        """Final check (#326): a rebase paused at `edit` committed on a detached HEAD; Accept removed the clean worktree
+        and the commit with it. head_only_here() keeps it mid rebase, or while a commit only its HEAD holds."""
+        import subprocess
+        import tempfile
+        from herdr_task.keep_work import head_only_here
+        wt = tempfile.mkdtemp()
+        env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid", "GIT_COMMITTER_NAME": "t",
+               "GIT_COMMITTER_EMAIL": "t@example.invalid", "GIT_SEQUENCE_EDITOR": "sed -i 1s/^pick/edit/"}
+        run = lambda *a: subprocess.run(["git", *a], cwd=wt, env=env, check=True, capture_output=True)  # noqa: E731
+        run("init", "-q", "-b", "task")
+        run("commit", "-q", "--allow-empty", "-m", "one")
+        run("commit", "-q", "--allow-empty", "-m", "two")
+        self.assertFalse(head_only_here(wt))
+        run("rebase", "-q", "-i", "HEAD~1")
+        self.assertTrue(head_only_here(wt))  # paused at edit
+        run("commit", "-q", "--allow-empty", "-m", "new work")
+        run("rebase", "--quit")
+        run("checkout", "-q", "--detach")
+        self.assertTrue(head_only_here(wt))  # the new commit: only HEAD holds it
+        run("checkout", "-q", "task")
+        self.assertFalse(head_only_here(wt))
 
     def test_a_required_repo_s_merge_waits_while_github_names_no_issue(self):
         """Round 5: ready passed under tasks.issue_required on a line someone wrote on GitHub, then took out: Herdr's

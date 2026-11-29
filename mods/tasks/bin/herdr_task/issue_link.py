@@ -126,6 +126,11 @@ def owed_dequeue(s, t, report):
     """The tick, for a task whose failed ready couldn't take its pull request out of GitHub's merge queue (A4 round 5):
     out once GitHub answers, then nothing more is owed. It never queues or merges anything."""
     from .github import queue_entry, unqueue
+    if t.get("state") != "running" or t.get("merge_queued"):
+        # final check: Ready again (its ready linked it, or named none) or queued by Herdr since: nothing owed
+        t.pop("dequeue_owed", None)
+        s.dirty = True
+        return
     q = queue_entry(t) if (t.get("pr") or {}).get("number") else {}
     if q is None:
         return  # GitHub couldn't say (its request limit): the next pass asks again
@@ -146,6 +151,7 @@ def ensure(task, repo, gh):
     pr = task.get("pr") or {}
     issues = issues_of(task, repo)
     if not issues or not pr.get("number"):
+        task.pop("dequeue_owed", None)  # final check: nothing to link, so nothing owed: ready queues it as asked
         return False
     n, there = str(pr["number"]), pr.get("repo") or repo
     view = ("pr", "view", n, "--repo", there, "--json", "body", "-q", ".body")

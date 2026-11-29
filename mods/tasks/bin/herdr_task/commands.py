@@ -873,8 +873,7 @@ def cmd_ready(args):
                 for k in ("pr_title", "pr_title_new", "pr_body", "pr_body_new", "pr_draft"):
                     t.pop(k, None)
                 t.update(words_before)
-            else:
-                issue_link.note_required(s, t, github(s))
+            issue_link.note_required(s, t, github(s))
         else:
             collides = unmoved = holds = unlinked = undo_issues = None
             if getattr(args, "pr", None):
@@ -1616,9 +1615,17 @@ def finalize(s, t):
         # (#1007), and a Ready task without its pull request yet could be accepted (merged here) meanwhile.
         try:
             pr = pr_open(s, t, repo, t.get("summary"))
-        except (Unpublished, Unsaid):
+        except (Unpublished, Unsaid) as e:
             # dmalis/shepherdr#260: nothing pushed, and never Ready for it (cmd_ready refuses it first, as a rule); #548: a
             # pull request handed in without review that doesn't say so yet is never Ready (nor Accepted) either
+            if isinstance(e, Unsaid) and (t.get("pr") or {}).get("number") and issue_link.issues_of(t, repo):
+                # dmalis/shepherdr#298 (final check): it stopped before its issue lines were read back: read now, and a
+                # pull request whose lines GitHub won't show comes out of GitHub's merge queue (Unlinked)
+                try:
+                    issue_link.ensure(t, repo, gh)
+                except issue_link.Unlinked:
+                    link_failed(s, t)
+                    raise
             raise
         except issue_link.Unlinked:
             link_failed(s, t)
@@ -1991,11 +1998,11 @@ def remove_deleted_worktree(s, t):
                 o is not t and branch in (o.get("branch"), o.get("base")) for o in s.data["tasks"]
                 if o.get("state") != "done"):
         return f"Its worktree {wt} and branch were kept."
-    from .keep_work import changed, kept_words, only_here  # dmalis/shepherdr#326: never work that exists only here
+    from .keep_work import changed, head_only_here, kept_words, only_here  # dmalis/shepherdr#326: never work that exists only here
     unsaved = only_here(folder, branch, t.get("base") or "main")
     if unsaved:
         return kept_words(wt, branch, unsaved)
-    if changed(wt) or not git(folder, "worktree", "remove", wt)[0]:
+    if changed(wt) or head_only_here(wt) or not git(folder, "worktree", "remove", wt)[0]:
         return f"Its worktree {wt} and branch were kept. Check for local changes or files there."
     if not git(folder, "branch", "-D", "--", branch)[0]:
         return f"Its branch {branch} was kept."
@@ -2464,6 +2471,7 @@ def _merge_now(s, t, accept=False):
             gh("pr", "ready", n, "--repo", repo)
         # dmalis/shepherdr#411: the one merge guard, at the exact commit it merges (Triage's holds, #235; a check known
         # red there, #327)
+        issue_link.note_required(s, t, repo)  # dmalis/shepherdr#298 (final check): the repo's setting, now, for every merge
         ok, err, held = merge_guard.pr_merge(t, pinned(t, v), method, v, call=gh, accept=accept)
         if held:
             return err

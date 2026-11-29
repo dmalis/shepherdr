@@ -48,6 +48,27 @@ def only_here(folder, branch, base):
     return int(n) if ok and n.isdigit() and int(n) > 0 else 1
 
 
+BUSY = ("rebase-merge", "rebase-apply", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG")
+
+
+def head_only_here(wt):
+    """True when removing the worktree could lose a commit (final check): git is mid rebase, merge, cherry-pick, revert
+    or bisect there, or its HEAD is a commit no branch, tag or remote ref holds (a rebase paused at `edit` commits on a
+    detached HEAD, so its branch's tip says nothing of it). Kept when git can't tell."""
+    import os
+    for name in BUSY:
+        ok, path, _ = git(wt, "rev-parse", "--git-path", name)
+        if not ok:
+            return True
+        if os.path.exists(path if os.path.isabs(path) else os.path.join(wt, path)):
+            return True
+    ok, head, _ = git(wt, "rev-parse", "--verify", "--quiet", "HEAD")
+    if not ok or not head:
+        return False  # no commit yet: nothing to lose
+    ok, out, _ = git(wt, "for-each-ref", "--contains", head, "--format=%(refname)", "refs/heads", "refs/tags", "refs/remotes")
+    return not ok or not out.strip()
+
+
 def kept_words(wt, branch, n):
     return (f"Its worktree {wt} and branch {branch} were kept: its branch has {n} commit{'s' if n != 1 else ''} not "
             f"pushed or merged.")
