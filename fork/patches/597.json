@@ -20,6 +20,7 @@
   ],
   "tests": [
     "test/test_stalls.py",
+    "test/test_answer_first.py",
     "service/stalls.test.ts",
     "web/plugins/stalls/stalls.test.tsx",
     "web/plugins/stalls/cause-unknown.test.tsx"

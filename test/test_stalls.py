@@ -961,6 +961,42 @@ class OverdueSchedule(unittest.TestCase):
         later = t + 50 * 60000
         self.assertEqual(gate(later, True, [("every 30 minutes", None)]), [("schedule:app:1:%d" % later, later)])
 
+    def test_reasons_folded_then_spaced_by_a_gap_keep_their_age_through_its_check(self):
+        """--fold, --gap 90 and a check: reasons folded at minute 30 are the same wait, as old, when the gap after
+        the run ends at minute 90 and their check starts. While the gap holds them (minute 60 to 90) they aren't listed:
+        the person's own spacing, ending at a known time, as a future run."""
+        from herdr_task import overdue
+        self.auto("add", title="Install", prompt="Install it.", when="every 30 minutes", fold=True, gap="90", check="echo go")
+        jobs = []
+        for p in (mock.patch.object(self.gate, "now", lambda: self.clock), mock.patch.object(self.au, "now", lambda: self.clock),
+                  mock.patch.object(self.gate, "job", lambda s, a, r: jobs.append(a["id"]))):
+            p.start()
+            self.addCleanup(p.stop)
+        t = 10 ** 12
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            s.data["automations"][0]["last_run"] = t  # the open run started at minute 0: its gap ends at minute 90
+            s.dirty = True
+
+        def gate(minute, open_run, whys):
+            self.clock = t + minute * 60000
+            with self.store_mod.Store(self.store_mod.locate(self.folder)) as s, \
+                    mock.patch.object(self.gate, "run_open", lambda s, a: open_run), \
+                    mock.patch.object(self.au, "starts_runs", lambda s, a: True):
+                a = s.data["automations"][0]
+                self.gate.gate(s, a, whys, {"fired": []})
+                return [(r["id"].replace(s.slug, "app"), r["since"], r["cause"]) for r in overdue.of_schedules(s)]
+
+        at = t + 30 * 60000
+        wait = "schedule:app:1:%d" % at
+        self.assertEqual(gate(30, True, [("every 30 minutes", None)]), [(wait, at, "its last run is still open")])
+        # the run closes at minute 60: the gap holds them, unlisted, keeping when they first waited
+        self.assertEqual(gate(60, False, []), [])
+        self.assertEqual(gate(75, False, [("every 30 minutes", None)]), [])
+        self.assertEqual((jobs, self.schedule()["spaced"]["since"]), ([], at))
+        # the gap ends at minute 90: their check starts, still the same wait
+        self.assertEqual(gate(90, False, []), [(wait, at, "its check is still running")])
+        self.assertEqual((jobs, self.schedule()["checking"]["first"]), ([1], at))
+
 
 if __name__ == "__main__":
     unittest.main()

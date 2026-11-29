@@ -79,7 +79,7 @@ def hold_behind(s, t, address, text):
         if x.get("gate"):
             # dmalis/shepherdr#591: kept as its own entry too (it waits out the person's Stop, as settings_note's), so an
             # answer whose save never came gives it back (prune), and a rerun of it carries it (stage)
-            x.setdefault("notices", []).append({"text": text, "how": "news", "at": now(), "task": s.key(t), "stop": True})
+            x.setdefault("notices", []).append(held_item(text, "news", task=s.key(t), stop=True))
     return "answer"
 
 

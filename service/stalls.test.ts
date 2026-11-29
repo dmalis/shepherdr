@@ -389,6 +389,19 @@ test("a stall's row only for a plain Working task, and none for a done or archiv
   expect(await waitsShown(make(s))).toEqual([]);
 });
 
+test("a dependency here and the same one on a linked machine, from tasks of the same name: one row each", async () => {
+  const s = scratch();
+  const dep = (ago: number) => [wait("after:shop#30:api:API-3", "after", ago, { cause: "after “Add the API route” on api", task: "shop#30" })];
+  writeFileSync(stallsAt(s), withWaits(dep(40 * MIN)));
+  const peer = withWaits(dep(30 * MIN));
+  const st = make(s, { v: true }, async () => ({ code: 0, stdout: peer, stderr: "" }), () => ["vm"]);
+  await st.read();
+  const snap = { ...snapOf(), places: PLACES, tasks: [...snapOf().tasks, { id: "vm:SHOP-30", name: "Waits there", status: "queued" }] };
+  const rows = [...ROWS, { ref: "SHOP-30", slug: "shop", id: 30, folder: "/w/shop", machine: "vm" }];
+  const waits = ((st.apply(snap, rows) as any).stalls?.waits ?? []) as any[];
+  expect(waits.map((w) => [w.id, w.task])).toEqual([["|after:shop#30:api:API-3", "SHOP-30"], ["vm|after:shop#30:api:API-3", "vm:SHOP-30"]]);
+});
+
 test("a linked machine's waits are its own: its task's link and its space, and an older peer's stalls still show", async () => {
   const s = scratch();
   let text = withWaits([wait("wait:x", "waiting", 10 * MIN, { task: "shop#9" }), wait("held:t3:1:0", "held", 6 * MIN, { space: "shop" })]);

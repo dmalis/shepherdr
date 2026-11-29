@@ -729,6 +729,19 @@ class AnAnswerReachesTheWorkerFirst(unittest.TestCase):
         self.assertNotIn("<herdr-answer", message)
         self.assertEqual(self.held(), [])
 
+    def test_every_held_entry_and_each_notice_inside_one_has_its_own_id(self):
+        """dmalis/shepherdr#597: the overdue list keys a held message by its id; a notice kept inside an unsaved answer
+        (given back by prune) carries one too, made where it was held (news.held_item)."""
+        self.w.state = "working"
+        self.answer("Fix 1 and 2.")   # saved, still held: its worker is busy
+        self.review_more()             # a notice after it: inside its entry
+        entries = self.held_entries()
+        notices = [n for x in entries for n in x.get("notices") or []]
+        self.assertTrue(notices, "the round's notice is kept inside the answer's entry")
+        ids = [x.get("id") for x in entries + notices]
+        self.assertTrue(all(ids), ids)
+        self.assertEqual(len(set(ids)), len(ids))
+
     def test_a_restart_never_takes_an_answer_only_its_record_in_memory_holds(self):
         """Race 2: take_kept gets the task as its restart holds it in memory, where an answer may be set that its save
         never wrote. Only the list on disk proves the save."""

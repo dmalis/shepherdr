@@ -193,17 +193,21 @@ def gate(s, a, whys, report):
             whys = [tuple(w) for w in f["whys"]] + whys
             s.dirty = True
     if a.get("spaced") and not a.get("gap"):
-        whys = [tuple(w) for w in a.pop("spaced")["whys"]] + whys  # --gap 0: what waited goes on now
+        f = a.pop("spaced")
+        first = earliest(first, f.get("since"))
+        whys = [tuple(w) for w in f["whys"]] + whys  # --gap 0: what waited goes on now
         s.dirty = True
     if a.get("gap") and (whys or a.get("spaced")):
         if in_gap(a):
             if whys:
-                f = a.setdefault("spaced", {"since": now(), "whys": []})
+                f = a.setdefault("spaced", {"since": first or now(), "whys": []})
                 f["whys"] = f["whys"] + [list(w) for w in whys]
                 s.dirty = True
             return
         if a.get("spaced"):
-            whys = [tuple(w) for w in a.pop("spaced")["whys"]] + whys
+            f = a.pop("spaced")
+            first = earliest(first, f.get("since"))
+            whys = [tuple(w) for w in f["whys"]] + whys
             s.dirty = True
     if not whys:
         return

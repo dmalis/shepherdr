@@ -97,6 +97,8 @@ def of_schedules(s):
     for a in s.data.get("automations") or []:
         if not isinstance(a, dict) or a.get("paused") or a.get("space_paused"):
             continue
+        # a gap's wait (spaced) is the person's own spacing, ending at a known time: a future run, not listed; its
+        # reasons keep their age into their check (schedule_gate carries `first`)
         gate = a.get("checking") or a.get("retry") or a.get("folded")
         if not gate:
             continue
@@ -109,8 +111,9 @@ def of_schedules(s):
         if not on[a.get("space")]:
             continue
         base, task = f"schedule:{s.slug}:{a.get('id')}", None
-        # its run waits from when its reasons first did (schedule_gate keeps `first` across a failed check's retries,
-        # and drops it when a run starts or a check finds nothing); a retry from before `first` has no start on record
+        # its run waits from when its reasons first did (schedule_gate keeps `first` from a fold or a gap into its check
+        # and across a failed check's retries, and drops it when a run starts or a check finds nothing); a retry from
+        # before `first` has no start on record
         if a.get("checking"):
             c = a["checking"] or {}
             since, cause, what = c.get("first") or c.get("since"), "its check is still running", "check"

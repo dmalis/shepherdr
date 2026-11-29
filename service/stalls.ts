@@ -280,7 +280,7 @@ export class Stalls {
           // a task's own wait needs its task in the snapshot: one removed, done or archived waits on nothing
           if (!t || t.archived || t.status === "done") continue;
           if ((w.kind === "quiet" || w.kind === "late") && (!t || t.status !== "work" || t.action || t.stopped || t.accepting)) continue;
-          const k = w.kind === "after" ? w.id : `${m ?? ""}|${w.task}`;
+          const k = `${m ?? ""}|${w.kind === "after" ? w.id : w.task}`;
           if (one.has(k)) continue;
           one.add(k);
         }
