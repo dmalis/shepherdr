@@ -166,11 +166,18 @@ def dropped(s, t, v, since, report):
         return True
     others = dropped_too(pr["repo"], [n for n in g["prs"] if n != pr["number"]])
     if others and head and t.get("requeued") != head and not pr_problem(v):
-        ok, _ = queue_merge(t, head, v, s)
+        ok, err = queue_merge(t, head, v, s)
         if ok:
             t["requeued"], t["merge_queued"] = head, now()
             s.dirty = True
             report.setdefault("requeued", []).append(s.ref(t))
+            return True
+        from .merge_guard import checks_wait
+        if checks_wait(err):
+            # dmalis/shepherdr#411: the guard holds it only while a check red here before runs again (another pull
+            # request failed the group): it merges by itself once that passes, never refused at this commit
+            t["auto_merge"] = t.get("auto_merge") or "checks"
+            s.dirty = True
             return True
     p = place(s, base)
     groups = {k: x for k, x in (p.get("groups") or {}).items() if now() - (x.get("at") or 0) < GROUP_KEEP_MS}

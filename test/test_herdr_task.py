@@ -4429,6 +4429,45 @@ class MergeGuard(PrLooks):
         self.assertTrue(self.guard.reruns_on_edit("on:\n  pull_request_target:\n    types:\n      - opened\n      - edited\n"))
         self.assertFalse(self.guard.reruns_on_edit("on:\n  push:\n    types: [edited]\n"))
 
+    # ---- the review round's findings ----------------------------------------------------------------------------
+
+    def test_a_read_that_leaves_a_red_check_out_holds_it(self):
+        """A partial read (checks_unknown) that doesn't list a check red at this commit: unknown, so a wait."""
+        t = self.on_its_own()
+        self.guard.note(t, {"headRefOid": "abc", "statusCheckRollup": [self.BUILD, self.LINT_RED]})
+        partial = {"state": "OPEN", "headRefOid": "abc", "checks_unknown": True, "statusCheckRollup": [self.BUILD]}
+        self.assertEqual(self.guard.hold(t, "abc", partial), self.commands.CHECKS_RUNNING)
+        self.guard.note(t, partial)
+        self.assertEqual(t["pr"]["checks_at"]["red"], ["/lint"], "a partial read keeps the record")
+        # a whole read that lists it passed lets it go
+        self.assertIsNone(self.guard.hold(t, "abc", {"headRefOid": "abc", "statusCheckRollup": [self.BUILD, self.LINT_OK]}))
+
+    def test_a_view_of_an_older_commit_never_wipes_the_record(self):
+        """GitHub still shows the commit before Herdr's push, green: what was red at the pushed one stays."""
+        t = self.on_its_own()
+        t["pushed"] = {"sha": "def", "at": self.clock[0]}
+        self.guard.note(t, {"headRefOid": "def", "statusCheckRollup": [self.BUILD, self.LINT_RED]})
+        self.assertFalse(self.guard.note(t, {"headRefOid": "abc", "statusCheckRollup": [self.BUILD, self.LINT_OK]}))
+        self.assertEqual(t["pr"]["checks_at"], {"head": "def", "red": ["/lint"]})
+        rerun = {"headRefOid": "def", "statusCheckRollup": [self.BUILD, self.LINT_RUNS]}
+        self.assertEqual(self.guard.hold(t, "def", rerun), self.commands.CHECKS_RUNNING)
+
+    def test_a_check_red_after_herdr_queued_it_takes_it_out(self):
+        """Herdr put it in GitHub's merge queue, then a check turned red at its head: taken out before the queue can
+        merge it, and it goes back to its agent."""
+        t = self.on_its_own()
+        t["merge_queued"] = self.clock[0]
+        self.github_says(checks=[self.BUILD, self.LINT_RED])
+        out = []
+        with unittest.mock.patch.object(self.tick, "queue_entry", lambda t: {"in": True, "auto": False, "id": "PR_1"}), \
+                unittest.mock.patch.object(self.tick, "unqueue", lambda q: (out.append(q["id"]), (True, None))[1]):
+            self.look(t)
+        self.assertEqual((out, t.get("merge_queued"), t["pr"].get("checks_at")), (["PR_1"], None, {"head": "abc", "red": ["/lint"]}))
+
+    def test_which_workflows_run_on_edited_inline(self):
+        self.assertTrue(self.guard.reruns_on_edit("on: {pull_request: {types: [opened, edited]}}\njobs: {}\n"))
+        self.assertFalse(self.guard.reruns_on_edit("on: {pull_request: {types: [opened]}, push: {}}\njobs: {}\n"))
+
     def test_a_merge_here_has_one_guard(self):
         """#411: a merge in the folder (Accept's fast-forward, its agent asked to merge) asks merge_guard.local()."""
         t = {"id": 1, "triage_fix": {"repo": "o/r", "issue": 5, "kind": "own"}}
@@ -9728,6 +9767,18 @@ class Systemic(unittest.TestCase):
         self.drop(self.task)
         self.assertEqual(len(self.merges), 1)
         self.assertTrue(self.task["attention"].startswith("GitHub's merge queue removed it"))
+
+    def test_a_requeue_the_guard_holds_on_running_checks_waits_and_is_never_refused(self):
+        """dmalis/shepherdr#411: another pull request failed its group, and a check red at #7's head before runs again:
+        the guard holds the requeue only while it runs. No Needs you, no refusal at this commit: it merges by itself
+        once that check passes (Merge once checks pass)."""
+        import herdr_task.systemic as systemic
+        self.groups = [("g1", [3, 7], ["unit"])]
+        self.queue = {3: {"state": "OPEN", "in": False}}
+        self.patch(systemic, "queue_merge", lambda t, head, *a, **k: (False, "Checks are still running."))
+        report = self.drop(self.task)
+        self.assertEqual((self.task.get("attention"), self.task.get("queue_out"), self.task.get("auto_merge"), report.get("requeued")),
+                         (None, None, "checks", None))
 
     def test_the_one_ahead_merged_so_the_failure_is_its_own(self):
         """The other pull request in its group merged (its own group passed): #7 broke its group: Needs you."""

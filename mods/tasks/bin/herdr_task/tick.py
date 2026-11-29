@@ -238,7 +238,11 @@ def facts(s, t, report):
             v = merge_checks(t, v, now_=t["auto_merge"] == "auto")
         v = cutoff.read(s, t, v, rerun=True, report=report)  # a run cut off at its time limit runs again, once
         problem = pr_problem(v)
-        if t.get("merge_queued"):
+        if t.get("merge_queued") and merge_guard.red_now(t, v) and refuse_queue(s, t, v, report):
+            # dmalis/shepherdr#327: Herdr queued it and a check turned red at its head: out of GitHub's queue before
+            # the queue can merge it; its check goes back to its agent as any failed one
+            t.pop("merge_queued", None)
+        elif t.get("merge_queued"):
             queue_pass(s, t, v, report)
         elif not refuse_queue(s, t, v, report):
             back_in_queue(s, t, report)

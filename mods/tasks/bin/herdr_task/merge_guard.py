@@ -51,9 +51,14 @@ def note(t, v):
     """Keeps what was red at the head v shows (v: a view as a merge reads it, after read()): pr["checks_at"] =
     {head, red: [key()]}. A check joins red when a row of it is red (or was, before an edit restarted it), and leaves
     it when a row of it passed, or when a whole read no longer lists it; a read that couldn't see every check keeps
-    it. Another head starts afresh. True when it changed."""
+    it. Another head starts afresh, but only the commit Herdr pushed when it pushed one: a merge is pinned to that one
+    (merge_wait.pinned), and a view still at an older commit (GitHub catching up) never wipes its record. True when it
+    changed."""
     pr, head = t.get("pr"), v.get("headRefOid")
     if not isinstance(pr, dict) or not head:
+        return False
+    pushed = (t.get("pushed") or {}).get("sha")
+    if pushed and head != pushed:
         return False
     old = pr.get("checks_at") or {}
     red = set(old.get("red") or []) if old.get("head") == head else set()
@@ -80,6 +85,18 @@ def known_red(t, v):
     red = [c for c in rows if red_row(c)]
     again = [c for c in rows if not red_row(c) and _word(c) not in PASSED and (c.get("was_red") or key(c) in seen)]
     return red, again
+
+
+def unseen(t, v):
+    """The checks Herdr saw red at v's head that a read which couldn't list every check (checks_unknown) leaves out:
+    what they are now is unknown, so they hold the merge as running until a whole read shows them passed."""
+    if not v.get("checks_unknown"):
+        return []
+    rec = (t.get("pr") or {}).get("checks_at") or {}
+    if not rec.get("head") or rec.get("head") != v.get("headRefOid"):
+        return []
+    listed = {key(c) for c in v.get("statusCheckRollup") or [] if isinstance(c, dict)}
+    return sorted(set(rec.get("red") or []) - listed)
 
 
 # ---- the guard -----------------------------------------------------------------------------------------------------
@@ -109,11 +126,12 @@ def red_now(t, v):
 
 
 def red_words(t, v):
-    """A check red at v's head: its failure's words (pr_problem()'s); one red there before that runs again: RUNNING."""
+    """A check red at v's head: its failure's words (pr_problem()'s); one red there before that runs again, or that a
+    partial read leaves out (unseen()): RUNNING."""
     red, again = known_red(t, v)
     if red:
         return github.pr_problem({"statusCheckRollup": red})
-    if again:
+    if again or unseen(t, v):
         return RUNNING
     return None
 
@@ -207,6 +225,10 @@ def reruns_on_edit(text):
     for i, ln in enumerate(lines):
         if ln[:1].isspace() or github._key(ln)[0] not in ("on", "true"):
             continue
+        inline = github._key(ln)[1]
+        if "{" in inline:
+            # a flow mapping on one line: on: {pull_request: {types: [opened, edited]}}
+            return bool(re.search(r"\b(pull_request|pull_request_target)\s*:\s*\{[^{}]*\btypes\s*:\s*\[[^\]]*\bedited\b", inline))
         body, _ = github._block(lines, i)
         j = 0
         while j < len(body):
