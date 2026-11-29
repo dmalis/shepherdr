@@ -112,18 +112,43 @@ def news_line(s, t, v, event, words=None):
     typed = event == "waiting" and w and w.get("typed") and w.get("kind") == v.get("needs")
     if typed:
         kind += ' ask="typed"'
-        q = " ".join(str((t.get("ask") or {}).get("q") or "").split())
-        if q:
-            text = f"{title} is waiting: {q}"  # the whole question, not the task row's short preview
-        picks = [str(c) for c in ((t.get("ask") or {}).get("choices") or []) if str(c).strip()]
-        text = text + (f" · Choices: {' / '.join(picks)}" if picks else "")
-        from .who_decides import ask_words  # dmalis/shepherdr#551: what its brief said, whatever this Assistant's setting
-        text += ask_words(s, t)
+        text = typed_words(s, t, text)
     if event == "waiting" and w and w.get("kind") == "reply" == v.get("needs"):
         from .asks import hint
         text += hint(ref, w["id"])  # a running Assistant learns the typed answer from the line itself
     # dmalis/shepherdr#119: an urgent task's line says so on its tag (read again when it goes: urgent.first)
     return f'<herdr-news task="{attr(ref)}" event="{event}"{kind}{urgent.attr(t)}>{text.replace("<", "‹").replace(">", "›")}</herdr-news>'
+
+
+def typed_words(s, t, text):
+    """A typed ask's waiting words (Stalls 2d): its whole question, not the task row's short preview, its choices and
+    what its brief said of who decides."""
+    q = " ".join(str((t.get("ask") or {}).get("q") or "").split())
+    if q:
+        text = f"{s.name(t)} is waiting: {q}"
+    picks = [str(c) for c in ((t.get("ask") or {}).get("choices") or []) if str(c).strip()]
+    text = text + (f" · Choices: {' / '.join(picks)}" if picks else "")
+    from .who_decides import ask_words  # dmalis/shepherdr#551: what its brief said, whatever this Assistant's setting
+    return text + ask_words(s, t)
+
+
+ASK_TELL_MS = 20_000  # an ask untold this long (its worker still at work, or another wait shown): told on its own
+
+
+def ask_line(s, t):
+    """feedback 5e26511521: the task's open typed ask told on its own, whatever its task shows now: its worker still
+    at work (a fresh status line keeps a conflict "on it"), or another wait (a conflict, failing checks, a stop) holding
+    the task's one wait record. Its id is the ask's, which `herdr-task answer` takes while the ask is open."""
+    ref, a = s.ref(t), t["ask"]
+    attr = lambda x: str(x).replace("&", "&amp;").replace('"', "&quot;").replace("<", "&lt;").replace(">", "&gt;")
+    from .asks import hint
+    text = typed_words(s, t, f"{s.name(t)} is waiting: {a.get('q') or ''}")
+    w = wait_record.open_wait(t)
+    if w and w.get("id") != a["id"]:
+        text += f" · Still open, while it also waits on: {w.get('why') or w.get('kind')}"
+    text += hint(ref, a["id"])
+    return (f'<herdr-news task="{attr(ref)}" event="waiting" needs="reply" wait="{attr(a["id"])}" ask="typed"'
+            f'{urgent.attr(t)}>{text.replace("<", "‹").replace(">", "›")}</herdr-news>')
 
 
 def untold(t):
@@ -284,9 +309,12 @@ def news_pass(report, folder=None):
                     else:
                         t.pop("own_work", None)
                     s.dirty = True
+                ask = wait_record.open_ask(t)
                 cur = {"status": v["status"], "why": v.get("why"), "stall": stall[0] if stall else None, "wait": wait,
                        # Stalls 2d: a wait the Assistant answered (herdr-task answer) is no news any more
-                       "answered": bool(wait_record.answered(wait_record.open_wait(t)))}
+                       "answered": bool(wait_record.answered(wait_record.open_wait(t))),
+                       # feedback 5e26511521: the typed ask still open, whatever wait the task shows
+                       "ask": (ask or {}).get("id")}
                 current[key] = cur
                 if stall:
                     stalled[key] = stall
@@ -296,7 +324,9 @@ def news_pass(report, folder=None):
                 mine[str(t["id"])] = {"status": cur["status"], "stall": cur["stall"] or (prev or {}).get("stall"),
                                       **({"needs": v["needs"]} if v.get("needs") else {}),
                                       **({"event": event} if v["status"] == "needs" and event else {}),
-                                      **({"wait": wait} if wait else {})}
+                                      **({"wait": wait} if wait else {}),
+                                      # feedback 5e26511521: the open ask last told, so it is told once on its own
+                                      **({"ask": (prev or {})["ask"]} if ask and (prev or {}).get("ask") == ask["id"] else {})}
                 # Its "When a task is accepted" command failed (after_accept.py): told once, even on a first look.
                 failed = s.write and accept_failed(t)
                 if failed:
@@ -308,7 +338,8 @@ def news_pass(report, folder=None):
                     t["told_sent"] = now()
                     s.dirty = True
                 # Stalls 2d: a typed ask is news even on a first look (its ask command opened it: never old news)
-                asked = first and bool(wait) and (wait_record.open_ask(t) or {}).get("id") == wait and not cur["answered"]
+                # (feedback 5e26511521: also one another wait hides: it is told on its own below)
+                asked = first and bool(ask)
                 if (first and not failed and not told and not asked) or t.get("archived") or not t.get("space"):
                     continue
                 lines = [("told", news_line(s, t, v, "told", t["told"]))] if told else []
@@ -338,14 +369,35 @@ def news_pass(report, folder=None):
                 answered = prompt_answered(t, v, live)
                 if answered:
                     lines.append(("working-again", news_line(s, t, v, "working-again", answered)))
+                # feedback 5e26511521: an open typed ask is told on its own when nothing else told it (its worker still
+                # at work, or another wait shown: a conflict "on it" read Working for an hour), and told again beside
+                # each later wait that hides it, so that wait's news never stands in for the question
+                typed = any(ev == "waiting" and ' ask="typed"' in text for ev, text in lines)
+                # told before this pass: its own line, or its wait told as Needs you (a record from before this)
+                told = (prev or {}).get("ask") == (ask or {}).get("id") or (
+                    (prev or {}).get("wait") == (ask or {}).get("id") and (prev or {}).get("status") == "needs")
+                apart = None
+                if ask and not typed and not t.get("quiet") and (
+                        not told and now() - (ask.get("at") or 0) >= ASK_TELL_MS
+                        or wait != ask["id"] and any(ev in ("waiting", "failed") for ev, _ in lines)):
+                    apart = ask_line(s, t)
+                    lines.append(("waiting", apart))
+                    typed = True
+                if ask and typed:
+                    mine[str(t["id"])]["ask"] = ask["id"]
                 for ev, text in lines:
                     # A newer word on the same task replaces one not sent yet.
                     # A failed command's line stands apart: it neither replaces nor is replaced.
+                    # feedback 5e26511521: a typed ask's line is replaced only by a newer line of that same ask, and
+                    # one told on its own (ask_line) replaces nothing else
+                    mark = ask["id"] if ask and ' ask="typed"' in text else None
                     outbox[:] = [x for x in outbox if not (x["key"] == key and not APART & {ev, x["event"]}
-                                                           and (x["event"] == ev or ev != "stalled"))]
+                                                           and (x["event"] == ev or ev != "stalled")
+                                                           and x.get("ask") in ((mark,) if text is apart else (None, mark)))]
                     outbox.append({"key": key, "space": told_in(bare(t["space"])), "folder": os.path.basename(s.loc["folder"]), "event": ev, "status": v["status"],
                                    "stall": stall[0] if ev == "stalled" else None, "text": text, "at": now(), "urgent": marks[key],
-                                   **({"wait": wait} if wait and ev in ("waiting", "failed") else {})})
+                                   **({"ask": mark, "wait": mark} if mark else
+                                      {"wait": wait} if wait and ev in ("waiting", "failed") else {})})
             ids = {str(t["id"]) for t in s.data["tasks"]}
             for k in [k for k in mine if k not in ids and k != "_init"]:
                 mine.pop(k)
@@ -355,6 +407,9 @@ def news_pass(report, folder=None):
         c = current.get(x["key"])
         if (folder and c is None) or x["event"] in APART or x["key"] in unknown:
             return True  # another folder's task: not looked at this time; a failed command's line is news either way
+        if x.get("ask"):
+            # feedback 5e26511521: a typed ask's line holds while that ask is open, whatever its task shows now
+            return bool(c) and c.get("ask") == x["ask"]
         # dmalis/shepherdr "Needs you 6a": a line about a wait a newer one replaced, or one that closed, goes unsaid
         if c and x.get("wait") and (c.get("wait") != x["wait"] or c.get("answered")):
             return False

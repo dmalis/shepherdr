@@ -78,6 +78,14 @@ that replaces an announced wait between two ticks is told again under its own id
   and deadline for that, as soon as its worker works on (an answered prompt, a fixed check), so it can be answered
   while the worker runs. Someone who wrote since the ask ends it instead. A paused ask ends with the task's Working
   (ready, done), so it never comes back later.
+- **Another wait never hides it** (feedback 5e26511521, dmalis/shepherdr#568). A wait that takes the record while the
+  ask is open (a conflict, failing checks, a crash) only hides it (`ask.hidden`): the ask stays open, its Assistant is
+  told the question again beside that wait's line (news.ask_line: "Still open, while it also waits on: …"), a queued
+  ask line holds while the ask is open and only a newer line of the same ask replaces it, and `herdr-task answer
+  --wait <the ask's id>` answers it there, leaving the other wait as it is. Words written to its agent while it was
+  hidden were about that wait (the Assistant's "Your PR conflicts with main"): they never end it, and it comes back
+  under its id once that wait is over (`ask.since`: only words after that end it, as above). An ask still untold
+  20 s after it was asked (news.ASK_TELL_MS), whatever its task shows, is told on its own.
 - `settle_back()` never returns a task to Ready while its ask is open.
 
 An inferred wait still closes the moment its worker takes a new turn, as today.
