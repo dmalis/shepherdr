@@ -18,7 +18,7 @@ from .settings import (
     argv_compact, argv_for, compact_own, AGENTS,
 )
 from .agents import (
-    agent_log, agent_running, background_jobs, busy_again, BY_YOU, NOT_TRUSTED, clear_stopped, job_names, own_jobs, detail, fit, LINE_MAX, live_agents, ready_turns,
+    agent_log, agent_running, background_jobs, busy_again, BY_YOU, NOT_TRUSTED, clear_stopped, job_names, own_jobs, detail, fit, LINE_MAX, live_agents, ready_turns, task_agents,
     status_word, STATUSES, SUMMARY_MAX, summary_length, WORKING_AGAIN,
 )
 from .sessions import refresh_sessions
@@ -72,10 +72,11 @@ def cmd_list(args):
             for t in s.data["tasks"]:
                 if bool(t.get("archived")) != args.archived:
                     continue
-                mine = live_agents(s.key(t)) if t["state"] in ("running", "ready") else []
+                # dmalis/shepherdr#560: its reviewers too (task_agents), as news reads it
+                mine, helpers = task_agents(s.key(t)) if t["state"] in ("running", "ready") else ([], [])
                 if mine:
                     refresh_sessions(s, t, mine)
-                v = view(s, t, [detail(k) for k in mine] if mine else [])
+                v = view(s, t, mine, helpers)
                 if t["state"] == "queued":
                     v["reason"] = queue_reason(s, t)
                 out.append(v)

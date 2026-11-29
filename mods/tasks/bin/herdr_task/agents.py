@@ -56,6 +56,14 @@ def live_helpers(key):
     return [k for k, helper in _live(key) if helper]
 
 
+def task_agents(key):
+    """dmalis/shepherdr#560: all of a task's live agents, each as hc get gives it: (workers, helpers). The one way for
+    a check that must see its reviewers too (task_status(task, workers, helpers)): live_agents() leaves out its
+    worker's helpers, Herdr's reviewer among them, so a check given only those silently skips them."""
+    pairs = [(detail(k), helper) for k, helper in _live(key)]
+    return [k for k, helper in pairs if not helper], [k for k, helper in pairs if helper]
+
+
 def owner_of(k, get=None):
     """Who hears of a helper (k: its hc get): its parent, or, once that ended (Herdr's reviewer outlives its worker's
     restart, dmalis/shepherdr#544), its task's newest worker. None when neither is there."""
@@ -178,9 +186,10 @@ STATUSES = {"todo": "To do", "scheduled": "Scheduled", "queued": "Queued", "work
             "ready": "Ready", "merging": "Merging", "done": "Done"}
 
 
-def task_status(task, live):
+def task_status(task, live, helpers=()):
     """(status, needs, why): a STATUSES key; for Needs you what kind ("attention", "asks",
-    "reply", "stopped") and a one-line reason. live = its running agents (hc records)."""
+    "reply", "stopped") and a one-line reason. live = its running agents (hc records); helpers = its worker's
+    running helpers (its reviewer: task_agents), looked at only for a start that holds them (#560)."""
     st = task["state"]
     if st == "scheduled":
         from .when import starts_words
@@ -193,7 +202,7 @@ def task_status(task, live):
     # A problem Herdr just found (SHEP-133): not Needs you before GRACE_MS have passed, while its
     # agent is told and takes it up; until then the task reads as it would without it.
     if task.get("attention") and now() - (task.get("attention_at") or 0) < GRACE_MS:
-        return task_status({**task, "attention": None}, live)
+        return task_status({**task, "attention": None}, live, helpers)
     # What Herdr found that stops it (failing checks, a conflict): Needs you, unless its agent is
     # already on it (on_it()); then it is Working, with its agent's own status line.
     if task.get("attention") and not on_it(task, live):
@@ -208,7 +217,7 @@ def task_status(task, live):
         return "needs", "stopped", error_words(live)
     if "blocked" in states:
         return "needs", "asks", REASONS["question"]
-    startup = startup_asked(live, task)
+    startup = startup_asked([*live, *(k for k in helpers if agent_running(k))], task)
     if startup:
         return "needs", "asks", startup[1]
     # Out of review rounds (ready refused, review_out): its agent was told to end its turn and wait for its
@@ -505,25 +514,12 @@ def startup_reason(cli, screen):
     return None
 
 
-def own_reviewers(task, live):
-    """dmalis/shepherdr#560: the reviewer Herdr started for it (its newest review launch, still running), as hc gets it:
-    a helper of its worker, so never among live (live_agents), yet its start screen is the person's too."""
-    have = {k.get("address") for k in live}
-    rows = [r for r in (task or {}).get("review_launches") or [] if isinstance(r, dict)][-1:]
-    out = []
-    for r in rows:
-        if r.get("state") == "running" and r.get("address") and r["address"] not in have:
-            k = hc_json("get", r["address"])
-            if isinstance(k, dict) and k.get("state") == "live" and agent_running(k):
-                out.append(k)
-    return out
-
-
 def startup_asked(live, task=None):
     """An agent's address and startup prompt, if it hasn't reported status or taken a turn.
-    Read its screen at most every 5 seconds. task: also one that hasn't begun (not_begun)."""
+    Read its screen at most every 5 seconds. task: also one that hasn't begun (not_begun).
+    live: its agents to look at, its reviewers too (task_agents)."""
     from .base import run
-    for k in [*live, *own_reviewers(task, live)]:
+    for k in live:
         cli = (k.get("labels") or {}).get("herdr.agent", "claude")
         if status_word(k) or k.get("turn") or cli not in ("claude", "codex"):
             continue
@@ -591,15 +587,17 @@ def not_begun(task, k, screen):
 EXITED = "Agent exited before it started"
 
 
-ERROR_WORDS = re.compile(r"error|fail|invalid|denied|not found|unknown|refused|cannot|can't|unable|missing", re.I)
-
-
 def exit_line(screen):
-    """What an agent that exited said last, above the shell's prompt it came back to (its last line, or more: a
-    two-line prompt): its last line naming an error, else its last line with words above that prompt; "" when none."""
-    lines = [" ".join(x.split()) for x in [x for x in str(screen or "").splitlines() if x.strip()][:-1] if re.search(r"[A-Za-z]", x)]
-    errors = [x for x in lines if ERROR_WORDS.search(x)]
-    return (errors or lines or [""])[-1]
+    """What an agent that exited said last: its screen's last line with words above the shell's prompt it came back
+    to; "" when none. The prompt is the whole block at its end: from its last blank line on (a two-line prompt, which
+    starts with one), else only its last line."""
+    rows = str(screen or "").splitlines()
+    while rows and not rows[-1].strip():
+        rows.pop()
+    blank = max((i for i, x in enumerate(rows) if not x.strip()), default=-1)
+    above = rows[:blank] if blank > 0 and any(x.strip() for x in rows[:blank]) else rows[:-1]
+    lines = [" ".join(x.split()) for x in above if re.search(r"[A-Za-z]", x)]
+    return lines[-1] if lines else ""
 
 
 def fit(text, n=LINE_MAX):

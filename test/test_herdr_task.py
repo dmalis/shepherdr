@@ -574,7 +574,7 @@ class BackToWork(unittest.TestCase):
         self.store = Store([])
         for mod, name, value in ((commands, "run", never), (commands, "git", never), (commands, "gh", never),
                                  (commands, "open_store", lambda args, write=True, wait=None: self.store),
-                                 (commands, "view", lambda s, t, live=None: dict(t)), (commands, "say", lambda *a: None),
+                                 (commands, "view", lambda s, t, live=None, helpers=(): dict(t)), (commands, "say", lambda *a: None),
                                  (commands, "live_agents", lambda key: self.live), (commands, "detail", lambda k: k),
                                  (commands, "refresh_sessions", lambda *a: None),
                                  (tick, "live_agents", lambda key: self.live), (tick, "detail", lambda k: k)):
@@ -2795,7 +2795,7 @@ class MergedOnlyWithOwnWork(unittest.TestCase):
         for mod, name, value in ((tick, "live_agents", lambda key: self.live), (tick, "detail", lambda k: k), (tick, "finish", done),
                                  (tick, "watch_main", lambda *a: None), (commands, "finish", done),
                                  (commands, "open_store", lambda args, write=True, wait=None: self.store),
-                                 (commands, "view", lambda s, t, live=None: dict(t)), (commands, "say", lambda *a: None),
+                                 (commands, "view", lambda s, t, live=None, helpers=(): dict(t)), (commands, "say", lambda *a: None),
                                  (commands, "live_agents", lambda key: self.live), (commands, "detail", lambda k: k)):
             p = mock.patch.object(mod, name, value)
             p.start()
@@ -3535,7 +3535,7 @@ class WorkAfterTheMerge(unittest.TestCase):
             return t
         self.store.new = new
         with mock.patch.object(store, "open_store", lambda args, write=True, wait=None: self.store), \
-                mock.patch.object(output, "say", lambda *a: None), mock.patch.object(output, "view", lambda s, t, live=None: dict(t)), \
+                mock.patch.object(output, "say", lambda *a: None), mock.patch.object(output, "view", lambda s, t, live=None, helpers=(): dict(t)), \
                 mock.patch.object(settings, "worker_argv", lambda *a, **k: ["claude"]), \
                 mock.patch.object(settings, "check_automatic_agent", lambda argv: None), \
                 mock.patch.object(queues, "queue_reason", lambda s, t: None), \
@@ -3680,7 +3680,7 @@ class TimeLeft(unittest.TestCase):
         import herdr_task.commands as commands
         self.commands, self.said = commands, []
         self.store = Store([{"id": 7, "title": "Web client", "state": "running", "agents": []}])
-        for name, value in (("open_store", lambda args, write=True, wait=None: self.store), ("view", lambda s, t, live=None: {}),
+        for name, value in (("open_store", lambda args, write=True, wait=None: self.store), ("view", lambda s, t, live=None, helpers=(): {}),
                             ("live_agents", lambda key: []), ("say", lambda args, data, text: self.said.append(text))):
             p = mock.patch.object(commands, name, value)
             p.start()
@@ -4088,7 +4088,7 @@ class PrLooks(unittest.TestCase):
         t["pr"]["checked"] = 0
         self.tick.facts(self.store, t, {"attention": []})
         v = {**dict(zip(("status", "needs", "why"), self.agents.task_status(t, self.live))), "own_work": False}
-        with unittest.mock.patch.object(self.news, "view", lambda s, t, live=None: v):
+        with unittest.mock.patch.object(self.news, "view", lambda s, t, live=None, helpers=(): v):
             event = self.news.news_state(self.store, t, self.live)[1]
         return v["status"], v["why"], event
 
@@ -4844,7 +4844,7 @@ class ReadyAfterARebase(PrLooks):
         said = []
         import argparse
         with unittest.mock.patch.object(self.commands, "open_store", lambda args, write=True, wait=None: self.store), \
-                unittest.mock.patch.object(self.commands, "view", lambda s, t, live=None: dict(t)), \
+                unittest.mock.patch.object(self.commands, "view", lambda s, t, live=None, helpers=(): dict(t)), \
                 unittest.mock.patch.object(self.commands, "say", lambda args, v, text: said.append(text)):
             self.commands.cmd_accept(argparse.Namespace(id="9", json=True, folder=None))
         self.assertEqual((t["auto_merge"], self.merges(), t["state"]), ("checks", [], "ready"))
@@ -4955,7 +4955,7 @@ class Scheduled(unittest.TestCase):
                    mock.patch.object(commands, "caller_space", lambda: None),
                    mock.patch.object(commands, "worker_argv", lambda s, t, space, key=None: ["claude"]),
                    mock.patch.object(tick, "worker_argv", lambda s, t, space, key=None: ["claude"]),
-                   mock.patch.object(commands, "live_agents", lambda key: []),
+                   mock.patch.object(commands, "live_agents", lambda key: []), mock.patch.object(commands, "task_agents", lambda key: ([], [])),
                    mock.patch.object(queues, "machine_hold", lambda: None),
                    mock.patch.object(tick, "machine_hold", lambda: None),
                    mock.patch.object(tick, "now", later)]
@@ -5527,7 +5527,7 @@ class ReviewedNamesItsCommit(unittest.TestCase):
                              "review_gate": True}])
         self.store.loc["folder"] = main
         self.task = self.store.data["tasks"][0]
-        for name, value in (("open_store", lambda args, write=True, wait=None: self.store), ("view", lambda s, t, live=None: dict(t)),
+        for name, value in (("open_store", lambda args, write=True, wait=None: self.store), ("view", lambda s, t, live=None, helpers=(): dict(t)),
                             ("say", lambda *a: None), ("review_limits", lambda *a: (True, 3))):
             p = mock.patch.object(commands, name, value)
             p.start()
@@ -5603,7 +5603,7 @@ class ReviewedFindsTheTaskWorktree(unittest.TestCase):
         self.store.loc["folder"] = self.main
         self.task = self.store.data["tasks"][0]
         self.said = []
-        for name, value in (("open_store", lambda args, write=True, wait=None: self.store), ("view", lambda s, t, live=None: {**t, "status": t["state"]}),
+        for name, value in (("open_store", lambda args, write=True, wait=None: self.store), ("view", lambda s, t, live=None, helpers=(): {**t, "status": t["state"]}),
                             ("say", lambda a, v, text=None: self.said.append(text)), ("review_limits", lambda *a: (True, 3))):
             p = mock.patch.object(commands, name, value)
             p.start()
@@ -7783,7 +7783,7 @@ class TaskFlow(unittest.TestCase):
         self.store.loc["folder"] = self.main
         self.task = self.store.data["tasks"][0]
         self.patch(commands, "open_store", lambda args, write=True, wait=None: self.store)
-        self.patch(commands, "view", lambda s, t, live=None: dict(t))
+        self.patch(commands, "view", lambda s, t, live=None, helpers=(): dict(t))
         self.patch(commands, "say", lambda args, v, text: self.said.append(text))
         self.patch(commands, "live_agents", lambda key: self.live)
         self.patch(commands, "detail", lambda k: k)
@@ -8691,25 +8691,37 @@ class TaskFlow(unittest.TestCase):
         self.assertEqual(agents.task_status(self.task, [worker, {**rv, "created_ms": base.now() - 30_000}])[0], "working")
         self.assertEqual(agents.task_status(self.task, [worker, {**rv, "created_ms": None}])[0], "working")
         self.assertEqual(agents.task_status(self.task, [worker, {**rv, "labels": {"herdr.role": "helper"}}])[0], "working")
-        # the final check's case: Herdr's reviewer is its worker's helper, never among live (live_agents): its newest
-        # review launch still running is asked for by its address (hc get), so news writes the wait the card reads
+        # the final check's case: Herdr's reviewer is its worker's helper, never among live (live_agents): it comes in
+        # as helpers (task_agents), so the card's wait is written for it; given only live, nothing sees it
         agents._startup_seen.clear()
         shown[0] = "Allow external CLAUDE.md file imports?\n❯ 1. Yes\n  2. No\n\nEnter to confirm · Esc to exit\n"
-        got = {"t5": {**rv, "state": "live", "foreground": {"name": "claude", "argv": ["claude"]}}}
-        self.patch(agents, "hc_json", lambda *a: got.get(a[1]) if a[0] == "get" else None)
-        self.task["review_launches"] = [{"id": "r0", "address": "t4", "state": "recorded"},
-                                        {"id": "r1", "address": "t5", "state": "running"}]
+        helper = {**rv, "parent": "t0", "foreground": {"name": "claude", "argv": ["claude"]}}
         why = "Its reviewer hasn't started: Allow external CLAUDE.md file imports?"
-        self.assertEqual(agents.task_status(self.task, [worker]), ("needs", "asks", why))
-        self.assertEqual(agents.startup_asked([worker], self.task), ("t5", why))
-        agents._startup_seen.clear()
-        self.task["review_launches"][-1]["state"] = "recorded"
+        self.assertEqual(agents.task_status(self.task, [worker], [helper]), ("needs", "asks", why))
         self.assertEqual(agents.task_status(self.task, [worker])[0], "working")
-        self.task["review_launches"][-1]["state"] = "running"
-        got["t5"]["state"] = "finished"
-        self.assertEqual(agents.task_status(self.task, [worker])[0], "working")
-        del self.task["review_launches"]
+        # one that ended (its shell back in front) holds nothing
+        gone = {**helper, "foreground": {"name": "zsh", "argv": ["zsh", "-i"]}}
+        self.assertEqual(agents.task_status(self.task, [worker], [gone])[0], "working")
         self.assertEqual(agents.task_status(self.task, [{**live[0], "status": {"state": "working"}}])[0], "working")
+
+    def test_task_agents_gives_its_workers_and_its_reviewers(self):
+        """dmalis/shepherdr#560: the one way to a task's live agents with its reviewers (live_agents leaves its worker's
+        helpers out), each as hc get gives it; news and list pass the helpers on to task_status."""
+        from herdr_task import agents, news, commands
+        ls = {"terminals": [{"address": "t0", "state": "live", "labels": {}},
+                            {"address": "t5", "state": "live", "parent": "t0", "labels": {}},
+                            {"address": "t6", "state": "finished", "labels": {}}]}
+        got = {"t0": {"address": "t0", "state": "live", "status": {"state": "working"}},
+               "t5": {"address": "t5", "state": "live", "parent": "t0", "labels": {"herdr.role": "reviewer"}}}
+        self.patch(agents, "hc_json", lambda *a: ls if a[0] == "ls" else got.get(a[1]))
+        workers, helpers = agents.task_agents("dev-shop#1")
+        self.assertEqual([k["address"] for k in workers], ["t0"])
+        self.assertEqual([k["address"] for k in helpers], ["t5"])
+        self.assertEqual(workers[0]["status"], {"state": "working"}, "as hc get gives it")
+        self.assertEqual([k["address"] for k in agents.live_agents("dev-shop#1")], ["t0"])
+        import inspect
+        for f in (news.news_pass, commands.cmd_list):
+            self.assertIn("task_agents(", inspect.getsource(f))
 
     def test_low_priority_says_nothing_without_proc(self):
         """#755: no "oom_score_adj: No such file" line where /proc isn't (a Mac)."""
@@ -10450,7 +10462,7 @@ class AcceptCommandNews(unittest.TestCase):
                 self.sent.clear()
                 self.task["state"] = "running"
                 current = {"status": "needs", "needs": need, "why": "Which branch?"}
-                with self.mock.patch.object(self.news, "live_agents", return_value=[]), \
+                with self.mock.patch.object(self.news, "live_agents", return_value=[]), self.mock.patch.object(self.news, "task_agents", return_value=([], [])), \
                      self.mock.patch.object(self.news, "news_state", side_effect=lambda *a: (
                          current.copy(), "needs-you" if current["needs"] else None, None)):
                     self.news.news_pass({})
@@ -10472,8 +10484,8 @@ class WaitChangesHands(unittest.TestCase):
         self.task.update(state="running", merged=False)
         v = {"status": "working", "needs": None, "why": None}
         events = []
-        with self.mock.patch.object(self.news, "live_agents", return_value=[]), \
-                self.mock.patch.object(self.news, "view", lambda s, t, live=None: dict(v)), \
+        with self.mock.patch.object(self.news, "live_agents", return_value=[]), self.mock.patch.object(self.news, "task_agents", return_value=([], [])), \
+                self.mock.patch.object(self.news, "view", lambda s, t, live=None, helpers=(): dict(v)), \
                 self.mock.patch.object(self.news, "stall_of", lambda *a: None):
             for needs, why in ((None, None), ("reply", "Waits for your reply"), ("reply", "Waits for your reply"),
                                ("asks", "Asks permission"), ("stopped", "Agent stopped")):
@@ -10491,8 +10503,8 @@ class WaitChangesHands(unittest.TestCase):
         self.news.news_pass({})
         self.task.update(state="running", merged=False)
         v = {"status": "needs", "needs": "reply", "why": "Waits for your reply"}
-        with self.mock.patch.object(self.news, "live_agents", return_value=[]), \
-                self.mock.patch.object(self.news, "view", lambda s, t, live=None: dict(v)), \
+        with self.mock.patch.object(self.news, "live_agents", return_value=[]), self.mock.patch.object(self.news, "task_agents", return_value=([], [])), \
+                self.mock.patch.object(self.news, "view", lambda s, t, live=None, helpers=(): dict(v)), \
                 self.mock.patch.object(self.news, "stall_of", lambda *a: None):
             self.news.news_pass({})
             with open(self.news.NEWS) as f:
@@ -13252,7 +13264,7 @@ class Next32(unittest.TestCase):
             self.hc.append(list(args))
             out = json.dumps({"key": "esc", "outcome": "stopped"}) if args[:2] == ["hc", "interrupt"] else ""
             return subprocess.CompletedProcess(args, 0, out, "")
-        for mod, name, value in ((self.commands, "live_agents", lambda key: list(self.live)), (self.commands, "detail", lambda k: k),
+        for mod, name, value in ((self.commands, "live_agents", lambda key: list(self.live)), (self.commands, "task_agents", lambda key: (list(self.live), [])), (self.commands, "detail", lambda k: k),
                                  (self.commands, "run", run), (agents, "held_ask", lambda a: None), (agents, "startup_asked", lambda live, task=None: None),
                                  (output, "subagents", lambda key: []), (self.commands, "refresh_sessions", lambda *a, **k: None),
                                  (self.commands, "task_tabs", lambda s, t: []), (agents, "own_work", lambda *a, **k: False)):
@@ -13411,9 +13423,12 @@ class Next32(unittest.TestCase):
         self.assertEqual([a[:2] for a in reads], [["hc", "read"]])
         # the final check's case: a two-line prompt is no error either
         from herdr_task.agents import exit_line
-        self.assertEqual(exit_line("Error: invalid config: unknown field modle\n\nshop on main\n❯ \n"),
+        # the whole prompt block goes, not only its last row
+        self.assertEqual(exit_line("Error: invalid config: unknown field modle\n\nshop on main\n❯ \n\n\n"),
                          "Error: invalid config: unknown field modle")
-        self.assertEqual(exit_line("Bye\nshop on main\n❯ \n"), "shop on main")
+        self.assertEqual(exit_line("Error: invalid config\nsee the docs at x\n\n~/shop main\n❯ "), "see the docs at x")
+        self.assertEqual(exit_line("Error: invalid config\n➜  shop git:(main) "), "Error: invalid config")
+        self.assertEqual(exit_line("\n\n➜  shop git:(main) "), "")
         self.assertEqual(self.hc, [])
         # read once: what the person types in that shell afterwards changes nothing
         screen[0] = "➜  shop git:(main) ls\nREADME.md\n➜  shop git:(main) \n"
@@ -13533,7 +13548,7 @@ class Next32(unittest.TestCase):
             t = s.find(1)
             for needs, why, event, words in cases:
                 v = {"status": "needs", "needs": needs, "why": why}
-                with self.mock.patch.object(news, "view", lambda s, t, live=None, v=v: v):
+                with self.mock.patch.object(news, "view", lambda s, t, live=None, helpers=(), v=v: v):
                     got = news.news_state(s, t, list(self.live))[1]
                 line = news.news_line(s, t, v, got)
                 self.assertEqual(got, event, needs)
@@ -14273,7 +14288,7 @@ class ParallelCollisions(unittest.TestCase):
         self.store = Store([])
         self.store.loc["folder"] = self.main
         self.patch(commands, "open_store", lambda args, write=True, wait=None: self.store)
-        self.patch(commands, "view", lambda s, t, live=None: dict(t))
+        self.patch(commands, "view", lambda s, t, live=None, helpers=(): dict(t))
         self.patch(commands, "say", lambda *a: self.said.append(a))
         self.patch(commands, "live_agents", lambda key: [])
         self.patch(commands, "refresh_sessions", lambda *a: None)
@@ -15825,7 +15840,7 @@ class StackedTasks(unittest.TestCase):
         self.patch(self.commands, "set_notes", lambda *a, **k: None)
         self.patch(self.commands, "task_tabs", lambda s, t: [])
         self.patch(self.commands, "name_tabs", lambda x: [])
-        self.patch(self.commands, "view", lambda s, t, live=None: {**t, "status": t["state"]})
+        self.patch(self.commands, "view", lambda s, t, live=None, helpers=(): {**t, "status": t["state"]})
         self.commands.cmd_edit(args)
         self.assertEqual(b["base"], "main")
         self.assertEqual(self.own_commits(b), ["task 2"])
@@ -16775,8 +16790,8 @@ class Urgent(unittest.TestCase):
         self.labelled = []
         # by default a running chat told what urgent means already (its label has the row)
         self.k = k or self.k_of(settings=f"review:aaaaaa,{urgent.KEY}:{urgent._hash()}")
-        for mod, name, value in ((self.news, "live_agents", lambda key: []), (self.news, "stall_of", lambda *a: None),
-                                 (self.news, "view", lambda s, t, live=None: {"status": self.status[t["id"]], "needs": None, "why": None}),
+        for mod, name, value in ((self.news, "live_agents", lambda key: []), (self.news, "task_agents", lambda key: ([], [])), (self.news, "stall_of", lambda *a: None),
+                                 (self.news, "view", lambda s, t, live=None, helpers=(): {"status": self.status[t["id"]], "needs": None, "why": None}),
                                  (self.news, "hc_json", lambda *a: self.k if a[:2] == ("get", "asst-1") else {}),
                                  (urgent, "run", lambda argv, **kw: self.labelled.append(argv))):
             p = self.mock.patch.object(mod, name, value)
