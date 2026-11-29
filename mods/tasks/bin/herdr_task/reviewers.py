@@ -192,6 +192,10 @@ def reviewer_pass(report, read=screen_text):
         if why in reviewer_start.WAITS:
             # #212: left running for the person; its worker hears once of each
             if seen.get("asked") != why:
+                # dmalis/shepherdr#597: since when, for which task and why it waits, for the overdue list (never its
+                # screen: only a start screen's own reason)
+                seen.update(asked_at=at, task=(k.get("labels") or {}).get("herdr.task"),
+                            asked_why=words if why == "startup" else None)
                 parent = owner_of(k, hc_json)  # #544: its new worker once its own ended
                 if parent:
                     from .news import send_or_hold

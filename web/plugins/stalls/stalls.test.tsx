@@ -7,8 +7,8 @@ import type { Snapshot } from '@shared/types.ts'
 import { NO_FILTER } from '@shared/task-filter.ts'
 import { attentionOf } from '@shared/attention.ts'
 import { isEverything, needsCount, taskInSpace, taskLine, taskOf } from '@shared/view.ts'
-import { snapshot } from '../../demo/data.ts'
-import { HELD_LABEL, HeldLines, MENU_LABEL, forWords, heldHere, menusHere } from './client.tsx'
+import { EV, STALL_WAITS, snapshot } from '../../demo/data.ts'
+import { CAUSE_UNKNOWN, FIRST_SEEN, HELD_LABEL, HeldLines, MENU_LABEL, WAIT_LABEL, forWords, heldHere, menusHere, waitLine, waitsHere } from './client.tsx'
 
 const withStalls = () => snapshot('stalls')
 /** the same day as the plugin off: the service sends neither field */
@@ -95,4 +95,52 @@ test('an agent on its own menu: red under Needs you, and one line here that open
   for (const p of s.places ?? []) expect(menusHere(s, here, p.id).length).toBe(isEverything(s, p.id) || taskInSpace(t, p.id) ? 1 : 0)
   const done = { ...s, attention: undefined, tasks: s.tasks.map((x) => (x.id === 'SHOP-15' ? { ...x, status: 'done' as const, state: 'done' as const } : x)) }
   expect(menusHere(done, NO_FILTER, 'p:mac-mini:~')).toEqual([])
+})
+
+// dmalis/shepherdr#597: the overdue waits, one quiet list under the held installs and menus
+test('every overdue wait is a row in Everything, oldest first: what waits, its kind, its cause or "cause unknown"', () => {
+  const s = withStalls()
+  const html = renderToStaticMarkup(<HeldLines snap={s} place={EV} />)
+  const rows = [...html.matchAll(/data-wait="([^"]+)"/g)].map((m) => m[1])
+  expect(rows).toEqual(STALL_WAITS.map((w) => w.id))
+  expect(new Set(STALL_WAITS.map((w) => w.kind)).size).toBe(8)
+  expect(waitLine(STALL_WAITS.find((w) => w.kind === 'ask')!)).toBe(`${WAIT_LABEL.ask} · ${CAUSE_UNKNOWN}`)
+  expect(CAUSE_UNKNOWN).toBe('cause unknown')
+  expect(waitLine(STALL_WAITS.find((w) => w.kind === 'stopped')!)).toBe("Stopped · Out of allowance: its plan's limit")
+  // no start time on record: its age is since Shepherdr first saw it, and it says so
+  expect(waitLine(STALL_WAITS[0])).toBe(`${WAIT_LABEL.after} · after “Shared button styles” on vm · ${FIRST_SEEN}`)
+  expect(html).not.toContain('c-red')
+})
+
+test('a wait row opens its task, else its space chat; with neither it only says it; its age is read in words', () => {
+  const html = renderToStaticMarkup(<HeldLines snap={withStalls()} place={EV} />)
+  const row = (id: string) => { const at = html.indexOf(`data-wait="${id}"`); return html.slice(html.lastIndexOf('<', at), html.indexOf('</time>', at)) }
+  expect(row('|stopped:garden#4:1')).toMatch(/^<button/)
+  expect(row('|held:t12:1:0')).toMatch(/^<button/)
+  const lone = { ...withStalls(), stalls: { held: [], waits: [{ ...STALL_WAITS[2], place: undefined }] } }
+  const plain = renderToStaticMarkup(<HeldLines snap={noMenu(lone)} place={EV} />)
+  expect(plain).toContain('role="note"')
+  expect(plain).not.toContain('<button')
+  const r = row('|quiet:shop#22:1')
+  const [, named] = r.match(/aria-labelledby="([^"]+)"/)!, [, d] = r.match(/aria-describedby="([^"]+)"/)!
+  expect(r).toContain(`id="${named}" class="l1">Share the review checklist<`)
+  expect(d.split(' ').map((x) => r.includes(`id="${x}"`))).toEqual([true, true])
+  expect(r).toMatch(/<time[^>]+dateTime="\d{4}-\d\d-\d\dT/i)
+  expect(r).toContain('class="vh">for 25 minutes<')
+})
+
+test('in a space only its own waits: its tasks, or its own Assistant; only under All', () => {
+  const s = withStalls()
+  const here = { ...NO_FILTER, here: true }
+  expect(waitsHere(s, here, 'p:mac-mini:blog').map((w) => w.kind)).toEqual(['after', 'held'])
+  expect(waitsHere(s, here, 'p:mac-mini:notes').map((w) => w.kind)).toEqual(['ask'])
+  expect(waitsHere(s, here, EV)).toHaveLength(STALL_WAITS.length)
+  expect(waitsHere(s, { ...NO_FILTER, view: 'needs' }, EV)).toEqual([])
+})
+
+test('the waits never count: Needs you is the same with and without them, everywhere and in each space', () => {
+  const s = withStalls()
+  const none = { ...s, stalls: { held: s.stalls!.held } }
+  expect(needsCount(s)).toBe(needsCount(none))
+  for (const p of s.places ?? []) expect(needsCount(s, p.id)).toBe(needsCount(none, p.id))
 })

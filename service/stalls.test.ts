@@ -6,7 +6,7 @@ import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { heldOf, heldWords, Stalls, STALE_MS, STALLS_FILE, STALLS_MAX, stallsOf, type Exec } from "./stalls.ts";
+import { heldOf, heldWords, LIMITS, Stalls, STALE_MS, STALLS_FILE, STALLS_MAX, stallsOf, waitsOf, type Exec } from "./stalls.ts";
 
 // whole seconds: the sync stamps its records to the second
 const NOW = Math.floor(Date.now() / 1000) * 1000;
@@ -109,7 +109,9 @@ test("a stalled Working task says so; nothing else in the snapshot changes", asy
   expect(out.attention).toBe(before.attention);
   expect(out.alerts).toBe(before.alerts);
   expect(out.inbox).toBe(before.inbox);
-  expect(out.stalls).toBeUndefined();
+  // dmalis/shepherdr#597: and it is a row of the overdue list, the others none (they aren't plain Working tasks)
+  expect(out.stalls).toEqual({ held: [], waits: [{ id: `|quiet:shop#22:${NOW - 25 * MIN}`, kind: "quiet", what: "Share the review checklist",
+    since: NOW - 25 * MIN, cause: null, task: "SHOP-22" }] });
   expect(before).toEqual(snapOf());
 });
 
@@ -250,4 +252,126 @@ test("a peer out of reach keeps its last read while fresh; an error answer drops
   expect((await shown(st)).tasks[2].stall?.words).toBe("Went quiet");
   answer = async () => ({ code: 0, stdout: "{", stderr: "" });
   expect(await shown(st)).toEqual(snapOf());
+});
+
+// ---- the overdue waits (dmalis/shepherdr#597) -----------------------------------------------------------------------
+
+/** a stalls file with herdr-task's waits beside its stalls (herdr_task/overdue.py) */
+const withWaits = (waits: Record<string, any>[], stalls: Record<string, unknown> = {}, at = Date.now() - MIN) =>
+  JSON.stringify({ version: 1, at, stalls, waits: Object.fromEntries(waits.map((w) => [w.id, w])) });
+const wait = (id: string, kind: string, ago: number, more: Record<string, unknown> = {}) =>
+  ({ id, kind, since: Date.now() - ago, what: "", cause: null, ...more });
+const PLACES = [{ id: "shop" }, { id: "vm/shop" }];
+const waitsShown = async (st: Stalls, now?: number) => {
+  await st.read();
+  return ((st.apply({ ...snapOf(), places: PLACES }, ROWS, now) as any).stalls?.waits ?? []) as any[];
+};
+
+test("a stalls file's waits: herdr-task's rows, then each stall as a quiet or late row; none of a bad or stale file", () => {
+  const text = withWaits([wait("stopped:shop#22:5", "stopped", 3 * MIN, { what: "x", cause: "Out of allowance", task: "shop#22" }),
+    { id: "bad", kind: "nope", since: 1 }, { id: "no-since", kind: "held" }],
+  { "shop#23": { mark: "late:7", words: "is far past its time", since: 7 }, "shop#24": { words: " ", since: 1 } });
+  expect(waitsOf(text, Date.now()).map((w) => [w.id, w.kind, w.cause, w.task])).toEqual([
+    ["stopped:shop#22:5", "stopped", "Out of allowance", "shop#22"], ["late:shop#23:7", "late", null, "shop#23"]]);
+  for (const t of ["", "{", "[]", withWaits([wait("a", "held", 0)], {}, Date.now() - STALE_MS - 1), "x".repeat(STALLS_MAX + 1)])
+    expect(waitsOf(t, Date.now())).toEqual([]);
+});
+
+test("each kind shows from its own limit: stops at once, ordinary waits after 5 minutes, another project's after 20", () => {
+  expect(LIMITS).toEqual({ stopped: 0, quiet: 0, late: 0, waiting: 5 * MIN, reviewer: 5 * MIN, held: 5 * MIN, ask: 5 * MIN,
+    schedule: 5 * MIN, after: 20 * MIN });
+});
+
+test("every kind is one row, oldest first, named, with its cause or none, linked to its task or its space's chat", async () => {
+  const s = scratch();
+  writeFileSync(stallsAt(s), withWaits([
+    wait("held:t9:1:0", "held", 6 * MIN, { what: "A message for an Assistant", cause: "the person is writing to it", space: "shop" }),
+    wait("held:t9:1:1", "held", 6 * MIN, { what: "A message for an Assistant", space: "shop" }),  // same words: its own wait
+    wait("ask:t9:2:0", "ask", 7 * MIN, { what: "A request from blog", space: "shop" }),
+    wait("reviewer:t5:1", "reviewer", 8 * MIN, { what: "The reviewer of Share the review checklist", cause: "Codex needs you to sign in", task: "shop#22" }),
+    wait("schedule:shop:3:fold:1", "schedule", 9 * MIN, { what: "Nightly export", cause: "its last run is still open", space: "shop" }),
+    wait("wait:abc", "waiting", 10 * MIN, { what: "Ask about it", cause: "Checks failed", task: "shop#23" }),
+    wait("stopped:shop#22:1", "stopped", 1, { what: "Share the review checklist", cause: "Out of allowance", task: "shop#22" }),
+    wait("after:shop#1::vm:SHOP-9", "after", 30 * MIN, { what: "Old title", cause: 'after “Over there” on vm', task: "shop#2", observed: true }),
+  ]));
+  const rows = await waitsShown(make(s));
+  expect(rows.map((w) => [w.kind, w.what, w.cause, w.task ?? null, w.place ?? null, w.observed ?? false])).toEqual([
+    ["after", "Old title", 'after “Over there” on vm', null, null, true],
+    ["waiting", "Ask about it", "Checks failed", "SHOP-23", null, false],
+    ["schedule", "Nightly export", "its last run is still open", null, "shop", false],
+    ["reviewer", "The reviewer of Share the review checklist", "Codex needs you to sign in", "SHOP-22", null, false],
+    ["ask", "A request from blog", null, null, "shop", false],
+    ["held", "A message for an Assistant", "the person is writing to it", null, "shop", false],
+    ["held", "A message for an Assistant", null, null, "shop", false],
+    ["stopped", "Share the review checklist", "Out of allowance", "SHOP-22", null, false],
+  ]);
+  expect(new Set(rows.map((w) => w.id)).size).toBe(rows.length);
+});
+
+test("under its limit no row; crossing it while the page is open is a change, shown on the next read", async () => {
+  const s = scratch();
+  writeFileSync(stallsAt(s), withWaits([wait("held:t9:1:0", "held", LIMITS.held - 150, { what: "A message for an Assistant" })]));
+  const st = make(s);
+  let told = 0;
+  st.changed = () => { told++; };
+  expect(await waitsShown(st)).toEqual([]);
+  const after = told;
+  await Bun.sleep(200);
+  expect(await st.read()).toBe(true);
+  expect(told).toBe(after + 1);
+  expect((st.apply(snapOf(), ROWS) as any).stalls.waits.map((w: any) => w.kind)).toEqual(["held"]);
+});
+
+test("a wait that clears goes on the next read; one task's own waits are one row (its stop before its stall)", async () => {
+  const s = scratch();
+  writeFileSync(stallsAt(s), withWaits([wait("stopped:shop#22:1", "stopped", MIN, { task: "shop#22" })],
+    { "shop#22": { mark: "quiet:1", words: "went quiet", since: Date.now() - 30 * MIN } }));
+  const st = make(s);
+  expect((await waitsShown(st)).map((w) => w.kind)).toEqual(["stopped"]);
+  writeFileSync(stallsAt(s), withWaits([]));
+  expect(await waitsShown(st)).toEqual([]);
+});
+
+test("a stall's row only for a plain Working task, and none for a done or archived task's wait", async () => {
+  const s = scratch();
+  writeFileSync(stallsAt(s), withWaits([wait("wait:d", "waiting", 10 * MIN, { task: "shop#1" })],
+    { "shop#23": { mark: "quiet:1", words: "went quiet", since: 1 } }));
+  expect(await waitsShown(make(s))).toEqual([]);
+});
+
+test("a linked machine's waits are its own: its task's link and its space, and an older peer's stalls still show", async () => {
+  const s = scratch();
+  let text = withWaits([wait("wait:x", "waiting", 10 * MIN, { task: "shop#9" }), wait("held:t3:1:0", "held", 6 * MIN, { space: "shop" })]);
+  const st = make(s, { v: true }, async () => ({ code: 0, stdout: text, stderr: "" }), () => ["vm"]);
+  expect((await waitsShown(st)).map((w) => [w.id, w.task ?? null, w.place ?? null])).toEqual([
+    ["vm|wait:x", "vm:SHOP-9", null], ["vm|held:t3:1:0", null, "vm/shop"]]);
+  // a peer with an older herdr-task keeps no waits: its stalls are its rows
+  text = file({ "shop#9": { mark: "quiet:1", words: "went quiet", since: Date.now() - 25 * MIN } });
+  expect((await waitsShown(st)).map((w) => [w.kind, w.task])).toEqual([["quiet", "vm:SHOP-9"]]);
+});
+
+test("a peer out of reach gives no fresh evidence: its last waits stay while fresh, then go", async () => {
+  const s = scratch();
+  let answer: () => Promise<any> = async () => ({ code: 0, stdout: withWaits([wait("wait:x", "waiting", 10 * MIN, { task: "shop#9" })]), stderr: "" });
+  const st = make(s, { v: true }, () => answer(), () => ["vm"]);
+  expect(await waitsShown(st)).toHaveLength(1);
+  answer = async () => { throw new Error("link down"); };
+  expect(await waitsShown(st)).toHaveLength(1);
+  expect(await waitsShown(st, Date.now() + STALE_MS + MIN)).toEqual([]);
+});
+
+test("the waits are quiet: Needs you, cards and alerts are the very same; switched off, none", async () => {
+  const s = scratch();
+  writeFileSync(stallsAt(s), withWaits([wait("stopped:shop#22:1", "stopped", MIN, { task: "shop#22" })]));
+  const on = { v: true };
+  const st = make(s, on);
+  await st.read();
+  const before = snapOf();
+  const out = st.apply(before, ROWS) as any;
+  expect(out.stalls.waits).toHaveLength(1);
+  expect(out.attention).toBe(before.attention);
+  expect(out.alerts).toBe(before.alerts);
+  expect(out.inbox).toBe(before.inbox);
+  on.v = false;
+  expect(st.apply(before, ROWS)).toBe(before);
 });

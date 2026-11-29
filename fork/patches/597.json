@@ -1,0 +1,21 @@
+{
+  "issue": 597,
+  "name": "overdue waits in one quiet list, with since when and cause",
+  "files": [
+    "mods/tasks/bin/herdr_task/overdue.py",
+    "mods/tasks/bin/herdr_task/stalls.py",
+    "mods/tasks/bin/herdr_task/news.py",
+    "mods/tasks/bin/herdr_task/reviewers.py",
+    "mods/tasks/bin/herdr_task/queues.py",
+    "service/stalls.ts",
+    "web/shared/types.ts",
+    "web/plugins/stalls/client.tsx",
+    "web/demo/data.ts"
+  ],
+  "tests": [
+    "test/test_stalls.py",
+    "service/stalls.test.ts",
+    "web/plugins/stalls/stalls.test.tsx",
+    "web/plugins/stalls/cause-unknown.test.tsx"
+  ]
+}

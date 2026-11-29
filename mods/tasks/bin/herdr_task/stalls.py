@@ -45,36 +45,50 @@ def merge(old, found, read, unknown):
     return dict(sorted(out.items(), key=lambda kv: -(kv[1].get("since") or 0))[:MAX])
 
 
-def load():
-    """(stalls, when they were last saved); ({}, 0) when there is no whole file."""
+def load(waits=False):
+    """(stalls, when they were last saved); ({}, 0) when there is no whole file. waits: (stalls, at, waits), with the
+    overdue waits kept beside them (overdue.py; {} in a file from before them)."""
     try:
         with open(STALLS, "rb") as f:
             text = f.read(BYTES + 1)
-        if len(text) > BYTES:
-            return {}, 0
-        d = json.loads(text)
-        if isinstance(d, dict) and isinstance(d.get("stalls"), dict):
-            return d["stalls"], int(d.get("at") or 0)
+        if len(text) <= BYTES:
+            d = json.loads(text)
+            if isinstance(d, dict) and isinstance(d.get("stalls"), dict):
+                w = d.get("waits") if isinstance(d.get("waits"), dict) else {}
+                return (d["stalls"], int(d.get("at") or 0)) + ((w,) if waits else ())
     except (OSError, ValueError, TypeError):
         pass
-    return {}, 0
+    return ({}, 0, {}) if waits else ({}, 0)
 
 
-def keep(found, read, unknown):
+def keep(found, read, unknown, waits=None):
     """Saves the stalls news_pass found, when they changed, and at least every FRESH_MS (so a reader can tell a file
     the tick still keeps from one it left: service/stalls.ts drops an older one). found: {key: (mark, words)}; read:
-    the slugs of the lists this pass read; unknown: the keys herdr-core couldn't be asked about."""
+    the slugs of the lists this pass read; unknown: the keys herdr-core couldn't be asked about. waits: the overdue
+    waits this pass found (overdue.Found, dmalis/shepherdr#597), kept beside them; None keeps the file's as they were."""
     if plugin_off("stalls"):
         return False
-    old, at = load()
+    old, at, old_waits = load(waits=True)
     stalls = merge(old, found, read, unknown)
-    if stalls == old and at and now() - at < FRESH_MS:
+    if waits is not None:
+        from .overdue import merge as merge_waits
+        kept = merge_waits(old_waits, waits, read, unknown, now())
+    else:
+        kept = old_waits
+    if stalls == old and kept == old_waits and at and now() - at < FRESH_MS:
         return False
+    def text():
+        return json.dumps({"version": VERSION, "at": now(), "stalls": stalls, **({"waits": kept} if kept else {})})
+    out = text()
+    # a file over BYTES is read as none at all: the newest waits give way first (kept oldest first, overdue.merge)
+    while len(out) > BYTES and kept:
+        kept = dict(list(kept.items())[:len(kept) * 3 // 4])
+        out = text()
     os.makedirs(os.path.dirname(STALLS), exist_ok=True)
     tmp = f"{STALLS}.{os.getpid()}.tmp"
     try:
         with open(tmp, "w") as f:
-            json.dump({"version": VERSION, "at": now(), "stalls": stalls}, f)
+            f.write(out)
         os.replace(tmp, STALLS)
     finally:
         if os.path.exists(tmp):

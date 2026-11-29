@@ -1,0 +1,252 @@
+"""Every wait that holds work up now, kept for the app's one quiet list of overdue waits (dmalis/shepherdr#597; plugin
+stalls, beside the stalls of #488 in the same `.stall-view/stalls.json`: stalls.py keeps both).
+
+Each wait is one row, by its source and its instance, read only from what Herdr already recorded:
+
+- **stopped**: a running task its agent can't go on in (`stopped_by`, not the person's Stop): since `stopped_at`, its
+  cause `stopped_why`.
+- **waiting**: a task's open inferred wait (wait_record.py): since its `first`, its cause its own words (a stock
+  "Waits for a reply" says nothing of why: none).
+- **reviewer**: a reviewer left on its start screen for the person (reviewers.py's watch, `asked`): since `asked_at`,
+  its cause the start screen it named (trust, hooks, a sign-in); a screen nobody can place is no cause.
+- **held** / **ask**: a message held for an agent (news.py HELD), by its address, its time and its place among that
+  address's messages of the same time (two with the same words are two waits). A request from another space or
+  machine (`<herdr-assistant …>`, tell-assistant) is an ask, shown once: its delivery is the wait. Its cause is what
+  held_pass saw holding it this pass (saw()); none when it saw nothing. No message's words ever go in a row.
+- **schedule**: a due run a schedule's gate holds (schedule_gate.py): its check still running (`checking.since`), its
+  failed check's reasons waiting to be checked again (`check_failing.since`), or one run at a time waiting on the last
+  (`folded.since`). Paused, off, a gap's planned run, or a check that found nothing is no wait.
+- **after**: a task not started yet that waits on a task in another folder or on another machine (`after_ext`):
+  since its `since` (queues.set_after).
+
+The stalls of a Working task (went quiet, far past its time) are stall_of()'s, kept as before (stalls.py): the service
+makes their rows. A row with no start time on record (one from before these fields) is since when Shepherdr first saw
+it, and says so (`observed`). Nothing here decides how long is too long: the service shows each kind from its own limit
+(service/stalls.ts LIMITS). No hc call, no lock and no task-list write here: only what news_pass already read."""
+import json
+import os
+
+from .base import now
+
+KINDS = ("stopped", "waiting", "reviewer", "held", "ask", "schedule", "after")
+WORDS = 160          # a row's words at most
+MAX = 100            # rows at most, the oldest kept (the most overdue); stalls.keep trims more if its file would pass BYTES
+HELD_MAX = 2 * 1024 * 1024   # the held messages' file read whole only up to this
+ASK_TAG = "<herdr-assistant "
+
+_saw = {}  # what held_pass saw holding each address this pass: {address: {"why", "task", "space"}}
+
+
+def cut(words, n=WORDS):
+    w = " ".join(str(words or "").split())
+    return w[:n].rstrip() if w else None
+
+
+def row(rid, kind, since, what, cause=None, task=None, space=None, lst=None):
+    out = {"id": rid, "kind": kind, "since": since if isinstance(since, (int, float)) and since > 0 else None,
+           "what": cut(what) or "", "cause": cut(cause)}
+    if task:
+        out["task"] = cut(task)
+    if space:
+        out["space"] = cut(space)
+    if lst:
+        out["list"] = cut(lst)
+    return out
+
+
+def of_task(s, t, v):
+    """This task's wait now: stopped, or its open inferred wait. At most one, as its row shows one. v: news_state's."""
+    if t.get("archived"):
+        return []
+    key, title = s.key(t), t.get("title")
+    space = t.get("space")
+    if t.get("state") == "running" and t.get("stopped_by") and t.get("stopped_by") != "you":
+        at = t.get("stopped_at")
+        return [row(f"stopped:{key}:{at or ''}", "stopped", at, title, t.get("stopped_why"), key, space, s.slug)]
+    from .wait_record import open_wait, STOCK
+    w = open_wait(t)
+    if w and t.get("state") in ("running", "ready") and w.get("kind") in ("reply", "attention", "stopped"):
+        why = " ".join(str(w.get("why") or "").split())
+        return [row(f"wait:{w['id']}", "waiting", w.get("first"), title, None if why in STOCK else why, key, space, s.slug)]
+    after = [x for x in t.get("after_ext") or [] if isinstance(x, dict) and x.get("state") not in ("done", "gone")]
+    if after and t.get("state") in ("todo", "queued"):
+        x = after[0]
+        on = f'“{x["title"]}”' if x.get("title") else "a task"
+        where = f" on {x['machine']}" if x.get("machine") else " in another folder"
+        more = f" and {len(after) - 1} more" if len(after) > 1 else ""
+        return [row(f"after:{key}:{x.get('machine') or ''}:{x.get('ref') or ''}", "after", x.get("since"), title,
+                    f"after {on}{where}{more}", key, space, s.slug)]
+    return []
+
+
+def of_schedules(s):
+    """The due runs this list's schedules hold now (schedule_gate.py), one row per schedule."""
+    from .automations import starts_runs
+    out = []
+    for a in s.data.get("automations") or []:
+        if not isinstance(a, dict) or a.get("paused") or a.get("space_paused"):
+            continue
+        gate = a.get("checking") or a.get("retry") or a.get("folded")
+        if not gate:
+            continue
+        try:
+            if not starts_runs(s, a):
+                continue
+        except Exception:  # its settings unreadable: no row, never a failed pass
+            continue
+        base, task = f"schedule:{s.slug}:{a.get('id')}", None
+        if a.get("checking"):
+            since, cause, what = (a["checking"] or {}).get("since"), "its check is still running", "check"
+        elif a.get("retry"):
+            f = a.get("check_failing") or {}
+            said = cut(str(f.get("message") or "").strip().splitlines()[0] if str(f.get("message") or "").strip() else "", 100)
+            since, cause, what = f.get("since"), "its check failed" + (f": {said}" if said else ""), "retry"
+        else:
+            since, cause, what = (a["folded"] or {}).get("since"), "its last run is still open", "fold"
+            from .automations import run_ended
+            r = next((r for r in reversed(a.get("runs") or []) if r.get("task") and not r.get("error")), None)
+            if r and run_ended(s, r) in ("working", "queued"):
+                try:
+                    task = f"{s.slug}#{int(str(r['task']).rsplit('-', 1)[-1])}"
+                except ValueError:
+                    task = None
+        out.append(row(f"{base}:{what}:{since or ''}", "schedule", since, a.get("title") or "A schedule", cause, task,
+                       a.get("space"), s.slug))
+    return out
+
+
+def saw(address, k, why):
+    """held_pass's observation (one hook point): what held `address`'s messages this pass (None: nothing it could
+    name), with its terminal's task and space from its labels. Kept in this process for keep() later in the pass."""
+    labels = (k or {}).get("labels") or {}
+    _saw[address] = {"why": why, "task": labels.get("herdr.task"),
+                     "space": labels.get("herdr.space") or labels.get("herdr.coordinator.space")}
+
+
+HELD_WHY = {"typing": "the person is writing to it", "busy": "its agent is busy", "asking": "it is on a question",
+            "other": "another program is in front of it", "stopped": "its agent stopped: kept for its next agent",
+            "answer": "an answer before it waits for its go"}
+
+
+def _attr(tag, name):
+    import html
+    import re
+    m = re.search(rf'\s{name}="([^"]*)"', tag)
+    return html.unescape(m.group(1)) if m else None
+
+
+def of_held(tasks):
+    """The messages held for agents now (news.py HELD). tasks: {key: (title, state, space)} of the lists this pass
+    read: one kept for a task that ended (done, archived, removed) waits on nothing any more and is no row."""
+    from .news import HELD
+    try:
+        with open(HELD, "rb") as f:
+            text = f.read(HELD_MAX + 1)
+        held = json.loads(text) if len(text) <= HELD_MAX else {}
+    except (OSError, ValueError):
+        held = {}
+    out = []
+    for addr, items in (held.items() if isinstance(held, dict) else []):
+        if not isinstance(items, list):
+            continue
+        seen = _saw.get(addr) or {}
+        n = {}
+        for x in items:
+            if not isinstance(x, dict) or not isinstance(x.get("at"), (int, float)):
+                continue
+            n[x["at"]] = n.get(x["at"], -1) + 1
+            key = x.get("task") or seen.get("task")
+            t = tasks.get(key) if key else None
+            if x.get("task") and (not t or t[1] in ("done", "gone") or t[3]):
+                continue
+            body = str(x.get("text") or "")
+            ask = body.startswith(ASK_TAG)
+            why = HELD_WHY.get(seen.get("why")) if seen.get("why") else ("its agent stopped: kept for its next agent"
+                                                                         if x.get("task") and not seen else None)
+            if ask:
+                tag = body[:body.find(">") + 1] if ">" in body else ""
+                frm = _attr(tag, "space") or _attr(tag, "machine") or "another space"
+                what = f"A request from {frm}" + (f" for {t[0]}" if t else "")
+            else:
+                what = f"A message for {t[0]}" if t else "A message for an Assistant" if not key else "A message for a task's agent"
+            out.append(row(f"held:{addr}:{x['at']}:{n[x['at']]}", "ask" if ask else "held", x["at"], what, why, key,
+                           (t[2] if t else None) or seen.get("space")))
+    return out
+
+
+def of_reviewers(tasks):
+    """The reviewers left on their start screen for the person (reviewers.py's watch)."""
+    from .reviewers import STATE
+    from .reviewer_start import WAITS
+    try:
+        with open(STATE) as f:
+            state = json.load(f)
+    except (OSError, ValueError):
+        return []
+    out = []
+    for addr, seen in (state.items() if isinstance(state, dict) else []):
+        if not isinstance(seen, dict) or seen.get("asked") not in WAITS or seen.get("told"):
+            continue
+        key = seen.get("task")
+        t = tasks.get(key) if key else None
+        what = f"The reviewer of {t[0]}" if t else f"Reviewer {seen.get('name') or addr}"
+        # its start screen's own reason (trust, hooks, a sign-in); a screen nobody can place says no cause
+        cause = seen.get("asked_why") if seen["asked"] == "startup" else None
+        out.append(row(f"reviewer:{addr}:{seen.get('asked_at') or ''}", "reviewer", seen.get("asked_at"), what, cause,
+                       key, t[2] if t else None))
+    return out
+
+
+class Found:
+    """What one news pass found: rows by id, the tasks it read ({key: (title, state, space, archived)}), and whether
+    it read every list (then the machine's own rows, held messages and reviewers, are read again too)."""
+
+    def __init__(self, full):
+        self.rows, self.tasks, self.full, self.error = {}, {}, full, None
+
+    def add(self, rows):
+        for r in rows:
+            r["id"] = str(r["id"])[:160]
+            self.rows[r["id"]] = r
+
+    def _safe(self, fn, *a):
+        # a record it can't read is no row: never a failed news pass (news_pass keeps what it says in its report)
+        try:
+            fn(*a)
+        except Exception as e:
+            self.error = str(e)
+
+    def seen(self, s, t):
+        """A task of a list this pass read (also one herdr-core couldn't be asked about): its name for other rows."""
+        self.tasks[s.key(t)] = (t.get("title") or "", t.get("state"), t.get("space"), bool(t.get("archived")))
+
+    def task(self, s, t, v):
+        self._safe(lambda: self.add(of_task(s, t, v)))
+
+    def schedules(self, s):
+        self._safe(lambda: self.add(of_schedules(s)))
+
+    def machine(self):
+        if self.full:
+            self._safe(lambda: self.add(of_held(self.tasks)))
+            self._safe(lambda: self.add(of_reviewers(self.tasks)))
+        _saw.clear()
+
+
+def merge(old, found, read, unknown, at):
+    """The waits now, by id: those found this pass, plus the old ones of lists it didn't read or tasks herdr-core
+    couldn't be asked about (as stalls.merge), and the machine's own rows when this pass didn't read them. A row with
+    no start time takes the time an earlier pass first saw it (observed), else now."""
+    old = {k: v for k, v in (old or {}).items() if isinstance(v, dict)}
+    out = {}
+    for k, v in old.items():
+        lst = v.get("list")
+        if (lst and (lst not in read or v.get("task") in unknown)) or (not lst and not found.full):
+            out[k] = v
+    for k, v in found.rows.items():
+        v = dict(v)
+        if not v.get("since"):
+            was = old.get(k) or {}
+            v["since"], v["observed"] = (was.get("since") if was.get("observed") and was.get("since") else at), True
+        out[k] = v
+    return dict(sorted(out.items(), key=lambda kv: kv[1].get("since") or 0)[:MAX])

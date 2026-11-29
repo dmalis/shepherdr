@@ -526,6 +526,225 @@ class Command(unittest.TestCase):
             self.assertIn("The stall view is off", self.run_cli()[1])
 
 
+class Overdue(unittest.TestCase):
+    """The overdue waits (dmalis/shepherdr#597, herdr_task/overdue.py): one row per wait, by its source and instance,
+    since its own start time, with its recorded cause or none; read only from what Herdr already recorded."""
+
+    def setUp(self):
+        from herdr_task import overdue, news, reviewers, automations
+        self.o = overdue
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.held = os.path.join(self.tmp, "held.json")
+        self.rstate = os.path.join(self.tmp, "reviewers.json")
+        for target, name, value in ((news, "HELD", self.held), (reviewers, "STATE", self.rstate),
+                                    (automations, "starts_runs", lambda s, a: not a.get("off"))):
+            p = mock.patch.object(target, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+        self.addCleanup(overdue._saw.clear)
+        self.s = th.Store([])
+
+    def rows(self, t, v=None):
+        return self.o.of_task(self.s, t, v or {})
+
+    def test_a_stopped_task_is_one_row_since_its_stop_with_its_cause(self):
+        t = {"id": 4, "title": "Fix login", "state": "running", "space": "sp1", "stopped_by": "limit", "stopped_at": 5000,
+             "stopped_why": "Out of allowance: its plan's limit",
+             "wait": {"id": "w1", "kind": "stopped", "first": 5100, "why": "x"}}
+        self.assertEqual(self.rows(t), [{"id": "stopped:f#4:5000", "kind": "stopped", "since": 5000, "what": "Fix login",
+                                         "cause": "Out of allowance: its plan's limit", "task": "f#4", "space": "sp1", "list": "f"}])
+        # the person's own Stop is theirs, no wait
+        self.assertEqual(self.rows({**t, "stopped_by": "you", "wait": None}), [])
+        # an old record with no stop time: no start time, so keep() takes when it first saw it
+        self.assertIsNone(self.rows({**t, "stopped_at": None})[0]["since"])
+
+    def test_an_open_wait_since_it_began_with_its_words_and_a_stock_one_without_a_cause(self):
+        t = {"id": 5, "title": "Add search", "state": "running", "wait": {"id": "ab12", "kind": "attention", "first": 7000, "why": "Checks failed"}}
+        [r] = self.rows(t)
+        self.assertEqual((r["id"], r["kind"], r["since"], r["cause"]), ("wait:ab12", "waiting", 7000, "Checks failed"))
+        t["wait"].update(kind="reply", why="Waits for a reply")
+        self.assertIsNone(self.rows(t)[0]["cause"])
+        t["wait"]["outcome"] = {"how": "moved-on", "at": 8000}
+        self.assertEqual(self.rows(t), [])
+        self.assertEqual(self.rows({**t, "archived": True, "wait": {"id": "x", "kind": "reply", "first": 1}}), [])
+
+    def test_a_task_waiting_on_another_projects_task_names_it(self):
+        t = {"id": 6, "title": "Ship it", "state": "queued", "after_ext": [
+            {"ref": "API-3", "machine": "vm", "title": "Add the API route", "state": "running", "since": 900},
+            {"ref": "API-4", "folder": "/x", "state": "done"}]}
+        [r] = self.rows(t)
+        self.assertEqual((r["kind"], r["since"], r["cause"]), ("after", 900, 'after “Add the API route” on vm'))
+        self.assertEqual(self.rows({**t, "state": "running"}), [])
+        t["after_ext"][0]["state"] = "done"
+        self.assertEqual(self.rows(t), [])
+
+    def test_a_due_run_its_gate_holds_and_none_paused_off_spaced_or_checked(self):
+        runs = [{"task": "SHEP-9"}]
+        self.s.data.update(tasks=[{"id": 9, "state": "running"}], automations=[
+            {"id": 1, "title": "Checks", "checking": {"since": 100, "whys": [["time", None]]}},
+            {"id": 2, "title": "Merges", "retry": {"at": 9e12, "whys": []}, "check_failing": {"since": 200, "message": "exit 2\nmore"}},
+            {"id": 3, "title": "One at a time", "fold": True, "folded": {"since": 300, "whys": []}, "runs": runs},
+            {"id": 4, "title": "Paused", "paused": True, "checking": {"since": 1}},
+            {"id": 5, "title": "Off", "off": True, "checking": {"since": 1}},
+            {"id": 6, "title": "Gap", "gap": 30, "spaced": {"since": 1, "whys": [["time", None]]}},
+            {"id": 7, "title": "Found nothing", "check": "true", "runs": [{"nothing": "check", "at": 1}]}])
+        rows = self.o.of_schedules(self.s)
+        self.assertEqual([(r["what"], r["since"], r["cause"], r.get("task")) for r in rows], [
+            ("Checks", 100, "its check is still running", None),
+            ("Merges", 200, "its check failed: exit 2", None),
+            ("One at a time", 300, "its last run is still open", "f#9")])
+
+    def write_held(self, held):
+        with open(self.held, "w") as f:
+            json.dump(held, f)
+
+    def test_held_messages_are_one_row_each_even_with_the_same_words_and_no_words_in_them(self):
+        tasks = {"f#4": ("Fix login", "running", "sp1", False), "f#5": ("Old", "done", "sp1", False)}
+        peer = '<herdr-assistant from="vm/t3" machine="vm" space="shop" can-reply="yes">Please look at the build</herdr-assistant>'
+        self.write_held({"t1": [{"text": "same", "how": "news", "at": 50}, {"text": "same", "how": "news", "at": 50},
+                                {"text": peer, "how": "news", "at": 60}],
+                         "t2": [{"text": "a private note", "how": "send", "at": 70, "task": "f#4"}],
+                         "t3": [{"text": "gone", "how": "send", "at": 80, "task": "f#5"}, {"text": "x", "at": 90, "task": "f#77"}]})
+        self.o.saw("t1", {"labels": {"herdr.coordinator.space": "sp1"}}, "typing")
+        rows = self.o.of_held(tasks)
+        self.assertEqual([(r["id"], r["kind"], r["what"], r["cause"], r.get("space")) for r in rows], [
+            ("held:t1:50:0", "held", "A message for an Assistant", "the person is writing to it", "sp1"),
+            ("held:t1:50:1", "held", "A message for an Assistant", "the person is writing to it", "sp1"),
+            ("held:t1:60:0", "ask", "A request from shop", "the person is writing to it", "sp1"),
+            ("held:t2:70:0", "held", "A message for Fix login", "its agent stopped: kept for its next agent", "sp1")])
+        text = json.dumps(rows)
+        for words in ("same", "Please look", "a private note", "herdr-assistant"):
+            self.assertNotIn(words, text)
+        # nothing saw what holds them (an older pass, or none): no cause
+        self.o._saw.clear()
+        self.assertIsNone(self.o.of_held(tasks)[0]["cause"])
+
+    def test_a_reviewer_on_its_start_screen_with_its_reason_and_none_for_a_screen_nobody_places(self):
+        with open(self.rstate, "w") as f:
+            json.dump({"t5": {"asked": "startup", "asked_at": 400, "task": "f#4", "asked_why": "Codex needs you to sign in",
+                              "screen": "Sign in with ChatGPT secret words", "since": 999},
+                       "t6": {"asked": "screen", "name": "x-review", "screen": "? Trust hooks"},
+                       "t7": {"asked": "startup", "told": "frozen"}, "t8": {"since": 1, "screen": "Working"}}, f)
+        rows = self.o.of_reviewers({"f#4": ("Fix login", "running", "sp1", False)})
+        self.assertEqual([(r["id"], r["since"], r["what"], r["cause"]) for r in rows], [
+            ("reviewer:t5:400", 400, "The reviewer of Fix login", "Codex needs you to sign in"),
+            ("reviewer:t6:", None, "Reviewer x-review", None)])
+        self.assertNotIn("secret", json.dumps(rows))
+        self.assertNotIn("Trust hooks", json.dumps(rows))
+
+    def test_a_row_with_no_start_time_counts_from_when_it_was_first_seen_and_keeps_it(self):
+        f = self.o.Found(full=True)
+        f.add([self.o.row("stopped:f#4:", "stopped", None, "Fix login", None, "f#4", None, "f")])
+        first = self.o.merge({}, f, {"f"}, set(), 1000)
+        self.assertEqual((first["stopped:f#4:"]["since"], first["stopped:f#4:"]["observed"]), (1000, True))
+        self.assertEqual(self.o.merge(first, f, {"f"}, set(), 5000)["stopped:f#4:"]["since"], 1000)
+
+    def test_a_pass_over_one_folder_keeps_the_rest_and_a_full_one_drops_what_cleared(self):
+        old = {"a": {"id": "a", "list": "f", "since": 1}, "b": {"id": "b", "list": "g", "since": 2},
+               "c": {"id": "c", "since": 3}, "d": {"id": "d", "list": "f", "task": "f#2", "since": 4}}
+        self.assertEqual(sorted(self.o.merge(old, self.o.Found(full=False), {"f"}, {"f#2"}, 9)), ["b", "c", "d"])
+        self.assertEqual(sorted(self.o.merge(old, self.o.Found(full=True), {"f", "g"}, set(), 9)), [])
+
+    def test_the_whole_file_stays_under_its_bound_at_most_stalls_and_waits(self):
+        path = os.path.join(self.tmp, ".stall-view", "stalls.json")
+        f = self.o.Found(full=True)
+        f.add([self.o.row(f"held:t{i}:{i}:0" + "x" * 300, "held", i + 1, "w" * 900, "\u00e9" * 900, f"slug-{i}#{i}", "s" * 300, "l" * 50)
+               for i in range(self.o.MAX + 30)])
+        with mock.patch.object(stalls, "STALLS", path), mock.patch.object(stalls, "now", lambda: 10 ** 6):
+            stalls.keep({f"shop#{i}": (f"quiet:{i}", "x" * 1000) for i in range(stalls.MAX)}, {"shop"}, set(), f)
+            got = stalls.load(waits=True)
+        # every stall, and as many waits as fit, the oldest (the most overdue) kept and the newest given way
+        self.assertEqual(len(got[0]), stalls.MAX)
+        self.assertTrue(0 < len(got[2]) < self.o.MAX)
+        self.assertEqual(sorted(w["since"] for w in got[2].values()), list(range(1, len(got[2]) + 1)))
+        self.assertLessEqual(os.path.getsize(path), stalls.BYTES)
+        self.assertTrue(all(len(w["space"]) <= self.o.WORDS and len(w["id"]) <= 160 for w in got[2].values()))
+
+    def test_a_file_from_before_the_waits_reads_and_none_kept_writes_no_key(self):
+        path = os.path.join(self.tmp, ".stall-view", "stalls.json")
+        os.makedirs(os.path.dirname(path))
+        with open(path, "w") as fh:
+            json.dump({"version": 1, "at": 5, "stalls": {}}, fh)
+        with mock.patch.object(stalls, "STALLS", path):
+            self.assertEqual(stalls.load(waits=True), ({}, 5, {}))
+            stalls.keep({}, {"shop"}, set(), self.o.Found(full=True))
+            with open(path) as fh:
+                self.assertNotIn("waits", json.load(fh))
+
+    def test_a_reviewers_watch_keeps_since_when_for_which_task_and_why_never_its_screen(self):
+        w = th.ReviewerThatNeverAnswers("tick")
+        w.setUp()
+        self.addCleanup(w.doCleanups)
+        w.reviewer("t5")
+        w.screens["t5"] = th.CODEX_TRUST_SCREEN
+        w.tick(5)
+        at = w.clock[0]
+        w.tick(60)
+        with open(w.rv.STATE) as f:
+            seen = json.load(f)["t5"]
+        self.assertEqual((seen["asked"], seen["asked_at"], seen["task"]), ("startup", at, "dev-shop#1"))
+        self.assertTrue(seen["asked_why"])
+
+    def test_a_dependency_keeps_its_since_when_set_again(self):
+        from herdr_task import queues
+        s = th.Store([{"id": 1, "title": "A"}])
+        t = s.data["tasks"][0]
+        clock = [1000]
+        with mock.patch.object(queues, "ext_state", lambda x: "todo"), mock.patch.object(queues, "now", lambda: clock[0]):
+            queues.set_after(s, t, [], [{"ref": "API-3", "machine": "vm"}])
+            clock[0] = 9000
+            queues.set_after(s, t, [], [{"ref": "API-3", "machine": "vm"}, {"ref": "API-4", "machine": "vm"}])
+        self.assertEqual([x["since"] for x in t["after_ext"]], [1000, 9000])
+
+
+class OverdueInNews(unittest.TestCase):
+    """news_pass keeps the waits it read beside the stalls; a failure there never stops the news."""
+    setUp = th.AcceptCommandNews.setUp
+    keep_here = InNews.keep_here
+
+    def run_pass(self, **task):
+        self.task.update(state="running", merged=False, **task)
+        v = {"status": "needs", "needs": "stopped", "why": "Agent stopped"}
+        with mock.patch.object(self.news, "live_agents", return_value=[]), mock.patch.object(self.news, "task_agents", return_value=([], [])), \
+                mock.patch.object(self.news, "view", lambda s, t, live=None, helpers=(): dict(v)), \
+                mock.patch.object(self.news.wait_record, "track", lambda *a, **k: (False, None)):
+            report = {}
+            self.news.news_pass(report)
+            return report
+
+    def saved(self, path):
+        with open(path) as f:
+            return json.load(f)
+
+    def test_a_stopped_task_is_kept_as_a_wait_and_goes_once_it_runs_again(self):
+        path = self.keep_here()
+        self.run_pass(stopped_by="error", stopped_at=4242, stopped_why="Its agent exited")
+        [(rid, w)] = self.saved(path)["waits"].items()
+        self.assertEqual((w["kind"], w["since"], w["cause"], w["what"]), ("stopped", 4242, "Its agent exited", "Test databases"))
+        self.task.pop("stopped_by")
+        self.run_pass()
+        self.assertNotIn("waits", self.saved(path))
+
+    def test_a_failure_reading_a_wait_never_stops_the_news_or_the_stalls(self):
+        path = self.keep_here()
+        from herdr_task import overdue
+        with mock.patch.object(overdue, "of_task", side_effect=ValueError("bad record")):
+            report = self.run_pass(stopped_by="error", stopped_at=1)
+        self.assertEqual(report.get("waits_error"), "bad record")
+        self.assertNotIn("stalls_error", report)
+        self.assertIn("stalls", self.saved(path))
+
+    def test_what_holds_a_held_message_is_seen_by_the_held_pass(self):
+        from herdr_task import overdue
+        with open(self.news.HELD, "w") as f:
+            json.dump({"asst-1": [{"text": "hello", "how": "news", "at": 1}]}, f)
+        with mock.patch.object(self.news, "front", lambda k: "agent"), mock.patch.object(self.news, "typing", lambda a, k=None: True), \
+                mock.patch.object(overdue, "_saw", {}) as saw:
+            self.news.held_pass({})
+            self.assertEqual(saw["asst-1"]["why"], "typing")
+
+
 class HeldWords(unittest.TestCase):
     def test_the_apps_words_are_the_syncs_own(self):
         from sync import gate

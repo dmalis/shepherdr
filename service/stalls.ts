@@ -2,7 +2,10 @@
 // It shows only what Shepherdr already recorded, in this order:
 // - an install already recorded as held: the sync's held records (fork/sync/state.py), on the machine that serves;
 // - then the stalls herdr-task's news already found (stall_of(), kept by herdr_task/stalls.py), on this machine and
-//   on each linked one.
+//   on each linked one;
+// - and, in the same file, the overdue waits (dmalis/shepherdr#597, herdr_task/overdue.py): each wait herdr-task
+//   recorded, since when and its recorded cause or none. Each shows only past its kind's LIMITS (display only: no
+//   retry, retention or "Ask me after" reads them), and a read that sees one cross its limit counts as a change.
 // Nothing new is worked out here. Both are cached snapshots, read from their files and never under a lock (each is
 // written by a rename, so a read sees a whole one), outside the scheduler's tick, and bounded: a file over its size is
 // skipped, a linked machine's read has a deadline, and a read never overlaps the last. Whatever can't be read (missing,
@@ -13,7 +16,7 @@ import { open } from "node:fs/promises";
 import { join } from "node:path";
 import { SH } from "../core/paths.js";
 import { HOME, where } from "./paths.ts";
-import type { Snapshot, StallHeld, TaskStall } from "../web/shared/types.ts";
+import type { Snapshot, StallHeld, StallWait, TaskStall, WaitKind } from "../web/shared/types.ts";
 
 /** herdr-task's stalls file in its task store, in a folder of its own (herdr_task/stalls.py STALLS) */
 export const STALLS_FILE = ".stall-view/stalls.json";
@@ -49,6 +52,45 @@ export function stallsOf(text: string, now = Date.now()): Map<string, TaskStall>
     // news says it after the task's title ("went quiet: …"); the line starts with it
     const words = v.words.trim().slice(0, 200);
     out.set(k, { words: words[0].toUpperCase() + words.slice(1), since: typeof v.since === "number" ? v.since : null });
+  }
+  return out;
+}
+
+/** dmalis/shepherdr#597: how long each kind of wait goes before the overdue list shows it, in ms. Only what the list
+ *  shows: never a retry, a retention, an alert or "Ask me after" (each keeps its own). A stall (quiet, late) is shown
+ *  as soon as herdr-task's news finds it: its own rules (QUIET_MS, the late estimate) already waited */
+export const LIMITS: Record<WaitKind, number> = {
+  stopped: 0, quiet: 0, late: 0,
+  waiting: 5 * 60_000, reviewer: 5 * 60_000, held: 5 * 60_000, ask: 5 * 60_000, schedule: 5 * 60_000,
+  after: 20 * 60_000,
+};
+/** the rows the list shows at most (the oldest first) */
+export const WAITS_SHOWN = 50;
+
+/** a wait as herdr-task kept it (herdr_task/overdue.py), or a stall made one: by its own machine's task key */
+export type RawWait = { id: string; kind: WaitKind; since: number; observed: boolean; what: string; cause: string | null; task: string | null; space: string | null };
+
+/** the stalls file's text as its waits: herdr_task/overdue.py's rows, then each stall as a quiet or late row (a file
+ *  from before the waits has only these); [] for one that isn't whole, too big, or left by a tick that stopped */
+export function waitsOf(text: string, now = Date.now()): RawWait[] {
+  if (!text || text.length > STALLS_MAX) return [];
+  let d: any;
+  try { d = JSON.parse(text); } catch { return []; }
+  if (!d || typeof d !== "object" || typeof d.at !== "number" || now - d.at > STALE_MS) return [];
+  const str = (x: unknown, n: number) => (typeof x === "string" && x.trim() ? x.trim().replace(/\s+/g, " ").slice(0, n) : null);
+  const out: RawWait[] = [];
+  const w = d.waits && typeof d.waits === "object" && !Array.isArray(d.waits) ? d.waits : {};
+  for (const v of Object.values(w as Record<string, any>).slice(0, 200)) {
+    if (!v || typeof v !== "object" || typeof v.id !== "string" || !(v.kind in LIMITS) || typeof v.since !== "number") continue;
+    out.push({ id: v.id.slice(0, 160), kind: v.kind, since: v.since, observed: v.observed === true, what: str(v.what, 160) ?? "",
+      cause: str(v.cause, 160), task: str(v.task, 200), space: str(v.space, 200) });
+  }
+  const s = d.stalls && typeof d.stalls === "object" && !Array.isArray(d.stalls) ? d.stalls : {};
+  for (const [k, v] of Object.entries(s as Record<string, any>)) {
+    // as stallsOf: one without words is no stall, so no row
+    if (!v || typeof v !== "object" || typeof v.since !== "number" || typeof v.words !== "string" || !v.words.trim()) continue;
+    const kind = String(v.mark ?? "").startsWith("late:") ? "late" : "quiet";
+    out.push({ id: `${kind}:${k}:${v.since}`, kind, since: v.since, observed: false, what: "", cause: null, task: k, space: null });
   }
   return out;
 }
@@ -101,12 +143,18 @@ async function readBounded(path: string, max: number): Promise<string> {
 }
 
 type Held = ReturnType<typeof heldOf>;
+/** a machine's stalls file as last read: its stalls by task key, its waits, and when */
+type Read = { stalls: Map<string, TaskStall>; waits: RawWait[]; at: number };
+/** a task's own waits: one row per task */
+const TASK_KINDS = new Set<WaitKind>(["stopped", "waiting", "after", "quiet", "late"]);
 
 export class Stalls {
+  /** the last read's stamp: what changed since is told (changed()) */
+  private last: string | null = null;
   /** each machine's stalls as last read (null: this one), and when */
-  private there = new Map<string, { stalls: Map<string, TaskStall>; at: number }>();
+  private there = new Map<string, Read>();
   /** this machine's stalls and the sync's held records, as last read: apply() only ever uses these, never a file */
-  private here: { stalls: Map<string, TaskStall>; at: number } | null = null;
+  private here: Read | null = null;
   private held: { list: Held; at: number } | null = null;
   /** linked machines whose last read hasn't come back yet (past its deadline too): none is asked again until it has */
   private pending = new Set<string>();
@@ -139,9 +187,12 @@ export class Stalls {
   }
 
   private async readAll(now = Date.now()): Promise<boolean> {
-    const before = this.stamp();
+    this.last ??= this.stamp(now);
     await Promise.all([this.readHere(now), this.exec ? this.readThere(now) : null]);
-    const changed = this.stamp() !== before;
+    // against the last read's: a wait that passed its limit since then changes what the list shows, its file the same
+    const stamp = this.stamp(now);
+    const changed = stamp !== this.last;
+    this.last = stamp;
     if (changed) this.changed();
     return changed;
   }
@@ -152,7 +203,7 @@ export class Stalls {
       withDeadline(readBounded(this.syncState(), SYNC_MAX), this.deadlineMs).catch(() => ""),
     ]);
     const s = stallsOf(stalls, now);
-    this.here = s ? { stalls: s, at: now } : null;
+    this.here = s ? { stalls: s, waits: waitsOf(stalls, now), at: now } : null;
     const h = heldOf(sync);
     this.held = h.length ? { list: h, at: now } : null;
   }
@@ -171,7 +222,7 @@ export class Stalls {
       try {
         const r = await withDeadline(call, this.deadlineMs);
         const s = r.code === 0 ? stallsOf(r.stdout, now) : null;
-        if (s) this.there.set(m, { stalls: s, at: now }); else this.there.delete(m);
+        if (s) this.there.set(m, { stalls: s, waits: waitsOf(r.stdout, now), at: now }); else this.there.delete(m);
       } catch {
         // out of reach or slow: its last read stays while it is still fresh, then goes
         this.dropStale(m, now);
@@ -184,12 +235,48 @@ export class Stalls {
     if (was && now - was.at > STALE_MS) this.there.delete(m);
   }
 
-  private stamp() {
-    return JSON.stringify([[...this.there].map(([m, v]) => [m, [...v.stalls]]), this.here && [...this.here.stalls], this.held?.list]);
+  private stamp(now: number) {
+    // each wait as it reads, and whether its kind's limit has passed (LIMITS): crossing one is a change too
+    const waits = (v: Read | null) => v?.waits.map((w) => [w.id, w.since, w.cause, w.what, now >= w.since + LIMITS[w.kind]]);
+    return JSON.stringify([[...this.there].map(([m, v]) => [m, [...v.stalls], waits(v)]), this.here && [...this.here.stalls], waits(this.here), this.held?.list]);
   }
 
-  /** the snapshot with its quiet lines: each stalled Working task's `stall`, and `stalls.held`. Nothing while off.
-   *  It reads no file and waits on nothing: only what the last read() kept, while that is fresh. */
+  /** dmalis/shepherdr#597: the overdue list, oldest first: each wait read (this machine's and each linked one's, while
+   *  fresh) whose kind's limit has passed, named, linked to its task or its space's chat when the page can open it, and
+   *  in its space. One row per task of a task's own waits (stopped, waiting, after, quiet, late), as its row shows one;
+   *  a stall only for a plain Working task, as its row's line */
+  private waitRows(snap: Snapshot, rows: any[], now: number, fresh: (x: Read | null) => Read | null): StallWait[] {
+    const byKey = new Map(rows.map((r) => [`${r.machine ?? ""}|${r.slug}#${r.id}`, r]));
+    const tasks = new Map(snap.tasks.map((t) => [t.id, t]));
+    const places = new Set((snap.places ?? []).map((p) => p.id));
+    const sources: [string | null, RawWait[]][] = [[null, fresh(this.here)?.waits ?? []],
+      ...[...this.there].map(([m, v]): [string, RawWait[]] => [m, fresh(v)?.waits ?? []])];
+    const out: StallWait[] = [];
+    const one = new Set<string>();
+    for (const [m, list] of sources) {
+      for (const w of list) {
+        if (now < w.since + LIMITS[w.kind]) continue;
+        const r = w.task ? byKey.get(`${m ?? ""}|${w.task}`) : null;
+        const t = r ? tasks.get(r.machine ? `${r.machine}:${r.ref}` : r.ref) : undefined;
+        if (TASK_KINDS.has(w.kind)) {
+          if (t && (t.archived || t.status === "done")) continue;
+          if ((w.kind === "quiet" || w.kind === "late") && (!t || t.status !== "work" || t.action || t.stopped || t.accepting)) continue;
+          const k = `${m ?? ""}|${w.task}`;
+          if (one.has(k)) continue;
+          one.add(k);
+        }
+        const sp = w.space ? [m ? `${m}/${w.space}` : w.space, w.space].find((x) => places.has(x)) : undefined;
+        const place = t?.place || sp;
+        const what = (TASK_KINDS.has(w.kind) && t?.name) || w.what || t?.name || "A task";
+        out.push({ id: `${m ?? ""}|${w.id}`, kind: w.kind, what, since: w.since, cause: w.cause, ...(w.observed ? { observed: true as const } : {}),
+          ...(t ? { task: t.id } : {}), ...(place ? { place } : {}) });
+      }
+    }
+    return out.sort((a, b) => a.since - b.since).slice(0, WAITS_SHOWN);
+  }
+
+  /** the snapshot with its quiet lines: each stalled Working task's `stall`, `stalls.held` and `stalls.waits`. Nothing
+   *  while off. It reads no file and waits on nothing: only what the last read() kept, while that is fresh. */
   apply(snap: Snapshot, rows: any[], now = Date.now()): Snapshot {
     if (!this.on()) return snap;
     try {
@@ -214,7 +301,8 @@ export class Stalls {
         const r = h.run && rows.find((x) => !x.machine && x.ref === h.run!.key && x.folder === h.run!.folder);
         return { id: h.id, what: h.what, since: h.since, ...(r && shown.has(r.ref) ? { task: r.ref } : {}) };
       });
-      return { ...snap, ...(any ? { tasks } : {}), ...(held.length ? { stalls: { held } } : {}) };
+      const waits = this.waitRows(snap, rows, now, fresh);
+      return { ...snap, ...(any ? { tasks } : {}), ...(held.length || waits.length ? { stalls: { held, ...(waits.length ? { waits } : {}) } } : {}) };
     } catch {
       return snap;
     }

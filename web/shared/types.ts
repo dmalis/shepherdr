@@ -384,6 +384,29 @@ export interface StallHeld {
   task?: string
 }
 
+/** dmalis/shepherdr#597 (plugin stalls): what waits. A task stopped, on an inferred wait, waiting on a task in another
+ *  project (after), gone quiet or far past its time (quiet, late); a reviewer on its start screen; a message held for
+ *  an agent, or a request from another space held for delivery (ask); a schedule's due run held at its gate */
+export type WaitKind = 'stopped' | 'waiting' | 'after' | 'quiet' | 'late' | 'reviewer' | 'held' | 'ask' | 'schedule'
+
+/** dmalis/shepherdr#597 (plugin stalls): one wait past its kind's limit (service/stalls.ts LIMITS), as Herdr recorded
+ *  it: what waits, since when, and its recorded cause (null: "cause unknown"). Quiet: never counted, never pushed */
+export interface StallWait {
+  /** its source and instance, unique across machines */
+  id: string
+  kind: WaitKind
+  /** what waits: a task's title, a reviewer, a message and who it is for, a schedule */
+  what: string
+  since: number
+  /** no start time on record: `since` is when Shepherdr first saw it */
+  observed?: true
+  cause: string | null
+  /** the task it opens, when this snapshot lists it */
+  task?: string
+  /** the space it belongs to (a task's, or the Assistant a message is for): its chat opens when no task does */
+  place?: string
+}
+
 export interface Task {
   /** dmalis/shepherdr#488 (plugin stalls): went quiet or far past its time; none while the plugin is off */
   stall?: TaskStall
@@ -1598,7 +1621,7 @@ export interface Snapshot {
    *  answer (Needs you). None while the plugin is off. */
   triage?: TriageView
   /** the quiet stall view (plugin stalls, dmalis/shepherdr#488): installs recorded as held. None while it is off */
-  stalls?: { held: StallHeld[] }
+  stalls?: { held: StallHeld[]; waits?: StallWait[] }
 }
 
 /** One of Triage's yes cards: a draft it holds until you say (another machine's or space's words, or a privacy
