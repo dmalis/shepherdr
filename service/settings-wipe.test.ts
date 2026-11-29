@@ -1,15 +1,16 @@
-// The settings wipe of 2026-11-29 (dmalis/shepherdr, "Settings wipe: find, prevent"), on throwaway files only: a
-// machine that serves from another one had its own settings file come back as {"version": 1} (19 bytes), and its
-// settings sync (service/sync.ts) took that for the person removing every setting, so it wrote the host's file as
-// {"version": 1, "machines": {}, "spaces": {}} (53 bytes). These pin the guards that make it impossible.
+// The settings wipes of 2026-11-29 (dmalis/shepherdr#516), on throwaway files only: a throwaway service's settings
+// sync (service/sync.ts) read its own empty copy as the person removing every setting and wrote the real file as
+// {"version": 1, "machines": {}, "spaces": {}} (53 bytes), and the laptop's sync emptied its copy from that
+// ({"version": 1}, 19 bytes); later a change written from a refused read dropped the file's whole `repos`. These pin
+// the guards that make each impossible.
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DATA, writableSettings } from "./paths.ts";
 import { Sync } from "./sync.ts";
 import { writeSettings, PUSH } from "./settings.ts";
-import { BACKUPS, emptied, SettingsEmptied } from "./settings-safe.ts";
+import { BACKUPS, wiped, SettingsEmptied, BACKUP_SH, writeSettingsFile } from "./settings-safe.ts";
 
 const FULL = {
   version: 1,
@@ -18,6 +19,8 @@ const FULL = {
   spaces: { sp1: { tasks: { setup: "bun install" } } },
   repos: { "local:/srv/shop": { triage: { on: true } } },
 };
+// the file of 13:30: two repos, Everywhere set
+const TWO = { version: 1, everywhere: { tasks: { merge: "auto" } }, repos: { "/srv/shop": { tasks: { proof: true } }, "/srv/blog": { triage: { on: true, level: 2 } } } };
 const BASE = join(DATA, "host-base.json");
 let dir = "", file = "", was: string | undefined;
 
@@ -152,19 +155,78 @@ test("an ordinary change still syncs both ways", async () => {
   expect(JSON.parse(sent[0]).everywhere.tasks.merge).toBe("ask");
 });
 
-test("emptied(): every Everywhere key lost, or everything lost, counts; a real change doesn't", () => {
-  expect(emptied(FULL, { version: 1 })).toBe(true);
-  expect(emptied(FULL, { version: 1, machines: {}, spaces: {} })).toBe(true);
-  expect(emptied(FULL, { ...FULL, everywhere: {} })).toBe(true);
-  expect(emptied(FULL, { spaces: FULL.spaces })).toBe(true);
-  expect(emptied({ spaces: { a: { x: 1, y: 2 } } }, { version: 1 })).toBe(true);
-  // one row back to its default, the last one set: a change, not a wipe
-  expect(emptied({ everywhere: { tasks: { merge: "ask" } } }, { everywhere: {} })).toBe(false);
-  expect(emptied({ everywhere: { tasks: { merge: "ask" }, agents: { x: 1 } } }, { everywhere: { agents: { x: 1 } } })).toBe(false);
-  expect(emptied(FULL, { ...FULL, everywhere: { tasks: { merge: "ask" } } })).toBe(false);
-  expect(emptied({}, { version: 1 })).toBe(false);          // nothing to lose
-  expect(emptied({ version: 1 }, { version: 1 })).toBe(false);
-  expect(emptied(null, {})).toBe(false);
+test("wiped(): more than one entry lost whole, or emptied with more than one row; one row back to its default isn't", () => {
+  expect(wiped(FULL, { version: 1 })).toBe(true);
+  expect(wiped(FULL, { version: 1, machines: {}, spaces: {} })).toBe(true);
+  expect(wiped(FULL, { ...FULL, everywhere: {} })).toBe(true);           // Everywhere's two sections
+  expect(wiped(FULL, { spaces: FULL.spaces })).toBe(true);
+  expect(wiped({ spaces: { a: { x: 1, y: 2 } } }, { version: 1 })).toBe(true);
+  // 13:30: only `repos` gone (both its repos), Everywhere kept
+  const { repos: _r, ...noRepos } = TWO;
+  expect(wiped(TWO, noRepos)).toBe(true);
+  expect(wiped(TWO, { ...TWO, repos: { "/srv/shop": TWO.repos["/srv/shop"] } })).toBe(false);   // one repo's last row
+  // one row back to its default, the last one set: a change, not a wipe; an agent pick is one row
+  expect(wiped({ everywhere: { tasks: { merge: "ask" } } }, { everywhere: {} })).toBe(false);
+  expect(wiped({ everywhere: { worker: { agent: "codex", model: "x", effort: "high", compact: 0 } } }, { version: 1 })).toBe(false);
+  expect(wiped({ everywhere: { tasks: { merge: "ask" }, agents: { x: 1 } } }, { everywhere: { agents: { x: 1 } } })).toBe(false);
+  expect(wiped(FULL, { ...FULL, everywhere: { tasks: { merge: "ask" } } })).toBe(false);
+  expect(wiped({}, { version: 1 })).toBe(false);          // nothing to lose
+  expect(wiped({ version: 1 }, { version: 1 })).toBe(false);
+  expect(wiped(null, {})).toBe(false);
+});
+
+test("13:30's partial wipe: a write that drops `repos` (two repos) is refused, the file kept as it was", () => {
+  writeFileSync(file, JSON.stringify(TWO, null, 2) + "\n");
+  const { repos: _r, ...noRepos } = TWO;
+  expect(() => writeSettings(structuredClone({ ...noRepos, everywhere: { tasks: { merge: "ask" } } }))).toThrow("/srv/shop, repos//srv/blog");
+  expect(JSON.parse(readFileSync(file, "utf8"))).toEqual(TWO);
+  // one repo's last row back to its default still writes, the repo going with it
+  writeSettings(structuredClone({ ...TWO, repos: { "/srv/blog": TWO.repos["/srv/blog"] } }));
+  expect(Object.keys(JSON.parse(readFileSync(file, "utf8")).repos)).toEqual(["/srv/blog"]);
+});
+
+test("a write over a file that can't be read now is refused, whatever it holds", () => {
+  const broken = '{"version": 1, "repos": {"/srv/shop": {';
+  writeFileSync(file, broken);
+  expect(() => writeSettingsFile(file, { ...FULL })).toThrow("can't be read now");
+  expect(readFileSync(file, "utf8")).toBe(broken);
+  writeSettingsFile(file, { ...FULL }, { reset: true });   // the person's own reset may
+  expect(JSON.parse(readFileSync(file, "utf8"))).toEqual(FULL);
+});
+
+test("the window's one change: the last setting, an agent pick, back to its default still writes", async () => {
+  const { setConfig } = await import("./next.ts");
+  writeFileSync(file, JSON.stringify({ version: 1, everywhere: { worker: { agent: "codex", model: "gpt-x", effort: "high" } } }));
+  setConfig("all", "agents.Tasks", null);
+  expect(JSON.parse(readFileSync(file, "utf8")).everywhere?.worker).toBeUndefined();
+});
+
+test("the first round with no base takes no removals: the host's Everywhere stays beside this machine's space", async () => {
+  const host = { version: 1, everywhere: { tasks: { merge: "auto", proof: true } } };
+  writeFileSync(file, JSON.stringify({ version: 1, spaces: { sp1: { coordinator: { agent: "claude" } } } }));
+  const { s, sent } = sync(JSON.stringify(host), undefined);
+  await s.round();
+  expect(s.last.error).toBeNull();
+  const here = JSON.parse(readFileSync(file, "utf8"));
+  expect(here.everywhere).toEqual(host.everywhere);
+  expect(here.spaces.sp1).toBeDefined();
+  expect(JSON.parse(sent[0]).everywhere).toEqual(host.everywhere);
+});
+
+test("the person's removal of the last setting reaches the host, and the next round keeps it removed", async () => {
+  const one = { everywhere: { tasks: { merge: "auto" } } };
+  writeFileSync(file, JSON.stringify({ version: 1 }));
+  const { s, sent } = sync(JSON.stringify({ version: 1, ...one }), one);
+  await s.round();
+  expect(s.last.error).toBeNull();
+  expect(sent.length).toBe(1);
+  expect(JSON.parse(sent[0]).everywhere ?? {}).toEqual({});
+  // the next round, the host now as it was sent: nothing comes back
+  const next = sync(sent[0], JSON.parse(readFileSync(BASE, "utf8")).settings);
+  await next.s.round();
+  expect(next.s.last.error).toBeNull();
+  expect(JSON.parse(readFileSync(file, "utf8")).everywhere).toBeUndefined();
+  expect(next.sent).toEqual([]);
 });
 
 test("writeSettings refuses to empty the file, and keeps the last five as .1 to .5", () => {
@@ -182,20 +244,22 @@ test("writeSettings refuses to empty the file, and keeps the last five as .1 to 
   expect(JSON.parse(readFileSync(`${file}.1`, "utf8")).everywhere.n).toBe(7);
 });
 
-test("a throwaway service (its own data folder or session) is refused the real settings file", () => {
+test("a throwaway service (its own data folder or task store) is refused the real settings file", () => {
   const real = join(process.env.HOME!, ".config", "shepherdr", "settings.json");
   const env = { ...process.env };
   try {
     // not under bun test: what a Python test's `bun service/main.ts` is
     delete process.env.SHEPHERDR_TEST;
     process.env.NODE_ENV = "production";
-    for (const set of [{ SHEPHERDR_DATA: dir }, { SHEPHERDR_SESSION: "throwaway1" }, { HERDR_TASK_THROWAWAY: "1" }, { HERDR_TASK_STORE: dir }]) {
+    for (const set of [{ SHEPHERDR_DATA: dir }, { HERDR_TASK_THROWAWAY: "1" }, { HERDR_TASK_STORE: dir }]) {
       for (const k of ["SHEPHERDR_DATA", "SHEPHERDR_SESSION", "HERDR_TASK_THROWAWAY", "HERDR_TASK_STORE"]) delete process.env[k];
       Object.assign(process.env, set);
       expect(() => writableSettings(real)).toThrow("may not write the real settings file");
     }
-    // the live service itself (none of those): its own file
+    // the live service itself (none of those): its own file, a session of its own name too (the installer keeps one)
     for (const k of ["SHEPHERDR_DATA", "SHEPHERDR_SESSION", "HERDR_TASK_THROWAWAY", "HERDR_TASK_STORE"]) delete process.env[k];
+    expect(writableSettings(real)).toBe(real);
+    process.env.SHEPHERDR_SESSION = "work";
     expect(writableSettings(real)).toBe(real);
   } finally {
     for (const k of Object.keys(process.env)) if (!(k in env)) delete process.env[k];
@@ -226,6 +290,33 @@ test("the trigger: a throwaway service (the 'F1: idle CPU' task's env) never pus
     Object.assign(process.env, env);
   }
   expect(mayPush({ version: 1, everywhere: {} })).toBe(false);   // and never an emptied one
+});
+
+test("each machine's copy is checked: one that holds nothing there is never sent", async () => {
+  const { mayPush, pushBody } = await import("./settings.ts");
+  const only = { version: 1, repos: { "local:/srv/shop": { triage: { on: true } } } };
+  const env = { ...process.env };
+  try {
+    for (const k of ["SHEPHERDR_SESSION", "SHEPHERDR_DATA", "HERDR_TASK_STORE", "HERDR_TASK_THROWAWAY"]) delete process.env[k];
+    expect(mayPush(only)).toBe(true);
+    expect(mayPush(JSON.parse(pushBody(only, "laptop")))).toBe(false);
+    expect(mayPush(JSON.parse(pushBody(only, "local")))).toBe(true);
+  } finally {
+    for (const k of Object.keys(process.env)) if (!(k in env)) delete process.env[k];
+    Object.assign(process.env, env);
+  }
+});
+
+test("a backup that fails there writes nothing (busybox and bash alike)", () => {
+  const f = join(dir, "there.json");
+  writeFileSync(f, JSON.stringify(FULL));
+  mkdirSync(`${f}.${BACKUPS}`);                       // .5 a folder with a file in it: rm -f can't remove it
+  writeFileSync(join(`${f}.${BACKUPS}`, "x"), "x");
+  for (const shell of [["sh"], ["bash", "--posix"], ...(Bun.which("busybox") ? [["busybox", "sh"]] : [])]) {
+    const r = Bun.spawnSync([...shell, "-c", `f="${f}"; ${BACKUP_SH}printf '%s' "$1" > "$f.tmp" && mv "$f.tmp" "$f"`, "sh", "{}"]);
+    expect(r.exitCode).toBe(4);
+    expect(JSON.parse(readFileSync(f, "utf8"))).toEqual(FULL);
+  }
 });
 
 test("the push's shell keeps the copy there as .1 to .5", () => {

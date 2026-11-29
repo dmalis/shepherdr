@@ -453,8 +453,8 @@ def move_repo_settings(r, a, root):
     # the settings file's safe write (herdr_task/settings_safe.py): never emptied, the one before kept as .1 to .5
     layout_mod()
     from herdr_task import settings_safe
-    if settings_safe.emptied(d, moved):
-        r.notes.append("the spaces' task settings weren't moved to their repos: that would have emptied the settings")
+    if settings_safe.wiped(d, moved):
+        r.notes.append("the spaces' task settings weren't moved to their repos: that would have dropped settings from the file")
         return
     try:
         if record:

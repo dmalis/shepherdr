@@ -9,7 +9,7 @@ import { join, dirname, resolve } from "node:path";
 import type { Hub } from "./hub.ts";
 import type { Host } from "./host.ts";
 import { DATA, HOME, settingsFile, throwaway, underTest, where, writableSettings } from "./paths.ts";
-import { BACKUP_SH, emptied, pushRefused, writeSettingsFile } from "./settings-safe.ts";
+import { BACKUP_SH, holds, wiped, writeSettingsFile } from "./settings-safe.ts";
 import * as HC from "../core/host.js";
 import { SH, TEMPLATES_SH } from "../core/paths.js";
 
@@ -90,24 +90,26 @@ export class Sync {
       if (mine !== undefined && theirsRaw !== undefined) {
         let theirs = relocateSettings(theirsRaw, this.host.fromHost());
         let here = own(mine ?? {});
-        // the first round after a move: the host's own copy wins where both say something; a pushed copy there (no move
-        // yet) is no truth, so this machine's goes in
-        const was = base.settings ?? ("pushed_from" in theirsRaw ? {} : theirs);
-        // a side whose file is gone or emptied since the last round is no one's change (2026-11-29: a file here read
+        // the first round after a move (no base yet): both sides' settings, the host's where both say something. Nothing
+        // is removed then: what one side lacks is no one's removal (2026-11-29, #516: a throwaway's empty copy, read
+        // against the host's as its base, removed every setting there)
+        const was = base.settings ?? {};
+        // a side whose file is gone or wiped since the last round is no one's change (#516: a file here read
         // {"version": 1}, and its "removals" emptied the host and so every machine): it gets the other side's copy back.
-        // The person never empties the file by a setting; a reset is its own action (settings.ts writeSettings).
-        if (mine === null || emptied(was, here)) here = own(was);
-        if (text === null || emptied(was, theirs)) theirs = was;
+        // One change in Settings never wipes (settings-safe.ts); a reset is the person's own action.
+        if (mine === null || wiped(was, here)) here = own(was);
+        if (text === null || wiped(was, theirs)) theirs = was;
         const merged = merge3(was, here, theirs);
         const now = own(mine ?? {});
-        if (emptied(now, merged)) throw new Error("Not synced: that would have emptied this machine's settings file.");
+        if (wiped(now, merged)) throw new Error("Not synced: that would have wiped this machine's settings file.");
         if (!same(merged, now)) writeSettingsFile(writableSettings(), { ...merged, version: 1 }, { tmp: "host-tmp", mode: 0o600 });
         const out = relocateSettings(merged, this.host.toHost());
-        if (!same(out, own(theirsRaw)) || "pushed_from" in theirsRaw) {
-          if (emptied(own(theirsRaw), out)) throw new Error(`Not synced: that would have emptied ${on}'s settings file.`);
-          // a copy that holds no setting is never sent (nothing set on either side yet: nothing to send)
-          if (!pushRefused(out)) await this.write(on, REL, JSON.stringify({ ...out, version: 1 }, null, 2) + "\n");
+        // nothing set on either side yet: nothing to send. The person's removal of the last setting there still goes
+        if ((!same(out, own(theirsRaw)) || "pushed_from" in theirsRaw) && (holds(out) || holds(own(theirsRaw)))) {
+          if (wiped(own(theirsRaw), out)) throw new Error(`Not synced: that would have wiped ${on}'s settings file.`);
+          await this.write(on, REL, JSON.stringify({ ...out, version: 1 }, null, 2) + "\n");
         }
+        // only once both sides have it (a write that failed threw): the next round merges from here
         base.settings = merged;
       }
       // the role instructions, each file whole. A throwaway service with the real HOME would read and write the person's

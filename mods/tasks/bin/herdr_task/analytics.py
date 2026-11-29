@@ -13,6 +13,7 @@ fold into one small `rollup-YYYY-MM.json` per month (counts and summed timings),
 go. A day's file stops growing at DAY_MAX. Off (Settings › Personal analytics) records nothing at all.
 """
 import json
+import sys
 import os
 import re
 import shutil
@@ -462,22 +463,21 @@ def cmd_analytics(args):
     what = args.what or "show"
     here = "this machine"
     if what in ("on", "off"):
+        # the settings file's safe write (settings_safe, #516): read strictly, so a file that can't be read now refuses
+        # the switch instead of a write of {} and one key over everything else; the one before kept as .1 to .5
+        from . import settings_safe
         p = settings_file()
         try:
-            with open(p) as f:
-                s = json.load(f)
-        except (OSError, ValueError):
-            s = {}
-        e = s.setdefault("everywhere", {})
-        if what == "off":
-            e["analytics_off"] = True
-        else:
-            e.pop("analytics_off", None)
-        os.makedirs(os.path.dirname(p), exist_ok=True)
-        tmp = f"{p}.{os.getpid()}.tmp"
-        with open(tmp, "w") as f:
-            json.dump(s, f, indent=2)
-        os.replace(tmp, p)
+            s = settings_safe.read_strict(p)
+            e = s.setdefault("everywhere", {})
+            if what == "off":
+                e["analytics_off"] = True
+            else:
+                e.pop("analytics_off", None)
+            settings_safe.write(p, s, tmp=f"{os.getpid()}.tmp")
+        except settings_safe.SettingsEmptied as err:
+            print(f"Personal analytics wasn't changed: {err}.", file=sys.stderr)
+            return 1
         if what == "on":
             record("analytics.on")
         out = {"on": what == "on"}

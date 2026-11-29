@@ -53,12 +53,12 @@ const realSettings = () => where().settings;
 export const settingsFile = () => process.env.HERDR_TASK_SETTINGS || realSettings();
 /** Running under bun test (test/preload.ts sets SHEPHERDR_TEST; bun sets NODE_ENV=test). */
 export const underTest = () => !!process.env.SHEPHERDR_TEST || process.env.NODE_ENV === "test";
-/** A throwaway Shepherdr, not the person's: a test's service (its own data folder, task store or herdr-core session;
- *  test/harness.py, AGENTS.md "A throwaway real service"), which bun test's guard alone never saw: a Python test's
- *  `bun service/main.ts` runs without it. */
+/** A throwaway Shepherdr, not the person's: a test's service (its own data folder or task store, or
+ *  HERDR_TASK_THROWAWAY; test/harness.py, AGENTS.md "A throwaway real service"), which bun test's guard alone never
+ *  saw: a Python test's `bun service/main.ts` runs without it. Never by its session: an installed service keeps a
+ *  session of its own name (bin/shepherdr service_env). */
 export const throwaway = (env: Record<string, string | undefined> = process.env) =>
-  !!env.SHEPHERDR_DATA || !!env.HERDR_TASK_STORE || env.HERDR_TASK_THROWAWAY === "1"
-  || (env.SHEPHERDR_SESSION !== undefined && !["", "shepherdr", "default"].includes(env.SHEPHERDR_SESSION));
+  !!env.SHEPHERDR_DATA || !!env.HERDR_TASK_STORE || env.HERDR_TASK_THROWAWAY === "1";
 /** The person's own settings files, by every name they have had: this home's, and the account's home's when HOME was
  *  moved (a test's throwaway HOME). */
 function realSettingsFiles(): string[] {

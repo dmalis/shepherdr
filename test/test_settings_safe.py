@@ -1,5 +1,5 @@
 """The settings file's safe write from herdr-task (herdr_task/settings_safe.py; dmalis/shepherdr, "Settings wipe: find,
-prevent"): never emptied, read strictly for a change, the last five kept as .1 to .5, and a throwaway herdr-task is
+prevent", #516): never wiped, read strictly for a change, the last five kept as .1 to .5, and a throwaway herdr-task is
 refused the real file. The service's twin: service/settings-wipe.test.ts."""
 import home_guard  # noqa: F401  (first: a throwaway HOME, the agent's own terminal dropped)
 
@@ -14,12 +14,15 @@ from unittest import mock
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "mods", "tasks", "bin"))
 
-from herdr_task import base, settings, settings_safe as S, triage  # noqa: E402
+from herdr_task import analytics, base, settings, settings_safe as S, triage  # noqa: E402
 
 FULL = {"version": 1,
         "everywhere": {"tasks": {"review_rounds": 1, "merge": "auto"}, "agents": {"feedback_repo": "fork/shop"}},
         "spaces": {"sp1": {"tasks": {"setup": "bun install"}}},
         "repos": {"/srv/shop": {"triage": {"on": True}}}}
+# the file of 13:30: two repos, Everywhere set
+TWO = {"version": 1, "everywhere": {"tasks": {"merge": "auto"}},
+       "repos": {"/srv/shop": {"tasks": {"proof": True}}, "/srv/blog": {"triage": {"on": True, "level": 2}}}}
 
 
 class SafeWrite(unittest.TestCase):
@@ -42,14 +45,50 @@ class SafeWrite(unittest.TestCase):
         with open(path or self.path) as f:
             return json.load(f)
 
-    def test_emptied(self):
-        self.assertTrue(S.emptied(FULL, {"version": 1}))
-        self.assertTrue(S.emptied(FULL, {"version": 1, "machines": {}, "spaces": {}}))
-        self.assertTrue(S.emptied(FULL, {**FULL, "everywhere": {}}))
-        self.assertFalse(S.emptied(FULL, {**FULL, "everywhere": {"tasks": {"merge": "ask"}}}))
-        self.assertFalse(S.emptied({}, {"version": 1}))
-        # the one last setting back to its default: a change, not a wipe
-        self.assertFalse(S.emptied({"everywhere": {"tasks": {"merge": "ask"}}}, {"everywhere": {}}))
+    def test_wiped(self):
+        self.assertTrue(S.wiped(FULL, {"version": 1}))
+        self.assertTrue(S.wiped(FULL, {"version": 1, "machines": {}, "spaces": {}}))
+        self.assertTrue(S.wiped(FULL, {**FULL, "everywhere": {}}))
+        self.assertFalse(S.wiped(FULL, {**FULL, "everywhere": {"tasks": {"merge": "ask"}}}))
+        self.assertFalse(S.wiped({}, {"version": 1}))
+        # 13:30: only `repos` gone (both its repos), Everywhere kept
+        self.assertTrue(S.wiped(TWO, {k: v for k, v in TWO.items() if k != "repos"}))
+        self.assertFalse(S.wiped(TWO, {**TWO, "repos": {"/srv/blog": TWO["repos"]["/srv/blog"]}}))
+        # the one last setting back to its default, an agent pick too: a change, not a wipe
+        self.assertFalse(S.wiped({"everywhere": {"tasks": {"merge": "ask"}}}, {"everywhere": {}}))
+        self.assertFalse(S.wiped({"everywhere": {"worker": {"agent": "codex", "model": "x", "effort": "high"}}}, {"version": 1}))
+
+    def test_the_1330_partial_wipe_is_refused(self):
+        self.put(TWO)
+        with self.assertRaises(S.SettingsEmptied) as e:
+            S.write(self.path, {"version": 1, "everywhere": {"tasks": {"merge": "ask"}}})
+        self.assertIn("repos//srv/blog", str(e.exception))
+        self.assertEqual(self.got(), TWO)
+
+    def test_a_write_over_a_file_that_cant_be_read_is_refused(self):
+        broken = '{"version": 1, "repos": {"/srv/shop": {'
+        with open(self.path, "w") as f:
+            f.write(broken)
+        with self.assertRaises(S.SettingsEmptied):
+            S.write(self.path, dict(FULL))
+        with open(self.path) as f:
+            self.assertEqual(f.read(), broken)
+
+    def test_the_analytics_switch_never_writes_over_a_file_it_cant_read(self):
+        """It read an unreadable file as {} and wrote {"everywhere": {"analytics_off": true}} over every setting."""
+        broken = '{"version": 1, "repos": {"/srv/shop": {'
+        with open(self.path, "w") as f:
+            f.write(broken)
+        args = mock.Mock(period=None, days=None, what="off", json=False)
+        with mock.patch.object(analytics, "settings_file", lambda: self.path):
+            self.assertEqual(analytics.cmd_analytics(args), 1)
+            with open(self.path) as f:
+                self.assertEqual(f.read(), broken)
+            self.put(FULL)
+            self.assertEqual(analytics.cmd_analytics(args), 0)
+        self.assertTrue(self.got()["everywhere"]["analytics_off"])
+        self.assertEqual(self.got()["repos"], FULL["repos"])
+        self.assertEqual(self.got(f"{self.path}.1"), FULL)
 
     def test_an_emptied_file_is_refused_and_the_last_five_kept(self):
         self.put(FULL)
@@ -79,7 +118,7 @@ class SafeWrite(unittest.TestCase):
             S.read_strict(self.path)
 
     def test_triage_never_writes_over_a_file_it_cant_read(self):
-        """The old write_key read an unreadable file as {} and wrote {"version": 1} (19 bytes) over every setting."""
+        """The old write_key read an unreadable file as {} and wrote {"repos": {}, "version": 1} over every setting."""
         broken = '{"version": 1, "everywhere": {"tasks": {"merge": "auto"'
         with open(self.path, "w") as f:
             f.write(broken)
@@ -98,13 +137,14 @@ class SafeWrite(unittest.TestCase):
     def test_a_throwaway_herdr_task_is_refused_the_real_file(self):
         # the real file stands in as this temp one, so a broken guard can never write the person's
         with mock.patch.object(S, "real_files", lambda: {os.path.realpath(self.path)}):
-            for k, v in (("HERDR_TASK_STORE", self.dir), ("HERDR_TASK_THROWAWAY", "1"), ("SHEPHERDR_SESSION", "th1"),
-                         ("SHEPHERDR_DATA", self.dir)):
+            for k, v in (("HERDR_TASK_STORE", self.dir), ("HERDR_TASK_THROWAWAY", "1"), ("SHEPHERDR_DATA", self.dir)):
                 with mock.patch.dict(os.environ, {k: v}):
                     with self.assertRaises(S.SettingsEmptied):
                         S.write(self.path, dict(FULL))
             self.assertFalse(os.path.exists(self.path))
-            S.write(self.path, dict(FULL))   # the person's own herdr-task
+            # the person's own herdr-task, a session of its own name too (the installer keeps one)
+            with mock.patch.dict(os.environ, {"SHEPHERDR_SESSION": "work"}):
+                S.write(self.path, dict(FULL))
             self.assertEqual(self.got()["everywhere"], FULL["everywhere"])
 
     def test_the_real_files_are_the_accounts_own(self):

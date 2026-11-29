@@ -397,7 +397,12 @@ setInterval(() => void readDefaults(), 10 * 60_000);
 // a change made here goes to the other machines' herdr-task (one push at a time)
 let pushing: Promise<unknown> = Promise.resolve();
 // never an emptied file, and never from a throwaway service (a test's: its machines may be the person's; settings-safe.ts)
-onWritten((file) => { if (!mayPush(file)) return; pushing = pushing.then(() => Promise.all(model.machineNames().map((m) => exec(hub, ["sh", "-c", PUSH, "sh", pushBody(file, m)], m).catch(() => null)))); });
+onWritten((file) => {
+  if (!mayPush(file)) return;
+  // each machine's own copy checked too: one that would hold no setting there is never sent (#516)
+  const sends = model.machineNames().map((m) => [m, pushBody(file, m)] as const).filter(([, body]) => mayPush(JSON.parse(body)));
+  pushing = pushing.then(() => Promise.all(sends.map(([m, body]) => exec(hub, ["sh", "-c", PUSH, "sh", body], m).catch(() => null))));
+});
 settings.on(() => { model.rebuild(); void tailnet(); });
 settings.start();
 const artifacts = new Artifacts();

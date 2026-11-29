@@ -3,10 +3,12 @@ twin is service/settings-safe.ts, which says the same rules).
 
 - A file read for a change is read strictly: none is {}, an unreadable one refuses (read_settings' {} for "can't
   read it" once wrote a whole file with everything else gone).
-- Never an emptied file: one that lost every Everywhere key, or every setting, unless the person's own action asked
-  for a reset.
+- Never a wiped file (wiped()): one that lost more than one entry (a repo's, a space's, a machine's or an Everywhere
+  section: a whole top-level section with them), or one emptied that held more than one row, unless the person's own
+  action asked for a reset; never over a file that can't be read now.
 - The file before is kept, the last five as settings.json.1 (newest) to .5.
-- A throwaway herdr-task (a test's: its own task store, session or HERDR_TASK_THROWAWAY) is refused the real file."""
+- A throwaway herdr-task (a test's: its own task store or data folder, or HERDR_TASK_THROWAWAY) is refused the real
+  file."""
 import json
 import os
 import pwd
@@ -14,7 +16,6 @@ import shutil
 
 BACKUPS = 5
 MARKS = {"version", "pushed_from", "here"}
-LIVE_SESSIONS = ("", "shepherdr", "default")
 
 
 class SettingsEmptied(Exception):
@@ -34,35 +35,44 @@ def holds(d):
     return isinstance(d, dict) and any(k not in MARKS and _filled(v) for k, v in d.items())
 
 
-def _everywhere(d):
-    e = d.get("everywhere") if isinstance(d, dict) else None
-    return len(e) if isinstance(e, dict) else 0
+def entries(d):
+    """The file's entries that hold something, "<section>/<key>": each repo, space, machine and Everywhere section."""
+    if not isinstance(d, dict):
+        return []
+    out = []
+    for k, v in d.items():
+        if k in MARKS or not _filled(v):
+            continue
+        out += [f"{k}/{i}" for i, x in v.items() if _filled(x)] if isinstance(v, dict) else [k]
+    return out
 
 
-def _leaves(v):
+def _rows(v):
+    """A Settings row: an agent pick ({agent, model, ...}) is one, else each value."""
     if isinstance(v, dict):
-        return sum(_leaves(x) for x in v.values())
+        return (1 if _filled(v) else 0) if "agent" in v else sum(_rows(x) for x in v.values())
     return 1 if _filled(v) else 0
 
 
-def _settings(d):
-    return sum(_leaves(v) for k, v in d.items() if k not in MARKS) if isinstance(d, dict) else 0
+def lost(before, after):
+    """The entries `before` held that `after` lost whole."""
+    now = set(entries(after))
+    return [e for e in entries(before) if e not in now]
 
 
-def emptied(before, after):
-    """`after` is `before` emptied: every setting gone when there were several, or every Everywhere section gone when
-    there were several. One change changes one setting, so it never does either: taking the one last setting back to
+def wiped(before, after):
+    """`after` is `before` wiped: more than one entry lost whole (two repos, a section of several), or emptied when it
+    held more than one row. One change changes one row, so it never does either: putting an entry's last row back to
     its default still writes."""
     if not holds(before):
         return False
-    return (not holds(after) and _settings(before) > 1) or (_everywhere(before) > 1 and _everywhere(after) == 0)
+    return len(lost(before, after)) > 1 or (not holds(after) and sum(_rows(v) for k, v in before.items() if k not in MARKS) > 1)
 
 
 def throwaway(env=None):
+    """A test's herdr-task, never by its session: an installed service keeps a session of its own name."""
     env = os.environ if env is None else env
-    session = env.get("SHEPHERDR_SESSION")
-    return bool(env.get("SHEPHERDR_DATA") or env.get("HERDR_TASK_STORE") or env.get("HERDR_TASK_THROWAWAY") == "1"
-                or (session is not None and session not in LIVE_SESSIONS))
+    return bool(env.get("SHEPHERDR_DATA") or env.get("HERDR_TASK_STORE") or env.get("HERDR_TASK_THROWAWAY") == "1")
 
 
 def real_files():
@@ -117,17 +127,20 @@ def back_up(path):
 
 def write(path, d, reset=False, tmp="triage-tmp"):
     """Writes the settings file whole and atomically, as the service does, the one before kept as .1. Refuses the real
-    file from a throwaway herdr-task, and an emptied file unless `reset` (the person's own action)."""
+    file from a throwaway herdr-task, a write over a file that can't be read now, and a wiped file, unless `reset` (the
+    person's own action)."""
     if throwaway() and os.path.realpath(path) in real_files():
         raise SettingsEmptied("a throwaway herdr-task may not write the real settings file")
-    before = None
-    try:
-        with open(path) as f:
-            before = json.load(f)
-    except (OSError, ValueError):
-        pass
-    if not reset and emptied(before, d):
-        raise SettingsEmptied("that would empty the settings file; a reset is the person's own action")
+    if not reset and os.path.exists(path):
+        try:
+            with open(path) as f:
+                before = json.load(f)
+        except (OSError, ValueError):
+            raise SettingsEmptied("the settings file can't be read now; nothing was changed") from None
+        if wiped(before, d):
+            gone = lost(before, d)
+            raise SettingsEmptied(f"that would drop {', '.join(gone) if gone else 'every setting'} from the settings file; "
+                                  "a reset is the person's own action")
     d["version"] = 1
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     back_up(path)
