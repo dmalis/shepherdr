@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { configOf, repoOwn, reposOf, setConfig, spaceRepo } from "./next.ts";
-import { spaceApplies } from "./applies.ts";
+import { spaceApplies, taskFacts } from "./applies.ts";
 import { REPO_SECTIONS } from "./settings.ts";
 import { relocateSettings } from "../core/host.js";
 
@@ -116,7 +116,8 @@ test("#602: an older setting's start command shows as its CLI, model and effort 
     const c = cfg();
     const shop = rowsOf(c, "/home/u/dev/shop");
     expect([shop.agent.value, shop.agent.from, shop.agent.note]).toEqual(["Codex · gpt-5 · high", "everywhere", "From an older setting’s start command"]);
-    expect(shop.agent.pick).toEqual({ agent: "codex", model: "gpt-5", effort: "high" });
+    expect(shop.agent.pick).toEqual({});
+    expect(shop.agent.cmd).toEqual({ agent: "codex", model: "gpt-5", effort: "high" });
     expect(JSON.stringify(c)).not.toContain("tok123");
     expect(JSON.stringify(c)).not.toContain("/opt/bin");
     // Final check set to On where reviewer records are off: it never runs, said beside the choice
@@ -148,4 +149,20 @@ test("#602: an older file's two spaces on one folder: a task gets its own space'
   // the folder's own rows already are the first space's; a "repos" entry wins over every space
   expect(spaceApplies(f, "/r/old", "/r/old", null, "spa", first, REPO_SECTIONS)).toBeUndefined();
   expect(spaceApplies({ ...f, repos: { "/r/old": {} } }, "/r/old", "/r/old", null, "spb", first, REPO_SECTIONS)).toBeUndefined();
+  // another machine's spaces, keyed "<machine>/<id>" here: its task's own space by that id; one whose space isn't on the
+  // folder gets the first one there that is, in the file's order (repo_own), never a space of this machine's
+  const remote = { version: 1, spaces: { spa: { folder: "/r", tasks: { merge: "checks" } }, "vm/spa": { folder: "/r", tasks: { merge: "auto" } }, "vm/spb": { folder: "/r", tasks: { merge: "ask" } }, "vm/spc": { folder: "/x" } } };
+  expect(merge(spaceApplies(remote, "vm:/r", "/r", "vm", "vm/spb", {}, REPO_SECTIONS))).toMatchObject({ value: "When I mark it as done" });
+  expect(merge(spaceApplies(remote, "vm:/r", "/r", "vm", "vm/spc", {}, REPO_SECTIONS))).toMatchObject({ value: "Right away" });
+  expect(merge(spaceApplies(remote, "/r", "/r", null, "spb", {}, REPO_SECTIONS))).toMatchObject({ value: "When all checks pass" });
+});
+
+test("#602: the facts a task's record gives for its merge, its own speed, and a moved base", () => {
+  const ready = taskFacts({ state: "ready", pr: { number: 3, needs_approval: true }, speed: "fast", base: "main", base_was: { base: "feat", at: 1 } });
+  expect(ready).toMatchObject({ handedIn: true, needsApproval: true, ownAgent: { speedOrPerm: true }, baseMoved: true });
+  expect(taskFacts({ state: "ready", auto_merge: "checks", pr: {} }).handedIn).toBeUndefined();
+  // taken back from Ready: why, while it works again; never once it said ready again
+  const back = { back: { at: 1, why: "its pull request doesn't name its issue on GitHub yet" } };
+  expect(taskFacts({ state: "running", ...back }).backWhy).toBe("its pull request doesn't name its issue on GitHub yet");
+  expect(taskFacts({ state: "ready", ...back }).backWhy).toBeUndefined();
 });

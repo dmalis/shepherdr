@@ -91,18 +91,73 @@ test('Merge: its choice kept from ready beside what holds it; the chosen value b
   expect(mergeHold({ repo: '/r', holds: { proof: true } }, { status: 'done' })).toBeUndefined()
 })
 
-test('Ask me after: an open wait keeps its own time; handed up, answered, or asking nothing', () => {
+test('Ask me after: an open wait keeps its own time; whose it is, as Needs you projects it', () => {
   const project = repoApplies(layers({ tasks: { ask_after: 15 } }))
   const first = new Date(2026, 10, 30, 9, 0).getTime(), deadline = first + 5 * 60_000
   const wait = { id: 'w', gen: 1, kind: 'reply' as const, first, deadline }
-  const open = byId(taskApplies(project, { repo: '/r' }, { ...t0, wait }, first + 60_000)).ask_after
+  const open = byId(taskApplies(project, { repo: '/r' }, { ...t0, wait }, { owner: 'shepherdr', deadline }, first + 60_000)).ask_after
   expect(open).toMatchObject({ value: '5 minutes', from: 'unknown', kept: true, usual: '15 minutes' })
   expect(open.hold).toBe(`This wait is yours at ${new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' }).format(deadline)}`)
+  // the projection's owner wins over the record's deadline: no Shepherdr in its space makes it yours at once
+  expect(byId(taskApplies(project, { repo: '/r' }, { ...t0, wait }, { owner: 'you', up: 'no-shepherdr', deadline }, first + 60_000)).ask_after.hold).toBe('Yours now: no Shepherdr runs in its space')
   const up = { at: first, what: 'x', lead: 'w' } as any
-  expect(byId(taskApplies(project, { repo: '/r' }, { ...t0, wait: { ...wait, up } }, first)).ask_after.hold).toBe('Shepherdr handed it to you')
-  const settled = byId(taskApplies(project, { repo: '/r' }, { ...t0, wait: { ...wait, up: { ...up, settled: first } } }, deadline + 1)).ask_after
+  expect(byId(taskApplies(project, { repo: '/r' }, { ...t0, wait: { ...wait, up } }, { owner: 'you', up: 'asked' }, first)).ask_after.hold).toBe('Shepherdr handed it to you')
+  const settled = byId(taskApplies(project, { repo: '/r' }, { ...t0, wait: { ...wait, up: { ...up, settled: first } } }, { owner: 'shepherdr' }, deadline + 1)).ask_after
   expect([settled.hold, settled.note]).toEqual([undefined, 'Answered, so its time no longer counts'])
-  expect(byId(taskApplies(project, { repo: '/r' }, { ...t0, wait: { ...wait, statement: true } }, deadline + 1)).ask_after.hold).toBeUndefined()
+  expect(byId(taskApplies(project, { repo: '/r' }, { ...t0, wait: { ...wait, statement: true } }, { owner: 'shepherdr' }, deadline + 1)).ask_after.hold).toBeUndefined()
+  // and it is the sheet's: the wait action that holds this task, from the snapshot's projection
+  const sheet = read('web/src/applies-sheet.tsx')
+  expect(sheet).toContain("attentionOf(snap).actions.find((a) => a.kind === 'wait' && holds(a, task.id))")
+})
+
+test('review round 2: what herdr-task resolves, where the sheet once guessed', () => {
+  // an explicit 0 rounds sets its brief's cap aside: the project's count (settings.py show)
+  const two = repoApplies(layers({ tasks: { review_rounds: 2 } }))
+  const zero = byId(taskApplies(two, { repo: '/r', set: { review: 'on', review_rounds: 0 }, brief: { on: true, by: 'task', rounds: 7, roundsBy: 'task' } }, t0))
+  expect(zero.rounds.value).toBe('2 rounds')
+  // an older start command, set aside by its own model (worker_argv); kept with none of its own
+  const old = repoApplies(layers({}, { worker: { argv: ['codex', '-m', 'gpt-5'] } }))
+  expect(byId(taskApplies(old, { repo: '/r', ownAgent: { model: 'sonnet' } }, t0)).agent).toMatchObject({ value: 'Claude Code · sonnet', from: 'task' })
+  expect(byId(taskApplies(old, { repo: '/r', ownAgent: { speedOrPerm: true } }, t0)).agent.value).toBe('Claude Code')
+  expect(byId(taskApplies(old, { repo: '/r' }, t0)).agent.value).toBe('Codex · gpt-5')
+  // a reviewer model of its own keeps the project's CLI and effort (reviewer_pick), before and after its brief
+  const rvp = repoApplies(layers({ tasks: { review_rounds: 2 }, reviewer: { agent: 'codex', model: 'gpt-5', effort: 'high' } }))
+  expect(byId(taskApplies(rvp, { repo: '/r', reviewer: { model: 'gpt-5.5' } }, t0)).reviewer.value).toBe('Codex · gpt-5.5 · high')
+  expect(byId(taskApplies(rvp, { repo: '/r', reviewer: { model: 'gpt-5.5' }, reviewerKept: { agent: 'codex', model: 'gpt-5', effort: 'high' } }, t0)).reviewer.pending)
+    .toBe('Its own pick, from its next brief: Codex · gpt-5.5 · high')
+  // ready and the person's: its saved line, not today's setting
+  const now = repoApplies(layers({ tasks: { merge: 'auto' } }))
+  const ask = byId(taskApplies(now, { repo: '/r', mode: 'worktree', handedIn: true }, { status: 'ready', waitsWhy: 'Waits for you to merge it: in this repo, tasks merge only when you say so.' })).merge
+  expect(ask).toMatchObject({ value: 'When I mark it as done', from: 'unknown', kept: true, usual: 'Right away' })
+  const proof = byId(taskApplies(now, { repo: '/r', mode: 'worktree', handedIn: true, holds: { proof: true } }, { status: 'ready', waitsWhy: 'x' })).merge
+  expect(proof).toMatchObject({ value: 'On its own', from: 'unknown', hold: 'Waiting for proof' })
+  const local = byId(taskApplies(now, { repo: '/r', mode: 'worktree', handedIn: true }, { status: 'ready', waitsWhy: 'Waits for you to close it.' })).merge
+  expect(local).toMatchObject({ value: 'Waits for you', note: 'What it was set to when it said ready isn’t recorded' })
+  expect(mergeHold({ repo: '/r', needsApproval: true }, { status: 'ready' })).toBe('Needs an approval on GitHub')
+  expect(mergeHold({ repo: '/r', backWhy: 'its pull request doesn’t name its issue on GitHub yet' }, t0)).toBe('Back at work: its pull request doesn’t name its issue on GitHub yet')
+  // a start --here since, and a base moved since: not "when it was added"
+  const wt = byId(taskApplies(two, { repo: '/r', mode: 'worktree', base: 'main', baseSet: true, baseMoved: true }, t0))
+  expect([wt.checkout.when, wt.base.when, wt.base.from]).toEqual(['start', 'moved', 'unknown'])
+  // a folder its task list says has no git: in the folder itself, no base
+  const plain = byId(repoApplies(layers(), { plain: true }))
+  expect([plain.checkout.value, plain.base]).toEqual(['In the folder itself', undefined])
+})
+
+test('#602 seam: round 2’s rules are herdr-task’s own', () => {
+  const st = read('mods/tasks/bin/herdr_task/settings.py')
+  expect(st).toContain('kept_rounds = brief if brief and "review_rounds" not in sets and brief.get("rounds") else None')
+  expect(st).toContain('if pick.get("argv") and not any(task.get(k) for k in ("model", "effort", "speed", "perm")):')
+  expect(st).toContain('if t.get("reviewer") and t["reviewer"] != rv.get("agent"):\n        rv = {"agent": t["reviewer"]}')
+  expect(st).toContain('sp = spaces.get(bare(space)) if space else None\n    pick = sp if isinstance(sp, dict) and sp.get("folder") == folder else (mine[0] if mine else {})')
+  expect(read('mods/tasks/bin/herdr_task/waits.py')).toContain('f"{MERGE_WHERE.get(by, \'here\')}{\'\' if close else \',\'} tasks {verb} only when you say so")')
+  expect(read('mods/tasks/bin/herdr_task/waits.py')).toContain('(f"this task was set to {verb} only when you say so" if by == "task" else')
+  const cmd = read('mods/tasks/bin/herdr_task/commands.py')
+  expect(cmd).toContain('back_to_work(s, t, "its pull request doesn\'t name its issue on GitHub yet", "Fixing: its issue link")')
+  expect(cmd).toContain('t["back"] = {"at": now(), "why": why,')
+  expect(read('mods/tasks/bin/herdr_task/stack.py')).toContain('t["base_was"] = {"base": old, "at": now()')
+  expect(read('web/shared/attention.ts')).toContain("ask ? 'asked' : noShepherdr(snap, t.place) ? 'no-shepherdr'")
+  expect(read('service/compat.ts')).toContain('repo: r.kind === "repo"')
+  expect(read('service/settings.ts')).toContain('.filter(([id]) => id.startsWith(`${m}/`)).map(([id, v]) => [id.split("/").pop(), v])')
 })
 
 test('#602 seam: the built-in timings are herdr-task’s own', () => {
@@ -141,6 +196,6 @@ test('#602 seam: the facts herdr-task keeps and the rules it starts by, and the 
   expect(read('web/src/settings.tsx')).toContain('{repo && <AppliesRowButton repo={repo} />}')
   expect(read('web/plugins/tasks/client.tsx')).toContain('...(th && t.settings ? [appliesMenuRow(t)] : []),')
   expect(read('service/model.ts')).toContain('settings: taskFacts(task) },')
-  expect(read('service/next.ts')).toContain('applies: repoApplies(layersFor(f, r.machine, mine))')
+  expect(read('service/next.ts')).toContain('applies: repoApplies(layersFor(f, r.machine, mine), { plain }) }')
   expect(read('service/next.ts')).toContain('settings: { repo: repo602, ...(x.settings ?? {}), ...(rows602 ? { applies: rows602 } : {}) },')
 })

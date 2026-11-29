@@ -17,15 +17,19 @@ export function layersFor(f: any, machine: string | null, own: any): Layers {
   return { everywhere: obj(f?.everywhere), legacy: obj(machines[machine ?? (word(f?.here) ?? "local")]), project: obj(own) };
 }
 
-/** A task's own project rows where an older settings file (no "repos" entry for its folder) keeps them on its own
- *  space, as herdr-task's repo_own reads them (the task's space when it sits on that folder), and that space isn't the
- *  one the folder's rows came from. Else none: the folder's rows are its. sections: the repo's task sections. */
-export function spaceApplies(f: any, key: string, folder: string, machine: string | null, space: unknown, firstOwn: any, sections: readonly string[]) {
-  if (obj(f?.repos)[key] || typeof space !== "string") return undefined;
-  const sp = obj(obj(f?.spaces)[space.split("/").pop()!]);
-  if (sp.folder !== folder) return undefined;
+/** A task's own project rows where an older settings file (no "repos" entry for its folder) keeps them on a space, as
+ *  herdr-task's repo_own reads them on the task's machine: the task's space when it sits on that folder, else the first
+ *  space there that does, in the file's order. The serving file keys another machine's spaces "<machine>/<id>" (the
+ *  file pushed there: bare ids), and the task's space comes the same way (model.ts). None when they are the folder's
+ *  rows already (folderOwn: next.ts repoOwn). sections: the repo's task sections. */
+export function spaceApplies(f: any, key: string, folder: string, machine: string | null, space: unknown, folderOwn: any, sections: readonly string[]) {
+  if (obj(f?.repos)[key]) return undefined;
+  const there = Object.entries(obj(f?.spaces)).filter(([id, v]) => (machine ? id.startsWith(`${machine}/`) : !id.includes("/")) && obj(v).folder === folder);
+  const hit = (typeof space === "string" && there.find(([id]) => id === space)) || there[0];
+  const sp = hit ? obj(hit[1]) : undefined;
+  if (!sp) return undefined;
   const own = Object.fromEntries(Object.entries(sp).filter(([k]) => sections.includes(k)));
-  return JSON.stringify(own) === JSON.stringify(obj(firstOwn)) ? undefined : repoApplies(layersFor(f, machine, own));
+  return JSON.stringify(own) === JSON.stringify(obj(folderOwn)) ? undefined : repoApplies(layersFor(f, machine, own));
 }
 
 const SET_KEYS = ["review", "review_rounds", "must_fix", "merge", "proof", "final_check", "decides"] as const;
@@ -64,7 +68,9 @@ export function taskFacts(task: any): Omit<TaskSettingFacts, "repo"> {
   const kAgent = word(kr.agent, 40) ?? kp?.agent;
   if (kAgent) out.reviewerKept = { agent: kAgent, ...(kp?.model ? { model: kp.model } : {}), ...(kp?.effort ? { effort: kp.effort } : {}) };
   const own = { agent: word(t.agent, 40), model: word(t.model), effort: word(t.effort, 20) };
-  if (own.agent || own.model || own.effort) out.ownAgent = Object.fromEntries(Object.entries(own).filter(([, v]) => v)) as any;
+  // its own speed or permission sets an older start command aside too (settings.py worker_argv): only that it has one
+  const more = !!(word(t.speed, 20) || word(t.perm, 20));
+  if (own.agent || own.model || own.effort || more) out.ownAgent = { ...Object.fromEntries(Object.entries(own).filter(([, v]) => v)), ...(more ? { speedOrPerm: true } : {}) } as any;
   if (num(t.pick_at)) out.pickAt = num(t.pick_at);
   const agents = Array.isArray(t.agents) ? t.agents : [];
   const last = obj(agents[agents.length - 1]);
@@ -80,9 +86,16 @@ export function taskFacts(task: any): Omit<TaskSettingFacts, "repo"> {
   if (word(t.base)) out.base = word(t.base)!;
   if (t.base_set) out.baseSet = true;
   if (word(t.base_by, 20)) out.baseBy = word(t.base_by, 20)!;
+  if (t.base_was && typeof t.base_was === "object") out.baseMoved = true;
   const holds = { ...(t.proof_held ? { proof: true } : {}), ...(t.risk_held ? { risk: true } : {}) };
   if (Object.keys(holds).length) out.holds = holds;
   if (t.auto_merge === "auto" || t.auto_merge === "checks") out.autoMerge = t.auto_merge;
+  // ready with no merge of its own: the person's (commands.py finalize pops auto_merge and keeps waits_why)
+  else if (t.state === "ready" && !t.merged) out.handedIn = true;
+  if (obj(t.pr).needs_approval && !t.merged) out.needsApproval = true;
+  // taken back from Ready (commands.py back_to_work, link_failed): why, while it works again
+  const back = t.state === "running" ? word(obj(t.back).why, 200) : undefined;
+  if (back) out.backWhy = back;
   // what its merge waits on while ready, as its row says it (never Merging's live agents: none are passed)
   const wait = t.state === "ready" && !t.merged ? word(readyWait(t, []), 200) : undefined;
   if (wait) out.mergeWait = wait;

@@ -5,7 +5,7 @@
 // Everywhere, then the machine's older layer, then the repo's, field by field, null inherits, false and 0 are values) and
 // the facts herdr-task keeps on a task (its own --set, what its brief kept, its base, its launch). A value a task kept
 // whose level its record doesn't name shows as not recorded, today's value beside it. Nothing here is kept anywhere.
-import type { AgentPick, AppliesFrom, AppliesRow, AppliesWhen, Task, TaskSettingFacts } from './types.ts'
+import type { AgentPick, AppliesFrom, AppliesRow, AppliesWhen, Task, TaskSettingFacts, WaitOwner } from './types.ts'
 import { ASK_AFTER_DEFAULT, askAfterOf, askAfterWords } from './ask-after.ts'
 import { DECIDES, DECIDES_DEFAULT, decidesOf } from './decides.ts'
 
@@ -20,12 +20,13 @@ export const FROM_WORDS: Record<AppliesFrom, string> = {
 export const WHEN_WORDS: Record<AppliesWhen, string> = {
   added: 'When a task is added', brief: 'From its brief, when it starts', round: 'At each review round', ready: 'When it says ready',
   'brief-ready': 'From its brief, and again when it says ready', wait: 'When a wait opens', launch: 'At its agent’s next start',
-  queued: 'When it is queued', worktree: 'When its worktree is made',
+  queued: 'When it is queued', worktree: 'When its worktree is made', start: 'When it is added or started', moved: 'When it is moved onto another base',
 }
 /** the task page's words for a value its brief, its adding, its launch, its wait or its ready kept */
 export const KEPT_WORDS: Partial<Record<AppliesWhen, string>> = {
   brief: 'Kept from its brief', added: 'Kept from when it was added', launch: 'Since its agent last started', ready: 'Set when it said ready or was accepted',
   wait: 'Fixed when this wait opened', queued: 'Chosen when it was queued', worktree: 'Read when its worktree was made',
+  start: 'Set when it was added or started', moved: 'Moved onto it after it was added',
 }
 
 /** herdr-task's word for who set a value (settings.py FROM_WORDS' keys, brief_review's by) as a source; undefined: its
@@ -66,7 +67,7 @@ export function argvPick(argv: unknown): { agent: string; model: string | null; 
 
 /** an agent pick merged field by field, as herdr-task does (settings_for: out[section].update), each field's source. An
  *  older setting's launch command (argv) wins, as worker_argv runs it: only its CLI, model and effort come back */
-export function pickOf(l: Layers, section: 'worker' | 'reviewer'): { pick: Partial<AgentPick>; from: AppliesFrom; fields: Record<string, AppliesFrom>; command?: true } {
+export function pickOf(l: Layers, section: 'worker' | 'reviewer'): { pick: Partial<AgentPick>; from: AppliesFrom; fields: Record<string, AppliesFrom>; command?: true; plain?: Partial<AgentPick> } {
   const pick: Record<string, unknown> = {}, fields: Record<string, AppliesFrom> = {}
   let cmd: { pick: Partial<AgentPick>; from: AppliesFrom } | undefined
   for (const [k, from] of [...ORDER].reverse()) {
@@ -76,7 +77,8 @@ export function pickOf(l: Layers, section: 'worker' | 'reviewer'): { pick: Parti
     const a = argvPick(p.argv)
     if (a) cmd = { pick: { agent: a.agent, ...(a.model ? { model: a.model } : {}), ...(a.effort ? { effort: a.effort } : {}) } as Partial<AgentPick>, from }
   }
-  if (cmd) return { pick: cmd.pick, from: cmd.from, fields: {}, command: true }
+  // the fields beside it: what a task's own model, effort, speed or permission starts from instead
+  if (cmd) return { pick: cmd.pick, from: cmd.from, fields: {}, command: true, plain: pick as Partial<AgentPick> }
   const from = ORDER.find(([, f]) => Object.values(fields).includes(f))?.[1] ?? 'default'
   return { pick: pick as Partial<AgentPick>, from, fields }
 }
@@ -107,8 +109,9 @@ const notes = (...n: (string | false | undefined)[]) => n.filter(Boolean).join('
 export const ROUNDS_DEFAULT = 3
 const NO_RECORDS = 'It needs reviewer records, which are off'
 
-/** A project's rows: what its tasks get from now on, each with its source and when it reaches a task. */
-export function repoApplies(l: Layers): AppliesRow[] {
+/** A project's rows: what its tasks get from now on, each with its source and when it reaches a task. plain: its task
+ *  list says it is a folder without git (no worktree, no base) */
+export function repoApplies(l: Layers, opts: { plain?: boolean } = {}): AppliesRow[] {
   const out: AppliesRow[] = []
   const row = (r: AppliesRow) => out.push(r)
   const rr = valueOf(l, 'tasks', 'review_rounds')
@@ -124,7 +127,7 @@ export function repoApplies(l: Layers): AppliesRow[] {
   row({ id: 'final_check', label: 'Final check', value: onOff(fc.v === true && covered), from: fc.from, when: 'brief', covered,
     ...(fc.v === true && !covered ? { note: `Set to On. ${NO_RECORDS} here` } : {}) })
   const rv = pickOf(l, 'reviewer')
-  row({ id: 'reviewer', label: 'Reviewer', value: rv.from === 'default' ? 'The other CLI, else the task’s own' : pickWords(rv.pick), from: rv.from, when: 'brief', ...(pickNote(rv) ? { note: pickNote(rv) } : {}) })
+  row({ id: 'reviewer', label: 'Reviewer', value: rv.from === 'default' ? 'The other CLI, else the task’s own' : pickWords(rv.pick), from: rv.from, when: 'brief', pick: rv.plain ?? rv.pick, ...(pickNote(rv) ? { note: pickNote(rv) } : {}) })
   const m = valueOf(l, 'tasks', 'merge')
   row({ id: 'merge', label: 'Merge', value: MERGE_WORDS[String(m.v)] ?? MERGE_WORDS.ask!, from: MERGE_WORDS[String(m.v)] ? m.from : 'default', when: 'ready' })
   const p = valueOf(l, 'tasks', 'proof')
@@ -135,11 +138,15 @@ export function repoApplies(l: Layers): AppliesRow[] {
   const aa = valueOf(l, 'tasks', 'ask_after')
   row({ id: 'ask_after', label: 'Ask me after', value: askAfterWords(has(aa.v) ? askAfterOf(aa.v) : ASK_AFTER_DEFAULT), from: aa.from, when: 'wait' })
   const w = pickOf(l, 'worker')
-  row({ id: 'agent', label: 'Task agent', value: pickWords(w.from === 'default' ? { agent: 'claude' } : w.pick) || 'Claude Code', from: w.from, when: 'launch', pick: { agent: 'claude', ...w.pick },
+  // with no CLI set and no start command, Claude Code (settings.py worker_pick)
+  row({ id: 'agent', label: 'Task agent', value: pickWords(w.from === 'default' ? { agent: 'claude' } : w.pick) || 'Claude Code', from: w.from, when: 'launch',
+    pick: w.command ? w.plain ?? {} : { agent: 'claude', ...w.pick }, ...(w.command ? { cmd: w.pick } : {}),
     ...(pickNote(w) ? { note: pickNote(w) } : {}) })
-  // a folder without git works in itself (settings.py worktrees_on)
+  // a folder without git works in itself (settings.py worktrees_on); plain: its task list says it isn't a git repo
   const wt = valueOf(l, 'tasks', 'worktrees')
-  row({ id: 'checkout', label: 'Checkout', value: wt.v === false ? 'In the folder itself' : 'Its own worktree', from: wt.from, when: 'added', ...(wt.v === false ? {} : { note: 'In a git repo; a folder without git works in itself' }) })
+  if (opts.plain) row({ id: 'checkout', label: 'Checkout', value: 'In the folder itself', from: 'default', when: 'added', note: 'Not a git repo, so its tasks work in the folder itself' })
+  else row({ id: 'checkout', label: 'Checkout', value: wt.v === false ? 'In the folder itself' : 'Its own worktree', from: wt.from, when: 'added', ...(wt.v === false ? {} : { note: 'In a git repo; a folder without git works in itself' }) })
+  if (opts.plain) return out
   // a base set here is kept when a task is added (commands.py set_base); none: the folder's branch when its worktree is
   // made (launch.py)
   const b = valueOf(l, 'tasks', 'base')
@@ -153,7 +160,7 @@ const decidesWords = (v: string) => DECIDES.find(([x]) => x === v)?.[1] ?? v
 /** The task page's rows: its project's (its own space's, for an older settings file), with what the task set itself,
  *  what its brief, its launch, its wait or its ready kept (beside what the project gives now), and what holds it. What
  *  its record doesn't say stays not recorded. */
-export function taskApplies(project: AppliesRow[], f: TaskSettingFacts, t: Pick<Task, 'status' | 'checksWait' | 'waitsWhy' | 'mergeFailed' | 'wait'>, now = Date.now()): AppliesRow[] {
+export function taskApplies(project: AppliesRow[], f: TaskSettingFacts, t: Pick<Task, 'status' | 'checksWait' | 'waitsWhy' | 'mergeFailed' | 'wait'>, owner?: WaitOwner | null, now = Date.now()): AppliesRow[] {
   const rows = f.applies ?? project
   const at = (id: AppliesRow['id']) => rows.find((r) => r.id === id)
   const set = f.set ?? {}
@@ -185,7 +192,8 @@ export function taskApplies(project: AppliesRow[], f: TaskSettingFacts, t: Pick<
     // a cap its brief's words set (brief_rounds.py), then one set for it by hand (edit tells a running task at once)
     if (own && f.briefRounds === own) push('rounds', { value: rounds(own + added), from: 'task', kept: true, when: 'brief', ...usual, note: notes('Its brief caps it', plus) })
     else if (own) push('rounds', { value: rounds(own + added), from: 'task', when: 'round', ...usual, ...(plus ? { note: plus } : {}) })
-    else if (brief?.rounds) push('rounds', { value: rounds(brief.rounds + added), from: fromBy(brief.roundsBy), kept: true, ...(brief.rounds !== projRounds ? usual : {}), ...(plus ? { note: plus } : {}) })
+    // its own count, even 0, sets its brief's aside (settings.py show: "review_rounds" in its --set)
+    else if (brief?.rounds && set.review_rounds === undefined) push('rounds', { value: rounds(brief.rounds + added), from: fromBy(brief.roundsBy), kept: true, ...(brief.rounds !== projRounds ? usual : {}), ...(plus ? { note: plus } : {}) })
     else if (at('rounds')?.from === 'default') push('rounds', { value: rounds(ROUNDS_DEFAULT + added), from: 'default', ...(plus ? { note: plus } : {}) })
     else push('rounds', added ? { value: rounds(projRounds + added), note: plus } : null)
     push('must_fix', set.must_fix ? { value: MUST[set.must_fix] ?? set.must_fix, from: 'task' } : null)
@@ -201,8 +209,13 @@ export function taskApplies(project: AppliesRow[], f: TaskSettingFacts, t: Pick<
     if (f.mode && f.mode !== 'worktree') push('final_check', { ...shown, value: 'Off', note: on ? 'Set to On, but it needs a task in its own worktree' : 'Only for a task in its own worktree' })
     else if (!covered) push('final_check', { ...shown, value: 'Off', note: on ? `Set to On. ${NO_RECORDS} for it` : `${NO_RECORDS} for it` })
     else push('final_check', fc.from || covered !== pfc?.covered ? { ...shown, value: onOff(on), note: undefined } : null)
-    // Reviewer: the one its brief kept starts every round (review_records.py start); its own pick, from its next brief
-    const ownPick = f.reviewer && (f.reviewer.agent || f.reviewer.model || f.reviewer.effort) ? pickWords(f.reviewer) : undefined
+    // Reviewer: the one its brief kept starts every round (review_records.py start); its own pick, from its next brief,
+    // over the project's field by field (settings.py reviewer_pick: another CLI starts from its own defaults)
+    const pr = at('reviewer')?.pick ?? {}
+    const or = f.reviewer
+    const resolved = or && (or.agent || or.model || or.effort)
+      ? { ...(or.agent && or.agent !== pr.agent ? { agent: or.agent } : pr), ...(or.model ? { model: or.model } : {}), ...(or.effort ? { effort: or.effort } : {}) } : undefined
+    const ownPick = resolved ? (resolved.agent ? pickWords(resolved) : `The other CLI · ${pickWords(resolved)}`) : undefined
     const kept = f.reviewerKept ? pickWords(f.reviewerKept) : undefined
     const sameCli = !!kept && (at('reviewer')?.value ?? '').startsWith(kept)
     push('reviewer', kept ? { value: kept, from: 'unknown', kept: true, note: undefined, ...(sameCli ? { usual: undefined } : {}),
@@ -214,6 +227,15 @@ export function taskApplies(project: AppliesRow[], f: TaskSettingFacts, t: Pick<
   const hold = mergeHold(f, t)
   if (f.mode === 'here') push('merge', { value: 'Nothing to merge', from: 'default', note: 'It works in the folder itself; you mark it as done' })
   else if (f.autoMerge) push('merge', { value: MERGE_WORDS[f.autoMerge]!, from: set.merge === f.autoMerge ? 'task' : 'unknown', kept: true, ...(hold ? { hold } : {}) })
+  else if (f.handedIn) {
+    // ready and the person's: its saved line says it was When I mark it as done (waits.py waits_why), else a hold or
+    // nothing to merge made it so and what it was set to then isn't kept
+    const ww = t.waitsWhy ?? ''
+    const ask = /only when you say so/.test(ww)
+    push('merge', ask ? { value: MERGE_WORDS.ask!, from: /this task was set to/.test(ww) ? 'task' : 'unknown', kept: true, when: 'ready', ...(hold ? { hold } : {}) }
+      : f.holds?.proof ? { value: 'On its own', from: 'unknown', kept: true, when: 'ready', note: 'Right away or when all checks pass; which one isn’t recorded', ...(hold ? { hold } : {}) }
+        : { value: 'Waits for you', from: 'unknown', kept: true, when: 'ready', note: 'What it was set to when it said ready isn’t recorded', ...(hold ? { hold } : {}) })
+  }
   else push('merge', { ...(set.merge ? { value: MERGE_WORDS[set.merge] ?? set.merge, from: 'task' as const } : {}), ...(hold ? { hold } : {}) })
   push('proof', set.proof ? { value: onOff(set.proof === 'on'), from: 'task' } : null)
   // Who decides: what its latest brief said; started before the setting existed, its brief said you (history unknown)
@@ -221,19 +243,26 @@ export function taskApplies(project: AppliesRow[], f: TaskSettingFacts, t: Pick<
   push('decides', dk ? { value: decidesWords(dk.value), from: fromBy(dk.by), kept: true }
     : started ? { value: decidesWords(DECIDES_DEFAULT), from: 'unknown', kept: true, note: 'Started before this setting: its brief said you' }
       : set.decides ? { value: decidesWords(set.decides), from: 'task' } : null)
-  // Ask me after: an open wait keeps the time it opened with (its deadline); handed to you, answered or asking nothing,
-  // as Needs you counts it (attention.ts: a hand-up is yours at once, an answered one or a statement never by its time)
+  // Ask me after: an open wait keeps the time it opened with (its deadline); whose it is now, as Needs you counts it
+  // (owner: its action in attention.ts, the one projection: handed up, no Shepherdr in its space, or past its time)
   const w = t.wait
   if (w && w.deadline > 0 && w.first > 0 && w.deadline >= w.first) {
-    const asked = !!w.up && !w.up.settled
-    const timed = !w.up?.settled && !w.statement
-    push('ask_after', { value: askAfterWords(Math.round((w.deadline - w.first) / 60_000)), from: 'unknown', kept: true,
-      ...(asked ? { hold: 'Shepherdr handed it to you' } : timed ? { hold: w.deadline > now ? `This wait is yours at ${clock(w.deadline)}` : 'This wait is yours now' } : {}),
-      ...(!asked && !timed ? { note: w.statement ? 'Its agent asked nothing, so its time hands nothing to you' : 'Answered, so its time no longer counts' } : {}) })
+    const mine = owner?.owner === 'you'
+    const hold = mine ? (owner!.up === 'asked' ? 'Shepherdr handed it to you' : owner!.up === 'no-shepherdr' ? 'Yours now: no Shepherdr runs in its space' : 'This wait is yours now')
+      : owner?.deadline ? (owner.deadline > now ? `This wait is yours at ${clock(owner.deadline)}` : undefined) : undefined
+    const note = mine ? undefined : w.statement ? 'Its agent asked nothing, so its time hands nothing to you' : w.up?.settled ? 'Answered, so its time no longer counts' : undefined
+    push('ask_after', { value: askAfterWords(Math.round((w.deadline - w.first) / 60_000)), from: 'unknown', kept: true, ...(hold ? { hold } : {}), ...(note ? { note } : {}) })
   } else push('ask_after', null)
   // Task agent: the next start's pick (its own over the project's)
-  const pa = at('agent')?.pick
-  const next = f.ownAgent ? { ...(pa ?? {}), ...(f.ownAgent.agent && f.ownAgent.agent !== pa?.agent ? { model: undefined, effort: undefined } : {}), ...strip(f.ownAgent) } : pa
+  // (settings.py worker_pick and worker_argv): an older start command, unless its own model, effort, speed or
+  // permission sets it aside, or its own CLI differs; another CLI starts from its own defaults
+  const pa = at('agent')?.pick ?? {}
+  const cmd = at('agent')?.cmd
+  const o = f.ownAgent
+  const other = !!o?.agent && o.agent !== pa.agent
+  const next = cmd && !o?.model && !o?.effort && !o?.speedOrPerm && !other ? cmd
+    : o ? { agent: 'claude', ...(other ? { agent: o.agent } : pa), ...strip({ model: o.model, effort: o.effort }) }
+      : cmd ?? pa
   const nextWords = next ? pickWords(next) : undefined
   if (f.launched) {
     // a restart starts its last command again unless its pick was edited after it (commands.py restart_argv)
@@ -246,11 +275,13 @@ export function taskApplies(project: AppliesRow[], f: TaskSettingFacts, t: Pick<
     // its queue entry starts the agent chosen then (tick.py: queue.argv first)
     push('agent', { value: pickWords(f.queued), from: 'unknown', kept: true, when: 'queued', note: undefined })
   } else push('agent', { ...(nextWords ? { value: nextWords } : {}), ...(f.ownAgent ? { from: 'task' as const } : {}) })
-  // Checkout: fixed when it was added; base: set then, else the folder's branch when its worktree was made
-  if (f.mode) push('checkout', { value: f.mode === 'here' ? 'In the folder itself' : 'Its own worktree', from: 'unknown', kept: true, note: undefined })
+  // Checkout: set when it was added, or by a start --here or --worktree since (commands.py cmd_start; which, isn't
+  // kept); base: set then, else the folder's branch when its worktree was made, or moved since (stack.py move)
+  if (f.mode) push('checkout', { value: f.mode === 'here' ? 'In the folder itself' : 'Its own worktree', from: 'unknown', kept: true, when: 'start', note: undefined })
   if (f.mode === 'worktree') {
     const fromProject = f.baseBy === 'space' || f.baseBy === 'repo'
-    push('base', f.baseSet ? { value: f.base ?? '', from: fromProject ? 'unknown' : 'task', kept: true, when: 'added', ...(fromProject ? { note: 'A setting’s base when it was added' } : {}) }
+    push('base', f.baseMoved && f.base ? { value: f.base, from: 'unknown', kept: true, when: 'moved' }
+      : f.baseSet ? { value: f.base ?? '', from: fromProject ? 'unknown' : 'task', kept: true, when: 'added', ...(fromProject ? { note: 'A setting’s base when it was added' } : {}) }
       : f.base ? { value: `${f.base}, the folder’s branch then`, from: 'default', kept: true, when: 'worktree' }
         : { value: 'The folder’s current branch', from: 'default', when: 'worktree' })
   }
@@ -272,7 +303,11 @@ export function mergeHold(f: TaskSettingFacts, t: Pick<Task, 'status' | 'checksW
   if (t.mergeFailed) return `Last merge failed: ${t.mergeFailed}`
   if (t.checksWait?.line) return t.checksWait.line
   if (f.mergeWait && !ITSELF.has(f.mergeWait)) return f.mergeWait
+  // GitHub's approval holds a merge the person asks for too (github.py merge_checks)
+  if (f.needsApproval) return 'Needs an approval on GitHub'
   if (t.status === 'ready' && t.waitsWhy) return t.waitsWhy
+  // back at work from Ready (its issue link, a failed merge): nothing merges until it says ready again
+  if (f.backWhy) return `Back at work: ${f.backWhy}`
   if (f.mergeWait) return 'Waiting to merge by itself; what it waits on isn’t recorded'
   return undefined
 }

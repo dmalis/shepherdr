@@ -1998,7 +1998,7 @@ export type AppliesFrom = 'everywhere' | 'project' | 'task' | 'default' | 'legac
 /** when a value reaches a task: when added (its checkout, its base), from its brief, at each review round, when it
  *  says ready, from its brief and again at ready, when a wait opens, at its agent's next start, when it was queued
  *  (its agent's start command), when its worktree is made (a base no one set: the folder's branch then) */
-export type AppliesWhen = 'added' | 'brief' | 'round' | 'ready' | 'brief-ready' | 'wait' | 'launch' | 'queued' | 'worktree'
+export type AppliesWhen = 'added' | 'brief' | 'round' | 'ready' | 'brief-ready' | 'wait' | 'launch' | 'queued' | 'worktree' | 'start' | 'moved'
 /** one row of What applies here */
 export interface AppliesRow {
   id: 'review' | 'rounds' | 'must_fix' | 'final_check' | 'reviewer' | 'merge' | 'proof' | 'decides' | 'ask_after' | 'agent' | 'checkout' | 'base'
@@ -2018,6 +2018,9 @@ export interface AppliesRow {
   hold?: string
   /** the task agent's pick, for a task's next start: CLI, model, effort and speed only, never a launch command */
   pick?: Partial<AgentPick>
+  /** the task agent's: an older setting's start command as its CLI, model and effort, which a task's own model or effort
+   *  sets aside (settings.py worker_argv) */
+  cmd?: Partial<AgentPick>
   /** Final check: whether reviewer records cover it here (tasks.review_records; without them it never runs) */
   covered?: boolean
 }
@@ -2046,7 +2049,7 @@ export interface TaskSettingFacts {
   /** the reviewer its brief kept, which every round starts (CLI, model, effort read from its command, never the command) */
   reviewerKept?: { agent: string; model?: string | null; effort?: string | null }
   /** its own agent fields (start or edit), and when they were last edited (ms) */
-  ownAgent?: { agent?: string; model?: string; effort?: string }
+  ownAgent?: { agent?: string; model?: string; effort?: string; speedOrPerm?: boolean }
   pickAt?: number
   /** its last agent as it was started: CLI, model, effort, read from its command (never the command itself), and when */
   launched?: { agent: string; model?: string | null; effort?: string | null }
@@ -2064,9 +2067,20 @@ export interface TaskSettingFacts {
   base?: string | null
   baseSet?: boolean
   baseBy?: string | null
+  /** its base was moved after it was added (stack.py move: base_was) */
+  baseMoved?: boolean
   /** what herdr-task holds its merge on now */
   holds?: { proof?: boolean; risk?: boolean }
+  /** said ready and waits for the person's merge or close (no auto_merge): its waits_why says why */
+  handedIn?: boolean
+  /** GitHub requires an approval its pull request doesn't have yet */
+  needsApproval?: boolean
+  /** taken back to work from Ready, and why (back.why) */
+  backWhy?: string
 }
+
+/** a task's open wait as Needs you counts it (web/shared/attention.ts): whose it is, why it is the person's, its deadline */
+export interface WaitOwner { owner: 'you' | 'shepherdr'; up?: string; deadline?: number }
 
 export interface RepoConfig extends LevelConfig {
   /** dmalis/shepherdr#602: What applies here, the values its tasks get, with their sources and timings */

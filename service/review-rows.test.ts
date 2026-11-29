@@ -141,7 +141,8 @@ test("#602: a task's own seven rounds, its brief's kept rounds and Merge right a
   const rows = (x: any) => Object.fromEntries(taskApplies(repo.applies!, x.settings, x).map((r) => [r.id, r]));
   const a = rows(one), b = rows(two), c3 = rows(out.tasks[2]), d = rows(out.tasks[3]);
   expect(a.rounds).toMatchObject({ value: "7 rounds", from: "task", when: "round", usual: "2 rounds" });
-  expect(a.merge).toMatchObject({ value: "Right away", from: "project", hold: "Waiting for proof" });
+  // Proof held it at ready: it was set to merge on its own (proof_hold.policy), which way isn't kept
+  expect(a.merge).toMatchObject({ value: "On its own", from: "unknown", kept: true, usual: "Right away", hold: "Waiting for proof" });
   // a restart starts its last command again: no next start promised
   expect(a.agent).toMatchObject({ value: "Codex · gpt-5 · high", from: "unknown", note: "A restart starts it the same way" });
   expect(a.agent.pending).toBeUndefined();

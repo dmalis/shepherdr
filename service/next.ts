@@ -126,7 +126,7 @@ function levelOf(layer: any, base: LevelConfig): { lv: LevelConfig; own: string[
 
 /** SHEP-335: a repo (or plain folder) tasks work in, on its machine: its key in settings.json "repos" (core/host.js
  *  repoKey), the spaces sitting on it and how many tasks work there. */
-export type RepoInfo = { key: string; folder: string; machine: string | null; name: string; spaces: string[]; tasks: number };
+export type RepoInfo = { key: string; folder: string; machine: string | null; name: string; spaces: string[]; tasks: number; plain?: boolean };
 const only = (layer: any, keep: (k: string) => boolean) => Object.fromEntries(Object.entries(layer && typeof layer === "object" ? layer : {}).filter(([k]) => keep(k)));
 /** A repo's own task settings: its "repos" entry, else (a file not moved yet) the task settings of a space on it. */
 export function repoOwn(f: any, r: { key: string; spaces: string[] }): any {
@@ -148,7 +148,7 @@ export const spaceRepo = (sp: { folder?: string; machine?: string | null; git?: 
  *  the snapshot's, `on` their machine by name; host: this machine's name). A space in a repo's subfolder or worktree is
  *  on the repo's main checkout, as herdr-task keys a folder's tasks. Most tasks first. */
 export function reposOf(spaces: { id: string; folder?: string; machine?: string | null; git?: { repo?: string } | null; archived?: boolean }[],
-  tasks: { on?: string; taskFolder?: string }[], host: string | null): RepoInfo[] {
+  tasks: { on?: string; taskFolder?: string; work?: { repo?: boolean } }[], host: string | null): RepoInfo[] {
   const out = new Map<string, RepoInfo>();
   const at = (machine: string | null, folder: string) => {
     const key = repoKey(machine, folder);
@@ -157,7 +157,12 @@ export function reposOf(spaces: { id: string; folder?: string; machine?: string 
     return r;
   };
   for (const sp of spaces) if (sp.folder) at(sp.machine ?? null, repoFolder(sp)).spaces.push(sp.id);
-  for (const t of tasks) if (t.taskFolder) at(!t.on || t.on === host ? null : t.on, t.taskFolder).tasks++;
+  for (const t of tasks) if (t.taskFolder) {
+    const r = at(!t.on || t.on === host ? null : t.on, t.taskFolder);
+    r.tasks++;
+    // dmalis/shepherdr#602: its task list says it is a folder without git (store.py loc kind)
+    if (t.work?.repo === false) r.plain = true;
+  }
   return [...out.values()].sort((a, b) => b.tasks - a.tasks || a.folder.localeCompare(b.folder));
 }
 
@@ -178,10 +183,10 @@ export function configOf(input: { defaults: Defaults; spaces: string[]; secrets:
     const { machine, folder } = repoOf(key);
     known.push({ key, folder, machine, name: folder.split("/").filter(Boolean).pop() ?? "/", spaces: [], tasks: 0 });
   }
-  const repos: Config["repos"] = known.map((r) => {
+  const repos: Config["repos"] = known.map(({ plain, ...r }) => {
     const mine = repoOwn(f, r), { lv, own } = levelOf(mine, all);
     // dmalis/shepherdr#602: What applies here, as herdr-task merges the layers (its machine's older one too)
-    return { ...r, ...lv, own, applies: repoApplies(layersFor(f, r.machine, mine)) };
+    return { ...r, ...lv, own, applies: repoApplies(layersFor(f, r.machine, mine), { plain }) };
   });
   const off = offPlugins();
   return {

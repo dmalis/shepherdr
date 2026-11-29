@@ -72,7 +72,8 @@ Ask me after, the task agent, checkout and base branch). Each row says:
 - **When it reaches a task:** when it is added (checkout, a base branch set here), from its brief when it starts
   (review, rounds, Final check, reviewer, Who decides), at each review round (Must fix, rounds set by hand), when it
   says ready (Merge), from its brief and again at ready (Proof), when a wait opens (Ask me after), at its agent's next
-  start (the task agent), or when its worktree is made (a base no one set: the folder's branch then).
+  start (the task agent), or when its worktree is made (a base no one set: the folder's branch then). A folder its
+  task list says has no git shows In the folder itself, with no base.
 - **On a task:** what herdr-task will actually use. A value kept from its brief, its start, its queue entry, its wait or
   its ready shows as kept, with "This project now: …" when the project gives new tasks something else, so a task's own
   seven rounds sit beside the project's two (a cap its brief's words set says so). Final check says Off where it can't
@@ -80,9 +81,14 @@ Ask me after, the task agent, checkout and base branch). Each row says:
   every round; its own later pick shows as waiting for its next brief. A restart starts its agent's last command
   again, so "Next start: …" shows only when its pick was edited after that start. Merge shows the value it said ready
   with, else its chosen one, with what holds it now: waiting for proof, a risky change, GitHub's checks, its approval
-  or queue, a failed merge, why a Ready task waits for you, or that the cause isn't recorded. Ask me after shows the
+  or queue, a failed merge, why a Ready task waits for you or went back to work, or that the cause isn't recorded.
+  Ask me after shows the
   open wait's own time and when it becomes yours (at once when Shepherdr handed it to you; never by its time once
-  answered or when its agent asked nothing).
+  answered or when its agent asked nothing), as Needs you counts it: with no Shepherdr running in its space it is
+  yours at once. A Ready task waiting for you shows the merge it said ready with: When I mark it as done when its
+  card says so, On its own when Proof held it, else Waits for you, not recorded. Its own model, effort, speed or
+  permission sets an older start command aside, as herdr-task does; its own reviewer model keeps the project's
+  reviewer CLI. Checkout says it was set when the task was added or started; a base moved since says so.
 
 Its "Built in" part lists what Shepherdr does with no setting: a wait is yours after 5 minutes unless Ask me after says
 otherwise; a GitHub check is slow at twice its usual time or 10 minutes past it, whichever is later, or after 30
