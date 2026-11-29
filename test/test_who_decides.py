@@ -56,6 +56,19 @@ class WhoDecides(unittest.TestCase):
         self.assertLess(closing.index("keeps your question tool."), closing.index("Your Assistant decides"))
         self.assertLess(closing.index("Your Assistant decides"), closing.index("A hand-in asks nothing"))
 
+    def test_herdr_task_config_shows_it_and_its_source(self):
+        """Review's follow-up: herdr-task config lists every key in DEFAULTS, with where it comes from."""
+        self.use({})
+        self.assertEqual(self.settings_mod.DEFAULTS["tasks"][who_decides.KEY], who_decides.DEFAULT)
+        self.assertEqual(self.settings_mod.settings_for(self.store)["tasks"]["decides"], "person")
+        self.assertEqual(self.settings_mod.setting_sources(self.store)["tasks.decides"], "default")
+        self.use({"everywhere": {"tasks": {"decides": "assistant"}}})
+        self.assertEqual(self.settings_mod.settings_for(self.store)["tasks"]["decides"], "assistant")
+        self.assertEqual(self.settings_mod.setting_sources(self.store)["tasks.decides"], "Everywhere")
+        self.use({"everywhere": {"tasks": {"decides": "assistant"}}, "repos": {self.main: {"tasks": {"decides": "person"}}}})
+        self.assertEqual(self.settings_mod.setting_sources(self.store)["tasks.decides"], "repo")
+        self.assertEqual(self.settings_mod.settings_for(self.store)["tasks"]["decides"], "person")
+
     def test_a_repo_wins_over_everywhere_and_a_task_over_both(self):
         self.use({"everywhere": {"tasks": {"decides": "assistant"}}, "repos": {self.main: {"tasks": {"decides": "person"}}}})
         self.assertEqual(who_decides.decides(self.store, self.task)[0], "person")  # by: none, as upstream says a default
