@@ -1,0 +1,114 @@
+#!/usr/bin/env python3
+"""fork/bin/gate-replay: replays a day of Triage's posts through the filing gate (herdr_task/filing_gate.py, #235) and
+says what each would have become. Read only: it reads saved JSON and writes nothing.
+
+  gate-replay --issues <file> [--pulls <file>] [--tasks <file>] [--day 2026-11-28] [--json]
+
+  --issues  the repo's issues, every state (`gh api --paginate "repos/<repo>/issues?state=all&per_page=100"`)
+  --pulls   its closed pull requests (`gh api --paginate "repos/<repo>/pulls?state=closed&per_page=100"`)
+  --tasks   the task lists (`herdr-task list --all --json`), for the tasks queued or running at each post's time
+
+Each issue Triage filed that day ("Filed by Triage" in its body) is one report: its title the line, its What happened
+the details, its Suggested fix the fix, made when the issue was opened. The gate sees the repo as it was then: the
+issues open and closed at that time, the pull requests merged before it, the tasks not done yet, and the posts the
+replay itself let through before it (so ten copies of one report make one issue). A likely fix on main (the
+commit-based hold) isn't replayed: the count is an upper bound."""
+import argparse
+import collections
+import json
+import os
+import re
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__)))), "mods", "tasks", "bin"))
+
+from herdr_task import filing_gate as gate  # noqa: E402
+
+
+def load(path):
+    with open(path) as f:
+        return gate.pages(f.read())
+
+
+def section(body, head):
+    m = re.search(rf"## {re.escape(head)}\n+([\s\S]*?)(?:\n## |$)", body or "")
+    return m.group(1).strip() if m else ""
+
+
+def at(s):
+    return gate.iso_ms(s)
+
+
+def replay(issues, pulls, lists, day, repo):
+    issues = [x for x in issues if isinstance(x, dict) and isinstance(x.get("number"), int) and not x.get("pull_request")]
+    issues.sort(key=lambda x: x["created_at"])
+    posts = [x for x in issues if str(x.get("created_at", "")).startswith(day) and "Filed by Triage" in (x.get("body") or "")]
+    merged = [{**p, "_pr": True, "state_reason": "completed", "closed_at": p["merged_at"],
+               "html_url": p.get("html_url")} for p in pulls if isinstance(p, dict) and p.get("merged_at")]
+    tasks = gate.tasks_of(lists, repo)
+    replayed = {x["number"] for x in posts}
+    let = []   # the posts the gate let through so far, in order
+    pend = []  # the rows held for a judgement so far
+    out = []
+    for x in posts:
+        t = at(x["created_at"])
+        # the repo then: issues opened before (by a person, or let through by the replay), open or closed at t
+        before = [i for i in issues if at(i["created_at"]) < t and (i["number"] not in replayed or i["number"] in let)]
+        opened = [i for i in before if not i.get("closed_at") or at(i["closed_at"]) > t]
+        closed = [i for i in before if i.get("closed_at") and at(i["closed_at"]) <= t]
+        closed += [p for p in merged if at(p["merged_at"]) <= t]
+        then = []
+        for k in tasks:
+            created = next((int(tt.get("created") or 0) for d in lists for tt in d.get("tasks") or []
+                            if isinstance(tt, dict) and f"{d.get('prefix')}-{tt.get('id')}" == k["key"]), 0)
+            if created and created > t:
+                continue
+            done = k.get("done_at")
+            then.append({**k, "state": "done" if done and done <= t else ("running" if k["state"] == "done" else k["state"])})
+        facts = gate.Facts(repo, opened, closed, then, at=t)
+        facts.pending = pend
+        p = {"line": x["title"], "details": section(x.get("body"), "What happened"),
+             "fix": section(x.get("body"), "Suggested fix"), "reports": [{"at": t}], "at": t}
+        v = gate.decide(p, facts, key=str(x["number"]))
+        facts.held(str(x["number"]), p, v)
+        if v["go"] == "post":
+            let.append(x["number"])
+        out.append({"number": x["number"], "title": x["title"], "closed_as": x.get("state_reason") or x.get("state"),
+                    "go": v["go"], "why": v.get("why"), "issue": (v.get("issue") or {}).get("number"),
+                    "task": (v.get("task") or {}).get("title"), "joins": v.get("joins")})
+    return out
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--issues", required=True)
+    ap.add_argument("--pulls")
+    ap.add_argument("--tasks")
+    ap.add_argument("--day", default="2026-11-28")
+    ap.add_argument("--repo", default="dmalis/shepherdr")
+    ap.add_argument("--folder", default="shepherdr", help="the task lists whose folder name has this in it")
+    ap.add_argument("--json", action="store_true")
+    a = ap.parse_args()
+    lists = []
+    if a.tasks:
+        with open(a.tasks) as f:
+            lists = [d for d in json.load(f) if isinstance(d, dict) and a.folder in os.path.basename(str(d.get("folder") or ""))]
+        lists = [{**d, "prefix": d.get("prefix") or next((t.get("prefix") for t in d.get("tasks") or [] if isinstance(t, dict) and t.get("prefix")), None)}
+                 for d in lists]
+    rows = replay(load(a.issues), load(a.pulls) if a.pulls else [], lists, a.day, a.repo)
+    counts = collections.Counter(r["go"] for r in rows)
+    if a.json:
+        print(json.dumps({"counts": counts, "rows": rows}))
+        return 0
+    asks = sum(1 for r in rows if r["go"] == "maybe" and not r["joins"])
+    print(f"{len(rows)} posts replayed: " + ", ".join(f"{counts[g]} {g}" for g in gate.GOES)
+          + f"; the maybes are {asks} questions for the judge, so at most {counts['post'] + asks} new issues")
+    for r in rows:
+        on = f" -> #{r['issue']}" if r["issue"] else ""
+        task = f" [task: {r['task']}]" if r["task"] else ""
+        print(f"{r['go']:<8} #{r['number']:<4} ({r['closed_as']}) {r['title'][:70]}{on}{task}  · {r['why'][:90]}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

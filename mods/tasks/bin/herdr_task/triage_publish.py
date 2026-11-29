@@ -26,6 +26,7 @@ import re
 
 from . import feedback as fbm
 from . import feedback_post as fpost
+from . import filing_gate as gate
 from . import triage as tri
 from . import triage_gh as tgh
 from . import triage_stale as stale
@@ -446,6 +447,9 @@ def waiting_rows():
                 continue  # a copy whose finding is done on its own machine asks nothing any more
             if key in fixed:
                 continue  # may be fixed already (#428): no card; reported again from code with the fix, it asks again
+            if pub and not quiet_ok(p):
+                continue  # the filing gate holds it (being fixed, covered, fixed before, maybe a duplicate) or hasn't
+                # seen it yet: no card. The Feedback page says why, and its File it… is the person's own Yes
             dr = p.get("draft") if isinstance(p.get("draft"), dict) else None
             if not dr or (pub and str(dr["target"].get("repo") or "").lower() != pub["repo"].lower()):
                 continue
@@ -469,6 +473,133 @@ def waiting_rows():
     return out
 
 
+# ---- the filing gate (filing_gate.py): before each post, being fixed, open, fixed before, new -----------------------
+
+COMMENT_GAP_MS = 24 * 3600000   # one Triage comment per issue a day: more copies of it are covered by that comment
+HOLDS = ("held", "maybe")
+
+
+def quiet_ok(p):
+    """The row's last verdict lets its draft ask for a yes: a new issue, or a comment it would post. A row the gate
+    hasn't seen yet asks as before: its post still goes through the gate first, whatever the yes."""
+    v = p.get("gate") if isinstance(p.get("gate"), dict) else None
+    if not v:
+        return True
+    if v.get("quiet"):
+        return False
+    to = gate.comment_target("-", v)
+    return v.get("go") == "post" or bool(to)
+
+
+def gate_facts(pub, ctx):
+    """The pass's facts for the gate: the repo's open and recently closed issues and merged pull requests, through the
+    wrapper (every page), and the tasks not done in its checkout. None when GitHub couldn't be read: nothing new is
+    posted on doubt."""
+    def read(argv):
+        r = tgh.read(argv, repo=pub["repo"], ctx=ctx)
+        return r.ok, r.out
+    try:
+        opened, closed = gate.read_issues(pub["repo"], read)
+    except OSError:
+        return None
+    return gate.Facts(pub["repo"], opened, closed, gate.read_tasks(pub["folder"], pub["repo"]))
+
+
+def judged_of(repo):
+    """The scoring run's answers for held rows (triage judge): {key: {same_as, why, sig, at}}."""
+    try:
+        return ((tri.record_read().get("repos") or {}).get(repo.lower()) or {}).get("judged") or {}
+    except tri.Unreadable:
+        return {}
+
+
+def gate_draft(ps, key, v, pub):
+    """The draft a verdict posts, kept under the row's lock: a comment on its issue (already open, or the open issue the
+    task fixing it lists), else the new issue's. The same text keeps its revision, so a yes for it still counts."""
+    p = ps[key]
+    to = gate.comment_target(pub["repo"], v) if v else None
+    if not to:
+        return keep_draft(ps, key, compose(p, pub["folder"]), pub["repo"])
+    old = p.get("draft") if isinstance(p.get("draft"), dict) else None
+    if old and old.get("by") != "triage" and str((old.get("target") or {}).get("repo") or "").lower() == pub["repo"].lower():
+        return old  # an Assistant's draft for this repo stays (the person may have said yes to it)
+    want = {"target": to, "title": "", "body": gate.comment_body(p, v, pub["folder"])}
+    if old and old.get("by") == "triage" and fpost.same(old, want):
+        return old
+    dr = fpost.keep_draft(ps, key, want)
+    ps[key]["draft"] = {**dr, "by": "triage", "labels": []}
+    return ps[key]["draft"]
+
+
+def commented(repo):
+    try:
+        return ((tri.record_read().get("repos") or {}).get(repo.lower()) or {}).get("commented") or {}
+    except tri.Unreadable:
+        return {}
+
+
+def gate_one(key, copy, pub, facts, judged, recent):
+    """The gate for one row, right before its post (so a post earlier in the pass counts). Writes the verdict on the
+    row (`gate`) and the draft it posts. -> "post" (its draft goes: a new issue, or a comment on the issue it is),
+    "covered" (an issue already got this problem's report today, or the space's Assistant was told about the task on
+    it), "held", "maybe" or "waits" (not eligible now, or GitHub couldn't be read)."""
+    repo = pub["repo"]
+    tell = None
+    with rows_lock(copy) as ps:
+        p = ps.get(key)
+        if not isinstance(p, dict) or not eligible(p) or p.get("joined") or p.get("there_done"):
+            return "waits"
+        dr = p.get("draft") if isinstance(p.get("draft"), dict) else {}
+        # the person's own Yes to this very new-issue text (its card, or Post it on the Feedback page) posts it,
+        # whatever the gate said; the backlog's batch Yes never does
+        if (dr.get("target") or {}).get("action") == "create" and tri.yes_from(key, p, repo) in ("card", "backlog"):
+            ps[key] = {**p, "gate": gate.verdict("post", "your own Yes for this text", "person")}
+            return "post"
+        if facts is None:
+            return "waits"
+        v = gate.decide(p, facts, key=key, judged=judged.get(key))
+        to = gate.comment_target(repo, v)
+        if to:
+            last = recent.get(str(to["issue"]))
+            if last and last.get("key") != key and now() - int(last.get("at") or 0) < COMMENT_GAP_MS:
+                v = {**v, "quiet": True}  # this problem's report went on that issue today: covered, not said again
+        elif v["go"] == "attach" and (p.get("gate") or {}).get("told") != (v.get("task") or {}).get("key"):
+            tell = v
+        if v["go"] == "attach" and not to:
+            v = {**v, "told": (v.get("task") or {}).get("key")}
+        elif (p.get("gate") or {}).get("told"):
+            v = {**v, "told": p["gate"]["told"]}
+        ps[key] = {**p, "gate": v}
+        facts.held(key, p, v)
+        if v["go"] in ("post", "comment", "attach") and not v.get("quiet") and (v["go"] == "post" or to):
+            gate_draft(ps, key, v, pub)
+            go = "post"
+        else:
+            go = "covered" if v["go"] in ("comment", "attach") else v["go"]
+        line = p.get("line") or ""
+    if tell:
+        task = tell.get("task") or {}
+        tri.tell(pub["space"], f"A new report of a problem the task “{task.get('title')}” is already fixing, not filed: "
+                               f"“{fbm.one_line(line, 160)}”. If it adds something that task needs, pass it on.")
+    return go
+
+
+def after_post(key, copy, pub, facts, recent):
+    """A post went out: a new issue is open for the rest of the pass; a comment covers its issue for a day."""
+    with rows_lock(copy) as ps:
+        p = ps.get(key) or {}
+    t = (p.get("post") or {}).get("target") or {}
+    if t.get("action") == "create" and (p.get("receipt") or {}).get("number"):
+        dr = p.get("draft") or {}
+        facts.posted(int(p["receipt"]["number"]), dr.get("title") or p.get("line") or "", dr.get("body") or "")
+    elif t.get("action") == "comment" and t.get("issue"):
+        recent[str(t["issue"])] = {"key": key, "at": now()}
+        with tri.record() as d:
+            r = tri.repo_rec(d, pub["repo"])
+            keep = {n: x for n, x in (r.get("commented") or {}).items() if now() - int(x.get("at") or 0) < COMMENT_GAP_MS}
+            r["commented"] = {**keep, str(t["issue"]): {"key": key, "at": now()}}
+
+
 def publish(there=None, for_s=None):
     """One publisher pass: other machines' findings copied in, then each waiting finding drafted and, when it may be,
     posted once, at the pace. for_s: the pass's time (seconds): once it is up, nothing more starts and `more` says the
@@ -483,6 +614,7 @@ def publish(there=None, for_s=None):
         out["copied"] = copy_in(there)
     ctx = tri.ctx_for(pub["folder"], pub["repo"])
     fixed = hold_fixed(pub, ctx)
+    facts, judged, recent = False, judged_of(pub["repo"]), dict(commented(pub["repo"]))
     for copy in (False, True):
         with rows_lock(copy) as ps:
             todo = []
@@ -494,9 +626,13 @@ def publish(there=None, for_s=None):
                     continue
                 if not eligible(p) or p.get("joined") or p.get("there_done"):  # decided on its own machine: no draft, no post
                     continue
-                dr = keep_draft(ps, key, compose(p, pub["folder"]), pub["repo"])
+                # the draft its last verdict posts (a comment on its issue, or a new issue): the gate decides again below
+                gate_draft(ps, key, p.get("gate") if isinstance(p.get("gate"), dict) else None, pub)
                 # may be fixed already (#428): not filed as a live bug, unless the person said yes to this very text
                 if key in fixed and tri.yes_from(key, ps[key], pub["repo"]) not in ("card", "backlog"):
+                    ev = fixed[key]
+                    ps[key]["gate"] = gate.verdict("held", f"a commit on main {ev.get('why') or 'may fix it'}", "rule",
+                                                   commit={x: ev[x] for x in ("short", "subject") if ev.get(x)})
                     out["fixed"] = out.get("fixed", 0) + 1
                     continue
                 todo.append((key, "post"))
@@ -508,7 +644,17 @@ def publish(there=None, for_s=None):
                 r = reconcile(key, copy, pub["repo"], ctx)
                 out["posted" if r == "posted" else "unsure"] += r in ("posted", "unsure")
                 continue
+            if facts is False:  # read once, when the first row is about to post
+                facts = gate_facts(pub, ctx)
+                if facts is None:
+                    out.setdefault("why", "GitHub couldn't be read to check for duplicates: nothing new is posted.")
+            g = gate_one(key, copy, pub, facts, judged, recent)
+            if g != "post":
+                out[g] = out.get(g, 0) + 1
+                continue
             r = post_one(key, copy, pub, ctx)
+            if r == "posted":
+                after_post(key, copy, pub, facts, recent)
             if r == "stop":
                 out["why"] = "Stopped: the level, the destination, the pause or GitHub's limit changed."
                 return out

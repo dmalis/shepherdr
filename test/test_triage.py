@@ -39,6 +39,12 @@ REAL_FETCH = stale.fetch  # Triaged stands it in; the one fetch test runs it aga
 REAL_RUNNER = tgh.runner  # before any test replaces it with the fake gh
 REPO = "acme/shepherdr"
 LINE = "The reply bubble doesn't show which message it answers"
+# distinct problems (the filing gate makes near-identical lines one issue): the pace tests' rows
+DISTINCT = ["The reply bubble misses its quote", "Settings page forgets the chosen theme", "Dictation stops after ten seconds",
+            "Archived spaces still list their tasks", "Search box ignores accented letters", "Night mode flashes white on load",
+            "Toast covers the composer button", "Machine badge shows stale uptime", "Proof viewer loses scroll position",
+            "Shortcut sheet lists a removed key", "Drafts vanish when switching tabs", "Upload spinner never finishes on phones",
+            "Calendar export drops the timezone"]
 ASSISTANT = {"labels": {"herdr.role": "coordinator", "herdr.space": "sp1", "herdr.agent": "claude"}, "name": "assistant"}
 OTHER = {"labels": {"herdr.task": "dev#8", "herdr.task.space": "sp2", "herdr.agent": "codex"}, "name": "shep-8"}
 
@@ -397,7 +403,7 @@ class Filing(Triaged):
 
     def test_writes_go_two_seconds_apart_and_creates_stop_at_the_hourly_cap(self):
         for i in range(12):
-            self.report(line=f"The reply bubble number {chr(97 + i) * 2} misses its quote")
+            self.report(line=DISTINCT[i])
         out = tpub.publish()
         self.assertEqual(len(self.hub.creates()), 10, out)
         self.assertTrue(all(ms <= tgh.APART_MS for ms in self.slept))
@@ -1001,7 +1007,7 @@ class BatchYes(Triaged):
     def hold(self, n, details="Seen in the chat: it shows no quote."):
         keys = []
         for i in range(n):
-            line = f"The reply bubble number {chr(97 + i) * 2} misses its quote"
+            line = DISTINCT[i]
             keys.append(self.report(line=line, details=details))
             self.report(line=line, caller=OTHER, details=details, fix=f"Show quote {chr(97 + i) * 2} above the reply")  # waits: sp2's fix
         out = tpub.publish()
@@ -1143,7 +1149,7 @@ class BatchYes(Triaged):
     def test_a_draft_changed_after_the_batch_yes_waits_again(self):
         a, b = self.hold(2)
         self.batch_yes([a, b])
-        self.report(line="The reply bubble number bb misses its quote", caller=OTHER, fix="Show quote bb above it, changed after the yes")
+        self.report(line=DISTINCT[1], caller=OTHER, fix="Show quote bb above it, changed after the yes")
         out = tpub.publish()
         self.assertEqual(out["posted"], 1, out)
         self.assertEqual(fb.problems_read()[a]["state"], "filed")
@@ -1158,7 +1164,7 @@ class BatchYes(Triaged):
             reads.append(1)
             c = base(folder, repo, d)
             if len(reads) > 2:  # after the pass's own read and the first post's, a daily read adds b's words
-                c = {**c, "deny": {**c["deny"], "words": c["deny"]["words"] + ["number bb"]}}
+                c = {**c, "deny": {**c["deny"], "words": c["deny"]["words"] + ["chosen theme"]}}
             return c
         with mock.patch.object(tri, "ctx_for", ctx):
             out = tpub.publish()
