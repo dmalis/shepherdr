@@ -850,6 +850,7 @@ def cmd_ready(args):
             number = getattr(args, "pr", None)
             if number is not None:
                 merged_pr = take_pr(s, t, number, ready=True)
+            words_before = {k: t[k] for k in ("pr_title", "pr_title_new", "pr_body", "pr_body_new", "pr_draft") if k in t}
             pr_words(t, args)
             undo_issues = issue_link.take(t, getattr(args, "issue", None))  # dmalis/shepherdr#298: the issues its pull request names
             own_work(s, t)
@@ -867,6 +868,13 @@ def cmd_ready(args):
             # feedback a76d11cd87: a repo that requires it refuses a pull request naming no issue, before anything is pushed
             unlinked = None if collides or unmoved or holds or merged_pr or (t.get("start") and in_base(s, t)) else \
                 issue_link.refusal(s, t, github(s), shlex.quote(s.loc["folder"]), gh)
+            if unlinked:
+                # A4 round 5: refused for naming no issue, it keeps the description it had (which may be what named it)
+                for k in ("pr_title", "pr_title_new", "pr_body", "pr_body_new", "pr_draft"):
+                    t.pop(k, None)
+                t.update(words_before)
+            else:
+                issue_link.note_required(s, t, github(s))
         else:
             collides = unmoved = holds = unlinked = undo_issues = None
             if getattr(args, "pr", None):

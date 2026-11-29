@@ -106,16 +106,37 @@ class Unlinked(Fail):
 
 def _out_of_queue(task, there):
     """A pull request already in GitHub's merge queue (or set to merge by itself) merges there without Herdr: out of it,
-    with nothing recorded, so nothing puts it back. Words for the person when it couldn't, else ""."""
+    with nothing recorded that puts it back. When GitHub couldn't say or take it out (its request limit), the dequeue is
+    owed (dequeue_owed: the tick's owed_dequeue()), never a merge. Words for the person when it couldn't, else ""."""
     from .github import queue_entry, unqueue
     q = queue_entry({**task, "pr": {**(task.get("pr") or {}), "repo": there}})
     if q is None:
-        return " GitHub couldn't say whether it is in its merge queue: take it out there if it is."
+        task["dequeue_owed"] = True  # A4 round 5
+        return " GitHub couldn't say whether it is in its merge queue: Herdr takes it out once GitHub answers."
     if q.get("in") or q.get("auto"):
         ok, err = unqueue(q)
         if not ok:
-            return f" It may still be in GitHub's merge queue (taking it out failed: {err}): take it out there."
+            task["dequeue_owed"] = True
+            return f" It may still be in GitHub's merge queue (taking it out failed: {err}): Herdr takes it out once GitHub answers."
+    task.pop("dequeue_owed", None)
     return ""
+
+
+def owed_dequeue(s, t, report):
+    """The tick, for a task whose failed ready couldn't take its pull request out of GitHub's merge queue (A4 round 5):
+    out once GitHub answers, then nothing more is owed. It never queues or merges anything."""
+    from .github import queue_entry, unqueue
+    q = queue_entry(t) if (t.get("pr") or {}).get("number") else {}
+    if q is None:
+        return  # GitHub couldn't say (its request limit): the next pass asks again
+    if q.get("state") == "OPEN" and (q.get("in") or q.get("auto")):
+        ok, err = unqueue(q)
+        if not ok:
+            report.setdefault("github_error", []).append(f"{s.ref(t)}: couldn't take it out of the merge queue: {err}")
+            return
+        report.setdefault("unqueued", []).append(s.ref(t))
+    t.pop("dequeue_owed", None)
+    s.dirty = True
 
 
 def ensure(task, repo, gh):
@@ -140,6 +161,7 @@ def ensure(task, repo, gh):
             if ok and lines_for(body, issues):
                 ok, err = False, "GitHub's description still lacks them after the edit"
     if ok:
+        task.pop("dequeue_owed", None)  # linked: ready queues or merges it as asked
         return added
     raise unlinked(task, repo, err)
 
@@ -157,28 +179,44 @@ def unlinked(task, repo, err):
 
 LINK_WAIT = "Pull request #{n} doesn't name {lines} on GitHub: it merges once its description does (ready adds them)."
 READ_WAIT = "Couldn't reach pull request #{n} on GitHub to read its issue lines ({lines}): it merges once they're there."
+NONE_WAIT = ("Pull request #{n} names no issue on GitHub (Settings: tasks.issue_required): it merges once its "
+             "description has a Part of #n line.")
 
 
 def waits(err):
     """A merge held only for the issue link (merge_hold's words)."""
     err = str(err or "")
-    tail = LINK_WAIT.split("}")[-1], READ_WAIT.split("}")[-1]
+    tail = tuple(w.split("}")[-1] for w in (LINK_WAIT, READ_WAIT, NONE_WAIT))
     return "Part of #" in err and err.endswith(tail)
 
 
 def merge_hold(t, gh):
     """Herdr's own merge (ready's, the tick's, Accept's, a queue entry it makes), after the risk verdict and the checks:
-    its description is read on GitHub, and a `Part of #n` line of the task's issues it lacks holds it, as a wait. Read
-    only: ready adds them. None when nothing holds it."""
+    its description is read on GitHub, and a `Part of #n` line of the task's issues it lacks holds it, as a wait; a
+    task ready let through under tasks.issue_required (issue_required, A4 round 5) waits while it names none at all.
+    Read only: ready adds them. None when nothing holds it."""
     pr = t.get("pr") or {}
     issues = issues_of(t, pr.get("repo"))
-    if not issues or not pr.get("number"):
+    if not (issues or t.get("issue_required")) or not pr.get("number"):
         return None
     ok, body, _ = gh("pr", "view", str(pr["number"]), "--repo", pr["repo"], "--json", "body", "-q", ".body")
+    if not issues:
+        if ok and named_in(body):
+            return None
+        return (NONE_WAIT if ok else READ_WAIT).format(n=pr["number"], lines="a Part of #n line")
     missing = lines_for(body if ok else "", issues)
     if not missing:
         return None
     return (LINK_WAIT if ok else READ_WAIT).format(n=pr["number"], lines=", ".join(missing))
+
+
+def note_required(s, t, repo):
+    """Ready, as it checks a repo that requires an issue: the task remembers it, so Herdr's merges hold it to the same
+    rule on its live description (merge_hold) even after someone takes the line out on GitHub."""
+    if repo and required(s, t):
+        t["issue_required"] = True
+    else:
+        t.pop("issue_required", None)
 
 
 # ---- a repo that requires it ------------------------------------------------------------------------------------

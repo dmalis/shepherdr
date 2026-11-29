@@ -1388,6 +1388,11 @@ def finish(s, task, even_if_busy=False, quiet=False):
         note_merged(s, task)  # dmalis/shepherdr#48: what comes after it on its branch is work after the merge
         record(s, task, force=True)  # ... said (offered, or Already on main) before its branch can go
         later = unsaved(s, task)  # ... kept: its branch is all that holds it (tidy_done looks again)
+    elif task.get("closed_unmerged") and task.get("branch"):
+        # dmalis/shepherdr#326: closed unmerged, a commit only its branch holds (made after its last push) keeps the
+        # worktree and branch (tidy_done looks again, and keeps them while that commit is newer than its own)
+        from .keep_work import only_here
+        later = bool(only_here(s.loc["folder"], task["branch"], task.get("base") or "main"))
     # The space's "When a task is accepted" command, in the background (after_accept.py): never waited on.
     # quiet: a schedule's run that ended with nothing to review (ready --nothing / --told): nothing was accepted.
     if not quiet:

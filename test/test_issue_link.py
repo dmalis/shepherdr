@@ -147,10 +147,55 @@ class OpenPullRequest(unittest.TestCase):
         took, patches = self.queue({"in": False, "auto": True, "id": "PR_3"}, ok=False)
         with patches[0], patches[1], self.assertRaises(issue_link.Unlinked) as e:
             issue_link.ensure(t, REPO, FakeGh("No link.", edit_ok=False))
-        self.assertIn("may still be in GitHub's merge queue (taking it out failed: HTTP 502)", str(e.exception))
+        self.assertIn("may still be in GitHub's merge queue (taking it out failed: HTTP 502): Herdr takes it out once GitHub "
+                      "answers", str(e.exception))
+        self.assertTrue(t.pop("dequeue_owed"))  # round 5: owed, never forgotten
         with mock.patch("herdr_task.github.queue_entry", lambda task: None), self.assertRaises(issue_link.Unlinked) as e:
             issue_link.ensure(t, REPO, FakeGh("No link.", edit_ok=False))
-        self.assertIn("couldn't say whether it is in its merge queue", str(e.exception))
+        self.assertIn("couldn't say whether it is in its merge queue: Herdr takes it out once GitHub answers", str(e.exception))
+        self.assertTrue(t["dequeue_owed"])
+        self.assertEqual({k for k in ("auto_merge", "dequeued") if k in t}, set())  # owed a dequeue, never a merge
+        issue_link.ensure(t, REPO, FakeGh("Part of #7"))
+        self.assertNotIn("dequeue_owed", t)  # linked after all: ready queues or merges it as asked
+
+    def test_the_tick_takes_out_an_owed_dequeue_once_github_answers(self):
+        """Round 5: ready under GitHub's request limit couldn't even ask the queue. The tick asks on each pass until
+        GitHub answers, takes it out when it is in, and then owes nothing; it never queues or merges."""
+        report, s = {}, S()
+        t = {"pr": {"number": 3, "repo": REPO}, "dequeue_owed": True}
+        with mock.patch("herdr_task.github.queue_entry", lambda task: None):
+            issue_link.owed_dequeue(s, t, report)
+        self.assertTrue(t["dequeue_owed"])
+        took, patches = self.queue({"in": True, "auto": False, "id": "PR_3", "state": "OPEN"}, ok=False)
+        with patches[0], patches[1]:
+            issue_link.owed_dequeue(s, t, report)
+        self.assertTrue(t["dequeue_owed"] and report["github_error"])
+        took, patches = self.queue({"in": True, "auto": False, "id": "PR_3", "state": "OPEN"})
+        with patches[0], patches[1]:
+            issue_link.owed_dequeue(s, t, report)
+        self.assertEqual((took, report["unqueued"], "dequeue_owed" in t), (["PR_3"], ["SD-1"], False))
+        t["dequeue_owed"] = True
+        took, patches = self.queue({"in": False, "auto": False, "id": "PR_3", "state": "OPEN"})
+        with patches[0], patches[1]:
+            issue_link.owed_dequeue(s, t, report)
+        self.assertEqual((took, "dequeue_owed" in t), ([], False))
+
+    def test_a_required_repo_s_merge_waits_while_github_names_no_issue(self):
+        """Round 5: ready passed under tasks.issue_required on a line someone wrote on GitHub, then took out: Herdr's
+        merge reads the live description and waits while it names none."""
+        t = {"prompt": "Fix it.", "pr": {"number": 7, "repo": REPO}, "issue_required": True}
+        held = issue_link.merge_hold(t, FakeGh("No link."))
+        self.assertEqual(held, "Pull request #7 names no issue on GitHub (Settings: tasks.issue_required): it merges once "
+                               "its description has a Part of #n line.")
+        self.assertTrue(issue_link.waits(held))
+        self.assertTrue(issue_link.waits(issue_link.merge_hold(t, lambda *a: (False, "", "HTTP 502"))))
+        self.assertIsNone(issue_link.merge_hold(t, FakeGh("Part of #12\n\nBy hand.")))
+        with mock.patch.object(issue_link, "required", lambda s, t: False):
+            issue_link.note_required(S(), t, REPO)
+        self.assertNotIn("issue_required", t)
+        with mock.patch.object(issue_link, "required", lambda s, t: True):
+            issue_link.note_required(S(), t, REPO)
+        self.assertTrue(t["issue_required"])
 
     def test_herdr_s_own_merge_reads_the_lines_and_waits_without_them(self):
         """Every merge of Herdr's goes through merge_guard.pr_merge: after the risk verdict and the checks, it reads the

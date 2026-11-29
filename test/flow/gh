@@ -168,6 +168,10 @@ def main(a):
     if a[:1] == ["api"]:
         path = next((x for x in a[1:] if not x.startswith("-") and (x.startswith("repos/") or x == "graphql")), "")
         rows, required = checks()
+        if path == "graphql" and any("isInMergeQueue" in x for x in a) and os.path.exists(os.path.join(D, "limited")):
+            # A4 round 5: the same request limit refuses the merge queue lookup (GraphQL)
+            sys.stderr.write("HTTP 429: API rate limit exceeded\n")
+            return 1
         if path == "graphql" and any("dequeuePullRequest" in x for x in a):
             # A4 round 2: taken out of the merge queue (github.unqueue)
             n = int(next(x for x in a if x.startswith("id=PR_"))[6:])
