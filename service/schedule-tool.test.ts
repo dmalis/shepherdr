@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { forPeople, resumeWords, scheduleTool } from "./schedule-tool.ts";
+import { forPeople, resumeWords, scheduleOp, scheduleTool } from "./schedule-tool.ts";
 
 // dmalis/shepherdr#563: the web app's Resume runs the CLI and hands back its own words: a refusal as the action's
 // error, a success with what it did. A fake herdr-task (SHEPHERDR_HERDR_TASK) answers as the real one does.
@@ -43,6 +43,26 @@ test("a refusal in the app leaves out the command it names: the person can't run
     /^“Sweep” can't resume: the space “Shop” is archived\. Nothing was changed: unarchive that space, or move it to a live space, then resume it\.$/);
   expect(forPeople("give it a new time (herdr-task auto edit APP-A1 --when 'once <day> <time>' --folder /w/app), then resume it.")).toBe("give it a new time, then resume it.");
   expect(forPeople("Can't check the space: mini can't be reached now (no answer).")).toBe("Can't check the space: mini can't be reached now (no answer).");
+});
+
+test("the Scheduled menu's answer: a refusal is {ok: false, error}, a resume its words, Run now and Pause a plain yes", async () => {
+  const args = fake({ error: "“Sweep” can't resume: the space sp1 was removed. Nothing was changed: move it to a live space (herdr-task auto edit APP-A1 --space <space id> --folder /w/app), then resume it." }, 1);
+  expect(await scheduleOp({ id: "1", folder: "/w/app" }, "resume")).toEqual({ ok: false, error: "“Sweep” can't resume: the space sp1 was removed. Nothing was changed: move it to a live space, then resume it." });
+  expect(args()).toBe("auto resume 1 --folder /w/app --json");
+  fake({ id: 1, active: true, said: "“Sweep” resumed in the space “Notes”: Every 30 minutes." }, 0);
+  expect(await scheduleOp({ id: "1", folder: "/w/app" }, "resume")).toEqual({ ok: true, said: "“Sweep” resumed in the space “Notes”: Every 30 minutes." });
+  const ran = fake({ id: 1, active: true }, 0);
+  expect(await scheduleOp({ id: "1", folder: "/w/app", machine: "vm" }, "run")).toEqual({ ok: true });
+  expect(ran()).toBe("--on vm auto run-now 1 --folder /w/app --json");
+  fake({ id: 1, active: false, said: "unused" }, 0);
+  expect(await scheduleOp({ id: "1", folder: "/w/app" }, "pause")).toEqual({ ok: true });
+});
+
+test("the service's automation action answers Run now, Pause and Resume through scheduleOp", () => {
+  const main = readFileSync(join(import.meta.dir, "main.ts"), "utf8");
+  const action = main.slice(main.indexOf('if (body?.type === "automation"'), main.indexOf("// Everything is never removed or archived"));
+  expect(action).toContain('if (body.op === "run" || body.op === "pause" || body.op === "resume") {\n        const r = await scheduleOp(at, body.op);');
+  expect(action).toContain("return json(r);");
 });
 
 test("a schedule's Resume answer: its words, and whether it is still paused", () => {

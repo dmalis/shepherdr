@@ -10,7 +10,9 @@
     "service/voice-tools.ts",
     "web/src/kernel.ts",
     "web/plugins/schedules/client.tsx",
-    "web/demo/serve.ts"
+    "web/demo/serve.ts",
+    "service/serve-from.ts",
+    "docs/agents-and-terms.md"
   ],
   "tests": [
     "test/test_herdr_task.py",

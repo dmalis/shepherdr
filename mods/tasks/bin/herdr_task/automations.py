@@ -526,9 +526,9 @@ def space_pause(args, stop):
             for a in s.data.get("automations") or []:
                 if bare(a.get("space") or "") != space:
                     continue
-                if stop:  # dmalis/shepherdr#563: a new mark each stop, so a resume checked meanwhile sees it
+                if stop:  # dmalis/shepherdr#563: a new mark each stop, so a resume checked meanwhile sees it, and when
                     from .space_resume import mark
-                    a["space_pause_mark"] = mark()
+                    a["space_pause_mark"], a["space_pause_at"] = mark(), now()
                     s.dirty = True
                 if bool(a.get("space_paused")) != stop:
                     if stop:
@@ -536,6 +536,7 @@ def space_pause(args, stop):
                     else:
                         a.pop("space_paused", None)
                         a.pop("space_pause_mark", None)
+                        a.pop("space_pause_at", None)
                         a["next_run"] = next_run(a.get("every"), now())
                     s.dirty = True
                 out.append(auto_view(s, a))
@@ -548,13 +549,15 @@ def cmd_auto(args):
     sub = args.auto
     if sub == "list":
         return auto_list(args)
-    if sub in ("pause", "resume") and (getattr(args, "all", False) or not getattr(args, "id", None)):
+    # dmalis/shepherdr#563: one schedule with a space never moves it, --all or not (before the bulk resume below)
+    resume_into = sub == "resume" and getattr(args, "id", None) and getattr(args, "space", None)
+    if sub in ("pause", "resume") and not resume_into and (getattr(args, "all", False) or not getattr(args, "id", None)):
         if not (getattr(args, "all", False) and getattr(args, "space", None)):
             raise Fail(f"Which one? herdr-task auto {sub} <id>, or every schedule of a space: auto {sub} --space <space id> --all.")
         return space_pause(args, sub == "pause")
     if sub == "resume":
         # dmalis/shepherdr#563: its space checked against the machine that serves Shepherdr first (space_resume)
-        if getattr(args, "space", None):
+        if resume_into:
             raise Fail(f"Resume runs a schedule in the space it has. Nothing was changed: to move it, run `{own_path()} auto edit "
                        f"{args.id} --space {shlex.quote(args.space)}"
                        + (f" --folder {shlex.quote(args.folder)}" if getattr(args, "folder", None) else "") + "`, then resume it.")
@@ -623,6 +626,8 @@ def cmd_auto(args):
             v["warning"] = warning
         if heads:
             v["brief_heads_up"] = heads
+    if move:
+        move.confirm(args)  # dmalis/shepherdr#563: its new space checked again now it is saved
     if sub != "rm":
         ensure_scheduler(quiet=True)
     say(args, {**v, **({"removed": True} if sub == "rm" else {})}, msg)

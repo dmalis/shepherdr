@@ -17,6 +17,17 @@ export async function scheduleTool(at: At, args: string[]): Promise<any> {
   return j;
 }
 
+/** The automation action's answer to Run now, Pause or Resume: {ok: true}, with Resume's own words; or {ok: false,
+ *  error}, why not in the CLI's words. */
+export async function scheduleOp(at: At, op: "run" | "pause" | "resume"): Promise<{ ok: boolean; error?: string; said?: string; still?: boolean }> {
+  try {
+    const j = await scheduleTool(at, [op === "run" ? "run-now" : op, String(at.id)]);
+    return { ok: true, ...(op === "resume" ? resumeWords(j) : {}) };
+  } catch (err) {
+    return { ok: false, error: (err as Error).message };
+  }
+}
+
 /** The CLI's words without the command it names in brackets ("(herdr-task auto edit … --folder …)"): the app and
  *  voice can't run it, and its Edit (the space field) or Resume does the same. */
 export function forPeople(text: string): string {

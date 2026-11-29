@@ -44,7 +44,11 @@ def _why(x):
 
 
 class Unknown(Exception):
-    pass
+    """Unproven. hint: what to do instead, when trying again later won't help."""
+
+    def __init__(self, why, hint=None):
+        super().__init__(why)
+        self.hint = hint
 
 
 def _links(ml):
@@ -69,36 +73,39 @@ def whoami():
 
 
 def named_here(machine, me):
-    """The herdr-core id a machine name stands for in the serving machine's words (the web app's "vm/sp1"), or None."""
-    try:
-        ml, here = rpc([("machine.list", {}), ("doc.get", {"name": HOST_DOC})])
-        links, rec = _links(ml), _record(here)
-        if not rec or rec["id"] == me:
-            return (links.get(machine) or {}).get("id")
-        on = next((n for n, m in links.items() if m.get("id") == rec["id"] and m.get("state") == "connected"), None)
-        if not on:
-            return None
-        [node] = rpc([("doc.get", {"name": NODE_DOC, "on": on})])
-        v = None if failed(node) else node.get("value")
-        if not isinstance(v, dict) or v.get("id") != rec["id"] or not isinstance(v.get("links"), dict):
-            return None
-        return v["links"].get(machine)
-    except (Unknown, Fail):
-        return None
+    """The herdr-core id a machine name stands for in the serving machine's words (the web app's "vm/sp1"), or None when
+    it names no machine so. Unknown when those words can't be read now."""
+    ml, here = rpc([("machine.list", {}), ("doc.get", {"name": HOST_DOC})])
+    links = _links(ml)
+    if failed(here):
+        raise Unknown(f"this machine's record of which machine serves Shepherdr couldn't be read ({_why(here)})")
+    rec = _record(here)
+    if not rec or rec["id"] == me:
+        return (links.get(machine) or {}).get("id")
+    on = next((n for n, m in links.items() if m.get("id") == rec["id"] and m.get("state") == "connected"), None)
+    if not on:
+        raise Unknown("the machine that serves Shepherdr can't be reached from here now")
+    [node] = rpc([("doc.get", {"name": NODE_DOC, "on": on})])
+    v = None if failed(node) else node.get("value")
+    if not isinstance(v, dict) or v.get("id") != rec["id"] or not isinstance(v.get("links"), dict):
+        raise Unknown(f"Shepherdr's service on {on} didn't say how it names machines")
+    return v["links"].get(machine)
 
 
-def check(space, now_ms):
+def check(space, now_ms, stopped_at=None):
     """{"state": "live"|"archived"|"removed"|"unknown", "why": words, "name": the space's name or None, "host": the
-    serving machine as named here (None: this one)} for `space` (a bare id) of this machine."""
+    serving machine as named here (None: this one)} for `space` (a bare id) of this machine. stopped_at: when the
+    schedule stopped with it (0: before this was recorded), for Resume: a Serve from since then that couldn't copy the
+    old host's list (its record's `copied: false`) leaves the answer unproven."""
     try:
-        return _check(str(space), now_ms)
+        return _check(str(space), now_ms, stopped_at)
     except Unknown as e:
-        return {"state": "unknown", "why": str(e), "name": None, "host": None}
+        return {"state": "unknown", "why": str(e), "name": None, "host": None, **({"hint": e.hint} if e.hint else {})}
     except Fail as e:
         return {"state": "unknown", "why": str(e).rstrip("."), "name": None, "host": None}
 
 
-def _check(space, now_ms):
+def _check(space, now_ms, stopped_at=None):
     st, ml, here_rec = rpc([("server.status", {}), ("machine.list", {}), ("doc.get", {"name": HOST_DOC})])
     core = (st or {}).get("core") if not failed(st) else None
     if not isinstance(core, dict) or not core.get("id"):
@@ -108,6 +115,10 @@ def _check(space, now_ms):
     if failed(here_rec):
         raise Unknown(f"this machine's record of which machine serves Shepherdr couldn't be read ({_why(here_rec)})")
     host = rec["id"] if rec else me
+    if rec and rec.get("copied") is False and stopped_at is not None and stopped_at < rec["at"]:
+        raise Unknown("Shepherdr moved to the machine that serves it now while the one before was offline, after this "
+                      "schedule stopped, so its list may not hold that space's archive or removal",
+                      hint="move it to a live space")
     on = None
     if host != me:
         on = next((n for n, m in links.items() if m.get("id") == host), None)
@@ -175,20 +186,26 @@ def _decide(space, value, node, me, host, on):
     archived = [str(x) for x in archived] if isinstance(archived, list) else []
     name = (member or {}).get("name") or None
     out = {"name": name, "host": on}
-    if places & set(archived):
-        return {**out, "state": "archived", "why": "it is archived"}
-    look_alike = [x for x in archived if x.split("/")[-1] == space]
-    if look_alike:
-        raise Unknown(f"the serving machine's archived spaces name {look_alike[0]}, which may be this space in another "
-                      "machine's words")
+    # archived: in the list and named archived (Archive keeps a space in the list; Remove takes it out and may leave its
+    # archived id behind, so an id there alone says nothing)
     if member:
+        if places & set(archived):
+            return {**out, "state": "archived", "why": "it is archived"}
+        look_alike = [x for x in archived if x.split("/")[-1] == space and x not in places]
+        if look_alike:
+            raise Unknown(f"the serving machine's archived spaces name {look_alike[0]}, which may be this space in "
+                          "another machine's words")
         return {**out, "state": "live", "why": "it is live"}
     if unclear:
         raise Unknown("the serving machine's list names this space for a machine it can't name")
-    # absent: removed only when this machine's spaces are known to be in the list (the serving machine's own, or ones it
-    # carried over from this machine: spaces.imported, in its words)
-    imported = value.get("spaces.imported")
-    imported = imported if isinstance(imported, list) else []
-    if me != host and not (mine and mine in imported):
-        raise Unknown("the serving machine's list doesn't hold this machine's spaces yet")
+    # absent: removed only when the list is known to hold this machine's spaces now: the serving machine's own list, or
+    # one that carried this machine's over (spaces.imported, in its words) and still holds one of them, so its name for
+    # this machine is this core's and not an older one's behind the same name
+    if me != host:
+        imported = value.get("spaces.imported")
+        imported = imported if isinstance(imported, list) else []
+        held = any(isinstance(x, dict) and owner(x.get("machine")) == me for x in spaces)
+        if not (mine and mine in imported and held):
+            raise Unknown("the serving machine's list doesn't hold this machine's spaces now, so it can't tell this one "
+                          "was removed")
     return {**out, "state": "removed", "why": "it was removed"}

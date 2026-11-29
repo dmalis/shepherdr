@@ -161,7 +161,10 @@ if ((record?.id ?? me.id) !== toId && (was === null || connected.includes(was)))
 }
 
 // ---- 4. the record everywhere -------------------------------------------------------------------------------------
-const next = { id: toId, at: Date.now(), by: me.id };
+// copied: false when step 3 was skipped (the old host offline): the new host's list may lack what changed there since
+// (dmalis/shepherdr#563: Resume then won't trust it for a schedule stopped before)
+const skipped = (record?.id ?? me.id) !== toId && !(was === null || connected.includes(was));
+const next = { id: toId, at: Date.now(), by: me.id, ...(skipped ? { copied: false } : {}) };
 await setDoc(HOST_DOC, next, null);
 for (const m of connected) await setDoc(HOST_DOC, next, m).catch(() => {});
 
