@@ -3670,6 +3670,206 @@ class WorkAfterTheMerge(unittest.TestCase):
         self.assertEqual(carried, self.git(self.main, "rev-parse", f"refs/heads/{self.task['branch']}"))
 
 
+class WorkOnARenamedBranch(unittest.TestCase):
+    """dmalis/shepherdr#401: a task's pull request squash-merged and GitHub deleted its branch; its agent committed more,
+    renamed the branch and opened a second pull request from it. `ready --pr <n>` never takes that one for the merged
+    task, and says how to hand it in as a task of its own (add --pr, then start), in a space with no Assistant; ready
+    itself leaves the checkout, refs and pull requests as they are. The commands it says are run as said: the new task
+    starts at the second pull request's head and hands that one in, no third one opened. The real herdr-task on a
+    throwaway Shepherdr (test/harness.py), its fake GitHub and hc."""
+
+    def setUp(self):
+        import harness
+        self.th = harness.Throwaway(name="pr")
+        self.addCleanup(self.th.close)
+        self.repo = self.th.repo("prrename", github=True)
+        v = self.ok("add", "Fix the login", "--space", "sp1", "--prompt", "Make the login say fixed.", "--json")
+        self.key = v["ref"]
+        self.ok("start", self.key)
+        t = self.task()
+        self.wt, self.branch = t["worktree"], t["branch"]
+        self.worker = t["agents"][-1]["address"]
+        self.commit("login.txt", "login: fixed\n", "Fix the login")
+        self.ok("ready", self.key, "--summary", "The login says fixed", cwd=self.wt, terminal=self.worker)
+        self.assertEqual(self.task()["pr"]["number"], 1)
+        self.squash_merge(1)
+
+    # ---- the world ---------------------------------------------------------------------------------------------------
+
+    def ht(self, *args, cwd=None, terminal=None):
+        return self.th.ht(*args, cwd=cwd or self.repo, terminal=terminal)
+
+    def ok(self, *args, cwd=None, terminal=None):
+        r = self.ht(*args, cwd=cwd, terminal=terminal)
+        self.assertEqual(r["code"], 0, r["err"] + r["out"])
+        return json.loads(r["out"]) if "--json" in args else r["out"]
+
+    def git(self, cwd, *args):
+        r = subprocess.run(["git", *args], cwd=cwd, env=self.th.env(), capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout.strip()
+
+    def commit(self, name, text, subject, cwd=None):
+        with open(os.path.join(cwd or self.wt, name), "w") as f:
+            f.write(text)
+        self.git(cwd or self.wt, "add", name)
+        self.git(cwd or self.wt, "commit", "-q", "-m", subject)
+        return self.git(cwd or self.wt, "rev-parse", "HEAD")
+
+    def task(self, key=None):
+        return next(t for t in self.th.tasks() if f"-{t['id']}" == "-" + (key or self.key).rsplit("-", 1)[1])
+
+    def gh_state(self):
+        with open(os.path.join(self.th.hcdir, "gh.json")) as f:
+            return json.load(f)
+
+    def squash_merge(self, n):
+        """Pull request #n squash-merged on GitHub (one new commit on main, its tree), its branch deleted there."""
+        d = self.gh_state()
+        pr = next(p for p in d["prs"] if p["number"] == n)
+        remote = self.th.gh_remote
+        tree = self.git(self.repo, "rev-parse", f"{pr['sha']}^{{tree}}")
+        main = self.git(self.repo, "--git-dir", remote, "rev-parse", "refs/heads/main")
+        squash = self.git(self.repo, "--git-dir", remote, "commit-tree", tree, "-p", main, "-m", f"{pr['title']} (#{n})")
+        self.git(self.repo, "--git-dir", remote, "update-ref", "refs/heads/main", squash)
+        self.git(self.repo, "--git-dir", remote, "update-ref", "-d", f"refs/heads/{pr['head']}")
+        pr["state"], pr["merged"] = "MERGED", squash
+        with open(os.path.join(self.th.hcdir, "gh.json"), "w") as f:
+            json.dump(d, f)
+
+    def more_work(self):
+        return self.commit("retry.txt", "retry keeps the login\n", "Retry keeps the login")
+
+    def done_with_more_work(self):
+        """More work after the merge, then the scheduler's round: Done, merged, its worktree kept for that work."""
+        self.more_work()
+        self.ok("tick")
+        t = self.task()
+        self.assertEqual((t["state"], t.get("merged"), os.path.isdir(self.wt)), ("done", True, True))
+
+    def renamed_with_a_second_pr(self, more=True):
+        """More work after the merge, the branch renamed, pushed and opened as pull request #2 (by hand, as the agent
+        did)."""
+        if more:
+            self.more_work()
+        self.git(self.wt, "branch", "-m", self.branch, "login-part-2")
+        self.git(self.wt, "push", "-q", "origin", "login-part-2")
+        r = subprocess.run(["gh", "pr", "create", "--repo", "flow/shop", "--head", "login-part-2", "--base", "main",
+                            "--title", "Retry keeps the login", "--body", "Part 2"], env=self.th.env(), capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return self.git(self.wt, "rev-parse", "HEAD")
+
+    def refs(self):
+        return {"local": self.git(self.repo, "for-each-ref", "--format=%(refname) %(objectname)", "refs/heads"),
+                "checkout": self.git(self.wt, "symbolic-ref", "--short", "HEAD"), "head": self.git(self.wt, "rev-parse", "HEAD"),
+                "prs": [(p["number"], p["state"], p["head"]) for p in self.gh_state()["prs"]],
+                "pr": {k: self.task()["pr"].get(k) for k in ("number", "url", "taken", "branch")},
+                "state": self.task()["state"]}
+
+    def said(self, *more):
+        r = self.ht("ready", self.key, "--summary", "Retry keeps the login", *more, cwd=self.wt, terminal=self.worker)
+        self.assertNotEqual(r["code"], 0, r["out"])
+        return " ".join((r["err"] + r["out"]).split())
+
+    def commands(self, words):
+        """The backquoted herdr-task commands ready said, as argv (its own path first)."""
+        return [shlex.split(c.replace("<its key>", "KEY")) for c in re.findall(r"`([^`]*herdr-task [^`]*)`", words)]
+
+    # ---- the cases ---------------------------------------------------------------------------------------------------
+
+    def hand_in_as_said(self, words, head):
+        """Runs the add and start ready said, as said; the new task starts at #2's head and hands it in."""
+        add, start = [c for c in self.commands(words) if c[1] in ("add", "start")]
+        self.assertEqual(add[1:4], ["add", "Retry keeps the login", "--pr"])
+        self.assertEqual((add[4], add[add.index("--folder") + 1]), ("2", self.repo))
+        self.assertEqual(start[1:5], ["start", "KEY", "--folder", self.repo])
+        out = self.ok(*add[1:])
+        new = re.search(r"its key, for commands only: ([A-Z]+-\d+)", out).group(1)
+        self.ok(*[new if a == "KEY" else a for a in start[1:]])
+        n = self.task(new)
+        self.assertEqual(self.git(n["worktree"], "rev-parse", "HEAD"), head, "starts at #2's head on GitHub")
+        self.assertEqual((n["pr"]["number"], n["pr"]["taken"], n["pr"]["branch"]), (2, True, "login-part-2"))
+        before = len(self.gh_state()["prs"])
+        self.ok("ready", new, "--summary", "Retry keeps the login", cwd=n["worktree"], terminal=n["agents"][-1]["address"])
+        self.assertEqual(len(self.gh_state()["prs"]), before, "no other pull request opened")
+        n = self.task(new)
+        self.assertEqual((n["state"], n["pr"]["number"]), ("ready", 2))
+
+    def test_ready_pr_before_the_task_is_done_says_how_to_hand_it_in(self):
+        head = self.renamed_with_a_second_pr()
+        before = self.refs()
+        words = self.said("--pr", "2")
+        self.assertNotIn("Assistant for", words)
+        self.assertIn("HEAD is on login-part-2, not on this task's branch", words)
+        self.assertIn("Pull request #2 (login-part-2) goes in as a task of its own that takes it, no Assistant needed", words)
+        self.assertNotIn(f"git switch {self.branch}", words)
+        self.assertEqual(self.refs(), before, "ready moved nothing")
+        self.hand_in_as_said(words, head)
+        self.assertEqual(self.task()["pr"]["number"], 1, "the first task keeps its own pull request")
+
+    def test_ready_pr_on_a_done_task_says_how_to_hand_it_in(self):
+        self.done_with_more_work()
+        head = self.renamed_with_a_second_pr(more=False)
+        # one more commit only this checkout has: named, with the push that takes it to #2 first
+        only = self.commit("retry.txt", "retry keeps the login, twice\n", "Retry twice")
+        before = self.refs()
+        words = self.said("--pr", "#2")
+        self.assertIn("Pull request #1 already merged, so \"Fix the login\" is done and stays done: ready never takes "
+                      "another pull request for it. Pull request #2 (login-part-2) goes in as a task of its own", words)
+        self.assertIn("This checkout has 1 commit #2 doesn't (\"Retry twice\"): push it first (`git push origin "
+                      "HEAD:login-part-2`", words)
+        self.assertEqual(self.refs(), before, "ready moved nothing")
+        self.git(self.wt, "push", "-q", "origin", "HEAD:login-part-2")
+        self.assertNotIn("This checkout has", self.said("--pr", "2"))
+        self.hand_in_as_said(words, only)
+        self.assertNotEqual(head, only)
+        t = self.task()
+        self.assertEqual((t["state"], t["pr"]["number"], t.get("merged")), ("done", 1, True), "its merge and history kept")
+
+    def test_a_done_task_whose_branch_was_renamed_never_says_nothing_came_after(self):
+        self.done_with_more_work()
+        self.git(self.wt, "branch", "-m", self.branch, "login-part-2")
+        words = self.said()
+        self.assertNotIn("Nothing on its branch came after it", words)
+        self.assertIn(f"Its branch {self.branch} is gone here; this checkout is on login-part-2, with 1 change after the "
+                      "merge that main doesn't have (\"Retry keeps the login\")", words)
+        self.assertIn(f"`git branch -m login-part-2 {self.branch}`", words)
+        # named back as it said, the follow-up it names carries the commit
+        self.git(self.wt, "branch", "-m", "login-part-2", self.branch)
+        follow = [c for c in self.commands(words) if c[1] == "follow-up"]
+        self.assertEqual(len(follow), 1, words)
+        self.ok(*follow[0][1:])
+        self.assertEqual(self.task()["after_merge"]["follow_up"]["title"], "Retry keeps the login")
+
+    def test_the_existing_checks_refuse_a_pull_request_it_cant_take(self):
+        self.renamed_with_a_second_pr()
+        d = self.gh_state()
+        d["prs"][1]["state"] = "CLOSED"
+        with open(os.path.join(self.th.hcdir, "gh.json"), "w") as f:
+            json.dump(d, f)
+        words = self.said("--pr", "2")
+        self.assertIn("Pull request #2 is closed: only an open one can be taken.", words)
+        self.assertNotIn(" add ", words)
+
+    def test_a_detached_head_and_uncommitted_work_are_still_refused_as_before(self):
+        self.renamed_with_a_second_pr()
+        with open(os.path.join(self.wt, "retry.txt"), "a") as f:
+            f.write("not committed\n")
+        self.assertIn("has uncommitted changes", self.said("--pr", "2"))
+        self.git(self.wt, "checkout", "-q", "--", "retry.txt")
+        self.git(self.wt, "switch", "-q", "--detach", "HEAD")
+        words = self.said("--pr", "2")
+        self.assertIn("HEAD is on a detached commit", words)
+        self.assertNotIn(" add ", words)
+
+    def test_without_pr_it_names_the_way_with_no_assistant(self):
+        self.renamed_with_a_second_pr()
+        words = self.said()
+        self.assertNotIn("Assistant for", words)
+        self.assertIn(f"{self.branch} is gone here, so there is nothing to switch back to", words)
+        self.assertIn(f"ready {self.key} --folder {self.repo} --pr <its number>`", words)
+
+
 class TimeLeft(unittest.TestCase):
     """Every status gives the time left, a rough guess beats none (SHEP-13): the minutes show from
     the first one, one without --left asks for it, and every brief and template says so. In memory."""

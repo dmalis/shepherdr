@@ -66,13 +66,14 @@ def merged_head(s, t, ask=False):
     return t.get("merged_head")
 
 
-def left_after(s, t, ask=False, most=MOST):
+def left_after(s, t, ask=False, most=MOST, tip=None):
     """The commits on its branch after its change merged: {n, commits: [{sha, s}], tip, on_main}, or None (none, no
-    branch, or the merged commit unknown for a pull request: a squash merge leaves nothing else to tell by)."""
+    branch, or the merged commit unknown for a pull request: a squash merge leaves nothing else to tell by). tip: another
+    commit's instead of its branch's (dmalis/shepherdr#401: its checkout, its branch renamed)."""
     main, br = s.loc["folder"], t.get("branch")
     if t.get("mode") != "worktree" or not br:
         return None
-    tip = _rev(main, f"refs/heads/{br}")
+    tip = tip or _rev(main, f"refs/heads/{br}")
     if not tip:
         return None
     up = upstream(s, t)
@@ -246,11 +247,22 @@ def follow_up_command(s, t):
     return f"`{own_path()} follow-up {s.ref(t)} --folder {shlex.quote(s.loc['folder'])}`"
 
 
-def ready_words(s, t, got):
-    """What ready says to an agent whose task merged already, its later commits now offered."""
+def ready_words(s, t, got, number=None):
+    """What ready says to an agent whose task merged already, its later commits now offered. number: ready's --pr, when
+    it names another pull request (dmalis/shepherdr#401: handed in as a task of its own, pr_elsewhere.py)."""
+    from . import pr_elsewhere
     pr = t.get("pr") or {}
     lead = (f"Pull request #{pr['number']} already merged, so {s.name(t)} is done and stays done"
             if pr.get("number") else f"{s.name(t)}'s change already merged: it is done and stays done")
+    number = str(number or "").strip().lstrip("#")
+    if number and number != str(pr.get("number") or ""):
+        wt = t.get("worktree") if t.get("mode") == "worktree" else None
+        said = pr_elsewhere.words(s, t, number, wt, f"{lead}: ready never takes another pull request for it.")
+        if said:
+            return said
+    gone = pr_elsewhere.gone_words(s, t, lead) if not got else None
+    if gone:
+        return gone
     if not got:
         return lead + ". Nothing on its branch came after it. End your turn."
     if got.get("follow_up"):

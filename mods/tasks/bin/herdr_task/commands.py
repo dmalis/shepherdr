@@ -363,13 +363,15 @@ def moved_words(s, t, res):
 PR_FIELDS = "number,url,state,isCrossRepository,headRefName,headRefOid,baseRefName,mergeCommit"
 
 
-def take_pr(s, t, number, *, ready=False):
+def take_pr(s, t, number, *, ready=False, check=False):
     """--pr <n> (#1155, #1195): the task takes a pull request that is already open (a person's, a bot's,
     one its agent opened on another branch) instead of opening its own. Its review, checks news and
     Accept work on that one; ready pushes to the branch it took, protected by a lease, and leaves its
     description as it is (pr["branch"], as #828's). Before its worktree is made, the worktree starts from
     that branch and takes its base; after, the task's branch must already hold its latest commit.
-    "" lets go of a pull request taken this way (ready opens the task's own again)."""
+    "" lets go of a pull request taken this way (ready opens the task's own again).
+    check (dmalis/shepherdr#401): only refused as a new task's add --pr would be; returns GitHub's view (with its
+    title), the task and its repo unchanged."""
     if number is None:
         return
     number = str(number).strip().lstrip("#")
@@ -386,7 +388,7 @@ def take_pr(s, t, number, *, ready=False):
         frozen = repo_archived(s)  # dmalis/shepherdr#385
         raise Fail(github_unreachable(s) or (f"Its GitHub repo {frozen} is archived (read-only): no pull request there can "
                                              "take a push or merge." if frozen else "--pr needs a folder whose remote is on GitHub."))
-    ok, out, err = gh("pr", "view", number, "--repo", repo, "--json", PR_FIELDS)
+    ok, out, err = gh("pr", "view", number, "--repo", repo, "--json", PR_FIELDS + (",title" if check else ""))
     try:
         v = json.loads(out) if ok else None
     except ValueError:
@@ -409,6 +411,8 @@ def take_pr(s, t, number, *, ready=False):
                   and (o.get("pr") or {}).get("number") == n and (o.get("pr") or {}).get("repo") == repo), None)
     if other:
         raise Fail(f"Pull request #{n} is already {s.ref(other)}'s.")
+    if check:
+        return v
     main, wt = s.loc["folder"], t.get("worktree")
     if wt or merged:
         if into != (t.get("base") or "main"):
@@ -818,7 +822,7 @@ def cmd_ready(args):
                 raise Fail(f"{s.name(t)} is already done.")
             got = after_merge.record(s, t, ask=True)
             s.save()
-            raise Fail(after_merge.ready_words(s, t, got))
+            raise Fail(after_merge.ready_words(s, t, got, getattr(args, "pr", None)))
         # dmalis/shepherdr#398: before the collision's words, which say what a rebase does to the rounds left
         brief_rounds.apply(t, t.get("prompt"))  # dmalis/shepherdr#215: a task added before, its brief's rounds too
         wt = t.get("worktree") if t.get("mode") == "worktree" else None
@@ -831,6 +835,10 @@ def cmd_ready(args):
         if wt and os.path.isdir(wt):
             if git(wt, "status", "--porcelain", "--untracked-files=no")[1]:
                 raise Fail(f"{wt} has uncommitted changes. Commit them, then run ready again.")
+            from .pr_elsewhere import off_branch  # dmalis/shepherdr#401: work on another branch, handed in as its own task
+            elsewhere = off_branch(s, t, wt, getattr(args, "pr", None))
+            if elsewhere:
+                raise Fail(elsewhere)
             on_branch(t, wt)
             ok, t["head"], err = git(wt, "rev-parse", "HEAD")
             if not ok or not t["head"]:
