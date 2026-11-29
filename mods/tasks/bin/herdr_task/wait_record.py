@@ -27,6 +27,7 @@ task (`task["wait"]`), written by news_pass inside the tick lock and the task li
   person's Stop or the task ending closes it. `answer` settles a reply wait (typed or inferred) with a settled `up`.
 """
 
+import re
 import secrets
 
 from .base import now
@@ -170,14 +171,54 @@ def settle_answered(w, how="answered", at=None):
                "lead": w["id"], "settled": at, "by": "answer"}
 
 
+# Stalls 4b: words that ask someone for something without a "?" ("Waiting for your go on the merge", "Needs your
+# sign-in", "Holding: waiting on your read"): an ask all the same
+REQUEST = re.compile(r"\b(you|your|yours|wait|waits|waiting|need|needs|needed|holding|approv\w*|confirm\w*|decid\w*|"
+                     r"decision|go-ahead|okay|ok to|sign[- ]?in|log[- ]?in|permission|access)\b", re.I)
+
+
 def statement(mark, asked=lambda: True):
     """Stalls 4b (fork/specs/never-stalls.md, "What we build now", step 4): a reply wait read only from its worker's own
-    words (its last sentence or its status line) that ask nothing: no "?" in them, and its last message asks nothing
-    (asked(): agents.last_question, read only when needed). It records no action only the person can take, so it stays
-    its Shepherdr's, quiet, with no deadline that hands it to the person (web/shared/attention.ts): a typed ask, a prompt
-    on the agent's own screen or a hand-up is how a worker reaches the person. A stock or a typed wait is never one."""
+    words (its last sentence or its status line) that ask nothing: no "?" in them, no words asking someone for something
+    (REQUEST), and its last message asks nothing (asked(): agents.last_question, read only when needed). It records no
+    action only the person can take, so it stays its Shepherdr's, quiet, with no deadline that hands it to the person
+    (web/shared/attention.ts): a typed ask, a prompt on the agent's own screen or a hand-up is how a worker reaches the
+    person. A stock or a typed wait is never one."""
     m = str(mark or "")
-    return m.startswith("words:") and "?" not in m and not asked()
+    return m.startswith("words:") and "?" not in m and not REQUEST.search(m[6:]) and not asked()
+
+
+def classify(w, mark, asked):
+    """Stalls 4b: an open reply wait's class read fresh each pass, from the same words its mark is. Returns "new" when a
+    statement asks now (its last message asks something): a new wait, told again, with its deadline. A wait that asks
+    nothing now is marked a statement in place (one kept before this, or one whose question was answered), its id,
+    first, deadline and hand-up kept. Returns whether the record changed otherwise."""
+    if w.get("kind") != "reply" or w.get("typed"):
+        return False
+    st = statement(mark, asked)
+    if w.get("statement") and not st:
+        return "new"
+    if st and not w.get("statement"):
+        w["statement"] = True
+        return True
+    return False
+
+
+def remark(t, v, live, began=lambda: None, asked=lambda: True):
+    """Stalls 4b: the open wait's mark and class read again from v, after the news pass swapped this view's words (an
+    answered ask's question for its worker's latest words): the next pass then reads the same wait, never a new one
+    told twice."""
+    w = open_wait(t)
+    if not w or w.get("kind") != "reply" or w.get("typed"):
+        return False
+    mark = mark_of(t, v, live, "reply", began)
+    if w.get("mark") == mark:
+        return False
+    w["mark"] = mark
+    w.pop("statement", None)
+    if statement(mark, asked):
+        w["statement"] = True
+    return True
 
 
 def track(t, v, live, settings=lambda: None, read_ok=True, began=lambda: None, wrote=lambda at: False,
@@ -251,13 +292,15 @@ def track(t, v, live, settings=lambda: None, read_ok=True, began=lambda: None, w
     from .agents import fit
     if closed and not typed and why and ask0.get("q") and why in (ask0["q"][:200], fit(" ".join(str(ask0["q"]).split()))):
         why = STOCK[0]  # this pass's view still read the ask's question: the new wait's own words come next pass
-    if w and w.get("kind") == kind and w.get("mark") == mark:
+    # Stalls 4b: its class read fresh (classify()): a statement that asks now is a new wait
+    fresh = classify(w, mark, asked) if w and w.get("kind") == kind and w.get("mark") == mark else False
+    if w and w.get("kind") == kind and w.get("mark") == mark and fresh != "new":
         out = w.get("outcome")
         if not out:
             if w.get("why") != why and why:
                 w["why"] = why  # the same question, its words read better now
                 return True, None
-            return False, None
+            return bool(fresh), None
         # a typed ask's wait is the same wait whenever it comes back (after its agent's own prompt, the person's Stop):
         # its id is the ask's
         if not answered(w) and (out.get("how") in ("moved-on", "person") and (at - (out.get("at") or 0) < REOPEN_MS or at < (w.get("deadline") or 0))

@@ -226,6 +226,9 @@ def news_pass(report, folder=None):
                         if w1 and w1.get("why") != v["why"]:
                             w1["why"] = str(v["why"])[:200]
                             s.dirty = True
+                        # Stalls 4b: its mark and class from those same words, so the next pass reads the same wait
+                        if wait_record.remark(t, v, live, began=lambda: turn_began(t), asked=lambda: bool(last_question(t))):
+                            s.dirty = True
                 wait = (wait_record.open_wait(t) or {}).get("id")
                 # Stalls 2d: `herdr-task ask` opens its wait between passes, so the wait last told counts too
                 told_wait = ((mine.get(str(t["id"])) or {}).get("wait") if "wait" in (mine.get(str(t["id"])) or {}) else waited)

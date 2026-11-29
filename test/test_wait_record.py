@@ -171,6 +171,11 @@ class WaitLifecycle(unittest.TestCase):
             ("a status line while its message asks", {**said, "why": "Plan ready"}, "Go with plan A or B?", False),
             ("nothing said since someone wrote", {**said, "why": "Waits for your reply"}, None, False),
             ("out of review rounds", {**said, "why": "Out of review rounds"}, None, False),
+            # review round 1: words that ask someone for something are an ask, "?" or not (live ones)
+            ("a go asked for", {**said, "why": "Waiting for your go on the merge"}, None, False),
+            ("a sign-in asked for", {**said, "why": "Needs your sign-in in browser"}, None, False),
+            ("a read held on", {**said, "why": "Holding: waiting on your Codex read"}, None, False),
+            ("a report", {**said, "why": "Privacy fix up: #262"}, None, True),
         )
         for name, view, asked, statement in cases:
             with self.subTest(name), self.mock.patch.object(self.news, "last_question", lambda t, a=None: asked):
@@ -192,6 +197,62 @@ class WaitLifecycle(unittest.TestCase):
         self.assertTrue(w1["statement"])
         self.assertNotEqual(w2["id"], w1["id"])
         self.assertNotIn("statement", w2)
+
+    def test_a_question_under_the_same_status_line_is_a_new_wait(self):
+        """Review round 1: its status line stays "Fixed the check" while its last message asks now: a new wait with its
+        deadline, told again, never the quiet statement's."""
+        self.start()
+        resting = {"status": "needs", "needs": "reply", "why": "Fixed the check"}
+        with self.mock.patch.object(self.news, "last_question", lambda t, a=None: None):
+            w1 = dict(self.run_pass(resting, began=1000))
+        with self.mock.patch.object(self.news, "last_question", lambda t, a=None: "Can I use your window for 30 seconds?"):
+            w2 = dict(self.run_pass(resting, began=1000))
+            again = dict(self.run_pass(resting, began=1000))
+        self.assertTrue(w1["statement"])
+        self.assertNotEqual(w2["id"], w1["id"])
+        self.assertNotIn("statement", w2)
+        self.assertEqual(w2["prev"]["id"], w1["id"])
+        self.assertEqual(len([x for x in self.sent if "event=\"waiting\"" in x[1]]), 2, "told again, under its new id")
+        self.assertEqual((again["id"], again["deadline"]), (w2["id"], w2["deadline"]), "then the same wait")
+
+    def test_an_open_wait_kept_before_this_is_classified_in_place(self):
+        """Review round 1: an open wait kept before the upgrade (no statement field) is read again: its id, first,
+        deadline and hand-up stay; one that asks nothing is a statement from then on."""
+        self.start()
+        resting = {"status": "needs", "needs": "reply", "why": "Fixed the check"}
+        with self.mock.patch.object(self.news, "last_question", lambda t, a=None: None):
+            w = self.run_pass(resting, began=1000)
+            w.pop("statement")
+            w["up"] = up = {"at": w["first"], "what": "Fixed the check", "lead": w["id"]}
+            old = dict(w)
+            sent = len(self.sent)
+            now = self.run_pass(resting, began=1000)
+        self.assertTrue(now["statement"])
+        self.assertEqual([now[k] for k in ("id", "gen", "first", "deadline", "up")], [old[k] for k in ("id", "gen", "first", "deadline")] + [up])
+        self.assertEqual(len(self.sent), sent, "nothing told again")
+
+    def test_an_answered_ask_then_a_statement_is_one_wait_told_once(self):
+        """Review round 1: an answer to a typed ask lands, and its worker rests on a statement before the next pass
+        (this pass's view still reads the question). The new wait takes the statement's words, mark and class at once:
+        quiet even with Ask me after: right away, and the next pass reads the same wait, never a second one."""
+        import herdr_task.agents as agents
+        self.start()
+        self.task.update(ask={"id": "d" * 16, "q": "Can I ship this?", "at": 100, "outcome": {"how": "answered", "at": 200}},
+                         wait={"id": "d" * 16, "gen": 1, "kind": "reply", "typed": True, "why": "Can I ship this?",
+                               "mark": "ask:" + "d" * 16, "first": 100, "deadline": 400, "answer": {"at": 200, "how": "answered"}})
+        self.sent.clear()
+        p = self.mock.patch.object
+        with p(self.news, "last_question", lambda t, a=None: None), p(self.news, "settings_for", lambda *a: {"tasks": {"ask_after": 0}}), \
+                p(self.news, "written_since", lambda t, at, **k: at == 200), \
+                p(agents, "own_line", lambda t, *a: None), p(agents, "last_words", lambda t, *a: "Fixed the check."):
+            w1 = dict(self.run_pass({"status": "needs", "needs": "reply", "why": "Can I ship this?"}, began=300))
+            w2 = dict(self.run_pass({"status": "needs", "needs": "reply", "why": "Fixed the check."}, began=300))
+        self.assertEqual((w1["why"], w1["mark"], w1.get("statement")), ("Fixed the check.", "words:fixed the check.", True))
+        self.assertEqual(w1["deadline"], w1["first"], "Ask me after: right away")
+        self.assertEqual(w2["id"], w1["id"], "the next pass reads the same wait")
+        told = [x[1] for x in self.sent if 'event="waiting"' in x[1]]
+        self.assertEqual(len(told), 1, told)
+        self.assertIn("Fixed the check.", told[0])
 
     def test_the_person_s_prompt_is_no_inferred_wait(self):
         self.start()

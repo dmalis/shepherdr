@@ -164,7 +164,8 @@ a no-reply alone closes nothing.
 - **A statement is never the person's by its deadline** (Stalls 4b, never-stalls.md step 4): words that ask nothing
   ("Already fixed, to close: #287 …") record no action only the person can take. The wait is still kept and told,
   and the nudge below still reads it, but it stays Shepherdr's, quiet, until its Assistant answers, settles or hands
-  it up (needs-you.md, "When a wait is the person's"). A question in prose keeps its deadline.
+  it up (needs-you.md, "When a wait is the person's"). A question in prose keeps its deadline, and so do words that
+  ask someone for something without a "?" ("Waiting for your go on the merge").
 - **A green pull request never waits on an inferred reply wait unheard.** The incident's shape: a running task with an
   open pull request whose checks all passed (`checks_state` "passed", read fresh this tick, no problem), at a commit
   its worker hasn't said ready on, its worktree clean there, its worker resting, its only wait an inferred reply wait
