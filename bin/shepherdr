@@ -784,15 +784,23 @@ def source_items(src, root=None):
     return items
 
 
-def shipped(rel, data):
+def shipped(rel, data, srcpath):
     """dmalis/shepherdr#584: a role template as installed. The worker's wait sentence is made from herdr-task's one
-    wait (herdr_task/wait_words.py, beside this script), as a worker's start would make it, so its start leaves the
-    file as installed and the next update still sees it unedited."""
+    wait, the source's own (its herdr_task/wait_words.py, never the one beside this script: an update keeps running an
+    installer that didn't change), as a worker's start would make it, so its start leaves the file as installed and the
+    next update still sees it unedited. A source without it installs the template as it is."""
     if not rel.endswith("/worker.md") or data is None:
         return data
-    layout_mod()   # herdr_task on sys.path
-    from herdr_task import wait_words
-    return wait_words.worker_words(data.decode()).encode()
+    import importlib.util
+    src = os.path.dirname(os.path.dirname(srcpath))
+    path = os.path.join(src, "mods", "tasks", "bin", "herdr_task", "wait_words.py")
+    if not os.path.isfile(path):
+        return data
+    sys.dont_write_bytecode = True   # nothing written into the source
+    spec = importlib.util.spec_from_file_location("shepherdr_source_wait_words", path)
+    words = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(words)   # it imports nothing: words only
+    return words.worker_words(data.decode()).encode()
 
 
 def herdr_app_here(root):
@@ -1212,7 +1220,7 @@ def plan_files(r, rec, items, adopt):
     files = (rec or {}).get("files", {})
     actions, clashes = [], []
     for group, rel, srcpath in items:
-        data = shipped(rel, read(srcpath)) if group == "template" else read(srcpath)
+        data = shipped(rel, read(srcpath), srcpath) if group == "template" else read(srcpath)
         mode = os.stat(srcpath).st_mode & 0o777
         cur = read(r.p(rel))
         want = fsha(rel, data)

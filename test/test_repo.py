@@ -624,7 +624,7 @@ class OneWaitEverywhere(unittest.TestCase):
             return None if after in cls.AFTER else w   # "hc wait {name} failed", "hc wait t5 ends when…"
         return None
 
-    ENDS = ("`", ".", ":", ";", ")", ",")   # a word that ends the command it is in
+    ENDS = ("`", "'", "\"", ".", ":", ";", ")", ",")   # a word that ends the command it is in (a closing quote too)
     # the words after a terminal that make the line about hc wait itself, not an instruction (never "on": "hc wait t5
     # on the machine where it started" is one)
     AFTER = {"alone", "also", "end", "ends", "ended", "returns", "return", "can", "failed", "itself", "does"}
@@ -636,6 +636,9 @@ class OneWaitEverywhere(unittest.TestCase):
         """Each sentence of text that says to wait on a reviewer or helper with a plain hc wait. Its sentence reaches
         back over one line break ("…your reviewer with\\nhc wait t5"), no further: code's lines aren't prose."""
         bad = []
+        # a code fence is no sentence break: its lines join the line before it
+        text = re.sub(r"(?m)^[ \t]*(?:```|~~~)[^\n]*\n", "", text)
+        text = re.sub(r":[ \t]*\n(?:[ \t]*\n)+", ":\n", text)   # "…your reviewer:", a blank line, then its command
         for m in cls.WAIT_ON.finditer(text):
             t = cls.target(m.group(1))
             if not t:
@@ -661,7 +664,10 @@ class OneWaitEverywhere(unittest.TestCase):
                      "Wait for your helper (`hc wait --timeout=90 t5`).", "Then `hc wait --json sd-1-review`.",
                      # final check 2: the command ends at its backtick; the words after it are no warning
                      "Wait for your reviewer with `hc wait t5` on the machine where it started.",
-                     "Wait for your reviewer with hc wait t5 on the machine where it started."):
+                     "Wait for your reviewer with hc wait t5 on the machine where it started.",
+                     # review round 2: a fenced block under its sentence, a closing single quote
+                     "Wait for your reviewer:\n```sh\nhc wait t5\n```", "Wait for your reviewer:\n\n```\nhc wait t5\n```",
+                     "Wait for your reviewer with 'hc wait t5' also on remote machines."):
             with self.subTest(line):
                 self.assertTrue(self.bare_waits(line), line)
         # words about hc wait itself, and a wait on a worker or for the person, are no such instruction

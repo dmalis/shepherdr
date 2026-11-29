@@ -1292,6 +1292,30 @@ class OneWaitInstalled(unittest.TestCase):
         finally:
             shutil.rmtree(src)
 
+    def test_a_new_length_alone_reaches_the_installed_template(self):
+        # review round 2: the next source changes only WAIT_S; the installer running is this one (beside it: 90), the
+        # template is made with the source's own words
+        tpl = os.path.join(self.root, ".config/herdr-core/templates/worker.md")
+        run("install", "--root", self.root, "--yes")
+        src = tempfile.mkdtemp(prefix="shepherdr-src-")
+        try:
+            s = copy_source(os.path.join(src, "s"))
+            ww = os.path.join(s, "mods", "tasks", "bin", "herdr_task", "wait_words.py")
+            with open(ww) as f:
+                text = f.read()
+            self.assertEqual(text.count(f"WAIT_S = {self.ww.WAIT_S} "), 1)
+            with open(ww, "w") as f:
+                f.write(text.replace(f"WAIT_S = {self.ww.WAIT_S} ", "WAIT_S = 75 "))
+            run("update", "--root", self.root, "--source", s)
+            with open(tpl) as f:
+                now = f.read()
+            self.assertIn("`herdr-task wait-for <its name> --timeout 75` in the foreground", now)
+            self.assertNotIn("--timeout 90", now)
+            self.assertFalse(os.path.exists(tpl + ".new"))
+            self.assertFalse(os.path.exists(os.path.join(os.path.dirname(ww), "__pycache__")), "nothing written in the source")
+        finally:
+            shutil.rmtree(src)
+
     def test_a_wait_the_person_wrote_is_kept(self):
         mine = self.templates.WORKER_MD.replace(f"--timeout {self.ww.WAIT_S}`", "--timeout 60`")
         self.assertNotEqual(mine, self.templates.WORKER_MD)
