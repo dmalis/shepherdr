@@ -728,6 +728,10 @@ class Flow(harness.Throwaway):
                 self.worker_at("idle")
             elif step.startswith("ready") and r["code"] != 0 and "end your turn" in r["out"] + r["err"]:
                 self.worker_at("idle")
+            elif step.startswith("ready") and r["code"] != 0 and not self.resting:
+                # A4: a refused ready after one that went through (its worker at rest since): the worker ran it in a
+                # turn and works on what it says, as a real agent does; at rest, a runner past STARTING_MS read "needs"
+                self.worker_at("working")
             if step != "start" and not self.resting and any(x["to"] == self.worker() and "text" in x for x in sends):
                 self.worker_at("working")
             # a real core: the stand-in's own mark that it is what started (never an installed CLI)
@@ -1450,7 +1454,7 @@ class FlowCheck(unittest.TestCase):
         # the compared pair first, on their own: their steps read real time (core's STARTING_MS, 90 s from the start),
         # and every other case beside them on a 2-core runner pushed "menu-answered" past it ("Waits for your reply")
         # and the rest a few per core at a time: all ~90 at once on that runner pushed one tick past its 120 s (A4)
-        gate = threading.BoundedSemaphore(int(os.environ.get("FLOW_AT_ONCE") or max(8, 4 * (os.cpu_count() or 2))))
+        gate = threading.BoundedSemaphore(int(os.environ.get("FLOW_AT_ONCE") or max(8, 4 * (len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count() or 2))))
 
         def gated(*x):
             with gate:
