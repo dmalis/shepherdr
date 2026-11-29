@@ -419,17 +419,31 @@ class Flow(harness.Throwaway):
         with open(os.path.join(self.hcdir, "state.json")) as f:
             term = json.load(f)["terminals"][row["address"]]
         prompt = term["argv"][-1]
-        folder = os.path.join(os.environ["HOME"], ".claude", "projects", re.sub(r"[^A-Za-z0-9]", "-", row["cwd"]))
+        now = datetime.datetime.now(datetime.timezone.utc)
+        stamp = now.isoformat().replace("+00:00", "Z")
+        if row.get("agent") == "codex":
+            # the CLI its brief named (here Codex, the other CLI): a Codex 0.172 rollout, its AGENTS.md item first
+            folder = os.path.join(os.environ["HOME"], ".codex", "sessions", f"{now:%Y}", f"{now:%m}", f"{now:%d}")
+            say = lambda role, text, kind: {"type": "response_item", "timestamp": stamp, "payload": {   # noqa: E731
+                "type": "message", "role": role, "content": [{"type": kind, "text": text}]}}
+            rows = [{"type": "session_meta", "timestamp": stamp, "payload": {"timestamp": stamp, "cwd": row["cwd"], "source": "cli"}},
+                    {"type": "event_msg", "payload": {"type": "task_started", "turn_id": "t1"}},
+                    say("user", f"# AGENTS.md instructions for {row['cwd']}\n\n<INSTRUCTIONS>x</INSTRUCTIONS>", "input_text"),
+                    say("user", prompt, "input_text"), say("assistant", words, "output_text"),
+                    {"type": "event_msg", "payload": {"type": "task_complete", "turn_id": "t1", "last_agent_message": words}}]
+            name = f"rollout-{now:%Y-%m-%dT%H-%M-%S}-{uuid.uuid4()}.jsonl"
+        else:
+            folder = os.path.join(os.environ["HOME"], ".claude", "projects", re.sub(r"[^A-Za-z0-9]", "-", row["cwd"]))
+            mid = "msg_" + uuid.uuid4().hex
+            rows = [{"type": "user", "timestamp": stamp, "message": {"role": "user", "content": prompt}},
+                    {"type": "assistant", "message": {"id": mid, "role": "assistant", "stop_reason": "tool_use",
+                                                      "content": [{"type": "tool_use", "name": "Read", "input": {}}]}},
+                    {"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "content": "login: fixed"}]}},
+                    {"type": "assistant", "message": {"id": mid + "2", "role": "assistant", "stop_reason": "end_turn",
+                                                      "content": [{"type": "text", "text": words}]}}]
+            name = f"{uuid.uuid4()}.jsonl"
         os.makedirs(folder, exist_ok=True)
-        stamp = datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
-        mid = "msg_" + uuid.uuid4().hex
-        rows = [{"type": "user", "timestamp": stamp, "message": {"role": "user", "content": prompt}},
-                {"type": "assistant", "message": {"id": mid, "role": "assistant", "stop_reason": "tool_use",
-                                                  "content": [{"type": "tool_use", "name": "Read", "input": {}}]}},
-                {"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "content": "login: fixed"}]}},
-                {"type": "assistant", "message": {"id": mid + "2", "role": "assistant", "stop_reason": "end_turn",
-                                                  "content": [{"type": "text", "text": words}]}}]
-        with open(os.path.join(folder, f"{uuid.uuid4()}.jsonl"), "w") as f:
+        with open(os.path.join(folder, name), "w") as f:
             f.writelines(json.dumps(x) + "\n" for x in rows)
         with open(os.path.join(self.hcdir, "state.json.lock"), "a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)

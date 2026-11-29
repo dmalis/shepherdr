@@ -34,8 +34,11 @@ each at most).
 | Another live terminal named `<ref>-review` (one started by hand, an orphan) | Refuses: end it or wait for it. |
 | No reviewer of this task running, a round left | **Starts** the reviewer on HEAD (below), returns at once with its name and the wait. No round is used yet. |
 | Its reviewer still before the end of its first turn (turn 0: starting, a start screen, at work) | Says so: wait for it (`wait-for`). No round. Nothing is typed or answered. |
-| Its reviewer's first turn ended | **Records** the round from its log (below), ends the reviewer (`hc kill`), prints its words and verdict. |
-| Its reviewer ended (error, killed, frozen, gone) without a finished first turn, or its log has no answer | No round. The launch is marked failed; the next `reviewed` starts it once more. |
+| Its reviewer's first turn ended | **Records** the round from its log (below) and saves it, then ends the reviewer (`hc kill`) only at rest: one at work on a later turn (someone talking to it) is left running, never interrupted. A kill that fails or times out loses nothing. Prints its words and verdict. |
+| Its reviewer at rest past its first turn, its log without a finished answer | Says so and when to run `reviewed` again; after two minutes the launch is marked failed (no round used). Never a wait without end. |
+| Its reviewer ended (error, killed, frozen, gone) without a finished first turn, or its log has no answer | No round. The launch is marked failed; the next `reviewed` starts it once more, with the Reviewer its brief named (kept on the task when the brief is written), never another CLI. |
+| No base branch to diff against | Refused before any start: fetch it. A diff is always two commits, never the working files. |
+| A research task with no commit of its own | Its artifact round, as before (`research_review.round_on`). |
 | Out of rounds | As today: refused, ready takes the final commit unreviewed (#1557). |
 | A clean merge of the base on a reviewed commit (`carried_over`) | As today: its review holds, no round used. |
 
@@ -81,19 +84,19 @@ each at most).
   record. A message typed to it before that is no record either.
 - Its verdict: only the last non-empty line, `Verdict: must fix` → `must_fix`, `Verdict: nothing to fix` →
   `clear` (case, `*`, `` ` `` and spaces ignored); anything else → none (said, and the round still counts as today).
-- Appended to `t["reviews"]`: `{round, result: "report", text: <its words, up to 8000 characters>, head: <the
+- Appended to `t["reviews"]`: `{round, result: "report", text: <its words; past 8000 characters its start and its end, where the verdict is>, head: <the
   launch's sha, never HEAD now>, launch, verdict, log, at, by: <reviewer address>, note: <the worker's --report, if
   any>}`. `result: "report"` keeps `rounds_used()`, `rounds_this_run()`, `carried_over()` and the card as they are.
 
 ### Ready
 
 `review_records.refusal()` wraps `review_refusal()` with one more case, first: **a must-fix verdict on the head (or
-on a commit that carries over to it) refuses ready**, whatever rounds are left: "your reviewer found what must be
+on a commit that carries over to it, or Herdr's own restack of it: `moved_heads`) refuses ready**, whatever rounds are left: "your reviewer found what must be
 fixed on `<sha>`: fix it and commit". With rounds left the fix needs a round as today; with rounds used, ready takes
 the fix unreviewed (#1557). A must-fix record never carries over to a later commit in `reviewed`. A worker that
 judges the finding wrong says why with `--report` on its next `reviewed` (a new round on the same commit, whose
 reviewer reads it as the worker's words), or asks the person; only the person adds a round (`review-more`, whose
-note says "run reviewed") or turns Review off. A head with a launch still running or finished but not recorded: the
+note says "run reviewed") or turns Review off (then no verdict holds ready, as Shepherdr's own check). A head with a launch still running or finished but not recorded: the
 refusal says "run reviewed: it records your reviewer's findings". The card's Review shows Changes for a must-fix
 record. The verdict is kept apart from the worker's note (`note`), never merged into it.
 
@@ -128,7 +131,23 @@ worker's `--report` "No findings" against the reviewer's must-fix: the record ho
 refuses); a new head after review (the record stays on the reviewed commit, ready refuses the new one while a round
 is left); a stale verdict (a launch on A collected after B was committed records on A). Unit tests in
 `test/test_review_records.py` for the log reader (Codex and Claude, aborted, API error, a second turn, an earlier
-matching log) and `reviewed` itself on a real git repo with hc faked.
+matching log) and `reviewed` itself on a real git repo with hc faked, with one test for each review-round finding
+below.
+
+## What the review round changed
+
+One Codex review round on the built change (Must fix: major and up); every finding was fixed, and the fixes weren't
+reviewed again (one round). The verdict is read from the whole answer; a restack keeps a must-fix verdict; a
+reviewer on a later turn is never ended and the round is saved before any kill; each log place is checked by its
+launch id; an at-rest reviewer with an unfinished log fails in two minutes; no base, no start; the brief's Reviewer
+for every start; hc calls bounded; research tasks keep their artifact round; Review off lifts the gate; `show`
+prints the whole launch.
+
+## After a compaction (#255)
+
+Both briefs name one command that gives the reviewer's exact start command back: `herdr-task show <task>`, its
+Settings line Reviewer (the legacy brief), and for a task this covers its launch line too; `reviewed` again
+says where the reviewer is. Never rebuilt from a summary or a log.
 
 ## What the design round changed
 

@@ -221,7 +221,7 @@ class ReviewedStartsAndRecords(unittest.TestCase):
                                                                        commit=None, proof=None, **more)))
         return self.said[-1]
 
-    def answer(self, row, words, cwd=None):
+    def answer(self, row, words, cwd=None, end="complete"):
         """Its reviewer's turn ended: its own log (a Codex rollout, found by its launch id) and hc's turn 1."""
         day = datetime.date.today()
         self.addCleanup(shutil.rmtree, os.path.join(HOME, ".codex"), True)
@@ -229,7 +229,7 @@ class ReviewedStartsAndRecords(unittest.TestCase):
             prompt = f.read()
         write(os.path.join(HOME, ".codex", "sessions", f"{day:%Y}", f"{day:%m}", f"{day:%d}",
                            f"rollout-x-{row['id'][3:]}-0000-0000-0000-000000000000.jsonl".replace(row["id"][3:], "33333333")
-                           .replace("rollout-x-", f"rollout-{row['id']}-")), codex_rows(prompt, words, cwd=cwd or self.wt))
+                           .replace("rollout-x-", f"rollout-{row['id']}-")), codex_rows(prompt, words, end, cwd=cwd or self.wt))
         self.hc.terms[row["address"]].update(turn=1, status={"state": "idle"})
 
     def test_it_starts_the_reviewer_on_head_as_the_workers_child(self):
@@ -293,6 +293,19 @@ class ReviewedStartsAndRecords(unittest.TestCase):
         v, text = self.reviewed()
         self.assertIn("already reviewed commit", text)
 
+    def test_a_disputed_must_fix_is_reviewed_again_with_the_workers_reasons(self):
+        a = self.commit("fixed")
+        self.reviewed()
+        self.answer(self.task["review_launches"][-1], "1. major: retry breaks.\nVerdict: must fix")
+        self.reviewed()
+        v, text = self.reviewed(report="Retry is covered by test_retry; the finding reads an old file.")
+        self.assertIn(f"on commit {a[:7]} (round 2 of 2", text)
+        prompt = self.hc.calls[-1][-1]
+        self.assertIn("Your worker's own words on those findings (its reasons, not a reviewer's):\nRetry is covered", prompt)
+        self.assertNotIn("A round was recorded on", prompt, "the same commit: its whole change again, not an empty diff")
+        self.assertIn("your worker disputes it below: judge each finding again, on the code. That round's findings (its "
+                      "reviewer's own words):\n1. major: retry breaks.", prompt)
+
     def test_a_stale_verdict_stays_on_the_commit_it_reviewed(self):
         a = self.commit("fixed")
         self.reviewed()
@@ -351,6 +364,133 @@ class ReviewedStartsAndRecords(unittest.TestCase):
         with self.assertRaises(Exception):
             self.reviewed()
         self.assertNotIn("review_launches", self.task)
+
+    def test_the_brief_names_one_command_that_gives_the_launch_back(self):
+        """#255, feedback a89512f623: a summarized worker got only a placeholder of its reviewer's command back. Either
+        brief names the one documented command that gives it back exactly."""
+        with mock.patch.object(review_records, "setting_on", lambda s, t: True):
+            words = review_records.brief_words(self.store, self.task, "ht", "/f")
+        self.assertIn("Lost track (after a compaction)? Run `ht reviewed SHEP-1 --folder /f` again", words)
+        self.assertIn("`ht show SHEP-1 --folder /f` prints its exact launch command", words)
+        with mock.patch.object(review_records, "setting_on", lambda s, t: False):
+            self.assertEqual(review_records.brief_words(self.store, self.task, "ht", "/f"), "")
+        self.assertNotIn("review_records", self.task, "the setting off: unstamped, the old way")
+        self.assertIn("`ht show SHEP-1 --folder /f` prints it exactly, on its Settings line Reviewer",
+                      review_records.lost_words(self.store, self.task, "ht", "/f"))
+
+    # ---- review round 1's findings (each failed before its fix) ----------------------------------------------------
+
+    def refused(self):
+        return review_records.refusal(self.store, self.task, self.wt, commands.review_refusal, lambda *x: False)
+
+    def test_a_long_answer_keeps_its_verdict(self):
+        a = self.commit("fixed")
+        self.reviewed()
+        self.answer(self.task["review_launches"][-1], "1. major: x.\n" + "detail " * 3000 + "\nVerdict: must fix")
+        self.reviewed()
+        [rec] = self.task["reviews"]
+        self.assertEqual(rec["verdict"], "must_fix")
+        self.assertLessEqual(len(rec["text"]), review_log.TEXT_MAX + 100)
+        self.assertTrue(rec["text"].endswith("Verdict: must fix"), "its end, where the verdict is, is kept")
+        self.task["head"] = a
+        self.assertIn("must be fixed", self.refused())
+
+    def test_herdrs_own_restack_keeps_a_must_fix_verdict(self):
+        a = self.commit("fixed")
+        self.reviewed()
+        self.answer(self.task["review_launches"][-1], "Verdict: must fix")
+        self.reviewed()
+        self.task["moved_heads"] = [{"from": a, "to": "f" * 40}]
+        self.task["head"] = "f" * 40
+        self.assertIn(f"must be fixed on {a[:7]}", self.refused())
+
+    def test_a_reviewer_on_a_later_turn_is_never_interrupted(self):
+        self.commit("fixed")
+        self.reviewed()
+        row = self.task["review_launches"][-1]
+        self.answer(row, "Verdict: nothing to fix")
+        self.hc.terms[row["address"]].update(turn=1, status={"state": "working"})   # the person asked it something
+        v, text = self.reviewed()
+        self.assertEqual(len(self.task["reviews"]), 1, "its first answer is the round")
+        self.assertEqual(self.hc.terms[row["address"]]["state"], "live")
+        self.assertNotIn(["hc", "kill", row["address"]], self.hc.calls)
+        self.assertIn("left running", text)
+
+    def test_no_base_is_refused_never_a_diff_of_the_working_files(self):
+        self.commit("fixed")
+        self.task["base"] = "trunk"
+        with self.assertRaises(Exception) as e:
+            self.reviewed()
+        self.assertIn("can't find trunk", str(e.exception))
+        self.assertNotIn("review_launches", self.task)
+
+    def test_another_runs_foreground_log_never_hides_its_own(self):
+        self.commit("fixed")
+        self.reviewed()
+        row = self.task["review_launches"][-1]
+        self.answer(row, "Verdict: must fix")
+        other = write(os.path.join(self.root, "other.jsonl"), codex_rows("Review rv-ffffffffffff of x.", "Verdict: nothing to fix"))
+        self.hc.terms[row["address"]]["foreground"] = {"pid": 4242}
+        with mock.patch.object(sessions, "session_of", lambda pid: (None, other)):
+            self.reviewed()
+        self.assertEqual(self.task["reviews"][-1]["verdict"], "must_fix")
+
+    def test_an_idle_reviewer_whose_log_never_finishes_fails_in_bounded_time(self):
+        self.commit("fixed")
+        self.reviewed()
+        row = self.task["review_launches"][-1]
+        self.answer(row, "half an answer", end=None)   # its turn ended on hc, its log has no finished answer
+        v, text = self.reviewed()
+        self.assertIn("its log has no finished answer yet", text)
+        row["quiet_since"] -= review_records.LOST_MS
+        v, text = self.reviewed()
+        self.assertIn("ended without its findings", text)
+        self.assertEqual((row["state"], self.task.get("reviews")), ("failed", None))
+
+    def test_review_off_lets_ready_take_a_must_fix_commit(self):
+        a = self.commit("fixed")
+        self.reviewed()
+        self.answer(self.task["review_launches"][-1], "Verdict: must fix")
+        self.reviewed()
+        self.task["head"] = a
+        with mock.patch.object(commands, "review_limits", lambda *x: (False, 2)):
+            self.assertIsNone(self.refused())
+
+    def test_a_retry_keeps_the_briefs_reviewer_cli(self):
+        self.task["review_reviewer"] = {"agent": "codex", "command": "codex --no-daemon -m m"}
+        with mock.patch.object(review_records, "reviewer_row", lambda s, t: {"agent": "claude", "command": "claude -p"}):
+            self.commit("fixed")
+            self.reviewed()
+        [hc] = [c for c in self.hc.calls if c[:2] == ["hc", "run"]]
+        self.assertIn("herdr.agent=codex", hc)
+        self.assertEqual(hc[hc.index("--") + 1:-1], ["codex", "--no-daemon", "-m", "m"])
+
+    def test_a_kill_that_times_out_never_loses_the_round(self):
+        self.commit("fixed")
+        self.reviewed()
+        self.answer(self.task["review_launches"][-1], "Verdict: nothing to fix")
+        real = self.hc.run
+
+        def slow(argv, **kw):
+            if argv[:2] == ["hc", "kill"]:
+                raise subprocess.TimeoutExpired(argv, 30)
+            return real(argv, **kw)
+        with mock.patch.object(review_records, "run", slow):
+            v, text = self.reviewed()
+        self.assertEqual(self.task["reviews"][-1]["verdict"], "clear")
+        self.assertIn("left running", text)
+
+    def test_a_research_task_keeps_its_artifact_round(self):
+        with mock.patch("herdr_task.research_review.round_on", lambda *a: {"no_commit": True, "artifact": {"id": "p1"}}):
+            self.assertFalse(review_records.cmd_reviewed(argparse.Namespace(id="SHEP-1", json=False, folder=None,
+                                                                            report="x", commit=None, proof=None)))
+
+    def test_show_prints_the_whole_launch(self):
+        self.commit("fixed")
+        self.reviewed()
+        [line] = review_records.show_lines(self.task)
+        for w in ("--parent t1", "herdr.task=f#1", "herdr.agent=codex", "--cwd"):
+            self.assertIn(w, line)
 
     def test_a_task_its_brief_did_not_teach_records_as_before(self):
         self.task.pop("review_records")

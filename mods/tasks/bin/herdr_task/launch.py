@@ -681,7 +681,9 @@ def closing_line(s, task, parent=None, argv=None):
         from .catch_up import review_words  # dmalis/shepherdr#475: catch up before the review; wait-for
         text += review_words(ht, task.get("base") or "main", rounds, task.get("mode") == "worktree")
         from .review_records import brief_words  # dmalis/shepherdr#4, #255: Herdr starts the reviewer, records its words
-        text += brief_words(s, task, ht, shlex.quote(s.loc["folder"]))
+        from .review_records import lost_words  # #255: else the one command that gives its Reviewer command back
+        text += (brief_words(s, task, ht, shlex.quote(s.loc["folder"]))
+                 or lost_words(s, task, ht, shlex.quote(s.loc["folder"])))
         if task.get("mode") != "worktree":
             from .catch_up import research_words  # dmalis/shepherdr#423, #464: a round on its artifact, not a commit
             text += research_words(ht, s.ref(task), shlex.quote(s.loc["folder"]))

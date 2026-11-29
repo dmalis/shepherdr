@@ -14,7 +14,16 @@ import re
 
 from .agents import said
 
-TEXT_MAX = 8000
+TEXT_MAX = 8000  # what a record keeps of it (kept(): its head and its end); its verdict is read from all of it
+
+
+def kept(words):
+    """What a record keeps of an answer: all of it up to TEXT_MAX, else its start and its end (where its verdict is)."""
+    words = str(words or "")
+    if len(words) <= TEXT_MAX:
+        return words
+    tail = 2000
+    return words[:TEXT_MAX - tail] + "\n\n(… cut: the whole answer is in its log …)\n\n" + words[-tail:]
 # The verdict line the prompt asks for, last in the reviewer's answer. Only these two words count; code never judges
 # the findings themselves, it reads the reviewer's own decision.
 VERDICT = re.compile(r"^[\s*_`>#-]*verdict\s*[:：]\s*[*_`]*\s*(must[\s-]*fix|nothing[\s-]+to[\s-]+fix)\b[\s*_`.!]*$", re.I)
@@ -86,7 +95,7 @@ def first_answer(path, launch):
                 if isinstance(p.get("error"), dict):
                     return None, "an error"
                 got = str(p.get("last_agent_message") or "").strip() or "\n".join(texts).strip()
-                return (got[:TEXT_MAX], None) if got else (None, "no words")
+                return (got, None) if got else (None, "no words")
             continue
         if d.get("type") == "assistant" and not d.get("isSidechain") and d.get("isApiErrorMessage"):
             return None, "an error"
@@ -103,7 +112,7 @@ def first_answer(path, launch):
         if msg.get("stop_reason") == "end_turn":
             # Claude Code: the turn's last message, its words in entries of the same message id (thinking only: none)
             if texts and mid and mid == last_id:
-                return "\n".join(texts).strip()[:TEXT_MAX], None
+                return "\n".join(texts).strip(), None
             return None, "no words"
     return None, "no answer yet"
 
