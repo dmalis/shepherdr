@@ -83,11 +83,13 @@ def carried(s, t, wt, v):
     own = (t.get("merged_head"), (t.get("pushed") or {}).get("sha"))
     nots = [head, upstream(s, t)] + [x for x in own if x and _rev(main, f"{x}^{{commit}}")]
     ok, out, _ = git(wt, "log", "--reverse", "--format=%H %P%x09%s", "HEAD", "--not", *nots)
+    # a commit whose change #n or the base already has (cherry-picked there) is no work to carry: git cherry's "-"
+    there = applied(wt, head, "HEAD") | applied(wt, nots[1], "HEAD")
     every, merges = [], []
     for ln in (out.splitlines() if ok else []):
         shas, _, subject = ln.partition("\t")
         one, *parents = shas.split() or [""]
-        if not one:
+        if not one or (len(parents) < 2 and one in there):
             continue
         if len(parents) > 1:
             if not _own_edits(wt, one):
@@ -113,6 +115,12 @@ def carried(s, t, wt, v):
                  f"own that a cherry-pick leaves out: redo {'that merge' if len(merges) == 1 else 'each merge'} there and "
                  f"bring those edits over ({'; '.join(f'`git show --remerge-diff {m[0]}`' for m in merges)} shows them)")
     return said + "."
+
+
+def applied(folder, onto, tip):
+    """The commits on tip whose change onto already has, by patch (git cherry's "-" lines)."""
+    ok, out, _ = git(folder, "cherry", onto, tip)
+    return {ln[2:].strip() for ln in out.splitlines() if ln.startswith("- ")} if ok else set()
 
 
 def remerged(wt, sha):
@@ -143,24 +151,28 @@ def _own_edits(wt, sha, onto=None):
 
 
 def base_there(main, base):
-    """Words when a branch add would take as its base isn't here or on its remote (launch.base_ref's), else None.
-    Read only: nothing is fetched or made."""
+    """Whether add's own base lookup (launch.base_ref) would find base: (None, None) when it would; (None, a command)
+    when the remote has it but add's fetch wouldn't track it (a single-branch clone's refspecs), that one command
+    making it tracked; (words, None) when there is no such branch here or there. Read only: nothing is fetched or
+    made."""
     from .github import remote_of
     if git(main, "show-ref", "--verify", "--quiet", f"refs/heads/{base}")[0]:
-        return None
+        return None, None
     remote = remote_of(main)
     if remote not in git(main, "remote")[1].split():
-        return f"There is no branch {base} here."
-    if git(main, "show-ref", "--verify", "--quiet", f"refs/remotes/{remote}/{base}")[0]:
-        return None
-    # add fetches it and then needs refs/remotes/<remote>/<base>: only when the remote's fetch refspecs map
-    # refs/heads/<base> there (a single-branch clone's don't), and only refs/heads/<base> itself (ls-remote matches a
-    # pattern's tail, team/<base> too)
+        return f"There is no branch {base} here.", None
+    track = f"refs/remotes/{remote}/{base}"
+    if git(main, "show-ref", "--verify", "--quiet", track)[0]:
+        return None, None
+    # only refs/heads/<base> itself (ls-remote matches a pattern's tail, team/<base> too)
+    ok, out, _ = git(main, "ls-remote", "--heads", remote, f"refs/heads/{base}")
+    if not (ok and any(ln.split("\t")[-1] == f"refs/heads/{base}" for ln in out.splitlines())):
+        return f"There is no branch {base} here or on {remote}.", None
+    # add fetches it, then needs refs/remotes/<remote>/<base>: there only when the remote's fetch refspecs map it
     if mapped(main, remote, base):
-        ok, out, _ = git(main, "ls-remote", "--heads", remote, f"refs/heads/{base}")
-        if ok and any(ln.split("\t")[-1] == f"refs/heads/{base}" for ln in out.splitlines()):
-            return None
-    return f"There is no branch {base} here or on {remote}."
+        return None, None
+    # its fetch tracks it once a refspec maps it (a fetch into refs/remotes alone isn't one git --track takes)
+    return None, f"git -C {_q(main)} config --add remote.{_q(remote)}.fetch {_q(f'+refs/heads/{base}:{track}')}"
 
 
 def mapped(main, remote, base):
@@ -179,22 +191,24 @@ def mapped(main, remote, base):
 
 
 def as_added(s, t):
-    """A task as `add --space <its space>` makes it, never kept: the mode and base its add --pr is checked with, and
-    add's refusal of a base setting that names no branch (set_base(new=True)'s words)."""
+    """A task as `add --space <its space>` makes it, never kept: (the task, the command to run before add or None). Its
+    mode and base are what its add --pr is checked with; add's own base lookup must find that base (set_base(new=True)),
+    else add's refusal, or the one command that makes the base tracked here."""
     from .settings import space_base, worktrees_on
     from .launch import current_base
     from .base import Fail
     space = t.get("space")
     probe = {"mode": "worktree" if worktrees_on(s, space) else "here", "agents": []}
     own = space_base(s, space)
+    first = None
     if own and probe["mode"] == "worktree" and own != current_base(s.loc["folder"]):
-        missing = base_there(s.loc["folder"], own)
+        missing, first = base_there(s.loc["folder"], own)
         if missing:
             raise Fail(f"This repo's base branch is {own} (Shepherdr settings > Tasks > Base branch), but: {missing} A "
                        "new task taking this pull request would be refused for it too, so there's no command for one "
                        "yet: the setting needs a branch that's there (the person changes it), then run ready again.")
         probe.update(base=own, base_set=True, base_by="space")  # set_base(new=True)'s, its branch not made here
-    return probe
+    return probe, first
 
 
 def commands(s, t, title, number, prompt):
@@ -216,7 +230,8 @@ def words(s, t, number, wt, lead):
     held = held_back(s, t, wt)
     if held:
         return held
-    v = take_pr(s, as_added(s, t), number, check=True)
+    probe, first = as_added(s, t)
+    v = take_pr(s, probe, number, check=True)
     if not v:
         return None
     n, branch, head = v["number"], v.get("headRefName") or "", v.get("headRefOid") or ""
@@ -228,6 +243,10 @@ def words(s, t, number, wt, lead):
               f"is now, run the tests for what it touches, and hand it in as usual: ready pushes to {branch}, no other "
               "pull request.")
     add, start = commands(s, t, title, n, prompt)
+    if first:
+        # add's own base lookup fetches the base and needs it tracked: this clone's fetch doesn't track it
+        add = (f"`{first}` (this repo's base branch {probe['base']} isn't tracked here, and add needs it: that makes it "
+               f"tracked), then {add}")
     return (f"{lead} Pull request #{n} ({branch}) goes in as a task of its own that takes it, no Assistant needed: "
             f"{add}, then {start}, with the key add prints. Its worktree starts at #{n}'s head on GitHub "
             f"({head[:9] or 'its newest commit'}), and its ready hands in #{n} itself.{carried(s, t, wt, v)} "

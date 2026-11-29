@@ -304,7 +304,7 @@ def ready_words(s, t, got, number=None):
                     + (f" It also has {merges}, which that pull request carries too." if edits else ""))
         if edits:
             return lead + f". {Whose} has {merges}: {hand}"
-        return lead + f". Nothing on {whose} came after it. End your turn."
+        return lead + (unsure(s, t, gone, Whose, by_pr) or f". Nothing on {whose} came after it. End your turn.")
     if follow:
         newer = _rows(s.loc["folder"], tip, follow.get("tip"), upstream(s, t)) if tip else []
         said = lead + f". Its follow-up task {fit(follow.get('title'), TITLE_MAX)} carries its later commits"
@@ -315,7 +315,8 @@ def ready_words(s, t, got, number=None):
             said += "."
         return said + (also or (" End your turn." if not newer else ""))
     if got["on_main"]:
-        return lead + (f". Its {counted(got['n'])} since {'is' if got['n'] == 1 else 'are'} already on {base}: nothing "
+        return lead + (unsure(s, t, gone, Whose, by_pr) or
+                       f". Its {counted(got['n'])} since {'is' if got['n'] == 1 else 'are'} already on {base}: nothing "
                        "to carry." + (also or " End your turn."))
     subjects = "; ".join(f"\"{c['s']}\"" for c in got["commits"][:3]) + (" and more" if got["n"] > 3 else "")
     them = "it" if got["n"] == 1 else "them"
@@ -328,6 +329,32 @@ def ready_words(s, t, got, number=None):
     return (lead + f", never a second pull request. {Whose} has {counted(got['n'])} since that "
             f"{base} doesn't have ({subjects}). Start a follow-up task that carries {them} "
             f"from {base}: {follow_up_command(s, t)}. Its card offers the same to the person.{also}")
+
+
+def unsure(s, t, gone, Whose, by_pr, shown=3):
+    """Before ready says there's nothing to land (dmalis/shepherdr#401): a checkout rewritten after its merge (a rebase:
+    its merged head no longer under it) has no history left to count by, so its changes since it left its base are
+    compared instead. Words naming the files that differ, the command to look and how to hand them in; None when
+    nothing differs, or it wasn't rewritten."""
+    main, head, up = s.loc["folder"], t.get("merged_head"), upstream(s, t)
+    for full in ("refs/remotes/", "refs/heads/"):  # origin/main, as people write it
+        up = up[len(full):] if up.startswith(full) else up
+    where, ref = (gone[0], "HEAD") if gone else (main, f"refs/heads/{t.get('branch')}")
+    tip = _rev(where, ref)
+    if not tip or not head or not _rev(main, f"{head}^{{commit}}") or _in(main, head, tip):
+        return None
+    ok, out, _ = git(where, "diff", "--name-only", f"{up}...{ref}")
+    files = [f for f in out.splitlines() if f.strip()] if ok else []
+    if not ok:
+        files = ["(git couldn't compare them)"]
+    if not files:
+        return None
+    named = ", ".join(files[:shown]) + (f" and {len(files) - shown} more" if len(files) > shown else "")
+    look = f"git -C {shlex.quote(where)} diff {shlex.quote(up)}...{shlex.quote('HEAD' if gone else t.get('branch'))}"
+    return (f". {Whose} was rewritten after it merged ({head[:9]} isn't under it any more, a rebase, say), so its "
+            f"history can't tell what's left to land, and it changes {len(files) if ok else 'some'} "
+            f"{'file' if len(files) == 1 else 'files'} since it left {up} ({named}). Look with `{look}`; to hand in what "
+            f"isn't on {up} yet, {by_pr(2)}")
 
 
 def _subjects(rows):
