@@ -61,6 +61,8 @@
 /* the segmented control at its own width, never seen: it decides whether the choice fits */
 .win .pg .chp{position:absolute;left:0;top:0;width:max-content;visibility:hidden;pointer-events:none}
 .win .pg .chp .seg{max-width:none}.win .pg .chp .sb{display:inline-flex;align-items:center;padding:0 10px;font-size:var(--sec);font-weight:500;white-space:nowrap}
+/* dmalis/shepherdr#551: a short choice ("Me") is still a finger wide on touch (SHEP-317's --hit), its measured copy too */
+.app.tap .win .pg :is(.seg button,.chp .sb){min-width:var(--hit);justify-content:center}
 
 /* Theme: a picture of each, as GitHub and Slack show theirs. Each theme's own colours, the same as ds.css's tokens
    for it (web/src/settings-look.test.ts checks): the sidebar, an agent's bubble, the person's, the message box */
