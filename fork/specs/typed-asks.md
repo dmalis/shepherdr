@@ -161,6 +161,11 @@ a no-reply alone closes nothing.
 - **Unchanged:** an agent that still asks in prose is seen as today (`task_status`, `last_question`, `last_words`),
   owned by Shepherdr (quiet) until its deadline, and its Assistant gets the same `waiting` line. `answer` now settles
   it deterministically.
+- **A statement is never the person's by its deadline** (Stalls 4b, never-stalls.md step 4): words that ask nothing
+  ("Already fixed, to close: #287 …") record no action only the person can take. The wait is still kept and told,
+  and the nudge below still reads it, but it stays Shepherdr's, quiet, until its Assistant answers, settles or hands
+  it up (needs-you.md, "When a wait is the person's"). A question in prose keeps its deadline, and so do words that
+  ask someone for something without a "?" ("Waiting for your go on the merge").
 - **A green pull request never waits on an inferred reply wait unheard.** The incident's shape: a running task with an
   open pull request whose checks all passed (`checks_state` "passed", read fresh this tick, no problem), at a commit
   its worker hasn't said ready on, its worktree clean there, its worker resting, its only wait an inferred reply wait
@@ -178,7 +183,9 @@ a no-reply alone closes nothing.
   - **After the nudge, an inferred wait at the same commit is not made quiet.** Codex round 1 asked to keep it quiet
     and non-gating. We don't: a quiet wait nobody acts on is the stall this whole spec exists to end, unseen. It
     stays Shepherdr's until its deadline, then the person's, as today, and its Assistant can settle it with
-    `answer`. Codex round 2 agreed.
+    `answer`. Codex round 2 agreed. Stalls 4b narrowed it on live data: a wait whose words ask nothing (the nudge's
+    own shape: its last words ask nothing) stays Shepherdr's past its deadline, as above, since the person can't act
+    on it; its Assistant still hears it and hands it up when it needs them.
   - **Its facts.** A clean worktree is one `git status` read without error (a failed read is not clean); untracked
     files don't count, as for ready_again's own nudge (build output is common). It reads the wait record of the last
     pass, so a wait that opened this pass is nudged on the next pull-request read: a delay, never a wrong nudge,

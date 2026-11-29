@@ -66,6 +66,10 @@ their own, and an independent Codex read ("Cut it down"), the person decided wha
    - **What turns it red:** a fresh record of an action only the person can take. It reuses the existing card when
      the same ask is already there, and clears when the cause is resolved.
    - **In the app first.** Push is a separate change, on the existing push path.
+   - **Picked by the data** of every space on the serving machine (its alert ledger, news log and wait records):
+     - 4a: an agent on its own menu is red (#498).
+     - 4b: no false red: a worker's words that ask nothing are never the person's by their deadline (needs-you.md,
+       "When a wait is the person's"). Its pull request ranks the next cases.
 
 **Out for now:** the parts that act (retries, start recovery, the sync's re-merge, push replay), and the shadow
 records they would act on. Each comes later with its own spec and Codex rounds, once real data from step 3 says it's

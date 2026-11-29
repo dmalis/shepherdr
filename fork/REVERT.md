@@ -48,6 +48,7 @@ flips.
 | The stall view | `.stall-view/stalls.json` in each machine's task store (herdr-task's copy of the stalls its news found; never a task list), a `run` field on the sync's held records (kept in its state file, never printed), and the service's in-memory cached reads | Nothing to clean up: a leftover `.stall-view/stalls.json` is read by nothing (it may be deleted). Its plugin id `stalls` in `plugins_off` is ignored |
 | The flow check | None: a test (`test/test_flow.py`, `test/flow/`) and CI's `flow` job | The test and the job are gone; take `flow` out of `check`'s needs |
 | A red case (step 4) | Its fresh record, listed in its own PR | Its PR says what to remove. Its card is gone; the existing card it reused stays |
+| No false red from a statement (4b) | A `statement` field on a reply wait's record in the task list (herdr-task's `wait`), passed on by the service | A kept `statement` is ignored: such a wait is the person's at its deadline again, as before. Nothing to clean up |
 | An agent on its own menu (4a) | None: words read off the agent's screen each time, a `menu` field on that card and on wait-for's answer, and a held or refused send (or guard key) while the menu is open | The plain "Codex is waiting for an answer" card comes back with the same id, so nothing alerts again; its stall line and wait-for's note are gone, and sends are no longer held for it |
 
 ## When something acts
