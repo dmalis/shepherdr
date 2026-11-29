@@ -22,7 +22,7 @@ from .agents import (
     status_word, STATUSES, SUMMARY_MAX, summary_length, WORKING_AGAIN,
 )
 from .sessions import refresh_sessions
-from .github import (Unpublished, Unsaid, archived as repo_archived, unpublished, unpublished_words, already_merged, checks_missing, collision, collision_reason, collision_words, github_unreachable, pr_for_branch, checks_since, drop_branch, expected_checks, finish, gh, github, landed, merged_here, needs_approval, note_checks, own_work, pr_adopt, pr_open,
+from .github import (Unpublished, Unsaid, again_words, unsaid_says, archived as repo_archived, unpublished, unpublished_words, already_merged, checks_missing, collision, collision_reason, collision_words, github_unreachable, pr_for_branch, checks_since, drop_branch, expected_checks, finish, gh, github, landed, merged_here, needs_approval, note_checks, own_work, pr_adopt, pr_open,
                      merge_checks, merge_method, mid_turn, none_coming_merges, pr_pending, pr_problem, pr_view, queue_refusal, remote_of, update_main, watch_main)
 from .github import CHECKS_RUNNING as PR_CHECKS_RUNNING, PR_TITLE_MAX
 from .launch import (
@@ -1584,6 +1584,13 @@ def finalize(s, t):
     merges: auto (now), checks (once its checks pass) or ask (the person). Returns what to say."""
     wt = t.get("worktree")
     local = t.get("mode") != "worktree" or not wt or t.get("nothing_to_merge")
+    held = not local and (t.get("pr") or {}).get("number") and unsaid_says(t)
+    kept = s.data.get("github") if held else None
+    if held and isinstance(kept, dict) and not kept.get("repo") and not kept.get("archived"):
+        # #548's final check: a hand-in with a pull request that a sign-out kept from Ready asks GitHub again on this
+        # ready (one gh repo view), never the hour's kept "no GitHub" answer
+        s.data.pop("github")
+        s.dirty = True
     repo = github(s) if not local and os.path.isdir(wt) else None
     failed = None
     if repo:
@@ -1597,11 +1604,11 @@ def finalize(s, t):
             raise
         except Fail as e:
             failed = str(e)
-            if ghbudget.limited(failed) and (t.get("pr") or {}).get("number"):
+            if ghbudget.limited(failed) and (t.get("pr") or {}).get("number") and not unsaid_says(t):
                 # dmalis/shepherdr#201: pushed, its pull request already open, only GitHub's request limit kept Herdr from
                 # looking: Ready as usual, and the tick reads it and merges it once the limit resets
                 pr, failed = t["pr"], None
-            elif ghbudget.limited(failed):
+            elif ghbudget.limited(failed) and not unsaid_says(t):
                 failed = (f"{ghbudget.LIMIT}: its pull request couldn't be opened; run ready again after "
                           f"{ghbudget.clock(ghbudget.reset_at())}." if ghbudget.reset_at() else
                           f"{ghbudget.LIMIT}: its pull request couldn't be opened; run ready again in a few minutes.")
@@ -1617,6 +1624,18 @@ def finalize(s, t):
             archived_pr(s, t)  # one open there (recorded, or its agent's): never merged here behind it
         except Fail as e:
             failed, frozen = str(e).replace("; nothing merged", ""), None
+    saved = (t.get("pr") or {}).get("number")
+    if saved and not (failed or local or repo or frozen) and unsaid_says(t):
+        # #548's final check: gh not signed in (or no access) reads as a repo without GitHub, yet a pull request it opened
+        # before stays there, its description not known to say so
+        failed = (f"Couldn't ask GitHub about its pull request #{saved}: gh can't read its repo (not signed in, or no "
+                  "access).")
+    says = unsaid_says(t) if failed else None
+    if says:
+        # dmalis/shepherdr#548: any step before its description's failing (a push, GitHub's limit, its repo unreachable)
+        # leaves a hand-in without review, or a must-fix moved to a follow-up, out of Ready (so out of Accept) until its
+        # pull request says so
+        raise Unsaid(f"{failed.rstrip()}\nIt isn't Ready until its pull request says {says}: {again_words(failed)}")
     t["state"], t["ready_at"] = "ready", now()
     for k in ("attention", "merge_requested", "review", "waits_why", "closed_alone"):
         t.pop(k, None)

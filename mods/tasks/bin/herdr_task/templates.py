@@ -247,10 +247,21 @@ DONE_PAIRS = (
 )
 
 
+# dmalis/shepherdr#548: the planned pull request description goes to the reviewer too (reviewed --pr-body, #561), so it
+# checks the wording and the issues it names. Any worker template without it gets it (instructions()).
+PR_BODY_RULE = ("Plan your pull request description before the round and give it to your reviewer too, to check its "
+                "wording and the issues it names (`Part of #n`): in its prompt, or with `herdr-task reviewed --pr-body "
+                "\"<it>\"` when Herdr starts your reviewer (kept for ready, as ready's `--pr-body`).")
+PR_BODY_PAIRS = (
+    ("and put what each showed in its prompt. It shows in your chat as a subagent",
+     "and put what each showed in its prompt. " + PR_BODY_RULE + " It shows in your chat as a subagent"),
+)
+
+
 def when_rule(body):
-    """body with the suggested replies' old "every reply" words changed to WHEN's, and --done's unit said
-    (DONE_PAIRS); the person's other edits kept."""
-    for old, new in WHEN_PAIRS + DONE_PAIRS:
+    """body with the suggested replies' old "every reply" words changed to WHEN's, --done's unit said (DONE_PAIRS) and
+    the planned description handed to the reviewer (PR_BODY_PAIRS); the person's other edits kept."""
+    for old, new in WHEN_PAIRS + DONE_PAIRS + PR_BODY_PAIRS:
         if new not in body:
             body = body.replace(old, new)
     return body

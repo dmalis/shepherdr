@@ -816,11 +816,141 @@ class IssuesRestartsRefusalsAndDesign(unittest.TestCase):
         for said in ("API rate limit exceeded", "HTTP 503"):
             self.task["pr"] = {"number": 4, "repo": "o/r"}
             with mock.patch.object(commands, "github", lambda s: "o/r"), mock.patch.object(github, "pr_push", lambda *a: None), \
+                    mock.patch.object(github.rebased_push, "RETRY_S", 0), \
                     mock.patch.object(github, "gh", lambda *a, cwd=None, said=said: (False, "", said)), \
                     self.assertRaises(github.Unsaid) as e:
                 commands.finalize(self.store, self.task)
             self.assertIn("isn't Ready until it does", str(e.exception))
             self.assertEqual(self.task["state"], "running", said)
+
+    def held_ready(self, gh, push=lambda *a: None):
+        """finalize() on a task handed in without review, its pull request #4 already open; gh and pr_push faked."""
+        from herdr_task import github, rebased_push
+        self.task["pr"], self.task["state"] = {"number": 4, "repo": "o/r", "url": "https://x/pull/4"}, "running"
+        with mock.patch.object(commands, "github", lambda s: "o/r"), mock.patch.object(github, "pr_push", push), \
+                mock.patch.object(github, "gh", gh), mock.patch.object(rebased_push, "RETRY_S", 0), \
+                mock.patch("herdr_task.merge_guard.edited", lambda t: None):
+            return commands.finalize(self.store, self.task)
+
+    def test_a_failed_push_or_lookup_never_makes_a_hand_in_ready(self):
+        """dmalis/shepherdr#548's last comment: GitHub failing a step before the description's own (its state lookup, a
+        push) still let an unreviewed hand-in go Ready, so Accept could merge it without its "No review ran" line."""
+        from herdr_task import github, ghbudget
+        from herdr_task.base import Fail
+        self.refuse()
+        self.reviewed(without="Ready without review")
+
+        def refuse_push(*a):
+            raise Fail("Couldn't push task/x: the remote hung up")
+        for push in (refuse_push, lambda *a: (_ for _ in ()).throw(Fail(f"{ghbudget.LIMIT}: API rate limit exceeded"))):
+            with self.assertRaises(github.Unsaid) as e:
+                self.held_ready(lambda *a, cwd=None: (True, "OPEN", ""), push)
+            self.assertIn("isn't Ready until its pull request says no review ran", str(e.exception))
+            self.assertEqual(self.task["state"], "running", "never Ready, so never Accepted")
+
+    def test_a_refused_edit_of_herdrs_own_description_is_no_ready(self):
+        """Review round 1: a description Herdr wrote got the line inside its new text, so GitHub refusing that edit read
+        as nothing missing, and the hand-in went Ready without the line on GitHub."""
+        from herdr_task import github
+        self.refuse()
+        self.reviewed(without="Ready without review")
+        mine = f"{github.MARK_START}\n## Summary\n\nSays fixed\n{github.MARK_END}"
+
+        def gh(*args, cwd=None):
+            if args[:2] == ("pr", "view") and "state" in args:
+                return True, "OPEN", ""
+            if args[:2] == ("pr", "view"):
+                return True, mine, ""
+            if args[:2] == ("pr", "edit"):
+                return False, "", "HTTP 503"
+            return True, "", ""
+        with self.assertRaises(github.Unsaid) as e:
+            self.held_ready(gh)
+        self.assertIn("Couldn't add the no-review line to pull request #4 (GitHub refused the edit)", str(e.exception))
+        self.assertEqual(self.task["state"], "running")
+
+    def test_an_unreachable_github_never_makes_a_hand_in_ready(self):
+        """Review round 1: GitHub not answering the repo lookup (gh repo view's 503) skipped the pull request step, and the
+        hand-in went Ready with a warning, its saved pull request open to Accept."""
+        from herdr_task import github
+        self.refuse()
+        self.reviewed(without="Ready without review")
+        self.task["pr"], self.task["state"] = {"number": 4, "repo": "o/r", "url": "https://x/pull/4"}, "running"
+        with mock.patch.object(commands, "github", lambda s: None), \
+                mock.patch.object(commands, "github_unreachable", lambda s: "HTTP 503"), \
+                self.assertRaises(github.Unsaid) as e:
+            commands.finalize(self.store, self.task)
+        self.assertIn("Couldn't reach GitHub to open its pull request: HTTP 503", str(e.exception))
+        self.assertIn("isn't Ready until its pull request says no review ran", str(e.exception))
+        self.assertEqual(self.task["state"], "running")
+        # the final check: gh not signed in reads as a repo without GitHub (github() None, nothing unreachable), yet its
+        # saved pull request stays open there
+        with mock.patch.object(commands, "github", lambda s: None), \
+                mock.patch.object(commands, "github_unreachable", lambda s: None), \
+                mock.patch.object(commands, "repo_archived", lambda s: None), \
+                self.assertRaises(github.Unsaid) as e:
+            commands.finalize(self.store, self.task)
+        self.assertIn("Couldn't ask GitHub about its pull request #4", str(e.exception))
+        self.assertEqual(self.task["state"], "running")
+        # the last final check: signed in again, the next ready asks GitHub again instead of the hour's kept "no GitHub"
+        from herdr_task import base
+        self.store.data["github"] = {"repo": None, "at": base.now(), "from": "o/r"}
+        asked = []
+
+        def gh(*args, cwd=None):
+            asked.append(args[:2])
+            if args[:2] == ("repo", "view"):
+                return True, json.dumps({"nameWithOwner": "o/r", "isArchived": False}), ""
+            if args[:2] == ("pr", "view") and "state" in args:
+                return True, "OPEN", ""
+            if args[:2] == ("pr", "view"):
+                return True, "Mine.", ""
+            return True, "", ""
+        with mock.patch.object(github, "pushed_repo", lambda folder: "o/r"), mock.patch.object(github, "gh", gh), \
+                mock.patch.object(github.shutil, "which", lambda name: "/usr/bin/gh"), \
+                mock.patch.object(github, "pr_push", lambda *a: None), \
+                mock.patch("herdr_task.merge_guard.edited", lambda t: None):
+            commands.finalize(self.store, self.task)
+        self.assertIn(("repo", "view"), asked)
+        self.assertEqual(self.store.data["github"]["repo"], "o/r")
+        self.assertEqual(self.task["state"], "ready")
+
+    def test_a_one_off_lookup_failure_is_looked_at_again(self):
+        """A 503 from GitHub for the state lookup is asked once more, a few seconds later; the description then gets its
+        line and the hand-in goes Ready."""
+        self.refuse()
+        self.reviewed(without="Ready without review")
+        views, sent = [], []
+
+        def gh(*args, cwd=None):
+            if args[:2] == ("pr", "view") and "state" in args:
+                views.append(args)
+                return (False, "", "HTTP 503") if len(views) == 1 else (True, "OPEN", "")
+            if args[:2] == ("pr", "view"):
+                return True, "Mine.", ""
+            if args[:2] == ("pr", "edit"):
+                sent.append(args[args.index("--body") + 1])
+            return True, "", ""
+        self.held_ready(gh)
+        self.assertEqual(len(views), 2)
+        self.assertIn("No review ran", sent[-1])
+        self.assertEqual(self.task["state"], "ready")
+
+    def test_a_lookup_refused_for_the_request_limit_says_when_to_try_again(self):
+        """GitHub's request limit isn't asked again at once (it only spends the budget): ready fails with when it resets."""
+        from herdr_task import github, ghbudget
+        self.refuse()
+        self.reviewed(without="Ready without review")
+        views = []
+
+        def gh(*args, cwd=None):
+            views.append(args)
+            return False, "", "API rate limit exceeded"
+        with mock.patch.object(ghbudget, "reset_at", lambda: 1_900_000_000_000), self.assertRaises(github.Unsaid) as e:
+            self.held_ready(gh)
+        self.assertEqual(len(views), 1, "not asked again inside the limit")
+        self.assertIn(f"run ready again after {ghbudget.clock(1_900_000_000_000)}", str(e.exception))
+        self.assertEqual(self.task["state"], "running")
 
     def test_no_hand_in_without_a_refused_reviewer(self):
         from herdr_task.base import Fail
