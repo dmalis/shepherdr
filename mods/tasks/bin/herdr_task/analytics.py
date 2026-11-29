@@ -474,7 +474,7 @@ def cmd_analytics(args):
                 e["analytics_off"] = True
             else:
                 e.pop("analytics_off", None)
-            settings_safe.write(p, s, tmp=f"{os.getpid()}.tmp")
+            settings_safe.write(p, s, allow=("everywhere/analytics_off",), tmp=f"{os.getpid()}.tmp")
         except settings_safe.SettingsEmptied as err:
             print(f"Personal analytics wasn't changed: {err}.", file=sys.stderr)
             return 1

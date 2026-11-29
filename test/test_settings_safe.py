@@ -58,6 +58,26 @@ class SafeWrite(unittest.TestCase):
         self.assertFalse(S.wiped({"everywhere": {"tasks": {"merge": "ask"}}}, {"everywhere": {}}))
         self.assertFalse(S.wiped({"everywhere": {"worker": {"agent": "codex", "model": "x", "effort": "high"}}}, {"version": 1}))
 
+    def test_a_whole_entry_of_several_rows_counts_unless_the_change_is_its_own(self):
+        before = {"everywhere": {"tasks": {"merge": "auto", "proof": True}}, "repos": {"/srv/shop": {"triage": {"on": True}}}}
+        after = {"repos": before["repos"]}
+        self.assertTrue(S.wiped(before, after))
+        self.assertFalse(S.wiped(before, after, ("everywhere/tasks",)))
+        # Triage's write: its repo may go with its last rows, nothing else
+        two = {"version": 1, "everywhere": {"tasks": {"merge": "auto"}}, "repos": {"/srv/shop": {"triage": {"on": True, "level": 2}}}}
+        self.put(two)
+        S.write(self.path, {"version": 1, "everywhere": two["everywhere"]}, allow=("repos//srv/shop",))
+        self.assertNotIn("repos", self.got())
+
+    def test_each_write_leaves_its_checksum_as_the_service_reads_it(self):
+        S.write(self.path, dict(FULL))
+        with open(self.path) as f:
+            text = f.read()
+        with open(f"{self.path}.sum") as f:
+            self.assertEqual(f.read().strip(), S.checksum(text))
+        import hashlib
+        self.assertEqual(S.checksum(text), hashlib.sha256(text.encode()).hexdigest())
+
     def test_the_1330_partial_wipe_is_refused(self):
         self.put(TWO)
         with self.assertRaises(S.SettingsEmptied) as e:

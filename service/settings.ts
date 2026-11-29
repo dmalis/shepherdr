@@ -104,9 +104,9 @@ const SAFE = (k: string) => !["__proto__", "constructor", "prototype"].includes(
 
 /** reset: the person's own action asked for Herdr's defaults, the one write that may empty the file
  *  (service/settings-safe.ts: any other that would is refused, and the file before is kept as .1 to .5). */
-export function writeSettings(next: any, { reset = false }: { reset?: boolean } = {}) {
+export function writeSettings(next: any, { reset = false, allow = [] }: { reset?: boolean; allow?: string[] } = {}) {
   next.version = 1;
-  writeSettingsFile(writableSettings(), next, { reset });
+  writeSettingsFile(writableSettings(), next, { reset, allow });
   for (const fn of written) fn(next);
 }
 const written = new Set<(file: any) => void>();

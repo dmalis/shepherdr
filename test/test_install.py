@@ -545,6 +545,34 @@ class Install(unittest.TestCase):
         with open(out) as f:
             self.assertEqual(f.read(), again)
 
+    def test_a_move_that_empties_spaces_is_no_wipe(self):
+        """#516: the settings guard compares the move without what it takes out of each space: two spaces that held
+        only task settings, both moved to their repo, still move (the file before kept as .1, its checksum beside)."""
+        sh = installer()
+        w = sh.where_for(self.root)
+        path = w.path("settings")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        os.makedirs(w.path("tasks"), exist_ok=True)
+        shop = os.path.realpath(os.path.join(self.root, "dev", "shop"))
+        os.makedirs(shop)
+        subprocess.run(["git", "-C", shop, "init", "-q"], check=True)
+        old = {"everywhere": {"tasks": {"merge": "checks"}},
+               "spaces": {"spa": {"tasks": {"proof": False}}, "spb": {"worker": {"agent": "codex", "model": "gpt-5"}}}}
+        with open(path, "w") as f:
+            json.dump(old, f)
+        with open(os.path.join(w.path("tasks"), "shop.json"), "w") as f:
+            json.dump({"folder": shop, "tasks": [{"id": 1, "space": "spa"}, {"id": 2, "space": "spb"}]}, f)
+        r = sh.Run(self.root, False)
+        sh.move_repo_settings(r, mock.Mock(dry_run=False), self.root)
+        with open(path) as f:
+            now = json.load(f)
+        self.assertEqual(now["repos"][shop], {"tasks": {"proof": False}, "worker": {"agent": "codex", "model": "gpt-5"}})
+        self.assertEqual(now["everywhere"], old["everywhere"])
+        self.assertNotIn("weren't moved", "\n".join(r.notes))
+        with open(f"{path}.1") as f:
+            self.assertEqual(json.load(f), old)
+        self.assertTrue(os.path.exists(f"{path}.sum"))
+
     def test_space_task_settings_move_to_the_repos_their_tasks_work_in(self):
         """SHEP-335: the update moves each space's task settings to settings.json "repos": a space on a repo to that
         repo; root (on /), whose tasks work in the shop repo, to the shop repo, said once with what and where; two

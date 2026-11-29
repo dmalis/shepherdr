@@ -10,6 +10,7 @@
 // - the file before is kept, the last five as settings.json.1 (newest) to .5;
 // - a copy for another machine that holds no setting is never sent (pushRefused; service/sync.ts and the window's
 //   push). herdr-task's twin: mods/tasks/bin/herdr_task/settings_safe.py, the same rules.
+import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 
 export const BACKUPS = 5;
@@ -35,11 +36,26 @@ const rows = (v: unknown): number => (isObj(v) ? ("agent" in v ? (filled(v) ? 1 
 /** The entries `before` held that `after` lost whole. */
 export const lost = (before: unknown, after: unknown) => { const now = new Set(entries(after)); return entries(before).filter((e) => !now.has(e)); };
 
-/** `after` is `before` wiped: more than one entry lost whole (two repos, a section of several), or emptied when it
- *  held more than one row. */
-export function wiped(before: unknown, after: unknown): boolean {
+const at = (file: any, entry: string) => { const i = entry.indexOf("/"); return i < 0 ? file?.[entry] : file?.[entry.slice(0, i)]?.[entry.slice(i + 1)]; };
+
+/** `after` is `before` wiped: more than one entry lost whole (two repos, a section of several), one of several rows
+ *  lost whole at once, or emptied when it held more than one row. `allow`: the entries the person's own change was in
+ *  (Reset shortcuts, a repo's last row), which may go. */
+export function wiped(before: unknown, after: unknown, allow: string[] = []): boolean {
   if (!holds(before)) return false;
-  return lost(before, after).length > 1 || (!holds(after) && Object.entries(before as object).reduce((n, [k, v]) => n + (MARKS.has(k) ? 0 : rows(v)), 0) > 1);
+  const gone = lost(before, after).filter((e) => !allow.includes(e));
+  if (gone.length > 1 || gone.some((e) => rows(at(before, e)) > 1)) return true;
+  const kept = entries(before).filter((e) => !allow.includes(e)).reduce((n, e) => n + rows(at(before, e)), 0);
+  return !holds(after) && kept > 1;
+}
+
+// ---- who wrote it: a file's checksum, written beside it by each write here (settings.json.sum) --------------------
+// The settings sync trusts a copy whose checksum matches (each write here was checked); a copy something else wrote (an
+// older Shepherdr, a test's, a hand edit) is checked again by wiped() before its removals count.
+export const sum = (text: string) => createHash("sha256").update(text).digest("hex");
+/** The file at `path` is as a write here left it. */
+export function vouched(path: string): boolean {
+  try { return readFileSync(`${path}.sum`, "utf8").trim() === sum(readFileSync(path, "utf8")); } catch { return false; }
 }
 
 /** A copy for another machine that holds no setting is never sent (an emptied file would empty that machine too). */
@@ -54,21 +70,27 @@ export function backUp(path: string) {
   copyFileSync(path, `${path}.1`);
 }
 
-/** Writes a settings file whole (a temporary file renamed onto it), the one before kept as .1. Refuses (SettingsEmptied)
- *  to wipe it, or to write over it while it can't be read, unless `reset`: the person's own action asked for it. */
-export function writeSettingsFile(path: string, next: unknown, { reset = false, tmp = "web-tmp", mode }: { reset?: boolean; tmp?: string; mode?: number } = {}) {
+/** Writes a settings file whole (a temporary file renamed onto it), the one before kept as .1, its checksum beside it.
+ *  Refuses (SettingsEmptied) to wipe it (wiped(), `allow` as there), or to write over it while it can't be read,
+ *  unless `reset`: the person's own action asked for it. `trusted`: the removals come from a copy a write here left
+ *  (the settings sync), so only an unreadable file refuses. */
+export function writeSettingsFile(path: string, next: unknown, { reset = false, allow = [], trusted = false, tmp = "web-tmp", mode }:
+  { reset?: boolean; allow?: string[]; trusted?: boolean; tmp?: string; mode?: number } = {}) {
   if (!reset && existsSync(path)) {
     let before: unknown;
     try { before = JSON.parse(readFileSync(path, "utf8")); }
     catch { throw new SettingsEmptied(`Not written: the settings file can't be read now (${path}). Nothing was changed.`); }
-    if (wiped(before, next)) {
-      const gone = lost(before, next);
+    if (!trusted && wiped(before, next, allow)) {
+      const gone = lost(before, next).filter((e) => !allow.includes(e));
       throw new SettingsEmptied(`Not written: that would drop ${gone.length ? gone.join(", ") : "every setting"} from the settings file (${path}). A reset is the person's own action.`);
     }
   }
   backUp(path);
-  writeFileSync(`${path}.${tmp}`, JSON.stringify(next, null, 2) + "\n", mode === undefined ? undefined : { mode });
+  const text = JSON.stringify(next, null, 2) + "\n";
+  writeFileSync(`${path}.${tmp}`, text, mode === undefined ? undefined : { mode });
   renameSync(`${path}.${tmp}`, path);
+  writeFileSync(`${path}.sum.${tmp}`, sum(text) + "\n", { mode: 0o600 });
+  renameSync(`${path}.sum.${tmp}`, `${path}.sum`);
 }
 
 /** A shell step for a write on another machine (`f` set to its settings file): its file before kept as .1 to .5. A

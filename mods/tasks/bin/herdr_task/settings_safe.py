@@ -9,6 +9,7 @@ twin is service/settings-safe.ts, which says the same rules).
 - The file before is kept, the last five as settings.json.1 (newest) to .5.
 - A throwaway herdr-task (a test's: its own task store or data folder, or HERDR_TASK_THROWAWAY) is refused the real
   file."""
+import hashlib
 import json
 import os
 import pwd
@@ -60,13 +61,35 @@ def lost(before, after):
     return [e for e in entries(before) if e not in now]
 
 
-def wiped(before, after):
-    """`after` is `before` wiped: more than one entry lost whole (two repos, a section of several), or emptied when it
-    held more than one row. One change changes one row, so it never does either: putting an entry's last row back to
-    its default still writes."""
+def _at(d, entry):
+    sec, _, key = entry.partition("/")
+    v = d.get(sec) if isinstance(d, dict) else None
+    return (v.get(key) if isinstance(v, dict) else None) if key else v
+
+
+def wiped(before, after, allow=()):
+    """`after` is `before` wiped: more than one entry lost whole (two repos, a section of several), one of several rows
+    lost whole at once, or emptied when it held more than one row. `allow`: the entries the person's own change was in
+    (a repo's last row), which may go. One change changes one row, so it never wipes."""
     if not holds(before):
         return False
-    return len(lost(before, after)) > 1 or (not holds(after) and sum(_rows(v) for k, v in before.items() if k not in MARKS) > 1)
+    gone = [e for e in lost(before, after) if e not in allow]
+    if len(gone) > 1 or any(_rows(_at(before, e)) > 1 for e in gone):
+        return True
+    kept = sum(_rows(_at(before, e)) for e in entries(before) if e not in allow)
+    return not holds(after) and kept > 1
+
+
+def checksum(text):
+    """What a checked write leaves beside the file (settings.json.sum): the settings sync trusts a copy that matches it."""
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def stamp(path, text):
+    t = f"{path}.sum.tmp"
+    with open(t, "w") as f:
+        f.write(checksum(text) + "\n")
+    os.replace(t, f"{path}.sum")
 
 
 def throwaway(env=None):
@@ -125,10 +148,10 @@ def back_up(path):
     shutil.copy2(path, f"{path}.1")
 
 
-def write(path, d, reset=False, tmp="triage-tmp"):
-    """Writes the settings file whole and atomically, as the service does, the one before kept as .1. Refuses the real
-    file from a throwaway herdr-task, a write over a file that can't be read now, and a wiped file, unless `reset` (the
-    person's own action)."""
+def write(path, d, reset=False, allow=(), tmp="triage-tmp"):
+    """Writes the settings file whole and atomically, as the service does, the one before kept as .1, its checksum
+    beside it. Refuses the real file from a throwaway herdr-task, a write over a file that can't be read now, and a wiped
+    file (`allow` as wiped's), unless `reset` (the person's own action)."""
     if throwaway() and os.path.realpath(path) in real_files():
         raise SettingsEmptied("a throwaway herdr-task may not write the real settings file")
     if not reset and os.path.exists(path):
@@ -137,14 +160,16 @@ def write(path, d, reset=False, tmp="triage-tmp"):
                 before = json.load(f)
         except (OSError, ValueError):
             raise SettingsEmptied("the settings file can't be read now; nothing was changed") from None
-        if wiped(before, d):
-            gone = lost(before, d)
+        if wiped(before, d, allow):
+            gone = [e for e in lost(before, d) if e not in allow]
             raise SettingsEmptied(f"that would drop {', '.join(gone) if gone else 'every setting'} from the settings file; "
                                   "a reset is the person's own action")
     d["version"] = 1
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     back_up(path)
     t = f"{path}.{tmp}"
+    text = json.dumps(d, indent=2) + "\n"
     with open(t, "w") as f:
-        f.write(json.dumps(d, indent=2) + "\n")
+        f.write(text)
     os.replace(t, path)
+    stamp(path, text)

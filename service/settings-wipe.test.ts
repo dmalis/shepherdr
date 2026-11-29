@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { DATA, writableSettings } from "./paths.ts";
 import { Sync } from "./sync.ts";
 import { writeSettings, PUSH } from "./settings.ts";
-import { BACKUPS, wiped, SettingsEmptied, BACKUP_SH, writeSettingsFile } from "./settings-safe.ts";
+import { BACKUPS, wiped, SettingsEmptied, BACKUP_SH, writeSettingsFile, sum, vouched } from "./settings-safe.ts";
 
 const FULL = {
   version: 1,
@@ -39,13 +39,14 @@ afterEach(() => {
 const b64 = (s: string) => Buffer.from(s).toString("base64");
 /** A sync to a host "box" whose settings file holds `hostText` (null: none), with the last round's base `base`. What
  *  it would write there is kept in `sent` (a test never writes another machine, so the write itself is caught). */
-function sync(hostText: string | null, base: any) {
+function sync(hostText: string | null, base: any, hostSum: string | null = null) {
   writeFileSync(BASE, JSON.stringify({ settings: base, templates: { "assistant.md": null, "worker.md": null, "reviewer.md": null } }));
   const sent: string[] = [];
   const hub = {
     call: async (_m: string, a: any) => {
       const sh = a.argv?.[2] ?? "";
       if (sh.includes("SHEP_SETTINGS") && sh.includes("cat \"$SHEP_SETTINGS\"")) return hostText === null ? { code: 3 } : { code: 0, stdout: b64(hostText) };
+      if (sh.includes("cat \"$SHEP_SETTINGS.sum\"")) return hostSum === null ? { code: 3 } : { code: 0, stdout: b64(hostSum + "\n") };
       return { code: 3 };
     },
   };
@@ -164,7 +165,8 @@ test("wiped(): more than one entry lost whole, or emptied with more than one row
   // 13:30: only `repos` gone (both its repos), Everywhere kept
   const { repos: _r, ...noRepos } = TWO;
   expect(wiped(TWO, noRepos)).toBe(true);
-  expect(wiped(TWO, { ...TWO, repos: { "/srv/shop": TWO.repos["/srv/shop"] } })).toBe(false);   // one repo's last row
+  expect(wiped(TWO, { ...TWO, repos: { "/srv/blog": TWO.repos["/srv/blog"] } })).toBe(false);   // one repo's last row
+  expect(wiped(TWO, { ...TWO, repos: { "/srv/shop": TWO.repos["/srv/shop"] } })).toBe(true);    // a repo of two rows, whole
   // one row back to its default, the last one set: a change, not a wipe; an agent pick is one row
   expect(wiped({ everywhere: { tasks: { merge: "ask" } } }, { everywhere: {} })).toBe(false);
   expect(wiped({ everywhere: { worker: { agent: "codex", model: "x", effort: "high", compact: 0 } } }, { version: 1 })).toBe(false);
@@ -173,6 +175,75 @@ test("wiped(): more than one entry lost whole, or emptied with more than one row
   expect(wiped({}, { version: 1 })).toBe(false);          // nothing to lose
   expect(wiped({ version: 1 }, { version: 1 })).toBe(false);
   expect(wiped(null, {})).toBe(false);
+});
+
+test("wiped(): a whole entry of several rows lost at once counts, unless it is the change's own (allow)", () => {
+  const before = { everywhere: { tasks: { merge: "auto", proof: true } }, repos: { "/srv/shop": { triage: { on: true } } } };
+  const after = { repos: before.repos };
+  expect(wiped(before, after)).toBe(true);                          // the whole Everywhere layer, two rows
+  expect(wiped(before, after, ["everywhere/tasks"])).toBe(false);
+  expect(wiped(before, { ...before, everywhere: { tasks: { merge: "auto" } } })).toBe(false);   // one row
+  const keys = { everywhere: { shortcuts: { "app.search": ["Mod+k"], "app.new": ["Mod+n"] } } };
+  expect(wiped(keys, { version: 1 })).toBe(true);
+  expect(wiped(keys, { version: 1 }, ["everywhere/shortcuts"])).toBe(false);
+});
+
+test("Reset shortcuts writes when shortcuts are the only ones set", async () => {
+  const { setConfig } = await import("./next.ts");
+  writeFileSync(file, JSON.stringify({ version: 1, everywhere: { shortcuts: { "app.search": ["Mod+k"], "app.new": ["Mod+n"] } } }));
+  setConfig("all", "shortcuts.reset", null);
+  expect(JSON.parse(readFileSync(file, "utf8")).everywhere?.shortcuts).toBeUndefined();
+});
+
+test("each write here leaves its checksum, so the sync knows the person's own copy from another writer's", () => {
+  writeSettingsFile(file, { ...FULL });
+  expect(readFileSync(`${file}.sum`, "utf8").trim()).toBe(sum(readFileSync(file, "utf8")));
+  expect(vouched(file)).toBe(true);
+  writeFileSync(file, JSON.stringify({ version: 1 }));          // something else wrote it (an older Shepherdr, a hand edit)
+  expect(vouched(file)).toBe(false);
+});
+
+test("two resets in Settings between rounds both reach the host: a checked copy's removals count", async () => {
+  const { setConfig } = await import("./next.ts");
+  const start = { version: 1, everywhere: { tasks: { merge: "auto" }, worker: { agent: "codex", model: "gpt-x" } }, repos: FULL.repos };
+  writeFileSync(file, JSON.stringify(start));
+  setConfig("all", "merge", null);
+  setConfig("all", "agents.Tasks", null);
+  const { version: _v, ...base } = start;
+  const { s, sent } = sync(JSON.stringify(start), base);
+  await s.round();
+  expect(s.last.error).toBeNull();
+  expect(sent.length).toBe(1);
+  expect(JSON.parse(sent[0]).everywhere ?? {}).toEqual({});
+  expect(JSON.parse(sent[0]).repos).toEqual(FULL.repos);
+  expect(JSON.parse(readFileSync(file, "utf8")).everywhere ?? {}).toEqual({});
+});
+
+test("a copy something else wrote that lost a whole Everywhere section of several rows gets it back", async () => {
+  const start = { version: 1, everywhere: { tasks: { merge: "auto", proof: true } }, repos: FULL.repos };
+  writeFileSync(file, JSON.stringify({ version: 1, repos: FULL.repos }));   // no checksum: not a write here
+  const { s, sent } = sync(JSON.stringify(start), start);
+  await s.round();
+  expect(JSON.parse(readFileSync(file, "utf8")).everywhere).toEqual(start.everywhere);
+  // the host keeps it too (at most the same settings sent back)
+  for (const t of sent) expect(JSON.parse(t).everywhere).toEqual(start.everywhere);
+});
+
+test("the host's checked copy: its removals come here, however many", async () => {
+  writeFileSync(file, JSON.stringify(FULL));
+  const host = JSON.stringify({ version: 1, everywhere: FULL.everywhere }, null, 2) + "\n";   // machines, spaces, repos reset there
+  const { s } = sync(host, settled, sum(host));
+  await s.round();
+  expect(s.last.error).toBeNull();
+  const now = JSON.parse(readFileSync(file, "utf8"));
+  expect(now.everywhere).toEqual(FULL.everywhere);
+  expect(now.spaces ?? {}).toEqual({});
+  expect(now.repos ?? {}).toEqual({});
+  // the same copy unchecked (no checksum): a wipe, so this machine's stays
+  writeFileSync(file, JSON.stringify(FULL));
+  const again = sync(host, settled);
+  await again.s.round();
+  expect(JSON.parse(readFileSync(file, "utf8")).repos).toEqual(FULL.repos);
 });
 
 test("13:30's partial wipe: a write that drops `repos` (two repos) is refused, the file kept as it was", () => {

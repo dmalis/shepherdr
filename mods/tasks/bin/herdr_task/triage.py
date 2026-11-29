@@ -160,7 +160,7 @@ def write_key(folder, key, value):
     if not r:
         repos.pop(folder)
     try:
-        settings_safe.write(path, d)
+        settings_safe.write(path, d, allow=(f"repos/{folder}",))
     except settings_safe.SettingsEmptied as e:
         raise Fail(f"Triage's setting wasn't changed: {e}")
 
