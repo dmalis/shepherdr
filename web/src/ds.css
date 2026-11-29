@@ -188,6 +188,10 @@ html{--cnt-quiet:color-mix(in srgb,var(--fg) 14%,var(--canvas))}
 button.b{cursor:pointer}
 .time{justify-self:center;margin:12px 0 4px;color:var(--muted);font-size:12px;line-height:16px}
 .ref{display:inline-flex;align-items:center;gap:6px;margin-top:12px;color:var(--muted);font-size:14px;line-height:20px}
+/* dmalis/shepherdr#598: under one of yours that didn't go through: Not delivered or Not yet confirmed, why, and its actions as
+   words (buttons, so Tab and Enter reach them); a long why wraps, its actions stay at the end */
+.sst{flex-wrap:wrap;justify-content:flex-end;row-gap:0;text-align:right}.sst>span,.cmdf>span{min-width:0;overflow-wrap:anywhere}.sst .lk,.cmdf .lk{padding:0;border:0;background:none;font:inherit}
+.app.tap .sst .lk,.app.tap .cmdf .lk{min-height:var(--row);margin-block:calc((20px - var(--row)) / 2)}
 /* a link in words (SHEP-439): one link blue, --link, on every bubble in both themes (at least 6:1 on its background,
    test/link-color.test.ts checks), its own hue apart from --blue's sky and the amber and red of a status. Always
    underlined, the line fainter until a hover; no visited colour; a press dims it, a focus ring in its own blue */
@@ -724,7 +728,7 @@ textarea.cin{overflow-y:auto}
 .cmdc{flex:1;min-width:0;font:var(--code)/var(--codel) var(--mono);white-space:pre-wrap;overflow-wrap:anywhere}
 .cmds{flex:none;font-size:12px;line-height:20px;white-space:nowrap}
 .cmdo{margin:0;max-height:240px;overflow:auto;overscroll-behavior:contain;padding:8px 10px;border-radius:8px;background:var(--well);box-shadow:inset 0 0 0 1px var(--line);color:var(--sub);font:12px/18px var(--mono);white-space:pre-wrap;overflow-wrap:anywhere}
-.cmdf{display:flex;justify-content:flex-end;gap:12px;font-size:var(--sec);line-height:var(--secl)}
+.cmdf{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:0 12px;text-align:right;font-size:var(--sec);line-height:var(--secl)}
 .cin.mono{font-family:var(--mono)}
 .cmdchip.cant{color:var(--red)}.fchip kbd{color:var(--muted);font:12px/16px var(--mono)}
 .cmdrow+.cmdrow{margin-top:4px}

@@ -130,7 +130,7 @@ test('the bubbles stay while typing; they hide in a call, while dictating, while
   const box = chat.slice(chat.indexOf('function Box('), chat.indexOf('const go = '))
   expect(box).toContain('const call = useUI((u) => u.call)')
   expect(box).toContain('const dictating = useDictating()')
-  expect(box).toContain('const sending = useStore((s) => s.outbox.some((o) => o.chat === key))')
+  expect(box).toContain("const sending = useStore((s) => s.outbox.some((o) => o.chat === key && (o.state === 'sending' || o.state === 'sent')))")
   const hidden = box.match(/repliesHidden\(\{([^}]*)\}\)/)![1]!
   for (const x of ['dictating', 'call', 'working: busy', 'sending', 'spent: spent.has(sg.id)']) expect(hidden).toContain(x)
   // what is in the box never hides them

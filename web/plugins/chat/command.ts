@@ -16,17 +16,18 @@ export function commandMode(text: string, agent: string | null | undefined): 'ru
   return !agent || RUNS_COMMANDS.has(agent) ? 'run' : 'cant'
 }
 
-export type CommandState = 'sending' | 'running' | 'done' | 'failed' | 'unsent'
+export type CommandState = 'sending' | 'running' | 'done' | 'failed' | 'unsent' | 'unsure'
 
-/** a row's command state: the log's, else one of yours on its way (sending) or that didn't go (unsent); null for a
- *  message that is no command */
-export function commandOf(m: Message, shown: { pending?: boolean; failed?: string; mark?: string }): CommandState | null {
+/** a row's command state: the log's, else one of yours on its way (sending), never sent (unsent) or that may have gone
+ *  without an answer (unsure, dmalis/shepherdr#598); null for a message that is no command */
+export function commandOf(m: Message, shown: { pending?: boolean; failed?: string; unsure?: string; mark?: string }): CommandState | null {
   if (m.command) return m.command.state
   if (m.who !== 'you' || !m.id.startsWith('out:') || !isCommand(m.text)) return null
   if (shown.failed !== undefined) return 'unsent'
+  if (shown.unsure !== undefined) return 'unsure'
   // in the agent's box: it runs now; still on its way: sending
   return shown.mark === 'sent' ? 'running' : 'sending'
 }
 
 /** the quiet word after the command: how it went */
-export const commandWord: Record<CommandState, string> = { sending: 'Sending…', running: 'Running…', done: 'Done', failed: 'Failed', unsent: 'Not sent' }
+export const commandWord: Record<CommandState, string> = { sending: 'Sending…', running: 'Running…', done: 'Done', failed: 'Failed', unsent: 'Not delivered', unsure: 'Not yet confirmed' }

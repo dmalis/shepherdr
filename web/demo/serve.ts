@@ -11,7 +11,7 @@
 // `?case=cards` adds 4 more tasks waiting for a review and 4 stopped agents in #shop: each kind one card past 3 (fork #279).
 // `?case=machines` gives the Feedback page other machines' problems: read now, out of reach, older, none (#94, slice 8).
 // `?case=fail` makes every action answer with an error, so a failed action's Report can be tried (#94, slice 7), and
-// every send fail as the service refuses one (a 400), so a failed bubble with Retry shows (dmalis/shepherdr#313).
+// every send fail as the service refuses one (a 400), so a send not yet confirmed shows (dmalis/shepherdr#313, #598).
 // Each page's case is its own (a cookie named by the demo's port: two demos on one host never mix, #466).
 // `POST /demo/change` changes a row while pages are open, as if elsewhere (#383; change() below, and shots.ts's
 // `change` step): `curl -d '{"tasks":"SHOP-12","set":{"status":"done"}}' 127.0.0.1:7799/demo/change`.
@@ -164,7 +164,7 @@ function demoEvents() {
 
 /** ?case=fail (#94, slice 7): every action answers with an error, its words holding what a report must never carry.
  *  A send is refused as the service refuses one (dmalis/shepherdr#313): its words, plain, with a 400, so the outbox
- *  shows it failed with Retry */
+ *  shows it not yet confirmed, with Remove (dmalis/shepherdr#598) */
 const FAILED = "Couldn't merge task/faster-product-search: a conflict in ~/dev/shop/src/checkout.ts"
 const FAILED_SEND = "That agent isn't running."
 

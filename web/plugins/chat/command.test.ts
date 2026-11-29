@@ -18,6 +18,8 @@ test("a command row's state: the log's, else how yours is going", () => {
   expect(commandOf(out('!ls'), { pending: true })).toBe('sending')
   expect(commandOf(out('!ls'), { mark: 'sent' })).toBe('running')
   expect(commandOf(out('!ls'), { failed: 'offline' })).toBe('unsent')
+  // dmalis/shepherdr#598: asked with no answer: not yet confirmed, never Send again
+  expect(commandOf(out('!ls'), { unsure: 'No answer from Shepherdr.' })).toBe('unsure')
   expect(commandOf(out('hello'), { mark: 'sent' })).toBe(null)
   // a plain message from the log that happens to start with ! is no command row
   expect(commandOf({ id: 'u1', who: 'you', text: '!important' }, {})).toBe(null)

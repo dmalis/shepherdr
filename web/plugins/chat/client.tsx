@@ -8,7 +8,7 @@ import { attr } from '@client/attr.ts'
 import { boxPart, focusBox, focusChat } from '@client/commands.ts'
 import { act, attempt, definePlugin, getDraft, getState, has, notice, openTask, registry, retryNow, setDraft, setUI, tryAct, useChat, useDraft, useSnap, useStore, useUI, type MenuRow, type Thread } from '@client/kernel.ts'
 import { endComposition, isEcho, type Sent } from './echo.ts'
-import { partsOf, placeOutgoing, placesOf, keyOf, readNow, showsAs, type Outgoing } from '@client/outbox.ts'
+import { outCid, partsOf, placeOutgoing, placesOf, keyOf, readNow, showsAs, type Outgoing } from '@client/outbox.ts'
 import { confirm, openMenu } from '@client/overlay.tsx'
 import { AgentLine, openPicker, pickFor, pickWords, reportedPick, type Pick } from '@client/picker.tsx'
 import { attach, detach, dropOut, retry, reupload, send, type Posted } from '@client/send.ts'
@@ -323,6 +323,7 @@ function QuickBar({ msg, chat, mine, wrap, y, done, more, reply: onReply }: { ms
 function CommandRow({ msg, state, failed, gap }: { msg: Message; state: CommandState; failed?: string; gap: boolean }) {
   const out = msg.command?.out ?? ''
   const tone = state === 'failed' || state === 'unsent' ? 'c-red' : state === 'running' || state === 'sending' ? 'c-ask' : 'c-mute'
+  const cid = msg.cid ?? outCid(msg)
   // how it went reaches screen readers through the app's one live region (live.ts), once per change: not sent is
   // said there by the outbox already (kernel.ts), so not again here
   const was = useRef(state)
@@ -336,26 +337,28 @@ function CommandRow({ msg, state, failed, gap }: { msg: Message; state: CommandS
       <div className="cmdh">
         <I n="prompt" c="s16" />
         <code className="cmdc">{(msg.text ?? '').replace(/^\s*!\s*/, '')}</code>
-        <span className={cx('cmds', tone)}>{commandWord[state]}{state === 'unsent' && failed ? ` · ${failed}` : ''}</span>
+        <span className={cx('cmds', tone)}>{commandWord[state]}</span>
       </div>
       {out && <pre className="cmdo">{out}</pre>}
-      {state === 'unsent' && msg.cid && (
+      {/* its reason on a line of its own that wraps (the state's word stays on one line beside the command) */}
+      {(state === 'unsent' || state === 'unsure') && cid && (
         <div className="cmdf">
-          <span className="lk" role="button" tabIndex={0} onClick={() => retry(msg.cid!)}>Retry</span>
-          <span className="lk" role="button" tabIndex={0} onClick={() => dropOut(msg.cid!)}>Remove</span>
+          {failed && <span id={`sst-${cid}`} className={tone}>{failed}</span>}
+          {state === 'unsent' && <button type="button" className="lk" aria-describedby={failed ? `sst-${cid}` : undefined} onClick={() => retry(cid)}>Send again</button>}
+          <button type="button" className="lk" aria-describedby={failed ? `sst-${cid}` : undefined} onClick={() => dropOut(cid)}>Remove</button>
         </div>
       )}
     </div>
   )
 }
 
-type BubbleProps = { msg: Message; chat: Chat; thread: Thread; gap: boolean; pending?: boolean; failed?: string; mark?: Shown['mark']; onReply?: () => void }
+type BubbleProps = { msg: Message; chat: Chat; thread: Thread; gap: boolean; pending?: boolean; mark?: Shown['mark']; onReply?: () => void }
 /** a bubble reads only its thread's chat and space: a thread made again for the same chat is the same to it */
 const sameBubble = (a: BubbleProps, b: BubbleProps) =>
-  a.msg === b.msg && a.chat === b.chat && a.gap === b.gap && a.pending === b.pending && a.failed === b.failed && a.mark === b.mark && a.onReply === b.onReply &&
+  a.msg === b.msg && a.chat === b.chat && a.gap === b.gap && a.pending === b.pending && a.mark === b.mark && a.onReply === b.onReply &&
   a.thread.chat === b.thread.chat && a.thread.place === b.thread.place
 // redrawn only when what it shows changes: a long chat filling in, or a live update, leaves the drawn ones alone
-const Bubble = memo(function Bubble({ msg, chat, thread, gap, pending, failed, mark, onReply }: BubbleProps) {
+const Bubble = memo(function Bubble({ msg, chat, thread, gap, pending, mark, onReply }: BubbleProps) {
   const [sel, setSel] = useState(false)
   const jump = useUI((u) => u.jump === msg.id)
   const mine = msg.who === 'you'
@@ -439,16 +442,27 @@ const Bubble = memo(function Bubble({ msg, chat, thread, gap, pending, failed, m
         )}
       </div>
       {mark && <div className="seen" role="status">{mark === 'read' ? 'Read' : 'Sent'}</div>}
-      {failed !== undefined && msg.cid && (
-        <div className="ref" style={{ justifySelf: 'end', marginTop: 0 }}>
-          <span className="c-red">Not sent{failed ? ` · ${failed}` : ''}</span>
-          <span className="lk" role="button" tabIndex={0} onClick={() => retry(msg.cid!)}>Retry</span>
-          <span className="lk" role="button" tabIndex={0} onClick={() => dropOut(msg.cid!)}>Remove</span>
-        </div>
-      )}
     </>
   )
 }, sameBubble)
+
+/** dmalis/shepherdr#598: under one of yours that didn't go through, after its words and files. Not delivered: Shepherdr
+ *  was never asked to send it, so Send again sends the same message, by its id. Not yet confirmed: it may have reached
+ *  the agent, so nothing sends it again (no Check again until the service keeps receipts), and Remove takes it
+ *  off this screen. Not yet confirmed is a neutral state, never an error's red. Said once by the outbox (kernel.ts), so the
+ *  line itself is no live region. */
+export function SendState({ cid, failed, unsure }: { cid: string; failed?: string; unsure?: string }) {
+  const sure = failed !== undefined
+  const why = sure ? failed : unsure
+  // each line's buttons are described by its own words: a screen reader tells this Remove from the next one's
+  return (
+    <div className="ref sst" data-send={sure ? 'failed' : 'unsure'} data-cid={cid} style={{ justifySelf: 'end', marginTop: 0 }}>
+      <span id={`sst-${cid}`} className={sure ? 'c-red' : 'c-mute'}>{sure ? 'Not delivered' : 'Not yet confirmed'}{why ? ` · ${why}` : ''}</span>
+      {sure && <button type="button" className="lk" aria-describedby={`sst-${cid}`} onClick={() => retry(cid)}>Send again</button>}
+      <button type="button" className="lk" aria-describedby={`sst-${cid}`} onClick={() => dropOut(cid)}>Remove</button>
+    </div>
+  )
+}
 
 /** a very long message (a pasted JSON, a log) shows its first lines and Show more. All its words are on the page, so
  *  copy and the browser's find still see them; find scrolling into the folded part opens it. */
@@ -605,6 +619,8 @@ interface Shown {
   /** dimmed: not in the agent yet (still on its way, or held on purpose for its turn) */
   pending?: boolean
   failed?: string
+  /** not yet confirmed (dmalis/shepherdr#598): why */
+  unsure?: string
   /** under your message (SHEP-329): sent (in the agent's terminal, or its CLI's own queue, which takes it within
    *  seconds), then read (the agent took it in), on your latest until the agent answers */
   mark?: 'sent' | 'read'
@@ -623,7 +639,7 @@ function shownOf(chat: Chat | undefined, key: string, outbox: Outgoing[]): Shown
   }
   // your latest message, taken in and not answered yet: read
   const last = rows[rows.length - 1]
-  if (last && readNow(last.msg) && !last.pending && !last.mark && last.failed === undefined) rows[rows.length - 1] = { ...last, mark: 'read' }
+  if (last && readNow(last.msg) && !last.pending && !last.mark && last.failed === undefined && last.unsure === undefined) rows[rows.length - 1] = { ...last, mark: 'read' }
   return rows
 }
 
@@ -891,7 +907,8 @@ function Messages({ thread }: { thread: Thread }) {
   // while it fills in: only the newest rows, with the cards among them; the older cards come in with their rows
   const from = rows[start]?.msg.at
   if (start && from) while (cards.length && (cards[0]!.at ?? Infinity) < from) cards.shift()
-  for (const { msg: m, pending, failed, mark } of start ? rows.slice(start) : rows) {
+  const shown = start ? rows.slice(start) : rows
+  for (const [ri, { msg: m, pending, failed, unsure, mark }] of shown.entries()) {
     if (held && m.who !== 'you') continue
     if (m.at) cardsUntil(m.at)
     const who = m.who === 'you' ? 'me' : 'a'
@@ -900,7 +917,7 @@ function Messages({ thread }: { thread: Thread }) {
     if (m.at) lastAt = m.at
     const gap = !!prev && prev !== who
     // a `!` command you ran: its own row (CommandRow)
-    const cmd = commandOf(m, { pending, failed, mark })
+    const cmd = commandOf(m, { pending, failed, unsure, mark })
     if (m.newSession) {
       out.push(<div key={k} className="time" role="separator">New session</div>)
       continue
@@ -954,12 +971,18 @@ function Messages({ thread }: { thread: Thread }) {
     else if (m.publishing) out.push(<div key={k} className="ref" role="status" data-msg={m.id}><I n="doc" c="s16" /><span>Publishing an artifact…</span></div>)
     else if (cmd) {
       lastRef = ''
-      out.push(<CommandRow key={k} msg={m} state={cmd} failed={failed} gap={gap} />)
+      out.push(<CommandRow key={k} msg={m} state={cmd} failed={failed ?? unsure} gap={gap} />)
     }
     else if (m.text) {
       lastRef = ''
-      out.push(<Bubble key={k} msg={m} chat={stub} thread={thread} gap={gap} pending={pending} failed={failed} mark={mark} />)
+      out.push(<Bubble key={k} msg={m} chat={stub} thread={thread} gap={gap} pending={pending} mark={mark} />)
     }
+    // dmalis/shepherdr#598: one of yours that didn't go through says so once, under its last part (its words, or its
+    // last file: a message of files alone has its line too); a command says it in its own row
+    const sc = !cmd && (failed !== undefined || unsure !== undefined) ? (m.cid ?? outCid(m)) : undefined
+    const nx = shown[ri + 1]?.msg
+    // (only its own next part holds the line back: a message of the log the service gave its id never hides it)
+    if (sc && (!nx || outCid(nx) !== sc)) out.push(<SendState key={`s:${k}`} cid={sc} failed={failed} unsure={unsure} />)
     for (const [i, p] of registry.messageParts.entries()) out.push(<p.View key={`${k}:p${i}`} msg={m} chat={stub} thread={thread} />)
     // In the fictional shop conversation the review follows the mock-up, before the later task messages.
     if (snap.demo && !thread.task && m.artifact?.id === 'a-mock') cardsUntil(Infinity)
@@ -1276,8 +1299,12 @@ function Box({ thread, placeholder }: { thread: Thread; placeholder: string }) {
   const busy = !!chat?.working && !chat.finished
   const call = useUI((u) => u.call)
   const dictating = useDictating()
-  const sending = useStore((s) => s.outbox.some((o) => o.chat === key))
-  const sug = sg && !repliesHidden({ dictating, call, working: busy, sending, spent: spent.has(sg.id) }) ? sg : null
+  // (one on its way or just sent: one not delivered or not yet confirmed waits for you, and hides nothing, dmalis/shepherdr#598)
+  const sending = useStore((s) => s.outbox.some((o) => o.chat === key && (o.state === 'sending' || o.state === 'sent')))
+  // a suggestion already sent (this page's, or one the outbox kept from before a reload, its reply naming the same
+  // message) is never offered again: a tap would send it a second time under a new id (dmalis/shepherdr#598)
+  const replied = useStore((s) => !!sg && s.outbox.some((o) => o.chat === key && o.reply?.id === sg.id))
+  const sug = sg && !repliesHidden({ dictating, call, working: busy, sending, spent: spent.has(sg.id) || replied }) ? sg : null
   const machine = snap.places.find((p) => p.id === thread.place)?.machine ?? snap.host
   const pick = pickOf(snap, chat, thread)
   // its agent asks something (a question, a permission, a plan): you can still write and send; it waits over the box
@@ -1338,9 +1365,9 @@ function Box({ thread, placeholder }: { thread: Thread; placeholder: string }) {
    *  no focus). Whatever is in the box (text, files, a quoted reply) is neither sent nor merged: it stays as it was */
   const sendSug = (t: string) => {
     if (!sug || (getState().ui.call && !TEXT_IN_CALL)) return
-    spent.add(sug.id)
-    // dmalis/shepherdr#51: a reply to the message the bubble came with
-    send(key, key, t, false, true, undefined, bubbleQuote(chat, sug.id))
+    // dmalis/shepherdr#51: a reply to the message the bubble came with. Used once the outbox kept it: one it couldn't
+    // keep is not sent, and its bubble stays (dmalis/shepherdr#598)
+    if (send(key, key, t, false, true, undefined, bubbleQuote(chat, sug.id))) spent.add(sug.id)
   }
   /** fork #186: a suggested reply held (or Shift+Enter on it): into the box at its caret, or over only what is
    *  selected, your words kept; a reply to the message it answers, asked first when the box replies to another */

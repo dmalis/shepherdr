@@ -1,11 +1,13 @@
-// Sending a message: it shows in the chat the moment you send it (the outbox), goes again by itself while the network
-// is the trouble, and keeps its words for Retry when it did not go through. Files go up as they are attached; a
-// message waits for its files, and for the ones sent before it in its chat.
+// Sending a message: it shows in the chat the moment you send it (the outbox), waits while Shepherdr is out of reach,
+// and keeps its words when it did not go through. Files go up as they are attached; a message waits for its files, and
+// for the ones sent before it in its chat. dmalis/shepherdr#598: it is asked of Shepherdr once, by its one id. One
+// never asked is not delivered, with Send again (the same id); one that may have gone in without an answer is not yet
+// confirmed and is never sent again by this screen.
 import type { ReplyQuote } from '@shared/types.ts'
 import { act, getState, holdReload, notice, setOutbox, setUI, type Outgoing } from './kernel.ts'
-import { anchorOf, priorOf, reasonOf, SEND_TIMEOUT } from './outbox.ts'
-import { HttpError, postFile, retrying } from './uploads.ts'
-import { dropFile, fileOf, keepFile, sweepFiles, uploadedFile, whenSafe } from './draft.ts'
+import { anchorOf, priorOf, reasonOf, SEND_TIMEOUT, unsure, WAITS } from './outbox.ts'
+import { backoff, GIVE_UP, HttpError, nap, postFile, retrying } from './uploads.ts'
+import { dropFile, fileOf, keepFile, sweepFiles, uploadedFile } from './draft.ts'
 import { sentFelt } from './feel.ts'
 
 /** an id of the screen's own (randomUUID needs https, and a tailnet link may be plain http) */
@@ -130,19 +132,42 @@ export function detach(key: string, index: number) {
 }
 
 /** what the server is asked: the message, by its id (asked again, the same id gets the same answer) */
-const sendOf = (o: Outgoing) => ({ type: 'send', chat: o.chat, text: o.text, attachments: o.files.map((f) => f.path), cid: o.cid, ...(o.reply?.task ? { replyTask: o.reply.task } : { reply: o.reply?.id }), human: true, ...(o.hold ? { hold: true } : {}), ...(o.was ? { was: o.was } : {}), ...(o.how ? { how: o.how } : {}) })
+const sendOf = (o: Outgoing) => ({ type: 'send', chat: o.chat, text: o.text, attachments: o.files.map((f) => f.path), cid: o.cid, ...(o.reply?.task ? { replyTask: o.reply.task } : { reply: o.reply?.id }), human: true, ...(o.hold ? { hold: true } : {}), ...(o.how ? { how: o.how } : {}) })
 
 /** a send's answer: it went in (or waits its turn, or for an answer) */
 type Answer = { ok?: boolean; error?: string; waiting?: boolean; waitsFor?: Outgoing['waitsFor']; at?: number }
-/** dmalis/shepherdr#313: an answer that says no in its body (`ok: false`) is a failed send with its words, never a
- *  sent one (the service refuses with a 4xx, which act throws; an answer like this must not pass for delivered) */
-function refused(r: Answer | undefined) {
-  if (r?.ok === false) throw new Error(r.error || 'It did not go in.')
+/** dmalis/shepherdr#598: only an answer that plainly says yes (`ok: true`) is sent. A no in its body, an answer that
+ *  can't be read and any HTTP error leave it not yet confirmed: the service may have sent it before it said so */
+function unsureWhy(r: Answer | undefined): string | null {
+  const unread = "Shepherdr's answer couldn't be read."
+  if (!r || typeof r !== 'object' || Array.isArray(r)) return unread
+  if (r.ok === false) return wordsOf(r.error) || "Shepherdr said it didn't go in."
+  if (r.ok !== true) return unread
+  // a yes whose fields are not what a send answers is not a yes
+  if (r.waiting !== undefined && typeof r.waiting !== 'boolean') return unread
+  if (r.waiting && r.waitsFor !== undefined && !WAITS.has(r.waitsFor)) return unread
+  if (r.at !== undefined && typeof r.at !== 'number') return unread
+  return null
+}
+/** the server's words, when they are words */
+const wordsOf = (v: unknown) => (typeof v === 'string' ? v.trim() : '')
+
+/** the live link to Shepherdr is up: a send waits for it before it goes (never one that may have gone, asked again).
+ *  -> false once GIVE_UP has passed since `since` */
+async function linked(since: number, onWait: (waiting: boolean) => void): Promise<boolean> {
+  for (let n = 0; getState().ui.offline; n++) {
+    if (Date.now() - since > GIVE_UP) return false
+    onWait(true)
+    await nap(backoff(n))
+  }
+  onWait(false)
+  return true
 }
 
 async function deliver(cid: string, pending: Promise<string>[]) {
   const first = getState().outbox.find((x) => x.cid === cid)
-  if (!first || first.state !== 'sending') return
+  // only one Shepherdr was never asked to send: one that may have gone is never sent again (dmalis/shepherdr#598)
+  if (!first || first.state !== 'sending' || first.dispatch !== 'none' || gates.has(cid)) return
   let opened!: () => void
   const mine = new Promise<void>((r) => (opened = r))
   const before = getState()
@@ -151,6 +176,12 @@ async function deliver(cid: string, pending: Promise<string>[]) {
     .filter(Boolean)
   gates.set(cid, mine)
   const patch = (p: (x: Outgoing) => Partial<Outgoing>) => setOutbox((all) => all.map((x) => (x.cid === cid && x.state === 'sending' ? { ...x, ...p(x) } : x)))
+  // not delivered: Shepherdr was never asked, so Send again sends it, by the same id
+  const notDelivered = (why: string) => {
+    setOutbox((all) => all.map((x) => (x.cid === cid && x.state === 'sending' && x.dispatch === 'none' ? { ...x, state: 'failed', error: why, offline: undefined } : x)))
+    void act({ type: 'analytics', do: 'event', event: 'message.failed', fields: { chat: first.chat } }).catch(() => undefined)
+  }
+  let files: Outgoing['files']
   try {
     // fork #149: each upload's path is kept in the outbox as it lands, and only then are its kept bytes let go, so a
     // reload while another file is still going up loses neither
@@ -166,32 +197,52 @@ async function deliver(cid: string, pending: Promise<string>[]) {
         }),
       ),
     )
-    const files = first.files.map((f, i) => ({ ...f, path: paths[i] ?? f.path }))
+    files = first.files.map((f, i) => ({ ...f, path: paths[i] ?? f.path }))
     await Promise.all(before)
-    const o = getState().outbox.find((x) => x.cid === cid)
-    if (!o || o.state !== 'sending') return
-    // a reload now would cut it off on its way
-    const release = holdReload()
-    let r: Answer
-    try {
-      r = await retrying(
-        () => act<Answer>(sendOf({ ...o, files }), AbortSignal.timeout(SEND_TIMEOUT)),
-        first.at,
-        { onWait: (offline) => patch((x) => (!!x.offline === offline ? {} : { offline: offline || undefined })) },
-      )
-    } finally {
-      release()
-    }
-    refused(r)
-    const serverAt = typeof r?.at === 'number' ? r.at : undefined
-    patch((x) => ({ state: 'sent', error: undefined, offline: undefined, serverAt, ...(x.queued || x.wentAt ? {} : { waiting: r?.waiting || undefined, waitsFor: (r?.waiting && r.waitsFor) || undefined }) }))
+    if (!(await linked(first.at, (offline) => patch((x) => (!!x.offline === offline ? {} : { offline: offline || undefined }))))) throw new Error("Couldn't reach Shepherdr.")
   } catch (e) {
-    patch(() => ({ state: 'failed', error: reasonOf(e), offline: undefined }))
-    void act({ type: 'analytics', do: 'event', event: 'message.failed', fields: { chat: first.chat } }).catch(() => undefined)
+    // its files didn't go up, or Shepherdr stayed out of reach: it was never asked to send it
+    notDelivered(reasonOf(e))
+    gates.delete(cid)
+    opened()
+    return
+  }
+  // dmalis/shepherdr#598: from here it may go in, so the outbox keeps that first: a reload, another try or a lost answer
+  // then shows it not yet confirmed and never sends it again. Storage that can't keep it: it is not sent
+  const now = getState().outbox.find((x) => x.cid === cid)
+  const asked = now?.state === 'sending' && now.dispatch === 'none' && setOutbox((all) => all.map((x) => (x.cid === cid ? { ...x, dispatch: 'maybe', files } : x)))
+  if (!asked) {
+    if (now?.state === 'sending' && now.dispatch === 'none') {
+      setOutbox((all) => all.map((x) => (x.cid === cid ? { ...x, dispatch: 'none' } : x)))
+      notDelivered("The browser couldn't save it, so it wasn't sent.")
+    }
+    gates.delete(cid)
+    opened()
+    return
+  }
+  // one try: an answer lost on the way leaves it not yet confirmed (a reload now would cut it off on its way)
+  const release = holdReload()
+  let why: string | null
+  let r: Answer | undefined
+  try {
+    r = await act<Answer>(sendOf({ ...now, files }), AbortSignal.timeout(SEND_TIMEOUT))
+    why = unsureWhy(r)
+  } catch (e) {
+    why = reasonOf(e)
   } finally {
+    release()
     gates.delete(cid)
     opened()
   }
+  // its own answer settles it, even after the clock called it not yet confirmed (outbox.ts expire)
+  const mineNow = (x: Outgoing) => x.cid === cid && (x.state === 'sending' || x.state === 'unsure') && x.dispatch === 'maybe'
+  if (why !== null) {
+    setOutbox((all) => all.map((x) => (mineNow(x) && x.state === 'sending' ? unsure(x, why!) : x)))
+    void act({ type: 'analytics', do: 'event', event: 'message.failed', fields: { chat: first.chat } }).catch(() => undefined)
+    return
+  }
+  const serverAt = typeof r?.at === 'number' ? r.at : undefined
+  setOutbox((all) => all.map((x) => (mineNow(x) ? { ...x, state: 'sent', error: undefined, offline: undefined, serverAt, ...(x.queued || x.wentAt ? {} : { waiting: r?.waiting || undefined, waitsFor: (r?.waiting && r.waitsFor) || undefined }) } : x)))
 }
 
 /** Send what a box holds: its words, its files and the message it replies to. `hold`: the agent is working, so it
@@ -217,44 +268,47 @@ export function send(key: string, chat: string, text: string, hold = false, alon
     after: anchorOf(s.chats[chat]),
     before: s.outbox.filter((x) => x.chat === chat).map((x) => x.cid),
     state: 'sending',
+    // not asked yet: until it is, a reload goes on with it and a failure is plainly not delivered (dmalis/shepherdr#598)
+    dispatch: 'none',
     ...(hold ? { hold: true } : {}),
     // personal analytics: how it was written (typed, dictated or a suggested reply's bubble), never what
     how: how ?? (alone ? 'bubble' : 'typed'),
   }
-  const kept = setOutbox((all) => [...all, out])
+  // dmalis/shepherdr#598: a message the outbox can't keep is never sent: after a reload nothing could show what became
+  // of it. It stays in the box (a suggested reply stays a bubble), and that is said
+  if (!setOutbox((all) => [...all, out])) {
+    setOutbox((all) => all.filter((x) => x.cid !== cid))
+    notice(alone ? "The browser couldn't save that reply, so it wasn't sent." : "The browser couldn't save your message, so it wasn't sent. It's still in the box.", { tone: 'error' })
+    return
+  }
   // your send went into the outbox: a tap and, with sounds on, a quiet tick (fork #196). A Retry or one going on
   // after a reload is silent
   sentFelt(cid)
-  // fork #149: the box lets go of what was sent only once the send is safe: kept by the outbox, or, when storage is
-  // full, delivered. A file that failed to go up or that a reload lost stays, with its Try again or its words
+  // fork #149: the box lets go of what was sent once the outbox keeps it. A file that failed to go up or that a reload
+  // lost stays, with its Try again or its words
   if (!alone) {
     const sent = new Set(boxed.map((f) => f.id))
-    const clear = () =>
-      setUI((ui) => {
-        const left = (ui.files[key] ?? []).filter((f) => !sent.has(f.id))
-        const { [key]: _f, ...files } = ui.files
-        const { [key]: _r, ...replies } = ui.reply
-        return { files: left.length ? { ...files, [key]: left } : files, reply: ui.reply[key]?.id === reply?.id ? replies : ui.reply }
-      })
-    if (kept) clear()
-    else whenSafe(cid, clear)
+    setUI((ui) => {
+      const left = (ui.files[key] ?? []).filter((f) => !sent.has(f.id))
+      const { [key]: _f, ...files } = ui.files
+      const { [key]: _r, ...replies } = ui.reply
+      return { files: left.length ? { ...files, [key]: left } : files, reply: ui.reply[key]?.id === reply?.id ? replies : ui.reply }
+    })
   }
-  if (!kept && out.how !== 'bubble') notice("Storage is full: what you sent stays in the box until it's delivered.", { tone: 'error' })
   void deliver(cid, pending)
-  return { cid, kept }
+  return { cid, kept: true }
 }
 
-/** a send made: its id, and whether the outbox could keep it (else the box keeps its draft until it's delivered) */
+/** a send made: its id, and that the outbox kept it (one it can't keep is not sent: send gives nothing back) */
 export type Posted = { cid: string; kept: boolean }
 
-/** send again what didn't go through: it moves down to the end, like a new message */
+/** Send again on one not delivered (Shepherdr was never asked to send it): the same message, by the same id, moved
+ *  down to the end like a new one. One that may have gone in (not yet confirmed) is never sent again (dmalis/shepherdr#598) */
 export function retry(cid: string) {
   const s = getState()
   const o = s.outbox.find((x) => x.cid === cid)
-  if (!o) return
-  // one that went in but didn't show up goes as a new message, naming the first: the server sends it again only when
-  // the agent's log doesn't have the first after all (it came back late: never twice)
-  const again: Outgoing = { ...o, cid: o.lost ? newCid() : o.cid, was: o.lost ? (o.was ?? o.cid) : o.was, state: 'sending', error: undefined, lost: undefined, waiting: undefined, waitsFor: undefined, queued: undefined, serverAt: undefined, wentAt: undefined, busyAt: undefined, pastAt: undefined, offline: undefined, at: Date.now(), prior: priorOf(s.chats[o.chat]), after: anchorOf(s.chats[o.chat]), before: s.outbox.filter((x) => x.chat === o.chat && x.cid !== cid).map((x) => x.cid) }
+  if (!o || o.state !== 'failed' || o.dispatch !== 'none' || gates.has(cid)) return
+  const again: Outgoing = { ...o, state: 'sending', error: undefined, offline: undefined, at: Date.now(), prior: priorOf(s.chats[o.chat]), after: anchorOf(s.chats[o.chat]), before: s.outbox.filter((x) => x.chat === o.chat && x.cid !== cid).map((x) => x.cid) }
   setOutbox((all) => all.map((x) => (x.cid === cid ? again : x)))
   // fork #149: one whose files never went up (a reload cut them off) takes them from their kept bytes
   resume(again)
@@ -262,11 +316,11 @@ export function retry(cid: string) {
 
 export const dropOut = (cid: string) => setOutbox((all) => all.filter((x) => x.cid !== cid))
 
-/** a reload (or the phone dropping the page) cut these off on their way: they go on with the same id, which the
- *  server answers once (a send asked again never goes twice). Ones whose files had not gone up yet fail in time. */
+/** a reload (or the phone dropping the page) cut these off before Shepherdr was asked to send them: they go on, with
+ *  the same id. One it may have been asked already is not yet confirmed (outbox.ts fromSaved), never sent again. */
 export function resumeSending() {
   for (const o of getState().outbox) {
-    if (o.state !== 'sending' || gates.has(o.cid)) continue
+    if (o.state !== 'sending' || o.dispatch !== 'none' || gates.has(o.cid)) continue
     resume(o)
   }
 }
@@ -299,25 +353,23 @@ if (typeof window !== 'undefined')
   }, 0)
 
 /** dmalis/shepherdr#59: ones waiting for their agent's answer are asked about now and then, by their id: still waiting,
- *  went in (it then shows in the chat like any sent message, timed from now), failed (Retry is the person's), or
- *  unknown to the server (a restart lost it): only then is it sent again, by its id, so never twice. Asking never sends
- *  anything itself. A failed ask changes nothing; the next one tries again. */
+ *  or went in (it then shows in the chat like any sent message, timed from now). Failed, unknown to the server (a
+ *  restart lost it, or it was on its way in) or the server's own no: not yet confirmed, and never sent again
+ *  (dmalis/shepherdr#598). Asking never sends anything itself. A failed ask changes nothing; the next one tries again. */
 export async function recheckWaiting() {
   for (const o of getState().outbox) {
     if (o.state !== 'sent' || !o.waiting || o.waitsFor !== 'answer' || gates.has(o.cid)) continue
-    const set = (p: Partial<Outgoing>) => setOutbox((all) => all.map((x) => (x.cid === o.cid && x.state === 'sent' && x.waitsFor === 'answer' ? { ...x, ...p } : x)))
+    const mine = (x: Outgoing) => x.cid === o.cid && x.state === 'sent' && x.waitsFor === 'answer'
+    const set = (p: Partial<Outgoing>) => setOutbox((all) => all.map((x) => (mine(x) ? { ...x, ...p } : x)))
+    const doubt = (why: string) => setOutbox((all) => all.map((x) => (mine(x) ? unsure(x, why) : x)))
     try {
       const s = await act<{ state?: string; at?: number; error?: string }>({ type: 'send-state', cid: o.cid }, AbortSignal.timeout(SEND_TIMEOUT))
       if (s?.state === 'went') set({ waiting: undefined, waitsFor: undefined, wentAt: Date.now(), serverAt: typeof s.at === 'number' ? s.at : o.serverAt })
-      else if (s?.state === 'failed') set({ state: 'failed', error: s.error || 'It did not go in.', waiting: undefined })
-      else if (s?.state === 'unknown') {
-        const r = await act<Answer>(sendOf(o), AbortSignal.timeout(SEND_TIMEOUT))
-        if (r?.ok === false) { set({ state: 'failed', error: r.error || 'It did not go in.', waiting: undefined }); continue }
-        set({ waiting: r?.waiting || undefined, waitsFor: (r?.waiting && r.waitsFor) || undefined, ...(r?.waiting ? {} : { wentAt: Date.now() }), serverAt: typeof r?.at === 'number' ? r.at : o.serverAt })
-      }
+      else if (s?.state === 'failed') doubt(wordsOf(s.error) || "Shepherdr said it didn't go in.")
+      else if (s?.state === 'unknown') doubt('Shepherdr lost track of it while it waited.')
     } catch (e) {
-      // the server's own no (its agent is gone): Retry is the person's; out of reach: asked again next time
-      if (e instanceof HttpError && e.status >= 400 && e.status < 500) set({ state: 'failed', error: reasonOf(e), waiting: undefined })
+      // the server's own no (its agent is gone): not yet confirmed; out of reach: asked again next time
+      if (e instanceof HttpError && e.status >= 400 && e.status < 500) doubt(reasonOf(e))
     }
   }
 }

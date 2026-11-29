@@ -274,7 +274,8 @@ test('a browser without vibrate has no haptics and no fake one', () => {
 test('the seams: send.ts feels a send as it enters the outbox, the outbox feels a failure where it says it', async () => {
   const { readFileSync } = await import('node:fs')
   const send = readFileSync(new URL('./send.ts', import.meta.url), 'utf8')
-  expect(send).toMatch(/const kept = setOutbox\(\(all\) => \[\.\.\.all, out\]\)\n(?:\s*\/\/[^\n]*\n)*\s*sentFelt\(cid\)/)
+  // (dmalis/shepherdr#598: one the outbox couldn't keep is not sent, and not felt)
+  expect(send).toMatch(/if \(!setOutbox\(\(all\) => \[\.\.\.all, out\]\)\) \{\n[\s\S]*?\n\s*return\n\s*\}\n(?:\s*\/\/[^\n]*\n)*\s*sentFelt\(cid\)/)
   const kernel = readFileSync(new URL('./kernel.ts', import.meta.url), 'utf8')
   expect(kernel).toMatch(/const failed = newlyFailed\(state\.outbox, out\)\n\s*for \(const o of failed\) say\(failedSendWords\(o\.error\)\)\n(?:\s*\/\/[^\n]*\n)*\s*if \(failed\.length\) failedFelt\(failed\.map\(\(o\) => o\.cid\)\)/)
   expect(kernel).toContain('whenCalling(() => !!state.ui.call)')

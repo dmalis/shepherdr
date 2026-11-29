@@ -19,8 +19,13 @@ export interface Outgoing {
   at: number
   /** Shepherdr 3: held on purpose (Ctrl+Enter, or a long press on Send): it goes once the agent stops working */
   hold?: boolean
-  /** sending: on its way; sent: in (or waiting for the agent), until it comes back; failed: it didn't go through */
-  state: 'sending' | 'sent' | 'failed'
+  /** sending: on its way; sent: in (or waiting for the agent), until it comes back; failed: not delivered, and this
+   *  screen knows it never asked Shepherdr to send it (Send again sends it, by the same id); unsure: not yet confirmed,
+   *  Shepherdr may have it and nothing says what became of it, so it is never sent again by itself (dmalis/shepherdr#598) */
+  state: 'sending' | 'sent' | 'failed' | 'unsure'
+  /** whether Shepherdr may have been asked to send it: none until the moment it is (kept first: a reload then shows it
+   *  not yet confirmed, never sends it again). Kept by an older screen without it: maybe */
+  dispatch?: 'none' | 'maybe'
   /** the agent shows a menu or is starting (or its machine is out of reach): it goes in once it can */
   waiting?: boolean
   /** why it waits, as the server said */
@@ -36,11 +41,11 @@ export interface Outgoing {
   serverAt?: number
   /** your messages the chat already showed when you sent it: none of them can be it */
   prior?: string[]
-  /** why it didn't go through */
+  /** why it didn't go through, or why it is not confirmed */
   error?: string
-  /** it went in but never showed in the chat: Retry sends it as a new message */
+  /** an older screen's: it went in but never showed in the chat (now: not yet confirmed) */
   lost?: boolean
-  /** sent again by Retry after it didn't show up: the first's id, so the server never sends it twice (SHEP-312) */
+  /** an older screen's Retry of one that didn't show up: the first's id (now: never sent again, dmalis/shepherdr#598) */
   was?: string
   /** when the chat first showed a newer message of yours than it, by this screen's clock: the log moved past it */
   pastAt?: number
@@ -127,12 +132,17 @@ const SLACK = 5000
 /** a file as the log has it: on another machine it landed in a folder of its own there (hc put), under its own name */
 const sameFile = (a: string | undefined, b: string) => a === b || (!!a && a.split('/').pop() === b.split('/').pop())
 
-/** what this chat now shows of the pending ones. One that came back from the agent's log goes: by its id, or (from a
- *  machine on an older Shepherdr, or after its restart) by the very same message of yours: its words and files, new
- *  since you sent it, and read after it went in. One the chat shows waiting for the agent stays, hidden behind it, so
- *  nothing blinks while it goes in. */
+/** not yet confirmed: what it says and why; it stays until you remove it (dmalis/shepherdr#598) */
+export const unsure = (o: Outgoing, why: string): Outgoing => ({ ...o, state: 'unsure', error: why, waiting: undefined, waitsFor: undefined, queued: undefined, offline: undefined, pastAt: undefined })
+
+/** what this chat now shows of the pending ones Shepherdr said it sent. One that came back from the agent's log goes:
+ *  by its id, or (from a machine on an older Shepherdr, or after its restart) by the very same message of yours: its
+ *  words and files, new since you sent it, and read after it went in. One the chat shows waiting for the agent stays,
+ *  hidden behind it, so nothing blinks while it goes in. One still on its way, not delivered or not yet confirmed is
+ *  never settled by what the chat shows (the same words, an id the service guessed from them, a log moving on):
+ *  only its own answer, or you, settle it (dmalis/shepherdr#598). */
 export function settle(out: Outgoing[], chat: Chat, now = Date.now()): Outgoing[] {
-  if (!out.some((o) => o.chat === chat.key)) return out
+  if (!out.some((o) => o.chat === chat.key && o.state === 'sent')) return out
   // the chat's messages already taken by one sent before (two of the same words each take their own)
   const taken = new Set<string>(Object.keys(done.took).flatMap((k) => (k.startsWith(`${chat.key} `) ? [k.slice(chat.key.length + 1)] : [])))
   let changed = false
@@ -143,7 +153,7 @@ export function settle(out: Outgoing[], chat: Chat, now = Date.now()): Outgoing[
     return []
   }
   const next = out.flatMap((o) => {
-    if (o.chat !== chat.key) return [o]
+    if (o.chat !== chat.key || o.state !== 'sent') return [o]
     // it came back on another tab, or before a reload
     if (cameBack(o.cid)) return gone(o)
     const shown = chat.messages.filter((m) => m.cid === o.cid)
@@ -153,11 +163,11 @@ export function settle(out: Outgoing[], chat: Chat, now = Date.now()): Outgoing[
       changed = true
       return [{ ...o, state: 'sent' as const, waiting: true, queued: true, error: undefined, lost: undefined }]
     }
-    // the server says it couldn't go in (not one sent again since: that is on its way once more)
-    const failed = o.state === 'sent' && chat.failed?.find((f) => f.cid === o.cid)
+    // the server says it couldn't go in, after it was asked to send it: what reached the agent is not known
+    const failed = chat.failed?.find((f) => f.cid === o.cid)
     if (failed) {
       changed = true
-      return [{ ...o, state: 'failed' as const, error: failed.error, waiting: undefined, queued: undefined }]
+      return [unsure(o, failed.error)]
     }
     // it waited and is gone from the queue: it went in, and shows again until the log has it
     if (o.queued) {
@@ -166,15 +176,14 @@ export function settle(out: Outgoing[], chat: Chat, now = Date.now()): Outgoing[
     }
     // held by the server for the agent's turn: it comes back with its id
     if (o.waiting) return [o]
-    // the log has it without its id (another machine's, a restart, a reload that cut its answer off): its very words,
-    // new since it was sent, whatever this screen thinks of it (still sending, or given up on: it went in after all)
+    // the log has it without its id (another machine's, a restart): its very words, new since it was sent
     const parts = sameAs(o, chat, taken)
     if (parts) {
       for (const id of parts) taken.add(id)
       return gone(o, parts)
     }
-    if (o.state === 'sending' || o.serverAt === undefined) return [o]
-    if (o.pastAt || !(o.state === 'sent' || o.lost) || !movedPast(o, chat)) return [o]
+    if (o.serverAt === undefined) return [o]
+    if (o.pastAt || !movedPast(o, chat)) return [o]
     changed = true
     return [{ ...o, pastAt: now }]
   })
@@ -239,30 +248,30 @@ export function priorOf(chat: Chat | undefined): string[] {
     .map((m) => m.id)
 }
 
-/** one the log moved past goes; what didn't go through in time fails, keeping its words and files for Retry: one still sending long after its time
- *  (the screen reloaded while it was on its way), one that went in but never showed in the chat (counted from when its
- *  agent last worked: a working CLI keeps it until its next step), and one waiting for a machine out of reach for long */
+/** what didn't go through in time keeps its words and files: one still sending long after
+ *  its time is not delivered when Shepherdr was never asked to send it (Send again), else not yet confirmed, as is one
+ *  that went in but never showed in the chat (the log moved past it, or counted from when its agent last worked: a working CLI keeps it until its
+ *  next step), and one waiting for a machine out of reach for long. Neither is ever sent again by itself
+ *  (dmalis/shepherdr#598). */
 export function expire(out: Outgoing[], now: number, working: (chat: string) => boolean = () => false): Outgoing[] {
   let changed = false
   const next = out.flatMap((o) => {
-    // the log moved past it a while ago: it is in the chat as the agent got it
-    if (o.pastAt && now - o.pastAt > KEEP_PAST) {
+    const fail = (error: string) => {
       changed = true
-      return []
+      return o.state === 'sending' && o.dispatch === 'none' ? { ...o, state: 'failed' as const, error, offline: undefined } : unsure(o, error)
     }
-    const fail = (error: string, lost?: boolean) => {
-      changed = true
-      return { ...o, state: 'failed' as const, error, lost }
-    }
-    if (o.state === 'sending' && now - o.at > KEEP_SENDING) return fail("Couldn't reach Shepherdr.")
-    if (o.state === 'sent' && !o.waiting && now - (o.wentAt ?? o.at) > KEEP_BUSY) return fail("It didn't show up in the chat.", true)
+    // the log moved past it a while ago and never showed it: not yet confirmed, its words kept (dmalis/shepherdr#598:
+    // the log moving on is no proof it went in)
+    if (o.pastAt && o.state === 'sent' && now - o.pastAt > KEEP_PAST) return fail("Shepherdr can't confirm it yet.")
+    if (o.state === 'sending' && now - o.at > KEEP_SENDING) return fail(o.dispatch === 'none' ? "Couldn't reach Shepherdr." : 'No answer from Shepherdr.')
+    if (o.state === 'sent' && !o.waiting && now - (o.wentAt ?? o.at) > KEEP_BUSY) return fail("It didn't show up in the chat.")
     if (o.state === 'sent' && !o.waiting && working(o.chat)) {
       // noted now and then, not on every tick: it is saved with the rest
       if (now - (o.busyAt ?? 0) < 30_000) return o
       changed = true
       return { ...o, busyAt: now }
     }
-    if (o.state === 'sent' && !o.waiting && now - Math.max(o.wentAt ?? o.at, o.busyAt ?? 0) > KEEP_SENT) return fail("It didn't show up in the chat.", true)
+    if (o.state === 'sent' && !o.waiting && now - Math.max(o.wentAt ?? o.at, o.busyAt ?? 0) > KEEP_SENT) return fail("It didn't show up in the chat.")
     // (one waiting for its agent's answer waits as long as the question does: the page asks the server about it)
     if (o.state === 'sent' && o.waiting && !o.queued && o.waitsFor !== 'answer' && now - o.at > KEEP_WAITING) return fail('Still waiting after 30 minutes.')
     return o
@@ -271,9 +280,10 @@ export function expire(out: Outgoing[], now: number, working: (chat: string) => 
 }
 
 /** what a screen keeps when it loads: none older than a day, and none for a chat that is gone (exists: whether a chat
- *  is still there, once the screen knows) */
+ *  is still there, once the screen knows). One not delivered or not yet confirmed stays however old, until you remove
+ *  it, and one held for its agent's answer until the page has asked about it (dmalis/shepherdr#598) */
 export function prune(out: Outgoing[], now: number, exists?: (chat: string) => boolean): Outgoing[] {
-  const next = out.filter((o) => now - o.at < KEEP_OUT && (!exists || exists(o.chat)))
+  const next = out.filter((o) => (now - o.at < KEEP_OUT || o.state === 'failed' || o.state === 'unsure' || !!o.waiting) && (!exists || exists(o.chat)))
   return next.length === out.length ? out : next
 }
 
@@ -283,12 +293,38 @@ export function newlyFailed(prev: Outgoing[], next: Outgoing[]): Outgoing[] {
   const was = new Set(prev.filter((o) => o.state === 'failed').map((o) => o.cid))
   return next.filter((o) => o.state === 'failed' && !was.has(o.cid))
 }
+/** and the ones that became not yet confirmed, each said once */
+export function newlyUnsure(prev: Outgoing[], next: Outgoing[]): Outgoing[] {
+  const was = new Set(prev.filter((o) => o.state === 'unsure').map((o) => o.cid))
+  return next.filter((o) => o.state === 'unsure' && !was.has(o.cid))
+}
+
+/** a screen's kept outbox, as this one reads it (dmalis/shepherdr#598): one that Shepherdr may have been asked to send
+ *  (on its way when the page went, or kept by an older screen, whose Retry and reload sent again) is not yet confirmed,
+ *  never sent again. One never asked is not delivered, with Send again: it never goes by itself after a reload (the
+ *  write that said what became of it may not have been kept). An older screen took any answer but a plain no for a yes:
+ *  its "sent" is not yet confirmed too, unless the chat showed it held. */
+export function fromSaved(o: Outgoing): Outgoing {
+  if (o.dispatch === 'none' && o.state === 'failed') return o
+  if (o.dispatch === 'none' && o.state === 'sending') return { ...o, state: 'failed', error: 'The page reloaded before it was sent.', offline: undefined }
+  if (o.state === 'sending') return unsure(o, 'The page closed before Shepherdr answered.')
+  if (o.state === 'failed') return unsure(o, o.error || 'It may not have gone in.')
+  if (o.state === 'sent' && o.dispatch === undefined && !heldShape(o)) return unsure(o, "Shepherdr's answer wasn't checked.")
+  return o
+}
+/** the ways a send is held, as the service answers them */
+export const WAITS = new Set<unknown>(['menu', 'start', 'turn', 'queue', 'answer'] satisfies NonNullable<Outgoing['waitsFor']>[])
+/** an older screen's row held as the service holds one (or that the chat showed waiting): not one an unreadable answer
+ *  made up */
+const heldShape = (o: Outgoing) => o.queued === true || (o.waiting === true && (o.waitsFor === undefined || WAITS.has(o.waitsFor)))
 
 /** how one you sent shows until the chat has it (SHEP-329): dimmed only while it is on its way or held on purpose for
  *  the agent's turn (or a menu, a start); once in the agent (its terminal, or its CLI's own queue, which takes it
- *  within seconds) it is sent, never a grey bubble that stays */
-export function showsAs(o: Outgoing): { pending?: true; failed?: string; mark?: 'sent' } {
+ *  within seconds) it is sent, never a grey bubble that stays. Not delivered (failed) and not yet confirmed (unsure)
+ *  each say why. */
+export function showsAs(o: Outgoing): { pending?: true; failed?: string; unsure?: string; mark?: 'sent' } {
   if (o.state === 'failed') return { failed: o.error ?? '' }
+  if (o.state === 'unsure') return { unsure: o.error ?? '' }
   if (o.state === 'sending' || (o.waiting && !o.queued)) return { pending: true }
   return { mark: 'sent' }
 }
@@ -297,11 +333,17 @@ export function showsAs(o: Outgoing): { pending?: true; failed?: string; mark?: 
  *  read, as long as it is the chat's last */
 export const readNow = (m: Message) => m.who === 'you' && !m.waiting && !m.id.startsWith('out:') && !!(m.text || m.file)
 
-/** how it shows: a bubble for the text, one for each file, like what comes back; nothing while the chat shows it */
+/** the outbox's own id of one of its bubbles (`out:<cid>`, `out:<cid>:<n>`), even one shown without its cid */
+export const outCid = (m: Pick<Message, 'id' | 'cid'>) => (m.id.startsWith('out:') ? m.id.slice(4).split(':')[0] : undefined)
+
+/** how it shows: a bubble for the text, one for each file, like what comes back; nothing while the chat shows it. One
+ *  not yet confirmed shows even then: the chat's message with its id may only be the service's guess from the same
+ *  words (dmalis/shepherdr#598); it then goes without its cid, so the two never share a place in the list */
 export function partsOf(o: Outgoing, chat?: Chat): Message[] {
-  if (chat?.messages.some((m) => m.cid === o.cid)) return []
+  const shown = chat?.messages.some((m) => m.cid === o.cid)
+  if (shown && o.state !== 'unsure') return []
   const waiting = (o.state === 'sent' && o.waiting) || undefined
-  const base = { who: 'you' as const, cid: o.cid, at: o.at, waiting, waitsFor: waiting && o.waitsFor }
+  const base = { who: 'you' as const, cid: shown ? undefined : o.cid, at: o.at, waiting, waitsFor: waiting && o.waitsFor }
   // the quote goes on the words, or on the first file when there are none
   return [
     ...(o.text ? [{ ...base, id: `out:${o.cid}`, text: o.text, reply: o.reply }] : []),
@@ -364,9 +406,11 @@ export function reasonOf(e: unknown): string {
   const err = e as Error
   if (err?.name === 'TimeoutError' || err?.name === 'AbortError') return 'No answer from Shepherdr.'
   if (err instanceof TypeError) return "Can't reach Shepherdr."
-  let msg = err?.message ?? ''
+  let msg = typeof err?.message === 'string' ? err.message : ''
   try {
-    msg = (JSON.parse(msg) as { error?: string }).error ?? msg
+    // its words, when the body's error is words (dmalis/shepherdr#598: a body of another shape says nothing)
+    const body = JSON.parse(msg) as unknown
+    if (body && typeof body === 'object') msg = typeof (body as { error?: unknown }).error === 'string' ? (body as { error: string }).error : ''
   } catch {
     /* plain text */
   }
@@ -383,21 +427,30 @@ export function loadOutbox(): Outgoing[] {
     for (const k of OLD) localStorage.removeItem(k)
     const v = JSON.parse(localStorage.getItem(STORE) ?? '[]')
     syncDone()
-    // one another tab (or the screen before a reload) saw come back stays gone
-    return Array.isArray(v) ? prune(v, Date.now()).filter((o: Outgoing) => !cameBack(o.cid)) : []
+    // one another tab (or the screen before a reload) saw come back stays gone; one that may have gone in without an
+    // answer is not yet confirmed, never sent again (dmalis/shepherdr#598)
+    return Array.isArray(v) ? prune(v.filter((o) => isOut(o) && !(o.state === 'sent' && cameBack(o.cid))).map(fromSaved), Date.now()) : []
   } catch {
     return []
   }
 }
+const isOut = (o: unknown): o is Outgoing => !!o && typeof o === 'object' && typeof (o as Outgoing).cid === 'string' && typeof (o as Outgoing).chat === 'string'
 
-/** false when storage refused it (full, or none): it still shows until the screen reloads, and the box's draft is
- *  kept until it is delivered (draft.ts, fork #149) */
+/** false when storage refused it (full, or none): it still shows until the screen reloads. A send waits for it: one
+ *  the outbox can't keep is never sent (send.ts, dmalis/shepherdr#598) */
 export function saveOutbox(out: Outgoing[]): boolean {
-  // a tab still holding an older outbox never writes back one that came back meanwhile
+  // a tab still holding an older outbox never writes back one that came back meanwhile (one Shepherdr said it sent:
+  // the others are settled only by their own answer, or by you)
   syncDone()
-  out = out.filter((o) => !cameBack(o.cid))
-  // no storage on this page at all: nothing here outlives it, so nothing waits on the outbox being kept (fork #149)
-  if (typeof localStorage === 'undefined') return true
+  out = out.filter((o) => !(o.state === 'sent' && cameBack(o.cid)))
+  // no storage on this page at all (a test, a worker): nothing here outlives it, so nothing waits on the outbox being
+  // kept (fork #149). Storage the browser blocks (its getter throws) is a refusal like a full one
+  try {
+    // (a page in a browser with no storage at all can't keep it either)
+    if (typeof localStorage === 'undefined') return typeof window === 'undefined'
+  } catch {
+    return false
+  }
   try {
     if (out.length) localStorage.setItem(STORE, JSON.stringify(out))
     else localStorage.removeItem(STORE)

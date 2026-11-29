@@ -78,7 +78,8 @@ const waiting = { cid: 'w1', chat: 'p:sp1', text: 'later', files: [], at: 0, sta
 
 test('one waiting for an answer waits as long as the question: never failed after 30 minutes', () => {
   expect(expire([waiting], 2 * 60 * 60_000)[0]!.state).toBe('sent')
-  expect(expire([{ ...waiting, waitsFor: 'turn' }], 2 * 60 * 60_000)[0]!.state).toBe('failed')
+  // (one held for its turn that long: it may still go, so it is not yet confirmed, dmalis/shepherdr#598)
+  expect(expire([{ ...waiting, waitsFor: 'turn' }], 2 * 60 * 60_000)[0]!.state).toBe('unsure')
 })
 
 const realFetch = globalThis.fetch
@@ -86,7 +87,7 @@ afterEach(() => {
   globalThis.fetch = realFetch
   setOutbox(() => [])
 })
-test('the page asks about one waiting by its id; it sends it again only when the server lost it', async () => {
+test('the page asks about one waiting by its id, and never sends it again (dmalis/shepherdr#598)', async () => {
   const asked: any[] = []
   let state: object = { ok: true, state: 'waiting' }
   globalThis.fetch = (async (_u: string, init?: RequestInit) => {
@@ -98,23 +99,27 @@ test('the page asks about one waiting by its id; it sends it again only when the
   await recheckWaiting()
   expect(asked).toEqual([{ type: 'send-state', cid: 'w1' }])
   expect(getState().outbox[0]).toEqual(waiting)
-  // a restart lost it: sent again by its id, and it waits again
-  state = { ok: true, state: 'unknown' }
-  await recheckWaiting()
-  expect(asked.at(-1)).toMatchObject({ type: 'send', cid: 'w1', text: 'later' })
-  expect(getState().outbox[0]).toMatchObject({ waiting: true, waitsFor: 'answer' })
   // it went: shows like any sent one, timed from now (never failed at once)
   state = { ok: true, state: 'went', at: 5 }
   await recheckWaiting()
   expect(getState().outbox[0]).toMatchObject({ state: 'sent', waiting: undefined, serverAt: 5, wentAt: expect.any(Number) })
   expect(expire(getState().outbox, Date.now() + 1000)[0]!.state).toBe('sent')
-  // failed (it stayed in the box): Retry is the person's, never sent by this ask
+  // a restart lost it, or it was on its way in: not yet confirmed, same id, and nothing sent (the service's own
+  // recovery may still send it: never a second one from here)
+  setOutbox(() => [waiting])
+  state = { ok: true, state: 'unknown' }
+  await recheckWaiting()
+  await recheckWaiting()
+  expect(getState().outbox[0]).toMatchObject({ cid: 'w1', state: 'unsure', text: 'later' })
+  expect(isHeld(getState().outbox[0]!)).toBe(false)
+  expect(asked.filter((x) => x.type === 'send')).toEqual([])
+  // failed (it stayed in the box): not yet confirmed too (it was pasted), never sent by this ask
   setOutbox(() => [waiting])
   state = { ok: true, state: 'failed', error: "It stayed in the agent's message box." }
   const n = asked.length
   await recheckWaiting()
   expect(asked.slice(n).map((x) => x.type)).toEqual(['send-state'])
-  expect(getState().outbox[0]).toMatchObject({ state: 'failed' })
+  expect(getState().outbox[0]).toMatchObject({ state: 'unsure', error: "It stayed in the agent's message box." })
   // out of reach: nothing changes
   setOutbox(() => [waiting])
   globalThis.fetch = (async () => { throw new TypeError('offline') }) as unknown as typeof fetch
