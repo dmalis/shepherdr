@@ -348,6 +348,12 @@ def pr_open(s, task, repo, summary=None):
     if pr.get("number"):
         # its own repo: one kept from before #352 may be another than the remote ready pushes to now
         ok, out, _ = gh("pr", "view", str(pr["number"]), "--repo", pr.get("repo") or repo, "--json", "state", "-q", ".state")
+        from .review_without import holds
+        if not ok and holds(task):
+            # dmalis/shepherdr#548 (review round 4): GitHub didn't say whether it is open (a limit, an outage): handed in
+            # without review, it isn't Ready (nor Accepted) until its description is known to say so
+            raise Unsaid(f"Couldn't read pull request #{pr['number']} on GitHub, so it isn't known to say no review ran: "
+                         "its work is pushed, but it isn't Ready until it does; run ready again.")
         if ok and out == "OPEN":
             pr_describe(s, task, summary)
             if summary:

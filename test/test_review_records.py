@@ -811,6 +811,16 @@ class IssuesRestartsRefusalsAndDesign(unittest.TestCase):
                 self.assertRaises(github.Unsaid):
             commands.finalize(self.store, self.task)
         self.assertEqual(self.task["state"], "running")
+        # review round 4: through pr_open, GitHub failing its state lookup (a limit, an outage) skipped the description
+        # and the saved pull request went Ready
+        for said in ("API rate limit exceeded", "HTTP 503"):
+            self.task["pr"] = {"number": 4, "repo": "o/r"}
+            with mock.patch.object(commands, "github", lambda s: "o/r"), mock.patch.object(github, "pr_push", lambda *a: None), \
+                    mock.patch.object(github, "gh", lambda *a, cwd=None, said=said: (False, "", said)), \
+                    self.assertRaises(github.Unsaid) as e:
+                commands.finalize(self.store, self.task)
+            self.assertIn("isn't Ready until it does", str(e.exception))
+            self.assertEqual(self.task["state"], "running", said)
 
     def test_no_hand_in_without_a_refused_reviewer(self):
         from herdr_task.base import Fail
