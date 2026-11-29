@@ -7914,6 +7914,28 @@ class TaskFlow(unittest.TestCase):
         self.settings({})
         self.assertEqual(settings.review_limits(self.store, self.task), (True, 3))
 
+    def test_a_running_task_keeps_its_briefs_round_cap_over_its_own_review_on(self):
+        """dmalis/shepherdr#527: the Assistant set Review on for this task (--set review=on) and its brief said at most 4
+        rounds (Everywhere's then). The setting changes to 1 mid-task (or goes missing): reviewed, ready and show still
+        say 4, and show says the number is its brief's."""
+        settings = self.settings({"everywhere": {"tasks": {"review_rounds": 4}}})
+        self.task["agents"] = [{"argv": ["claude"], "agent": "claude"}]
+        settings.set_task(self.task, "review", "on")
+        settings.keep_review(self.store, self.task)  # its brief: Review on (the task's), 4 rounds (Everywhere's)
+        self.assertEqual(self.task["brief_review"], {"on": True, "by": "task", "rounds": 4, "rounds_by": "all",
+                                                    "final_check": False})
+        for now in ({"everywhere": {"tasks": {"review_rounds": 1}}}, {}):
+            self.settings(now)
+            self.assertEqual(settings.review_limits(self.store, self.task), (True, 4), now)
+            block = settings.settings_block(self.store, self.task, sources=True)
+            self.assertIn("- Review rounds: at most 4 (its brief's: your setting everywhere when it started)", block)
+            self.assertIn("- Review: on (set by the assistant for this task)", block)
+        # its own --set review.rounds still wins at once, and says so
+        settings.set_task(self.task, "review.rounds", "2")
+        self.assertEqual(settings.review_limits(self.store, self.task), (True, 2))
+        self.assertIn("- Review rounds: at most 2 (set by the assistant for this task)",
+                      settings.settings_block(self.store, self.task, sources=True))
+
     def test_a_broken_codex_sandbox_is_in_the_brief(self):
         """SHEP-227 (#998): Codex's sandbox can't start here: a Codex worker's or reviewer's brief says so and why, and
         tells it to leave the sandbox on and tell the person. A Claude-only task, or a sandbox that starts, says nothing."""

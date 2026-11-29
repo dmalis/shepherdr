@@ -68,6 +68,38 @@ def on(t):
     return ENABLED and bool(t.get("review_records")) and t.get("mode") == "worktree"
 
 
+# dmalis/shepherdr#5 (fork/specs/review-risk-final-check.md): the Settings block's Final check line, only when on
+FINAL_WORDS = ("on: once your review rounds are used, `reviewed` has your last fix reviewed once more, only what changed "
+               "since the last round; a must-fix there waits for the person")
+
+
+def final_check(s, t, space=None):
+    """(on, by): this task's Final check, where reviewer records cover it: its own --set final_check, else what its
+    brief said (keep_review), else tasks.final_check in the settings file (Everywhere, then its repo). Default off."""
+    covered = t.get("review_records") if "review_records" in t else setting_on(s, t)
+    if not (ENABLED and t.get("mode") == "worktree" and covered):
+        return False, None
+    sets = t.get("set") or {}
+    if "final_check" in sets:
+        return sets["final_check"] == "on", "task"
+    brief = t.get("brief_review")
+    if isinstance(brief, dict) and "final_check" in brief:
+        return bool(brief["final_check"]), brief.get("final_check_by")
+    try:
+        from .settings import by_layer, settings_for
+        space = space or t.get("space")
+        v = (settings_for(s, space).get("tasks") or {}).get("final_check") is True
+        return v, by_layer(s, space, "tasks", "final_check", v, False)
+    except Exception:  # noqa: BLE001: a settings file that can't be read keeps the default
+        return False, None
+
+
+def final_line(s, t, space=None):
+    """(text, value, by) of the Settings block's Final check line, or None when off (no line: the brief as before)."""
+    v, by = final_check(s, t, space)
+    return (FINAL_WORDS, True, by) if v else None
+
+
 def brief_words(s, t, ht, folder):
     """The brief's words for it, right after the closing line's review sentence, which they replace; stamps the task.
     "" (and unstamped) for a task it doesn't cover. Called each time a brief or a handoff is written."""

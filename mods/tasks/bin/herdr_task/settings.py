@@ -487,7 +487,10 @@ SET_KEYS = {"review": "review", "brief.review": "review", "merge": "merge", "bri
             "flags": "flags", "task.flags": "flags", "extra-flags": "flags", "extra_flags": "flags",
             # fork #219: its own Compact at, and its reviewer's
             "compact": "compact", "task.compact": "compact", "compact_at": "compact",
-            "reviewer.compact": "reviewer_compact", "reviewer_compact": "reviewer_compact", "reviewer-compact": "reviewer_compact"}
+            "reviewer.compact": "reviewer_compact", "reviewer_compact": "reviewer_compact", "reviewer-compact": "reviewer_compact",
+            # dmalis/shepherdr#5: one review of the last fix once the rounds are used (review_records.py)
+            "final_check": "final_check", "final-check": "final_check", "finalcheck": "final_check",
+            "review.finalcheck": "final_check", "review.final_check": "final_check"}
 # The Proof line (as Shepherdr's skill asks of its task agents), on and off.
 PROOF_WORDS = {"on": "show verifiable proof in one artifact: it opens with a short \"For you\" part (what to check or decide, "
                      "what is not proven, what you decided on your own), then each proof with a one-line caption, real and "
@@ -545,7 +548,7 @@ def set_task(t, key, value, agent=None):
             t.pop("set", None)
         return
     low = v.lower()
-    if field in ("review", "proof"):
+    if field in ("review", "proof", "final_check"):
         if low not in ONOFF:
             raise Fail(f"{field} is on or off.")
         sets[field] = ONOFF[low]
@@ -845,8 +848,11 @@ def task_settings(s, t, space=None, argv=None, live=False):
 
     rounds_cfg = int(k.get("review_rounds") or 0)
     # The Review its brief gave (keep_review): a setting changed while it runs is for tasks added
-    # later, as the change's notice says (#750); the Assistant's own --set for it still wins.
-    kept = t.get("brief_review") if "review" not in sets and "review_rounds" not in sets else None
+    # later, as the change's notice says (#750); the Assistant's own --set for it still wins, field by field
+    # (dmalis/shepherdr#527: a task's own `review=on` kept its brief's on, but lost its brief's round cap to the setting).
+    brief = t.get("brief_review") if isinstance(t.get("brief_review"), dict) else None
+    kept = brief if "review" not in sets and "review_rounds" not in sets else None
+    kept_rounds = brief if brief and "review_rounds" not in sets and brief.get("rounds") else None
     if "review" in sets:
         on, rev_by = sets["review"] == "on", "task"
     elif "review_rounds" in sets:
@@ -921,11 +927,17 @@ def task_settings(s, t, space=None, argv=None, live=False):
             lines[-1] = t["brief_reviewer_fallback"]
         must = sets.get("must_fix") or (k.get("must_fix") if k.get("must_fix") in LEVELS else "major")
         add("Must fix", MUST_WORDS[must], must, "task" if "must_fix" in sets else by_layer(s, space, "tasks", "must_fix", must, "major"))
-        rounds = sets.get("review_rounds") or (kept or {}).get("rounds") or (rounds_cfg if rounds_cfg > 0 else 3)
+        rounds = sets.get("review_rounds") or (kept_rounds or {}).get("rounds") or (rounds_cfg if rounds_cfg > 0 else 3)
         more = int(t.get("review_rounds_added") or 0)
         add("Review rounds", f"at most {rounds + more}" + (f" ({more} added by the assistant)" if more else ""), rounds + more,
-            "task" if "review_rounds" in sets else (kept or {}).get("rounds_by") if kept else
+            "task" if "review_rounds" in sets else kept_rounds.get("rounds_by") if kept_rounds else
             by_layer(s, space, "tasks", "review_rounds", rounds, 3))
+        if kept_rounds:
+            lines[-1]["kept"] = True   # #527: show says the number is its brief's
+        from .review_records import final_line  # dmalis/shepherdr#5: one more round of the last fix, when asked for
+        final = final_line(s, t, space)
+        if final:
+            add("Final check", *final)
     policy = sets.get("merge") or (k.get("merge") if k.get("merge") in MERGE_WORDS else "ask")
     m_by = "task" if "merge" in sets else by_layer(s, space, "tasks", "merge", policy, "ask")
     if here:
@@ -971,8 +983,12 @@ def settings_block(s, t, space=None, argv=None, live=False, sources=False):
             t["brief_reviewer_fallback"] = reviewer
         else:
             t.pop("brief_reviewer_fallback", None)
-    rows = [f"- {x['label']}: {x['text']}" + (f" ({SET_BY[x['by']]})" if x["by"] else " (Herdr's default)" if sources else "")
-            for x in lines]
+    def by(x):
+        said = SET_BY[x["by"]] if x["by"] else "Herdr's default"
+        if sources and x.get("kept"):
+            return f" (its brief's: {said} when it started)"   # dmalis/shepherdr#527: kept while it runs
+        return f" ({said})" if x["by"] or sources else ""
+    rows = [f"- {x['label']}: {x['text']}" + by(x) for x in lines]
     # Codex's sandbox can't start here (SHEP-227, #998): the worker hears it in its brief and tells the person.
     word = sandbox_word(lines, argv or (t["agents"][-1].get("argv") if t.get("agents") else None) or worker_argv(s, t, space))
     if word:
@@ -1000,6 +1016,10 @@ def keep_review(s, t, space=None):
     t["brief_review"] = {"on": bool(rev["value"]), "by": rev["by"]}
     if rounds:
         t["brief_review"].update(rounds=rounds["value"] - int(t.get("review_rounds_added") or 0), rounds_by=rounds["by"])
+    # dmalis/shepherdr#5: its brief's Final check, kept too, off as well: turned on later, it is for tasks added later
+    from .review_records import final_check
+    on, by = final_check(s, t, space)
+    t["brief_review"].update(final_check=on, **({"final_check_by": by} if on else {}))
 
 
 def review_limits(s, t):
