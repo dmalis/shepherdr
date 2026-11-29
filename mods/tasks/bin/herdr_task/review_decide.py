@@ -79,7 +79,7 @@ def wait(s, t, what, findings=None):
     had = wait_record.open_ask(t)
     if had:
         had["outcome"] = {"how": "replaced", "at": ask["at"], "by": ask["id"]}
-    t["ask"] = ask
+    wait_record.new_ask(t, ask)  # dmalis/shepherdr#591: an answered ask it replaces keeps its answer
 
     def settings():
         from .settings import settings_for

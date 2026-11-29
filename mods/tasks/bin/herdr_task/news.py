@@ -869,13 +869,15 @@ def take_kept(key, addresses=(), taken=None, t=None):
     """The messages kept for task `key`'s stopped agent (or held for one of its old terminals, `addresses`), taken out
     for its new agent's first message: one text, or None. taken: a list the taken entries are added to, as
     (address, entry), for put_back if that agent doesn't start (dmalis/shepherdr#535). t: the task as it starts again:
-    a notice held behind its still open wait stays, to go with that wait's answer (dmalis/shepherdr#580)."""
+    a notice held behind its still open wait stays, to go with that wait's answer (dmalis/shepherdr#580). An answer goes
+    only once its task list on disk holds it (answer_first.unsaved), never on `t`'s word: the record in memory may hold
+    what its save never wrote (dmalis/shepherdr#591)."""
     from .answer_first import unsaved, waits_on
-    out = []
+    out, tasks = [], {}
     with held_messages() as held:
         for addr, items in list(held.items()):
             mine = [x for x in items if (x.get("task") == key or addr in addresses) and not waits_on(x, t)
-                    and not (t and unsaved(x, t=t))]
+                    and not unsaved(x, tasks)]
             if not mine:
                 continue
             out += mine
@@ -932,15 +934,15 @@ def held_pass(report, only=None):
     if not os.path.exists(HELD):
         return
     from .asks import held_back
-    from .answer_first import first, is_answer, rehome, unsaved, waiting
+    from .answer_first import first, is_answer, prune, rehome, unsaved, waiting
     restart, tasks = [], {}
     with held_messages() as held:
         rehome(held, tasks)  # dmalis/shepherdr#580: what waits on a wait goes to the task's worker now
         for addr, items in list(held.items()):
             if only is not None and addr not in only:
                 continue
-            items[:] = [x for x in items if now() - (x.get("at") or 0) < held_keep_ms(x)
-                        and unsaved(x, tasks) != "drop"]  # dmalis/shepherdr#580: an answer whose save never came
+            # dmalis/shepherdr#580: an answer whose save never came, its notices given back (dmalis/shepherdr#591)
+            items[:] = prune([x for x in items if now() - (x.get("at") or 0) < held_keep_ms(x)], tasks)
             k = hc_json("get", addr) if items else None
             f = front(k)
             if f == "gone":

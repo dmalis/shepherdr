@@ -7,9 +7,14 @@ import home_guard  # noqa: F401  (first: a throwaway HOME)
 
 import argparse
 import contextlib
+import fcntl
 import io
+import json
+import multiprocessing
 import os
+import subprocess
 import sys
+import traceback
 import unittest
 from unittest import mock
 
@@ -24,24 +29,47 @@ WAIT = "a1b2c3d4e5f60718"
 
 class Worker:
     """A fake worker terminal: news goes only while it rests, a plain send any time (Claude Code queues it); either
-    starts its turn."""
+    starts its turn. Kept in a file, so a second process (a Stop and a held pass at once) sees the same worker."""
 
-    def __init__(self):
-        self.state, self.got = "idle", []
+    def __init__(self, path):
+        self.path = path
+        self._save("idle", [])
+
+    def _load(self):
+        with open(self.path) as f:
+            d = json.load(f)
+        return d["state"], d["got"]
+
+    def _save(self, state, got):
+        tmp = f"{self.path}.{os.getpid()}.tmp"
+        with open(tmp, "w") as f:
+            json.dump({"state": state, "got": got}, f)
+        os.replace(tmp, self.path)
+
+    @property
+    def state(self):
+        return self._load()[0]
+
+    @state.setter
+    def state(self, value):
+        self._save(value, self.got)
+
+    @property
+    def got(self):
+        return self._load()[1]
 
     def record(self, address):
         return {"address": address, "status": self.state, "labels": {"herdr.role": "worker"}}
 
     def news(self, address, text, check=True):
-        if self.state != "idle":
+        state, got = self._load()
+        if state != "idle":
             return False
-        self.got.append(text)
-        self.state = "working"
+        self._save("working", got + [text])
         return True
 
     def plain(self, address, text):
-        self.got.append(text)
-        self.state = "working"
+        self._save("working", self.got + [text])
         return True
 
 
@@ -56,7 +84,7 @@ class AnAnswerReachesTheWorkerFirst(unittest.TestCase):
         import herdr_task.commands as commands
         import herdr_task.news as news
         self.asks, self.commands, self.news = asks, commands, news
-        self.w, self.me, self.rounds = Worker(), {"herdr.role": "coordinator"}, 1
+        self.w, self.me, self.rounds = Worker(os.path.join(self.tmp, "worker.json")), {"herdr.role": "coordinator"}, 1
         patches = [
             mock.patch.object(news, "HELD", os.path.join(self.tmp, ".held.json")),
             mock.patch.object(news, "hc_json", lambda *a: self.w.record(a[1]) if len(a) > 1 else None),
@@ -528,6 +556,363 @@ class AnAnswerReachesTheWorkerFirst(unittest.TestCase):
         with self.assertRaises(self.Fail):
             self.answer("x", review_more=True)
         self.assertEqual(self.w.got, [])
+
+    # ---- dmalis/shepherdr#591: the three races, each window forced ----------------------------------------------------
+
+    BOUND = 20  # seconds any barrier waits: a timeout is a failed test, never evidence of a race
+
+    def test_stop_holds_back_a_held_pass_that_comes_while_it_is_recorded(self):
+        """Race 1: the person's Stop and a held pass in two processes on the same store. Stop's interrupt rests the
+        worker and Stop pauses before its save; the pass runs then. Before, it read no Stop on disk and the held answer
+        started a turn after the Stop; now it waits for Stop's save, sends nothing, and the answer stays held until the
+        person carries on (their reply), then goes once."""
+        from herdr_task import agents
+        self.w.state = "working"
+        self.answer("Fix 1 and 2.", review_more=True)
+        self.assertEqual(len(self.held()), 1)
+        ctx = multiprocessing.get_context("fork")
+        paused, reached, results = ctx.Event(), ctx.Event(), ctx.Queue()
+        how = ctx.Array("c", 16)
+        worker = {"address": "t1", "turn": 3, "status": "working", "labels": {"herdr.role": "worker"}}
+
+        def interrupt(args, **kw):
+            if args[:2] == ["hc", "interrupt"]:
+                self.w.state = "idle"   # its turn ended: a held pass would find it resting
+                return subprocess.CompletedProcess(args, 0, json.dumps({"outcome": "stopped"}), "")
+            return subprocess.CompletedProcess(args, 0, "", "")
+
+        real_save = self.store_mod.Store.save
+
+        def save(s):
+            if self.w.state == "idle" and not paused.is_set():
+                paused.set()   # interrupted, not yet saved: the window
+                if not reached.wait(self.BOUND):
+                    raise AssertionError("the held pass never reached the delivery boundary")
+            return real_save(s)
+
+        def stop():
+            with mock.patch.object(self.commands, "run", interrupt), \
+                    mock.patch.object(self.commands, "live_agents", lambda key: [worker]), \
+                    mock.patch.object(self.commands, "detail", lambda k: k), \
+                    mock.patch.object(self.commands, "view", lambda *a, **k: {}), \
+                    mock.patch.object(self.store_mod.Store, "save", save):
+                self.say(self.commands.cmd_stop, untrusted=False)
+
+        real_flock, real_send = fcntl.flock, self.news.news_send
+
+        def flock(f, op):
+            # the pass at the held list's lock: blocked there (Stop holds it), or through to the send below
+            if op == fcntl.LOCK_EX and str(getattr(f, "name", "")).endswith(".held.json.lock"):
+                try:
+                    return real_flock(f, op | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    how.value = b"blocked"
+                    reached.set()
+            return real_flock(f, op)
+
+        def send(address, text, check=True):
+            how.value = b"sent"
+            reached.set()
+            return real_send(address, text, check)
+
+        def held_pass():
+            if not paused.wait(self.BOUND):
+                raise AssertionError("Stop never reached its save")
+            with mock.patch.object(fcntl, "flock", flock), mock.patch.object(self.news, "news_send", send):
+                self.news.held_pass({})
+
+        def child(name, fn):
+            try:
+                fn()
+                results.put((name, "ok"))
+            except BaseException:  # noqa: BLE001  (any error is the test's failure, reported to it)
+                results.put((name, traceback.format_exc()))
+
+        procs = [ctx.Process(target=child, args=(n, fn)) for n, fn in (("stop", stop), ("pass", held_pass))]
+        for p in procs:
+            p.start()
+        got = dict(results.get(timeout=self.BOUND * 2) for _ in procs)
+        for p in procs:
+            p.join(self.BOUND)
+            self.assertEqual(p.exitcode, 0)
+        self.assertEqual(got, {"stop": "ok", "pass": "ok"}, "both children ran through")
+        self.assertEqual(self.w.got, [], "no held message starts a turn the person stopped")
+        self.assertEqual(how.value, b"blocked", "the pass waited for Stop's save")
+        t = self.task(self.ref)
+        self.assertEqual((t["stopped_by"], t["stopped_turns"]), ("you", {"t1": 3}), "Stop saved")
+        self.assertEqual(len(self.held()), 1, "the answer stays held")
+        # the scheduler keeps it stopped: no new turn since (agents.carried_on)
+        self.assertFalse(agents.carried_on(t, [{**worker, "status": "idle"}]))
+        self.turn_ends()
+        self.assertEqual(self.w.got, [], "still held while stopped")
+        # the person carries on: their reply, then the answer once its turn ends
+        with mock.patch.object(self.news, "run", lambda args, **kw: subprocess.CompletedProcess(
+                args, 0 if self.w.plain(args[2], args[3]) else 1, "", "")), \
+                mock.patch.object(self.commands, "view", lambda *a, **k: {}):
+            self.say(self.commands.cmd_reply, text="Carry on.", space=None, agent=None, argv=None)
+        self.assertEqual(self.w.got, ["Carry on."])
+        self.turn_ends()
+        self.turn_ends()
+        self.assertEqual(len(self.w.got), 2)
+        self.assertTrue(self.w.got[1].startswith(f'<herdr-answer task="{self.ref}" wait="{WAIT}">Fix 1 and 2.'))
+        self.assertEqual(self.w.got[1].count("Your Assistant added one review round"), 1)
+        self.assertEqual(self.held(), [])
+
+    def pass_during_save(self, lookup=None):
+        """`answer` with a held pass forced right after it staged its entry and before its save (the worker rests).
+        lookup: answer_first._task during that pass (a list that can't be read: lambda key: None). -> what reached the
+        worker in that pass."""
+        from herdr_task import answer_first
+        real_save, seen = self.store_mod.Store.save, []
+
+        def save(s):
+            if not seen and self.held():
+                with mock.patch.object(answer_first, "_task", lookup or answer_first._task):
+                    self.news.held_pass({})
+                seen.append(list(self.w.got))
+            return real_save(s)
+
+        with mock.patch.object(self.store_mod.Store, "save", save):
+            self.answer("Fix 1 and 2.", review_more=True)
+        return seen[0]
+
+    def test_a_pass_before_the_save_sends_nothing(self):
+        """Race 2, the gate #580 left: a readable, unchanged task list holds the staged answer back until its save."""
+        self.assertEqual(self.pass_during_save(), [])
+        [message] = self.w.got
+        self.assertTrue(message.startswith("<herdr-answer"))
+        self.assertEqual(self.held(), [])
+
+    def test_a_pass_before_the_save_with_no_task_list_sends_nothing(self):
+        """Race 2: a task lookup that fails is no proof of a save. Before, it let the answer go ahead of its decision."""
+        self.assertEqual(self.pass_during_save(lambda key: None), [], "no proof of a save: nothing goes")
+        [message] = self.w.got
+        self.assertEqual(message.count("one review round added"), 1)
+        self.assertEqual(self.held(), [])
+
+    def test_a_retry_with_other_words_and_decision_sends_only_what_was_saved(self):
+        """Race 2: the save fails; the Assistant answers again with other words and another decision. Only the saved
+        words and decision go, once, with the notice that waited behind the wait (saved on its own) after them."""
+        self.edit(review_records=True, mode="worktree", set={"final_check": "on"})
+        out = self.run_cmd(self.commands.cmd_edit, id=self.ref, set=["review.rounds=2"])
+        self.assertIn(f"once you answer its wait {WAIT}", out["worker_told"])
+        self.w.state = "working"
+        self.crash_before_the_save(final_check="off")
+        self.assertEqual(self.task(self.ref)["set"]["final_check"], "on", "the failed try's decision wasn't saved")
+        self.answer("Only fix 1.", final_check="on")
+        self.turn_ends()
+        self.turn_ends()
+        message = "\n\n".join(self.w.got)
+        self.assertNotIn("Fix 1 and 2", message, "the unsaved try never goes")
+        self.assertNotIn("Final check is off", message, "nor its decision")
+        self.assertEqual(len(self.w.got), 1, "one message")
+        answer, notice = message.split("\n\n")
+        self.assertTrue(answer.startswith(f'<herdr-answer task="{self.ref}" wait="{WAIT}">Only fix 1. (Herdr recorded it: '
+                                          "Final check is on.)"), answer)
+        self.assertIn("it may now use 2 review rounds (was 1)", notice)
+        self.assertEqual(self.task(self.ref)["set"]["final_check"], "on")
+        self.assertEqual(self.held(), [])
+
+    def test_an_unsaved_answer_that_never_took_gives_its_notices_back(self):
+        """Race 2: an unsaved try's entry took the notice held behind its wait; the wait then closes unanswered. The
+        try is dropped, the notice goes on its own."""
+        self.review_more()
+        self.crash_before_the_save()
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            t = s.find(self.ref)
+            t["wait"]["outcome"] = t["ask"]["outcome"] = {"how": "moved-on", "at": 2}
+            s.dirty = True
+        self.turn_ends()
+        self.assertEqual(len(self.w.got), 1, "the notice it took goes on its own")
+        [message] = self.w.got
+        self.assertTrue(message.startswith("Your Assistant added one review round"), message)
+        self.assertNotIn("<herdr-answer", message)
+        self.assertEqual(self.held(), [])
+
+    def test_a_restart_never_takes_an_answer_only_its_record_in_memory_holds(self):
+        """Race 2: take_kept gets the task as its restart holds it in memory, where an answer may be set that its save
+        never wrote. Only the list on disk proves the save."""
+        from herdr_task.news import take_kept
+        self.crash_before_the_save(review_more=True)
+        [entry] = self.held_entries()
+        t = self.task(self.ref)
+        t["wait"]["answer"] = {"at": 1, "how": "answered", **({"token": entry["token"]} if entry.get("token") else {})}
+        self.assertIsNone(take_kept(self.key(), ["t1"], [], t))
+        self.assertEqual(len(self.held()), 1)
+
+    def test_a_saved_answer_whose_wait_was_replaced_still_goes_once(self):
+        """Race 3: the answer is saved while the worker works; a newer wait takes the record (the worker asked again)
+        before the held pass. Before, the answer was dropped unseen; now it goes once, its round's notice with it, and
+        the new wait stays as it is."""
+        self.w.state = "working"
+        self.answer("Fix 1 and 2.", review_more=True)
+        self.open_review_wait("c" * 16)   # wait_record.open_typed, as herdr-task ask opens one
+        self.turn_ends()
+        self.assertEqual(len(self.w.got), 1, "the saved answer goes, never dropped")
+        [message] = self.w.got
+        self.assertTrue(message.startswith(f'<herdr-answer task="{self.ref}" wait="{WAIT}">Fix 1 and 2.'), message)
+        self.assertEqual(message.count("Your Assistant added one review round"), 1)
+        w = self.task(self.ref)["wait"]
+        self.assertEqual((w["id"], w["prev"]["id"]), ("c" * 16, WAIT))
+        self.assertNotIn("answer", w, "the new wait is open, unanswered")
+        self.assertTrue(w["prev"]["answer"]["at"], "the replaced wait keeps its answer")
+        self.turn_ends()
+        self.assertEqual(len(self.w.got), 1, "never twice")
+        self.assertEqual(self.held(), [])
+
+    def test_a_saved_answer_to_a_hidden_ask_survives_the_next_ask(self):
+        """Round 1's finding: the worker's ask, hidden behind a conflict, is answered (its own id) while the worker
+        works; the worker then asks again, which takes the ask record. The answer still goes once, its round with it."""
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:   # a conflict's wait hides the ask
+            t = s.find(self.ref)
+            t["wait"] = {"id": "d" * 16, "gen": 2, "kind": "attention", "why": "It conflicts with main.",
+                         "mark": "attention:conflict", "first": 1, "deadline": 2}
+            t["ask"]["hidden"] = 1
+            s.dirty = True
+        self.w.state = "working"
+        self.answer("Fix 1 and 2.", review_more=True)
+        self.me = {"herdr.task": self.key(), "herdr.role": "worker"}
+        self.say(self.asks.cmd_ask, question="Rebase now or after the fix?", choice=None)
+        self.assertNotEqual(self.task(self.ref)["ask"]["id"], WAIT, "the new ask took the record")
+        self.turn_ends()
+        self.assertEqual(len(self.w.got), 1, "the saved answer goes, never dropped")
+        self.assertTrue(self.w.got[0].startswith(f'<herdr-answer task="{self.ref}" wait="{WAIT}">Fix 1 and 2.'))
+        self.assertEqual(self.w.got[0].count("Your Assistant added one review round"), 1)
+        self.turn_ends()
+        self.assertEqual(len(self.w.got), 1, "never twice")
+        self.assertEqual(self.task(self.ref)["ask"]["prev"]["id"], WAIT, "the new ask keeps the answered one's")
+
+    def test_a_notice_joined_to_an_unsaved_answer_goes_on_its_own_once_it_is_dropped(self):
+        """Round 1's finding: the answer's save failed and its wait closed; edit --set then joined the held answer
+        ("told right after your answer"). The answer never took: the notice goes on its own, not with it."""
+        self.edit(review_records=True, mode="worktree")
+        self.crash_before_the_save()
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            t = s.find(self.ref)
+            t["wait"]["outcome"] = t["ask"]["outcome"] = {"how": "moved-on", "at": 2}
+            s.dirty = True
+        out = self.run_cmd(self.commands.cmd_edit, id=self.ref, set=["final_check=on"])
+        self.assertEqual(out["worker_told"], "Its worker is told right after your answer.")
+        self.turn_ends()
+        self.assertEqual(len(self.w.got), 1, "the notice it took goes on its own")
+        self.assertTrue(self.w.got[0].startswith('Your Assistant changed "Sticker book"\'s review settings: Final check is '
+                                                 "now on"), self.w.got[0])
+        self.assertNotIn("<herdr-answer", self.w.got[0])
+        self.assertEqual(self.held(), [])
+
+    def test_a_stop_notice_waits_while_its_task_cannot_be_read(self):
+        """Round 1's finding: a review settings notice held on its own waits out the person's Stop; with its task list
+        unreadable, its Stop can't be read either, so it waits."""
+        from herdr_task import answer_first
+        self.edit(review_records=True, mode="worktree")
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            t = s.find(self.ref)
+            t["wait"]["outcome"] = t["ask"]["outcome"] = {"how": "moved-on", "at": 2}
+            s.dirty = True
+        self.w.state = "working"
+        self.run_cmd(self.commands.cmd_edit, id=self.ref, set=["final_check=on"])
+        self.edit(stopped_by="you")
+        with mock.patch.object(answer_first, "_task", lambda key: None):
+            self.turn_ends()
+        self.assertEqual(self.w.got, [], "no proof the person carried on: it waits")
+        self.turn_ends()
+        self.assertEqual(self.w.got, [], "still stopped")
+        self.edit(stopped_by=None)
+        self.turn_ends()
+        self.assertEqual(len(self.w.got), 1)
+        self.assertIn("Final check is now on", self.w.got[0])
+
+    def test_stop_s_reads_under_the_held_lock_are_bounded(self):
+        """Round 1's and 2's findings: after its interrupt, Stop reads its agents' turns with the held list's lock held.
+        Each hc read there has a time limit; one that runs out is no answer, and Stop is still saved, that agent's turn
+        unknown. Never the turn read before the interrupt: a new turn (4) that began in between and was the one
+        interrupted would read, once the grace is over, as the person carrying on, and the held answer would go."""
+        self.stop_with_reads(lambda args: None)   # every read runs out of time
+
+    def test_stop_never_takes_a_missing_turn_as_0(self):
+        """The final check's finding: hc ls answers (its record has no turn) and then hc get runs out of time, so
+        detail() keeps hc ls's record. Its turn is unknown, never 0: idle on turn 4, it would read as carried on."""
+        def ls_only(args):
+            if args[1] == "ls":
+                return {"terminals": [{"address": "t1", "state": "live", "agent": "claude"}]}
+            return None   # hc get: runs out of time
+        self.stop_with_reads(ls_only)
+
+    def stop_with_reads(self, answer):
+        """Holds an answer, then the person's Stop: workers() read turn 3, a new turn 4 began and was the one
+        interrupted, and each hc read under the lock gets `answer(args)` (None: it runs out of time). Then the
+        scheduler, after the grace, with the agent idle on turn 4, a held pass, the person's reply, a held pass."""
+        from herdr_task import agents, base
+        import herdr_task.tick as tick
+        limits, real_run = [], base.run
+        self.w.state = "working"
+        self.answer("Fix 1 and 2.", review_more=True)
+        self.assertEqual(len(self.held()), 1, "held: its worker is at work")
+
+        def interrupt(args, **kw):
+            self.w.state = "idle"
+            return subprocess.CompletedProcess(args, 0, json.dumps({"outcome": "stopped"}), "")
+
+        def stalled(args, **kw):
+            if args[0] != "hc":
+                return real_run(args, **kw)
+            if self.news._held_open:  # under the held list's lock
+                limits.append((args[1], kw.get("timeout")))
+            if kw.get("timeout") is None:  # a read with no limit would hang here: said as a failed read instead
+                return subprocess.CompletedProcess(args, 1, "", "")
+            got = answer(args)
+            if got is None:
+                raise subprocess.TimeoutExpired(args, kw["timeout"])
+            return subprocess.CompletedProcess(args, 0, json.dumps(got), "")
+
+        with mock.patch.object(self.commands, "run", interrupt), mock.patch.object(base, "run", stalled), \
+                mock.patch.object(self.commands, "live_agents", agents.live_agents), \
+                mock.patch.object(self.commands, "detail", agents.detail), \
+                mock.patch.object(self.commands, "workers", lambda s, t: [{"address": "t1", "turn": 3}]), \
+                mock.patch.object(self.commands, "view", lambda *a, **k: {}):
+            self.say(self.commands.cmd_stop, untrusted=False)
+        self.assertTrue(limits, "it read the core")
+        self.assertEqual({lim for _, lim in limits}, {self.commands.STOP_WAIT_S}, limits)
+        t = self.task(self.ref)
+        self.assertEqual(t["stopped_by"], "you")
+        self.assertNotIn("t1", t["stopped_turns"], "unread in time: unknown, never the turn before the interrupt")
+
+        def tick_with(status, turn):   # the scheduler's Stop pass after the grace, its agent as hc gives it then
+            k = {"address": "t1", "state": "live", "agent": "claude", "foreground": {"name": "claude", "pid": 7},
+                 "turn": turn, "status": {"state": status}, "labels": {"herdr.role": "worker", "herdr.task": self.key()}}
+            with mock.patch.object(tick, "live_agents", lambda key: [k]), mock.patch.object(tick, "detail", lambda x: x), \
+                    mock.patch.object(tick, "store_files", lambda *a: self.store_mod.store_files()), \
+                    mock.patch.object(tick, "now", lambda: self.task(self.ref)["stopped_at"] + tick.YOU_GRACE_MS + 1000):
+                tick.stopped_pass({})
+
+        tick_with("idle", 4)   # the interrupted turn 4, ended: not the person's
+        self.assertEqual(self.task(self.ref).get("stopped_by"), "you", "Stop stays until the person carries on")
+        self.turn_ends()
+        self.assertEqual(self.w.got, [], "the held answer waits out the Stop")
+        tick_with("working", 5)   # the person's next message: it carries on
+        self.assertNotIn("stopped_by", self.task(self.ref))
+        self.turn_ends()
+        self.assertEqual(len(self.w.got), 1)
+        self.assertTrue(self.w.got[0].startswith(f'<herdr-answer task="{self.ref}" wait="{WAIT}">Fix 1 and 2.'))
+
+    def held_entries(self):
+        with self.news.held_messages() as held:
+            return list(held.get("t1") or [])
+
+    def test_seams_591(self):
+        """dmalis/shepherdr#591 relies on: the task list written whole when Store.save runs (os.replace), held_messages'
+        lock reentrant within a process (Stop holds it across its interrupt and save), and every wait record that
+        replaces another building its `prev` in one place (wait_record.prev_of)."""
+        import inspect
+        from herdr_task import commands, news, store, wait_record
+        self.assertIn("os.replace(tmp, self.path)", inspect.getsource(store.Store.save))
+        self.assertIn("if _held_open:", inspect.getsource(news.held_messages))
+        src = inspect.getsource(commands.cmd_stop)
+        lock = "with held_messages(), hc_bounded(STOP_WAIT_S):"
+        self.assertIn(lock, src)
+        self.assertLess(src.index(lock), src.index('"hc", "interrupt"'))
+        self.assertLess(src.index('"hc", "interrupt"'), src.index("s.save()"))
+        self.assertEqual(inspect.getsource(wait_record).count('"prev": prev_of(w'), 3)
 
     # ---- seams this relies on --------------------------------------------------------------------------------------
 

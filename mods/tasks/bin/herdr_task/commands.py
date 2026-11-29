@@ -2281,6 +2281,9 @@ def tell(s, t, msg, args, person=False):
     return a["address"], True
 
 
+STOP_WAIT_S = 20  # one agent's hc interrupt at most (hc itself watches 10 s for its effect), all held delivery waiting
+
+
 def cmd_stop(args):
     """The person's Stop (3.2, step 39): a pause, like pressing Esc. Its agent drops what it was doing (hc interrupt)
     and waits; the task and its agent stay as they are, the task says it was stopped by the person (stopped_by:
@@ -2303,22 +2306,39 @@ def cmd_stop(args):
         if not live:
             raise Fail(f"{s.name(t)} has no agent at work; there is nothing to stop. `herdr-task resume {s.ref(t)}` starts it again.")
         out = []
-        for k in live:
-            r = run(["hc", "interrupt", k["address"], "--json"])
-            try:
-                got = json.loads(r.stdout) if r.stdout.strip() else {}
-            except ValueError:
-                got = {}
-            out.append({"address": k["address"], "ok": r.returncode == 0, **({"outcome": got.get("outcome")} if isinstance(got, dict) and got.get("outcome") else {})})
-        if not any(x["ok"] for x in out):
-            raise Fail(f"Couldn't stop {s.name(t)}'s agent ({live[-1]['address']}): {(r.stderr or r.stdout).strip() or 'hc interrupt failed'}")
-        triage_fix.block(s, t, "you stopped it")  # dmalis/shepherdr#235: a stopped Triage fix, even a Ready one, is blocked
-        if t["state"] == "running":
-            t["stopped_by"], t["stopped_why"], t["stopped_at"] = "you", BY_YOU, now()
-            # its agents' turns now: a later one is the person's next message, and it carries on (agents.carried_on)
-            t["stopped_turns"] = {k["address"]: k.get("turn") or 0 for k in map(detail, live_agents(s.key(t))) if k.get("address")}
-            t.pop("retry", None)
-        s.dirty = True
+        # dmalis/shepherdr#591: the held list's lock from before the interrupt until the Stop is saved: a held pass
+        # already sending finishes first (the interrupt stops what it started), one that comes meanwhile waits and then
+        # reads the saved Stop (asks.held_back, answer_first.waiting), so no held message starts a turn in between. Every
+        # held_messages() holder takes the task list's lock first, if at all, so this order never deadlocks; each
+        # interrupt and each hc read is bounded (STOP_WAIT_S) as the rest of held delivery waits on it.
+        from .base import hc_bounded
+        from .news import held_messages
+        with held_messages(), hc_bounded(STOP_WAIT_S):
+            for k in live:
+                try:
+                    r = run(["hc", "interrupt", k["address"], "--json"], timeout=STOP_WAIT_S)
+                except subprocess.TimeoutExpired:
+                    r = subprocess.CompletedProcess([], 1, "", "hc interrupt didn't answer in time")
+                try:
+                    got = json.loads(r.stdout) if r.stdout.strip() else {}
+                except ValueError:
+                    got = {}
+                out.append({"address": k["address"], "ok": r.returncode == 0, **({"outcome": got.get("outcome")} if isinstance(got, dict) and got.get("outcome") else {})})
+            if not any(x["ok"] for x in out):
+                raise Fail(f"Couldn't stop {s.name(t)}'s agent ({live[-1]['address']}): {(r.stderr or r.stdout).strip() or 'hc interrupt failed'}")
+            triage_fix.block(s, t, "you stopped it")  # dmalis/shepherdr#235: a stopped Triage fix, even a Ready one, is blocked
+            if t["state"] == "running":
+                t["stopped_by"], t["stopped_why"], t["stopped_at"] = "you", BY_YOU, now()
+                # its agents' turns now: a later one is the person's next message, and it carries on (agents.carried_on).
+                # dmalis/shepherdr#591: only what this read says; an agent it couldn't read in time is left unknown, which
+                # carries on only once it is at work again (never a turn read before the interrupt: that one may be the
+                # very turn the interrupt stopped). So does one whose record gives no turn (hc get ran out of time and
+                # detail() kept hc ls's record): a missing turn is never taken as 0.
+                t["stopped_turns"] = {k["address"]: k["turn"] for k in map(detail, live_agents(s.key(t)))
+                                      if k.get("address") and type(k.get("turn")) is int}
+                t.pop("retry", None)
+            s.dirty = True
+            s.save()  # on disk before the lock goes (Store's own save on the way out comes after it)
         v = view(s, t, [detail(k) for k in live_agents(s.key(t))])
     say(args, {**v, "stopped": out}, f"{s.name(t)} stopped: its agent waits. The next message to it carries on.")
 

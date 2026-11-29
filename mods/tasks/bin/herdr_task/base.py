@@ -445,10 +445,29 @@ def _rest_list(d):
     return d
 
 
+_hc_limit = []  # seconds each hc read may take while hc_bounded() is open (else no limit)
+
+
+class hc_bounded:
+    """dmalis/shepherdr#591: each hc read in this block (hc_json) gives up after `seconds`, read as no answer: for a
+    caller that holds a lock all held delivery waits on (commands.cmd_stop)."""
+
+    def __init__(self, seconds):
+        self.seconds = seconds
+
+    def __enter__(self):
+        _hc_limit.append(self.seconds)
+
+    def __exit__(self, *_):
+        _hc_limit.pop()
+
+
 def _hc_raw(*args, hc="hc"):
     try:
-        r = run([hc, *args, "--json"])
+        r = run([hc, *args, "--json"], timeout=_hc_limit[-1] if _hc_limit else None)
     except FileNotFoundError:   # an hc named by its path that is gone (a test's fake one)
+        return None
+    except subprocess.TimeoutExpired:  # hc_bounded's limit
         return None
     if r.returncode != 0:
         return None

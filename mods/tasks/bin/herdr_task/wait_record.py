@@ -9,7 +9,7 @@ task (`task["wait"]`), written by news_pass inside the tick lock and the task li
     {"id": "<16 hex, minted here>", "gen": 3, "kind": "reply" | "attention" | "stopped", "why": "<its words>",
      "mark": "<what makes it this question>", "first": <ms, first confirmed>, "deadline": <ms>,
      "outcome": {"how": "moved-on" | "paused" | "person" | "gone", "at": <ms>},  # once it closed
-     "prev": {"id": "<the wait before>", "how": "replaced" | <its outcome's how>, "at": <ms>},
+     "prev": {"id": "<the wait before>", "how": "replaced" | <its outcome's how>, "at": <ms>, "answer": {...}},
      "statement": true,  # Stalls 4b: its words ask nothing (statement()): its deadline never hands it to the person
      "up": {...}}  # Shepherdr handed it up to the person (hand_up.py); a new question starts without it
 
@@ -173,9 +173,29 @@ def open_typed(t, ask, settings=lambda: None):
     t["wait"] = {"id": ask["id"], "gen": (int(w.get("gen") or 0) if w else 0) + 1, "kind": "reply", "typed": True,
                  "why": str(ask.get("q") or "")[:200], "mark": f"ask:{ask['id']}", "first": at,
                  "deadline": at + ask_after_ms(settings()),
-                 **({"prev": {"id": w["id"], **(w.get("outcome") or {"how": "replaced", "at": at})}} if w and w.get("id") else {})}
+                 **({"prev": prev_of(w, at)} if w and w.get("id") else {})}
     ask["first"], ask["deadline"] = at, t["wait"]["deadline"]  # kept: the wait comes back with them after another one
     return superseded
+
+
+def prev_of(w, at=None):
+    """A new wait's `prev`: the wait it replaces, its id and how it ended (replaced at `at` when it was still open), so a
+    late tap on it can say so; and its answer when it had one (dmalis/shepherdr#591: an answer still held for its worker
+    goes once the next wait took the record, answer_first.saved)."""
+    out = w.get("outcome") or ({"how": "replaced", "at": at} if at else {})
+    return {"id": w["id"], **out, **({"answer": w["answer"]} if answered(w) else {})}
+
+
+def new_ask(t, ask):
+    """Task t's ask is now `ask` (herdr-task ask, Herdr's review wait, an inferred wait made answerable). An answered
+    ask it replaces leaves its answer on the new one's `prev` (dmalis/shepherdr#591: an answer to it still held for its
+    worker goes once the next ask took the record, answer_first.saved)."""
+    old = t.get("ask") if isinstance(t.get("ask"), dict) else None
+    out = (old or {}).get("outcome")
+    if old and old.get("id") and old["id"] != ask.get("id") and isinstance(out, dict) \
+            and out.get("how") in ("answered", "settled"):
+        ask["prev"] = {"id": old["id"], "outcome": out}
+    t["ask"] = ask
 
 
 def answered(w):
@@ -184,14 +204,15 @@ def answered(w):
     return a if isinstance(a, dict) and a.get("at") else None
 
 
-def settle_answered(w, how="answered", at=None):
+def settle_answered(w, how="answered", at=None, token=None):
     """`herdr-task answer`: the wait is Shepherdr's, quiet, with no deadline left (a settled hand-up, as `alert
     --settled` leaves one: web/shared/attention.ts reads it so), and its answer is recorded (answered(): one per wait).
     It stays open until its worker moves on. A hand-up standing on it is left as it is: its card is the person's until
     they choose on it or `alert --settled` settles it, which also settles every task it holds (one question over
-    several tasks: settling only this one would hide its siblings' card)."""
+    several tasks: settling only this one would hide its siblings' card). token: the held entry that carries this
+    answer to its worker (dmalis/shepherdr#591, answer_first.stage): it goes only once this save holds that token."""
     at = at or now()
-    w["answer"] = {"at": at, "how": how}
+    w["answer"] = {"at": at, "how": how, **({"token": token} if token else {})}
     up = w.get("up") if isinstance(w.get("up"), dict) else None
     if up and up.get("what") and up.get("lead"):
         return
@@ -312,7 +333,7 @@ def _track(t, v, live, settings, began, wrote, asked):
                                  "typed": True, "why": str(a.get("q") or "")[:200], "mark": f"ask:{a['id']}",
                                  "first": a.get("first") or a.get("at") or at,
                                  "deadline": a.get("deadline") or at + ask_after_ms(settings()),
-                                 **({"prev": {"id": w["id"], **(w.get("outcome") or {})}} if w and w.get("id") else {})}
+                                 **({"prev": prev_of(w)} if w and w.get("id") else {})}
                 return True, None
             return False, None
         if not gone and holds_typed(t, v, wrote):
@@ -385,5 +406,5 @@ def _track(t, v, live, settings, began, wrote, asked):
                  "first": first, "deadline": deadline,
                  **({"statement": True} if kind == "reply" and not typed and statement(mark, asked) else {}),
                  # the one before and how it ended, so a late tap on it can say so
-                 **({"prev": {"id": w["id"], **(w.get("outcome") or {"how": "replaced", "at": at})}} if w and w.get("id") else {})}
+                 **({"prev": prev_of(w, at)} if w and w.get("id") else {})}
     return True, superseded
