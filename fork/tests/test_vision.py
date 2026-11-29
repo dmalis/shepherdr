@@ -1,6 +1,7 @@
-"""VISION.md's edit gate (#586; FORK.md: "VISION.md changes only on the person's yes"): the fork check fails a pull
-request that changes VISION.md when its description has no `The person's yes:` line with their words. Run on a
-throwaway git repo."""
+"""VISION.md (#586): where Shepherdr is going, the destination only, so nothing in it goes stale. Agents get it from
+Shepherdr's Project vision plugin, not from AGENTS.md. Its edit gate (FORK.md: "VISION.md changes only on the
+person's yes"): the fork check fails a pull request that changes VISION.md when its description has no
+`The person's yes:` line with their words. Run on a throwaway git repo."""
 import os
 import sys
 
@@ -9,6 +10,7 @@ sys.path.insert(0, os.path.join(ROOT, "test"))
 import home_guard  # noqa: E402,F401  (first: a throwaway HOME, the agent's own terminal dropped)
 
 import json  # noqa: E402
+import re  # noqa: E402
 import shutil  # noqa: E402
 import subprocess  # noqa: E402
 import tempfile  # noqa: E402
@@ -16,6 +18,43 @@ import unittest  # noqa: E402
 
 sys.path.insert(0, os.path.join(ROOT, "fork"))
 from sync import vision  # noqa: E402
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from test_rules_loaded import imports  # noqa: E402
+
+
+def read(path):
+    with open(os.path.join(ROOT, path), encoding="utf-8") as f:
+        return f.read()
+
+
+class VisionFile(unittest.TestCase):
+    def test_it_imports_nothing(self):
+        self.assertEqual(imports("VISION.md")[0], [])
+
+    def test_it_stays_short(self):
+        lines = read("VISION.md").splitlines()
+        self.assertLessEqual(len(lines), 150)
+        for n, line in enumerate(lines, 1):
+            self.assertLessEqual(len(line), 118, f"VISION.md:{n}")
+
+    def test_it_is_the_destination_only(self):
+        text = read("VISION.md")
+        self.assertNotRegex(text, r"\b\d{4}-\d{2}-\d{2}\b", "a date")
+        for heading in re.findall(r"(?m)^#+\s+(.*)$", text):
+            for word in ("today", "not built", "later"):
+                self.assertNotIn(word, heading.lower(), heading)
+
+    def test_before_ready_has_three_to_six_numbered_questions(self):
+        section = read("VISION.md").split("\n## Before ready\n", 1)[1].split("\n## ", 1)[0]
+        questions = re.findall(r"(?m)^\d+\. .*\?$", section)
+        self.assertEqual(len(questions), len(re.findall(r"(?m)^\d+\. ", section)), "each item is a question")
+        self.assertTrue(3 <= len(questions) <= 6, questions)
+
+    def test_fork_md_keeps_the_yes_rule(self):
+        rules = read("FORK.md").split("\n## Rules\n", 1)[1].split("\n## ", 1)[0]
+        self.assertIn("**VISION.md changes only on the person's yes.**", rules)
+        self.assertIn("`merge=ask`", rules)
 
 SYNC = os.path.join(ROOT, "fork", "bin", "sync")
 YES = "Part of #586\n\nThe person's yes: otherwise good (on draft 4 of the vision)\n"

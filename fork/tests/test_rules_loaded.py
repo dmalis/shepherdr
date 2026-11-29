@@ -38,55 +38,5 @@ class RulesLoaded(unittest.TestCase):
         self.assertEqual(imports("FORK.md")[0], [])
 
 
-def read(path):
-    with open(os.path.join(ROOT, path), encoding="utf-8") as f:
-        return f.read()
-
-
-class VisionLoaded(unittest.TestCase):
-    """VISION.md (#586): where Shepherdr is going, read by the Assistant, every worker and every reviewer here. The fork
-    paragraph links it (Codex reads the text) and imports it (Claude Code), ahead of FORK.md. It holds the destination
-    only, so nothing in it goes stale: no date, no section on today or later."""
-
-    def test_the_fork_paragraph_links_and_imports_it_ahead_of_fork_md(self):
-        found, text = imports("AGENTS.md")
-        self.assertIn("VISION.md", found)
-        fork_paragraph = text.split("\n\n")[1]
-        self.assertIn("@VISION.md", fork_paragraph)
-        self.assertIn("[VISION.md](VISION.md)", fork_paragraph)
-        self.assertLess(fork_paragraph.index("VISION.md"), fork_paragraph.index("FORK.md"))
-        self.assertLess(found.index("VISION.md"), found.index("FORK.md"))
-
-    def test_vision_md_imports_nothing(self):
-        self.assertEqual(imports("VISION.md")[0], [])
-
-    def test_vision_md_stays_short(self):
-        lines = read("VISION.md").splitlines()
-        self.assertLessEqual(len(lines), 150)
-        for n, line in enumerate(lines, 1):
-            self.assertLessEqual(len(line), 118, f"VISION.md:{n}")
-
-    def test_vision_md_is_the_destination_only(self):
-        text = read("VISION.md")
-        self.assertNotRegex(text, r"\b\d{4}-\d{2}-\d{2}\b", "a date")
-        for heading in re.findall(r"(?m)^#+\s+(.*)$", text):
-            for word in ("today", "not built", "later"):
-                self.assertNotIn(word, heading.lower(), heading)
-
-    def test_before_ready_has_three_to_six_numbered_questions(self):
-        section = read("VISION.md").split("\n## Before ready\n", 1)[1].split("\n## ", 1)[0]
-        questions = re.findall(r"(?m)^\d+\. .*\?$", section)
-        self.assertEqual(len(questions), len(re.findall(r"(?m)^\d+\. ", section)), "each item is a question")
-        self.assertTrue(3 <= len(questions) <= 6, questions)
-
-    def test_fork_md_aim_and_the_shaping_skill_name_it(self):
-        aim = read("FORK.md").split("\n## The aim\n", 1)[1].split("\n## ", 1)[0]
-        self.assertIn("[VISION.md](VISION.md)", aim)
-        skill = read(".agents/skills/shaping-a-request/SKILL.md")
-        self.assertIn("[VISION.md](../../../VISION.md)", skill)
-        self.assertTrue(os.path.isfile(os.path.join(ROOT, ".agents/skills/shaping-a-request", "../../../VISION.md")))
-        self.assertIn("VISION.md's \"Before ready\" questions", skill, "every brief asks for the answers")
-
-
 if __name__ == "__main__":
     unittest.main()

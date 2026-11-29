@@ -1,10 +1,5 @@
 # Working on Shepherdr
 
-**Read [VISION.md](VISION.md) first: where Shepherdr is going.** It is direction, not a rule: the rules in this file
-and FORK.md and the person's own words come first, and other documents get fixed to match it. It describes the
-destination, not today: claim only what is built, and keep your role's limits on what you may do on your own. Every
-change answers its "Before ready" questions on its hand-in, and its review checks them. Claude Code has it loaded
-already: @VISION.md
 This repo is a fork, dmalis/shepherdr: read [FORK.md](FORK.md) first, the fork's rules; it never loosens the ones
 below. Claude Code has it loaded already: @FORK.md
 

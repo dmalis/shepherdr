@@ -10,8 +10,6 @@ test rules, or the rules for agents' own logins and settings. Its two exceptions
 
 ## The aim
 
-**The outcome all of this serves:** [VISION.md](VISION.md). Read it first.
-
 - **Our own Shepherdr:** faster than upstream and shaped for the person, on top of every upstream release.
 - **A closed loop:** every problem and request is found here, filed here, fixed here and installed here. Upstream
   hears nothing from us ("Upstream issues").
