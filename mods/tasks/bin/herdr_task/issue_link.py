@@ -126,11 +126,6 @@ def owed_dequeue(s, t, report):
     """The tick, for a task whose failed ready couldn't take its pull request out of GitHub's merge queue (A4 round 5):
     out once GitHub answers, then nothing more is owed. It never queues or merges anything."""
     from .github import queue_entry, unqueue
-    if t.get("state") != "running" or t.get("merge_queued"):
-        # final check: Ready again (its ready linked it, or named none) or queued by Herdr since: nothing owed
-        t.pop("dequeue_owed", None)
-        s.dirty = True
-        return
     q = queue_entry(t) if (t.get("pr") or {}).get("number") else {}
     if q is None:
         return  # GitHub couldn't say (its request limit): the next pass asks again
@@ -170,6 +165,21 @@ def ensure(task, repo, gh):
         task.pop("dequeue_owed", None)  # linked: ready queues or merges it as asked
         return added
     raise unlinked(task, repo, err)
+
+
+def out_if_unlinked(task, repo, gh):
+    """A ready that failed before ensure() (its review note's edit refused: Unsaid): its description read, never edited
+    (round 6: no partial description), and when GitHub doesn't show its lines (or couldn't be read) it comes out of
+    GitHub's merge queue. None when nothing was needed; else the words for the person ("" when it came out)."""
+    pr = task.get("pr") or {}
+    issues = issues_of(task, repo)
+    if not issues or not pr.get("number"):
+        return None
+    there = pr.get("repo") or repo
+    ok, body, _ = gh("pr", "view", str(pr["number"]), "--repo", there, "--json", "body", "-q", ".body")
+    if ok and not lines_for(body, issues):
+        return None
+    return _out_of_queue(task, there).strip()
 
 
 def unlinked(task, repo, err):

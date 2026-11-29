@@ -53,7 +53,7 @@ BUSY = ("rebase-merge", "rebase-apply", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVER
 
 def head_only_here(wt):
     """True when removing the worktree could lose a commit (final check): git is mid rebase, merge, cherry-pick, revert
-    or bisect there, or its HEAD is a commit no branch, tag or remote ref holds (a rebase paused at `edit` commits on a
+    or bisect there, or its HEAD is a commit no branch or tag here holds (a rebase paused at `edit` commits on a
     detached HEAD, so its branch's tip says nothing of it). Kept when git can't tell."""
     import os
     for name in BUSY:
@@ -65,7 +65,9 @@ def head_only_here(wt):
     ok, head, _ = git(wt, "rev-parse", "--verify", "--quiet", "HEAD")
     if not ok or not head:
         return False  # no commit yet: nothing to lose
-    ok, out, _ = git(wt, "for-each-ref", "--contains", head, "--format=%(refname)", "refs/heads", "refs/tags", "refs/remotes")
+    # Round 6: a remote-tracking ref can be stale (its branch since deleted there): only this repo's own branches and
+    # tags count (its task branch's own removal is checked by only_here)
+    ok, out, _ = git(wt, "for-each-ref", "--contains", head, "--format=%(refname)", "refs/heads", "refs/tags")
     return not ok or not out.strip()
 
 

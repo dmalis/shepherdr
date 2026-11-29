@@ -1618,14 +1618,13 @@ def finalize(s, t):
         except (Unpublished, Unsaid) as e:
             # dmalis/shepherdr#260: nothing pushed, and never Ready for it (cmd_ready refuses it first, as a rule); #548: a
             # pull request handed in without review that doesn't say so yet is never Ready (nor Accepted) either
-            if isinstance(e, Unsaid) and (t.get("pr") or {}).get("number") and issue_link.issues_of(t, repo):
-                # dmalis/shepherdr#298 (final check): it stopped before its issue lines were read back: read now, and a
-                # pull request whose lines GitHub won't show comes out of GitHub's merge queue (Unlinked)
-                try:
-                    issue_link.ensure(t, repo, gh)
-                except issue_link.Unlinked:
-                    link_failed(s, t)
-                    raise
+            words = issue_link.out_if_unlinked(t, repo, gh) if isinstance(e, Unsaid) else None
+            if words is not None:
+                # dmalis/shepherdr#298 (final check, round 6): it stopped before its issue lines were read back: read
+                # now (never a partial edit), and lines GitHub doesn't show take it out of GitHub's merge queue
+                link_failed(s, t)
+                if words:
+                    raise Unsaid(f"{e} {words}") from e
             raise
         except issue_link.Unlinked:
             link_failed(s, t)
