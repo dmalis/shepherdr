@@ -443,7 +443,7 @@ def _hc_raw(*args, hc="hc"):
 def hc_json(*args, hc="hc"):
     """hc's answer as JSON, None when it fails. A terminal's status as it really is (at_rest): background work alone
     is no turn. hc: the one to run (a path found once, for a long-lived watcher: _track)."""
-    d = _hc_raw(*args, hc=hc)
+    d = _hc_raw(*args) if hc == "hc" else _hc_raw(*args, hc=hc)
     if args[:1] == ("get",):
         return rest_record(d)
     if args[:1] == ("ls",):
