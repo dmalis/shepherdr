@@ -6,6 +6,7 @@
 import type { Automation, Catalog, CatalogAgent, Config, LevelConfig, Place, Snapshot, Task, AgentPick } from "../web/shared/types.ts";
 import { HOME } from "./paths.ts";
 import { moreWarnings } from "../web/shared/machine-facts.ts";
+import { settingsWarnings } from "./settings-keeper.ts";
 import { everythingOf, sameFolder } from "../core/spaces.js";
 import { readSettings, repoLayer, REPO_SECTIONS, writeSettings } from "./settings.ts";
 import { repoKey, repoOf } from "../core/host.js";
@@ -335,6 +336,7 @@ export function warningsOf(snap: Snapshot, plans: Config["plans"]): NonNullable<
     if (hot) out.push({ id: `m:${m.machine}:${hot.name.toLowerCase()}`, kind: "machine", text: `${m.name}: ${/disk/i.test(hot.name) ? "disk" : "memory"} nearly full` });
   }
   out.push(...moreWarnings(snap.machines)); // dmalis/shepherdr#107: a restart waiting, an older version
+  out.push(...settingsWarnings()); // dmalis/shepherdr#539: a machine too old to keep settings in step with
   return out;
 }
 
