@@ -2329,10 +2329,11 @@ def cmd_stop(args):
             triage_fix.block(s, t, "you stopped it")  # dmalis/shepherdr#235: a stopped Triage fix, even a Ready one, is blocked
             if t["state"] == "running":
                 t["stopped_by"], t["stopped_why"], t["stopped_at"] = "you", BY_YOU, now()
-                # its agents' turns now: a later one is the person's next message, and it carries on (agents.carried_on);
-                # a read that didn't answer in time keeps the turns read before the interrupt (dmalis/shepherdr#591)
-                t["stopped_turns"] = {**{k["address"]: k.get("turn") or 0 for k in live if k.get("address")},
-                                      **{k["address"]: k.get("turn") or 0 for k in map(detail, live_agents(s.key(t))) if k.get("address")}}
+                # its agents' turns now: a later one is the person's next message, and it carries on (agents.carried_on).
+                # dmalis/shepherdr#591: only what this read says; an agent it couldn't read in time is left unknown, which
+                # carries on only once it is at work again (never a turn read before the interrupt: that one may be the
+                # very turn the interrupt stopped)
+                t["stopped_turns"] = {k["address"]: k.get("turn") or 0 for k in map(detail, live_agents(s.key(t))) if k.get("address")}
                 t.pop("retry", None)
             s.dirty = True
             s.save()  # on disk before the lock goes (Store's own save on the way out comes after it)

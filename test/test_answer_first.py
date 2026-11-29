@@ -823,11 +823,16 @@ class AnAnswerReachesTheWorkerFirst(unittest.TestCase):
         self.assertIn("Final check is now on", self.w.got[0])
 
     def test_stop_s_reads_under_the_held_lock_are_bounded(self):
-        """Round 1's finding: after its interrupt, Stop reads its agents' turns with the held list's lock held. Each hc
-        read there has a time limit; one that runs out is no answer, and Stop is still saved, with the turns read
-        before the interrupt."""
+        """Round 1's and 2's findings: after its interrupt, Stop reads its agents' turns with the held list's lock held.
+        Each hc read there has a time limit; one that runs out is no answer, and Stop is still saved, that agent's turn
+        unknown. Never the turn read before the interrupt: a new turn (4) that began in between and was the one
+        interrupted would read, once the grace is over, as the person carrying on, and the held answer would go."""
         from herdr_task import agents, base
+        import herdr_task.tick as tick
         limits, real_run = [], base.run
+        self.w.state = "working"
+        self.answer("Fix 1 and 2.", review_more=True)
+        self.assertEqual(len(self.held()), 1, "held: its worker is at work")
 
         def interrupt(args, **kw):
             self.w.state = "idle"
@@ -842,7 +847,6 @@ class AnAnswerReachesTheWorkerFirst(unittest.TestCase):
                 return subprocess.CompletedProcess(args, 1, "", "")
             raise subprocess.TimeoutExpired(args, kw["timeout"])
 
-        self.w.state = "working"
         with mock.patch.object(self.commands, "run", interrupt), mock.patch.object(base, "run", stalled), \
                 mock.patch.object(self.commands, "live_agents", agents.live_agents), \
                 mock.patch.object(self.commands, "detail", agents.detail), \
@@ -852,7 +856,26 @@ class AnAnswerReachesTheWorkerFirst(unittest.TestCase):
         self.assertTrue(limits, "it read the core")
         self.assertEqual({lim for _, lim in limits}, {self.commands.STOP_WAIT_S}, limits)
         t = self.task(self.ref)
-        self.assertEqual((t["stopped_by"], t["stopped_turns"]), ("you", {"t1": 3}))
+        self.assertEqual(t["stopped_by"], "you")
+        self.assertNotIn("t1", t["stopped_turns"], "unread in time: unknown, never the turn before the interrupt")
+
+        def tick_with(status, turn):   # the scheduler's Stop pass after the grace, its agent as hc gives it then
+            k = {"address": "t1", "state": "live", "agent": "claude", "foreground": {"name": "claude", "pid": 7},
+                 "turn": turn, "status": {"state": status}, "labels": {"herdr.role": "worker", "herdr.task": self.key()}}
+            with mock.patch.object(tick, "live_agents", lambda key: [k]), mock.patch.object(tick, "detail", lambda x: x), \
+                    mock.patch.object(tick, "store_files", lambda *a: self.store_mod.store_files()), \
+                    mock.patch.object(tick, "now", lambda: self.task(self.ref)["stopped_at"] + tick.YOU_GRACE_MS + 1000):
+                tick.stopped_pass({})
+
+        tick_with("idle", 4)   # the interrupted turn 4, ended: not the person's
+        self.assertEqual(self.task(self.ref).get("stopped_by"), "you", "Stop stays until the person carries on")
+        self.turn_ends()
+        self.assertEqual(self.w.got, [], "the held answer waits out the Stop")
+        tick_with("working", 5)   # the person's next message: it carries on
+        self.assertNotIn("stopped_by", self.task(self.ref))
+        self.turn_ends()
+        self.assertEqual(len(self.w.got), 1)
+        self.assertTrue(self.w.got[0].startswith(f'<herdr-answer task="{self.ref}" wait="{WAIT}">Fix 1 and 2.'))
 
     def held_entries(self):
         with self.news.held_messages() as held:
