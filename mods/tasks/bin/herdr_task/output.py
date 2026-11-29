@@ -15,9 +15,10 @@ from .urgent import shown as urgent_shown
 
 def typed_waits(task):
     """Stalls 2d: its typed ask (herdr-task ask) is open, holds its open wait, and nobody wrote to its agent since."""
-    from .wait_record import open_ask, open_wait
+    from .wait_record import open_ask, open_wait, shown_since
     a, w = open_ask(task), open_wait(task)
-    return bool(a and w and w.get("typed") and w["id"] == a["id"] and not written_since(task, a.get("at") or 0, wait=a["id"]))
+    # since its wait was shown again, after another one hid it (feedback 5e26511521)
+    return bool(a and w and w.get("typed") and w["id"] == a["id"] and not written_since(task, shown_since(a), wait=a["id"]))
 
 
 def view(s, task, live=None):

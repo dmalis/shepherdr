@@ -10401,6 +10401,180 @@ class WaitChangesHands(unittest.TestCase):
         self.assertIn('event="needs-you" needs="asks"', self.sent[0][1])
 
 
+class TypedAskOutlivesOtherWaits(unittest.TestCase):
+    """feedback 5e26511521: a worker asked its Assistant typed (herdr-task ask) while a conflict it had set its status
+    line on stood. Its view read Working ("on it"), so no waiting line went out; once that ran out the conflict's wait
+    took the task's wait record and only the conflict was told; the Assistant's message about the conflict then ended
+    the ask unanswered. An open typed ask is told on its own, told again beside each later wait, never ended by words
+    about that wait, and comes back under its id. A throwaway news file; hc is never run."""
+    setUp = AcceptCommandNews.setUp
+
+    def begin(self):
+        from herdr_task.base import now
+        import herdr_task.wait_record as wr
+        self.wr, self.now, self.wrote = wr, now, None
+        self.news.news_pass({})  # a first look
+        self.task.update(state="running", merged=False, agents=[{"address": "t1", "at": 1}],
+                         attention="It conflicts with the base branch.", attention_at=now() - 600_000)
+        self.task["ask"] = {"id": "d" * 16, "q": "Keep a tick dequeue?", "at": now() - 60_000,
+                            "choices": ["Herdr's merges only", "Keep a tick dequeue"]}
+        wr.open_typed(self.task, self.task["ask"])
+
+    def tick(self, **view):
+        v = {"status": "working", "needs": None, "why": None, **view}
+        wrote = lambda t, at, wait=None: self.wrote is not None and self.wrote > at
+        with self.mock.patch.object(self.news, "live_agents", return_value=[]), \
+                self.mock.patch.object(self.news, "view", lambda s, t, live=None: dict(v)), \
+                self.mock.patch.object(self.news, "stall_of", lambda *a: None), \
+                self.mock.patch.object(self.news, "turn_began", lambda t: None), \
+                self.mock.patch.object(self.news, "last_question", lambda t: None), \
+                self.mock.patch.object(self.news, "written_since", wrote):
+            self.sent.clear()
+            self.news.news_pass({})
+        return [x for _, text in self.sent for x in text.split("\n")]
+
+    def asked(self, lines):
+        return [x for x in lines if f'wait="{"d" * 16}" ask="typed"' in x]
+
+    def test_an_ask_is_told_while_its_task_reads_working(self):
+        self.begin()
+        lines = self.tick()  # the conflict, its worker "on it" by its fresh status line: Working
+        [line] = self.asked(lines)
+        self.assertIn("is waiting: Keep a tick dequeue? · Choices: Herdr's merges only / Keep a tick dequeue", line.replace("&#x27;", "'"))
+        self.assertIn(f'herdr-task answer SHEP-4 --wait {"d" * 16}', line)
+        self.assertEqual(self.tick(), [], "told once")
+
+    def test_a_fresh_ask_waits_for_its_worker_s_turn_to_end(self):
+        self.begin()
+        self.task["ask"]["at"] = self.now()
+        self.assertEqual(self.tick(), [], "a moment of work after asking: its waiting line comes when it rests")
+        lines = self.tick(status="needs", needs="reply", why="Keep a tick dequeue?")
+        self.assertEqual(len(self.asked(lines)), 1)
+        self.assertEqual(self.tick(status="needs", needs="reply", why="Keep a tick dequeue?"), [], "told once")
+        self.task["ask"]["at"] = self.now() - 60_000
+        self.assertEqual(self.tick(status="needs", needs="reply", why="Keep a tick dequeue?"), [], "never again on its own")
+
+    def test_a_later_wait_never_hides_or_ends_it(self):
+        self.begin()
+        self.assertEqual(len(self.asked(self.tick())), 1)
+        # the conflict's wait takes the record once its worker is no longer on it: told, with the question again
+        lines = self.tick(status="needs", needs="attention", why="It conflicts with the base branch.")
+        conflict = [x for x in lines if "conflicts" in x and 'ask="typed"' not in x]
+        [again] = self.asked(lines)
+        self.assertEqual(len(conflict), 1)
+        self.assertIn("Still open, while it also waits on: It conflicts with the base branch.", again)
+        t = self.task
+        self.assertEqual((t["wait"]["kind"], t["ask"].get("outcome"), bool(t["ask"].get("hidden"))), ("attention", None, True))
+        # its Assistant hands it the conflict (a message), it works on it: the ask is back, open, under its id
+        self.wrote = self.now() - 1000
+        self.tick()  # the conflict's wait is over
+        self.assertEqual((t["wait"]["kind"], t["wait"]["outcome"]["how"], t["ask"].get("outcome")), ("attention", "moved-on", None))
+        self.tick()
+        self.assertEqual((t["wait"]["id"], t["wait"].get("outcome"), t["wait"]["typed"], t["ask"].get("outcome")),
+                         ("d" * 16, None, True, None))
+        # it rests on its own words: still the ask's wait, told again; never a new words wait
+        lines = self.tick(status="needs", needs="reply", why="Main merged; waiting on Assistant")
+        self.assertEqual((t["wait"]["id"], t["wait"]["mark"]), ("d" * 16, f"ask:{'d' * 16}"))
+        self.assertEqual(len(self.asked(lines)), 1)
+        # words written once it is shown again end it, as before
+        self.wrote = self.now() + 60_000
+        self.tick()
+        self.assertEqual(t["ask"]["outcome"]["how"], "moved-on")
+
+    def test_its_line_outlasts_another_word_on_the_same_task(self):
+        self.begin()
+        self.news.NEWS_SETTLE_MS = 60_000  # nothing goes out yet: the lines wait in the outbox
+        self.tick()
+        self.tick(status="needs", needs="attention", why="It conflicts with the base branch.")
+        self.news.NEWS_SETTLE_MS = -1
+        lines = self.tick(status="needs", needs="attention", why="It conflicts with the base branch.")
+        self.assertEqual(len(self.asked(lines)), 1, "kept beside the conflict's line, once")
+        self.assertEqual(len([x for x in lines if "conflicts" in x and 'ask="typed"' not in x]), 1)
+
+    def test_its_line_waits_for_its_assistant_as_long_as_it_is_open(self):
+        self.begin()
+        self.news.NEWS_SETTLE_MS = 60_000  # no Assistant takes news for hours
+        self.tick()
+        with self.mock.patch.object(self.news, "NEWS_KEEP_MS", -1):  # every other line would be too old by now
+            self.tick()
+        self.news.NEWS_SETTLE_MS = -1
+        self.assertEqual(len(self.asked(self.tick())), 1, "still open: still told")
+
+    def test_a_record_from_before_keeps_it_open(self):
+        """A store written before this change: the conflict's wait took the record with no ask.hidden. The Assistant's
+        message about the conflict, as the conflict ends on the first pass after the update, never ends the ask."""
+        self.begin()
+        t, ask = self.task, "d" * 16
+        t["wait"] = {"id": "e" * 16, "gen": 2, "kind": "attention", "why": "It conflicts with the base branch.",
+                     "mark": "attention", "first": self.now() - 30_000, "deadline": self.now() + 60_000,
+                     "prev": {"id": ask, "how": "replaced", "at": self.now() - 30_000}}
+        self.wrote = self.now() - 1000
+        self.tick()
+        self.assertEqual((t["wait"]["outcome"]["how"], t["ask"].get("outcome"), bool(t["ask"].get("hidden"))),
+                         ("moved-on", None, True))
+        self.tick()
+        self.assertEqual((t["wait"]["id"], t["wait"].get("outcome"), t["ask"].get("outcome")), (ask, None, None))
+        self.tick(status="needs", needs="reply", why="Main merged; waiting on Assistant")
+        self.assertEqual((t["wait"]["id"], t["ask"].get("outcome")), (ask, None), "never a new words wait")
+
+    def test_never_told_once_its_task_is_ready_or_stopped(self):
+        failing = {"status": "needs", "needs": "attention", "why": "A check fails."}
+        for change in ({"state": "ready"}, {"stopped_by": "you"}):
+            with self.subTest(change):
+                self.setUp()
+                self.begin()
+                self.news.NEWS_SETTLE_MS = 60_000
+                self.tick()  # queued, not sent yet
+                self.task.update(change)
+                self.news.NEWS_SETTLE_MS = -1
+                self.assertEqual(self.asked(self.tick(**failing)), [], "`answer` refuses it now: never told")
+                self.assertEqual(self.asked(self.tick(**failing)), [])
+                if change.get("state") == "ready":
+                    self.assertEqual(self.task["ask"]["outcome"]["how"], "gone", "it never comes back")
+                    self.task["state"] = "running"  # back to work on the same check
+                    self.assertEqual(self.asked(self.tick(**failing)), [], "never told again")
+
+    def test_a_crash_keeps_it_told(self):
+        """A crash or a usage limit (not the person's Stop): `answer` keeps the answer for the task's next agent."""
+        self.begin()
+        self.tick()
+        self.task["stopped_by"] = "error"
+        lines = self.tick(status="needs", needs="stopped", why="Its agent crashed.")
+        [again] = self.asked(lines)
+        self.assertIn("Still open, while it also waits on:", again)
+
+    def test_a_pass_that_never_read_its_task_never_sends_it(self):
+        self.begin()
+        self.news.NEWS_SETTLE_MS = 60_000
+        self.tick()  # queued
+        self.task["stopped_by"] = "you"
+        self.news.NEWS_SETTLE_MS = -1
+        with self.mock.patch.object(self.news, "store_files", lambda folder=None: []):
+            self.sent.clear()
+            self.news.news_pass({}, folder="/elsewhere")  # another folder's pass: this task not read
+        self.assertEqual(self.sent, [], "waits for a pass that reads it")
+        self.assertEqual(self.asked(self.tick()), [], "that pass finds it stopped by the person: unsaid")
+
+    def test_a_line_queued_before_this_still_goes(self):
+        """A news file written before ask marks: its typed line has only its wait id, past every other line's age."""
+        import json
+        self.begin()
+        self.news.NEWS_SETTLE_MS = 60_000
+        self.tick()  # queued
+        with open(self.news.NEWS) as f:
+            state = json.load(f)
+        [x] = [x for x in state["outbox"] if 'ask="typed"' in x["text"]]
+        x.pop("ask")
+        x["at"] = 1
+        with open(self.news.NEWS, "w") as f:
+            json.dump(state, f)
+        self.news.NEWS_SETTLE_MS = -1
+        lines = self.tick()  # nothing new to tell: only the kept line can go
+        self.assertEqual(len(self.asked(lines)), 1, "kept, though older than any other line")
+        plain = {"wait": "f" * 16, "text": '<herdr-news task="SHEP-4" event="waiting" needs="reply" wait="ffff">It says ask="typed"</herdr-news>'}
+        self.assertIsNone(self.news.ask_of(plain), "only its opening tag marks a typed line, never its words")
+
+
 class TildeNewsGoesToEverything(AcceptCommandNews):
     """3.2.8: this computer's own ~ space sits beside Everything in the home folder. A task in it is told to Everything,
     which keeps every task's news, once; never to the ~ space's own Assistant too. Throwaway files; hc is never run."""
@@ -18656,6 +18830,123 @@ class TypedAsks(unittest.TestCase):
         t["wait"]["outcome"] = {"how": "person", "at": 700}
         self.wr.track(t, {"status": "working"}, [], wrote=lambda at: True)
         self.assertEqual(t["ask"]["outcome"]["how"], "moved-on")
+
+    def test_words_written_while_another_wait_hides_the_ask_never_end_it(self):
+        # feedback 5e26511521: the Assistant's message about a conflict was no answer to the question under it
+        t = self.typed_task()
+        t["attention"], t["attention_at"] = "It conflicts with the base branch.", 500
+        attention = {"status": "needs", "needs": "attention", "why": "It conflicts with the base branch."}
+        self.wr.track(t, attention, [])
+        self.assertEqual((t["wait"]["kind"], t["ask"].get("outcome"), bool(t["ask"]["hidden"])), ("attention", None, True))
+        message = lambda at: 600 > at  # written at 600, after the ask (100), while the conflict was shown
+        self.wr.track(t, {"status": "working"}, [], wrote=message)
+        self.assertEqual((t["wait"]["outcome"]["how"], t["ask"].get("outcome")), ("moved-on", None))
+        self.wr.track(t, {"status": "working"}, [], wrote=message)
+        self.assertEqual((t["wait"]["id"], t["wait"].get("outcome"), t["ask"].get("outcome"), "hidden" in t["ask"]),
+                         ("d" * 16, None, None, False))
+        self.assertGreater(t["ask"]["since"], 600)
+        self.assertEqual(self.wr.track(t, {"status": "needs", "needs": "reply", "why": "Main merged; waiting on Assistant"}, [],
+                                       wrote=message), (False, None), "the ask's own wait, not a new words wait")
+        # resting on the reply view before the conflict's wait was over: the ask's wait back at once, too
+        t2 = self.typed_task()
+        t2["attention"], t2["attention_at"] = "It conflicts with the base branch.", 500
+        self.wr.track(t2, attention, [])
+        t2.pop("attention")
+        self.wr.track(t2, {"status": "needs", "needs": "reply", "why": "Main merged"}, [], wrote=message)
+        self.assertEqual((t2["wait"]["id"], t2["wait"].get("outcome"), t2["ask"].get("outcome")), ("d" * 16, None, None))
+        # once shown, a message ends it as before
+        self.wr.track(t, {"status": "working"}, [], wrote=lambda at: True)
+        self.assertEqual(t["ask"]["outcome"]["how"], "moved-on")
+
+    def test_an_ask_another_wait_hides_is_answered_by_its_id(self):
+        wid = self.ask(choice=["Herdr's merges only", "Keep a tick dequeue"])["wait"]
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            t = s.find(self.ref)
+            t["attention"], t["attention_at"] = "It conflicts with the base branch.", 500
+            self.wr.track(t, {"status": "needs", "needs": "attention", "why": "It conflicts with the base branch."}, [])
+            s.dirty = True
+        conflict = self.task(self.ref)["wait"]["id"]
+        self.me = {"herdr.role": "coordinator"}
+        self.refused(self.answer, "doesn't wait on a reply but on attention", wait=conflict, text="Merge main.")
+        out = self.answer(wid, "Herdr's merges only.")
+        self.assertEqual((out["wait"], out["how"], out["to"]), (wid, "answered", "t1"))
+        self.assertEqual(self.held, [("t1", f'<herdr-answer task="{self.ref}" wait="{wid}">Herdr\'s merges only.</herdr-answer>',
+                                      self.store_key())])
+        t = self.task(self.ref)
+        self.assertEqual((t["ask"]["outcome"]["how"], t["wait"]["id"], t["wait"].get("outcome"), t["wait"].get("answer")),
+                         ("answered", conflict, None, None), "the conflict's wait is left as it is")
+        self.refused(self.answer, "over or was replaced: nothing sent", wait=wid, text="Again.")
+        self.assertEqual(len(self.held), 1)
+
+    def test_a_crash_keeps_its_ask_answerable(self):
+        """Its agent crashed or hit a usage limit (stopped_by error, limit), its CLI still open: the ask's answer is kept
+        for the agent the person starts next, never sent to the stopped one, the crash's wait left as it is. The person's
+        Stop is still no time to answer."""
+        for by in ("error", "limit"):
+            with self.subTest(by):
+                with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+                    s.find(self.ref).pop("stopped_by", None)
+                    s.dirty = True
+                self.me = {}
+                wid = self.ask()["wait"]
+                self.me = {"herdr.role": "coordinator"}
+                with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+                    t = s.find(self.ref)
+                    self.wr.track(t, {"status": "needs", "needs": "stopped", "why": "Its agent crashed."}, [])
+                    t["stopped_by"] = "you"
+                    s.dirty = True
+                self.refused(self.answer, "isn't being worked on now (stopped)", wait=wid, text="Herdr's merges only.")
+                with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+                    s.find(self.ref)["stopped_by"] = by
+                    s.dirty = True
+                self.refused(self.answer, "isn't being worked on now (stopped)", wait=self.task(self.ref)["wait"]["id"], text="Go on.")
+                self.worker = "t1"  # its CLI still open
+                out = self.answer(wid, "Herdr's merges only.")
+                self.assertEqual((out["wait"], out["how"], out.get("kept")), (wid, "answered", True), "never sent")
+                t = self.task(self.ref)
+                self.assertEqual((t["ask"]["outcome"]["how"], t["wait"]["kind"], t["stopped_by"]), ("answered", "stopped", by))
+                addr, text, task = self.held[-1]
+                self.assertIn(f'wait="{wid}">Herdr\'s merges only.', text)
+                self.assertEqual(addr, f"task:{task}", "kept for the agent the person starts, not its stopped one")
+
+    def test_ready_ends_a_hidden_ask(self):
+        """Ready with the ask hidden under failing checks (a fix withdrawn, as finalize does for ready): over at once, so
+        back at work its old id is never answerable again."""
+        import herdr_task.commands as commands
+        from unittest import mock
+        wid = self.ask()["wait"]
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            t = s.find(self.ref)
+            t["attention"], t["back"] = "A check fails.", {"auto": False}
+            self.wr.track(t, {"status": "needs", "needs": "attention", "why": "A check fails."}, [])
+            self.assertTrue(t["ask"].get("hidden"))
+            with mock.patch.object(commands, "live_agents", lambda key: []):
+                commands.withdraw_fix(s, t)
+            self.assertEqual((t["state"], t["ask"]["outcome"]["how"]), ("ready", "gone"))
+            t["state"] = "running"  # a new worker turn takes it back to work before a tick
+            s.dirty = True
+        self.me = {"herdr.role": "coordinator"}
+        self.refused(self.answer, "over or was replaced: nothing sent", wait=wid, text="Keep it.")
+        self.assertEqual(self.held, [])
+        src = open(os.path.join(BIN, "herdr_task", "commands.py")).read()
+        self.assertRegex(src, r't\["state"\], t\["ready_at"\] = "ready", now\(\)\n.*\n\s+leave_working\(t, t\["ready_at"\]\)',
+                         "ready's finalize ends it the same way")
+
+    def test_a_hidden_ask_takes_a_follow_up_too(self):
+        """A review decision (review_decide) hidden by a conflict: its advertised --follow-up is recorded by its id."""
+        wid = self.ask()["wait"]
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            t = s.find(self.ref)
+            self.wr.track(t, {"status": "needs", "needs": "attention", "why": "It conflicts with the base branch."}, [])
+            s.dirty = True
+        self.me = {"herdr.role": "coordinator"}
+        import herdr_task.review_decide as review_decide
+        from unittest import mock
+        with mock.patch.object(review_decide, "follow_up", lambda s, t, issue, words, by: f"moved to {issue} by {by}"):
+            out = self.run_cmd(self.asks.cmd_answer, id=self.ref, wait=wid, text="", settled=False, follow_up="#548")
+        self.assertEqual((out["wait"], out["how"]), (wid, "answered"))
+        self.assertIn("moved to #548 by assistant", self.held[-1][1])
+        self.assertEqual(self.task(self.ref)["wait"]["kind"], "attention", "the conflict's wait is left as it is")
 
     def test_an_answered_wait_never_comes_back_for_the_same_words(self):
         t = {"id": 1, "state": "running", "agents": [{"address": "t1", "at": 1}]}

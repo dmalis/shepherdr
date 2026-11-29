@@ -311,8 +311,12 @@ class Seams(unittest.TestCase):
         self.assertRegex(self.read(*bin_, "asks.py"), r"ask_from_ready\(s, t\)\n\s+if t\[\"state\"\] != \"running\":")
         self.assertIn("Anything else: \" + (github_words(s, t) or", self.read(*bin_, "ghnews.py"))
         self.assertIn("return HANDIN + (\" \" + decides if decides else \"\")", self.read(*bin_, "reply_note.py"))
-        self.assertRegex(self.read(*bin_, "news.py"), r"Choices: .*\n.*import ask_words.*\n\s+text \+= ask_words\(s, t\)\n"
-                                                      r"\s+if event == \"waiting\" and w and w.get\(\"kind\"\) == \"reply\"")
+        # a typed ask's words (news.typed_words): its waiting line, and its line told on its own (feedback 5e26511521)
+        news = self.read(*bin_, "news.py")
+        self.assertRegex(news, r"Choices: .*\n.*import ask_words.*\n\s+return text \+ ask_words\(s, t\)\n")
+        self.assertRegex(news, r"kind \+= ' ask=\"typed\"'\n\s+text = typed_words\(s, t, text\)\n"
+                               r"\s+if event == \"waiting\" and w and w.get\(\"kind\"\) == \"reply\"")
+        self.assertIn("text = typed_words(s, t, f\"{s.name(t)} is waiting: {a.get('q') or ''}\")", news)
         self.assertRegex(self.read(*bin_, "launch.py"), r"labels \+= \[\"--label\", f\"herdr.role=\{role\}\"\]\n\s+else:\n"
                                                          r"(\s+#.*\n|\s+from \.who_decides import .*\n)+\s+labels \+= decides_labels\(s, task\)")
 

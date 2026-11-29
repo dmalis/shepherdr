@@ -460,7 +460,7 @@ class Flow(harness.Throwaway):
                 self.age(200_000)
                 self.last_words(STATEMENT)
                 r = self.ht("tick")
-            elif step == "told-waiting":
+            elif step in ("told-waiting", "told-on-it", "told-back"):
                 time.sleep(SETTLE)
                 r = self.ht("tick")
             elif step == "ask":
@@ -478,6 +478,41 @@ class Flow(harness.Throwaway):
                 r["wait"] = wait
             elif step == "after":
                 r = self.ht("tick")
+            # feedback 5e26511521: its worker asked typed while a conflict it was on stood (its fresh status line: "on
+            # it") and its Assistant was in a long turn (news waits for its rest), then the conflict was shown, the
+            # Assistant came back and handed it over, and the worker rested again
+            elif step == "conflict-on-it":
+                self.worker_turn("working", self.assistant)
+                ms = int(time.time() * 1000)
+                self.edit_task(lambda t: (t.update(attention="It conflicts with the base branch.", attention_at=ms - 600_000,
+                                                   progress={"text": "Asked the Assistant", "at": ms, "set": ms, "left": 1_800_000}),
+                                          t["ask"].update(at=t["ask"]["at"] - 60_000)))
+                r = self.ht("tick")
+            elif step == "conflict-shown":
+                # its status line too old to count as on it (agents.ON_IT_MS)
+                self.edit_task(lambda t: t["progress"].update(at=t["progress"]["at"] - 2_400_000, set=t["progress"]["set"] - 2_400_000))
+                r = self.ht("tick")
+            elif step == "assistant-free":
+                self.worker_turn("idle", self.assistant)
+                time.sleep(SETTLE)
+                r = self.ht("tick")
+            elif step == "handed-conflict":
+                self.wrote_to_worker('<hc from="a1">Your PR conflicts with main. Merge origin/main, then continue.</hc>')
+                self.worker_turn("working")
+                r = self.ht("tick")
+            elif step == "conflict-fixed":
+                self.edit_task(lambda t: (t.pop("attention", None), t.pop("attention_at", None)))
+                r = self.ht("tick")
+            elif step == "back-at-rest":
+                self.worker_turn("idle")
+                r = self.ht("tick")
+            elif step == "answer-ask":
+                # the id of the typed ask as its Assistant has it: from the last ask="typed" line it was sent
+                told = [m.group(1) for x in self.raw if x["to"] == self.assistant
+                        for m in re.finditer(r'wait="([0-9a-f]+)" ask="typed"', x["text"])]
+                wait = (told or ["none"])[-1]
+                r = self.ht("answer", "1", "--wait", wait, "Herdr's merges only.", terminal=self.assistant)
+                r["wait"] = wait
             # dmalis/shepherdr#533: main moves twice while its worker is mid-turn, the second move leaving the collision
             elif step == "collide":
                 self.agent_up()
@@ -507,7 +542,8 @@ class Flow(harness.Throwaway):
             if step in ("schedule", "scheduled", "fixed", "scheduled-again"):
                 r["record"] = self.schedule_record()
                 self.records[step] = json.loads(json.dumps(r["record"]))
-            if step in ("ask", "answer", "settle", "after"):
+            if step in ("ask", "answer", "settle", "after", "conflict-on-it", "conflict-shown", "handed-conflict",
+                        "conflict-fixed", "back-at-rest", "answer-ask"):
                 t = self.task()
                 r["record"] = {"ask": t.get("ask"), "wait": t.get("wait")}
                 self.records[step] = json.loads(json.dumps(r["record"]))  # as kept, before normal()
@@ -604,14 +640,14 @@ class Flow(harness.Throwaway):
                 json.dump(d, f, indent=1, sort_keys=True)
             os.replace(state + ".tmp", state)
 
-    def worker_turn(self, state):
-        """The fake core shows the worker mid-turn ("working") or at rest ("idle")."""
+    def worker_turn(self, state, address=None):
+        """The fake core shows the worker (or address: another terminal, its Assistant) mid-turn ("working") or at rest ("idle")."""
         state_file = os.path.join(self.hcdir, "state.json")
         with open(state_file + ".lock", "a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             with open(state_file) as f:
                 d = json.load(f)
-            d["terminals"][self.worker()]["status"] = {"state": state}
+            d["terminals"][address or self.worker()]["status"] = {"state": state}
             with open(state_file + ".tmp", "w") as f:
                 json.dump(d, f, indent=1, sort_keys=True)
             os.replace(state_file + ".tmp", state_file)
@@ -680,6 +716,30 @@ class Flow(harness.Throwaway):
                         json.dump(d, f)
                     os.replace(path + ".flow", path)
                     return
+
+    def edit_task(self, change):
+        """Its task changed by change(t), the task list rewritten whole (as age() does)."""
+        for name in sorted(os.listdir(self.store)):
+            path = os.path.join(self.store, name)
+            if not name.endswith(".json") or name.startswith("."):
+                continue
+            with open(path) as f:
+                d = json.load(f)
+            for t in d.get("tasks", []) if isinstance(d, dict) else []:
+                if t.get("title") == TITLE:
+                    change(t)
+                    with open(path + ".flow", "w") as f:
+                        json.dump(d, f)
+                    os.replace(path + ".flow", path)
+                    return
+
+    def wrote_to_worker(self, text):
+        """Someone (its Assistant) wrote to the worker now: a message row in its session log, kept as its agent's log."""
+        log = os.path.join(self.root, "worker-session.jsonl")
+        with open(log, "a") as f:
+            f.write(json.dumps({"type": "user", "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 1)),
+                                "message": {"role": "user", "content": text}}) + "\n")
+        self.edit_task(lambda t: t["agents"][-1].update(log=log))
 
     def edit_list(self, change):
         """The repo's task list changed by change(d), rewritten whole (as age() does)."""
@@ -984,6 +1044,14 @@ CASES = {
     # after: now), then the person's; the branch: its Assistant is told the same, and it stays Shepherdr's, quiet
     "old-statement": (("add", "start", "round", "said", "told-waiting", "after"), {"ask_after": 0}),
     "statement": (("add", "start", "round", "said", "told-waiting", "after"), {"ask_after": 0}),
+    # feedback 5e26511521: the worker asks typed while a conflict it is on stands and its Assistant is in a long turn,
+    # the conflict is shown, the Assistant comes back, hands the conflict over and the worker rests again. Main: the
+    # ask's held line is dropped once the conflict's wait takes its place, the message about the conflict ends it and
+    # the answer is refused; the branch: told beside the conflict, back under its id, answered by it
+    "old-hidden-ask": (("add", "start", "round", "ask", "conflict-on-it", "told-on-it", "conflict-shown", "assistant-free",
+                        "handed-conflict", "conflict-fixed", "back-at-rest", "told-back", "answer-ask", "after"), None),
+    "hidden-ask": (("add", "start", "round", "ask", "conflict-on-it", "told-on-it", "conflict-shown", "assistant-free",
+                    "handed-conflict", "conflict-fixed", "back-at-rest", "told-back", "answer-ask", "after"), None),
     # A1: safe push. Each failure on main ("old-…"), then this branch on the same repo through ready, the tick, an
     # immediate merge and Accept. #352: a fork's clone (origin the person's fork, upstream its parent)
     "old-fork": (("add", "start", "round", "reviewed", "ready"), None, "fork"),
@@ -1099,6 +1167,10 @@ class FlowCheck(unittest.TestCase):
             with open(os.path.join(main, "mods", "tasks", "bin", "herdr_task", "wait_record.py")) as f:
                 cls.before_4b = "def statement(" not in f.read()
             runs += [("statement", ROOT)] + ([("old-statement", main)] if cls.before_4b else [])
+            # feedback 5e26511521's case on this tree, and on main while main is from before it
+            with open(os.path.join(main, "mods", "tasks", "bin", "herdr_task", "wait_record.py")) as f:
+                cls.before_hidden = "def hide(" not in f.read()
+            runs += [("hidden-ask", ROOT)] + ([("old-hidden-ask", main)] if cls.before_hidden else [])
             runs += [(n, ROOT) for n in ("risk", "risk-undecided", "final-unsaid", "final-dispute")]   # #266, #5
             # #558: the second final check on this tree, and the stall it fixes on main while main is from before it
             cls.before_558 = not os.path.exists(os.path.join(main, "mods", "tasks", "bin", "herdr_task", "review_decide.py"))
@@ -1335,6 +1407,47 @@ class FlowCheck(unittest.TestCase):
         for name in ("settle", "after"):
             self.assertEqual(self.waits("incident", name), [("shepherdr", None, "Waits for your reply", False)], name)
         self.assertEqual([x for x in self.raw["incident"] if x["to"] != "a1"], [], "an inferred wait's worker asked nothing: told nothing")
+
+    @unittest.skipIf(REAL_CORE, "the slice cases run on the fakes only")
+    def test_a_typed_ask_outlives_a_conflict(self):
+        """Feedback 5e26511521: a worker asks typed while a conflict it is on stands, and its Assistant is in a long turn
+        (news waits for its rest). On main the ask's held line is dropped once the conflict's wait takes the ask's
+        place, so the Assistant hears only the conflict; its message about the conflict then ends the ask unanswered,
+        and an answer by the ask's id is refused. Here the question is told beside the conflict, comes back under its
+        id once the conflict is over, and is answered by that id."""
+        def told(run, step):
+            return [x for e in [self.at(run, step)] for s in e["sends"] if s.get("to") == "a1" for x in s["text"].split("\n")]
+        typed = lambda lines: [x for x in lines if 'ask="typed"' in x]
+        rec = self.records["hidden-ask"]
+        aid = rec["ask"]["ask"]["id"]
+        if self.before_hidden:
+            old = self.records["old-hidden-ask"]
+            self.assertEqual(told("old-hidden-ask", "told-on-it"), [], "its Assistant in a long turn: nothing goes yet")
+            shown = told("old-hidden-ask", "assistant-free")
+            self.assertEqual((len(shown), typed(shown)), (1, []), f"main: only the conflict: {shown}")
+            self.assertEqual(old["conflict-fixed"]["ask"]["outcome"]["how"], "moved-on", "main: the conflict's message ended it")
+            refused = self.at("old-hidden-ask", "answer-ask")
+            self.assertEqual(refused["code"], 1, refused["out"])
+            self.assertIn("is over or was replaced: nothing sent", refused["err"])
+        self.assertEqual(told("hidden-ask", "told-on-it"), [], "its Assistant in a long turn: nothing goes yet")
+        shown = told("hidden-ask", "assistant-free")
+        [again] = typed(shown)
+        self.assertEqual(len(shown), 2, shown)
+        self.assertIn("It conflicts with the base branch.", shown[0])
+        self.assertIn('wait="<sha>" ask="typed">"Fix the login" is waiting: Rename the flag or keep it? · Choices: Rename / Keep', again)
+        self.assertIn("Still open, while it also waits on: It conflicts with the base branch.", again)
+        self.assertEqual((rec["conflict-shown"]["wait"]["kind"], rec["conflict-shown"]["ask"].get("outcome")), ("attention", None))
+        for step in ("handed-conflict", "conflict-fixed"):
+            self.assertIsNone(rec[step]["ask"].get("outcome"), f"{step}: the message about the conflict is no answer")
+        for step in ("conflict-fixed", "back-at-rest"):
+            w = rec[step]["wait"]
+            self.assertEqual((w["id"], w.get("typed"), w.get("outcome")), (aid, True, None), step)
+        self.assertEqual(len(typed(told("hidden-ask", "told-back"))), 1, "told again once it is the task's wait again")
+        answer = self.at("hidden-ask", "answer-ask")
+        self.assertEqual((answer["code"], answer["err"]), (0, ""), answer["out"])
+        self.assertEqual(rec["answer-ask"]["ask"]["outcome"]["how"], "answered")
+        got = [x["text"] for x in self.raw["hidden-ask"] if x["to"] != "a1" and "herdr-answer" in x["text"]]
+        self.assertEqual(got, [f'<herdr-answer task="FLOW-1" wait="{aid}">Herdr\'s merges only.</herdr-answer>'])
 
     @unittest.skipIf(REAL_CORE, "the slice cases run on the fakes only")
     def test_a_statement_is_never_the_person_s(self):
