@@ -15,8 +15,10 @@ FORK.md, "Every piece of work is recorded on GitHub"; fork/specs/issue-loop.md, 
   - **fixed upstream:** an open `fixed-upstream` issue the install no longer carries gets one comment, "Fixed
     upstream in `vX.Y.Z`; ours was dropped" (once per release). It stays open for the person.
 - Which issue a merged pull request is part of: its body's `Part of #n`, and else the patch files its merge commit
-  changed (`fork/patches/<n>.json`, plus the umbrella a patch file names). One that names none in its body gets the
-  line added to its body (`linked`); one that changes Shepherdr and names no issue at all is listed (`unlinked`).
+  changed (`fork/patches/<n>.json`, plus the umbrella a patch file names), and else, for one this install brought,
+  its owner (`owner_of`, #403): the one carried patch whose line lists every Shepherdr file it changed. One that names
+  none in its body gets the line added to its body (`linked`; also `inferred` when by its owner); one that changes
+  Shepherdr and has no issue, or no single owner, is listed (`unlinked`).
 - `part_of_missing`: the fork check's rule for a pull request: every patch file its branch adds, changes or removes
   is named by a `Part of #n` in its body (and the umbrella's). A sync pull request (`sync/*`) adapts every patch and
   names them in its own words: it is exempt.
@@ -41,7 +43,7 @@ UPSTREAM_MARK = "<!-- shepherdr-upstream {} -->"
 # our own files: a pull request that changes only these ships nothing (the fork check's workflow and the issue forms
 # among them)
 OWN_FILES = ("FORK.md", ".github/workflows/fork-check.yml")
-OWN_DIRS = ("fork/", ".agents/", ".github/ISSUE_TEMPLATE/")
+OWN_DIRS = ("fork/", ".agents/", ".claude/skills/", ".github/ISSUE_TEMPLATE/")   # .claude/skills: FORK.md's (#375)
 SYNC_BRANCH = "sync/"
 LIST_LIMIT = "500"
 PR_LIMIT = "100"
@@ -141,10 +143,49 @@ def pr_issues(repo, pr):
     return body_part_of(pr.get("body")), from_files
 
 
+def own(path):
+    return path in OWN_FILES or path.startswith(OWN_DIRS)
+
+
 def ships(paths):
-    """Whether any of the paths is outside our own files (FORK.md, the fork check's workflow, fork/, .agents/, the
-    issue forms)."""
-    return any(not (p in OWN_FILES or p.startswith(OWN_DIRS)) for p in paths)
+    """Whether any of the paths is outside our own files (FORK.md, the fork check's workflow, fork/, .agents/,
+    .claude/skills/, the issue forms)."""
+    return any(not own(p) for p in paths)
+
+
+def owners(lines):
+    """{path: {issue, ...}}: each file and test file a carried patch's line lists (a test entry's path before `::`)."""
+    out = {}
+    for x in lines or []:
+        n = x.get("issue") if isinstance(x, dict) else None
+        if not isinstance(n, int) or isinstance(n, bool):
+            continue
+        for f in [*(x.get("files") or []), *(x.get("tests") or [])]:
+            if isinstance(f, str) and f:
+                out.setdefault(f.split("::")[0], set()).add(n)
+    return out
+
+
+def owner_of(lines, paths):
+    """The issues of the one carried patch that owns a change (#403): every Shepherdr file it changed is listed by
+    that patch's line, and together the files leave no other patch (a file several patches list counts only beside
+    one that narrows it). That patch's issue and the umbrella its line names; an empty set when there's no single
+    such patch: a file no patch lists, two patches' own files, or only files several patches share."""
+    mine = [p for p in paths or [] if not own(p)]
+    if not mine:
+        return set()
+    of = owners(lines)
+    left = None
+    for p in mine:
+        left = set(of.get(p) or ()) if left is None else left & (of.get(p) or set())
+        if not left:
+            return set()
+    if len(left) != 1:
+        return set()
+    n = next(iter(left))
+    line = next(x for x in lines if isinstance(x, dict) and x.get("issue") == n)
+    u = line.get("umbrella")
+    return {n} | ({u} if isinstance(u, int) and not isinstance(u, bool) and u > 0 else set())
 
 
 def triage_links(path):
@@ -323,23 +364,28 @@ def run(repo, candidate, since, tag, release_tag, gh, dry_run=False, cfg_hostnam
     carried = {x.get("issue") for x in lines if isinstance(x.get("issue"), int)}
     issues, prs = read_github(gh)
     links = triage_links(links_path or default_links_path())
-    landed, linked, unlinked, merged_at = {}, [], [], {}
+    landed, linked, unlinked, merged_at, inferred = {}, [], [], {}, []
     for pr in prs:
         if str(pr.get("headRefName") or "").startswith(SYNC_BRANCH) or not runs_at(repo, pr, candidate):
             continue
         merged_at[pr["number"]] = pr.get("mergedAt")
         newly = bool(merged_in(repo, pr, candidate, since))
         said, from_files = pr_issues(repo, pr)
+        paths = []
+        if newly and not said and not from_files:   # no issue named: the one patch that owns what it changed (#403)
+            c = pr["mergeCommit"]["oid"]
+            paths = changed_paths(repo, f"{c}^", c) or []
+            from_files = owner_of(lines, paths)
+            if from_files:
+                inferred.append({"pr": pr["number"], "issues": sorted(from_files)})
         for n in said | from_files:
             landed.setdefault(n, {})[pr["number"]] = newly     # a fix lands only on its own issue
         if not newly:
             continue
         if from_files - said:
             linked.append({"pr": pr["number"], "issues": sorted(from_files - said), "pr_obj": pr})
-        if not said and not from_files:
-            c = pr["mergeCommit"]["oid"]
-            if ships(changed_paths(repo, f"{c}^", c) or []):
-                unlinked.append(pr["number"])
+        if not said and not from_files and ships(paths):
+            unlinked.append(pr["number"])
     edits = plan(issues, carried, landed, links, tag, release_tag)
     from . import public
     for e in edits:
@@ -371,7 +417,7 @@ def run(repo, candidate, since, tag, release_tag, gh, dry_run=False, cfg_hostnam
            "edits": [{k: v for k, v in e.items() if k not in ("comment", "mark")} | {"comment": bool(e.get("comment"))}
                      for e in edits],
            "written": written, "left": left, "linked": [{k: v for k, v in x.items() if k != "pr_obj"} for x in linked],
-           "unlinked": unlinked, "device_checks": [{"issue": e["number"], "check": e["device"], "prs": landed_now(
+           "inferred": inferred, "unlinked": unlinked, "device_checks": [{"issue": e["number"], "check": e["device"], "prs": landed_now(
                                                     landed, e["number"])} for e in edits if e.get("device")],
            "triage_links": "unreadable" if links is None else len(links), "dry_run": bool(dry_run)}
     if dry_run:
