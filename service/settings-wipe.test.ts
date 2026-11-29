@@ -51,7 +51,7 @@ function sync(hostText: string | null, base: any, hostSum: string | null = null)
     },
   };
   const same = (m: string | null) => m;
-  const host = { serving: () => false, reachable: () => true, hubName: () => "box", hostNode: { id: "h" }, fromHost: () => same, toHost: () => same };
+  const host = { serving: () => false, reachable: () => true, hubName: () => "box", hostNode: { id: "h", settingsGuard: 1 }, fromHost: () => same, toHost: () => same };
   const s: any = new Sync(hub as any, host as any);
   s.write = async (_on: string, rel: string, text: string) => { if (rel.endsWith("shepherdr.json")) sent.push(text); };
   return { s, sent };
@@ -119,7 +119,7 @@ test("a throwaway service's sync never writes another machine's file, nor the re
     const hub = { call: async (_m: string, a: any) => { asked.push(String(a.argv?.[2] ?? a.path)); return String(a.argv?.[2]).includes('cat "$SHEP_SETTINGS"') ? { code: 0, stdout: b64(JSON.stringify(FULL)) } : { code: 3 }; } };
     const id = (m: string | null) => m;
     writeFileSync(BASE, JSON.stringify({ settings: settled }));
-    const r: any = new Sync(hub as any, { serving: () => false, reachable: () => true, hubName: () => "a", hostNode: { id: "h" }, fromHost: () => id, toHost: () => id } as any);
+    const r: any = new Sync(hub as any, { serving: () => false, reachable: () => true, hubName: () => "a", hostNode: { id: "h", settingsGuard: 1 }, fromHost: () => id, toHost: () => id } as any);
     await r.round();
     expect(asked.some((x) => x.includes("TEMPLATES") || x.includes("templates"))).toBe(false);
   } finally {

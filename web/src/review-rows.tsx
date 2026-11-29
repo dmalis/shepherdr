@@ -6,6 +6,9 @@ import type { LevelConfig } from '@shared/types.ts'
 import { tryAct } from './kernel.ts'
 import { Own, SRow } from './settings.tsx'
 import { Choice as Seg } from './choice.tsx'
+import { Tgl } from './ui.tsx'
+
+const FINAL = 'Once all rounds are used, the last fix is reviewed once more. If that finds a must-fix, the task waits for you.'
 
 const rounds = (ROUNDS as [number, string][]).filter(([n]) => n > 0)
 const must = MUST_FIX as [NonNullable<LevelConfig['mustFix']>, string][]
@@ -27,6 +30,10 @@ export function ReviewRows({ place, lv, own }: { place: string; lv: LevelConfig;
       </SRow>
       <SRow label={<>Must fix<Own place={place} own={own('must_fix')} k="must_fix" /></>} wrap>
         <Seg label="Must fix" values={must.map((w) => w[1])} value={m[1]} onChange={(v) => void set(place, 'must_fix', must.find((w) => w[1] === v)![0])} />
+      </SRow>
+      {/* fork #5: tasks.final_check, one more round of the last fix once all rounds are used */}
+      <SRow label={<>Final check<Own place={place} own={own('final_check')} k="final_check" /><small id={`final-check-hint-${place}`}>{FINAL}</small></>}>
+        <Tgl label="Final check" describedBy={`final-check-hint-${place}`} on={!!lv.finalCheck} onChange={(v) => void set(place, 'final_check', v)} />
       </SRow>
     </>
   )

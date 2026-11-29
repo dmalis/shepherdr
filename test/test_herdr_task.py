@@ -7316,6 +7316,139 @@ class CodexAsksOnTheCard(unittest.TestCase):
         plain = launch.own_argv(["claude", "go"])
         self.assertIn("PermissionRequest", json.loads(plain[2])["hooks"])
 
+    def _task_tmp_root(self):
+        """A temp folders' root of its own (task_tmp.roots()), with one task folder in it, and a worktree beside."""
+        from unittest import mock
+        sys.path.insert(0, BIN)
+        from herdr_task import task_tmp
+        root = tempfile.mkdtemp()
+        tmp, other, tree = os.path.join(root, "abc123"), os.path.join(root, "zz9xy0"), tempfile.mkdtemp()
+        os.mkdir(tmp)
+        os.mkdir(other)
+        p = mock.patch.object(task_tmp, "roots", lambda: [root])
+        p.start()
+        self.addCleanup(p.stop)
+        return root, tmp, other, tree
+
+    @staticmethod
+    def _allowed(argv):
+        return json.loads(argv[argv.index("--settings") + 1]).get("permissions", {}).get("allow", [])
+
+    def test_a_claude_worker_reads_and_writes_its_temp_folder_without_asking(self):
+        # dmalis/shepherdr#528: a worker reading its own proof page or screenshots in its task temp folder stopped on
+        # Claude Code's "Read outside the working directories" prompt until the person answered. Its --settings now
+        # allows Read and Edit of that one folder, as Claude Code writes an absolute path (//path), never --add-dir
+        # (whose trust screen would hold every start: dmalis/shepherdr#212).
+        sys.path.insert(0, BIN)
+        from herdr_task import launch
+        root, tmp, other, tree = self._task_tmp_root()
+        mine = [f"Read(/{tmp}/**)", f"Edit(/{tmp}/**)"]
+        argv = launch.own_argv(["claude", "--model", "opus", "go"], tree, tmp)
+        self.assertNotIn("--add-dir", argv)
+        self.assertTrue(mine[0].startswith("Read(//"))
+        for r in mine:
+            self.assertEqual(self._allowed(argv).count(r), 1)
+        # resumed (a resume's argv carries its last --settings): once each, still its own commands too
+        again = launch.own_argv(launch.resume_argv(argv, "11111111-2222-3333-4444-555555555555", tree), tree, tmp)
+        self.assertEqual(again[-2:], ["--resume", "11111111-2222-3333-4444-555555555555"])
+        self.assertEqual(self._allowed(again), self._allowed(argv))
+        self.assertTrue(any(r.startswith("Bash(") for r in self._allowed(again)))
+        # restarted with a new temp folder (the old one swept): the new one only, the old one never stays allowed
+        moved = self._allowed(launch.own_argv(argv, tree, other))
+        self.assertIn(f"Read(/{other}/**)", moved)
+        self.assertFalse(any(tmp in r for r in moved))
+        # none for a temp folder Shepherdr didn't make, or one in its worktree; none outside the temp root; none for Codex
+        inside = os.path.join(tree, "abc123")
+        os.mkdir(inside)
+        stray = os.path.join(tempfile.mkdtemp(), "abc123")
+        os.mkdir(stray)
+        for bad in (None, inside, stray, os.path.join(root, "not-a-task-folder")):
+            self.assertFalse(any(r.startswith(("Read(", "Edit(")) for r in self._allowed(launch.own_argv(["claude", "go"], tree, bad))), bad)
+        self.assertNotIn(tmp, " ".join(launch.own_argv(argv, tree, None)), "a start with no temp folder drops the old rule")
+        self.assertNotIn(tmp, " ".join(launch.own_argv(["codex", "-s", "workspace-write"], tree, tmp)))
+        # someone's own rule on a path like it, outside the temp root, stays theirs
+        theirs = f"Read(/{stray}/**)"
+        kept = launch.own_argv(["claude", "--settings", json.dumps({"permissions": {"allow": [theirs]}}), "go"], tree, tmp)
+        self.assertIn(theirs, self._allowed(kept))
+
+    def test_a_temp_folder_under_a_path_with_a_space_gets_its_rules_too(self):
+        # an install of its own (SHEPHERDR_HOME) may sit under "My Shepherdr": its temp folders are made there
+        from unittest import mock
+        sys.path.insert(0, BIN)
+        from herdr_task import launch, task_tmp
+        root = os.path.join(tempfile.mkdtemp(), "My Shepherdr", ".shep-tmp")
+        tmp, tree = os.path.join(root, "abc123"), tempfile.mkdtemp()
+        os.makedirs(tmp)
+        with mock.patch.object(task_tmp, "roots", lambda: [root]):
+            argv = launch.own_argv(["claude", "go"], tree, tmp)
+            self.assertIn(f"Read(/{tmp}/**)", self._allowed(argv))
+            self.assertIn(f"Edit(/{tmp}/**)", self._allowed(argv))
+            self.assertTrue(launch._tmp_rule(f"Read(/{tmp}/**)"))
+            # never a path with a glob character or a parenthesis in it
+            odd = os.path.join(tempfile.mkdtemp(), "a*(b)")
+            os.makedirs(os.path.join(odd, "abc123"))
+            with mock.patch.object(task_tmp, "roots", lambda: [odd]):
+                self.assertEqual(launch.tmp_rules(os.path.join(odd, "abc123"), tree), [])
+
+    def test_a_carried_over_claude_worker_gets_its_temp_folder_rules(self):
+        # dmalis/shepherdr#528: carry-over (carry_over.py) resumes a worker from its saved argv, not through launch():
+        # one started before the rules gets them there; a reviewer, a helper and an Assistant don't
+        sys.path.insert(0, BIN)
+        from herdr_task import carry_over
+        root, tmp, other, tree = self._task_tmp_root()
+        wrap = ["env", "HERDR_BROWSER_TASK=dev#6", f"TMPDIR={tmp}", "sh", "-c", "take", "herdr-tmp", tmp]
+        k = {"argv": [*wrap, "claude", "--model", "sonnet", "the brief"], "labels": {"herdr.task": "dev#6"}, "cwd": tree}
+        argv, _ = carry_over.resume_command(k, {"session": "S1", "kind": "claude"})
+        self.assertEqual(argv[:len(wrap)], wrap)
+        self.assertEqual(argv[-2:], ["--resume", "S1"])
+        self.assertIn(f"Read(/{tmp}/**)", self._allowed(argv))
+        # started with them already: its own --settings carried, the rules once each
+        again, _ = carry_over.resume_command({**k, "argv": argv}, {"session": "S2", "kind": "claude"})
+        self.assertEqual(self._allowed(again).count(f"Edit(/{tmp}/**)"), 1)
+        for lb in ({"herdr.task": "dev#6", "herdr.role": "reviewer"}, {"herdr.task": "dev#6", "herdr.role": "helper"}, {}):
+            argv, _ = carry_over.resume_command({**k, "labels": lb}, {"session": "S1", "kind": "claude"})
+            self.assertNotIn("--settings", argv, lb)
+
+    def test_launch_gives_a_claude_worker_its_temp_folder_on_start_resume_and_restart(self):
+        # dmalis/shepherdr#528: every start of a task's Claude worker goes through launch(): a first start, a resume
+        # (a carried-over or revived session) and a restart on another model or effort (herdr-task switch)
+        from types import SimpleNamespace
+        from unittest import mock
+        sys.path.insert(0, BIN)
+        import herdr_task.launch as L
+        from herdr_task import settings
+        root, tmp, other, tree = self._task_tmp_root()
+        ran = []
+
+        def run(argv, *a, **k):
+            ran.append(argv)
+            return subprocess.CompletedProcess(argv, 0, json.dumps({"address": "t9"}), "")
+        s = SimpleNamespace(key=lambda t: "dev#6", dirty=False)
+        task = {"id": 6, "title": "fake", "agents": []}
+        with mock.patch.object(L, "run", run), mock.patch.object(L, "folder_for", lambda s, t: tree), \
+                mock.patch.object(L.task_tmp, "ensure", lambda s, t: tmp), mock.patch.object(L, "mcp_wrap", lambda a, f: a), \
+                mock.patch.object(L, "agent_name", lambda *a: "dev-6-fake"), mock.patch.object(L, "track", lambda *a: None), \
+                mock.patch.object(L, "coordinator_tab", lambda a: None), mock.patch.object(L, "in_shell", lambda a: a), \
+                mock.patch.object(L, "low_priority", lambda a, n: a), mock.patch.object(L, "clean_env", lambda a: a), \
+                mock.patch.object(L, "guard_argv", lambda a: a):
+            first = settings.argv_for({"agent": "claude", "model": "opus", "effort": "high", "perm": "auto"})
+            L.launch(s, task, first, "sp1", message="the brief")
+            started = ran[-1][ran[-1].index("claude"):]
+            L.launch(s, task, first, "sp1", resume=L.resume_argv(started[:-1], "S1", tree))
+            resumed = ran[-1][ran[-1].index("claude"):]
+            # a restart on another effort: the service's argvFor keeps the live --settings, herdr-task switch starts it
+            L.launch(s, task, settings.argv_for({"agent": "claude", "model": "sonnet", "effort": "low", "perm": "auto"}), "sp1")
+            restarted = ran[-1][ran[-1].index("claude"):]
+            L.launch(s, task, first, "sp1", role="reviewer")
+            reviewer = ran[-1][ran[-1].index("claude"):]
+        for argv in (started, resumed, restarted):
+            self.assertIn(f"Read(/{tmp}/**)", self._allowed(argv), argv)
+            self.assertIn(f"Edit(/{tmp}/**)", self._allowed(argv), argv)
+        self.assertIn(f"TMPDIR={tmp}", ran[0])
+        self.assertIn("--resume", resumed)
+        self.assertIn("low", restarted)
+        self.assertNotIn(tmp, " ".join(reviewer), "a reviewer keeps its own launch settings (settings.reviewer_command)")
+
     def test_the_card_hook_where_only_tasks_run(self):
         # no Shepherdr install here: the copy a sync left in ~/.local/share/herdr/ask is the card's hook
         home = tempfile.mkdtemp()
@@ -7780,6 +7913,28 @@ class TaskFlow(unittest.TestCase):
         # Turned off again meanwhile: still on for this one, as its brief said.
         self.settings({})
         self.assertEqual(settings.review_limits(self.store, self.task), (True, 3))
+
+    def test_a_running_task_keeps_its_briefs_round_cap_over_its_own_review_on(self):
+        """dmalis/shepherdr#527: the Assistant set Review on for this task (--set review=on) and its brief said at most 4
+        rounds (Everywhere's then). The setting changes to 1 mid-task (or goes missing): reviewed, ready and show still
+        say 4, and show says the number is its brief's."""
+        settings = self.settings({"everywhere": {"tasks": {"review_rounds": 4}}})
+        self.task["agents"] = [{"argv": ["claude"], "agent": "claude"}]
+        settings.set_task(self.task, "review", "on")
+        settings.keep_review(self.store, self.task)  # its brief: Review on (the task's), 4 rounds (Everywhere's)
+        self.assertEqual(self.task["brief_review"], {"on": True, "by": "task", "rounds": 4, "rounds_by": "all",
+                                                    "final_check": False})
+        for now in ({"everywhere": {"tasks": {"review_rounds": 1}}}, {}):
+            self.settings(now)
+            self.assertEqual(settings.review_limits(self.store, self.task), (True, 4), now)
+            block = settings.settings_block(self.store, self.task, sources=True)
+            self.assertIn("- Review rounds: at most 4 (its brief's: your setting everywhere when it started)", block)
+            self.assertIn("- Review: on (set by the assistant for this task)", block)
+        # its own --set review.rounds still wins at once, and says so
+        settings.set_task(self.task, "review.rounds", "2")
+        self.assertEqual(settings.review_limits(self.store, self.task), (True, 2))
+        self.assertIn("- Review rounds: at most 2 (set by the assistant for this task)",
+                      settings.settings_block(self.store, self.task, sources=True))
 
     def test_a_broken_codex_sandbox_is_in_the_brief(self):
         """SHEP-227 (#998): Codex's sandbox can't start here: a Codex worker's or reviewer's brief says so and why, and
@@ -10763,6 +10918,101 @@ class HeldWhileOnAQuestion(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         with open(os.path.join(held, ".held.json")) as f:
             self.assertEqual([x["text"] for x in json.load(f)["t7"]], ["a note"])
+
+
+class HeldAnswerMarks(unittest.TestCase):
+    """dmalis/shepherdr#535: an artifact page's answer held for its agent carries a mark, and the page asks after it:
+    held while it waits, sent once it went (held_pass, or the first message of the agent that restarts its task), lost
+    once it was dropped. A throwaway store; hc is never run."""
+
+    def setUp(self):
+        import shutil
+        from unittest import mock
+        sys.path.insert(0, BIN)
+        import herdr_task.news as news
+        import herdr_task.held_marks as marks
+        self.news, self.marks = news, marks
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.state = {"state": "live", "status": {"app": "claude", "state": "blocked"}, "labels": {}}
+        self.sent = []
+        for obj, name, value in ((news, "HELD", os.path.join(self.tmp, "held.json")), (news, "STORE", self.tmp),
+                                 (marks, "SENT", os.path.join(self.tmp, "sent.json")), (marks, "STORE", self.tmp),
+                                 (marks, "GOING", os.path.join(self.tmp, "going.json")),
+                                 (news, "hc_json", lambda *a: self.state), (news, "typing", lambda *a, **k: None),
+                                 (news, "plain_send", lambda to, text: self.sent.append((to, text)) or True)):
+            p = mock.patch.object(obj, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_held_then_sent_once_its_agent_takes_it(self):
+        self.news.hold("t7", "Ship it", mark="ab12cd34ef56ab78")
+        self.news.hold("t7", "a plain note")
+        self.news.held_pass({})
+        self.assertEqual(self.marks.state(["ab12cd34ef56ab78", "0000000000000000"]), {"ab12cd34ef56ab78": "held", "0000000000000000": "lost"})
+        self.state["status"]["state"] = "idle"
+        self.news.held_pass({})
+        self.assertEqual(self.sent, [("t7", "Ship it\n\na plain note")])
+        self.assertEqual(self.marks.state(["ab12cd34ef56ab78"]), {"ab12cd34ef56ab78": "sent"})
+
+    def test_dropped_once_kept_too_long_or_its_agent_ended(self):
+        from unittest import mock
+        self.news.hold("t7", "Ship it", mark="ab12cd34ef56ab78")
+        self.news.hold("t8", "Later", mark="cd34ef56ab78ab12")
+        with mock.patch.object(self.news, "now", lambda: 10 ** 15):
+            self.news.held_pass({})
+        self.assertEqual(self.sent, [])
+        self.assertEqual(self.marks.state(["ab12cd34ef56ab78", "cd34ef56ab78ab12"]), {"ab12cd34ef56ab78": "lost", "cd34ef56ab78ab12": "lost"})
+
+    def start_again(self, fails=False):
+        from unittest import mock
+        import herdr_task.commands as commands
+        seen = []
+        s = types.SimpleNamespace(dirty=False, key=lambda t: "SHOP-2")
+
+        def start(s, t, space, key, argv, message, parent, nudge):
+            # while its agent starts, the page still sees it held
+            seen.append((message, self.marks.state(["ab12cd34ef56ab78"])["ab12cd34ef56ab78"]))
+            if fails:
+                raise commands.Fail("hc run failed")
+            return {"address": "t9"}, True
+        with mock.patch.object(commands, "live_agents", lambda key: []), mock.patch.object(commands, "_start_again", start):
+            if fails:
+                with self.assertRaises(commands.Fail):
+                    commands.start_again(s, {"id": 7, "state": "running"}, "sp1")
+            else:
+                commands.start_again(s, {"id": 7, "state": "running"}, "sp1")
+        return seen
+
+    def test_a_stopped_tasks_next_agent_gets_it_in_its_first_message(self):
+        self.news.hold("t7", "Ship it", task="SHOP-2", mark="ab12cd34ef56ab78")
+        seen = self.start_again()
+        self.assertIn("Ship it", seen[0][0])
+        self.assertEqual(seen[0][1], "held")
+        self.assertEqual(self.marks.state(["ab12cd34ef56ab78"]), {"ab12cd34ef56ab78": "sent"})
+
+    def test_a_start_that_fails_keeps_it_held_with_its_mark(self):
+        self.news.hold("t7", "Ship it", task="SHOP-2", mark="ab12cd34ef56ab78")
+        self.assertEqual(self.start_again(fails=True)[0][1], "held")
+        self.assertEqual(self.marks.state(["ab12cd34ef56ab78"]), {"ab12cd34ef56ab78": "held"})
+        with open(self.news.HELD) as f:
+            back = json.load(f)["t7"]
+        self.assertEqual([(x["text"], x["mark"], x["task"]) for x in back], [("Ship it", "ab12cd34ef56ab78", "SHOP-2")])
+        # and the next start that works takes it: sent
+        self.start_again()
+        self.assertEqual(self.marks.state(["ab12cd34ef56ab78"]), {"ab12cd34ef56ab78": "sent"})
+
+    def test_the_cli_keeps_its_mark_and_says_where_it_is(self):
+        store = os.path.join(self.tmp, "store")
+        env = {**os.environ, "HERDR_TASK_STORE": store}
+        tool = os.path.join(BIN, "herdr-task")
+        r = subprocess.run([sys.executable, tool, "_hold", "t7", "--mark", "ab12cd34ef56ab78"], input="Ship it", env=env, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        with open(os.path.join(store, ".held.json")) as f:
+            self.assertEqual(json.load(f)["t7"][0]["mark"], "ab12cd34ef56ab78")
+        r = subprocess.run([sys.executable, tool, "_held-state", "ab12cd34ef56ab78", "cd34ef56ab78ab12"], env=env, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.loads(r.stdout), {"ab12cd34ef56ab78": "held", "cd34ef56ab78ab12": "lost"})
 
 
 class HeldForTheTrueReason(unittest.TestCase):
@@ -15383,6 +15633,68 @@ class StartAfter(unittest.TestCase):
         self.done_by_hand(b)
         self.assertEqual(self.tick_at(self.now_ms()), ["APP-3"])
 
+    def test_a_repeated_after_keeps_every_one(self):
+        """#386: --after A --after B kept only B (argparse's last value), silently: it started once A alone was done."""
+        a, b = self.running("A"), self.running("B")
+        v = self.add("After both", after=["A", b])
+        self.assertEqual((v["after"], v["reason"]), ([1, 2], 'after "A", "B"'))
+        self.done_by_hand(b)
+        self.assertEqual(self.tick_at(self.now_ms()), [])
+        self.done_by_hand(a)
+        self.assertEqual(self.tick_at(self.now_ms()), ["APP-3"])
+        v = self.add("Each once", after=[a, "A, B", "", b])  # the same task twice, and an empty one, count once / not at all
+        self.assertEqual(v["after"], [1, 2])
+
+    def test_two_prerequisites_here_and_in_another_folder_finish_at_different_times(self):
+        """#259, by a repeated --after: one here, one in another folder. Neither alone starts it; the second to finish does,
+        whichever it is, once."""
+        other, _ = self.other_folder()
+        for first_done in ("there", "here"):
+            with self.store_mod.Store(self.store_mod.locate(other)) as s:
+                t = s.new(f"Theirs {first_done}", "", "here")
+                t.update(state="running", started=1, space="sp1")
+                s.dirty = True
+                ref = s.ref(t)
+            here = self.running(f"Here {first_done}")
+            v = self.add(f"Both {first_done}", after=[here, ref])
+            n = v["id"]
+            self.assertEqual((v["state"], v["after"], [x["ref"] for x in v["after_ext"]]), ("queued", [n - 1], [ref]))
+            first, second = ((lambda: self.run_cmd(lambda a: self.commands.cmd_state(a, "done"), id=ref, folder=other)),
+                             (lambda: self.done_by_hand(here)))
+            if first_done == "here":
+                first, second = second, first
+            first()
+            self.assertEqual(self.tick_at(self.now_ms()), [])
+            self.woken()
+            second()
+            self.assertTrue(self.woken())
+            self.assertEqual(self.tick_at(self.now_ms()), [f"APP-{n}"])
+            self.assertEqual(self.tick_at(self.now_ms()), [])
+
+    def test_a_title_with_a_comma_is_one_task(self):
+        """Review round 1: --after "Review, Test" --after Publish waited for Review and Test, not the task of that title, and
+        started while it was still running."""
+        for title in ("Review", "Test", "Review, Test", "Publish"):
+            self.running(title)
+        self.done_by_hand("Review")
+        self.done_by_hand("Test")
+        self.done_by_hand("Publish")
+        v = self.add("Ship", after=["Review, Test", "Publish"])
+        self.assertEqual((v["after"], v["reason"]), ([3, 4], 'after "Review, Test"'))
+        self.assertEqual(self.tick_at(self.now_ms()), [])
+        self.done_by_hand("Review, Test")
+        self.assertEqual(self.tick_at(self.now_ms()), ["APP-5"])
+        self.assertEqual(self.add("Both", after="Review, Publish")["after"], [1, 4])  # no such title: still split
+
+    def test_edit_after_takes_every_one_and_empty_clears(self):
+        a, b = self.running("A"), self.running("B")
+        self.add("Later")
+        edit = dict(title=None, prompt=None, prompt_file=None, here=False, worktree=False, base=None, at=None, in_=None)
+        v = self.run_cmd(self.commands.cmd_edit, id="3", after=[a, b], **edit)
+        self.assertEqual(v["after"], [1, 2])
+        v = self.run_cmd(self.commands.cmd_edit, id="3", after=[""], **edit)
+        self.assertEqual(v["after"], [])
+
     def test_a_removed_one_stops_holding_it(self):
         a = self.running("A")
         self.add("After A", after=a)
@@ -15588,6 +15900,66 @@ class StartAfter(unittest.TestCase):
         self.assertIn('t["state"] == "queued"', turn)
         self.assertIn("begin(s, t, argv, sp, q.get(\"parent\"))", turn)
         self.assertIn("def begin(s, t, argv, space, parent=None):", self.source("commands.py"))
+
+
+class CommandLineWords(unittest.TestCase):
+    """The real herdr-task on a throwaway Shepherdr (test/harness.py), its own argument parsing included: what an agent
+    types means what it says. A repeated --after keeps every one (#386); add --json gives the key commands take (#366);
+    status --done is a percent (feedback e36a360f8c); feedback --show, or --key alone, shows one problem in full and
+    never sends it again (fec2b4e882)."""
+
+    def setUp(self):
+        import harness
+        self.th = harness.Throwaway(name="cli")
+        self.addCleanup(self.th.close)
+        self.repo = self.th.repo("cliwords")
+        self.a = self.th.add_assistant("sp1", cwd=self.repo)
+
+    def ht(self, *args, terminal=None):
+        r = self.th.ht(*args, cwd=self.repo, terminal=terminal or self.a)
+        self.assertEqual(r["code"], 0, r["err"] + r["out"])
+        return json.loads(r["out"]) if "--json" in args else r["out"]
+
+    def test_a_repeated_after_keeps_every_one_and_add_gives_its_key(self):
+        first = self.ht("add", "First", "--space", "sp1", "--here", "--json")
+        second = self.ht("add", "Second", "--space", "sp1", "--here", "--json")
+        self.assertEqual((first["ref"], first["id"]), (f"{first['prefix']}-1", 1))  # #366: the key commands take
+        v = self.ht("add", "Waits", "--space", "sp1", "--here", "--after", "First", "--after", second["ref"], "--json")
+        self.assertEqual((v["after"], v["reason"]), ([1, 2], 'after "First", "Second"'))
+        v = self.ht("edit", v["ref"], "--after", "Second", "--json")
+        self.assertEqual(v["after"], [2])
+
+    def test_status_done_is_a_percent(self):
+        v = self.ht("add", "Work", "--space", "sp1", "--here", "--json")
+        self.ht("start", v["ref"])
+        w = self.th.tasks()[0]["agents"][-1]["address"]
+        for given, kept in (("40", 40), ("40%", 40), ("3/8", 37)):
+            self.ht("status", v["ref"], "Working", "--done", given, terminal=w)
+            self.assertEqual(self.th.tasks()[0]["progress"]["done"], kept, given)
+        r = self.th.ht("status", v["ref"], "Working", "--done", "five", cwd=self.repo, terminal=w)
+        self.assertEqual(r["code"], 2)
+        self.assertIn("isn't a percent", r["err"])
+        self.assertIn("percent from 0 to 100", self.th.ht("status", "--help", cwd=self.repo)["out"])
+
+    def test_feedback_key_alone_shows_the_row_and_sends_nothing(self):
+        details = "Goal: read one row. " + "x" * 400 + " End."
+        row = {"id": "abc1234567", "line": "A problem", "state": "told", "at": 1, "space": "sp1", "fix": "Show it",
+               "kind": "confusing", "reports": [{"at": 1, "line": "A problem", "details": details, "from": {"task": "Some task"}}]}
+        with open(os.path.join(self.th.store, ".feedback.json"), "w") as f:
+            json.dump({"problems": {"abc1234567": row}}, f)
+        v = self.ht("add", "Work", "--space", "sp1", "--here", "--json")
+        self.th.terminal("w1", labels={"herdr.task": v["key"]})
+        before = len(self.th.sends())
+        for args in (("--key", "abc1234567"), ("--show", "abc1234567")):
+            got = self.ht("feedback", *args, "--json", terminal="w1")
+            self.assertEqual((got["key"], got["reports"][0]["details"], got["fix"]), ("abc1234567", details, "Show it"))
+            self.assertNotIn("sent", got)
+            text = self.ht("feedback", *args, terminal="w1")
+            self.assertIn(" End.", text)
+            self.assertIn('Report from "Some task"', text)
+        self.assertEqual(len(self.th.sends()), before, "nothing sent to the Assistant again")
+        with open(os.path.join(self.th.store, ".feedback.json")) as f:
+            self.assertEqual(json.load(f)["problems"]["abc1234567"], row, "read only")
 
 
 class StartAfterReady(unittest.TestCase):

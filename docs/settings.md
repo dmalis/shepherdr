@@ -212,6 +212,13 @@ Each write leaves the file's checksum beside it (`settings.json.sum`): the setti
 copy that matches it, however many, and never takes a wiped or missing copy something else wrote, or a first round's
 missing keys, for your removals (`service/settings-safe.ts`; a test or throwaway service is refused the real file).
 To get an earlier file back, copy a `.N` over it.
+An older Shepherdr on a linked machine (one whose node record lacks `settingsGuard`) can't wipe it either
+(`service/settings-keeper.ts`): its write goes first to `settings.json.host-tmp`, where a folder (the fence) makes it
+fail; and when a change without a matching checksum drops an entry the last copy held, the service puts that entry back
+from the last copy, keeps the dropped-entry copy as `.1`, and says so on the warnings line. That line also names each
+linked machine to update. Until it is updated, settings flow to that machine but its changes stay there. A newer
+machine doesn't sync with a host that old. The sync names both machines once per round, before it reads, and a machine
+either side can't name goes as `@<id>` (`repos["@<id>:<folder>"]`), never dropped.
 `herdr-task` reads it each time, and turns Review, Merge and Proof into lines of each task's brief. When the app is
 served from another machine, its service keeps the file in step with that machine (`service/sync.ts`).
 

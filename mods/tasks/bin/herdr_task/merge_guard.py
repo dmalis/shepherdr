@@ -142,15 +142,19 @@ def checks_wait(err):
     return err in (RUNNING, WAITING) or str(err or "").startswith("Couldn't reach")
 
 
-def pr_merge(t, head, method="--squash", v=None, s=None, call=None):
+def pr_merge(t, head, method="--squash", v=None, s=None, call=None, accept=False):
     """The one `gh pr merge` of a task: at exactly head (--match-head-commit), never --delete-branch (#1045). v: the
     view its caller just read and decided on; None: read here, fresh (s: as a merge reads it, edits and cut-off runs
-    seen). call: the caller's gh (github.gh). -> (ok, err, held): held when the guard kept it from asking GitHub (err
-    says why)."""
+    seen). call: the caller's gh (github.gh). accept: the person's own Accept. -> (ok, err, held): held when the guard
+    kept it from asking GitHub (err says why)."""
     from .triage_fix import queue_hold
     held = queue_hold(t, head)
     if held:
         return False, held, True  # before any read: a paused Triage asks GitHub nothing
+    from .review_risk import merge_hold as risk_hold
+    held = risk_hold(t, head, accept)  # dmalis/shepherdr#266: on its own only at the commit its risk line was read for
+    if held:
+        return False, held, True
     if v is None:
         v = github.pr_view(t)
         if v and s is not None:

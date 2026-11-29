@@ -135,6 +135,22 @@ def remote_run(machine, argv, timeout=None):
     return r
 
 
+def percent(text):
+    """status --done: a percent of the whole task, "40" or "40%"; steps as a fraction ("3/8") become one. A count alone
+    can't be told from a percent, so its words say percent everywhere (the flag's help, the brief's status line)."""
+    s = str(text).strip().rstrip("%").strip()
+    try:
+        if "/" in s:
+            n, of = (int(x) for x in s.split("/"))
+            if of <= 0 or not 0 <= n <= of:
+                raise ValueError
+            return n * 100 // of
+        return int(s)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} isn't a percent: give how far through the whole task, 0 to 100 (40, or 3/8 "
+                                         "for 3 of 8 steps)")
+
+
 def person_flags(argv):
     """The person's own feedback calls (#94) in an argument list, as argparse reads them: an abbreviation of --person,
     --later or --undo counts (argparse takes "--lat" for --later); the line after "--" doesn't."""
@@ -221,13 +237,19 @@ def main():
             sys.stdout.write(r.stdout or "")
             sys.stderr.write(r.stderr or "")
             return r.returncode
-    if argv[:1] == ["_hold"] and len(argv) == 2:
-        # herdr-artifact's note to an agent on a question (#1213): kept, held_pass sends it once that's answered
+    if argv[:1] == ["_hold"] and (len(argv) == 2 or (len(argv) == 4 and argv[2] == "--mark" and argv[3])):
+        # herdr-artifact's note to an agent on a question (#1213): kept, held_pass sends it once that's answered. Its
+        # mark (dmalis/shepherdr#535): what the page that sent it asks after it by (_held-state)
         from .news import hold
         text = sys.stdin.read()
         if not text.strip():
             return 2
-        hold(argv[1], text, "send")
+        hold(argv[1], text, "send", mark=argv[3][:64] if len(argv) == 4 else None)
+        return 0
+    if argv[:1] == ["_held-state"]:
+        # where each held message with one of these marks is now: {mark: held | sent | lost} (held_marks.state)
+        from .held_marks import state
+        print(json.dumps(state([m[:64] for m in argv[1:65] if m])))
         return 0
     if argv[:1] == ["_on-menu"] and len(argv) == 2:
         # never-stalls 4a: whether terminal argv[1] shows its agent's own menu open now (agent_menu.py): exit 0 and its
@@ -350,7 +372,8 @@ def main():
     g = c.add_mutually_exclusive_group()
     g.add_argument("--here", action="store_true", help="work in the folder itself")
     g.add_argument("--worktree", action="store_true", help="work in a git worktree (default in repos)")
-    c.add_argument("--after", help="start only once these tasks are done: 3,5; another folder's by its id (WEB-2), another "
+    c.add_argument("--after", action="append", help="start only once these tasks are done: titles or keys, comma-separated or "
+                                   "one --after each (every one counts); another folder's by its key (WEB-2), another "
                                    "machine's with the machine first (vm-b:HAT-12). Only for a task that needs their result "
                                    "(or a release): with worktrees, tasks on the same files still run in parallel")
     c.add_argument("--space", help="the space it's for, whose settings it takes (default: yours)")
@@ -418,7 +441,9 @@ def main():
     c = cmd("status", cmd_status, "a task's agent says what it's doing now, at the start, each natural step and at least every 5 minutes: status 4 \"Fixing the two failing tests\" --done 40 --left 5m")
     c.add_argument("text", help=f"what it is doing, at most {ROW_MAX} characters to show uncut on a phone, a few plain words "
                                     f"(longer than {LINE_MAX} is cut at a word)")
-    c.add_argument("--done", type=int, help="how far through the whole task, 0-100 (%%)")
+    c.add_argument("--done", type=percent, metavar="PERCENT", help="how far through the whole task, as a percent from 0 to 100 "
+                                                                     "(40 or 40%%), never a count of steps: 3 of 8 steps done is --done 37 "
+                                                                     "(or --done 3/8)")
     c.add_argument("--left", help="your best guess of how long is left: 5m, 90s, 1h30m; on every status, the first too (a rough guess beats none)")
     c = cmd("alert", cmd_alert, "tell the person something that can't wait: a toast and a sound. A task's agent's, or one "
             "--task names (a hand-up: that task's wait is the person's now), reaches them; any other stays in the bell: "
@@ -452,6 +477,8 @@ def main():
     g.add_argument("--file", action="store_true", help="Assistant: write the draft, posting nothing (open issues like it named); with --rev N, post the draft the person said yes to, once")
     g.add_argument("--no", action="store_true", help="Assistant: the person said no; never offered again")
     g.add_argument("--list", action="store_true", help="what waits to be offered in this space")
+    g.add_argument("--show", metavar="KEY", help="one problem in full, read only: its line, fix and each report's details "
+                                                 "(an agent's --key with no other flag shows it too, never sends it again)")
     g.add_argument("--later", choices=["tomorrow", "week", "again"], help="the person's Not now, from the Feedback page (never an agent)")
     c.add_argument("--expect", choices=["later", "declined", "following"], help="with --undo: only if that is still the decision (the page's Undo, never an agent)")
     g.add_argument("--shape", action="store_true", help="Assistant, when free: keep --fix and --search on the problem (--key), then check GitHub")
@@ -513,7 +540,9 @@ def main():
     c.add_argument("--prompt-file")
     task_opts(c)
     notes_opts(c)
-    c.add_argument("--after", help="start only once these tasks are done: 3,5, WEB-2, vm-b:HAT-12 (\"\" clears)")
+    c.add_argument("--after", action="append", help="start only once these tasks are done, instead of what it waited for: "
+                                                    "titles or keys, comma-separated or one --after each, WEB-2, vm-b:HAT-12 "
+                                                    "(\"\" clears)")
     g = c.add_mutually_exclusive_group()
     g.add_argument("--here", action="store_true")
     g.add_argument("--worktree", action="store_true")
@@ -600,6 +629,12 @@ def main():
     c.add_argument("--json", action="store_true")
     c.add_argument("words", nargs=argparse.REMAINDER, help="the flags, after -- (e.g. -- --advisor opus), or as one quoted line")
     c.set_defaults(fn=cmd_flags)
+    # dmalis/shepherdr#536: the stall history news_pass keeps (stall_history.py), read only
+    c = sub.add_parser("stalls", help="which stalls happened (read only): counts by kind and by how they ended, the median "
+                                      "and longest time to resolve, and the five longest")
+    c.add_argument("--since", default="7d", help="how far back: 7d (default), 24h, 90m, 2w")
+    c.add_argument("--json", action="store_true")
+    c.set_defaults(fn=lambda a: __import__("herdr_task.stall_history", fromlist=["cmd_stalls"]).cmd_stalls(a))
     auto_cmd("rm", "remove it")
     auto_cmd("run-now", "add and start its task now")
     from .triage import add_parser as triage_parser

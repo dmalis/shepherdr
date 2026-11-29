@@ -143,6 +143,14 @@ class Flow(harness.Throwaway):
             "checks": "ready", "told-ready": "ready", "accept": "done"}
     # the status words the task row shows once the step is read
     SAYS = {"status": "Fixing the login", "busy-status": "Fixing the login", "kept": "Checking the fix"}
+    # a case's own (section, words) for a step that leads elsewhere than the path's (run: {step: ...}): read once shown,
+    # never at the 15 s cap, past Herdr's 20 s grace on a busy runner (agents.GRACE_MS: "back to its agent to fix"
+    # turns "Working again")
+    BACK = ("working", "back to its agent to fix")
+    READS = {"red-tick": {"checks": BACK}, "red-accept": {"checks": BACK}, "old-red-accept": {"checks": BACK},
+             "old-red-tick": {"checks": ("done", "")},
+             # #5: the final check's refusal rests its worker; the task reads Needs you once Herdr sees it quiet
+             "final-check": {"ready-refused": ("needs", "")}, "final-unsaid": {"ready-refused": ("needs", "")}}
 
     # A1 (#260, #352, #385): the repo a case's run sets up, other than the plain one (Flow.world); A3 (#327, finding
     # e84d70ba69): the checks GitHub shows (test/flow/gh's checks.json)
@@ -169,6 +177,7 @@ class Flow(harness.Throwaway):
         self.service = self.log = self.held = None
         self.assistant = "a1"
         self.sent, self.seen, self.heard = 0, set(), 0
+        self.resting = False  # agent_up(): the case rests its worker on purpose
 
     # ---- setting up ----------------------------------------------------------------------------------------------
 
@@ -261,7 +270,7 @@ class Flow(harness.Throwaway):
         r = subprocess.run(["git", "--git-dir", self.remote, "log", "--format=%s", "refs/heads/main"], capture_output=True, text=True)
         return r.stdout.split("\n")[:-1] if r.returncode == 0 else []
 
-    def start_service(self):
+    def start_service(self, tries=5):
         self.log = open(os.path.join(self.root, "service.log"), "w")
         self.service = subprocess.Popen(["bun", "service/main.ts"], cwd=self.tree, env=self.env(), stdout=self.log,
                                         stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
@@ -269,6 +278,12 @@ class Flow(harness.Throwaway):
         until = time.time() + 30
         while time.time() < until:
             if self.service.poll() is not None:
+                # its port was free when picked (harness.free_port) and taken before the service bound it: every run
+                # picks one at once, and a busy machine has other listeners. Again on a new one (feedback a807692cb2)
+                if "EADDRINUSE" in self.service_log() and tries > 1:
+                    self.log.close()
+                    self.port = harness.free_port()
+                    return self.start_service(tries - 1)
                 raise AssertionError(f"{self.name}'s service ended: {self.service_log()}")
             if os.path.exists(token) and self.look(quiet=True):
                 return
@@ -370,6 +385,20 @@ class Flow(harness.Throwaway):
                                    else "Nothing at or above major.\nVerdict: nothing to fix")
                 r = self.ht("reviewed", "1", *(["--report", "No findings"] if step == "review-done" else []),
                             cwd=worktree(), terminal=self.worker())
+            # dmalis/shepherdr#266, #5 (CASES "risk", "final-check"): its reviewer's risk line, and the final check's must-fix
+            elif step in ("review-risky", "review-final-found"):
+                self.review_answer("Nothing at or above major.\nRisky change: yes, it changes how people sign in\n"
+                                   "Verdict: nothing to fix" if step == "review-risky"
+                                   else "1. major: retry still says broken.\nRisky change: no\nVerdict: must fix")
+                r = self.ht("reviewed", "1", cwd=worktree(), terminal=self.worker())
+            # round 1's must-fix findings on #266/#5 (CASES "risk-undecided", "final-unsaid", "final-dispute")
+            elif step in ("review-undecided", "review-final-unsaid"):
+                self.review_answer("Nothing at or above major.\nRisky change: no idea whether this signs people out\n"
+                                   "Verdict: nothing to fix" if step == "review-undecided"
+                                   else "1. major: retry deletes the saved login.")
+                r = self.ht("reviewed", "1", cwd=worktree(), terminal=self.worker())
+            elif step == "review-dispute":
+                r = self.ht("reviewed", "1", "--report", "Retry never reaches that path", cwd=worktree(), terminal=self.worker())
             elif step == "ready-refused":
                 r = self.ht("ready", "1", "--summary", "The login page says fixed", cwd=worktree(), terminal=self.worker())
             elif step in ("ready", "ready-again"):
@@ -467,10 +496,23 @@ class Flow(harness.Throwaway):
                 t = self.task()
                 r["record"] = {"ask": t.get("ask"), "wait": t.get("wait")}
                 self.records[step] = json.loads(json.dumps(r["record"]))  # as kept, before normal()
+            # its worker at work from its start, at rest once its ready went through, and at work again on any message
+            # sent to it (a failing check, an answer), as a real agent is (worker_at: never the runner's clock); a ready
+            # refused, or one whose merge went back to it, leaves it at work on that, unless its words say to end its turn
+            # (#5's final check, out of rounds): then it rests, as a real agent does, and the task is the person's
+            sends = self.sends()
+            if step == "start":
+                self.worker_at("working")
+            elif step.startswith("ready") and r["code"] == 0 and "is ready" in r["out"]:
+                self.worker_at("idle")
+            elif step.startswith("ready") and r["code"] != 0 and "end your turn" in r["out"] + r["err"]:
+                self.worker_at("idle")
+            if step != "start" and not self.resting and any(x["to"] == self.worker() and "text" in x for x in sends):
+                self.worker_at("working")
             # a real core: the stand-in's own mark that it is what started (never an installed CLI)
             started = {"agent": self.started()} if REAL_CORE and step == "start" else {}
             touched = {"touched": self.touched()} if step in FAKE_ONLY else {}
-            out.append({"step": step, **r, "sends": self.sends(), **started, **touched, **self.github(), **self.settled(step),
+            out.append({"step": step, **r, "sends": sends, **started, **touched, **self.github(), **self.settled(step),
                         **({"remote": self.remote_log()} if self.world else {})})
         return out
 
@@ -524,16 +566,25 @@ class Flow(harness.Throwaway):
             os.replace(os.path.join(self.hcdir, "state.json.tmp"), os.path.join(self.hcdir, "state.json"))
 
     def agent_up(self):
-        """The fake core shows the worker's terminal running its agent, at rest (a real core's agent field)."""
+        """The fake core shows the worker's terminal running its agent, at rest (a real core's agent field): the case's
+        own rest, kept until its end (run() never sets it to work again)."""
+        self.resting = True
+        self.worker_at("idle")
+
+    def worker_at(self, status):
+        """The fake core shows the worker's terminal running its agent with this status (a real core's agent field and
+        status): "working" from its start, at work on its brief; "idle" once it rests (it said ready, or agent_up()). Never
+        the clock: a terminal with no agent reads as starting for its first 90 s only (agents.STARTING_MS), then resting,
+        and its session tracker (`herdr-task _track`) marks it ended after 60 s (a round's logs_found). The path's runs
+        all go at once, so a busy runner crossed those at a different step in each run (main's red after A3, 160 s)."""
         if REAL_CORE:
             return
-        import fcntl
         state = os.path.join(self.hcdir, "state.json")
         with open(state + ".lock", "a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             with open(state) as f:
                 d = json.load(f)
-            d["terminals"][self.worker()]["agent"] = "claude"
+            d["terminals"][self.worker()].update(agent="claude", status={"state": status})
             with open(state + ".tmp", "w") as f:
                 json.dump(d, f, indent=1, sort_keys=True)
             os.replace(state + ".tmp", state)
@@ -782,7 +833,8 @@ class Flow(harness.Throwaway):
         while time.time() < until:
             snap = self.fresh()
             rows = [t for t in snap.get("tasks") or [] if t.get("name") == TITLE]
-            if rows and rows[0].get("state") == self.WANT.get(step, rows[0].get("state")) and self.SAYS.get(step, "") in json.dumps(rows[0]):
+            want, says = (self.READS.get(self.name) or {}).get(step) or (self.WANT.get(step), self.SAYS.get(step, ""))
+            if rows and rows[0].get("state") == (want or rows[0].get("state")) and says in json.dumps(rows[0]):
                 break
             time.sleep(0.3)
         return project(snap or {})
@@ -935,6 +987,22 @@ CASES = {
     # that commit, and the fix (a new head) gets its own round before ready takes it
     "records": (("add", "start", "round", "review-start", "review-blocked", "review-done", "ready-refused", "review-fix",
                  "review-fixed", "ready"), {"review_records": True, "review_rounds": 2}),
+    # dmalis/shepherdr#266: its reviewer marks the change risky: with Merge on its own, ready opens the pull request
+    # and the task waits for the person's Accept instead of merging (before: merged at ready)
+    "risk": (("add", "start", "round", "review-start", "review-risky", "ready"),
+             {"review_records": True, "review_rounds": 1, "merge": "auto"}),
+    # dmalis/shepherdr#5: Final check on, its one round used on a must-fix: the fix gets one more round, which finds a
+    # must-fix too, so ready refuses and the task waits for the person (before: ready took the fix unreviewed)
+    "final-check": (("add", "start", "round", "review-start", "review-done", "review-fix", "review-final-found",
+                     "ready-refused"), {"review_records": True, "review_rounds": 1, "final_check": True}),
+    # round 1's findings: "Risky change: no idea…" read as a no merged on its own; a final check with no verdict line
+    # passed ready; a dispute once the rounds were used spent the final check on the same must-fix commit
+    "risk-undecided": (("add", "start", "round", "review-start", "review-undecided", "ready"),
+                       {"review_records": True, "review_rounds": 1, "merge": "auto"}),
+    "final-unsaid": (("add", "start", "round", "review-start", "review-done", "review-fix", "review-final-unsaid",
+                      "ready-refused"), {"review_records": True, "review_rounds": 1, "final_check": True}),
+    "final-dispute": (("add", "start", "round", "review-start", "review-done", "review-dispute"),
+                      {"review_records": True, "review_rounds": 1, "final_check": True}),
 }
 # feedback b0a66147cb: Accept's merge sets off a schedule whose check is down. Before, the merge was dropped; now it is
 # kept, checked again, and a run names it once the check works (dropping() puts the old code back to compare)
@@ -1005,6 +1073,7 @@ class FlowCheck(unittest.TestCase):
             with open(os.path.join(main, "mods", "tasks", "bin", "herdr_task", "wait_record.py")) as f:
                 cls.before_4b = "def statement(" not in f.read()
             runs += [("statement", ROOT)] + ([("old-statement", main)] if cls.before_4b else [])
+            runs += [(n, ROOT) for n in ("risk", "final-check", "risk-undecided", "final-unsaid", "final-dispute")]   # #266, #5
             # feedback b0a66147cb: this tree, and this tree with the merge dropped again (main has the fix once merged)
             runs += [("kept-merge", ROOT), ("dropped-merge", dropping(os.path.join(cls.dir, "dropped")))]
             # A1's cases on this tree, and each failure on main while main is from before it (once merged, main is this)
@@ -1020,11 +1089,14 @@ class FlowCheck(unittest.TestCase):
             cls.before_533 = not os.path.exists(os.path.join(main, "mods", "tasks", "bin", "herdr_task", "heads_up.py"))
             runs += [("moved", ROOT)] + ([("old-moved", main)] if cls.before_533 else [])
 
-        both = [threading.Thread(target=one, args=x) for x in runs]
-        for t in both:
-            t.start()
-        for t in both:
-            t.join()
+        # the compared pair first, on their own: their steps read real time (core's STARTING_MS, 90 s from the start),
+        # and every other case beside them on a 2-core runner pushed "menu-answered" past it ("Waits for your reply")
+        for batch in (runs[:2], runs[2:]):
+            both = [threading.Thread(target=one, args=x) for x in batch]
+            for t in both:
+                t.start()
+            for t in both:
+                t.join()
         for name, e in errors.items():
             raise AssertionError(f"the {name} run failed: {e}\n{cls.logs.get(name, '')}") from e
 
@@ -1151,6 +1223,15 @@ class FlowCheck(unittest.TestCase):
         for name in Flow.STEPS:
             if name != "menu":  # its alert: test_a_reviewer_on_its_own_menu
                 self.assertEqual(self.step(name)["alerts"]["agents"], [], name)
+
+    @unittest.skipIf(REAL_CORE, "the stand-in worker is the fake core's")
+    def test_no_round_finds_a_lost_log(self):
+        """No agent ends on the way, so no round reports a lost log (tick's lost_logs_pass: logs_found). Its session
+        tracker (herdr-task _track) ends a worker whose terminal shows no agent for 60 s, on the wall clock: the stand-in
+        worker had none, and the line printed one round apart on main and the branch on a busy runner (worker_at)."""
+        for run in ("branch", "main"):  # the compared path, Done only at its last step
+            for e in self.runs[run]:
+                self.assertNotIn("logs_found", e["out"], f"{run} {e['step']}")
 
     @unittest.skipIf(REAL_CORE, "the break runs on the fakes only")
     def test_a_worker_without_its_assistant_fails_it(self):
@@ -1362,6 +1443,60 @@ class FlowCheck(unittest.TestCase):
         ready = run("ready")
         self.assertEqual((ready["code"], ready["err"]), (0, ""), ready["out"])
         self.assertIn("is ready: pull request #1", ready["out"])
+
+    @unittest.skipIf(REAL_CORE, "the slice cases run on the fakes only")
+    def test_a_risky_change_waits_for_the_person(self):
+        """dmalis/shepherdr#266: its reviewer's "Risky change: yes" holds Merge on its own: ready opens the pull request,
+        nothing merges, and the card says why."""
+        done = self.ran("risk", "review-risky")
+        self.assertIn("Risky change: yes (it changes how people sign in): an automatic merge waits for the person.", done["out"])
+        ready = self.ran("risk", "ready")
+        self.assertIn("is ready: pull request #1", ready["out"])
+        self.assertIn("its reviewer marked it a risky change: it changes how people sign in.", ready["out"])
+        self.assertIn("It won't merge on its own", ready["out"])
+        self.assertEqual([p.get("state") for p in ready["github"]], ["OPEN"], "opened, never merged")
+
+    @unittest.skipIf(REAL_CORE, "the slice cases run on the fakes only")
+    def test_a_final_check_must_fix_waits_for_the_person(self):
+        """dmalis/shepherdr#5: all rounds used on a must-fix, the fix gets one final round; its must-fix sends the task
+        to Needs you, and ready refuses it."""
+        fix = self.ran("final-check", "review-fix")
+        self.assertIn("(the final check: one more round after all 1, of your last fix, not recorded yet)", fix["out"])
+        [rv] = fix["sends"]
+        self.assertIn("the final check", rv["argv"][-1])
+        found = self.ran("final-check", "review-final-found")
+        self.assertIn("the final check (one more round after all 1) recorded", found["out"])
+        self.assertIn("The final check found what must be fixed", found["out"])
+        refused = self.at("final-check", "ready-refused")
+        self.assertNotEqual(refused["code"], 0, refused["out"])
+        self.assertIn("The final check found what must be fixed on <sha>", refused["out"] + refused["err"])
+        self.assertEqual(refused["github"], [], "no pull request for that commit")
+        self.assertEqual(self.state("final-check", "ready-refused"), "needs", "Needs you")
+
+    @unittest.skipIf(REAL_CORE, "the slice cases run on the fakes only")
+    def test_an_undecided_risk_line_waits_for_the_person(self):
+        """Round 1's finding 2: "Risky change: no idea whether…" was read as a no, and Merge on its own merged it."""
+        ready = self.ran("risk-undecided", "ready")
+        self.assertIn("its reviewer gave no risk line", ready["out"])
+        self.assertEqual([p.get("state") for p in ready["github"]], ["OPEN"], "opened, never merged")
+
+    @unittest.skipIf(REAL_CORE, "the slice cases run on the fakes only")
+    def test_a_final_check_with_no_verdict_waits_for_the_person(self):
+        """Round 1's finding 7: a final check whose answer had no verdict line passed ready."""
+        said = self.ran("final-unsaid", "review-final-unsaid")
+        self.assertIn("The final check ended with no verdict line", said["out"])
+        refused = self.at("final-unsaid", "ready-refused")
+        self.assertNotEqual(refused["code"], 0, refused["out"])
+        self.assertEqual(refused["github"], [], "no pull request")
+        self.assertEqual(self.state("final-unsaid", "ready-refused"), "needs", "Needs you")
+
+    @unittest.skipIf(REAL_CORE, "the slice cases run on the fakes only")
+    def test_a_dispute_after_all_rounds_is_the_persons(self):
+        """Round 1's finding 5: once the rounds were used, a dispute (--report) on the same must-fix commit started the
+        final check on it."""
+        d = self.ran("final-dispute", "review-dispute")
+        self.assertEqual(d["sends"], [], "no reviewer started")
+        self.assertIn("ask the person with your question tool", d["out"])
 
     def worker_of(self, run):
         return next(x["to"] for e in self.runs[run] if e["step"] == "start" for x in e["sends"] if "argv" in x)
@@ -1593,6 +1728,41 @@ class TheComparison(unittest.TestCase):
         # the most loaded, fullest machine still has room
         full = {"cores": 4, "load": 400.0, "cpu": 10000, "memory": 100, "disk": 100, "disks": []}
         self.assertIsNone(machine.hold_reason(full, given))
+
+
+class AfterTheMerge(unittest.TestCase):
+    """The install after Accept's merge (fork/bin/sync issues, the "Install each merge" run): each failure B2 fixed,
+    as a case. The flow's path ends at the merge, so these replay its next step on fork/tests/test_issues.py's scratch
+    repo and fake gh: the merged pull request names no issue."""
+
+    def scenario(self):
+        sys.path.insert(0, os.path.join(ROOT, "fork", "tests"))
+        import test_issues
+        world = test_issues.Owners("test_owner_of")
+        world.setUp()
+        self.addCleanup(world.doCleanups)
+        return world
+
+    def test_a_fix_to_a_patchs_own_files_finds_its_issue(self):
+        """#403: a fix to start_after.py (a carried patch's file) was listed as unlinked and an issue opened by hand."""
+        gh, out = self.scenario().run_prs(61)
+        self.assertEqual((out["inferred"], out["unlinked"]), ([{"pr": 61, "issues": [12, 17]}], []))
+        self.assertTrue(gh.prs[61]["body"].endswith("Part of #12\nPart of #17\n"))
+
+    def test_a_skills_only_merge_ships_nothing(self):
+        """#375: a .claude/skills change was counted as Shepherdr code and would get a patch issue."""
+        _, out = self.scenario().run_prs(64)
+        self.assertEqual(out["unlinked"], [])
+
+    def test_red_ci_names_the_merge_never_a_count_of_installs(self):
+        """Feedback 0a72ec49c3: "CI on main failed after 18 installs of 3.2.22, 3.2.25" read like 18 failed installs."""
+        sys.path.insert(0, os.path.join(ROOT, "fork"))
+        from sync import merged
+        g = {"state": "red", "by": "b" * 40, "title": "A3: one merge guard", "pr": 537, "merged": 1795955600}
+        said = merged.red_words((("check", "b" * 40),), [("1" * 40, {"names": {"check": g}, "version": "3.2.22"})] * 18,
+                                None)
+        self.assertTrue(said.startswith("Main has been red since “A3: one merge guard” (#537) merged at "), said)
+        self.assertNotIn("installs of", said)
 
 
 if __name__ == "__main__":

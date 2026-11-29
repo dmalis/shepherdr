@@ -555,7 +555,38 @@ def list_all(args):
                                      f"{r.get('line') or ''}" for r in rows) or "Nothing kept.")
 
 
+# Every flag that does something to a problem: an agent's --key with none of them only shows it (show_one), never
+# sends it again.
+ACTIONS = ("file", "no", "list", "later", "shape", "check", "follow", "undo", "approve", "reconcile", "track", "works",
+           "broken", "installed", "rev")
+
+
+def show_one(args, key):
+    """--show KEY, or --key alone: one problem in full, read only (finding fec2b4e882: --list cuts, and --key alone sent
+    it to the Assistant again). Its line, kind, fix, state, and each report's details as kept."""
+    from .output import say
+    ps = problems_read()
+    p = ps.get(key) if isinstance(ps.get(key), dict) else None
+    if not p:
+        raise Fail(f"No problem {key} kept here: herdr-task feedback --list --all shows each one's key.")
+    row = {**p, "id": p.get("id") or key, "key": key}
+    reports = [r for r in row.get("reports") or [] if isinstance(r, dict)]
+    text = [f"{key}  {row.get('state') or 'found'}  {row.get('line') or ''}"]
+    for label, k in (("Kind", "kind"), ("Fix", "fix"), ("Issue", "url")):
+        if row.get(k):
+            text.append(f"{label}: {row[k]}")
+    if row.get("details") and not any(r.get("details") == row["details"] for r in reports):
+        text.append(f"Details: {row['details']}")
+    for r in reports:
+        who = (r.get("from") or {}).get("task") if isinstance(r.get("from"), dict) else None
+        by = f' from "{who}"' if who else ""
+        text.append(f"Report{by}: {r.get('line') or ''}" + (f"\n  {r['details']}" if r.get("details") else ""))
+    return say(args, row, "\n".join(text))
+
+
 def cmd_feedback(args):
+    if getattr(args, "show", None):
+        return show_one(args, args.show)
     own_core_check()
     from .launch import caller_space, is_coordinator
     from .output import say
@@ -578,6 +609,9 @@ def cmd_feedback(args):
     addr, k = me()
     labels = k.get("labels") or {}
     assistant = bool(k) and is_coordinator(k)
+    if args.key and not assistant and not any(getattr(args, a, None) for a in ACTIONS):
+        # an agent's --key alone shows the problem, never sends it again (fec2b4e882); an Assistant's asks whether to offer it
+        return show_one(args, args.key)
     from .feedback_check import shape_or_check
     shaped = shape_or_check(args, assistant)  # --shape, --check, the person's --follow (#94, slice 3)
     if shaped is not None:

@@ -6,6 +6,7 @@
 import type { Automation, Catalog, CatalogAgent, Config, LevelConfig, Place, Snapshot, Task, AgentPick } from "../web/shared/types.ts";
 import { HOME } from "./paths.ts";
 import { moreWarnings } from "../web/shared/machine-facts.ts";
+import { settingsWarnings } from "./settings-keeper.ts";
 import { everythingOf, sameFolder } from "../core/spaces.js";
 import { readSettings, repoLayer, REPO_SECTIONS, writeSettings } from "./settings.ts";
 import { repoKey, repoOf } from "../core/host.js";
@@ -93,6 +94,7 @@ function levelOf(layer: any, base: LevelConfig): { lv: LevelConfig; own: string[
   if (has("merge")) own.push("merge");
   if (has("proof")) own.push("proof");
   if (has("must_fix")) own.push("must_fix");
+  if (has("final_check")) own.push("final_check");  // fork #5
   // fork Needs you 6b: Ask me after (tasks.ask_after, minutes; 0: right away)
   if (has("ask_after")) own.push("ask_after");
   // fork Needs you 3/6: Space alerts, kept as "alerts": "muted" | "on" in a space's own settings
@@ -108,6 +110,8 @@ function levelOf(layer: any, base: LevelConfig): { lv: LevelConfig; own: string[
       // fork #11: Review rounds and Must fix
       rounds: has("review_rounds") ? Number(t.review_rounds) || 0 : base.rounds,
       mustFix: has("must_fix") && MUST_FIX.some(([v]: any) => v === t.must_fix) ? t.must_fix : base.mustFix,
+      // fork #5: Final check, only true when the file says so (herdr-task reads it the same way)
+      finalCheck: has("final_check") ? t.final_check === true : base.finalCheck ?? false,
       alerts: alerts ?? base.alerts ?? "On",
       askAfter: has("ask_after") ? askAfterOf(t.ask_after) : base.askAfter ?? ASK_AFTER_DEFAULT,
     },
@@ -224,7 +228,7 @@ export function setConfig(place: string, key: string, value: unknown, scope?: { 
   }
   const all = place === "all";
   const repoPlace = place.startsWith("repo:") ? place.slice(5) : null;
-  const forTasks = /^agents\.(Tasks|Reviews)$/.test(key) || ["review", "merge", "proof", "review_rounds", "must_fix", "ask_after"].includes(key);
+  const forTasks = /^agents\.(Tasks|Reviews)$/.test(key) || ["review", "merge", "proof", "review_rounds", "must_fix", "final_check", "ask_after"].includes(key);
   const repo = repoPlace ?? (forTasks && !all ? scope?.repo ?? null : null);
   if (repo !== null && !/^(\/|[\w.-]+:\/)/.test(repo)) throw new Error("That repo isn't here any more.");
   if (repoPlace && !forTasks) throw new Error("That is set per space.");
@@ -259,6 +263,7 @@ export function setConfig(place: string, key: string, value: unknown, scope?: { 
     if (value !== null && !(String(value) in MERGE_BACK)) throw new Error("Not one of its choices.");
     task("merge", value === null ? null : MERGE_BACK[value as LevelConfig["merge"]]);
   } else if (key === "proof") task("proof", value === null ? null : !!value);
+  else if (key === "final_check") task("final_check", value === null ? null : !!value);  // fork #5
   else if (key === "review_rounds" || key === "must_fix") {
     // fork #11: one of the row's own choices (core/settings.js ROUNDS, MUST_FIX), as the settings file keeps it
     if (value !== null && !(key === "must_fix" ? MUST_FIX : ROUNDS).some(([v]: any) => v === value)) throw new Error("Not one of its choices.");
@@ -335,6 +340,7 @@ export function warningsOf(snap: Snapshot, plans: Config["plans"]): NonNullable<
     if (hot) out.push({ id: `m:${m.machine}:${hot.name.toLowerCase()}`, kind: "machine", text: `${m.name}: ${/disk/i.test(hot.name) ? "disk" : "memory"} nearly full` });
   }
   out.push(...moreWarnings(snap.machines)); // dmalis/shepherdr#107: a restart waiting, an older version
+  out.push(...settingsWarnings()); // dmalis/shepherdr#539: a machine too old to keep settings in step with
   return out;
 }
 

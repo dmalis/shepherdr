@@ -70,6 +70,22 @@ their own, and an independent Codex read ("Cut it down"), the person decided wha
      - 4a: an agent on its own menu is red (#498).
      - 4b: no false red: a worker's words that ask nothing are never the person's by their deadline (needs-you.md,
        "When a wait is the person's"). Its pull request ranks the next cases.
+   - **Measured by the stall history** from now on (#536), not by one-off scripts over the news log, wait records
+     and alert ledger. The same news pass that keeps the stall view keeps every stall `stall_of()` found as one
+     episode (`herdr_task/stall_history.py`):
+     - **An episode:** its task, its kind (quiet or late), first and last seen, and how it ended (answered, worked
+       again, went quiet, waiting, ready, done, archived, unseen, or still open).
+     - **Bounded:** 30 days, at most 2000 ended episodes, under 1 MB. It is written atomically, and never holds up
+       the news.
+     - **Holes in the record** (the scheduler down, a list unread) never inflate it: the same mark after one is the
+       same stall; anything else ends it as unseen at its last sighting.
+     - **Switched off** with the `stalls` plugin, like the view.
+     - **Each red case's PR** reads `herdr-task stalls --since 7d` from the serving machine before and after: counts
+       by kind, how they ended, the median and longest time to resolve, the five longest. It ranks the next case by
+       those numbers, and records them in its PR.
+     - **Not seeded from the past:** the news log keeps only the last 300 sent batches (about a day and a half) and
+       only the stalls that were told, with no mark or end. The alert ledger never holds a stall (stalls are quiet).
+       A seed would mix guessed episodes into measured ones, so the history starts empty.
 
 **Out for now:** the parts that act (retries, start recovery, the sync's re-merge, push replay), and the shadow
 records they would act on. Each comes later with its own spec and Codex rounds, once real data from step 3 says it's

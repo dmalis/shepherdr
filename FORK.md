@@ -131,7 +131,8 @@ request.
 
 ## Private context and reading order
 
-- The planning notes are in `.private/` in this space's folder, git-ignored and never committed. Read
-  `.private/CONTEXT.md` before your first piece of work.
+- The planning notes are in `.private/` in this space's folder, git-ignored and never committed. The space's
+  Assistant reads `.private/CONTEXT.md` before its first piece of work, and puts what a task needs from it in that
+  task's brief. A task agent works from its brief: `.private/` is outside its worktree, and it never needs to read it.
 - Learning Shepherdr: README.md; templates/assistant.md, worker.md and reviewer.md; docs/develop.md (its Rules),
   settings.md, plugins.md, upgrading.md and agents-and-terms.md; AGENTS.md, for testing without the live install.

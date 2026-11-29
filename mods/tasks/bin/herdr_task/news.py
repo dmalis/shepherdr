@@ -23,6 +23,7 @@ from .output import line, minutes, view
 from .answered import prompt_answered
 from . import urgent
 from . import wait_record
+from . import stall_history
 
 
 # ---- news -----------------------------------------------------------------------------------
@@ -180,6 +181,7 @@ def news_pass(report, folder=None):
     unknown = set()
     marks = {}  # dmalis/shepherdr#119: key -> urgent now, for every list this pass reads
     stalled, read = {}, set()  # dmalis/shepherdr#488: the stalls found, and the lists read, kept for the app (stalls.py)
+    looked = {}  # dmalis/shepherdr#536: what this pass read of each task, for how a stall of it ended (stall_history.py)
     for path in store_files(folder):
         d = read_list(path)
         if not d or not os.path.isdir(d.get("folder") or ""):
@@ -286,6 +288,7 @@ def news_pass(report, folder=None):
                 current[key] = cur
                 if stall:
                     stalled[key] = stall
+                looked[key] = stall_history.seen(t, v)
                 marks[key] = urgent.urgent_now(t)
                 prev = mine.get(str(t["id"]))
                 mine[str(t["id"])] = {"status": cur["status"], "stall": cur["stall"] or (prev or {}).get("stall"),
@@ -378,8 +381,9 @@ def news_pass(report, folder=None):
             except Exception:  # never stops the news
                 pass
             # Read before the news: a <no-reply> to it leaves it read (news_read()).
-            read = (k.get("labels") or {}).get(READ) if k else None
-            if k and str(read) == str(k.get("turn")) and to not in quiet:
+            # (its own name: `read` is the lists this pass read, which keep() and record() take below)
+            turn_read = (k.get("labels") or {}).get(READ) if k else None
+            if k and str(turn_read) == str(k.get("turn")) and to not in quiet:
                 quiet[to] = {"turn": k.get("turn"), "at": now()}
     # Settings changed for a space: its running Assistant told once, in one message (assistant_settings.py).
     try:
@@ -406,6 +410,12 @@ def news_pass(report, folder=None):
         keep(stalled, read, unknown)
     except Exception as e:  # never stops the news
         report["stalls_error"] = str(e)
+    # dmalis/shepherdr#536: the same stalls as episodes, for `herdr-task stalls` (stall_history.py). After the view: a
+    # failure here never stops the news or the view
+    try:
+        stall_history.record(stalled, read, unknown, looked)
+    except Exception as e:  # never stops the news
+        report["stall_history_error"] = str(e)
 
 
 READ = "herdr.chat.read"  # the Assistant's turn last read (mods/chat/unread.js)
@@ -731,15 +741,16 @@ def held_messages():
         os.replace(tmp, HELD)
 
 
-def hold(address, text, how="send", task=None, keep_ms=None):
+def hold(address, text, how="send", task=None, keep_ms=None, mark=None):
     """Keeps a message for an agent the person is writing to, or one waiting on a question (a Mark up note, #1213);
     held_pass sends it once they've stopped, or it's answered. how: "send" (a plain hc send, as an agent's message)
     or "news" (news_send). task: the task whose agent it is for (its key), when that agent has stopped: kept for the
     agent that restarts the task (take_kept), however long that takes (TASK_KEEP_MS). keep_ms: kept this long instead
-    of NEWS_KEEP_MS (restart.sh's handoff to an agent on its own menu, which waits on the person: `_hold <t> --long`)."""
+    of NEWS_KEEP_MS (restart.sh's handoff to an agent on its own menu, which waits on the person: `_hold <t> --long`).
+    mark: what the page that sent it asks after it by (held_marks, dmalis/shepherdr#535)."""
     with held_messages() as held:
         held.setdefault(address, []).append({"text": text, "how": how, "at": now(), **({"task": task} if task else {}),
-                                             **({"keep": keep_ms} if keep_ms else {})})
+                                             **({"keep": keep_ms} if keep_ms else {}), **({"mark": mark} if mark else {})})
 
 
 def held_keep_ms(x):
@@ -778,9 +789,10 @@ def not_typed(address, text, how, k):
     return None
 
 
-def take_kept(key, addresses=()):
+def take_kept(key, addresses=(), taken=None):
     """The messages kept for task `key`'s stopped agent (or held for one of its old terminals, `addresses`), taken out
-    for its new agent's first message: one text, or None."""
+    for its new agent's first message: one text, or None. taken: a list the taken entries are added to, as
+    (address, entry), for put_back if that agent doesn't start (dmalis/shepherdr#535)."""
     out = []
     with held_messages() as held:
         for addr, items in list(held.items()):
@@ -788,13 +800,30 @@ def take_kept(key, addresses=()):
             if not mine:
                 continue
             out += mine
+            if taken is not None:
+                taken += [(addr, x) for x in mine]
             items[:] = [x for x in items if x not in mine]
             if not items:
                 held.pop(addr)
+        # before the held list is saved without them: a page asking after one sees it held until its agent started
+        from .held_marks import going
+        going(out)
     if not out:
         return None
     out.sort(key=lambda x: x.get("at") or 0)
     return KEPT_INTRO + "\n\n" + "\n\n".join(x["text"] for x in out)
+
+
+def put_back(key, taken):
+    """take_kept's entries `taken` ((address, entry)) back in the held list as they were (their marks and times), each
+    kept for task `key`'s next agent, when the agent they were taken for didn't start (dmalis/shepherdr#535)."""
+    if not taken:
+        return
+    with held_messages() as held:
+        for addr, x in taken:
+            held.setdefault(addr, []).append({**x, "task": x.get("task") or key})
+    from .held_marks import not_going
+    not_going([x for _, x in taken])
 
 
 def send_or_hold(address, text, how="send"):
@@ -855,6 +884,8 @@ def held_pass(report, only=None):
                 text = "\n\n".join(x["text"] for x in batch)
                 ok = news_send(addr, text, check=False) if how == "news" else plain_send(addr, text)
                 if ok:
+                    from .held_marks import delivered
+                    delivered(batch)
                     items[:] = [x for x in items if x not in batch]
                     report.setdefault("held", []).append({"to": addr, "messages": len(batch)})
             if not items:
@@ -864,8 +895,10 @@ def held_pass(report, only=None):
     for k, items in restart:
         new = restart_assistant(k, "\n\n".join(x["text"] for x in items))
         if new:
+            from .held_marks import delivered
+            delivered(items)
             with held_messages() as held:
-                left = [x for x in held.get(k["address"], []) if x not in items]
+                left =[x for x in held.get(k["address"], []) if x not in items]
                 if left:
                     held[k["address"]] = left
                 else:

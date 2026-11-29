@@ -1,0 +1,3 @@
+{
+  "start.sends.0.argv.31": "Task temp folder readable (#528): a Claude worker's --settings also allows Read and Edit of its own task temp folder (launch.tmp_rules), so reading its proof page or screenshots there never stops on Claude Code's \"Read outside the working directories\" prompt"
+}

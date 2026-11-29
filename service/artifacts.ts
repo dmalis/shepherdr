@@ -236,12 +236,13 @@ export class Artifacts {
   }
 
   /** herdr-artifact where the artifact is kept; its --json answer, or an Error in plain words. */
-  async tool(args: string[], machine: string | null = null): Promise<Record<string, unknown>> {
+  async tool(args: string[], machine: string | null = null, o: { quiet?: boolean } = {}): Promise<Record<string, unknown>> {
     if (machine && !MACHINE.test(machine)) throw new Error("Not a machine.");
     const r = await run([...(machine ? ["--on", machine] : []), ...args]);
     const said = plainError(r.out);
     if (r.code !== 0 || said) throw new Error(said || r.err.trim().split("\n").pop() || "It didn't go through.");
-    void (machine ? this.readThere() : this.read());
+    // quiet: it only asked, so the list isn't read again (a page asking after its held answers)
+    if (!o.quiet) void (machine ? this.readThere() : this.read());
     try { const o = JSON.parse(r.out.trim().split("\n").pop() ?? "{}"); return o && typeof o === "object" ? o : {}; } catch { return {}; }
   }
 
@@ -319,11 +320,35 @@ export async function artifactRoute(req: Request, url: URL): Promise<Response | 
  *   artifact-delete { artifact }, artifact-rename { artifact, name }, artifact-pin { artifact, on },
  *   artifact-restore { artifact, v }, artifact-keep { artifact }, artifact-note { artifact, v, note, spot?: { x, y } },
  *   artifact-say { artifact, v, text }   (each may carry place, and machine when the app knows it).
- * { ok: true } (a note or an answer: with `to`, and `held` + `said` when it waits for the agent's question),
- * { ok: false, error }, or null when it isn't one of these.
+ * { ok: true } (a note or an answer: with `to`, and `held` + `said` when it waits for the agent's question, with the
+ * `mark` the page asks after it by), { ok: false, error }, or null when it isn't one of these.
+ *   artifact-held { artifact, marks }: where those held ones are now, { ok: true, marks: { mark: held | sent | lost } }
+ *   (dmalis/shepherdr#535).
  */
 export async function artifactAction(body: any): Promise<object | null> {
   const type = typeof body?.type === "string" ? body.type : "";
+  if (type === "artifact-held") return heldNow(body);
+  // dmalis/shepherdr#535: a page's answer or note is told once per send id (its cid): a Retry after its answer was lost
+  // on the way gets the first send's result, as the chat's send does (service/actions.ts), unless that one failed
+  const cid = (type === "artifact-say" || type === "artifact-note") && typeof body.cid === "string" && CID.test(body.cid) ? body.cid : "";
+  if (!cid) return act(body, type);
+  for (const [k, s] of told) if (Date.now() - s.at > TOLD_KEEP_MS) told.delete(k);
+  const was = told.get(cid);
+  if (was) {
+    const r = await was.r;
+    if ((r as { ok?: boolean }).ok !== false) return r;
+  }
+  const r = act(body, type);
+  told.set(cid, { at: Date.now(), r });
+  return r;
+}
+
+const CID = /^[\w.-]{1,80}$/;
+/** each page send's result by its id (artifactAction), kept this long */
+const TOLD_KEEP_MS = 30 * 60_000;
+const told = new Map<string, { at: number; r: Promise<object | null> }>();
+
+async function act(body: any, type: string): Promise<object | null> {
   if (!["artifact-delete", "artifact-rename", "artifact-pin", "artifact-restore", "artifact-keep", "artifact-note", "artifact-say"].includes(type)) return null;
   try {
     const id = body.artifact;
@@ -352,8 +377,30 @@ export async function artifactAction(body: any): Promise<object | null> {
       args = ["note", "--json", `--text=${words(body.note, "Write the note first.", 4000)}`, "--version", version(), ...(pin ? [`--spot=${f(s.x)},${f(s.y)}`] : []), "--", id];
     } else args = ["say", "--json", `--text=${words(body.text, "Nothing to send.", 4000)}`, "--version", version(), "--", id];
     const out = await arts.tool(args, machine);
-    const told = type === "artifact-note" || type === "artifact-say";
-    return { ok: true, ...(told && typeof out.to === "string" ? { to: out.to } : {}), ...(told && out.held ? { held: true, said: String(out.said ?? "") } : {}) };
+    const tells = type === "artifact-note" || type === "artifact-say";
+    const mark = typeof out.mark === "string" && MARK.test(out.mark) ? { mark: out.mark } : {};
+    // held: the machine it waits on too, where the page asks after it (artifact-held), even once that machine's list is gone
+    return { ok: true, ...(tells && typeof out.to === "string" ? { to: out.to } : {}), ...(tells && out.held ? { held: true, said: String(out.said ?? ""), ...mark, ...(machine ? { machine } : {}) } : {}) };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+const MARK = /^[0-9a-f]{8,64}$/;
+
+/** artifact-held: where the person's held answers and notes on an artifact are now, asked where it is kept (its
+ *  machine's herdr-artifact held). Only asks: the artifacts list isn't read again for it. */
+async function heldNow(body: any): Promise<object> {
+  try {
+    const id = body.artifact;
+    if (typeof id !== "string" || !ID.test(id)) throw new Error("Not an artifact.");
+    const marks: string[] = (Array.isArray(body.marks) ? body.marks : []).filter((m: unknown): m is string => typeof m === "string" && MARK.test(m)).slice(0, 64);
+    if (!marks.length) return { ok: true, marks: {} };
+    const arts = current ?? new Artifacts();
+    const machine: string | null = typeof body.machine === "string" && body.machine ? body.machine : arts.machineOf(id);
+    const out = await arts.tool(["held", "--json", "--", ...marks], machine, { quiet: true });
+    const got = out.marks && typeof out.marks === "object" ? (out.marks as Record<string, unknown>) : {};
+    return { ok: true, marks: Object.fromEntries(marks.flatMap((m) => (["held", "sent", "lost"].includes(got[m] as string) ? [[m, got[m]]] : []))) };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : String(e) };
   }
