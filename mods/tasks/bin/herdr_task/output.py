@@ -5,13 +5,20 @@ import json
 from .base import now
 from .agents import (
     agent_running, asking, detail, live_helpers, ask_reason, held_ask, last_words, own_line, own_work, OUT_OF_ROUNDS, status_word, STATUSES,
-    stopped_facts, task_status,
+    stopped_facts, task_status, REASONS, written_since,
 )
 from .queues import waiting_ext, waiting_for
 from .urgent import shown as urgent_shown
 
 
 # ---- output ---------------------------------------------------------------------------------
+
+def typed_waits(task):
+    """Stalls 2d: its typed ask (herdr-task ask) is open, holds its open wait, and nobody wrote to its agent since."""
+    from .wait_record import open_ask, open_wait
+    a, w = open_ask(task), open_wait(task)
+    return bool(a and w and w.get("typed") and w["id"] == a["id"] and not written_since(task, a.get("at") or 0, wait=a["id"]))
+
 
 def view(s, task, live=None):
     known, live = live is not None, live if live is not None else []
@@ -20,6 +27,12 @@ def view(s, task, live=None):
     v["key"] = s.key(task)
     v["folder"] = s.loc["folder"]
     v["status"], v["needs"], v["why"] = task_status(task, running)
+    base = v["status"]  # before a typed ask's override: its own background work is read from this (own_work below)
+    if v["status"] == "working" and task.get("state") == "running" and running and typed_waits(task):
+        # Stalls 2d (fork/specs/typed-asks.md): its worker asked typed (herdr-task ask) and nobody answered yet: it waits
+        # on that answer even while a background job of its own runs (own_work) or its turn goes on, so its Assistant
+        # hears the ask, and no "its earlier question cleared" goes out while it is open
+        v["status"], v["needs"], v["why"] = "needs", "reply", REASONS["reply"]
     if v["needs"] == "asks":
         # Why it waits, at most LINE_MAX characters: a standard reason or its own question.
         k = next((k for k in running if status_word(k) == "blocked"), None) or next((k for k in running if asking(k)), None)
@@ -32,10 +45,15 @@ def view(s, task, live=None):
     if v["needs"] == "reply":
         # Refused ready with its rounds used up (review_refusal): the Assistant can add one.
         v["why"] = own_line(task) or (OUT_OF_ROUNDS if task.get("review_out") else None) or last_words(task)
+        # Stalls 2d (fork/specs/typed-asks.md): a typed ask's own question, never a guess from its last words
+        from .agents import fit
+        from .wait_record import typed_mark
+        if typed_mark(task):
+            v["why"] = fit(" ".join(str(task["ask"].get("q") or "").split())) or v["why"]
     # Quiet but on its own background work (SHEP-53), or said ready but not at rest yet (SHEP-148):
     # Working; kept on the task for the Tasks panel (core/tasks.js place()).
     # A tick during a Monitor turn still records running jobs for the quiet gap after it.
-    v["own_work"] = (v["status"] == "working" and task["state"] in ("running", "ready") and bool(running)
+    v["own_work"] = (base == "working" and task["state"] in ("running", "ready") and bool(running)
                      and own_work(task, running, ready=task["state"] == "ready",
                                   background_only=any(status_word(k) not in ("idle", "done") for k in running)))
     if known:

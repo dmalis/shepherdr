@@ -62,12 +62,18 @@ export function whereNow(x) {
 // rest under Details.
 export const SUMMARY_MAX = 160;
 
+// dmalis/shepherdr#272, #422: a link is no words to read, so it doesn't count toward SUMMARY_MAX (as herdr-task's
+// summary_length): a summary that ready took, its artifact's link and all, stays whole.
+const LINK = /(?:https?:\/\/|www\.)\S+/gi;
+// In characters as Python counts them (code points), never UTF-16 units: an emoji is one, as ready counted it.
+export const summaryLength = (text) => [...String(text ?? "").replace(LINK, " ").replace(/\s+/g, " ").trim()].length;
+
 // { summary, details }: a summary written before the limit, too long to read at a glance, keeps its first sentence
 // (or its first words) up top and the whole text under Details.
 export function words(e) {
   const said = String(e?.summary ?? "").replace(/\s+/g, " ").trim();
   const details = String(e?.details ?? "").trim();
-  if (said.length <= SUMMARY_MAX || details) return { summary: said, details };
+  if (summaryLength(said) <= SUMMARY_MAX || details) return { summary: said, details };
   const head = said.slice(0, SUMMARY_MAX);
   const stop = Math.max(head.lastIndexOf(". "), head.lastIndexOf("! "), head.lastIndexOf("? "));
   const cut = stop >= 40 ? head.slice(0, stop + 1) : `${head.slice(0, Math.max(head.lastIndexOf(" "), 40)).trim()}…`;

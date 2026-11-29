@@ -10,7 +10,7 @@ import subprocess
 import sys
 import time
 
-from . import after_merge, brief_rounds, cutoff, ghbudget, proof_hold, sandbox, stack, triage_fix, urgent
+from . import after_merge, brief_rounds, cutoff, ghbudget, proof_hold, review_rebase, sandbox, stack, triage_fix, urgent
 from .base import Fail, git, guard, now, own_core_check, run, STORE, stop_note, VERSION
 from .settings import (
     agent_argv, agent_key, bare, check_automatic_agent, merge_policy, review_limits, set_opts, set_task, settings_block, settings_for, space_base,
@@ -19,12 +19,12 @@ from .settings import (
 )
 from .agents import (
     agent_log, agent_running, background_jobs, busy_again, BY_YOU, NOT_TRUSTED, clear_stopped, job_names, own_jobs, detail, fit, LINE_MAX, live_agents, ready_turns,
-    status_word, STATUSES, SUMMARY_MAX, WORKING_AGAIN,
+    status_word, STATUSES, SUMMARY_MAX, summary_length, WORKING_AGAIN,
 )
 from .sessions import refresh_sessions
 from .github import (already_merged, checks_missing, collision, collision_reason, collision_words, github_unreachable, pr_for_branch, checks_since, drop_branch, expected_checks, finish, gh, github, landed, merged_here, needs_approval, note_checks, own_work, pr_adopt, pr_open,
                      merge_checks, merge_method, mid_turn, pr_pending, pr_problem, pr_view, queue_refusal, remote_of, update_main, watch_main)
-from .github import CHECKS_RUNNING as PR_CHECKS_RUNNING
+from .github import CHECKS_RUNNING as PR_CHECKS_RUNNING, PR_TITLE_MAX
 from .launch import (
     base_ref, brief, caller_labels, DETACHED, caller_space, current_base, default_branch, default_space, folder_for, handoff, launch,
     name_tabs, worktree_list,
@@ -132,6 +132,7 @@ def cmd_add(args):
         set_branch(s, t, getattr(args, "branch", None))
         take_pr(s, t, getattr(args, "pr", None))
         detached_refusal(s, t)
+        heads = brief_words(t, "This brief", (s.ref(t),))  # dmalis/shepherdr#306: its hand-in and herdr-task lines work as written
         set_notes(t, args)
         urgent.mark(s, t, getattr(args, "urgent", None))  # dmalis/shepherdr#119
         if args.after:
@@ -149,6 +150,8 @@ def cmd_add(args):
         warn = shared_branch_warning(s, t)
         if warn:
             v["warning"] = warn
+        if heads:
+            v["brief_heads_up"] = heads
         # SHEP-335: what it got from its repo's settings (or Everywhere's), so the Assistant knows the repo's, not its own
         got = [x for x in task_settings(s, t) if x["by"] and x["by"] != "task" and x["label"] in ("Review", "Merge", "Proof", "Agent")]
     if at or t["state"] == "queued":
@@ -162,7 +165,37 @@ def cmd_add(args):
         + (f"\nIts settings: {said}." if said else "")
         + (f"\nIts brief names {rounds} review round{'s' if rounds > 1 else ''}: its Review rounds are {rounds} "
            "(--set review.rounds sets others)." if rounds else "")
-        + (f"\nHeads-up: {v['warning']}" if v.get("warning") else ""))
+        + (f"\nHeads-up: {v['warning']}" if v.get("warning") else "")
+        + (f"\nHeads-up: {heads}" if heads else ""))
+
+
+def brief_words(t, what, own=()):
+    """dmalis/shepherdr#306: refused when its brief hands in another way than the task can; else a heads-up for the
+    herdr-task lines this one doesn't have ("" when none). Its own prompt, before a schedule run's rules (run_rules)."""
+    from .brief_check import RUN_RULES_START, refuse
+    brief = (t.get("prompt") or "").split(RUN_RULES_START)[0]
+    return refuse(brief, what, schedule=bool(t.get("automation")), worktree=t.get("mode") == "worktree",
+                  taken_pr=bool((t.get("pr") or {}).get("taken")), own=own)
+
+
+def edit_brief_words(args):
+    """dmalis/shepherdr#306: brief_words for the task as this edit would leave it, read before the edit moves,
+    restacks or saves anything (a refusal changes nothing). None when the edit leaves its brief and hand-in alone."""
+    pr = getattr(args, "pr", None)
+    if args.prompt is None and not args.prompt_file and not args.here and not args.worktree and pr is None:
+        return None
+    with open_store(args, write=False) as s:
+        t, own = dict(s.find(args.id)), (s.ref(s.find(args.id)),)
+    if args.prompt is not None:
+        t["prompt"] = args.prompt
+    elif args.prompt_file:
+        with open(args.prompt_file) as f:
+            t["prompt"] = f.read()
+    if args.here or args.worktree:
+        t["mode"] = "here" if args.here else "worktree"
+    if pr is not None:
+        t["pr"] = {"taken": True} if str(pr).strip().lstrip("#") else None
+    return brief_words(t, "This brief", own)
 
 
 def detached_refusal(s, t):
@@ -655,10 +688,18 @@ def ready_words(args):
     """The ready summary in one line, refused past SUMMARY_MAX (as Shepherdr's) before anything
     changes; --details, any length, as written."""
     said = " ".join(str(args.summary or "").split())
-    if len(said) > SUMMARY_MAX:
-        raise Fail(f"That summary is {len(said)} characters: write a shorter one, {SUMMARY_MAX} at most, in plain words on "
-                   f"what the person now sees or can do (no file names, flags or jargon). Put the detail in --details \"…\" "
-                   f"(a few short bullets in plain words, folded on its review card) or in your proof, then run ready again.")
+    n = summary_length(said)
+    if n > SUMMARY_MAX:
+        raise Fail(f"That summary is {n} characters: write a shorter one, {SUMMARY_MAX} at most, in plain words on "
+                   f"what the person now sees or can do (no file names, flags or jargon; a link doesn't count). Put the "
+                   f"detail in --details \"…\" (a few short bullets in plain words, folded on its review card) or in your "
+                   f"proof, then run ready again.")
+    # #261, #443: GitHub refuses a pull request's title past PR_TITLE_MAX; the agent's own is refused here, before anything
+    # changes, rather than by GitHub after the push
+    title = " ".join(str(getattr(args, "pr_title", None) or "").split())
+    if len(title) > PR_TITLE_MAX:
+        raise Fail(f"That --pr-title is {len(title)} characters: GitHub takes {PR_TITLE_MAX} at most. Write a shorter one "
+                   "(or --pr-title \"\" for the task's own title), then run ready again.")
     return said, str(args.details or "").strip()
 
 
@@ -734,8 +775,11 @@ def quiet_ready(args):
         elif not wt and t.get("folder_start") and not unchanged_folder(s, t):
             changed = f"{s.loc['folder']} changed since it started"
         if changed:
+            # dmalis/shepherdr#380: the whole command, and where the words it meant to tell go
             raise Fail(f"{s.name(t)} changed things ({changed}): a run that changed things is reviewed like any task. Hand it in "
-                       "with ready --summary \"…\" (or undo the changes first).")
+                       f"with `{own_path()} ready {ref} --folder {shlex.quote(s.loc['folder'])} --summary \"<what the person now "
+                       "sees or can do>\"`, and what you would have told in --details \"<one - bullet per line>\" (and --proof "
+                       "<its id> when your Settings block asks for proof). Or undo the changes first.")
         t["quiet"] = "told" if told else "nothing"
         if told:
             t["told"] = told
@@ -769,6 +813,8 @@ def cmd_ready(args):
             got = after_merge.record(s, t, ask=True)
             s.save()
             raise Fail(after_merge.ready_words(s, t, got))
+        # dmalis/shepherdr#398: before the collision's words, which say what a rebase does to the rounds left
+        brief_rounds.apply(t, t.get("prompt"))  # dmalis/shepherdr#215: a task added before, its brief's rounds too
         wt = t.get("worktree") if t.get("mode") == "worktree" else None
         pr = t.get("pr") or {}
         if pr.get("from_base") or (pr.get("branch") and (not pr.get("taken") or pr["branch"] == t.get("base"))):
@@ -805,7 +851,7 @@ def cmd_ready(args):
             # base's newest is refused here, with what collided, rather than at its merge. Behind but clean passes.
             c = collision(s, t, fetch=True) if t.get("start") and not unmoved and not merged_pr else None
             collides = (f"{s.name(t)}'s branch conflicts with {c['ref']}, which moved on since it started"
-                        + (f" ({', '.join(c['by'][:3])} merged)" if c["by"] else "") + f". {collision_words(c)} "
+                        + (f" ({', '.join(c['by'][:3])} merged)" if c["by"] else "") + f". {collision_words(c, s, t)} "
                         "Then commit and run ready again.") if c else None
         else:
             collides = unmoved = None
@@ -822,7 +868,6 @@ def cmd_ready(args):
         if after is not None:
             s.save()
             raise Fail(after_merge.ready_words(s, t, after))
-        brief_rounds.apply(t, t.get("prompt"))  # dmalis/shepherdr#215: a task added before, its brief's rounds too
         refused = unmoved or collides or review_refusal(s, t, wt)
         # dmalis/shepherdr#388: its worktree gone with work of its own: kept as it is, as when refused (below: merged
         # already, else said that the worktree is gone), never its attention, fix asked for and progress cleared
@@ -940,7 +985,13 @@ REVIEWED = ("report", "pass", "changes")  # a recorded review round (report: the
 
 
 def rounds_used(t):
-    return sum(1 for r in t.get("reviews") or [] if r.get("result") in REVIEWED)
+    # dmalis/shepherdr#423: a round on an artifact (a task with no commit of its own, research_review.py) is no round of
+    # its code: it neither spends its rounds nor clears ready for commits made after it
+    return sum(1 for r in t.get("reviews") or [] if r.get("result") in REVIEWED and not r.get("no_commit"))
+
+
+def artifact_rounds(t):
+    return sum(1 for r in t.get("reviews") or [] if r.get("result") in REVIEWED and r.get("no_commit"))
 
 
 def review_refusal(s, t, wt):
@@ -979,8 +1030,10 @@ def review_refusal(s, t, wt):
     # never the whole task again (its reviewer found fresh nits in code it had passed)
     last = next((r["head"] for r in reversed(revs) if wt and r.get("head")
                  and git(wt, "merge-base", "--is-ancestor", r["head"], head or "HEAD")[0]), None)
-    delta = (f" Since round on {last[:7]}, have only what changed reviewed (git diff {last[:7]}..HEAD, and any merge's "
-             "conflict resolutions), with that round's findings.") if last else ""
+    # dmalis/shepherdr#398: the newest round's commit rebased away (onto the base, as Herdr asked): its range-diff
+    delta = review_rebase.since_words(s, t, wt, revs, head) or ((
+        f" Since round on {last[:7]}, have only what changed reviewed (git diff {last[:7]}..HEAD, and any merge's "
+        "conflict resolutions), with that round's findings.") if last else "")
     # dmalis/shepherdr#388: the round is recorded right after the review, on the commit the reviewer read, never after
     # a fix (a plain `reviewed` then would stamp the unseen fix as reviewed)
     return (f"Review is on and {what} isn't reviewed.{checked_words(wt, head, revs)} Have your HEAD reviewed as your brief "
@@ -1086,7 +1139,8 @@ def unchanged_folder(s, t):
 
 
 def rounds_this_run(t):
-    return [r for r in t.get("reviews") or [] if r.get("result") in REVIEWED and (r.get("at") or 0) >= (t.get("started") or 0)]
+    return [r for r in t.get("reviews") or [] if r.get("result") in REVIEWED and (r.get("at") or 0) >= (t.get("started") or 0)
+            and not r.get("no_commit")]  # dmalis/shepherdr#423: an artifact's round never clears its code
 
 
 def carried_over(s, t, wt, reviewed, head):
@@ -1168,8 +1222,13 @@ def cmd_reviewed(args):
         head = None
         # #1443: the task's own branch wherever it is checked out, never just the folder's HEAD
         where, ref = work_tree(s, t, getattr(args, "folder", None))
+        # dmalis/shepherdr#423, #464: no commit of its own (a research task): its artifact's round, never the folder's HEAD
+        from .research_review import round_on, words as round_words
+        art = round_on(s, t, wt, args, where)
         named = getattr(args, "commit", None)
-        if named:
+        if art is not None:
+            used = artifact_rounds(t)  # its own count: they never spend, nor clear, the rounds of a commit
+        elif named:
             # The commit the round reviewed (#797), fixes perhaps committed since: one on this branch.
             ok, head, _ = git(where, "rev-parse", "--verify", "--quiet", f"{named}^{{commit}}") if where else (False, "", "")
             if not ok or not head:
@@ -1179,10 +1238,15 @@ def cmd_reviewed(args):
                            f"or before it). If its work is on another branch, point the task at it first: herdr-task edit "
                            f"{s.ref(t)} --branch <that branch>.")
         elif where and ref == "HEAD" and where != s.loc["folder"]:
-            if git(where, "status", "--porcelain", "--untracked-files=no")[1]:
-                raise Fail(f"{where} has uncommitted changes: a review is of a commit. Commit first, then review it "
-                           "(or name the commit it reviewed with --commit).")
             head = git(where, "rev-parse", "HEAD")[1]
+            if git(where, "status", "--porcelain", "--untracked-files=no")[1]:
+                # dmalis/shepherdr#271: still refused (fixes made while the reviewer ran: a commit made then would be
+                # stamped as reviewed), but with the one command that records the commit the reviewer read
+                raise Fail(f"{where} has uncommitted changes, so Herdr can't tell which commit the reviewer read. If it "
+                           f"read your HEAD, {head[:7]}, record it with `{own_path()} reviewed {s.ref(t)} --folder "
+                           f"{shlex.quote(s.loc['folder'])} --commit {head[:7]} --report {shlex.quote(args.report or '')}` "
+                           "(your uncommitted changes aren't in it); if you committed since the review started, name the "
+                           "commit it read instead.")
         elif where:
             head = git(where, "rev-parse", ref)[1] or None
         heads = {r.get("head") for r in rounds_this_run(t) if r.get("head")}
@@ -1199,11 +1263,11 @@ def cmd_reviewed(args):
                        "the card (its details) that the last fix wasn't reviewed again.")
         text = " ".join(str(args.report or "").split())[:2000]
         t.setdefault("reviews", []).append({"round": used + 1, "result": "report", "text": text, "at": now(), "head": head,
-                                            "by": os.environ.get("HC_TERMINAL_ID")})
+                                            "by": os.environ.get("HC_TERMINAL_ID"), **(art or {})})
         t.pop("review_out", None)
         s.dirty = True
         v = view(s, t)
-    on_what = f" for commit {head[:7]} ({work_words(s, where, ref)})" if head else ""
+    on_what = round_words(art) if art is not None else f" for commit {head[:7]} ({work_words(s, where, ref)})" if head else ""
     say(args, {**v, "round": used + 1, "rounds": rounds},
         f"{s.name(t)}: review round {used + 1} of {rounds} recorded{on_what}." + newer_words(where, ref, head, rounds - used - 1))
 
@@ -1331,7 +1395,8 @@ def cmd_status(args):
         queued = True
     note = f" Cut to {LINE_MAX} characters: \"{shown}\". Keep it shorter next time." if shown != text else ""
     if queued:
-        note += " The task list is busy right now: it shows once it's free, within a minute."
+        # dmalis/shepherdr#474: said as kept, never as busy, so it is never run again by hand
+        note += " Kept: it shows on the task once the task list is free, within a minute. Nothing to rerun."
     # Every status gives the time left, a rough guess beats none (SHEP-13): one without it asks for it.
     if left is None:
         note += " Add --left with your best guess of the time left (like 20m) to every status."
@@ -1724,7 +1789,7 @@ def move_into(t, loc, old_ref, old_prefix):
     with Store(loc) as d:
         n = d.new(t["title"], t.get("prompt") or "", "worktree" if d.loc["kind"] == "repo" and t.get("mode") == "worktree" and worktrees_on(d) else "here")
         for k, v in t.items():
-            if k not in ("id", "mode", "after", "after_ext", "base", "base_set", "base_by", "branch", "pr", "agents", "created", "title", "prompt"):
+            if k not in ("id", "mode", "after", "after_ext", "base", "base_set", "base_by", "branch", "branch_set", "pr", "agents", "created", "title", "prompt"):
                 n[k] = v
         ext = [dict(x) for x in t.get("after_ext") or [] if not (not x.get("machine") and x.get("prefix") == d.prefix)]
         ext += [{"ref": f"{old_prefix}-{i}", "machine": None, "prefix": old_prefix, "id": i, "state": "todo", "checked": 0} for i in t.get("after") or []]
@@ -1741,6 +1806,7 @@ def move_into(t, loc, old_ref, old_prefix):
 
 
 def cmd_edit(args):
+    heads = edit_brief_words(args)  # dmalis/shepherdr#306: a refused brief moves, restacks and saves nothing
     urgent.check_before_move(args)  # dmalis/shepherdr#119: a refused mark moves nothing
     moved = move_task(args) if getattr(args, "move_to", None) else None
     with open_store(args) as s:
@@ -1802,9 +1868,10 @@ def cmd_edit(args):
     left = name_tabs([(tab, tab_title(s, t)) for tab in tabs])
     if at:
         ensure_scheduler_quietly()
-    say(args, {**v, "rename": left, **({"moved_from": moved} if moved else {})},
+    say(args, {**v, "rename": left, **({"moved_from": moved} if moved else {}), **({"brief_heads_up": heads} if heads else {})},
         (f"{s.name(t)} moved to {s.loc['folder']} (its key for commands is {s.ref(t)} now)" if moved else f"{s.name(t)} saved")
-        + (f": {v['why']}." if v["status"] == "scheduled" else ".") + moved_words(s, t, restacked))
+        + (f": {v['why']}." if v["status"] == "scheduled" else ".") + moved_words(s, t, restacked)
+        + (f"\nHeads-up: {heads}" if heads else ""))
 
 
 def cmd_config(args):
@@ -2154,7 +2221,7 @@ def merge_failed(s, t, why, args=None):
     if c:
         # SHEP-320: the card says what collided, and its agent gets the files and the base's commits
         t["merge_failed"] = collision_reason(c)
-    msg = (f"Task {s.name(t)} couldn't be merged: {why}\n" + (f"{collision_words(c)}\n" if c else "") +
+    msg = (f"Task {s.name(t)} couldn't be merged: {why}\n" + (f"{collision_words(c, s, t)}\n" if c else "") +
            f"Fix it in {wt}: for conflicts, rebase {br} onto {c['ref'] if c else base} (or merge it in) and resolve them; for failing "
            f"checks, find out why and fix them. Run the checks, commit, then run `herdr-task ready {t['id']} --folder "
            f"{shlex.quote(main)}` to hand it in again" + (": the merge already asked for then goes through by itself." if t.get("merge_asked") else "."))
@@ -2534,7 +2601,7 @@ def cmd_fix(args):
         problem = args.reason or t.get("attention") or "The pull request can't merge yet."
         main, wt, br, base = s.loc["folder"], t["worktree"], t["branch"], t.get("base") or "main"
         c = collision(s, t, fetch=True)
-        msg = (f"Task {s.name(t)} can't merge yet: {problem}\n" + (f"{collision_words(c)}\n" if c else "") +
+        msg = (f"Task {s.name(t)} can't merge yet: {problem}\n" + (f"{collision_words(c, s, t)}\n" if c else "") +
                f"Fix it in {wt}: for conflicts, rebase {br} onto {c['ref'] if c else base}; for failing checks, find out why and fix them. "
                f"Run the checks, commit, then run `herdr-task ready {t['id']} --folder {shlex.quote(main)}` to push the fix.")
         # Handed the problem: someone is on it while its agent starts (on_it()).

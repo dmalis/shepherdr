@@ -27,6 +27,7 @@ from .assistant_settings import cmd_session_note
 from .feedback import KINDS as FEEDBACK_KINDS, cmd_feedback
 from .sandbox import cmd_sandbox
 from .after_merge import cmd_follow_up
+from .asks import cmd_answer, cmd_ask
 
 # SHEP-370: a title a phone's task row shows uncut (only asked, never refused)
 TITLE_HELP = (f"at most {ROW_MAX} characters, so a phone's task row shows it uncut: the thing and the change in a few plain "
@@ -190,6 +191,23 @@ def main():
     no = urgent.refusal(argv)
     if no:
         return _refused(argparse.Namespace(json="--json" in argv), no)
+    # Stalls 2d: who asks or answers is checked by the calling terminal's labels, which neither another machine (hc
+    # exec) nor a detached job carries: ask and answer run only in their caller's own terminal
+    lead, verb = [], None
+    for i, a in enumerate(argv):
+        if a == "--detach":
+            lead.append(a)
+        elif a == "--on":
+            lead.append(a)
+        elif lead and lead[-1] == "--on" and argv[i - 1] == "--on":
+            continue  # the machine's name
+        else:
+            verb = a
+            break
+    if verb in ("ask", "answer") and lead:
+        print(f"herdr-task: {verb} runs on the machine that has the task, from its own agent's terminal: nothing sent.",
+              file=sys.stderr)
+        return 1
     if argv[:1] == ["--detach"]:
         # #1211: the window's way to run an action that may outlast its 30 s (an Accept waiting on GitHub's merge)
         argv = argv[1:]
@@ -206,6 +224,15 @@ def main():
             return 2
         hold(argv[1], text, "send")
         return 0
+    if argv[:1] == ["_on-menu"] and len(argv) == 2:
+        # never-stalls 4a: whether terminal argv[1] shows its agent's own menu open now (agent_menu.py): exit 0 and its
+        # id, else 1 (also when it can't be read). The guard's `hc send`/`hc keys` and herdr-artifact's note ask it.
+        from .agent_menu import menu_of
+        from .helper_wait import read_screen
+        m = menu_of(read_screen(argv[1]))
+        if m:
+            print(m["id"])
+        return 0 if m else 1
     if argv[:1] == ["_job"]:
         # an action here that was still running (link.PENDING, machine ""): its result, waiting again
         r = link.local_follow(argv[1] if len(argv) > 1 else "", argv, time.monotonic() + link.wait_s(), started=False)
@@ -331,7 +358,7 @@ def main():
     when_opts(c)
     c = cmd("ready", cmd_ready, "a worker's task is finished (worktree tasks: committed): it waits in Ready for the person's Accept (opens a pull request on GitHub)")
     c.add_argument("--summary", help=f"what the person now sees or can do, in plain words, at most {SUMMARY_MAX} characters "
-                                     "(no file names, flags or jargon); longer is refused")
+                                     "(no file names, flags or jargon; a link doesn't count); longer is refused")
     c.add_argument("--details", help="optional: a few short bullets in plain words (one \"- \" per line): what changed for the "
                                      "person first, then how it was checked; file names only where they help; never one dense "
                                      "paragraph. Folded under Details in the Accept card")
@@ -357,6 +384,9 @@ def main():
     c.add_argument("--commit", help="the commit the reviewer read, never a fix committed after it; only needed when you "
                                     "committed since (default: HEAD, the newest commit of the task's branch, wherever it is "
                                     "checked out)")
+    # dmalis/shepherdr#423, #464: a task with no commit of its own (a research task) has its artifact reviewed
+    c.add_argument("--proof", metavar="ID", help="a task with no commit of its own (a research task): the artifact the "
+                                                 "reviewer read; the round is recorded on its newest version")
     # dmalis/shepherdr#215: hc wait, waiting again through an agent's startup idle at turn 0
     c = cmd("wait-for", lambda a: __import__("herdr_task.helper_wait", fromlist=["cmd_wait_for"]).cmd_wait_for(a),
             "a task's agent waits on its own reviewer or helper until it really stops (hc wait, again through its startup)",
@@ -381,6 +411,16 @@ def main():
                                   "one per task); a wait over by now sends nothing")
     c.add_argument("--choice", action="append", help="with --task: an answer its card offers as a button (up to 4, 40 characters each)")
     c.add_argument("--settled", action="store_true", help="with --task: take the hand-up back (you have the answer)")
+    # Stalls 2d (fork/specs/typed-asks.md): a worker's typed question and its Assistant's typed answer
+    c = cmd("ask", cmd_ask, "worker: ask your Assistant, typed: ask <task> \"Rename the flag or keep it?\" [--choice Rename "
+            "--choice Keep], then end your turn; the answer comes as a <herdr-answer> line with the same wait id")
+    c.add_argument("question", nargs="?", default="", help="the question, one line")
+    c.add_argument("--choice", action="append", help="an answer to offer (up to 4, 40 characters each)")
+    c = cmd("answer", cmd_answer, "Assistant: answer a task's reply wait by its id (its waiting news line's wait=\"…\"): "
+            "answer <task> --wait <id> \"<the answer>\", or --settled when nothing more is needed")
+    c.add_argument("text", nargs="?", default="", help="the answer, sent to its worker as typed news")
+    c.add_argument("--wait", required=True, help="the wait it answers, as its news line gave it (wait=\"…\"); one over by now sends nothing")
+    c.add_argument("--settled", action="store_true", help="nothing more is needed: the wait is settled, its worker told only if it asked")
     c = cmd("feedback", cmd_feedback, "a problem in Shepherdr itself (not the project's): feedback \"<one line>\" --details \"goal, what "
             "was tried, what went wrong, expected, suggested fix\" returns at once and your Assistant offers the person to file it "
             "on GitHub; an Assistant gets whether to offer, and files it only on the person's yes (--file)", id=False)
@@ -506,6 +546,9 @@ def main():
             c.add_argument("--fold", action="store_const", const=True, default=None,
                            help="one run at a time: what sets it off while its run is open is one run after it")
             c.add_argument("--no-fold", dest="fold", action="store_const", const=False, help="each reason its own run again")
+            c.add_argument("--gap", metavar="MINUTES",
+                           help="at most one run in that many minutes: what sets it off sooner waits and goes as one run "
+                                "(0 takes it away)")
             c.add_argument("--agent")
             c.add_argument("--space", help="the space its tasks start in (default: yours)")
             c.add_argument("--parent", help="its tasks' agents' parent (default: you)")

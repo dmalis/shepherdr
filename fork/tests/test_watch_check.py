@@ -95,18 +95,35 @@ class WatchCheck(unittest.TestCase):
     def test_nothing_moved_starts_nothing_and_moves_the_checkpoint(self):
         self.answers("eliasstravik/shepherdr", [{"number": 501, "updated_at": "2026-11-20T10:00:00Z"},
                                                 {"number": 777, "updated_at": "2026-11-22T10:00:00Z"}])
-        self.answers("dmalis/shepherdr", [{"number": 3, "updated_at": "2026-11-22T10:00:00Z"},
-                                          {"number": 9, "updated_at": "2026-11-22T10:00:00Z", "labels": ["patch"]},
-                                          {"number": 10, "updated_at": "2026-11-22T10:00:00Z", "pr": True}])
         code, out, err = self.check()
         self.assertEqual(code, 1, (out, err))
         self.assertEqual(out, ["nothing moved since 2026-11-21T10:00:00Z"])  # no checkpoint yet: the view's newest
         since = self.checkpoint()
         self.assertTrue(since)
-        self.assertEqual(len(self.calls()), 3)  # light: who the person is, and one list per repo
+        self.assertEqual(len(self.calls()), 2)  # light: who the person is, and upstream's list
         self.assertIn("since=2026-11-21T10:00:00Z", self.calls()[1][2])
         self.check()
-        self.assertIn(f"since={since}", self.calls()[4][2])
+        self.assertIn(f"since={since}", self.calls()[3][2])
+
+    def test_new_fork_issues_alone_start_nothing(self):
+        """#467: our own issues are Triage's, not the watch's. However many are new, and whatever the view's old
+        `fork_seen` says, the check never reads our repo and starts no agent for them."""
+        self.answers("eliasstravik/shepherdr", [{"number": 501, "updated_at": "2026-11-20T10:00:00Z"}])
+        self.answers("dmalis/shepherdr", [{"number": n, "updated_at": "2026-11-22T10:00:00Z", "labels": ["bug"]}
+                                          for n in range(229, 260)])
+        code, out, err = self.check()
+        self.assertEqual(code, 1, (out, err))
+        self.assertEqual(out, ["nothing moved since 2026-11-21T10:00:00Z"])
+        self.assertTrue(self.checkpoint())
+        self.assertFalse([c for c in self.calls() if any("dmalis/shepherdr" in x for x in c)], self.calls())
+        self.assertEqual(self.check()[0], 1)  # and stays quiet: the checkpoint moved on, nothing to re-find
+
+    def test_an_upstream_change_still_starts_the_run_among_new_fork_issues(self):
+        self.answers("eliasstravik/shepherdr", [{"number": 501, "updated_at": "2026-11-23T09:00:00Z"}])
+        self.answers("dmalis/shepherdr", [{"number": 300, "updated_at": "2026-11-23T09:00:00Z", "labels": ["bug"]}])
+        code, out, _ = self.check()
+        self.assertEqual((code, out), (0, ["upstream 501 updated 2026-11-23T09:00:00Z"]))
+        self.assertIsNone(self.checkpoint())
 
     def test_what_moved_is_listed_and_the_checkpoint_stays(self):
         self.answers("eliasstravik/shepherdr", [{"number": 502, "updated_at": "2026-11-23T09:00:00Z"},
@@ -119,7 +136,7 @@ class WatchCheck(unittest.TestCase):
         self.assertEqual(out[:2], ["upstream 502 updated 2026-11-23T09:00:00Z", "upstream 600 is new, by the person"])
         self.assertIn("new upstream tag v1.0.1", out)
         self.assertTrue(any(x.startswith("upstream commit ") and x.endswith(" names 501") for x in out), out)
-        self.assertEqual(out[-1], "fork issue 12 is new")
+        self.assertEqual(len(out), 4, out)  # upstream's moves only: fork issue 12 is not the watch's
         self.assertIsNone(self.checkpoint())
 
     def test_an_outage_is_a_failed_check_and_what_moved_meanwhile_is_found_after(self):
@@ -136,7 +153,7 @@ class WatchCheck(unittest.TestCase):
         self.answers("eliasstravik/shepherdr", [{"number": 501, "updated_at": "2026-11-29T09:00:00Z"}])
         code, out, _ = self.check()
         self.assertEqual((code, out), (0, ["upstream 501 updated 2026-11-29T09:00:00Z"]))
-        self.assertIn(f"since={before}", self.calls()[-2][2])  # read from the last good checkpoint
+        self.assertIn(f"since={before}", self.calls()[-1][2])  # read from the last good checkpoint
 
     def test_the_scheduler_reads_its_answers_as_meant(self):
         """Through herdr-task's own result handler (schedule_gate.run_check): moved is work, quiet is nothing, and a

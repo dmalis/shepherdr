@@ -27,6 +27,8 @@ export const PLUGINS: { id: string; name: string; always?: boolean; offByDefault
   { id: "diff", name: "Diff viewer", offByDefault: true },
   { id: "feedback", name: "Feedback" },
   { id: "triage", name: "Triage" },
+  // dmalis/shepherdr#488: the quiet stall view, on by default (quiet only: never counted, never pushed)
+  { id: "stalls", name: "Stalls" },
   { id: "radar", name: "Radar (prototype)", offByDefault: true, demo: true },
 ];
 

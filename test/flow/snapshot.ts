@@ -1,0 +1,19 @@
+// The flow check's look at a throwaway service (test/test_flow.py): the snapshot its /api/ws sends a page first, as one
+// line of JSON on stdout. Run as: bun test/flow/snapshot.ts <port> <token file>. Never the real service: the test
+// starts its own on a free port with its own data folder.
+import { readFileSync } from "node:fs";
+
+const [port, tokenFile] = process.argv.slice(2);
+if (!port || !tokenFile) throw new Error("usage: bun test/flow/snapshot.ts <port> <token file>");
+const token = readFileSync(tokenFile, "utf8").trim();
+const ws = new WebSocket(`ws://127.0.0.1:${port}/api/ws`, { headers: { authorization: `Bearer ${token}`, host: `127.0.0.1:${port}` } } as never);
+const cut = setTimeout(() => { console.error("no snapshot within 10 s"); process.exit(2); }, 10_000);
+ws.onmessage = (e) => {
+  const m = JSON.parse(String(e.data));
+  if (m.type !== "snapshot") return;
+  clearTimeout(cut);
+  process.stdout.write(JSON.stringify(m.snapshot) + "\n");
+  ws.close();
+  process.exit(0);
+};
+ws.onerror = () => { console.error("the service's socket failed"); process.exit(2); };

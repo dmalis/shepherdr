@@ -82,8 +82,8 @@ class CheckWorkflow(unittest.TestCase):
             self.assertRegex(block, r"(?m)^    timeout-minutes: \d+$", name)
 
     def test_the_python_parts_leave_no_test_file_out(self):
-        """The shell of the Python job's test step, run here for each part: the three lists together are every
-        test/test_*.py, each once."""
+        """The shell of the Python job's test step, run here for each part: the three lists and the flow job's file
+        are every test/test_*.py, each once."""
         python = jobs(text())["python"]
         parts = re.search(r"part: \[([^\]]*)\]", python).group(1).split(", ")
         script = re.search(r'(?ms)^          (case "\$\{\{ matrix\.part \}\}" in\n.*?)^          python3 -m unittest -v',
@@ -95,6 +95,8 @@ class CheckWorkflow(unittest.TestCase):
                                  capture_output=True, text=True, check=True).stdout.split()
             self.assertTrue(out, part)
             seen += out
+        # the flow check (test_flow) has a job of its own, which needs main's history: what it runs counts too
+        seen += re.findall(r"(?m)^          python3 -m unittest -v (test_\w+)$", jobs(text())["flow"])
         every = sorted(os.path.basename(f)[:-3] for f in glob.glob(os.path.join(ROOT, "test", "test_*.py")))
         self.assertEqual(sorted(seen), every)
 

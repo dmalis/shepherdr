@@ -24,7 +24,7 @@ import * as MEc from "../core/mentions.js";
 import * as SCc from "../core/screens.js";
 import { codexChoice } from "../core/asks.js";
 import type { QueuedQuestion } from "./codex-queue.ts";
-const { SCREEN, TRUST, trustOf } = SCc as any;
+const { SCREEN, TRUST, trustOf, MENU, agentMenuOf } = SCc as any;
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 const CLI_NAMES: Record<string, string> = { claude: "Claude Code", codex: "Codex" };
@@ -583,6 +583,8 @@ export class Compat {
       needs.push({ id: a.id, chat: key, place, ...(task ? { task } : {}), at: a.at, secret: this.secretAsk(a) });
     }
 
+    // never-stalls 2(b): a trust card's line for its task's own row, by task
+    const rowSub = new Map<string, string>();
     const startup = new Map<string, Need & { question: Question }>();
     // dmalis/shepherdr#45: a task whose agent waits on a hook ask (a permission, a guard's confirmation, a Codex
     // approval) is held under Needs you as a start screen is, whatever its agent's own status says yet; and one whose
@@ -597,6 +599,10 @@ export class Compat {
       const need = { id: card.id, chat: w.chat, place, ...(w.task ? { task: w.task } : {}), at: card.opened, question };
       needs.push(need);
       if (w.task) startup.set(w.task, need);
+      // never-stalls 2(b): its task's own row names only the role (the row already names the task)
+      if (w.task && question.trust) rowSub.set(w.task, TRUST.rowFor(this.trustAsker(card.addr)));
+      // never-stalls 4a: so does an agent's own menu
+      if (w.task && question.menu) rowSub.set(w.task, MENU.rowFor(this.trustAsker(card.addr), agentMenuOf(card)));
     }
 
     for (const card of this.loginWatch()?.needs() ?? []) {
@@ -613,7 +619,7 @@ export class Compat {
       if (!need || task.archived || !["working", "ready", "needs"].includes(task.state ?? "")) continue;
       task.state = "needs";
       task.status = SECTION.needs;
-      task.sub = need.question.title;
+      task.sub = ((need.question.trust || need.question.menu) && rowSub.get(task.id)) || need.question.title;
       task.needsAt = need.at;
       delete task.left;
       if (task.report) task.report = { msg: task.sub, progress: task.report.progress, paused: true };
@@ -686,6 +692,25 @@ export class Compat {
     return key ? { chat: key } : null;
   }
 
+  /** Who shows a trust screen (never-stalls 2(b)): the exact terminal's own herdr.role and herdr.task labels, never its
+   *  parent's (a reviewer is its worker's child, labelled reviewer). Its task is the one task on its machine its label
+   *  names, and agrees with the task trustWho shows the card under, if any: its task's own agent, or a helper (one that
+   *  outlived a replaced worker too). Else null (unsure). */
+  trustAsker(addr: string): { role: string; task: string } | null {
+    const k = (this as any).terminalsOf?.(addr);
+    const label = k?.labels?.["herdr.task"];
+    if (!label) return null;
+    const machine = String(addr).includes("/") ? String(addr).split("/")[0] : null;
+    const rows = this.rows.filter((r) => `${r.slug}#${r.id}` === label && (r.machine ?? null) === machine);
+    const row = rows.length === 1 ? rows[0] : null;
+    if (!row?.title) return null;
+    const w = this.trustWho(addr);
+    if (w?.task && w.task !== taskId(row)) return null;
+    const role = k.labels["herdr.role"] ?? null;
+    if (row.worker === addr) return !role || role === "worker" ? { role: "worker", task: row.title } : null;
+    return isHelper(k) ? { role, task: row.title } : null;
+  }
+
   loginWatch(): SignInWatch | undefined { return (this as any).watch?.login; }
 
   /** An agent that needs signing in, as a card that says what to run in its own terminal (no taps sign in). */
@@ -710,8 +735,17 @@ export class Compat {
     const choices = (c.choices ?? []).map((x: any) => ({ label: x.label, ...(x.description ? { description: x.description } : {}) }));
     const common = { id: c.id, kind: "Question" as const, to: key, press: true, choices, ...(by ? { by } : {}), ...(terminalChat ? { terminalChat } : {}) };
     if (trust) {
-      return { ...common, title: TRUST.title,
+      return { ...common, title: TRUST.titleFor(this.trustAsker(c.addr)),
         trust: { cli: c.cli, ...(trust.folder ? { folder: trust.folder } : {}), waits: TRUST.waits(c.cli, trust.folder), allows: TRUST.allows, ...this.trustTipOf(c, trust.folder) } };
+    }
+    // never-stalls 4a: an agent's own menu (Codex's rate-limit switch) names who waits, on what, in which terminal: the
+    // same card, its choices only as text, answered in its terminal
+    const menu = agentMenuOf(c);
+    if (menu) {
+      const name = (this as any).terminalsOf?.(c.addr)?.name ?? null;
+      return { ...common, title: MENU.titleFor(this.trustAsker(c.addr), menu),
+        screen: [MENU.says(menu), MENU.yours, MENU.where(name)].filter(Boolean).join("\n"),
+        menu: { id: menu.id, cli: menu.cli, ...(name ? { terminal: name } : {}) } };
     }
     const hooks = c.cli === "Codex" && /^\s*Hooks need review\s*$/m.test(c.all);
     return { ...common, title: hooks ? "Hooks need review" : c.dialog ? SCREEN.dialog(c.cli) : SCREEN.title(c.cli), ...(c.words ? { screen: c.words } : {}) };

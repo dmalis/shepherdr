@@ -1,13 +1,16 @@
 // Radar's page (the clickable prototype, dmalis/shepherdr "Radar: one place for work coming in"). It comes when first
-// opened (client.tsx). A prototype-only bar on top, folded, picks one of four opening screens on the same day and the
+// opened (client.tsx). It follows the selected space, as Files does: a space opens its project's Radar (its timeline,
+// its loop and its autopilot), Everything every project's, each item once; a space with no project set up offers to
+// set it up. No picker of its own: the list already says where you are, and the header names it ("Radar · shop").
+// A prototype-only bar on top, folded, picks one of four opening screens on the same day and the
 // clock (now, or a week later, when parked ideas come back). The default is the calm timeline (timeline.tsx): one
-// feed, no tabs, only a project filter and Jot something. The other three (Since you last looked, Pain map, Project
+// feed, no tabs, only Jot something. The other three (Since you last looked, Pain map, Project
 // pulse) stay for comparison, each over the same four views: the opening screen, Next up (Held back under it), All
 // items and Shipped, as Linear's Triage, Sentry's For review and Renovate's dependency dashboard lay theirs out. An item opens beside the list on a
 // wide page and over it on a narrow one or a phone, as Linear's and GitHub's inboxes do. Every click changes this
 // page's copy only (model.ts); the one real card is the error's Triage card in #shop, the same one Needs you opens.
-import { useState, type ReactNode } from 'react'
-import { act, notice, openLink, setUI, useSnap, useUI } from '@client/kernel.ts'
+import { useEffect, useState, type ReactNode } from 'react'
+import { act, getState, notice, openLink, setUI, useSnap, useUI } from '@client/kernel.ts'
 import { openForm, openMenu } from '@client/overlay.tsx'
 import { PaneFrame } from '@client/App.tsx'
 import { Btn, cx, Empty, Hd, I, IB } from '@client/ui.tsx'
@@ -16,8 +19,8 @@ import { NeedsCount, openNeeds } from '@client/needs-count.tsx'
 import { attentionOf } from '@shared/attention.ts'
 import type { IconName } from '@client/icons.ts'
 import type { Snapshot } from '@shared/types.ts'
-import { liveOf, radarNeeds, radarOf } from './row.tsx'
-import { addItem, askCards, clock, dayOf, shownDay, edit, editProject, getView, itemsAt, needsYou, open, reset, resume, setView, useRadar, waiting, waitingWords, type Filter, type Live, type Opening, type RadarDemo, type RadarItem, type RadarProject, type Tab, type View } from './model.ts'
+import { liveOf, radarNeeds, radarOf, scopeHere, scopeName } from './row.tsx'
+import { addItem, addProject, askCards, clock, dayOf, shownDay, edit, editProject, getView, itemsAt, needsYou, open, reset, resume, setView, useRadar, waiting, waitingWords, type Filter, type Live, type Opening, type RadarDemo, type RadarItem, type RadarProject, type Tab, type View } from './model.ts'
 import { APPROVED, levelWords, PREVIEW, queue, SOURCE, stateWords, when, WORKFLOWS } from './say.ts'
 import { Timeline } from './timeline.tsx'
 import './radar.css'
@@ -48,6 +51,16 @@ const projectOf = (c: Ctx, id: string) => c.day.projects.find((p) => p.id === id
 const openItemHere = (id: string) => setView({ item: id })
 /** where an opened project or item lands: the calm timeline has no tabs, so it stays on it; the others open All items */
 const listTab = (): Partial<View> => (getView().opening === 'timeline' ? { tab: 'overview' } : { tab: 'all' })
+/** a project, opened from a list of several (Everything's): Radar follows to its space, as picking it in the list
+ *  would; one with no space opens its own detail here */
+function focusProject(p: RadarProject, then: Partial<View> = {}) {
+  if (p.space && p.space !== getState().ui.at) {
+    setUI({ at: p.space })
+    return setView({ item: null, ...then, at: p.space })
+  }
+  if (!p.space && !then.item) return setView({ ...then, item: `p:${p.id}` })
+  setView({ item: null, ...then })
+}
 
 /* ---------- the prototype's own bar ---------- */
 
@@ -83,7 +96,7 @@ function Proto({ view }: { view: View }) {
           </div>
           <div className="rd-pr">
             <span className="rd-pl">Fixture</span>
-            <Pick label="Fixture" values={[['day', 'Today’s day'], ['fresh', 'A new install']]} value={view.fresh ? 'fresh' : 'day'} onChange={(v) => setView({ fresh: v === 'fresh', tab: 'overview', project: null, item: null })} />
+            <Pick label="Fixture" values={[['day', 'Today’s day'], ['fresh', 'A new install']]} value={view.fresh ? 'fresh' : 'day'} onChange={(v) => setView({ fresh: v === 'fresh', tab: 'overview', item: null })} />
             <Btn small onClick={startOver}>Start over</Btn>
           </div>
         </div>
@@ -179,7 +192,7 @@ function Since({ c }: { c: Ctx }) {
         {reverted.map((i) => <Story key={i.id} icon="reload" tone="warm" lead="Reverted." onClick={() => openItemHere(i.id)}>{i.title}. {i.shipped!.after}</Story>)}
         {merged.map((i) => <Story key={i.id} icon="merged" lead="Merged, not installed yet." onClick={() => openItemHere(i.id)}>{i.title}. Radar checks it after the next install.</Story>)}
         {back.length > 0 && <Story icon="clock" lead={back.length === 1 ? 'A parked idea came back.' : `${back.length} parked ideas came back.`} onClick={() => setView({ tab: 'all', item: back[0]!.id })}>{back.map((i) => i.title).join('; ')}.</Story>}
-        {paused.map((p) => <Story key={p.id} icon="pause" lead={`${p.name} is paused`} onClick={() => setView({ project: p.id, tab: 'next', item: null })}>since {when(p.paused!, c.now)}. Nothing is read or started there{c.items.some((i) => i.project === p.id && i.draft && i.state === 'next') ? '; a finished draft waits for Resume' : ''}.</Story>)}
+        {paused.map((p) => <Story key={p.id} icon="pause" lead={`${p.name} is paused`} onClick={() => focusProject(p, { tab: 'next' })}>since {when(p.paused!, c.now)}. Nothing is read or started there{c.items.some((i) => i.project === p.id && i.draft && i.state === 'next') ? '; a finished draft waits for Resume' : ''}.</Story>)}
         {none.map((p) => <Story key={p.id} icon="plus" lead={`${p.name} isn’t watched yet.`} onClick={() => openSetup(p)}>Set it up in under a minute.</Story>)}
       </ul>
       <p className="rd-note">Reading this answers nothing: what needs you stays under Needs you until you answer it.</p>
@@ -252,7 +265,7 @@ function Pulse({ c }: { c: Ctx }) {
           const cards = radarNeeds(c.snap, asks.map((i) => i.needs!.card))
           return (
             <li key={p.id} className="rd-rx">
-              <button type="button" className="rd-row" onClick={() => (p.level === 'none' ? openSetup(p) : setView({ project: p.id, tab: 'all', item: null }))}>
+              <button type="button" className="rd-row" onClick={() => (p.level === 'none' ? openSetup(p) : focusProject(p, { tab: 'all' }))}>
                 <span className={cx('rd-m', red > 0 && 'need')}><I n={p.level === 'none' ? 'plus' : p.paused ? 'pause' : red ? 'ask' : 'folder'} /></span>
                 <span className="rd-t">
                   <span className="rd-l1">{p.name}</span>
@@ -260,7 +273,7 @@ function Pulse({ c }: { c: Ctx }) {
                   {warn && <span className="rd-l2 warn"><I n="warn" />{warn}</span>}
                 </span>
               </button>
-              <NeedsCount n={red} of={p.name} onOpen={() => (cards.length ? openNeeds(cards, [...new Set(cards.map((i) => i.place))]) : setView({ project: p.id, tab: 'all', item: asks[0]!.id }))} />
+              <NeedsCount n={red} of={p.name} onOpen={() => (cards.length ? openNeeds(cards, [...new Set(cards.map((i) => i.place))]) : focusProject(p, { tab: 'all', item: asks[0]!.id }))} />
             </li>
           )
         })}
@@ -281,6 +294,9 @@ function Strip({ p, c }: { p: RadarProject; c: Ctx }) {
     <div className={cx('rd-strip', !!p.paused && 'paused')}>
       <span className="rd-sw"><b>{p.name}</b> {words}</span>
       {p.level !== 'none' && (
+        <span className="rd-tools">
+        {/* its loop settings: how far Radar goes here, the same form it was set up with */}
+        <Btn small onClick={() => openSetup(p)}><I n="gear" />Loop settings</Btn>
         <Btn small onClick={() => {
           if (!p.paused) {
             editProject(p.id, { paused: c.now })
@@ -294,6 +310,7 @@ function Strip({ p, c }: { p: RadarProject; c: Ctx }) {
           <I n={p.paused ? 'play' : 'pause'} />
           {p.paused ? 'Resume' : 'Pause'}
         </Btn>
+        </span>
       )}
     </div>
   )
@@ -536,38 +553,66 @@ function SetupEmpty({ p }: { p: RadarProject }) {
   return <Empty title={`${p.name} isn’t watched yet`} act={{ label: 'Set it up', run: () => openSetup(p) }}>Radar reads its issues and what its agents find. Nothing is posted or started until you say so.</Empty>
 }
 
-function openSetup(p: RadarProject) {
+/** a space with no project set up: what Radar would watch there, made a project on Set it up (none in the day yet) */
+function spaceProject(snap: Snapshot, at: string): RadarProject {
+  const sp = snap.places.find((x) => x.id === at)
+  const folder = sp?.where ?? sp?.folder ?? ''
+  return { id: `sp:${at}`, name: sp?.name ?? 'this space', repo: sp?.git ? `example/${sp.name}` : null, folder, machine: sp?.machine ?? snap.host, level: 'none', sources: [], space: at }
+}
+
+/** a space with no project set up: a plain row in the list, and here one quiet offer */
+function NoProject({ p }: { p: RadarProject }) {
+  return <Empty title={`Radar isn’t set up for ${p.name}`} act={{ label: 'Set it up', run: () => openSetup(p, true) }}>It reads what this space’s agents find{p.repo ? ' and its issues' : ''}. Everything shows every project’s Radar.</Empty>
+}
+
+/** set a project up, or (one watched already: its strip's Loop settings) change how far Radar goes there, the same form */
+function openSetup(p: RadarProject, isNew = false) {
+  const was = p.level === 'none' ? null : p.level
+  const head = was ? `Radar in ${p.name}` : `Watch ${p.name}`
   openForm(({ close }) => {
-    const [lv, setLv] = useState<'watch' | 'score'>('watch')
+    const [lv, setLv] = useState<'watch' | 'score' | 'fix'>(was ?? 'watch')
+    const cap = p.fixes?.cap ?? 1
     return (
       <div className="rd-form">
-        <h2>Watch {p.name}</h2>
+        <h2>{head}</h2>
         <dl className="rd-dl">
           <dt>Folder</dt><dd>{p.folder} on {p.machine}</dd>
-          <dt>Issues from</dt><dd>{p.repo}, from the folder’s GitHub remote</dd>
+          <dt>Issues from</dt><dd>{p.repo ? `${p.repo}, from the folder’s GitHub remote` : 'None: the folder has no GitHub remote'}</dd>
         </dl>
         <fieldset className="rd-radio">
           <legend>How far Radar goes</legend>
-          <label><input type="radio" name="rd-lv" checked={lv === 'watch'} onChange={() => setLv('watch')} /><span><b>Watch</b><small>Reads issues and what its agents find. Posts nothing, starts nothing.</small></span></label>
-          <label><input type="radio" name="rd-lv" checked={lv === 'score'} onChange={() => setLv('score')} /><span><b>Watch and score</b><small>Also scores each issue from 1 to 5 and labels it on GitHub.</small></span></label>
+          <label><input type="radio" name="rd-lv" checked={lv === 'watch'} onChange={() => setLv('watch')} /><span><b>Watch</b><small>Reads {p.repo ? 'issues and ' : ''}what its agents find. Posts nothing, starts nothing.</small></span></label>
+          {p.repo && <label><input type="radio" name="rd-lv" checked={lv === 'score'} onChange={() => setLv('score')} /><span><b>Watch and score</b><small>Also scores each issue from 1 to 5 and labels it on GitHub.</small></span></label>}
+          {/* starting fixes is the later choice: offered once it is watched */}
+          {was && p.repo && <label><input type="radio" name="rd-lv" checked={lv === 'fix'} onChange={() => setLv('fix')} /><span><b>Watch, score and fix</b><small>Also starts a fix on its own, up to {cap} a day. You review and merge each one.</small></span></label>}
         </fieldset>
         <div className="rd-opt"><span><b>Errors</b><small>Connect an error tracker later, with a read-only key of your own.</small></span></div>
-        <p className="rd-q">Starting fixes on its own is a separate choice, later, one a day to begin with.</p>
+        {!was && <p className="rd-q">Starting fixes on its own is a separate choice, later, one a day to begin with.</p>}
         <div className="acts">
           <Btn onClick={close}>Cancel</Btn>
-          <Btn kind="pri" onClick={() => {
-            editProject(p.id, { level: lv, next: '15:00', sources: [{ name: 'Agents', ok: true, words: 'Agents’ findings, read just now' }, { name: 'GitHub', ok: true, words: 'Issues, read just now' }] })
-            setView({ project: p.id, ...listTab(), item: null })
+          {was && (
+            <Btn kind="pri" onClick={() => {
+              editProject(p.id, { level: lv, ...(lv === 'fix' && !p.fixes ? { fixes: { used: 0, cap: 1 } } : {}) })
+              close()
+              notice(lv === 'fix' ? `${p.name} starts fixes, up to ${p.fixes?.cap ?? 1} a day` : `${levelWords({ ...p, level: lv, paused: undefined })} ${p.name}`, { tone: 'ok' })
+            }}>Save</Btn>
+          )}
+          {!was && <Btn kind="pri" onClick={() => {
+            const set: Partial<RadarProject> = { level: lv, next: '15:00', sources: [{ name: 'Agents', ok: true, words: 'Agents’ findings, read just now' }, ...(p.repo ? [{ name: 'GitHub', ok: true, words: 'Issues, read just now' }] : [])] }
+            if (isNew) addProject({ ...p, ...set })
+            else editProject(p.id, set)
+            focusProject(p, { ...listTab(), item: null })
             close()
             notice(`Watching ${p.name}`, { tone: 'ok' })
-          }}>Start watching</Btn>
+          }}>Start watching</Btn>}
         </div>
       </div>
     )
-  }, { label: `Watch ${p.name}` })
+  }, { label: head })
 }
 
 function openJot(c: Ctx) {
+  // a space's Radar jots to its project; Everything asks which project
   const choices = c.projects
   openForm(({ close }) => {
     const [text, setText] = useState('')
@@ -576,23 +621,25 @@ function openJot(c: Ctx) {
     const p = choices.find((x) => x.id === pid) ?? choices[0]!
     return (
       <div className="rd-form">
-        <h2>Jot something</h2>
-        <label className="rd-fl">
-          <span>For</span>
-          <select className="inp" value={pid} onChange={(e) => setPid(e.target.value)}>{choices.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select>
-        </label>
+        <h2>{choices.length > 1 ? 'Jot something' : `Jot something for ${p.name}`}</h2>
+        {choices.length > 1 && (
+          <label className="rd-fl">
+            <span>For</span>
+            <select className="inp" value={pid} onChange={(e) => setPid(e.target.value)}>{choices.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select>
+          </label>
+        )}
         <label className="rd-fl">
           <span>The idea or problem</span>
           <textarea className="inp rd-ta" value={text} onChange={(e) => setText(e.target.value)} placeholder="What should be better?" />
         </label>
-        <p className="rd-priv"><I n="key" />Kept on this machine only. Nothing goes public. If you pick it later, it becomes an issue in {p.repo}, and you see its exact words first.</p>
+        <p className="rd-priv"><I n="key" />Kept on this machine only. Nothing goes public.{p.repo ? ` If you pick it later, it becomes an issue in ${p.repo}, and you see its exact words first.` : ''}</p>
         <div className="acts">
           <Btn onClick={close}>Cancel</Btn>
           <Btn kind="pri" disabled={!text.trim()} onClick={() => {
             const id = `r-jot${Date.now()}`
             addItem({ id, project: pid, kind: 'idea', title: text.trim(), changed: c.now, sources: ['you'], state: 'new', reason: 'You jotted this. It waits here, private, until you pick it, park it or say no.' })
             close()
-            notice(`Saved to Radar · ${p.name}`, { tone: 'ok', act: { label: 'Open', run: () => setView({ project: pid, ...listTab(), item: id }) } })
+            notice(`Saved to Radar · ${p.name}`, { tone: 'ok', act: { label: 'Open', run: () => focusProject(p, { ...listTab(), item: id }) } })
           }}>Save</Btn>
         </div>
       </div>
@@ -600,51 +647,53 @@ function openJot(c: Ctx) {
   }, { label: 'Jot something' })
 }
 
-function projectMenu(anchor: Element, c: Ctx) {
-  openMenu(anchor, [
-    { label: 'All projects', on: !c.view.project, run: () => setView({ project: null, item: null }) },
-    ...c.projects.map((p) => ({ label: p.name, value: levelWords(p), on: c.view.project === p.id, run: () => setView({ project: p.id, item: null }) })),
-  ], { label: 'Project' })
-}
-
 /* ---------- the page ---------- */
 
 export function RadarPage() {
   const snap = useSnap()
   const phone = useUI((u) => u.phone)
-  const { view } = useRadar()
-  const day = shownDay(dayOf(radarOf(snap)), view)
+  const at = useUI((u) => u.at)
+  const { view: stored } = useRadar()
+  const day = shownDay(dayOf(radarOf(snap)), stored)
+  // another space picked: what was open belongs to the one before, so it closes (Files shows the new space's tree)
+  useEffect(() => { if (stored.at !== at) setView({ at, item: null }) }, [at, stored.at])
   if (!snap) return null
   // the address lost the demo's ?case=radar (a reload): the prototype has no day to show
   if (!day) return <PaneFrame scrollKey="radar" head={(sc) => <Hd back={{ label: 'Back', run: () => setUI({ page: null }) }} title="Radar" scrolled={sc} />}><Empty title="Radar is a prototype">It shows only in the demo opened with ?case=radar.</Empty></PaneFrame>
+  // the scope: the selected space's project, or every project under Everything
+  const sc = scopeHere(snap, day, at)
+  const scoped = sc.all ? null : sc.project
+  const view: View = { ...stored, project: scoped?.id ?? null, item: stored.at === at ? stored.item : null }
   const now = clock(Date.now(), view)
   const live = liveOf(snap)
-  const c: Ctx = { snap, day, view, live, now, items: itemsAt(day, now, live), projects: day.projects }
+  const c: Ctx = { snap, day, view, live, now, items: itemsAt(day, now, live), projects: sc.all ? day.projects : scoped ? [scoped] : [] }
   const item = view.item ? c.items.find((i) => i.id === view.item) : undefined
   // the calm timeline's paused line opens its project
-  const opened = view.item?.startsWith('p:') ? c.projects.find((p) => p.id === view.item!.slice(2)) : undefined
-  const proj = view.project ? projectOf(c, view.project) : null
+  const opened = view.item?.startsWith('p:') ? day.projects.find((p) => p.id === view.item!.slice(2)) : undefined
   // a phone shows an item over the page, with Back; a wide page beside the list
   const full = phone && !!(item || opened)
   const back = () => (full ? setView({ item: null }) : setUI({ page: null }))
-  // the calm timeline is one feed: no tabs, only the project filter and Jot something
+  // a space with no project set up: one quiet offer, nothing else to show or jot to
+  const none = !sc.all && !scoped ? spaceProject(snap, at) : null
+  // the calm timeline is one feed: no tabs, only Jot something; a space's own starts with its loop (how far Radar goes
+  // there, today's fixes, Pause)
   const calm = view.opening === 'timeline' && view.tab === 'overview'
   const overview = view.opening === 'timeline'
-    ? <Timeline c={c} onSetup={openSetup} setupEmpty={(p) => <SetupEmpty p={p} />} />
+    ? <>{scoped && scoped.level !== 'none' && <Strip p={scoped} c={c} />}<Timeline c={c} onSetup={openSetup} setupEmpty={(p) => <SetupEmpty p={p} />} /></>
     : view.opening === 'since' ? <Since c={c} /> : view.opening === 'pain' ? <Pain c={c} /> : <Pulse c={c} />
-  const body = view.tab === 'overview' ? overview : view.tab === 'next' ? <NextUp c={c} /> : view.tab === 'all' ? <AllItems c={c} /> : <Shipped c={c} />
-  const filter = <Btn small className="rd-pp" onClick={(e) => projectMenu(e.currentTarget, c)}>{proj ? proj.name : 'All projects'}<I n="down" /></Btn>
-  const jot = <Btn small onClick={() => openJot(c)}><I n="plus" />Jot something</Btn>
+  const body = none ? <NoProject p={none} /> : view.tab === 'overview' ? overview : view.tab === 'next' ? <NextUp c={c} /> : view.tab === 'all' ? <AllItems c={c} /> : <Shipped c={c} />
+  const jot = !none && c.projects.length > 0 && <Btn small onClick={() => openJot(c)}><I n="plus" />Jot something</Btn>
+  const title = full && item ? projectOf(c, item.project).name : `Radar · ${scopeName(snap, sc)}`
   return (
-    <PaneFrame scrollKey="radar" head={(sc) => <Hd back={{ label: full ? 'Back to Radar' : 'Back', run: back }} title={full && item ? projectOf(c, item.project).name : 'Radar'} sub={full ? undefined : 'What might become work, before it’s a task'} scrolled={sc} />}>
+    <PaneFrame scrollKey={`radar:${at}`} head={(h) => <Hd back={{ label: full ? 'Back to Radar' : 'Back', run: back }} title={title} sub={full ? undefined : 'What might become work, before it’s a task'} scrolled={h} />}>
       <div className={cx('rdp', (item || opened) && 'open', full && 'full')}>
         {!full && <Proto view={view} />}
-        {!full && (calm
-          ? <div className="rd-bar">{filter}{jot}</div>
+        {!full && !none && (calm
+          ? jot && <div className="rd-bar">{jot}</div>
           : (
             <div className="rd-bar">
               <Pick label="Radar views" values={TABS} value={view.tab} onChange={(tab) => setView({ tab, item: null })} />
-              <div className="rd-barr">{filter}{jot}</div>
+              {jot && <div className="rd-barr">{jot}</div>}
             </div>
           ))}
         <div className="rd-body">

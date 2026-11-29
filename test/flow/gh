@@ -1,0 +1,128 @@
+#!/usr/bin/env python3
+"""The flow check's fake gh (test/test_flow.py; herdr-task finds it by HERDR_TASK_GH): one repo, flow/shop, whose
+pull requests live in gh.json in FLOW_GH_DIR. Checks always pass; a merge moves the scratch remote's base branch
+(FLOW_GH_REMOTE, a bare repo) to the pull request's head. Every call is logged in gh-calls.jsonl. A call it doesn't
+know fails, so a new one shows in the log."""
+import fcntl, json, os, subprocess, sys
+
+D = os.environ["FLOW_GH_DIR"]
+STATE, CALLS = os.path.join(D, "gh.json"), os.path.join(D, "gh-calls.jsonl")
+REPO = "flow/shop"
+
+
+def load():
+    try:
+        with open(STATE) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {"prs": []}
+
+
+def save(d):
+    with open(STATE + ".tmp", "w") as f:
+        json.dump(d, f, indent=1, sort_keys=True)
+    os.replace(STATE + ".tmp", STATE)
+
+
+def opt(a, name, default=None):
+    return a[a.index(name) + 1] if name in a and a.index(name) + 1 < len(a) else default
+
+
+def view(pr):
+    return {"number": pr["number"], "url": pr["url"], "state": pr["state"], "isCrossRepository": False, "isDraft": False,
+            "headRefName": pr["head"], "headRefOid": pr["sha"], "baseRefName": pr["base"], "title": pr["title"], "body": pr["body"],
+            "mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN", "reviewDecision": "", "autoMergeRequest": None,
+            "mergeCommit": {"oid": pr["merged"]} if pr.get("merged") else None, "mergedAt": "2026-01-01T00:00:00Z" if pr.get("merged") else None,
+            "statusCheckRollup": [{"__typename": "CheckRun", "name": "check", "status": "COMPLETED", "conclusion": "SUCCESS"}],
+            "comments": [], "reviews": [], "latestReviews": [], "files": [], "commits": []}
+
+
+def show(obj, a):
+    """--json fields, then -q/--jq: a plain .field, else the whole answer."""
+    q = opt(a, "-q") or opt(a, "--jq")
+    if q and q.startswith(".") and q[1:].isidentifier() and isinstance(obj, dict):
+        v = obj.get(q[1:])
+        print(v if isinstance(v, str) else json.dumps(v))
+    else:
+        print(json.dumps(obj))
+
+
+def head_sha(branch):
+    r = subprocess.run(["git", "--git-dir", os.environ["FLOW_GH_REMOTE"], "rev-parse", f"refs/heads/{branch}"], capture_output=True, text=True)
+    return r.stdout.strip()
+
+
+def main(a):
+    with open(CALLS, "a") as f:
+        f.write(json.dumps(a) + "\n")
+    lock = open(STATE + ".lock", "a")
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    d = load()
+    if a[:2] == ["repo", "view"]:
+        return show({"nameWithOwner": REPO, "defaultBranchRef": {"name": "main"}, "url": f"https://github.com/{REPO}"}, a)
+    if a[:2] == ["auth", "status"]:
+        return print("Logged in to github.com")
+    if a[:2] == ["pr", "list"]:
+        head, state = opt(a, "--head"), (opt(a, "--state") or "open").upper()
+        got = [view(p) for p in d["prs"] if (not head or p["head"] == head) and (state == "ALL" or p["state"] == state)]
+        return show(got, a)
+    if a[:2] == ["pr", "create"]:
+        n = len(d["prs"]) + 1
+        head = opt(a, "--head")
+        pr = {"number": n, "url": f"https://github.com/{REPO}/pull/{n}", "state": "OPEN", "head": head, "base": opt(a, "--base") or "main",
+              "title": opt(a, "--title") or "", "body": opt(a, "--body") or "", "sha": head_sha(head)}
+        d["prs"].append(pr)
+        save(d)
+        return print(pr["url"])
+    if a[:1] == ["pr"] and len(a) > 2 and a[2].lstrip("#").isdigit():
+        n = int(a[2].lstrip("#"))
+        pr = next((p for p in d["prs"] if p["number"] == n), None)
+        if not pr:
+            sys.stderr.write(f"no pull request #{n}\n")
+            return 1
+        pr["sha"] = head_sha(pr["head"]) or pr["sha"]
+        if a[1] == "view":
+            return show(view(pr), a)
+        if a[1] in ("edit", "comment", "ready"):
+            if a[1] == "edit" and "--body" in a:
+                pr["body"] = opt(a, "--body")
+            if a[1] == "edit" and "--title" in a:
+                pr["title"] = opt(a, "--title")
+            save(d)
+            return print(pr["url"])
+        if a[1] == "merge":
+            want = opt(a, "--match-head-commit")
+            if want and want != pr["sha"]:
+                sys.stderr.write("Head branch was modified\n")
+                return 1
+            subprocess.run(["git", "--git-dir", os.environ["FLOW_GH_REMOTE"], "update-ref", f"refs/heads/{pr['base']}", pr["sha"]], check=True)
+            pr["state"], pr["merged"] = "MERGED", pr["sha"]
+            save(d)
+            return print(f"Merged pull request #{n}")
+    if a[:1] == ["api"]:
+        path = next((x for x in a[1:] if not x.startswith("-") and (x.startswith("repos/") or x == "graphql")), "")
+        if path == "graphql":
+            return show({"data": {"repository": None}}, a)
+        if path.endswith("/check-runs") or "/check-runs?" in path:
+            return show({"total_count": 1, "check_runs": [{"name": "check", "status": "completed", "conclusion": "success"}]}, a)
+        if path.endswith("/status"):
+            return show({"state": "success", "statuses": []}, a)
+        if "/actions/runs" in path:
+            return print("[]") if ("-q" in a or "--jq" in a) else show({"workflow_runs": []}, a)
+        if "/actions/workflows" in path:
+            return print("")
+        if "/rules/branches/" in path:
+            return show([], a)
+        if "/branches/" in path:
+            return show({"name": path.rsplit("/", 1)[-1], "protected": False}, a)
+        if "/issues/" in path or "/pulls/" in path:
+            return show([], a)
+        if path == f"repos/{REPO}":
+            return show({"full_name": REPO, "default_branch": "main", "allow_squash_merge": True, "allow_merge_commit": True,
+                         "allow_rebase_merge": True, "permissions": {"push": True, "admin": True}}, a)
+    sys.stderr.write(f"the flow check's fake gh doesn't know: gh {' '.join(a)}\n")
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]) or 0)

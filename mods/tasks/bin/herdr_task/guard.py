@@ -110,6 +110,13 @@ if [ "$me" = herdr-guard ]; then
   exec "$@"
 fi
 
+on_menu() {
+  # 0: terminal $1 shows its agent's own menu open now (herdr-task _on-menu, herdr_task/agent_menu.py)
+  ht=$(command -v herdr-task 2>/dev/null) || ht=$HOME/.local/bin/herdr-task
+  [ -x "$ht" ] || return 1
+  "$ht" _on-menu "$1" </dev/null >/dev/null 2>&1
+}
+
 hc_check() {
   cmd= sub= on= kid= dash=
   for a in "$@"; do
@@ -124,6 +131,16 @@ hc_check() {
     esac
   done
   target=${HC_SESSION:-default}
+  case "$cmd" in send|keys)
+    # never-stalls 4a: nor type or press keys into any agent's own menu open on its screen (Codex's rate-limit switch:
+    # the send's Enter would answer it). herdr-task reads its screen (`_on-menu`); none here, or no read, lets it go.
+    if [ -n "$sub" ] && [ -z "$on" ] && protected "$target" && on_menu "$sub"; then
+      echo "Shepherdr refused: \`$me $cmd $sub\` would answer the agent's own menu open on that screen (Codex's rate-limit menu)." >&2
+      echo "That menu is the person's to answer in its terminal (Shepherdr shows them where it waits under Needs you)," >&2
+      echo "never an agent's: don't send it messages or press keys in it. Wait for it (\`$me wait $sub --timeout 600\`)." >&2
+      exit 77
+    fi ;;
+  esac
   case "$cmd" in
     server)
       case "$sub" in stop|restart)
@@ -361,6 +378,9 @@ while [ -n "$rest" ]; do
   case "$rest" in *:*) rest=${rest#*:} ;; *) rest= ;; esac
   [ -n "$d" ] || d=.
   [ -f "$d/$me" ] && [ -x "$d/$me" ] || continue
+  # any guard folder, not only this one (dmalis/shepherdr#324): with two on PATH (a test's beside the task's own),
+  # each would take the other's stand-in for the real one and hand the call back and forth forever
+  [ -f "$d/guard.sh" ] && [ -L "$d/herdr-guard" ] && continue
   [ "$(cd "$d" 2>/dev/null && pwd -P)" = "$here" ] && continue
   real=$d/$me; break
 done

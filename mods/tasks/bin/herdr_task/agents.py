@@ -449,6 +449,14 @@ ROW_MAX = 30
 # A ready summary: at most this many characters of plain words on what the person now sees or can
 # do (as Shepherdr's SUMMARY_MAX); the rest goes in --details or the proof.
 SUMMARY_MAX = 160
+# dmalis/shepherdr#272, #422: a link is no words to read (a research brief asks for its artifact's link in the summary,
+# ~85 characters): it doesn't count toward SUMMARY_MAX (as core/accept.js's summaryLength).
+LINK = re.compile(r"(?:https?://|www\.)\S+", re.I)
+
+
+def summary_length(text):
+    """How long a ready summary reads: its words, each link left out."""
+    return len(" ".join(LINK.sub(" ", str(text or "")).split()))
 REASONS = {"plan": "Plan to approve", "permission": "Asks permission", "question": "Question for you",
            "reply": "Waits for your reply", "signed_out": "Signed out", "trust": "Asks to trust this folder"}
 
@@ -626,6 +634,40 @@ def turn_began(task, address=None):
             except ValueError:
                 return None
     return None
+
+
+SHEPHERDR_LINES = re.compile(r"<(herdr-news|herdr-github|herdr-setting|herdr-answer)\b([^>]*)>[\s\S]*?</\1\s*>")
+PASTED = re.compile(r"</?pasted_content\b[^>]*>")
+
+
+def someone_wrote(words, wait=None):
+    """Stalls 2d: whether a message to an agent is someone writing, line by line (a held batch joins several): Herdr's
+    own lines (<herdr-news>, <herdr-github>, <herdr-setting>) are not; a <herdr-answer> is, for the wait it names
+    (wait None: any); anything else left is."""
+    text = PASTED.sub("", str(words or ""))  # Claude Code's own wrapper round a pasted (sent) message
+    for m in SHEPHERDR_LINES.finditer(text):
+        if m.group(1) == "herdr-answer" and (wait is None or f'wait="{wait}"' in m.group(2)):
+            return True
+    return bool(SHEPHERDR_LINES.sub("", text).strip())
+
+
+def written_since(task, at, address=None, wait=None):
+    """Stalls 2d: whether someone wrote to its agent after at (ms): the person, its Assistant, another terminal. Herdr's
+    own lines and background job notices are no one writing (a typed ask outlives them); an answer counts only for
+    `wait` (someone_wrote()); a log that can't be read says no."""
+    for d in reversed(log_tail(agent_log(task, address), 131072)):
+        words = from_person(d)
+        if words is None:
+            continue
+        try:
+            when = int(datetime.datetime.fromisoformat(str(d.get("timestamp")).replace("Z", "+00:00")).timestamp() * 1000)
+        except ValueError:
+            return False
+        if when <= at:
+            return False
+        if someone_wrote(words, wait):
+            return True
+    return False
 
 
 def own_line(task, address=None):

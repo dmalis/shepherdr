@@ -6,9 +6,11 @@ It says whether anything the watch looks at moved, from a few light reads, and l
 - upstream's issues updated since its checkpoint (one gh call): a watched one newer than the watch's view, or an issue
   by the person the view doesn't have;
 - upstream's tags and commits (git fetch, no API call): a `v*` tag after the view's upstream head, or a commit since it
-  that names a watched issue;
-- our open issues updated since its checkpoint (one gh call): one the view hasn't seen, not opened by a task or the
-  pipeline (labels patch, pipeline, handover).
+  that names a watched issue.
+
+Our own fork's issues are not the watch's (its brief and the upstream-issue skill follow upstream only; Triage scores
+ours), so the check never reads them: a new issue here starts no watch run (#467). It once did, against a `fork_seen`
+list the watch's brief never kept, and started an agent for nothing on every new issue.
 
 Exit 0 with one line per thing that moved (the agent starts on them), 1 when nothing did, 255 when a read failed (a failed
 check: the scheduler says it). It compares with the watch agent's own view, `.private/upstream-watch.json`, which the
@@ -27,9 +29,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))  # fork/
 
 from sync.release import UPSTREAM  # noqa: E402
-from sync.state import REPO  # noqa: E402
 
-SKIP_LABELS = {"patch", "pipeline", "handover"}
 VIEW, CHECKPOINT = "upstream-watch.json", "upstream-watch-check.json"
 
 
@@ -61,8 +61,7 @@ def lines_of(out):
 
 def issues_since(repo, since, state):
     return lines_of(gh("api", "--paginate", f"repos/{repo}/issues?state={state}&since={since}&per_page=100", "--jq",
-                       '.[] | {number, updated_at, user: .user.login, pr: (.pull_request != null), '
-                       'labels: [.labels[].name]} | @json'))
+                       '.[] | {number, updated_at, user: .user.login, pr: (.pull_request != null)} | @json'))
 
 
 def iso(at):
@@ -104,10 +103,6 @@ def moved(view, since, repo, fetch=True):
             hits = [c.split(None, 1)[0] for c in log.split("\0") if c.strip() and re.search(rf"(?<!\d){n}(?!\d)", c)]
             if hits:
                 out.append(f"upstream commit {hits[0]} names {n}")
-    seen = {int(x) for x in view.get("fork_seen") or []}
-    for i in issues_since(REPO, since, "open"):
-        if not i["pr"] and int(i["number"]) not in seen and not SKIP_LABELS & set(i["labels"]):
-            out.append(f"fork issue {i['number']} is new")
     return out
 
 

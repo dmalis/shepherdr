@@ -149,7 +149,7 @@ class Publish(Base):
         self.assertEqual(self.publish(title="SHOP-4: Plan")["title"], "Plan")
 
     def test_pictures_are_kept_with_the_version_when_a_browser_took_them(self):
-        def fake(folder):
+        def fake(folder, say=None):
             tmp = tempfile.mkdtemp(dir=self.dir)
             out = {"dir": tmp}
             for n in (A.THUMB, A.THUMB_DARK):
@@ -170,7 +170,7 @@ class Publish(Base):
         self.assertFalse(os.path.exists(os.path.join(self.folder, ".git")))
         taken = []
 
-        def fake(folder):
+        def fake(folder, say=None):
             with open(os.path.join(folder, "index.html")) as f:
                 taken.append(f.read())
             tmp = tempfile.mkdtemp(dir=self.dir)

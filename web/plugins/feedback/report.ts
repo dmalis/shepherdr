@@ -10,9 +10,12 @@ import type { ToastOpts } from '@client/toasts.ts'
 import type { Snapshot } from '@shared/types.ts'
 import { laterFailed } from '@client/later.tsx'
 import { openFeedback, page } from './page.ts'
-import { reportWaiting } from './words.ts'
 
 type Act = { type: string } & Record<string, unknown>
+
+/** Report while the box holds an earlier report the person has added to: that one stays, to send or clear first. Here,
+ *  not in words.ts: the page's words come with the page, and this is the only one the first screen says */
+export const reportWaiting = (label: string) => `Your report on “${label}” is still in the box: send or clear it first`
 
 /** what each action the app asks for is called, as its button or menu row says it. An action not on this list keeps
  *  its plain notice: Report only ever names an action by these words */

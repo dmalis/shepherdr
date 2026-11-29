@@ -9,6 +9,7 @@ import { STAMP_ID, stampJson } from './shared/build-stamp.ts'
 import { changelog, onTopCount } from './changelog.ts'
 import { CHANGELOG_ID } from './shared/changelog.ts'
 import { compressAssets } from './compress.ts'
+import { firstScreenMap, steadyNames } from './first-screen-map.ts'
 
 const at = (p: string) => fileURLToPath(new URL(p, import.meta.url))
 
@@ -30,10 +31,14 @@ export default defineConfig({
   plugins: [react(), { name: 'shepherdr-version', transformIndexHtml: () => [{ tag: 'meta', attrs: { name: 'shepherdr-version', content: VERSION }, injectTo: 'head' }, ...(STAMP ? [{ tag: 'script', attrs: { type: 'application/json', id: STAMP_ID }, children: stampJson(STAMP), injectTo: 'head' as const }] : [])] },
     { name: 'shepherdr-changelog', resolveId: (id) => (id === CHANGELOG_ID ? '\0' + id : null), load: (id) => (id === '\0' + CHANGELOG_ID ? `export default ${JSON.stringify(LOG)}` : null) },
     // a brotli and a gzip copy of each hashed file, for the service to send (fork patch #148)
-    compressAssets()],
+    compressAssets(),
+    // what each chunk holds, for the first screen's size check to name what grew (web/first-screen.ts)
+    firstScreenMap(at('../'))],
   // Zoom (Settings › General): every px of the CSS times --zoom
   css: { postcss: { plugins: [zoomCss()] } },
   resolve: { alias: { '@shared': at('./shared'), '@client': at('./src'), '@plugins': at('./plugins'), '@core': at('../core') } },
-  build: { outDir: at('./dist'), emptyOutDir: true, chunkSizeWarningLimit: 900 },
+  // the changelog's chunk named by what every checkout of a commit shares, so a shallow clone builds the same bytes
+  // (web/first-screen-map.ts)
+  build: { outDir: at('./dist'), emptyOutDir: true, chunkSizeWarningLimit: 900, rolldownOptions: { output: { chunkFileNames: steadyNames(VERSION, STAMP?.commit ?? '', readFileSync(at('../CHANGELOG.md'), 'utf8')) } } },
   server: { host: '127.0.0.1', allowedHosts: ['.ts.net'], proxy: { '/api': { target: process.env.SHEPHERDR_API_URL || `http://127.0.0.1:${process.env.SHEPHERDR_PORT || 7788}`, ws: true } } },
 })

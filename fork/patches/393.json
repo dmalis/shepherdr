@@ -1,0 +1,1 @@
+{"issue": 393, "name": "herdr-artifact publish: never hangs on its picture, says why, one proof per task", "files": ["mods/artifacts/bin/herdr-artifact", "hooks/session-note.sh"], "tests": ["test/test_herdr_artifact_reliable.py", "test/test_herdr_artifact.py"]}

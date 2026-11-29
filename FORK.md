@@ -35,6 +35,7 @@ test rules, or the rules for agents' own logins and settings. Its two exceptions
 | Install folder | `~/development/projects/shepherdr`: the live Shepherdr's checkout, detached at the installed tag. Only the install step moves it |
 | Record of all work | Issues and pull requests on dmalis/shepherdr |
 | Our own files | `FORK.md`, `fork/` (specs, scripts, their tests), `.agents/skills/` (linked from `.claude/skills/`), the fork paragraph at the top of AGENTS.md |
+| Going back on "Work never stalls unseen" | [fork/REVERT.md](fork/REVERT.md): the stall view by its plugin switch, any piece by a revert pull request |
 
 ## Rules
 

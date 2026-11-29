@@ -2451,6 +2451,113 @@ class NewWorktrees(unittest.TestCase):
         self.write_settings({"everywhere": {"tasks": {"branch": "feat/x"}}})
         self.assertEqual(self.new_worktree(self.task("Fix login"))[0]["branch"], "task/fix-login")
 
+    def runs_so_far(self, title, n):
+        """A schedule that ran n times: its done runs keep their branch names on their records (task/<slug>,
+        -2, -3, ...), as the task list does."""
+        slug = "task/" + title.lower().replace(" ", "-")
+        for i in range(1, n + 1):
+            self.task(title, state="done", branch=slug if i == 1 else f"{slug}-{i}")
+        return slug
+
+    def test_a_run_after_the_hundredth_gets_a_free_branch(self):
+        """GitHub #378, #402: after 100 runs every suffix up to -100 was on a record, and the picker stopped there and
+        handed out -100 again, though the previous run still had it checked out: git refused and the run never
+        started. The next free name is found, however many runs came before."""
+        slug = self.runs_so_far("Install each merge", 99)
+        prev, prev_path = self.new_worktree(self.task("Install each merge"))
+        self.assertEqual(prev["branch"], f"{slug}-100")
+        prev["state"] = "done"  # done, its worktree still there
+        t, path = self.new_worktree(self.task("Install each merge"))
+        self.assertEqual(t["branch"], f"{slug}-101")
+        self.assertEqual(self.git(path, "rev-parse", "--abbrev-ref", "HEAD"), f"{slug}-101")
+        self.assertEqual(self.git(prev_path, "rev-parse", "--abbrev-ref", "HEAD"), f"{slug}-100")  # the old one as it was
+        t["state"] = "done"
+        self.assertEqual(self.new_worktree(self.task("Install each merge"))[0]["branch"], f"{slug}-102")
+
+    def test_a_run_never_lands_on_an_old_runs_branch(self):
+        """#402: the previous run's worktree gone but its branch still here: the next run starts on a new branch from
+        the base, never on the old run's commits."""
+        slug = self.runs_so_far("Install each merge", 99)
+        old = self.commit(self.main, "old run's own work")
+        self.git(self.main, "branch", f"{slug}-100")  # only a local branch, no task has it
+        self.git(self.main, "reset", "-q", "--hard", "HEAD~1")
+        self.git(self.other, "push", "-q", "origin", f"HEAD:refs/heads/{slug}-101")  # one only on the remote
+        t, path = self.new_worktree(self.task("Install each merge"))
+        self.assertEqual(t["branch"], f"{slug}-102")
+        self.assertNotEqual(self.git(path, "rev-parse", "HEAD"), old)
+        self.assertEqual(self.git(path, "rev-parse", "HEAD"), self.git(self.main, "rev-parse", "origin/main"))
+
+    def test_a_failed_run_started_again_gets_a_free_branch(self):
+        """#378: a run the capped picker gave the held -100 failed with it saved; starting it again (the person, or
+        Run now) picks a free name instead of failing the same way."""
+        slug = self.runs_so_far("Install each merge", 99)
+        prev, prev_path = self.new_worktree(self.task("Install each merge"))
+        prev["state"] = "done"
+        failed = self.task("Install each merge", branch=f"{slug}-100", attention="Couldn't start: already used by worktree")
+        _, path = self.new_worktree(failed)
+        self.assertEqual(failed["branch"], f"{slug}-101")
+        self.assertEqual(self.git(path, "rev-parse", "--abbrev-ref", "HEAD"), f"{slug}-101")
+        self.assertEqual(self.git(prev_path, "rev-parse", "--abbrev-ref", "HEAD"), f"{slug}-100")
+
+    def test_a_chosen_branch_is_kept_though_a_done_task_had_it(self):
+        """A started task pointed at an existing branch a done task once had (#1443's adopt) keeps that branch: only a
+        picked name is picked again."""
+        self.git(self.main, "branch", "feature/login")
+        self.task("Old login work", state="done", branch="feature/login")
+        t = self.task("Login", state="running", mode="here")
+        self.launch.set_branch(self.store, t, "feature/login")
+        self.assertEqual((t["branch"], self.git(t["worktree"], "rev-parse", "--abbrev-ref", "HEAD")),
+                         ("feature/login", "feature/login"))
+
+    def test_two_merges_close_together_start_two_runs(self):
+        """#402: two merges in one pass fire the schedule twice while the first run's worktree is new: both runs start,
+        each on its own branch."""
+        from herdr_task import automations
+        self.runs_so_far("Install each merge", 99)
+        self.store.new = lambda title, prompt, mode: self.task(title, prompt=prompt, mode=mode)
+        self.store.data["automations"] = [{"id": 1, "title": "Install each merge", "prompt": "Install it",
+                                            "space": "sp1", "mode": "worktree"}]
+        a = self.store.data["automations"][0]
+
+        def begin(s, t, argv, space, parent=None):
+            self.launch.folder_for(s, t)  # what the real begin does before its agent starts
+            t["state"] = "running"
+        for name, value in (("worker_argv", lambda s, t, space: ["claude"]), ("queue_reason", lambda s, t: None),
+                            ("begin", begin), ("check_automatic_agent", lambda argv: None)):
+            p = __import__("unittest").mock.patch.object(automations, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+        runs = [automations.fire(self.store, a, "merge:1"), automations.fire(self.store, a, "merge:2")]
+        self.assertEqual([r.get("error") for r in a["runs"]], [None, None])
+        self.assertEqual([(t["state"], t["branch"]) for t in runs],
+                         [("running", "task/install-each-merge-100"), ("running", "task/install-each-merge-101")])
+
+    def test_picking_a_name_asks_the_remote_once(self):
+        """A run after many: one question to the remote for every name it might take, not one per name tried (a
+        hundred network calls before a run could start)."""
+        from unittest import mock
+        self.runs_so_far("Install each merge", 120)
+        self.git(self.other, "push", "-q", "origin", "HEAD:refs/heads/task/install-each-merge-121")  # only there
+        real = self.launch.git_quick
+        asked = []
+
+        def counting(cwd, *args, **kw):
+            if args and args[0] == "ls-remote":
+                asked.append(args)
+            return real(cwd, *args, **kw)
+        with mock.patch.object(self.launch, "git_quick", counting):
+            t = self.task("Install each merge")
+            self.assertEqual(self.launch.branch_for(self.store, t), "task/install-each-merge-122")
+        self.assertEqual(len(asked), 1, asked)
+
+    def test_an_unreachable_remote_counts_what_git_last_fetched(self):
+        slug = self.runs_so_far("Install each merge", 4)
+        self.commit(self.other, "on the remote")
+        self.git(self.other, "push", "-q", "origin", f"HEAD:refs/heads/{slug}-5")
+        self.git(self.main, "fetch", "-q", "origin")
+        self.git(self.main, "remote", "set-url", "origin", os.path.join(self.root, "gone.git"))
+        self.assertEqual(self.launch.branch_for(self.store, self.task("Install each merge")), f"{slug}-6")
+
     def test_pattern_problems(self):
         problem = self.settings.branch_pattern_problem
         for ok in ("", "task/{n}-{slug}", "{key}", "users/me/{key}-{slug}", "feat/{slug}"):
@@ -3607,8 +3714,26 @@ class ReviewAsAHelperAgent(unittest.TestCase):
             self.assertIn('"Your reviewer is waiting on a startup screen; answer it in its terminal"', words)
             self.assertNotIn("`hc keys <its name> enter`", words)
             self.assertIn("exactly as the Reviewer line gives it", words)
-            self.assertIn("hc wait <its name>", words)
             self.assertNotIn("< /dev/null", words)
+        # #446, #444: a worker that waited with hc wait itself got idle at turn 0 back while its reviewer worked (the
+        # brief's own words win over its Settings line, which named wait-for): the shipped template, the built-in
+        # words and any template still saying the old words (main's shipped one, an edited one) name wait-for
+        for words in (templates.WORKER_MD, worker):
+            self.assertIn("Wait for it with `herdr-task wait-for <its name> --timeout 600`", words)
+            self.assertNotIn("`hc wait <its name>", words)
+        self.assertIn(templates.WAIT_OLD, templates.WORKER_MD_BEFORE_WAITFOR)
+        old_shipped = worker.replace(templates.WAIT_RULE, templates.WAIT_OLD)
+        self.assertNotEqual(old_shipped, worker)
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(templates, "TEMPLATES", d):
+            self.assertEqual(templates.instructions("worker"), templates.WORKER_MD.strip())  # none yet: the built-in
+            for body, want in ((old_shipped, worker), (templates.WORKER_MD_BEFORE_WAITFOR, templates.WORKER_MD),
+                               ("My own words.\n" + old_shipped, "My own words.\n" + worker)):
+                with open(os.path.join(d, "worker.md"), "w") as f:
+                    f.write(templates.TEMPLATE_HEADS["worker"] + body)
+                self.assertEqual(templates.instructions("worker"), want.strip())
+                with open(os.path.join(d, "worker.md")) as f:
+                    self.assertNotIn("`hc wait <its name>", f.read())  # written back: hc templates shows the same
         self.assertIn(templates.WORKER_MD_BEFORE_STARTUP, templates.OLD_WORKERS)
         self.assertIn(templates.WORKER_MD_BEFORE_SUBAGENTS, templates.OLD_WORKERS)
         self.assertIn(templates.WORKER_MD_BEFORE_COMMAND, templates.OLD_WORKERS)
@@ -3638,7 +3763,8 @@ class ReviewAsAHelperAgent(unittest.TestCase):
         with open(os.path.join(ROOT, "templates", "reviewer.md")) as f:
             words = f.read()
         for w in (words, templates.REVIEWER_MD):
-            self.assertIn("`herdr-artifact publish` can't write its page there", w)
+            # dmalis/shepherdr#252 reworded it: a sandbox that runs checks still lists what it refuses
+            self.assertIn("`herdr-artifact publish` writing its page", w)
             self.assertIn("Not run in my sandbox:", w)
         d = tempfile.mkdtemp()
         with open(os.path.join(d, "reviewer.md"), "w") as f:
@@ -6394,7 +6520,7 @@ class AssistantSettings(unittest.TestCase):
         # nothing differs from Herdr's default: no line says who set it
         self.assertNotIn("; set for", note)
         self.assertNotIn("; your setting", note)
-        self.assertEqual(len(note.split("\n")), 15)  # head, 13 lines (Suggested replies, Urgent tasks: dmalis/shepherdr#119, Repo settings), the Reactions guide
+        self.assertEqual(len(note.split("\n")), 18)  # head, 15 lines (Suggested replies, Urgent tasks: dmalis/shepherdr#119, Asking the person, Answering a task's wait, Repo settings), briefs that work as written (dmalis/shepherdr#442), the Reactions guide
         self.assertIn("- Repo settings: none (every repo has the task lines above)", note)
         self.assertIn("the task lines below are Everywhere's", note)
         self.assertIn("- Suggested replies: on (end each reply with one to three replies", note)
@@ -6429,7 +6555,7 @@ class AssistantSettings(unittest.TestCase):
         labels = self.terminals["t5"]["labels"]
         self.assertEqual(labels["herdr.reactions"], "off")
         self.assertEqual(sorted(self.aset.parse(labels["herdr.settings"])),
-                         sorted(["review", "merge", "proof", "agent", "base", "worktrees", "notes", "setup", "reactions", "suggestions", "feedback", "urgent", "repos"]))
+                         sorted(["review", "merge", "proof", "agent", "base", "worktrees", "notes", "setup", "reactions", "suggestions", "feedback", "urgent", "asking", "answers", "repos"]))
         # a space on / (root), its file not moved yet: its task values are the / folder's, not the shop repo's
         self.assistant("t6", "sp2")
         other = self.aset.session_note("t6")
@@ -8327,6 +8453,116 @@ class DoubleStart(unittest.TestCase):
             self.run_cmd(self.commands.cmd_status, id="1", text="Working", done=None, left=None)
         self.assertIn("isn't being worked on", str(e.exception))
 
+    # dmalis/shepherdr#474 ("Kept status survives a crash"): a kept status line says it was kept, and stays on disk
+    # until the save that puts it on its task
+
+    def kept_files(self):
+        with self.store_mod.Store(self.store_mod.locate(self.folder), write=False) as s:
+            d = self.store_mod.progress_dir(s.path)
+        return sorted(os.listdir(d)) if os.path.isdir(d) else []
+
+    def working(self, title="Kept"):
+        self.add(title)
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            s.find(1)["state"] = "running"
+            s.dirty = True
+
+    def keep(self, text):
+        """A status said while the list is held: kept for its next holder."""
+        import fcntl
+        import time
+        from unittest import mock
+        held = self.hold_list()
+        time.sleep(0.002)  # a later `set` than the last line's
+        with mock.patch.object(self.commands, "STATUS_WAIT", 0.2):
+            r = self.run_cmd(self.commands.cmd_status, id="1", text=text, done=50, left="5m")
+        fcntl.flock(held, fcntl.LOCK_UN)
+        self.assertTrue(r["queued"])
+
+    def crash_holder(self, at="replace"):
+        """A holder that dies between claiming the kept lines and saving the list (its process gone, as in a crash), or
+        with at="remove", after the save but before it let the claimed files go."""
+        from unittest import mock
+        pid = os.fork()
+        if pid == 0:
+            try:
+                with mock.patch.object(self.store_mod.os, at, lambda *a: os._exit(9)):
+                    with self.store_mod.Store(self.store_mod.locate(self.folder)):
+                        pass
+            finally:
+                os._exit(1)
+        _, status = os.waitpid(pid, 0)
+        self.assertEqual(os.waitstatus_to_exitcode(status), 9, "the holder died inside its save")
+
+    def test_a_busy_list_says_the_status_was_kept(self):
+        """The note reads as kept, never as a refusal, so a worker never runs it again by hand; the command succeeds."""
+        from unittest import mock
+        self.working()
+        self.hold_list()
+        out = self.io.StringIO()
+        with mock.patch.object(self.commands, "STATUS_WAIT", 0.2), self.redirect(out):
+            self.commands.cmd_status(self.argparse.Namespace(folder=self.folder, json=False, id="1", text="Fixing it",
+                                                             done=40, left="10m"))
+        said = out.getvalue()
+        self.assertIn('"Kept": Fixing it · 40% · ~10m left. Kept: it shows on the task once the task list is free, '
+                      "within a minute. Nothing to rerun.", said)
+        self.assertNotIn("busy", said)
+        self.assertEqual(len(self.kept_files()), 1)
+
+    def test_a_crash_before_the_save_keeps_the_line_and_the_next_holder_puts_it_on_once(self):
+        self.working()
+        self.keep("Writing the fix")
+        self.crash_holder()
+        # claimed, not lost: its .taking file is still there, and the list never got it
+        [left] = self.kept_files()
+        self.assertTrue(left.endswith(".taking"), left)
+        self.assertNotIn("progress", self.task(1))
+        # the next holder (the scheduler's next pass, any command) takes it again
+        with self.store_mod.Store(self.store_mod.locate(self.folder)):
+            pass
+        self.assertEqual((self.task(1)["progress"]["text"], self.task(1)["progress"]["done"]), ("Writing the fix", 50))
+        self.assertEqual(self.kept_files(), [])
+        # once: a newer status said directly isn't replaced by it later
+        self.run_cmd(self.commands.cmd_status, id="1", text="Running the tests", done=80, left="2m")
+        with self.store_mod.Store(self.store_mod.locate(self.folder)):
+            pass
+        self.assertEqual(self.task(1)["progress"]["text"], "Running the tests")
+
+    def test_a_newer_kept_line_wins_over_a_leftover_one(self):
+        self.working()
+        self.keep("Reading the code")
+        self.crash_holder()
+        self.keep("Writing the fix")
+        self.assertEqual(len(self.kept_files()), 2)  # the leftover and the newer one
+        with self.store_mod.Store(self.store_mod.locate(self.folder)):
+            pass
+        self.assertEqual(self.task(1)["progress"]["text"], "Writing the fix")
+        self.assertEqual(self.kept_files(), [])
+
+    def test_a_crash_after_the_save_never_applies_the_line_again(self):
+        """A leftover its task already shows was saved: let go, never put on again over what its line got since."""
+        self.working()
+        self.keep("Writing the fix")
+        self.crash_holder(at="remove")
+        [left] = self.kept_files()
+        self.assertTrue(left.endswith(".taking"), left)
+        self.assertEqual(self.task(1)["progress"]["text"], "Writing the fix")
+        # its line moved on since (a pause is noted on it), with the same `set`
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            s.find(1)["progress"]["paused_at"] = 123
+            s.dirty = True
+        self.assertEqual(self.kept_files(), [])  # that save was the next holder
+        self.assertEqual((self.task(1)["progress"]["text"], self.task(1)["progress"].get("paused_at")), ("Writing the fix", 123))
+
+    def test_a_status_said_directly_wins_over_an_older_leftover(self):
+        self.working()
+        self.keep("Reading the code")
+        self.crash_holder()
+        # the direct status's own save is the next holder: the leftover is older, so it's let go, not shown
+        self.run_cmd(self.commands.cmd_status, id="1", text="Running the tests", done=80, left="2m")
+        self.assertEqual(self.task(1)["progress"]["text"], "Running the tests")
+        self.assertEqual(self.kept_files(), [])
+
     def test_the_scheduler_asks_github_with_the_list_free(self):
         """#1490: the scheduler held the list across a few gh calls per Ready task (seconds each on a busy machine),
         and agents' status lines gave up behind it. GitHub is asked first with the list let go: a status said
@@ -9692,7 +9928,7 @@ class WaitChangesHands(unittest.TestCase):
                 events.append([re.search(r'event="([^"]+)"', line).group(1) for _, text in self.sent for line in text.split("\n")])
                 if needs == "reply" and self.sent:
                     # the stock reason says "your" to whoever reads it: news of the Assistant's wait says it plainly
-                    self.assertIn('is waiting: Waits for a reply</herdr-news>', self.sent[0][1])
+                    self.assertIn('is waiting: Waits for a reply · Answer with herdr-task answer ', self.sent[0][1])  # Stalls 2d: how to answer it, typed
         self.assertEqual(events, [[], ["waiting"], [], ["needs-you"], ["failed"]])
 
     def test_a_record_from_before_still_sees_the_hand_change(self):
@@ -11386,6 +11622,70 @@ class ReadyAndPrFlow(unittest.TestCase):
         github, asked = self.gh_with([f"Task: {self.store.ref(self.task)}\n\n## Summary\n\nOld\n\n## Hand-off\n\nMine"])
         github.pr_open(self.store, self.task, "o/r", "New")
         self.assertEqual([a for a in asked if a[:2] == ("pr", "edit")], [])
+
+    # ---- dmalis/shepherdr#272, #422: a link in the ready summary doesn't count toward its 160 characters -----------
+    LINK = "https://claude.ai/code/artifact/0f7c2a91-4b3e-4d8a-9c61-2e5b7d9a1f30?view=proof&from=task"
+
+    def ready_args(self, **k):
+        import argparse
+        return argparse.Namespace(**{"summary": None, "details": None, "pr_title": None, **k})
+
+    def test_a_summary_with_its_artifacts_link_is_taken_when_its_words_fit(self):
+        words = "Compared the five note apps on price, sync and offline use: Obsidian fits best, and the page shows why. Read it:"
+        said = f"{words} {self.LINK}"
+        self.assertGreater(len(said), 160)  # the reported case: refused before, though its words fit
+        self.assertLessEqual(len(words), 160)
+        self.assertEqual(self.commands.ready_words(self.ready_args(summary=said)), (said, ""))
+
+    def test_a_summary_whose_words_are_too_long_is_still_refused_with_or_without_a_link(self):
+        long = "word " * 40
+        for said in (long, f"{long} {self.LINK}"):
+            with self.assertRaises(self.commands.Fail) as e:
+                self.commands.ready_words(self.ready_args(summary=said))
+            self.assertIn("199 characters", str(e.exception))
+            self.assertIn("a link doesn't count", str(e.exception))
+
+    # ---- dmalis/shepherdr#261, #443: the pull request's title fits GitHub's 256 characters -------------------------
+    def test_a_long_task_title_opens_its_pull_request_with_its_first_sentence(self):
+        self.remote()
+        self.commit(self.task["worktree"], "work", "a.txt")
+        para = ("Make the ready summary take the artifact link. " + "The brief asks for it and the words then had to be cut " * 6)
+        self.task["title"] = para
+        self.assertGreater(len(para), 256)
+        github, asked = self.gh_with([""])
+        github.pr_open(self.store, self.task, "o/r", "Done")
+        create = next(a for a in asked if a[:2] == ("pr", "create"))
+        self.assertEqual(create[create.index("--title") + 1], "Make the ready summary take the artifact link")
+
+    def test_a_long_title_without_a_short_first_sentence_is_cut_at_a_word(self):
+        import herdr_task.github as github
+        title = "Fix the ready flow so that " + "every long title still opens its pull request and " * 8
+        got = github.pr_title(self.store, {**self.task, "title": title})
+        self.assertLessEqual(len(got), 256)
+        self.assertTrue(got.endswith("…"))
+        self.assertTrue(title.startswith(got[:-1]))
+        self.assertTrue(title[len(got) - 1] == " ")  # cut at a word
+        short = "Fix the login"
+        self.assertEqual(github.pr_title(self.store, {**self.task, "title": short}), short)
+        exact = "x" * 256
+        self.assertEqual(github.pr_title(self.store, {**self.task, "title": exact}), exact)
+
+    def test_an_agents_own_pr_title_past_256_is_refused_before_anything_changes(self):
+        with self.assertRaises(self.commands.Fail) as e:
+            self.commands.ready_words(self.ready_args(summary="Done", pr_title="Fix " * 70))
+        self.assertIn("GitHub takes 256 at most", str(e.exception))
+        self.assertEqual(self.commands.ready_words(self.ready_args(summary="Done", pr_title="Fix " * 60)), ("Done", ""))
+        # one kept on the task from before (ready took any length then) is fitted, so a retry never meets GitHub's refusal
+        import herdr_task.github as github
+        kept = github.pr_title(self.store, {**self.task, "pr_title": " ".join(["Fix"] * 70)})
+        self.assertLessEqual(len(kept), 256)
+        self.assertTrue(kept.endswith("…"))
+
+    def test_ready_counts_a_summary_as_the_card_does(self):
+        """The emoji case core/accept.test.js checks too: 160 code points, taken by ready and kept whole on the card."""
+        said = "x" * 158 + " 👇 https://example.org/?artifact=a1b2c3"
+        self.assertEqual(self.commands.summary_length(said), 160)
+        self.assertEqual(self.commands.ready_words(self.ready_args(summary=said)), (said, ""))
 
     def test_ready_opens_with_the_agents_own_title_body_and_as_a_draft(self):
         import argparse
@@ -13497,7 +13797,7 @@ class ReviewerThatNeverAnswers(unittest.TestCase):
         self.assertIn("never started", msg)
         self.assertIn("no review round: don't record it with reviewed", msg)
         self.assertIn("I ended it.", msg)
-        self.assertIn("the other CLI instead, its command `env", msg)
+        self.assertIn("review with the other CLI only if that notice offers it again, its command `env", msg)
         self.assertIn("claude --permission-mode dontAsk", msg)
         self.assertIn("question tool", msg)
         self.assertEqual(self.tick(60), [])
@@ -13552,6 +13852,115 @@ class ReviewerThatNeverAnswers(unittest.TestCase):
         self.assertIn("`hc read shop-t5-review`", msg)
         self.assertIn("don't record it with reviewed", msg)
         self.assertEqual(self.tick(30), [])
+
+    def errored(self, words, screen="", **k):
+        """dmalis/shepherdr#434: what its worker hears of a reviewer that ended in an error with these words."""
+        self.sent.clear()
+        self.reviewer("t5", turn=1, status={"app": "codex", "state": "error", "msg": words}, **k)
+        self.screens["t5"] = screen or words
+        self.tick(5)
+        self.records.pop("t5")
+        self.tick(5)
+        (to, msg), = self.sent
+        return msg
+
+    def assertHandedToThePerson(self, msg):
+        self.assertIn("don't start it again and don't review with the other CLI", msg)
+        self.assertIn("Ask the person with your question tool", msg)
+        self.assertIn("start the same reviewer again only once they say so", msg)
+        self.assertNotIn("Start it once more", msg)
+        self.assertNotIn("instead, its command", msg)
+        self.assertNotIn("claude --permission-mode", msg)
+
+    def test_a_quota_refusal_is_never_retried_on_the_other_cli(self):
+        """dmalis/shepherdr#434, AGENTS.md: no retrying on another agent after a quota refusal."""
+        for words, why in (("You've hit your usage limit. Upgrade to Pro or try again at 3:05 PM.", "Out of allowance until 3:05 PM"),
+                           ("Claude AI usage limit reached|1764000000", "Out of allowance"),
+                           ("exceeded retry limit, last status: 429 Too Many Requests", "Rate limited")):
+            msg = self.errored(words)
+            self.assertHandedToThePerson(msg)
+            self.assertIn(f"Its provider refused it ({why})", msg)
+
+    def test_a_sign_in_refusal_is_never_retried_on_the_other_cli(self):
+        for words in ("Invalid API key · Please run /login", "unexpected status 401 Unauthorized: token expired"):
+            msg = self.errored(words)
+            self.assertHandedToThePerson(msg)
+            self.assertIn("Its provider refused it (Signed out)", msg)
+
+    def test_an_unknown_error_counts_as_a_refusal(self):
+        for words in ("This content can't be shown", ""):
+            msg = self.errored(words)
+            self.assertHandedToThePerson(msg)
+            self.assertIn("Herdr can't tell whether its provider refused it", msg)
+        # bland words over a screen that states the limit: the screen says
+        msg = self.errored("Something went wrong", screen="■ You've hit your usage limit. Try again at 4 PM.")
+        self.assertHandedToThePerson(msg)
+        self.assertIn("Its provider refused it (Out of allowance until 4 PM)", msg)
+
+    def test_a_crash_or_an_outage_may_go_to_the_other_cli(self):
+        for words in ("thread 'main' panicked at codex-rs/core/src/client.rs:412:9", "TypeError: Cannot read properties of undefined",
+                      "stream disconnected before completion", "API Error: 529 Overloaded", "context window exceeded"):
+            msg = self.errored(words)
+            self.assertIn("Start it once more with a smaller prompt", msg, words)
+            self.assertIn("review with the other CLI only if that notice offers it again, its command `env", msg, words)
+            self.assertNotIn("refused", msg, words)
+        # a crash's words that also name the provider's refusal: the refusal wins
+        self.assertHandedToThePerson(self.errored("Traceback (most recent call last): ... usage limit exceeded"))
+
+    def test_refusal_words_win_and_a_bare_exit_is_unsure(self):
+        """Round 1's repros: an auth refusal inside a connection error, a 429 that names context, a bare exit."""
+        for words, why in (("Connection failed: Authentication required", "Its provider refused it (Signed out)"),
+                           ("429 Too Many Requests: Rate limit exceeded for this model. Reduce context length and try again.",
+                            "Its provider refused it (Rate limited)"),
+                           ("process exited with code 1", "Herdr can't tell whether its provider refused it")):
+            msg = self.errored(words)
+            self.assertHandedToThePerson(msg)
+            self.assertIn(why, msg)
+
+    def test_its_own_prompt_on_its_screen_is_no_refusal(self):
+        prompt = "Review the fix for switching CLI after a quota refusal.\nCheck the usage limit words."
+        crash = "thread 'main' panicked at codex-rs/core/src/client.rs:412:9"
+        msg = self.errored(crash, screen=f"› Review the fix for switching CLI after a quota refusal.\n  Check the usage limit words.\n\n{crash}",
+                           argv=["codex", "--no-daemon", prompt])
+        self.assertIn("review with the other CLI only if that notice offers it again", msg)
+        self.assertNotIn("refused", msg)
+
+    def test_one_that_hasnt_begun_on_an_expired_sign_in_is_handed_to_the_person(self):
+        """No status, turn 0, Codex's expired-token words (as service/sign-in.test.ts): never "start it once more"."""
+        self.reviewer("t5")
+        self.screens["t5"] = "■ Your access token could not be refreshed because your refresh token was already used. Please log out and sign in again."
+        for _ in range(4):
+            self.tick(30)
+        self.assertEqual(self.killed, [])
+        (to, msg), = self.sent
+        self.assertTrue(msg.startswith("Herdr: your reviewer shop-t5-review hasn't begun its session:"), msg)
+        self.assertHandedToThePerson(msg)
+        self.assertIn("Its provider refused it (Signed out)", msg)
+        for _ in range(8):
+            self.tick(30)
+        self.assertEqual(self.killed, ["t5"])
+        self.assertHandedToThePerson(self.sent[-1][1])
+
+    def test_pins_the_provider_words_refusals_rely_on(self):
+        """dmalis/shepherdr#434: if one fails, upstream changed provider.provider_error: adapt herdr_task/refusals.py."""
+        from herdr_task import provider, refusals
+        self.assertEqual(provider.provider_error("nothing known here")["reason"], refusals.UNSURE)
+        with open(os.path.join(BIN, "herdr_task", "provider.py")) as f:
+            src = f.read()
+        for reason in refusals.NOT_REFUSALS + refusals.STATED[1:]:
+            self.assertIn(f'"{reason}', src, reason)
+        self.assertIn("Rate limited", [r for _, r in provider.WORDS_PASSING])
+        self.assertIn("message(k, why, words, ended, text)", open(os.path.join(BIN, "herdr_task", "reviewers.py")).read())
+
+    def test_one_frozen_on_a_stated_limit_is_handed_to_the_person(self):
+        self.reviewer("t5", status={"app": "codex", "state": "working"})
+        self.screens["t5"] = "› review it\n\n■ You've hit your usage limit. Upgrade to Plus, or try again at 5:00 PM.\n\n  100% context left"
+        for _ in range(12):
+            self.tick(30)
+        self.assertEqual(self.killed, ["t5"])
+        msg = self.sent[0][1]
+        self.assertIn("froze before its first answer", msg)
+        self.assertHandedToThePerson(msg)
 
     def test_nothing_to_watch_costs_one_ls(self):
         self.assertEqual(self.tick(30), [])
@@ -13620,7 +14029,7 @@ class ReviewerAtItsStartScreen(unittest.TestCase):
         self.assertEqual(to, "t1")
         for words in ('Codex is waiting on its start screen ("Asks to trust this folder")', "hasn't read your prompt",
                       "the person's to answer", "card for it under Needs you", "Never press keys in it yourself",
-                      "don't start another reviewer", "I left it running", "`hc wait shop-t5-review --timeout 600`"):
+                      "don't start another reviewer", "I left it running", " wait-for shop-t5-review --timeout 600`"):
             self.assertIn(words, msg)
         self.assertNotIn("froze", msg)
         # it waits on the person for as long as it takes: never ended, never told again
@@ -13648,7 +14057,42 @@ class ReviewerAtItsStartScreen(unittest.TestCase):
             self.tick(30)
         self.assertEqual(self.killed, ["t5"])
         self.assertIn("froze before its first answer", self.sent[-1][1])
+        # dmalis/shepherdr#346: the start-screen notice it had read is out of date once it began: it heard so
+        self.assertEqual(len(self.sent), 3)
+        self.assertIn("Herdr: your reviewer shop-t5-review has begun now", self.sent[1][1])
+        self.assertIn("nobody needs to answer anything", self.sent[1][1])
+
+    def test_a_notice_already_read_is_followed_by_one_that_it_began(self):
+        """dmalis/shepherdr#346: the worker read "hasn't begun" while the person answered the screen; by its next look
+        the reviewer was working. Now it hears once that the reviewer has begun, and nothing more while it works."""
+        self.reviewer("t5")
+        self.screens["t5"] = CODEX_TRUST_SCREEN
+        self.tick(5)
+        self.assertEqual(len(self.sent), 1)
+        self.records["t5"]["status"] = {"app": "codex", "state": "working"}
+        self.screens["t5"] = "› review it\n\n• Working (0s • esc to interrupt)"
+        self.tick(5)
+        (to, msg), = self.sent[1:]
+        self.assertEqual(to, "t1")
+        self.assertTrue(msg.startswith("Herdr: your reviewer shop-t5-review has begun now"), msg)
+        for i in range(1, 4):
+            self.screens["t5"] = f"› review it\n\n• Read src/x.py\n• Working ({i}s • esc to interrupt)"
+            self.tick(5)
         self.assertEqual(len(self.sent), 2)
+        self.assertEqual(self.killed, [])
+
+    def test_a_blank_screen_is_no_word_that_it_began(self):
+        """The review's case: an unreadable or blank screen while it still waits on the person hears nothing."""
+        self.reviewer("t5")
+        self.screens["t5"] = CODEX_TRUST_SCREEN
+        self.tick(5)
+        self.screens["t5"] = ""
+        self.tick(5)
+        self.assertEqual(len(self.sent), 1)
+        self.screens["t5"] = CODEX_TRUST_SCREEN
+        self.tick(5)
+        self.assertEqual(len(self.sent), 2)   # told again, as before: it waits on its start screen once more
+        self.assertNotIn("has begun", " ".join(m for _, m in self.sent))
 
     def test_an_unknown_screen_before_its_session_is_the_persons_too(self):
         self.reviewer("t5", agent="claude")
@@ -14517,14 +14961,12 @@ class Urgent(unittest.TestCase):
         os.makedirs(self.other)
         self.env = {"HOME": os.environ["HOME"], "PATH": f"{self.bin}:/usr/bin:/bin", "HC_SESSION": "urgent-t", "SHEPHERDR_SESSION": "urgent-t",
                     "HERDR_TASK_STORE": self.store, "HERDR_TASK_SETTINGS": os.path.join(self.tmp, "settings.json"),
-                    "SHEPHERDR_NO_MIGRATE": "1", "TMPDIR": self.tmp}
+                    "SHEPHERDR_NO_MIGRATE": "1", "TMPDIR": self.tmp,
+                    # on this run's throwaway HOME, hc on the throwaway session (this fake) goes through, its runtime folder its own (#479)
+                    "HERDR_TASK_THROWAWAY": "1", "XDG_RUNTIME_DIR": self.tmp}
 
     def ht(self, *args, env=None, ok=True):
-        # on this run's throwaway HOME herdr-task refuses hc (base.not_real): this hc is a fake, so let it
-        b = ("import sys, runpy; sys.dont_write_bytecode = True; sys.path.insert(0, sys.argv[1]);"
-             "import herdr_task.base as base; base.not_real = lambda: None;"
-             "sys.argv = sys.argv[2:]; runpy.run_path(sys.argv[0], run_name='__main__')")
-        p = subprocess.run([sys.executable, "-c", b, BIN, os.path.join(BIN, "herdr-task"), *args], capture_output=True, text=True,
+        p = subprocess.run([sys.executable, os.path.join(BIN, "herdr-task"), *args], capture_output=True, text=True,
                            env={**self.env, **(env or {})}, cwd=self.folder, timeout=60)
         if ok:
             self.assertEqual(p.returncode, 0, p.stderr + p.stdout)
@@ -15087,11 +15529,14 @@ class WorkersNeverStallWait(unittest.TestCase):
         def hc(*args):
             self.calls.append(args)
             if args[0] == "get":
-                return dict(self.terminal)
+                return {"address": "t9", "name": "shepherdr-assistant", "state": "live"} if args[1] == "t9" else dict(self.terminal)
             return self.answers.pop(0)
-        p = mock.patch.object(helper_wait, "hc", hc)
-        p.start()
-        self.addCleanup(p.stop)
+        # never-stalls 4a: its visible screen once a wait ends (helper_wait.read_screen); None, unknown
+        self.screen, self.reads = None, []
+        for name, value in (("hc", hc), ("read_screen", lambda t: (self.reads.append(t), self.screen)[1])):
+            p = mock.patch.object(helper_wait, name, value)
+            p.start()
+            self.addCleanup(p.stop)
 
     def wait(self, timeout=600):
         def sleep(s):
@@ -15118,6 +15563,39 @@ class WorkersNeverStallWait(unittest.TestCase):
             out = self.wait()
             self.assertEqual(out["startup"], 0, res)
             self.assertEqual(len([c for c in self.calls if c[0] == "wait"]), 1, res)
+
+    def message(self, status="working", sender="t9"):
+        # hc wait's answer when someone types into the waiting worker (hc schema, terminal.wait: "A message to the
+        # caller also ends it: ended false, reason message, from = sender"), as a throwaway core gave it
+        return {"children": [], "ended": False, "exit_code": None, "from": sender, "reason": "message", "signal": None,
+                "status": status, "terminal": "t2", "turn": 0}
+
+    def test_a_message_to_the_worker_never_ends_the_wait(self):
+        # #257, #421, #278: wait-for returned at once with reason message, status working, turn 0, the reviewer still
+        # mid-turn; it now waits on until the turn ends, and says who wrote (the message is the worker's next input)
+        done = {"ended": True, "status": "idle", "turn": 1, "terminal": "t2", "exit_code": None, "reason": "status"}
+        self.answers = [self.idle0(), self.message(), self.message(sender=None), dict(done)]
+        out = self.wait()
+        self.assertEqual((out["status"], out["turn"], out["reason"], out["startup"]), ("idle", 1, "status", 1))
+        self.assertEqual(len([c for c in self.calls if c[0] == "wait"]), 4)
+        self.assertEqual(out["messages"], [{"from": "t9", "name": "shepherdr-assistant"}, {"from": None}])
+        self.assertIn("2 messages for you came in while you waited", out["note"])
+        self.assertIn("your next input", out["note"])
+        # a message while it is still at its startup idle is the same: no return before its first turn ends
+        self.calls, self.answers = [], [self.message(status="idle"), self.idle0(), dict(done)]
+        out = self.wait()
+        self.assertEqual((out["turn"], len(out["messages"])), (1, 1))
+        self.assertIn("1 message for you came in", out["note"])
+        # no message, no note
+        self.calls, self.answers = [], [dict(done)]
+        self.assertNotIn("messages", self.wait())
+
+    def test_a_message_when_the_time_runs_out(self):
+        self.answers = [self.message() for _ in range(20)]
+        out = self.wait(timeout=10)
+        self.assertEqual((out["reason"], out["status"]), ("message", "working"))
+        self.assertTrue(out["still_working"])
+        self.assertIn("still working after the whole wait", out["note"])
 
     def test_still_at_startup_when_the_time_runs_out(self):
         self.answers = [self.idle0() for _ in range(20)]
@@ -15146,6 +15624,124 @@ class WorkersNeverStallWait(unittest.TestCase):
             self.skipTest("no hc here")
         r = subprocess.run(["hc", "wait", "--help"], capture_output=True, text=True, env={**os.environ, "HC_SESSION": "wns-none"})
         self.assertIn("idle still counts as stopped", " ".join(r.stdout.split()))
+
+
+class AgentOnItsMenu(unittest.TestCase):
+    """dmalis/shepherdr never-stalls 4a: a reviewer or helper on its own menu (Codex's rate-limit model switch) is the
+    person's to answer. Read only off its screen (test/agent-menu-screens.json, the service's twin reads the same);
+    wait-for tells the worker so in a typed note, never to end it; the reviewer check never calls it frozen; and news
+    waits while it is open, as hc send's Enter would answer it. Nothing here presses a key. A fake hc."""
+
+    setUp, wait, idle0 = WorkersNeverStallWait.setUp, WorkersNeverStallWait.wait, WorkersNeverStallWait.idle0
+
+    def screens(self):
+        with open(os.path.join(ROOT, "test", "agent-menu-screens.json")) as f:
+            return json.load(f)["screens"]
+
+    def menu_text(self):
+        return "\n".join(self.screens()[0]["text"])
+
+    def no_menu_text(self):
+        """findings that quote the menu: no menu"""
+        return "\n".join(next(s["text"] for s in self.screens() if s["menu"] is None))
+
+    def test_the_shared_screens(self):
+        from herdr_task.agent_menu import menu_of
+        for s in self.screens():
+            self.assertEqual((menu_of("\n".join(s["text"])) or {}).get("id"), s["menu"], s["why"])
+        self.assertIsNone(menu_of(None))
+        self.assertEqual(menu_of(self.menu_text()), {"id": "rate-limit", "cli": "Codex", "what": "its rate-limit menu"})
+
+    def test_its_turn_ended_on_the_menu(self):
+        done = {"ended": True, "status": "idle", "turn": 1, "terminal": "t2", "exit_code": None, "reason": "status"}
+        self.answers, self.screen = [dict(done)], self.menu_text()
+        out = self.wait()
+        self.assertEqual(out["menu"], "rate-limit")
+        self.assertEqual(self.reads, ["t2"], "the terminal the wait answered for, once")
+        note = out["note"]
+        self.assertTrue(note.startswith("Herdr: sd-1-review waits on Codex's own rate-limit menu."), note)
+        for words in ("the person's to answer", "don't press keys in it", "don't send it messages", "don't end it with `hc kill`",
+                      "overrides your brief", "hc read sd-1-review --lines 400", "it is no review round: don't record it"):
+            self.assertIn(words, note)
+        # only waits, gets and the one read: no key, send or kill
+        self.assertEqual({c[0] for c in self.calls}, {"wait"})
+
+    def test_it_stopped_mid_turn_on_the_menu(self):
+        self.answers, self.screen = [{"ended": True, "status": "blocked", "turn": 0, "terminal": "t2", "exit_code": None}], self.menu_text()
+        out = self.wait()
+        self.assertEqual(out["menu"], "rate-limit")
+        self.assertIn("It stopped before its findings", out["note"])
+        self.assertIn("wait-for sd-1-review --timeout 600", out["note"])
+        # time ran out mid-turn on it: the menu note, never "still working, wait again" alone
+        self.calls, self.reads = [], []
+        self.answers = [{"ended": False, "reason": "message", "status": "working", "turn": 0, "terminal": "t2", "from": "t9"} for _ in range(20)]
+        out = self.wait(timeout=10)
+        self.assertTrue(out["still_working"])
+        self.assertNotIn("still working after the whole wait", out["note"])
+        self.assertIn("It stopped before its findings", out["note"])
+
+    def test_no_menu_no_note_and_an_exit_reads_nothing(self):
+        done = {"ended": True, "status": "idle", "turn": 1, "terminal": "t2", "exit_code": None, "reason": "status"}
+        for screen in (None, "", self.no_menu_text()):
+            self.calls, self.reads, self.answers, self.screen = [], [], [dict(done)], screen
+            out = self.wait()
+            self.assertNotIn("menu", out)
+            self.assertNotIn("note", out)
+        self.calls, self.reads, self.screen = [], [], self.menu_text()
+        self.answers, self.terminal = [{**done, "exit_code": 0}], {"state": "finished", "turn": 1}
+        self.assertNotIn("menu", self.wait())
+        self.assertEqual(self.reads, [])
+
+    def test_a_read_that_fails_or_hangs_is_no_menu(self):
+        from unittest import mock
+        self.addCleanup(mock.patch.stopall)
+        mock.patch.stopall()
+        hw = self.hw
+        for r in (subprocess.TimeoutExpired("hc", 10), OSError("gone"), hw.Fail("refused")):
+            with mock.patch.object(hw, "run", side_effect=r):
+                self.assertIsNone(hw.read_screen("t2"))
+        with mock.patch.object(hw, "run", return_value=types.SimpleNamespace(returncode=0, stdout='{"text": "hi"}')) as run:
+            self.assertEqual(hw.read_screen("t2"), "hi")
+        self.assertEqual(run.call_args.args[0], ["hc", "read", "t2", "--lines", "0", "--json"])
+        self.assertEqual(run.call_args.kwargs["timeout"], hw.READ_S)
+        with mock.patch.object(hw, "run", return_value=types.SimpleNamespace(returncode=1, stdout="")):
+            self.assertIsNone(hw.read_screen("t2"))
+
+    def test_on_menu_for_the_guard_and_artifact_notes(self):
+        """review round 1: `herdr-task _on-menu <t>` (the guard's hc send/keys, herdr-artifact's note): exit 0 and the
+        menu's id while it is open there, else 1 (words about it, a read that fails)."""
+        import io
+        from unittest import mock
+        from herdr_task import cli
+        self.addCleanup(mock.patch.stopall)
+        mock.patch.stopall()
+        for screen, code, said in ((self.menu_text(), 0, "rate-limit\n"), (self.no_menu_text(), 1, ""), (None, 1, "")):
+            with mock.patch.object(self.hw, "read_screen", return_value=screen) as read, \
+                    mock.patch.object(sys, "argv", ["herdr-task", "_on-menu", "t5"]), mock.patch("sys.stdout", new=io.StringIO()) as out:
+                self.assertEqual(cli.main(), code)
+            self.assertEqual(out.getvalue(), said)
+            read.assert_called_once_with("t5")
+
+    def test_the_reviewer_check_never_calls_it_frozen(self):
+        from herdr_task import reviewers
+        k = {"state": "live", "status": {"app": "codex", "state": "blocked"}, "turn": 0, "created_ms": 1}
+        seen, text = {}, self.menu_text()
+        for at in range(0, reviewers.FROZEN_MS * 3, 60_000):
+            self.assertIsNone(reviewers.verdict(k, seen, at, text), at)
+        # the same still screen without the menu is frozen, as before
+        seen, plain = {}, self.no_menu_text()
+        self.assertEqual([reviewers.verdict(k, seen, at, plain) for at in (0, reviewers.FROZEN_MS)][-1][0], "frozen")
+
+    def test_news_waits_while_it_is_open(self):
+        from unittest import mock
+        from herdr_task import news
+        k = {"state": "live", "status": {"app": "codex", "state": "idle"}, "labels": {}, "foreground": {"name": "codex"}}
+        raw = "\x1b[2J" + "".join(f"\x1b[{i + 1};1H{line}" for i, line in enumerate(self.screens()[0]["text"]))
+        with mock.patch.object(news, "screen_raw", lambda address, there=None: raw):
+            self.assertEqual(news.typing("t2", k), "asking")
+        prompt = "\x1b[2J\x1b[1;1H• Keeping the current model.\x1b[3;1H› \x1b[2mWrite tests\x1b[22m"
+        with mock.patch.object(news, "screen_raw", lambda address, there=None: prompt):
+            self.assertNotEqual(news.typing("t2", k), "asking")
 
 
 class NeedsOnlyYours(unittest.TestCase):
@@ -15365,6 +15961,63 @@ class NeedsOnlyYours(unittest.TestCase):
         t["pr"].pop("again_told")
         self.assertFalse(ready_again.nudge(self.store, t, v, {}, "It conflicts with the base branch."))
         self.assertEqual(len(sent), 2)
+
+    # Stalls 2d (fork/specs/typed-asks.md, item 4): a green pull request never waits on an inferred reply wait unheard
+    def test_a_green_pull_request_tells_its_quiet_worker_once(self):
+        import herdr_task.ready_again as ready_again
+        wt, said, fix = self.git_worktree()
+        t = self.pr_task()
+        t["worktree"] = wt
+        t.update(state="running", head=said, wait={"id": "a" * 16, "gen": 1, "kind": "reply", "why": "Waits for your reply",
+                                                   "mark": "reply:t1:3", "first": 1, "deadline": 2})
+        t["pr"]["url"] = "https://github.com/o/r/pull/593"
+        self.live = [{"address": "t1", "status": {"state": "idle"}, "agent": "claude", "foreground": {"name": "claude"}}]
+        sent = []
+        for mod, name, value in ((ready_again, "news_send", lambda to, text: sent.append((to, text)) or True),
+                                 (ready_again, "last_question", lambda t, a=None: None)):
+            p = self.mock.patch.object(mod, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+        v = {"state": "OPEN", "mergeable": "MERGEABLE", "headRefOid": fix, "mergeStateStatus": "CLEAN",
+             "statusCheckRollup": [{"name": "check", "status": "COMPLETED", "conclusion": "SUCCESS"}]}
+        # not while its checks run or failed, nor with a problem, nor at the commit it said ready on
+        self.assertFalse(ready_again.green_nudge(self.store, t, v, {}, "running"))
+        self.assertFalse(ready_again.green_nudge(self.store, t, v, {}, "failed"))
+        self.assertFalse(ready_again.green_nudge(self.store, t, v, {}, "passed", "It conflicts with the base branch."))
+        self.assertFalse(ready_again.green_nudge(self.store, t, dict(v, headRefOid=said), {}, "passed"))
+        # nor when it asked in plain words (its Assistant answers that), nor with a typed ask of its own
+        with self.mock.patch.object(ready_again, "last_question", lambda t, a=None: "Should I also fix the lint?"):
+            self.assertFalse(ready_again.green_nudge(self.store, t, v, {}, "passed"))
+        t["ask"] = {"id": "a" * 16, "q": "Rename it?", "at": 1}
+        self.assertFalse(ready_again.green_nudge(self.store, t, v, {}, "passed"))
+        t.pop("ask")
+        self.assertEqual(sent, [])
+        report = {}
+        self.assertTrue(ready_again.green_nudge(self.store, t, v, report, "passed"))
+        self.assertEqual(sent[0][0], "t1")
+        self.assertTrue(sent[0][1].startswith('<herdr-github task="SHEP-7" pr="593">'))
+        self.assertIn(f"every check passed at your commit {fix[:9]}", sent[0][1])
+        self.assertIn("ask it with your herdr-task ask command", sent[0][1])
+        self.assertEqual((t["pr"]["green_told"], report["github"][0]["green"]), (fix, fix[:9]))
+        # once per commit: never merged on a guess, the next wait at the same commit is the person's at its deadline
+        self.assertFalse(ready_again.green_nudge(self.store, t, v, {}, "passed"))
+        self.assertEqual(len(sent), 1)
+        self.assertEqual(t["state"], "running")
+        # a pull request its worker opened itself before ready (pr_seen): read while it rests, told once there too
+        seen = {"number": 594, "url": "https://github.com/o/r/pull/594", "repo": "o/r"}
+        t.pop("pr")
+        t["pr_seen"] = seen
+        views = []
+        with self.mock.patch("herdr_task.github.pr_view", lambda task: views.append(task["pr"]["number"]) or v):
+            report = {}
+            self.assertTrue(ready_again.green_seen(self.store, t, report))
+            self.assertEqual((views, seen["green_told"], sent[-1][1][:43]), ([594], fix, '<herdr-github task="SHEP-7" pr="594">GitHub'))
+            self.assertFalse(ready_again.green_seen(self.store, t, {}), "read at most once a minute")
+            seen["checked"] = 0
+            self.assertFalse(ready_again.green_seen(self.store, t, {}), "once per commit")
+            seen["checked"], t["own_work"] = 0, True
+            self.assertFalse(ready_again.green_seen(self.store, t, {}))
+            self.assertEqual((views, len(sent)), ([594, 594], 2), "no read while its own background work runs")
 
     # 594bb1f0ac, 03bf0dbdb4, ddb89fa3f7, d3a815a64c: a read-only run in the folder is judged by its own commits
     def test_a_read_only_run_in_the_folder_is_unchanged_when_only_other_merges_moved_it(self):
@@ -15749,3 +16402,491 @@ class ScheduleFold(unittest.TestCase):
         self.round()
         self.assertEqual(len(self.started), 2)
         self.assertIn('the task "Second" was merged', self.task(self.started[1][0])["prompt"])
+
+
+class ScheduleGap(unittest.TestCase):
+    """dmalis/shepherdr#469: a gap between runs (--gap): the first event after a quiet spell starts at once; what comes
+    sooner after a run started waits for the gap and goes as one run, naming every reason."""
+    run_cmd, tick_at, task, auto = Scheduled.run_cmd, Scheduled.tick_at, Scheduled.task, Schedules32.auto
+    setUp, add, round, task_done, schedule = (ScheduleCheck.setUp, ScheduleCheck.add, ScheduleCheck.round,
+                                              ScheduleCheck.task_done, ScheduleCheck.schedule)
+    T0 = 1_800_000_000_000
+    MIN = 60_000
+
+    def merge(self, title, at):
+        """A task merges at that moment (ms): added and seen once, then merged and seen again."""
+        v = self.add(title)
+        self.round(at)
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            s.find(v["ref"]).update(state="done", merged=True)
+            s.dirty = True
+        return self.round(at)
+
+    def test_a_burst_within_the_gap_is_one_run_after_it(self):
+        self.auto("add", title="Install", prompt="Install it.", on="merged", fold=True, gap="15")
+        self.merge("First", self.T0)
+        self.assertEqual(len(self.started), 1)  # at once: no run before it
+        self.task_done(self.started[0][0])     # its run ended after a few minutes
+        for i, title in enumerate(("Second", "Third", "Fourth")):
+            self.merge(title, self.T0 + (5 + i) * self.MIN)
+        self.assertEqual(len(self.started), 1)  # within 15 minutes of the first run's start: they wait
+        line = self.au.auto_line(self.auto("show", id="1"))
+        self.assertIn("at most one run every 15 min; 3 waiting for the gap until", line)
+        self.round(self.T0 + 14 * self.MIN)
+        self.assertEqual(len(self.started), 1)
+        self.round(self.T0 + 15 * self.MIN + 1)
+        self.assertEqual(len(self.started), 2)  # one run for the three
+        t = self.task(self.started[1][0])
+        for title in ("Second", "Third", "Fourth"):
+            self.assertIn(f'the task "{title}" was merged', t["prompt"])
+        self.assertIsNone(self.schedule().get("spaced"))
+
+    def test_after_a_quiet_spell_a_merge_starts_at_once(self):
+        self.auto("add", title="Install", prompt="Install it.", on="merged", gap="15")
+        self.merge("First", self.T0)
+        self.task_done(self.started[0][0])
+        self.merge("Second", self.T0 + 16 * self.MIN)
+        self.assertEqual(len(self.started), 2)
+
+    def test_a_check_that_found_nothing_starts_no_gap(self):
+        self.auto("add", title="Install", prompt="Install it.", on="merged", gap="15", check="exit 1")
+        self.merge("Docs only", self.T0)
+        self.assertEqual((self.started, self.schedule()["runs"][-1].get("nothing")), ([], "check"))
+        self.auto("edit", id="1", check="echo go")
+        self.merge("A fix", self.T0 + 2 * self.MIN)
+        self.assertEqual(len(self.started), 1)  # no run started before it: no gap to wait for
+
+    def test_the_gap_holds_while_the_run_is_open_too_and_fold_keeps_it_one(self):
+        self.auto("add", title="Install", prompt="Install it.", on="merged", fold=True, gap="15")
+        self.merge("First", self.T0)
+        self.merge("Second", self.T0 + 2 * self.MIN)   # its run still open: folded
+        self.task_done(self.started[0][0])
+        self.round(self.T0 + 4 * self.MIN)            # the run ended, the gap still holds
+        self.assertEqual(len(self.started), 1)
+        self.merge("Third", self.T0 + 6 * self.MIN)
+        self.round(self.T0 + 15 * self.MIN + 1)
+        self.assertEqual(len(self.started), 2)
+        t = self.task(self.started[1][0])
+        self.assertIn('the task "Second" was merged', t["prompt"])
+        self.assertIn('the task "Third" was merged', t["prompt"])
+
+    def test_gap_0_starts_what_waits(self):
+        self.auto("add", title="Install", prompt="Install it.", on="merged", gap="15")
+        self.merge("First", self.T0)
+        self.task_done(self.started[0][0])
+        self.merge("Second", self.T0 + 3 * self.MIN)
+        self.assertEqual(len(self.started), 1)
+        self.auto("edit", id="1", gap="0")
+        self.round(self.T0 + 4 * self.MIN)
+        self.assertEqual(len(self.started), 2)
+        self.assertNotIn("gap", self.schedule())
+
+    def test_a_bad_gap_is_refused(self):
+        for bad in ("soon", "-5", str(24 * 60 + 1)):
+            with self.assertRaises(self.au.Fail):
+                self.auto("add", title="Install", prompt="Install it.", on="merged", gap=bad)
+
+
+class AskingThePerson(unittest.TestCase):
+    """Shepherdr's asks in Needs you (dmalis/shepherdr): every Shepherdr chat's settings note says to wait on the person
+    with its question tool, never only in plain chat words; it never sends a message of its own, a shell in front never (its
+    next start's note says it). Pins the seam: the row rides on assistant_settings.rows, not on templates/assistant.md."""
+
+    setUp = AssistantSettings.setUp
+    write = AssistantSettings.write
+    assistant = AssistantSettings.assistant
+
+    def test_the_row_in_every_chats_settings_note(self):
+        import herdr_task.asking as asking
+        self.assistant()
+        note = self.aset.session_note("t5")
+        self.assertIn(f"\n- Asking the person: {asking.TEXT}\n", note)
+        self.assertIn("asking", self.aset.parse(self.terminals["t5"]["labels"]["herdr.settings"]))
+        for words in ("question tool", "AskUserQuestion", "shows under Needs you", "never only in plain chat words",
+                      "reply bubbles don't replace it", "optional choices too", "once everything is done"):
+            self.assertIn(words, asking.TEXT)
+        # upstream's template is left as it is: the words come from our own module
+        with open(os.path.join(BIN, "..", "..", "..", "templates", "assistant.md")) as f:
+            self.assertNotIn("Asking the person", f.read())
+
+    def test_never_a_message_of_its_own_and_a_shell_in_front_never(self):
+        # a chat the app marks stopped can still have its CLI in front, or lose it just before the send: the row alone
+        # sends nothing (its next start's note has it), so it can never reach or start one again
+        self.assistant()
+        self.aset.session_note("t5")
+        told = self.aset.parse(self.terminals["t5"]["labels"]["herdr.settings"])
+        before = ",".join(f"{k}:{v}" for k, v in told.items() if k != "asking")  # as the herdr-task before this labelled it
+        self.terminals["t5"]["labels"]["herdr.settings"] = before
+        self.assistant("t6", "sp2", **{"herdr.settings": before})
+        self.terminals["t6"]["foreground"] = {"name": "zsh"}  # its agent ended: a plain shell in front
+        report = {}
+        self.aset.settings_pass(report, {})
+        self.assertEqual(self.sent, [])
+        self.assertNotIn("settings", report)
+        # noted as told, so no pass sends it later
+        self.assertIn("asking", self.aset.parse(self.terminals["t5"]["labels"]["herdr.settings"]))
+        self.aset.settings_pass({}, {})
+        self.assertEqual(self.sent, [])
+        # another setting changed: it rides along to the running chat, never to the shell
+        self.terminals["t5"]["labels"]["herdr.settings"] = before
+        self.terminals["t6"]["labels"]["herdr.settings"] = before
+        self.write({"everywhere": {"tasks": {"merge": "auto"}}})
+        self.aset.settings_pass({}, {})
+        sent = dict(self.sent)
+        self.assertIn('name="asking"', sent["t5"])
+        self.assertIn('name="merge"', sent["t5"])
+        self.assertNotIn('name="asking"', sent["t6"])
+        self.assertIn('name="merge"', sent["t6"])
+
+    def test_the_whole_block_to_a_shell_in_front_leaves_it_out(self):
+        self.assistant("t5", "sp1")
+        self.assistant("t6", "sp2")
+        self.terminals["t6"]["foreground"] = {"name": "zsh"}
+        self.aset.settings_pass({}, {})
+        sent = dict(self.sent)
+        self.assertIn("\n- Asking the person: ", sent["t5"])
+        self.assertTrue(sent["t6"].startswith('<herdr-setting name="all">Your settings: '))
+        self.assertNotIn("Asking the person", sent["t6"])
+
+
+class TypedAsks(unittest.TestCase):
+    """Stalls 2d (fork/specs/typed-asks.md): herdr-task ask and answer on Scheduled's real task list on disk, the
+    wait record they keep, and what counts as someone writing to the agent. hc, the caller's labels and delivery are
+    faked."""
+    run_cmd, add, task = Scheduled.run_cmd, Scheduled.add, Scheduled.task
+
+    def setUp(self):
+        Scheduled.setUp(self)
+        from unittest import mock
+        import herdr_task.asks as asks
+        import herdr_task.launch as launch
+        import herdr_task.news as news
+        import herdr_task.wait_record as wait_record
+        self.asks, self.wr, self.mock = asks, wait_record, mock
+        self.me, self.held, self.worker, self.asking, self.real_caller = {}, [], "t1", False, asks.caller
+        patches = [mock.patch.object(asks, "own_core_check", lambda: None),
+                   mock.patch.object(asks, "caller", lambda: self.caller_now()),
+                   mock.patch.object(asks, "worker_of", lambda s, t: self.worker),
+                   mock.patch.object(news, "hold", lambda addr, text, how, task=None: self.held.append((addr, text, task))),
+                   mock.patch.object(news, "held_pass", lambda report, only=None: None)]
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+        self.ref = self.add("Sticker book", here=True)["ref"]
+        self.edit(state="running", started=1, agents=[{"address": "t1", "agent": "claude", "at": 1}])
+
+    def edit(self, **kw):
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            s.find(self.ref).update(kw)
+            s.dirty = True
+
+    def caller_now(self):
+        # an ask comes from the task's worker unless a test names another caller; an answer from self.me
+        if self.asking and self.me == {}:
+            return {"herdr.task": self.store_key(), "herdr.role": "worker"}
+        return self.me
+
+    def ask(self, q="Rename the flag or keep it?", choice=None, me=None):
+        self.asking = True
+        try:
+            if me is not None:
+                was, self.me = self.me, me
+                try:
+                    return self.run_cmd(self.asks.cmd_ask, id=self.ref, question=q, choice=choice)
+                finally:
+                    self.me = was
+            return self.run_cmd(self.asks.cmd_ask, id=self.ref, question=q, choice=choice)
+        finally:
+            self.asking = False
+
+    def answer(self, wait, text="", settled=False):
+        return self.run_cmd(self.asks.cmd_answer, id=self.ref, wait=wait, text=text, settled=settled)
+
+    def refused(self, fn, *words, **kw):
+        with self.assertRaises(self.Fail) as e:
+            fn(**kw)
+        for w in words:
+            self.assertIn(w, str(e.exception))
+
+    def test_an_ask_opens_its_typed_wait_at_once(self):
+        out = self.ask(choice=["Rename", "Keep"])
+        t = self.task(self.ref)
+        self.assertRegex(out["wait"], r"^[0-9a-f]{16}$")
+        self.assertEqual((t["ask"]["id"], t["ask"]["q"], t["ask"]["choices"]), (out["wait"], "Rename the flag or keep it?", ["Rename", "Keep"]))
+        w = t["wait"]
+        self.assertEqual((w["id"], w["kind"], w["typed"], w["mark"], w["why"]),
+                         (out["wait"], "reply", True, f"ask:{out['wait']}", "Rename the flag or keep it?"))
+        self.assertGreater(w["deadline"], w["first"], "Ask me after, as an inferred wait's")
+        # a newer ask replaces it: the old one says so, the wait is the new one's
+        again = self.ask("Keep the old name?")
+        t = self.task(self.ref)
+        self.assertEqual((t["wait"]["id"], t["wait"]["prev"]["id"]), (again["wait"], out["wait"]))
+
+    def test_an_ask_is_the_worker_s_own(self):
+        self.refused(self.ask, "Say the question", q="  ")
+        self.me = {"herdr.task": "other#1"}
+        self.refused(self.ask, "Ask only for your own task")
+        self.me = {"herdr.role": "reviewer"}
+        self.refused(self.ask, "Ask only for your own task")
+        self.refused(self.ask, "a reviewer puts its question in its findings", me={"herdr.role": "reviewer", "herdr.task": self.store_key()})
+        # the person's own shell (no terminal of herdr-core's) asks nothing: only the task's worker asks
+        self.refused(self.ask, "from its worker's terminal", me={"no": "labels"})
+        self.me = {}
+        self.edit(state="ready")
+        self.refused(self.ask, "isn't being worked on now (ready)")
+        self.assertNotIn("ask", self.task(self.ref))
+
+    def test_an_answer_settles_that_exact_wait_and_tells_its_worker(self):
+        wid = self.ask()["wait"]
+        self.refused(self.answer, "over or was replaced: nothing sent", wait="0" * 16, text="Rename it.")
+        self.refused(self.answer, "not both", wait=wid, text="Rename it.", settled=True)
+        self.refused(self.answer, "not both", wait=wid)
+        self.me = {"herdr.task": self.store_key(), "herdr.role": "worker"}
+        self.refused(self.answer, "Only \"Sticker book\"'s Assistant answers", wait=wid, text="Rename it.")
+        self.me = {"herdr.role": "coordinator"}
+        self.assertEqual(self.held, [])
+        out = self.answer(wid, "Rename <it>.")
+        self.assertEqual((out["wait"], out["how"], out["to"]), (wid, "answered", "t1"))
+        self.assertEqual(self.held, [("t1", f'<herdr-answer task="{self.ref}" wait="{wid}">Rename ‹it›.</herdr-answer>', self.store_key())])
+        t = self.task(self.ref)
+        self.assertEqual((t["ask"]["outcome"]["how"], t["wait"]["answer"]["how"]), ("answered", "answered"))
+        self.assertEqual((t["wait"]["up"]["lead"], t["wait"]["up"]["by"]), (wid, "answer"))
+        self.assertTrue(t["wait"]["up"]["settled"], "quiet, no deadline: web/shared/attention.ts")
+        # one answer per wait: a rerun sends nothing again
+        self.refused(self.answer, "answered already: nothing sent again", wait=wid, text="Rename it.")
+        self.assertEqual(len(self.held), 1)
+
+    def test_no_agent_running_keeps_the_answer_for_its_next(self):
+        wid = self.ask()["wait"]
+        self.worker = None
+        out = self.answer(wid, settled=True)
+        self.assertTrue(out["kept"])
+        [(addr, text, task)] = self.held
+        self.assertEqual((addr, task), ("t1", self.store_key()))
+        self.assertIn('settled="1">Your Assistant settled this without an answer', text)
+
+    def test_an_inferred_wait_settled_sends_nothing(self):
+        self.edit(wait={"id": "b" * 16, "gen": 1, "kind": "reply", "why": "Waits for your reply", "mark": "reply:t1:3",
+                        "first": 1, "deadline": 2})
+        out = self.answer("b" * 16, settled=True)
+        self.assertEqual((out["how"], out["sent"]), ("settled", False))
+        self.assertEqual(self.held, [])
+        self.assertTrue(self.task(self.ref)["wait"]["up"]["settled"])
+        # an attention or stopped wait is refused: those take fix or a restart
+        self.edit(wait={"id": "c" * 16, "gen": 2, "kind": "attention", "why": "Checks failing", "mark": "attention:1",
+                        "first": 1, "deadline": 2})
+        self.refused(self.answer, "takes herdr-task fix", wait="c" * 16, settled=True)
+
+    def store_key(self):
+        with self.store_mod.Store(self.store_mod.locate(self.folder), write=False) as s:
+            return s.key(s.find(self.ref))
+
+    # ---- the record, tick by tick -------------------------------------------------------------------------------
+
+    def typed_task(self):
+        t = {"id": 1, "state": "running", "agents": [{"address": "t1", "at": 1}],
+             "ask": {"id": "d" * 16, "q": "Rename it?", "at": 100}}
+        self.wr.open_typed(t, t["ask"])
+        return t
+
+    def test_a_typed_wait_outlives_its_worker_s_own_work(self):
+        t = self.typed_task()
+        working = {"status": "working"}
+        self.assertEqual(self.wr.track(t, working, [], wrote=lambda at: False), (False, None))
+        self.assertIsNone(t["wait"].get("outcome"))
+        # Herdr's own news is no one writing; someone who writes after the ask (plain chat) moves it on, as before
+        self.assertEqual(self.wr.track(t, working, [], wrote=lambda at: at == 100), (True, None))
+        self.assertEqual((t["wait"]["outcome"]["how"], t["ask"]["outcome"]["how"]), ("moved-on", "moved-on"))
+
+    def test_a_typed_wait_paused_by_a_prompt_comes_back_under_its_id(self):
+        t = self.typed_task()
+        self.wr.track(t, {"status": "needs", "needs": "asks"}, [])
+        self.assertEqual(t["wait"]["outcome"]["how"], "person")
+        self.assertNotIn("outcome", t["ask"], "a prompt of its agent's own only pauses the ask")
+        self.wr.track(t, {"status": "needs", "needs": "reply", "why": "Waits for a reply"}, [])
+        self.assertEqual((t["wait"]["id"], t["wait"].get("outcome"), t["wait"]["typed"]), ("d" * 16, None, True))
+
+    def test_an_answered_typed_wait_stays_quiet_until_its_worker_moves_on(self):
+        t = self.typed_task()
+        self.wr.settle_answered(t["wait"], "answered", 200)
+        t["ask"]["outcome"] = {"how": "answered", "at": 200}
+        resting = {"status": "needs", "needs": "reply", "why": "Waits for a reply"}
+        self.assertEqual(self.wr.track(t, resting, []), (False, None), "the same wait, never a new question in between")
+        # a background turn before the answer reached it is no moving on
+        self.assertEqual(self.wr.track(t, {"status": "working"}, [], wrote=lambda at: False), (False, None))
+        self.assertEqual(self.wr.track(t, resting, []), (False, None))
+        self.assertEqual(self.wr.track(t, {"status": "working"}, [], wrote=lambda at: at == 200), (True, None))
+        self.assertEqual(t["wait"]["outcome"]["how"], "moved-on")
+
+    def test_herdr_s_own_lines_are_no_one_writing_its_answer_is(self):
+        from herdr_task.agents import someone_wrote
+        gh = '<herdr-github task="A-1" pr="2">checks passed</herdr-github>'
+        setting = '<herdr-setting name="reactions" value="on" scope="everywhere">Reactions are on.</herdr-setting>'
+        answer = f'<herdr-answer task="A-1" wait="{"d" * 16}">Rename it.</herdr-answer>'
+        self.assertFalse(someone_wrote(f"{gh}\n\n{setting}", "d" * 16))
+        self.assertTrue(someone_wrote(f"{gh}\n\n{answer}", "d" * 16), "a held batch: the answer after GitHub's line")
+        self.assertFalse(someone_wrote(answer, "e" * 16), "an older ask's answer is not this one's")
+        self.assertTrue(someone_wrote(f"{gh}\n\nRename it, says the person", "e" * 16))
+
+    def test_a_paused_ask_ends_with_its_task_s_working(self):
+        t = self.typed_task()
+        self.wr.track(t, {"status": "needs", "needs": "stopped", "stopped_by": "you"}, [])
+        self.assertNotIn("outcome", t["ask"])
+        t["state"] = "ready"
+        self.assertEqual(self.wr.track(t, {"status": "ready"}, []), (True, None))
+        self.assertEqual(t["ask"]["outcome"]["how"], "gone")
+
+    def test_an_answer_that_landed_before_the_next_pass_ends_its_wait(self):
+        t = self.typed_task()
+        self.wr.settle_answered(t["wait"], "answered", 200)
+        t["ask"]["outcome"] = {"how": "answered", "at": 200}
+        # the pass's view still read the ask's question; the answer reached it and it rests again
+        resting = {"status": "needs", "needs": "reply", "why": "Rename it?"}
+        changed, gone = self.wr.track(t, resting, [], began=lambda: 300, wrote=lambda at: at == 200)
+        self.assertEqual((changed, gone), (True, "d" * 16))
+        self.assertEqual((t["wait"].get("typed"), t["wait"]["why"], t["wait"]["prev"]["how"]),
+                         (None, "Waits for your reply", "moved-on"))
+
+    def test_an_answer_leaves_the_person_s_card_to_them(self):
+        t = self.typed_task()
+        t["wait"]["up"] = {"at": 150, "what": "Rename it?", "lead": "f" * 16}
+        self.wr.settle_answered(t["wait"], "answered", 200)
+        self.assertNotIn("settled", t["wait"]["up"], "settled by its card (alert --settled), for all its tasks")
+        self.assertEqual(t["wait"]["answer"]["how"], "answered")
+
+    def test_a_terminal_herdr_core_cant_name_is_refused(self):
+        wid = self.ask()["wait"]
+        import herdr_task.base as base
+        caller = self.real_caller  # the real one, with herdr-core's look-up faked
+        with self.mock.patch.dict(os.environ, {"HC_TERMINAL_ID": "t9"}), self.mock.patch.object(base, "hc_json", lambda *a: None):
+            with self.assertRaises(self.Fail) as e:
+                caller()
+            self.assertIn("nothing was done", str(e.exception))
+        with self.mock.patch.dict(os.environ, {"HC_TERMINAL_ID": "t9"}), \
+                self.mock.patch.object(base, "hc_json", lambda *a: {"labels": {"herdr.task": "x#1"}}):
+            self.assertEqual(caller(), {"herdr.task": "x#1"}, "one look-up gives the labels")
+        with self.mock.patch.dict(os.environ, {"HC_TERMINAL_ID": ""}):
+            self.assertEqual(caller(), {}, "the person's own shell")
+        self.assertEqual(self.held, [])
+
+    def test_a_plain_reply_between_two_passes_ends_the_ask(self):
+        t = self.typed_task()
+        resting = {"status": "needs", "needs": "reply", "why": "Waits for a reply"}
+        changed, gone = self.wr.track(t, resting, [], began=lambda: 300, wrote=lambda at: at == 100)
+        self.assertEqual((changed, gone), (True, "d" * 16), "its queued news goes unsaid")
+        self.assertEqual(t["ask"]["outcome"]["how"], "moved-on")
+        self.assertEqual((t["wait"].get("typed"), t["wait"]["mark"], t["wait"]["prev"]["id"]), (None, "reply:300", "d" * 16))
+
+    def test_a_typed_wait_keeps_its_id_and_deadline_across_a_stop_and_another_wait(self):
+        t = self.typed_task()
+        first, deadline = t["wait"]["first"], t["wait"]["deadline"]
+        resting = {"status": "needs", "needs": "reply", "why": "Waits for a reply"}
+        self.wr.track(t, {"status": "needs", "needs": "stopped", "stopped_by": "you"}, [])
+        self.assertNotIn("outcome", t["ask"])
+        self.wr.track(t, resting, [])
+        self.assertEqual((t["wait"]["id"], t["wait"].get("outcome"), t["wait"]["deadline"]), ("d" * 16, None, deadline))
+        t["attention"], t["attention_at"] = {"why": "Checks failing"}, 500
+        self.wr.track(t, {"status": "needs", "needs": "attention", "why": "Checks failing"}, [])
+        self.assertEqual(t["wait"]["kind"], "attention")
+        self.wr.track(t, resting, [])
+        self.assertEqual((t["wait"]["id"], t["wait"]["typed"], t["wait"]["first"], t["wait"]["deadline"]),
+                         ("d" * 16, True, first, deadline))
+
+    def test_an_ask_paused_under_another_wait_ends_when_the_task_leaves_working(self):
+        t = self.typed_task()
+        t["attention"], t["attention_at"] = {"why": "Checks failing"}, 500
+        self.wr.track(t, {"status": "needs", "needs": "attention", "why": "Checks failing"}, [])
+        self.assertEqual((t["wait"]["kind"], t["ask"].get("outcome")), ("attention", None))
+        t["state"] = "done"
+        self.wr.track(t, {"status": "done"}, [])
+        self.assertEqual((t["wait"]["outcome"]["how"], t["ask"]["outcome"]["how"]), ("gone", "gone"))
+
+    def test_a_paused_ask_comes_back_while_its_worker_works_on(self):
+        t = self.typed_task()
+        first, deadline = t["wait"]["first"], t["wait"]["deadline"]
+        self.wr.track(t, {"status": "needs", "needs": "asks", "why": "Allow Bash?"}, [])
+        self.assertEqual(t["wait"]["outcome"]["how"], "person")
+        # the person allowed it, the worker works on: the ask's wait is back, so the Assistant can still answer it
+        self.assertEqual(self.wr.track(t, {"status": "working"}, [], wrote=lambda at: False), (True, None))
+        self.assertEqual((t["wait"]["id"], t["wait"].get("outcome"), t["wait"]["first"], t["wait"]["deadline"]),
+                         ("d" * 16, None, first, deadline))
+        # after another wait in between, too
+        t["wait"]["outcome"] = {"how": "person", "at": 400}
+        t["wait"] = {"id": "e" * 16, "gen": 5, "kind": "attention", "mark": "attention:500", "outcome": {"how": "moved-on", "at": 600}}
+        self.wr.track(t, {"status": "working"}, [], wrote=lambda at: False)
+        self.assertEqual((t["wait"]["id"], t["wait"]["typed"], t["wait"]["deadline"], t["wait"]["prev"]["id"]), ("d" * 16, True, deadline, "e" * 16))
+        # someone who wrote after the ask ended it instead
+        t["wait"]["outcome"] = {"how": "person", "at": 700}
+        self.wr.track(t, {"status": "working"}, [], wrote=lambda at: True)
+        self.assertEqual(t["ask"]["outcome"]["how"], "moved-on")
+
+    def test_an_answered_wait_never_comes_back_for_the_same_words(self):
+        t = {"id": 1, "state": "running", "agents": [{"address": "t1", "at": 1}]}
+        resting = {"status": "needs", "needs": "reply", "why": "Rename it?"}
+        self.wr.track(t, resting, [], began=lambda: 300)
+        old = t["wait"]["id"]
+        self.wr.settle_answered(t["wait"], "answered", 400)
+        self.wr.track(t, {"status": "working"}, [])
+        self.assertEqual(t["wait"]["outcome"]["how"], "moved-on")
+        self.wr.track(t, resting, [], began=lambda: 300)
+        self.assertNotEqual(t["wait"]["id"], old, "a new question: a new wait, its own deadline, answerable")
+        self.assertIsNone(self.wr.answered(t["wait"]))
+
+    def test_claude_s_paste_wrapper_is_no_one_writing(self):
+        from herdr_task.agents import someone_wrote
+        gh = '<herdr-github task="A-1">Checks passed</herdr-github>'
+        self.assertFalse(someone_wrote(f'\n\n<pasted_content id="6418">\n{gh}\n</pasted_content>', "d" * 16))
+        self.assertTrue(someone_wrote('<pasted_content id="1">\nRename it.\n</pasted_content>', "d" * 16))
+
+    def test_an_answer_only_from_the_assistant_while_the_task_works(self):
+        wid = self.ask()["wait"]
+        for me in ({"herdr.task": "other#1"}, {"herdr.role": "helper"}, {"herdr.role": "reviewer"}):
+            self.me = me
+            self.refused(self.answer, "Only \"Sticker book\"'s Assistant answers", wait=wid, text="Rename it.")
+        self.me = {"herdr.role": "helper", "herdr.task": self.store_key()}
+        self.refused(self.ask, "a helper tells its worker")
+        self.me = {}
+        self.edit(stopped_by="you")
+        self.refused(self.answer, "isn't being worked on now (stopped)", wait=wid, text="Rename it.")
+        self.assertEqual(self.held, [])
+
+    def test_ask_and_answer_never_go_to_another_machine(self):
+        import herdr_task.cli as cli
+        for verb in ("ask", "answer"):
+            for lead in (["--on", "mini"], ["--detach", "--on", "mini"], ["--on", "mini", "--detach"], ["--detach"]):
+                with self.mock.patch.object(sys, "argv", ["herdr-task", *lead, verb, "A-1", "x"]):
+                    self.assertEqual(cli.main(), 1, lead)
+        self.assertEqual(self.held, [])
+
+    def test_a_held_answer_waits_while_the_person_has_the_task_stopped(self):
+        key = self.store_key()
+        line = {"text": f'<herdr-answer task="{key}" wait="{"a" * 16}">Rename it.</herdr-answer>', "task": key, "how": "news"}
+        self.assertFalse(self.asks.held_back(line))
+        self.edit(stopped_by="you")
+        self.assertTrue(self.asks.held_back(line), "kept until they carry it on")
+        self.assertFalse(self.asks.held_back({**line, "text": "<herdr-news>x</herdr-news>"}), "other held lines as today")
+        self.edit(stopped_by=None)
+        self.assertFalse(self.asks.held_back(line))
+
+    def test_news_is_never_pasted_onto_a_card_its_hook_holds(self):
+        import herdr_task.news as news
+        k = {"address": "t1", "status": {"state": "idle"}, "labels": {}}
+        sent = []
+        with self.mock.patch.object(news, "hc_json", lambda *a: k), \
+                self.mock.patch.object(news, "front", lambda k: "agent"), \
+                self.mock.patch.object(news, "asking", lambda k: True), \
+                self.mock.patch.object(news.subprocess, "run", lambda *a, **kw: sent.append(a)):
+            self.assertFalse(news.news_send("t1", "<herdr-answer>x</herdr-answer>", check=False))
+        self.assertEqual(sent, [])
+
+    def test_someone_writing_is_not_herdr_s_own_news(self):
+        import herdr_task.agents as agents
+        lines = [{"type": "user", "timestamp": "1970-01-01T00:00:00.200Z", "message": {"role": "user", "content": x}}
+                 for x in ('<herdr-github task="A-1" pr="2">checks passed</herdr-github>',)]
+        with self.mock.patch.object(agents, "log_tail", lambda path, n: lines), \
+                self.mock.patch.object(agents, "agent_log", lambda t, a=None: "x"):
+            self.assertFalse(agents.written_since({}, 100))
+            lines.append({"type": "user", "timestamp": "1970-01-01T00:00:00.300Z",
+                          "message": {"role": "user", "content": "Rename it, the Assistant says"}})
+            self.assertTrue(agents.written_since({}, 100))
+            self.assertFalse(agents.written_since({}, 300))

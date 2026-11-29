@@ -10,9 +10,13 @@ HANDIN = ("A hand-in asks nothing: your ready summary and the message you end wi
           "something, ask with your CLI's question tool before ready and wait: the task shows under Needs you until "
           "they answer.")
 
-FORM = ("Suggested replies (on in Settings): only when your message asks the person something, end it with one line "
-        "per likely answer, each `<hc suggest=\"…\"/>` on a line of its own, last in the reply (at most 30 characters "
-        "each). Never a \"Suggested replies:\" heading or a list: that shows as plain text.")
+# dmalis/shepherdr#440: the same rule as the brief's (templates/worker.md): every reply, but never a hand-in. It once said
+# "only when your message asks the person something", the brief "always at least one", and agents had to guess.
+FORM = ("Suggested replies (on in Settings), as your brief says: end each reply with one to three `<hc suggest=\"…\"/>` "
+        "lines, the messages the person would most likely send next (one per option, up to five, when it asks a question "
+        "with options), each on a line of its own, last in the reply, at most 30 characters each. None in a hand-in (as "
+        "above), in a no-reply, or when a question already has its own cards. Never a \"Suggested replies:\" heading or a "
+        "list: that shows as plain text.")
 
 # a task's own agent: its terminal carries the task's label (launch.py)
 TASK_LABEL = "herdr.task"

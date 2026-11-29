@@ -12,8 +12,13 @@
   what sets it off is kept (`folded`); one run starts when that run ends, naming every reason (GitHub Actions'
   concurrency, Jenkins' queue). The first one starts at once.
 
-Both are kept in the list, so a scheduler that re-execs keeps them: a `checking` schedule no thread here runs is
-checked again with the same reasons. Run now goes around both: the person asked for a run.
+- **A gap between runs** (`--gap <minutes>`, dmalis/shepherdr#469): at most one run that starts a task in that many
+  minutes, as a throttle's trailing edge. What sets it off sooner is kept (`spaced`) and goes as one run once the gap
+  since the last run's start has passed; the first one after a quiet spell starts at once. A check that found nothing
+  started no run, so it starts no gap.
+
+All three are kept in the list, so a scheduler that re-execs keeps them: a `checking` schedule no thread here runs is
+checked again with the same reasons. Run now goes around them: the person asked for a run.
 """
 
 import datetime
@@ -26,13 +31,26 @@ from .base import Fail, now
 
 CHECK_TIMEOUT_S = 120
 OUTPUT_KEPT = 4000
+GAP_MAX_MIN = 24 * 60           # a gap of a day at most: a longer one is a schedule's time, not a gap
 OPEN = ("working", "queued")    # run_ended() of a run whose task is still open
 _running = set()                # (folder, schedule id) whose check a thread of this scheduler runs now
 _lock = threading.Lock()
 
 
 def set_fields(a, args):
-    """--check and --fold, at add or edit (automations.set_auto_fields)."""
+    """--check, --fold and --gap, at add or edit (automations.set_auto_fields)."""
+    gap = getattr(args, "gap", None)
+    if gap is not None:
+        try:
+            minutes = int(str(gap).strip().rstrip("m") or "0")
+        except ValueError:
+            raise Fail("--gap takes whole minutes, like --gap 15 (0 takes it away).")
+        if not 0 <= minutes <= GAP_MAX_MIN:
+            raise Fail(f"--gap takes 0 to {GAP_MAX_MIN} minutes.")
+        if minutes:
+            a["gap"] = minutes
+        else:
+            a.pop("gap", None)  # what waits on the gap stays: the next round starts it (gate)
     check = getattr(args, "check", None)
     if check is not None:
         if check.strip():
@@ -49,8 +67,8 @@ def set_fields(a, args):
             a["fold"] = True
         else:
             a.pop("fold", None)  # what was folded stays: the next round starts it (gate)
-    if (a.get("check") or a.get("fold")) and (a.get("every") or {}).get("kind") == "once" and not a.get("on"):
-        raise Fail("A one-off runs once: --check and --fold are for schedules that repeat or hear events.")
+    if (a.get("check") or a.get("fold") or a.get("gap")) and (a.get("every") or {}).get("kind") == "once" and not a.get("on"):
+        raise Fail("A one-off runs once: --check, --fold and --gap are for schedules that repeat or hear events.")
 
 
 def words(a):
@@ -60,6 +78,12 @@ def words(a):
         out.append("checks first")
     if a.get("fold"):
         out.append("one run at a time")
+    if a.get("gap"):
+        out.append(f"at most one run every {a['gap']} min")
+    n = len((a.get("spaced") or {}).get("whys") or [])
+    if n:
+        until = gap_until(a)
+        out.append(f"{n} waiting for the gap" + (f" until {datetime.datetime.fromtimestamp(until / 1000):%H:%M}" if until else ""))
     if a.get("checking"):
         out.append("checking now")
     n = len((a.get("folded") or {}).get("whys") or [])
@@ -106,6 +130,19 @@ def gate(s, a, whys, report):
         if a.get("folded"):
             whys = [tuple(w) for w in a.pop("folded")["whys"]] + whys
             s.dirty = True
+    if a.get("spaced") and not a.get("gap"):
+        whys = [tuple(w) for w in a.pop("spaced")["whys"]] + whys  # --gap 0: what waited goes on now
+        s.dirty = True
+    if a.get("gap") and (whys or a.get("spaced")):
+        if in_gap(a):
+            if whys:
+                f = a.setdefault("spaced", {"since": now(), "whys": []})
+                f["whys"] = f["whys"] + [list(w) for w in whys]
+                s.dirty = True
+            return
+        if a.get("spaced"):
+            whys = [tuple(w) for w in a.pop("spaced")["whys"]] + whys
+            s.dirty = True
     if not whys:
         return
     if a.get("check"):
@@ -113,9 +150,22 @@ def gate(s, a, whys, report):
         s.dirty = True
         job(s, a, report)
         return
-    for why, brief in ([joined(whys)] if a.get("fold") else whys):
+    for why, brief in ([joined(whys)] if a.get("fold") or a.get("gap") else whys):
         t = fire(s, a, why, brief)
         report["fired"].append({"folder": s.loc["folder"], "automation": auto_ref(s, a), "task": s.ref(t), "why": why})
+
+
+def gap_until(a):
+    """When the gap after the last run that started a task ends (ms), or None: no gap, or no run yet."""
+    if not a.get("gap") or not isinstance(a.get("last_run"), (int, float)):
+        return None
+    return int(a["last_run"] + a["gap"] * 60000)
+
+
+def in_gap(a):
+    from . import automations  # its clock, as fire() stamps last_run with it
+    until = gap_until(a)
+    return bool(until) and automations.now() < until
 
 
 def joined(whys):

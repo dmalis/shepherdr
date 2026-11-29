@@ -33,10 +33,11 @@ import { checkFlags } from "./flags.ts";
 import type { Snapshot } from "../web/shared/types.ts";
 import { catalogOf, configOf, enrich, offPlugins, pluginOn, plansOf, reposOf, scheduleAgentArgs, scheduleOf, setConfig, spaceRepo } from "./next.ts";
 import { ensureShell, type ShellAt } from "./shells.ts";
-import { Chats } from "./chats.ts";
+import { Chats, withForeground } from "./chats.ts";
 import { act, findMachines, hc as hcRun } from "./actions.ts";
 import { feedback } from "./feedback.ts";
 import { answerBatch, answerCard, followLevel, TriageView, triageRun, triageWhy } from "./triage.ts";
+import { Stalls } from "./stalls.ts";
 import { analyticsAction, howOf, noteVersion, record as note } from "./analytics.ts";
 import { AgentWatch } from "./watch.ts";
 import { Compat, activity, newsKey, placeKey } from "./compat.ts";
@@ -67,6 +68,7 @@ import { Push, alertsOf, agentAlerts, pushChanges, waitingTags } from "./push.ts
 import { Inbox } from "./inbox.ts";
 import { waiting } from "../web/shared/alerts.ts";
 import { attend, wakeForHandUp } from "./attention.ts";
+import { PlainAsks } from "./plain-ask.ts";
 import { AlertLedger, eventOf } from "./alert-ledger.ts";
 import { BELL_ONLY } from "../web/shared/reach.ts";
 import { GlanceFeed, MAX_CHATS, glanceOf, openUrlOk, saidToPerson } from "./glance.ts";
@@ -78,7 +80,7 @@ import { dictate, liveToken, cachedKey, refused, forgetKey, checkVoiceKey } from
 import { readUsage } from "../core/voice.js";
 import { sh, exec } from "./model.ts";
 import { existedWords, folders, newSpace, newSpaceInfo } from "./spaces.ts";
-import { kindOf } from "../core/chat-reader.js";
+import { ChatReader, kindOf } from "../core/chat-reader.js";
 import * as SL from "../core/slash.js";
 import * as SCORE from "../core/settings.js";
 import { CHOICE_KEY, choiceOf, compactOf } from "../core/agents.js";
@@ -205,7 +207,7 @@ const ledger = new AlertLedger();
 const chatOfAddress = (a: string) => { for (const [k, v] of ((compat as any).chats ?? new Map()) as Map<string, string>) if (v === a) return k; return null; };
 // fork Needs you 5/6: every open action, worked out once (service/attention.ts), with the alerts it reads: what the pages,
 // the badge, the glance feed and push all count
-const alertNewAnd = (snap: any) => { try { snap.alerts = agentAlerts(hub.terminals.values(), snap, chatOfAddress, HOME); try { attend(snap); wakeForHandUp(snap, () => model.rebuild(), Date.now(), (ms) => Promise.all(ms.map((m) => model.reread(m)))); } catch (err) { console.error(`attention: ${(err as Error).message}`); } alertNew(snap); snap.inbox = inbox.list(); } catch {} return snap; };
+const alertNewAnd = (snap: any) => { try { snap.alerts = agentAlerts(hub.terminals.values(), snap, chatOfAddress, HOME); try { plainAsks.stamp(snap); attend(snap); wakeForHandUp(snap, () => model.rebuild(), Date.now(), (ms) => Promise.all(ms.map((m) => model.reread(m)))); } catch (err) { console.error(`attention: ${(err as Error).message}`); } alertNew(snap); snap.inbox = inbox.list(); } catch {} return snap; };
 // what waits on you now, as the last alerts said it: the app icon's count and the tags of the alerts that may stay (the
 // service worker asks after a notification's button did something: GET /api/waiting)
 let waitingNow = { count: 0, tags: [] as string[] };
@@ -222,6 +224,8 @@ const lastWords = (key: string) => {
   const m = items.findLast(saidToPerson);
   return m ? { who: m.kind === "user" ? "you" as const : "agent" as const, text: m.text as string, ...(m.kind === "agent" ? { suggests: m.suggests as string[] | undefined } : {}) } : null;
 };
+// fork "Shepherdr's asks in Needs you": each idle Shepherdr chat's newest words, read once a turn (service/plain-ask.ts)
+const plainAsks = new PlainAsks((k) => compat.addrOf(k), (a) => withForeground(a, hub.terminals.get(a)), (a) => new ChatReader({ sh: (s: string, args: string[], on: string | null) => sh(hub, s, args, on) }, a), () => model.rebuild());
 // SHEP-447: an unread Assistant chat's newest words, for the glance feed's chats: Chats reads a chat only while someone
 // follows it, so each unread one is read once per new turn (followed until read, then let go) and its words kept
 const news = new Map<string, { turn: number; said?: ReturnType<typeof lastWords> }>();
@@ -552,7 +556,15 @@ const withTriage = (snap: Snapshot): Snapshot => {
 };
 setInterval(() => void triageView.read(), 120_000);
 const triageOn = (folder: string) => triageWhy(folder, JSON.parse(triageFolders), triageView.last);
-const snapshotOf = (b: Parameters<NonNullable<typeof model.onBuild>>[0]) => live.setSnapshot(withFeedback(alertNewAnd(withTriage(withNext(compat.snapshot({
+// the quiet stall view (plugin stalls, dmalis/shepherdr#488): held installs and the stalls herdr-task's news found, from
+// their cached files outside every lock; other machines' only while a page is open. Put on after the alerts are worked
+// out, so it never counts, cards or pushes.
+const stalls = new Stalls(() => pluginOn("stalls"), () => live.anyone(), (m, argv, timeout) => exec(hub, argv, m, timeout),
+  async () => (await hub.call<{ machines: any[] }>("machine.list", {}, 8000)).machines ?? []);
+stalls.changed = () => model.rebuild();
+stalls.start();
+live.onFirstPage(() => void stalls.read());
+const snapshotOf = (b: Parameters<NonNullable<typeof model.onBuild>>[0]) => live.setSnapshot(withFeedback(stalls.apply(alertNewAnd(withTriage(withNext(compat.snapshot({
   host: me?.host ?? "this machine", user: me?.name ?? "You", spaces: b.spaces, sections: b.sections, rows: b.rows, artifacts: artifacts.list, automations: b.automations,
   settings: [...settings.sections(webNow ?? ownLink(), b.spaces.map((s: any) => ({ id: s.id, name: s.name, machine: s.machine ?? null, repo: spaceRepo(s) })), b.machines, me?.host ?? "this machine"),
     // Secrets (Everywhere's and each space's own): every kept secret and where, and the agents waiting on one
@@ -562,7 +574,7 @@ const snapshotOf = (b: Parameters<NonNullable<typeof model.onBuild>>[0]) => live
   // in the order the person dragged them into (SHEP-153): this computer first until then
   machines: (SPm.byMachineOrder as any)([{ name: me?.host ?? "this machine", here: true, state: "connected" }, ...b.known.map((m) => ({ name: m.name, here: false, state: m.state, why: m.why }))],
     (SPm.machineOrderOf as any)(model.value("spaces-chat")), (m: { name: string; here: boolean }) => (m.here ? null : m.name)),
-}), b)))));
+}), b))), b.rows)));
 // a task that moved on (accepted, done) changes its news lines in its Assistant's chat, whose conversation may not move:
 // open chats are told again (compat.chat reads the rows the snapshot just took)
 let newsWas: string | null = null;

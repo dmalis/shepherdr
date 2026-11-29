@@ -72,7 +72,8 @@ PAGE = "index.html"
 # folder under names no page file can have (a page's own files never start with a dot).
 THUMB, THUMB_DARK = ".thumb.png", ".thumb-dark.png"
 SHOT = (800, 500)
-SHOT_WAIT = 45
+# A publish waits at most this long for its picture, both tries in all (#393)
+SHOT_WAIT = 20
 # What a version was before `convert` made it a page (its recipe.json, its panel's code): kept, never served.
 OLD = ".old"
 # A custom panel's picture, as the old window last showed it (convert shows it on the page).
@@ -93,9 +94,9 @@ def now():
     return int(time.time() * 1000)
 
 
-def run(args, cwd=None, input=None):
+def run(args, cwd=None, input=None, timeout=None):
     return subprocess.run(args, cwd=cwd, input=input, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                          universal_newlines=input is None or isinstance(input, str))
+                          universal_newlines=input is None or isinstance(input, str), timeout=timeout)
 
 
 def git(cwd, *args):
@@ -228,10 +229,10 @@ def me():
     t = os.environ.get("HC_TERMINAL_ID") or None
     key = None
     if t:
-        try:
-            r = run(["hc", "get", t, "--json"])
+        try:  # a herdr-core that doesn't answer never holds a publish: the task's own env says the rest
+            r = run(["hc", "get", t, "--json"], timeout=10)
             row = json.loads(r.stdout) if r.returncode == 0 else {}
-        except (OSError, ValueError):
+        except (OSError, ValueError, subprocess.TimeoutExpired):
             row = {}
         key = ((row if isinstance(row, dict) else {}).get("labels") or {}).get("herdr.task")
     key = key or os.environ.get("HERDR_BROWSER_TASK") or None
@@ -289,8 +290,11 @@ def gather(src, limits=True):
     if not os.path.isdir(src):
         raise Fail(f"No such folder: {src}")
     if not os.path.isfile(os.path.join(src, PAGE)):
+        # a recipe.json is Shepherdr 3.1's artifact (#447): its blocks, captions and all, are written as the page now
+        old = " Its recipe.json is the old format: write what it shows as HTML in index.html instead." \
+            if os.path.isfile(os.path.join(src, "recipe.json")) else ""
         raise Fail(f"{src} has no index.html. An artifact is a folder with an index.html and the files beside it "
-                   "(`herdr-artifact new <dir>` writes a starting one).")
+                   f"(`herdr-artifact new <dir>` writes a starting one).{old}")
     out, size = [], 0
     for root, dirs, names in os.walk(src):
         for d in dirs:
@@ -314,7 +318,26 @@ def gather(src, limits=True):
     return src, sorted(out)
 
 
-LINK = re.compile(r"""\b(?:src|href|poster)\s*=\s*(["'])(.*?)\1""", re.I | re.S)
+LINK_ATTRS = ("src", "href", "poster")
+
+
+def page_links(text):
+    """The src, href and poster of the page's real tags, in order. Read as a browser reads the page (html.parser): a
+    link shown as text (`&lt;a href="/x/"&gt;` in a <pre>), in a comment or inside a script is no link (#245)."""
+    from html.parser import HTMLParser
+    out = []
+
+    class P(HTMLParser):
+        def handle_starttag(self, tag, attrs):
+            out.extend(v for k, v in attrs if k in LINK_ATTRS and v is not None)
+        handle_startendtag = handle_starttag
+    p = P(convert_charrefs=True)
+    try:
+        p.feed(text)
+        p.close()
+    except Exception:  # a page html.parser can't read is still published: what it found so far is checked
+        pass
+    return out
 
 
 def link_warnings(src, files):
@@ -326,11 +349,11 @@ def link_warnings(src, files):
     except OSError:
         return []
     have, out = set(files), []
-    for m in LINK.finditer(text):
-        ref = html.unescape(m.group(2)).strip()
+    for ref in page_links(text):
+        ref = ref.strip()
         if not ref or ref.startswith(("#", "//", "?")) or re.match(r"^[a-z][a-z0-9+.-]*:", ref, re.I) and not ref.lower().startswith("file:"):
             continue
-        path = urllib.parse.unquote(re.split(r"[?#]", ref, 1)[0])
+        path = urllib.parse.unquote(re.split(r"[?#]", ref, maxsplit=1)[0])
         if ref.lower().startswith("file:") or path.startswith("/"):
             w = f"{ref}: a path from the root or the disk won't load. Put the file in the folder and name it from there (\"shot.png\")."
         elif os.path.normpath(path).startswith(".."):
@@ -486,13 +509,17 @@ def chrome_bin():
     return mac if os.access(mac, os.X_OK) else None
 
 
-def shoot(folder):
+def shoot(folder, say=None):
     """Pictures of the page in `folder`, light and dark, at SHOT's size: {THUMB: path, THUMB_DARK: path} of the ones
-    taken, in a temp folder the caller removes ("dir"). Empty when no browser is here or it didn't draw: a publish
-    never fails for its picture."""
+    taken, in a temp folder the caller removes ("dir"), and "why" when there is no (light) picture, in plain words. A
+    publish never fails for its picture, and never waits on it longer than SHOT_WAIT seconds in all (#393: a page whose
+    script never ends kept Chrome's virtual time from running out, and publish sat silent for 90 s (45 s a try, twice),
+    then blamed a missing browser). say(words): told once the picture is under way."""
     chrome = chrome_bin()
     if not chrome:
-        return {}
+        return {"why": "no browser here"}
+    if say:
+        say(f"Taking the page's picture for its tile (at most {SHOT_WAIT} s)…")
     import threading
     srv, token = page_server(lambda rel: page_file(folder, rel))
     threading.Thread(target=srv.serve_forever, daemon=True).start()
@@ -515,26 +542,38 @@ def shoot(folder):
             return png_size(os.path.join(tmp, name))[0] > 0
         except (OSError, ValueError, struct.error):
             return False
+    end, late, failed = time.time() + SHOT_WAIT, False, None
     try:
         for sandbox in (True, False):  # a machine that refuses Chrome's own sandbox (root, AppArmor): once more without
             todo = [(n, d) for n, d in ((THUMB, False), (THUMB_DARK, True)) if not ok(n)]
-            if not todo:
+            if not todo or late or time.time() >= end:
                 break
             ps = []
-            with contextlib.suppress(OSError):
-                ps = [start(n, d, sandbox) for n, d in todo]
-            end = time.time() + SHOT_WAIT
+            try:
+                for n, d in todo:
+                    ps.append(start(n, d, sandbox))  # kept as each starts: one that did is stopped below either way
+            except OSError as e:
+                failed = f"Chrome didn't start ({e.strerror or e})"
+            while any(p.poll() is None for p in ps) and time.time() < end:
+                time.sleep(0.05)
             for p in ps:
-                try:
-                    p.wait(timeout=max(1, end - time.time()))
-                except subprocess.TimeoutExpired:
+                if p.poll() is None:
                     p.kill()
+                    late = True  # still drawing at the limit: without the sandbox it would be no quicker
+            for p in ps:
+                with contextlib.suppress(subprocess.TimeoutExpired):
+                    p.wait(timeout=2)
+            if not late and not ok(THUMB):
+                failed = f"Chrome drew nothing (it ended with exit {ps[0].returncode})" if ps else failed
         for n in (THUMB, THUMB_DARK):
             if ok(n):
                 out[n] = os.path.join(tmp, n)
     finally:
         srv.shutdown()
         srv.server_close()
+    if THUMB not in out:
+        out["why"] = (f"the page was still busy after {SHOT_WAIT} s, so Chrome was stopped: a script that never ends, or "
+                      "something that keeps loading") if late else (failed or "Chrome drew nothing")
     return out
 
 
@@ -563,6 +602,14 @@ def public(a):
 
 def next_version(art):
     return (art["versions"][-1]["v"] if art["versions"] else 0) + 1
+
+
+def same_proof(arts, task, title, src):
+    """The task's proof (not kept) a new proof publish is a new version of: the same title, else published from the same
+    folder; None when it has none (#365: a second publish made a second proof of the same name)."""
+    mine = [a for a in arts if isinstance(a, dict) and a.get("proof") and not a.get("kept") and a.get("id")
+            and (a.get("task") or "").upper() == task.upper()]
+    return next((a for a in mine if a.get("title") == title), None) or next((a for a in mine if a.get("src") == src), None)
 
 
 def trim(art):
@@ -595,10 +642,16 @@ def cmd_publish(o):
     title, task = named(art or {}, o.title or (art or {}).get("title"))
     if as_proof and not task:
         raise Fail("--proof needs the task it proves: --task SHOP-4.")
+    # A task has one proof (#365): publishing it again (its folder or its title) is its new version, not a second one.
+    # Which one is decided under the lock that saves it, from the list as it is then: a Keep or another publish of it
+    # during the picture counts.
+    given = o.id
+    again = not art and bool(task) and bool(as_proof or PROOF.search(title))
     warnings = link_warnings(src, files)
     # The picture first, with no lock held: it takes a few seconds, and the folder's lock held through it would keep
     # every other publish waiting. The lock is taken only to save, from the list as it is then.
-    shots = shoot(src)
+    shots = shoot(src, None if o.json else lambda w: print(w, file=sys.stderr, flush=True))
+    no_picture = shots.get("why")
     try:
         if not art:
             base = re.sub(r"[^a-z0-9]+", "-", o.title.lower()).strip("-")[:24].strip("-") or "artifact"
@@ -615,10 +668,15 @@ def cmd_publish(o):
                     raise
             art = {"id": aid, "created": now(), "versions": []}
         with Store(loc) as s:
-            if not o.id:
+            had = same_proof(s.data["artifacts"], task, title, src) if again else None
+            if had:
+                with contextlib.suppress(OSError):
+                    os.rmdir(os.path.join(FILES, art["id"]))  # the new id's empty folder: not needed after all
+                art, given = had, had["id"]
+            if not given:
                 s.data["artifacts"].insert(0, art)
             else:
-                art = s.find(o.id)  # as it is now: another publish may have saved a version meanwhile
+                art = s.find(given)  # as it is now: another publish may have saved a version meanwhile
                 title, task = named(art, o.title or art["title"])
             v = next_version(art)
             keep = os.path.join(FILES, art["id"], f"v{v}")
@@ -630,7 +688,7 @@ def cmd_publish(o):
             thumb = keep_shots(shots, keep)
             shots = {}
             at = now()
-            art.update(title=title, version=v, folder=loc["folder"], publisher=who["terminal"], task=task, at=at, files=files)
+            art.update(title=title, version=v, folder=loc["folder"], publisher=who["terminal"], task=task, at=at, files=files, src=src)
             # a task's proof stays on its task until the person keeps it; once kept it is an artifact like any other
             if task and not art.get("kept") and (as_proof or PROOF.search(title)):
                 art["proof"] = True
@@ -643,14 +701,25 @@ def cmd_publish(o):
     finally:
         if shots.get("dir"):
             shutil.rmtree(shots["dir"], ignore_errors=True)
-    out = dict(public(art), warnings=warnings)
+    out = dict(public(art), warnings=warnings, **({"again": True} if given and not o.id else {}),
+               **({} if thumb else {"no_picture": no_picture or "Chrome drew nothing"}))
     if o.json:
         print(json.dumps(out))
     else:
         print(f"Published {art['id']} v{v}: {title}")
-        print("It's the proof of " + task + ": it shows on that task." if art.get("proof") else "The person sees it in Artifacts; your chat shows its tile.")
+        if given and not o.id:
+            print(f"{task} had this proof already, so this is its new version, not a second proof (another proof needs another title).")
+        mine = who["task"]
+        if not art.get("proof"):
+            print("The person sees it in Artifacts; your chat shows its tile.")
+        elif mine and mine.upper() != (task or "").upper():
+            # #465: another task's proof, updated from this one: it stays that task's until ready names it
+            print(f"It's the proof of {task}: it shows on that task, not on yours ({mine}). To make it your proof too, "
+                  f"name it when you say ready: herdr-task ready {mine} … --proof {art['id']}.")
+        else:
+            print(f"It's the proof of {task}: it shows on that task.")
         if not thumb:
-            print("No picture of it was taken (no browser here): its tile shows its title only.")
+            print(f"No picture of it was taken, so its tile shows its title only. Why: {no_picture or 'Chrome drew nothing'}.")
         for w in warnings:
             print(f"Fix, then update it: {w}")
         print(f"See it as the person does: herdr-artifact preview {art['id']}")
@@ -1051,9 +1120,12 @@ def tell(o, extra, lines):
         out.update(held=True, said=STOPPED_NOTE)
         print(json.dumps(out) if o.json else f"Kept for {to}: {STOPPED_NOTE}")
         return 0
-    r = run(["hc", "send", to, body])
-    if r.returncode != 0:
-        kind, msg = plain_error(r.stderr.strip() or r.stdout.strip())
+    # never-stalls 4a: its agent's own menu open on its screen (Codex's rate-limit switch): the send's Enter would answer
+    # it, the person's alone: held as for a question, never typed
+    menu = on_own_menu(to)
+    r = None if menu else run(["hc", "send", to, body])
+    if menu or r.returncode != 0:
+        kind, msg = ("blocked", "") if menu else plain_error(r.stderr.strip() or r.stdout.strip())
         if kind != "blocked":
             raise Fail(msg or f"Couldn't send it to {to}.")
         if not hold_note(to, body):
@@ -1131,6 +1203,17 @@ def plain_error(text):
             s = s.get("error") if "error" in s else s.get("message", "")
     msg = s if isinstance(s, str) else ""
     return kind, msg.strip()
+
+
+def on_own_menu(to):
+    """Whether terminal `to` shows its agent's own menu open now (herdr-task _on-menu, never-stalls 4a); False when
+    there is no herdr-task to ask or it can't tell."""
+    ht = shutil.which("herdr-task") or os.path.expanduser("~/.local/bin/herdr-task")
+    try:
+        return subprocess.run([ht, "_on-menu", to], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                              timeout=20).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
 
 
 def hold_note(to, body):

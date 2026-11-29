@@ -18,7 +18,10 @@ CODE_PASSING = {"server_overloaded": "Provider overloaded", "overloaded": "Provi
                 "server_error": "Provider server error"}
 CODE_LASTING = ["unauthorized", "bad_request", "context_window_exceeded", "usage_limit_exceeded", "sandbox_error", "authentication_failed",
                 "billing_error", "invalid_request", "model_not_found", "max_output_tokens"]
-WORDS_AUTH = re.compile(r"\b(?:status|error|HTTP)\b[^\n]{0,12}\b40[13]\b|\b401 Unauthorized\b|please run /login|login expired|not logged in|oauth token", re.I)
+WORDS_AUTH = re.compile(r"\b(?:status|error|HTTP)\b[^\n]{0,12}\b40[13]\b|\b401 Unauthorized\b|please run /login|login expired|not logged in|oauth token"
+                        # dmalis/shepherdr#434: Codex's and a plain refusal's words, as service/sign-in-screen.ts
+                        r"|access token could not be refreshed|\b(?:log|sign) (?:out and (?:log|sign) )?in again\b|"
+                        r"\bnot signed in\b|\bauthentication (?:is )?required\b", re.I)
 WORDS_ALLOWANCE = re.compile(r"usage limit|(?<!rate.)(?<!rate)limit reached|hit your [\w ]*limit|\bquota\b|billing|credit balance|payment", re.I)
 WORDS_LASTING = re.compile(r"not supported|unsupported|does not exist|may not exist|not found|unknown (?:provider|model)|invalid|context (?:window|length)|flagged|content policy", re.I)
 WORDS_PASSING = [

@@ -45,18 +45,21 @@ def message(k, why, words, end_ms=5 * 60 * 1000):
     """What its worker hears: what it waits on, that it is the person's, that it was left running and what to do."""
     name = k.get("name") or k["address"]
     cli = CLI.get(cli_of(k), "Its CLI")
+    # dmalis/shepherdr#475: the same wait as the brief's (#215): hc wait alone can end at its startup, turn 0
+    from .launch import own_path
+    wait = f"{own_path()} wait-for {name} --timeout 600"
     if why == "startup":
         return (f'Herdr: your reviewer {name} hasn\'t begun its review: {cli} is waiting on its start screen ("{words}") '
                 "and hasn't read your prompt yet. That screen is the person's to answer: Shepherdr shows them a card for "
                 "it under Needs you, and they can answer it in its terminal. Never press keys in it yourself, and don't "
                 "start another reviewer to get around it: it would stop on the same kind of screen. I left it running. "
-                f"Wait for it (`hc wait {name} --timeout 600`): it begins once they answer. If it ends because they said "
+                f"Wait for it (`{wait}`): it begins once they answer. If it ends because they said "
                 "No, ask the person with your question tool how to review.")
     return (f"Herdr: your reviewer {name} hasn't begun its session: {cli}'s screen has stayed the same for "
             f"{START_MS // 1000} s before it read your prompt" + (f' (its last line: "{words}")' if words else "") + ". "
             "It may be waiting on a start screen (trust, hooks, imports or sign-in), which is the person's to answer: "
             f"read it (`hc read {name}`) and, if it asks something, tell the person \"Your reviewer is waiting on a "
-            "startup screen; answer it in its terminal\", then wait again. Never press keys in it yourself. I left it "
+            f"startup screen; answer it in its terminal\", then wait again (`{wait}`). Never press keys in it yourself. I left it "
             f"running for now; if its screen still hasn't changed {end_ms // 60000} minutes in, I'll end it as frozen. "
             f"If it shows no question, end it now (`hc kill {name}`) and start it once more; it is no review round.")
 
@@ -64,16 +67,33 @@ def message(k, why, words, end_ms=5 * 60 * 1000):
 def withdraw(seen):
     """Drops the wait notice (message) still held for its worker (news.hold: a Codex worker busy in `hc wait` gets
     held messages only once it's idle): once the reviewer moved on, it would tell the worker of a screen that's gone.
-    seen: the reviewer's kept state ({asked, parent, name}); its notice keys are cleared."""
+    seen: the reviewer's kept state ({asked, parent, name}); its notice keys are cleared.
+    Returns whether a held notice was dropped: False when it had already reached the worker."""
     parent, name = seen.pop("parent", None), seen.pop("name", None)
     seen.pop("asked", None)
     if not parent or not name:
-        return
+        return False
     from .news import held_messages
     head = (f"Herdr: your reviewer {name} hasn't begun its review:", f"Herdr: your reviewer {name} hasn't begun its session:")
     with held_messages() as held:
         items = held.get(parent)
-        if items:
-            items[:] = [x for x in items if not str(x.get("text") or "").startswith(head)]
-            if not items:
-                held.pop(parent)
+        if not items:
+            return False
+        before = len(items)
+        items[:] = [x for x in items if not str(x.get("text") or "").startswith(head)]
+        if not items:
+            held.pop(parent)
+        return len(items) < before
+
+
+def begun(k):
+    """Its session began, by its own word: it reported a status past its start screens, or took a turn."""
+    return status_word(k) not in (None, "", "blocked") or bool(k.get("turn"))
+
+
+def moved_on(name):
+    """dmalis/shepherdr#346: what its worker hears once a reviewer it was told is waiting on its start screen has begun
+    after all (the person answered it, or it started late): the notice it already read is out of date."""
+    from .launch import own_path
+    return (f"Herdr: your reviewer {name} has begun now: it is past its start screen, so my notice that it hasn't begun "
+            f"is out of date and nobody needs to answer anything. Keep waiting for it (`{own_path()} wait-for {name} --timeout 600`).")

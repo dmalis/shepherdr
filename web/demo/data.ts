@@ -1,9 +1,9 @@
 // A fictional day for the demo (bun web/demo/serve.ts): Sam, the machines mac-mini, vm, studio and pi, the spaces
 // shop, blog, notes and garden-app. Nothing here is real; it fills the same shapes the service sends, so every screen can be
 // looked at, and compared with the design, without a single agent running.
-import type { Automation, Catalog, Chat, Config, MachineLimits, Message, Place, Snapshot, Task, InboxItem, FeedbackList, TriageBatchItem, TriageView } from '../shared/types.ts'
+import type { Automation, Catalog, Chat, Config, MachineLimits, Message, Place, Question, Snapshot, Task, InboxItem, FeedbackList, TriageBatchItem, TriageView } from '../shared/types.ts'
 import { demoFacts, outOfFileSlots } from './machine-facts.ts'
-import { radarDay, radarTriage } from './radar.ts'
+import { RADAR_SHEPHERDR, radarDay, radarTriage } from './radar.ts'
 import * as CW from '../../core/checks-wait.js'
 import { plainSuggests } from '../../core/plain-suggests.js'
 
@@ -143,7 +143,7 @@ export const tasks: Task[] = [
   // running (GARDEN-3); merged (SHOP-11); in the folder itself (BLOG-10); research, no repo (NOTES-4)
   task('SHOP-12', 'Faster product search', P.shop, 'ready', { needsAt: NOW - 8 * hour, repo: 'branch', worktree: true, branch: 'task/faster-product-search', base: 'main', pr: { number: 212, url: 'https://github.com/example/shop/pull/212', checks: 'passed' }, summary: 'Results show in about 80 ms, down from 400.', proof: 'a-shop12', waitsWhy: 'Waits for you to merge it: in this repo, tasks merge only when you say so.' }),
   task('BLOG-10', 'Fix typo on the About page', P.blog, 'ready', { needsAt: NOW - hour, repo: 'folder', summary: 'Fixed the typo and two more I found on the same page.', details: '- "Recieve" is now "Receive" in the About page heading\n- Also fixed "seperate" and "occured" further down\n- Checked: the site builds and the page reads right', waitsWhy: 'Waits for you to mark it as done: it worked in the folder itself, not on a branch of its own.' }),
-  task('NOTES-4', 'Compare supplier quotes', P.notes, 'ready', { needsAt: NOW - 3 * hour, summary: 'Brightpack is cheapest at your volume. Norbox ships fastest.', proof: 'a-quotes', waitsWhy: 'Waits for you to mark it as done: it worked in the folder itself, not on a branch of its own.' }),
+  task('NOTES-4', 'Compare supplier quotes', P.notes, 'ready', { needsAt: NOW - 3 * hour, summary: 'Brightpack is cheapest at your volume. Norbox ships fastest. The comparison: https://claude.ai/code/artifact/5b2f1c7e-9a04-4d6b-8e3f-71c0a2d94e58', proof: 'a-quotes', waitsWhy: 'Waits for you to mark it as done: it worked in the folder itself, not on a branch of its own.' }),
   // dmalis/shepherdr#29: a check that changed nothing waits when Merge is When I mark it as done (vm's shop), and closes
   // by itself, what it found kept in its chat line, when Merge needs no one (blog)
   task('vm:ACME-9', 'Look into the slow search page', P.vmShop, 'ready', { needsAt: NOW - 12 * min, repo: 'branch', worktree: true, branch: 'task/look-into-the-slow-search-page', base: 'main', nothingToMerge: true, leftFiles: ['notes/search-timings.md'], summary: 'The search is slow only without the price index; timings written down, no fix yet.', waitsWhy: "Waits for you to close it: closing deletes the new files it left and didn't commit (notes/search-timings.md)." }),
@@ -181,7 +181,7 @@ export const tasks: Task[] = [
   // SHEP-321: a task just started (no % yet: the turning ring) and one stopped by an error part way
   task('SHOP-18', 'Product page copy', P.shop, 'work', { started: NOW - 2 * min, report: { msg: 'Reading the product pages' } }),
   // #1441: its agent stopped at Claude Code's folder-trust screen
-  task('BLOG-12', 'Add an RSS feed', P.blog, 'need', { needsAt: NOW - 3 * min, report: { msg: 'Asks to trust this folder', paused: true } }),
+  task('BLOG-12', 'Add an RSS feed', P.blog, 'need', { needsAt: NOW - 3 * min, report: { msg: 'A reviewer asks to trust this folder', paused: true } }),
   task('BLOG-11', 'Newsletter signup form', P.blog, 'need', { needsAt: NOW - 12 * min, stopped: { by: 'error', why: 'its session ended' }, report: { msg: 'Adding the form', progress: 45, paused: true } }),
   // fork Needs you 5/6: one the person stopped: Paused, no one's, under Working
   task('BLOG-15', 'Tag pages', P.blog, 'need', { needsAt: NOW - 30 * min, stopped: { by: 'you' }, report: { msg: 'Listing the tags', progress: 30, paused: true } }),
@@ -304,6 +304,38 @@ const LONG_SECRETS = [
   v('POSTGRES_PASSWORD', 'machine'), v('CLOUDFLARE_R2_SECRET_ACCESS_KEY', 'everywhere'), v('MAILER_SMTP_PASSWORD', 'space', P.blog), v('S3_BUCKET_UPLOAD_SIGNING_SECRET', 'machine', 'vm'),
   v('GITHUB_TOKEN', 'space', P.shop), v('GOOGLE_MAPS_BROWSER_KEY', 'everywhere'), v('RELEASENOTESBOTTOKENFORTHECHANGELOG', 'everywhere'),
 ]
+/** ?case=asks (Shepherdr's asks in Needs you): #notes' Shepherdr finished everything and ended its turn on a choice in
+ *  plain words, with reply bubbles and no card; the portal space has nothing running and one task up next */
+export const NOTES_CHAT = P.notes
+export const NOTES_ASK = "Everything I started is finished and merged, and the next step on the quotes is your call.\n\n" +
+  "To keep things moving meanwhile, I'd start on the one that hurts most now: **the supplier sheet has old prices**."
+// The quiet stall view (dmalis/shepherdr#488): the sync held a release 3 hours ago (its run, SHOP-16, opens on a tap),
+// and SHOP-22 went quiet 25 minutes ago. Neither counts in Needs you.
+// never-stalls 4a: and SHOP-15's reviewer waits on Codex's own rate-limit menu, 6 minutes now: red under Needs you
+// (its card names who, what and the terminal), and one quiet line at the top of Tasks › Now
+export const MENU_CARD = 'scr-t51-1'
+// its task row's line, as the service writes it on the task's report too (service/compat.ts)
+const MENU_ROW = "A reviewer waits on Codex's rate-limit menu"
+const menuQ = (): Question => ({ id: MENU_CARD, title: 'A reviewer of Bigger checkout button on phones waits on Codex\'s rate-limit menu', kind: 'Question', to: '',
+  screen: 'Codex asks whether to switch to a cheaper model as it nears its rate limit.\nOnly you answer it, in its terminal: Shepherdr and its agents never do.\nIt waits in the terminal shop-15-review.',
+  choices: [{ label: 'Switch to gpt-6-luna · Uses fewer credits for upcoming turns' }, { label: 'Keep current model' }, { label: 'Keep current model (never show again) · Hide future rate limit reminders about switching models' }],
+  press: true, noNote: true, terminalChat: 't:t51', menu: { id: 'rate-limit', cli: 'Codex', terminal: 'shop-15-review' } } as Question)
+export const MENU_ASK: Message = { id: `ask:${MENU_CARD}`, who: 'agent', question: menuQ() }
+const stallsDay = (s: Snapshot): Snapshot => ({
+  ...s,
+  stalls: { held: [{ id: '12', what: 'v3.2.25 waits on patch #12: its tests fail on the new release', since: NOW - 3 * 60 * min, task: 'SHOP-16' }] },
+  needs: [...(s.needs ?? []), { id: MENU_CARD, chat: 'SHOP-15/worker', place: P.shop, task: 'SHOP-15', at: NOW - 6 * min, question: menuQ() }],
+  tasks: s.tasks.map((t) => (t.id === 'SHOP-22' ? { ...t, stall: { words: 'Went quiet: nothing for 25 min', since: NOW - 25 * min } }
+    : t.id === 'SHOP-15' ? { ...t, status: 'need' as const, state: 'need' as const, needsAt: NOW - 6 * min, sub: MENU_ROW, report: { ...t.report, msg: MENU_ROW, paused: true } } : t)),
+})
+
+const asksDay = (s: Snapshot): Snapshot => ({
+  ...s,
+  last: { ...s.last, [P.notes]: 4 },
+  read: { ...s.read, [P.notes]: 4 },
+  places: s.places.map((p) => (p.id === P.notes ? { ...p, asks: { what: 'Everything I started is finished and merged, and the next step on the quotes is your call.', turn: 4 } } : p)),
+  tasks: s.tasks.map((t) => (t.id === 'NOTES-4' || t.id === 'vm:PORTAL-2' ? { ...t, status: 'done' as const, state: 'done' as const } : t)),
+})
 const longDay = (s: Snapshot): Snapshot => ({
   ...s,
   settings: s.settings?.map((x) => (x.name === 'Secrets' ? { ...x, vault: LONG_SECRETS } : x)),
@@ -389,7 +421,11 @@ const cardsDay = (s: Snapshot): Snapshot => ({ ...s, tasks: [...s.tasks,
 // ?case=radar (dmalis/shepherdr "Radar: one place for work coming in"): the clickable prototype's day (radar.ts). Its
 // one card that needs you is a Triage card in #shop's chat, so Needs you counts it as every other card. #shop's
 // payment question is answered that day (serve.ts answers it in the chat too): no "1 question below" covers its Yes
-const radarDayOf = (s: Snapshot): Snapshot => ({ ...s, triage: radarTriage(NOW, P.shop), radar: radarDay(NOW),
+// Radar follows the space: Shepherdr's own loop is #shepherdr's (a space of its own that day), shop's #shop's, blog's
+// (not set up) #blog's and garden-app's (paused) #garden-app's; #notes has none, and landing-page has no space
+const radarDayOf = (s: Snapshot): Snapshot => ({ ...s, triage: radarTriage(NOW, P.shop),
+  radar: radarDay(NOW, { shepherdr: RADAR_SHEPHERDR, shop: P.shop, blog: P.blog, garden: P.garden }),
+  places: [s.places[0]!, place(RADAR_SHEPHERDR, 'shepherdr', 'mac-mini', at('/Users/sam/dev/shepherdr', undefined, { git: 'main' })), ...s.places.slice(1)],
   tasks: s.tasks.map((t) => (t.id === RADAR_PAID ? { ...t, status: 'work', state: 'work', needsAt: undefined, blocked: undefined, ...(t.agent ? { agent: { ...t.agent, status: 'work' } } : {}), report: { msg: 'Switching to Stripe', progress: 45 } } : t)) } as Snapshot)
 /** the task whose question `?case=radar` shows answered */
 export const RADAR_PAID = 'SHOP-14'
@@ -402,7 +438,9 @@ const HANDUP: Record<string, Partial<Task>> = {
     wait: { id: 'w-shop21', gen: 1, kind: 'attention', first: NOW - 9 * min, deadline: NOW - 4 * min } },
 }
 
-export function snapshot(mode: 'normal' | 'empty' | 'down' | 'more' | 'long' | 'one' | 'five' | 'post' | 'ship' | 'machines' | 'handup' | 'triage' | 'drafts' | 'cards' | 'radar' = 'normal'): Snapshot {
+export function snapshot(mode: 'normal' | 'empty' | 'down' | 'more' | 'long' | 'one' | 'five' | 'post' | 'ship' | 'machines' | 'handup' | 'triage' | 'drafts' | 'cards' | 'radar' | 'asks' | 'stalls' = 'normal'): Snapshot {
+  if (mode === 'asks') return asksDay(snapshot('normal'))
+  if (mode === 'stalls') return stallsDay(snapshot('normal'))
   if (mode === 'radar') return radarDayOf(snapshot('normal'))
   if (mode === 'triage') return triageDay(snapshot('normal'))
   if (mode === 'drafts') return draftsDay(snapshot('triage'))
@@ -608,10 +646,13 @@ export const chats: Record<string, Chat> = Object.fromEntries(
         { id: 'c:shop-21-review-2', kind: 'child', title: 'Reviewer · Codex', at: NOW - 18 * min, ended: NOW - 12 * min, status: 'done', role: 'reviewer', cli: 'codex' },
       ] }),
     chat('SHOP-12/worker', [a('Search is done. I added an index and cached the top queries.', { at: NOW - 8 * hour - min }), me('Does it still find misspelled names?', { at: NOW - hour }), a('Yes: the fuzzy match runs before the cache. I added a test for it.', { at: NOW - hour + 2 * min, suggests: ['Looks good, merge it', 'Show me the diff', 'status?'] })], opus),
-    chat('BLOG-12/worker', [ask('scr-t42-1', 'Trust this folder?', undefined, ['Trust this folder and start', 'No, stop the task'], { press: true, noNote: true,
+    // never-stalls 2(b): its reviewer, the worker's child, asks: the card names it by the reviewer's own labels and
+    // opens the reviewer's terminal
+    chat('BLOG-12/worker', [ask('scr-t43-1', 'A reviewer of Add an RSS feed asks to trust this folder', undefined, ['Yes, I trust this folder', 'No, exit'], { press: true, noNote: true, terminalChat: 't:t43',
       // its task folder is a worktree of the blog repo: the card's tip trusts the repo once (service/trust-tip.ts)
       trust: { cli: 'Claude Code', folder: '/Users/sam/.local/share/shepherdr/worktrees/blog/add-an-rss-feed', waits: "Claude Code won't start in /Users/sam/.local/share/shepherdr/worktrees/blog/add-an-rss-feed until you trust this folder.", allows: "Trusting it lets the folder's project settings and hooks run.",
-        tip: { key: 'mac-mini:claude:/Users/sam/dev/blog', machine: 'mac-mini', folder: '/Users/sam/dev/blog', lead: "Trust this repo once, so its next tasks don't ask:", command: 'cd /Users/sam/dev/blog && claude', then: 'answer “Yes, I trust this folder”, then type /exit.', covers: 'Its task folders are worktrees of it, so trusting it covers them.' } } })], opus),
+        tip: { key: 'mac-mini:claude:/Users/sam/dev/blog', machine: 'mac-mini', folder: '/Users/sam/dev/blog', lead: "Trust this repo once, so its next tasks don't ask:", command: 'cd /Users/sam/dev/blog && claude', then: 'answer “Yes, I trust this folder”, then type /exit.', covers: 'Its task folders are worktrees of it, so trusting it covers them.' } } })], opus, {
+      jobs: [{ id: 'c:blog-12-review', kind: 'child', title: 'Reviewer · Claude Code', at: NOW - 3 * min, chat: 't:t43', status: 'needs', role: 'reviewer', cli: 'claude' }] }),
     chat('BLOG-10/worker', [a('Fixed it straight in the blog folder, as this space is set up.')], opus),
     chat('NOTES-4/worker', [a('I read the three quotes in your notes folder and wrote up a comparison.')], opus),
     chat('DOCS-3/worker', docsQ(), opus),

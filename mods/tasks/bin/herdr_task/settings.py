@@ -732,6 +732,32 @@ def codex_too_old():
     return _codex_old[key]
 
 
+_codex_proxy = {}
+
+
+def codex_proxy():
+    """Whether the Codex here turns its network proxy on when told (`codex -c features.network_proxy=true features
+    list` says network_proxy is true), which a reviewer's throwaway local servers need (review_sandbox.LOOPBACK).
+    A Codex that doesn't know it, or whose managed settings keep it off, says otherwise: a reviewer's network on
+    without the proxy would reach everything, so False then, and False when unknown: its network stays off."""
+    p = cli_path("codex")
+    if not p:
+        return False
+    try:
+        key = (p, os.stat(p).st_mtime)
+    except OSError:
+        return False
+    if key not in _codex_proxy:
+        env = {**os.environ, "PATH": ":".join(cli_dirs("codex") + [os.environ.get("PATH") or "/usr/bin:/bin"])}
+        try:
+            r = subprocess.run([p, *review_sandbox.LOOPBACK[:2], "features", "list"], stdin=subprocess.DEVNULL,
+                               capture_output=True, text=True, timeout=15, env=env)
+        except (OSError, subprocess.SubprocessError):
+            return False
+        _codex_proxy[key] = r.returncode == 0 and bool(re.search(r"^network_proxy\s+\S+\s+true\s*$", r.stdout or "", re.M))
+    return _codex_proxy[key]
+
+
 def codex_update_words(old):
     return (f"Codex here is too old for Shepherdr ({old} has no --no-daemon). Update it ({UPDATE_CODEX}), "
             "then start again.")
@@ -756,7 +782,9 @@ def reviewer_command(who, model=None, effort=None, folder=None, fast=None, compa
     """The worker's read-only reviewer. Codex keeps its own project trust and runs without user hooks."""
     if who == "codex":
         # dmalis/shepherdr#250: read-only, but its task's temp folder (tmp) writable for its tests (review_sandbox.py)
-        a = ["codex", "--no-daemon", *review_sandbox.args(review_sandbox.writable(tmp, folder)), "--ask-for-approval", "never", "--disable", "hooks"]
+        # dmalis/shepherdr#480: and its own throwaway servers on 127.0.0.1, when this Codex has the network proxy
+        own = review_sandbox.writable(tmp, folder)
+        a = ["codex", "--no-daemon", *review_sandbox.args(own, bool(own) and codex_proxy()), "--ask-for-approval", "never", "--disable", "hooks"]
         a += ["-m", model] if model else []
         a += ["-c", f'model_reasoning_effort="{effort}"'] if effort else []
         a += compact_args(who, compact)
@@ -773,11 +801,16 @@ def reviewer_command(who, model=None, effort=None, folder=None, fast=None, compa
         # dmalis/shepherdr#212: a documented read rule for that folder instead of --add-dir, whose trust screen ("Is this
         # a directory you created or one you trust?") held a reviewer nobody watched. Read only, and no trust asked.
         a += [REVIEW_TEMPLATES_READ]
+        # dmalis/shepherdr#252, #455, #457: Claude Code's sandbox, writing only its task's temp folder, so it runs the
+        # change's checks without asking, and reads that folder (the diff its worker leaves there) (review_sandbox.py)
+        box = review_sandbox.claude_sandbox(tmp, folder)
+        a += [review_sandbox.claude_read(box["filesystem"]["allowWrite"][0])] if box else []
         a += ["--model", model] if model else []
         a += ["--effort", effort] if effort else []
         a += compact_args(who, compact)
-        if fast is not None:
-            a += tier_args(who, fast)
+        # one --settings: its speed and its sandbox
+        own = {**({"fastMode": bool(fast)} if fast is not None else {}), **({"sandbox": box} if box else {})}
+        a += ["--settings", json.dumps(own)] if own else []
         # #1131: hc run gives it hc's environment, not the worker's: the worker's own Claude profile, when it has one
         return (cli_env(who) or "env ") + CLAUDE_PROFILE + TASK_TMP + shlex.join(a)
     else:
@@ -874,9 +907,10 @@ def task_settings(s, t, space=None, argv=None, live=False):
                                review_sandbox.folder_of(s, t, folder))
         if cmd:
             text += f"; start it as `{cmd}`"
-            # dmalis/shepherdr#215: hc wait alone ends on its startup idle, before the prompt it was started with
+            # dmalis/shepherdr#215: hc wait alone ends on its startup idle, before the prompt it was started with, and on a
+            # message to the worker while its reviewer still works (#257)
             from .launch import own_path
-            text += f"; wait for it with `{own_path()} wait-for <its name> --timeout 600` (hc wait alone can end at its startup, turn 0)"
+            text += f"; wait for it with `{own_path()} wait-for <its name> --timeout 600` (hc wait alone can end at its startup, turn 0, or on a message to you)"
         add("Reviewer", text, {"agent": who, "model": rv.get("model"), "effort": rv.get("effort"), "command": cmd,
                               **({"speed": speed} if speed else {}),
                               **({"compact": compact_of(rv.get("compact"))} if compact_of(rv.get("compact")) and who in ("claude", "codex") else {})}, rv_by)

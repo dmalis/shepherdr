@@ -7,6 +7,7 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(ROOT, "test"))
 import home_guard  # noqa: E402,F401  (first: a throwaway HOME, the agent's own terminal dropped)
+import harness  # noqa: E402  (test/harness.py: a short folder for a unix socket)
 
 import ast  # noqa: E402
 import importlib.machinery  # noqa: E402
@@ -488,7 +489,10 @@ class Live(Base):
         self.assertEqual(changes, ["live terminal t3 is the trial's"])
 
     def test_session_up_never_starts_a_core(self):
-        run = os.path.join(self.tmp, "r")
+        # dmalis/shepherdr#330: a socket under a long TMPDIR (macOS's, a task's) is too long to bind: a short folder
+        short = harness.short_dir("tr")
+        self.addCleanup(shutil.rmtree, short, True)
+        run = os.path.join(short, "r")
         os.makedirs(os.path.join(run, "herdr-core"))
         env = {"XDG_RUNTIME_DIR": run}
         self.assertFalse(trial.session_up(env, "s1"))

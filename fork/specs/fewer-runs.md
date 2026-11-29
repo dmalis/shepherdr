@@ -139,11 +139,13 @@ The steps:
    api user --jq .login`, not written anywhere) isn't in the view.
 3. `git fetch -q upstream --tags` (git, no API call): work when there is a `v*` tag the view's `upstream_head`
    doesn't contain, or `git log <upstream_head>..upstream/main -i --grep <n>` finds a commit for a watched number.
-4. One call: `repos/dmalis/shepherdr/issues?state=open&since=<since>`. Work when an issue isn't in the view's
-   `fork_seen` and has none of the labels `patch`, `pipeline` or `handover`.
-5. Nothing: write the checkpoint (this check's start time), exit 1.
+4. Nothing: write the checkpoint (this check's start time), exit 1.
 
-Three gh calls a check (the login, two lists) against about ten per agent run. With no checkpoint yet, `since` is
+Our own fork's issues are not read (#467): the watch follows upstream only, and Triage scores ours. A first version
+also listed our open issues missing from a `fork_seen` list in the view; the watch's brief never kept that list, so
+every new issue here started an agent for nothing.
+
+Two gh calls a check (the login, one list) against about ten per agent run. With no checkpoint yet, `since` is
 the newest `updatedAt` the view keeps. The watch's brief gains one line: "The schedule's check lists what moved:
 look at those first, and still end `--nothing` when none of it is news."
 
@@ -190,6 +192,6 @@ The checks run from the space's folder, the main checkout, so they run main's sc
 
 ## Later
 
-- A check for "Install each merge" (main's tip not yet installed), so a follow-up run whose merges the first run
-  already pinned starts no agent.
-- A quiet period (debounce) for an event schedule, if one needs it.
+- Built in dmalis/shepherdr#469 ([cheaper-install-runs.md](cheaper-install-runs.md)): a check for "Install each
+  merge" (`fork/bin/install-check`), a gap between runs (`--gap`, a throttle rather than a quiet period), and the
+  install's mechanical path as a script (`fork/bin/install-merged`).

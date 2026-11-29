@@ -22,6 +22,7 @@ from .github import finish, remote_of
 from .guard import guard_argv
 from .browsers import browser_env, browser_line, browser_path, desktop_path
 from . import task_tmp
+from . import github_ssh
 from . import review_sandbox
 
 
@@ -34,7 +35,8 @@ from . import review_sandbox
 # How long Codex waits on the permission hook: as the chat's card waits (ask-hook.sh).
 ASK_TIMEOUT = 1800
 OWN = ["ready", "reviewed", "status", "alert", "feedback", "show", "list", "where", "tell-assistant",
-       "wait-for"]  # dmalis/shepherdr#215: its wait on its own reviewer
+       "wait-for",  # dmalis/shepherdr#215: its wait on its own reviewer
+       "ask"]  # Stalls 2d: its typed question to its Assistant (asks.py)
 # herdr-secret's agent commands (~/.config/herdr-app/bin/herdr-secret): asking for a secret and
 # using one by name never ask either, as Shepherdr's secret commands. Written by its full path or
 # its bare name. Reviewers get none (launch() skips own_argv for them; herdr-secret refuses them).
@@ -228,6 +230,19 @@ def tool_name(word, path):
 # fork #219: its speed exactly as reviewer_command writes it (settings.py tier_args: Standard, Fast, Ultrafast), as a
 # Reviews pick saved in Settings › Agents always says one
 TIERS = {who: "|".join(sorted({re.escape(tier_args(who, f)[1]) for f in (False, True, "ultrafast")})) for who in ("codex", "claude")}
+
+
+class Either:
+    """A flag's value check: any of the given regexes, or a check function (review_sandbox's), as .fullmatch."""
+
+    def __init__(self, *ways):
+        self.ways = ways
+
+    def fullmatch(self, value):
+        return any(w.fullmatch(value) if hasattr(w, "fullmatch") else w(value) for w in self.ways)
+
+
+
 REVIEWERS = {"codex": (["codex", "--no-daemon", "--sandbox", "read-only", "--ask-for-approval", "never"],
                        {"--disable": re.compile(r"hooks"), "-m": re.compile(r"[\w.:-]+"),
                         # fork #219: its Compact at (settings.py compact_args) and its speed
@@ -235,11 +250,14 @@ REVIEWERS = {"codex": (["codex", "--no-daemon", "--sandbox", "read-only", "--ask
                                          + TIERS["codex"], re.ASCII)}),
              "claude": (["claude", "--permission-mode", "dontAsk", "--tools=" + REVIEW_TOOLS, "--strict-mcp-config"],
                         {"--model": re.compile(r"[\w.:\[\]-]+"), "--effort": re.compile(r"\w+"), "--autocompact": re.compile(r"[1-9][0-9]{5,7}", re.ASCII),
-                         "--settings": re.compile(TIERS["claude"]),
+                         # dmalis/shepherdr#252: its speed, or its speed and its sandbox, as reviewer_command writes them
+                         "--settings": Either(re.compile(TIERS["claude"]), review_sandbox.claude_settings_ok),
                          # #1458: its templates folder, one word (a brief from before it has none)
                          "--add-dir=": re.compile(re.escape(TEMPLATES)),
-                         # dmalis/shepherdr#212: or a read rule for only that folder, one word
-                         "--allowedTools=": re.compile(re.escape(REVIEW_TEMPLATES_READ.partition("=")[2]))})}
+                         # dmalis/shepherdr#212: or a read rule for only that folder, one word; #455: and its task's
+                         # temp folder's
+                         "--allowedTools=": Either(re.compile(re.escape(REVIEW_TEMPLATES_READ.partition("=")[2])),
+                                                   review_sandbox.claude_read_ok)})}
 HELPER = re.compile(r"[\w.-]+-(?:review|helper)(?:-[\w.-]+)?")
 
 
@@ -646,6 +664,9 @@ def closing_line(s, task, parent=None, argv=None):
                  f"branch onto {base}'s newest (`git fetch`, then `git rebase {remote_of(s.loc['folder'])}/{base}`, or "
                  f"`git rebase {base}` without a remote) and resolve what collides; ready refuses a branch that conflicts "
                  f"with it. Your own branch may be force-pushed with lease, never {base}.")
+        # dmalis/shepherdr#441: who opens the pull request, said once (a brief had the agent open it by hand)
+        text += (" In a repo on GitHub, ready pushes your branch and opens its pull request itself: never `gh pr create` "
+                 "it yourself.")
     on, rounds = review_limits(s, task)
     if on:
         # dmalis/shepherdr#388: "--commit <sha> if you committed fixes since" was read two ways (the reviewed commit or
@@ -657,13 +678,22 @@ def closing_line(s, task, parent=None, argv=None):
                  f"more; while rounds are left, ready takes your HEAD only when a round is recorded on it. Once all {rounds} are "
                  f"used, fix the last round's must-fix findings and say ready without another round, writing in --details that "
                  f"the last fix wasn't reviewed again.")
+        from .catch_up import review_words  # dmalis/shepherdr#475: catch up before the review; wait-for
+        text += review_words(ht, task.get("base") or "main", rounds, task.get("mode") == "worktree")
+        if task.get("mode") != "worktree":
+            from .catch_up import research_words  # dmalis/shepherdr#423, #464: a round on its artifact, not a commit
+            text += research_words(ht, s.ref(task), shlex.quote(s.loc["folder"]))
     text += (f" At the start, at each natural step and at least every 5 minutes while you work, say how it's going: `{ht} status {s.ref(task)} --folder {shlex.quote(s.loc['folder'])} "
              f"\"<what you're doing now, at most {ROW_MAX} characters, a few plain words>\" --done <% of the whole task> --left <your best guess of how long is left, like 20m>`: "
              f"always give `--left`, from your very first status on, from the clock, not a feeling: `date +%s` once at the start, again "
              f"at each status, then minutes worked x (100 - done) / done, in your own working minutes and hours, never a person's "
              f"days; revise it honestly each time by as much as you were off; a rough guess beats none.")
     text += (f" Only for what truly can't wait, `{ht} alert \"<what, a few words>\" --body \"<why>\"` reaches the person at once "
-             f"(a toast and a sound); a question waits in your chat instead.")
+             f"(a toast and a sound). A question for your Assistant (a choice you can't settle from the code, a go-ahead) is typed: "
+             f"`{ht} ask {s.ref(task)} --folder {shlex.quote(s.loc['folder'])} \"<the question, one line>\" --choice \"<an answer>\"` "
+             f"(one `--choice` per answer you offer, up to four, or none), then end your turn; its answer comes as a "
+             f"`<herdr-answer wait=\"…\">` message. A decision only the person can make "
+             f"keeps your question tool.")
     from .feedback import feedback_on
     if feedback_on(task.get("space")):
         text += (f" A problem in Shepherdr itself, not this task's code: `{ht} feedback \"<one line>\" --details \"<goal, what was "
@@ -679,7 +709,7 @@ def closing_line(s, task, parent=None, argv=None):
     if argv and agent_key(argv) == "codex":
         # #1136 #1142: run in the sandbox, hc can't open Herdr's core and the browser's socket folder is read-only
         text += (" Codex's sandbox can't reach Herdr nor write git's data, so give those commands, herdr-browser's (your task's "
-                 "browser), herdr-desktop's (your desktop), herdr-artifact's (your proof), `git add`/`git commit` and your review's `hc run`/`hc wait`/`hc read`/"
+                 "browser), herdr-desktop's (your desktop), herdr-artifact's (your proof), `git add`/`git commit` and your review's `hc run`/`herdr-task wait-for`/`hc read`/"
                  "`hc get`/`hc kill` (its prompt in single quotes), `git fetch`/`git rebase` "
                  "sandbox_permissions \"require_escalated\" from the first try, each as one plain command (no && chains, no $(…), "
                  "no git options before the verb): then they run without asking.")
@@ -770,12 +800,18 @@ def git_quick(cwd, *args, timeout=15):
     """git that may reach the network (fetch, ls-remote): never asks for a password and gives up
     after `timeout` seconds, so an offline or slow remote costs a moment, not a hang."""
     env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_SSH_COMMAND": os.environ.get("GIT_SSH_COMMAND") or "ssh -o BatchMode=yes"}
-    try:
-        r = subprocess.run(["git", "-C", cwd, *args], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                           universal_newlines=True, env=env, timeout=timeout)
-    except (OSError, subprocess.TimeoutExpired):
-        return False, "", "timed out"
-    return r.returncode == 0, r.stdout.strip(), r.stderr.strip()
+    if not os.environ.get("GIT_SSH_COMMAND") and github_ssh.ssh_configured(cwd):
+        env.pop("GIT_SSH_COMMAND")  # dmalis/shepherdr#376: the repo's own ssh command (a key for its account) stays
+
+    def attempt(extra):
+        try:
+            r = subprocess.run(["git", "-C", cwd, *extra, *args], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                               stderr=subprocess.PIPE, universal_newlines=True, env=env, timeout=timeout)
+        except (OSError, subprocess.TimeoutExpired):
+            return False, "", "timed out"
+        return r.returncode == 0, r.stdout.strip(), r.stderr.strip()
+
+    return github_ssh.network(cwd, args, attempt)  # dmalis/shepherdr#376
 
 
 def fresh_start(main, base):
@@ -818,6 +854,29 @@ def branch_taken(s, t, name):
     return None
 
 
+def names_taken(s, t, base):
+    """branch_taken for `base` and every `base-<n>` at once (GitHub #378): the names other tasks here have, this repo's
+    branches and its remote's (one ls-remote, else as git last fetched it). A schedule's runs each keep a name, so a
+    pick after many runs asks the remote once, not once per name tried."""
+    taken = {o.get("branch") for o in s.data.get("tasks") or [] if o is not t and o.get("branch")}
+    main = s.loc["folder"]
+
+    def names(out, prefix):
+        return {ln.split()[-1][len(prefix):] for ln in out.splitlines() if ln.split() and ln.split()[-1].startswith(prefix)}
+    taken |= names(git(main, "for-each-ref", "--format=%(refname)", f"refs/heads/{base}", f"refs/heads/{base}-*")[1],
+                   "refs/heads/")
+    remote = remote_of(main)
+    if remote in git(main, "remote")[1].split():
+        ok, out, _ = git_quick(main, "ls-remote", "--heads", remote, f"refs/heads/{base}", f"refs/heads/{base}-*", timeout=10)
+        if not ok:
+            prefix = f"refs/remotes/{remote}/"
+            out = git(main, "for-each-ref", "--format=%(refname)", f"{prefix}{base}", f"{prefix}{base}-*")[1]
+            taken |= names(out, prefix)
+        else:
+            taken |= names(out, "refs/heads/")
+    return taken
+
+
 def set_branch(s, t, name):
     """--branch: the task's exact branch name (#570), e.g. a ticket's ABC-2137, instead of its
     folder's pattern. Checked as git does, and refused when that branch exists already (here, on
@@ -834,6 +893,7 @@ def set_branch(s, t, name):
         raise Fail(f"{s.name(t)} already has its worktree on {t.get('branch')}; its branch can't change now.")
     if not name:
         t.pop("branch", None)
+        t.pop("branch_set", None)
         return
     if t.get("mode") != "worktree":
         raise Fail("--branch is for tasks in a worktree; this one works in the folder itself.")
@@ -845,16 +905,23 @@ def set_branch(s, t, name):
     taken = branch_taken(s, t, name)
     if taken:
         raise Fail(f"Branch {name}: {taken}. Pick another name.")
-    t["branch"] = name
+    t["branch"], t["branch_set"] = name, True
 
 
 def branch_for(s, task):
     """A task's branch: its own (--branch), else its folder's pattern (Shepherdr settings > Tasks > Branch names:
     {slug} its title's words, {n} its number, {key} its key), else task/{slug}. SHEP-322: no number in it unless a
     pattern asks for one; a name without {n} or {key} that is taken (here, on the remote, by another task) gets -2,
-    -3, ..., and is kept on the task from then on, so it never lands on another task's branch."""
+    -3, ..., and is kept on the task from then on, so it never lands on another task's branch. GitHub #378: no cap on
+    that count (a schedule past its 100th run once got -100 again, held by the run before it). A picked name that
+    another task has too, on a task whose worktree was never made (a run that capped picker failed), is picked
+    again: a retry would fail the same way, or start on the other run's commits. A chosen one (branch_set: --branch,
+    or a started task's adopted branch) is always kept."""
     if task.get("branch"):
-        return task["branch"]
+        shared = any(o is not task and o.get("branch") == task["branch"] for o in s.data.get("tasks") or [])
+        if task.get("worktree") or task.get("branch_set") or not shared:
+            return task["branch"]
+        task.pop("branch")
     words = re.sub(r"[^a-z0-9]+", "-", task["title"].lower()).strip("-")[:40].strip("-") or "task"
     pattern = str(settings_for(s, task.get("space"))["tasks"].get("branch") or "").strip()
     if not pattern or branch_pattern_problem(pattern):
@@ -866,7 +933,8 @@ def branch_for(s, task):
     if "{n}" in pattern or "{key}" in pattern:
         return name
     base, n = name, 1
-    while branch_taken(s, task, name) and n < 100:
+    taken = names_taken(s, task, base)
+    while name in taken:
         n += 1
         name = f"{base}-{n}"
     task["branch"] = name
@@ -1038,7 +1106,7 @@ def adopt_branch(s, t, name):
         raise Fail(f"{name} is checked out in {main} itself, the folder the task list belongs to: a task can't own that "
                    f"checkout. Switch the folder to another branch (or make a worktree for {name}), then try again.")
     base = t.get("base") or default_branch(main) or current_base(main)
-    t.update(mode="worktree", branch=name, base=base)
+    t.update(mode="worktree", branch=name, branch_set=True, base=base)
     t.pop("folder_start", None)
     if tree:
         t["worktree"] = tree["path"]
@@ -1128,7 +1196,8 @@ def launch(s, task, argv, space, message=None, parent=None, resume=None, role=No
     # TMPDIR, TMP and TEMP: the task's own temp folder, removed with the task, and locked while its agent and the
     # shell after it run (task_tmp.py, dmalis/shepherdr#216).
     tmp = task_tmp.ensure(s, task)
-    env = [*browser_env(key, bare(space)), f"HERDR_TASK_CODEX_AUTO_REVIEW={int(auto_review)}", *task_tmp.env_for(tmp)]
+    env = [*browser_env(key, bare(space)), f"HERDR_TASK_CODEX_AUTO_REVIEW={int(auto_review)}", *task_tmp.env_for(tmp),
+           *github_ssh.shell_env(folder_for(s, task))]  # dmalis/shepherdr#376: its own git fetch and push reach GitHub
     r = run(["hc", "run", "--bg", "--json", "--keep", "--cwd", folder_for(s, task), "--name", name, *labels, *rel, "--",
              *low_priority(clean_env(["env", *env, *task_tmp.take_argv(tmp, in_shell(guard_argv(cmd)))]), name)])
     try:

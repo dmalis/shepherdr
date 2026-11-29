@@ -210,7 +210,14 @@ WORKER_MD_BEFORE_STARTUP = WORKER_MD_BEFORE_TRUST.replace(TRUST_OLD, TRUST_RULE)
 # A worker can't press keys in its reviewer (launch.helper_hc): the person answers its startup screen themselves.
 STARTUP_RULE = ('if it waits on a startup screen (trust, hooks, imports or sign-in), never answer it yourself: tell the person '
                 '"Your reviewer is waiting on a startup screen; answer it in its terminal", then wait again')
-WORKER_MD = WORKER_MD_BEFORE_STARTUP.replace(TRUST_RULE, STARTUP_RULE)
+WORKER_MD_BEFORE_WAITFOR = WORKER_MD_BEFORE_STARTUP.replace(TRUST_RULE, STARTUP_RULE)
+# dmalis/shepherdr#446, #444: a worker that waited with hc wait itself got idle at turn 0 back while its reviewer worked
+# (a brief's own words win over its Settings line, which names wait-for). Any worker template still saying the old
+# words gets the new ones (instructions()), the person's other edits kept.
+WAIT_OLD = "Wait for it with `hc wait <its name> --timeout 600` (again on a timeout"
+WAIT_RULE = ("Wait for it with `herdr-task wait-for <its name> --timeout 600` (`hc wait` alone can end at its startup or on "
+             "a message to you; again on a timeout")
+WORKER_MD = WORKER_MD_BEFORE_WAITFOR.replace(WAIT_OLD, WAIT_RULE)
 
 REVIEWER_MD_BEFORE_SUBAGENT = """You review one Herdr task's work before it can merge. Read only: never edit files, commit or push.
 - Read the task, then the diff of its branch against its base, and run the project's checks.
@@ -255,7 +262,23 @@ REVIEWER_REAL_OLD = "- Report each finding with a level:"
 REVIEWER_REAL_RULE = ("- Report only what could plausibly go wrong in this repo, as its own people, tools and machines use it, "
                       "most important first. Something that needs tampering, a hostile setup or contrived timing is minor at "
                       "most.\n- Report each finding with a level:")
-REVIEWER_MD = REVIEWER_MD_BEFORE_FIXCHECK.replace(REVIEWER_FIXCHECK_OLD, REVIEWER_FIXCHECK_RULE).replace(REVIEWER_REAL_OLD, REVIEWER_REAL_RULE)
+REVIEWER_MD_BEFORE_CHECKS = REVIEWER_MD_BEFORE_FIXCHECK.replace(REVIEWER_FIXCHECK_OLD, REVIEWER_FIXCHECK_RULE).replace(REVIEWER_REAL_OLD, REVIEWER_REAL_RULE)
+# Since a reviewer's sandbox writes its task's temp folder and runs commands, its own throwaway servers too
+# (dmalis/shepherdr#252, #480; review_sandbox.py): it runs the change's checks, and says which its sandbox refused.
+REVIEWER_CHECKS_OLD = REVIEWER_MD_BEFORE_CHECKS[REVIEWER_MD_BEFORE_CHECKS.index("- A check that can't run in a read-only sandbox"):]
+REVIEWER_CHECKS_RULE = (
+    "- Run the change's own checks: its tests, a type check or build, its own browser check. Your sandbox reads "
+    "everything and writes only your task's temp folder ($TMPDIR), so tests and their temp files work and the worktree "
+    "stays as it is. Where your sandbox gives each command a private network of its own (Linux), a throwaway server "
+    "for a browser check works inside one command with its client: start it on 127.0.0.1 in the background, check it "
+    "with NO_PROXY=127.0.0.1,localhost set (your HTTP clients go through a proxy that lets nothing out), then stop it; "
+    "the internet and this machine's own servers stay out of reach. Where it refuses the server (macOS), that check is "
+    "one for the next line.\n"
+    "- A check your sandbox refuses or can't reach (a command that fails to start in it, `herdr-artifact publish` "
+    "writing its page, `shepherdr doctor` reaching the Shepherdr service, anything needing the internet, a window or "
+    "writes outside that folder): don't retry it another way or wait on it. List it in your findings under \"Not run in "
+    "my sandbox:\", and your worker runs it and checks the output.\n")
+REVIEWER_MD = REVIEWER_MD_BEFORE_CHECKS.replace(REVIEWER_CHECKS_OLD, REVIEWER_CHECKS_RULE)
 
 
 # Earlier worker defaults: a file still saying one, unedited, gets today's.
@@ -304,8 +327,10 @@ def instructions(role):
             or (role == "reviewer" and body.strip() in (REVIEWER_MD_BEFORE_SUBAGENT.strip(), REVIEWER_MD_BEFORE_FEEDBACK.strip(),
                                                     REVIEWER_MD_BEFORE_SANDBOX.strip(), REVIEWER_MD_BEFORE_CLAUDE.strip(),
                                                     REVIEWER_MD_BEFORE_PAGES.strip(), REVIEWER_MD_BEFORE_DELTA.strip(),
-                                                    REVIEWER_MD_BEFORE_FIXCHECK.strip())):
+                                                    REVIEWER_MD_BEFORE_FIXCHECK.strip(), REVIEWER_MD_BEFORE_CHECKS.strip())):
         body = WORKER_MD if role == "worker" else REVIEWER_MD
+    if role == "worker":
+        body = body.replace(WAIT_OLD, WAIT_RULE)
     new = head + body.strip() + "\n"
     if text is None or new.strip() != text.strip():
         try:

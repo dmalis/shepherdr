@@ -1,0 +1,3 @@
+{
+  "start.sends.0.argv.32": "Briefs that work as written (#441): a worktree task's brief says ready pushes its branch and opens its pull request itself, never gh pr create. Stalls 2d: its closing line says to ask the Assistant with herdr-task ask"
+}

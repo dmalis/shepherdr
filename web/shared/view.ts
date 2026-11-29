@@ -249,6 +249,8 @@ function rowLine(t: Task): string {
   if (s === 'ask') return t.report?.msg || (t.blocked === 'prompt' ? 'Waiting at a prompt' : t.blocked === 'permission' ? 'Wants to run a command' : 'Waits for your reply')
   if (t.checksWait) return checksLine(t.checksWait)
   if (s === 'working') {
+    // dmalis/shepherdr#488 (plugin stalls): went quiet, or far past its time, as Shepherdr's news found it: quiet
+    if (t.stall) return tierLabel('shepherdr', t.stall.words)
     if (t.waitsDesktop) return 'Waiting for the desktop'
     if (t.queuedQuestions) return `Working · ${t.queuedQuestions} ${t.queuedQuestions === 1 ? 'question' : 'questions'} for you`
     const report = t.report?.msg

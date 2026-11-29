@@ -33,6 +33,8 @@ import herdr_task.triage as tri  # noqa: E402
 import herdr_task.triage_gh as tgh  # noqa: E402
 import herdr_task.triage_public as public  # noqa: E402
 import herdr_task.triage_publish as tpub  # noqa: E402
+import herdr_task.triage_stale as stale  # noqa: E402
+REAL_FETCH = stale.fetch  # Triaged stands it in; the one fetch test runs it against a local remote
 
 REAL_RUNNER = tgh.runner  # before any test replaces it with the fake gh
 REPO = "acme/shepherdr"
@@ -176,7 +178,7 @@ class Triaged(World):
         git("add", "README.md")
         git("-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-q", "-m", "base")
         git("remote", "add", "origin", f"https://github.com/{REPO}.git")
-        self.hub, self.alerts, self.slept = Hub(), [], []
+        self.hub, self.alerts, self.slept, self.fetched = Hub(), [], [], []
         tasks = os.path.join(self.dir, "tasks")
         os.makedirs(tasks)
         ctx = lambda folder, repo, d=None: {"deny": {"emails": ["jane@example.com"], "words": ["Jane Doe", "Jane", "vm-test"]},
@@ -191,6 +193,7 @@ class Triaged(World):
             (launch, "space_for_folder", lambda folder, caller=None: "sp1"), (launch, "default_space", lambda: "sp1"),
             (launch, "own_path", lambda: "herdr-task"), (scheduler, "ensure_scheduler", lambda quiet=False: {}),
             (fb, "shepherdr_version", lambda: "3.2.24"),
+            (stale, "fetch", self.fetched.append),  # origin is a made-up GitHub repo: never fetched for real
         ]:
             p = mock.patch.object(target, name, value)
             p.start()
@@ -1240,6 +1243,238 @@ class CheckoutSpace(Triaged):
         code, out = self.triage("set", "level", "score")
         self.assertEqual(code, 0, out)
         self.assertEqual(self.schedule()["space"], "sp1")
+
+
+class StaleReports(Triaged):
+    """#428: a finding whose reports came from code older than a fix on main waits as "may be fixed already" instead of
+    being filed as a live bug. The throwaway checkout is a real git repo: each test commits to its main."""
+
+    def setUp(self):
+        super().setUp()
+        self.build = self.git("rev-parse", "HEAD")  # the installed build: the repo's first commit
+        self.role = "serving"
+        for target, name, value in [(stale, "installed", lambda: {"version": "3.2.24", "build": self.build}),
+                                    (stale, "role", lambda: self.role)]:
+            p = mock.patch.object(target, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def git(self, *a, at=None):
+        env = {**os.environ, **({"GIT_COMMITTER_DATE": f"@{at // 1000} +0000", "GIT_AUTHOR_DATE": f"@{at // 1000} +0000"} if at else {})}
+        r = subprocess.run(["git", "-C", self.folder, *a], check=True, capture_output=True, text=True, env=env)
+        return r.stdout.strip()
+
+    def commit(self, subject, path="notes.md", at=None):
+        """A commit on main that changes one file. -> its full hash"""
+        full = os.path.join(self.folder, path)
+        os.makedirs(os.path.dirname(full), exist_ok=True)
+        with open(full, "a") as f:
+            f.write(subject + "\n")
+        self.git("add", path)
+        self.git("-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-q", "-m", subject, at=at)
+        return self.git("rev-parse", "HEAD")
+
+    def body(self):
+        return tpub.fpost.shown(self.hub.issues[max(self.hub.issues)]["body"])
+
+    # ---- every report records where it came from -------------------------------------------------
+
+    def test_a_report_keeps_when_the_machines_role_and_the_code_it_ran_on(self):
+        start = self.build
+        self.commit("Later work on main")
+        self.git("branch", "task/x", start)
+        wt = os.path.join(self.dir, "wt")
+        self.git("worktree", "add", "-q", wt, "task/x")
+        here = os.getcwd()
+        os.chdir(wt)  # a task working on the repo findings go to: its branch's base is kept
+        self.addCleanup(os.chdir, here)
+        self.role = "linked"
+        key = self.report()
+        (r,) = fb.problems_read()[key]["reports"]
+        self.assertEqual({k: r[k] for k in ("role", "version", "build", "base")},
+                         {"role": "linked", "version": "3.2.24", "build": self.build, "base": start})
+        self.assertIsInstance(r["at"], int)
+        self.assertIn(r["role"], ("serving", "linked"))  # a role, never the machine's name
+        os.chdir(self.dir)  # not a checkout of the repo: no base, the rest still kept
+        self.role = "serving"
+        k2 = self.report(line="Search misses archived spaces")
+        (r2,) = fb.problems_read()[k2]["reports"]
+        self.assertNotIn("base", r2)
+        self.assertEqual(r2["role"], "serving")
+
+    def test_the_body_says_when_and_on_what_it_was_reported_in_plain_words(self):
+        key = self.report()
+        self.report()
+        out = tpub.publish()
+        self.assertEqual(out["posted"], 1, out)  # it posts by itself: the line passes the privacy check
+        body = self.body()
+        day = stale.day(fb.problems_read()[key]["reports"][0]["at"])
+        self.assertIn(f"## Reported\n\nReported {day}, 2 times, on Shepherdr 3.2.24, built from main as of "
+                      f"{stale.commit_day(self.folder, self.build)}, on the serving machine (the last one's).", body)
+        self.assertIsNone(re.search(r"[0-9a-f]{7,}", body.split("<!--")[0]))  # a commit by its day, never its hash
+        self.assertNotIn("## Shepherdr", body)
+        old = {"line": "An older row", "at": 1764000000000}  # an older record: no version kept
+        self.assertTrue(stale.reported_words(old).startswith(f"Reported {stale.day(1764000000000)}, on a Shepherdr version not recorded"))
+
+    # ---- likely fixed: it waits ------------------------------------------------------------------
+
+    def test_a_report_from_before_a_fix_waits_and_one_from_after_is_filed(self):
+        key = self.report()  # made on the first commit
+        fix = self.commit("Reply bubbles quote the message they answer")
+        out = tpub.publish()
+        self.assertEqual((out["posted"], out.get("fixed")), (0, 1), out)
+        self.assertEqual(self.hub.writes(), [])
+        held = self.record()["repos"][REPO.lower()]["maybe_fixed"][key]
+        self.assertEqual((held["short"], held["why"], held["live"]), (fix[:8], "names the same problem", False))
+        self.assertEqual(stale.label(held), f"may be fixed already · {fix[:8]} Reply bubbles quote the message they answer")
+        self.assertEqual(tpub.waiting_rows(), [])  # no card: nothing to answer
+        self.assertIn("May be fixed already, not filed: " + LINE, tri.digest_text(self.folder, REPO, tri.ctx_for(self.folder, REPO)))
+        self.build = fix  # installed since; reported again from code that has the fix: it's live, filed as before
+        self.report()
+        out = tpub.publish()
+        self.assertEqual(out["posted"], 1, out)
+        self.assertNotIn("maybe_fixed", self.record()["repos"][REPO.lower()])
+
+    def test_an_unrelated_commit_holds_nothing_back(self):
+        self.report()
+        self.commit("Settings page spacing on phones")
+        self.commit("Reply to the person faster", path="web/src/chat.tsx")  # one shared word is no fix
+        self.assertEqual(tpub.publish()["posted"], 1)
+
+    def test_a_commit_that_touched_a_file_the_report_names(self):
+        key = self.report(details="The quote is built in web/src/reply.tsx and comes out empty.")
+        fix = self.commit("Reply quote: the bubble keeps it", path="web/src/reply.tsx")
+        out = tpub.publish()
+        self.assertEqual((out["posted"], out.get("fixed")), (0, 1), out)
+        self.assertEqual(self.record()["repos"][REPO.lower()]["maybe_fixed"][key]["why"], "touched web/src/reply.tsx")
+        self.assertEqual(self.record()["repos"][REPO.lower()]["maybe_fixed"][key]["short"], fix[:8])
+
+    def test_an_older_record_without_its_code_is_judged_by_its_time(self):
+        t = 1764000000000
+        self.commit("Reply bubbles quote the message they answer", at=t - 3600000)  # before the report: it didn't fix it
+        self.seed({"a1": {"id": "a1", "line": LINE, "state": "found", "space": "sp1", "at": t, "details": "Seen in the chat.",
+                          "sources": {"line": "sp1", "details": "sp1"}, "reports": [{"at": t, "space": "sp1"}]}})
+        self.assertEqual(stale.held(fb.problems_read(), self.folder), {})
+        self.commit("Reply bubble: show which message it answers", at=t + 3600000)  # after it: may be fixed
+        self.assertEqual(list(stale.held(fb.problems_read(), self.folder)), ["a1"])
+
+    def test_the_persons_own_yes_on_its_card_still_posts_it(self):
+        key = self.report(caller=OTHER)  # another space's: it waits for the app's yes
+        tpub.publish()
+        self.app_yes(key)
+        self.commit("Reply bubbles quote the message they answer")
+        self.assertEqual(tpub.publish()["posted"], 1)
+
+    def test_another_machines_report_times_come_in_without_its_words_or_spaces(self):
+        there = os.path.join(self.dir, "there.json")
+        with open(there, "w") as f:
+            json.dump({"vm-b": [{"id": "b1", "line": "Search misses archived spaces", "space": "sp1", "reports": [
+                {"at": 1764000000000, "space": "sp1", "line": "Search misses archived spaces", "details": "From vm-b.",
+                 "machine": "vm-b", "role": "linked", "version": "3.2.21", "build": self.build}]}]}, f)
+        tpub.publish(there)
+        c = self.record()["copies"]["vm-b:b1"]
+        self.assertEqual(c["reports"], [{"at": 1764000000000, "role": "linked", "version": "3.2.21", "build": self.build}])
+        self.assertIn("on Shepherdr 3.2.21", c["draft"]["body"])
+
+    # ---- the sweep: read only --------------------------------------------------------------------
+
+    def test_the_sweep_lists_open_issues_whose_reports_predate_a_fix_and_posts_nothing(self):
+        key = self.report(line="Search misses archived spaces", details="Seen in the search box.", fix="Search them too")
+        self.assertEqual(tpub.publish()["posted"], 1)
+        n = max(self.hub.issues)
+        self.hub.add("Odd wording", body="By a person.")  # no reports: never listed
+        fix = self.commit(f"Fix #{n}: search reads every space")
+        self.hub.calls.clear()
+        code, out = self.triage("stale", "--json")
+        self.assertEqual(code, 0, out)
+        (row,) = json.loads(out)
+        self.assertEqual((row["number"], row["commit"]["short"], row["commit"]["why"]), (n, fix[:8], "names its issue"))
+        self.assertEqual(row["last"], fb.problems_read()[key]["reports"][-1]["at"])
+        self.assertEqual(self.hub.writes(), [])
+        self.assertIn(f"may be fixed already · {fix[:8]}", self.triage("stale")[1])
+
+    def test_the_sweep_uses_a_copys_saved_history_and_says_when_it_is_partial(self):
+        n = self.hub.add("Search misses archived spaces")
+        t = 1764000000000
+        with tri.record() as d:  # another machine's finding, filed: its times kept on the copy, no --there given
+            d.setdefault("copies", {})["vm-b:b1"] = {"id": "vm-b:b1", "line": "Search misses archived spaces", "count": 7,
+                                                     "receipt": {"repo": REPO, "number": n}, "reports": [{"at": t}]}
+        self.commit(f"Fix #{n}: search reads every space")
+        (row,) = json.loads(self.triage("stale", "--json")[1])
+        self.assertEqual((row["number"], row["reports"], row["count"], row["partial"]), (n, 1, 7, True))
+        self.assertIn("(1 dated of 7: the rest have no time, check them)", self.triage("stale")[1])
+
+    # ---- the review's cases ------------------------------------------------------------------------
+
+    def test_a_fix_merged_since_the_last_fetch_counts(self):
+        remote = os.path.join(self.dir, "remote.git")
+        subprocess.run(["git", "clone", "-q", "--bare", self.folder, remote], check=True, capture_output=True)
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        other = os.path.join(self.dir, "other")
+        subprocess.run(["git", "clone", "-q", remote, other], check=True, capture_output=True)
+        with open(os.path.join(other, "notes.md"), "w") as f:
+            f.write("fix\n")
+        for a in (["add", "notes.md"], ["-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-q", "-m",
+                                       "Reply bubbles quote the message they answer"], ["push", "-q", "origin", "main"]):
+            subprocess.run(["git", "-C", other, *a], check=True, capture_output=True)
+        fix = subprocess.run(["git", "-C", other, "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+        key = self.report()
+        with mock.patch.object(stale, "fetch", lambda folder: REAL_FETCH(folder, remote)):
+            out = tpub.publish()
+        self.assertEqual((out["posted"], out.get("fixed")), (0, 1), out)
+        self.assertEqual(self.record()["repos"][REPO.lower()]["maybe_fixed"][key]["short"], fix[:8])
+        self.assertEqual((self.git("rev-parse", "origin/main"), self.git("rev-parse", "main")), (fix, self.build))  # only origin/main moved
+
+    def test_a_report_from_code_with_the_fix_keeps_it_live_even_when_an_older_checkout_reports_later(self):
+        old = self.build
+        self.build = self.commit("Reply bubbles quote the message they answer")
+        self.report()  # made on code that has the fix: it still happens
+        self.build = old
+        self.report()  # then again from an older install
+        self.assertEqual(tpub.publish()["posted"], 1)
+
+    def test_another_machines_joined_report_from_code_with_the_fix_keeps_it_live(self):
+        self.report()  # here, before the fix
+        fix = self.commit("Reply bubbles quote the message they answer")
+        there = os.path.join(self.dir, "there.json")
+        with open(there, "w") as f:
+            json.dump({"vm-b": [{"id": "b1", "line": LINE, "reports": [{"at": tri.now() + 1000, "build": fix}]}]}, f)
+        out = tpub.publish(there)
+        self.assertTrue(self.record()["copies"]["vm-b:b1"].get("joined"))
+        self.assertEqual(out["posted"], 1, out)
+
+    def test_a_report_with_only_its_version_is_judged_from_that_release(self):
+        self.git("tag", "v3.2.21")
+        fix = self.commit("Reply bubbles quote the message they answer", at=tri.now() - 3600000)  # an hour before the report
+        self.git("tag", "v3.2.24")
+        os.chdir(self.dir)  # not a task on the repo: no base either
+        self.addCleanup(os.chdir, os.path.dirname(os.path.abspath(__file__)))
+        with mock.patch.object(stale, "installed", lambda: {"version": "3.2.21"}):  # an install from a release keeps no build
+            key = self.report()
+        self.assertNotIn("build", fb.problems_read()[key]["reports"][0])
+        out = tpub.publish()
+        self.assertEqual((out["posted"], out.get("fixed")), (0, 1), out)
+        self.assertEqual(self.record()["repos"][REPO.lower()]["maybe_fixed"][key]["short"], fix[:8])
+
+    def test_a_held_finding_shows_no_card_after_an_ordinary_one(self):
+        card = self.report(line="Search misses archived spaces", caller=OTHER)  # waits for the app's yes
+        key = self.report(caller=OTHER)
+        self.commit("Reply bubbles quote the message they answer")
+        tpub.publish()
+        self.assertIn(key, self.record()["repos"][REPO.lower()]["maybe_fixed"])
+        self.assertEqual([r["key"] for r in tpub.waiting_rows()], [card])
+
+    def test_the_digest_shows_a_held_title_only_when_it_passes_the_privacy_check(self):
+        self.report(line="Jane's reply bubble doesn't show which message it answers", caller=OTHER)
+        self.commit("Reply bubbles quote the message they answer")
+        self.assertEqual(tpub.publish().get("fixed"), 1)
+        text = tri.digest_text(self.folder, REPO, tri.ctx_for(self.folder, REPO))
+        self.assertNotIn("Jane", text)
+        self.assertIn("May be fixed already, not filed: one finding (its words wait for your check)", text)
+
+    def test_an_ssh_remote_keeps_the_tasks_base(self):
+        self.git("remote", "set-url", "origin", f"git@github.com:{REPO}.git")
+        self.assertEqual(stale.task_base(self.folder, REPO), self.build)
 
 
 if __name__ == "__main__":

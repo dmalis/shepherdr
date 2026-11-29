@@ -12,6 +12,7 @@ import zipfile
 
 
 from . import layout
+from . import github_ssh
 
 VERSION = "1"
 HOME = os.path.expanduser("~")
@@ -167,7 +168,8 @@ def hc_config():
     return os.path.join(x if x.startswith("/") else os.path.join(os.path.expanduser("~"), ".config"), "herdr-core", "config.toml")
 
 
-_PIN = re.compile(r"""^socket\s*=\s*["']([^"']+)["']""")
+# the key bare or quoted (TOML's `"socket" = …` is the same key)
+_PIN = re.compile(r"""^(?:socket|"socket"|'socket')\s*=\s*["']([^"']+)["']""")
 
 
 def pinned_socket(path=None):
@@ -239,15 +241,69 @@ def core_problem():
     return None
 
 
-def not_real():
-    """Why this environment isn't the account's own, or None when it is."""
+# dmalis/shepherdr#479: a test's throwaway Shepherdr (test/harness.py) runs herdr-task for real with a throwaway HOME.
+# THROWAWAY=1 lifts the HOME refusal for hc and herdr-core only, and only while every core hc can reach from here is a
+# throwaway one: herdr-core's runtime folder (XDG_RUNTIME_DIR, where each session's socket is) is the test's own, not
+# the account's, so any session named from here, the old one carry_over.py reads included, lands on a core in it;
+# HC_SOCKET and HC_TERMINAL_SOCKET, when set, are in it too; herdr-core's config pins no one socket; HERDR_APP_HOME is
+# the account's or unset; SHEPHERDR_SESSION is a throwaway name. herdr-app stays refused (guard).
+THROWAWAY = "HERDR_TASK_THROWAWAY"
+LIVE_SESSIONS = ("shepherdr", "default")
+
+
+def _inside(path, folder):
+    path, folder = os.path.realpath(path), os.path.realpath(folder)
+    return path == folder or path.startswith(folder.rstrip("/") + "/")
+
+
+def private_runtime():
+    """XDG_RUNTIME_DIR when it is a folder of a test's own, else None: set, a folder, and neither the account's
+    runtime folder (/run/user/<uid>, where the live sessions' sockets are) nor inside or around it."""
+    run = os.environ.get("XDG_RUNTIME_DIR") or ""
+    if not run.startswith("/") or not os.path.isdir(run):
+        return None
+    account = f"/run/user/{os.getuid()}"
+    return None if _inside(run, account) or _inside(account, run) else run
+
+
+def throwaway_problem():
+    """Why THROWAWAY=1 can't count here, or None."""
+    env = os.environ
+    if SESSION in LIVE_SESSIONS:
+        return f"SHEPHERDR_SESSION names the live session {SESSION}, not a throwaway one"
+    run = private_runtime()
+    if not run:
+        return (f"XDG_RUNTIME_DIR ({env.get('XDG_RUNTIME_DIR') or 'not set'}) isn't a folder of the test's own, so hc "
+                "could reach the live herdr-core")
+    for k in ("HC_SOCKET", "HC_TERMINAL_SOCKET"):
+        if env.get(k) and not _inside(env[k], run):
+            return f"{k} is {env[k]}, outside the throwaway runtime folder {run}"
+    if pinned_socket():
+        return f"herdr-core's config ({hc_config()}) pins one socket for every session"
+    app = env.get("HERDR_APP_HOME")
+    if app and not _same(app, os.path.join(real_home(), ".config", "herdr-app")):
+        return f"HERDR_APP_HOME is {app}"
+    return None
+
+
+def home_problem():
+    """Why HOME or HERDR_APP_HOME isn't the account's own, or None."""
     env, home = os.environ, real_home()
     if env.get("HOME") and not _same(env["HOME"], home):
         return f"HOME is {env['HOME']}, not {home}"
     app = env.get("HERDR_APP_HOME")
     if app and not _same(app, os.path.join(home, ".config", "herdr-app")):
         return f"HERDR_APP_HOME is {app}"
-    return core_problem()
+    return None
+
+
+def not_real():
+    """Why this environment isn't the account's own, or None when it is, or when it is a test's throwaway one
+    (THROWAWAY; for hc and herdr-core only: guard keeps refusing herdr-app)."""
+    if os.environ.get(THROWAWAY) == "1":
+        why = throwaway_problem()
+        return f"{THROWAWAY}=1, but {why}" if why else core_problem()
+    return home_problem() or core_problem()
 
 
 def refusal(name, why):
@@ -271,6 +327,8 @@ def guard(args):
     """Refuses herdr-app and hc outside the real environment (see not_real)."""
     name = os.path.basename(args[0])
     why = not_real() if name in GUARDED else None
+    if not why and name == "herdr-app" and os.environ.get(THROWAWAY) == "1":
+        why = home_problem()   # the throwaway switch is for hc and herdr-core only
     if why:
         raise Fail(refusal(name, why))
 
@@ -283,9 +341,10 @@ def own_core_check():
         raise Fail(refusal("herdr-task", why))
 
 
-def run(args, cwd=None, check=False, env=None, stdin=None):
+def run(args, cwd=None, check=False, env=None, stdin=None, new_session=False, timeout=None):
     guard(args)
-    r = subprocess.run(args, cwd=cwd, env=env, stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+    r = subprocess.run(args, cwd=cwd, env=env, stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True,
+                       start_new_session=new_session, timeout=timeout)
     if check and r.returncode != 0:
         raise Fail((r.stderr or r.stdout).strip() or f"{args[0]} failed")
     return r
@@ -299,11 +358,19 @@ NO_SIGN_IN = ("terminal prompts disabled", "could not read username", "could not
 
 
 def git(cwd, *args):
-    r = run(["git", "-C", cwd, *args], env={**os.environ, **GIT_QUIET}, stdin=subprocess.DEVNULL)
-    err = r.stderr.strip()
-    if r.returncode != 0 and any(s in err.lower() for s in NO_SIGN_IN):
+    # dmalis/shepherdr#376: a network one runs with no terminal, so ssh can't ask a question nobody answers ("Are you
+    # sure you want to continue connecting?" held ready); it fails at once instead.
+    detach = {"new_session": True} if args[:1] and args[0] in github_ssh.NET else {}
+
+    def attempt(extra):
+        r = run(["git", "-C", cwd, *extra, *args], env={**os.environ, **GIT_QUIET}, stdin=subprocess.DEVNULL, **detach)
+        return r.returncode == 0, r.stdout.strip(), r.stderr.strip()
+
+    # A GitHub remote over SSH that this machine's SSH can't reach goes over HTTPS
+    ok, out, err = github_ssh.network(cwd, args, attempt)
+    if not ok and any(s in err.lower() for s in NO_SIGN_IN):
         err = f"git can't sign in to the remote: set up a credential helper or SSH key for it. ({err})"
-    return r.returncode == 0, r.stdout.strip(), err
+    return ok, out, err
 
 
 # Claude Code keeps reporting "working" after its turn ended while background work of its own still runs, its message

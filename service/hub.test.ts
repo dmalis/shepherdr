@@ -58,7 +58,7 @@ test("its agent in front (and fish running it, #780): the words go", async () =>
   for (const t of [CLAUDE_T, { ...SHELL_T, foreground: { name: "fish", argv: ["fish", "-ic", "claude; exec fish -i"] } }]) {
     const { hub, calls } = linked((m) => (m === "terminal.get" ? t : { started: true }));
     expect((await hub.send("t7", "hi")).code).toBe(0);
-    expect(calls.map(([m]) => m)).toEqual(["terminal.get", "terminal.send"]);
+    expect(calls.map(([m]) => m)).toEqual(["terminal.get", "terminal.read", "terminal.send"]);
   }
 });
 

@@ -148,9 +148,39 @@ jobs:
           case "${{ matrix.part }}" in
             herdr-task) set -- test_herdr_task ;;
             installer) set -- test_install ;;
-            *) set -- $(ls test_*.py | sed 's/\.py$//' | grep -vx -e test_herdr_task -e test_install) ;;
+            *) set -- $(ls test_*.py | sed 's/\.py$//' | grep -vx -e test_herdr_task -e test_install -e test_flow) ;;
           esac
           python3 -m unittest -v "$@"
+
+  flow:
+    # fork/specs/never-stalls.md, "The checks every PR runs": one task's whole path (add, start, status, one review
+    # round, ready, merge) through herdr-task and the service on a fake hc and gh, on main and on this branch, which
+    # must agree except for what test/flow/differences/ lists (test_flow.py's DIFFERENCES). Main is the pull request's base (a merge:
+    # main just before it), unpacked by the test with git archive, so the checkout keeps the history.
+    name: one task's path, the same as on main (the flow check)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.2
+      - name: the service's packages
+        run: |
+          bun install --frozen-lockfile
+          bun web/build-plugins.ts
+      - name: the flow check
+        working-directory: test
+        env:
+          FLOW_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          case "$FLOW_BASE" in ''|0000000000000000000000000000000000000000) unset FLOW_BASE ;; esac
+          python3 -m unittest -v test_flow
 
   browser:
     # each in the runner's own Chrome, against the build job's web/dist
@@ -213,6 +243,10 @@ jobs:
             # Default and Larger: nothing inside a card or a news row reaches past it, nothing reaches past the column
             # or the screen
             run: bun web/demo/fit-check.ts
+          - name: the proof-shots helper fails loudly (the built demo, phone and desktop)
+            # web/demo/shots.ts --self-check: a good path gives its four pictures; a missing element, a blank page, a
+            # wrong page, a crashed tab and a stopped browser each fail by name and leave no picture
+            run: bun web/demo/shots.ts --self-check
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
@@ -231,7 +265,7 @@ jobs:
     name: check
     # the one check a pull request needs: every part above passed. It still runs when a part failed (a skipped
     # required check would count as passed); when the run is cancelled (a newer push), GitHub cancels it too
-    needs: [build, web, python, browser]
+    needs: [build, web, python, flow, browser]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -244,7 +278,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           JOBS: repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}/jobs?per_page=100
         run: |
-          echo "build, web, tests, browser checks: $RESULTS"
+          echo "build, web, tests, flow, browser checks: $RESULTS"
           for r in $RESULTS; do
             [ "$r" = success ] || { echo "::error::a part of the check didn't pass ($r): see its job above"; exit 1; }
           done

@@ -828,15 +828,28 @@ function Messages({ thread }: { thread: Thread }) {
       const moved = place.row.getBoundingClientRect().top - sc.getBoundingClientRect().top - place.offset
       sc.scrollBy({ top: moved, behavior: 'instant' })
       aim.current = { ...place, scrollTop: sc.scrollTop }
-      // an earlier page asked for before this step: its row's place counts the step's rows as kept already
-      if (earlierAnchor.current) earlierAnchor.current.top += moved
+      // an earlier page asked for before this step: what this step drew is kept already, so its row's place is where
+      // this step aimed it (measured from the content's top, then less what the whole-pixel scroll missed the aim by).
+      // Adding `moved` instead also added each step's own correction of the last one's whole-pixel scroll: over the
+      // steps until the page came they added up past a pixel, and the page undid them all at once (dmalis/shepherdr#437)
+      const er = earlierAnchor.current
+      if (er && sc.contains(er.row)) {
+        const v = sc.getBoundingClientRect().top
+        er.top = er.row.getBoundingClientRect().top - v + sc.scrollTop - (place.row.getBoundingClientRect().top - v - place.offset)
+      }
     }
     const anchor = earlierAnchor.current
     if (anchor && anchor.first !== first) {
       earlierAnchor.current = null
       if (!stuck.current && sc.contains(anchor.row)) {
         const moved = anchor.row.getBoundingClientRect().top - sc.getBoundingClientRect().top + sc.scrollTop - anchor.top
+        const was = sc.scrollTop
         sc.scrollBy({ top: moved, behavior: 'instant' })
+        // the steps still to come aim where this did, not where its whole-pixel scroll left the rows: else the next
+        // one aims afresh from there, and the misses of before and after the page add up. Their aim is the row the
+        // reader sees now (the page's own row may be off screen by now, if they moved on up while it came)
+        const seen = rowAtTop(sc)
+        if (seen) aim.current = { row: seen.row, offset: seen.offset - (moved - (sc.scrollTop - was)), scrollTop: sc.scrollTop }
       }
     }
     if (stuck.current) sc.scrollTo({ top: sc.scrollHeight, behavior: 'instant' })

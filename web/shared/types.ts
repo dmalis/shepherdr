@@ -4,6 +4,7 @@ import type { BrowserNote } from './browser.ts'
 import type { ChatPatch, SnapPatch } from './patch.ts'
 import type { Stamp } from './build-stamp.ts'
 import type { Attention, TaskAction } from './attention.ts'
+import type { PlainAsk } from './plain-ask.ts'
 
 /** fork Needs you 4/6: an alert sent (service/alert-ledger.ts): its key, the action it is about, its words and link */
 export type AlertEvent = { key: string; action?: string; at: number; title: string; body: string; topic: string; url?: string; place?: string; task?: string; sticky?: true }
@@ -64,6 +65,9 @@ export interface Place {
   /** fork Needs you 5/6: its own Shepherdr chat, as its machine says now: running, stopped (its agent ended or back at
    *  a shell) or none started. A wait it would handle is the person's when it isn't running (web/shared/attention.ts) */
   shepherdr?: 'running' | 'stopped' | 'none'
+  /** fork "Shepherdr's asks in Needs you": its Shepherdr's newest words and what they offer, read once a turn
+   *  (service/plain-ask.ts); web/shared/plain-ask.ts asksYou says when they wait on the person */
+  asks?: PlainAsk
   id: string
   /** nobody named it: Herdr names it after its folder (its Rename field starts empty, this name its placeholder) */
   unnamed?: boolean
@@ -361,7 +365,25 @@ export interface HandUp {
   settled?: number
 }
 
+/** dmalis/shepherdr#488 (plugin stalls): a Working task that went quiet or is far past its time, as herdr-task's news
+ *  found it (stall_of()): its words, and since when. Quiet: never counted, never pushed */
+export interface TaskStall {
+  words: string
+  since: number | null
+}
+
+/** dmalis/shepherdr#488 (plugin stalls): an install the sync recorded as held: its reason, since when, and the run
+ *  that held it (its task id), when that task is still listed */
+export interface StallHeld {
+  id: string
+  what: string
+  since: number
+  task?: string
+}
+
 export interface Task {
+  /** dmalis/shepherdr#488 (plugin stalls): went quiet or far past its time; none while the plugin is off */
+  stall?: TaskStall
   /** fork Needs you 5/6: its lead open action, whose it is and what about (web/shared/attention.ts withAttention):
    *  what its row, header and status say. None: nothing waits (working, paused, up next, done) */
   action?: TaskAction
@@ -609,6 +631,9 @@ export interface Question {
   /** #1441: a CLI's folder-trust screen, as its own card: choice 0 trusts the folder and starts, 1 says no. cli: who
    *  asks; folder: the folder it names; waits and allows: its two plain lines */
   trust?: { cli: string; folder?: string; waits: string; allows: string; tip?: TrustTip }
+  /** dmalis/shepherdr never-stalls 4a: an agent's own in-session menu (id "rate-limit": Codex's model switch), read off
+   *  its screen: the person's to answer in its terminal (core/screens.js agentMenuOf). terminal: its terminal's name */
+  menu?: { id: string; cli: string; terminal?: string }
   /** a task worker's ask in its Assistant's chat (3.0's): headed by its task, "Open chat" goes to its own chat */
   by?: { ref: string; title?: string; chat: string }
   /** A terminal checkbox prompt can be declined without enabling any of its choices. */
@@ -1555,6 +1580,8 @@ export interface Snapshot {
   /** Triage (plugin triage, fork #235): what Settings › Triage shows beside its keys, and the cards waiting for your
    *  answer (Needs you). None while the plugin is off. */
   triage?: TriageView
+  /** the quiet stall view (plugin stalls, dmalis/shepherdr#488): installs recorded as held. None while it is off */
+  stalls?: { held: StallHeld[] }
 }
 
 /** One of Triage's yes cards: a draft it holds until you say (another machine's or space's words, or a privacy
