@@ -31,7 +31,7 @@ from .launch import (
     own_path, parent_for, resume_argv, set_branch, setup_for, space_for_folder, tab_title, task_tabs,
 )
 from .store import bare_by_mistake, Busy, is_task_list, locate, open_store, queue_progress, quoted, read_list, Store, store_files
-from .queues import after_refs, parse_after, queue_reason, set_after
+from .queues import after_refs, after_texts, parse_after, queue_reason, set_after
 from .start_after import first_start, follow_move, moved_to, queue_at_add, show_moved, wake
 from .archive import unarchive
 from .output import line, minutes, say, view
@@ -135,12 +135,13 @@ def cmd_add(args):
         heads = brief_words(t, "This brief", (s.ref(t),))  # dmalis/shepherdr#306: its hand-in and herdr-task lines work as written
         set_notes(t, args)
         urgent.mark(s, t, getattr(args, "urgent", None))  # dmalis/shepherdr#119
-        if args.after:
-            set_after(s, t, *parse_after(s, args.after))
+        after = after_texts(args.after)  # #386: a repeated --after keeps every one
+        if after:
+            set_after(s, t, *parse_after(s, after))
         if at:
             # Started later by the scheduler, with no caller to ask: its space is kept now.
             schedule(s, t, at, {"space": space or default_space()})
-        elif args.after:
+        elif after:
             # dmalis/shepherdr#54: --after starts it by itself afterwards (start_after.py)
             queue_at_add(s, t, space or default_space())
         v = view(s, t)
@@ -1383,7 +1384,7 @@ def cmd_status(args):
     if not text:
         raise Fail("Say what you're doing: herdr-task status <id> \"Fixing the two failing tests\" --done 40 --left 5m")
     if args.done is not None and not 0 <= args.done <= 100:
-        raise Fail("--done is a percentage, 0 to 100.")
+        raise Fail("--done is a percent of the whole task, 0 to 100, never a count of steps.")
     left = parse_left(args.left) if args.left else None
     shown = fit(text)
     # set: when it was said ("at" moves on while it waits, for the minutes left).

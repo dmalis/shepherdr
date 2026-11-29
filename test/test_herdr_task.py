@@ -15383,6 +15383,68 @@ class StartAfter(unittest.TestCase):
         self.done_by_hand(b)
         self.assertEqual(self.tick_at(self.now_ms()), ["APP-3"])
 
+    def test_a_repeated_after_keeps_every_one(self):
+        """#386: --after A --after B kept only B (argparse's last value), silently: it started once A alone was done."""
+        a, b = self.running("A"), self.running("B")
+        v = self.add("After both", after=["A", b])
+        self.assertEqual((v["after"], v["reason"]), ([1, 2], 'after "A", "B"'))
+        self.done_by_hand(b)
+        self.assertEqual(self.tick_at(self.now_ms()), [])
+        self.done_by_hand(a)
+        self.assertEqual(self.tick_at(self.now_ms()), ["APP-3"])
+        v = self.add("Each once", after=[a, "A, B", "", b])  # the same task twice, and an empty one, count once / not at all
+        self.assertEqual(v["after"], [1, 2])
+
+    def test_two_prerequisites_here_and_in_another_folder_finish_at_different_times(self):
+        """#259, by a repeated --after: one here, one in another folder. Neither alone starts it; the second to finish does,
+        whichever it is, once."""
+        other, _ = self.other_folder()
+        for first_done in ("there", "here"):
+            with self.store_mod.Store(self.store_mod.locate(other)) as s:
+                t = s.new(f"Theirs {first_done}", "", "here")
+                t.update(state="running", started=1, space="sp1")
+                s.dirty = True
+                ref = s.ref(t)
+            here = self.running(f"Here {first_done}")
+            v = self.add(f"Both {first_done}", after=[here, ref])
+            n = v["id"]
+            self.assertEqual((v["state"], v["after"], [x["ref"] for x in v["after_ext"]]), ("queued", [n - 1], [ref]))
+            first, second = ((lambda: self.run_cmd(lambda a: self.commands.cmd_state(a, "done"), id=ref, folder=other)),
+                             (lambda: self.done_by_hand(here)))
+            if first_done == "here":
+                first, second = second, first
+            first()
+            self.assertEqual(self.tick_at(self.now_ms()), [])
+            self.woken()
+            second()
+            self.assertTrue(self.woken())
+            self.assertEqual(self.tick_at(self.now_ms()), [f"APP-{n}"])
+            self.assertEqual(self.tick_at(self.now_ms()), [])
+
+    def test_a_title_with_a_comma_is_one_task(self):
+        """Review round 1: --after "Review, Test" --after Publish waited for Review and Test, not the task of that title, and
+        started while it was still running."""
+        for title in ("Review", "Test", "Review, Test", "Publish"):
+            self.running(title)
+        self.done_by_hand("Review")
+        self.done_by_hand("Test")
+        self.done_by_hand("Publish")
+        v = self.add("Ship", after=["Review, Test", "Publish"])
+        self.assertEqual((v["after"], v["reason"]), ([3, 4], 'after "Review, Test"'))
+        self.assertEqual(self.tick_at(self.now_ms()), [])
+        self.done_by_hand("Review, Test")
+        self.assertEqual(self.tick_at(self.now_ms()), ["APP-5"])
+        self.assertEqual(self.add("Both", after="Review, Publish")["after"], [1, 4])  # no such title: still split
+
+    def test_edit_after_takes_every_one_and_empty_clears(self):
+        a, b = self.running("A"), self.running("B")
+        self.add("Later")
+        edit = dict(title=None, prompt=None, prompt_file=None, here=False, worktree=False, base=None, at=None, in_=None)
+        v = self.run_cmd(self.commands.cmd_edit, id="3", after=[a, b], **edit)
+        self.assertEqual(v["after"], [1, 2])
+        v = self.run_cmd(self.commands.cmd_edit, id="3", after=[""], **edit)
+        self.assertEqual(v["after"], [])
+
     def test_a_removed_one_stops_holding_it(self):
         a = self.running("A")
         self.add("After A", after=a)
@@ -15588,6 +15650,66 @@ class StartAfter(unittest.TestCase):
         self.assertIn('t["state"] == "queued"', turn)
         self.assertIn("begin(s, t, argv, sp, q.get(\"parent\"))", turn)
         self.assertIn("def begin(s, t, argv, space, parent=None):", self.source("commands.py"))
+
+
+class CommandLineWords(unittest.TestCase):
+    """The real herdr-task on a throwaway Shepherdr (test/harness.py), its own argument parsing included: what an agent
+    types means what it says. A repeated --after keeps every one (#386); add --json gives the key commands take (#366);
+    status --done is a percent (feedback e36a360f8c); feedback --show, or --key alone, shows one problem in full and
+    never sends it again (fec2b4e882)."""
+
+    def setUp(self):
+        import harness
+        self.th = harness.Throwaway(name="cli")
+        self.addCleanup(self.th.close)
+        self.repo = self.th.repo("cliwords")
+        self.a = self.th.add_assistant("sp1", cwd=self.repo)
+
+    def ht(self, *args, terminal=None):
+        r = self.th.ht(*args, cwd=self.repo, terminal=terminal or self.a)
+        self.assertEqual(r["code"], 0, r["err"] + r["out"])
+        return json.loads(r["out"]) if "--json" in args else r["out"]
+
+    def test_a_repeated_after_keeps_every_one_and_add_gives_its_key(self):
+        first = self.ht("add", "First", "--space", "sp1", "--here", "--json")
+        second = self.ht("add", "Second", "--space", "sp1", "--here", "--json")
+        self.assertEqual((first["ref"], first["id"]), (f"{first['prefix']}-1", 1))  # #366: the key commands take
+        v = self.ht("add", "Waits", "--space", "sp1", "--here", "--after", "First", "--after", second["ref"], "--json")
+        self.assertEqual((v["after"], v["reason"]), ([1, 2], 'after "First", "Second"'))
+        v = self.ht("edit", v["ref"], "--after", "Second", "--json")
+        self.assertEqual(v["after"], [2])
+
+    def test_status_done_is_a_percent(self):
+        v = self.ht("add", "Work", "--space", "sp1", "--here", "--json")
+        self.ht("start", v["ref"])
+        w = self.th.tasks()[0]["agents"][-1]["address"]
+        for given, kept in (("40", 40), ("40%", 40), ("3/8", 37)):
+            self.ht("status", v["ref"], "Working", "--done", given, terminal=w)
+            self.assertEqual(self.th.tasks()[0]["progress"]["done"], kept, given)
+        r = self.th.ht("status", v["ref"], "Working", "--done", "five", cwd=self.repo, terminal=w)
+        self.assertEqual(r["code"], 2)
+        self.assertIn("isn't a percent", r["err"])
+        self.assertIn("percent from 0 to 100", self.th.ht("status", "--help", cwd=self.repo)["out"])
+
+    def test_feedback_key_alone_shows_the_row_and_sends_nothing(self):
+        details = "Goal: read one row. " + "x" * 400 + " End."
+        row = {"id": "abc1234567", "line": "A problem", "state": "told", "at": 1, "space": "sp1", "fix": "Show it",
+               "kind": "confusing", "reports": [{"at": 1, "line": "A problem", "details": details, "from": {"task": "Some task"}}]}
+        with open(os.path.join(self.th.store, ".feedback.json"), "w") as f:
+            json.dump({"problems": {"abc1234567": row}}, f)
+        v = self.ht("add", "Work", "--space", "sp1", "--here", "--json")
+        self.th.terminal("w1", labels={"herdr.task": v["key"]})
+        before = len(self.th.sends())
+        for args in (("--key", "abc1234567"), ("--show", "abc1234567")):
+            got = self.ht("feedback", *args, "--json", terminal="w1")
+            self.assertEqual((got["key"], got["reports"][0]["details"], got["fix"]), ("abc1234567", details, "Show it"))
+            self.assertNotIn("sent", got)
+            text = self.ht("feedback", *args, terminal="w1")
+            self.assertIn(" End.", text)
+            self.assertIn('Report from "Some task"', text)
+        self.assertEqual(len(self.th.sends()), before, "nothing sent to the Assistant again")
+        with open(os.path.join(self.th.store, ".feedback.json")) as f:
+            self.assertEqual(json.load(f)["problems"]["abc1234567"], row, "read only")
 
 
 class StartAfterReady(unittest.TestCase):

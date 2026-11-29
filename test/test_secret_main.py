@@ -51,9 +51,9 @@ class Machine(unittest.TestCase):
                         # its Shepherdr paths: that home's, not moved yet (the old ~/.herdr ones)
                         mock.patch.object(machines, "WHERE", machines.layout.Where(home=os.path.join(self.dir, "home"), env={})),
                         mock.patch.dict(os.environ, {"XDG_STATE_HOME": os.path.join(self.dir, "state")})]
-        os.environ.pop("HC_SESSION", None)
         for p in self.patches:
             p.start()
+        os.environ.pop("HC_SESSION", None)  # inside the patched environment: back when the test ends, for the next module's
 
     def tearDown(self):
         for p in self.patches:
@@ -382,6 +382,59 @@ class Forward(Machine):
     def test_serve_refuses_where_another_machine_keeps_them(self):
         with self.assertRaisesRegex(secret.Fail, "serve answers"):
             secret.serve("vm/t1")
+
+
+class SetNameAfterMachine(Machine):
+    """#323: `cmd | herdr-secret set --machine NAME` read NAME as the machine (--machine's value is optional) and failed
+    with "name required" after the producer had spent its one-use value. The one word is the name, for this machine;
+    a set that can't name its secret stops before it reads stdin."""
+
+    def run_set(self, *argv):
+        self.read = []
+        stdin = types.SimpleNamespace(isatty=lambda: False, read=lambda: self.read.append(1) or "pa55key\n")
+        with mock.patch.object(secret.sys, "stdin", stdin), mock.patch.object(secret, "say"):
+            code = secret.main(["set", *argv])
+        with open(secret.VAULT) as f:
+            return code, json.load(f)["secrets"]
+
+    def test_the_word_after_machine_is_the_name(self):
+        self.be(M3, {"id": M3, "at": 1}, vault=[])
+        code, kept = self.run_set("--machine", "PASSKEY")
+        self.assertEqual(code, 0)
+        self.assertEqual([(e["name"], e["scope"], e["machine"], e["value"]) for e in kept], [("PASSKEY", "machine", None, "pa55key")])
+
+    def test_a_machine_and_a_name_still_mean_both(self):
+        self.be(M3, {"id": M3, "at": 1}, vault=[])
+        for argv in (("--machine", "vm", "PASSKEY"), ("PASSKEY", "--machine", "vm")):
+            code, kept = self.run_set(*argv)
+            self.assertEqual([(e["name"], e["machine"]) for e in kept], [("PASSKEY", "vm")], argv)
+
+    def test_no_name_stops_before_stdin_is_read(self):
+        import contextlib
+        import io
+        self.be(M3, {"id": M3, "at": 1}, vault=[])
+        for argv in (("--machine",), ("--machine", "vm-b"), (), ("--machine=BUILD",)):
+            with contextlib.redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit):
+                self.run_set(*argv)
+            self.assertIn("name the secret", err.getvalue(), argv)
+            self.assertEqual(self.read, [], "stopped before the piped value was read")
+
+    def test_an_explicit_machine_or_a_remove_without_a_name_changes_nothing(self):
+        """Review round 1: --machine=BUILD names the machine, and rm never guesses a name: neither touches the BUILD kept."""
+        import contextlib
+        import io
+        kept = [{"name": "BUILD", "scope": "machine", "machine": None, "space": None, "value": "old"}]
+        self.be(M3, {"id": M3, "at": 1}, vault=kept)
+        for argv in (["set", "--machine=BUILD"], ["rm", "--machine=BUILD"], ["rm", "--machine", "BUILD"]):
+            self.read = []
+            stdin = types.SimpleNamespace(isatty=lambda: False, read=lambda: self.read.append(1) or "new\n")
+            with mock.patch.object(secret.sys, "stdin", stdin), contextlib.redirect_stderr(io.StringIO()) as err, \
+                    self.assertRaises(SystemExit):
+                secret.main(argv)
+            self.assertIn("name the secret", err.getvalue(), argv)
+            self.assertEqual(self.read, [], argv)
+            with open(secret.VAULT) as f:
+                self.assertEqual(json.load(f)["secrets"], kept, argv)
 
 
 class Cancel(unittest.TestCase):
