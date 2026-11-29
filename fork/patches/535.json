@@ -22,6 +22,8 @@
     "web/plugins/artifacts/answers.test.ts",
     "service/artifacts.test.ts",
     "test/test_herdr_artifact.py",
-    "test/test_herdr_task.py"
+    "test/test_herdr_task.py::HeldAnswerMarks",
+    "test/test_herdr_task.py::HeldWhileOnAQuestion",
+    "test/test_herdr_task.py::NeverTypedIntoAShell"
   ]
 }
