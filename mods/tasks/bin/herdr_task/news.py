@@ -727,13 +727,20 @@ def held_messages():
         os.replace(tmp, HELD)
 
 
-def hold(address, text, how="send", task=None):
+def hold(address, text, how="send", task=None, keep_ms=None):
     """Keeps a message for an agent the person is writing to, or one waiting on a question (a Mark up note, #1213);
     held_pass sends it once they've stopped, or it's answered. how: "send" (a plain hc send, as an agent's message)
     or "news" (news_send). task: the task whose agent it is for (its key), when that agent has stopped: kept for the
-    agent that restarts the task (take_kept), however long that takes (TASK_KEEP_MS)."""
+    agent that restarts the task (take_kept), however long that takes (TASK_KEEP_MS). keep_ms: kept this long instead
+    of NEWS_KEEP_MS (restart.sh's handoff to an agent on its own menu, which waits on the person: `_hold <t> --long`)."""
     with held_messages() as held:
-        held.setdefault(address, []).append({"text": text, "how": how, "at": now(), **({"task": task} if task else {})})
+        held.setdefault(address, []).append({"text": text, "how": how, "at": now(), **({"task": task} if task else {}),
+                                             **({"keep": keep_ms} if keep_ms else {})})
+
+
+def held_keep_ms(x):
+    """How long held message x is kept (hold())."""
+    return x.get("keep") or (TASK_KEEP_MS if x.get("task") else NEWS_KEEP_MS)
 
 
 # SHEP-324: a message for an agent that isn't in front of its terminal any more (it exited, or herdr-core lost it and
@@ -815,7 +822,7 @@ def held_pass(report, only=None):
         for addr, items in list(held.items()):
             if only is not None and addr not in only:
                 continue
-            items[:] = [x for x in items if now() - (x.get("at") or 0) < (TASK_KEEP_MS if x.get("task") else NEWS_KEEP_MS)]
+            items[:] = [x for x in items if now() - (x.get("at") or 0) < held_keep_ms(x)]
             k = hc_json("get", addr) if items else None
             f = front(k)
             if f == "gone":

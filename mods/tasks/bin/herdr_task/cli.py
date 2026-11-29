@@ -226,13 +226,25 @@ def main():
         return 0
     if argv[:1] == ["_on-menu"] and len(argv) == 2:
         # never-stalls 4a: whether terminal argv[1] shows its agent's own menu open now (agent_menu.py): exit 0 and its
-        # id, else 1 (also when it can't be read). The guard's `hc send`/`hc keys` and herdr-artifact's note ask it.
+        # id, 1 when its screen was read and shows none, 3 when it can't be read. The guard's `hc send`/`hc keys` and
+        # herdr-artifact's note ask it (only 0 stops them); restart.sh's late handoff types only on 1.
         from .agent_menu import menu_of
         from .helper_wait import read_screen
-        m = menu_of(read_screen(argv[1]))
+        text = read_screen(argv[1])
+        if text is None:
+            return 3
+        m = menu_of(text)
         if m:
             print(m["id"])
         return 0 if m else 1
+    if argv[:1] == ["_hold"] and len(argv) == 3 and argv[2] == "--long":
+        # restart.sh's late handoff to an agent on its own menu: kept while the person takes their time (TASK_KEEP_MS)
+        from .news import TASK_KEEP_MS, hold
+        text = sys.stdin.read()
+        if not text.strip():
+            return 2
+        hold(argv[1], text, "send", keep_ms=TASK_KEEP_MS)
+        return 0
     if argv[:1] == ["_job"]:
         # an action here that was still running (link.PENDING, machine ""): its result, waiting again
         r = link.local_follow(argv[1] if len(argv) > 1 else "", argv, time.monotonic() + link.wait_s(), started=False)

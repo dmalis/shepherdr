@@ -361,12 +361,14 @@ case $1 in
 esac
 """
 
-# herdr-task's two hidden helpers it uses: `_on-menu <t>` (FAKE_MENU=1: its own menu is open) and `_hold <t>`
+# herdr-task's two hidden helpers it uses: `_on-menu <t>` (FAKE_MENU=1: its own menu is open, exit 0; =unread: its
+# screen can't be read, exit 3; else 1) and `_hold <t> [--long]` (FAKE_OLD=1: a herdr-task without --long)
 LATE_HT = r"""#!/bin/sh
 printf '%s\n' "$*" >>"$FAKE_DIR/calls"
 case $1 in
-  _on-menu) [ "${FAKE_MENU:-}" = 1 ] ;;
-  _hold) cat >"$FAKE_DIR/held-$2" ;;
+  _on-menu) case ${FAKE_MENU:-} in 1) exit 0 ;; unread) exit 3 ;; *) exit 1 ;; esac ;;
+  _hold) [ -n "${3:-}" ] && [ "${FAKE_OLD:-}" = 1 ] && exit 2
+         cat >"$FAKE_DIR/held-$2" ;;
   *) exit 2 ;;
 esac
 """
@@ -391,28 +393,45 @@ class LateHandoff(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout.strip(), "t9")
         held = os.path.join(d, "held-t9")
+        self.stderr = r.stderr
         return read(os.path.join(d, "calls")).splitlines(), (read(held) if os.path.exists(held) else None)
+
+    def sends(self, calls):
+        return [c for c in calls if c.startswith("send ")]
 
     def test_on_its_own_menu_the_handoff_waits(self):
         calls, held = self.restart(FAKE_MENU="1")
         self.assertIn("_on-menu t9", calls)
-        self.assertFalse([c for c in calls if c.startswith("send ")], "nothing typed into the menu")
+        self.assertFalse(self.sends(calls), "nothing typed into the menu")
+        self.assertIn("_hold t9 --long", calls, "kept for days, while the menu waits on the person")
         self.assertIn("You are taking over this tab from codex (t2)", held)
 
     def test_with_no_menu_it_is_sent_as_before(self):
         calls, held = self.restart()
-        self.assertEqual(calls.index("_on-menu t9") + 1, calls.index(next(c for c in calls if c.startswith("send t9 "))))
+        self.assertEqual(calls.index("_on-menu t9") + 1, calls.index(self.sends(calls)[0]))
         self.assertIsNone(held)
+
+    def test_a_screen_it_cannot_read_waits_too(self):
+        # review round 1: only a screen read and found clear is typed into
+        calls, held = self.restart(FAKE_MENU="unread")
+        self.assertFalse(self.sends(calls))
+        self.assertIn("You are taking over this tab", held)
 
     def test_one_hc_refused_waits_too(self):
         # hc send refuses a program that's blocked (a start screen still open): held, not lost
         calls, held = self.restart(FAKE_SEND_RC="1")
         self.assertIn("You are taking over this tab", held)
 
-    def test_without_a_herdr_task_that_reads_screens_it_sends_as_before(self):
+    def test_an_older_herdr_task_holds_it_the_usual_way(self):
+        calls, held = self.restart(FAKE_MENU="1", FAKE_OLD="1")
+        self.assertEqual([c for c in calls if c.startswith("_hold")], ["_hold t9 --long", "_hold t9"])
+        self.assertIn("You are taking over this tab", held)
+
+    def test_without_a_herdr_task_nothing_is_typed_and_it_says_so(self):
         calls, held = self.restart(herdr_task=False)
-        self.assertTrue([c for c in calls if c.startswith("send t9 ")])
+        self.assertFalse(self.sends(calls), "no screen read: no Enter")
         self.assertIsNone(held)
+        self.assertIn("t9 didn't get its handoff (its own menu may be open): its last screen is in ", self.stderr)
 
 
 if __name__ == "__main__":
