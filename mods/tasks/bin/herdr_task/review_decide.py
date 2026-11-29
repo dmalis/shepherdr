@@ -69,10 +69,13 @@ def wait(s, t, what, findings=None):
     text = " ".join(str(findings if findings is not None else (recs[-1].get("text") if recs else "") or "").split())
     if len(text) > FINDINGS_MAX:
         text = text[:FINDINGS_MAX] + " (cut; all of them: herdr-task show " + s.ref(t) + ")"
+    wid = secrets.token_hex(8)
     q = (f"Review is used up ({rounds_used(t)} of {rounds} rounds and {finals_used(t)} of {FINAL_MAX} final checks) and "
-         f"{what}. Add a review round (review-more), move it to a follow-up issue (answer --wait <this wait> --follow-up "
-         "<issue>), or turn Final check off for it (edit --set final_check=off)?" + (f" Its findings: {text}" if text else ""))
-    ask = {"id": secrets.token_hex(8), "q": q, "choices": list(CHOICES), "at": now(), "by": "herdr", "review": key}
+         f"{what}. Add a review round (answer --wait {wid} --review-more \"<what to fix>\"), move it to a follow-up issue "
+         f"(answer --wait {wid} --follow-up <issue>), or turn Final check off for it (answer --wait {wid} --final-check off "
+         "\"<what to fix>\")? One answer command each: the worker gets your words first, with the change." +
+         (f" Its findings: {text}" if text else ""))
+    ask = {"id": wid, "q": q, "choices": list(CHOICES), "at": now(), "by": "herdr", "review": key}
     had = wait_record.open_ask(t)
     if had:
         had["outcome"] = {"how": "replaced", "at": ask["at"], "by": ask["id"]}

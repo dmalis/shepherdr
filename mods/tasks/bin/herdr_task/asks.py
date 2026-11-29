@@ -168,11 +168,19 @@ def cmd_answer(args):
     text = " ".join(str(args.text or "").split()) if args.text else ""
     settled = bool(getattr(args, "settled", False))
     follow = getattr(args, "follow_up", None)   # dmalis/shepherdr#558: a must-fix moved to a follow-up issue
+    # dmalis/shepherdr#580: the decision and its answer in one command, the answer first
+    more, final = bool(getattr(args, "review_more", False)), getattr(args, "final_check", None)
     if not args.wait:
         raise Fail("Name the wait you answer: herdr-task answer <task> --wait <its id> \"<the answer>\" (or --settled).")
-    if follow is not None and settled:
-        raise Fail("--follow-up is an answer of its own: give it alone or with your words, not with --settled.")
-    if bool(text) == settled and follow is None:
+    if sum((follow is not None, more, final is not None)) > 1:
+        raise Fail("Give one decision: --review-more, --follow-up or --final-check, with your words. Nothing was answered.")
+    if final is not None and final not in ("on", "off"):
+        raise Fail(f"--final-check is on or off, not {final!r}. Nothing was answered.")
+    decided = follow is not None or more or final is not None
+    if decided and settled:
+        raise Fail(f"--{'follow-up' if follow is not None else 'review-more' if more else 'final-check'} is an answer of "
+                   "its own: give it alone or with your words, not with --settled.")
+    if bool(text) == settled and not decided:
         raise Fail("Give the answer's words, or --settled when nothing more is needed (not both).")
     from .news import hold
     me = caller()
@@ -220,6 +228,11 @@ def cmd_answer(args):
                 typed = bool(a and a.get("id") == w["id"] and w.get("typed"))
             if typed and not a.get("outcome"):
                 a["outcome"] = {"how": how, "at": at}
+            notice, want = None, (None, None)
+            if more or final is not None:
+                from .answer_first import decide
+                said, notice, want = decide(s, t, more, final, me)
+                text = f"{text} {said}".strip()
             line = answer_line(ref, args.wait, None if settled else text) if (typed or not settled) else None
             to = kept = None
             if line:
@@ -233,11 +246,19 @@ def cmd_answer(args):
                     again = any(x.get("text") == line for x in held.get(addr) or [])
                 if not again:  # a rerun after a crash before this save holds it once (R2)
                     hold(addr, line, "news", task=key)
+                    if notice:  # dmalis/shepherdr#580: review-more's notice, right after it in the same message
+                        hold(addr, notice, "news", task=key)
                 kept = not to
             s.dirty = True
+            worker = None if crashed or line else worker_of(s, t)
     except Busy:
         raise Fail("The task list was busy, so nothing was answered. Run the same command again.")
+    from .answer_first import read_back
+    read_back(lambda: open_store(args, wait=LOCK_WAIT), args.id, want)
     if not line:
+        if worker:  # dmalis/shepherdr#580: what waited for this wait (review-more's notice) goes now
+            from .news import held_pass
+            held_pass({}, only={worker})
         say(args, {"wait": args.wait, "how": how, "sent": False},
             f"{name}: wait {args.wait} settled. It stays with Shepherdr, quiet, until its agent moves on; nothing was sent.")
         return

@@ -887,6 +887,8 @@ def take_kept(key, addresses=(), taken=None):
     if not out:
         return None
     out.sort(key=lambda x: x.get("at") or 0)
+    from .answer_first import first
+    out = first(out)  # dmalis/shepherdr#580: an answer before what came after it
     return KEPT_INTRO + "\n\n" + "\n\n".join(x["text"] for x in out)
 
 
@@ -910,7 +912,8 @@ def send_or_hold(address, text, how="send"):
     f = front(k)
     if f == "shell":
         return NO_AGENT
-    if f == "other" or typing(address, k) or codex_busy(k) or (how == "news" and waits_for_news(k)):
+    from .answer_first import answer_held  # dmalis/shepherdr#580: an answer held for it goes first
+    if f == "other" or typing(address, k) or codex_busy(k) or (how == "news" and waits_for_news(k)) or answer_held(address):
         hold(address, text, how)
         return "held"
     if how == "news":
@@ -926,7 +929,8 @@ def held_pass(report, only=None):
     if not os.path.exists(HELD):
         return
     from .asks import held_back
-    restart = []
+    from .answer_first import first, is_answer, waiting
+    restart, tasks = [], {}
     with held_messages() as held:
         for addr, items in list(held.items()):
             if only is not None and addr not in only:
@@ -954,8 +958,10 @@ def held_pass(report, only=None):
                 continue
             for how in ("news", "send"):
                 # Stalls 2d: an answer for a task the person stopped waits until they carry it on (asks.held_back)
-                batch = [x for x in items if x.get("how", "send") == how and not held_back(x)]
-                if not batch:
+                batch = [x for x in items if x.get("how", "send") == how and not held_back(x) and not waiting(x, tasks)]
+                # dmalis/shepherdr#580: an answer goes first, with what waited for it after it; nothing goes before it
+                batch = first(batch)
+                if not batch or how == "send" and any(is_answer(x) for x in items):
                     continue
                 text = "\n\n".join(x["text"] for x in batch)
                 ok = news_send(addr, text, check=False) if how == "news" else plain_send(addr, text)

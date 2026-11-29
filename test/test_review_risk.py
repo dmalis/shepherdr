@@ -465,6 +465,28 @@ class AMustFixMovedToAFollowUp(Base):
             self.assertEqual(self.task["state"], "running", said)
             self.assertNotIn("auto_merge", self.task)
 
+    def test_the_wait_names_one_command_per_choice_and_review_more_answers_it(self):
+        """dmalis/shepherdr#580: the wait names `answer --wait <id> --review-more` (and --final-check off): one command
+        adds the round and answers, its words first, the round's notice right after them; a second round runs then."""
+        self.task["brief_decides"] = {"value": "assistant", "by": "task"}
+        self.out_of_review()
+        wid, q = self.task["wait"]["id"], self.task["ask"]["q"]
+        for form in (f'answer --wait {wid} --review-more "<what to fix>"', f"answer --wait {wid} --final-check off",
+                     f"answer --wait {wid} --follow-up <issue>"):
+            self.assertIn(form, q)
+        from herdr_task import asks
+        with mock.patch.object(commands, "review_limits",
+                               lambda s, t: (True, self.rounds + int(t.get("review_rounds_added") or 0))):
+            asks.cmd_answer(argparse.Namespace(id="SHEP-1", json=False, text="Fix the draft loss only.", wait=wid,
+                                               settled=False, follow_up=None, review_more=True, final_check=None))
+        answer, notice = self.sent
+        self.assertTrue(answer.startswith(f'<herdr-answer task="SHEP-1" wait="{wid}">Fix the draft loss only. (Herdr '
+                                          "recorded it: one review round added, 2 in all.)"), answer)
+        self.assertIn("Your Assistant added one review round", notice)
+        self.assertEqual(self.task["review_rounds_added"], 1)
+        self.assertTrue(self.task["wait"]["answer"])
+        self.assertNotIn("review_out", self.task)
+
     def test_the_person_in_their_own_shell_may_record_it(self):
         self.out_of_review()
         self.me = {}
