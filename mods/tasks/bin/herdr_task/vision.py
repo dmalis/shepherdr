@@ -407,6 +407,36 @@ def ready_refusal(s, t, given, ht, folder):
             f"`{ht} vision {s.ref(t)} --folder {folder}` prints the vision and its questions again.")
 
 
+class Unsaved(Fail):
+    """Ready's refusal when GitHub didn't take its pull request's description: the task as it was saved before this
+    hand-in is saved again (Store keeps a refusal's list only when asked)."""
+    save_store = True
+
+
+def handed_in(before, t):
+    """What this hand-in changed on the task, as it was before it: {key: earlier value, or None when it had none}."""
+    now_ = json.loads(json.dumps(t))
+    return {k: before.get(k) for k in set(before) | set(now_) if before.get(k) != now_.get(k)}
+
+
+def unsaved(s, t, handed, e):
+    """GitHub didn't take its pull request's description (a refused edit or read, github.Unsaid): for a task that uses a
+    vision, nothing of this hand-in is kept (its answers, details, summary, proof), so what its card says still matches
+    what the pull request says, and it stays in the state it had. The refusal to raise, or None to leave it as it is."""
+    if not handed or (kept(t) or {}).get("state") != "used":
+        return None
+    for k, v in handed.items():
+        if v is None:
+            t.pop(k, None)
+        else:
+            t[k] = v
+    s.dirty = True
+    from .github import again_words
+    why = " ".join(str(e).split())
+    return Unsaved(f"{why} This hand-in wasn't saved: {s.name(t)} keeps its earlier answers and state, which match its "
+                   f"pull request; {again_words(why)}")
+
+
 def keep_answers(t, given):
     """Kept for the card and the pull request (with_note)."""
     answers = answers_of(given)

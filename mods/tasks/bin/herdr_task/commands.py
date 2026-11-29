@@ -22,7 +22,7 @@ from .agents import (
     status_word, STATUSES, SUMMARY_MAX, summary_length, WORKING_AGAIN,
 )
 from .sessions import refresh_sessions
-from .github import (Unpublished, Unsaid, VisionUnsaid, again_words, unsaid_says, archived as repo_archived, unpublished, unpublished_words, already_merged, checks_missing, collision, collision_reason, collision_words, github_unreachable, pr_for_branch, checks_since, drop_branch, expected_checks, finish, gh, github, landed, merged_here, needs_approval, note_checks, own_work, pr_adopt, pr_open,
+from .github import (Unpublished, Unsaid, again_words, unsaid_says, archived as repo_archived, unpublished, unpublished_words, already_merged, checks_missing, collision, collision_reason, collision_words, github_unreachable, pr_for_branch, checks_since, drop_branch, expected_checks, finish, gh, github, landed, merged_here, needs_approval, note_checks, own_work, pr_adopt, pr_open,
                      merge_checks, merge_method, mid_turn, none_coming_merges, pr_pending, pr_problem, pr_view, queue_refusal, remote_of, update_main, watch_main)
 from .github import CHECKS_RUNNING as PR_CHECKS_RUNNING, PR_TITLE_MAX
 from .launch import (
@@ -813,6 +813,7 @@ def cmd_ready(args):
     said, details = ready_words(args)
     with open_store(args) as s:
         t = s.find(args.id)
+        before = json.loads(json.dumps(t))   # dmalis/shepherdr#581: as saved, should GitHub refuse its description
         me = os.environ.get("HC_TERMINAL_ID")
         if me and any(a["address"] == me for a in t["agents"]):
             refresh_sessions(s, t, [k for k in live_agents(s.key(t)) if k["address"] == me])
@@ -954,6 +955,7 @@ def cmd_ready(args):
             s.dirty = True
     if refused:
         raise Fail(refused)
+    handed = vision.handed_in(before, t)   # dmalis/shepherdr#581: what this hand-in changed, put back if GitHub refuses
     with open_store(args) as s:
         t = s.find(args.id)
         # Its review is the agent's own, as its brief's Settings block says (herdr-task starts no
@@ -1005,7 +1007,10 @@ def cmd_ready(args):
             v = view(s, t)
             say(args, v, closed_words(s, t, policy))
             return
-        msg = finalize(s, t)
+        try:
+            msg = finalize(s, t)
+        except Unsaid as e:
+            raise vision.unsaved(s, t, handed, e) or e   # dmalis/shepherdr#581: nothing of this hand-in kept
         # Its own background work still running (SHEP-148): the task shows Working until it ends.
         # #1093: named, and Codex's only while something of its own really runs (ended ones never listed)
         mine = next((k for k in live_agents(s.key(t)) if k.get("address") == me), None) if me else None
@@ -1654,16 +1659,9 @@ def finalize(s, t):
         # (#1007), and a Ready task without its pull request yet could be accepted (merged here) meanwhile.
         try:
             pr = pr_open(s, t, repo, t.get("summary"))
-        except (Unpublished, Unsaid) as e:
+        except (Unpublished, Unsaid):
             # dmalis/shepherdr#260: nothing pushed, and never Ready for it (cmd_ready refuses it first, as a rule); #548: a
             # pull request handed in without review that doesn't say so yet is never Ready (nor Accepted) either
-            if isinstance(e, VisionUnsaid):
-                # dmalis/shepherdr#581: a Ready task whose description keeps an earlier hand-in's vision answers leaves
-                # Ready, its merge held, as link_failed's
-                back_to_work(s, t, "its pull request doesn't have this hand-in's vision answers yet",
-                             "Fixing: its vision answers")
-                for k in ("auto_merge", "merge_queued", "dequeued"):
-                    t.pop(k, None)
             raise
         except issue_link.Unlinked:
             link_failed(s, t)

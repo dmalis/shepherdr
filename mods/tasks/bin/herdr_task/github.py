@@ -152,8 +152,8 @@ class Unsaid(Fail):
 
 
 class VisionUnsaid(Unsaid):
-    """dmalis/shepherdr#581: its pull request's description couldn't be given this hand-in's vision answers: never Ready with
-    an earlier hand-in's there (a Ready task goes back to work, its merge held: commands.finalize)."""
+    """dmalis/shepherdr#581: its pull request's description couldn't be given this hand-in's vision answers: nothing of this
+    hand-in is kept (vision.unsaved, from cmd_ready), so the task's answers still match what the description says."""
 
 
 def unsaid_says(task):
@@ -496,12 +496,14 @@ def pr_describe(s, task, summary=None):
     """Its description as below, then its vision part brought up to this hand-in's, whoever wrote the rest
     (dmalis/shepherdr#581: vision.pr_sync, after every way the description is or isn't updated). GitHub refusing that
     edit is said, never Ready with an earlier hand-in's answers there."""
-    _describe(s, task, summary)
+    if _describe(s, task, summary):
+        return   # its description read and written in full, vision part and all: read no more (a failed second read
+        # would undo a hand-in GitHub already shows)
     from . import vision
     err = vision.pr_sync(s, task, body_now, gh)
     if err is not None:
-        raise VisionUnsaid(f"Couldn't put this hand-in's vision answers in pull request #{task['pr']['number']} ({err}): "
-                     f"its work is pushed, but it isn't Ready until its description has them; {again_words(err)}")
+        raise VisionUnsaid(f"GitHub didn't take this hand-in's vision answers in pull request #{task['pr']['number']}'s "
+                           f"description ({err}).")
 
 
 def _describe(s, task, summary=None):
@@ -535,7 +537,7 @@ def _describe(s, task, summary=None):
         elif held:
             task["pr_body_new"] = True
             unsaid("GitHub refused the edit", err)
-        return
+        return ok   # dmalis/shepherdr#581: pr_body() wrote its vision part too
     if (pr.get("branch") or task.get("pr_body")) and not held:
         return
     ok, body, err = body_now(n, repo)   # dmalis/shepherdr#581: as written (gh's -q output loses its leading spaces)
@@ -569,8 +571,9 @@ def _describe(s, task, summary=None):
             # Herdr wrote gets the line inside its new text, so the line was never "missing" from that)
             unsaid("GitHub refused the edit", err)
         elif seen != have:
-            raise VisionUnsaid(f"Couldn't put this hand-in's vision answers in pull request #{n} ({err or 'GitHub refused the edit'}): "
-                         f"its work is pushed, but it isn't Ready until its description has them; {again_words(err)}")
+            raise VisionUnsaid(f"GitHub didn't take this hand-in's vision answers in pull request #{n}'s description "
+                               f"({err or 'it refused the edit'}).")
+    return True if new is None else ok   # dmalis/shepherdr#581: read, and its vision part written in this one edit
 
 
 def appended(text, parts):

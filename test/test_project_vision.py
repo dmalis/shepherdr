@@ -499,7 +499,7 @@ class Ready(Base):
                    else (False, "", "HTTP 502"))
         with self.assertRaises(github.Unsaid) as e:
             github.pr_describe(self.store, self.task, "Done")
-        self.assertIn("vision answers in pull request #7 (HTTP 502)", str(e.exception))
+        self.assertIn("vision answers in pull request #7's description (HTTP 502)", str(e.exception))
 
     def test_handed_in_without_review_one_lossless_edit_carries_both_lines(self):
         from herdr_task import github, review_without
@@ -544,24 +544,112 @@ class Ready(Base):
         issue_link.ensure(self.task, "o/r", github.gh)
         self.assertTrue(there["body"].startswith("Part of #581\n\n" + theirs + "\n\n<!-- shepherdr:vision -->"))
 
-    def test_a_refused_vision_edit_takes_a_ready_task_out_of_ready_its_merge_held(self):
-        from herdr_task import github
-        self.patch(self.commands, "github", lambda s: "o/r")
-        self.task.update(state="ready", mode="worktree", pr={"number": 7, "repo": "o/r"}, auto_merge=True)
+    def on_disk(self):
+        """The task list in a file, each command reading it and saving it as herdr_task.store.Store does: on the way out
+        of a command that didn't fail, or one whose refusal asks for it (save_store)."""
+        path = os.path.join(self.root, "tasks.json")
+        with open(path, "w") as f:
+            json.dump(self.store.data, f)
+        model = self.store
 
-        def refused(s, t, repo, summary):
-            raise github.VisionUnsaid("Couldn't put this hand-in's vision answers in pull request #7 (HTTP 502)")
-        self.patch(self.commands, "pr_open", refused)
-        with self.assertRaises(github.VisionUnsaid):
-            REAL_FINALIZE(self.store, self.task)
-        self.assertEqual(self.task["state"], "running")
-        self.assertNotIn("auto_merge", self.task)
-        self.assertEqual(self.task["progress"]["text"], "Fixing: its vision answers")
-        # upstream's own refusals (no-review line) are left to its rules: a task not Ready stays as it was
-        self.task.update(state="running")
-        self.patch(self.commands, "pr_open", lambda *a: (_ for _ in ()).throw(github.Unsaid("no")))
-        with self.assertRaises(github.Unsaid):
-            REAL_FINALIZE(self.store, self.task)
+        class OnDisk(type(model)):
+            def __init__(self):
+                with open(path) as f:
+                    super().__init__(json.load(f)["tasks"])
+                self.loc = model.loc
+
+            def save(self):
+                with open(path, "w") as f:
+                    json.dump(self.data, f)
+
+            def __exit__(self, kind, value=None, *_):
+                if kind is None or getattr(value, "save_store", False):
+                    self.save()
+                return False
+        self.patch(self.commands, "open_store", lambda args, write=True, wait=None: OnDisk())
+        def saved():
+            with open(path) as f:
+                return json.load(f)["tasks"][0]
+        return saved
+
+    def second_ready(self, gh):
+        """A Ready task with its first answers in its pull request, handed in again with new ones through the real
+        finalize, its description written by the real pr_describe and issue_link.ensure on this fake GitHub."""
+        from herdr_task import github, issue_link
+        self.put(self.wt, "VISION.md", TEXT)
+        self.launch.brief(self.store, self.task, None, "sp1", ["claude"])
+        self.task.update(state="running", pr={"number": 7, "repo": "o/r"}, issues=[581])
+        self.commit(self.wt, "work", "a.txt")
+        saved = self.on_disk()
+        self.patch(self.commands, "finalize", lambda s, t: (t.update(state="ready"), "ready")[1])
+        self.ready("Old one.\nOld two.")
+        first = saved()
+        body = vision.linked(first, vision.with_note(self.store, first, "    theirs, indented\n", bullet=False))
+        there, calls = self.gh(body)
+        self.patch(github, "gh", gh(there) if gh else github.gh)
+        self.patch(self.commands, "finalize", REAL_FINALIZE)
+        self.patch(self.commands, "github", lambda s: "o/r")
+        self.patch(self.commands, "pr_open", lambda s, t, repo, summary: (
+            github.pr_describe(s, t, summary), issue_link.ensure(t, repo, github.gh), t["pr"])[-1])
+        return saved, first, there
+
+    def refusing(self, there):
+        def gh(*a):
+            if a[:2] == ("pr", "view"):
+                return True, json.dumps({"body": there["body"]}), ""
+            return False, "", "HTTP 502"
+        return gh
+
+    def test_a_refused_edit_saves_nothing_of_the_hand_in(self):
+        saved, first, there = self.second_ready(self.refusing)
+        before = there["body"]
+        with self.assertRaises(vision.Unsaved) as e:
+            self.ready("New one.\nNew two.")
+        self.assertIn("HTTP 502", str(e.exception))
+        self.assertIn("This hand-in wasn't saved", str(e.exception))
+        self.assertNotIn("\n", str(e.exception))
+        t = saved()
+        self.assertEqual((t["state"], t["vision_answers"], t["details"]), ("ready", ["Old one.", "Old two."], first["details"]))
+        self.assertEqual(there["body"], before)   # what the card says is what the pull request says
+        self.assertIn("1. Old one.", there["body"])
+
+    def test_a_refused_edit_with_its_no_review_line_saves_nothing_either(self):
+        from herdr_task import review_without
+        self.patch(review_without, "holds", lambda t: True)
+        self.patch(review_without, "note", lambda t: "No review ran on this change.")
+        saved, first, there = self.second_ready(self.refusing)
+        with self.assertRaises(vision.Unsaved) as e:
+            self.ready("New one.\nNew two.")
+        self.assertIn("no-review line", str(e.exception))
+        t = saved()
+        self.assertEqual((t["state"], t["vision_answers"]), ("ready", ["Old one.", "Old two."]))
+        self.assertNotIn("No review ran", there["body"])
+
+    def test_a_failed_read_back_keeps_what_the_pull_request_says(self):
+        from herdr_task import issue_link
+
+        def flaky(there):
+            edits = []
+
+            def gh(*a):
+                if a[:2] == ("pr", "view"):
+                    return (False, "", "HTTP 502") if edits else (True, json.dumps({"body": there["body"]}), "")
+                if a[:2] != ("pr", "edit"):
+                    return False, "", "HTTP 502"   # its merge-queue look too
+                edits.append(a)
+                there["body"] = a[a.index("--body") + 1]
+                return True, "", ""
+            return gh
+        saved, first, there = self.second_ready(flaky)
+        with self.assertRaises(issue_link.Unlinked):
+            self.ready("New one.\nNew two.")
+        t = saved()
+        # its edit went through: the saved answers are the ones its pull request shows, and it isn't Ready (its merge held)
+        self.assertEqual(t["vision_answers"], ["New one.", "New two."])
+        self.assertIn("1. New one.", there["body"])
+        self.assertNotIn("Old one.", there["body"])
+        self.assertEqual(t["state"], "running")
+        self.assertTrue(there["body"].startswith("Part of #581\n\n    theirs, indented\n"))
 
     def test_review_off_and_a_changed_file_are_said(self):
         self.put(self.wt, "VISION.md", PLAIN)
