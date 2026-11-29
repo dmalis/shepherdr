@@ -677,7 +677,7 @@ def asks_first(t):
 
 
 def queue_hold(t, head):
-    """At GitHub's merge call itself (github.queue_merge, commands._merge_now): a linked fix doesn't merge while Triage
+    """At GitHub's merge call itself (merge_guard.hold(), which every merge call goes through: dmalis/shepherdr#411): a linked fix doesn't merge while Triage
     is paused, nor, asking first, at any commit but the one the person accepted. -> the wait's words, or None."""
     link = linked(t)
     if not link:

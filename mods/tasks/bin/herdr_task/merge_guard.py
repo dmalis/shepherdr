@@ -1,0 +1,256 @@
+"""The one merge guard (dmalis/shepherdr#411, #327): every merge Herdr makes of a task goes through here.
+
+#411: a hold that one kind of task needed (a Triage fix that must not merge while Triage is paused, nor locally) had to
+be added in four places, and a first version missed three. Now there is one call per kind of merge:
+- pr_merge(): the only `gh pr merge` of a task, whoever asks for it: ready's merge on its own (commands.finalize),
+  the tick's (Merge once checks pass), herdr-task merge and Accept (all through commands._merge_now), and the merge
+  queue's requeues (github.queue_merge: tick.queue_pass, systemic.dropped and systemic.let_go). hold() runs first.
+- local(): a merge here, in the folder (Accept's fast-forward, or its agent asked to merge): what holds it, or None.
+The holds live in hold() and local(), in one place; a new one is added there and holds every path.
+
+#327: a merge on its own went through while a check main didn't require had already failed at the pull request's
+head, and main went red. A merge now never lands while Herdr knows a check is red at the commit it merges, required or
+not: a red row holds it (pr_problem's words, so its agent hears it as any failed check), and a check Herdr saw red at
+that commit and that runs again (a rerun, a run cut off at its time limit, or a run the description's edit started:
+read()) holds it as running until it passes. A running check that was never red follows the merge setting as before
+(github.merge_checks()). The record of what was red is kept per commit (note()), so what an earlier commit showed
+never decides for a newer one, and hold() merges only on a view of GitHub at the very commit it merges.
+
+Finding e84d70ba69: `ready --pr-body` edits the description, a workflow that runs on `edited` (the fork's
+fork-check) starts again, and the same ready read the old failed run: "merging it failed: Checks failing". Herdr's own
+edits are kept (edited()); for EDIT_RERUN_MS after one, at its commit, a red run started before it, of a workflow that
+runs on `edited`, reads as running again until GitHub lists the new run (then github.latest_checks() takes that)."""
+
+import re
+
+from . import github
+from .base import now
+
+RUNNING = "Checks are still running."  # commands.CHECKS_RUNNING: a wait, never a failure
+PASSED = {"SUCCESS", "NEUTRAL", "SKIPPED"}
+EDIT_RERUN_MS = 5 * 60000  # GitHub lists the run an edit started within this; past it the old red run stands again
+
+
+# ---- what is red, per commit ---------------------------------------------------------------------------------------
+
+def key(c):
+    """A check's identity: its workflow and its name (two workflows may have a job of the same name)."""
+    return f"{c.get('workflowName') or ''}/{c.get('name') or c.get('context') or ''}"
+
+
+def _word(c):
+    return (c.get("conclusion") or c.get("state") or "").upper()
+
+
+def red_row(c):
+    """A check that failed (pr_problem()'s set: FAILURE, ERROR, CANCELLED, TIMED_OUT, ...)."""
+    return _word(c) in github.BAD
+
+
+def note(t, v):
+    """Keeps what was red at the head v shows (v: a view as a merge reads it, after read()): pr["checks_at"] =
+    {head, red: [key()]}. A check joins red when a row of it is red (or was, before an edit restarted it), and leaves
+    it when a row of it passed, or when a whole read no longer lists it; a read that couldn't see every check keeps
+    it. Another head starts afresh. True when it changed."""
+    pr, head = t.get("pr"), v.get("headRefOid")
+    if not isinstance(pr, dict) or not head:
+        return False
+    old = pr.get("checks_at") or {}
+    red = set(old.get("red") or []) if old.get("head") == head else set()
+    rows = [c for c in v.get("statusCheckRollup") or [] if isinstance(c, dict)]
+    for c in rows:
+        if red_row(c) or c.get("was_red"):
+            red.add(key(c))
+        elif _word(c) in PASSED:
+            red.discard(key(c))
+    if not v.get("checks_unknown"):
+        red &= {key(c) for c in rows}
+    new = {"head": head, "red": sorted(red)}
+    if old == new:
+        return False
+    pr["checks_at"] = new
+    return True
+
+
+def known_red(t, v):
+    """(rows red now, rows Herdr saw red at this head that run again now) of v."""
+    rec = (t.get("pr") or {}).get("checks_at") or {}
+    seen = set(rec.get("red") or []) if rec.get("head") and rec.get("head") == v.get("headRefOid") else set()
+    rows = [c for c in v.get("statusCheckRollup") or [] if isinstance(c, dict)]
+    red = [c for c in rows if red_row(c)]
+    again = [c for c in rows if not red_row(c) and _word(c) not in PASSED and (c.get("was_red") or key(c) in seen)]
+    return red, again
+
+
+# ---- the guard -----------------------------------------------------------------------------------------------------
+
+def hold(t, head, v):
+    """What holds task t's merge at commit head now, or None. v: its pull request as GitHub showed it just now (None:
+    it couldn't be read). Triage's holds first (its pause, a fix that asks first: triage_fix.queue_hold), then the
+    commit: v at another one than head never decides for head (an older commit's green authorizes nothing), then a
+    check red at head (its failure's words), or one red there before that runs again (RUNNING)."""
+    from .triage_fix import queue_hold
+    held = queue_hold(t, head)
+    if held:
+        return held
+    if not v:
+        return f"Couldn't reach pull request #{(t.get('pr') or {}).get('number')} on GitHub."
+    if not head or v.get("headRefOid") != head:
+        from .merge_wait import WAITING
+        return WAITING
+    return red_words(t, v)
+
+
+def red_now(t, v):
+    """A check red at v's head now: its failure's words, else None (tick.refuse_queue takes such a pull request out of
+    GitHub's merge queue, once per commit, as it does a failed group's)."""
+    red, _ = known_red(t, v)
+    return github.pr_problem({"statusCheckRollup": red}) if red else None
+
+
+def red_words(t, v):
+    """A check red at v's head: its failure's words (pr_problem()'s); one red there before that runs again: RUNNING."""
+    red, again = known_red(t, v)
+    if red:
+        return github.pr_problem({"statusCheckRollup": red})
+    if again:
+        return RUNNING
+    return None
+
+
+def checks_wait(err):
+    """A hold that only waits on GitHub's checks (they run, or GitHub hasn't shown the commit yet): try again later."""
+    from .merge_wait import WAITING
+    return err in (RUNNING, WAITING) or str(err or "").startswith("Couldn't reach")
+
+
+def pr_merge(t, head, method="--squash", v=None, s=None, call=None):
+    """The one `gh pr merge` of a task: at exactly head (--match-head-commit), never --delete-branch (#1045). v: the
+    view its caller just read and decided on; None: read here, fresh (s: as a merge reads it, edits and cut-off runs
+    seen). call: the caller's gh (github.gh). -> (ok, err, held): held when the guard kept it from asking GitHub (err
+    says why)."""
+    from .triage_fix import queue_hold
+    held = queue_hold(t, head)
+    if held:
+        return False, held, True  # before any read: a paused Triage asks GitHub nothing
+    if v is None:
+        v = github.pr_view(t)
+        if v and s is not None:
+            from . import cutoff
+            v = read(s, t, v)
+            note(t, v)
+            v = cutoff.read(s, t, v)
+    why = hold(t, head, v)
+    if why:
+        return False, why, True
+    pr = t["pr"]
+    ok, _, err = (call or github.gh)("pr", "merge", str(pr["number"]), "--repo", pr["repo"], method, "--match-head-commit", head or "")
+    return ok, err, False
+
+
+def local(t):
+    """What holds a merge here, in the folder (Accept's fast-forward, or its agent asked to merge it), or None: a Triage
+    fix merges only through its pull request (dmalis/shepherdr#235), where hold() holds it."""
+    from . import triage_fix
+    return triage_fix.NO_PR if triage_fix.linked(t) else None
+
+
+# ---- e84d70ba69: a check the description's edit starts again ------------------------------------------------------
+
+def edited(t):
+    """Herdr just changed its pull request's title, description or base on GitHub (an `edited` event)."""
+    pr = t.get("pr")
+    if isinstance(pr, dict):
+        pr["edited"] = {"at": now(), **({"sha": (t.get("pushed") or {}).get("sha")} if (t.get("pushed") or {}).get("sha") else {})}
+
+
+def _ms(stamp):
+    from .checkwait import _ms as ms
+    return ms(stamp)
+
+
+def actions_row(c):
+    """A check run of GitHub Actions (its link names a run; the REST read names the app)."""
+    return "/actions/runs/" in (c.get("detailsUrl") or c.get("targetUrl") or "") or c.get("workflowName") == "github-actions"
+
+
+def edit_workflows(s, t, sha):
+    """(names of the workflows at sha that run on a pull request's `edited`, names of all of them), from the files at
+    that commit here; kept on the pull request per commit. A workflow without a name: GitHub names it by its path."""
+    pr = t.get("pr") or {}
+    seen = pr.get("edit_runs") or {}
+    if sha and seen.get("sha") == sha:
+        return set(seen.get("on_edit") or []), set(seen.get("all") or [])
+    main = s.loc["folder"]
+    ref = sha if sha and github.git(main, "cat-file", "-e", f"{sha}^{{commit}}")[0] else (t.get("branch") or t.get("head"))
+    ok, out, _ = github.git(main, "ls-tree", "--name-only", f"{ref}:{github.WORKFLOWS}") if ref else (False, "", "")
+    on_edit, every = set(), set()
+    for name in out.split() if ok else []:
+        if not name.endswith((".yml", ".yaml")):
+            continue
+        text = github.git(main, "show", f"{ref}:{github.WORKFLOWS}/{name}")[1]
+        m = re.search(r"^name:\s*['\"]?(.+?)['\"]?\s*$", text, flags=re.M)
+        label = m.group(1).strip() if m else f"{github.WORKFLOWS}/{name}"
+        every.add(label)
+        if reruns_on_edit(text):
+            on_edit.add(label)
+    if sha:
+        pr["edit_runs"] = {"sha": sha, "on_edit": sorted(on_edit), "all": sorted(every)}
+    return on_edit, every
+
+
+def reruns_on_edit(text):
+    """A workflow file runs on a pull request's `edited`: its pull_request (or pull_request_target) event lists the
+    type (types: [..., edited]); with no types it runs on opened, synchronize and reopened only."""
+    lines = [ln.split(" #")[0].rstrip() for ln in text.splitlines()]
+    lines = [ln for ln in lines if ln.strip() and not ln.lstrip().startswith("#")]
+    for i, ln in enumerate(lines):
+        if ln[:1].isspace() or github._key(ln)[0] not in ("on", "true"):
+            continue
+        body, _ = github._block(lines, i)
+        j = 0
+        while j < len(body):
+            k, _rest = github._key(body[j])
+            sub, end = github._block(body, j)
+            j = end if end > j else j + 1
+            if k not in github.PR_EVENTS:
+                continue
+            m = 0
+            while m < len(sub):
+                sk, sv = github._key(sub[m])
+                inner, e = github._block(sub, m)
+                m = e if e > m else m + 1
+                if sk == "types" and "edited" in re.findall(r"[\w-]+", sv + " " + " ".join(inner)):
+                    return True
+        return False
+    return False
+
+
+def read(s, t, v):
+    """v (a view of its pull request) as a merge should read it: within EDIT_RERUN_MS of Herdr's edit, at the edit's
+    commit, a red Actions run started before the edit, of a workflow that runs on `edited` (or one these files can't
+    name: the REST read's app name), reads as queued again (was_red: note() keeps it red, so it holds the merge until it
+    passes)."""
+    e = (t.get("pr") or {}).get("edited") or {}
+    rows = v.get("statusCheckRollup") or []
+    head = v.get("headRefOid")
+    if not e.get("at") or now() - e["at"] >= EDIT_RERUN_MS or (e.get("sha") and e["sha"] != head):
+        return v
+    if not any(isinstance(c, dict) and red_row(c) and actions_row(c) for c in rows):
+        return v
+    on_edit, every = edit_workflows(s, t, head)
+    if not on_edit:
+        return v
+
+    def restarted(c):
+        if not (isinstance(c, dict) and red_row(c) and actions_row(c)):
+            return False
+        wf = c.get("workflowName") or ""
+        if wf in every and wf not in on_edit:
+            return False
+        return (_ms(c.get("startedAt")) or _ms(c.get("completedAt"))) < e["at"]
+
+    if not any(restarted(c) for c in rows):
+        return v
+    return {**v, "statusCheckRollup": [{**c, "status": "QUEUED", "conclusion": "", "startedAt": "", "completedAt": "",
+                                        "was_red": True} if restarted(c) else c for c in rows]}

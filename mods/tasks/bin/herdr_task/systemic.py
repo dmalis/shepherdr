@@ -166,7 +166,7 @@ def dropped(s, t, v, since, report):
         return True
     others = dropped_too(pr["repo"], [n for n in g["prs"] if n != pr["number"]])
     if others and head and t.get("requeued") != head and not pr_problem(v):
-        ok, _ = queue_merge(t, head)
+        ok, _ = queue_merge(t, head, v, s)
         if ok:
             t["requeued"], t["merge_queued"] = head, now()
             s.dirty = True
@@ -265,10 +265,16 @@ def let_go(s, base, ep, held, green, report):
             continue
         if green and head and t["state"] == "ready" and t.get("requeued") != head and (q or {}).get("mergeable") != "CONFLICTING":
             # #1174: never back in the queue while it conflicts with its base (Needs you below; its agent hears).
-            ok, err = queue_merge(t, head)
+            ok, err = queue_merge(t, head, s=s)  # dmalis/shepherdr#411: read fresh at head, guarded
             if ok:
                 t["requeued"], t["merge_queued"] = head, now()
                 back.append(s.ref(t))
+                continue
+            from .merge_guard import checks_wait
+            if checks_wait(err):
+                # the guard held it only while its checks run there: it merges by itself once they pass (the tick)
+                t["auto_merge"] = t.get("auto_merge") or "checks"
+                rest.append(s.ref(t))
                 continue
         if head and (t.get("pr") or {}).get("number"):
             # Out of the queue and not back in it: Needs you, as a drop of its own would be.

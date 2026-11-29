@@ -28,7 +28,7 @@ from .archive import archive_pass
 from . import task_tmp
 from . import after_merge
 from . import checkwait
-from . import cutoff, ready_again, wait_record
+from . import cutoff, merge_guard, ready_again, wait_record
 from .browsers import browser_pass
 from .output import progress_clock, say
 from .commands import back_to_work, begin, merge_failed, merge_now, merge_waits, MERGE_FAILED, restack, workers
@@ -125,10 +125,14 @@ def queue_pass(s, t, v, report):
     if "failed_checks" in why.lower().replace(" ", "_") and dropped(s, t, v, since, report):
         return
     if "timed_out" in why.lower().replace(" ", "_") and head and t.get("requeued") != head and not pr_problem(v):
-        ok, err = queue_merge(t, head)
+        ok, err = queue_merge(t, head, v, s)
         if ok:
             t["requeued"], t["merge_queued"] = head, now()
             report.setdefault("requeued", []).append(s.ref(t))
+            return
+        if merge_guard.checks_wait(err):
+            # dmalis/shepherdr#411: the guard held it only while its checks run: it merges by itself once they pass
+            t["auto_merge"] = t.get("auto_merge") or "checks"
             return
         why += f"; queuing it again failed: {err}"
     if queue_dropped_why(q.get("reason")) and head:
@@ -145,7 +149,7 @@ def refuse_queue(s, t, v, report):
     merge group just failed, comes out again: each such try fails a merge group and costs every pull
     request behind it a new one. A failed group's commit is refused once (queued again after that, it
     is the person's call); a conflict always (the queue can't merge it). True when it took it out."""
-    why = queue_refusal(t, v)
+    why = queue_refusal(t, v) or merge_guard.red_now(t, v)  # dmalis/shepherdr#327: a check red at its head
     head = v.get("headRefOid")
     if not why or (v.get("mergeable") != "CONFLICTING" and t.get("queue_refused") == head):
         return False
@@ -196,6 +200,9 @@ def facts(s, t, report):
         if not v:
             return
         note_checks(s, t, v)
+        v = merge_guard.read(s, t, v)  # e84d70ba69: a red run its description's edit started again reads as running
+        if merge_guard.note(t, v):  # dmalis/shepherdr#327: what is red at this head, kept until it passes
+            s.dirty = True
         # #1106: its Accept card then says Accept, not "Accept and merge" (proof.evidence)
         if v.get("state") == "CLOSED":
             pr["closed"] = True

@@ -10,7 +10,7 @@ import subprocess
 import sys
 import time
 
-from . import after_merge, brief_rounds, cutoff, ghbudget, proof_hold, review_rebase, sandbox, stack, triage_fix, urgent
+from . import after_merge, brief_rounds, cutoff, ghbudget, merge_guard, proof_hold, review_rebase, sandbox, stack, triage_fix, urgent
 from .base import Fail, git, guard, now, own_core_check, run, STORE, stop_note, VERSION
 from .settings import (
     agent_argv, agent_key, bare, check_automatic_agent, merge_policy, review_limits, set_opts, set_task, settings_block, settings_for, space_base,
@@ -1660,11 +1660,11 @@ def finalize(s, t):
                             f"{t.get('base') or 'main'}; failing checks: find out why), commit, then run ready again.")
                 return msg + (f" Merging it waits: {err}" if err else " Merged; done.")
             return msg + " It merges by itself once its checks pass."
-        if triage_fix.linked(t):
-            # dmalis/shepherdr#235: a Triage fix merges only through its pull request (its holds are there)
+        held = merge_guard.local(t)  # dmalis/shepherdr#411: the one guard for a merge here (a Triage fix: #235)
+        if held:
             t.pop("auto_merge", None)
-            t["attention"], t["attention_at"] = triage_fix.NO_PR, now()
-            return msg + " " + triage_fix.NO_PR
+            t["attention"], t["attention_at"] = held, now()
+            return msg + " " + held
         try:
             sent, started = tell(s, t, local_merge_msg(s, t), None)
             t["merge_requested"] = now()
@@ -2281,7 +2281,7 @@ def local_merge_msg(s, t):
 
 
 MERGE_FAILED = "GitHub didn't merge it"  # a merge that failed: never in the way of the next try
-CHECKS_RUNNING = "Checks are still running."
+CHECKS_RUNNING = merge_guard.RUNNING  # "Checks are still running."
 WAITS_APPROVAL = "It waits for an approving review."  # #743: not a problem, it merges once approved
 IN_QUEUE = "It is in GitHub's merge queue."  # #802: merging, done once GitHub merged it
 
@@ -2320,6 +2320,8 @@ def _merge_now(s, t, accept=False):
     if not v:
         return f"Couldn't reach pull request #{n} on GitHub."
     note_checks(s, t, v)
+    v = merge_guard.read(s, t, v)  # e84d70ba69: a red run its description's edit started again reads as running
+    merge_guard.note(t, v)  # dmalis/shepherdr#327: what is red at this head, kept until it passes
     if v.get("state") == "CLOSED" and accept:
         # #1106: closed on GitHub, on purpose: the person's Accept closes the task, nothing merged (its branch stays on
         # GitHub with the closed pull request).
@@ -2376,10 +2378,11 @@ def _merge_now(s, t, accept=False):
             # #1155: opened as a draft (ready --draft): the person's Accept takes it out of draft first; GitHub
             # merges no draft.
             gh("pr", "ready", n, "--repo", repo)
-        held = triage_fix.queue_hold(t, pinned(t, v))  # dmalis/shepherdr#235: at the exact commit it merges
+        # dmalis/shepherdr#411: the one merge guard, at the exact commit it merges (Triage's holds, #235; a check known
+        # red there, #327)
+        ok, err, held = merge_guard.pr_merge(t, pinned(t, v), method, v, call=gh)
         if held:
-            return held
-        ok, _, err = gh("pr", "merge", n, "--repo", repo, method, "--match-head-commit", pinned(t, v))
+            return err
         # Merged, or only queued (or set to merge by itself)? Asked again; a one-off GitHub error can
         # also come after the merge went through.
         again = pr_view(t)
@@ -2475,8 +2478,8 @@ def cmd_merge(args):
                 sent = merge_failed(s, t, error, args)
                 error += f" Its agent ({sent}) was asked to fix it and hand it in again." if sent else ""
         else:
-            if triage_fix.linked(t):
-                raise Fail(triage_fix.NO_PR)  # dmalis/shepherdr#235
+            if merge_guard.local(t):
+                raise Fail(merge_guard.local(t))  # dmalis/shepherdr#411: the one guard for a merge here (#235)
             t["merge_requested"] = now()
             s.dirty = True
             sent, started = tell(s, t, local_merge_msg(s, t), args)
@@ -2581,8 +2584,8 @@ def cmd_accept(args):
                 t.pop("accepted_at", None)
                 sent = merge_failed(s, t, error, args)
                 error += f" Its agent ({sent}) was asked to fix it and hand it in again." if sent else ""
-        elif triage_fix.linked(t):
-            raise Fail(triage_fix.NO_PR)  # dmalis/shepherdr#235: never a local merge of a Triage fix
+        elif merge_guard.local(t):
+            raise Fail(merge_guard.local(t))  # dmalis/shepherdr#411: the one guard for a merge here (#235: never a Triage fix)
         elif merged_here(s, t) or in_base(s, t):
             # Its own work already in the base branch, or none of its own: nothing to merge.
             t["merged"] = merged_here(s, t)
