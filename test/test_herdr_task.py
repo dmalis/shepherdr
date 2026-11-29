@@ -16136,6 +16136,7 @@ class MergeReplay(unittest.TestCase):
 
     setUp = BackToWork.setUp
     ready, args, pr_task, merging, NONE_YET = BackToWork.ready, BackToWork.args, BackToWork.pr_task, BackToWork.merging, BackToWork.NONE_YET
+    early_tick, queue_tick = BackToWork.early_tick, BackToWork.queue_tick
 
     def merge_by_hand(self, policy, clock, views, merges, accept=False):
         """herdr-task merge (or Accept) with Merge set to policy, at clock (ms), its repo's workflow running on pull
@@ -16174,6 +16175,13 @@ class MergeReplay(unittest.TestCase):
         t = self.pr_task(ready_at=1_000_000)
         said, done = self.merge_by_hand("ask", 1_010_000, [none], [])
         self.assertEqual((said, done), ("refused", []))
+        # review: Accept in that first moment merges by itself once it passed, never after the 20 minutes a merge
+        # nobody asked for waits under When all checks pass (test_no_checks_at_all_merges_on_its_own_...)
+        t = self.pr_task(ready_at=1_000_000)
+        said, done = self.merge_by_hand("checks", 1_010_000, [none], [], accept=True)
+        self.assertEqual((said, done, t.get("auto_merge"), bool(t.get("merge_asked"))), (None, [], "checks", True))
+        fresh, merged = self.early_tick(none, 1_060_000, "yes")
+        self.assertEqual((fresh, merged), (True, [7]))
 
     # cec4c6a7c7 (#305): ready's merge read the repo's merge methods from REST and GitHub refused it for the limit
     # ("Couldn't read merge methods ... API rate limit exceeded (HTTP 403)"); the task went back to its agent to "fix"
@@ -17010,7 +17018,7 @@ class OlderOnAnotherMachine(unittest.TestCase):
         # an older herdr-task's refusal, in argparse's own words (this one's for a flag neither knows, renamed)
         said = self.argparse_says("feedback", "--list", "--nope").replace("--nope", "--all")
         code, err = self.on_vm(subprocess.CompletedProcess([], 2, "", said), "feedback", "--list", "--all")
-        self.assertEqual(code, 1)
+        self.assertEqual(code, 2)  # still argparse's usage error
         self.assertIn("vm's herdr-task doesn't know --all, which this machine's has", err)
         self.assertIn("Update Shepherdr on vm", err)
         self.assertNotIn("usage:", err)
@@ -17024,7 +17032,11 @@ class OlderOnAnotherMachine(unittest.TestCase):
         self.mark("source")
         code, err = self.on_vm(subprocess.CompletedProcess([], 2, "", said), "feedback", "--list", "--nope")
         self.assertEqual((code, err), (2, said))  # this one doesn't know it either: a typo
+        # review: a flag this one has only on another command (archive --all, not show) is no sign of an older one
+        said = self.argparse_says("show", "1", "--all")
+        code, err = self.on_vm(subprocess.CompletedProcess([], 2, "", said), "show", "1", "--all")
+        self.assertEqual((code, err), (2, said))
         self.mark("0123abcd")  # this machine's own herdr-task copied there: its refusal is this one's too
-        said = said.replace("--nope", "--all")
+        said = self.argparse_says("feedback", "--list", "--nope").replace("--nope", "--all")
         code, err = self.on_vm(subprocess.CompletedProcess([], 2, "", said), "feedback", "--list", "--all")
         self.assertEqual((code, err), (2, said))

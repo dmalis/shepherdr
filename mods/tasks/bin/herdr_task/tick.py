@@ -19,7 +19,7 @@ from .provider import provider_cut, provider_error
 from .sessions import find_lost_logs, refresh_sessions
 from . import github as github_mod, ghnews as ghnews_mod
 from . import ghbatch, ghbudget
-from .github import (_ASK, _unsettled, already_merged, answer, answered, BEHIND, checks_state, collision, collision_reason, collision_words, CHECKS_NEVER, checks_missing, checks_since, drop_branch, merge_checks, expected_checks, finish, github, merged_here, needs_approval, note_checks, pr_for_branch, pr_merged, pr_pending, pr_problem,
+from .github import (_ASK, _unsettled, already_merged, answer, answered, BEHIND, none_coming_merges, checks_state, collision, collision_reason, collision_words, CHECKS_NEVER, checks_missing, checks_since, drop_branch, merge_checks, expected_checks, finish, github, merged_here, needs_approval, note_checks, pr_for_branch, pr_merged, pr_pending, pr_problem,
                      pr_view, pr_wait, queue_dropped_why, released, queue_entry, queue_merge, queue_refusal, unqueue, tidy_done, tidy_due, update_main, watch_main)
 from .launch import default_space
 from .store import locate, read_list, Store, store_files
@@ -241,7 +241,7 @@ def facts(s, t, report):
             pr.pop("needs_approval", None)
         since, expect = checks_since(s, t, v), expected_checks(s, t, v.get("headRefOid"))
         # #1044, #1018: no checks yet (at its newest commit) while some will come is never "all passed".
-        on_its_own = t.get("auto_merge") == "auto"  # Merge on its own: no checks at all is nothing to wait for
+        on_its_own = none_coming_merges(t)  # Merge on its own, or a merge asked for: no checks at all is nothing to wait for
         missing = checks_missing(v, since, expect, on_its_own)
         # SHEP-348: the mark on its row (running, failed, passed)
         word = checks_state(v, missing)

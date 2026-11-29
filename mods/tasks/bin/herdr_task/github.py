@@ -914,6 +914,13 @@ def checks_since(s, task, v):
     return max(task.get("ready_at") or 0, pr.get("head_at") or 0)
 
 
+def none_coming_merges(t):
+    """checks_missing()'s now_ for a task's merge: Merge on its own, or a merge the person asked for (herdr-task merge,
+    Accept: merge_asked), whatever Merge says (dmalis/shepherdr#357: the Assistant's merge said "Checks are still
+    running" for minutes on a pull request with none coming). Only the no-checks rule: merge_checks() keeps its own."""
+    return t.get("auto_merge") == "auto" or bool(t.get("merge_asked"))
+
+
 def checks_missing(v, since, expect=None, now_=False):
     """No checks on its pull request yet (#1044): None when it has some or none are coming; "waiting"
     while they may still start; "never" when they should have and didn't (CHECKS_START_MS). now_: Merge on its own,

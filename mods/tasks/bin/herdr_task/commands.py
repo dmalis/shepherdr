@@ -23,7 +23,7 @@ from .agents import (
 )
 from .sessions import refresh_sessions
 from .github import (already_merged, checks_missing, collision, collision_reason, collision_words, github_unreachable, pr_for_branch, checks_since, drop_branch, expected_checks, finish, gh, github, landed, merged_here, needs_approval, note_checks, own_work, pr_adopt, pr_open,
-                     merge_checks, merge_method, mid_turn, pr_pending, pr_problem, pr_view, queue_refusal, remote_of, update_main, watch_main)
+                     merge_checks, merge_method, mid_turn, none_coming_merges, pr_pending, pr_problem, pr_view, queue_refusal, remote_of, update_main, watch_main)
 from .github import CHECKS_RUNNING as PR_CHECKS_RUNNING, PR_TITLE_MAX
 from .launch import (
     base_ref, brief, caller_labels, DETACHED, caller_space, current_base, default_branch, default_space, folder_for, handoff, launch,
@@ -2253,15 +2253,14 @@ WAITS_APPROVAL = "It waits for an approving review."  # #743: not a problem, it 
 IN_QUEUE = "It is in GitHub's merge queue."  # #802: merging, done once GitHub merged it
 
 
-def merge_now(s, t, accept=False, asked=False):
-    """Merges the task's pull request on GitHub and tidies up here. asked: a merge by hand (herdr-task merge; Accept is
-    one too). Returns why it
+def merge_now(s, t, accept=False):
+    """Merges the task's pull request on GitHub and tidies up here. Returns why it
     couldn't, or None when it's merged (and the task done). A base branch with GitHub's merge
     queue (#742, #801, #802): the pull request joins the queue and the task stays Merging until
     GitHub merged it (the tick finishes it then, and deletes its branch there).
     dmalis/shepherdr#201: GitHub refusing for its hourly request limit is never a failure: it waits, its card says when
     it merges (ghbudget.wait_words()), and the tick merges it once the limit resets."""
-    err = _merge_now(s, t, accept, asked or accept)
+    err = _merge_now(s, t, accept)
     # "Couldn't reach" is the limit only while the budget its pull request's read spends is out (not REST's alone)
     until = ghbudget.held(["pr", "view"])
     if err and (ghbudget.limited(err) or (err.startswith("Couldn't reach") and until)):
@@ -2274,7 +2273,7 @@ def merge_now(s, t, accept=False, asked=False):
     return err
 
 
-def _merge_now(s, t, accept=False, asked=False):
+def _merge_now(s, t, accept=False):
     from .triage_fix import merge_hold
     n, repo = str(t["pr"]["number"]), t["pr"]["repo"]
     held = merge_hold(s, t, accept=accept)  # dmalis/shepherdr#235: a Triage fix waits while Triage is paused, Accept included
@@ -2321,11 +2320,10 @@ def _merge_now(s, t, accept=False, asked=False):
         if t.get("merge_queued"):
             return IN_QUEUE
         # #1044: no checks yet while some will come is never "none set up": it merges once they ran.
-        # dmalis/shepherdr#357: a merge by hand counts Actions' "no run on its way" and GitHub's CLEAN as Merge on its
-        # own does (checks_missing()): none will come, so it never says "still running" for the 20 minutes a merge by
-        # itself waits under When all checks pass. Optional checks still running still hold it (merge_checks()).
+        # dmalis/shepherdr#357: a merge the person asked for counts Actions' "no run on its way" as Merge on its own does
+        # (none_coming_merges()). Optional checks still running still hold it (merge_checks()).
         if pr_pending(v) or checks_missing(v, checks_since(s, t, v), expected_checks(s, t, v.get("headRefOid")),
-                                           on_its_own or asked) == "waiting":
+                                           none_coming_merges(t)) == "waiting":
             return CHECKS_RUNNING
         if needs_approval(v):
             t["pr"]["needs_approval"] = True
@@ -2415,7 +2413,7 @@ def cmd_merge(args):
             how = "github"
             # SHEP-320: asked once; a failed try fixed by its agent merges at its next ready without a second ask
             t["merge_asked"] = now()
-            error = merge_now(s, t, asked=True)
+            error = merge_now(s, t)
             if error == IN_QUEUE:
                 how, error = "queue", None
             elif error in (CHECKS_RUNNING, GITHUB_CATCHING_UP):

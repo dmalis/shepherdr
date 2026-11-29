@@ -104,7 +104,9 @@ when none ever start, says so once with why (its card), as before: there the per
 
 A merge by hand (`herdr-task merge`, Accept) goes by the same rule whatever Merge says (#357: the Assistant's
 merge said "Checks are still running" for 11 minutes on a pull request with none coming): the person asked for this
-merge now, and Actions said no run will come. Optional checks still running and a run on its way still hold it.
+merge now, and Actions said no run will come. So does the scheduler's merge after it (an Accept in GitHub's first 30
+seconds waits, then merges): `github.none_coming_merges()`, from the task's `merge_asked`. Optional checks still
+running and a run on its way still hold it.
 
 ## 6. Workers edit files without a prompt only the person can answer
 
