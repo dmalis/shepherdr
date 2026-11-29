@@ -34,6 +34,13 @@ def _live(key):
     live = [dict(k, labels=dict(k.get("labels") or {}, **{"herdr.task": key}))
             for k in d.get("terminals", []) if k.get("state") == "live"]
     mine = {k.get("address") for k in live}
+    for k in live:
+        # dmalis/shepherdr#544: a reviewer outlives its worker (a restart), so its parent may be gone; hc ls gives no
+        # role, so one terminal whose parent isn't one of the task's is asked (hc get, local, quick) for its labels
+        if k.get("parent") and parent_of(k) not in mine and "/" not in str(k.get("address") or ""):
+            role = ((hc_json("get", k["address"]) or {}).get("labels") or {}).get("herdr.role")
+            if role:
+                k["labels"]["herdr.role"] = role
     return [(k, is_helper(k, mine)) for k in live]
 
 
@@ -47,6 +54,25 @@ def live_agents(key):
 def live_helpers(key):
     """The helper agents its worker started (a reviewer, a second opinion), still live."""
     return [k for k, helper in _live(key) if helper]
+
+
+def owner_of(k, get=None):
+    """Who hears of a helper (k: its hc get): its parent, or, once that ended (Herdr's reviewer outlives its worker's
+    restart, dmalis/shepherdr#544), its task's newest worker. None when neither is there."""
+    p = parent_of(k)
+    pk = (get or hc_json)("get", p) if p else None
+    if p and (not pk or pk.get("state") == "live"):
+        return p   # live, or unknown: as before
+    key = (k.get("labels") or {}).get("herdr.task")
+    workers = [x for x in live_agents(key) if x.get("address") != k.get("address")] if key else []
+    return workers[-1]["address"] if workers else None
+
+
+def orphans(key):
+    """The task's live helpers whose parent ended (a reviewer that outlived a restart): ended with the task."""
+    live = _live(key)
+    here = {k.get("address") for k, _ in live}
+    return [k for k, helper in live if helper and parent_of(k) not in here]
 
 
 def detail(k):

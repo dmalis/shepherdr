@@ -672,6 +672,14 @@ GUARD_ALERT_EVERY_MS = 30 * 60000
 GUARD_BACK_UNDER = 75          # memory (%) the guard's alert time is forgotten under: dips around GUARD_MEMORY keep it (#1047)
 
 
+def at_rest_reviewer(t, k):
+    """dmalis/shepherdr#544: a reviewer Herdr started (k: its hc get) says it is at rest (idle or done), or ended in an
+    error its refusal is recorded for (review round 3: the watchdog leaves it running, so nothing else would end it)."""
+    st = status_word(k)
+    return st in ("idle", "done") or (st == "error" and any(
+        r.get("refused") and r.get("address") == k.get("address") for r in t.get("review_launches") or []))
+
+
 def end_done(s, t, report, pressed=False):
     """Ends what is left of one Done task's agents now, or what may end: a shell at once, an agent
     once it's idle (or working past DONE_WORKING_MS); under memory pressure (pressed) every idle
@@ -680,7 +688,14 @@ def end_done(s, t, report, pressed=False):
     if not pressed and now() - done_at < DONE_GRACE_MS:
         return []
     me = os.environ.get("HC_TERMINAL_ID")
-    live = [detail(k) for k in live_agents(s.key(t))]
+    # dmalis/shepherdr#544: a reviewer Herdr started outlives its worker (a restart keeps its round): once its worker
+    # ended, it ends with the task only once it says it is at rest (idle or done) or its agent has exited: never
+    # mid-turn nor on a start screen with no status yet (the reviewer watchdog ends a frozen one), and the task's temp
+    # folder, which it reads, stays until it has
+    from .agents import orphans
+    kept = orphans(s.key(t)) if t.get("review_launches") else []
+    left = {k.get("address") for k in kept}
+    live = [detail(k) for k in live_agents(s.key(t)) + kept]
     live = [k for k in live if k.get("address") != me and (k.get("labels") or {}).get("herdr.role") != "coordinator"]
     if not live:
         t["ended_at"] = now()
@@ -690,6 +705,8 @@ def end_done(s, t, report, pressed=False):
     refresh_sessions(s, t, live)
     ended = []
     for k in live:
+        if k.get("address") in left and agent_running(k) and not at_rest_reviewer(t, k):
+            continue   # review round 2: only on its word that it is at rest (no status yet: a start screen, the person's)
         if agent_running(k) and status_word(k) == "working" and now() - done_at < DONE_WORKING_MS:
             continue
         if quiet_hc("kill", k).returncode == 0:

@@ -1,0 +1,76 @@
+"""Handing in unreviewed after a reviewer its provider refused (dmalis/shepherdr#548).
+
+When a task's reviewer ends in an error before its findings (which can be its provider refusing it: a limit, a sign-in,
+a content filter), Herdr never starts it again on its own nor moves the review to the other CLI (docs/agents-and-terms.md,
+"A reviewer its provider refused"): its worker asks the person. The person may say to try again (`reviewed --report
+"<their go-ahead>"`) or to hand it in without review. That second answer had no path: ready refused a final commit with
+no round, and the Assistant switched Review off for the task by hand.
+
+Now the refused launch is recorded as refused (its row: `refused`), and `reviewed --without "<the person's words>"`
+records the person's choice on the task (`review_without`): ready then takes the final commit with no round, its pull
+request's description and its card's details say plainly that no review ran and why, and it never merges on its own
+(no reviewer judged its risk: the person merges it from its card). Only after a refused launch, so it is never a way
+around a review that could run; a reviewer's own must-fix verdict on the final commit still refuses ready.
+
+No provider contact: nothing starts, nothing is retried."""
+
+from .base import Fail, now
+
+WORDS_MAX = 500
+MARK = "No review ran"
+RISK = "Waits for you to merge it: no review ran (its reviewer was refused), so no reviewer judged its risk"
+
+
+def refused(t):
+    """The newest code-round launch, when it ended in an error (maybe its provider refusing it), else None."""
+    from .review_records import launches
+    last = next((x for x in reversed(launches(t)) if not x.get("design")), None)
+    return last if last and last.get("state") == "failed" and last.get("why") == "an error" else None
+
+
+def holds(t):
+    """The person's hand-in without review for this run of the task, or None."""
+    w = t.get("review_without")
+    return w if isinstance(w, dict) and (w.get("at") or 0) >= (t.get("started") or 0) else None
+
+
+def hand_in(s, t, head, words, out):
+    """`reviewed --without "<the person's words>"`: records it. -> the words for the worker. Fail when no reviewer was
+    refused (nothing to hand in around) or no words were given."""
+    words = " ".join(str(words or "").split())[:WORDS_MAX]
+    if not words:
+        raise Fail("--without takes the person's own words, as they said to hand it in without review "
+                   "(e.g. --without \"Ready without review\").")
+    row = refused(t)
+    if not row:
+        raise Fail(f"{s.name(t)}'s reviewer wasn't refused (its last start didn't end in an error), so there's no review to "
+                   "hand in without: run reviewed to have it reviewed. Only the person turns Review off for a task.")
+    t["review_without"] = {"at": now(), "head": head, "words": words, "launch": row.get("id"), "agent": row.get("agent"),
+                           "sha": row.get("sha")}
+    s.dirty = True
+    out.update(without=True, head=head)
+    return (f"{s.name(t)}: recorded the person's word to hand it in without review (\"{words}\"), after your reviewer "
+            f"{row.get('name')} ended in an error on {str(row.get('sha') or '')[:7]}. It uses no round. Say ready: its card "
+            "and its pull request's description say that no review ran and why, and it waits for the person to merge it.")
+
+
+def note(t):
+    """The plain line for its card's details and its pull request's description, or None."""
+    w = holds(t)
+    if not w:
+        return None
+    cli = {"codex": "Codex", "claude": "Claude Code"}.get(w.get("agent"))
+    who = f"its {cli} reviewer" if cli else "its reviewer"
+    return (f"{MARK}: {who} ended in an error before its findings (which can be its provider refusing it), and the "
+            f"person said to hand it in without review: “{w.get('words')}”.")
+
+
+def with_note(text, t, bullet=True):
+    """text with the no-review line added once (as a details bullet, or a paragraph)."""
+    line = note(t)
+    if not line or line in str(text or ""):   # review round 2: this hand-in's own line, not any "No review ran"
+        return text
+    text = str(text or "").rstrip()
+    if bullet:
+        return f"{text}\n- {line}" if text else f"- {line}"
+    return f"{text}\n\n{line}" if text else line

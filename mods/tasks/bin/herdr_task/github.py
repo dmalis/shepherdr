@@ -7,7 +7,7 @@ import re
 import shutil
 
 from .base import Fail, GH, git, hc_json, now, run, STORE
-from .agents import agent_running, detail, fit, live_agents, live_helpers, mid_turn_agents
+from .agents import agent_running, detail, fit, live_agents, live_helpers, mid_turn_agents, status_word
 from .after_accept import start as after_accept
 from . import rebased_push
 from . import ghbudget
@@ -143,6 +143,11 @@ def remote_of(main):
 
 class Unpublished(Fail):
     """dmalis/shepherdr#260: its branch holds commits of its base that aren't on the remote: nothing was pushed."""
+
+
+class Unsaid(Fail):
+    """dmalis/shepherdr#548 (review round 3): handed in without review, its pull request's description couldn't be made to
+    say so: never Ready (nor Accept) until it does."""
 
 
 class Held(list):
@@ -343,6 +348,12 @@ def pr_open(s, task, repo, summary=None):
     if pr.get("number"):
         # its own repo: one kept from before #352 may be another than the remote ready pushes to now
         ok, out, _ = gh("pr", "view", str(pr["number"]), "--repo", pr.get("repo") or repo, "--json", "state", "-q", ".state")
+        from .review_without import holds
+        if not ok and holds(task):
+            # dmalis/shepherdr#548 (review round 4): GitHub didn't say whether it is open (a limit, an outage): handed in
+            # without review, it isn't Ready (nor Accepted) until its description is known to say so
+            raise Unsaid(f"Couldn't read pull request #{pr['number']} on GitHub, so it isn't known to say no review ran: "
+                         "its work is pushed, but it isn't Ready until it does; run ready again.")
         if ok and out == "OPEN":
             pr_describe(s, task, summary)
             if summary:
@@ -449,16 +460,43 @@ def pr_describe(s, task, summary=None):
     if task.pop("pr_title_new", None) and task.get("pr_title"):
         if gh("pr", "edit", n, "--repo", repo, "--title", fit_title(task["pr_title"]))[0]:
             edited(task)
+    from .review_without import holds, note, with_note
+    held = holds(task)
+
+    def unsaid(why):
+        # review round 2: handed in without review, its pull request must say so: ready fails until it does, and its
+        # agent's --pr-body is offered again then
+        raise Unsaid(f"Couldn't add the no-review line to pull request #{n} ({why}): its work is pushed, but it isn't "
+                     "Ready until its description says no review ran; run ready again.")
     if task.pop("pr_body_new", None) and task.get("pr_body"):
-        if gh("pr", "edit", n, "--repo", repo, "--body", task["pr_body"])[0]:
+        ok, _, err = gh("pr", "edit", n, "--repo", repo, "--body", pr_body(s, task, summary))   # #548: with its no-review line
+        if ok:
             edited(task)
+        elif held:
+            task["pr_body_new"] = True
+            unsaid("GitHub refused the edit")
         return
-    if pr.get("branch") or task.get("pr_body"):
+    if (pr.get("branch") or task.get("pr_body")) and not held:
         return
-    ok, body, _ = gh("pr", "view", n, "--repo", repo, "--json", "body", "-q", ".body")
-    new = described(s, task, body, pr_body(s, task, summary)) if ok else None
-    if new is not None and gh("pr", "edit", n, "--repo", repo, "--body", new)[0]:
-        edited(task)
+    ok, body, err = gh("pr", "view", n, "--repo", repo, "--json", "body", "-q", ".body")
+    if not ok:
+        if held:
+            unsaid("GitHub didn't give its description")
+        return
+    # one Herdr wrote gets this ready's; its agent's own, a person's (an adopted one) or another branch's is left as it is
+    own = not (pr.get("branch") or task.get("pr_body"))
+    new = described(s, task, body, pr_body(s, task, summary)) if own else None
+    line = note(task) if held else None
+    if line and line not in (new if new is not None else body or ""):
+        # dmalis/shepherdr#548: handed in without review: whoever wrote its description, this hand-in's line is added
+        # to what it says, once, its text kept (an older "No review ran" of another commit is no reason to skip it)
+        new = with_note(new if new is not None else body or "", task, bullet=False)
+    if new is not None:
+        ok, _, err = gh("pr", "edit", n, "--repo", repo, "--body", new)
+        if ok:
+            edited(task)
+        elif line:
+            unsaid("GitHub refused the edit")
 
 
 def pr_title(s, task):
@@ -491,13 +529,15 @@ def pr_body(s, task, summary=None):
     """Short: what ready said (summary), the details and its proof's title (SHEP-322: no task key; its marks find it). Never the
     brief: that stays with the task in Shepherdr. Between its marks (#1208), so a later ready keeps what was added around
     it. Its agent's own (--pr-body, #1087) instead, as written, when given."""
+    from .review_without import with_note   # dmalis/shepherdr#548: no review ran, said plainly
     if task.get("pr_body"):
-        return task["pr_body"]
+        return with_note(task["pr_body"], task, bullet=False)
     lines = [MARK_START]
     if summary and summary.strip():
         lines += ["## Summary", "", summary.strip()]
-    if (task.get("details") or "").strip():
-        lines += ["", "## Details", "", task["details"].strip()]
+    details = with_note(task.get("details"), task)
+    if (details or "").strip():
+        lines += ["", "## Details", "", details.strip()]
     proof = (task.get("proof") or {}).get("title")
     if proof:
         proof = re.sub(rf"^{re.escape(s.ref(task))}\b[:\s-]*", "", proof, flags=re.I) or proof
@@ -1309,7 +1349,21 @@ def mid_turn(s, task):
     """Its agent, or a helper of its own, is mid-turn (working, or asking): its folder stays until the
     turn ends (SHEP-188). Even when the merge came from Herdr itself (even_if_busy)."""
     key = s.key(task)
-    return bool(mid_turn_agents(live_agents(key) + live_helpers(key), detail))
+    helpers = live_helpers(key)
+    if mid_turn_agents(live_agents(key) + helpers, detail):
+        return True
+    # dmalis/shepherdr#544 (review round 2): a reviewer Herdr started counts until it says it is at rest or its agent
+    # has exited: on a start screen it has no status yet (the person's to answer), and its folder is what it reads
+    if not task.get("review_launches"):
+        return False
+    from .tick import at_rest_reviewer
+    for k in helpers:
+        if status_word(k) in ("idle", "done"):
+            continue
+        d = detail(k)   # hc ls has no labels
+        if (d.get("labels") or {}).get("herdr.review") and not at_rest_reviewer(task, d) and agent_running(d):
+            return True
+    return False
 
 
 def finish(s, task, even_if_busy=False, quiet=False):

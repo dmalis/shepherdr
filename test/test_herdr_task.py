@@ -2328,6 +2328,83 @@ class DoneWorktreesGo(unittest.TestCase):
     def test_an_auto_merge_while_its_agent_asks_keeps_the_folder(self):
         self.assertTrue(self.auto_merge("blocked"))
 
+    def test_a_reviewer_that_outlived_its_worker_ends_with_the_task_never_mid_turn(self):
+        """dmalis/shepherdr#544 (review round 1): a reviewer Herdr started outlives its worker; once the task is Done it
+        ends as an agent does: left alone while at work on its turn, its worktree and temp folder kept till it has."""
+        from unittest import mock
+        import herdr_task.agents as agents
+        rv = {"address": "t7", "state": "live", "agent": "codex", "status": None, "parent": "t1",
+              "labels": {"herdr.role": "reviewer", "herdr.review": "rv-1"}}   # review round 2: on its start screen, no status
+        orphans = [rv]
+        for mod in (agents, self.github):   # one of the task's helpers, as hc ls shows it
+            p = mock.patch.object(mod, "orphans" if mod is agents else "live_helpers", lambda key: list(orphans), create=True)
+            p.start()
+            self.addCleanup(p.stop)
+        real_end = self.end
+
+        def end(verb, k):
+            if k in orphans:
+                orphans.remove(k)
+            return real_end(verb, k)
+        p = mock.patch.object(self.tick, "quiet_hc", end)
+        p.start()
+        self.addCleanup(p.stop)
+        self.task["review_launches"] = [{"id": "rv-1", "address": "t7", "state": "running"}]
+        self.github.finish(self.store, self.task)
+        self.later(self.tick.DONE_GRACE_MS + 1000)
+        self.pass_()
+        self.pass_()
+        self.assertEqual(orphans, [rv], "no status yet: left running")
+        self.assertTrue(os.path.isdir(self.task["worktree"]), "kept while it reads it")
+        rv["status"] = "working"
+        self.pass_()
+        self.assertEqual(orphans, [rv], "mid-turn: left running")
+        # final check: blocked is mid-turn too, and past the agents' 15 minutes it is still left (the reviewer
+        # watchdog ends a frozen one)
+        rv["status"] = "blocked"
+        self.pass_()
+        rv["status"] = "working"
+        self.later(self.tick.DONE_WORKING_MS + 1000)
+        self.pass_()
+        self.assertEqual(orphans, [rv], "never mid-turn")
+        rv["status"] = "idle"
+        self.pass_()
+        self.assertEqual(orphans, [], "at rest: ended")
+        self.pass_()
+        self.assertFalse(os.path.isdir(self.task["worktree"]))
+
+    def test_a_refused_reviewer_that_outlived_its_worker_ends_with_the_task(self):
+        """dmalis/shepherdr#544, review round 3: one whose refusal is recorded stays in error (the watchdog leaves it
+        running), so waiting for it to be at rest kept it, and the task's folders, for good."""
+        from unittest import mock
+        import herdr_task.agents as agents
+        rv = {"address": "t7", "state": "live", "agent": "codex", "status": "error", "parent": "t1",
+              "labels": {"herdr.role": "reviewer", "herdr.review": "rv-1"}}
+        orphans = [rv]
+        for mod in (agents, self.github):
+            p = mock.patch.object(mod, "orphans" if mod is agents else "live_helpers", lambda key: list(orphans), create=True)
+            p.start()
+            self.addCleanup(p.stop)
+        real_end = self.end
+
+        def end(verb, k):
+            if k in orphans:
+                orphans.remove(k)
+            return real_end(verb, k)
+        p = mock.patch.object(self.tick, "quiet_hc", end)
+        p.start()
+        self.addCleanup(p.stop)
+        self.task["review_launches"] = [{"id": "rv-1", "address": "t7", "state": "failed", "why": "an error"}]
+        self.github.finish(self.store, self.task)
+        self.later(self.tick.DONE_GRACE_MS + 1000)
+        self.pass_()
+        self.assertEqual(orphans, [rv], "an error with no refusal recorded: left for the person")
+        self.task["review_launches"][0]["refused"] = True
+        self.pass_()
+        self.assertEqual(orphans, [], "its refusal recorded: ended")
+        self.pass_()
+        self.assertFalse(os.path.isdir(self.task["worktree"]))
+
     def test_an_auto_merge_with_its_agent_idle_still_removes_the_folder(self):
         self.assertFalse(self.auto_merge("idle"))                # as before: nothing mid-turn, gone at once
 
@@ -16727,6 +16804,43 @@ class WorkersNeverStallWait(unittest.TestCase):
         self.assertIn("isn't yours", str(e.exception))
         self.assertIn("wait-for", launch.OWN)
         self.assertIn("wait-for <its name> --timeout 600", __import__("pathlib").Path(settings.__file__).read_text())
+
+    def test_any_helper_its_own_task_started_whatever_its_name_or_parent(self):
+        """feedback 551e2f25ac, dmalis/shepherdr#544: wait-for refused <key>-design (not a -review/-helper name) and a
+        reviewer that outlived the worker this one replaced (its parent the old worker). Both are its task's, by their
+        labels; another task's reviewer, or a terminal that is no helper, is still refused."""
+        import argparse
+        from herdr_task.base import Fail
+        terms = {"t26": {"address": "t26", "state": "live", "labels": {"herdr.task": "f#1", "herdr.role": "worker"}},
+                 "sd-1-design": {"address": "t30", "state": "live", "parent": "t26",
+                                 "labels": {"herdr.task": "f#1", "herdr.role": "helper"}},
+                 "sd-1-review": {"address": "t31", "state": "live", "parent": "t20",   # its old worker, ended
+                                 "labels": {"herdr.task": "f#1", "herdr.role": "reviewer"}},
+                 "sd-2-review": {"address": "t32", "state": "live", "parent": "t21",
+                                 "labels": {"herdr.task": "f#2", "herdr.role": "reviewer"}},
+                 "sd-1-shell": {"address": "t33", "state": "live", "parent": "t20", "labels": {"herdr.task": "f#1"}},
+                 # review round 1: a plain shell its own child, and a parentless reviewer of another task
+                 "my-shell": {"address": "t34", "state": "live", "parent": "t26", "labels": {}},
+                 "sd-3-review": {"address": "t35", "state": "live", "labels": {"herdr.task": "f#3", "herdr.role": "reviewer"}},
+                 "sd-1-helper": {"address": "t36", "state": "live", "parent": "t26", "labels": {}}}   # its own, as before
+        waited = []
+        with unittest.mock.patch.object(self.hw, "hc", lambda *a: dict(terms[a[1]]) if a[0] == "get" and a[1] in terms else None), \
+                unittest.mock.patch.object(self.hw, "wait_for", lambda name, timeout: waited.append(name) or {}), \
+                unittest.mock.patch.dict(os.environ, {"HC_TERMINAL_ID": "t26"}):
+            for name in ("sd-1-design", "sd-1-review", "sd-1-helper"):
+                self.hw.cmd_wait_for(argparse.Namespace(name=name, timeout=5))
+            for name, why in (("sd-2-review", "another task's"), ("sd-1-shell", "no reviewer or helper"),
+                              ("my-shell", "no reviewer or helper"), ("sd-3-review", "another task's")):
+                with self.assertRaises(Fail) as e:
+                    self.hw.cmd_wait_for(argparse.Namespace(name=name, timeout=5))
+                self.assertIn(why, str(e.exception), name)
+            # final check: a shell with no terminal of its own has no task, so no task's reviewer is its
+            with unittest.mock.patch.dict(os.environ, {"HC_TERMINAL_ID": ""}):
+                for name in ("sd-2-review", "sd-1-review"):
+                    with self.assertRaises(Fail) as e:
+                        self.hw.cmd_wait_for(argparse.Namespace(name=name, timeout=5))
+                    self.assertIn("from that task's own terminal", str(e.exception))
+        self.assertEqual(waited, ["sd-1-design", "sd-1-review", "sd-1-helper"])
 
     def test_hc_says_what_it_relies_on(self):
         """The seam: hc wait's own help says a terminal started with no launch task ends on idle (what wait-for works

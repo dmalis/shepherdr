@@ -128,10 +128,42 @@ def note(name, out, menu=None):
     return " ".join(said) or None
 
 
+def own_task(me):
+    """The task the caller's terminal works on (its herdr.task label), or None."""
+    labels = ((hc("get", me) if me else None) or {}).get("labels") or {}
+    return labels.get("herdr.task") or None
+
+
+def mine(me, name, t):
+    """None when the caller may wait on terminal t (its hc get), else why not. feedback 551e2f25ac, dmalis/shepherdr#544:
+    a reviewer or helper its own task started, whatever its name (<key>-design) and whoever its parent was (a reviewer
+    that outlived the worker this one replaced): its labels say a helper's role and the caller's task. Its own child
+    started under a helper's name counts too, as before; a terminal labelled for another task never does."""
+    from .agents import HELPER_ROLES
+    labels = (t or {}).get("labels") or {}
+    task = own_task(me)
+    helper = labels.get("herdr.role") in HELPER_ROLES
+    if labels.get("herdr.task") and labels["herdr.task"] != task:
+        return f"{name} isn't yours (another task's): wait-for is for the reviewer or helper your task started."
+    if helper and task and labels.get("herdr.task") == task:
+        return None
+    if t.get("parent") == me and (helper or HELPER.fullmatch(name)):
+        return None
+    if not helper and not HELPER.fullmatch(name):
+        return f"{name} is no reviewer or helper: wait-for is for the reviewer or helper your task started."
+    return f"{name} isn't yours (another agent started it): wait-for is for the reviewer or helper you started."
+
+
 def cmd_wait_for(args):
-    if not HELPER.fullmatch(args.name or ""):
-        raise Fail("wait-for is for your own reviewer or helper (<your task's key, lower case>-review or -helper).")
-    me, t = os.environ.get("HC_TERMINAL_ID"), hc("get", args.name)
-    if me and t and t.get("parent") not in (me, None):
-        raise Fail(f"{args.name} isn't yours (another agent started it): wait-for is for the reviewer or helper you started.")
+    me, t = os.environ.get("HC_TERMINAL_ID"), hc("get", args.name) if args.name else None
+    if me and t:
+        why = mine(me, args.name, t)
+        if why:
+            raise Fail(why)
+    elif ((t or {}).get("labels") or {}).get("herdr.task"):
+        # final check: with no terminal of its own the caller has no task, so none of a task's helpers is its
+        raise Fail(f"{args.name} is a task's reviewer or helper: wait for it from that task's own terminal.")
+    elif not HELPER.fullmatch(args.name or ""):
+        raise Fail("wait-for is for a reviewer or helper your task started (<your task's key, lower case>-review or "
+                   "-helper, or any other its task's labels say).")
     print(json.dumps(wait_for(args.name, max(1, int(args.timeout)))))
