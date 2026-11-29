@@ -8,7 +8,9 @@ function answers(path: string): Promise<boolean> {
     const s = connect(path);
     const done = (ok: boolean) => { s.destroy(); resolve(ok); };
     s.once("connect", () => done(true));
-    s.once("error", () => done(false));
+    // a holder ends each connection at once, so in another process the reset often comes before "connect": someone
+    // listened there all the same (nobody: ECONNREFUSED or ENOENT)
+    s.once("error", (e: NodeJS.ErrnoException) => done(e.code === "ECONNRESET" || e.code === "EPIPE"));
     setTimeout(() => done(false), 1000);
   });
 }
@@ -28,15 +30,19 @@ export function whyNoSocket(e: unknown): string {
 }
 
 /** Holds the lock and returns a release function, or null when another service already holds it. Throws, saying
- * why, when the socket can't be made at all: that is no other copy running, and must never read as one. */
-export async function holdLock(path: string): Promise<(() => void) | null> {
+ * why, when the socket can't be made at all: that is no other copy running, and must never read as one. `shared`:
+ * the other names this lock may be held on (paths.ts otherSocks); a copy answering on one holds it too. */
+export async function holdLock(path: string, shared: string[] = []): Promise<(() => void) | null> {
   if (existsSync(path)) {
     if (await answers(path)) return null;
     unlinkSync(path);
   }
   try {
     const server = Bun.listen({ unix: path, socket: { data() {}, open(s) { s.end(); } } });
-    return () => { server.stop(true); try { unlinkSync(path); } catch {} };
+    const release = () => { server.stop(true); try { unlinkSync(path); } catch {} };
+    // checked once ours is held, so two new copies starting together can't both pass it
+    for (const p of shared) if (p !== path && existsSync(p) && await answers(p)) { release(); return null; }
+    return release;
   } catch (e) {
     // lost a race with another copy starting at the same moment
     if ((e as { code?: unknown } | null)?.code === "EADDRINUSE" || await answers(path)) return null;

@@ -15,7 +15,7 @@ import { existsSync, readFileSync, writeFileSync, mkdirSync, statSync, rmSync, w
 import { join } from "node:path";
 import { hostname } from "node:os";
 import { randomBytes } from "node:crypto";
-import { DATA, SOCK, TOKEN, PORT, HOME, ensureData, settingsFile, where } from "./paths.ts";
+import { DATA, SOCK, OTHER_SOCKS, TOKEN, PORT, HOME, ensureData, settingsFile, where } from "./paths.ts";
 import { holdLock } from "./lock.ts";
 import { gate, localCaller, type Gate } from "./auth.ts";
 import { refusedWhy, trustedPeer } from "./peer.ts";
@@ -127,7 +127,7 @@ const WEB = process.env.SHEPHERDR_WEB_DIR || join(ROOT, "web", "dist");
 export const VERSION = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")).version as string;
 
 ensureData();
-const release = await holdLock(SOCK);
+const release = await holdLock(SOCK, OTHER_SOCKS);
 if (!release) {
   console.log("Shepherdr's service is already running.");
   process.exit(0);

@@ -4,8 +4,9 @@
 // then link to the new ones). The installer moves the data before it starts the service, so its paths are read once.
 // SHEPHERDR_DATA moves only the service's files (tests); it never changes HOME, so herdr-core and herdr-task stay the real ones.
 import { homedir, userInfo } from "node:os";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { mkdirSync, chmodSync, lstatSync, readlinkSync, realpathSync, readFileSync, existsSync } from "node:fs";
+import { createHash } from "node:crypto";
 import * as P from "../core/paths.js";
 
 export const HOME = homedir();
@@ -22,23 +23,47 @@ export const DATA = process.env.SHEPHERDR_DATA || where().service;
 // The one-copy lock: a second service finds it answering. A socket's path must stay under 104 bytes (macOS; Linux 108):
 // with a long home the state folder's is too long, so the first short one of: the state folder, $XDG_RUNTIME_DIR (the
 // user's own, made by the system), the old ~/.herdr/shepherdr when it is still a link to the same folder, then
-// /tmp/shepherdr-<uid> only when it is this user's own folder (not a link, not someone else's).
+// /tmp/shepherdr-<uid> only when it is this user's own folder (not a link, not someone else's). The shared two carry a
+// short hash of the data folder's real path, so each data folder has its own lock (fork #519).
 const short = (p: string) => Buffer.byteLength(p) < 100;
 function mine(dir: string, uid: number): boolean {
   try { const st = lstatSync(dir); return st.isDirectory() && !st.isSymbolicLink() && st.uid === uid && (st.mode & 0o077) === 0; }
   catch { try { mkdirSync(dir, { mode: 0o700 }); const st = lstatSync(dir); return st.isDirectory() && st.uid === uid; } catch { return false; } }
 }
+const tag = (data: string) => createHash("sha256").update(landing(data)).digest("hex").slice(0, 12);
 export function sockPath(data: string, uid = process.getuid?.() ?? 0, env: Record<string, string | undefined> = process.env, home = HOME): string {
   const own = join(data, "service.sock");
   if (short(own)) return own;
-  const run = env.XDG_RUNTIME_DIR?.startsWith("/") ? join(env.XDG_RUNTIME_DIR, "shepherdr-service.sock") : null;
+  const run = env.XDG_RUNTIME_DIR?.startsWith("/") ? join(env.XDG_RUNTIME_DIR, `shepherdr-service-${tag(data)}.sock`) : null;
   if (run && short(run)) return run;
   const old = join(home, ".herdr", "shepherdr");
   try { if (short(join(old, "service.sock")) && realpathSync(old) === realpathSync(data)) return join(old, "service.sock"); } catch {}
   const tmp = join("/tmp", `shepherdr-${uid}`);
-  return mine(tmp, uid) ? join(tmp, "service.sock") : own;   // none: the long one, and the bind says why
+  return mine(tmp, uid) ? join(tmp, `service-${tag(data)}.sock`) : own;   // none: the long one, and the bind says why
+}
+/** Every other name a copy of this data folder may hold its lock on: one started with another XDG_RUNTIME_DIR (or none),
+ *  through a link to the folder, or from before #519 on the one fixed name every long data folder shared. Nothing on
+ *  that socket says whose data folder it serves, so while one answers this service doesn't start (an install never runs
+ *  two copies of one service). Empty for a folder whose path and real path are both short: it only ever used its own. */
+export function otherSocks(data: string, uid = process.getuid?.() ?? 0, env: Record<string, string | undefined> = process.env, home = HOME): string[] {
+  const real = landing(data), t = tag(data);
+  if (short(join(data, "service.sock")) && short(join(real, "service.sock"))) return [];
+  // only this user's own folders, as sockPath's /tmp one: no one else's can block a start
+  const owned = (d: string) => { try { const st = lstatSync(d); return st.isDirectory() && !st.isSymbolicLink() && st.uid === uid; } catch { return false; } };
+  const runs = [env.XDG_RUNTIME_DIR?.startsWith("/") ? env.XDG_RUNTIME_DIR : "", owned(`/run/user/${uid}`) ? `/run/user/${uid}` : ""].filter(Boolean);
+  const tmp = join("/tmp", `shepherdr-${uid}`), old = join(home, ".herdr", "shepherdr");
+  let linked = false;
+  try { linked = realpathSync(old) === realpathSync(data); } catch {}
+  const all = [join(data, "service.sock"), join(real, "service.sock"),
+    ...runs.flatMap((d) => [join(d, `shepherdr-service-${t}.sock`), join(d, "shepherdr-service.sock")]),
+    ...(linked ? [join(old, "service.sock")] : []), ...(owned(tmp) ? [join(tmp, `service-${t}.sock`), join(tmp, "service.sock")] : [])];
+  // one socket by any of its names once, and never this service's own (through a link it would answer as another copy)
+  const key = (p: string) => join(landing(dirname(p)), basename(p));
+  const seen = new Set([key(sockPath(data, uid, env, home))]);
+  return all.filter((p) => short(p) && !seen.has(key(p)) && !!seen.add(key(p)));
 }
 export const SOCK = sockPath(DATA);
+export const OTHER_SOCKS = otherSocks(DATA);
 export const TOKEN = join(DATA, "token");         // local callers (the Herdr window, the CLI) show this
 export const LOG = join(DATA, "service.log");
 export const PORT = Number(process.env.SHEPHERDR_PORT || 7788);
