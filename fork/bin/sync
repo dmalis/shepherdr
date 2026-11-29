@@ -459,7 +459,8 @@ def vision_yes(a, p):
         raise Refused("the branch's changes can't be listed", outcome="stop")
     if missing:
         raise Refused(f"this pull request changes {vision.FILE}, which changes only on the person's yes: add a line "
-                      f'starting "{vision.LINE}" with their words', outcome="refused")
+                      f'starting "{vision.LINE}" with their words. That line is only an audit note: the yes itself is '
+                      "the person accepting this pull request", outcome="refused")
     return {}
 
 

@@ -63,14 +63,18 @@ class EditGate(unittest.TestCase):
     def test_an_unreadable_diff_is_none(self):
         self.assertIsNone(vision.yes_missing(self.repo, "0" * 40, self.c1, YES))
 
-    def test_the_line_counts_only_with_their_words_outside_code(self):
-        for body in ("The person's yes: otherwise good", "- **The person's yes:** \"ship it\"",
-                     "Why: x\nThe person’s yes: yes, go", "the person's yes: fine"):
+    def test_the_line_counts_only_as_written_with_their_words_where_it_shows(self):
+        for body in ("The person's yes: otherwise good", "Why: x\nThe person's yes: \"ship it\"\nMore."):
             self.assertTrue(vision.has_yes(body), body)
         for body in ("", "The person's yes:", "The person's yes:  **", "Add `The person's yes: ok` before merging",
                      "```\nThe person's yes: ok\n```", "Example:\n\n    The person's yes: ok",
-                     "We need the person's yes: ask them"):
+                     "We need the person's yes: ask them", "the person's yes: fine", "The person’s yes: go",
+                     # review round 1: a bold list item and a hidden comment passed
+                     "- **The person's yes:** go", "**The person's yes:** go", "  The person's yes: go",
+                     "<!-- The person's yes: go -->", "<!--\nThe person's yes: go\n-->",
+                     "<!-- unclosed\nThe person's yes: go"):
             self.assertFalse(vision.has_yes(body), body)
+        self.assertTrue(vision.has_yes("<!-- template -->\nThe person's yes: go"), "a comment elsewhere is fine")
 
     def run_step(self, body):
         f = os.path.join(self.repo, "body.md")
@@ -85,6 +89,9 @@ class EditGate(unittest.TestCase):
         self.assertEqual((code, out["outcome"]), (1, "refused"), out)
         self.assertIn("changes VISION.md", out["why"])
         self.assertIn('add a line starting "The person\'s yes:" with their words', out["why"])
+        self.assertIn("the yes itself is the person accepting this pull request", out["why"])
+        code, out = self.run_step("- **The person's yes:** go\n<!-- The person's yes: go -->\n")
+        self.assertEqual(code, 1, out)
         code, out = self.run_step(YES)
         self.assertEqual(code, 0, out)
 

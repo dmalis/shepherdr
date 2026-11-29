@@ -43,7 +43,9 @@ test rules, or the rules for agents' own logins and settings. Its two exceptions
 
 - **Nothing that risks a ban:** every task checks it before ready (AGENTS.md: "Nothing that risks a ban").
 - **VISION.md changes only on the person's yes.** An agent proposes the edit in a pull request of its own that names
-  the reason and quotes the person's yes; its task is set `merge=ask`.
+  the reason and quotes the person's yes; its task is set `merge=ask`. The yes is the person accepting that pull
+  request themselves: the `The person's yes:` line the fork check asks for is only an audit note, which an agent can
+  write.
 - **Everything here is public.** No customer or project names, business data or secrets, home paths (`/home/...`,
   `/Users/...`), host names, the person's email or their private settings, in any file, commit, issue or pull
   request. Commits use the repo's no-reply email (`git config user.email`); never change it. Before `ready`, read

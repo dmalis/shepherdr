@@ -73,9 +73,9 @@ person already asked for.
 ## 4. Then
 
 - **Record the decision in the issue:** the need, the options, the choice and why.
-- **Every brief ends with:** 'Before your review, answer VISION.md's "Before ready" questions in one line each. Put
-  the answers in your reviewer's prompt, asking it to check them against the change and report a wrong or missing
-  one as a finding, and in your ready details.'
+- **Every brief ends with:** 'Before your review, answer VISION.md's "Before ready" questions in one line each in
+  the planned PR body you pass with `herdr-task reviewed --pr-body`, so your reviewer checks them, and keep them on
+  your hand-in.'
 - **If they chose our way,** the fork-patch skill builds it.
 - **If they chose upstream's way,** show the person how to use it. There is no patch.
 - **When upstream declines one of the person's open upstream issues,** we build our own; the person decided that
