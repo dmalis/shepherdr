@@ -83,7 +83,7 @@ function BuiltIn() {
         {BUILT_IN.map((b) => (
           <div key={b.label} className="ap-row">
             <dt>{b.label}</dt>
-            <dd className="ap-x ap-wide">{b.words}</dd>
+            <dd className="ap-x ap-wide">{b.words}{b.issue ? ` (#${b.issue})` : null}</dd>
           </div>
         ))}
       </dl>

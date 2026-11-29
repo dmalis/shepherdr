@@ -16,7 +16,7 @@ import { ASK_AFTER_DEFAULT, askAfterOf, isAskAfter } from "../web/shared/ask-aft
 import { DECIDES, DECIDES_DEFAULT, decidesOf } from "../web/shared/decides.ts";
 import { waitOf } from "./wait-record.ts";
 import { setTriage, triageConfig } from "./triage-keys.ts";
-import { layersFor } from "./applies.ts";
+import { layersFor, spaceApplies } from "./applies.ts";
 import { repoApplies } from "../web/shared/applies.ts";
 
 /** the plugins: Tasks, Artifacts, Search and Alerts are always on; the rest each have a switch */
@@ -420,6 +420,19 @@ export function enrich(snap: Snapshot, f: Facts): Snapshot {
     const open = all.filter((x: any) => x.section !== "done");
     return open.length ? open : all.slice(0, 1);
   };
+  // dmalis/shepherdr#602: a task's own project rows where an older settings file keeps them on its own space (read
+  // once, only when a task has settings facts)
+  let sf: any;
+  const own = new Map<string, ReturnType<typeof spaceApplies>>();
+  const spaceRows = (key: string, r: any) => {
+    const k = `${key}|${r.space ?? ""}`;
+    if (!own.has(k)) {
+      sf ??= file();
+      const ids = f.spaces.filter((sp) => spaceRepo(sp) === key).map((sp) => sp.id);
+      own.set(k, spaceApplies(sf, key, r.folder, r.machine ?? null, r.space, repoOwn(sf, { key, spaces: ids }), REPO_SECTIONS));
+    }
+    return own.get(k);
+  };
   let needs = snap.needs;
   const tasks: Task[] = snap.tasks.map((t0) => {
     let t = t0;
@@ -449,11 +462,12 @@ export function enrich(snap: Snapshot, f: Facts): Snapshot {
     const waits = ext.length ? [...open, ...ext] : here;
     const after = waits[0]?.title as string | undefined;
     const defaults = defaultsForTask(f.config, r.folder, r.machine ?? null);
+    const repo602 = repoKey(r.machine ?? null, r.folder), rows602 = x.settings ? spaceRows(repo602, r) : undefined;
     return {
       ...t,
       plannedAgent: taskPick(x.pick ?? {}, defaults),
       // dmalis/shepherdr#602: what explains its settings, by the folder it works in on its machine (whichever space asked)
-      settings: { repo: repoKey(r.machine ?? null, r.folder), ...(x.settings ?? {}) },
+      settings: { repo: repo602, ...(x.settings ?? {}), ...(rows602 ? { applies: rows602 } : {}) },
       // on its own branch or worktree (also one set to, not started yet), changed in the folder itself, or not a repo
       repo: r.branch || r.pr || (r.worktree && r.worktree !== r.folder) || (x.mode === "worktree" && s?.git) ? "branch" : s?.git ? "folder" : undefined,
       ...(stopped ? { stopped, status: "need" as const } : {}),

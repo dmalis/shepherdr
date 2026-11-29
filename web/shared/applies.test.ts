@@ -23,39 +23,86 @@ test('a project row: the most specific level, a default value set by hand keeps 
   expect([r.must_fix.value, r.must_fix.from, r.agent.value, r.agent.from, r.base.from]).toEqual(['Major and up', 'default', 'Claude Code', 'default', 'default'])
 })
 
-test('a task: its own seven rounds beside the project, a kept brief, a changed agent for its next start', () => {
-  const project = repoApplies(layers({ tasks: { review_rounds: 2 }, worker: { agent: 'codex', model: 'gpt-5' } }))
-  const f: TaskSettingFacts = { repo: '/r', set: { review_rounds: 7 }, brief: { on: true, by: 'task', rounds: 7, roundsBy: 'task' }, launched: { agent: 'claude', model: 'opus', effort: 'high' }, mode: 'worktree', base: 'main' }
-  const r = byId(taskApplies(project, f, t0))
-  expect(r.rounds).toMatchObject({ value: '7 rounds', from: 'task', usual: '2 rounds' })
-  expect(r.agent).toMatchObject({ value: 'Claude Code · opus · high', from: 'unknown', kept: true, pending: 'Next start: Codex · gpt-5' })
-  expect(r.base).toMatchObject({ value: 'main, the folder’s branch then', from: 'default', kept: true })
-  expect(r.base.usual).toBeUndefined()
-  // rounds Shepherdr added on top of its brief's count
+test('rounds: a cap its brief set, one set by hand, one kept from the project, and added ones', () => {
+  const project = repoApplies(layers({ tasks: { review_rounds: 2 } }))
+  const capped = byId(taskApplies(project, { repo: '/r', set: { review_rounds: 7 }, briefRounds: 7, brief: { on: true, by: 'task', rounds: 7, roundsBy: 'task' } }, t0))
+  expect(capped.rounds).toMatchObject({ value: '7 rounds', from: 'task', kept: true, when: 'brief', usual: '2 rounds', note: 'Its brief caps it' })
+  const byHand = byId(taskApplies(project, { repo: '/r', set: { review_rounds: 7 }, brief: { on: true, by: 'repo', rounds: 2, roundsBy: 'repo' } }, t0))
+  expect(byHand.rounds).toMatchObject({ value: '7 rounds', from: 'task', when: 'round', usual: '2 rounds' })
+  expect(byHand.rounds.kept).toBeUndefined()
   const added = byId(taskApplies(project, { repo: '/r', brief: { on: true, by: 'repo', rounds: 2, roundsBy: 'repo' }, roundsAdded: 1 }, t0))
   expect(added.rounds).toMatchObject({ value: '3 rounds', from: 'project', kept: true, note: '1 added by Shepherdr' })
 })
 
-test('a task: what history doesn’t say stays unknown; Final check needs its own worktree', () => {
-  const project = repoApplies(layers({ tasks: { review_rounds: 1, final_check: true, decides: 'assistant' } }))
-  const old = byId(taskApplies(project, { repo: '/r', brief: { on: true, by: 'repo', rounds: 1, roundsBy: 'repo' }, launched: { agent: 'claude' }, mode: 'here' }, t0))
-  expect(old.decides).toMatchObject({ value: 'Me', from: 'unknown', kept: true })
-  expect(old.final_check).toMatchObject({ value: 'Off', note: 'Only for a task in its own worktree' })
-  expect(old.merge).toMatchObject({ value: 'Nothing to merge' })
-  const kept = byId(taskApplies(project, { repo: '/r', decidesKept: { value: 'assistant', by: 'repo' } }, t0))
-  expect(kept.decides).toMatchObject({ value: 'Shepherdr', from: 'project', kept: true })
+test('the task agent: a restart reuses its launch unless its pick was edited after it; a queued one keeps its choice', () => {
+  const project = repoApplies(layers({ worker: { agent: 'codex', model: 'gpt-5' } }))
+  const launched = { agent: 'claude', model: 'opus', effort: 'high' }
+  const same = byId(taskApplies(project, { repo: '/r', launched, launchedAt: 100, mode: 'worktree' }, t0))
+  expect(same.agent).toMatchObject({ value: 'Claude Code · opus · high', from: 'unknown', kept: true, usual: 'Codex · gpt-5', note: 'A restart starts it the same way' })
+  expect(same.agent.pending).toBeUndefined()
+  // an own pick edited after its start: the next start takes it, never credited to the running agent
+  const edited = byId(taskApplies(project, { repo: '/r', launched, launchedAt: 100, ownAgent: { effort: 'low' }, pickAt: 200 }, t0))
+  expect(edited.agent).toMatchObject({ value: 'Claude Code · opus · high', from: 'unknown', pending: 'Next start: Codex · gpt-5 · low' })
+  const queued = byId(taskApplies(project, { repo: '/r', queued: { agent: 'claude' } }, t0))
+  expect(queued.agent).toMatchObject({ value: 'Claude Code', from: 'unknown', kept: true, when: 'queued', usual: 'Codex · gpt-5' })
+  expect(queued.agent.pending).toBeUndefined()
 })
 
-test('Merge keeps its chosen value beside what holds it now; Ask me after says when the open wait is yours', () => {
+test('the reviewer its brief kept runs every round; its own later pick waits for its next brief', () => {
+  const project = repoApplies(layers({ tasks: { review_rounds: 1 }, reviewer: { agent: 'codex' } }))
+  const r = byId(taskApplies(project, { repo: '/r', reviewerKept: { agent: 'claude', model: 'opus' }, reviewer: { agent: 'codex' } }, t0))
+  expect(r.reviewer).toMatchObject({ value: 'Claude Code · opus', from: 'unknown', kept: true, pending: 'Its own pick, from its next brief: Codex' })
+})
+
+test('Final check: off outside its own worktree or without reviewer records, the choice said beside it; an older stamp', () => {
+  const project = repoApplies(layers({ tasks: { review_rounds: 1, final_check: true } }))
+  const here = byId(taskApplies(project, { repo: '/r', mode: 'here' }, t0))
+  expect(here.final_check).toMatchObject({ value: 'Off', note: 'Set to On, but it needs a task in its own worktree' })
+  const off = byId(taskApplies(project, { repo: '/r', mode: 'worktree', records: false }, t0))
+  expect(off.final_check).toMatchObject({ value: 'Off', note: 'Set to On. It needs reviewer records, which are off for it' })
+  const old = byId(taskApplies(project, { repo: '/r', mode: 'worktree', finalKept: { on: false } }, t0))
+  expect(old.final_check).toMatchObject({ value: 'Off', from: 'unknown', kept: true })
+  const noRecords = byId(repoApplies(layers({ tasks: { final_check: true, review_records: false } })))
+  expect(noRecords.final_check).toMatchObject({ value: 'Off', from: 'project', covered: false })
+})
+
+test('what history doesn’t say stays not recorded: Who decides, checkout, a base a setting gave', () => {
+  const project = repoApplies(layers({ tasks: { review_rounds: 1, decides: 'assistant', base: 'dev' } }))
+  const old = byId(taskApplies(project, { repo: '/r', launched: { agent: 'claude' }, mode: 'worktree', base: 'dev', baseSet: true, baseBy: 'space' }, t0))
+  expect(old.decides).toMatchObject({ value: 'Me', from: 'unknown', kept: true })
+  expect(old.checkout).toMatchObject({ value: 'Its own worktree', from: 'unknown', kept: true })
+  expect(old.base).toMatchObject({ value: 'dev', from: 'unknown', kept: true, when: 'added' })
+  const kept = byId(taskApplies(project, { repo: '/r', decidesKept: { value: 'assistant', by: 'repo' } }, t0))
+  expect(kept.decides).toMatchObject({ value: 'Shepherdr', from: 'project', kept: true })
+  // a base no one set: the folder's branch when its worktree was made
+  const unpinned = byId(taskApplies(repoApplies(layers()), { repo: '/r', mode: 'worktree', base: 'main' }, t0))
+  expect(unpinned.base).toMatchObject({ value: 'main, the folder’s branch then', from: 'default', kept: true, when: 'worktree' })
+})
+
+test('Merge: its choice kept from ready beside what holds it; the chosen value beside proof; a cause not recorded', () => {
   const project = repoApplies(layers({ tasks: { merge: 'auto' } }))
-  const f: TaskSettingFacts = { repo: '/r', mode: 'worktree', holds: { proof: true } }
-  expect(byId(taskApplies(project, f, t0)).merge).toMatchObject({ value: 'Right away', from: 'project', hold: 'Waiting for proof' })
+  expect(byId(taskApplies(project, { repo: '/r', mode: 'worktree', holds: { proof: true } }, t0)).merge).toMatchObject({ value: 'Right away', from: 'project', hold: 'Waiting for proof' })
+  const ready = byId(taskApplies(project, { repo: '/r', mode: 'worktree', autoMerge: 'checks', mergeWait: 'In GitHub’s merge queue' }, t0))
+  expect(ready.merge).toMatchObject({ value: 'When all checks pass', from: 'unknown', kept: true, usual: 'Right away', hold: 'In GitHub’s merge queue' })
   expect(mergeHold({ repo: '/r', holds: { risk: true } }, t0)).toContain('risky')
   expect(mergeHold({ repo: '/r' }, { ...t0, checksWait: { line: 'Waiting for GitHub’s checks' } as any })).toBe('Waiting for GitHub’s checks')
+  // merging by itself with nothing recorded about why it still waits (an issue line GitHub doesn't show yet, say)
+  expect(mergeHold({ repo: '/r', mergeWait: 'Merges once its checks pass' }, t0)).toBe('Waiting to merge by itself; what it waits on isn’t recorded')
   expect(mergeHold({ repo: '/r', holds: { proof: true } }, { status: 'done' })).toBeUndefined()
-  const at = new Date(2026, 10, 30, 9, 5).getTime()
-  const w = byId(taskApplies(project, { repo: '/r' }, { ...t0, wait: { deadline: at, statement: false } as any }, at - 60_000))
-  expect(w.ask_after.hold).toBe('This wait is yours at 9:05')
+})
+
+test('Ask me after: an open wait keeps its own time; handed up, answered, or asking nothing', () => {
+  const project = repoApplies(layers({ tasks: { ask_after: 15 } }))
+  const first = new Date(2026, 10, 30, 9, 0).getTime(), deadline = first + 5 * 60_000
+  const wait = { id: 'w', gen: 1, kind: 'reply' as const, first, deadline }
+  const open = byId(taskApplies(project, { repo: '/r' }, { ...t0, wait }, first + 60_000)).ask_after
+  expect(open).toMatchObject({ value: '5 minutes', from: 'unknown', kept: true, usual: '15 minutes' })
+  expect(open.hold).toBe(`This wait is yours at ${new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' }).format(deadline)}`)
+  const up = { at: first, what: 'x', lead: 'w' } as any
+  expect(byId(taskApplies(project, { repo: '/r' }, { ...t0, wait: { ...wait, up } }, first)).ask_after.hold).toBe('Shepherdr handed it to you')
+  const settled = byId(taskApplies(project, { repo: '/r' }, { ...t0, wait: { ...wait, up: { ...up, settled: first } } }, deadline + 1)).ask_after
+  expect([settled.hold, settled.note]).toEqual([undefined, 'Answered, so its time no longer counts'])
+  expect(byId(taskApplies(project, { repo: '/r' }, { ...t0, wait: { ...wait, statement: true } }, deadline + 1)).ask_after.hold).toBeUndefined()
 })
 
 test('#602 seam: the built-in timings are herdr-task’s own', () => {
@@ -64,21 +111,36 @@ test('#602 seam: the built-in timings are herdr-task’s own', () => {
   expect(cw).toContain(`SLOW_OVER = ${SLOW_OVER_MIN} * MIN`)
   expect(cw).toContain(`SLOW_NONE = ${SLOW_NONE_MIN} * MIN`)
   expect(read('mods/tasks/bin/herdr_task/settings.py')).toMatch(/"review_rounds": 0, "must_fix": "major"/)
-  expect(BUILT_IN.map((b) => b.label)).toEqual(['Ask me after', 'Slow checks', 'Review rounds', 'Proof', 'Risky changes', 'Nothing to merge'])
+  expect(read('mods/tasks/bin/herdr_task/waits.py')).toContain('return (bool(t.get("nothing_to_merge")) and t.get("mode") == "worktree" and not t.get("left_files")')
+  expect(BUILT_IN.map((b) => b.label)).toEqual(['Ask me after', 'Slow checks', 'Review rounds', 'Proof', 'Risky changes', 'Nothing to merge', 'Unconfirmed sends'])
+  expect(BUILT_IN.find((b) => b.label === 'Unconfirmed sends')?.issue).toBe(598)
 })
 
-test('#602 seam: the facts herdr-task keeps, and the two places the sheet opens from', () => {
+test('#602 seam: the facts herdr-task keeps and the rules it starts by, and the two places the sheet opens from', () => {
   const py = read('mods/tasks/bin/herdr_task/settings.py')
   expect(py).toContain('t["brief_review"] = {"on": bool(rev["value"]), "by": rev["by"]}')
   expect(py).toContain('rounds_by=rounds["by"]')
+  expect(py).toContain('if pick.get("argv") and not any(task.get(k) for k in ("model", "effort", "speed", "perm")):')
+  expect(read('mods/tasks/bin/herdr_task/brief_rounds.py')).toContain('t.setdefault("set", {})["review_rounds"] = t["brief_rounds"] = n')
   expect(read('mods/tasks/bin/herdr_task/who_decides.py')).toContain('t["brief_decides"] = {"value": v')
   expect(read('mods/tasks/bin/herdr_task/proof_hold.py')).toContain('t["proof_held"] = True')
   expect(read('mods/tasks/bin/herdr_task/review_risk.py')).toContain('t["risk_held"] = {')
-  expect(read('mods/tasks/bin/herdr_task/review_records.py')).toContain('t["review_reviewer"] = {"agent": rv.get("agent")')
+  const rr = read('mods/tasks/bin/herdr_task/review_records.py')
+  expect(rr).toContain('t["review_reviewer"] = {"agent": rv.get("agent")')
+  expect(rr).toContain('rv = t.get("review_reviewer") or reviewer_row(s, t)')
+  expect(rr).toContain('if not (ENABLED and t.get("mode") == "worktree" and covered):')
+  expect(rr).toContain('kept = t.get("brief_final_check")')
+  const cmd = read('mods/tasks/bin/herdr_task/commands.py')
+  expect(cmd).toContain('keep = prev and prev.get("argv") and (t.get("pick_at") or 0) <= (prev.get("at") or 0)')
+  expect(cmd).toContain('t["base"], t["base_set"], t["base_by"] = own, True, "space"')
+  expect(read('mods/tasks/bin/herdr_task/tick.py')).toContain('argv = q.get("argv") or worker_argv(s, t, sp)')
+  expect(read('web/shared/attention.ts')).toContain('const timed = !!rec && !rec.up?.settled && !rec.statement')
+  expect(read('core/tasks.js')).toContain('export function readyWait(task, live = []) {')
   // the service's incremental read keeps a brief's review
   expect(read('core/tasklists.js')).toContain('export const CHANGES_DROP = ["agents_md", "pr_note"];')
   expect(read('web/src/settings.tsx')).toContain('{repo && <AppliesRowButton repo={repo} />}')
   expect(read('web/plugins/tasks/client.tsx')).toContain('...(th && t.settings ? [appliesMenuRow(t)] : []),')
   expect(read('service/model.ts')).toContain('settings: taskFacts(task) },')
   expect(read('service/next.ts')).toContain('applies: repoApplies(layersFor(f, r.machine, mine))')
+  expect(read('service/next.ts')).toContain('settings: { repo: repo602, ...(x.settings ?? {}), ...(rows602 ? { applies: rows602 } : {}) },')
 })

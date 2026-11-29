@@ -65,22 +65,33 @@ list of the values that shape its tasks (review, rounds, Must fix, Final check, 
 Ask me after, the task agent, checkout and base branch). Each row says:
 
 - **Where it comes from:** Everywhere, This project, This task, Default (Herdr's own, nothing set), This machine (an
-  older machine setting herdr-task still reads) or Unknown (the task's record doesn't say). A value set by hand keeps
-  its source even when it equals the default; an empty value (null) follows the level above; Off and 0 are values.
-- **When it reaches a task:** when it is added (checkout, base branch), from its brief when it starts (review, rounds,
-  Final check, reviewer, Who decides), at each review round (Must fix), when it says ready (Merge), from its brief and
-  again at ready (Proof), when a wait opens (Ask me after), or at its agent's next start (the task agent).
-- **On a task:** a value kept from its brief or from when it was added shows as kept, with "This project now: …" when
-  the project gives new tasks something else, so a task's own seven rounds sit beside the project's two. A changed
-  agent shows "Next start: …". Merge shows its chosen value with what holds it now: waiting for proof, a risky change,
-  GitHub's checks, a failed merge, or why a Ready task waits for you. Ask me after shows when the open wait becomes
-  yours.
+  older machine setting herdr-task still reads) or Not recorded (the task kept the value, and its record doesn't say
+  which level gave it). A value set by hand keeps its source even when it equals the default; an empty value (null)
+  follows the level above; Off and 0 are values. An older setting's start command shows as its CLI, model and effort
+  only.
+- **When it reaches a task:** when it is added (checkout, a base branch set here), from its brief when it starts
+  (review, rounds, Final check, reviewer, Who decides), at each review round (Must fix, rounds set by hand), when it
+  says ready (Merge), from its brief and again at ready (Proof), when a wait opens (Ask me after), at its agent's next
+  start (the task agent), or when its worktree is made (a base no one set: the folder's branch then).
+- **On a task:** what herdr-task will actually use. A value kept from its brief, its start, its queue entry, its wait or
+  its ready shows as kept, with "This project now: …" when the project gives new tasks something else, so a task's own
+  seven rounds sit beside the project's two (a cap its brief's words set says so). Final check says Off where it can't
+  run (not in its own worktree, or reviewer records off), with the choice beside it. The reviewer its brief kept runs
+  every round; its own later pick shows as waiting for its next brief. A restart starts its agent's last command
+  again, so "Next start: …" shows only when its pick was edited after that start. Merge shows the value it said ready
+  with, else its chosen one, with what holds it now: waiting for proof, a risky change, GitHub's checks, its approval
+  or queue, a failed merge, why a Ready task waits for you, or that the cause isn't recorded. Ask me after shows the
+  open wait's own time and when it becomes yours (at once when Shepherdr handed it to you; never by its time once
+  answered or when its agent asked nothing).
 
 Its "Built in" part lists what Shepherdr does with no setting: a wait is yours after 5 minutes unless Ask me after says
 otherwise; a GitHub check is slow at twice its usual time or 10 minutes past it, whichever is later, or after 30
 minutes with no usual time; review with no count is 3 rounds and Must fix is major and up; a merge that would happen
-on its own waits for missing proof and for a risky change. Values are changed where they live (the rows above, a
-task's own Edit); the list only reads them.
+on its own waits for missing proof and for a risky change; a task in its own worktree that changed nothing and left no
+new files closes by itself unless its merge waits for you; a web send the page can't confirm stays as Not yet
+confirmed with Remove, is never sent again by itself, and stays after a reload until you remove it or its chat is gone
+(dmalis/shepherdr#598). Values are changed where they live (the rows above, a task's own Edit); the list only reads
+them.
 
 ## A space's own settings
 

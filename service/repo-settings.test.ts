@@ -2,7 +2,9 @@ import { expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { configOf, reposOf, setConfig, spaceRepo } from "./next.ts";
+import { configOf, repoOwn, reposOf, setConfig, spaceRepo } from "./next.ts";
+import { spaceApplies } from "./applies.ts";
+import { REPO_SECTIONS } from "./settings.ts";
 import { relocateSettings } from "../core/host.js";
 
 // SHEP-335: the settings that shape a task are the repo's it works in, not the space's that started it. The app lists the
@@ -103,7 +105,22 @@ test("#602: a value set to the shipped default keeps its source; null inherits; 
     expect([shop.proof.value, shop.proof.from, shop.review.value, shop.review.from]).toEqual(["Off", "project", "Off", "project"]);
     // nothing set: Herdr's default, said so, with when each reaches a task
     expect([blog.decides.from, blog.ask_after.value, blog.ask_after.from, blog.ask_after.when]).toEqual(["default", "5 minutes", "default", "wait"]);
-    expect([blog.merge.when, blog.base.when, blog.agent.when]).toEqual(["ready", "added", "launch"]);
+    // a base no one set is the folder's branch when a task's worktree is made, not when it is added
+    expect([blog.merge.when, blog.base.when, blog.agent.when]).toEqual(["ready", "worktree", "launch"]);
+  });
+});
+
+test("#602: an older setting's start command shows as its CLI, model and effort only, never in the config", () => {
+  withFile({ everywhere: { worker: { argv: ["/opt/bin/codex", "-m", "gpt-5", "--secret-flag=tok123", "-c", "model_reasoning_effort=high"] } },
+    repos: { "/home/u/dev/shop": { tasks: { final_check: true, review_records: false } } } }, () => {
+    const c = cfg();
+    const shop = rowsOf(c, "/home/u/dev/shop");
+    expect([shop.agent.value, shop.agent.from, shop.agent.note]).toEqual(["Codex · gpt-5 · high", "everywhere", "From an older setting’s start command"]);
+    expect(shop.agent.pick).toEqual({ agent: "codex", model: "gpt-5", effort: "high" });
+    expect(JSON.stringify(c)).not.toContain("tok123");
+    expect(JSON.stringify(c)).not.toContain("/opt/bin");
+    // Final check set to On where reviewer records are off: it never runs, said beside the choice
+    expect([shop.final_check.value, shop.final_check.from, shop.final_check.note]).toEqual(["Off", "project", "Set to On. It needs reviewer records, which are off here"]);
   });
 });
 
@@ -120,4 +137,15 @@ test("#602: another machine's repo by its own key, its older machine layer, and 
     expect([api.agent.value, api.agent.from, api.agent.note]).toEqual(["Claude Code · opus · high", "project", "Agent and model from Everywhere"]);
     expect([api.must_fix.value, api.must_fix.from]).toEqual(["Everything", "everywhere"]);
   });
+});
+
+test("#602: an older file's two spaces on one folder: a task gets its own space's rows, as herdr-task's repo_own", () => {
+  const f = { spaces: { spa: { folder: "/r/old", tasks: { merge: "auto" } }, spb: { folder: "/r/old", tasks: { merge: "ask" } } } };
+  const first = repoOwn(f, { key: "/r/old", spaces: ["spa", "spb"] });
+  expect(first).toEqual({ tasks: { merge: "auto" } });
+  const merge = (rows: any) => rows?.find((r: any) => r.id === "merge");
+  expect(merge(spaceApplies(f, "/r/old", "/r/old", null, "spb", first, REPO_SECTIONS))).toMatchObject({ value: "When I mark it as done", from: "project" });
+  // the folder's own rows already are the first space's; a "repos" entry wins over every space
+  expect(spaceApplies(f, "/r/old", "/r/old", null, "spa", first, REPO_SECTIONS)).toBeUndefined();
+  expect(spaceApplies({ ...f, repos: { "/r/old": {} } }, "/r/old", "/r/old", null, "spb", first, REPO_SECTIONS)).toBeUndefined();
 });
