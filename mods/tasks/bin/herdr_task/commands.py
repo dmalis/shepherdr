@@ -1992,9 +1992,12 @@ def cmd_edit(args):
         set_branch(s, t, getattr(args, "branch", None))
         take_pr(s, t, getattr(args, "pr", None))
         s.dirty = True
-        told = answer_first.settings_note(s, t, review_was)
+        told, tell = answer_first.settings_note(s, t, review_was)
         tabs = task_tabs(s, t) if t["title"] != old else []
         v = view(s, t)
+    if tell:  # once its new settings are saved: through held_pass's guards, now if its agent rests
+        from .news import held_pass
+        held_pass({}, only={tell})
     left = name_tabs([(tab, tab_title(s, t)) for tab in tabs])
     if at:
         ensure_scheduler_quietly()

@@ -8,7 +8,8 @@
     "mods/tasks/bin/herdr_task/news.py",
     "mods/tasks/bin/herdr_task/cli.py",
     "mods/tasks/bin/herdr_task/review_decide.py",
-    "fork/specs/review-risk-final-check.md"
+    "fork/specs/review-risk-final-check.md",
+    "docs/agents-and-terms.md"
   ],
   "tests": [
     "test/test_answer_first.py",

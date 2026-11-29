@@ -959,6 +959,8 @@ def held_pass(report, only=None):
                 # blocked: on a question card (#1213), and hc send would answer its dialog. Stalls 2d: so is a question
                 # or permission its chat hook holds while its status misses it (asking(), #995)
                 continue
+            if any(is_answer(x) and held_back(x) for x in items):
+                continue  # dmalis/shepherdr#580: an answer that waits for the person's go holds all that follows it
             for how in ("news", "send"):
                 # Stalls 2d: an answer for a task the person stopped waits until they carry it on (asks.held_back)
                 batch = [x for x in items if x.get("how", "send") == how and not held_back(x) and not waiting(x, tasks)]

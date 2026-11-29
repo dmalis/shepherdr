@@ -187,19 +187,90 @@ class AnAnswerReachesTheWorkerFirst(unittest.TestCase):
         self.assertTrue(notice.startswith("Your Assistant added one review round"), notice)
 
     def test_an_inferred_wait_that_closes_lets_it_go(self):
-        """No answer: Herdr's next pass replaces the inferred wait (review_out is gone), and the notice goes alone."""
+        """No answer: once the wait closes (its worker moved on), the notice goes alone."""
         self.inferred_wait()
         self.review_more()
         self.turn_ends()
         self.assertEqual(self.w.got, [])
         with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
-            s.find(self.ref)["wait"]["outcome"] = {"how": "moved-on", "at": 2}
+            t = s.find(self.ref)
+            t["wait"]["outcome"] = t["ask"]["outcome"] = {"how": "moved-on", "at": 2}
             s.dirty = True
         self.turn_ends()
         [message] = self.w.got
         self.assertTrue(message.startswith("Your Assistant added one review round"), message)
 
+    def test_herdrs_next_pass_keeps_an_inferred_wait_answerable(self):
+        """Final check's finding: review-more clears review_out, and Herdr's wait tracker read the quiet worker as a new
+        wait, so the id review-more named was refused. It is now a typed ask by Herdr under that id: the tracker keeps
+        it, and the answer to it brings the notice."""
+        from herdr_task import wait_record
+        wid = self.inferred_wait()
+        self.review_more()
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            t = s.find(self.ref)
+            self.assertNotIn("review_out", t)
+            wait_record.track(t, {"status": "needs", "needs": "reply", "why": "Waiting on the Assistant."}, [])
+            self.assertEqual(wait_record.open_wait(t)["id"], wid)
+            s.dirty = True
+        self.turn_ends()
+        self.assertEqual(self.w.got, [])
+        self.assertIn("answered; sent to its agent", self.answer("Fix the draft loss only.", wait=wid))
+        [message] = self.w.got
+        self.assertTrue(message.startswith(f'<herdr-answer task="{self.ref}" wait="{wid}">Fix the draft loss only.'))
+        self.assertIn("Your Assistant added one review round", message)
+
     # ---- one unit, whatever happens between -------------------------------------------------------------------------
+
+    def test_a_settings_notice_behind_a_held_answer_waits_out_the_persons_stop(self):
+        """Final check's finding: answer held (the worker works), then edit --set, then the person's Stop: the settings
+        notice joins the answer's own entry, so nothing goes until they carry it on; then one message, answer first."""
+        self.edit(review_records=True, mode="worktree", set={"final_check": "on"})
+        self.w.state = "working"
+        self.answer("Fix 1 and 2.")
+        out = self.run_cmd(self.commands.cmd_edit, id=self.ref, set=["final_check=off", "review.rounds=2"])
+        self.assertEqual(out["worker_told"], "Its worker is told right after your answer.")
+        [entry] = self.held()
+        self.edit(stopped_by="you")
+        self.news.hold("t1", "A GitHub news line.", "news")
+        self.turn_ends()
+        self.assertEqual(self.w.got, [], "nothing goes while the answer waits for the person's go")
+        self.edit(stopped_by=None)
+        self.turn_ends()
+        answer, notice, github = self.w.got[0].split("\n\n")
+        self.assertTrue(answer.startswith("<herdr-answer"))
+        self.assertIn("Final check is now off", notice)
+        self.assertEqual(github, "A GitHub news line.")
+
+    def test_a_settings_notice_never_goes_onto_a_question(self):
+        """Final check's finding: the settings notice goes through held_pass's guards (a question or permission card
+        its chat hook holds), never typed at once."""
+        self.edit(review_records=True, mode="worktree")
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            t = s.find(self.ref)
+            t["wait"]["outcome"] = t["ask"]["outcome"] = {"how": "moved-on", "at": 2}
+            s.dirty = True
+        with mock.patch.object(self.news, "asking", lambda k: True):
+            out = self.run_cmd(self.commands.cmd_edit, id=self.ref, set=["final_check=on"])
+        self.assertEqual(out["worker_told"], "Its worker is told once it rests.")
+        self.assertEqual(self.w.got, [])
+        self.turn_ends()
+        [message] = self.w.got
+        self.assertIn("Final check is now on", message)
+
+    def test_a_crashed_worker_s_answer_keeps_the_settings_notice(self):
+        """Final check's finding: no worker runs (a crash) and its typed wait is still answerable: the settings notice,
+        held behind the wait at its last agent's address, comes inside the answer kept for its next agent."""
+        from herdr_task.news import take_kept
+        self.edit(review_records=True, mode="worktree", set={"final_check": "on"}, stopped_by="crash")
+        with mock.patch.object(self.commands, "workers", lambda s, t: []), \
+                mock.patch.object(self.asks, "worker_of", lambda s, t: None):
+            out = self.run_cmd(self.commands.cmd_edit, id=self.ref, set=["final_check=off"])
+            self.assertIn(f"once you answer its wait {WAIT}", out["worker_told"])
+            self.assertIn("kept for its next one", self.answer("Fix 1 and 2."))
+        text = take_kept(self.key())
+        self.assertLess(text.index("<herdr-answer"), text.index("Final check is now off"))
+        self.assertEqual(self.held(), [])
 
     def test_the_answer_and_its_notices_are_one_held_entry(self):
         """Review finding: never two entries a pass could split. review-more's notice, held behind the wait, goes inside
@@ -293,7 +364,7 @@ class AnAnswerReachesTheWorkerFirst(unittest.TestCase):
         out = self.run_cmd(self.commands.cmd_edit, id=self.ref, set=["proof=off"])
         self.assertNotIn("worker_told", out)
         out = self.run_cmd(self.commands.cmd_edit, id=self.ref, set=["final_check=on"])
-        self.assertEqual(out["worker_told"], "Its worker is told.")
+        self.assertEqual(out["worker_told"], "Its worker is told once it rests.")
         [message] = self.w.got
         self.assertTrue(message.startswith('Your Assistant changed "Sticker book"\'s review settings: Final check is now on'),
                         message)

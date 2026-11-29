@@ -10,9 +10,12 @@ worker acted on half the decision. So:
   review rounds (`settings_note`), is held behind it (`hold_behind`, the entry's `after`). `answer` takes them into its
   own held entry, right after its words (`gather`): one message, one turn, wherever they were held. Once the wait is
   settled or closes without an answer they go on their own (`waiting`), to the task's worker now (`rehome`); a task the
-  person stopped keeps them until they carry it on, as its answers.
+  person stopped keeps them until they carry it on, as its answers. An inferred wait they wait behind becomes a typed
+  ask by Herdr under its own id (`answerable`), so Herdr's next pass keeps it answerable.
 - An answer held for a worker goes before anything else held for it (`first`); nothing else goes while it can't
-  (news.held_pass), and a message for that worker meanwhile is held behind it (`answer_held`, news.send_or_hold).
+  (news.held_pass), and a message for that worker meanwhile is held behind it (`answer_held`, news.send_or_hold); a
+  notice behind it joins its own entry (`hold_behind`).
+- A settings notice is only ever held news: held_pass's guards (its turn, a question card, the person typing) apply.
 - A worker's restart never takes what still waits on an open wait (news.take_kept): it comes with the answer.
 - `answer --wait <id> --review-more` (or `--final-check on|off`) does both in one command (asks.cmd_answer, `decide`).
 
@@ -59,9 +62,27 @@ def hold_behind(s, t, address, text):
         return None
     from .news import held_messages
     with held_messages() as held:
-        held.setdefault(address, []).append({"text": text, "how": "news", "at": now(), "task": s.key(t),
-                                             **({"after": wid} if wid else {})})
-    return wid or "answer"
+        if wid:
+            answerable(t)
+            held.setdefault(address, []).append({"text": text, "how": "news", "at": now(), "task": s.key(t),
+                                                 "after": wid})
+            return wid
+        # behind an answer still held for it: inside that answer's own entry, so it goes, or waits, with it
+        x = next(x for x in held[address] if is_answer(x))
+        x["text"] += "\n\n" + text
+    return "answer"
+
+
+def answerable(t):
+    """An inferred reply wait (Out of review rounds) something now waits behind becomes a typed ask by Herdr under its
+    own id, as review_decide.wait's is: Herdr's next pass would replace it once review-more clears review_out, and the
+    answer to its id would be refused."""
+    w = wait_record.open_wait(t)
+    if not w or w.get("typed") or wait_record.open_ask(t):
+        return
+    t["ask"] = {"id": w["id"], "q": w.get("why") or "Out of review rounds", "at": now(), "by": "herdr",
+                "first": w.get("first"), "deadline": w.get("deadline")}
+    w.update(typed=True, mark=f"ask:{w['id']}")
 
 
 def gather(held, key, wait):
@@ -150,9 +171,10 @@ def review_settings(s, t, sets):
 
 def settings_note(s, t, before):
     """After edit's --set pairs: tells the task's worker its Final check or review rounds changed (held behind its open
-    wait, so its answer comes first). -> words for edit's own line, "" when nothing changed or none runs."""
+    wait, so its answer comes first). -> (words for edit's own line, "" when nothing changed; the worker's address for
+    edit's held pass once the list is saved, or None)."""
     if before is None:
-        return ""
+        return "", None
     from .commands import review_limits, workers
     from .review_records import final_check
     fc, rounds = final_check(s, t)[0], review_limits(s, t)[1]
@@ -164,20 +186,21 @@ def settings_note(s, t, before):
                                              "again)"))
     if rounds != before[1]:
         said.append(f"it may now use {rounds} review rounds (was {before[1]})")
-    live = workers(s, t)
-    if not said or not live:
-        return ""
+    if not said:
+        return "", None
     note = f"Your Assistant changed {s.name(t)}'s review settings: " + "; ".join(said) + "."
-    address = live[-1]["address"]
+    # its worker now, else its last one (a crash: the answer takes it from there), else the task itself
+    live = workers(s, t)
+    address = (live[-1]["address"] if live else ((t.get("agents") or [{}])[-1] or {}).get("address")) or f"task:{s.key(t)}"
     behind = hold_behind(s, t, address, note)
     if behind:
         return (f" Its worker is told once you answer its wait {behind}." if behind != "answer"
-                else " Its worker is told right after your answer.")
-    from .news import NO_AGENT, hold, send_or_hold
-    r = send_or_hold(address, note)
-    if r == NO_AGENT:
-        hold(address, note, "send", task=s.key(t))
-    return f" Its worker {'is told' if r else 'could not be told'}."
+                else " Its worker is told right after your answer."), None
+    # never typed at once: held as news, so held_pass's guards hold it (its turn, a question or permission card, the
+    # person typing to it), and kept for the task's next agent when none runs
+    from .news import hold
+    hold(address, note, "news", task=s.key(t))
+    return (" Its worker is told once it rests." if live else " Its next agent is told."), address if live else None
 
 
 # ---- answer --review-more / --final-check -----------------------------------------------------------------------
