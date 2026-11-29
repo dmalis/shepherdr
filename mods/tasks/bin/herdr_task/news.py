@@ -870,11 +870,12 @@ def take_kept(key, addresses=(), taken=None, t=None):
     for its new agent's first message: one text, or None. taken: a list the taken entries are added to, as
     (address, entry), for put_back if that agent doesn't start (dmalis/shepherdr#535). t: the task as it starts again:
     a notice held behind its still open wait stays, to go with that wait's answer (dmalis/shepherdr#580)."""
-    from .answer_first import waits_on
+    from .answer_first import unsaved, waits_on
     out = []
     with held_messages() as held:
         for addr, items in list(held.items()):
-            mine = [x for x in items if (x.get("task") == key or addr in addresses) and not waits_on(x, t)]
+            mine = [x for x in items if (x.get("task") == key or addr in addresses) and not waits_on(x, t)
+                    and not (t and unsaved(x, t=t))]
             if not mine:
                 continue
             out += mine
@@ -931,14 +932,15 @@ def held_pass(report, only=None):
     if not os.path.exists(HELD):
         return
     from .asks import held_back
-    from .answer_first import first, is_answer, rehome, waiting
+    from .answer_first import first, is_answer, rehome, unsaved, waiting
     restart, tasks = [], {}
     with held_messages() as held:
         rehome(held, tasks)  # dmalis/shepherdr#580: what waits on a wait goes to the task's worker now
         for addr, items in list(held.items()):
             if only is not None and addr not in only:
                 continue
-            items[:] = [x for x in items if now() - (x.get("at") or 0) < held_keep_ms(x)]
+            items[:] = [x for x in items if now() - (x.get("at") or 0) < held_keep_ms(x)
+                        and unsaved(x, tasks) != "drop"]  # dmalis/shepherdr#580: an answer whose save never came
             k = hc_json("get", addr) if items else None
             f = front(k)
             if f == "gone":
@@ -959,8 +961,10 @@ def held_pass(report, only=None):
                 # blocked: on a question card (#1213), and hc send would answer its dialog. Stalls 2d: so is a question
                 # or permission its chat hook holds while its status misses it (asking(), #995)
                 continue
-            if any(is_answer(x) and held_back(x) for x in items):
-                continue  # dmalis/shepherdr#580: an answer that waits for the person's go holds all that follows it
+            if any(is_answer(x) and (held_back(x) or unsaved(x, tasks)) for x in items):
+                # dmalis/shepherdr#580: an answer that waits for the person's go, or for its decision's save, holds all
+                # that follows it
+                continue
             for how in ("news", "send"):
                 # Stalls 2d: an answer for a task the person stopped waits until they carry it on (asks.held_back)
                 batch = [x for x in items if x.get("how", "send") == how and not held_back(x) and not waiting(x, tasks)]

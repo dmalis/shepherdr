@@ -132,6 +132,28 @@ def waiting(x, tasks=None):
     return t.get("stopped_by") == "you" or bool(x.get("after")) and pending(t) == x["after"]
 
 
+def saved(t, wid):
+    """Whether task t's list holds the answer to its wait `wid` (its wait's answer, or its ask's outcome)."""
+    w, a = t.get("wait") or {}, t.get("ask") or {}
+    return (isinstance(w, dict) and w.get("id") == wid and bool(w.get("answer"))) or \
+        (isinstance(a, dict) and a.get("id") == wid and (a.get("outcome") or {}).get("how") in ("answered", "settled"))
+
+
+def unsaved(x, tasks=None, t=None):
+    """Held answer x (its `gate`: the wait it answers) whose decision its task list doesn't hold yet: `answer` holds it
+    before the save, so a crash after the save never loses it, and it goes only once that save is on disk. -> "wait"
+    (the save may still come, or a rerun of the same answer saves it), "drop" (that wait is over without it: the
+    answer never took), or None (saved, or not gated)."""
+    wid = x.get("gate")
+    if not wid:
+        return None
+    t = t or _cached(x.get("task"), tasks)
+    if not t or saved(t, wid):
+        return None
+    w, a = wait_record.open_wait(t), wait_record.open_ask(t)
+    return "wait" if (w and w["id"] == wid) or (a and a["id"] == wid) else "drop"
+
+
 def waits_on(x, t):
     """Held message x waits on task t's wait, still open: news.take_kept leaves it for that wait's answer."""
     return bool(t and x.get("after")) and pending(t) == x["after"]

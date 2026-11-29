@@ -249,8 +249,12 @@ def cmd_answer(args):
                         # dmalis/shepherdr#580: one held entry, so one message that goes or waits whole: the answer,
                         # then what waited for this wait (review-more's or edit's notice) and its own decision's notice
                         # (in this lock: held_messages is reentrant)
-                        hold(addr, "\n\n".join([line, *gather(held, key, args.wait), *([notice] if notice else [])]),
-                             "news", task=key)
+                        unit = "\n\n".join([line, *gather(held, key, args.wait), *([notice] if notice else [])])
+                        hold(addr, unit, "news", task=key)
+                        # it goes only once this decision is saved (answer_first.unsaved); a rerun saves it
+                        for x in held.get(addr) or []:
+                            if x.get("text") == unit:
+                                x["gate"] = args.wait
                 kept = not to
             s.dirty = True
             worker = None if crashed or line else worker_of(s, t)

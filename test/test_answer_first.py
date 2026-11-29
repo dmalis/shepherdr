@@ -286,6 +286,44 @@ class AnAnswerReachesTheWorkerFirst(unittest.TestCase):
         [message] = self.w.got
         self.assertIn("Final check is now on", message)
 
+    def crash_before_the_save(self, **kw):
+        """`answer` dies after it held its message and before the task list is saved."""
+        with mock.patch.object(self.store_mod.Store, "save", side_effect=RuntimeError("killed")):
+            with self.assertRaises(RuntimeError):
+                self.answer("Fix 1 and 2.", **kw)
+        self.assertNotIn("answer", self.task(self.ref)["wait"], "nothing saved")
+
+    def test_a_crash_between_queue_and_save_sends_nothing_and_a_rerun_sends_it_once(self):
+        """The Assistant's (3): the answer and its round go only once their decision is saved. A crash before the
+        save leaves them held, not sent; the same command again saves it and they go, once."""
+        self.crash_before_the_save(review_more=True)
+        self.assertEqual(len(self.held()), 1, "held: a crash after the save would never lose it")
+        self.turn_ends()
+        self.assertEqual(self.w.got, [], "never ahead of its saved decision")
+        self.assertIn("sent to its agent", self.answer("Fix 1 and 2.", review_more=True))
+        [message] = self.w.got
+        self.assertTrue(message.startswith("<herdr-answer"))
+        self.assertEqual(message.count("one review round added"), 1)
+        self.assertEqual(self.task(self.ref)["review_rounds_added"], 1)
+        self.assertEqual(self.held(), [])
+
+    def test_a_crashed_answer_whose_wait_closed_is_dropped(self):
+        """Never saved, and its wait is over (the worker moved on): that answer never took, so it never goes."""
+        self.crash_before_the_save()
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            t = s.find(self.ref)
+            t["wait"]["outcome"] = t["ask"]["outcome"] = {"how": "moved-on", "at": 2}
+            s.dirty = True
+        self.turn_ends()
+        self.assertEqual(self.w.got, [])
+        self.assertEqual(self.held(), [])
+
+    def test_a_crashed_answer_is_not_taken_by_a_restart(self):
+        from herdr_task.news import take_kept
+        self.crash_before_the_save()
+        self.assertIsNone(take_kept(self.key(), ["t1"], [], self.task(self.ref)))
+        self.assertEqual(len(self.held()), 1)
+
     def test_a_crashed_worker_s_answer_keeps_the_settings_notice(self):
         """Final check's finding: no worker runs (a crash) and its typed wait is still answerable: the settings notice,
         held behind the wait at its last agent's address, comes inside the answer kept for its next agent."""
