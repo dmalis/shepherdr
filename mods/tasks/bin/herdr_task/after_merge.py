@@ -274,26 +274,41 @@ def ready_words(s, t, got, number=None):
         if said:
             return said
     base = t.get("base") or "main"
-    tip = None
-    if gone and not got:
-        # its branch renamed in its worktree: only these words read that checkout (its record, follow-up and tidy-up
-        # read its branch, as before)
-        tip = _rev(gone[0], "HEAD")
-        got = left_after(s, t, tip=tip)
+    # its branch renamed in its worktree: only these words read that checkout (its record, follow-up and tidy-up read
+    # its branch, as before)
+    tip = _rev(gone[0], "HEAD") if gone else None
     whose = f"this checkout ({gone[1]}; its branch {t.get('branch')} is gone here)" if tip else "its branch"
     Whose = whose[0].upper() + whose[1:]
-    by_pr = ("push them to a new branch, open its pull request, and run ready again with --pr <its number>: it gives "
-             "the commands that hand it in as a task of its own.")
-    merge_edits = _merge_edits(s, t, tip)
+
+    def by_pr(n):
+        it = "it" if n == 1 else "them"
+        return (f"put {it} on a new branch, push it, open its pull request, and run ready again with --pr <its number>: "
+                "it gives the commands that hand it in as a task of its own.")
+
+    follow = (got or {}).get("follow_up")
+    if tip and not follow:
+        got = left_after(s, t, tip=tip)
+    edits = own_merges(s, t, tip)
+    also = ""
+    if edits:
+        one = len(edits) == 1
+        merges = (f"{'a merge commit' if one else 'merge commits'} after it with edits of {'its' if one else 'their'} "
+                  f"own that {base} doesn't have ({_subjects(edits)})")
+        hand = f"to hand {'it' if one else 'them'} in, {by_pr(len(edits))}"
+        also = f" {Whose} also has {merges}, which a follow-up leaves out (it cherry-picks ordinary commits): {hand}"
     if not got:
-        if merge_edits:
-            return (lead + f". {Whose} has merge commits after it whose edits {base} doesn't have (conflict resolutions, "
-                    f"say): they stay where they are. To hand them in, {by_pr}")
+        if edits:
+            return lead + f". {Whose} has {merges}: {hand}"
         return lead + f". Nothing on {whose} came after it. End your turn."
-    if got.get("follow_up"):
-        return lead + f". Its follow-up task {fit(got['follow_up'].get('title'), TITLE_MAX)} carries its later commits. End your turn."
-    also = (f" {Whose} also has merge commits after it whose own edits {base} doesn't have, which a follow-up leaves "
-            f"out (it cherry-picks ordinary commits): to hand those in as well, {by_pr}" if merge_edits else "")
+    if follow:
+        newer = _rows(s.loc["folder"], tip, follow.get("tip"), upstream(s, t)) if tip else []
+        said = lead + f". Its follow-up task {fit(follow.get('title'), TITLE_MAX)} carries its later commits"
+        if newer:
+            said += (f" up to {str(follow.get('tip') or '')[:9]}. {Whose} has {counted(len(newer))} since then that it doesn't carry "
+                     f"({_subjects(newer)}): to hand {'it' if len(newer) == 1 else 'them'} in, {by_pr(len(newer))}")
+        else:
+            said += "."
+        return said + (also or (" End your turn." if not newer else ""))
     if got["on_main"]:
         return lead + (f". Its {counted(got['n'])} since {'is' if got['n'] == 1 else 'are'} already on {base}: nothing "
                        "to carry." + (also or " End your turn."))
@@ -304,10 +319,38 @@ def ready_words(s, t, got, number=None):
                 f"({subjects}). A follow-up reads only its branch {t.get('branch')}, so either give this checkout that "
                 f"name back (`git -C {shlex.quote(gone[0])} branch -m {shlex.quote(t.get('branch'))}`), then start a "
                 f"follow-up task that carries {them} from {base}: {follow_up_command(s, t)}; or, for a pull request of "
-                f"its own, {by_pr}{also}")
+                f"its own, {by_pr(got['n'])}{also}")
     return (lead + f", never a second pull request. {Whose} has {counted(got['n'])} since that "
             f"{base} doesn't have ({subjects}). Start a follow-up task that carries {them} "
             f"from {base}: {follow_up_command(s, t)}. Its card offers the same to the person.{also}")
+
+
+def _subjects(rows):
+    return "; ".join(f"\"{r[1]}\"" for r in rows[:3]) + (" and more" if len(rows) > 3 else "")
+
+
+def _rows(folder, tip, *nots):
+    """Ordinary commits on tip and none of nots (those known here), oldest first: [(sha, subject)]."""
+    nots = [x for x in nots if x and _rev(folder, f"{x}^{{commit}}")]
+    ok, out, _ = git(folder, "log", "--reverse", "--no-merges", "--format=%H %s", tip, "--not", *nots)
+    return [tuple((ln.split(" ", 1) + [""])[:2]) for ln in out.splitlines() if ln.strip()] if ok else []
+
+
+def own_merges(s, t, tip=None):
+    """Merge commits after its merge with edits of their own (a conflict resolved, a change made in the merge) that its
+    base still lacks: [(sha, subject)] (dmalis/shepherdr#401: ready's words; a clean merge has none). tip: another
+    commit's instead of its branch's."""
+    from .pr_elsewhere import _own_edits
+    main, br = s.loc["folder"], t.get("branch")
+    tip = tip or (_rev(main, f"refs/heads/{br}") if br and t.get("mode") == "worktree" else None)
+    head = t.get("merged_head")
+    if not tip or not head or tip == head or not _in(main, head, tip):
+        return []
+    up = upstream(s, t)
+    ok, out, _ = git(main, "log", "--merges", "--reverse", "--format=%H %s", f"{head}..{tip}")
+    rows = [tuple((ln.split(" ", 1) + [""])[:2]) for ln in out.splitlines() if ln.strip()] if ok else []
+    rows = [r for r in rows if _own_edits(main, r[0])]
+    return rows if rows and not _merges_to_nothing(main, up, tip) else []
 
 
 def reply_note(s, t):

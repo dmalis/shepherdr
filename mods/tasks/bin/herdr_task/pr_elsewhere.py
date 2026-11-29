@@ -134,8 +134,11 @@ def base_there(main, base):
     remote = remote_of(main)
     if remote not in git(main, "remote")[1].split():
         return f"There is no branch {base} here."
-    if git(main, "show-ref", "--verify", "--quiet", f"refs/remotes/{remote}/{base}")[0] or \
-            git(main, "ls-remote", "--exit-code", "--heads", remote, base)[0]:
+    if git(main, "show-ref", "--verify", "--quiet", f"refs/remotes/{remote}/{base}")[0]:
+        return None
+    # ls-remote matches a pattern's tail (team/<base> too): only refs/heads/<base> itself counts, as fetch finds it
+    ok, out, _ = git(main, "ls-remote", "--heads", remote, f"refs/heads/{base}")
+    if ok and any(ln.split("\t")[-1] == f"refs/heads/{base}" for ln in out.splitlines()):
         return None
     return f"There is no branch {base} here or on {remote}."
 

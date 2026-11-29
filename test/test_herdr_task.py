@@ -3943,9 +3943,9 @@ class WorkOnARenamedBranch(unittest.TestCase):
         self.git(self.wt, "branch", "-m", self.branch, "login-part-2")
         words = self.said()
         self.assertNotIn("Nothing on", words)
-        self.assertIn(f"This checkout (login-part-2; its branch {self.branch} is gone here) has merge commits after it "
-                      "whose edits main doesn't have", words)
-        self.assertIn("run ready again with --pr <its number>", words)
+        self.assertIn(f"This checkout (login-part-2; its branch {self.branch} is gone here) has a merge commit after it "
+                      "with edits of its own that main doesn't have (\"Merge main\"): to hand it in, put it on a new "
+                      "branch, push it, open its pull request, and run ready again with --pr <its number>", words)
 
     def merge_with_an_edit(self, cwd=None):
         """A merge of main with an edit of its own (a conflict resolved by hand, say): its sha."""
@@ -3996,15 +3996,52 @@ class WorkOnARenamedBranch(unittest.TestCase):
             self.merge_with_an_edit()
         self.done_after(both)
         words = self.said()
+        also = ("Its branch also has a merge commit after it with edits of its own that main doesn't have (\"Merge "
+                "main\"), which a follow-up leaves out (it cherry-picks ordinary commits): to hand it in, put it on a new "
+                "branch")
         self.assertIn("Its branch has 1 change since that main doesn't have", words)
-        self.assertIn("Its branch also has merge commits after it whose own edits main doesn't have, which a follow-up "
-                      "leaves out", words)
+        self.assertIn(also, words)
+        # final check: once a follow-up carries the ordinary commit, the merge's own edits are still said
+        self.ok("follow-up", self.key)
+        words = self.said()
+        self.assertIn("Its follow-up task Retry keeps the login carries its later commits.", words)
+        self.assertIn(also, words)
+        self.assertNotIn("End your turn", words)
+
+    def test_a_clean_merge_is_never_said_to_have_edits(self):
+        """Final check: a merge of main with nothing of its own beside a later commit: the follow-up is offered, and no
+        merge edits are said."""
+        def both():
+            self.more_work()
+            self.git(self.wt, "fetch", "-q", "origin", "main")
+            self.git(self.wt, "merge", "-q", "--no-ff", "-m", "Clean merge", "FETCH_HEAD")
+        self.done_after(both)
+        words = self.said()
+        self.assertIn("Its branch has 1 change since that main doesn't have", words)
+        self.assertNotIn("merge commit", words)
+
+    def test_commits_after_a_follow_up_on_a_renamed_checkout_are_said(self):
+        """Final check: a follow-up carries the commits up to its tip; the checkout renamed and committed more after:
+        those are named with how to hand them in, never "end your turn"."""
+        self.done_after(self.more_work)
+        self.ok("follow-up", self.key)
+        carried = self.task()["after_merge"]["follow_up"]["tip"]
+        self.git(self.wt, "branch", "-m", self.branch, "login-part-2")
+        self.assertIn("carries its later commits. End your turn.", self.said())
+        self.commit("save.txt", "save it\n", "Save another login fix")
+        words = self.said()
+        self.assertIn(f"Its follow-up task Retry keeps the login carries its later commits up to {carried[:9]}. This "
+                      f"checkout (login-part-2; its branch {self.branch} is gone here) has 1 change since then that it doesn't carry "
+                      "(\"Save another login fix\"): to hand it in, put it on a new branch", words)
+        self.assertNotIn("End your turn", words)
 
     def test_a_base_setting_with_no_branch_gives_no_add(self):
         """Review round 2: this repo's Base branch setting names a branch that's gone: add --pr would refuse, so ready
         says so and prints no add; nothing is fetched or made."""
         self.renamed_with_a_second_pr()
         self.th.write_settings({"tasks": {"base": "release-removed"}})
+        # final check: a branch whose name only ends in it (ls-remote's tail match) is not it
+        self.git(self.repo, "--git-dir", self.th.gh_remote, "branch", "team/release-removed", "main")
         before = self.refs()
         words = self.said("--pr", "2")
         self.assertIn("This repo's base branch is release-removed (Shepherdr settings > Tasks > Base branch), but: There "
