@@ -268,7 +268,7 @@ class Flow(harness.Throwaway):
         r = subprocess.run(["git", "--git-dir", self.remote, "log", "--format=%s", "refs/heads/main"], capture_output=True, text=True)
         return r.stdout.split("\n")[:-1] if r.returncode == 0 else []
 
-    def start_service(self):
+    def start_service(self, tries=5):
         self.log = open(os.path.join(self.root, "service.log"), "w")
         self.service = subprocess.Popen(["bun", "service/main.ts"], cwd=self.tree, env=self.env(), stdout=self.log,
                                         stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
@@ -276,6 +276,12 @@ class Flow(harness.Throwaway):
         until = time.time() + 30
         while time.time() < until:
             if self.service.poll() is not None:
+                # its port was free when picked (harness.free_port) and taken before the service bound it: every run
+                # picks one at once, and a busy machine has other listeners. Again on a new one (feedback a807692cb2)
+                if "EADDRINUSE" in self.service_log() and tries > 1:
+                    self.log.close()
+                    self.port = harness.free_port()
+                    return self.start_service(tries - 1)
                 raise AssertionError(f"{self.name}'s service ended: {self.service_log()}")
             if os.path.exists(token) and self.look(quiet=True):
                 return
