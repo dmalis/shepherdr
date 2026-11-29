@@ -128,7 +128,15 @@ class Where:
 
     @property
     def migrated(self):
+        """The move really happened here (LAYOUT says so, no rollback): what heal, cleanup and migrate go by."""
         return self.layout() >= LAYOUT and not self.rolled_back()
+
+    @property
+    def on_new(self):
+        """The paths in use are the new ones: once migrated, or whenever SHEPHERDR_HOME names a root of its own, LAYOUT
+        or not (#530: a throwaway root never falls back to the person's ~/.herdr, artifacts included). A rollback
+        still sends everything back to ~/.herdr (an older Shepherdr knows no other place)."""
+        return (self.migrated or bool(_abs(self.env.get("SHEPHERDR_HOME")))) and not self.rolled_back()
 
     def new(self, kind):
         _, base, rel, _, _ = KINDS[kind]
@@ -138,15 +146,15 @@ class Where:
         return os.path.join(self.home, KINDS[kind][0])
 
     def path(self, kind):
-        """Where `kind` is now: the new path once migrated, else the old one."""
-        return self.new(kind) if self.migrated else self.old(kind)
+        """Where `kind` is now: the new path once on it (on_new), else the old one."""
+        return self.new(kind) if self.on_new else self.old(kind)
 
     def worktrees(self, setting=None):
         """Where new task worktrees go: the setting's folder (Settings > Tasks > Worktree folder), else
-        the data folder's worktrees/ once migrated, else the old ~/.herdr/worktrees."""
+        the data folder's worktrees/ once on the new paths, else the old ~/.herdr/worktrees."""
         if setting:
             return os.path.expanduser(setting)
-        return os.path.join(self.roots["data"], "worktrees") if self.migrated else os.path.join(self.home, LEGACY_WORKTREES)
+        return os.path.join(self.roots["data"], "worktrees") if self.on_new else os.path.join(self.home, LEGACY_WORKTREES)
 
     def worktree_roots(self, setting=None):
         """Every root task worktrees may be in (the old one drains as its tasks finish)."""
@@ -171,7 +179,9 @@ def _sh():
     lines = ['if [ -n "${SHEPHERDR_HOME:-}" ]; then SHEP_CONFIG="$SHEPHERDR_HOME/config"; SHEP_DATA="$SHEPHERDR_HOME/data"; '
              'SHEP_STATE="$SHEPHERDR_HOME/state"; else SHEP_CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/shepherdr"; '
              'SHEP_DATA="${XDG_DATA_HOME:-$HOME/.local/share}/shepherdr"; SHEP_STATE="${XDG_STATE_HOME:-$HOME/.local/state}/shepherdr"; fi',
-             f'if [ "$(cat "$SHEP_DATA/LAYOUT" 2>/dev/null | cut -c1)" = "{LAYOUT}" ] && [ ! -e "$HOME/{LEGACY}/{ROLLBACK}" ]; then',
+             # SHEPHERDR_HOME: its own root's paths, LAYOUT or not (Where.on_new)
+             f'if {{ [ -n "${{SHEPHERDR_HOME:-}}" ] || [ "$(cat "$SHEP_DATA/LAYOUT" 2>/dev/null | cut -c1)" = "{LAYOUT}" ]; }} '
+             f'&& [ ! -e "$HOME/{LEGACY}/{ROLLBACK}" ]; then',
              " ".join(f'{var(k)}="$SHEP_{b.upper()}/{rel}";' for k, (_, b, rel, _, _) in KINDS.items()),
              "else", " ".join(f'{var(k)}="$HOME/{old}";' for k, (old, _, _, _, _) in KINDS.items()), "fi",
              # a throwaway's own settings file (HERDR_TASK_SETTINGS), never the real one its HOME names (core/paths.js)
@@ -197,10 +207,10 @@ def SHEP(rel, _t={table!r}):
         "state": os.path.join(a("XDG_STATE_HOME") or os.path.join(H, ".local", "state"), "shepherdr")}}
     try:
         with open(os.path.join(R["data"], "LAYOUT")) as f:
-            on = int((f.read().split() or ["0"])[0]) >= {LAYOUT} and not os.path.lexists(os.path.join(H, "{LEGACY}", "{ROLLBACK}"))
+            n = int((f.read().split() or ["0"])[0])
     except (OSError, ValueError):
-        on = False
-    if on:
+        n = 0
+    if (one or n >= {LAYOUT}) and not os.path.lexists(os.path.join(H, "{LEGACY}", "{ROLLBACK}")):
         for old, (base, new) in _t.items():
             if rel == old or rel.startswith(old + "/"):
                 return os.path.join(R[base], new + rel[len(old):])

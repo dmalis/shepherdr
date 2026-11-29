@@ -77,8 +77,10 @@ export function pathsFrom(home, r, migrated = false) {
   return out;
 }
 
-/** Whether a LAYOUT file's text (and no rollback mark) means the new layout. */
-export const isMigrated = (layoutText, rolledBack = false) => !rolledBack && Number(String(layoutText ?? "").trim().split(/\s+/)[0]) >= LAYOUT;
+/** Whether the new layout's paths are in use: a LAYOUT file's text says so, or env's SHEPHERDR_HOME names a root of its
+ *  own (#530: never the person's ~/.herdr then), and no rollback mark. */
+export const isMigrated = (layoutText, rolledBack = false, env = {}) =>
+  !rolledBack && (!!abs(env.SHEPHERDR_HOME) || Number(String(layoutText ?? "").trim().split(/\s+/)[0]) >= LAYOUT);
 
 /** A task worktree's path (any machine, any root this or an older Shepherdr made them in): kept out of the lists of
  *  folders people work in. */
@@ -94,7 +96,8 @@ export const SH = [
   'if [ -n "${SHEPHERDR_HOME:-}" ]; then SHEP_CONFIG="$SHEPHERDR_HOME/config"; SHEP_DATA="$SHEPHERDR_HOME/data"; '
     + 'SHEP_STATE="$SHEPHERDR_HOME/state"; else SHEP_CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/shepherdr"; '
     + 'SHEP_DATA="${XDG_DATA_HOME:-$HOME/.local/share}/shepherdr"; SHEP_STATE="${XDG_STATE_HOME:-$HOME/.local/state}/shepherdr"; fi',
-  `if [ "$(cat "$SHEP_DATA/LAYOUT" 2>/dev/null | cut -c1)" = "${LAYOUT}" ] && [ ! -e "$HOME/${LEGACY}/${ROLLBACK}" ]; then`,
+  `if { [ -n "\${SHEPHERDR_HOME:-}" ] || [ "$(cat "$SHEP_DATA/LAYOUT" 2>/dev/null | cut -c1)" = "${LAYOUT}" ]; } `
+    + `&& [ ! -e "$HOME/${LEGACY}/${ROLLBACK}" ]; then`,
   Object.entries(KINDS).map(([k, [, b, rel]]) => `${shVar(k)}="$SHEP_${b.toUpperCase()}/${rel}";`).join(" "),
   "else",
   Object.entries(KINDS).map(([k, [old]]) => `${shVar(k)}="$HOME/${old}";`).join(" "),
@@ -118,10 +121,10 @@ def SHEP(rel, _t=${pyTable}):
         "state": os.path.join(a("XDG_STATE_HOME") or os.path.join(H, ".local", "state"), "shepherdr")}
     try:
         with open(os.path.join(R["data"], "LAYOUT")) as f:
-            on = int((f.read().split() or ["0"])[0]) >= ${LAYOUT} and not os.path.lexists(os.path.join(H, "${LEGACY}", "${ROLLBACK}"))
+            n = int((f.read().split() or ["0"])[0])
     except (OSError, ValueError):
-        on = False
-    if on:
+        n = 0
+    if (one or n >= ${LAYOUT}) and not os.path.lexists(os.path.join(H, "${LEGACY}", "${ROLLBACK}")):
         for old, (base, new) in _t.items():
             if rel == old or rel.startswith(old + "/"):
                 return os.path.join(R[base], new + rel[len(old):])

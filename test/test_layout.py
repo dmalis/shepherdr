@@ -505,6 +505,78 @@ class CustomRoots(Home):
             self.assertEqual(inst.env_for(self.home), {})
 
 
+class OwnRoot(Home):
+    """#530: SHEPHERDR_HOME alone moves every folder, LAYOUT or not, in every copy of the rule (layout.py's Where, the
+    helpers' SHEP(), the shell's SH, core/paths.js, herdr-browser): a throwaway root never reaches the person's own
+    folders, so a throwaway service can't list or delete their artifacts. The person's data is on the old layout
+    (~/.herdr) in one case and moved in the other, and the root has no LAYOUT file in both."""
+
+    def setUp(self):
+        super().setUp()
+        realistic(self.home)
+        self.one = os.path.join(self.home, "throwaway-root")
+        self.env = {"SHEPHERDR_HOME": self.one}
+
+    def moved(self):
+        self.assertEqual(L.migrate(home=self.home, env={}, mac=False)["state"], "migrated")
+
+    def assert_own(self, paths):
+        # every reader answered: Where, SHEP() and the shell for each kind, plus browser and artifact (and JS's own)
+        self.assertGreaterEqual(len(paths), 3 * len(L.KINDS) + 3 + (len(L.KINDS) if BUN else 0), sorted(paths))
+        for name, p in paths.items():
+            self.assertTrue(p == self.one or p.startswith(self.one + "/"), f"{name} resolves outside the root: {p}")
+
+    def every_path(self):
+        w = self.w()
+        out = {k: w.path(k) for k in L.KINDS}
+        out["worktrees"] = w.worktrees()
+        ns = {"os": os}
+        exec(L.PY, ns)
+        with mock.patch.dict(os.environ, {"HOME": self.home, "SHEPHERDR_HOME": self.one}):
+            out.update({f"SHEP({old})": ns["SHEP"](old) for old, _b, _r, _t, _big in L.KINDS.values()})
+        sh = subprocess.run(["sh", "-c", L.SH + "set"], env={"HOME": self.home, "SHEPHERDR_HOME": self.one,
+                            "PATH": os.environ["PATH"]}, capture_output=True, text=True).stdout
+        for line in sh.splitlines():
+            k, _, v = line.partition("=")
+            if k.startswith("SHEP_"):
+                out[f"sh {k}"] = v.strip("'")
+        out["herdr-browser"] = json.loads(subprocess.run(
+            ["sh", os.path.join(ROOT, "bin", "herdr-browser"), "--task", "dev-shop#2", "--name"],
+            env={"HOME": self.home, "SHEPHERDR_HOME": self.one, "PATH": os.environ["PATH"]},
+            capture_output=True, text=True).stdout)["profile"]
+        art = subprocess.run([sys.executable, os.path.join(ROOT, "mods", "artifacts", "bin", "herdr-artifact"), "where"],
+                             env={"HOME": self.home, "SHEPHERDR_HOME": self.one, "PATH": os.environ["PATH"]},
+                             cwd=self.home, capture_output=True, text=True)
+        out["herdr-artifact"] = json.loads(art.stdout)["store"]
+        if BUN:
+            js = subprocess.run([BUN, "-e", "import * as P from './core/paths.js'; const env = {SHEPHERDR_HOME: process.argv[1]}; "
+                                 "const p = P.pathsFrom(process.argv[2], P.roots(process.argv[2], env), P.isMigrated('', false, env)); "
+                                 "delete p.roots; delete p.migrated; delete p.templates; console.log(JSON.stringify(p))",
+                                 self.one, self.home], cwd=ROOT, capture_output=True, text=True)
+            out.update({f"js {k}": v for k, v in json.loads(js.stdout).items()})
+        return out
+
+    def test_on_the_old_layout(self):
+        self.assert_own(self.every_path())
+
+    def test_on_the_new_layout(self):
+        self.moved()
+        self.assert_own(self.every_path())
+
+    def test_the_persons_data_is_never_moved_in(self):
+        """It reads its own paths, but it is no move: heal and cleanup leave the person's folders as they are."""
+        w = self.w()
+        self.assertFalse(w.migrated)
+        self.assertEqual(L.heal(w), [])
+        self.assertEqual(L.cleanup_legacy(home=self.home, env=self.env, mac=False), ["not on the new layout: nothing to clean up"])
+        self.assertTrue(os.path.isfile(os.path.join(self.home, ".herdr", "tasks", "dev-shop.json")))
+        self.assertFalse(os.path.exists(self.one))
+
+    def test_a_rollback_still_means_the_old_paths(self):
+        write(os.path.join(self.home, ".herdr", L.ROLLBACK), "")
+        self.assertEqual(self.w().path("artifacts"), os.path.join(self.home, ".herdr", "artifacts"))
+
+
 class Healing(Home):
     def setUp(self):
         super().setUp()

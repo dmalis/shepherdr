@@ -191,6 +191,22 @@ def pinned_socket(path=None):
     return None
 
 
+def core_socket():
+    """The socket hc reaches for this session, when it can be told without asking hc (any hc call starts a core that
+    isn't running): HC_SOCKET, the one the config pins, else <XDG_RUNTIME_DIR>/herdr-core/<HC_SESSION>.sock. None when
+    it can't be told here (no XDG_RUNTIME_DIR: macOS)."""
+    env = os.environ
+    if env.get("HC_SOCKET"):
+        return env["HC_SOCKET"]
+    pin = pinned_socket()
+    if pin:
+        return pin
+    run_dir = env.get("XDG_RUNTIME_DIR") or ""
+    if run_dir.startswith("/"):
+        return os.path.join(run_dir, "herdr-core", f"{env.get('HC_SESSION') or 'default'}.sock")
+    return None
+
+
 def session_socket(name):
     """Whether this socket is Shepherdr's own core's: named after its session, or the one socket the config pins (where
     hc with HC_SESSION=<SESSION> lands anyway)."""
@@ -411,8 +427,11 @@ def _rest_list(d):
     return d
 
 
-def _hc_raw(*args):
-    r = run(["hc", *args, "--json"])
+def _hc_raw(*args, hc="hc"):
+    try:
+        r = run([hc, *args, "--json"])
+    except FileNotFoundError:   # an hc named by its path that is gone (a test's fake one)
+        return None
     if r.returncode != 0:
         return None
     try:
@@ -421,10 +440,10 @@ def _hc_raw(*args):
         return None
 
 
-def hc_json(*args):
+def hc_json(*args, hc="hc"):
     """hc's answer as JSON, None when it fails. A terminal's status as it really is (at_rest): background work alone
-    is no turn."""
-    d = _hc_raw(*args)
+    is no turn. hc: the one to run (a path found once, for a long-lived watcher: _track)."""
+    d = _hc_raw(*args, hc=hc)
     if args[:1] == ("get",):
         return rest_record(d)
     if args[:1] == ("ls",):

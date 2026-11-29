@@ -226,7 +226,7 @@ class Service:
         if pin:
             raise RuntimeError(f"herdr-core's config ({config}) pins one socket for every session ({pin}): a throwaway "
                                "session would reach the core there, so no throwaway service here")
-        # a rolled-back layout sends every helper to ~/.herdr's folders whatever SHEPHERDR_HOME says (layout.py)
+        # SHEPHERDR_HOME alone moves every folder (layout.py Where.on_new), but a rollback sends them all back to ~/.herdr
         if os.path.lexists(os.path.join(self.home, ".herdr", ".layout-rollback")):
             raise RuntimeError("Shepherdr's layout is rolled back here (~/.herdr/.layout-rollback): its helpers would "
                                "use your own folders, so no throwaway service here")
@@ -238,10 +238,6 @@ class Service:
             os.makedirs(p)
         with open(self.settings, "w") as f:
             f.write("{}\n")
-        # until data/LAYOUT says 2, Shepherdr's helpers use the old ~/.herdr folders, SHEPHERDR_HOME or not (layout.py)
-        os.makedirs(os.path.join(self.shep, "data"))
-        with open(os.path.join(self.shep, "data", "LAYOUT"), "w") as f:
-            f.write("2\n")
         # its core's sockets: a short folder of its own (herdr-task's throwaway switch needs one: base.throwaway_problem)
         self.run_dir = short_dir("shep-svr-")
         self.state = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.join(self.home, ".local", "state"),

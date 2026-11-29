@@ -52,10 +52,10 @@ def SHEP(rel, _t={'.herdr/shepherdr.json': ('config', 'settings.json'), '.herdr/
         "state": os.path.join(a("XDG_STATE_HOME") or os.path.join(H, ".local", "state"), "shepherdr")}
     try:
         with open(os.path.join(R["data"], "LAYOUT")) as f:
-            on = int((f.read().split() or ["0"])[0]) >= 2 and not os.path.lexists(os.path.join(H, ".herdr", ".layout-rollback"))
+            n = int((f.read().split() or ["0"])[0])
     except (OSError, ValueError):
-        on = False
-    if on:
+        n = 0
+    if (one or n >= 2) and not os.path.lexists(os.path.join(H, ".herdr", ".layout-rollback")):
         for old, (base, new) in _t.items():
             if rel == old or rel.startswith(old + "/"):
                 return os.path.join(R[base], new + rel[len(old):])
