@@ -162,9 +162,9 @@ export function Seg<T extends string>({ values, value, onChange, label }: { valu
 }
 
 /** a switch */
-export function Tgl({ on, onChange, label, disabled }: { on: boolean; onChange: (on: boolean) => void; label: string; disabled?: boolean }) {
+export function Tgl({ on, onChange, label, disabled, describedBy }: { on: boolean; onChange: (on: boolean) => void; label: string; disabled?: boolean; describedBy?: string }) {
   return (
-    <button type="button" className="tg" role="switch" aria-checked={on} aria-label={label} disabled={disabled} onClick={() => onChange(!on)}>
+    <button type="button" className="tg" role="switch" aria-checked={on} aria-label={label} aria-describedby={describedBy} disabled={disabled} onClick={() => onChange(!on)}>
       <i />
     </button>
   )

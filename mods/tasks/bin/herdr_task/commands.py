@@ -999,7 +999,8 @@ REVIEWED = ("report", "pass", "changes")  # a recorded review round (report: the
 def rounds_used(t):
     # dmalis/shepherdr#423: a round on an artifact (a task with no commit of its own, research_review.py) is no round of
     # its code: it neither spends its rounds nor clears ready for commits made after it
-    return sum(1 for r in t.get("reviews") or [] if r.get("result") in REVIEWED and not r.get("no_commit"))
+    # dmalis/shepherdr#5: the final check (review_records.py) is one more record, never one of its rounds
+    return sum(1 for r in t.get("reviews") or [] if r.get("result") in REVIEWED and not r.get("no_commit") and not r.get("final"))
 
 
 def artifact_rounds(t):
@@ -1630,7 +1631,14 @@ def finalize(s, t):
         msg = (f"{s.name(t)} is ready: pull request #{pr['number']}, {pr['url']}. It shows Working until its checks "
                "pass and GitHub says it can merge; a failing check or a conflict comes back to you to fix.")
     # dmalis/shepherdr#215: Proof on and none found: a merge on its own waits for the person, never before its proof
-    policy = proof_hold.policy(s, t, merge_policy(s, t))
+    merge = merge_policy(s, t)
+    policy = proof_hold.policy(s, t, merge)
+    from . import review_risk  # dmalis/shepherdr#266: its reviewer's risk line, for the commit it takes (on its own)
+    if review_risk.policy(s, t, merge) != merge:
+        policy = "ask"
+    # a risk the person hasn't seen on this commit: never merged on an earlier Accept's word (below)
+    if t.get("risk_held"):
+        t.pop("dequeued", None)
     if t.pop("dequeued", None) and t.get("pr") and policy not in ("auto", "checks"):
         # #1215: its push took it out of GitHub's merge queue, where an Accept had put it: back in once
         # its checks pass and GitHub says it can merge (never while it conflicts: merge_now()).
@@ -1638,7 +1646,7 @@ def finalize(s, t):
         t.pop("proof_held", None)  # the person's own Accept put it there: theirs to merge, proof or not
         return msg + (" It was in GitHub's merge queue: Herdr took it out to push, and it goes back in once its "
                       "checks pass.")
-    if policy not in ("auto", "checks") and t.get("merge_asked") and t.get("pr"):
+    if policy not in ("auto", "checks") and t.get("merge_asked") and t.get("pr") and not t.get("risk_held"):
         # SHEP-320: the person already asked to merge it (Mark as done, merge) and the try failed (a conflict, a
         # check): its agent's fix merges once its checks pass, never asked for again.
         t["auto_merge"] = "checks"
@@ -1674,7 +1682,10 @@ def finalize(s, t):
             t["attention"] = f"Couldn't ask for the merge: {e}"
     else:
         t.pop("auto_merge", None)
-        t["waits_why"] = proof_hold.WHY if t.get("proof_held") else waits_why(s, t, policy)
+        risky = review_risk.card_words(t)
+        t["waits_why"] = risky or (proof_hold.WHY if t.get("proof_held") else waits_why(s, t, policy))
+        if risky:
+            return msg + f" {risky}" + review_risk.TOLD
     return msg + " The person marks it as done on its card, which merges it."
 
 
@@ -2236,7 +2247,8 @@ def cmd_reply(args):
 def merge_waits(err):
     """A merge that only waits (checks running, an approval, GitHub's queue) or couldn't be asked just now: no failure."""
     from .triage_fix import ASKS, PAUSED
-    return err in (IN_QUEUE, CHECKS_RUNNING, WAITS_APPROVAL, GITHUB_CATCHING_UP, PAUSED, ASKS) or str(err).startswith("Couldn't reach") \
+    from .review_risk import HELD  # dmalis/shepherdr#266: parked for the person's Accept, never its agent's to fix
+    return err in (IN_QUEUE, CHECKS_RUNNING, WAITS_APPROVAL, GITHUB_CATCHING_UP, PAUSED, ASKS, HELD) or str(err).startswith("Couldn't reach") \
         or ghbudget.limited(err)  # dmalis/shepherdr#201: GitHub's request limit: it merges once it resets
 
 
@@ -2316,6 +2328,9 @@ def _merge_now(s, t, accept=False):
     held = merge_hold(s, t, accept=accept)  # dmalis/shepherdr#235: a Triage fix waits while Triage is paused, Accept included
     if held:
         return held
+    if accept:
+        from . import review_risk  # dmalis/shepherdr#266: the person's Accept takes the risk, kept before any wait
+        review_risk.accepted(t)
     until = ghbudget.held(["pr", "merge"])
     if until:
         return ghbudget.wait_words(until)  # nothing asked of GitHub till the budget a merge spends resets
@@ -2335,6 +2350,12 @@ def _merge_now(s, t, accept=False):
     if v.get("state") != "MERGED":
         said = head_waits(t, v)  # dmalis/shepherdr#74: nothing read, nor merged, at another commit than the one pushed
         if said:
+            if said != GITHUB_CATCHING_UP and not accept:
+                # dmalis/shepherdr#266: a commit its risk line wasn't read for parks for the person, never its worker
+                from . import review_risk
+                held = review_risk.merge_hold(t, v.get("headRefOid"))
+                if held:
+                    return held
             if said != GITHUB_CATCHING_UP:
                 said = t["attention"] = f"{MERGE_FAILED}: {said}"
                 t["attention_at"] = now()
@@ -2384,7 +2405,7 @@ def _merge_now(s, t, accept=False):
             gh("pr", "ready", n, "--repo", repo)
         # dmalis/shepherdr#411: the one merge guard, at the exact commit it merges (Triage's holds, #235; a check known
         # red there, #327)
-        ok, err, held = merge_guard.pr_merge(t, pinned(t, v), method, v, call=gh)
+        ok, err, held = merge_guard.pr_merge(t, pinned(t, v), method, v, call=gh, accept=accept)
         if held:
             return err
         # Merged, or only queued (or set to merge by itself)? Asked again; a one-off GitHub error can

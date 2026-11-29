@@ -1962,6 +1962,8 @@ export interface LevelConfig {
   /** fork #11: how many rounds a review has (tasks.review_rounds; 0: no review), and what it must get fixed (tasks.must_fix) */
   rounds?: number
   mustFix?: 'blocker' | 'major' | 'minor'
+  /** fork #5: Final check (tasks.final_check): one more round of the last fix once all rounds are used */
+  finalCheck?: boolean
   /** fork Needs you 3/6: Space alerts (a space's own "alerts" in the settings file): Muted lets only what needs you
    *  reach a device from it */
   alerts?: 'On' | 'Muted'
