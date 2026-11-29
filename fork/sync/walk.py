@@ -50,6 +50,23 @@ def sentence(s):
     return s if s.endswith((".", "!", "?", "”")) else s + "."
 
 
+# Code in a summary or title (feedback 023607e147: a summary that named a command): only explicit code syntax, so a
+# plain sentence that happens to say "ID" or "lease" is still told as it is
+CODE = re.compile(r"`"                                          # backticks
+                  r"|(?<![\w-])--[a-z]"                         # a --flag
+                  r"|<[a-z][\w -]*>"                            # a <placeholder>
+                  r"|\b[\w-]+\.(?:py|ts|tsx|js|json|sh|ya?ml|toml|css|html)\b"   # a file
+                  r"|(?:^|[\s(])(?:~|\.{1,2})?/?[\w.-]+/[\w./-]*[\w-]/[\w.-]+"   # a path, two slashes or more
+                  r"|\b[a-z]+_[a-z_]+\b"                        # snake_case
+                  r"|\b(?:herdr-[a-z]+|hc|gh|fork/bin/[\w-]+)\s+[a-z-]+"        # a command and its subcommand
+                  r"|\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b")       # a commit's hash
+
+
+def plain(text):
+    """Whether words can go to the person as they are: no code in them (CODE)."""
+    return bool(text) and not CODE.search(str(text))
+
+
 class Walk:
     def __init__(self, run, folder, repo, root=None, env=None, tasks=None, now=time.time, title=None):
         self.run, self.folder, self.repo, self.root = run, folder, os.path.abspath(repo), root
@@ -393,14 +410,15 @@ class Walk:
             title = it.get("title") or "a merged task"
             if it.get("pr") in checks:      # never called fixed before a device shows it
                 return f"“{title}” is in, not seen on a device yet: please check {'; '.join(checks[it['pr']])}."
-            return sentence(it.get("summary") or title)
+            # its task's own summary, its title when that carries code, and plain words when both do
+            return sentence(next((t for t in (it.get("summary"), it.get("title")) if plain(t)), "One more fix is in"))
 
         def compose(full, named):
             said = items[:full]
             covered = {it.get("pr") for it in said if it.get("pr") in checks}
             out = ["New on your Shepherdr:"] + [told(it) for it in said]
             rest = [it for it in items[full:]]
-            titles = [f"“{it.get('title')}”" for it in rest[:named] if it.get("title")]
+            titles = [f"“{it.get('title')}”" for it in rest[:named] if plain(it.get("title"))]
             more = len(rest) - len(titles)
             if titles:
                 out.append(f"Also: {', '.join(titles)}" + (f", and {more} more." if more else "."))

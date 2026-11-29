@@ -308,6 +308,34 @@ class Walk(unittest.TestCase):
                                              "“Fix 4”.")
 
 
+    def test_a_summary_with_code_is_told_by_its_title(self):
+        """Feedback 023607e147: the words copied a merged task's summary that named a command. A summary with code in
+        it is told by its title; one whose title has code too is plain words; a plain summary stays as it is."""
+        self.merge("Typed asks", 601)
+        self.merge("Fix herdr-task wait-for", 602)
+        self.merge("Copy the order", 603)
+        self.merge("Stalls: retry_after", 604)
+        self.merge("Feedback page", 605)
+        cand = git(self.repo, "rev-parse", "HEAD")
+        self.tasks = {601: "herdr-task answer takes --wait <id> from the news",
+                      602: "`hc wait` ends at turn 0",
+                      603: "Copy the order ID from the card",
+                      605: "Uses fork/sync/walk.py for its words"}
+        self.walk({"settle": [self.settled(cand)]})
+        self.assertEqual(self.finish_says(), "New on your Shepherdr: Typed asks. One more fix is in. Copy the order "
+                                             "ID from the card. Also: “Feedback page”, and 1 more.")
+
+    def test_plain_words(self):
+        for text in ("Copy the order ID from the card", "The lease is let go sooner", "Light/dark switch works",
+                     "Radar follows the space (v3.2.25)", "A reviewer stopped by a usage limit asks you",
+                     "Install each merge waits for a failed check"):
+            self.assertTrue(walk.plain(text), text)
+        for text in ("Run `make`", "Pass --wait to it", "Answer with <the answer>", "Edit walk.py",
+                     "In fork/sync/walk the words", "retry_after is kept", "herdr-task answer takes it",
+                     "hc wait ends sooner", "Fixed in 4fd69690", "~/.config/shepherdr/settings is read"):
+            self.assertFalse(walk.plain(text), text)
+
+
 class TheCommand(syncworld.World):
     """fork/bin/install-merged as a run calls it, the real fork/bin/sync under it on the sync world. The world's
     origin URL is rewritten, so the real preflight's repo check holds it (test_merged stands that check in): a real

@@ -8,6 +8,12 @@
   agent does the run and says it; the ones after it in a row start nothing and are the schedule's error until a check
   works again. It runs in a thread of the scheduler, outside every lock, with what set it off in its environment;
   meanwhile the schedule is `checking`, and what sets it off joins that check (one task at most).
+- **A failed check's reasons wait** (feedback b0a66147cb): one in a row keeps what it was asked about (`retry`), never
+  drops it, and checks it again after a wait that doubles with each failure in a row (RETRY_FIRST_S to RETRY_MAX_S).
+  A new reason waits with it (an outage checks once a wait, however often merges come); a new check asks at once, and
+  the check taken away starts them all. The outage is one record in its runs, its tries counted. An answer from a
+  check that was changed meanwhile is the old one's: it is asked again, nothing taken as checked. So a merge whose
+  check failed twice is still run once a check works, without a run for every failure of an outage.
 - **One run at a time** (`--fold`): while the schedule's last run is open (its task queued, scheduled or running),
   what sets it off is kept (`folded`); one run starts when that run ends, naming every reason (GitHub Actions'
   concurrency, Jenkins' queue). The first one starts at once.
@@ -32,6 +38,9 @@ from .base import Fail, now
 CHECK_TIMEOUT_S = 120
 OUTPUT_KEPT = 4000
 GAP_MAX_MIN = 24 * 60           # a gap of a day at most: a longer one is a schedule's time, not a gap
+RETRY_FIRST_S = 60              # a failed check's reasons are checked again this long after a failure in a row...
+RETRY_MAX_S = 30 * 60           # ...twice as long after each one after it, up to this
+RETRY_KEPT = 1000               # the reasons a retry keeps: every one, but for an outage of weeks (each event is seen once)
 OPEN = ("working", "queued")    # run_ended() of a run whose task is still open
 _running = set()                # (folder, schedule id) whose check a thread of this scheduler runs now
 _lock = threading.Lock()
@@ -54,6 +63,8 @@ def set_fields(a, args):
     check = getattr(args, "check", None)
     if check is not None:
         if check.strip():
+            if a.get("retry") and a.get("check") != check.strip():
+                a["retry"]["at"] = 0  # a new check: what waits on a failed one is checked with it now (gate)
             a["check"] = check.strip()
         else:
             # what waits on a check (`checking`) stays: the next round starts it without one (gate)
@@ -86,6 +97,9 @@ def words(a):
         out.append(f"{n} waiting for the gap" + (f" until {datetime.datetime.fromtimestamp(until / 1000):%H:%M}" if until else ""))
     if a.get("checking"):
         out.append("checking now")
+    n = len((a.get("retry") or {}).get("whys") or [])
+    if n:
+        out.append(f"{n} waiting to check again at {datetime.datetime.fromtimestamp(a['retry']['at'] / 1000):%H:%M}")
     n = len((a.get("folded") or {}).get("whys") or [])
     if n:
         out.append(f"{n} waiting for its run to end")
@@ -107,6 +121,16 @@ def gate(s, a, whys, report):
     now; keeps the rest on the schedule. Without --check or --fold it fires each, as before."""
     from .automations import auto_ref, fire
     whys = [tuple(w) for w in whys]
+    if a.get("retry"):
+        # a failed check's reasons (b0a66147cb): a new reason waits with them for their time (an outage checks once a
+        # wait, however often merges come), then all go through the check; with the check taken away, at once
+        if a.get("check") and not retry_due(a):
+            if whys:
+                kept(a["retry"], whys)
+                s.dirty = True
+            return
+        whys = [tuple(w) for w in a.pop("retry")["whys"]] + whys
+        s.dirty = True
     if a.get("checking") and not a.get("check"):
         # its check was taken away while reasons waited on it: they go on as if it never had one
         whys = [tuple(w) for w in a.pop("checking")["whys"]] + whys
@@ -166,6 +190,32 @@ def in_gap(a):
     from . import automations  # its clock, as fire() stamps last_run with it
     until = gap_until(a)
     return bool(until) and automations.now() < until
+
+
+def retry_due(a):
+    from . import automations  # its clock, as in_gap's
+    return automations.now() >= int((a.get("retry") or {}).get("at") or 0)
+
+
+def kept(r, whys):
+    """Adds reasons to a retry's, each why once (the newest brief), at most RETRY_KEPT."""
+    by = {}
+    for w in list(r.get("whys") or []) + [list(w) for w in whys]:
+        by.pop(w[0], None)
+        by[w[0]] = list(w)
+    r["whys"] = list(by.values())[-RETRY_KEPT:]
+
+
+def keep_for_retry(a, whys):
+    """A failed check in a row: what it was asked about waits on the schedule, checked again after a wait that doubles
+    with each failure in a row (check_failing's tries), never dropped."""
+    from . import automations
+    f = a["check_failing"]
+    f["tries"] = int(f.get("tries") or 0) + 1
+    r = a.get("retry") or {"whys": []}
+    kept(r, whys)
+    r["at"] = automations.now() + int(min(RETRY_FIRST_S * 2 ** (f["tries"] - 1), RETRY_MAX_S) * 1000)
+    a["retry"] = r
 
 
 def joined(whys):
@@ -275,6 +325,8 @@ def settle(j, kind, said, report):
         a = next((x for x in s.data.get("automations") or [] if x.get("id") == j["id"]), None)
         if not a or not a.get("checking") or not a.get("check"):
             return  # gone, or its check was taken away meanwhile: the next round starts what waits without one
+        if j.get("command") is not None and a["check"] != j["command"]:
+            return  # its check was changed meanwhile: this answer is the old one's, and the next round asks the new one
         if a.get("paused") or a.get("space_paused") or not starts_runs(s, a):
             a.pop("checking")  # paused, or Schedules off (Settings, Plugins): no run, as for a reason heard while off
             s.dirty = True
@@ -282,8 +334,9 @@ def settle(j, kind, said, report):
         # only the reasons this check saw: one that came while it ran is checked again in the next round (gate, job)
         held = a["checking"]["whys"]
         seen, rest = held[:len(j["why"])], held[len(j["why"]):]
-        if kind == "work" or (kind == "failed" and not a.get("check_failing")):
-            seen, rest = held, []   # a run starts: it covers every reason that waits
+        if kind != "nothing":
+            # a run starts, and covers every reason that waits; or the check failed: they all wait for its retry
+            seen, rest = held, []
         if rest:
             a["checking"] = {"since": now(), "whys": rest}
         else:
@@ -313,6 +366,13 @@ def settle(j, kind, said, report):
                 since = a["check_failing"]["since"]
                 a["last_error"] = {"at": now(), "kind": "check", "message":
                                    f"Its check failed since {datetime.datetime.fromtimestamp(since / 1000):%H:%M}: {said}"}
+                keep_for_retry(a, whys)
+                last = (a.get("runs") or [None])[-1]
+                if last and last.get("check_failed") and int(last.get("at") or 0) >= since:
+                    # one record per outage: its retries update it, so the schedule's real runs stay in its history
+                    last.update(rec, tries=int(last.get("tries") or 1) + 1)
+                    report.setdefault("checked", []).append({"folder": s.loc["folder"], "automation": auto_ref(s, a), "said": kind})
+                    return
             a["runs"] = (a.get("runs") or [])[-(RUNS_KEPT - 1):] + [rec]
             report.setdefault("checked", []).append({"folder": s.loc["folder"], "automation": auto_ref(s, a), "said": kind})
             return

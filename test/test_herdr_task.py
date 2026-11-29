@@ -16409,6 +16409,100 @@ class ScheduleCheck(unittest.TestCase):
         self.assertEqual((len(self.started), r.get("checks")), (1, None))
         self.assertIsNone(self.schedule().get("checking"))
 
+    def test_a_check_that_fails_twice_keeps_the_second_merge_and_checks_it_again(self):
+        """Feedback b0a66147cb: a failed check starts the run anyway, but a second failure in a row recorded its
+        merge and dropped it, so it waited unseen until another merge came. It is kept on the schedule and checked
+        again after a short wait that grows, and once the check works the run names it."""
+        self.auto("add", title="Install", prompt="Install it.", on="merged", check="no-such-check-command-469")
+        self.merge("First")
+        self.assertEqual(len(self.started), 1)  # the first failure starts the run anyway
+        self.task_done(self.started[0][0])
+        self.merge("Second")
+        self.assertEqual(len(self.started), 1, "the same outage: no second run")
+        a = self.schedule()
+        self.assertIn("wasn't found", a["runs"][-1]["check_failed"])
+        kept = a.get("retry") or {}
+        self.assertEqual([w[0] for w in kept.get("whys") or []], ["merged: APP-3"], "the merge is kept, not dropped")
+        self.assertIn("1 waiting to check again at", self.au.auto_line(self.auto("show", id="1")))
+        r = self.round(kept["at"] - 1000)
+        self.assertEqual((r.get("checks"), len(self.started)), (None, 1), "not before its wait")
+        runs = len(a["runs"])
+        r = self.round(kept["at"] + 1000)  # still failing: kept, the wait longer
+        self.assertEqual((len(r["checks"]), len(self.started)), (1, 1))
+        a = self.schedule()
+        self.assertEqual((len(a["runs"]), a["runs"][-1]["tries"]), (runs, 2), "one record per outage, its tries counted")
+        again = a["retry"]
+        self.assertEqual([w[0] for w in again["whys"]], ["merged: APP-3"])
+        self.assertGreater(again["at"] - (kept["at"] + 1000), kept["at"] - a["check_failing"]["since"] - 1000,
+                           "each failure in a row waits longer")
+        self.auto("edit", id="1", check="echo go")
+        self.round(again["at"] + 1000)
+        self.assertEqual(len(self.started), 2, "the check works: one run for the kept merge")
+        self.assertIn('the task "Second" was merged', self.task(self.started[1][0])["prompt"])
+        a = self.schedule()
+        self.assertEqual((a.get("retry"), a.get("check_failing"), a.get("last_error")), (None, None, None))
+
+    def test_merges_during_an_outage_wait_with_the_kept_one(self):
+        """A merge that comes while a failed check's reasons wait joins them: an outage runs its check once a wait,
+        however often merges come, and then asks about all of them."""
+        self.auto("add", title="Install", prompt="Install it.", on="merged", check="no-such-check-command-469")
+        self.merge("First")
+        self.task_done(self.started[0][0])
+        self.merge("Second")
+        at = self.schedule()["retry"]["at"]
+        r = self.merge("Third")
+        self.assertEqual((r.get("checks"), len(self.started)), (None, 1), "no check before the wait ends")
+        self.assertEqual([w[0] for w in self.schedule()["retry"]["whys"]], ["merged: APP-3", "merged: APP-4"])
+        self.assertEqual(self.schedule()["retry"]["at"], at)
+        self.mock.patch.dict(os.environ, {"PATH": os.environ["PATH"]}).start()
+        self.addCleanup(self.mock.patch.stopall)
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            s.data["automations"][0]["check"] = 'echo "$HERDR_TASK_WHY"'  # fixed by hand: the wait still holds
+            s.dirty = True
+        self.round(at + 1000)
+        self.assertEqual(len(self.started), 2)
+        t = self.task(self.started[1][0])
+        self.assertIn("merged: APP-3\nmerged: APP-4", t["prompt"], "the check was asked about both")
+
+    def test_an_answer_from_a_check_changed_meanwhile_is_asked_again(self):
+        """Settle takes only the check that ran: one edited mid-check is asked again, its reasons kept."""
+        self.auto("add", title="Install", prompt="Install it.", on="merged", check="sleep 1; exit 1")
+        self.merge("First", wait=False)
+        running = self.threads
+        self.auto("edit", id="1", check="echo go")
+        for t in running:
+            t.join()
+        self.assertEqual(self.started, [])
+        self.assertEqual([w[0] for w in self.schedule()["checking"]["whys"]], ["merged: APP-1"], "not taken as checked")
+        self.round()
+        self.assertEqual(len(self.started), 1)
+        self.assertIn('the task "First" was merged', self.task(self.started[0][0])["prompt"])
+
+    def test_a_new_check_asks_about_what_waits_at_once_and_nothing_ends_it(self):
+        """A check edited during the wait is asked about what waits in the next round, not after the wait; one that
+        says there is nothing to do ends the outage and lets the kept merge go (it was asked about it)."""
+        self.auto("add", title="Install", prompt="Install it.", on="merged", check="no-such-check-command-469")
+        self.merge("First")
+        self.task_done(self.started[0][0])
+        self.merge("Second")
+        self.auto("edit", id="1", check='case "$HERDR_TASK_WHY" in *APP-3*) exit 1;; *) echo go;; esac')
+        r = self.round()
+        self.assertEqual((len(r["checks"]), len(self.started)), (1, 1))
+        a = self.schedule()
+        self.assertEqual((a.get("retry"), a.get("check_failing"), a["runs"][-1].get("nothing")), (None, None, "check"))
+        self.assertEqual(a["runs"][-1]["why"], "merged: APP-3")
+
+    def test_a_kept_merge_goes_on_when_the_check_is_taken_away(self):
+        self.auto("add", title="Install", prompt="Install it.", on="merged", check="no-such-check-command-469")
+        self.merge("First")
+        self.task_done(self.started[0][0])
+        self.merge("Second")
+        self.auto("edit", id="1", check="")
+        self.round()
+        self.assertEqual(len(self.started), 2)
+        self.assertIn('the task "Second" was merged', self.task(self.started[1][0])["prompt"])
+        self.assertIsNone(self.schedule().get("retry"))
+
     # -- helpers for events --
     def merge(self, title, wait=True):
         """A task of this folder merges: added and seen once, then merged and seen again (one round each)."""
