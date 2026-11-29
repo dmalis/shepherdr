@@ -13431,11 +13431,18 @@ class Next32(unittest.TestCase):
                          "Error: invalid config: unknown field modle")
         self.assertEqual(exit_line(f"Error: x\n\nsee the docs\n{launch.EXITED_MARK}\n\nshop\non main\n❯ "), "see the docs")
         self.assertEqual(exit_line(f"{launch.EXITED_MARK}\nshop on main\n❯ "), "")
-        # every launch through a shell prints it after its agent, before the shell's prompt
+        # every launch through a shell prints it after its agent, on a line of its own, before the shell's prompt
         with mock.patch.dict(os.environ, {"SHELL": "/bin/zsh"}):
-            self.assertIn(f'"$@"; echo "{launch.EXITED_MARK}"; exec "$0" -i', launch.in_shell(["claude"]))
+            self.assertIn(f'"$@"; printf "\\n%s\\n" "{launch.EXITED_MARK}"; exec "$0" -i', launch.in_shell(["claude"]))
         with mock.patch.dict(os.environ, {"SHELL": "/usr/bin/fish"}):
-            self.assertTrue(launch.in_shell(["claude"])[2].endswith(f"; echo '{launch.EXITED_MARK}'; exec fish -i"))
+            self.assertTrue(launch.in_shell(["claude"])[2].endswith(f"; printf '\\n%s\\n' '{launch.EXITED_MARK}'; exec fish -i"))
+        # the final check's case: an error with no newline at its end still has the mark below it, run for real by sh
+        with mock.patch.dict(os.environ, {"SHELL": "/bin/sh"}):
+            sh = launch.in_shell(["printf", "Error: no newline"])
+        out = subprocess.run(["sh", "-c", sh[2].replace('; exec "$0" -i', ""), *sh[3:]],
+                             capture_output=True, text=True, timeout=10).stdout
+        self.assertEqual(out, f"Error: no newline\n{launch.EXITED_MARK}\n")
+        self.assertEqual(exit_line(out + "shop on main\n❯ "), "Error: no newline")
         # a screen from a launch before the mark: the whole prompt block goes, not only its last row
         self.assertEqual(exit_line("Error: invalid config: unknown field modle\n\nshop on main\n❯ \n\n\n"),
                          "Error: invalid config: unknown field modle")

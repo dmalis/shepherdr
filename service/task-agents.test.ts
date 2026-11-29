@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { helperOfTask, runsCommand } from "./model";
+import { helperOfTask, onMachine, runsCommand } from "./model";
+import * as T from "../core/tasks.js";
+const { place } = T as any;
 
 // #1022: a worker that died mid-turn leaves its plain shell, and hc keeps "working" on it: the web app's Tasks
 // list counted it as the task's agent, the task Working for good. A shell that runs its agent (fish -ic, #780) stays.
@@ -31,5 +33,18 @@ describe("a task's helpers", () => {
     expect(helperOfTask({ address: "t5", parent: "t1" }, mine, "t5")).toBe(true);
     expect(helperOfTask({ address: "t6", parent: "t1" }, mine, "t5")).toBe(false);
     expect(helperOfTask({ address: "t6", parent: "t1" }, mine, null)).toBe(false);
+  });
+  // the final check's case: a linked machine's scheduler saves "t5", this hub sees that reviewer as "dev/t5"
+  test("a linked machine's saved wait names its reviewer as this hub sees it", () => {
+    expect(onMachine("t5", "dev")).toBe("dev/t5");
+    expect(onMachine("t5", null)).toBe("t5");
+    expect(onMachine("dev/t5", "dev")).toBe("dev/t5");
+    expect(onMachine(undefined, "dev")).toBe(null);
+    const waits = onMachine("t5", "dev");
+    expect(helperOfTask({ address: "dev/t5", parent: "dev/t1" }, new Set(["t9"]), waits)).toBe(true);
+    const reviewer = { address: "dev/t5", status: null };
+    const task = { id: 1, state: "running", trust_ask: waits, waits: "Its reviewer hasn't started: Allow imports?" };
+    const p = place({ machine: "dev" }, task, { live: [{ address: "dev/t9", status: "working", role: "worker", turn: 1, since: 0 }], helpers: [reviewer] });
+    expect([p.section, p.needs, p.why]).toEqual(["needs", "asks", "Its reviewer hasn't started: Allow imports?"]);
   });
 });

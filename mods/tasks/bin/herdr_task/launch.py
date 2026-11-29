@@ -545,9 +545,9 @@ def in_shell(argv):
     name = os.path.basename(sh)
     flag = "-lic" if sys.platform == "darwin" else "-ic"
     if name in ("bash", "zsh", "sh", "ksh", "dash"):
-        return [sh, flag, f'"$@"; echo "{EXITED_MARK}"; exec "$0" -i', sh] + argv
+        return [sh, flag, f'"$@"; printf "\\n%s\\n" "{EXITED_MARK}"; exec "$0" -i', sh] + argv
     if name == "fish":
-        return [sh, flag, " ".join(shlex.quote(a) for a in argv) + f"; echo '{EXITED_MARK}'; exec fish -i"]
+        return [sh, flag, " ".join(shlex.quote(a) for a in argv) + f"; printf '\\n%s\\n' '{EXITED_MARK}'; exec fish -i"]
     return argv
 
 

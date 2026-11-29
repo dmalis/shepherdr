@@ -33,6 +33,13 @@ export function helperOfTask(k: { address: string; parent?: unknown }, mine: Set
   return mine.has(String(k.parent).split("/").pop()) || (!!waitsOn && k.address === waitsOn);
 }
 
+/** dmalis/shepherdr#560: an address a task list's scheduler saved (trust_ask: "t5", its own machine's) as this hub
+ * sees it ("dev/t5" for a linked machine's list), so it matches that machine's terminals here. */
+export function onMachine(address: unknown, machine?: string | null) {
+  if (typeof address !== "string" || !address) return null;
+  return machine && !address.includes("/") ? `${machine}/${address}` : address;
+}
+
 /** Runs a command on a machine through herdr-core (null: here). Output comes back base64. */
 export async function exec(hub: Hub, argv: string[], on: string | null = null, timeout = 60) {
   const r = await hub.call<{ code: number; stdout: string; stderr: string }>("machine.exec", { argv, ...(on ? { on } : {}), timeout }, (timeout + 5) * 1000);
@@ -361,8 +368,10 @@ export class Model {
     const read = lists.flatMap((list) => list.tasks.map((task: any) => {
       if (task.prompt) prompts.set(taskKey(list, task), String(task.prompt));
       const live = this.agentsOf(list, task);
-      const helpers = this.helpersOf(list, task, live);
-      const p = place(list, task, { live, helpers });
+      // its startup wait's agent as this hub names it (onMachine), for both of these
+      const asked = task.trust_ask ? { ...task, trust_ask: onMachine(task.trust_ask, list.machine) } : task;
+      const helpers = this.helpersOf(list, asked, live);
+      const p = place(list, asked, { live, helpers });
       if (p.settles) settles = Math.min(settles, p.settles);
       // the % its agent's terminal reports itself (OSC 7501's progress, core ownReport), beside herdr-task status --done
       const own = live.map((a) => ownReport(this.hub.terminals.get(a.address))).find(Boolean) ?? null;
