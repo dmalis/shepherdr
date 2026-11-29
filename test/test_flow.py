@@ -454,6 +454,12 @@ class Flow(harness.Throwaway):
                 t = self.task()
                 r["record"] = {"ask": t.get("ask"), "wait": t.get("wait")}
                 self.records[step] = json.loads(json.dumps(r["record"]))  # as kept, before normal()
+            # its worker at work from its start, at rest once its ready went through (worker_at: never the runner's
+            # clock); a ready refused, or one whose merge went back to it, leaves it at work on that
+            if step == "start":
+                self.worker_at("working")
+            elif step.startswith("ready") and r["code"] == 0 and "is ready" in r["out"]:
+                self.worker_at("idle")
             # a real core: the stand-in's own mark that it is what started (never an installed CLI)
             started = {"agent": self.started()} if REAL_CORE and step == "start" else {}
             touched = {"touched": self.touched()} if step in FAKE_ONLY else {}
@@ -512,15 +518,21 @@ class Flow(harness.Throwaway):
 
     def agent_up(self):
         """The fake core shows the worker's terminal running its agent, at rest (a real core's agent field)."""
+        self.worker_at("idle")
+
+    def worker_at(self, status):
+        """The fake core shows the worker's terminal running its agent with this status (a real core's agent field and
+        status): "working" from its start, at work on its brief; "idle" once it rests (it said ready, or agent_up()). Never
+        the clock: a terminal with no agent reads as starting for its first 90 s only (agents.STARTING_MS), then resting,
+        so a busy runner (main's red after A3: 160 s for every run at once) read the path's later steps as waiting."""
         if REAL_CORE:
             return
-        import fcntl
         state = os.path.join(self.hcdir, "state.json")
         with open(state + ".lock", "a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             with open(state) as f:
                 d = json.load(f)
-            d["terminals"][self.worker()]["agent"] = "claude"
+            d["terminals"][self.worker()].update(agent="claude", status={"state": status})
             with open(state + ".tmp", "w") as f:
                 json.dump(d, f, indent=1, sort_keys=True)
             os.replace(state + ".tmp", state)
