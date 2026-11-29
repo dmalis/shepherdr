@@ -1449,8 +1449,14 @@ class FlowCheck(unittest.TestCase):
 
         # the compared pair first, on their own: their steps read real time (core's STARTING_MS, 90 s from the start),
         # and every other case beside them on a 2-core runner pushed "menu-answered" past it ("Waits for your reply")
-        for batch in (runs[:2], runs[2:]):
-            both = [threading.Thread(target=one, args=x) for x in batch]
+        # and the rest a few per core at a time: all ~90 at once on that runner pushed one tick past its 120 s (A4)
+        gate = threading.BoundedSemaphore(int(os.environ.get("FLOW_AT_ONCE") or max(8, 4 * (os.cpu_count() or 2))))
+
+        def gated(*x):
+            with gate:
+                one(*x)
+        for run, batch in ((one, runs[:2]), (gated, runs[2:])):
+            both = [threading.Thread(target=run, args=x) for x in batch]
             for t in both:
                 t.start()
             for t in both:
