@@ -203,6 +203,58 @@ class KeptFromItsBrief(unittest.TestCase):
         row = shown()
         self.assertEqual((row["value"], row["by"]), ("person", "task"))
 
+    def told(self):
+        """The news line the space's Assistant gets for the task's open typed ask."""
+        from herdr_task import news
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            t = s.find(self.ref)
+            return news.news_line(s, t, {"needs": "reply", "why": t["ask"]["q"]}, "waiting")
+
+    def test_a_typed_ask_carries_the_rule_whatever_the_assistants_own_setting(self):
+        """Round 3's finding: Everywhere's Assistant (person) answers a repo's task (assistant) without the rule of
+        what still goes to the person. The ask's line carries it, by what the task's brief said."""
+        from herdr_task import launch
+        self.settings_file({"everywhere": {"tasks": {"decides": "person"}},
+                            "repos": {self.folder: {"tasks": {"decides": "assistant"}}}})
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            launch.closing_line(s, s.find(self.ref))
+        self.ask()
+        line = self.told()
+        self.assertIn('ask="typed"', line)
+        self.assertIn("· Its Assistant decides this task's questions: answer it yourself; a choice the person would "
+                      "notice (what the product does, how it looks or feels, what it costs them)", line)
+        self.assertIn("as one question with your recommendation first; a purely technical one you settle", line)
+        self.assertLess(line.index("Its Assistant decides"), line.index("Answer with herdr-task answer"))
+
+    def test_a_typed_ask_the_person_decides_is_as_before(self):
+        from herdr_task import launch
+        self.settings_file({})
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            launch.closing_line(s, s.find(self.ref))
+        self.ask()
+        line = self.told()
+        self.assertNotIn("Its Assistant decides", line)
+        self.assertIn("is waiting: Rename the flag or keep it? · Answer with herdr-task answer", line)
+
+    def test_a_task_started_before_this_setting_keeps_the_person(self):
+        """Round 3's follow-up: a task whose brief predates the setting (an agent, no kept value) was told the person's
+        question tool, and its terminal has no label: GitHub news and a Ready ask keep it, until its next brief."""
+        from herdr_task import launch
+        self.settings_file({"everywhere": {"tasks": {"decides": "assistant"}}})
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            t = s.find(self.ref)
+            self.assertNotIn("brief_decides", t)
+            self.assertEqual(who_decides.decides(s, t), ("person", None))
+            self.assertIsNone(who_decides.github_words(s, t))
+            self.assertEqual(who_decides.labels(s, t), [])
+        self.edit(state="ready", ready_at=1)
+        with self.assertRaises(Fail):
+            self.ask()
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            t = s.find(self.ref)
+            self.assertIn("Your Assistant decides", launch.closing_line(s, t))   # its next brief or handoff
+            self.assertEqual(who_decides.decides(s, t), ("assistant", "all"))
+
     def test_a_ready_task_the_person_decides_for_still_cant_ask(self):
         self.settings_file({})
         self.edit(state="ready", ready_at=1)
@@ -259,6 +311,8 @@ class Seams(unittest.TestCase):
         self.assertRegex(self.read(*bin_, "asks.py"), r"ask_from_ready\(s, t\)\n\s+if t\[\"state\"\] != \"running\":")
         self.assertIn("Anything else: \" + (github_words(s, t) or", self.read(*bin_, "ghnews.py"))
         self.assertIn("return HANDIN + (\" \" + decides if decides else \"\")", self.read(*bin_, "reply_note.py"))
+        self.assertRegex(self.read(*bin_, "news.py"), r"Choices: .*\n.*import ask_words.*\n\s+text \+= ask_words\(s, t\)\n"
+                                                      r"\s+if event == \"waiting\" and w and w.get\(\"kind\"\) == \"reply\"")
         self.assertRegex(self.read(*bin_, "launch.py"), r"labels \+= \[\"--label\", f\"herdr.role=\{role\}\"\]\n\s+else:\n"
                                                          r"(\s+#.*\n|\s+from \.who_decides import .*\n)+\s+labels \+= decides_labels\(s, task\)")
 

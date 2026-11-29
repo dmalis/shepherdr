@@ -9,6 +9,7 @@
     "mods/tasks/bin/herdr_task/asks.py",
     "mods/tasks/bin/herdr_task/ghnews.py",
     "mods/tasks/bin/herdr_task/reply_note.py",
+    "mods/tasks/bin/herdr_task/news.py",
     "web/shared/decides.ts",
     "web/shared/types.ts",
     "web/src/decides-row.tsx",

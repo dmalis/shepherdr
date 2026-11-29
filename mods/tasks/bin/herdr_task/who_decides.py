@@ -45,6 +45,8 @@ def decides(s, t, space=None, fresh=False):
     kept = t.get("brief_decides")
     if not fresh and isinstance(kept, dict) and value_of(kept.get("value")):
         return value_of(kept["value"]), kept.get("by")
+    if not fresh and t.get("agents"):
+        return DEFAULT, None  # started before this setting: its brief said the person's question tool, as before
     own = value_of((t.get("set") or {}).get(KEY))
     if own:
         return own, "task"
@@ -109,6 +111,18 @@ def github_words(s, t):
     return ("ask your Assistant with your brief's `herdr-task ask` command and end your turn (it takes your task back to "
             "work; your Assistant decides this task's questions); your question tool only for what only the person may "
             f"decide: {ONLY_THE_PERSON}")
+
+
+ASK_WORDS = (" · Its Assistant decides this task's questions: answer it yourself; a choice the person would notice (what "
+             "the product does, how it looks or feels, what it costs them) that the repo's docs and their earlier "
+             "decisions don't settle goes to them with `herdr-task alert`, as one question with your recommendation "
+             "first; a purely technical one you settle, and the task lists it in its pull request")
+
+
+def ask_words(s, t):
+    """news: a typed ask's line, when its brief said its Assistant decides: the rule rides along, so the Assistant that
+    gets it applies it whatever its own setting says (Everywhere's Assistant and a repo's own differ). "" otherwise."""
+    return ASK_WORDS if decides(s, t)[0] == "assistant" else ""
 
 
 def ask_from_ready(s, t):
