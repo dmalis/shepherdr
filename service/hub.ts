@@ -10,6 +10,11 @@ const MENU_OPEN = "It waits on its own menu: answer that in its terminal first."
 
 type Listener = (e: { type: string; terminal?: string; data?: any } | { type: "reset" }) => void;
 
+/** dmalis/shepherdr#292: a terminal's title is all an agent's spinner moves (some 20 events a second across a fleet,
+ *  every linked machine's too): nothing Shepherdr builds reads it, so a title alone is no news for the task list, the
+ *  task tick or the secrets scan. Every other change of a terminal is. */
+export const newsOf = (e: { type: string; terminal?: string }) => !!(e as any).terminal && e.type !== "title";
+
 export class Hub {
   private client: CoreClient | null = null;
   private waiting: Promise<CoreClient> | null = null;

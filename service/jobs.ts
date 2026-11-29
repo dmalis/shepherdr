@@ -10,7 +10,7 @@
 // SHEPHERDR_JOBS=off: this service runs none of it (a test, a second service on one machine).
 import { existsSync, readdirSync, utimesSync, writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
-import type { Hub } from "./hub.ts";
+import { type Hub, newsOf } from "./hub.ts";
 import type { Host } from "./host.ts";
 import { HOME, appHome, where, writable } from "./paths.ts";
 import { spawn } from "./spawn.ts";
@@ -69,7 +69,7 @@ export class Jobs {
     setInterval(() => void this.tick(), 15_000);
     void this.tick();
     this.hub.on((e) => {
-      if (e.type === "reset" || ("terminal" in e && e.terminal)) this.onChange();
+      if (e.type === "reset" || newsOf(e)) this.onChange();
     });
     setInterval(() => this.flags(), 4000);
     // the Feedback page's filed issues on GitHub (friction loop #94, slice 5): hourly, only while something is followed

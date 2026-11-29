@@ -5,7 +5,7 @@
 import { watch, existsSync } from "node:fs";
 import { join } from "node:path";
 import { CoreClient } from "./hc/client.ts";
-import type { Hub } from "./hub.ts";
+import { type Hub, newsOf } from "./hub.ts";
 import { readDue, type Live } from "./live.ts";
 import { where } from "./paths.ts";
 import { READ_CHANGES, changesArgs, changedLists } from "../core/tasklists.js";
@@ -70,7 +70,7 @@ export class Model {
   start() {
     this.hub.on((e) => {
       if (e.type === "reset") void this.refresh();
-      else if ("terminal" in e && e.terminal) this.soon();
+      else if (newsOf(e)) this.soon();
     });
     const tasks = where().tasks;
     if (existsSync(tasks)) watch(tasks, () => this.soon(() => this.readLists(null)));

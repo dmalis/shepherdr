@@ -227,7 +227,8 @@ export class SecretsHome {
   start() {
     this.hub.on((e: any) => {
       if (e.type === "doc" && e.data?.name === SECRETS_DOC) void this.poll();
-      if (e.type === "reset" || e.terminal) this.serve();
+      // a request is a label (herdr.secret.want): only a terminal's labels coming or changing can bring one (#292)
+      if (e.type === "reset" || e.type === "labels" || e.type === "created" || e.type === "restarted") this.serve();
     });
     setInterval(() => void this.poll(), 15_000);
     // a request seen before this machine became the one that keeps them is answered after
