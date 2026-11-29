@@ -6779,6 +6779,8 @@ class Feedback(unittest.TestCase):
             self.gh.append(args)
             if args[1:3] == ["issue", "list"]:
                 return subprocess.CompletedProcess(args, 0, json.dumps(self.issues), "")
+            if args[1:2] == ["api"] and "--method" not in args:  # the filing gate's reads (#235): nothing open or closed
+                return subprocess.CompletedProcess(args, 0, "[]", "")
             if "--body-file" in args:
                 with open(args[args.index("--body-file") + 1]) as f:
                     self.body = f.read()
