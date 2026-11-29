@@ -827,6 +827,21 @@ class AnAnswerReachesTheWorkerFirst(unittest.TestCase):
         Each hc read there has a time limit; one that runs out is no answer, and Stop is still saved, that agent's turn
         unknown. Never the turn read before the interrupt: a new turn (4) that began in between and was the one
         interrupted would read, once the grace is over, as the person carrying on, and the held answer would go."""
+        self.stop_with_reads(lambda args: None)   # every read runs out of time
+
+    def test_stop_never_takes_a_missing_turn_as_0(self):
+        """The final check's finding: hc ls answers (its record has no turn) and then hc get runs out of time, so
+        detail() keeps hc ls's record. Its turn is unknown, never 0: idle on turn 4, it would read as carried on."""
+        def ls_only(args):
+            if args[1] == "ls":
+                return {"terminals": [{"address": "t1", "state": "live", "agent": "claude"}]}
+            return None   # hc get: runs out of time
+        self.stop_with_reads(ls_only)
+
+    def stop_with_reads(self, answer):
+        """Holds an answer, then the person's Stop: workers() read turn 3, a new turn 4 began and was the one
+        interrupted, and each hc read under the lock gets `answer(args)` (None: it runs out of time). Then the
+        scheduler, after the grace, with the agent idle on turn 4, a held pass, the person's reply, a held pass."""
         from herdr_task import agents, base
         import herdr_task.tick as tick
         limits, real_run = [], base.run
@@ -845,7 +860,10 @@ class AnAnswerReachesTheWorkerFirst(unittest.TestCase):
                 limits.append((args[1], kw.get("timeout")))
             if kw.get("timeout") is None:  # a read with no limit would hang here: said as a failed read instead
                 return subprocess.CompletedProcess(args, 1, "", "")
-            raise subprocess.TimeoutExpired(args, kw["timeout"])
+            got = answer(args)
+            if got is None:
+                raise subprocess.TimeoutExpired(args, kw["timeout"])
+            return subprocess.CompletedProcess(args, 0, json.dumps(got), "")
 
         with mock.patch.object(self.commands, "run", interrupt), mock.patch.object(base, "run", stalled), \
                 mock.patch.object(self.commands, "live_agents", agents.live_agents), \

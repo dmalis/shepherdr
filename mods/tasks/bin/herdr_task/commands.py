@@ -2332,8 +2332,10 @@ def cmd_stop(args):
                 # its agents' turns now: a later one is the person's next message, and it carries on (agents.carried_on).
                 # dmalis/shepherdr#591: only what this read says; an agent it couldn't read in time is left unknown, which
                 # carries on only once it is at work again (never a turn read before the interrupt: that one may be the
-                # very turn the interrupt stopped)
-                t["stopped_turns"] = {k["address"]: k.get("turn") or 0 for k in map(detail, live_agents(s.key(t))) if k.get("address")}
+                # very turn the interrupt stopped). So does one whose record gives no turn (hc get ran out of time and
+                # detail() kept hc ls's record): a missing turn is never taken as 0.
+                t["stopped_turns"] = {k["address"]: k["turn"] for k in map(detail, live_agents(s.key(t)))
+                                      if k.get("address") and type(k.get("turn")) is int}
                 t.pop("retry", None)
             s.dirty = True
             s.save()  # on disk before the lock goes (Store's own save on the way out comes after it)
