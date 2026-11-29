@@ -13825,6 +13825,8 @@ class Schedules32(unittest.TestCase):
         os.makedirs(os.path.join(state, "herdr-core", SESSION), exist_ok=True)
         with open(os.path.join(state, "herdr-core", SESSION, "docs.json"), "w") as f:
             json.dump(doc, f)
+        with open(os.path.join(state, "herdr-core", SESSION, "core.json"), "w") as f:
+            json.dump({"id": "me"}, f)
         p = self.mock.patch.dict(os.environ, {"XDG_STATE_HOME": state})
         p.start()
         self.addCleanup(p.stop)
@@ -13857,18 +13859,31 @@ class Schedules32(unittest.TestCase):
         self.assertTrue(self.auto("show", id="1")["space_paused"])
 
     def test_resume_on_a_machine_that_does_not_serve(self):
-        """#559 review: another machine can't see the archive (the serving machine keeps it): a schedule stopped with its
-        space stays stopped there until the service names its live space."""
+        """#559 review: only the machine that serves Shepherdr (its host record) can check a space. Elsewhere, with no
+        list or a copy left by a move to another host, a schedule stopped with its space stays stopped, even with a
+        --space it can't check."""
         self.auto("add", title="Sweep", prompt="Go.", when="every 30 minutes", space="sp1")
-        self.served({"herdr-app": {"value": {"spaces": [{"id": "sp1", "folder": self.folder}]}}})
+        mine = {"id": "sp1", "folder": self.folder, "machine": None}
+        stale = {"shepherdr": {"value": {"spaces": [mine], "spaces-chat": {}}}}
+        for doc in ({"herdr-app": {"value": {"spaces": [mine]}}}, {**stale, "shepherdr.host": {"value": {"id": "another"}}}):
+            self.served(doc)
+            self.stop_space("sp1")
+            for space in (None, "sp1"):
+                with self.assertRaisesRegex(self.Fail, "machine that serves Shepherdr"):
+                    self.auto("resume", id="1", space=space)
+                self.assertTrue(self.auto("show", id="1")["space_paused"])
+        # this machine serves (its record names it): its own list counts
+        self.served({**stale, "shepherdr.host": {"value": {"id": "me"}}})
+        self.assertTrue(self.auto("resume", id="1", space="sp1")["active"])
+        # --space names a live space, checked: one that isn't is refused
         self.stop_space("sp1")
-        with self.assertRaisesRegex(self.Fail, "machine that serves Shepherdr"):
-            self.auto("resume", id="1")
-        self.assertTrue(self.auto("show", id="1")["space_paused"])
-        v = self.auto("resume", id="1", space="sp7")
-        self.assertEqual((v["space_paused"], v["active"], v["space"]), (False, True, "sp7"))
-        # paused by hand only: no space needed, as before
+        with self.assertRaisesRegex(self.Fail, "no live space sp7"):
+            self.auto("resume", id="1", space="sp7")
+        # paused by hand only: no space needed, as before; --space moves nothing there
+        self.auto("resume", id="1")
         self.auto("pause", id="1")
+        with self.assertRaisesRegex(self.Fail, "auto edit --space"):
+            self.auto("resume", id="1", space="sp7")
         self.assertTrue(self.auto("resume", id="1")["active"])
 
     def test_done_and_checks_fail_are_events(self):

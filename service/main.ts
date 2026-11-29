@@ -911,11 +911,18 @@ async function doAction(body: any): Promise<Response> {
     try {
       if (body.op === "run") await tool(["run-now", at.id]);
       else if (body.op === "pause") await tool(["pause", at.id]);
-      // #559: one stopped with its space runs in a live space, named here (this machine keeps every machine's archive)
+      // #559: one stopped with its space runs in a live space, checked here (this machine keeps every machine's spaces
+      // and archive). Another machine's herdr-task can't check it, so there its space's schedules run again, as when a
+      // space is unarchived (moved to the live one first when its own is gone), then its own pause is cleared.
       else if (body.op === "resume") {
         const archived = (model.value("spaces-chat") as any)?.archived;
-        const a = { ...model.automationOf(at.machine, at.folder, at.id), machine: at.machine, folder: at.folder };
-        await tool(["resume", at.id, ...resumeSpaceArgs(a, model.spaces as any[], Array.isArray(archived) ? archived : [])]);
+        const a: any = { ...model.automationOf(at.machine, at.folder, at.id), machine: at.machine, folder: at.folder };
+        const space = resumeSpaceArgs(a, model.spaces as any[], Array.isArray(archived) ? archived : []);
+        if (at.machine && space.length) {
+          if (space[1] !== String(a.space)) await tool(["edit", at.id, ...space]);
+          await tool(["resume", ...space, "--all"]);
+          await tool(["resume", at.id]);
+        } else await tool(["resume", at.id, ...space]);
       }
       // Settings › Triage shows the same Pause: read its view again (the snapshot keeps it, fork #235)
       if (body.op === "pause" || body.op === "resume") void triageView.read();

@@ -538,18 +538,17 @@ def space_pause(args, stop):
 def resume_one(s, a, space=None):
     """auto resume <id> [--space <id>] (#559): runs it again whatever stopped it, its own pause or its space's. One
     stopped with its space needs that space live: refused while it is archived; when it is gone (removed, its folder
-    made a space again under a new id) it goes to the one live space now in its folder, else it stays stopped. The
-    spaces are the serving machine's: on another machine the service names the live space with --space, and
-    without it the schedule stays stopped."""
+    made a space again under a new id) it goes to the one live space now in its folder (or the live one --space
+    names), else it stays stopped. Only the machine that serves Shepherdr can check its spaces: elsewhere it stays
+    stopped, and the Schedules page brings it back (it checks the space, then resumes that space's schedules)."""
     note, space = "", bare(space or "") or None
     if a.get("space_paused"):
         from .launch import _inside, served_spaces
         had, served, why = bare(a.get("space") or ""), served_spaces(), None
         target = space or had
         if served is None:
-            if not space:
-                why = ("its space is kept by the machine that serves Shepherdr: resume it from the Schedules page, or "
-                       "name a live space with --space <space id>")
+            why = ("only the machine that serves Shepherdr can check its space: resume it on the Schedules page, "
+                   "which checks it first")
         else:
             live = [x for x in served[0] if x["id"] not in served[1]]
             if target in served[1]:
@@ -567,8 +566,8 @@ def resume_one(s, a, space=None):
             note = f" It runs in space {target} now ({had or 'none'} is gone)." if not space else f" It runs in space {target} now."
         a["space"] = target
         a.pop("space_paused", None)
-    elif space:
-        a["space"] = space
+    elif space and space != bare(a.get("space") or ""):
+        raise Fail("--space on resume is for a schedule stopped with its space; move one with auto edit --space.")
     a["paused"] = False
     a["next_run"] = next_run(a.get("every"), now())
     return f"{quoted(a['title'])} resumed: {trigger_words(a)}.{note}"
