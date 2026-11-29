@@ -1147,14 +1147,16 @@ class Flow(harness.Throwaway):
         return json.loads(p.stdout)
 
     def reads(self):
-        """The service's reads through the fake core: how many began, how many came back, and how each read of the task
-        lists ended, in order (the core answers one at a time: the n-th that began is the n-th that ended)."""
-        begun, done, lists = 0, 0, []
+        """The service's reads through the fake core: how many began, how many came back, how many reads of the task lists
+        began, and how each that came back ended, in order (the core answers one at a time: the n-th that began is the
+        n-th that ended, and it runs a read as it logs its start: one that began after a step read what the step wrote)."""
+        begun, done, lists_begun, lists = 0, 0, 0, []
         try:
             with open(os.path.join(self.hcdir, "calls.jsonl")) as f:
                 for line in f:
                     if line.startswith('["connect", "machine.exec"'):
                         begun += 1
+                        lists_begun += bool(json.loads(line)[2].get("lists"))
                     elif line.startswith('["connect-done", "machine.exec"'):
                         done += 1
                         end = json.loads(line)[2]
@@ -1162,7 +1164,7 @@ class Flow(harness.Throwaway):
                             lists.append(end)
         except OSError:
             pass
-        return begun, done, lists
+        return begun, done, lists_begun, lists
 
     @staticmethod
     def read_failed(read):
@@ -1186,7 +1188,7 @@ class Flow(harness.Throwaway):
             self.look()
             time.sleep(1.5)
             return self.look()
-        since = len(self.reads()[2])
+        since = self.reads()[2]  # the reads of the lists begun so far: before this step's look, some from before the step
         page = subprocess.Popen(["bun", os.path.join(FLOW, "snapshot.ts"), str(self.port), os.path.join(self.data, "token"),
                                  str(SLOW_LIMIT), "follow"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE, text=True, env=self.env())
@@ -1194,7 +1196,7 @@ class Flow(harness.Throwaway):
             self.line(page)  # it joined: its read is asked for
             until = time.time() + READ_LIMIT
             while True:
-                begun, done, lists = self.reads()
+                begun, done, _, lists = self.reads()
                 if len(lists) > since and begun == done:
                     why = self.read_failed(lists[-1])
                     if why:
@@ -2841,8 +2843,8 @@ class TheReads(unittest.TestCase):
                          [(True, False), (False, True), (True, False)], p.stderr)
         f = Flow.__new__(Flow)
         f.hcdir = self.dir
-        begun, done, lists = f.reads()
-        self.assertEqual((begun, done), (3, 3))
+        begun, done, lists_begun, lists = f.reads()
+        self.assertEqual((begun, done, lists_begun), (3, 3, 2))
         self.assertEqual([{k: v for k, v in r.items() if k != "s"} for r in lists],
                          [{"code": 0, "lists": True, "limit": 65}, {"error": "no such machine", "lists": True, "limit": 65}],
                          "only the reads of the task lists, each with how it ended and the service's limit")
@@ -2851,9 +2853,9 @@ class TheReads(unittest.TestCase):
         self.assertEqual(Flow.read_failed({"code": 2, "s": 0.1, "limit": 65}), "it exited 2")
         self.assertIn("past the service's 65 s", Flow.read_failed({"code": 0, "s": 70.0, "limit": 65}))
 
-    def step(self, ended):
+    def step(self, ended, out_before=False):
         """fresh() on a stand-in page (its first snapshot, then the one after "go") while the service's read of the task
-        lists ends this way 0.2 s in."""
+        lists ends this way 0.2 s in; out_before: one more, begun before the step, came back whole meanwhile."""
         f = Flow.__new__(Flow)
         f.hcdir, f.data, f.port, f.name, f.at = self.dir, self.dir, 1, "case", "reviewed"
         f.env = lambda: dict(os.environ)
@@ -2862,9 +2864,14 @@ class TheReads(unittest.TestCase):
         with open(calls, "w") as out:
             out.write(json.dumps(["connect", "machine.exec", {"argv": ["sh", "-c"], "lists": True}]) + "\n")
             out.write(json.dumps(["connect-done", "machine.exec", {"code": 0, "lists": True, "s": 0.1, "limit": 65}]) + "\n")
+            if out_before:
+                out.write(json.dumps(["connect", "machine.exec", {"argv": ["sh", "-c"], "lists": True}]) + "\n")
 
         def read_ends():
             with open(calls, "a") as out:
+                if out_before:
+                    out.write(json.dumps(["connect-done", "machine.exec", {"code": 0, "lists": True, "s": 0.1, "limit": 65}]) + "\n")
+                    return
                 out.write(json.dumps(["connect", "machine.exec", {"argv": ["sh", "-c"], "lists": True}]) + "\n")
                 if ended:
                     out.write(json.dumps(["connect-done", "machine.exec", {"lists": True, "limit": 65, **ended}]) + "\n")
@@ -2887,6 +2894,12 @@ class TheReads(unittest.TestCase):
     def test_a_read_the_service_gave_up_on_fails_its_step(self):
         with self.assertRaisesRegex(AssertionError, r"reviewed step: .* failed: it came back after 66.0 s"):
             self.step({"code": 0, "s": 66.0})
+
+    def test_a_read_begun_before_the_step_is_not_its_read(self):
+        """It read the lists as they were before the step, however late it came back (one starved core: the reviewed
+        step's row without its review, the before-step read taken for the step's)."""
+        with self.assertRaisesRegex(AssertionError, r"reviewed step: the service's read of the task lists hadn't come back"):
+            self.step(None, out_before=True)
 
     def test_a_read_that_never_comes_back_fails_its_step(self):
         with self.assertRaisesRegex(AssertionError, r"reviewed step: the service's read of the task lists hadn't come back"):
