@@ -152,6 +152,8 @@ export function postWords(r: Pick<FeedbackRow, 'post' | 'approved' | 'url'>): st
   if (s === 'waiting') return 'Waiting to post: its chat posts it next'
   if (s === 'posting') return 'Posting…'
   if (s === 'refused') return `Couldn't post${r.post?.why ? `: ${r.post.why}` : ''}. Your yes is kept`
+  // a look proved it isn't on GitHub (#409): it wasn't posted, and what gh answered then
+  if (s === 'unsure' && r.post?.absent) return `Not on GitHub, so it wasn't posted${r.post.err ? `. GitHub had answered: ${r.post.err}` : ''}`
   if (s === 'unsure') return "Couldn't tell whether it was posted, so it won't be posted again"
   return null
 }

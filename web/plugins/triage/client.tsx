@@ -30,6 +30,8 @@ export function whyWords(c: TriageCard): string {
     case 'written': return 'An agent wrote these words, not Triage, so they wait for you before they go public.'
     case 'space': return 'It was found in another space, and its words may be about that work. It goes public only when you say so.'
     case 'private': return `The privacy check wasn’t sure of something${found}. It goes public only when you say so.`
+    // #409: its first post's answer was lost, and a look proved it isn't on GitHub
+    case 'retry': return `Triage tried to post this${c.err ? `, and GitHub answered: ${c.err}` : ', and its answer was lost'}. It isn’t on GitHub, so it goes again only when you say so.`
     default: return 'Shepherdr can’t tell where these words came from. They go public only when you say so.'
   }
 }

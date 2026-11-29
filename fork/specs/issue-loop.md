@@ -102,7 +102,10 @@ minutes, while something waits. Once Triage is on for a repo, it is that repo's 
   page's Post it today, Triage's card later).
 - **The friction loop's posting, reused** (`feedback_post.py`): the stored draft, its hidden marker, `posting`,
   `posted`, `refused` and `unsure`, reconciled from the repo's own issues. A post is never made twice. A posted create
-  leaves a receipt. The marker never names a machine: a copy of another machine's finding writes its key
+  leaves a receipt. An `unsure` post keeps gh's own error (`err`) beside each look's note. Once a whole look made 10
+  minutes or more after the attempt finds no marker, it is proved missing (`absent`, #409): it asks again on its own
+  card in Needs you (never by itself, never in a batch), and only the person's Yes given since that proof posts it,
+  once, right after the pass's own look proves it again. A look that can't read GitHub proves nothing. The marker never names a machine: a copy of another machine's finding writes its key
   (`<machine>:<id>`) as a hash keyed with the store's own secret (`feedback_post.mark_key`), so a guess at a machine
   can't be checked against it; the old form, with the machine's name, is still read when
   reconciling, and a draft that carries it is rewritten before it posts.

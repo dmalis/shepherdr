@@ -87,6 +87,9 @@ test('each step after the yes: waiting offers Send again, refused Post it again,
   expect(unsure).toContain(`>${W.W.checkAgain}<`)
   expect(unsure).not.toContain(W.W.sendAgain)
   expect(unsure).not.toContain(W.W.postIt)
+  // #409: a look proved it isn't on GitHub: it says so, with what GitHub answered then
+  expect(W.postWords({ post: { state: 'unsure', rev: 1, absent: true, err: 'dial tcp: i/o timeout' } })).toBe("Not on GitHub, so it wasn't posted. GitHub had answered: dial tcp: i/o timeout")
+  expect(W.postWords({ post: { state: 'unsure', rev: 1, absent: true } })).toBe("Not on GitHub, so it wasn't posted")
   // a posting under way: no button at all; once posted: Filed with its link
   expect(W.postWords({ post: { state: 'posting', rev: 1 } })).toBe('Posting…')
   expect(W.postWords({ post: { state: 'posted', rev: 1 }, url: 'https://github.com/example/shepherdr/issues/40' })).toBeNull()

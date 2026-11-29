@@ -1614,10 +1614,13 @@ export interface TriageCard {
   cut?: boolean
   at: number
   /** why a draft waits: machine, written (by an agent, by hand), unknown (where its words came from), space (another
-   *  space's words), private (the check found something) */
+   *  space's words), private (the check found something), retry (it was posted once, GitHub's answer was lost, and a
+   *  look proved it isn't there: it goes again only on this card's Yes, #409) */
   why?: string
   /** what the privacy check found: its kind and line, never the text */
   found?: string[]
+  /** a retry's: what gh answered when it was posted, one line */
+  err?: string
   /** what else its Yes does, said right above Yes (fork #406, Radar's prototype: a fix starts too) */
   then?: string
 }
@@ -1700,8 +1703,9 @@ export interface FeedbackRow {
   /** the person said yes to this revision of the draft (Post it, or in chat) */
   approved?: number
   /** its post, once there was a yes: waiting (for the Assistant), posting, posted, refused (a clear no from GitHub before
-      anything was written: why), unsure (it may have gone out: never posted again, looked for by its hidden line) */
-  post?: { state: 'waiting' | 'posting' | 'posted' | 'refused' | 'unsure'; rev: number; why?: string }
+      anything was written: why), unsure (it may have gone out: never posted again, looked for by its hidden line;
+      absent once a look proved it isn't on GitHub, with gh's own answer in err, #409) */
+  post?: { state: 'waiting' | 'posting' | 'posted' | 'refused' | 'unsure'; rev: number; why?: string; absent?: true; err?: string }
   /** what GitHub said of its issue last (herdr-task feedback --track, slice 5): open, or closed and why; a duplicate's
       canonical issue, followed on; at: when it was read (ms); failed: GitHub couldn't be reached since */
   outcome?: { state: 'open' | 'closed'; reason?: 'completed' | 'not_planned' | 'duplicate'; at?: number; failed?: true

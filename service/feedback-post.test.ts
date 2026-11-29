@@ -39,6 +39,10 @@ test("each step of a post: under Filed, a posting that never came back reads as 
   expect(at({ state: "posting", started: NOW - POSTING_MS - 1 }).post?.state).toBe("unsure");
   expect(at({ state: "refused", why: "HTTP 403: Resource not accessible\nmore" }).post).toEqual({ state: "refused", rev: 2, why: "HTTP 403: Resource not accessible" });
   expect(at({ state: "unsure", why: "not found on GitHub" }).post).toEqual({ state: "unsure", rev: 2 });
+  // #409: a look proved it isn't on GitHub: said so, with gh's own answer from the attempt (one line)
+  expect(at({ state: "unsure", why: "not found on GitHub", err: "dial tcp: i/o timeout\nmore", absent: true, absent_at: 5 }).post)
+    .toEqual({ state: "unsure", rev: 2, absent: true, err: "dial tcp: i/o timeout" });
+  expect(at({ state: "unsure", why: "not found on GitHub", err: "x", absent: false, absent_at: 5 }).post).toEqual({ state: "unsure", rev: 2 });
   // Never after a post in doubt: Said no, its step still known
   expect(sectionOf({ state: "declined", decision: "declined", post: { state: "unsure", rev: 2 } }, NOW)).toBe("declined");
   expect(postOf({ post: { state: "lost", rev: 1 } }, NOW)).toBeUndefined();

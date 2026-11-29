@@ -152,6 +152,16 @@ const COPY_KEY = /^[\w.-]{1,80}:[0-9A-Za-z_-]{1,80}$/;
 export const CHANGED = "The text changed since you read it: read it again.";
 const ANSWERED: Record<string, string> = { yes: "You already said Yes to this text, on another screen.", no: "You already said No to this text, on another screen: it stays private." };
 
+/** a post in doubt that a look proved isn't on GitHub (herdr-task's feedback_post.absent): its card asks again (#409) */
+export const missing = (post: any) => post?.state === "unsure" && post.absent === true && (Number(post.absent_at) || 0) > 0;
+
+/** the time an answer must come after to count for a row (herdr-task's triage.since): its last Not now or Never, and
+ *  for a post proved missing, that proof (a yes from before it never posts it again) */
+export function since(p: any): number {
+  const proved = p?.post?.state === "unsure" ? Number(p.post.absent_at) || 0 : 0;
+  return Math.max(Number(p?.unyes) || 0, proved);
+}
+
 /** the answer already kept for a card's exact text (the newest such row), or null */
 function said(dir: string, match: (y: any) => boolean): "yes" | "no" | null {
   const all = readJson(join(dir, ".triage-yes.json"))?.yes;
@@ -189,9 +199,10 @@ export function answerCard(b: any, dir = store(), settings: any = readSettings()
     const p = key ? rowOf(dir, key, copy) : null;
     const dr = p?.draft && typeof p.draft === "object" ? p.draft : null;
     if (!key || !dr) return { ok: false, error: "That finding isn't here any more." };
-    // only a finding that still waits (herdr-task's eligible): not posted or filed, not decided, its copy not done there
+    // only a finding that still waits (herdr-task's eligible): not posted or filed, not decided, its copy not done there;
+    // a post in doubt only once a look proved it isn't on GitHub (#409: its card asks again)
     const post = p.post && typeof p.post === "object" ? p.post : {};
-    if (p.there_done || p.joined || ["filed", "declined"].includes(p.state) || ["posted", "posting", "unsure"].includes(post.state) || ["declined", "following"].includes(p.decision))
+    if (p.there_done || p.joined || ["filed", "declined"].includes(p.state) || ["posted", "posting"].includes(post.state) || (post.state === "unsure" && !missing(post)) || ["declined", "following"].includes(p.decision))
       return { ok: false, error: "That finding doesn't wait for you any more." };
     if (String(dr.target?.repo ?? "").toLowerCase() !== repo.toLowerCase()) return { ok: false, error: "Where it goes changed in Settings: nothing was kept." };
     if (dr.rev !== b.rev || yesHash(dr.target, dr.title, shown(dr.body)) !== b.hash) return { ok: false, error: CHANGED, changed: true };
@@ -199,7 +210,7 @@ export function answerCard(b: any, dir = store(), settings: any = readSettings()
     // from a card left open elsewhere, doesn't overturn it (a Not now or Never since takes the earlier one back). A
     // batch's yes is no answer here: a draft on its own card after one is there because the privacy check held it back
     // since, and its own Yes or No takes the batch's place
-    const was = said(dir, (y) => y.kind === "draft" && !y.batch && y.key === key && y.rev === dr.rev && y.hash === b.hash && (Number(y.at) || 0) > (Number(p.unyes) || 0));
+    const was = said(dir, (y) => y.kind === "draft" && !y.batch && y.key === key && y.rev === dr.rev && y.hash === b.hash && (Number(y.at) || 0) > since(p));
     if (was) return was === answer ? { ok: true } : { ok: false, error: ANSWERED[was] };
     // where it was given (herdr-task's yes_from): a held draft's own Yes in the backlog's review goes with its batch (the
     // one on screen, or the Post all just made), at the batch's pace, still only on its own Yes, never the batch's; one
@@ -336,7 +347,8 @@ export function viewOf(out: any): TriageViewOf {
     }
     cards.push({ id: `draft:${d.copy ? "c" : "f"}:${d.key}`, kind: "draft", key: d.key, copy: !!d.copy, rev: Number(d.rev) || 0, repo: str(t.repo, 140), action, ...(issue ? { issue } : {}),
       title, body, hash: d.hash, ...(yesHash(t, title, body) === d.hash ? {} : { cut: true }), at: Number(d.at) || 0,
-      why: str(d.why, 20) || "unknown", ...(Array.isArray(d.found) && d.found.length ? { found: d.found.slice(0, 6).map((x: unknown) => str(x, 80)) } : {}) });
+      why: str(d.why, 20) || "unknown", ...(Array.isArray(d.found) && d.found.length ? { found: d.found.slice(0, 6).map((x: unknown) => str(x, 80)) } : {}),
+      ...(d.why === "retry" && str(d.err, 200) ? { err: str(d.err, 200) } : {}) });
   }
   for (const s of Array.isArray(out.starts) ? out.starts : []) {
     if (!s || !Number.isInteger(s.issue) || typeof s.hash !== "string") continue;

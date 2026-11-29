@@ -124,6 +124,9 @@ test('a card shows the exact words, why they wait, and Yes / No; the start card 
   expect(s).toContain('example/shop#41 is marked ready')
   expect(s).toContain('Yes, start a fix')
   expect(whyWords({ ...draft!, why: 'private', found: ['an email, line 3'] })).toContain('an email, line 3')
+  // #409: a post whose answer was lost and isn't on GitHub asks again, with what GitHub answered
+  expect(whyWords({ ...draft!, why: 'retry', err: 'dial tcp: i/o timeout' })).toBe('Triage tried to post this, and GitHub answered: dial tcp: i/o timeout. It isn’t on GitHub, so it goes again only when you say so.')
+  expect(whyWords({ ...draft!, why: 'retry' })).toContain('its answer was lost')
   // a comment says which issue it goes on, and shows only what it posts (its body)
   const c = text(renderToStaticMarkup(<TriageCardView c={{ ...draft!, action: 'comment', issue: 12 }} />))
   expect(c).toContain('Yes posts it as a comment on example/shop#12, as written below.')

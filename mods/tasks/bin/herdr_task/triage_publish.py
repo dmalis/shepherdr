@@ -12,7 +12,9 @@ a repo, it is that repo's only publisher.
   `.triage-yes.json`: the Feedback page's Post it today; no command writes it).
 - **Posting once:** the friction loop's posting reused (feedback_post.py): the stored draft and its hidden marker,
   `posting`, then `posted`, `refused` or `unsure`, reconciled from the repo's own issues by the marker. A posted create
-  leaves a receipt `{repo, number, rev, marker, at}` on its finding and in Triage's record.
+  leaves a receipt `{repo, number, rev, marker, at}` on its finding and in Triage's record. An unsure post that a whole
+  look, made long enough after it, proves isn't there (#409, feedback_post.unsure_post) asks again on its own card; only
+  the person's Yes given since posts it, once, right after the pass's own look proves it again (retry).
 - **The destination fails closed** (triage.destination): read again with the level, under the record's lock, right
   before each write.
 - **One publisher machine:** other machines' findings come in as the service read them (`--there`), copied into
@@ -35,6 +37,7 @@ from .settings import bare, read_settings
 
 KIND_LABEL = {"bug": "bug", "confusing": "bug", "workaround": "bug", "miss": "bug", "manual": "enhancement"}
 DONE_DECISIONS = ("declined", "following")
+RETRY_LOOK_MS = 5 * 60000   # a retry goes only this soon after the look that proved its post isn't on GitHub
 
 
 def kind_label(p):
@@ -69,6 +72,12 @@ def own_space(p, space):
     return all(src.get(f) and "/" not in str(src[f]) and bare(src[f]) == bare(space) for f in fields_of(p))
 
 
+def retry(p):
+    """A row whose post is in doubt and proved not on GitHub: it waits for the person's own Yes given since that proof
+    (triage.since), never posts by itself or in a batch, and goes only right after a look this pass proved it again."""
+    return fpost.absent(p.get("post"))
+
+
 def filed_before(p):
     """The finding already has an issue: a receipt, or an earlier round that was posted, followed or filed."""
     if p.get("receipt"):
@@ -80,10 +89,12 @@ def filed_before(p):
 
 def eligible(p):
     """A finding Triage may draft and post (its own state, not GitHub's): not filed, not in doubt, not Never, Follow or Not
-    now, its origin's Feedback offers on."""
+    now, its origin's Feedback offers on. A post in doubt that a look proved isn't on GitHub (feedback_post.absent) is
+    eligible again, only for the person's own Yes given since (retry, #409)."""
     from .feedback_page import snoozed
     post = p.get("post") or {}
-    if p.get("state") in ("filed", "declined") or post.get("state") in ("posted", "posting", "unsure"):
+    if p.get("state") in ("filed", "declined") or post.get("state") in ("posted", "posting") \
+            or post.get("state") == "unsure" and not fpost.absent(post):
         return False
     if filed_before(p):  # it came back after a fix (feedback_ship.back): its issue exists, never a second create
         return False
@@ -207,6 +218,12 @@ def post_one(key, copy, pub, ctx):
         if str(dr["target"].get("repo") or "").lower() != pub["repo"].lower():
             return "waits"
         yes = tri.yes_for(key, p, pub["repo"])
+        prev = p.get("post") if retry(p) else None
+        # a post proved not on GitHub goes again only on the person's own Yes since that proof (triage.since), right
+        # after a look proved it again: never by itself, never from a batch
+        if prev and (not yes or now() - int(prev.get("looked") or 0) > RETRY_LOOK_MS
+                     or tri.yes_from(key, p, pub["repo"]) == "batch"):
+            return "waits"
         # the person's No to this very text keeps it private: it never posts by itself either
         if not yes and (tri.yes_for(key, p, pub["repo"], "no") or not auto_ok(p, dr, pub, ctx)):
             return "waits"
@@ -224,7 +241,8 @@ def post_one(key, copy, pub, ctx):
             if privacy(p, dr, lambda t: _check(t, ctx)):
                 return "waits"
         post = {"state": "posting", "rev": dr["rev"], "target": dr["target"], "started": now(),
-                "mark": fpost.mark_of(dr["body"]) or fpost.marker(key, dr["rev"]), "by": "triage"}
+                "mark": fpost.mark_of(dr["body"]) or fpost.marker(key, dr["rev"]), "by": "triage",
+                **({"retry_of": {k: prev[k] for k in ("started", "err", "why", "absent_at") if prev.get(k)}} if prev else {})}
         ps[key] = {**p, "draft": dr, "post": post}
     argv = post_args(dr)
     text = (dr["title"] + "\n" if dr["target"]["action"] == "create" else "") + fpost.shown(dr["body"])
@@ -238,7 +256,8 @@ def post_one(key, copy, pub, ctx):
         with rows_lock(copy) as ps:
             p = ps.get(key) or {}
             if (p.get("post") or {}).get("started") == post["started"]:
-                ps[key] = {k: v for k, v in p.items() if k != "post"}
+                # nothing went out: the row as it was (a retry's post in doubt stays, its yes still counts)
+                ps[key] = {**p, "post": prev} if prev else {k: v for k, v in p.items() if k != "post"}
         # a cap full (Triage's own, or the batch's ceiling): this one waits, and the other kind still goes this pass
         if res.why == "pace":
             return "bulk-pace" if bulk else "pace"
@@ -252,7 +271,8 @@ def post_one(key, copy, pub, ctx):
     with rows_lock(copy) as ps:
         p = ps.get(key) or {}
         if (p.get("post") or {}).get("started") == post["started"]:
-            ps[key] = {**p, "post": {**post, "state": state, "why": said}}
+            # gh's own error is kept (`err`): a later look's note goes in `why` beside it (feedback_post.unsure_post)
+            ps[key] = {**p, "post": {**post, "state": state, "why": said, **({"err": said} if state == "unsure" else {})}}
     return state
 
 
@@ -291,6 +311,7 @@ def reconcile(key, copy, repo, ctx):
         return "skip"
     t, mark = post["target"], post.get("mark") or fpost.marker(key, post["rev"])
     since = fpost.iso((post.get("started") or 0) - fpost.SINCE_SLACK_MS)
+    read_at = now()
     if t["action"] == "comment":
         r = tgh.read(["api", f"repos/{t['repo']}/issues/{t['issue']}/comments?since={since}&per_page=100", "--paginate"], repo=repo, ctx=ctx)
     else:
@@ -309,15 +330,17 @@ def reconcile(key, copy, repo, ctx):
     if hit:
         posted(key, copy, post, str(hit["html_url"]))
         return "posted"
-    return still_unsure(key, copy, post, "not found on GitHub")
+    return still_unsure(key, copy, post, "not found on GitHub", read_at)
 
 
-def still_unsure(key, copy, post, why):
+def still_unsure(key, copy, post, why, read_at=None):
+    """Still unsure after a look, gh's own error kept (feedback_post.unsure_post). read_at: when a whole read that
+    found no marker began; one SETTLE_MS or more after the attempt proves it isn't on GitHub (retry)."""
     with rows_lock(copy) as ps:
         p = ps.get(key) or {}
         cur = p.get("post") or {}
         if cur.get("started") == post.get("started") and cur.get("state") in ("posting", "unsure"):
-            ps[key] = {**p, "post": {**cur, "state": "unsure", "why": why, "looked": now()}}
+            ps[key] = {**p, "post": fpost.unsure_post(cur, why, read_at)}
     return "unsure"
 
 
@@ -425,8 +448,9 @@ def held_why(p, dr, copy, pub, check):
 
 def waiting_rows():
     """Findings with a Triage draft that wait for the person's yes in the app: [{key, copy, rev, hash, title, body,
-    target, at, why, found?, kind, label, batch}] (the service's cards read this, and the digest counts it). One the
-    person said No to, for its exact text, no longer waits: it stays private until its text changes.
+    target, at, why, found?, err?, kind, label, batch}] (the service's cards read this, and the digest counts it). One the
+    person said No to, for its exact text, no longer waits: it stays private until its text changes. One whose post went
+    missing (a look proved it isn't on GitHub) asks on its own card, `why: "retry"` with gh's own error (`err`).
 
     `batch`: the draft may go in the backlog's one batch yes (a new issue whose words and the finding's own pass the
     privacy check); one that doesn't keeps its own card, with what the check found (`found`)."""
@@ -466,16 +490,21 @@ def waiting_rows():
             if pub and tri.yes_for(key, p, pub["repo"]) and not (
                     tri.yes_for(key, p, pub["repo"], batch=True) and privacy(p, dr, check)):
                 continue
-            if dr.get("by") == "triage" and not copy and pub and own_space(p, pub["space"]) and posts_by_itself(p, dr):
+            again = retry(p)  # its post went missing (#409): it asks on its own card, whatever posted it before
+            if not again and dr.get("by") == "triage" and not copy and pub and own_space(p, pub["space"]) and posts_by_itself(p, dr):
                 continue  # posts by itself: not waiting (one its privacy check holds back waits for the yes)
             body = fpost.shown(dr["body"])
-            held = held_why(p, dr, copy, pub, check)
+            if again:
+                err = fbm.one_line(p["post"].get("err") or "", 200)
+                held = {"why": "retry", **({"err": err} if err else {})}
+            else:
+                held = held_why(p, dr, copy, pub, check)
             found = held.get("found") if held["why"] == "private" else (privacy(p, dr, check) if pub else ["unsure"])
             out.append({"key": key, "copy": copy, "rev": dr["rev"], "title": dr["title"], "body": body,
                         "target": dr["target"], "hash": tri.yes_hash(dr["target"], dr["title"], body),
                         "at": int(dr.get("at") or p.get("at") or 0), **held,
                         **({"found": found} if found else {}), "kind": p.get("kind") or None, "label": kind_label(p),
-                        "batch": not found and dr["target"].get("action") == "create"})
+                        "batch": not again and not found and dr["target"].get("action") == "create"})
     return out
 
 
@@ -723,9 +752,24 @@ def publish(there=None, for_s=None):
                 return out
             if what == "reconcile":
                 r = reconcile(key, copy, pub["repo"], ctx)
+                row = rows_now(copy).get(key) or {}
+                if r == "unsure" and retry(row) and tri.yes_for(key, row, pub["repo"]):
+                    # not on GitHub, proved by this very look, and the person's own Yes since that proof: posted once
+                    r = post_one(key, copy, pub, ctx)
+                    if r == "posted":
+                        after_post(key, copy, pub, facts or None, recent)
+                    elif r == "stop":
+                        out["why"] = "Stopped: the level, the destination, the pause or GitHub's limit changed."
+                        return out
+                    elif r == "pace":
+                        out.setdefault("why", "Triage's pace: at most 10 new issues an hour and 30 a day per repo; the rest wait.")
+                    out[r if r in out else "waits"] += 1
+                    if r not in ("posted", "refused"):
+                        unsettled.append((key, rows_now(copy).get(key) or {}))
+                    continue
                 out["posted" if r == "posted" else "unsure"] += r in ("posted", "unsure")
                 if r == "unsure":
-                    unsettled.append((key, rows_now(copy).get(key) or {}))
+                    unsettled.append((key, row))
                 continue
             if facts is False:  # read once, when the first row is about to post
                 facts = gate_facts(pub, ctx)
