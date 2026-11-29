@@ -26,6 +26,13 @@ test("a schedule's last check comes from its own record, else only an older list
   expect(row({ check: "x", runs: [{ at, why: "time", nothing: "check", said: "quiet" }] }).lastCheck).toEqual({ at, result: "nothing", said: "quiet" });
   expect(row({ check: "x", runs: [{ at, why: "time", check_failed: "its command wasn't found (127)", tries: 3 }] }).lastCheck).toEqual({ at, result: "failed", said: "its command wasn't found (127)" });
   expect(row({ check: "x", runs: [{ at, why: "time", nothing: "check" }, { at: at + 1, why: "time", task: "A-1" }] }).lastCheck).toBeUndefined();
+  // a Run now goes around the check: the quiet check before it is still the last one
+  expect(row({ check: "x", runs: [{ at, why: "time", nothing: "check", said: "quiet" }, { at: at + 1, why: "run now", task: "A-1" }] }).lastCheck).toEqual({ at, result: "nothing", said: "quiet" });
+  // a first failure starts its run anyway: its error, as new as that run, says the check failed
+  const first = row({ check: "x", last_error: { at: at + 2, kind: "check", message: "Its check failed: its command wasn't found (127)" }, runs: [{ at: at + 1, why: "time", task: "A-1" }] });
+  expect(first.lastCheck).toEqual({ at: at + 2, result: "failed", said: "its command wasn't found (127)" });
+  expect(row({ check: "x", last_error: { at, kind: "check", message: "Its check failed: x" }, runs: [{ at: at + 1, why: "time", task: "A-1" }] }).lastCheck).toBeUndefined();
+  expect(row({ check: "x", last_error: { at: at + 2, kind: "start", message: "No agent" }, runs: [{ at: at + 1, why: "time", task: "A-1" }] }).lastCheck).toBeUndefined();
   expect(row({ check: "x", runs: [{ at, why: "time", nothing: "triage", said: "Triage is off" }] }).lastCheck).toBeUndefined();
   expect(row({ check: "x", last_check: { at, result: "made-up" } }).lastCheck).toBeUndefined();
   // no check: no line, whatever is kept

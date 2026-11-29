@@ -1,0 +1,3 @@
+/* Scheduled (fork #350): a row's Last check line wraps in full, never clamped, so its result shows at any zoom
+   (the shared row clamps its second lines to two). Nothing here moves. */
+.row.tk .l2.sch-check:not(.rline){display:block;-webkit-line-clamp:none;overflow:visible;white-space:normal;overflow-wrap:anywhere}

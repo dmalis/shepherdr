@@ -540,17 +540,22 @@ export function lastWords(a: any, now = Date.now()): string {
 }
 
 const CHECKED = ["nothing", "started", "queued", "not-started", "refused", "failed"];
-/** dmalis/shepherdr#350: a schedule's latest settled check, from its own record (last_check); an older list without one
- *  only by its newest run, when that run is a check's own record (nothing to do, or failed). None without a check. */
+/** dmalis/shepherdr#350: a schedule's latest settled check, from its own record (last_check). An older list without one:
+ *  its check's error when no run but a Run now came after it (a first failure starts its run anyway), else its newest
+ *  run but a Run now (which goes around the check) when that run is a check's own record. None without a check, or
+ *  when the list can't say (that run started a task, or Triage held it). */
 export function lastCheckOf(a: any): import("../web/shared/types.ts").LastCheck | undefined {
   if (!a?.check) return undefined;
   const said = (x: any) => (typeof x === "string" && x.trim() ? { said: x.trim().slice(0, 200) } : {});
   const c = a.last_check;
   if (c && typeof c === "object" && Number(c.at) > 0 && CHECKED.includes(c.result)) return { at: Number(c.at), result: c.result, ...said(c.said) };
-  const run = (Array.isArray(a.runs) ? a.runs : []).reduce((m: any, r: any) => (!m || Number(r?.at ?? 0) > Number(m.at ?? 0) ? r : m), null);
-  if (!(Number(run?.at) > 0)) return undefined;
-  if (run.nothing === "check") return { at: Number(run.at), result: "nothing", ...said(run.said) };
-  if (run.check_failed) return { at: Number(run.at), result: "failed", ...said(run.check_failed) };
+  const run = (Array.isArray(a.runs) ? a.runs : []).filter((r: any) => Number(r?.at) > 0 && r.why !== "run now")
+    .reduce((m: any, r: any) => (!m || Number(r.at) > Number(m.at) ? r : m), null);
+  const err = a.last_error?.kind === "check" && Number(a.last_error.at) > 0 ? a.last_error : null;
+  if (err && (!run || Number(err.at) >= Number(run.at)))
+    return { at: Number(err.at), result: "failed", ...said(String(err.message ?? "").replace(/^Its check failed( since [\d:]+)?: /, "")) };
+  if (run?.nothing === "check") return { at: Number(run.at), result: "nothing", ...said(run.said) };
+  if (run?.check_failed) return { at: Number(run.at), result: "failed", ...said(run.check_failed) };
   return undefined;
 }
 

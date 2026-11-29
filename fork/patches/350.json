@@ -8,6 +8,7 @@
     "web/shared/types.ts",
     "web/shared/view.ts",
     "web/plugins/schedules/client.tsx",
+    "web/plugins/schedules/schedules.css",
     "web/demo/data.ts",
     "docs/settings.md"
   ],

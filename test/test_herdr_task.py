@@ -18779,7 +18779,10 @@ class ScheduleCheck(unittest.TestCase):
             t.join()
         self.assertEqual(self.schedule()["last_check"], lc, "the old check's answer")
         self.auto("edit", id="1", check="")
-        self.assertNotIn("last_check", self.schedule(), "no check: no last check")
+        self.assertEqual(self.schedule()["last_check"], lc, "kept while the check is away")
+        self.assertNotIn("Last check", self.au.auto_detail(self.auto("show", id="1")), "and not shown")
+        self.auto("edit", id="1", check="exit 1")
+        self.assertIn("Last check", self.au.auto_detail(self.auto("show", id="1")))
 
     def test_triage_holding_its_run_is_no_run_started(self):
         """Triage's schedule (#235): a check that found work while Triage may not run says so, apart from a run."""

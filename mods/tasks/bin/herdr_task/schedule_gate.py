@@ -73,7 +73,8 @@ def set_fields(a, args):
             a["check"] = check.strip()
         else:
             # what waits on a check (`checking`) stays: the next round starts it without one (gate)
-            for k in ("check", "check_failing", "last_check"):
+            # its last_check stays, unshown without a check: the same check put back shows it again
+            for k in ("check", "check_failing"):
                 a.pop(k, None)
             if (a.get("last_error") or {}).get("kind") == "check":
                 a.pop("last_error")

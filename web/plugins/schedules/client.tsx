@@ -8,6 +8,7 @@ import { openDialog, openForm, openMenu } from '@client/overlay.tsx'
 import { AgentField, pickFor, SpaceField, type Pick } from '@client/picker.tsx'
 import { Btn, Empty, I, IB, Row } from '@client/ui.tsx'
 import { dayLabel } from '@plugins/chat/days.ts'
+import './schedules.css'
 import { checkLine, doneWords, isEverything, scheduleLine, schedulesOf, statusWord, taskLine, taskOf, tstate, whereWords, type Schedule } from '@shared/view.ts'
 
 /** what each does, said with a spinner while it takes longer than a moment (its menu is gone once tapped) */
@@ -119,7 +120,7 @@ function Scheduled({ place }: { place: string }) {
               <span className="n">
                 <span className="l1">{x.name}</span>
                 <span className="l2">{scheduleLine(x)}</span>
-                {check && <span className="l2">{check.lead}{check.warn ? <b className="c-working">{check.word}</b> : check.word}</span>}
+                {check && <span className="l2 sch-check">{check.lead}{check.warn ? <b className="c-working">{check.word}</b> : check.word}</span>}
                 {!inSpace && <span className="l2">{whereWords(snap, x.place)}</span>}
               </span>
             </div>
