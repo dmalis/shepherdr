@@ -480,6 +480,8 @@ export interface Task {
   agent?: TaskAgent
   /** Its saved launch choices, including any overrides on the task. */
   plannedAgent?: AgentPick
+  /** dmalis/shepherdr#602: what explains its settings (What applies here) */
+  settings?: TaskSettingFacts
   /** the ids of the artifacts its agent and its helpers made or updated (SHEP-60): its proof first, then newest first */
   artifacts?: string[]
   /** its proof artifact's id (herdr-task ready --proof) */
@@ -1990,7 +1992,65 @@ export interface LevelConfig {
   decides?: 'person' | 'assistant'
 }
 
+/** dmalis/shepherdr#602 (web/shared/applies.ts): where a value that shapes tasks comes from. legacy: a machine's own
+ *  value set before machine scope went (herdr-task still reads it); unknown: the task's record doesn't say */
+export type AppliesFrom = 'everywhere' | 'project' | 'task' | 'default' | 'legacy' | 'unknown'
+/** when a value reaches a task: when added (its checkout, its base), from its brief, at each review round, when it
+ *  says ready, from its brief and again at ready, when a wait opens, at its agent's next start */
+export type AppliesWhen = 'added' | 'brief' | 'round' | 'ready' | 'brief-ready' | 'wait' | 'launch'
+/** one row of What applies here */
+export interface AppliesRow {
+  id: 'review' | 'rounds' | 'must_fix' | 'final_check' | 'reviewer' | 'merge' | 'proof' | 'decides' | 'ask_after' | 'agent' | 'checkout' | 'base'
+  label: string
+  value: string
+  from: AppliesFrom
+  when: AppliesWhen
+  /** a word more: part of an agent pick from another level, rounds Shepherdr added */
+  note?: string
+  /** a task's: kept from its brief or from when it was added, though the setting may say otherwise now */
+  kept?: boolean
+  /** a task's own or kept value: what its project gives new tasks now */
+  usual?: string
+  /** a task's: a choice that takes effect later ("Next start: Codex") */
+  pending?: string
+  /** a task's: what holds it now, beside the chosen value ("Waiting for proof") */
+  hold?: string
+  /** the task agent's pick, for a task's next start */
+  pick?: AgentPick
+}
+
+/** dmalis/shepherdr#602: what herdr-task keeps on a task that explains its settings, only what What applies here shows
+ *  (service/applies.ts taskFacts): never a launch command or a settings value it doesn't show */
+export interface TaskSettingFacts {
+  /** its project's key in Config.repos: the folder it works in, on its machine */
+  repo: string
+  /** its own --set */
+  set?: { review?: 'on' | 'off'; review_rounds?: number; must_fix?: string; merge?: string; proof?: 'on' | 'off'; final_check?: 'on' | 'off'; decides?: string }
+  /** what its brief said of review (herdr-task keep_review), with who set each part then */
+  brief?: { on: boolean; by?: string | null; rounds?: number; roundsBy?: string | null; finalCheck?: boolean; finalCheckBy?: string | null }
+  /** what its brief said of Who decides */
+  decidesKept?: { value: string; by?: string | null }
+  /** rounds Shepherdr added (review-more) */
+  roundsAdded?: number
+  /** its own reviewer fields, and the CLI its brief named */
+  reviewer?: { agent?: string; model?: string; effort?: string }
+  reviewerUsed?: string
+  /** its own agent fields (start or edit) */
+  ownAgent?: { agent?: string; model?: string; effort?: string }
+  /** its last agent as it was started: CLI, model, effort, read from its command (never the command itself) */
+  launched?: { agent: string; model?: string | null; effort?: string | null }
+  /** its checkout when added; its base, set for it or its project's then */
+  mode?: 'worktree' | 'here' | null
+  base?: string | null
+  baseSet?: boolean
+  baseBy?: string | null
+  /** what herdr-task holds its merge on now */
+  holds?: { proof?: boolean; risk?: boolean }
+}
+
 export interface RepoConfig extends LevelConfig {
+  /** dmalis/shepherdr#602: What applies here, the values its tasks get, with their sources and timings */
+  applies?: AppliesRow[]
   /** its key in the settings file's repos: its folder here, "<machine>:<folder>" on another machine */
   key: string
   folder: string

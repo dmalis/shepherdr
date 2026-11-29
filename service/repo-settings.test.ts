@@ -87,3 +87,37 @@ test("moving the serving machine renames the repos' machines, as the spaces' ids
   const toVm = (m: string | null) => (m === null ? "box" : m === "vm" ? null : m === "gone" ? undefined : m);
   expect(relocateSettings(file, toVm).repos).toEqual({ "box:/home/u/shop": { tasks: { merge: "auto" } }, "/srv/api": { tasks: { proof: false } } });
 });
+
+// dmalis/shepherdr#602, What applies here: a repo's rows say where each value comes from, as herdr-task merges the layers.
+const rowsOf = (c: any, key: string) => Object.fromEntries(c.repos.find((x: any) => x.key === key).applies.map((r: any) => [r.id, r]));
+const cfg = () => configOf({ defaults: { Chats: pick, Tasks: pick, Reviews: pick } as any, spaces: ["sproot", "spshop"], secrets: [], plans: [], repos: reposOf(spaces, tasks, "box") });
+
+test("#602: a value set to the shipped default keeps its source; null inherits; false and 0 are values", () => {
+  withFile({ everywhere: { tasks: { merge: "ask", proof: true, review_rounds: 2 } },
+    repos: { "/home/u/dev/shop": { tasks: { merge: null, proof: false, review_rounds: 0 } } } }, () => {
+    const shop = rowsOf(cfg(), "/home/u/dev/shop"), blog = rowsOf(cfg(), "/home/u/dev/blog");
+    expect([blog.merge.value, blog.merge.from]).toEqual(["When I mark it as done", "everywhere"]);
+    expect([blog.proof.value, blog.proof.from]).toEqual(["On", "everywhere"]);
+    // null inherits Everywhere's; a repo's false and 0 are its own
+    expect([shop.merge.value, shop.merge.from]).toEqual(["When I mark it as done", "everywhere"]);
+    expect([shop.proof.value, shop.proof.from, shop.review.value, shop.review.from]).toEqual(["Off", "project", "Off", "project"]);
+    // nothing set: Herdr's default, said so, with when each reaches a task
+    expect([blog.decides.from, blog.ask_after.value, blog.ask_after.from, blog.ask_after.when]).toEqual(["default", "5 minutes", "default", "wait"]);
+    expect([blog.merge.when, blog.base.when, blog.agent.when]).toEqual(["ready", "added", "launch"]);
+  });
+});
+
+test("#602: another machine's repo by its own key, its older machine layer, and a partial agent pick merged by field", () => {
+  withFile({ everywhere: { worker: { agent: "claude", model: "opus" }, tasks: { must_fix: "minor" } },
+    machines: { vm: { tasks: { merge: "checks" } }, local: { tasks: { merge: "auto" } } },
+    repos: { "vm:/srv/api": { worker: { effort: "high" } } } }, () => {
+    const api = rowsOf(cfg(), "vm:/srv/api"), shop = rowsOf(cfg(), "/home/u/dev/shop");
+    // its machine's older layer, never this machine's
+    expect([api.merge.value, api.merge.from]).toEqual(["When all checks pass", "legacy"]);
+    expect([shop.merge.value, shop.merge.from]).toEqual(["Right away", "legacy"]);
+    // the repo's effort over Everywhere's agent and model, as herdr-task merges a pick (the editor's whole-pick overlay
+    // shows Everywhere's here)
+    expect([api.agent.value, api.agent.from, api.agent.note]).toEqual(["Claude Code · opus · high", "project", "agent and model from Everywhere"]);
+    expect([api.must_fix.value, api.must_fix.from]).toEqual(["Everything", "everywhere"]);
+  });
+});

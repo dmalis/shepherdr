@@ -16,6 +16,8 @@ import { ASK_AFTER_DEFAULT, askAfterOf, isAskAfter } from "../web/shared/ask-aft
 import { DECIDES, DECIDES_DEFAULT, decidesOf } from "../web/shared/decides.ts";
 import { waitOf } from "./wait-record.ts";
 import { setTriage, triageConfig } from "./triage-keys.ts";
+import { layersFor } from "./applies.ts";
+import { repoApplies } from "../web/shared/applies.ts";
 
 /** the plugins: Tasks, Artifacts, Search and Alerts are always on; the rest each have a switch */
 /** offByDefault: off until switched on in Settings › Plugins (kept in everywhere.plugins_on). demo: only the demo
@@ -176,7 +178,11 @@ export function configOf(input: { defaults: Defaults; spaces: string[]; secrets:
     const { machine, folder } = repoOf(key);
     known.push({ key, folder, machine, name: folder.split("/").filter(Boolean).pop() ?? "/", spaces: [], tasks: 0 });
   }
-  const repos: Config["repos"] = known.map((r) => { const { lv, own } = levelOf(repoOwn(f, r), all); return { ...r, ...lv, own }; });
+  const repos: Config["repos"] = known.map((r) => {
+    const mine = repoOwn(f, r), { lv, own } = levelOf(mine, all);
+    // dmalis/shepherdr#602: What applies here, as herdr-task merges the layers (its machine's older one too)
+    return { ...r, ...lv, own, applies: repoApplies(layersFor(f, r.machine, mine)) };
+  });
   const off = offPlugins();
   return {
     all, spaces, repos,
@@ -446,6 +452,8 @@ export function enrich(snap: Snapshot, f: Facts): Snapshot {
     return {
       ...t,
       plannedAgent: taskPick(x.pick ?? {}, defaults),
+      // dmalis/shepherdr#602: what explains its settings, by the folder it works in on its machine (whichever space asked)
+      settings: { repo: repoKey(r.machine ?? null, r.folder), ...(x.settings ?? {}) },
       // on its own branch or worktree (also one set to, not started yet), changed in the folder itself, or not a repo
       repo: r.branch || r.pr || (r.worktree && r.worktree !== r.folder) || (x.mode === "worktree" && s?.git) ? "branch" : s?.git ? "folder" : undefined,
       ...(stopped ? { stopped, status: "need" as const } : {}),

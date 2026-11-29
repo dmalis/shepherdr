@@ -127,3 +127,23 @@ test("the service's read: a hash it doesn't have says read again; without python
   expect(plain.stale).toBe(false);
   expect(plain.lists.map((l) => l.tasks.map((t) => t.title))).toEqual([["one", "2"]]);
 });
+
+// dmalis/shepherdr#602: What applies here shows the rounds a task's brief kept and who set them then. The service's read
+// carries the brief's review (a few words), on the first read and on a read that sends only what changed.
+test("the service's read keeps a brief's review, first and after a change", () => {
+  const { h, dir } = home();
+  const kept = { on: true, by: "task", rounds: 7, rounds_by: "task", final_check: true, final_check_by: "repo" };
+  const list = { folder: "/a", tasks: [{ id: 1, title: "one", brief_review: kept, agents_md: "note" }, { id: 2, title: "two" }] };
+  writeFileSync(join(dir, "a.json"), JSON.stringify(list));
+  const first = changedLists(readChanges(h));
+  expect(first.lists[0].tasks[0].brief_review).toEqual(kept);
+  expect(first.lists[0].tasks[0].agents_md).toBeUndefined();
+  // a later brief keeps 2 rounds from its repo: that task comes again, with them
+  const now = { ...kept, rounds: 2, rounds_by: "repo" };
+  writeFileSync(join(dir, "a.json"), JSON.stringify({ ...list, tasks: [{ ...list.tasks[0], brief_review: now }, list.tasks[1]] }));
+  utimesSync(join(dir, "a.json"), new Date(), new Date(Date.now() + 5000));
+  const next = changedLists(readChanges(h, first.files), first.files);
+  expect(next.stale).toBe(false);
+  expect(next.lists[0].tasks[0].brief_review).toEqual(now);
+  expect(next.lists[0].tasks[1]).toBe(first.lists[0].tasks[1]);
+});

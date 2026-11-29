@@ -98,3 +98,45 @@ test("#5: Final check, set and Reset for Everything and a repo, as herdr-task re
   const py = readFileSync(join(import.meta.dir, "../mods/tasks/bin/herdr_task/review_records.py"), "utf8");
   expect(py).toContain(`.get("final_check") is True`);
 });
+
+// dmalis/shepherdr#602, What applies here: the whole path, the stored task (herdr-task's JSON) through the model's row
+// and enrich to the task page's rows, beside its repo's. A failure here means a seam the view relies on moved.
+test("#602: a task's own seven rounds, its brief's kept rounds and Merge right away beside Waiting for proof", async () => {
+  const { Model } = await import("./model.ts");
+  const { enrich } = await import("./next.ts");
+  const { taskApplies } = await import("../web/shared/applies.ts");
+  writeFileSync(file, JSON.stringify({ everywhere: { tasks: { review_rounds: 3 } }, repos: { "/r/shop": { tasks: { review_rounds: 2, merge: "auto" } } } }));
+  const argv = ["codex", "--no-daemon", "-m", "gpt-5", "-c", 'model_reasoning_effort="high"', "--dangerously-bypass-approvals-and-sandbox"];
+  const stored = [
+    { id: 1, title: "Seven", state: "ready", mode: "worktree", worktree: "/wt1", base: "main", set: { review_rounds: 7 },
+      brief_review: { on: true, by: "repo", rounds: 2, rounds_by: "repo", final_check: false }, proof_held: true,
+      agents: [{ argv, agent: "codex" }], review_reviewer: { agent: "claude", command: "env claude --permission-mode dontAsk" } },
+    { id: 2, title: "Kept", state: "running", mode: "worktree", worktree: "/wt2", base: "main",
+      brief_review: { on: true, by: "all", rounds: 3, rounds_by: "all", final_check: true, final_check_by: "task" } },
+  ];
+  const m = new Model({ terminals: new Map(), on: () => () => {} } as any, { put: () => {} } as any) as any;
+  m.lists = new Map([[null, [{ slug: "shop", name: "shop", prefix: "SHOP", folder: "/r/shop", machine: null, tasks: stored }]]]);
+  m.value = () => undefined;
+  try { m.build(); } catch { /* the spaces half needs more of the service; the rows are made first */ }
+  if (m.settleTimer) clearTimeout(m.settleTimer);
+  const t = (id: number, status: string) => ({ id: `SHOP-${id}`, name: "x", place: "sp1", status, state: status, on: "box", created: "", age: "", taskFolder: "/r/shop" });
+  const snap: any = { places: [{ id: "sp1", chat: "p:sp1", name: "shop" }], tasks: [t(1, "ready"), t(2, "work")], machines: [], needs: [] };
+  const c = config();
+  const out: any = enrich(snap, { spaces: [], rows: m.rows, archived: [], asked: () => null, reportOf: () => null, config: c } as any);
+  const repo = c.repos!.find((r) => r.key === "/r/shop")!;
+  const one = out.tasks[0], two = out.tasks[1];
+  // by the folder it works in, on its machine; no launch command reaches the app
+  expect(one.settings.repo).toBe("/r/shop");
+  expect(JSON.stringify(out.tasks)).not.toContain("dontAsk");
+  expect(JSON.stringify(out.tasks)).not.toContain("dangerously");
+  const rows = (x: any) => Object.fromEntries(taskApplies(repo.applies!, x.settings, x).map((r) => [r.id, r]));
+  const a = rows(one), b = rows(two);
+  expect(a.rounds).toMatchObject({ value: "7 rounds", from: "task", usual: "2 rounds" });
+  expect(a.merge).toMatchObject({ value: "Right away", from: "project", hold: "Waiting for proof" });
+  expect(a.agent).toMatchObject({ value: "Codex · gpt-5 · high", from: "unknown", pending: "Next start: Claude Code" });
+  expect(a.reviewer).toMatchObject({ value: "Claude Code", kept: true });
+  // kept from its brief: Everywhere's 3 then, the repo's 2 now
+  expect(b.rounds).toMatchObject({ value: "3 rounds", from: "everywhere", kept: true, usual: "2 rounds" });
+  expect(b.final_check).toMatchObject({ value: "On", from: "task", kept: true });
+  expect(b.merge.hold).toBeUndefined();
+});
