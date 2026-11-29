@@ -1,0 +1,17 @@
+{
+  "issue": 298,
+  "name": "a task's pull request names its issue (Part of #n), and a repo can require one before ready",
+  "files": [
+    "mods/tasks/bin/herdr_task/issue_link.py",
+    "mods/tasks/bin/herdr_task/github.py",
+    "mods/tasks/bin/herdr_task/commands.py",
+    "mods/tasks/bin/herdr_task/cli.py",
+    "mods/tasks/bin/herdr_task/launch.py",
+    "mods/tasks/bin/herdr_task/filing_gate.py",
+    "docs/settings.md"
+  ],
+  "tests": [
+    "test/test_issue_link.py",
+    "test/test_flow.py"
+  ]
+}
