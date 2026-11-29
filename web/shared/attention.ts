@@ -273,7 +273,10 @@ export function projectAttention(snap: AttentionSnap, now = Date.now()): Attenti
     // keeps records and this one's hasn't landed yet (at most a tick): quiet until it has, so the person is told once,
     // under the id that lasts. A machine that can't be read hands up nothing (its last read stands: service/attention.ts)
     const ask = rec?.up && !rec.up.settled ? rec.up : undefined
-    const due = !!rec && !rec.up?.settled && now >= rec.deadline
+    // Stalls 4b (fork/specs/never-stalls.md, "What we build now", step 4): red only for a record of an action only the
+    // person can take. A worker's words that ask nothing (a statement) record none: its deadline never hands it up
+    const timed = !!rec && !rec.up?.settled && !rec.statement
+    const due = timed && now >= rec.deadline
     // a record that never lands (its scheduler stopped) holds it quiet a moment only: then it is the person's, as one
     // whose deadline passed (the service wakes for that moment too)
     // counted from when the service first saw it so (service/attention.ts stamps it), never from the task's own older
@@ -288,7 +291,7 @@ export function projectAttention(snap: AttentionSnap, now = Date.now()): Attenti
     if (had) { had.tasks = [...(had.tasks ?? [had.task!]), t.id]; continue }
     add({ id, owner: !shepherds || up ? 'you' : 'shepherdr', kind: 'wait', what: ask?.what || waitWhat(t, n), since, place: t.place, task: t.id, chat: t.agent?.chat ?? `${t.id}/worker`,
       card: ask ? `handup:${ask.lead}` : t.stopped ? `stopped:${t.id}` : null, ...(n ? { need: n } : {}),
-      ...(rec ? { gen: rec.gen, ...(rec.up?.settled ? {} : { deadline: rec.deadline }) } : late !== undefined ? { deadline: late } : {}), ...(up ? { up } : {}), ...(ask ? { handUp: ask } : {}), ...(stale ? { stale } : {}) })
+      ...(rec ? { gen: rec.gen, ...(timed ? { deadline: rec.deadline } : {}) } : late !== undefined ? { deadline: late } : {}), ...(up ? { up } : {}), ...(ask ? { handUp: ask } : {}), ...(stale ? { stale } : {}) })
   }
   // fork #235: Triage's yes cards (a held draft to post, an outside issue to start), each the person's, in its repo's
   // space's chat (Everything's when that space isn't here); its hash in the id, so a changed text is a new question.

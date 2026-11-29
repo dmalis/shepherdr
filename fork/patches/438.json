@@ -1,0 +1,22 @@
+{
+  "issue": 438,
+  "name": "No false red from a statement",
+  "files": [
+    "mods/tasks/bin/herdr_task/wait_record.py",
+    "mods/tasks/bin/herdr_task/news.py",
+    "service/wait-record.ts",
+    "web/shared/attention.ts",
+    "web/shared/types.ts",
+    "fork/REVERT.md",
+    "fork/specs/needs-you.md",
+    "fork/specs/never-stalls.md",
+    "fork/specs/typed-asks.md",
+    "test/test_flow.py"
+  ],
+  "tests": [
+    "service/statement-waits.test.ts",
+    "service/wait-record.test.ts",
+    "test/test_wait_record.py::WaitLifecycle",
+    "test/test_flow.py"
+  ]
+}

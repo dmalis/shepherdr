@@ -345,6 +345,9 @@ export interface WaitRecord {
   first: number
   /** when it is the person's if it is still open: first + Ask me after (ms) */
   deadline: number
+  /** Stalls 4b: a reply wait read from its worker's words that ask nothing (herdr_task/wait_record.py statement()):
+   *  its deadline never makes it the person's; only a hand-up does, or no Shepherdr running in its space */
+  statement?: true
   /** fork "Needs you 6b": Shepherdr handed it up to the person (herdr-task alert --task; herdr_task/hand_up.py) */
   up?: HandUp
 }

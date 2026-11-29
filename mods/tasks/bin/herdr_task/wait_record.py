@@ -10,6 +10,7 @@ task (`task["wait"]`), written by news_pass inside the tick lock and the task li
      "mark": "<what makes it this question>", "first": <ms, first confirmed>, "deadline": <ms>,
      "outcome": {"how": "moved-on" | "paused" | "person" | "gone", "at": <ms>},  # once it closed
      "prev": {"id": "<the wait before>", "how": "replaced" | <its outcome's how>, "at": <ms>},
+     "statement": true,  # Stalls 4b: its words ask nothing (statement()): its deadline never hands it to the person
      "up": {...}}  # Shepherdr handed it up to the person (hand_up.py); a new question starts without it
 
 - **id** is minted here, at the source, so it never depends on a task ref or a machine's alias; the service's open
@@ -169,11 +170,23 @@ def settle_answered(w, how="answered", at=None):
                "lead": w["id"], "settled": at, "by": "answer"}
 
 
-def track(t, v, live, settings=lambda: None, read_ok=True, began=lambda: None, wrote=lambda at: False):
+def statement(mark, asked=lambda: True):
+    """Stalls 4b (fork/specs/never-stalls.md, "What we build now", step 4): a reply wait read only from its worker's own
+    words (its last sentence or its status line) that ask nothing: no "?" in them, and its last message asks nothing
+    (asked(): agents.last_question, read only when needed). It records no action only the person can take, so it stays
+    its Shepherdr's, quiet, with no deadline that hands it to the person (web/shared/attention.ts): a typed ask, a prompt
+    on the agent's own screen or a hand-up is how a worker reaches the person. A stock or a typed wait is never one."""
+    m = str(mark or "")
+    return m.startswith("words:") and "?" not in m and not asked()
+
+
+def track(t, v, live, settings=lambda: None, read_ok=True, began=lambda: None, wrote=lambda at: False,
+          asked=lambda: True):
     """Keep the task's wait record in step with what news_pass just read. Returns (changed, superseded id or None):
     changed when the record was written; the id of an open wait this replaced (its queued news goes unsaid).
     settings(): the task's settings (read only for a new wait). read_ok: herdr-core answered this pass; when it didn't,
-    nothing changes (unknown keeps the deadline)."""
+    nothing changes (unknown keeps the deadline). asked(): whether its agent's last message asks something (read only
+    for a new reply wait from its words: statement())."""
     if not read_ok:
         return False, None
     w = t.get("wait") if isinstance(t.get("wait"), dict) else None
@@ -263,6 +276,7 @@ def track(t, v, live, settings=lambda: None, read_ok=True, began=lambda: None, w
     t["wait"] = {"id": mark[4:] if typed else secrets.token_hex(8), "gen": gen, "kind": kind, **({"typed": True} if typed else {}),
                  "why": why, "mark": mark,
                  "first": first, "deadline": deadline,
+                 **({"statement": True} if kind == "reply" and not typed and statement(mark, asked) else {}),
                  # the one before and how it ended, so a late tap on it can say so
                  **({"prev": {"id": w["id"], **(w.get("outcome") or {"how": "replaced", "at": at})}} if w and w.get("id") else {})}
     return True, superseded

@@ -159,6 +159,40 @@ class WaitLifecycle(unittest.TestCase):
         self.assertEqual(len(self.sent), 1)
         self.assertIn(f'event="waiting" needs="reply" wait="{w["id"]}"', self.sent[0][1])
 
+    def test_words_that_ask_nothing_are_a_statement(self):
+        """Stalls 4b: a reply wait read from its worker's words that ask nothing ("Already fixed, to close: #287 …", as
+        a worker said after fixing a failed check) records no action only the person can take: kept as a statement, so
+        its deadline never hands it to the person (web/shared/attention.ts). Its Assistant is told all the same."""
+        said = {"status": "needs", "needs": "reply", "why": "Already fixed, to close: #287 #288"}
+        cases = (
+            ("a statement", said, None, True),
+            ("a question in its words", {**said, "why": "Which colour?"}, None, False),
+            # its status line says why it rests, and its last message asks: the question counts
+            ("a status line while its message asks", {**said, "why": "Plan ready"}, "Go with plan A or B?", False),
+            ("nothing said since someone wrote", {**said, "why": "Waits for your reply"}, None, False),
+            ("out of review rounds", {**said, "why": "Out of review rounds"}, None, False),
+        )
+        for name, view, asked, statement in cases:
+            with self.subTest(name), self.mock.patch.object(self.news, "last_question", lambda t, a=None: asked):
+                self.task.pop("wait", None)
+                self.start()
+                self.sent.clear()
+                w = self.run_pass(view, began=1000)
+                self.assertEqual(w.get("statement", False), statement)
+                self.assertEqual(w["deadline"] - w["first"], 5 * 60000, "its deadline is kept, for the record")
+                self.assertEqual(len(self.sent), 1, "its Assistant is told, as for any reply wait")
+                self.assertIn(f'event="waiting" needs="reply" wait="{w["id"]}"', self.sent[0][1])
+
+    def test_a_question_after_a_statement_is_a_new_wait_with_a_deadline(self):
+        self.start()
+        with self.mock.patch.object(self.news, "last_question", lambda t, a=None: None):
+            w1 = dict(self.run_pass({"status": "needs", "needs": "reply", "why": "Fixed the check"}, began=1000))
+        with self.mock.patch.object(self.news, "last_question", lambda t, a=None: "Ship it now?"):
+            w2 = self.run_pass({"status": "needs", "needs": "reply", "why": "Ship it now?"}, began=2000)
+        self.assertTrue(w1["statement"])
+        self.assertNotEqual(w2["id"], w1["id"])
+        self.assertNotIn("statement", w2)
+
     def test_the_person_s_prompt_is_no_inferred_wait(self):
         self.start()
         self.assertIsNone(self.run_pass({"status": "needs", "needs": "asks", "why": "Asks permission"}))

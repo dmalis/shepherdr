@@ -13,8 +13,8 @@ from contextlib import contextmanager
 from .base import guard, hc_json, now, run, STORE
 from .settings import bare, settings_for
 from .agents import (
-    agent_log, agent_running, asking, detail, fit, from_person, front, live_agents, log_tail, said, starting, status_word,
-    REASONS, STATUSES, startup_asked, turn_began, written_since,
+    agent_log, agent_running, asking, detail, fit, from_person, front, last_question, live_agents, log_tail, said, starting,
+    status_word, REASONS, STATUSES, startup_asked, turn_began, written_since,
 )
 from .sessions import session_of
 from .launch import coordinator_in, core_spaces, everything_of, tilde_of
@@ -213,7 +213,8 @@ def news_pass(report, folder=None):
                 if s.write:
                     changed, _ = wait_record.track(t, v, live, settings=lambda: settings_for(s, t.get("space")),
                                                    began=lambda: turn_began(t),
-                                                   wrote=lambda at: written_since(t, at, wait=(t.get("ask") or {}).get("id")))
+                                                   wrote=lambda at: written_since(t, at, wait=(t.get("ask") or {}).get("id")),
+                                                   asked=lambda: bool(last_question(t)))
                     s.dirty = s.dirty or changed
                     w1 = wait_record.open_wait(t) or {}
                     if asked0 and not w1.get("typed") and v.get("why") == fit(" ".join(str(asked0).split())):

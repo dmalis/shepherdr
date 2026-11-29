@@ -16,7 +16,9 @@ export function waitRecordOf(raw: unknown, needs: string | null | undefined): Wa
   const first = Number(w.first), deadline = Number(w.deadline);
   if (!Number.isFinite(first) || first <= 0 || !Number.isFinite(deadline)) return undefined;
   const up = handUpOf(w.up);
-  return { id: w.id.slice(0, 64), gen: Math.max(1, Math.floor(Number(w.gen) || 1)), kind: w.kind as WaitRecord["kind"], first, deadline, ...(up ? { up } : {}) };
+  // Stalls 4b: a reply wait whose worker's words ask nothing (herdr_task/wait_record.py statement())
+  const statement = w.kind === "reply" && w.statement === true;
+  return { id: w.id.slice(0, 64), gen: Math.max(1, Math.floor(Number(w.gen) || 1)), kind: w.kind as WaitRecord["kind"], first, deadline, ...(statement ? { statement: true as const } : {}), ...(up ? { up } : {}) };
 }
 
 /** fork "Needs you 6b": the wait's hand-up (herdr_task/hand_up.py), checked */

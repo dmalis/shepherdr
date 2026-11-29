@@ -91,6 +91,8 @@ DIFFERENCE_FILES = read_difference_files(ROOT)
 DIFFERENCES = fold(DIFFERENCE_FILES)
 
 TITLE = "Fix the login"
+# Stalls 4b: what a worker said as it rested without ready, as one did live (it asks nothing)
+STATEMENT = "The check passes now.\n\nAlready fixed, to close: #287 #288"
 # every start limit a machine has (herdr_task/machine.py HOLD), all off in a run's settings
 START_LIMITS = harness.START_LIMITS
 # observation data cut off mid-write (dmalis/shepherdr#488): the stall view reads it as nothing
@@ -360,6 +362,12 @@ class Flow(harness.Throwaway):
                 self.agent_up()
                 self.age(200_000)
                 r = self.ht("tick")
+            elif step == "said":
+                # Stalls 4b: it rests without ready on a plain statement, its last words asking nothing
+                self.agent_up()
+                self.age(200_000)
+                self.last_words(STATEMENT)
+                r = self.ht("tick")
             elif step == "told-waiting":
                 time.sleep(SETTLE)
                 r = self.ht("tick")
@@ -483,6 +491,26 @@ class Flow(harness.Throwaway):
                         for k in ("started", "at"):
                             if isinstance(x.get(k), (int, float)):
                                 x[k] -= ms
+                    with open(path + ".flow", "w") as f:
+                        json.dump(d, f)
+                    os.replace(path + ".flow", path)
+                    return
+
+    def last_words(self, text):
+        """Its worker's session log ends on its own message `text` (Claude Code's form), kept as its agent's log."""
+        log = os.path.join(self.root, "worker-session.jsonl")
+        with open(log, "w") as f:
+            f.write(json.dumps({"type": "assistant", "timestamp": "2026-11-29T12:00:00Z",
+                                "message": {"role": "assistant", "content": [{"type": "text", "text": text}]}}) + "\n")
+        for name in sorted(os.listdir(self.store)):
+            path = os.path.join(self.store, name)
+            if not name.endswith(".json") or name.startswith("."):
+                continue
+            with open(path) as f:
+                d = json.load(f)
+            for t in d.get("tasks", []) if isinstance(d, dict) else []:
+                if t.get("title") == TITLE and t.get("agents"):
+                    t["agents"][-1]["log"] = log
                     with open(path + ".flow", "w") as f:
                         json.dump(d, f)
                     os.replace(path + ".flow", path)
@@ -786,6 +814,10 @@ CASES = {
     "old-incident": (("add", "start", "round", "quiet", "told-waiting", "after"), {"ask_after": 0}),
     # the branch: the Assistant settles that exact wait by its id, typed, and it stays Shepherdr's, quiet
     "incident": (("add", "start", "round", "quiet", "told-waiting", "settle", "after"), {"ask_after": 0}),
+    # Stalls 4b: a worker rests without ready on a plain statement. Main: Shepherdr's until its hand-up time (Ask me
+    # after: now), then the person's; the branch: its Assistant is told the same, and it stays Shepherdr's, quiet
+    "old-statement": (("add", "start", "round", "said", "told-waiting", "after"), {"ask_after": 0}),
+    "statement": (("add", "start", "round", "said", "told-waiting", "after"), {"ask_after": 0}),
     # A1: safe push. Each failure on main ("old-…"), then this branch on the same repo through ready, the tick, an
     # immediate merge and Accept. #352: a fork's clone (origin the person's fork, upstream its parent)
     "old-fork": (("add", "start", "round", "reviewed", "ready"), None, "fork"),
@@ -850,6 +882,10 @@ class FlowCheck(unittest.TestCase):
             runs.append(("break", broken(os.path.join(cls.dir, "break"))))
             # Stalls 2d's cases (CASES): the typed ask and answer on this branch, the stale-wait incident on both
             runs += [("typed", ROOT), ("incident", ROOT), ("old-incident", main), ("records", ROOT)]
+            # Stalls 4b's case on this tree, and on main while main is from before it (once merged, main is this)
+            with open(os.path.join(main, "mods", "tasks", "bin", "herdr_task", "wait_record.py")) as f:
+                cls.before_4b = "def statement(" not in f.read()
+            runs += [("statement", ROOT)] + ([("old-statement", main)] if cls.before_4b else [])
             # feedback b0a66147cb: this tree, and this tree with the merge dropped again (main has the fix once merged)
             runs += [("kept-merge", ROOT), ("dropped-merge", dropping(os.path.join(cls.dir, "dropped")))]
             # A1's cases on this tree, and each failure on main while main is from before it (once merged, main is this)
@@ -1057,6 +1093,24 @@ class FlowCheck(unittest.TestCase):
         for name in ("settle", "after"):
             self.assertEqual(self.waits("incident", name), [("shepherdr", None, "Waits for your reply", False)], name)
         self.assertEqual([x for x in self.raw["incident"] if x["to"] != "a1"], [], "an inferred wait's worker asked nothing: told nothing")
+
+    @unittest.skipIf(REAL_CORE, "the slice cases run on the fakes only")
+    def test_a_statement_is_never_the_person_s(self):
+        """Stalls 4b: a worker rests without ready on words that ask nothing. Its Assistant is told the same waiting
+        line on main and here; on main its hand-up time makes it the person's (a false red), here it stays Shepherdr's,
+        quiet, with no deadline, and its record says why."""
+        for run in ("old-statement", "statement") if self.before_4b else ("statement",):
+            told = [x["text"] for x in self.raw[run] if x["to"] == "a1" and "herdr-news" in x["text"]]
+            self.assertEqual(len(told), 1, run)
+            self.assertIn('event="waiting" needs="reply" wait="', told[0], run)
+            self.assertIn("is waiting: Already fixed, to close: #287 #288", told[0], run)
+        if self.before_4b:
+            for name in ("told-waiting", "after"):
+                self.assertEqual([w[:2] + w[3:] for w in self.waits("old-statement", name)], [("you", "deadline", True)], name)
+        for name in ("told-waiting", "after"):
+            self.assertEqual([w[:2] + w[3:] for w in self.waits("statement", name)], [("shepherdr", None, False)], name)
+        self.assertTrue(self.records["statement"]["after"]["wait"].get("statement"), "its record says it asks nothing")
+        self.assertEqual([x for x in self.raw["statement"] if x["to"] != "a1"], [], "its worker asked nothing: told nothing")
 
     @unittest.skipIf(REAL_CORE, "the slice cases run on the fakes only")
     def test_a_merge_behind_a_failed_check_is_kept(self):
