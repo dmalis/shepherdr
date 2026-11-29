@@ -123,8 +123,8 @@ class InNews(unittest.TestCase):
     def run_pass(self, stall=("quiet:5", "went quiet: nothing for 25 min")):
         self.task.update(state="running", merged=False)
         v = {"status": "working", "needs": None, "why": None}
-        with mock.patch.object(self.news, "live_agents", return_value=[]), \
-                mock.patch.object(self.news, "view", lambda s, t, live=None: dict(v)), \
+        with mock.patch.object(self.news, "live_agents", return_value=[]), mock.patch.object(self.news, "task_agents", return_value=([], [])), \
+                mock.patch.object(self.news, "view", lambda s, t, live=None, helpers=(): dict(v)), \
                 mock.patch.object(self.news, "stall_of", lambda *a: stall):
             report = {}
             self.news.news_pass(report)
