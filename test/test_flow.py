@@ -305,6 +305,22 @@ class Flow(harness.Throwaway):
                 r["wait"] = wait
             elif step == "after":
                 r = self.ht("tick")
+            # feedback b0a66147cb: Accept's merge sets off a schedule whose check is down (it failed a round before)
+            elif step == "schedule":
+                r = self.ht("auto", "add", "Install", "--on", "merged", "--prompt", "Install what was merged.",
+                            "--check", "no-such-check-command-469", terminal=self.assistant)
+                self.edit_list(lambda d: d["automations"][0].update(
+                    check_failing={"since": int(time.time() * 1000) - 3_600_000, "message": "it wasn't found"}))
+            elif step in ("looked", "scheduled", "scheduled-again"):
+                # the scheduler's own round, which runs schedules and their checks (a tick doesn't); its first only looks
+                r = self.ht("scheduler", "--once")
+            elif step == "fixed":
+                # its check works again; the wait it set is over (as a later round would find it)
+                r = self.ht("auto", "edit", "1", "--check", "echo go", terminal=self.assistant)
+                self.edit_list(lambda d: (d["automations"][0].get("retry") or {}).update(at=0))
+            if step in ("schedule", "scheduled", "fixed", "scheduled-again"):
+                r["record"] = self.schedule_record()
+                self.records[step] = json.loads(json.dumps(r["record"]))
             if step in ("ask", "answer", "settle", "after"):
                 t = self.task()
                 r["record"] = {"ask": t.get("ask"), "wait": t.get("wait")}
@@ -348,6 +364,33 @@ class Flow(harness.Throwaway):
                         json.dump(d, f)
                     os.replace(path + ".flow", path)
                     return
+
+    def edit_list(self, change):
+        """The repo's task list changed by change(d), rewritten whole (as age() does)."""
+        for name in sorted(os.listdir(self.store)):
+            path = os.path.join(self.store, name)
+            if name.endswith(".json") and not name.startswith("."):
+                with open(path) as f:
+                    d = json.load(f)
+                if isinstance(d, dict) and d.get("automations"):
+                    change(d)
+                    with open(path + ".flow", "w") as f:
+                        json.dump(d, f)
+                    os.replace(path + ".flow", path)
+                    return
+
+    def schedule_record(self):
+        """The schedule as kept: what waits for its check again, its last run, and the runs it started."""
+        for name in sorted(os.listdir(self.store)):
+            if name.endswith(".json") and not name.startswith("."):
+                with open(os.path.join(self.store, name)) as f:
+                    d = json.load(f)
+                for a in d.get("automations") or [] if isinstance(d, dict) else []:
+                    last = (a.get("runs") or [{}])[-1]
+                    return {"retry": [w[0] for w in (a.get("retry") or {}).get("whys") or []],
+                            "last": {k: last.get(k) for k in ("why", "nothing", "check_failed") if k in last},
+                            "started": [t.get("prompt") for t in self.tasks() if t.get("title") == "Install"]}
+        return {}
 
     def reviewer(self, screen):
         """The worker's Codex reviewer on the fake core (a child, labelled as herdr-task starts one), its turn ended and
@@ -583,24 +626,30 @@ def fact(flat, key):
     return json.dumps(flat[key], sort_keys=True) if key in flat else "<absent>"
 
 
-def broken(into):
-    """This tree with one break: herdr-task starts a worker with no parent. Everything else is this tree's own,
-    linked; only herdr-task's folder is a copy."""
+def broken(into, module="launch.py", was='rel = ["--parent", parent, "--outlive-parent"] if parent else ["--no-parent"]',
+           now='rel = ["--no-parent"]', how="starts a worker another way"):
+    """This tree with one break (by default: herdr-task starts a worker with no parent). Everything else is this
+    tree's own, linked; only herdr-task's folder is a copy."""
     os.makedirs(into)
     for name in os.listdir(ROOT):
         if name not in (".git", "mods"):
             os.symlink(os.path.join(ROOT, name), os.path.join(into, name))
     shutil.copytree(os.path.join(ROOT, "mods"), os.path.join(into, "mods"), ignore=shutil.ignore_patterns("__pycache__"))
-    launch = os.path.join(into, "mods", "tasks", "bin", "herdr_task", "launch.py")
-    with open(launch) as f:
+    path = os.path.join(into, "mods", "tasks", "bin", "herdr_task", module)
+    with open(path) as f:
         s = f.read()
-    was = 'rel = ["--parent", parent, "--outlive-parent"] if parent else ["--no-parent"]'
     if was not in s:
-        raise AssertionError("the flow check's break no longer applies: herdr_task/launch.py starts a worker another way; "
-                             "update broken() in test/test_flow.py")
-    with open(launch, "w") as f:
-        f.write(s.replace(was, 'rel = ["--no-parent"]'))
+        raise AssertionError(f"the flow check's break no longer applies: herdr_task/{module} {how}; "
+                             "update broken() or its caller in test/test_flow.py")
+    with open(path, "w") as f:
+        f.write(s.replace(was, now))
     return into
+
+
+def dropping(into):
+    """This tree with feedback b0a66147cb back: a failed check in a row drops what it was asked about."""
+    return broken(into, "schedule_gate.py", "\n                keep_for_retry(a, whys)\n", "\n                pass  # the flow check's break: dropped\n",
+                  "keeps a failed check's reasons another way")
 
 
 NEEDS = [x for x in ("bun", "git") + (("hc",) if REAL_CORE else ()) if not shutil.which(x)]
@@ -615,6 +664,10 @@ CASES = {
     # the branch: the Assistant settles that exact wait by its id, typed, and it stays Shepherdr's, quiet
     "incident": (("add", "start", "round", "quiet", "told-waiting", "settle", "after"), {"ask_after": 0}),
 }
+# feedback b0a66147cb: Accept's merge sets off a schedule whose check is down. Before, the merge was dropped; now it is
+# kept, checked again, and a run names it once the check works (dropping() puts the old code back to compare)
+DROPPED = ("add", "start", "round", "reviewed", "ready", "checks", "schedule", "looked", "accept", "scheduled", "fixed", "scheduled-again")
+CASES.update({"kept-merge": (DROPPED, None), "dropped-merge": (DROPPED, None)})
 
 
 @unittest.skipIf(NEEDS, f"the flow check needs {', '.join(NEEDS)}")
@@ -654,6 +707,8 @@ class FlowCheck(unittest.TestCase):
             runs.append(("break", broken(os.path.join(cls.dir, "break"))))
             # Stalls 2d's cases (CASES): the typed ask and answer on this branch, the stale-wait incident on both
             runs += [("typed", ROOT), ("incident", ROOT), ("old-incident", main)]
+            # feedback b0a66147cb: this tree, and this tree with the merge dropped again (main has the fix once merged)
+            runs += [("kept-merge", ROOT), ("dropped-merge", dropping(os.path.join(cls.dir, "dropped")))]
 
         both = [threading.Thread(target=one, args=x) for x in runs]
         for t in both:
@@ -854,6 +909,26 @@ class FlowCheck(unittest.TestCase):
         for name in ("settle", "after"):
             self.assertEqual(self.waits("incident", name), [("shepherdr", None, "Waits for your reply", False)], name)
         self.assertEqual([x for x in self.raw["incident"] if x["to"] != "a1"], [], "an inferred wait's worker asked nothing: told nothing")
+
+    @unittest.skipIf(REAL_CORE, "the slice cases run on the fakes only")
+    def test_a_merge_behind_a_failed_check_is_kept(self):
+        """Feedback b0a66147cb: Accept merges while a schedule's check is down. The break (dropping(): the old code) drops
+        the merge, so nothing installs it once the check works; the branch keeps it, and the first round after the
+        check works again starts one run naming it."""
+        for run in ("dropped-merge", "kept-merge"):
+            for name in ("schedule", "accept", "scheduled", "fixed", "scheduled-again"):
+                e = self.at(run, name)
+                self.assertEqual(e["code"], 0, f"{run} {name}: {e['out']} {e['err']}")
+            self.assertEqual(self.at(run, "accept")["github"][0]["state"], "MERGED", run)
+            last = self.records[run]["scheduled"]["last"]
+            self.assertEqual(last.get("why"), "merged: FLOW-1", (run, self.records[run]))
+            self.assertIn("wasn't found", last.get("check_failed") or "", run)
+        old, new = self.records["dropped-merge"], self.records["kept-merge"]
+        self.assertEqual((old["scheduled"]["retry"], old["scheduled-again"]["started"]), ([], []), "the old code drops it")
+        self.assertEqual((new["scheduled"]["retry"], new["scheduled"]["started"]), (["merged: FLOW-1"], []))
+        [prompt] = new["scheduled-again"]["started"]
+        self.assertIn('the task "Fix the login" was merged', prompt)
+        self.assertEqual(new["scheduled-again"]["retry"], [])
 
     def test_branch_equals_main(self):
         branch, main = flatten(self.runs["branch"]), flatten(self.runs["main"])

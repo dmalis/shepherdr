@@ -67,7 +67,10 @@ quietly.
   brief, so its agent does the run as it did before checks and tells the person.
 - Further failures in a row start nothing (one outage, one run): each is in its runs as `check_failed`, and the
   schedule's `last_error` (kind `check`) says "Its check failed since 14:00: <why>" in `auto show` and the Scheduled
-  tab, until a check works again.
+  tab, until a check works again. The outage is one entry in its runs, its retries counted (`tries`).
+- What a failed check in a row was asked about waits (`retry`), never dropped (feedback b0a66147cb: a merge whose check
+  failed twice was never installed): it is checked again after 1 minute, doubling to at most 30, and what comes
+  meanwhile waits with it. A changed check asks at once; a check taken away starts them all.
 - The check script keeps its own last good checkpoint (section 3), so what moved during the outage is found by the
   first check that works.
 
@@ -107,7 +110,8 @@ and `service/next.ts`'s `ENDED`; docs/settings.md's schedules part. Registered i
 - A check that exits 1 starts no task and no agent, and `auto show` says it found nothing to do.
 - A check that exits 0 starts its task, and the brief has the check's output.
 - A check that fails (127, the time limit) starts the run once and says why; a second failure in a row starts
-  nothing and shows the error; a check that works clears it.
+  nothing and shows the error, keeping what it was asked about for a later check; a check that works clears it and
+  runs once for all of it.
 - What sets a schedule off while its check runs makes one task at most.
 - A check running 100 seconds delays no other schedule's run.
 - A scheduler restart in the middle of a check starts one task at most.

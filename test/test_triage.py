@@ -553,6 +553,18 @@ class Scoring(Triaged):
             self.assertTrue(tri.schedule_in(s).get("check_failing"))
         self.assertEqual(report["fired"], [])
         self.assertEqual(len(self.alerts), 1)
+        # feedback b0a66147cb: its reason waits for a retry; the retry failing too alerts no more and starts nothing
+        # (Triage's own refusal holds it while its repo is failing: its hourly check is its retry)
+        with store.Store(store.locate(self.folder)) as s:
+            a = tri.schedule_in(s)
+            self.assertEqual([w[0] for w in a["retry"]["whys"]], ["every hour"])
+            a["checking"] = {"since": tri.now(), "whys": a.pop("retry")["whys"]}
+            s.dirty = True
+        gate.settle({"folder": self.folder, "id": aid, "why": [["every hour", None]]}, "failed", "it exited 2", report)
+        with store.Store(store.locate(self.folder)) as s:
+            self.assertEqual(len(s.data.get("tasks") or []), before)
+            self.assertTrue(tri.schedule_in(s).get("check_failing"))
+        self.assertEqual((report["fired"], len(self.alerts)), ([], 1))
 
     def test_due_reads_once_then_answers_from_its_etag(self):
         self.assertEqual(self.triage("due")[0], 1)  # nothing waits
