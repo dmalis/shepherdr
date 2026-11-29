@@ -89,7 +89,8 @@ more round after all N, of the last fix only" and, as for any later round, revie
 recorded commit, against that round's findings. Its record is an ordinary `result: "report"` record with `final:
 True`, so `show`, the web snapshot and `last_round` read it as any round; only `rounds_used()` (and review_rebase's
 count) leave it out, so a round the person adds later is still a whole round. A failed launch is no record:
-`reviewed` starts it again, as any round. A final record exists: never another final check.
+`reviewed` starts it again, as any round. A final record exists: never another final check (changed by #558: at most
+two, section 4).
 
 **One answer for reviewed and ready.** `review_records.passed_for()` (a round of this run whose verdict isn't must
 fix, on the head, moved to it or carried over to it) is what both `reviewed` (no round needed) and ready (passes)
@@ -132,6 +133,52 @@ else the brief's, else the settings. So `review`/`reviewed`/`ready`/`show`, whic
 `review_limits()`/`task_settings()`, agree with the brief whatever happens to the settings file while it runs.
 `show`'s Settings block says where the number comes from: a kept value reads "(its brief's: <where it came from
 then>)".
+
+## 4. The final check's fix (#558)
+
+**Why.** A final check's must-fix left its fix with no review: the rounds and the one final check were used, ready
+refused, and the worker stopped to ask for a round. Three tasks stopped so within an hour, each freed by a hand-made
+`--set review.rounds=N`; one stopped twice.
+
+**At most two.** `review_decide.FINAL_MAX = 2` final checks per task, ever (`finals(t)`). Wherever section 2 said "no
+final record yet", it is now "a final check left" (`final_left`): after the first one's must-fix (or a branch that
+moved while it read, or a fix after a clear one), the worker's next `reviewed` starts the second, of only what changed
+since the first (`last_round(final=True)`), against its findings. Ready's refusal says so ("Herdr runs a final check of
+your fix (2 of 2, the last)") and is no longer "out of rounds": no `review_out`, no wait. Not a setting: no key, and
+no `review.rounds` change.
+
+**The bound reached.** When the review is used up and still holds ready (the second final check's must-fix, no
+verdict, the branch moved while it read, a commit after it, or a round the person added after it saying must fix),
+`review_out` is set as before and Herdr opens the task's wait itself (`review_decide.wait`): a typed ask
+(fork/specs/typed-asks.md) by `herdr`, its question saying why, the three ways out and the findings (cut at 1500
+characters; `show` has them all), its choices "Add a review round", "Move it to a follow-up issue", "Turn Final check
+off for it". Once per newest record: ready's refusals and a fix after it keep the same wait. A typed ask goes where a
+worker's goes (its Assistant first, who hands up what only the person decides), so #551's routing of typed asks takes
+it along. The worker is told the wait's id and never to ask for a round.
+
+**A must-fix moved to a follow-up.** The deciding side answers that wait (or any reply wait of the task) with
+`herdr-task answer <task> --wait <id> --follow-up <issue> ["<words>"]`: only its Assistant or the person in their own
+shell (answer's own check), only when this run has a must-fix record, and the issue as people write one (`#548`,
+`owner/repo#548`, its link). It records `review_follow_up = {issue, head, on, launch, words, by, at}` bound to the
+task's commit then, clears `review_out`, and the worker gets the words plus what Herdr recorded. `covers()` (that
+commit, Herdr's restack of it, or a clean merge of the base onto it) passes `passed_for` and ready's refusal before any
+must-fix check; `reviewed` says to say ready. The card's details and the pull request's description get one line,
+"Must-fix moved to a follow-up: <issue> …". A newer commit is not what was decided: it needs a review or a new answer.
+Final check stays on.
+
+| Situation (final check on, rounds used) | Before | Now |
+|---|---|---|
+| First final check: must fix | Needs you; a round added by hand | The worker fixes and runs reviewed: the second final check |
+| Second final check: clear | — | Ready |
+| Second final check: must fix | — | Needs you, one wait with the findings |
+| Must fix moved to a follow-up | Final check turned off by hand | Ready takes that commit; card and PR name the issue |
+
+Tests: `test/test_review_risk.py` (`FinalCheck`, `AMustFixMovedToAFollowUp`); `test/test_flow.py` cases "final-again"
+(the second final check passes and merges on its own; main's stop as "old-final-again") and "final-bound" (the bound
+reached: Needs you, one wait, the findings in its Assistant's news).
+
+Safety: the second final check is one more start of the same Reviewer command by the same path, only when its worker
+runs `reviewed`; the wait and the follow-up write only the task list. docs/agents-and-terms.md's row says so.
 
 ## Safety (nothing that risks a ban)
 

@@ -150,7 +150,11 @@ class Flow(harness.Throwaway):
     READS = {"red-tick": {"checks": BACK}, "red-accept": {"checks": BACK}, "old-red-accept": {"checks": BACK},
              "old-red-tick": {"checks": ("done", "")},
              # #5: the final check's refusal rests its worker; the task reads Needs you once Herdr sees it quiet
-             "final-check": {"ready-refused": ("needs", "")}, "final-unsaid": {"ready-refused": ("needs", "")}}
+             "final-unsaid": {"ready-refused": ("needs", "")},
+             # #558: main waited at the first final check's must-fix; now only once the bound is reached, the wait Herdr
+             # opened saying why
+             "old-final-again": {"ready-refused": ("needs", "")},
+             "final-bound": {"ready-refused": ("needs", ""), "told-waiting": ("needs", "")}}
 
     # A1 (#260, #352, #385): the repo a case's run sets up, other than the plain one (Flow.world); A3 (#327, finding
     # e84d70ba69): the checks GitHub shows (test/flow/gh's checks.json)
@@ -377,8 +381,15 @@ class Flow(harness.Throwaway):
                 subprocess.run(["git", "commit", "-qam", "Fix the login"], cwd=worktree(), env=self.env(), check=True, capture_output=True)
                 r = self.ht("reviewed", "1", "--report", "No findings", cwd=worktree(), terminal=self.worker())
             # dmalis/shepherdr#4, #255 (CASES "records"): Herdr starts the reviewer and records its own answer
-            elif step in ("review-start", "review-fix"):
-                self.commit(worktree(), "login: fixed\n" if step == "review-start" else "login: fixed, on retry too\n")
+            elif step in ("review-start", "review-fix", "review-fix-again"):
+                self.commit(worktree(), {"review-start": "login: fixed\n", "review-fix": "login: fixed, on retry too\n",
+                                         "review-fix-again": "login: fixed, on retry and after a restart\n"}[step])
+                r = self.ht("reviewed", "1", cwd=worktree(), terminal=self.worker())
+            # dmalis/shepherdr#558 (CASES "final-again", "final-bound"): the second final check, of the first one's fix
+            elif step in ("review-final-again", "review-final-clear"):
+                self.review_answer("1. major: a restart still says broken.\nRisky change: no\nVerdict: must fix"
+                                   if step == "review-final-again" else
+                                   "Nothing at or above major.\nRisky change: no\nVerdict: nothing to fix")
                 r = self.ht("reviewed", "1", cwd=worktree(), terminal=self.worker())
             elif step == "review-blocked":
                 # its reviewer still on its first turn (its start screen, or at work): no round
@@ -995,10 +1006,6 @@ CASES = {
     # and the task waits for the person's Accept instead of merging (before: merged at ready)
     "risk": (("add", "start", "round", "review-start", "review-risky", "ready"),
              {"review_records": True, "review_rounds": 1, "merge": "auto"}),
-    # dmalis/shepherdr#5: Final check on, its one round used on a must-fix: the fix gets one more round, which finds a
-    # must-fix too, so ready refuses and the task waits for the person (before: ready took the fix unreviewed)
-    "final-check": (("add", "start", "round", "review-start", "review-done", "review-fix", "review-final-found",
-                     "ready-refused"), {"review_records": True, "review_rounds": 1, "final_check": True}),
     # round 1's findings: "Risky change: no idea…" read as a no merged on its own; a final check with no verdict line
     # passed ready; a dispute once the rounds were used spent the final check on the same must-fix commit
     "risk-undecided": (("add", "start", "round", "review-start", "review-undecided", "ready"),
@@ -1007,7 +1014,19 @@ CASES = {
                       "ready-refused"), {"review_records": True, "review_rounds": 1, "final_check": True}),
     "final-dispute": (("add", "start", "round", "review-start", "review-done", "review-dispute"),
                       {"review_records": True, "review_rounds": 1, "final_check": True}),
+    # dmalis/shepherdr#5, #558: Final check on, its one round used on a must-fix: the fix gets a final check. Its
+    # must-fix no longer waits: the worker's next reviewed has its fix checked once more (before, "old-final-again":
+    # the task waited for a round added by hand, and that reviewed was refused). Clear, it merges on its own; a
+    # must-fix there too, the task waits once, the findings in its wait
+    "final-again": (("add", "start", "round", "review-start", "review-done", "review-fix", "review-final-found",
+                     "ready-refused", "review-fix-again", "review-final-clear", "ready"),
+                    {"review_records": True, "review_rounds": 1, "final_check": True, "merge": "auto"}),
+    "final-bound": (("add", "start", "round", "review-start", "review-done", "review-fix", "review-final-found",
+                     "review-fix-again", "review-final-again", "ready-refused", "quiet", "told-waiting"),
+                    {"review_records": True, "review_rounds": 1, "final_check": True}),
 }
+# main up to the fix of the first final check's must-fix: there it stopped
+CASES["old-final-again"] = (CASES["final-again"][0][:9], CASES["final-again"][1])
 # feedback b0a66147cb: Accept's merge sets off a schedule whose check is down. Before, the merge was dropped; now it is
 # kept, checked again, and a run names it once the check works (dropping() puts the old code back to compare)
 DROPPED = ("add", "start", "round", "reviewed", "ready", "checks", "schedule", "looked", "accept", "scheduled", "fixed", "scheduled-again")
@@ -1080,7 +1099,10 @@ class FlowCheck(unittest.TestCase):
             with open(os.path.join(main, "mods", "tasks", "bin", "herdr_task", "wait_record.py")) as f:
                 cls.before_4b = "def statement(" not in f.read()
             runs += [("statement", ROOT)] + ([("old-statement", main)] if cls.before_4b else [])
-            runs += [(n, ROOT) for n in ("risk", "final-check", "risk-undecided", "final-unsaid", "final-dispute")]   # #266, #5
+            runs += [(n, ROOT) for n in ("risk", "risk-undecided", "final-unsaid", "final-dispute")]   # #266, #5
+            # #558: the second final check on this tree, and the stall it fixes on main while main is from before it
+            cls.before_558 = not os.path.exists(os.path.join(main, "mods", "tasks", "bin", "herdr_task", "review_decide.py"))
+            runs += [("final-again", ROOT), ("final-bound", ROOT)] + ([("old-final-again", main)] if cls.before_558 else [])
             # feedback b0a66147cb: this tree, and this tree with the merge dropped again (main has the fix once merged)
             runs += [("kept-merge", ROOT), ("dropped-merge", dropping(os.path.join(cls.dir, "dropped")))]
             # A1's cases on this tree, and each failure on main while main is from before it (once merged, main is this)
@@ -1464,21 +1486,63 @@ class FlowCheck(unittest.TestCase):
         self.assertEqual([p.get("state") for p in ready["github"]], ["OPEN"], "opened, never merged")
 
     @unittest.skipIf(REAL_CORE, "the slice cases run on the fakes only")
-    def test_a_final_check_must_fix_waits_for_the_person(self):
-        """dmalis/shepherdr#5: all rounds used on a must-fix, the fix gets one final round; its must-fix sends the task
-        to Needs you, and ready refuses it."""
-        fix = self.ran("final-check", "review-fix")
-        self.assertIn("(the final check: one more round after all 1, of your last fix, not recorded yet)", fix["out"])
+    def test_a_final_checks_fix_is_checked_again_and_merges(self):
+        """dmalis/shepherdr#5, #558: all rounds used on a must-fix, the fix gets a final check; its must-fix no longer
+        waits for a round added by hand: the worker's next reviewed has the fix checked once more, only what changed,
+        and clear, it merges on its own. Main stopped at the first final check's must-fix."""
+        if self.before_558:
+            old = self.at("old-final-again", "ready-refused")
+            self.assertIn("The final check found what must be fixed on <sha>", old["out"] + old["err"])
+            self.assertEqual(self.state("old-final-again", "ready-refused"), "needs", "main: Needs you")
+            stuck = self.at("old-final-again", "review-fix-again")
+            self.assertNotEqual(stuck["code"], 0)
+            self.assertIn("no more review on its own", stuck["out"] + stuck["err"])
+            self.assertEqual(stuck["sends"], [], "main: no reviewer for the fix")
+        fix = self.ran("final-again", "review-fix")
+        self.assertIn("(the final check (1 of 2): one more round after all 1, of your last fix, not recorded yet)", fix["out"])
         [rv] = fix["sends"]
-        self.assertIn("the final check", rv["argv"][-1])
-        found = self.ran("final-check", "review-final-found")
-        self.assertIn("the final check (one more round after all 1) recorded", found["out"])
-        self.assertIn("The final check found what must be fixed", found["out"])
-        refused = self.at("final-check", "ready-refused")
+        self.assertIn("the final check (1 of 2)", rv["argv"][-1])
+        found = self.ran("final-again", "review-final-found")
+        self.assertIn("the final check (1 of 2, one more round after all 1) recorded", found["out"])
+        self.assertIn("The final check found what must be fixed: fix it and commit, then run", found["out"])
+        self.assertNotIn("question tool", found["out"])
+        refused = self.at("final-again", "ready-refused")
         self.assertNotEqual(refused["code"], 0, refused["out"])
-        self.assertIn("The final check found what must be fixed on <sha>", refused["out"] + refused["err"])
+        said = refused["out"] + refused["err"]
+        self.assertIn("Herdr runs a final check of your fix (2 of 2, the last", said)
+        self.assertNotIn("end your turn", said)
         self.assertEqual(refused["github"], [], "no pull request for that commit")
-        self.assertEqual(self.state("final-check", "ready-refused"), "needs", "Needs you")
+        self.assertEqual(self.state("final-again", "ready-refused"), "working", "not Needs you")
+        again = self.ran("final-again", "review-fix-again")
+        self.assertIn("(the final check (2 of 2, the last)", again["out"])
+        [rv] = again["sends"]
+        self.assertIn("1. major: retry still says broken.", rv["argv"][-1], "against the first final check's findings")
+        self.assertIn("the final check (2 of 2, the last, one more round after all 1) recorded",
+                      self.ran("final-again", "review-final-clear")["out"])
+        ready = self.ran("final-again", "ready")
+        self.assertIn("is ready: pull request #1", ready["out"])
+        self.assertTrue(ready["merged"], "Merge on its own: merged, nobody asked for a round")
+
+    @unittest.skipIf(REAL_CORE, "the slice cases run on the fakes only")
+    def test_the_second_final_checks_must_fix_waits_once_with_its_findings(self):
+        """#558: the bound reached (two final checks) and a must-fix remains: the task waits once, for whoever decides
+        its questions, the findings in its wait; ready's refusal after keeps that same wait."""
+        found = self.ran("final-bound", "review-final-again")
+        self.assertIn("The last final check found what must be fixed", found["out"])
+        self.assertIn("to whoever decides for this task (wait <sha>)", found["out"])   # its id, as normal() keeps it
+        self.assertIn("Don't ask for a round yourself", found["out"])
+        refused = self.at("final-bound", "ready-refused")
+        self.assertNotEqual(refused["code"], 0, refused["out"])
+        self.assertIn("(wait <sha>)", refused["out"] + refused["err"])
+        # once: one typed wait for the whole run (test_review_risk checks it is the same id)
+        waits = {a.get("id") for e in self.runs["final-bound"] for a in e["actions"]["actions"] if a["kind"] == "wait"}
+        self.assertLessEqual(len(waits), 1, waits)
+        self.assertEqual(self.state("final-bound", "ready-refused"), "needs", "Needs you")
+        told = [x["text"] for e in self.runs["final-bound"] for x in e["sends"]
+                if str(x.get("text") or "").startswith("<herdr-news") and 'ask="typed"' in x["text"]]
+        self.assertTrue(told, [x.get("text", "")[:200] for e in self.runs["final-bound"] for x in e["sends"]])
+        self.assertIn("1. major: a restart still says broken.", told[-1], "the findings in the wait")
+        self.assertIn("Choices: Add a review round / Move it to a follow-up issue", told[-1])
 
     @unittest.skipIf(REAL_CORE, "the slice cases run on the fakes only")
     def test_an_undecided_risk_line_waits_for_the_person(self):
@@ -1503,7 +1567,7 @@ class FlowCheck(unittest.TestCase):
         final check on it."""
         d = self.ran("final-dispute", "review-dispute")
         self.assertEqual(d["sends"], [], "no reviewer started")
-        self.assertIn("ask the person with your question tool", d["out"])
+        self.assertIn("Must-fix disputed", d["out"])   # #558: for whoever decides, never a round it asks for
 
     def worker_of(self, run):
         return next(x["to"] for e in self.runs[run] if e["step"] == "start" for x in e["sends"] if "argv" in x)

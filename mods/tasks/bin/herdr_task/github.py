@@ -530,12 +530,13 @@ def pr_body(s, task, summary=None):
     brief: that stays with the task in Shepherdr. Between its marks (#1208), so a later ready keeps what was added around
     it. Its agent's own (--pr-body, #1087) instead, as written, when given."""
     from .review_without import with_note   # dmalis/shepherdr#548: no review ran, said plainly
+    from . import review_decide   # dmalis/shepherdr#558: a must-fix moved to a follow-up, named
     if task.get("pr_body"):
-        return with_note(task["pr_body"], task, bullet=False)
+        return review_decide.with_note(with_note(task["pr_body"], task, bullet=False), task, bullet=False)
     lines = [MARK_START]
     if summary and summary.strip():
         lines += ["## Summary", "", summary.strip()]
-    details = with_note(task.get("details"), task)
+    details = review_decide.with_note(with_note(task.get("details"), task), task)
     if (details or "").strip():
         lines += ["", "## Details", "", details.strip()]
     proof = (task.get("proof") or {}).get("title")
