@@ -135,6 +135,17 @@ const say = (key: string, m: Partial<Message>) => { (chats[key] ??= { key, messa
 const analytics = { on: true, noted: false }
 let demoVoiceKey = ''
 
+/** Settings › Project vision (#581): shop has one in use, blog none, notes one too big, the VM's an unreadable one */
+function demoVision(key: unknown, c: NonNullable<Snapshot['config']>) {
+  const r = c.repos.find((x) => x.key === key)
+  const path = r?.vision ?? c.all.vision ?? 'VISION.md'
+  const from = r?.own.includes('vision') ? 'repo' : c.all.vision && c.all.vision !== 'VISION.md' ? 'Everywhere' : 'default'
+  if (r?.name === 'shop') return { state: 'used', path, from, bytes: 3120, questions: ['Which promise does it serve?', 'Does it keep checkout fast?', 'Does it change what customers see?'] }
+  if (r?.name === 'notes') return { state: 'too_big', path, from, bytes: 51200, cap: 32768 }
+  if (r?.machine) return { state: 'unreadable', path, from, why: 'it is not UTF-8 text' }
+  return { state: 'missing', path, from }
+}
+
 const H = 3600_000
 function demoAnalytics(days: number) {
   const k = days === 1 ? 0.2 : days === 30 ? 4 : 1
@@ -435,6 +446,17 @@ function action(a: Record<string, any>): unknown {
     return { ok: true }
   }
   if (a.type === 'automation') each((snap) => { for (const r of Object.values(snap.triage?.repos ?? {})) if (r.schedule?.id === a.id && (a.op === 'pause' || a.op === 'resume')) r.schedule = { ...r.schedule, paused: a.op === 'pause' } })
+  // Settings › Project vision (dmalis/shepherdr#581): each repo's file as herdr-task would say it, and its path kept per
+  // repo as the service keeps it
+  if (a.type === 'vision') return { ok: true, look: demoVision(a.repo, state.normal.config!) }
+  if (a.type === 'config' && a.key === 'vision') {
+    each((snap) => {
+      const c = snap.config!
+      if (a.place === 'all') return void (c.all = { ...c.all, vision: a.value ?? 'VISION.md' })
+      c.repos = c.repos.map((r) => (`repo:${r.key}` === a.place ? { ...r, vision: a.value ?? c.all.vision ?? 'VISION.md', own: a.value === null ? r.own.filter((x) => x !== 'vision') : [...new Set([...r.own, 'vision'])] } : r))
+    })
+    return { ok: true }
+  }
   if (a.type === 'config') {
     each((snap) => {
       const c = snap.config!

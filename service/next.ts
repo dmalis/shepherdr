@@ -14,6 +14,7 @@ import { MUST_FIX, ROUNDS } from "../core/settings.js";
 import { compactOf } from "../core/agents.js";
 import { ASK_AFTER_DEFAULT, askAfterOf, isAskAfter } from "../web/shared/ask-after.ts";
 import { DECIDES, DECIDES_DEFAULT, decidesOf } from "../web/shared/decides.ts";
+import { VISION_DEFAULT, visionPathProblem } from "../web/shared/vision.ts";
 import { waitOf } from "./wait-record.ts";
 import { setTriage, triageConfig } from "./triage-keys.ts";
 import { layersFor, repoOwnAt, repoOwnSpace, spaceApplies, spacesOn, spreadChange } from "./applies.ts";
@@ -33,6 +34,8 @@ export const PLUGINS: { id: string; name: string; always?: boolean; offByDefault
   { id: "triage", name: "Triage" },
   // dmalis/shepherdr#488: the quiet stall view, on by default (quiet only: never counted, never pushed)
   { id: "stalls", name: "Stalls" },
+  // dmalis/shepherdr#581: a project's vision file, read once as a task starts and given to its agents (herdr-task vision.py)
+  { id: "vision", name: "Project vision" },
   { id: "radar", name: "Radar (prototype)", offByDefault: true, demo: true },
 ];
 
@@ -102,6 +105,8 @@ function levelOf(layer: any, base: LevelConfig): { lv: LevelConfig; own: string[
   if (has("ask_after")) own.push("ask_after");
   const decides = decidesOf(t.decides);  // fork #551
   if (decides) own.push("decides");
+  const vision = typeof t.vision === "string" && !visionPathProblem(t.vision) ? t.vision : null;  // fork #581
+  if (vision) own.push("vision");
   // fork Needs you 3/6: Space alerts, kept as "alerts": "muted" | "on" in a space's own settings
   const alerts = layer?.alerts === "muted" ? "Muted" : layer?.alerts === "on" ? "On" : null;
   if (alerts) own.push("alerts");
@@ -120,6 +125,7 @@ function levelOf(layer: any, base: LevelConfig): { lv: LevelConfig; own: string[
       alerts: alerts ?? base.alerts ?? "On",
       askAfter: has("ask_after") ? askAfterOf(t.ask_after) : base.askAfter ?? ASK_AFTER_DEFAULT,
       decides: decides ?? base.decides ?? DECIDES_DEFAULT,
+      vision: vision ?? base.vision ?? VISION_DEFAULT,
     },
   };
 }
@@ -244,7 +250,7 @@ export function setConfig(place: string, key: string, value: unknown, scope?: { 
   }
   const all = place === "all";
   const repoPlace = place.startsWith("repo:") ? place.slice(5) : null;
-  const forTasks = /^agents\.(Tasks|Reviews)$/.test(key) || ["review", "merge", "proof", "review_rounds", "must_fix", "final_check", "ask_after", "decides"].includes(key);
+  const forTasks = /^agents\.(Tasks|Reviews)$/.test(key) || ["review", "merge", "proof", "review_rounds", "must_fix", "final_check", "ask_after", "decides", "vision"].includes(key);
   const repo = repoPlace ?? (forTasks && !all ? scope?.repo ?? null : null);
   if (repo !== null && !/^(\/|[\w.-]+:\/)/.test(repo)) throw new Error("That repo isn't here any more.");
   if (repoPlace && !forTasks) throw new Error("That is set per space.");
@@ -303,6 +309,14 @@ export function setConfig(place: string, key: string, value: unknown, scope?: { 
     // fork #551: Who decides, "person" or "assistant" as herdr-task reads it (who_decides.py); null: as Everything's
     if (value !== null && !DECIDES.some(([v]) => v === value)) throw new Error("Not one of its choices.");
     task("decides", value);
+  } else if (key === "vision") {
+    // fork #581: the project's vision file, a path inside the project as herdr-task checks it (vision.py); null: as
+    // Everything's (Everything's own null: VISION.md)
+    if (!pluginOn("vision")) throw new Error("Project vision is switched off in Settings › Plugins.");
+    if (value !== null && typeof value !== "string") throw new Error("Not a path.");
+    const p = value === null ? null : visionPathProblem(value as string);
+    if (p) throw new Error(p);
+    task("vision", value === null ? null : (value as string).trim());
   } else if (key === "alerts" && !repo) {
     // fork Needs you 3/6: Space alerts, On or Muted (null: as Everything's)
     if (value !== null && value !== "On" && value !== "Muted") throw new Error("Not one of its choices.");

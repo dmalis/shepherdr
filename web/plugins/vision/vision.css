@@ -1,0 +1,14 @@
+/* Settings › Project vision (dmalis/shepherdr#581): the path field under its label, and the file's state as a status
+   word with its icon (docs/design.md, Colour: green when agents get it, amber when a file is there but can't be used,
+   quiet when there's none; never colour alone). Nothing here moves. */
+.vis-fld{flex:1 1 16rem;min-width:min(16rem,100%)}
+.vis-fld .inp{font-family:var(--mono);font-size:var(--code)}
+.vis-err{display:flex;align-items:flex-start;gap:6px;color:var(--red);font-size:var(--sec);line-height:var(--secl)}
+.vis-err .i{flex:none;margin-top:2px}
+.vis-state{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;min-width:0}
+.vis-state .i{flex:none;width:var(--ic-sm);height:var(--ic-sm)}
+.vis-state b{font-weight:600}
+.vis-state[data-tone="ok"] .i{color:var(--green)}
+.vis-state[data-tone="warn"] .i{color:var(--amber)}
+.vis-state[data-tone="none"] .i{color:var(--muted)}
+.vis-path{color:var(--muted);font-size:var(--sec);line-height:var(--secl);overflow-wrap:anywhere}

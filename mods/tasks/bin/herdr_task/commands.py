@@ -900,8 +900,10 @@ def cmd_ready(args):
             s.save()
             raise Fail(after_merge.ready_words(s, t, after))
         from . import review_records  # dmalis/shepherdr#4: its reviewer's own verdict on the final commit
-        refused = unmoved or collides or holds or unlinked or (review_records.refusal(s, t, wt, review_refusal, carried_over)
-                                          if review_records.on(t) else review_refusal(s, t, wt))
+        from . import vision  # dmalis/shepherdr#581: while its start's vision is used, its answers are required
+        refused = unmoved or collides or holds or unlinked or vision.ready_refusal(
+            s, t, getattr(args, "vision", None), own_path(), shlex.quote(s.loc["folder"])) or (
+            review_records.refusal(s, t, wt, review_refusal, carried_over) if review_records.on(t) else review_refusal(s, t, wt))
         # dmalis/shepherdr#388: its worktree gone with work of its own: kept as it is, as when refused (below: merged
         # already, else said that the worktree is gone), never its attention, fix asked for and progress cleared
         gone_tree = bool(wt) and not os.path.isdir(wt) and not (t.get("start") and in_base(s, t))
@@ -926,6 +928,9 @@ def cmd_ready(args):
             from . import review_decide   # dmalis/shepherdr#558: and names a must-fix moved to a follow-up
             if review_decide.with_note(t.get("details"), t) != t.get("details"):
                 t["details"] = review_decide.with_note(t.get("details"), t)
+            vision.keep_answers(t, getattr(args, "vision", None))  # dmalis/shepherdr#581: its answers, who checked them
+            if vision.with_note(s, t, t.get("details")) != (t.get("details") or ""):
+                t["details"] = vision.with_note(s, t, t.get("details"))
             # Its proof artifact (--proof <id>, else its newest one titled "... · Proof"), linked from
             # the person's Accept card.
             proof = find_proof(s, t, getattr(args, "proof", None))

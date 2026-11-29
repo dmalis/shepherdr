@@ -567,8 +567,9 @@ def pr_body(s, task, summary=None, repo=None):
     from . import review_decide   # dmalis/shepherdr#558: a must-fix moved to a follow-up, named
     issues = issue_link.issues_of(task, repo or (task.get("pr") or {}).get("repo"))  # dmalis/shepherdr#298
     if task.get("pr_body"):
-        return issue_link.with_part_of(review_decide.with_note(with_note(task["pr_body"], task, bullet=False), task,
-                                                               bullet=False), issues)
+        from . import vision   # dmalis/shepherdr#581: its vision answers and who checked them, in its own description too
+        return issue_link.with_part_of(vision.with_note(s, task, review_decide.with_note(
+            with_note(task["pr_body"], task, bullet=False), task, bullet=False), bullet=False), issues)
     lines = [MARK_START, *issue_link.lines_for("", issues), *([""] if issues else [])]
     if summary and summary.strip():
         lines += ["## Summary", "", summary.strip()]

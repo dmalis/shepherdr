@@ -36,7 +36,8 @@ from . import review_sandbox
 ASK_TIMEOUT = 1800
 OWN = ["ready", "reviewed", "status", "alert", "feedback", "show", "list", "where", "tell-assistant",
        "wait-for",  # dmalis/shepherdr#215: its wait on its own reviewer
-       "ask"]  # Stalls 2d: its typed question to its Assistant (asks.py)
+       "ask",  # Stalls 2d: its typed question to its Assistant (asks.py)
+       "vision"]  # dmalis/shepherdr#581: reads its project vision's kept copy again (vision.py), read only
 # herdr-secret's agent commands (~/.config/herdr-app/bin/herdr-secret): asking for a secret and
 # using one by name never ask either, as Shepherdr's secret commands. Written by its full path or
 # its bare name. Reviewers get none (launch() skips own_argv for them; herdr-secret refuses them).
@@ -823,7 +824,10 @@ def brief(s, task, parent=None, space=None, argv=None):
     body = "Your task, " + s.name(task) + ":\n" + ((task.get("prompt") or "").strip() or task["title"])
     finish = notes_part("Before you say ready", notes(s, task, "finish", space))
     from .ghbudget import brief_line  # dmalis/shepherdr#201
-    return "\n\n".join(x for x in [instructions("worker"), start, body, where_line(task), brief_line(s, task), finish, closing_line(s, task, parent, argv),
+    from . import vision  # dmalis/shepherdr#581: the project's vision, read once from its checkout as it starts
+    vision.take(s, task, space)
+    seen = vision.brief_part(s, task, own_path(), shlex.quote(s.loc["folder"]))
+    return "\n\n".join(x for x in [instructions("worker"), start, body, seen, where_line(task), brief_line(s, task), finish, closing_line(s, task, parent, argv),
                                     settings_block(s, task, space, argv, live=True)] if x)
 
 
@@ -833,6 +837,8 @@ def handoff(s, task, prev, parent=None, argv=None):
     from .ghbudget import brief_line  # dmalis/shepherdr#201
     lines.append(brief_line(s, task))
     lines.append("The task:\n" + ((task.get("prompt") or "").strip() or task["title"]))
+    from .vision import brief_part  # dmalis/shepherdr#581: the copy its start kept, never read again
+    lines.append(brief_part(s, task, own_path(), shlex.quote(s.loc["folder"])))
     if prev and prev.get("log"):
         lines.append(f"The previous agent ({prev.get('agent') or 'agent'}) kept its session log at {prev['log']}: read the recent part to pick up where it left off.")
     elif prev:

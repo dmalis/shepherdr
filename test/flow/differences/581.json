@@ -1,0 +1,4 @@
+{
+  "start.sends.0.argv.32": "Project vision (#581): Claude's allowed tools gain herdr-task vision, so a worker prints its kept vision again after a compaction without asking",
+  "start.sends.0.argv.33": "Project vision (#581): herdr-task vision joins the commands a worker runs without asking, so it can print its kept vision again after a compaction"
+}

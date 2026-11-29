@@ -47,6 +47,10 @@ def prompt_for(s, t, wt, sha, launch, design, issues=None):
              f"(`git -C {wt} archive {sha} | tar -x -C <it>`)."]
     if issues:
         parts.append(issues)
+    from .vision import reviewer_part   # dmalis/shepherdr#581: the project vision its worker got
+    seen = reviewer_part(s, t, design=True)
+    if seen:
+        parts.append(seen)
     parts.append("Check the plan against the brief, its issues and the repo's own rules (its AGENTS.md and the docs it "
                  "points to): what in it would break or lose people's work, miss or misread what was asked, add what "
                  "wasn't asked, or be much harder than a simpler way, and what it leaves undecided that the build needs. "

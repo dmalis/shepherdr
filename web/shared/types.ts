@@ -1990,6 +1990,8 @@ export interface LevelConfig {
   askAfter?: number
   /** fork #551: Who decides (tasks.decides): who answers a task's questions, the person (the default) or the Assistant */
   decides?: 'person' | 'assistant'
+  /** fork #581: the project's vision file (tasks.vision), a path inside the project; VISION.md unless set */
+  vision?: string
 }
 
 /** dmalis/shepherdr#602 (web/shared/applies.ts): where a value that shapes tasks comes from. legacy: a machine's own

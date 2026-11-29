@@ -88,6 +88,7 @@ import { CHOICE_KEY, choiceOf, compactOf } from "../core/agents.js";
 const SC = SCORE as any;
 const { SCAN, scanned, commandList, MENU } = SL as any;
 import * as HCORE from "../core/host.js";
+import { visionLook } from "./vision.ts";  // dmalis/shepherdr#581
 const { serveChoice } = HCORE as any;
 import { iconValue, isPicture } from "../core/space-icon.js";
 import * as MN from "../core/mentions.js";
@@ -824,6 +825,17 @@ async function doAction(body: any): Promise<Response> {
   // Settings › Personal analytics, and the page's own events for it (service/analytics.ts)
   if (body?.type === "analytics") {
     try { return json(await analyticsAction(body, (key, value) => { setConfig("all", key, value); model.rebuild(); })); }
+    catch (err) { return json({ ok: false, error: (err as Error).message }); }
+  }
+  // Settings › Project vision (dmalis/shepherdr#581): one repo's vision file now, as herdr-task reads it there
+  if (body?.type === "vision") {
+    if (!pluginOn("vision")) return json({ ok: false, error: "Project vision is switched off in Settings › Plugins." });
+    const key = typeof body.repo === "string" ? body.repo : "";
+    let known = (model.spaces as any[]).some((x) => spaceRepo(x) === key);
+    try { known ||= !!key && Object.hasOwn(readSettings()?.repos ?? {}, key); } catch {}
+    if (!known) return json({ ok: false, error: "That repo isn't here any more." });
+    const { machine, folder } = (HCORE as any).repoOf(key);
+    try { return json({ ok: true, look: await visionLook(folder, machine && machine !== me?.host ? machine : null) }); }
     catch (err) { return json({ ok: false, error: (err as Error).message }); }
   }
   // 3.2's settings window: one value for everything ("all") or a space; null puts a space's row back (Reset)
