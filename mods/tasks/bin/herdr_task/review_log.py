@@ -117,6 +117,24 @@ def first_answer(path, launch):
     return None, "no answer yet"
 
 
+# dmalis/shepherdr#266: the risk line the prompt asks for just before the verdict: whether merging this change with no
+# person looking could do harm. Its reason after a dash, colon or comma. Code reads the reviewer's word, never judges.
+RISK = re.compile(r"^[\s*_`>#-]*risky[\s-]+change\s*[:：]\s*[*_`]*\s*(yes|no)\b[*_`]*\s*(?:[-—–:,(]\s*)?(.*?)[\s*_`)]*$", re.I)
+
+
+def risk(words):
+    """{"risky": True, "why": "…"} or {"risky": False} from the line right above the answer's verdict line (its last),
+    as the prompt asks; else None: no such line there, or no verdict line (so a finding that quotes the format, with
+    the real line forgotten, never counts as a no). Read from the whole answer, never the kept cut."""
+    lines = [x for x in str(words or "").splitlines() if x.strip()]
+    m = RISK.match(lines[-2]) if len(lines) >= 2 and VERDICT.match(lines[-1]) else None
+    if not m:
+        return None
+    if m.group(1).lower() == "no":
+        return {"risky": False}
+    return {"risky": True, "why": " ".join(m.group(2).split())[:300]}
+
+
 def verdict(words):
     """"must_fix" or "clear" from the answer's last non-empty line, else None (no verdict line)."""
     lines = [x for x in str(words or "").splitlines() if x.strip()]

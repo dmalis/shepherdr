@@ -1,0 +1,183 @@
+# The risk line, the final check, and the brief's round cap
+
+Issues #266 (a required "risky change" line in each verdict, bound to the exact head, that an automatic merge reads),
+#5 (an optional check of the last fix when the review rounds run out) and #527 (a running task's round cap follows its
+brief, not the live setting). On top of the reviewer's own records (fork/specs/reviewer-owns-verdict.md, #4): every
+piece here reads or extends those records, and does nothing for a task they don't cover.
+
+## Why
+
+- **#266.** A reviewer's record says "must fix" or "nothing to fix". Nothing says whether the change is the kind a
+  person should see before it merges (it deletes people's data, touches sign-in or payments, can't be undone). With
+  Merge "on its own" or "after checks", such a change merges with no one looking, on the strength of a verdict that
+  only judged its bugs.
+- **#5.** Since upstream issue 1557, once the rounds are used the last fix merges unreviewed. A repo where a bad fix
+  costs money has no way to say "check the fix".
+- **#527.** A task keeps the Review its brief gave (`brief_review`, #750), but only while the task has no `--set
+  review` of its own: a task whose Assistant set `review=on` lost the brief's round count, so a settings change
+  mid-run (here the repo's review settings briefly missing) cut its cap from 3 to 1, and `reviewed` refused the third
+  round its brief promised.
+
+## 1. The risk line (#266)
+
+**The prompt.** `review_records.prompt_for()`'s closing contract asks for two lines of their own at the end of the
+answer, in this order:
+
+```
+Risky change: yes — <why, a few words>      (or: Risky change: no)
+Verdict: must fix                          (or: Verdict: nothing to fix)
+```
+
+with what "risky" means: merging it without a person looking could lose or corrupt people's data, money or
+accounts, change security, sign-in, permissions or payments, migrate or delete stored data, or be hard to undo. The
+verdict stays the last line, so `review_log.verdict()` is unchanged.
+
+**The record.** `review_log.risk(words)` reads only the line right above the verdict line, from the whole answer
+(never the kept cut), when it matches `Risky change: yes|no` (case, `*`, `` ` `` and a leading `-`/`>` ignored, the
+reason after a dash, colon or comma): `{"risky": True, "why": "…"}`, `{"risky": False}`, or `None` (no such line
+there, or no verdict line: a finding that quotes the format never counts as a no). The prompt asks the reviewer to
+judge the task's whole change against its base, not only what that round reads. The launch row says the prompt asked for it
+(`row["risk_line"] = True`); only then does the record get `rec["risk"]` (a launch from before keeps no key, so a
+task already running is never held for a line its reviewer was never asked for). The line is required: asked and
+missing is `rec["risk"] = None`, which holds like a yes.
+
+**Which record speaks for a head.** `review_risk.for_head(s, t, wt, head)`, among this run's records: the newest whose
+commit is the head, Herdr's own restack of it (`moved_reviewed`) or carries over to it (`carried_over`); else this
+run's newest record. The line judges the whole change, so a known risk is sticky: a fix, a restack plus a fix, or a
+rewrite no round read never drops a yes; only a later record saying no (for the whole change) clears it. A no
+doesn't vouch for code no round read, but nothing holds an unreviewed last fix after it either (today's #1557
+behaviour; the final check is the way to have it read).
+
+**The hold.** `review_risk.policy(s, t, merge)` in `finalize`, evaluated against Merge's own setting, independently of
+`proof_hold.policy()` (either one waiting makes it "ask"; the card says the risk first). When the record for the head
+says risky or gave no line, `t["risk_held"] = {"head", "why"}` whatever Merge says, and Merge on its own (`auto`,
+`checks`) waits for the person as Merge "ask me first" does. The card's line (`waits_why`): "Waits for you to merge
+it: its reviewer marked it a risky change: <why>." The agent hears it in ready's answer. The person's own Accept
+merges it. An Accept given to an earlier commit (`merge_asked` after a failed merge, `dequeued` after a push took it
+out of GitHub's queue) never takes a risk on the new commit: with `risk_held` set, those shortcuts don't apply and
+the task waits for a new Accept.
+
+**Bound to the exact head.** Ready keeps the commit it judged (`t["risk_checked"]`). At the merge itself, in the one merge guard
+(`merge_guard.pr_merge`, #411: every `gh pr merge` of a task, the tick's and the systemic re-queues too), a merge Herdr makes on
+its own at any other GitHub head is parked: `auto_merge` cleared, the card's line says why, and the result is
+`review_risk.HELD`, which `merge_waits()` counts as a wait (never its agent's merge failure). Herdr's own restack of
+the judged commit (`moved_reviewed`) passes. The person's Accept records the commit they accepted as the judged one,
+so a later re-queue of that same commit merges.
+
+**Local and archived merges.** A task with nothing to push (`local`) already waits for the person's Accept whatever
+Merge says. An archived repo's or a no-pull-request task's "merge right away" goes through the same `policy`, so a
+risky one waits too.
+
+**Not covered:** tasks without reviewer records (records off, a task in the folder, a brief from before #4), Review
+off, and a task with no record at all: nothing new holds them.
+
+## 2. The final check (#5)
+
+**The setting.** `tasks.final_check` (true/false, default off) in the settings file, Everywhere or a repo, and per
+task with `--set final_check=on|off` (`review.finalCheck`, `final-check`). The web app's Settings › Tasks has a
+Final check switch under Must fix, for Everything and each repo (the same rows as #11's). It is kept like Review
+(#750): stamped on the task when its brief or handoff is written (`brief_review["final_check"]`, false too), so a
+running task keeps what its brief said; its own `--set` wins at once. It acts only where reviewer records cover the
+task (it is recorded and checked like any round). When on and Review is on, the Settings block gets a line `Final
+check: on (…)`, and the brief's reviewer words say that it replaces "once all rounds are used, say ready without
+another round"; off, no line, so briefs are as today.
+
+**One more round, once.** In `review_records.cmd_reviewed`, where today "All N rounds are used" refuses: with the
+final check on, no final record yet, and the head not covered by a clear record (`passed_for`: on it, moved or
+carried over), it starts one more reviewer instead: `row["final"] = True`, the prompt says "the final check: one
+more round after all N, of the last fix only" and, as for any later round, reviews only what changed since the last
+recorded commit, against that round's findings. Its record is an ordinary `result: "report"` record with `final:
+True`, so `show`, the web snapshot and `last_round` read it as any round; only `rounds_used()` (and review_rebase's
+count) leave it out, so a round the person adds later is still a whole round. A failed launch is no record:
+`reviewed` starts it again, as any round. A final record exists: never another final check.
+
+**One answer for reviewed and ready.** `review_records.passed_for()` (a round of this run whose verdict isn't must
+fix, on the head, moved to it or carried over to it) is what both `reviewed` (no round needed) and ready (passes)
+ask, so ready never asks for a round `reviewed` refuses.
+
+**Ready** (`review_records.refusal`), after the must-fix check that refuses any must-fix record on the head:
+
+| Situation (final check on, rounds used) | Ready |
+|---|---|
+| A clear record (ordinary or final) on the head, moved or carried over | Passes. No final check runs. |
+| No final record, none running | Refuses: "run reviewed: Herdr runs the final check of your last fix". |
+| The final check's reviewer running | Refuses: wait for it, run reviewed to record it. |
+| The final record says must fix | Refuses, and the task waits for the person (`review_out`: Needs you, "Out of review rounds"). Its worker is told to fix, commit, set its status line and end its turn. |
+| A round the person added after the final check says must fix | Refuses, `review_out`: Needs you (no second final check). |
+| The head changed after the final check (nothing carries over) | Refuses, `review_out`: Needs you; `reviewed` says the same, and sets it too. |
+
+`review_out` is set explicitly in each of those (recording a final must-fix too, after recording clears it), and
+kept: the refused ready saves the store. The person's ways out are today's: add a round (the Assistant's
+`review-more`, which clears `review_out`; an ordinary round then reads the fix, and a must-fix the worker judges
+wrong is reviewed again with `--report "<why>"`), or `--set final_check=off` on the task (ready then takes the head
+as today, the must-fix check still refusing a must-fix commit).
+
+**Off changes nothing**: no line in the brief, no start, the refusal as today. Records off: ignored.
+
+| Setting | Situation | Outcome |
+|---|---|---|
+| off | any | Today's. |
+| on | rounds left | Each round as today. |
+| on | rounds used, the last round passed on the head | Ready. |
+| on | rounds used, a fix after the last round | One final check. Passes: ready. |
+| on | the final check finds must fix | Needs you, never ready. |
+| on | the final check can't run | No record; reviewed starts it again; twice failed: the worker asks the person. |
+| on | changed after the final check | Needs you. |
+
+## 3. The brief's round cap (#527)
+
+`settings.task_settings()` reads the kept Review per field instead of all or nothing: Review on/off from the task's
+`--set` (review or rounds), else the brief's, else the settings; Review rounds from the task's `--set review.rounds`,
+else the brief's, else the settings. So `review`/`reviewed`/`ready`/`show`, which all go through
+`review_limits()`/`task_settings()`, agree with the brief whatever happens to the settings file while it runs.
+`show`'s Settings block says where the number comes from: a kept value reads "(its brief's: <where it came from
+then>)".
+
+## Safety (nothing that risks a ban)
+
+Nothing new is started, typed or answered: the final check is one more start of the brief's own Reviewer command by
+the path #4 built (its start screens stay the person's, as #4 says), and the risk line is one more line read from the
+reviewer's local log. No provider is contacted. docs/agents-and-terms.md's dated table says so.
+
+## Tests
+
+`test/test_flow.py` cases: "risk" (a reviewer's risky line holds Merge on its own: the pull request opens, nothing
+merges, and the reason is in ready's answer), "final-check" (rounds used, the fix gets one final round; a must-fix
+there refuses ready and the task shows under Needs you). Unit tests in `test/test_review_risk.py` for the line
+reader, the record-for-head rule (a sticky yes, a no clearing it), the merge-time binding (parked as a wait, a
+restack and an Accept pass), off changing nothing, the final check's start/once/refusal cases and the brief's
+snapshot. #527: `test_herdr_task.py`'s TaskFlow (a setting changed mid-task: the brief's cap holds in
+`review_limits`, `show` says so). `service/review-rows.test.ts`: the Final check row's key, set and Reset.
+
+## What the design round changed
+
+One read-only Codex round on the first draft (`codex exec --sandbox read-only`, run before the brief was corrected to
+have the reviewer read the design started the visible way; its result is kept). It made twelve points; what each
+changed:
+
+1. **The head can change on its own** (a restack updates it): the merge-time check passes Herdr's own restack
+   (`moved_reviewed`) and parks anything else; `head_waits()` still refuses a GitHub head that isn't the pushed one.
+2. **An earlier Accept waived a risk the person never saw** (`merge_asked`, `dequeued`): they no longer apply while
+   `risk_held` is set, which is now kept whatever Merge says; an Accept records the commit it took.
+3. **A known risk could disappear** after a restack plus a fix, or a fix-only "no": the yes is sticky until a record
+   of this run says no for the whole change; the prompt asks for the whole change.
+4. **The merge callers took a hold for a failure** and sent the task back to its worker: the hold returns `HELD`,
+   counted by `merge_waits()`, and parks the merge with the reason on its card. The tick's and systemic re-queues
+   already show a refused re-queue to the person (Needs you), which is kept.
+5. **Ready could ask for a round `reviewed` refuses**: one lookup, `passed_for()`, for both, with `moved_reviewed`.
+6. **`review_out` was not set or kept reliably**: set explicitly on a final must-fix (after recording clears it), on
+   a change after the final check, and in ready's refusals; ready's words no longer say "say ready unreviewed" when
+   the final check is on; review-more's dispute path is `--report`.
+7. **A refused second ready leaves the first one's Ready state**: not changed here. The pull request stays at the
+   commit the first ready judged (`--match-head-commit` and `risk_checked`), so nothing unreviewed merges; settling a
+   Ready task back to Working on a refusal is upstream's flow and out of scope.
+8. **`result: "final"` hid the record** from show, the snapshot and `last_round`: kept as `result: "report"` with
+   `final: True`, left out of round counting only.
+9. **The parser was too loose**: only the line right above the verdict counts, read from the whole answer; none
+   there holds as a missing line, with its own words on the card.
+10. **Proof and risk were chained**: evaluated independently against Merge's setting. Local merges already wait for
+    the Accept; archived and no-pull-request merges go through the same policy.
+11. **The brief still said "hand in the last fix unreviewed"**: the reviewer words now say the final check replaces
+    it; the brief snapshots the value, false included, with the same eligibility as reviewer records.
+12. **Retries and the terms table**: a failed final launch is retried by the same path (its start screens stay the
+    person's); docs/agents-and-terms.md's table has a row.

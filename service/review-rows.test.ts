@@ -81,3 +81,20 @@ test("#11: the Tasks page still draws the rows, under the review switch and befo
   expect(at('<Tgl label="Review by a second agent"')).toBeGreaterThan(-1);
   expect(at('<Seg label="Merge"')).toBeGreaterThan(at("<ReviewRows "));
 });
+
+test("#5: Final check, set and Reset for Everything and a repo, as herdr-task reads it (tasks.final_check true)", () => {
+  writeFileSync(file, JSON.stringify({ everywhere: { tasks: { review_rounds: 1 } } }));
+  expect(config().all).toMatchObject({ finalCheck: false });
+  setConfig("all", "final_check", true);
+  expect(read().everywhere.tasks).toEqual({ review_rounds: 1, final_check: true });
+  expect(config().all).toMatchObject({ finalCheck: true });
+  expect(config().repos![0]).toMatchObject({ finalCheck: true, own: [] });
+  // a repo of its own turns it off: false is kept, so it never follows Everything's on
+  setConfig("repo:/r/shop", "final_check", false);
+  expect(read().repos["/r/shop"].tasks).toEqual({ final_check: false });
+  expect(config().repos![0]).toMatchObject({ finalCheck: false, own: ["final_check"] });
+  setConfig("repo:/r/shop", "final_check", null);
+  expect(read().repos?.["/r/shop"]?.tasks).toBeUndefined();
+  const py = readFileSync(join(import.meta.dir, "../mods/tasks/bin/herdr_task/review_records.py"), "utf8");
+  expect(py).toContain(`.get("final_check") is True`);
+});

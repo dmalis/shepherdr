@@ -1,0 +1,110 @@
+"""The reviewer's risk line holds an automatic merge (dmalis/shepherdr#266; fork/specs/review-risk-final-check.md).
+
+Each reviewer Herdr starts (review_records.py) ends its answer with a risk line, then its verdict: "Risky change: yes,
+<why>" when merging it with no person looking could do harm, else "Risky change: no". It is required: a record whose
+prompt asked for it and has none counts as a yes. When Merge would merge on its own (on its own, after checks), a yes
+on the record that speaks for the commit ready takes waits for the person instead, as Merge "ask me first" does, and
+the card says why. The person's own Accept merges it. As proof_hold.py does for a missing proof.
+
+Bound to the exact head: ready judges `t["head"]` (the commit it pushes) and keeps it (`risk_checked`); a merge call at
+any other commit is held (merge_hold, in merge_guard.pr_merge), so a commit no record spoke for never merges on an older one's word.
+
+Only tasks whose rounds are their reviewer's own records (review_records.on) with Review on; nothing else changes.
+"""
+
+import os
+
+from .base import git
+
+WHY = "Waits for you to merge it: its reviewer marked it a risky change"
+NO_LINE = "Waits for you to merge it: its reviewer gave no risk line, which is required, so it counts as risky"
+MOVED = ("Waits for you to merge it: its pull request is at another commit than the one its reviewer's risk line was "
+         "read for at ready")
+TOLD = " It won't merge on its own: the person reads it and merges it from its card."
+HELD = "Waits for your Accept: its pull request is at another commit than the one its reviewer's risk line was read for"
+
+
+def covered(s, t):
+    """This task's merge reads its reviewer's risk line: reviewer records, Review on."""
+    from . import review_records
+    if not review_records.on(t):
+        return False
+    from . import commands as c   # its review_limits, as the commands use it
+    return bool(c.review_limits(s, t)[0])
+
+
+def for_head(s, t, wt, head):
+    """The reviewer record (this run's) that speaks for head's risk: the newest whose commit is head, Herdr's own
+    restack of it or one that carries over to it; else this run's newest. Its risk line judges the task's whole change
+    (the prompt says so), so a newer record replaces an older one's word (a re-review resets it), and a fix or a rewrite
+    no round read never drops a yes: it holds until a reviewer says no for the whole change. A no vouches for nothing
+    new, and nothing holds an unreviewed last fix after it either, as before (Final check is the way to have it read).
+    None: no record."""
+    from . import commands as c
+    from .review_records import records
+    since = t.get("started") or 0
+    recs = [r for r in records(t) if r.get("head") and (r.get("at") or 0) >= since]
+    here = bool(wt) and os.path.isdir(wt)
+    for r in reversed(recs):
+        h = r["head"]
+        if h == head or head in c.moved_reviewed(t, {h}) or (here and c.carried_over(s, t, wt, {h}, head)):
+            return r
+    return recs[-1] if recs else None
+
+
+def hold_words(rec):
+    """Why this record holds an automatic merge, or None. A record from before the risk line (its prompt never asked:
+    no "risk" key) holds nothing."""
+    if not rec or "risk" not in rec:
+        return None
+    r = rec["risk"]
+    if not isinstance(r, dict):
+        return NO_LINE + "."
+    if r.get("risky"):
+        return WHY + (f": {r['why']}" if r.get("why") else "") + "."
+    return None
+
+
+def policy(s, t, merge):
+    """The merge policy ready goes by: "ask" where Merge would merge on its own ("auto", "checks") and the record for
+    its head says risky (or gave no line); else Merge's own. Keeps t["risk_held"] ({head, why}) while it holds, and
+    t["risk_checked"]: the head ready read the line for (merge_hold)."""
+    if not covered(s, t) or not t.get("head"):
+        for k in ("risk_held", "risk_checked"):
+            t.pop(k, None)
+        return merge
+    head = t["head"]
+    t["risk_checked"] = head
+    why = hold_words(for_head(s, t, t.get("worktree"), head))
+    if not why:
+        t.pop("risk_held", None)
+        return merge
+    # kept whatever Merge says: an Accept the person gave an earlier commit (merge_asked, dequeued) never takes it
+    t["risk_held"] = {"head": head, "why": why}
+    return "ask" if merge in ("auto", "checks") else merge
+
+
+def merge_hold(t, head, accept=False):
+    """At GitHub's merge call itself (merge_guard.pr_merge, the one merge guard): a merge Herdr makes on its own at
+    another commit than the one ready read the risk line for is held, but Herdr's own restack of it (moved_heads, the
+    same reviewed work on a new base). -> the wait's words, or None. The person's own Accept merges what they
+    accepted."""
+    checked = t.get("risk_checked")
+    if accept and checked and head:
+        t["risk_checked"] = head   # the person's Accept of this very commit: a later pass (re-queue) merges it too
+        t.pop("risk_held", None)
+        return None
+    if accept or not checked or not head or head == checked:
+        return None
+    from .commands import moved_reviewed
+    if head in moved_reviewed(t, {checked}):
+        return None
+    # parked, an explicit wait (commands.merge_waits): its card says why; the person's Accept merges it
+    t.pop("auto_merge", None)
+    t["waits_why"] = MOVED + "."
+    return HELD
+
+
+def card_words(t):
+    """The card's why while it holds, else None."""
+    return (t.get("risk_held") or {}).get("why")

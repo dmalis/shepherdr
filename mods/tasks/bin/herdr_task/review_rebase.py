@@ -20,7 +20,7 @@ def rounds_left(s, t):
     on, rounds = settings.review_limits(s, t)
     if not on or not t.get("review_gate"):
         return None
-    used = sum(1 for r in t.get("reviews") or [] if r.get("result") in REVIEWED)
+    used = sum(1 for r in t.get("reviews") or [] if r.get("result") in REVIEWED and not r.get("final"))  # dmalis/shepherdr#5
     return used, max(rounds - used, 0)
 
 
