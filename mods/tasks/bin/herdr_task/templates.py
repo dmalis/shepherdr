@@ -353,6 +353,12 @@ def instructions(role):
         body = WORKER_MD if role == "worker" else REVIEWER_MD
     if role == "worker":
         body = body.replace(WAIT_OLD, WAIT_RULE)
+    # The socket split reaches any template still saying the words before it, as the wait-for words do: a shipped one
+    # that grew past the built-in (main's reviewer.md has its Questions line) or one the person edited, the rest kept.
+    if role == "worker" and SOCKETS_RULE not in body:
+        body = body.replace(SOCKETS_OLD, SOCKETS_RULE)
+    if role == "reviewer" and REVIEWER_SOCKETS_RULE not in body:
+        body = body.replace(REVIEWER_SOCKETS_OLD, REVIEWER_SOCKETS_RULE).replace(REVIEWER_SERVER_OLD, REVIEWER_SERVER_RULE)
     new = head + body.strip() + "\n"
     if text is None or new.strip() != text.strip():
         try:

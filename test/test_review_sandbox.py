@@ -462,6 +462,33 @@ class ReviewerWords(unittest.TestCase):
         self.assertNotIn(templates.SOCKETS_RULE, templates.WORKER_MD_BEFORE_SOCKETS)
         self.assertIn(templates.WORKER_MD_BEFORE_SOCKETS, templates.OLD_WORKERS)
 
+    def test_a_shipped_or_edited_template_gets_the_split(self):
+        """The shipped templates grow past the built-in words (main's reviewer.md has its Questions line), so a
+        machine whose herdr-task updates before its template files still gets the split from instructions(): a
+        shipped template from before it, and one the person edited, get the new words and keep the rest."""
+        from herdr_task import templates
+        shipped = {}
+        for role in ("worker", "reviewer"):
+            with open(os.path.join(ROOT, "templates", f"{role}.md")) as f:
+                text = f.read()
+            shipped[role] = text[templates.FRONT.match(text).end():]
+        before = {
+            "worker": shipped["worker"].replace(templates.SOCKETS_RULE, templates.SOCKETS_OLD),
+            "reviewer": shipped["reviewer"].replace(templates.REVIEWER_SOCKETS_RULE, templates.REVIEWER_SOCKETS_OLD).replace(
+                templates.REVIEWER_SERVER_RULE, templates.REVIEWER_SERVER_OLD),
+        }
+        self.assertIn("Questions:", before["reviewer"])  # what the built-in lacks, so no old default matches it
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        with mock.patch.object(templates, "TEMPLATES", d):
+            for role in ("worker", "reviewer"):
+                self.assertNotEqual(before[role], shipped[role])
+                for body, want in ((before[role], shipped[role]), ("My own words.\n" + before[role], "My own words.\n" + shipped[role]),
+                                   (shipped[role], shipped[role])):
+                    with open(os.path.join(d, f"{role}.md"), "w") as f:
+                        f.write(templates.TEMPLATE_HEADS[role] + body)
+                    self.assertEqual(templates.instructions(role), want.strip(), role)
+
 
 if __name__ == "__main__":
     unittest.main()
