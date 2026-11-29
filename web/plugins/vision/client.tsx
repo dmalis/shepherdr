@@ -15,7 +15,7 @@ export function VisionLine({ t }: { t: Task & { vision: NonNullable<Task['vision
   return (
     <div className="vis-task" data-card={`vision:${t.id}`}>
       <I n="doc" c="s16" />
-      <span>Vision: <b>{t.vision.path}</b> <span className="vis-when">(as it was when the task started)</span></span>
+      <span>Vision: <b translate="no">{t.vision.path}</b> <span className="vis-when">(as it was when the task started)</span></span>
       <Btn small onClick={() => openVision({ task: t.id }, `Vision: ${t.vision.path}`)} aria-label={`Read ${t.vision.path} as it was when the task started`}>Read</Btn>
     </div>
   )

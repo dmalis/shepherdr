@@ -38,7 +38,7 @@ function PathField({ place, value, off }: { place: string; value: string; off: b
   }
   return (
     <div className="vis-fld">
-      <input id={id} className="inp" name="vision-path" value={v} maxLength={VISION_PATH_MAX} placeholder={VISION_DEFAULT} disabled={off}
+      <input id={id} className="inp" name="vision-path" translate="no" value={v} maxLength={VISION_PATH_MAX} placeholder={VISION_DEFAULT} disabled={off}
         autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false} aria-label="Vision file, a path inside the project"
         aria-invalid={err ? true : undefined} aria-describedby={err ? `${id}-err` : undefined}
         onChange={(e) => { setV(e.target.value); if (err) setErr(null) }} onBlur={save}
@@ -72,7 +72,7 @@ function VisionText({ ask, title, close }: { ask: { repo: string } | { task: str
       <h2>{title}</h2>
       {meta && <p className="hint">{meta}</p>}
       {err ? <p className="vis-err" role="alert"><I n="warn" c="s16" />{err}</p>
-        : look?.text ? <pre className="vis-text" tabIndex={0} aria-label={`${title}, read only`}>{look.text}</pre>
+        : look?.text ? <pre className="vis-text" translate="no" tabIndex={0} aria-label={`${title}, read only`}>{look.text}</pre>
         : look ? <p className="hint">{visionLine(look)}</p>
         : <p className="hint" role="status">Reading…</p>}
       <div className="acts"><Btn onClick={close}>Close</Btn></div>
