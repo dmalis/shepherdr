@@ -314,7 +314,8 @@ class Kept(World):
         self.assertEqual((rows[k1]["id"], rows[k2]["id"]), (k1, k2))
         self.assertEqual(json.loads(self.say("--list", "--json")[1]), [{"key": k1, **upstream[k1]}])
         # an answer that changes nothing writes nothing
-        self.assertIn("Already filed", self.say("--key", k2)[1])  # not a report: nothing changes, nothing is written
+        # not a report: an agent's --key alone shows it (fec2b4e882), nothing changes, nothing is written
+        self.assertIn(f"{k2}  filed  Status lines vanish\nIssue: https://github.com/acme/shep/issues/9", self.say("--key", k2)[1])
         self.assertEqual(self.raw(), before)
 
     def test_the_reporters_fix_is_kept_and_filing_files_the_assistants(self):

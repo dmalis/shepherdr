@@ -555,7 +555,8 @@ def list_all(args):
                                      f"{r.get('line') or ''}" for r in rows) or "Nothing kept.")
 
 
-# Every flag that does something to a problem: --key with none of them only shows it (show_one), never sends it again.
+# Every flag that does something to a problem: an agent's --key with none of them only shows it (show_one), never
+# sends it again.
 ACTIONS = ("file", "no", "list", "later", "shape", "check", "follow", "undo", "approve", "reconcile", "track", "works",
            "broken", "installed", "rev")
 
@@ -584,8 +585,8 @@ def show_one(args, key):
 
 
 def cmd_feedback(args):
-    if getattr(args, "show", None) or (args.key and not any(getattr(args, a, None) for a in ACTIONS)):
-        return show_one(args, getattr(args, "show", None) or args.key)
+    if getattr(args, "show", None):
+        return show_one(args, args.show)
     own_core_check()
     from .launch import caller_space, is_coordinator
     from .output import say
@@ -608,6 +609,9 @@ def cmd_feedback(args):
     addr, k = me()
     labels = k.get("labels") or {}
     assistant = bool(k) and is_coordinator(k)
+    if args.key and not assistant and not any(getattr(args, a, None) for a in ACTIONS):
+        # an agent's --key alone shows the problem, never sends it again (fec2b4e882); an Assistant's asks whether to offer it
+        return show_one(args, args.key)
     from .feedback_check import shape_or_check
     shaped = shape_or_check(args, assistant)  # --shape, --check, the person's --follow (#94, slice 3)
     if shaped is not None:

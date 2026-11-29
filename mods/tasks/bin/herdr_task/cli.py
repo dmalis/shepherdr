@@ -472,7 +472,7 @@ def main():
     g.add_argument("--no", action="store_true", help="Assistant: the person said no; never offered again")
     g.add_argument("--list", action="store_true", help="what waits to be offered in this space")
     g.add_argument("--show", metavar="KEY", help="one problem in full, read only: its line, fix and each report's details "
-                                                 "(--key with no other flag shows it too, never sends it again)")
+                                                 "(an agent's --key with no other flag shows it too, never sends it again)")
     g.add_argument("--later", choices=["tomorrow", "week", "again"], help="the person's Not now, from the Feedback page (never an agent)")
     c.add_argument("--expect", choices=["later", "declined", "following"], help="with --undo: only if that is still the decision (the page's Undo, never an agent)")
     g.add_argument("--shape", action="store_true", help="Assistant, when free: keep --fix and --search on the problem (--key), then check GitHub")
