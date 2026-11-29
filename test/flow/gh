@@ -134,6 +134,10 @@ def main(a):
             sys.stderr.write(f"no pull request #{n}\n")
             return 1
         pr["sha"] = head_sha(pr["head"]) or pr["sha"]
+        if a[1] == "view" and os.path.exists(os.path.join(D, "limited")):
+            # A4 (dmalis/shepherdr#298, final check): GitHub's request limit on reading the pull request
+            sys.stderr.write("HTTP 429: API rate limit exceeded\n")
+            return 1
         if a[1] == "view":
             return show(view(pr), a)
         if a[1] in ("edit", "comment", "ready"):
@@ -152,6 +156,11 @@ def main(a):
             if want and want != pr["sha"]:
                 sys.stderr.write("Head branch was modified\n")
                 return 1
+            if os.path.exists(os.path.join(D, "queue")):
+                # A4: the base has a merge queue: the merge only queues it (the flow check's queue file)
+                pr["queued"] = True
+                save(d)
+                return print(f"Pull request #{n} will be added to the merge queue")
             subprocess.run(["git", "--git-dir", os.environ["FLOW_GH_REMOTE"], "update-ref", f"refs/heads/{pr['base']}", pr["sha"]], check=True)
             pr["state"], pr["merged"] = "MERGED", pr["sha"]
             save(d)
@@ -159,6 +168,16 @@ def main(a):
     if a[:1] == ["api"]:
         path = next((x for x in a[1:] if not x.startswith("-") and (x.startswith("repos/") or x == "graphql")), "")
         rows, required = checks()
+        if path == "graphql" and any("isInMergeQueue" in x for x in a):
+            # A4: the pull request in the merge queue, or dropped from it for a timeout (queue-dropped)
+            n = int(next(x for x in a if x.startswith("n="))[2:])
+            pr = next((p for p in d["prs"] if p["number"] == n), {})
+            dropped = os.path.exists(os.path.join(D, "queue-dropped"))
+            return show({"data": {"repository": {"pullRequest": {
+                "id": f"PR_{n}", "state": pr.get("state"), "mergeable": "MERGEABLE",
+                "isInMergeQueue": bool(pr.get("queued")) and not dropped and pr.get("state") == "OPEN",
+                "autoMergeRequest": None,
+                "timelineItems": {"nodes": [{"reason": "MERGE_GROUP_TIMED_OUT"}] if dropped else []}}}}}, a)
         if path == "graphql":
             if required is None or not any("isRequired" in x for x in a):
                 return show({"data": {"repository": None}}, a)

@@ -324,6 +324,25 @@ class Flow(harness.Throwaway):
     def task(self):
         return next((t for t in self.tasks() if t.get("title") == TITLE), {})
 
+    def later(self, change):
+        """A4: time moved on for the task in its list (locked, as the scheduler holds it): its pull request is looked at
+        again on the next tick, and change(task) moves its own clocks."""
+        held = self.hold_list()
+        try:
+            [name] = [n for n in os.listdir(self.store) if n.endswith(".json") and not n.startswith(".")]
+            path = os.path.join(self.store, name)
+            with open(path) as f:
+                d = json.load(f)
+            for t in d.get("tasks", []):
+                if t.get("title") == TITLE:
+                    (t.get("pr") or {})["checked"] = 0
+                    change(t)
+            with open(path + ".tmp", "w") as f:
+                json.dump(d, f)
+            os.replace(path + ".tmp", path)
+        finally:
+            held.close()
+
     def hold_list(self):
         """The task's list locked from here, as the scheduler or a slow command holds it (store.py lock_path)."""
         [name] = [n for n in os.listdir(self.store) if n.endswith(".json") and not n.startswith(".")]
@@ -412,14 +431,43 @@ class Flow(harness.Throwaway):
                 # A4 (feedback a76d11cd87): refused for naming no issue, the worker names it as the refusal said
                 r = self.ht("ready", "1", "--summary", "The login page says fixed", "--issue", "7", cwd=worktree(),
                             terminal=self.worker())
-            elif step in ("edit-down", "edit-up"):
-                # A4 (#298): GitHub refuses description edits (test/flow/gh's edit-fails), then takes them again
-                flag = os.path.join(self.hcdir, "edit-fails")
-                if step == "edit-down":
+            elif step in ("edit-down", "edit-up", "limit-down", "limit-up"):
+                # A4 (#298): GitHub refuses description edits (test/flow/gh's edit-fails), or reads past its request
+                # limit (limited), then takes them again; the limit's reset is Herdr's own wait, gone (ghbudget)
+                flag = os.path.join(self.hcdir, "edit-fails" if step.startswith("edit") else "limited")
+                if step.endswith("-down"):
                     open(flag, "w").close()
                 elif os.path.exists(flag):
                     os.remove(flag)
+                    if step == "limit-up" and os.path.exists(os.path.join(self.store, ".github-budget.json")):
+                        os.remove(os.path.join(self.store, ".github-budget.json"))
                 r = {"code": 0, "out": "", "err": ""}
+            elif step in ("queue-on", "queue-drop"):
+                # A4: the base's merge queue (test/flow/gh's queue file); then the queue drops it for a timeout, after
+                # tick.QUEUE_GRACE (moved on in the task's list), merges going straight through from then on
+                if step == "queue-on":
+                    open(os.path.join(self.hcdir, "queue"), "w").close()
+                else:
+                    open(os.path.join(self.hcdir, "queue-dropped"), "w").close()
+                    os.remove(os.path.join(self.hcdir, "queue"))
+                    self.later(lambda t: t.update(merge_queued=t["merge_queued"] - 5 * 60000))
+                r = {"code": 0, "out": "", "err": ""}
+            elif step == "look-task":
+                # A4: what the last tick did: the task's merge fields, and which merge calls GitHub got so far
+                with open(os.path.join(self.hcdir, "gh-calls.jsonl")) as f:
+                    calls = [json.loads(line) for line in f if line.strip()]
+                t = self.task()
+                r = {"code": 0, "err": "", "out": json.dumps({
+                    "auto_merge": t.get("auto_merge"), "merge_queued": bool(t.get("merge_queued")), "attention": t.get("attention"),
+                    "queue_reads": sum(1 for c in calls if any("isInMergeQueue" in x for x in c)),
+                    "merges": sum(1 for c in calls if c[:2] == ["pr", "merge"])})}
+            elif step == "tick-again":
+                self.later(lambda t: None)  # the scheduler's next look at its pull request
+                r = self.ht("tick")
+            elif step == "ready-body-link":
+                # A4 final check: the agent's own description links the issue (the task names none), its edit refused
+                r = self.ht("ready", "1", "--summary", "The login page says fixed", "--pr-body",
+                            "Part of #7\n\nThe login page says fixed.", cwd=worktree(), terminal=self.worker())
             elif step == "rm":
                 # A4 (#326): the person deletes the task; its branch holds a commit that is nowhere else
                 tree = worktree()
@@ -1066,11 +1114,20 @@ CASES.update({
     # its pull request opened naming none; ready --issue 7 can't edit its description (GitHub down): Accept waits, and
     # once GitHub takes edits again the tick adds the link and merges (review finding: it merged unlinked)
     "issue-edit-fails": (REVIEWED + ("ready", "edit-down", "ready-issue", "accept", "edit-up", "checks"), None),
+    # final check: GitHub's request limit on ready's first read of its open pull request, then the reset: never merged
+    # before its link is on it; and an agent's own --pr-body naming #7 whose edit GitHub refused
+    "issue-limited": (REVIEWED + ("ready", "limit-down", "ready-issue", "limit-up", "checks"), {"merge": "checks"}),
+    "issue-body-fails": (REVIEWED + ("ready", "edit-down", "ready-body-link", "accept", "edit-up", "checks"), None),
+    # the merge queue: queued at ready; ready --issue 7 under a request limit leaves its link unconfirmed; the queue drops it
+    # (a timeout), GitHub refuses the edit, and the tick's requeue waits for the link; once GitHub takes the edit, it merges
+    "issue-queue": (REVIEWED + ("queue-on", "ready", "limit-down", "ready-issue", "limit-up", "edit-down", "queue-drop", "checks", "look-task",
+                                "edit-up", "tick-again"), {"merge": "auto"}),
     "old-delete": (REVIEWED + ("rm",), None),
     "delete": (REVIEWED + ("rm",), None),
 })
 ISSUE_LINK = ("issue-auto", "issue-tick", "issue-accept", "issue-required", "old-delete", "delete")
 ISSUE_LINK = ("issue-auto", "issue-tick", "issue-accept", "issue-required", "issue-edit-fails", "old-delete", "delete")
+ISSUE_LINK = ("issue-auto", "issue-tick", "issue-accept", "issue-required", "issue-edit-fails", "issue-limited", "issue-body-fails", "issue-queue", "old-delete", "delete")
 MERGE_GUARD = ("old-red-auto","red-auto", "old-red-tick", "red-tick", "old-red-accept", "red-accept", "running-auto", "old-edit", "edit")
 
 
@@ -1625,6 +1682,53 @@ class FlowCheck(unittest.TestCase):
             [(x["step"], x["out"], x["err"], (next((t for t in x["tasks"] if t.get("name") == TITLE), {}).get("sub")))
              for x in self.runs["issue-edit-fails"]][-6:], indent=1))
         self.assertEqual((e["merged"], self.state("issue-edit-fails", "checks")), (True, "done"))
+
+    def steps_of(self, run):
+        return json.dumps([(x["step"], x["code"], x["out"], x["err"], [p["body"] for p in x["github"]], x["merged"])
+                           for x in self.runs[run]][-6:], indent=1)
+
+    @unittest.skipIf(REAL_CORE, "the A4 cases run on the fakes only")
+    def test_a_request_limit_on_its_first_read_never_merges_it_unlinked(self):
+        """Final check (A4): GitHub's request limit on ready's first read of its open pull request kept the link from
+        being added or checked, ready went on as Ready, and once the limit reset it merged without Part of #7. Now the
+        link counts as missing until GitHub shows it: after the reset the tick adds the link, then merges."""
+        e = self.ran("issue-limited", "ready-issue")
+        self.assertFalse(e["merged"], self.steps_of("issue-limited"))
+        self.assertTrue(e["github"], self.steps_of("issue-limited"))
+        self.assertNotIn("Part of", e["github"][0]["body"])
+        e = self.ran("issue-limited", "checks")
+        self.assertIn("Part of #7\n", e["github"][0]["body"], self.steps_of("issue-limited"))
+        self.assertEqual((e["merged"], self.state("issue-limited", "checks")), (True, "done"))
+
+    @unittest.skipIf(REAL_CORE, "the A4 cases run on the fakes only")
+    def test_an_agent_s_own_link_must_reach_github_before_it_merges(self):
+        """Final check (A4): the agent's --pr-body said Part of #7 for a task that names none, GitHub refused the edit,
+        and Accept merged it unlinked. Now its link is the task's too: Accept waits, and the tick merges once GitHub
+        shows it."""
+        e = self.ran("issue-body-fails", "accept")
+        self.assertIn("accepted: it merges once its issue link is on its pull request", e["out"], self.steps_of("issue-body-fails"))
+        self.assertFalse(e["merged"])
+        e = self.ran("issue-body-fails", "checks")
+        self.assertIn("Part of #7\n", e["github"][0]["body"], self.steps_of("issue-body-fails"))
+        self.assertEqual((e["merged"], self.state("issue-body-fails", "checks")), (True, "done"))
+
+    @unittest.skipIf(REAL_CORE, "the A4 cases run on the fakes only")
+    def test_the_queue_s_requeue_waits_for_the_link_too(self):
+        """A4: queued at ready, then ready --issue 7 under a request limit couldn't confirm its link; GitHub's merge queue
+        dropped it (a timeout) while GitHub refused description edits, and the tick's requeue (tick.queue_pass, through
+        the one merge guard) must not put it back unlinked: it waits, and merges once GitHub shows the link."""
+        e = self.ran("issue-queue", "checks")
+        self.assertFalse(e["merged"], self.steps_of("issue-queue"))
+        self.assertNotIn("Part of", e["github"][0]["body"])
+        # the tick read the queue (dropped: a timeout), tried to queue it again through the guard, which held it: one
+        # merge call so far (ready's, which queued it), still set to merge by itself, nothing for the person to do
+        seen = json.loads(self.ran("issue-queue", "look-task")["out"])
+        self.assertEqual(seen["merges"], 1, seen)
+        self.assertGreater(seen["queue_reads"], 0, seen)
+        self.assertEqual((seen["auto_merge"], seen["merge_queued"], seen["attention"]), ("auto", False, None), seen)
+        e = self.ran("issue-queue", "tick-again")
+        self.assertIn("Part of #7\n", e["github"][0]["body"], self.steps_of("issue-queue"))
+        self.assertEqual((e["merged"], self.state("issue-queue", "tick-again")), (True, "done"))
 
     @unittest.skipIf(REAL_CORE, "the A4 cases run on the fakes only")
     def test_delete_keeps_a_branch_whose_work_is_nowhere_else(self):
