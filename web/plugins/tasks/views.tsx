@@ -10,7 +10,7 @@ import { moreActions } from '@shared/needs-open.ts'
 import { nowGroups } from '@shared/view.ts'
 import { taskAlerts } from '@shared/needs-you.ts'
 import { needsAsks } from '@client/needs-count.tsx'
-import { setUI, useUI } from '@client/kernel.ts'
+import { setUI, useLastKnown, useUI } from '@client/kernel.ts'
 import { openMenu } from '@client/overlay.tsx'
 import { cx, I } from '@client/ui.tsx'
 import './views.css'
@@ -65,6 +65,7 @@ export function Views({ snap }: { snap: Snapshot }) {
   const more = view && view !== 'needs' ? view : undefined
   const counts = viewCounts(snap, f, at)
   const needs = needsRows(snap, f, at)
+  const past = useLastKnown()
   return (
     <div className="vwrap">
       <div className="vrow" role="group" aria-label="Views">
@@ -75,7 +76,8 @@ export function Views({ snap }: { snap: Snapshot }) {
           <span className="vl">
             Needs<span className="vy"> you</span>
           </span>
-          {needs > 0 && <span className="cnt needs">{needs}</span>}
+          {/* fork #596: last known while Shepherdr can't be reached: quiet, never red */}
+          {needs > 0 && <span className={past ? 'cnt' : 'cnt needs'}>{needs}</span>}
         </button>
         <button
           type="button"

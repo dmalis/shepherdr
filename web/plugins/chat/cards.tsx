@@ -16,6 +16,7 @@ import { SignInCard } from './sign-in.tsx'
 import { TrustTip } from './trust-tip.tsx'
 import { Markdown } from './markdown.tsx'
 import { PromptBody } from './prompt-body.tsx'
+import { PastQuestion } from './last-known.tsx'
 
 /** a quiet line where a card was, once it is settled */
 export function DoneRow({ icon = 'check', children }: { icon?: 'check' | 'warn'; children: React.ReactNode }) {
@@ -74,8 +75,9 @@ function TerminalCard({ q, chat }: { q: Question; chat: string }) {
   )
 }
 
-/** A question, a permission or a plan from an agent. `place`: the space its task is in (for "On vm, in garden-app"). */
-export function QuestionCard({ q, chat, place }: { q: Question; chat: string; place?: string }) {
+/** A question, a permission or a plan from an agent. `place`: the space its task is in (for "On vm, in garden-app").
+ *  `past`: its chat is last known (fork #596): an open one shows as history, to read, with no buttons. */
+export function QuestionCard({ q, chat, place, past = false }: { q: Question; chat: string; place?: string; past?: boolean }) {
   const snap = useSnap()
   // its buttons answer at once and wait together (pending.ts), until the answer shows on the card
   const acts = useCardActs(`q:${q.id}`, `${q.sent ?? ''}|${q.closed ?? ''}`)
@@ -86,6 +88,7 @@ export function QuestionCard({ q, chat, place }: { q: Question; chat: string; pl
   // "Other…" opened: a box on the card for your own answer
   const [other, setOther] = useState<string | null>(null)
   const down = downLine(snap, place)
+  if (past && q.sent === undefined && !q.closed) return <PastQuestion q={q} />
   if (q.login) return down || <SignInCard key={q.id} question={q} login={q.login} />
   if (q.sent !== undefined && q.command !== undefined) return <DoneRow>{q.sent === 0 ? 'You allowed this' : 'You declined this'}</DoneRow>
   // an answered question: the answer shows as your message (the agent's reply follows it in the chat)

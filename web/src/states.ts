@@ -23,14 +23,24 @@ export function staleWords(at: number, why?: string, now = Date.now()): string {
   return `${said ? `${said}. ` : ''}Last updated ${timeWords(at, now)}.`
 }
 
-/** the line at the top while the link to Shepherdr is gone: what you see is as it was when the link went */
+/** the line at the top while the link to Shepherdr is gone, since its first failure (fork #596): what shows is last
+ *  known until it is back. It tries again by itself, so it has no button. */
 export function offlineWords(since: number | null, restarting = false, now = Date.now()): string {
-  if (restarting) return 'Shepherdr is updating · back in a moment'
-  return since ? `Can't reach Shepherdr · last updated ${timeWords(since, now)}` : "Can't reach Shepherdr"
+  const words = since ? `Can't reach Shepherdr since ${timeWords(since, now)}` : "Can't reach Shepherdr"
+  return restarting ? `${words} · it's updating` : words
 }
 
+/** fork #596: a status shown from before the link went, not live (a task's, an agent's, a check's, a question's) */
+export const LAST_KNOWN = 'Last known'
+/** the same, as a screen reader hears a status mark's name: "Last known: Working" */
+export const lastKnownSaid = (label: string) => `${LAST_KNOWN}: ${withoutLeft(label)}`
+/** an estimate of the time left (view.ts leftWords, core/checks-wait.js leftOf) */
+const LEFT = /^(about \d+ min|almost done|under a minute left|\d+ (min|h) left)$/
+/** a status's words with no time left in them: last known, an estimate would count on from what may be old */
+export const withoutLeft = (words: string) => words.split(' · ').filter((p) => !LEFT.test(p)).join(' · ')
+
 /** said to a screen reader as the link goes and comes back (live.ts) */
-export const LINK_LOST = "Can't reach Shepherdr. What you see stays, and it tries again by itself."
+export const LINK_LOST = "Can't reach Shepherdr. What shows is last known, and it tries again by itself."
 export const LINK_BACK = 'Shepherdr is back.'
 export const LINK_UPDATING = 'Shepherdr is updating. It is back in a moment.'
 

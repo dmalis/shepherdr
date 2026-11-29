@@ -6,7 +6,8 @@ import { copyText } from '@client/copy.ts'
 import { dictatedInto, TEXT_IN_CALL, useDictating } from '@client/dictate.tsx'
 import { attr } from '@client/attr.ts'
 import { boxPart, focusBox, focusChat } from '@client/commands.ts'
-import { act, attempt, definePlugin, getDraft, getState, has, notice, openTask, registry, retryNow, setDraft, setUI, tryAct, useChat, useDraft, useSnap, useStore, useUI, type MenuRow, type Thread } from '@client/kernel.ts'
+import { act, attempt, definePlugin, getDraft, getState, has, notice, openTask, registry, retryNow, setDraft, setUI, tryAct, useChat, useChatLastKnown, useDraft, useSnap, useStore, useUI, type MenuRow, type Thread } from '@client/kernel.ts'
+import { StillWork } from './last-known.tsx'
 import { endComposition, isEcho, type Sent } from './echo.ts'
 import { outCid, partsOf, placeOutgoing, placesOf, keyOf, readNow, showsAs, type Outgoing } from '@client/outbox.ts'
 import { confirm, openMenu } from '@client/overlay.tsx'
@@ -648,6 +649,8 @@ function Messages({ thread }: { thread: Thread }) {
   const snap = useSnap()
   const outbox = useStore((s) => s.outbox)
   const offline = useUI((u) => !!u.offline)
+  // fork #596: shown from before the link went: its questions are history until the link gives this chat again
+  const past = useChatLastKnown(thread.chat)
   const rows = useMemo(() => shownOf(chat, thread.chat, outbox), [chat, thread.chat, outbox])
   const end = useRef<HTMLDivElement>(null)
   const stuck = useRef(true)
@@ -930,8 +933,8 @@ function Messages({ thread }: { thread: Thread }) {
       if (from && from !== lastRef) out.push(<TaskRef key={`r:${k}`} id={from} title={m.question.by!.title ?? m.question.by!.ref} t={taskOf(snap, from)} />)
       if (from) lastRef = from
       const place = (from && taskOf(snap, from)?.place) || thread.place
-      if (m.question.title && !m.question.login && !m.question.trust && !m.question.command && !m.question.plan && !m.question.parts?.length && m.question.sent === undefined && !m.question.closed) out.push(<div key={`q:${k}`} className={cx('b', gap && 'gap')}>{m.question.title}</div>)
-      out.push(<QuestionCard key={k} q={m.question} chat={m.question.by?.chat ?? thread.chat} place={place} />)
+      if (!past && m.question.title && !m.question.login && !m.question.trust && !m.question.command && !m.question.plan && !m.question.parts?.length && m.question.sent === undefined && !m.question.closed) out.push(<div key={`q:${k}`} className={cx('b', gap && 'gap')}>{m.question.title}</div>)
+      out.push(<QuestionCard key={k} q={m.question} chat={m.question.by?.chat ?? thread.chat} place={place} past={past} />)
     } else if (m.secret) out.push(<SecretCard key={k} ask={m.secret} chat={thread.chat} />)
     else if (m.news) {
       // Herdr's news of a task, never a message (SHEP-365): one quiet row under the task's line, or nothing for what
@@ -1053,10 +1056,12 @@ function Held({ thread }: { thread: Thread }) {
  *  goes back to the newest (#1504) */
 function ToEnd({ thread }: { thread: Thread }) {
   const off = useOffEnd(thread.chat)
+  // fork #596: a question shown from before the link went is history, so nothing says one waits below
+  const past = useChatLastKnown(thread.chat)
   if (!off) return null
   const n = off.count
   // questions wait below: the pill says so and goes to the first of them
-  if (off.asks)
+  if (off.asks && !past)
     return (
       <button type="button" className="toend asks" onClick={() => {
         if (!toAsk(thread.chat)) toEnd(thread.chat)
@@ -1102,7 +1107,10 @@ export function WorkingSign({ chat, thread }: { chat: Chat | undefined; thread?:
   const sign = signOf(chat, report && !report.paused ? report.msg : undefined)
   // SHEP-421: the line stays while the sign shows, the last step held until the next fades in over it
   const step = chat ? heldStep(chat.key, sign, chat) : ''
+  // fork #596: shown from before the link went: one still line, no dots, no Stop
+  const past = useChatLastKnown(chat?.key)
   if (!sign) return null
+  if (past && chat) return <StillWork step={step} />
   const n = chat?.messages.length ?? 0
   const el = (
     <div key={n} className="wsign" role="status" aria-label={step}>
@@ -1376,7 +1384,9 @@ function Box({ thread, placeholder }: { thread: Thread; placeholder: string }) {
   // fork #149: a file whose bytes didn't come back after a reload is named, never sent as if it were there
   const lost = files?.filter((f) => f.lost) ?? []
   const addAgain = () => ref.current?.closest('.cbox')?.querySelector<HTMLInputElement>('input[type="file"]:not([data-pick])')?.click()
-  const after = boxLine(chat, filled)
+  // fork #596: no hint that a question waits while the chat is last known; sending works as ever (the outbox)
+  const past = useChatLastKnown(key)
+  const after = past ? null : boxLine(chat, filled)
   const BoxEnd = has('voice') ? registry.views.boxEnd : undefined
   const stop = busy && !filled
   /** a paste's chip opened to edit: its text goes back into the box where it was pasted, a blank line around it as it
@@ -1401,7 +1411,7 @@ function Box({ thread, placeholder }: { thread: Thread; placeholder: string }) {
   const drag = useFileDrag(cbox)
   return (
     <>
-    <Jobs chat={chat} />
+    <Jobs chat={chat} past={past} />
     <Held thread={thread} />
     {sug && <ReplyingTo chat={chat} id={sug.id} />}
     {sug && <Replies texts={sug.texts} onSend={sendSug} onEdit={editSug} />}

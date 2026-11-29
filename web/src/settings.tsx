@@ -10,7 +10,7 @@ import type { Config, LevelConfig, RepoConfig, Snapshot } from '@shared/types.ts
 import { everything, isEverything, machineLabel, machineWarn, placeOf, spaceLabel, unreachable } from '@shared/view.ts'
 import { copyText } from './copy.ts'
 import type { IconName } from './icons.ts'
-import { notice, openSettings, registry, setUI, tryAct, useStore, useUI } from './kernel.ts'
+import { notice, openSettings, registry, setUI, tryAct, useLastKnown, useStore, useUI } from './kernel.ts'
 import { confirm, openDialog, openForm } from './overlay.tsx'
 import { openPicker, pickFor, useCatalog, type Role } from './picker.tsx'
 import { Appearance } from './appearance.tsx'
@@ -313,6 +313,8 @@ function limitsDialog(id: string) {
 
 function Machines({ snap }: { snap: Snapshot }) {
   const ph = useUI((u) => u.phone)
+  // fork #596: Shepherdr can't be reached: each card's health and work is last known
+  const past = useLastKnown()
   // dmalis/shepherdr#107: every machine that needs the person, with all it needs (a restart, an older version too)
   const serving = servingOf(snap.machines)
   const warns = snap.machines.filter((m) => machineWarn(m) || attention(m, serving).length)
@@ -333,7 +335,7 @@ function Machines({ snap }: { snap: Snapshot }) {
           <MachineCard key={m.id} m={m} serving={serving} role={m.machine === snap.host ? 'Serves this app' : 'Linked'} agents={agentsOn(snap, m)}
             working={snap.tasks.filter((t) => (t.on || snap.host) === m.machine && t.status === 'work').length}
             limits={lims.map((l) => ({ name: l.name, value: l.row.value, off: l.off }))} foldable={!!ph} linkWhy={off ? m.linkWhy : undefined}
-            read={m.stats ? healthReadWords(m.stats) : undefined}
+            read={m.stats ? healthReadWords(m.stats) : undefined} past={past}
             actions={(desk || lims.length > 0) && (
               <>
                 {lims.length > 0 && <Btn small onClick={() => limitsDialog(m.id)}>Start limits</Btn>}

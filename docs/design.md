@@ -326,10 +326,17 @@ Use these before making anything new; each has its states in `ds.css`.
   yet", "This folder is empty" with Upload files), `Loading` while it loads (shown only after a moment, by a fade),
   `Failed` for a load that failed (what couldn't be shown, why, Try again). Their words are in `web/src/states.ts`
   and are the same everywhere: "Loading…", "Try again", "Can't reach Shepherdr.". A refresh that fails over what was
-  shown keeps it, with a `Stale` line over it ("… Last updated 14:02." and Try again): saved from before. Offline, the
-  last thing known stays, and the line at the top says since when ("Can't reach Shepherdr · last updated 14:02") with
-  Try again; a pane that failed for it asks again once the link is back. A first load never shows a blank page:
-  Loading…, then "Can't reach Shepherdr" with Try again. An error says what happened and what to do.
+  shown keeps it, with a `Stale` line over it ("… Last updated 14:02." and Try again): saved from before. Offline
+  (dmalis/shepherdr#596), from the first failure the link sees (a close, an open or a heartbeat that times out), one
+  plain line at the top says since when ("Can't reach Shepherdr since 14:02"), with no button: it tries again by
+  itself, and the line stays through every try and wake until a link gives its own whole snapshot, when the line goes
+  and the new data shows in the same redraw. Meanwhile every status shown reads **Last known**, in words and to a
+  screen reader ("Last known: Working"): its mark at half opacity and still (no turning ring, no dots, no countdown,
+  no time left, a reported share kept as it was), a Needs you count quiet instead of red, an open question as history
+  to read, with no buttons. Reports, chats and their words stay readable, and the box still sends (the outbox). A
+  screen reader hears the loss once and, after it, "Shepherdr is back." once. A pane that failed for it asks again
+  once the link is back. A first load never shows a blank page: Loading…, under the same line once the link fails.
+  An error says what happened and what to do.
 - **Toasts:** one line, gone on their own, never the only record of something that needs the person. An Undo toast
   stays at least 5 seconds.
 - **Names for screen readers:** a row's name is its title; what else it shows (why, where, when) is its description

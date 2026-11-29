@@ -1,0 +1,40 @@
+{
+  "issue": 596,
+  "umbrella": 595,
+  "name": "a page that can't reach Shepherdr says so, and what it shows reads as last known",
+  "files": [
+    "web/src/kernel.ts",
+    "web/src/link.ts",
+    "web/src/live.ts",
+    "web/src/ui.tsx",
+    "web/src/states.ts",
+    "web/src/offline-line.tsx",
+    "web/src/last-known.css",
+    "web/src/main.tsx",
+    "web/src/App.tsx",
+    "web/src/boot.ts",
+    "web/src/needs-count.tsx",
+    "web/src/machine-card.tsx",
+    "web/src/settings.tsx",
+    "web/plugins/chat/last-known.tsx",
+    "web/plugins/chat/cards.tsx",
+    "web/plugins/chat/client.tsx",
+    "web/plugins/chat/jobs.tsx",
+    "web/plugins/tasks/icon.tsx",
+    "web/plugins/tasks/client.tsx",
+    "web/plugins/tasks/views.tsx",
+    "web/plugins/tasks/checks-card.tsx",
+    "web/plugins/schedules/client.tsx",
+    "web/plugins/schedules/history.tsx",
+    "web/demo/live-check.ts",
+    "docs/design.md"
+  ],
+  "tests": [
+    "web/src/last-known.test.ts",
+    "web/src/last-known-ui.test.tsx",
+    "web/src/live.test.tsx",
+    "web/src/needs-count.test.tsx",
+    "web/plugins/chat/asking-box.test.tsx",
+    "web/plugins/chat/working.test.tsx"
+  ]
+}

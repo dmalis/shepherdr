@@ -6,7 +6,8 @@ import type { Snapshot } from '@shared/types.ts'
 import { clean, type TaskFilter } from '@shared/task-filter.ts'
 import { itemLink, needsChats, needsFilter, needsWords, oneTarget, type NeedItem } from '@shared/needs-open.ts'
 import { spaceLabel } from '@shared/view.ts'
-import { getState, go, openLink, setUI } from './kernel.ts'
+import { getState, go, openLink, setUI, useLastKnown } from './kernel.ts'
+import { lastKnownSaid } from './states.ts'
 import { Row } from './ui.tsx'
 
 /** open what needs you among these items: the one card, or the Needs you list of these spaces */
@@ -44,12 +45,15 @@ export const AskRow = ({ snap, i }: { snap: Snapshot; i: NeedItem }) => (
   <Row icon="chat" label={i.title || `${spaceLabel(snap, i.place)} asks you`} sub={i.sub ?? (i.title ? `${spaceLabel(snap, i.place)}, in its chat` : 'In its chat')} onClick={() => openItem(i)} />
 )
 
-/** the red count: its own button, beside the row it counts for. Nothing when nothing needs you. */
+/** the red count: its own button, beside the row it counts for. Nothing when nothing needs you. fork #596: while
+ *  Shepherdr can't be reached it is last known, quiet and said so. */
 export function NeedsCount({ n, onOpen, of }: { n: number; onOpen: () => void; of?: string }) {
+  const past = useLastKnown()
   if (n <= 0) return null
+  const words = past ? lastKnownSaid(needsWords(n)) : needsWords(n)
   return (
-    <button type="button" className="ncnt" aria-label={of ? `${of}: ${needsWords(n)}` : needsWords(n)} onClick={onOpen}>
-      <span className="cnt needs">{n}</span>
+    <button type="button" className="ncnt" aria-label={of ? `${of}: ${words}` : words} onClick={onOpen}>
+      <span className={past ? 'cnt' : 'cnt needs'}>{n}</span>
     </button>
   )
 }

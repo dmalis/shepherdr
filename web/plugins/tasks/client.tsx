@@ -5,13 +5,13 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { PaneFrame, placeholderOf, showList } from '@client/App.tsx'
 import { newSpaceDialog, renameDialog } from '@client/list.tsx'
-import { definePlugin, getState, go, has, type Command, maximize, sideHidden, minimize, notice, openTask, registry, setUI, togglePane, tryAct, act, attempt, useSnap, useStore, useUI, type MenuRow, type Thread } from '@client/kernel.ts'
+import { definePlugin, getState, go, has, type Command, maximize, sideHidden, minimize, notice, openTask, registry, setUI, togglePane, tryAct, act, attempt, useLastKnown, useSnap, useStore, useUI, type MenuRow, type Thread } from '@client/kernel.ts'
 import { confirm, openDialog, openForm, openMenu } from '@client/overlay.tsx'
 import { AgentField, pickFor, PickSummary, reportedPick, useCatalog, type Pick } from '@client/picker.tsx'
 import { edge } from '@client/resize.ts'
 import { ActBtn, ActError, Btn, Cnt, cx, Empty, Hd, useSayOnChange, I, IB, MenuGroup, Row, useCardActs } from '@client/ui.tsx'
 import { waiting } from '@client/pending.ts'
-import { filterCountWords } from '@client/states.ts'
+import { filterCountWords, LAST_KNOWN, lastKnownSaid, withoutLeft } from '@client/states.ts'
 import { copyText } from '@client/copy.ts'
 import { alertWhat, taskAlerts, type Alert } from '@shared/needs-you.ts'
 import { askInChat, focusBox, focusChat, focusTask } from '@client/commands.ts'
@@ -521,7 +521,9 @@ function TaskHead({ task: t, where, scrolled }: { task: Task; where: 'chat' | 'p
   const big = where === 'chat'
   // #1473: how it is doing, live, as its row in the list: its ring and its words (maximized, then its space)
   const live = (snap && snap.tasks.find((x) => x.id === t.id)) || t
-  const line = headLine(live)
+  // fork #596: Shepherdr can't be reached: its status as last known, with no time left
+  const past = useLastKnown()
+  const line = past ? `${LAST_KNOWN} · ${withoutLeft(taskLine(live) || statusWord(live).word)}` : headLine(live)
   return (
     <Hd
       back={big ? undefined : { label: 'Back to tasks', run: () => setUI({ task: null }) }}
@@ -557,12 +559,15 @@ function TaskHead({ task: t, where, scrolled }: { task: Task; where: 'chat' | 'p
  *  where it works is over its title in the header, dmalis/shepherdr#100) */
 function TaskTop({ task: t }: { task: Task }) {
   const snap = useSnap()
+  // fork #596: Shepherdr can't be reached: the status is said as last known, in no status colour, with no time left
+  const past = useLastKnown()
   if (!snap) return null
   const w = statusWord(t)
-  const left = leftWords(etaOf(t))
-  const strong = w.tone === 'ask' || w.tone === 'ready' || w.tone === 'warn'
+  const left = past ? '' : leftWords(etaOf(t))
+  const strong = !past && (w.tone === 'ask' || w.tone === 'ready' || w.tone === 'warn')
   return (
     <div className="status">
+      {past && <span>{LAST_KNOWN} ·</span>}
       {/* UI 11: red only for what waits on you, a failed check amber (docs/design.md, Colour) */}
       {strong ? <b className={w.tone === 'ask' ? 'c-red' : w.tone === 'warn' ? 'c-working' : `c-${w.tone}`}>{w.word}</b> : w.word}
       {/* fork Needs you 5/6: a wait its space's Shepherdr handles says what it is about, quietly */}
@@ -632,8 +637,10 @@ export function TaskRow({ snap, t, tag, alert }: { snap: Snapshot; t: Task; tag:
   const cur = useUI((u) => u.task === t.id)
   const down = placeDown(snap, t.place)
   const s = tstate(t)
+  // fork #596: Shepherdr can't be reached: its line starts "Last known ·" (its mark dims, StatusIcon)
+  const past = useLastKnown() && !down
   // fork Needs you 5/6: one with an open action keeps its last known row, saying it can't be checked now
-  const sub = down && t.action ? `${cantCheck(down.name)} · ${taskLine(t)}` : down ? `Can't reach ${down.name} · last seen ${{ ask: 'asking', working: 'working', ready: 'ready', next: 'waiting', done: 'done', archived: 'done' }[s]}` : taskLine(t)
+  const sub = down && t.action ? `${cantCheck(down.name)} · ${taskLine(t)}` : down ? `Can't reach ${down.name} · last seen ${{ ask: 'asking', working: 'working', ready: 'ready', next: 'waiting', done: 'done', archived: 'done' }[s]}` : past ? `${LAST_KNOWN} · ${withoutLeft(taskLine(t) || statusWord(t).word)}` : taskLine(t)
   const when = down ? '' : taskWhen(t)
   // a slide to the right replies to it in the space's chat, as to a message (Reply in chat); fork #185: a slide to the
   // left shows its safe actions (swipe.tsx), and a press held still opens its menu, as a message's does
@@ -652,7 +659,7 @@ export function TaskRow({ snap, t, tag, alert }: { snap: Snapshot; t: Task; tag:
           {/* fork UI 14: one line of what it needs or just did (an alert's kind, then its words) */}
           {/* dmalis/shepherdr#415: an urgent one's line starts with "Urgent ·" */}
           {alert && !down ? (
-            <span className="l2 one"><UrgentTag t={t} more /><span className="alw">{alertWhat(alert)}</span>{alert.body && <> · {alert.body}</>}</span>
+            <span className="l2 one">{past && `${LAST_KNOWN} · `}<UrgentTag t={t} more /><span className="alw">{alertWhat(alert)}</span>{alert.body && <> · {alert.body}</>}</span>
           ) : (sub || t.urgent) && <span className="l2 one"><UrgentTag t={t} more={!!sub} />{sub}</span>}
           {/* one repo picked leaves the line out, unless it says the space it came from (dmalis/shepherdr#131) */}
           {(tag || !!fromSpace(snap, t)) && t.work && <RepoLine snap={snap} t={t} />}
@@ -919,9 +926,11 @@ function TasksButton() {
   const tf = useUI((u) => u.tf)
   // red: what needs you here, and a tap lists it (web/src/needs-count.tsx); else the filter's own quiet count
   const red = snap ? needsCount(snap, at) : 0
+  // fork #596: Shepherdr can't be reached: the count is last known, quiet, never red (red is someone who must act now)
+  const past = useLastKnown()
   return (
-    <IB icon="tasks" label={red ? `Tasks, ${needsWords(red)}` : 'Tasks'} pressed={on} onClick={() => (red && listNeeds([at])) || togglePane('tasks')}>
-      {snap && (red ? <span className="cnt needs">{red}</span> : <Cnt n={filterCount(snap, tf, at)} />)}
+    <IB icon="tasks" label={red ? `Tasks, ${past ? lastKnownSaid(needsWords(red)) : needsWords(red)}` : 'Tasks'} pressed={on} onClick={() => (red && listNeeds([at])) || togglePane('tasks')}>
+      {snap && (red ? <span className={cx('cnt', !past && 'needs')}>{red}</span> : <Cnt n={filterCount(snap, tf, at)} />)}
     </IB>
   )
 }

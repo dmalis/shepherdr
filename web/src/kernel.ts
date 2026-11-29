@@ -11,7 +11,7 @@ import { clean, NO_FILTER, type TaskFilter } from '@shared/task-filter.ts'
 import { apply, chatApply } from '@shared/patch.ts'
 import type { IconName } from './icons.ts'
 import { catchLink } from './applink.ts'
-import { heartbeatDue, OPEN_WITHIN, PONG_LATE, PONG_WITHIN, retryIn, SAY_LOST_AFTER } from './link.ts'
+import { BASE_WITHIN, heartbeatDue, OPEN_WITHIN, PONG_LATE, PONG_WITHIN, retryIn } from './link.ts'
 import { expire, loadOutbox, newlyFailed, newlyUnsure, prune, saveOutbox, settle, type Outgoing } from './outbox.ts'
 import { draftParts, keepDraft, keepEach, settleDrafts } from './draft.ts'
 import { say } from './live.ts'
@@ -286,7 +286,8 @@ export interface UI {
   reply: Record<string, ReplyQuote & { id: string }>
   /** the on-screen keyboard is up */
   keyboard: boolean
-  /** since when the link to Shepherdr is gone */
+  /** since when the link to Shepherdr is gone: the first failure seen, kept until a link gives its own whole snapshot
+   *  (fork #596); what shows until then is last known */
   offline: number | null
   /** a message or card to bring into view once its chat shows it (an alert's link) */
   jump: string | null
@@ -314,6 +315,9 @@ interface State {
   served: { build: string; version: string; stamp?: Stamp | null } | null
   /** what needs the person, as the service counts it while this page is off screen (it sends nothing else then) */
   needs: number | null
+  /** fork #596: the chats kept from before the link went: each shows as last known until the link open now sent it
+   *  whole, after its own whole snapshot */
+  stale: Record<string, true>
   ui: UI
 }
 
@@ -353,6 +357,7 @@ let state: State = {
   update: null,
   served: null,
   needs: null,
+  stale: {},
   ui: {
     phone: !!MQ?.matches,
     narrow: !!MQ2?.matches,
@@ -443,6 +448,14 @@ export function useUI<T>(pick?: (ui: UI) => T) {
 }
 export const useSnap = () => useStore((s) => s.snap)
 export const useChat = (key: string | null | undefined) => useStore((s) => (key ? s.chats[key] : undefined))
+
+/** fork #596: what the page shows is last known, not live: the link is gone, or the one open now hasn't given its own
+ *  whole snapshot yet. Kept in the page's memory only. */
+export const lastKnown = (s: State) => s.ui.offline !== null
+/** a chat shows as last known until the link open now gave both its whole snapshot and that chat, whole */
+export const chatLastKnown = (s: State, key: string | null | undefined) => lastKnown(s) || (!!key && !!s.stale[key])
+export const useLastKnown = () => useStore(lastKnown)
+export const useChatLastKnown = (key: string | null | undefined) => useStore((s) => chatLastKnown(s, key))
 
 /* ---------- drafts: a letter typed redraws only its own box ---------- */
 
@@ -658,7 +671,14 @@ let tries = 0
 let retrying: ReturnType<typeof setTimeout> | null = null
 let opening: ReturnType<typeof setTimeout> | null = null
 let pinging: ReturnType<typeof setTimeout> | null = null
-let saying: ReturnType<typeof setTimeout> | null = null
+/** fork #596: an open link that gave no whole snapshot yet is given up then (BASE_WITHIN) */
+let basing: ReturnType<typeof setTimeout> | null = null
+/** fork #596: the link open now gave its own whole snapshot (patches build on that one, not on what was shown) */
+let based = false
+/** fork #596: whole chats this link sent before its snapshot: shown with it, never alone over the ones from before */
+const early = new Map<string, Chat>()
+/** fork #596: an unstarted Assistant's chat shown with the conversation it had kept (a later empty one keeps it too) */
+const kept = new WeakSet<Chat>()
 let downSince: number | null = null
 let pruned = false
 let tried = 0
@@ -687,8 +707,8 @@ export function onLinkBack(f: () => void): () => void {
 /** when the link last came back (0: never). A request sent before this that failed was sent into the outage. */
 export const linkBackAt = () => backAt
 
-/** Try again on the line that says the link is gone: a new try now, its waits between tries started over. The line
- *  stays until the link is back. */
+/** Try again from a pane that couldn't load for the outage: a new try now, its waits between tries started over. The
+ *  line at the top stays until the link gives its snapshot again. */
 export function retryNow() {
   if (ws?.readyState === WebSocket.OPEN) return
   forget()
@@ -710,22 +730,22 @@ export function connect() {
   sock.onopen = () => {
     clearTimeout(opening!)
     heard = Date.now()
-    tries = 0
     const back = downSince !== null
     downSince = null
-    if (saying) clearTimeout(saying)
-    saying = null
     watched = ''
     sentChats.clear()
+    // fork #596: open is not live. What shows stays last known, and the waits between tries go on, until this link
+    // gives its own whole snapshot (then it watches its chats); one that never does is given up
+    based = false
+    early.clear()
+    if (basing) clearTimeout(basing)
+    basing = setTimeout(() => drop(sock), BASE_WITHIN)
     // the link is back: what waits to send goes now
     wakeAll()
-    if (saidLost) (saidLost = false, say(LINK_BACK))
-    if (state.ui.offline) setUI({ offline: null })
     if (back) {
       backAt = Date.now()
       for (const f of backs) f()
     }
-    watchVisible()
   }
   sock.onmessage = (ev) => {
     heard = Date.now()
@@ -739,8 +759,11 @@ export function connect() {
       state = { ...state, needs: msg.n }
       return emit()
     }
+    // fork #596: only a whole snapshot from this link makes what shows live again
+    const whole = msg.type === 'snapshot'
     if (msg.type === 'patch') {
-      if (!state.snap) return sock.send(JSON.stringify({ type: 'resync' }))
+      // fork #596: a patch builds on this link's own snapshot, never on one kept from a link before
+      if (!based || !state.snap) return sock.send(JSON.stringify({ type: 'resync' }))
       msg = { type: 'snapshot', snapshot: apply(state.snap, msg.patch) }
     } else if (msg.type === 'chatp') {
       const chat = chatApply(sentChats.get(msg.key), msg)
@@ -762,6 +785,21 @@ export function connect() {
       const booted = (window as { shepherdrOff?: string[] }).shepherdrOff
       if (booted && msg.snapshot.off && [...msg.snapshot.off].sort().join() !== [...booted].sort().join()) return location.reload()
       state = { ...state, snap: msg.snapshot }
+      // fork #596: this link's first whole snapshot: the outage ends with the new data, in one redraw, and the chats it
+      // sent before it come in with it
+      if (whole && !based) {
+        based = true
+        tries = 0
+        if (basing) clearTimeout(basing)
+        basing = null
+        let chats = state.chats
+        const stale = { ...state.stale }
+        for (const [key, chat] of early) (chats = { ...chats, [key]: shown(chats[key], chat) }), delete stale[key]
+        state = { ...state, chats, stale, ui: { ...state.ui, offline: null } }
+        for (const chat of early.values()) if (!chat.fresh) putOutbox(settle(state.outbox, chat))
+        early.clear()
+        if (saidLost) (saidLost = false, say(LINK_BACK))
+      }
       stayOnShown()
       if (!pruned && msg.snapshot.machines.every((m) => !m.connecting && m.status !== 'off')) {
         const keys = new Set([...msg.snapshot.places.map((p) => p.chat), ...msg.snapshot.tasks.flatMap((t) => (t.agent ? [t.agent.chat] : []))])
@@ -771,10 +809,10 @@ export function connect() {
       watchVisible()
     } else if (msg.type === 'chat') {
       sentChats.set(msg.chat.key, msg.chat)
-      const was = state.chats[msg.chat.key]
-      // a chat with no agent yet (not started, or ended): the conversation the screen shows stays
-      const chat = msg.chat.fresh && was && !was.fresh && was.messages.length ? { ...was, agent: msg.chat.agent, cli: msg.chat.cli } : msg.chat
-      state = { ...state, chats: { ...state.chats, [msg.chat.key]: chat } }
+      // fork #596: before this link's snapshot a chat waits for it, so it never takes a kept one's place alone
+      if (!based) return void early.set(msg.chat.key, msg.chat)
+      const key = msg.chat.key
+      state = { ...state, chats: { ...state.chats, [key]: shown(state.chats[key], msg.chat) }, stale: state.stale[key] ? (({ [key]: _, ...rest }) => rest)(state.stale) : state.stale }
       if (!msg.chat.fresh) putOutbox(settle(state.outbox, msg.chat))
     } else if (msg.type === 'update') state = { ...state, update: msg.update }
     else if (msg.type === 'build') {
@@ -786,12 +824,37 @@ export function connect() {
   sock.onclose = () => drop(sock)
 }
 
+/** what a chat shows as `chat` comes. fork #596: an Assistant not started (a chat with no agent yet) keeps the
+ *  conversation shown before, with what goes on now (nothing works there), and a later empty one keeps it too. */
+function shown(was: Chat | undefined, chat: Chat): Chat {
+  if (!chat.fresh || !was?.messages.length || (was.fresh && !kept.has(was))) return chat
+  const next = { ...chat, messages: was.messages, top: was.top, earlier: was.earlier }
+  kept.add(next)
+  return next
+}
+
 function drop(sock: WebSocket) {
   if (sock !== ws) return
   forget()
   downSince ??= Date.now()
-  saying ??= sayLater()
+  lost()
   retrying = setTimeout(connect, retryIn(tries++))
+}
+
+/** fork #596: the link is seen gone (it closed, didn't open in time, or missed its heartbeat or its snapshot): what
+ *  shows is last known at once, and the line says since this first failure, through every try and wake, until a link
+ *  gives its whole snapshot. A screen reader hears it once. */
+function lost() {
+  based = false
+  early.clear()
+  // every chat shown now is from before: each waits for this link's again (one given since the last loss too)
+  const stale = { ...state.stale }
+  for (const key of Object.keys(state.chats)) stale[key] = true
+  const more = Object.keys(stale).length !== Object.keys(state.stale).length
+  if (more) state = { ...state, stale }
+  if (state.ui.offline !== null) return void (more && emit())
+  if (!saidLost) (saidLost = true, say(state.update?.state === 'restarting' ? LINK_UPDATING : LINK_LOST))
+  setUI({ offline: Date.now() })
 }
 
 function forget() {
@@ -802,35 +865,23 @@ function forget() {
   clearTimeout(opening!)
   if (pinging) clearTimeout(pinging)
   pinging = null
+  if (basing) clearTimeout(basing)
+  basing = null
 }
 
-/** say the link is gone in a few seconds, unless it is back by then */
-function sayLater(at = Date.now()): ReturnType<typeof setTimeout> {
-  return setTimeout(() => {
-    if (Date.now() - at > SAY_LOST_AFTER + 1000) saying = sayLater()
-    else if (ws?.readyState !== WebSocket.OPEN) {
-      if (!saidLost) (saidLost = true, say(state.update?.state === 'restarting' ? LINK_UPDATING : LINK_LOST))
-      setUI({ offline: downSince })
-    }
-  }, SAY_LOST_AFTER)
-}
-
-/** back on screen (or on the network): an open link must answer a ping, any other is tried again at once */
+/** back on screen (or on the network): an open link must answer a ping, any other is tried again at once. What shows
+ *  stays last known until a snapshot (fork #596). */
 function wake() {
   if (document.visibilityState !== 'visible') return
   if (ws?.readyState === WebSocket.OPEN) {
     if (pinging) return
     const sock = ws
     pinging = setTimeout(() => {
+      if (sock !== ws) return
       tries = 0
       drop(sock)
     }, PONG_WITHIN)
     return sock.send(JSON.stringify({ type: 'ping' }))
-  }
-  if (saying) {
-    clearTimeout(saying)
-    saying = sayLater()
-    if (state.ui.offline) setUI({ offline: null })
   }
   if (ws && Date.now() - tried < 1000) return
   forget()
@@ -844,6 +895,7 @@ if (typeof document !== 'undefined') {
     if (ws?.readyState !== WebSocket.OPEN || !heartbeatDue(Date.now(), heard, document.visibilityState === 'visible', !!pinging)) return
     const sock = ws
     pinging = setTimeout(() => {
+      if (sock !== ws) return
       tries = 0
       drop(sock)
     }, PONG_LATE)
@@ -886,7 +938,9 @@ export function visibleChats(ui: UI, snap: Snapshot): string[] {
 }
 
 function watchVisible() {
-  if (!ws || ws.readyState !== WebSocket.OPEN || !state.snap) return
+  // fork #596: not before this link's own snapshot: a page off screen that said so from what it kept would get only
+  // counts from a service just restarted, never the snapshot that makes it live again
+  if (!ws || ws.readyState !== WebSocket.OPEN || !state.snap || !based) return
   const keys = visibleChats(state.ui, state.snap)
   const visible = document.visibilityState === 'visible'
   const next = JSON.stringify({ keys, visible, pushEndpoint })

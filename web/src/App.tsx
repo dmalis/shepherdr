@@ -5,7 +5,7 @@
 import { useEffect, useRef, useSyncExternalStore, type ReactNode } from 'react'
 import type { Snapshot } from '@shared/types.ts'
 import { downWords, isEverything, needsCount, placeDown, placeOf, spaceLabel, spaceName, taskOf, type Space } from '@shared/view.ts'
-import { getState, openSettings, registry, retryNow, setUI, sideHidden, togglePane, useSnap, useStore, useUI, type Thread } from './kernel.ts'
+import { getState, openSettings, registry, setUI, sideHidden, togglePane, useLastKnown, useSnap, useStore, useUI, type Thread } from './kernel.ts'
 import { dismiss, hold, subscribe, toasts } from './toasts.ts'
 import { handleKey } from './commands.ts'
 import { List, spaceMenu } from './list.tsx'
@@ -14,8 +14,10 @@ import { closeTop, Layers, Overlay } from './overlay.tsx'
 import { edge } from './resize.ts'
 import { columnsOf, swapSides, useSides } from './sides.ts'
 import { laterView } from './later.tsx'
-import { cx, Empty, Failed, I, IB, Loading, useScrolled } from './ui.tsx'
+import { cx, Empty, I, IB, Loading, useScrolled } from './ui.tsx'
 import { SpaceIcon } from './space-icon.tsx'
+import { OfflineLine } from './offline-line.tsx'
+import { lastKnownSaid } from './states.ts'
 import { EverythingLine } from './everything-line.tsx'
 import { needsWords } from '@shared/needs-open.ts'
 import { MarkRead } from './read-marks.ts'
@@ -156,6 +158,9 @@ function Bar({ snap }: { snap: Snapshot }) {
   const at = useUI((u) => u.at)
   // the Tasks count follows the Tasks filter (SHEP-331): redraw when it changes
   useUI((u) => u.tf)
+  // fork #596: Shepherdr can't be reached: a Needs you count is last known, quiet, never red
+  const past = useLastKnown()
+  const said = (w: string) => (past ? lastKnownSaid(w) : w)
   const on = pane && registry.bar.some((b) => b.pane === pane) ? pane : pane ? '' : 'chat'
   return (
     <>
@@ -169,10 +174,10 @@ function Bar({ snap }: { snap: Snapshot }) {
             const red = b.needs?.(snap, at) ?? 0
             const n = red || (b.count?.(snap, at) ?? 0)
             return (
-              <button type="button" key={b.pane} className="pt" aria-pressed={on === b.pane} aria-label={red ? `${b.label}, ${needsWords(red)}` : undefined} onClick={() => (red && b.openNeeds?.(snap, at)) || setUI({ pane: b.pane, task: null, art: null, artWide: false })}>
+              <button type="button" key={b.pane} className="pt" aria-pressed={on === b.pane} aria-label={red ? `${b.label}, ${said(needsWords(red))}` : undefined} onClick={() => (red && b.openNeeds?.(snap, at)) || setUI({ pane: b.pane, task: null, art: null, artWide: false })}>
                 <span className="w">
                   <I n={b.icon} c="s22" />
-                  {n > 0 && <span className={cx('cnt', red > 0 && 'needs')}>{n}</span>}
+                  {n > 0 && <span className={cx('cnt', red > 0 && !past && 'needs')}>{n}</span>}
                 </span>
                 {b.label}
               </button>
@@ -255,12 +260,14 @@ export function App() {
   // fork #117: a swipe in from the left edge opens the spaces list
   useEffect(() => edgeSwipe(), [])
   const peek = usePeek()
-  // before the first snapshot: Loading… once it takes a moment, or that Shepherdr can't be reached, never a blank page
+  // before the first snapshot: Loading… once it takes a moment, never a blank page; fork #596: under the same line at
+  // the top that says since when Shepherdr can't be reached, while it tries again by itself
   if (!snap)
     return (
       <div className={cx('app', (ui.phone || coarse) && 'tap')}>
         <div className="device boot">
-          {ui.offline ? <Failed title="Can't reach Shepherdr" why="It tries again by itself. Check that this device is online." again={retryNow} /> : <Loading />}
+          <OfflineLine />
+          <Loading />
         </div>
       </div>
     )

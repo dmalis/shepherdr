@@ -15,6 +15,18 @@ let lines: Said[] = []
 let next = 1
 const listeners = new Set<() => void>()
 const changed = () => listeners.forEach((l) => l())
+/** fork #596: the region is in the page. A line said before it was (the link lost while the page starts) is added to it
+ *  once it is, so it is spoken: words already in a region as it appears are not. Its time starts then too. */
+let up = false
+let unheard: Said[] = []
+const NONE: Said[] = []
+
+const leaveLater = (line: Said) =>
+  setTimeout(() => {
+    if (!lines.includes(line)) return
+    lines = lines.filter((x) => x !== line)
+    changed()
+  }, KEEP_MS)
 
 /** say this once to screen readers, politely (after what they are reading now) */
 export function say(text: string): void {
@@ -23,14 +35,20 @@ export function say(text: string): void {
   const line = { id: next++, text: t }
   lines = [...lines, line].slice(-MOST)
   changed()
-  setTimeout(() => {
-    if (!lines.includes(line)) return
-    lines = lines.filter((x) => x !== line)
-    changed()
-  }, KEEP_MS)
+  if (up) leaveLater(line)
+  else unheard.push(line)
 }
 
 export const saidLines = (): Said[] => lines
+/** what the mounted region shows: nothing until it is in the page (LiveRegion) */
+export const regionLines = (): Said[] => (up ? lines : NONE)
+/** the region is in the page now (LiveRegion's effect): what was said before is added to it */
+export function regionUp(): () => void {
+  up = true
+  for (const l of unheard.splice(0)) leaveLater(l)
+  changed()
+  return () => void (up = false)
+}
 export function onSaid(f: () => void): () => void {
   listeners.add(f)
   return () => void listeners.delete(f)
@@ -39,5 +57,6 @@ export function onSaid(f: () => void): () => void {
 /** for tests: nothing said */
 export function resetSaid(): void {
   lines = []
+  unheard = []
   changed()
 }

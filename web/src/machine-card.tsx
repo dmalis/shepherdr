@@ -9,6 +9,7 @@ import { useState, type ReactNode } from 'react'
 import type { Machine } from '@shared/types.ts'
 import { attention, gauges, STATUS_WORDS, statusOf, upOf, compareVersions, type Gauge } from '@shared/machine-facts.ts'
 import { cx, I } from './ui.tsx'
+import { lastKnownSaid } from './states.ts'
 import './machine-card.css'
 
 export interface CardLimit { name: string; value: string; off: boolean }
@@ -82,9 +83,11 @@ export interface MachineCardProps {
   actions?: ReactNode
   /** a broken link's why and what to do */
   linkWhy?: string
+  /** fork #596: Shepherdr can't be reached: its health and work are last known (the dot dims, the words say so) */
+  past?: boolean
 }
 
-export function MachineCard({ m, serving, role, agents, working, limits, foldable, read, now = Date.now(), actions, linkWhy }: MachineCardProps) {
+export function MachineCard({ m, serving, role, agents, working, limits, foldable, read, now = Date.now(), actions, linkWhy, past = false }: MachineCardProps) {
   const [open, setOpen] = useState(!foldable)
   const st = statusOf(m, serving)
   const warns = st === 'off' ? [] : attention(m, serving)
@@ -101,10 +104,10 @@ export function MachineCard({ m, serving, role, agents, working, limits, foldabl
   const id = m.id.replace(/[^\w-]/g, '_'), bodyId = `mc-${id}`
   const head = (
     <>
-      <span className={cx('mc-dot', st)} aria-hidden="true" />
+      <span className={cx('mc-dot', st, past && 'past')} aria-hidden="true" />
       <span className="nm" id={`${bodyId}-n`}>{m.name}</span>
       <span className="mc-end">
-        <span className="mc-hst" id={`${bodyId}-s`}>{STATUS_WORDS[st]}</span>
+        <span className="mc-hst" id={`${bodyId}-s`}>{past ? lastKnownSaid(STATUS_WORDS[st]) : STATUS_WORDS[st]}</span>
         {foldable && <I n="down" c={cx('mc-chev', open && 'up')} />}
       </span>
       <span className="mc-h2">{[role, work].filter(Boolean).join(' · ')}</span>

@@ -1,0 +1,15 @@
+/* fork #596: what shows while Shepherdr can't be reached is last known. A status mark from before dims to half and
+   stands still, and the words say "Last known" (docs/design.md, Readability: dim the mark, not the words). Nothing
+   here moves, so the Motion setting has nothing to stop. */
+.tring.past>.i,.mc .mc-dot.past,.ckcard.past .ckdot{opacity:.5}
+
+/* a first load that can't reach Shepherdr: the line at the top, Loading… in the middle of what is left */
+.device.boot>.tline{margin-bottom:auto;padding-top:calc(4px + env(safe-area-inset-top))}
+.device.boot>.tline+.empty{margin-bottom:auto}
+
+/* a question as last shown: its words and choices to read, no buttons */
+.card.past .pastq{display:grid;gap:4px;min-width:0}
+.card.past .pastc{margin:0;padding:0 0 0 20px;color:var(--sub)}
+.card.past .pastc>li{overflow-wrap:anywhere}
+.card.past .pastp{margin:0;color:var(--sub);white-space:pre-wrap;overflow-wrap:anywhere}
+.card.past .qt{overflow-wrap:anywhere}
