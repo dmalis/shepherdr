@@ -25,10 +25,11 @@ class WhoDecides(unittest.TestCase):
     setUp, patch, git, commit, settings = _f.setUp, _f.patch, _f.git, _f.commit, _f.settings
 
     def brief(self):
-        """(the Settings block with its sources, the closing line) a task gets now."""
+        """(the Settings block with its sources, the closing line) a task gets now: its closing line first, as
+        launch.brief and handoff write them."""
         from herdr_task import launch
-        s = self.settings_mod
-        return s.settings_block(self.store, self.task, sources=True), launch.closing_line(self.store, self.task)
+        closing = launch.closing_line(self.store, self.task)
+        return self.settings_mod.settings_block(self.store, self.task, sources=True), closing
 
     def use(self, d):
         self.task.pop("brief_decides", None)  # a task whose brief is written now
@@ -77,9 +78,12 @@ class WhoDecides(unittest.TestCase):
         self.assertEqual(who_decides.decides(self.store, self.task), ("assistant", "repo"))
         self.assertIn("(this repo's setting)", self.brief()[0].split("- Who decides:")[1].split("\n")[0])
         self.settings_mod.set_task(self.task, "decides", "me")
-        self.assertEqual(who_decides.decides(self.store, self.task), ("person", "task"))
+        # what its brief said holds until its next brief (KeptFromItsBrief)
+        self.assertEqual(who_decides.decides(self.store, self.task), ("assistant", "repo"))
         self.assertIn("(set by the assistant for this task)", self.brief()[0].split("- Who decides:")[1].split("\n")[0])
+        self.assertEqual(who_decides.decides(self.store, self.task), ("person", "task"))
         self.settings_mod.set_task(self.task, "decides", "")
+        self.brief()
         self.assertEqual(who_decides.decides(self.store, self.task), ("assistant", "repo"))
         with self.assertRaises(Fail):
             self.settings_mod.set_task(self.task, "decides", "nobody")
@@ -170,6 +174,33 @@ class KeptFromItsBrief(unittest.TestCase):
             # a fresh brief (a task started now) gets today's: the person
             self.assertNotIn("Your Assistant decides", launch.closing_line(s, t))
             self.assertEqual(who_decides.decides(s, t), ("person", None))
+
+    def test_its_own_set_after_the_brief_and_show_keep_to_the_brief(self):
+        """Round 2's findings: `edit --set decides=person` after an Assistant-decides brief made a Ready ask fail, and
+        `show` said today's setting while the worker's brief, label and GitHub news said its Assistant. All keep what
+        its brief said; its next brief or handoff says the new one."""
+        from herdr_task import commands, launch
+        self.settings_file({"repos": {self.folder: {"tasks": {"decides": "assistant"}}}})
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            launch.closing_line(s, s.find(self.ref))   # its brief is written
+        self.run_cmd(commands.cmd_edit, id=self.ref, set=["decides=person"])
+        self.settings_file({"repos": {self.folder: {"tasks": {"decides": "person"}}}})
+
+        def shown():
+            v = self.run_cmd(commands.cmd_show, id=self.ref)
+            return next(x for x in v["settings"] if x["label"] == "Who decides")
+        row = shown()
+        self.assertEqual((row["value"], row["by"]), ("assistant", "repo"))
+        self.assertTrue(row["text"].startswith("your Assistant: ask it every decision"))
+        self.edit(state="ready", ready_at=1)
+        self.ask()
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            t = s.find(self.ref)
+            self.assertEqual(t["state"], "running")
+            self.assertEqual(t["set"]["decides"], "person")
+            self.assertNotIn("Your Assistant decides", launch.closing_line(s, t))   # a handoff now: its own --set
+        row = shown()
+        self.assertEqual((row["value"], row["by"]), ("person", "task"))
 
     def test_a_ready_task_the_person_decides_for_still_cant_ask(self):
         self.settings_file({})
