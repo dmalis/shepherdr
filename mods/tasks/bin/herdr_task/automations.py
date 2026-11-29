@@ -526,28 +526,22 @@ def space_pause(args, stop):
             for a in s.data.get("automations") or []:
                 if bare(a.get("space") or "") != space:
                     continue
+                if stop:  # dmalis/shepherdr#563: a new mark each stop, so a resume checked meanwhile sees it
+                    from .space_resume import mark
+                    a["space_pause_mark"] = mark()
+                    s.dirty = True
                 if bool(a.get("space_paused")) != stop:
                     if stop:
                         a["space_paused"] = True
                     else:
                         a.pop("space_paused", None)
+                        a.pop("space_pause_mark", None)
                         a["next_run"] = next_run(a.get("every"), now())
                     s.dirty = True
                 out.append(auto_view(s, a))
     if not stop and out:
         ensure_scheduler(quiet=True)
     say(args, out, f"{len(out)} schedule{'' if len(out) == 1 else 's'} of space {space} " + ("stopped." if stop else "running again."))
-
-
-def resume_one(s, a):
-    """auto resume <id>: lets it fire again after its own pause. One stopped with its space (archived or removed) only
-    comes back with that space, so it is refused plainly instead of answering ok and staying stopped (#559)."""
-    if a.get("space_paused"):
-        raise Fail(f"{quoted(a['title'])} stopped with its space {a.get('space') or ''} (archived or removed), so resume can't "
-                   "bring it back. Nothing was changed: unarchive that space, or add the schedule again in a live space.")
-    a["paused"] = False
-    a["next_run"] = next_run(a.get("every"), now())
-    return f"{quoted(a['title'])} resumed: {trigger_words(a)}."
 
 
 def cmd_auto(args):
@@ -558,6 +552,20 @@ def cmd_auto(args):
         if not (getattr(args, "all", False) and getattr(args, "space", None)):
             raise Fail(f"Which one? herdr-task auto {sub} <id>, or every schedule of a space: auto {sub} --space <space id> --all.")
         return space_pause(args, sub == "pause")
+    if sub == "resume":
+        # dmalis/shepherdr#563: its space checked against the machine that serves Shepherdr first (space_resume)
+        if getattr(args, "space", None):
+            raise Fail(f"Resume runs a schedule in the space it has. Nothing was changed: to move it, run `{own_path()} auto edit "
+                       f"{args.id} --space {shlex.quote(args.space)}"
+                       + (f" --folder {shlex.quote(args.folder)}" if getattr(args, "folder", None) else "") + "`, then resume it.")
+        from .space_resume import resume
+        return resume(args)
+    move = None
+    if sub == "edit" and getattr(args, "space", None):
+        # dmalis/shepherdr#563: a space of this machine only; one stopped with its space moves only to a live one
+        from .space_resume import Move, own_space
+        args.space = own_space(args.space)
+        move = Move(args)
     if sub == "feed":
         # Another machine's automation asks (fetch_feed): this folder's tasks now. Reads only.
         print(json.dumps(feed(args.folder)))
@@ -584,9 +592,11 @@ def cmd_auto(args):
         else:
             a = find_auto(s, args.id)
             if sub == "edit":
+                if move:
+                    move.check(a)
                 set_auto_fields(s, a, args)
                 heads = auto_brief_words(a) if args.prompt is not None or args.prompt_file or args.here or args.worktree else ""
-                msg = f"{quoted(a['title'])} saved: {trigger_words(a)}."
+                msg = f"{quoted(a['title'])} saved: {trigger_words(a)}." + (move.done(s, a, args) if move else "")
                 if a.get("warning"):
                     msg += f"\nWarning: {a['warning']}"
                 if heads:
@@ -594,8 +604,6 @@ def cmd_auto(args):
             elif sub == "pause":
                 a["paused"] = True
                 msg = f"{quoted(a['title'])} paused."
-            elif sub == "resume":
-                msg = resume_one(s, a)
             elif sub == "rm":
                 autos.remove(a)
                 msg = f"{quoted(a['title'])} removed."
