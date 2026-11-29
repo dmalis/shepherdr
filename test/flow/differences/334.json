@@ -1,3 +1,3 @@
 {
-  "start.sends.0.argv.32": "background-command status (#334): the worker's brief says one status, with --left covering its time, is enough while it only waits on a command its CLI runs in the background, since Herdr sees the job and keeps the task Working: no extra calls just to refresh it"
+  "start.sends.0.argv.33": "background-command status (#334): the worker's brief says one status, with --left covering its time, is enough while it only waits on a command its CLI runs in the background, since Herdr sees the job and keeps the task Working: no extra calls just to refresh it"
 }
