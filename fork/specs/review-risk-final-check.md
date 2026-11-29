@@ -153,8 +153,8 @@ verdict, the branch moved while it read, a commit after it, or a round the perso
 (fork/specs/typed-asks.md) by `herdr`, its question saying why, the three ways out and the findings (cut at 1500
 characters; `show` has them all), its choices "Add a review round", "Move it to a follow-up issue", "Turn Final check
 off for it", each named as one `answer --wait <id>` command (`--review-more`, `--follow-up <issue>`, `--final-check
-off`) so the worker gets the answer's words first, with the change (#580: a `review-more` run while the wait is open
-is held, and goes right after its answer). Once per unanswered decision: ready's refusals and a fix after it keep the same wait while it is open
+off`) so the worker gets the answer's words first, with the change (#580: a `review-more` or an `edit --set
+final_check|review.rounds` run while the wait is open is held, and goes inside its answer's message, right after it). Once per unanswered decision: ready's refusals and a fix after it keep the same wait while it is open
 and unanswered; once it was answered or closed and the review still holds ready (a commit after a follow-up, say), a
 new one, so the worker is never sent to a closed wait's id. Who decides (#551, `review_decide.route()`): the person,
 the default, gets it at once, handed up (hand_up.py), a Needs you card whose line is "Review is used up: <why>", the

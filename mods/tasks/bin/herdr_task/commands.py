@@ -1960,6 +1960,8 @@ def cmd_edit(args):
             with open(args.prompt_file) as f:
                 t["prompt"] = f.read()
         pick = [t.get(k) for k in ("agent", "model", "effort", "flags", "speed", "perm", "compact")]
+        from . import answer_first  # dmalis/shepherdr#580: its worker is told, after the answer to its open wait
+        review_was = answer_first.review_settings(s, t, getattr(args, "set", None))
         set_opts(t, args, s)
         if args.prompt is not None or args.prompt_file:
             brief_rounds.apply(t, t.get("prompt"))  # dmalis/shepherdr#215: its new brief's rounds
@@ -1990,14 +1992,16 @@ def cmd_edit(args):
         set_branch(s, t, getattr(args, "branch", None))
         take_pr(s, t, getattr(args, "pr", None))
         s.dirty = True
+        told = answer_first.settings_note(s, t, review_was)
         tabs = task_tabs(s, t) if t["title"] != old else []
         v = view(s, t)
     left = name_tabs([(tab, tab_title(s, t)) for tab in tabs])
     if at:
         ensure_scheduler_quietly()
-    say(args, {**v, "rename": left, **({"moved_from": moved} if moved else {}), **({"brief_heads_up": heads} if heads else {})},
+    say(args, {**v, "rename": left, **({"moved_from": moved} if moved else {}), **({"brief_heads_up": heads} if heads else {}),
+               **({"worker_told": told.strip()} if told else {})},
         (f"{s.name(t)} moved to {s.loc['folder']} (its key for commands is {s.ref(t)} now)" if moved else f"{s.name(t)} saved")
-        + (f": {v['why']}." if v["status"] == "scheduled" else ".") + moved_words(s, t, restacked)
+        + (f": {v['why']}." if v["status"] == "scheduled" else ".") + told + moved_words(s, t, restacked)
         + (f"\nHeads-up: {heads}" if heads else ""))
 
 
@@ -2086,7 +2090,7 @@ def start_again(s, t, space, key=None, argv_json=None, message=None, parent=None
     from .news import put_back, take_kept
     from .held_marks import delivered
     taken = []
-    kept = take_kept(s.key(t), [k["address"] for k in live_agents(s.key(t))], taken)
+    kept = take_kept(s.key(t), [k["address"] for k in live_agents(s.key(t))], taken, t)
     try:
         first = message or (nudge if kept else None)
         out = _start_again(s, t, space, key, argv_json, "\n\n".join(x for x in (first, kept) if x) or None, parent, nudge)

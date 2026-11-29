@@ -865,14 +865,16 @@ def not_typed(address, text, how, k):
     return None
 
 
-def take_kept(key, addresses=(), taken=None):
+def take_kept(key, addresses=(), taken=None, t=None):
     """The messages kept for task `key`'s stopped agent (or held for one of its old terminals, `addresses`), taken out
     for its new agent's first message: one text, or None. taken: a list the taken entries are added to, as
-    (address, entry), for put_back if that agent doesn't start (dmalis/shepherdr#535)."""
+    (address, entry), for put_back if that agent doesn't start (dmalis/shepherdr#535). t: the task as it starts again:
+    a notice held behind its still open wait stays, to go with that wait's answer (dmalis/shepherdr#580)."""
+    from .answer_first import waits_on
     out = []
     with held_messages() as held:
         for addr, items in list(held.items()):
-            mine = [x for x in items if x.get("task") == key or addr in addresses]
+            mine = [x for x in items if (x.get("task") == key or addr in addresses) and not waits_on(x, t)]
             if not mine:
                 continue
             out += mine
@@ -929,9 +931,10 @@ def held_pass(report, only=None):
     if not os.path.exists(HELD):
         return
     from .asks import held_back
-    from .answer_first import first, is_answer, waiting
+    from .answer_first import first, is_answer, rehome, waiting
     restart, tasks = [], {}
     with held_messages() as held:
+        rehome(held, tasks)  # dmalis/shepherdr#580: what waits on a wait goes to the task's worker now
         for addr, items in list(held.items()):
             if only is not None and addr not in only:
                 continue

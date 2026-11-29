@@ -479,7 +479,8 @@ class AMustFixMovedToAFollowUp(Base):
                                lambda s, t: (True, self.rounds + int(t.get("review_rounds_added") or 0))):
             asks.cmd_answer(argparse.Namespace(id="SHEP-1", json=False, text="Fix the draft loss only.", wait=wid,
                                                settled=False, follow_up=None, review_more=True, final_check=None))
-        answer, notice = self.sent
+        [message] = self.sent  # one held entry: it goes, or waits, whole
+        answer, notice = message.split("\n\n", 1)
         self.assertTrue(answer.startswith(f'<herdr-answer task="SHEP-1" wait="{wid}">Fix the draft loss only. (Herdr '
                                           "recorded it: one review round added, 2 in all.)"), answer)
         self.assertIn("Your Assistant added one review round", notice)

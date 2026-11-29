@@ -242,12 +242,15 @@ def cmd_answer(args):
                 # round while its agent rests, and kept for the task's next agent if this one ends first (take_kept)
                 addr = to or (None if crashed else ((t.get("agents") or [{}])[-1] or {}).get("address")) or f"task:{key}"
                 from .news import held_messages
+                from .answer_first import gather
                 with held_messages() as held:
-                    again = any(x.get("text") == line for x in held.get(addr) or [])
-                if not again:  # a rerun after a crash before this save holds it once (R2)
-                    hold(addr, line, "news", task=key)
-                    if notice:  # dmalis/shepherdr#580: review-more's notice, right after it in the same message
-                        hold(addr, notice, "news", task=key)
+                    again = any(str(x.get("text") or "").startswith(line) for x in held.get(addr) or [])
+                    if not again:  # a rerun after a crash before this save holds it once (R2)
+                        # dmalis/shepherdr#580: one held entry, so one message that goes or waits whole: the answer,
+                        # then what waited for this wait (review-more's or edit's notice) and its own decision's notice
+                        # (in this lock: held_messages is reentrant)
+                        hold(addr, "\n\n".join([line, *gather(held, key, args.wait), *([notice] if notice else [])]),
+                             "news", task=key)
                 kept = not to
             s.dirty = True
             worker = None if crashed or line else worker_of(s, t)
@@ -270,6 +273,6 @@ def cmd_answer(args):
     report = {}
     held_pass(report, only={to})
     with held_messages() as held:
-        waiting = any(x.get("text") == line for x in held.get(to) or [])
+        waiting = any(str(x.get("text") or "").startswith(line) for x in held.get(to) or [])
     say(args, {"wait": args.wait, "how": how, "to": to, "sent": not waiting, **({"held": True} if waiting else {})},
         f"{name}: wait {args.wait} {how}; " + ("held for its agent until its turn ends." if waiting else "sent to its agent."))
