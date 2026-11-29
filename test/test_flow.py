@@ -467,6 +467,19 @@ class Flow(harness.Throwaway):
                 r["wait"] = wait
             elif step == "after":
                 r = self.ht("tick")
+            # dmalis/shepherdr#533: main moves twice while its worker is mid-turn, the second move leaving the collision
+            elif step == "collide":
+                self.agent_up()
+                self.worker_turn("working")
+                self.commit(worktree(), "login: fixed\n")
+                self.push_main("login.txt", "login: mended\n", "Mend the login (#7)")
+                r = self.ht("tick")
+            elif step == "collide-again":
+                self.push_main("readme.txt", "Read me\n", "Add a readme (#8)")
+                r = self.ht("tick")
+            elif step in ("rests", "rests-again"):
+                self.worker_turn("idle")
+                r = self.ht("tick")
             # feedback b0a66147cb: Accept's merge sets off a schedule whose check is down (it failed a round before)
             elif step == "schedule":
                 r = self.ht("auto", "add", "Install", "--on", "merged", "--prompt", "Install what was merged.",
@@ -579,6 +592,44 @@ class Flow(harness.Throwaway):
             with open(state + ".tmp", "w") as f:
                 json.dump(d, f, indent=1, sort_keys=True)
             os.replace(state + ".tmp", state)
+
+    def worker_turn(self, state):
+        """The fake core shows the worker mid-turn ("working") or at rest ("idle")."""
+        state_file = os.path.join(self.hcdir, "state.json")
+        with open(state_file + ".lock", "a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            with open(state_file) as f:
+                d = json.load(f)
+            d["terminals"][self.worker()]["status"] = {"state": state}
+            with open(state_file + ".tmp", "w") as f:
+                json.dump(d, f, indent=1, sort_keys=True)
+            os.replace(state_file + ".tmp", state_file)
+
+    def push_main(self, name, text, subject):
+        """Another task's merge lands on GitHub's main (from a clone of its own), and Herdr marks the others on main
+        base_moved, as finish() does."""
+        other = os.path.join(self.root, "other")
+        git = lambda *a, cwd=other: subprocess.run(["git", *a], cwd=cwd, env=self.env(), check=True, capture_output=True)  # noqa: E731
+        if not os.path.isdir(other):
+            git("clone", "-q", self.remote, other, cwd=self.root)
+        with open(os.path.join(other, name), "w") as f:
+            f.write(text)
+        git("add", "-A")
+        git("-c", "user.name=Flow", "-c", "user.email=flow@example.com", "commit", "-q", "-m", subject)
+        git("push", "-q", "origin", "HEAD:main")
+        for name in sorted(os.listdir(self.store)):
+            path = os.path.join(self.store, name)
+            if not name.endswith(".json") or name.startswith("."):
+                continue
+            with open(path) as f:
+                d = json.load(f)
+            for t in d.get("tasks", []) if isinstance(d, dict) else []:
+                if t.get("title") == TITLE:
+                    t["base_moved"] = int(time.time() * 1000)
+                    with open(path + ".flow", "w") as f:
+                        json.dump(d, f)
+                    os.replace(path + ".flow", path)
+                    return
 
     def age(self, ms):
         """Its task's agent started ms earlier than it did (the task list as a test's own file, rewritten whole)."""
@@ -979,6 +1030,10 @@ CASES.update({
     "edit": (REVIEWED + ("pr-by-hand", "ready-body", "rerun-passes", "checks"), {"merge": "auto"}, "edit"),
 })
 MERGE_GUARD = ("old-red-auto", "red-auto", "old-red-tick", "red-tick", "old-red-accept", "red-accept", "running-auto", "old-edit", "edit")
+# dmalis/shepherdr#533: main moves twice while the worker is mid-turn, the second move leaving the collision as it was.
+# Main typed the same heads-up twice, mid-turn; this branch says it once, at the worker's turn end
+MOVED = ("add", "start", "round", "collide", "collide-again", "rests", "rests-again")
+CASES.update({"old-moved": (MOVED, None), "moved": (MOVED, None)})
 
 
 @unittest.skipIf(NEEDS, f"the flow check needs {', '.join(NEEDS)}")
@@ -1037,6 +1092,9 @@ class FlowCheck(unittest.TestCase):
             cls.before_a3 = not os.path.exists(os.path.join(main, "mods", "tasks", "bin", "herdr_task", "merge_guard.py"))
             runs += [(name, main if name.startswith("old-") else ROOT) for name in MERGE_GUARD
                      if cls.before_a3 or not name.startswith("old-")]
+            # #533's case on this tree, and on main while main is from before it
+            cls.before_533 = not os.path.exists(os.path.join(main, "mods", "tasks", "bin", "herdr_task", "heads_up.py"))
+            runs += [("moved", ROOT)] + ([("old-moved", main)] if cls.before_533 else [])
 
         # the compared pair first, on their own: their steps read real time (core's STARTING_MS, 90 s from the start),
         # and every other case beside them on a 2-core runner pushed "menu-answered" past it ("Waits for your reply")
@@ -1505,6 +1563,30 @@ class FlowCheck(unittest.TestCase):
         self.assertEqual(e["sends"], [], "nothing goes back to its agent")
         done = self.ran("edit", "checks")
         self.assertEqual((self.state("edit", "checks"), done["merged"]), ("done", True))
+
+    # ---- One heads-up per main move (#533; CASES: MOVED) ---------------------------------------------------------
+
+    def heads_ups(self, run, name):
+        return [x["text"] for x in self.at(run, name)["sends"] if "Heads-up from Herdr" in (x.get("text") or "")]
+
+    @unittest.skipIf(REAL_CORE, "the #533 case runs on the fakes only")
+    def test_one_move_of_main_is_one_heads_up_at_the_turn_end(self):
+        """#533: "Mend the login" collides with the worker's branch, then "Add a readme" merges without touching it,
+        both while the worker is mid-turn. Main typed the same heads-up at each move, mid-turn, both naming the older
+        main. This branch says nothing mid-turn and one heads-up at its turn end, naming the newest commit."""
+        if self.before_533:
+            first, again = self.heads_ups("old-moved", "collide"), self.heads_ups("old-moved", "collide-again")
+            self.assertEqual(len(first), 1)
+            self.assertEqual(again, first, "main: the same words again for a move that left the collision")
+            self.assertNotIn("Add a readme", again[0])
+        for step in ("collide", "collide-again"):
+            self.ran("moved", step)
+            self.assertEqual(self.heads_ups("moved", step), [], f"{step}: nothing typed mid-turn")
+        [said] = self.heads_ups("moved", "rests")
+        self.assertIn("main moved on to <sha> Add a readme (#8), and now conflicts with your branch task/fix-the-login", said)
+        self.assertIn("Files that collide with origin/main: login.txt.", said)
+        self.assertIn("Mend the login (#7)", said)
+        self.assertEqual(self.heads_ups("moved", "rests-again"), [])
 
     def test_branch_equals_main(self):
         branch, main = flatten(self.runs["branch"]), flatten(self.runs["main"])
