@@ -89,12 +89,10 @@ it, and say so in your summary.
   `POST /demo/change` changes a row while a page is open (a shot's `change` step; serve.ts's head says how).
 - Proof screenshots of the demo: never a script by hand; list named click paths and run `bun web/demo/shots.ts
   <list.json> --out <scratch>` (phone and desktop, light and dark each; `web/demo/shots.example.json`, docs/develop.md).
-- A throwaway real service, with the real HOME: env `SHEPHERDR_SESSION=<throwaway> HC_SESSION=<same> SHEPHERDR_PORT=<port>
-  SHEPHERDR_WEB=off SHEPHERDR_DATA=<scratch> HERDR_TASK_STORE=<scratch> HERDR_TASK_SETTINGS=<scratch file>
-  SHEPHERDR_NO_MIGRATE=1 bun service/main.ts`, with wrapper scripts for herdr-task and herdr-artifact first on PATH
-  (they run this checkout's copies with the same env). Then `bun web/demo/live.ts <port> <SHEPHERDR_DATA>/token <port2>`
-  puts a page in front of it on 127.0.0.1:<port2>. To stop it, never `lsof -t -i:<port>` without `-sTCP:LISTEN`: it
-  also kills the go-between.
+- A throwaway real service, with the real HOME: run `python3 test/throwaway.py service [--page <port2>]` in the
+  background (a page on 127.0.0.1:<port2> after `bun run build`). It prints its port, token, data folder and the `hc`
+  line for its core (its own runtime folder); SIGTERM or Ctrl-C ends its core, service and everything they started, and removes its folders and the core's
+  `~/.local/state/herdr-core/<session>`. In a test: `with harness.Service() as s:` (docs/develop.md, "The test harness").
 - A scratch repo for such a run needs a unique folder name: its task worktrees go under the real
   `~/.local/share/shepherdr/worktrees/<name>`. Remove that folder after.
 - Two throwaway cores on one VM: `herdr-task --on <it>` installs its bundle into the real `~/.local/bin/herdr-task` unless

@@ -6,7 +6,9 @@ import json
 import os
 import pwd
 import re
+import socket
 import subprocess
+import sys
 import time
 import zipfile
 
@@ -189,6 +191,38 @@ def pinned_socket(path=None):
         if m:
             return os.path.expanduser(m.group(1))
     return None
+
+
+def core_socket():
+    """The socket hc reaches for this session, when it can be told without asking hc (any hc call starts a core that
+    isn't running): HC_SOCKET, the one the config pins, else <XDG_RUNTIME_DIR, or Linux's /run/user/<uid>>/herdr-core/
+    <HC_SESSION>.sock. None when it can't be told here (macOS without XDG_RUNTIME_DIR)."""
+    env = os.environ
+    if env.get("HC_SOCKET"):
+        return env["HC_SOCKET"]
+    pin = pinned_socket()
+    if pin:
+        return pin
+    run_dir = env.get("XDG_RUNTIME_DIR") or ""
+    if not run_dir.startswith("/") and sys.platform.startswith("linux") and os.path.isdir(f"/run/user/{os.getuid()}"):
+        run_dir = f"/run/user/{os.getuid()}"
+    if run_dir.startswith("/"):
+        return os.path.join(run_dir, "herdr-core", f"{env.get('HC_SESSION') or 'default'}.sock")
+    return None
+
+
+def core_listening(sock):
+    """Whether a core answers on this socket, asked without hc (which would start one): False when the socket is gone,
+    or is a leftover file no one listens on."""
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.settimeout(2)
+    try:
+        s.connect(sock)
+        return True
+    except OSError:
+        return False
+    finally:
+        s.close()
 
 
 def session_socket(name):
@@ -411,8 +445,11 @@ def _rest_list(d):
     return d
 
 
-def _hc_raw(*args):
-    r = run(["hc", *args, "--json"])
+def _hc_raw(*args, hc="hc"):
+    try:
+        r = run([hc, *args, "--json"])
+    except FileNotFoundError:   # an hc named by its path that is gone (a test's fake one)
+        return None
     if r.returncode != 0:
         return None
     try:
@@ -421,10 +458,10 @@ def _hc_raw(*args):
         return None
 
 
-def hc_json(*args):
+def hc_json(*args, hc="hc"):
     """hc's answer as JSON, None when it fails. A terminal's status as it really is (at_rest): background work alone
-    is no turn."""
-    d = _hc_raw(*args)
+    is no turn. hc: the one to run (a path found once, for a long-lived watcher: _track)."""
+    d = _hc_raw(*args) if hc == "hc" else _hc_raw(*args, hc=hc)
     if args[:1] == ("get",):
         return rest_record(d)
     if args[:1] == ("ls",):

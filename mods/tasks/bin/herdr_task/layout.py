@@ -123,12 +123,31 @@ class Where:
         except (OSError, ValueError):
             return 0
 
+    def layout_said(self):
+        """The number LAYOUT names, or None when there is none (no file, empty, not a number)."""
+        try:
+            with open(self.layout_file) as f:
+                w = f.read().split()
+            return int(w[0]) if w else None
+        except (OSError, ValueError):
+            return None
+
     def rolled_back(self):
         return os.path.lexists(os.path.join(self.legacy, ROLLBACK))
 
     @property
     def migrated(self):
+        """The move really happened here (LAYOUT says so, no rollback): what heal, cleanup and migrate go by."""
         return self.layout() >= LAYOUT and not self.rolled_back()
+
+    @property
+    def on_new(self):
+        """The paths in use are the new ones: once migrated, or whenever SHEPHERDR_HOME names a root of its own whose
+        LAYOUT names no number (#530: a throwaway root never falls back to the person's ~/.herdr, artifacts included).
+        A move that couldn't finish there writes LAYOUT 1 (hold_old), which keeps ~/.herdr until it does. A rollback
+        still sends everything back to ~/.herdr (an older Shepherdr knows no other place)."""
+        own = bool(_abs(self.env.get("SHEPHERDR_HOME"))) and self.layout_said() is None
+        return (self.migrated or own) and not self.rolled_back()
 
     def new(self, kind):
         _, base, rel, _, _ = KINDS[kind]
@@ -138,15 +157,15 @@ class Where:
         return os.path.join(self.home, KINDS[kind][0])
 
     def path(self, kind):
-        """Where `kind` is now: the new path once migrated, else the old one."""
-        return self.new(kind) if self.migrated else self.old(kind)
+        """Where `kind` is now: the new path once on it (on_new), else the old one."""
+        return self.new(kind) if self.on_new else self.old(kind)
 
     def worktrees(self, setting=None):
         """Where new task worktrees go: the setting's folder (Settings > Tasks > Worktree folder), else
-        the data folder's worktrees/ once migrated, else the old ~/.herdr/worktrees."""
+        the data folder's worktrees/ once on the new paths, else the old ~/.herdr/worktrees."""
         if setting:
             return os.path.expanduser(setting)
-        return os.path.join(self.roots["data"], "worktrees") if self.migrated else os.path.join(self.home, LEGACY_WORKTREES)
+        return os.path.join(self.roots["data"], "worktrees") if self.on_new else os.path.join(self.home, LEGACY_WORKTREES)
 
     def worktree_roots(self, setting=None):
         """Every root task worktrees may be in (the old one drains as its tasks finish)."""
@@ -171,7 +190,10 @@ def _sh():
     lines = ['if [ -n "${SHEPHERDR_HOME:-}" ]; then SHEP_CONFIG="$SHEPHERDR_HOME/config"; SHEP_DATA="$SHEPHERDR_HOME/data"; '
              'SHEP_STATE="$SHEPHERDR_HOME/state"; else SHEP_CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/shepherdr"; '
              'SHEP_DATA="${XDG_DATA_HOME:-$HOME/.local/share}/shepherdr"; SHEP_STATE="${XDG_STATE_HOME:-$HOME/.local/state}/shepherdr"; fi',
-             f'if [ "$(cat "$SHEP_DATA/LAYOUT" 2>/dev/null | cut -c1)" = "{LAYOUT}" ] && [ ! -e "$HOME/{LEGACY}/{ROLLBACK}" ]; then',
+             # SHEPHERDR_HOME: its own root's paths while LAYOUT names no number (Where.on_new)
+             f'if {{ [ "$(cat "$SHEP_DATA/LAYOUT" 2>/dev/null | cut -c1)" = "{LAYOUT}" ] || {{ [ -n "${{SHEPHERDR_HOME:-}}" ] '
+             '&& [ -z "$(cat "$SHEP_DATA/LAYOUT" 2>/dev/null | tr -dc 0-9)" ]; }; } '
+             f'&& [ ! -e "$HOME/{LEGACY}/{ROLLBACK}" ]; then',
              " ".join(f'{var(k)}="$SHEP_{b.upper()}/{rel}";' for k, (_, b, rel, _, _) in KINDS.items()),
              "else", " ".join(f'{var(k)}="$HOME/{old}";' for k, (old, _, _, _, _) in KINDS.items()), "fi",
              # a throwaway's own settings file (HERDR_TASK_SETTINGS), never the real one its HOME names (core/paths.js)
@@ -197,10 +219,11 @@ def SHEP(rel, _t={table!r}):
         "state": os.path.join(a("XDG_STATE_HOME") or os.path.join(H, ".local", "state"), "shepherdr")}}
     try:
         with open(os.path.join(R["data"], "LAYOUT")) as f:
-            on = int((f.read().split() or ["0"])[0]) >= {LAYOUT} and not os.path.lexists(os.path.join(H, "{LEGACY}", "{ROLLBACK}"))
+            w = f.read().split()
+        n = int(w[0]) if w else None
     except (OSError, ValueError):
-        on = False
-    if on:
+        n = None
+    if ((one and n is None) or (n or 0) >= {LAYOUT}) and not os.path.lexists(os.path.join(H, "{LEGACY}", "{ROLLBACK}")):
         for old, (base, new) in _t.items():
             if rel == old or rel.startswith(old + "/"):
                 return os.path.join(R[base], new + rel[len(old):])
@@ -642,6 +665,8 @@ def migrate(home=None, env=None, mac=None, dry=False, force=False, wait=30, agai
         return out
     why = shared_disk(w)
     if why and not force:
+        if not dry:
+            hold_old(w)
         out["state"] = "refused"
         out["notes"].append(f"not moved by itself: {why} (a network disk; file locks aren't safe there). "
                             "`shepherdr migrate --force` moves it when no other machine uses this home.")
@@ -659,6 +684,7 @@ def migrate(home=None, env=None, mac=None, dry=False, force=False, wait=30, agai
             return out
         for r in w.roots.values():
             os.makedirs(r, exist_ok=True)
+        hold_old(w)   # a move that stops half way (a full disk, a crash) keeps the old paths until it finishes
         os.makedirs(w.legacy, exist_ok=True)
         j = _journal(w)
         j.setdefault("started", int(time.time() * 1000))
@@ -685,6 +711,22 @@ def migrate(home=None, env=None, mac=None, dry=False, force=False, wait=30, agai
         _fsync_dir(os.path.dirname(w.layout_file))
     out["state"] = "migrated"
     return out
+
+
+def hold_old(w):
+    """Under a SHEPHERDR_HOME root whose LAYOUT names no number (where every reader takes the new paths: Where.on_new),
+    writes LAYOUT 1 before a move that may not finish, so the data stays found in ~/.herdr until the move writes 2. Only
+    where there's no LAYOUT file yet (never over a 2 a finished move wrote); any reader, old or new, reads 1 as the old
+    paths."""
+    if not _abs(w.env.get("SHEPHERDR_HOME")) or os.path.lexists(w.layout_file):
+        return
+    try:
+        os.makedirs(os.path.dirname(w.layout_file), exist_ok=True)
+        fd = os.open(w.layout_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+    except OSError:
+        return
+    with os.fdopen(fd, "w") as f:
+        f.write("1\n")
 
 
 def summary(res):

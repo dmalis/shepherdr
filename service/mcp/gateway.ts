@@ -34,7 +34,7 @@ function shepPaths(env: Record<string, string | undefined>, home: string): any {
   const r = (P as any).roots(home, env, process.platform === "darwin");
   let layout = "";
   try { layout = readFileSync(join(r.data, "LAYOUT"), "utf8"); } catch {}
-  return (P as any).pathsFrom(home, r, (P as any).isMigrated(layout, existsSync(join(home, (P as any).LEGACY, (P as any).ROLLBACK))));
+  return (P as any).pathsFrom(home, r, (P as any).isMigrated(layout, existsSync(join(home, (P as any).LEGACY, (P as any).ROLLBACK)), env));
 }
 
 /** Whether MCP Apps is on for this machine's agents: not off in its settings file (Settings › Plugins, plugins_off), nor

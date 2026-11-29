@@ -223,6 +223,10 @@ def move_data(r, a, home):
     try:
         res = L.migrate(home=r.root, env=None if home else {}, dry=a.dry_run)
     except Exception as e:  # a lock held, a full disk: the data stays on the old paths, still working
+        try:
+            L.hold_old(L.Where(r.root, None if home else {}))   # also under a SHEPHERDR_HOME root (layout.py)
+        except Exception:
+            pass
         r.notes.append(f"Shepherdr's data stays in ~/.herdr for now ({e}); `shepherdr migrate` tries again")
         return
     if a.dry_run:

@@ -6,7 +6,8 @@
 //   state  ~/.local/state/shepherdr   service/, browser/, secret-drop/, secret-served/, cli-check.json, machine-hold.json
 // SHEPHERDR_HOME=<root> puts them under <root>/{config,data,state,cache}; else XDG_* are honoured. Until a machine's
 // data moved (data/LAYOUT says 2) every kind is its old ~/.herdr path; after, the old paths link to the new ones, so
-// a reader on either is right on any machine, old or new.
+// a reader on either is right on any machine, old or new. A SHEPHERDR_HOME root is on its own paths at once, unless a
+// move into it hasn't finished (its LAYOUT says 1; #530).
 // Shared core: the source is core/paths.js; bin/sync-shared copies it into the mods in lib/COPIES.
 
 export const LAYOUT = 2;
@@ -77,8 +78,14 @@ export function pathsFrom(home, r, migrated = false) {
   return out;
 }
 
-/** Whether a LAYOUT file's text (and no rollback mark) means the new layout. */
-export const isMigrated = (layoutText, rolledBack = false) => !rolledBack && Number(String(layoutText ?? "").trim().split(/\s+/)[0]) >= LAYOUT;
+/** Whether the new layout's paths are in use: a LAYOUT file's text says so, or env's SHEPHERDR_HOME names a root of its
+ *  own and LAYOUT names no number (#530: never the person's ~/.herdr then; a move that couldn't finish writes 1, the old
+ *  paths), and no rollback mark. */
+export const isMigrated = (layoutText, rolledBack = false, env = {}) => {
+  const w = String(layoutText ?? "").trim().split(/\s+/)[0];
+  const n = /^\d+$/.test(w) ? Number(w) : null;
+  return !rolledBack && ((n ?? 0) >= LAYOUT || (n === null && !!abs(env.SHEPHERDR_HOME)));
+};
 
 /** A task worktree's path (any machine, any root this or an older Shepherdr made them in): kept out of the lists of
  *  folders people work in. */
@@ -94,7 +101,9 @@ export const SH = [
   'if [ -n "${SHEPHERDR_HOME:-}" ]; then SHEP_CONFIG="$SHEPHERDR_HOME/config"; SHEP_DATA="$SHEPHERDR_HOME/data"; '
     + 'SHEP_STATE="$SHEPHERDR_HOME/state"; else SHEP_CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/shepherdr"; '
     + 'SHEP_DATA="${XDG_DATA_HOME:-$HOME/.local/share}/shepherdr"; SHEP_STATE="${XDG_STATE_HOME:-$HOME/.local/state}/shepherdr"; fi',
-  `if [ "$(cat "$SHEP_DATA/LAYOUT" 2>/dev/null | cut -c1)" = "${LAYOUT}" ] && [ ! -e "$HOME/${LEGACY}/${ROLLBACK}" ]; then`,
+  `if { [ "$(cat "$SHEP_DATA/LAYOUT" 2>/dev/null | cut -c1)" = "${LAYOUT}" ] || { [ -n "\${SHEPHERDR_HOME:-}" ] `
+    + `&& [ -z "$(cat "$SHEP_DATA/LAYOUT" 2>/dev/null | tr -dc 0-9)" ]; }; } `
+    + `&& [ ! -e "$HOME/${LEGACY}/${ROLLBACK}" ]; then`,
   Object.entries(KINDS).map(([k, [, b, rel]]) => `${shVar(k)}="$SHEP_${b.toUpperCase()}/${rel}";`).join(" "),
   "else",
   Object.entries(KINDS).map(([k, [old]]) => `${shVar(k)}="$HOME/${old}";`).join(" "),
@@ -118,10 +127,11 @@ def SHEP(rel, _t=${pyTable}):
         "state": os.path.join(a("XDG_STATE_HOME") or os.path.join(H, ".local", "state"), "shepherdr")}
     try:
         with open(os.path.join(R["data"], "LAYOUT")) as f:
-            on = int((f.read().split() or ["0"])[0]) >= ${LAYOUT} and not os.path.lexists(os.path.join(H, "${LEGACY}", "${ROLLBACK}"))
+            w = f.read().split()
+        n = int(w[0]) if w else None
     except (OSError, ValueError):
-        on = False
-    if on:
+        n = None
+    if ((one and n is None) or (n or 0) >= ${LAYOUT}) and not os.path.lexists(os.path.join(H, "${LEGACY}", "${ROLLBACK}")):
         for old, (base, new) in _t.items():
             if rel == old or rel.startswith(old + "/"):
                 return os.path.join(R[base], new + rel[len(old):])

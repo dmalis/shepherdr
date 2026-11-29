@@ -161,7 +161,8 @@ class Flow(harness.Throwaway):
         # long TMPDIR never sends the service to the shared /tmp/shepherdr-<uid> (service/paths.ts sockPath). A Codex
         # reviewer's sandbox still refuses unix sockets, though: there this check stops at the service's lock, and its
         # worker runs it
-        super().__init__(tree, name, real_core=REAL_CORE, session=f"flow{os.getpid()}{name[0]}")
+        # a session of its own: branch and break, fork and fork-auto, ... start with the same letter
+        super().__init__(tree, name, real_core=REAL_CORE, session=f"flow{os.getpid()}{name[0]}{next(harness._count)}")
         self.steps = steps or self.STEPS
         self.tasks_settings = tasks or {}  # more of Settings › Tasks for this run (a slice's case)
         assert world in (None, *self.WORLDS), world
@@ -298,19 +299,22 @@ class Flow(harness.Throwaway):
             return ""
 
     def close(self):
-        if self.service and self.service.poll() is None:
-            self.service.terminate()
-            try:
-                self.service.wait(10)
-            except subprocess.TimeoutExpired:
-                self.service.kill()
-                self.service.wait(10)
-        if self.log:
-            self.log.close()
-        if self.held:
-            self.held.close()
-        # a real core stopped (only the throwaway session, named on the call), the folders removed
-        super().close()
+        try:
+            if self.service and self.service.poll() is None:
+                self.service.terminate()
+                try:
+                    self.service.wait(10)
+                except subprocess.TimeoutExpired:
+                    self.service.kill()
+                    self.service.wait(10)
+            if self.log:
+                self.log.close()
+            if self.held:
+                self.held.close()
+        finally:
+            # what it started ended, a real core stopped (only the throwaway session, named on the call), the folders
+            # removed
+            super().close()
 
     # ---- the path ------------------------------------------------------------------------------------------------
 
@@ -1007,7 +1011,10 @@ class FlowCheck(unittest.TestCase):
             finally:
                 if f:
                     cls.logs[name] = f.service_log()
-                    f.close()
+                    try:
+                        f.close()
+                    except BaseException as e:  # noqa: BLE001: a clean-up that failed fails the check too (#530)
+                        errors.setdefault(name, e)
         runs = [("branch", ROOT), ("main", main)]
         if not REAL_CORE:
             # the failure it protects: this tree with a worker that no longer reports to its Assistant
