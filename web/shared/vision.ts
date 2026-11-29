@@ -31,6 +31,8 @@ export interface VisionLook {
   here?: true
   why?: string
   questions?: string[]
+  /** how the space's Assistant gets a used one: in its session note, or by the read-now command its note names */
+  assistant?: 'note' | 'command'
   /** on Read only */
   text?: string
 }
@@ -64,6 +66,13 @@ export const visionTone = (l: VisionLook): VisionTone =>
   l.state === 'used' ? 'ok' : l.state === 'unreadable' || l.state === 'too_big' ? 'warn' : l.state === 'outside' ? 'bad' : 'quiet'
 
 /** the state's line, as the row says it */
+/** a used vision too long for the Assistant's session note: said, with its size, never hidden (dmalis/shepherdr#581; the full text at its start: #620) */
+export function visionAssistantLine(l: VisionLook): string | null {
+  return l.state === 'used' && l.assistant === 'command'
+    ? `At ${kb(l.bytes ?? 0)} it’s too long for the Assistant’s note, so the Assistant reads it by command before it plans work.`
+    : null
+}
+
 export function visionLine(l: VisionLook): string {
   switch (l.state) {
     case 'used': return `${l.path} · used`

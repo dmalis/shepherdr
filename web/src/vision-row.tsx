@@ -16,7 +16,7 @@ import { Btn, I, Tgl } from './ui.tsx'
 import type { IconName } from './icons.ts'
 import type { LevelConfig, Snapshot } from '@shared/types.ts'
 import {
-  changedWords, kb, VISION_DEFAULT, VISION_KEY, VISION_PATH_MAX, type VisionLook, visionLine, visionPathProblem, visionTone, type VisionTone,
+  changedWords, kb, VISION_DEFAULT, VISION_KEY, VISION_PATH_MAX, type VisionLook, visionAssistantLine, visionLine, visionPathProblem, visionTone, type VisionTone,
 } from '@shared/vision.ts'
 import './vision-row.css'
 
@@ -127,7 +127,7 @@ function StateLine({ repo, name, path, pluginOn, offHere, place }: { repo: strin
     <div className="vis-state" data-tone={tone}>
       <span className="vis-line" role="status">
         <I n={ICON[tone]} c="s16" />
-        <span>{visionLine(look)}{meta && <small>{meta}</small>}</span>
+        <span>{visionLine(look)}{meta && <small>{meta}</small>}{visionAssistantLine(look) && <small>{visionAssistantLine(look)}</small>}</span>
       </span>
       {look.state === 'used' && <Btn small onClick={() => openVision({ repo }, `${name}: ${look.path}`)}>Read</Btn>}
     </div>

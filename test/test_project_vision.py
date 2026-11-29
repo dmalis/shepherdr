@@ -540,6 +540,22 @@ class Command(Base):
             vision.cmd_vision(argparse.Namespace(id=None, folder=self.main, json=True, text=False, space=None))
         self.assertEqual(json.loads(out.getvalue())["state"], "off")
 
+    def test_it_says_whether_the_assistant_gets_the_text_or_reads_it_by_command(self):
+        import contextlib
+        import io
+
+        def look():
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                vision.cmd_vision(argparse.Namespace(id=None, folder=self.main, json=True, text=False, space=None))
+            return json.loads(out.getvalue())
+        self.put(self.main, "VISION.md", TEXT)
+        self.assertEqual(look()["assistant"], "note")
+        # within the 16 KB cap, too long for its session note: Settings says so (the full text at its start: #620)
+        self.put(self.main, "VISION.md", PLAIN + "A line of direction for this project.\n" * 240)
+        got = look()
+        self.assertEqual((got["state"], got["assistant"]), ("used", "command"))
+
 
 if __name__ == "__main__":
     unittest.main()

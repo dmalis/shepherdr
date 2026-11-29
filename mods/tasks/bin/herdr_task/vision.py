@@ -527,6 +527,31 @@ def pr_sync(s, t, gh):
 
 # ---- the Assistant -----------------------------------------------------------------------------------------------
 
+HOW = ("Project visions (Shepherdr's Project vision plugin): before you shape work in a project, read its vision "
+       "(`herdr-task vision --folder <its folder>` prints it, or nothing when it has none) and answer its workers' "
+       "questions from it (`herdr-task vision <task> --folder <folder>`: the copy that task started with). It is "
+       "direction, not a rule: the person's words always win. When an ask doesn't fit it, say so in one line and offer "
+       "to update the vision; never block or delay the work for it, and never change the file without the person's "
+       "yes.")
+
+
+def assistant_whole(how, folder, rel, text):
+    """The Assistant's part with the vision's text in it."""
+    return "\n".join([how, f"This space's project vision ({rel} in {folder}): {DIRECTION}.", fenced(text)])
+
+
+def assistant_gets(folder, rel, text):
+    """How an Assistant on this project gets a used vision: "note" (its text in its session note) or "command" (too long
+    beside Shepherdr's own words there, as Everywhere's settings and Reactions on make them: named, with its read-now
+    command)."""
+    try:
+        from .assistant_settings import note_room, rows
+        room = note_room(rows(None, folder=folder))
+    except Exception:  # noqa: BLE001: unknown is said as the command, never as the whole text
+        return "command"
+    return "note" if len(assistant_whole(HOW, folder, rel, text)) <= room else "command"
+
+
 def assistant_part(folder, space=None, room=None):
     """The Assistant's session note part: the vision of the project its space sits on, and how it uses visions; ""
     with the plugin off. A project without one adds nothing but the one how-to line (no reminder to write one). room:
@@ -535,12 +560,7 @@ def assistant_part(folder, space=None, room=None):
     if not on():
         return ""
     from types import SimpleNamespace
-    how = ("Project visions (Shepherdr's Project vision plugin): before you shape work in a project, read its vision "
-           "(`herdr-task vision --folder <its folder>` prints it, or nothing when it has none) and answer its workers' "
-           "questions from it (`herdr-task vision <task> --folder <folder>`: the copy that task started with). It is "
-           "direction, not a rule: the person's words always win. When an ask doesn't fit it, say so in one line and offer "
-           "to update the vision; never block or delay the work for it, and never change the file without the person's "
-           "yes.")
+    how = HOW
     if not folder:
         return how
     rel, _ = path_of(SimpleNamespace(loc={"folder": folder}), None, space)
@@ -548,7 +568,7 @@ def assistant_part(folder, space=None, room=None):
         return how   # off for this space's project
     got = read(folder, rel)
     if got["state"] == "used":
-        whole = "\n".join([how, f"This space's project vision ({rel} in {folder}): {DIRECTION}.", fenced(got["text"])])
+        whole = assistant_whole(how, folder, rel, got["text"])
         if room is None or len(whole) <= room:
             return whole
         return (how + f" This space's project has one, {rel} ({fmt_kb(got.get('bytes'))}, too long for this note): run "
@@ -593,6 +613,9 @@ def cmd_vision(args):
     data = {**got, "folder": loc["folder"], "from": FROM_WORDS.get(by, by), "plugin": on()}
     if got.get("state") == "used":
         data["questions"] = questions(got["text"])
+        # how the space's Assistant gets it: in its session note, or (too long beside Shepherdr's own words there) by
+        # the read-now command its note names; the full text at its start is #620
+        data["assistant"] = assistant_gets(loc["folder"], rel, got["text"])
     if got.get("state") == "too_big":
         data["cap"] = CAP
     if getattr(args, "json", False):
