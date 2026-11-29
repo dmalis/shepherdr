@@ -159,8 +159,14 @@ def earlier_words(rounds, path=None):
             path = None
     older = "\n".join(round_words(r, False) for r in rounds[:-1])
     newest = round_words(rounds[-1])
+    if len(newest) > INLINE_MAX and not path:
+        # #578: never a cut answer with nowhere to read the rest: refused before its reviewer starts
+        from .base import Fail
+        raise Fail(f"The last round's findings with your --answer come to {len(newest):,} characters, more than the "
+                   f"{INLINE_MAX:,} that fit in your reviewer's prompt, and this task has no temp folder to keep them in "
+                   "whole: answer each finding in fewer words and run the same command again. Nothing was started.")
     if len(newest) > INLINE_MAX:   # a very long answer: its start here, all of it in the file
-        newest = newest[:INLINE_MAX] + ("\n(cut here: the rest is in the file above)" if path else "\n(cut)")
+        newest = newest[:INLINE_MAX] + "\n(cut here: the rest is in the file above)"
     if path:
         return (f"{HEAD}\n\nEvery earlier round, word for word with your worker's answers, is in {path}: read it all "
                 f"before you judge them. In short:\n{older}\n\nThe newest:\n\n{newest}")

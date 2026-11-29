@@ -1307,6 +1307,43 @@ class LaterRoundsReadTheirOwnChange(unittest.TestCase):
         whole = "1. Fixed: " + "x" * (review_since.ANSWER_MAX - 40) + "\n9. The last one."
         self.reviewed(answer=whole)
         self.assertEqual(self.task["reviews"][-1]["answer"], whole, "at the limit, kept whole")
+        # about 50 KB: past what goes inline, so its reviewer reads it from the earlier-rounds file, every reply in it
+        row = self.task["review_launches"][-1]
+        path = os.path.join(self.task["tmp"], f"review-{row['id']}-earlier.md")
+        self.assertIn(path, self.prompt())
+        with open(path) as f:
+            self.assertIn(whole, f.read(), "the whole answer, the last finding's reply too")
+
+    def test_with_no_temp_folder_a_long_answer_is_refused_never_cut(self):
+        """Round 2's finding: with no task temp folder, a 31,542-character answer reached its reviewer cut."""
+        self.round_one()
+        self.commit("the fix")
+        self.task["tmp"] = None
+        starts = len([c for c in self.hc.calls if c[:2] == ["hc", "run"]])
+        long_answer = "1. Fixed: " + "y" * 31500 + "\n9. The last one."
+        from herdr_task.base import Fail
+        with self.assertRaises(Fail) as e:
+            self.reviewed(answer=long_answer)
+        self.assertIn("no temp folder", str(e.exception))
+        self.assertEqual(len([c for c in self.hc.calls if c[:2] == ["hc", "run"]]), starts)
+        self.assertNotIn("answer", self.task["reviews"][-1])
+        short = "1. Fixed y.\n9. The last one."
+        self.reviewed(answer=short)
+        self.assertIn(short, self.prompt(), "a short one goes inline, whole")
+
+    def test_a_go_ahead_on_a_dispute_started_before_the_update_says_to_add_the_report(self):
+        """A refused launch from before #578 kept no dispute: the retry says to give it again, never silence."""
+        self.round_one()
+        self.reviewed(report="The finding reads an old file.")
+        row = self.task["review_launches"][-1]
+        row.pop("dispute", None)   # as a launch from before this change
+        self.answer(row, None, end="error")
+        self.reviewed()
+        n = len(self.task["review_launches"])
+        v, text = self.reviewed(go_ahead="The person: try again.")
+        self.assertIn("Nothing was started", text)
+        self.assertIn('--go-ahead "<their own words>" --report', text)
+        self.assertEqual(len(self.task["review_launches"]), n)
 
     def test_a_change_that_wont_go_onto_the_new_main_falls_back_and_says_so(self):
         a, _ = self.round_one()

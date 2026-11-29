@@ -745,6 +745,10 @@ def cmd_reviewed(args):
                         f"verdict: {verdict_word(done)}. Fix what must be fixed and commit (a new commit gets a new round "
                         "while rounds are left" + (", then a final check" if fc and more else "") + "), or say "
                         f"ready. A must-fix finding you judge wrong: {wrong}.")
+                if go_ahead and done.get("verdict") == "must_fix" and not (fc and used >= rounds):
+                    # #578: a retry the person allowed after a dispute whose start kept no words (a launch from before)
+                    text += (f" Nothing was started. If the refused start was for a dispute, run {again[:-1]} --go-ahead "
+                             "\"<their own words>\" --report \"<why, as you said it then>\"`.")
                 out.update(already=head)
             elif not done and passed_for(s, t, wt, head):
                 # #1178, #388: a clean merge of the base or Herdr's own restack of a reviewed commit: its review holds
