@@ -2,7 +2,7 @@
 // once; a good one gets its defaults. The browser side (a missing element, a blank page, a crash) is
 // `bun web/demo/shots.ts --self-check`, run in CI's browser job.
 import { expect, test } from 'bun:test'
-import { addressOf, looksBlank, parseList } from './shots.ts'
+import { addressOf, looksBlank, parseBox, parseList, pngSize } from './shots.ts'
 
 test('a good list gets its defaults: four shots a path, the list’s case, / as its address', () => {
   const [a, b] = parseList({ case: 'radar', paths: [{ name: 'radar-shop', url: '?page=radar' }, { name: 'one', case: 'empty', sizes: ['phone'], themes: ['dark'], steps: [{ click: 'text=Pause', on: 'phone' }, { type: 'textarea', text: 'hi' }, { sleep: 200 }, { spaces: true }] }] })
@@ -56,4 +56,20 @@ test('a picture of one colour, or as good as, is blank; a page of words is not',
   expect(looksBlank({ distinct: 1, top: 1 })).toBe(true)
   expect(looksBlank({ distinct: 40, top: 0.9995 })).toBe(true)
   expect(looksBlank({ distinct: 400, top: 0.93 })).toBe(false)
+})
+
+test('a change step takes what /demo/change takes; anything else is refused before a browser starts', () => {
+  expect(parseList([{ name: 'a', steps: [{ change: { tasks: 'SHOP-12', set: { status: 'done' } } }] }])[0]!.steps[0]).toEqual({ change: { tasks: 'SHOP-12', set: { status: 'done' } } })
+  for (const change of ['SHOP-12', ['x'], null]) expect(() => parseList([{ name: 'a', steps: [{ change }] }])).toThrow('change takes what POST /demo/change takes')
+})
+
+test('--crop: a box is x,y,width,height in whole pixels, and a PNG says its size', () => {
+  expect(parseBox('0, 120,390,600')).toEqual({ x: 0, y: 120, width: 390, height: 600 })
+  for (const bad of ['1,2,3', '1,2,0,4', '-1,0,10,10', '1.5,0,10,10', 'a,b,c,d', undefined]) expect(() => parseBox(bad)).toThrow('x,y,width,height')
+  const head = new Uint8Array(24)
+  head.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+  new DataView(head.buffer).setUint32(16, 390)
+  new DataView(head.buffer).setUint32(20, 1688)
+  expect(pngSize(head)).toEqual({ width: 390, height: 1688 })
+  expect(() => pngSize(new Uint8Array(24))).toThrow('not a PNG')
 })

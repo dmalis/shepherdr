@@ -168,7 +168,13 @@ The demo, with a fictional day and no service:
 ```bash
 bun run build
 bun web/demo/serve.ts [port]      # then open it; ?case=empty and ?case=down show those states
+curl -d '{"tasks":"SHOP-12","set":{"status":"done"}}' 127.0.0.1:7799/demo/change   # a row changed while it's open
 ```
+
+Each page keeps the case it was opened with, in a cookie named by the demo's port, so a before and an after demo on
+one host never reset each other. `?case=fail` makes every action fail, and every send fail as the service refuses
+one (a failed bubble with Retry). `/demo/change` takes `{ "tasks" | "places" | "artifacts" | "cards": "<id>",
+"set": { … } }` or `"remove": true`, or `{ "say": "<chat key>", "text": "…" }`; a reload starts the day over.
 
 Proof screenshots of the demo, without a script of your own: list the states as named click paths and
 `web/demo/shots.ts` takes each at 390 px and desktop width, light and dark (`<name>-<phone|desktop>-<light|dark>.png`).
@@ -180,8 +186,10 @@ bun web/demo/shots.ts my-shots.json --out <scratch>/shots [--only a,b] [--jobs 3
 ```
 
 A path is a `name`, a `url` (`?place=…&page=…`, after the host), a `case`, `steps` (`click`, `type` with `text`,
-`press`, `wait`, `gone`, `scroll`, `spaces`, `goto`, `eval`, `sleep`; a step with `"on": "phone"` runs at that size
-only) and an optional `crop` (a selector or a box). Selectors are Playwright's: CSS, `text=…`,
+`press`, `wait`, `gone`, `scroll`, `spaces`, `goto`, `eval`, `sleep`, and `change` with what `/demo/change` takes;
+a step with `"on": "phone"` runs at that size only) and an optional `crop` (a selector or a box). A picture taken
+some other way (a herdr-browser screenshot) is cut with `bun web/demo/shots.ts --crop <picture> <x,y,width,height>
+--out <file.png>`, no image library needed. Selectors are Playwright's: CSS, `text=…`,
 `role=button[name="Pause"]`. It does the demo's chores itself: the one-time notice, the spaces list on a phone when a
 click's target is in it, any Loading waited out (`"loading": true` takes the loading screen instead), fonts,
 pictures and animations settled, reduced motion and Settings' Motion off (`--motion reduced` for both on). Every

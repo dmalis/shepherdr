@@ -132,6 +132,14 @@ export function detach(key: string, index: number) {
 /** what the server is asked: the message, by its id (asked again, the same id gets the same answer) */
 const sendOf = (o: Outgoing) => ({ type: 'send', chat: o.chat, text: o.text, attachments: o.files.map((f) => f.path), cid: o.cid, ...(o.reply?.task ? { replyTask: o.reply.task } : { reply: o.reply?.id }), human: true, ...(o.hold ? { hold: true } : {}), ...(o.was ? { was: o.was } : {}), ...(o.how ? { how: o.how } : {}) })
 
+/** a send's answer: it went in (or waits its turn, or for an answer) */
+type Answer = { ok?: boolean; error?: string; waiting?: boolean; waitsFor?: Outgoing['waitsFor']; at?: number }
+/** dmalis/shepherdr#313: an answer that says no in its body (`ok: false`) is a failed send with its words, never a
+ *  sent one (the service refuses with a 4xx, which act throws; an answer like this must not pass for delivered) */
+function refused(r: Answer | undefined) {
+  if (r?.ok === false) throw new Error(r.error || 'It did not go in.')
+}
+
 async function deliver(cid: string, pending: Promise<string>[]) {
   const first = getState().outbox.find((x) => x.cid === cid)
   if (!first || first.state !== 'sending') return
@@ -164,16 +172,17 @@ async function deliver(cid: string, pending: Promise<string>[]) {
     if (!o || o.state !== 'sending') return
     // a reload now would cut it off on its way
     const release = holdReload()
-    let r: { waiting?: boolean; waitsFor?: Outgoing['waitsFor']; at?: number }
+    let r: Answer
     try {
       r = await retrying(
-        () => act<typeof r>(sendOf({ ...o, files }), AbortSignal.timeout(SEND_TIMEOUT)),
+        () => act<Answer>(sendOf({ ...o, files }), AbortSignal.timeout(SEND_TIMEOUT)),
         first.at,
         { onWait: (offline) => patch((x) => (!!x.offline === offline ? {} : { offline: offline || undefined })) },
       )
     } finally {
       release()
     }
+    refused(r)
     const serverAt = typeof r?.at === 'number' ? r.at : undefined
     patch((x) => ({ state: 'sent', error: undefined, offline: undefined, serverAt, ...(x.queued || x.wentAt ? {} : { waiting: r?.waiting || undefined, waitsFor: (r?.waiting && r.waitsFor) || undefined }) }))
   } catch (e) {
@@ -302,7 +311,8 @@ export async function recheckWaiting() {
       if (s?.state === 'went') set({ waiting: undefined, waitsFor: undefined, wentAt: Date.now(), serverAt: typeof s.at === 'number' ? s.at : o.serverAt })
       else if (s?.state === 'failed') set({ state: 'failed', error: s.error || 'It did not go in.', waiting: undefined })
       else if (s?.state === 'unknown') {
-        const r = await act<{ waiting?: boolean; waitsFor?: Outgoing['waitsFor']; at?: number }>(sendOf(o), AbortSignal.timeout(SEND_TIMEOUT))
+        const r = await act<Answer>(sendOf(o), AbortSignal.timeout(SEND_TIMEOUT))
+        if (r?.ok === false) { set({ state: 'failed', error: r.error || 'It did not go in.', waiting: undefined }); continue }
         set({ waiting: r?.waiting || undefined, waitsFor: (r?.waiting && r.waitsFor) || undefined, ...(r?.waiting ? {} : { wentAt: Date.now() }), serverAt: typeof r?.at === 'number' ? r.at : o.serverAt })
       }
     } catch (e) {
