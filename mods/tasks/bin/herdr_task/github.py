@@ -9,7 +9,7 @@ import shutil
 from .base import Fail, GH, git, hc_json, now, run, STORE
 from .agents import agent_running, detail, fit, live_agents, live_helpers, mid_turn_agents
 from .after_accept import start as after_accept
-from . import rebased_push
+from . import issue_link, rebased_push
 from . import ghbudget
 
 
@@ -347,6 +347,7 @@ def pr_open(s, task, repo, summary=None):
             pr_describe(s, task, summary)
             if summary:
                 pr_note(task, pr.get("repo") or repo, summary)
+            issue_link.ensure(task, repo, gh)  # dmalis/shepherdr#298: its Part of #n lines, the ones it lacks
             return pr
         if ok and pr.get("taken"):
             # --pr (#1155): the pull request it took is closed: said, never a new one of its own instead.
@@ -360,6 +361,7 @@ def pr_open(s, task, repo, summary=None):
         pr_describe(s, task, summary)
         if summary:
             pr_note(task, repo, summary)
+        issue_link.ensure(task, repo, gh)  # dmalis/shepherdr#298
         return task["pr"]
     # SHEP-59: never a second pull request for a branch that already had one merged (one at its tip
     # is done before this: already_merged()); commits made since go on a new branch.
@@ -371,7 +373,7 @@ def pr_open(s, task, repo, summary=None):
         raise Fail(f"This task's base is a commit ({task['base'][:9]}), not a branch: its folder was on a detached commit "
                    f"when it started. Give it a branch to merge into (herdr-task edit <task> --base <branch>), then ready again.")
     ok, out, err = gh("pr", "create", "--repo", repo, "--head", br, "--base", task.get("base") or "main",
-                      "--title", pr_title(s, task), "--body", pr_body(s, task, summary),
+                      "--title", pr_title(s, task), "--body", pr_body(s, task, summary, repo),
                       *(["--draft"] if task.get("pr_draft") else []))
     task.pop("pr_title_new", None)
     task.pop("pr_body_new", None)
@@ -450,13 +452,13 @@ def pr_describe(s, task, summary=None):
         if gh("pr", "edit", n, "--repo", repo, "--title", fit_title(task["pr_title"]))[0]:
             edited(task)
     if task.pop("pr_body_new", None) and task.get("pr_body"):
-        if gh("pr", "edit", n, "--repo", repo, "--body", task["pr_body"])[0]:
+        if gh("pr", "edit", n, "--repo", repo, "--body", pr_body(s, task, repo=repo))[0]:  # as written, its Part of #n lines on top
             edited(task)
         return
     if pr.get("branch") or task.get("pr_body"):
         return
     ok, body, _ = gh("pr", "view", n, "--repo", repo, "--json", "body", "-q", ".body")
-    new = described(s, task, body, pr_body(s, task, summary)) if ok else None
+    new = described(s, task, body, pr_body(s, task, summary, repo)) if ok else None
     if new is not None and gh("pr", "edit", n, "--repo", repo, "--body", new)[0]:
         edited(task)
 
@@ -487,13 +489,14 @@ def fit_title(title):
     return fit(title, PR_TITLE_MAX)
 
 
-def pr_body(s, task, summary=None):
+def pr_body(s, task, summary=None, repo=None):
     """Short: what ready said (summary), the details and its proof's title (SHEP-322: no task key; its marks find it). Never the
     brief: that stays with the task in Shepherdr. Between its marks (#1208), so a later ready keeps what was added around
     it. Its agent's own (--pr-body, #1087) instead, as written, when given."""
+    issues = issue_link.issues_of(task, repo or (task.get("pr") or {}).get("repo"))  # dmalis/shepherdr#298
     if task.get("pr_body"):
-        return task["pr_body"]
-    lines = [MARK_START]
+        return issue_link.with_part_of(task["pr_body"], issues)
+    lines = [MARK_START, *issue_link.lines_for("", issues), *([""] if issues else [])]
     if summary and summary.strip():
         lines += ["## Summary", "", summary.strip()]
     if (task.get("details") or "").strip():
@@ -1350,7 +1353,8 @@ def remove_worktree(s, task):
             return False
         reg = registered_worktree(main, wt)
         if reg:
-            ok, out, _ = git(wt, "status", "--porcelain", "--untracked-files=no")
+            # dmalis/shepherdr#326: new files not committed are work too (a notes file): kept, the leftovers check says so
+            ok, out, _ = git(wt, "status", "--porcelain")
             if not ok or out:
                 return False
         elif not (task.get("worktree_removing") or removal_leftover(wt)):

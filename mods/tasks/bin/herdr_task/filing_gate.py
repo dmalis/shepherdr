@@ -252,6 +252,7 @@ def tasks_of(lists, repo):
             link = linked(t, repo)
             if link:
                 issues.add(int(link["issue"]))
+            issues |= {n for n in t.get("issues") or () if isinstance(n, int) and n > 0}  # ready --issue (#298)
             out.append({"key": f"{pre}-{t.get('id')}" if pre else f"#{t.get('id')}", "title": fbm.one_line(t["title"], 120),
                         "prompt": str(t.get("prompt") or ""), "state": t.get("state") or "todo",
                         "done_at": int(t.get("done_at") or t.get("ended_at") or 0) or None, "issues": issues})
