@@ -172,7 +172,7 @@ def pr_merge(t, head, method="--squash", v=None, s=None, call=None, accept=False
     if why:
         return False, why, True
     from .queue_owed import hold as owed_hold
-    why = owed_hold(t)  # dmalis/shepherdr#576: a failed ready's old queue entry out first, as GitHub confirms
+    why = owed_hold(t, s)  # dmalis/shepherdr#576: an old queue entry owed out (by any task) out first, as GitHub confirms
     if why:
         return False, why, True
     pr = t["pr"]

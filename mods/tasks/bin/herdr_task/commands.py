@@ -444,9 +444,6 @@ def take_pr(s, t, number, *, ready=False, check=False):
         if (t.get("base") or into) != into and t.get("base_by") != "space":
             raise Fail(f"Pull request #{n} merges into {into}, not {t['base']}: leave --base out.")
         set_base(s, t, into)
-    from . import queue_owed  # dmalis/shepherdr#576: what is owed stays on its own pull request, and comes with this one
-    queue_owed.bind(t)
-    queue_owed.take_over(s, t, n, repo)
     t["pr"] = {"number": n, "url": v.get("url"), "repo": repo, "taken": True,
                **({"branch": head, "lease": v.get("headRefOid")} if head and head != t.get("branch") else {})}
     for k in ("pr_note", "merge_queued"):

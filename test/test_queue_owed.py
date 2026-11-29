@@ -112,13 +112,6 @@ class Hold(unittest.TestCase):
             self.assertIsNone(queue_owed.hold(t))
         self.assertEqual((gh.calls, list(t["dequeue_owed"])), ([], [f"{REPO}#3"]))
 
-    def test_an_older_true_is_its_own_pull_request(self):
-        gh = Queue({3: {"in": True, "auto": False}})
-        t = {"pr": {"number": 3, "repo": REPO}, "dequeue_owed": True}
-        with mock.patch.object(github, "gh", gh):
-            self.assertIsNone(queue_owed.hold(t))
-        self.assertEqual(([c for c in gh.calls if c[0] != "read"], "dequeue_owed" in t), ([("dequeue", 3)], False))
-
     def test_the_guard_asks_it_before_the_merge(self):
         """merge_guard.pr_merge: past its other holds, an owed dequeue GitHub can't settle holds the merge request."""
         t = {"pr": {"number": 3, "repo": REPO}}
@@ -153,7 +146,7 @@ class Tick(unittest.TestCase):
         with mock.patch.object(github, "gh", gh):
             queue_owed.owed_pass(s, t, report)
         self.assertEqual(gh.calls, [])
-        self.assertIn("can't tell which pull request", report["github_error"][0])
+        self.assertIn("doesn't say which pull request it was for", report["github_error"][0])
 
 
 class AfterUnsaid(unittest.TestCase):
@@ -194,35 +187,30 @@ class AfterUnsaid(unittest.TestCase):
 
 
 class Identity(unittest.TestCase):
-    """What is owed stays on its own pull request (commands.take_pr): an older `true` is named before the task's pull
-    request changes, and a task taking a pull request takes over what another still owes for it."""
+    """What is owed stays on its own pull request, whatever a task's `pr` says later: an older `true` names none (said,
+    never acted on), and the merge guard takes over what another task of the store still owes for the pull request it
+    is about to queue or merge, however that task came by it (--pr, --pr "" then found again by its branch)."""
 
     class Store:
         def __init__(self, *tasks):
             self.data, self.dirty = {"tasks": list(tasks)}, False
 
-    def test_an_older_true_is_named_before_the_pull_request_changes(self):
-        t = {"pr": {"number": 3, "repo": REPO}, "dequeue_owed": True}
-        queue_owed.bind(t)
-        t["pr"] = {"number": 5, "repo": REPO, "taken": True}
-        self.assertEqual(queue_owed.owed(t), [(3, REPO)])
-        gh = Queue({3: {"in": True, "auto": False}, 5: {"in": True, "auto": False}})
-        with mock.patch.object(github, "gh", gh):
-            queue_owed.owed_pass(S(), t, {})
-        self.assertEqual(([c for c in gh.calls if c[0] != "read"], gh.prs[5]["in"]), ([("dequeue", 3)], True))
+        def ref(self, t):
+            return "SD-1"
 
-    def test_an_older_true_on_a_taken_pull_request_is_said_never_acted_on(self):
-        """take_pr may have pointed `pr` elsewhere before it was named: no sure word on which one, so no mutation."""
-        t = {"pr": {"number": 5, "repo": REPO, "taken": True}, "dequeue_owed": True}
-        gh, report = Queue({5: {"in": True, "auto": False}}), {}
-        with mock.patch.object(github, "gh", gh):
-            self.assertIsNone(queue_owed.hold(t))
-            queue_owed.owed_pass(S(), t, report)
-        self.assertEqual((gh.calls, "dequeue_owed" in t), ([], False))
-        self.assertIn("can't tell which pull request", report["github_error"][0])
+    def test_an_older_true_is_said_never_acted_on(self):
+        """Its task's `pr` may have changed since it was written (#3 detached, #5 found again): no mutation on either."""
+        for pr in ({"number": 5, "repo": REPO}, {"number": 5, "repo": REPO, "taken": True}, None):
+            t = {"pr": pr, "dequeue_owed": True}
+            gh, report = Queue({3: {"in": True, "auto": False}, 5: {"in": True, "auto": False}}), {}
+            with mock.patch.object(github, "gh", gh):
+                self.assertIsNone(queue_owed.hold(t))
+                queue_owed.owed_pass(S(), t, report)
+            self.assertEqual((gh.calls, "dequeue_owed" in t, gh.prs[5]["in"]), ([], False, True), pr)
+            self.assertIn("doesn't say which pull request it was for", report["github_error"][0])
 
     def test_an_unsure_true_is_kept_beside_a_new_one_until_said(self):
-        t = {"pr": {"number": 5, "repo": REPO, "taken": True}, "dequeue_owed": True}
+        t = {"pr": {"number": 5, "repo": REPO}, "dequeue_owed": True}
         queue_owed.owe(t, 5, REPO)
         self.assertEqual(sorted(t["dequeue_owed"]), [queue_owed.UNSURE, f"{REPO}#5"])
         gh, report = Queue({5: {"in": False, "auto": False}}), {}
@@ -230,28 +218,30 @@ class Identity(unittest.TestCase):
             queue_owed.owed_pass(S(), t, report)
         self.assertEqual(("dequeue_owed" in t, len(report["github_error"])), (False, 1))
 
-    def test_a_task_taking_the_pull_request_takes_over_what_is_owed_for_it(self):
-        a = {"pr": {"number": 5, "repo": REPO, "taken": True}}
+    def test_the_guard_takes_over_what_another_task_owes_for_its_pull_request(self):
+        """A owed #3's old entry out, then moved to #5; B found #3 again by its branch (no take_pr): B's merge of #3
+        waits for that entry (held while GitHub can't answer), and A's tick no longer touches #3."""
+        a = {"pr": {"number": 5, "repo": REPO}}
         queue_owed.owe(a, 3, REPO)
-        b = {"pr": None}
+        b = {"pr": {"number": 3, "repo": REPO}}
         s = self.Store(a, b)
-        queue_owed.take_over(s, b, 3, REPO)
-        b["pr"] = {"number": 3, "repo": REPO, "taken": True}
+        calls = []
+        with mock.patch("herdr_task.triage_fix.queue_hold", lambda *x: None), \
+                mock.patch("herdr_task.review_risk.merge_hold", lambda *x: None), \
+                mock.patch.object(merge_guard, "hold", lambda *x: None), \
+                mock.patch("herdr_task.issue_link.merge_hold", lambda *x: None), \
+                mock.patch("herdr_task.issue_link.required", lambda *x: False), \
+                mock.patch.object(github, "gh", Queue({})):
+            ok, err, held = merge_guard.pr_merge(b, "abc", v={}, s=s, call=lambda *x: calls.append(x) or (True, "", ""))
+        self.assertEqual((ok, held, calls), (False, True, []))
+        self.assertIn("Pull request #3's earlier entry", err)
         self.assertEqual(("dequeue_owed" in a, queue_owed.owed(b), s.dirty), (False, [(3, REPO)], True))
-        with mock.patch.object(github, "gh", Queue({})):
-            self.assertIn("may still be active", queue_owed.hold(b))  # B's merge waits for #3's old entry
-        gh = Queue({3: {"in": True, "auto": False}})
+        gh = Queue({3: {"in": True, "auto": False}, 5: {"in": False, "auto": False}})
         with mock.patch.object(github, "gh", gh):
-            queue_owed.owed_pass(S(), a, {})  # A's tick: nothing of #3's is A's any more
-        self.assertEqual(gh.calls, [])
-
-    def test_take_pr_names_and_hands_it_over(self):
-        """The seam: commands.take_pr calls bind() and take_over() before it sets the task's new pull request."""
-        import inspect
-        from herdr_task import commands
-        src = inspect.getsource(commands.take_pr)
-        self.assertLess(src.index("queue_owed.bind(t)"), src.index('t["pr"] = {"number": n'))
-        self.assertLess(src.index("queue_owed.take_over(s, t, n, repo)"), src.index('t["pr"] = {"number": n'))
+            queue_owed.owed_pass(s, a, {})  # A's tick: nothing of #3's is A's any more
+            self.assertIsNone(queue_owed.hold(b, s))  # B's next merge: #3's old entry out first, then on
+        self.assertEqual([c for c in gh.calls if c[0] != "read"], [("dequeue", 3)])
+        self.assertNotIn("dequeue_owed", b)
 
 
 class LimitWait(unittest.TestCase):

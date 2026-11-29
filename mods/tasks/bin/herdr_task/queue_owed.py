@@ -4,7 +4,7 @@ A ready that couldn't make GitHub show its pull request's `Part of #n` lines (is
 refused its follow-up line: github.Unsaid) takes that pull request out of GitHub's merge queue. When GitHub couldn't say
 or couldn't take it out, the dequeue is owed: `dequeue_owed` on the task, {"<repo>#<number>": when} for each pull request
 it is owed for, so it stays on the pull request it belongs to whatever the task's `pr` says later (an older `true`, from
-before, meant the task's own pull request).
+before, names none: the tick says it, and nothing acts on it).
 
 It is settled (out of the queue and off merging by itself, as GitHub says when asked again) before Herdr asks GitHub to
 merge or queue that pull request (merge_guard.pr_merge: until then the guard holds it, saying the old entry may still be
@@ -30,20 +30,15 @@ def key(number, repo):
 
 
 def owed(task):
-    """[(number, repo)] the task owes a dequeue for. An older `true` is its own pull request's, but only one ready opened:
-    a pull request it took (`taken`, which take_pr can point elsewhere) is no sure word on which one it was, and with
-    none to name it is []: said, never acted on (owed_pass)."""
+    """[(number, repo)] the task owes a dequeue for. An older `true` names none: its task's `pr` may have changed since
+    (--pr, --pr "" and a pull request found again, take_pr), so it is said by the tick, never acted on (owed_pass)."""
     o = task.get("dequeue_owed")
-    if isinstance(o, dict):
-        out = []
-        for k in o:
-            repo, _, n = str(k).rpartition("#")
-            if repo and n.isdigit():
-                out.append((int(n), repo))
-        return out
-    pr = task.get("pr") or {}
-    sure = o and pr.get("number") and pr.get("repo") and not pr.get("taken")
-    return [(int(pr["number"]), pr["repo"])] if sure else []
+    out = []
+    for k in o if isinstance(o, dict) else ():
+        repo, _, n = str(k).rpartition("#")
+        if repo and n.isdigit():
+            out.append((int(n), repo))
+    return out
 
 
 def owe(task, number, repo, at=None):
@@ -54,21 +49,14 @@ def owe(task, number, repo, at=None):
     task["dequeue_owed"] = mine
 
 
-def bind(task):
-    """Before the task's pull request changes (commands.take_pr): an older `true` becomes the pull request it is owed for,
-    so it stays there whatever `pr` says next. One it can't name stays as it is, said by the tick, never acted on."""
-    if task.get("dequeue_owed") is True and owed(task):
-        task["dequeue_owed"] = {key(n, r): now() for n, r in owed(task)}
-
-
 def take_over(s, task, number, repo):
-    """A task taking a pull request (commands.take_pr) takes over what another task still owes for it: its merge guard
-    settles it before Herdr queues or merges it, and the other task's tick no longer touches the entry this one makes."""
+    """The merge guard (hold()), for a task whose pull request another task of the store still owes out (it took it with
+    --pr, or found it again by its branch): this task takes it over and settles it before Herdr queues or merges it, and
+    the other task's tick no longer touches the entry this one makes."""
     k = key(number, repo)
-    for o in s.data["tasks"]:
+    for o in (getattr(s, "data", None) or {}).get("tasks") or ():
         if o is task:
             continue
-        bind(o)
         theirs = o.get("dequeue_owed")
         if isinstance(theirs, dict) and k in theirs:
             owe(task, number, repo, theirs.pop(k))
@@ -149,11 +137,16 @@ def out_of_queue(task, number, repo):
                                    "once GitHub answers, and makes no merge or queue request for it till then.")
 
 
-def hold(task):
+def hold(task, s=None):
     """The merge guard (merge_guard.pr_merge), before Herdr asks GitHub to merge or queue the task's pull request: a
-    dequeue owed for it is settled first. None to go on, else the hold's words (a wait: waits())."""
+    dequeue owed for it, by this task or another of the store (s), is settled first. None to go on, else the hold's
+    words (a wait: waits())."""
     pr = task.get("pr") or {}
-    if not task.get("dequeue_owed") or not pr.get("number"):
+    if not pr.get("number"):
+        return None
+    if s is not None:
+        take_over(s, task, pr["number"], pr.get("repo"))
+    if not task.get("dequeue_owed"):
         return None
     mine = key(pr["number"], pr.get("repo"))
     for number, repo in owed(task):
@@ -177,8 +170,8 @@ def owed_pass(s, t, report):
     o = t.get("dequeue_owed")
     if (o is True and not owed(t)) or (isinstance(o, dict) and UNSURE in o):
         report.setdefault("github_error", []).append(
-            f"{s.ref(t)}: a merge queue entry was owed out, but Herdr can't tell which pull request it was for; look on "
-            "GitHub")
+            f"{s.ref(t)}: a failed ready owed an entry out of GitHub's merge queue, which may still be active, but its "
+            "older record doesn't say which pull request it was for: look on GitHub")
         if isinstance(o, dict):
             o.pop(UNSURE)
         if not isinstance(o, dict) or not o:

@@ -182,7 +182,7 @@ class OpenPullRequest(unittest.TestCase):
         """Round 5: ready under GitHub's request limit couldn't even ask the queue. The tick asks on each pass until
         GitHub answers, takes it out when it is in, and then owes nothing; it never queues or merges."""
         report, s = {}, S()
-        t = {"pr": {"number": 3, "repo": REPO}, "dequeue_owed": True, "state": "running"}
+        t = {"pr": {"number": 3, "repo": REPO}, "dequeue_owed": {f"{REPO}#3": 1}, "state": "running"}
         took, patches = self.queue(None)
         with patches[0], patches[1]:
             issue_link.owed_dequeue(s, t, report)
@@ -195,7 +195,7 @@ class OpenPullRequest(unittest.TestCase):
         with patches[0], patches[1]:
             issue_link.owed_dequeue(s, t, report)
         self.assertEqual((took, report["unqueued"], "dequeue_owed" in t), (["PR_3"], ["SD-1"], False))
-        t["dequeue_owed"] = True
+        t["dequeue_owed"] = {f"{REPO}#3": 1}
         took, patches = self.queue({"in": False, "auto": False, "id": "PR_3", "state": "OPEN"})
         with patches[0], patches[1]:
             issue_link.owed_dequeue(s, t, report)
