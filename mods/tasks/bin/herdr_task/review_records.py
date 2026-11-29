@@ -418,7 +418,7 @@ def still_running_words(s, t):
         if k and k.get("state") == "live":
             said.append(f"Your reviewer {name} is still at work on {which} (commit {row['sha'][:7]}): Herdr left it running "
                         f"when your agent restarted, and it is yours now. Don't start another: wait for it with `{ht} "
-                        f"wait-for {name} --timeout 600`, then run {cmd}: Herdr records its own findings.")
+                        f"wait-for {name} --timeout 90`, then run {cmd}: Herdr records its own findings.")
             continue
         words, why = answer_of(s, t, row, k)[:2]
         if words is not None:
@@ -603,7 +603,7 @@ def cmd_reviewed(args):
             from .review_without import hand_in
             if row:
                 raise Fail(f"Your reviewer {row.get('name')} is still running (commit {row['sha'][:7]}): wait for it with "
-                           f"`{ht} wait-for {row.get('name')} --timeout 600`, then run {again}. --without is only for after "
+                           f"`{ht} wait-for {row.get('name')} --timeout 90`, then run {again}. --without is only for after "
                            "a reviewer its provider refused.")
             text = hand_in(s, t, head, args.without, out)
             v = c.view(s, t)
@@ -654,7 +654,7 @@ def cmd_reviewed(args):
             elif why == "waiting":
                 name = row.get("name") or row.get("address")
                 text = (f"{s.name(t)}: your reviewer {name} hasn't finished its first answer yet (commit {row['sha'][:7]}): "
-                        f"no round yet. Wait for it with `{ht} wait-for {name} --timeout 600`, then run {again} again. If it "
+                        f"no round yet. Wait for it with `{ht} wait-for {name} --timeout 90`, then run {again} again. If it "
                         "waits on a start screen (trust, hooks, imports or sign-in), that screen is the person's to answer: "
                         "tell them \"Your reviewer is waiting on a startup screen; answer it in its terminal\", and never "
                         "press keys in it yourself.")
@@ -748,7 +748,7 @@ def cmd_reviewed(args):
                 which = (f"the final check ({review_decide.nth(review_decide.finals_used(t) + 1)}): one more round after "
                          f"all {rounds}, of your last fix" if final else f"round {used + 1} of {rounds}")
                 text = (f"{s.name(t)}: started your reviewer {row['name']} on commit {head[:7]} ({which}, "
-                        f"not recorded yet). Wait for it with `{ht} wait-for {row['name']} --timeout 600`, then run {again} "
+                        f"not recorded yet). Wait for it with `{ht} wait-for {row['name']} --timeout 90`, then run {again} "
                         "again: Herdr records its own findings.")
                 out.update(started=row["name"], launch=row["id"], head=head, **({"final": True} if final else {}))
             v = c.view(s, t)
@@ -818,7 +818,7 @@ def refusal(s, t, wt, base_refusal, carried):
     if row:
         return (f"Review is on and your final commit {(head or '')[:7]} has no round recorded yet. Your reviewer "
                 f"{row.get('name')} was started on {row['sha'][:7]}: wait for it (`{ht} wait-for {row.get('name')} --timeout "
-                f"600`), then run {again} to record its findings, then ready again.")
+                f"90`), then run {again} to record its findings, then ready again.")
     if not why:
         if more:
             return (f"All {rounds} review rounds are used and Final check is on, so your last fix {head[:7]} gets one more "
