@@ -34,12 +34,21 @@ def value_of(v, loose=False):
     return VALUES.get(v) if loose else v if v in LINE else None
 
 
-def decides(s, t, space=None):
-    """(value, by): the task's own --set decides, else tasks.decides in its settings (its repo's, then Everywhere's).
-    by: None for Herdr's default."""
+def decides(s, t, space=None, fresh=False):
+    """(value, by): the task's own --set decides, else what its brief said (brief_words keeps it on the task, so a
+    setting changed while it runs is for tasks started later, as Review's), else tasks.decides in its settings (its
+    repo's, then Everywhere's). by: None for Herdr's default. fresh: the settings', for a brief being written."""
     own = value_of((t.get("set") or {}).get(KEY))
     if own:
         return own, "task"
+    kept = t.get("brief_decides")
+    if not fresh and isinstance(kept, dict) and value_of(kept.get("value")):
+        return value_of(kept["value"]), kept.get("by")
+    return from_settings(s, t, space)
+
+
+def from_settings(s, t, space=None):
+    """(value, by) of tasks.decides in the task's settings (its repo's, then Everywhere's)."""
     try:
         from .settings import by_layer, settings_for
         space = space or t.get("space")
@@ -50,14 +59,21 @@ def decides(s, t, space=None):
 
 
 def line(s, t, space=None):
-    """(text, value, by) of the brief's Settings block line."""
-    v, by = decides(s, t, space)
+    """(text, value, by) of the Settings block's line: today's settings, as the closing line a brief written now says
+    (`show` too, as its other rows)."""
+    v, by = decides(s, t, space, fresh=True)
     return LINE[v], v, by
 
 
 def brief_words(s, t, ht, folder):
-    """The closing line's words after its ask sentence: "" while the person decides (the brief as before)."""
-    if decides(s, t)[0] != "assistant":
+    """The closing line's words after its ask sentence: "" while the person decides (the brief as before). Called each
+    time a brief or a handoff is written: keeps what its settings said on the task (brief_decides; a task's own --set
+    stays its own) for GitHub news, its ask after ready and its terminal's label."""
+    kept, by = from_settings(s, t)
+    t["brief_decides"] = {"value": kept, **({"by": by} if by else {})}
+    s.dirty = True
+    v = decides(s, t)[0]
+    if v != "assistant":
         return ""
     return (f" Your Assistant decides this task's questions: this replaces \"ask the person with your question tool\" "
             f"everywhere in your rules and this brief, the hand-in rule below and GitHub news after ready too. Ask every "

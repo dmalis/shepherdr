@@ -31,6 +31,7 @@ class WhoDecides(unittest.TestCase):
         return s.settings_block(self.store, self.task, sources=True), launch.closing_line(self.store, self.task)
 
     def use(self, d):
+        self.task.pop("brief_decides", None)  # a task whose brief is written now
         self.settings_mod = self.settings(d)
 
     def test_the_person_decides_by_default_and_the_brief_is_as_before(self):
@@ -118,6 +119,51 @@ class WhoDecides(unittest.TestCase):
     def test_a_value_the_window_doesnt_write_is_the_default(self):
         self.use({"everywhere": {"tasks": {"decides": "me"}}})
         self.assertEqual(who_decides.decides(self.store, self.task), ("person", None))
+
+
+class KeptFromItsBrief(unittest.TestCase):
+    """Final check's finding: a setting changed after a task's brief was written split it (its note said the Assistant,
+    GitHub news and a Ready ask the person). What its brief said is kept on the task; the real ask command on a Ready
+    task, a real task list on disk (TypedAsks' harness; hc, the caller's labels and delivery faked)."""
+    _t = test_herdr_task.TypedAsks
+    run_cmd, add, task, setUp, edit, caller_now, ask, store_key = (_t.run_cmd, _t.add, _t.task, _t.setUp, _t.edit,
+                                                                   _t.caller_now, _t.ask, _t.store_key)
+
+    def settings_file(self, d):
+        import json
+        with open(os.path.join(self.tmp, "settings.json"), "w") as f:
+            json.dump(d, f)
+
+    def test_its_briefs_value_holds_for_github_news_and_its_ask_after_ready(self):
+        from herdr_task import launch
+        self.settings_file({"everywhere": {"tasks": {"decides": "assistant"}}})
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            t = s.find(self.ref)
+            self.assertIn("Your Assistant decides", launch.closing_line(s, t))   # its brief is written
+        self.settings_file({"everywhere": {"tasks": {"decides": "person"}}})       # then the setting changes
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            t = s.find(self.ref)
+            self.assertEqual(t["brief_decides"], {"value": "assistant", "by": "all"})
+            self.assertEqual(who_decides.decides(s, t), ("assistant", "all"))
+            self.assertIn("ask your Assistant", who_decides.github_words(s, t))
+            self.assertEqual(who_decides.labels(s, t), ["--label", "herdr.decides=assistant"])
+        self.edit(state="ready", ready_at=1)
+        out = self.ask()
+        self.assertEqual(out["task"], self.ref)
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            t = s.find(self.ref)
+            self.assertEqual(t["state"], "running")
+            self.assertEqual(t["ask"]["q"], "Rename the flag or keep it?")
+            # a fresh brief (a task started now) gets today's: the person
+            self.assertNotIn("Your Assistant decides", launch.closing_line(s, t))
+            self.assertEqual(who_decides.decides(s, t), ("person", None))
+
+    def test_a_ready_task_the_person_decides_for_still_cant_ask(self):
+        self.settings_file({})
+        self.edit(state="ready", ready_at=1)
+        with self.assertRaises(Fail) as e:
+            self.ask()
+        self.assertIn("isn't being worked on now (ready)", str(e.exception))
 
 
 class AssistantHearsIt(unittest.TestCase):
