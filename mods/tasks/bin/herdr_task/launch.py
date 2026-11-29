@@ -80,6 +80,32 @@ def own_rules(path):
     return rules
 
 
+# dmalis/shepherdr#528: a Claude worker's own temp folder, as tmp_rules() writes it
+TMP_RULE = re.compile(r"^(?:Read|Edit)\(/(/[\w@%+=:,./-]+)/\*\*\)$")
+
+
+def tmp_rules(tmp, folder=None):
+    """dmalis/shepherdr#528: a Claude worker reads and writes its task's own temp folder (its proof page, its
+    screenshots) without Claude Code's "Read outside the working directories" prompt, which held it for the person:
+    documented allow rules for that one folder (//path is an absolute path, and Edit rules cover every tool that edits
+    files: code.claude.com/docs/en/permissions). Not --add-dir: its trust screen ("Adding a new directory … Is this a
+    directory you created or one you trust?") would hold every start, each task's folder being new, as it held
+    reviewers (dmalis/shepherdr#212). Only a folder review_sandbox.writable() takes (Shepherdr's own, neither holding
+    nor inside the task's folder); none for a path a rule can't state literally."""
+    own = review_sandbox.writable(tmp, folder)
+    if not own:
+        return []
+    return [f"{tool}(/{p}/**)" for p in dict.fromkeys([own, os.path.realpath(own)])
+            if re.fullmatch(r"[\w@%+=:,./-]+", p) for tool in ("Read", "Edit")]
+
+
+def _tmp_rule(rule):
+    """Whether an allow rule is a task temp folder's from tmp_rules() (an earlier start's, carried in its --settings)."""
+    m = TMP_RULE.match(rule) if isinstance(rule, str) else None
+    return bool(m) and task_tmp.NAME.match(os.path.basename(m.group(1))) is not None and \
+        os.path.realpath(os.path.dirname(m.group(1))) in {os.path.realpath(r) for r in task_tmp.roots()}
+
+
 def ask_command(path):
     """Claude's PermissionRequest hook: allow its own commands, ask on the card for the rest."""
     return f"{shlex.quote(sys.executable)} {shlex.quote(ENTRY)} _allow --command {shlex.quote(path)}"
@@ -101,18 +127,20 @@ def artifact_path():
     return shutil.which("herdr-artifact")
 
 
-def own_argv(argv, folder=None):
+def own_argv(argv, folder=None, tmp=None):
     """An agent's argv with its own herdr-task commands allowed and its asks on the chat's card
     (Claude Code and Codex). SHEP-139: a Claude worker gets the card's hook in its --settings too,
     so a machine whose ~/.claude/settings.json lacks Shepherdr's hook (one that only runs tasks)
-    still asks on the card; ask-hook.sh's own copy steps aside for it."""
+    still asks on the card; ask-hook.sh's own copy steps aside for it. tmp: its task's temp folder,
+    which a Claude worker reads and writes without asking (tmp_rules(); an earlier start's go).
+    Codex needs none: workspace-write reads everywhere and writes $TMPDIR."""
     path, out = own_path(), list(argv)
     k = agent_key(out)
     if k == "claude":
         if dont_ask_default(out, folder):
             out = out[:1] + ["--permission-mode", "default"] + out[1:]
-        rules = own_rules(path)
-        hook = {"hooks": [{"type": "command", "command": ask_command(path), "timeout": ASK_TIMEOUT}]}
+        rules = own_rules(path) + tmp_rules(tmp, folder)
+        hook ={"hooks": [{"type": "command", "command": ask_command(path), "timeout": ASK_TIMEOUT}]}
         cur, i = {}, None
         if "--settings" in out[:-1]:
             i = out.index("--settings")
@@ -128,9 +156,11 @@ def own_argv(argv, folder=None):
                 # a settings file it can't read: left as it is, and these go in a --settings of their own
                 cur, i = {}, None
         merged = dict(cur)
-        if rules:
+        old = list((cur.get("permissions") or {}).get("allow") or []) if isinstance(cur.get("permissions"), dict) else []
+        kept = [r for r in old if not _tmp_rule(r)]  # an earlier start's temp folder never stays allowed
+        if rules or kept != old:
             perms = dict(cur.get("permissions") or {})
-            perms["allow"] = list(perms.get("allow") or []) + [r for r in rules if r not in (perms.get("allow") or [])]
+            perms["allow"] = kept + [r for r in rules if r not in kept]
             merged["permissions"] = perms
         hooks = dict(cur.get("hooks") or {}) if isinstance(cur.get("hooks"), dict) else {}
         asks = list(hooks.get("PermissionRequest") or [])
@@ -1178,8 +1208,11 @@ def launch(s, task, argv, space, message=None, parent=None, resume=None, role=No
         old = codex_too_old()
         if old:
             raise Fail(codex_update_words(old))
+    # TMPDIR, TMP and TEMP: the task's own temp folder, removed with the task, and locked while its agent and the
+    # shell after it run (task_tmp.py, dmalis/shepherdr#216); a worker reads and writes it without asking (#528).
+    tmp = task_tmp.ensure(s, task)
     if not role:
-        cmd = own_argv(cmd, folder_for(s, task))
+        cmd = own_argv(cmd, folder_for(s, task), tmp)
     cmd = mcp_wrap(cmd, folder_for(s, task))
     if message:
         cmd = cmd + [message]
@@ -1197,10 +1230,7 @@ def launch(s, task, argv, space, message=None, parent=None, resume=None, role=No
     # HERDR_BROWSER_TASK and HERDR_BROWSER_SPACE: whose tab herdr-browser drives in which space's browser, and whose
     # desktop herdr-desktop uses (3.2; HERD-57), for it and its children. guard_argv: nothing it runs can take down
     # the live session it runs in (SHEP-323).
-    # TMPDIR, TMP and TEMP: the task's own temp folder, removed with the task, and locked while its agent and the
-    # shell after it run (task_tmp.py, dmalis/shepherdr#216).
-    tmp = task_tmp.ensure(s, task)
-    env = [*browser_env(key, bare(space)), f"HERDR_TASK_CODEX_AUTO_REVIEW={int(auto_review)}", *task_tmp.env_for(tmp),
+    env =[*browser_env(key, bare(space)), f"HERDR_TASK_CODEX_AUTO_REVIEW={int(auto_review)}", *task_tmp.env_for(tmp),
            *github_ssh.shell_env(folder_for(s, task))]  # dmalis/shepherdr#376: its own git fetch and push reach GitHub
     r = run(["hc", "run", "--bg", "--json", "--keep", "--cwd", folder_for(s, task), "--name", name, *labels, *rel, "--",
              *low_priority(clean_env(["env", *env, *task_tmp.take_argv(tmp, in_shell(guard_argv(cmd)))]), name)])

@@ -98,6 +98,18 @@ test("#1001: a restart keeps only the agent's own flags, never its launcher's (b
   expect(forkArgv("codex", wrapped("codex", "-m", "gpt-6-sol"), "S3")).toEqual(["codex", "fork", "-m", "gpt-6-sol", "--no-daemon", "S3"]);
 });
 
+test("dmalis/shepherdr#528: a task worker's restart leaves its temp folder's rule to herdr-task, never a stale one", () => {
+  // herdr-task's launch (own_argv) puts the rule for the task's own temp folder in the worker's --settings on every
+  // start; a model or effort change sends argvFor's base to `herdr-task switch`, whose launch adds the folder it has now
+  const live = { permissions: { allow: ["Bash(/x/herdr-task status:*)", "Read(//var/tmp/shepherdr/abc123/**)", "Edit(//var/tmp/shepherdr/abc123/**)"] } };
+  const old = { agent: "claude", argv: wrapped("claude", "--model", "opus", "--settings", JSON.stringify(live), "--permission-mode", "auto", "the brief"), session: "S1" };
+  const { base, argv } = argvFor({ agent: "claude", model: "sonnet", effort: "low", perm: "auto" }, old);
+  expect(base.join(" ")).not.toContain("/var/tmp/shepherdr/abc123");
+  expect(base).not.toContain("--add-dir");
+  expect(base.filter((a) => a === "--settings")).toHaveLength(1);
+  expect(argv.slice(-2)).toEqual(["--resume", "S1"]);
+});
+
 test("#973: Fable 5.2 is in Claude's model menu, the fable alias its row", () => {
   const ids = menuFor("claude", {}).models.map((m) => m.id);
   expect(ids).toContain("claude-fable-5-2");

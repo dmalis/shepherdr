@@ -7316,6 +7316,101 @@ class CodexAsksOnTheCard(unittest.TestCase):
         plain = launch.own_argv(["claude", "go"])
         self.assertIn("PermissionRequest", json.loads(plain[2])["hooks"])
 
+    def _task_tmp_root(self):
+        """A temp folders' root of its own (task_tmp.roots()), with one task folder in it, and a worktree beside."""
+        from unittest import mock
+        sys.path.insert(0, BIN)
+        from herdr_task import task_tmp
+        root = tempfile.mkdtemp()
+        tmp, other, tree = os.path.join(root, "abc123"), os.path.join(root, "zz9xy0"), tempfile.mkdtemp()
+        os.mkdir(tmp)
+        os.mkdir(other)
+        p = mock.patch.object(task_tmp, "roots", lambda: [root])
+        p.start()
+        self.addCleanup(p.stop)
+        return root, tmp, other, tree
+
+    @staticmethod
+    def _allowed(argv):
+        return json.loads(argv[argv.index("--settings") + 1]).get("permissions", {}).get("allow", [])
+
+    def test_a_claude_worker_reads_and_writes_its_temp_folder_without_asking(self):
+        # dmalis/shepherdr#528: a worker reading its own proof page or screenshots in its task temp folder stopped on
+        # Claude Code's "Read outside the working directories" prompt until the person answered. Its --settings now
+        # allows Read and Edit of that one folder, as Claude Code writes an absolute path (//path), never --add-dir
+        # (whose trust screen would hold every start: dmalis/shepherdr#212).
+        sys.path.insert(0, BIN)
+        from herdr_task import launch
+        root, tmp, other, tree = self._task_tmp_root()
+        mine = [f"Read(/{tmp}/**)", f"Edit(/{tmp}/**)"]
+        argv = launch.own_argv(["claude", "--model", "opus", "go"], tree, tmp)
+        self.assertNotIn("--add-dir", argv)
+        self.assertTrue(mine[0].startswith("Read(//"))
+        for r in mine:
+            self.assertEqual(self._allowed(argv).count(r), 1)
+        # resumed (a resume's argv carries its last --settings): once each, still its own commands too
+        again = launch.own_argv(launch.resume_argv(argv, "11111111-2222-3333-4444-555555555555", tree), tree, tmp)
+        self.assertEqual(again[-2:], ["--resume", "11111111-2222-3333-4444-555555555555"])
+        self.assertEqual(self._allowed(again), self._allowed(argv))
+        self.assertTrue(any(r.startswith("Bash(") for r in self._allowed(again)))
+        # restarted with a new temp folder (the old one swept): the new one only, the old one never stays allowed
+        moved = self._allowed(launch.own_argv(argv, tree, other))
+        self.assertIn(f"Read(/{other}/**)", moved)
+        self.assertFalse(any(tmp in r for r in moved))
+        # none for a temp folder Shepherdr didn't make, or one in its worktree; none outside the temp root; none for Codex
+        inside = os.path.join(tree, "abc123")
+        os.mkdir(inside)
+        stray = os.path.join(tempfile.mkdtemp(), "abc123")
+        os.mkdir(stray)
+        for bad in (None, inside, stray, os.path.join(root, "not-a-task-folder")):
+            self.assertFalse(any(r.startswith(("Read(", "Edit(")) for r in self._allowed(launch.own_argv(["claude", "go"], tree, bad))), bad)
+        self.assertNotIn(tmp, " ".join(launch.own_argv(argv, tree, None)), "a start with no temp folder drops the old rule")
+        self.assertNotIn(tmp, " ".join(launch.own_argv(["codex", "-s", "workspace-write"], tree, tmp)))
+        # someone's own rule on a path like it, outside the temp root, stays theirs
+        theirs = f"Read(/{stray}/**)"
+        kept = launch.own_argv(["claude", "--settings", json.dumps({"permissions": {"allow": [theirs]}}), "go"], tree, tmp)
+        self.assertIn(theirs, self._allowed(kept))
+
+    def test_launch_gives_a_claude_worker_its_temp_folder_on_start_resume_and_restart(self):
+        # dmalis/shepherdr#528: every start of a task's Claude worker goes through launch(): a first start, a resume
+        # (a carried-over or revived session) and a restart on another model or effort (herdr-task switch)
+        from types import SimpleNamespace
+        from unittest import mock
+        sys.path.insert(0, BIN)
+        import herdr_task.launch as L
+        from herdr_task import settings
+        root, tmp, other, tree = self._task_tmp_root()
+        ran = []
+
+        def run(argv, *a, **k):
+            ran.append(argv)
+            return subprocess.CompletedProcess(argv, 0, json.dumps({"address": "t9"}), "")
+        s = SimpleNamespace(key=lambda t: "dev#6", dirty=False)
+        task = {"id": 6, "title": "fake", "agents": []}
+        with mock.patch.object(L, "run", run), mock.patch.object(L, "folder_for", lambda s, t: tree), \
+                mock.patch.object(L.task_tmp, "ensure", lambda s, t: tmp), mock.patch.object(L, "mcp_wrap", lambda a, f: a), \
+                mock.patch.object(L, "agent_name", lambda *a: "dev-6-fake"), mock.patch.object(L, "track", lambda *a: None), \
+                mock.patch.object(L, "coordinator_tab", lambda a: None), mock.patch.object(L, "in_shell", lambda a: a), \
+                mock.patch.object(L, "low_priority", lambda a, n: a), mock.patch.object(L, "clean_env", lambda a: a), \
+                mock.patch.object(L, "guard_argv", lambda a: a):
+            first = settings.argv_for({"agent": "claude", "model": "opus", "effort": "high", "perm": "auto"})
+            L.launch(s, task, first, "sp1", message="the brief")
+            started = ran[-1][ran[-1].index("claude"):]
+            L.launch(s, task, first, "sp1", resume=L.resume_argv(started[:-1], "S1", tree))
+            resumed = ran[-1][ran[-1].index("claude"):]
+            # a restart on another effort: the service's argvFor keeps the live --settings, herdr-task switch starts it
+            L.launch(s, task, settings.argv_for({"agent": "claude", "model": "sonnet", "effort": "low", "perm": "auto"}), "sp1")
+            restarted = ran[-1][ran[-1].index("claude"):]
+            L.launch(s, task, first, "sp1", role="reviewer")
+            reviewer = ran[-1][ran[-1].index("claude"):]
+        for argv in (started, resumed, restarted):
+            self.assertIn(f"Read(/{tmp}/**)", self._allowed(argv), argv)
+            self.assertIn(f"Edit(/{tmp}/**)", self._allowed(argv), argv)
+        self.assertIn(f"TMPDIR={tmp}", ran[0])
+        self.assertIn("--resume", resumed)
+        self.assertIn("low", restarted)
+        self.assertNotIn(tmp, " ".join(reviewer), "a reviewer keeps its own launch settings (settings.reviewer_command)")
+
     def test_the_card_hook_where_only_tasks_run(self):
         # no Shepherdr install here: the copy a sync left in ~/.local/share/herdr/ask is the card's hook
         home = tempfile.mkdtemp()
