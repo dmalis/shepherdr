@@ -31,7 +31,7 @@ export function whyNoSocket(e: unknown): string {
 
 /** Holds the lock and returns a release function, or null when another service already holds it. Throws, saying
  * why, when the socket can't be made at all: that is no other copy running, and must never read as one. `shared`:
- * the lock's older names (paths.ts sharedSocks); a copy still answering on one counts as holding it too. */
+ * the other names this lock may be held on (paths.ts otherSocks); a copy answering on one holds it too. */
 export async function holdLock(path: string, shared: string[] = []): Promise<(() => void) | null> {
   if (existsSync(path)) {
     if (await answers(path)) return null;

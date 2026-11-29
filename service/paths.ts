@@ -4,7 +4,7 @@
 // then link to the new ones). The installer moves the data before it starts the service, so its paths are read once.
 // SHEPHERDR_DATA moves only the service's files (tests); it never changes HOME, so herdr-core and herdr-task stay the real ones.
 import { homedir, userInfo } from "node:os";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { mkdirSync, chmodSync, lstatSync, readlinkSync, realpathSync, readFileSync, existsSync } from "node:fs";
 import { createHash } from "node:crypto";
 import * as P from "../core/paths.js";
@@ -41,19 +41,29 @@ export function sockPath(data: string, uid = process.getuid?.() ?? 0, env: Recor
   const tmp = join("/tmp", `shepherdr-${uid}`);
   return mine(tmp, uid) ? join(tmp, `service-${tag(data)}.sock`) : own;   // none: the long one, and the bind says why
 }
-/** The one fixed name every long data folder shared before #519. A copy from then may still answer there, and nothing
- *  on that socket says whose data folder it serves: while one does, this service doesn't start (an install never runs
- *  two copies of one service). Empty when this data folder's own path is short (then it never used them). */
-export function sharedSocks(data: string, uid = process.getuid?.() ?? 0, env: Record<string, string | undefined> = process.env): string[] {
-  if (short(join(data, "service.sock"))) return [];
-  const run = env.XDG_RUNTIME_DIR?.startsWith("/") ? join(env.XDG_RUNTIME_DIR, "shepherdr-service.sock") : null;
-  const tmp = join("/tmp", `shepherdr-${uid}`);   // only this user's own folder, as sockPath: no one else's can block a start
-  let ours = false;
-  try { const st = lstatSync(tmp); ours = st.isDirectory() && !st.isSymbolicLink() && st.uid === uid; } catch {}
-  return [...(run && short(run) ? [run] : []), ...(ours ? [join(tmp, "service.sock")] : [])];
+/** Every other name a copy of this data folder may hold its lock on: one started with another XDG_RUNTIME_DIR (or none),
+ *  through a link to the folder, or from before #519 on the one fixed name every long data folder shared. Nothing on
+ *  that socket says whose data folder it serves, so while one answers this service doesn't start (an install never runs
+ *  two copies of one service). Empty for a folder whose path and real path are both short: it only ever used its own. */
+export function otherSocks(data: string, uid = process.getuid?.() ?? 0, env: Record<string, string | undefined> = process.env, home = HOME): string[] {
+  const real = landing(data), t = tag(data);
+  if (short(join(data, "service.sock")) && short(join(real, "service.sock"))) return [];
+  // only this user's own folders, as sockPath's /tmp one: no one else's can block a start
+  const owned = (d: string) => { try { const st = lstatSync(d); return st.isDirectory() && !st.isSymbolicLink() && st.uid === uid; } catch { return false; } };
+  const runs = [env.XDG_RUNTIME_DIR?.startsWith("/") ? env.XDG_RUNTIME_DIR : "", owned(`/run/user/${uid}`) ? `/run/user/${uid}` : ""].filter(Boolean);
+  const tmp = join("/tmp", `shepherdr-${uid}`), old = join(home, ".herdr", "shepherdr");
+  let linked = false;
+  try { linked = realpathSync(old) === realpathSync(data); } catch {}
+  const all = [join(data, "service.sock"), join(real, "service.sock"),
+    ...runs.flatMap((d) => [join(d, `shepherdr-service-${t}.sock`), join(d, "shepherdr-service.sock")]),
+    ...(linked ? [join(old, "service.sock")] : []), ...(owned(tmp) ? [join(tmp, `service-${t}.sock`), join(tmp, "service.sock")] : [])];
+  // one socket by any of its names once, and never this service's own (through a link it would answer as another copy)
+  const key = (p: string) => join(landing(dirname(p)), basename(p));
+  const seen = new Set([key(sockPath(data, uid, env, home))]);
+  return all.filter((p) => short(p) && !seen.has(key(p)) && !!seen.add(key(p)));
 }
 export const SOCK = sockPath(DATA);
-export const SHARED_SOCKS = sharedSocks(DATA);
+export const OTHER_SOCKS = otherSocks(DATA);
 export const TOKEN = join(DATA, "token");         // local callers (the Herdr window, the CLI) show this
 export const LOG = join(DATA, "service.log");
 export const PORT = Number(process.env.SHEPHERDR_PORT || 7788);
