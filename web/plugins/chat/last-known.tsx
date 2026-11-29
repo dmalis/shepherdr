@@ -21,6 +21,15 @@ export function PastQuestion({ q, why = 'lost' }: { q: Question; why?: PastWhy }
       <span className="s">{WHY[why]}</span>
       {q.asks && <span className="s">{q.asks}</span>}
       {q.why && <span className="s">{q.why}</span>}
+      {/* a sign-in: who asks and how it is done; a folder's trust: the folder, what waits, what trusting allows */}
+      {q.login && <span className="s">{q.login.cli}: {q.login.how}</span>}
+      {q.trust && (
+        <>
+          {q.trust.folder && <code className="qt">{q.trust.folder}</code>}
+          <span className="s">{q.trust.waits}</span>
+          <span className="s">{q.trust.allows}</span>
+        </>
+      )}
       {parts.map((p, i) => (
         <div key={i} className="pastq">
           {/* its words, as the bubble over a live card would say them (the chat leaves that bubble out meanwhile) */}

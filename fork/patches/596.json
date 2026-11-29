@@ -19,6 +19,7 @@
     "web/src/settings.tsx",
     "web/plugins/chat/last-known.tsx",
     "web/plugins/chat/cards.tsx",
+    "web/plugins/chat/asking-box.tsx",
     "web/plugins/chat/client.tsx",
     "web/plugins/chat/jobs.tsx",
     "web/plugins/tasks/icon.tsx",

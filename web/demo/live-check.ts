@@ -55,6 +55,16 @@ let down = false
 let hold = false
 const held: { send(m: string): void; m: string }[] = []
 const release = (edit = (m: string) => m) => ((hold = false), held.splice(0).forEach((h) => h.send(edit(h.m))))
+// while `holdChat` names a chat, its own frames (its chat, its patches) wait too, until `releaseChat()`: the page is live,
+// that chat still last known
+let holdChat: string | null = null
+const heldChat: { send(m: string): void; m: string }[] = []
+const releaseChat = () => ((holdChat = null), heldChat.splice(0).forEach((h) => h.send(h.m)))
+const keyOf = (m: string) => {
+  if (!m.startsWith('{"type":"chat')) return null
+  const x = JSON.parse(m) as { type: string; key?: string; chat?: { key?: string } }
+  return x.type === 'chat' ? x.chat?.key : x.type === 'chatp' ? x.key : null
+}
 const socks: { close(): void }[] = []
 await page.routeWebSocket(/api\/ws/, (ws) => {
   if (down) return void ws.close()
@@ -62,14 +72,18 @@ await page.routeWebSocket(/api\/ws/, (ws) => {
   server.onMessage((m) => {
     const whole = typeof m === 'string' && m.startsWith('{"type":"snapshot"')
     if (hold && whole) held.push({ send: (x) => ws.send(x), m })
+    else if (holdChat && typeof m === 'string' && keyOf(m) === holdChat) heldChat.push({ send: (x) => ws.send(x), m })
     else ws.send(m)
   })
   socks.push({ close: () => (ws.close(), server.close()) })
 })
-// a send the service refuses, and an action that fails (its toast)
+// a send the service refuses (until `sendsGo`), and an action that fails (its toast)
+let sendsGo = false
+const sent: { chat?: string; text?: string; hold?: boolean }[] = []
 await page.route(/api\/action/, async (r) => {
-  const body = r.request().postDataJSON() as { type?: string }
-  if (body?.type === 'send') return r.fulfill({ status: 400, body: 'That chat is closed.' })
+  const body = r.request().postDataJSON() as { type?: string; chat?: string; text?: string; hold?: boolean }
+  if (body?.type === 'send') sent.push(body)
+  if (body?.type === 'send' && !sendsGo) return r.fulfill({ status: 400, body: 'That chat is closed.' })
   return r.continue()
 })
 await page.route(/api\/inbox\/read/, (r) => r.abort())
@@ -201,6 +215,45 @@ check((await hist.locator('h2').innerText()) === 'Look for stuck work, renamed' 
 await cutAndBack((m) => m.replaceAll('"SHOP-S3"', '"SHOP-S3-gone"'))
 check((await hist.getByText('This schedule is gone, so it has no runs to show.').count()) === 1, 'the open history says its schedule is gone')
 await page.keyboard.press('Escape')
+
+// a chat whose own frame hasn't come yet, the page live again: its question is history, and the box still sends
+await page.goto(`${base}?place=p:mac-mini:shop`)
+const composer = page.locator('.cbox textarea').first()
+await composer.waitFor()
+await page.waitForSelector('[data-ask]')
+holdChat = 'p:mac-mini:shop'
+await cutAndBack((m) => m)
+check((await page.locator('.tline').count()) === 0 && (await page.locator('.card.past').count()) > 0 && (await page.locator('[data-ask]').count()) === 0, 'live again, its chat not yet: its question is history, nothing to answer')
+check(heldChat.length > 0, 'its chat\'s own frame is held')
+sendsGo = true
+const before = sent.length
+await composer.fill('Still there?')
+await composer.press('Enter')
+for (let i = 0; i < 30 && sent.length === before; i++) await page.waitForTimeout(100)
+const out = sent.slice(before)
+check(out.length === 1 && out[0]!.chat === 'p:mac-mini:shop' && out[0]!.text === 'Still there?', `a message sent from the box goes as ever (${JSON.stringify(out)})`)
+await page.waitForTimeout(500)
+check((await page.getByText('Still there?', { exact: true }).count()) === 1, 'its bubble shows in the chat')
+releaseChat()
+await page.waitForSelector('[data-ask]', { timeout: 3000 }).catch(() => {})
+check((await page.locator('.card.past').count()) === 0 && (await page.locator('[data-ask]').count()) > 0, 'its own chat comes: the question can be answered again')
+sendsGo = false
+
+// a task in a folder with no Git (research): its row and its open page say Last known
+await page.goto(`${base}?task=NOTES-4`)
+const head = page.locator('.hst').first()
+await head.waitFor()
+const liveHead = await head.innerText()
+await cutAndBack((m) => m)
+down = true
+socks.forEach((s) => s.close())
+await lineIs(page, true, 3000, 'cut off: the line shows at once')
+const pastHead = await head.innerText()
+check(pastHead.startsWith('Last known · ') && !/min left|about \d+ min/.test(pastHead), `a folder task's open page says Last known (${liveHead} → ${pastHead})`)
+down = false
+await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+await lineIs(page, false, 10_000, 'back: the line goes')
+check((await head.innerText()) === liveHead, 'back: its page says what it does, live')
 
 // the Tasks filter's new count
 await page.goto(`${base}?place=p:mac-mini:~&pane=tasks`)

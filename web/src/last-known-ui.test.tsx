@@ -177,9 +177,13 @@ test('a task\'s row and page, with a branch and in the folder alone: Last known,
   Object.assign(getState(), { snap })
   const git = snap.tasks.find((t) => t.pr?.checks === 'running' && t.repo === 'branch' && tstate(t) !== 'done')!
   const folder = snap.tasks.find((t) => t.repo === 'folder' && tstate(t) !== 'done')!
+  // research in a folder with no Git at all (the demo's NOTES-4): no branch, no strip, its row and page as any other
+  const noGit = snap.tasks.find((t) => t.id === 'NOTES-4')!
+  expect(noGit.repo).toBeUndefined()
+  expect(html(<GitStrip t={noGit} />)).toBe('')
   expect(git && folder).toBeTruthy()
   lose()
-  for (const t of [git, folder]) {
+  for (const t of [git, folder, noGit]) {
     const row = html(<TaskRow snap={snap} t={t} tag={false} />)
     expect(row).toContain('Last known · ')
     expect(row).not.toMatch(/\d+ min left|about \d+ min/)
@@ -211,6 +215,25 @@ test('a background command from before: said as Last known, no live region', () 
   const past = html(<BackgroundNote chat={c} />)
   expect(past).toContain('Last known · 1 background command running')
   expect(past).not.toContain('role=')
+  // a settings update it was going through, the same way
+  const updating = { ...c, settingsUpdate: 'Restarting…' } as Chat
+  const upd = html(<BackgroundNote chat={updating} />)
+  expect(upd).toContain('Last known · Restarting…')
+  expect(upd).not.toContain('role=')
+  setUI({ offline: null })
+  expect(html(<BackgroundNote chat={updating} />)).toContain('<p class="bgnote" role="status">Restarting…</p>')
+})
+
+test('a sign-in or a folder\'s trust from before: what it asks and what trusting allows, kept to read', () => {
+  const trust: Question = { id: 'q-trust', title: 'Trust this folder?', kind: 'Question', to: 'p:x', choices: [{ label: 'Trust and start' }, { label: 'No' }], trust: { cli: 'Claude Code', folder: '~/dev/blog', waits: 'Claude Code waits for you before it starts.', allows: 'Trusting lets its project settings and hooks run.' } }
+  const login: Question = { id: 'q-login', title: 'Sign in', kind: 'Question', to: 'p:x', choices: [], login: { cli: 'Codex', how: 'Run codex login in its terminal.' } }
+  lose()
+  const t = html(<QuestionCard q={trust} chat="p:x" past />)
+  for (const words of ['~/dev/blog', 'waits for you before it starts', 'project settings and hooks run', 'Trust and start']) expect(t).toContain(words)
+  expect(t).not.toContain('<button')
+  const l = html(<QuestionCard q={login} chat="p:x" past />)
+  expect(l).toContain('Codex: Run codex login in its terminal.')
+  expect(l).not.toContain('<button')
 })
 
 test('a message sent from a chat still last known goes to the outbox as ever', () => {

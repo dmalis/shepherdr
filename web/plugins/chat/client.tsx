@@ -1137,6 +1137,7 @@ export function WorkingSign({ chat, thread }: { chat: Chat | undefined; thread?:
 export function BackgroundNote({ chat }: { chat: Chat | undefined }) {
   // fork #596: shown from before the link went: it says so, and is no live region (the loss is said once, by the app)
   const past = useChatLastKnown(chat?.key)
+  if (chat?.settingsUpdate && past) return <p className="bgnote" data-past="">{LAST_KNOWN} · {chat.settingsUpdate}</p>
   if (chat?.settingsUpdate) return <p className="bgnote" role="status">{chat.settingsUpdate}</p>
   if (!chat?.bgNote || chat.working || signOf(chat)) return null
   if (past) return <p className="bgnote" data-past="">{LAST_KNOWN} · {chat.bgNote}</p>
