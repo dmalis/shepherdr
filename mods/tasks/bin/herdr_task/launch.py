@@ -756,6 +756,8 @@ def closing_line(s, task, parent=None, argv=None):
              f"(one `--choice` per answer you offer, up to four, or none), then end your turn; its answer comes as a "
              f"`<herdr-answer wait=\"…\">` message. A decision only the person can make "
              f"keeps your question tool.")
+    from .who_decides import brief_words as decides_words  # dmalis/shepherdr#551: the Assistant decides, when set
+    text += decides_words(s, task, ht, shlex.quote(s.loc["folder"]))
     from .feedback import feedback_on
     if feedback_on(task.get("space")):
         text += (f" A problem in Shepherdr itself, not this task's code: `{ht} feedback \"<one line>\" --details \"<goal, what was "

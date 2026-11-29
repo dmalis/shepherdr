@@ -490,7 +490,9 @@ SET_KEYS = {"review": "review", "brief.review": "review", "merge": "merge", "bri
             "reviewer.compact": "reviewer_compact", "reviewer_compact": "reviewer_compact", "reviewer-compact": "reviewer_compact",
             # dmalis/shepherdr#5: one review of the last fix once the rounds are used (review_records.py)
             "final_check": "final_check", "final-check": "final_check", "finalcheck": "final_check",
-            "review.finalcheck": "final_check", "review.final_check": "final_check"}
+            "review.finalcheck": "final_check", "review.final_check": "final_check",
+            # dmalis/shepherdr#551: who decides its questions, the person or the Assistant (who_decides.py)
+            "decides": "decides", "who_decides": "decides", "who-decides": "decides", "tasks.decides": "decides"}
 # The Proof line (as Shepherdr's skill asks of its task agents), on and off.
 PROOF_WORDS = {"on": "show verifiable proof in one artifact: it opens with a short \"For you\" part (what to check or decide, "
                      "what is not proven, what you decided on your own), then each proof with a one-line caption, real and "
@@ -518,7 +520,7 @@ def set_task(t, key, value, agent=None):
     the task's agent runs, whose extra flags `flags` sets (#1222; default: the task's own --agent, else claude)."""
     field = SET_KEYS.get(key.strip().lower())
     if not field:
-        raise Fail(f"--set takes review, review.rounds, review.mustFix, merge, proof, agent, model, effort, speed, permission, flags or reviewer settings, not {key!r}.")
+        raise Fail(f"--set takes review, review.rounds, review.mustFix, merge, proof, decides, agent, model, effort, speed, permission, flags or reviewer settings, not {key!r}.")
     if field == "flags":
         set_flags(t, agent or t.get("agent") or "claude", value)
         return
@@ -552,6 +554,11 @@ def set_task(t, key, value, agent=None):
         if low not in ONOFF:
             raise Fail(f"{field} is on or off.")
         sets[field] = ONOFF[low]
+    elif field == "decides":
+        from .who_decides import value_of  # dmalis/shepherdr#551
+        if not value_of(low, loose=True):
+            raise Fail("decides is person or assistant.")
+        sets[field] = value_of(low, loose=True)
     elif field == "review_rounds":
         m = re.fullmatch(r"(\d+)\s*(rounds?)?", low)
         if not m or not 0 <= int(m.group(1)) <= 10:
@@ -950,6 +957,8 @@ def task_settings(s, t, space=None, argv=None, live=False):
     proof = sets["proof"] == "on" if "proof" in sets else k.get("proof") is not False
     add("Proof", PROOF_WORDS["on" if proof else "off"], proof,
         "task" if "proof" in sets else by_layer(s, space, "tasks", "proof", proof, True))
+    from .who_decides import LABEL as DECIDES, line as decides_line  # dmalis/shepherdr#551: the person or the Assistant
+    add(DECIDES, *decides_line(s, t, space))
     model, effort = argv_model(argv)
     speed = argv_speed(agent, argv)
     # The launch command always spells out Standard. Say it in the brief when it was chosen in the task or Settings.

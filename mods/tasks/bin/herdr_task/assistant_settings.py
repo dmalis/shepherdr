@@ -15,7 +15,7 @@ import sys
 from .base import hc_json, now, run, STORE
 from .settings import DEFAULTS, LOCAL_MACHINE, MUST_WORDS, REPO_SECTIONS, SETTINGS, agent_key, bare, read_settings, repo_own
 from .launch import coordinators, is_coordinator
-from . import asking, asks, reactions, urgent
+from . import asking, asks, reactions, urgent, who_decides
 from .reply_note import SETTINGS_ON
 
 # What an Assistant was last told, on its terminal: "review:1a2b3c,merge:…", a short hash of each line.
@@ -108,7 +108,9 @@ def repo_lines(d):
             said.append(f"Reviewer {pick_words(layer['reviewer'], 'the other CLI')}")
         if str(t.get("base") or "").strip():
             said.append(f"Base branch {t['base']}")
-        rest = [k for k in t if k not in ("merge", "review_rounds", "proof", "base") and t[k] not in (None, "", [])]
+        if who_decides.repo_words(t):
+            said.append(who_decides.repo_words(t))  # dmalis/shepherdr#551
+        rest = [k for k in t if k not in ("merge", "review_rounds", "proof", "base", who_decides.KEY) and t[k] not in (None, "", [])]
         if rest:
             said.append("also " + ", ".join(k.replace("_", " ") for k in rest))
         if said:
@@ -165,6 +167,7 @@ def rows(space, d=None, folder=None):
             ("review", "Review", review, "on" if rounds > 0 else "off",
              [("tasks", "review_rounds"), ("tasks", "must_fix"), ("reviewer", None)]),
             ("merge", "Merge", MERGE_SHORT[merge], merge, [("tasks", "merge")]),
+            who_decides.row(cfg),  # dmalis/shepherdr#551: the person or the Assistant answers a task's questions
             ("proof", "Proof", "on" if t.get("proof") is not False else "off (tasks show no proof artifact)",
              "off" if t.get("proof") is False else "on", [("tasks", "proof")]),
             ("agent", "Task agent", pick_words(cfg.get("worker"), "claude, its own default model and effort"),
@@ -321,6 +324,7 @@ def settings_pass(report, quiet):
             changed = urgent.for_running(changed, k)  # dmalis/shepherdr#119: its row only to a running agent
             changed = asking.not_alone(changed, k)  # its row never sends a message of its own: its next start reads it
             changed = asks.not_alone(changed, k)  # Stalls 2d: the same for its row
+            changed = who_decides.not_new(changed, had)  # dmalis/shepherdr#551: a new row at its default just noted
             if changed is None:
                 continue
             if not changed:  # a line no longer said: just note it

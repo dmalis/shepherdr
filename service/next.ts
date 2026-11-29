@@ -13,6 +13,7 @@ import { repoKey, repoOf } from "../core/host.js";
 import { MUST_FIX, ROUNDS } from "../core/settings.js";
 import { compactOf } from "../core/agents.js";
 import { ASK_AFTER_DEFAULT, askAfterOf, isAskAfter } from "../web/shared/ask-after.ts";
+import { DECIDES, DECIDES_DEFAULT, decidesOf } from "../web/shared/decides.ts";
 import { waitOf } from "./wait-record.ts";
 import { setTriage, triageConfig } from "./triage-keys.ts";
 
@@ -97,6 +98,8 @@ function levelOf(layer: any, base: LevelConfig): { lv: LevelConfig; own: string[
   if (has("final_check")) own.push("final_check");  // fork #5
   // fork Needs you 6b: Ask me after (tasks.ask_after, minutes; 0: right away)
   if (has("ask_after")) own.push("ask_after");
+  const decides = decidesOf(t.decides);  // fork #551
+  if (decides) own.push("decides");
   // fork Needs you 3/6: Space alerts, kept as "alerts": "muted" | "on" in a space's own settings
   const alerts = layer?.alerts === "muted" ? "Muted" : layer?.alerts === "on" ? "On" : null;
   if (alerts) own.push("alerts");
@@ -114,6 +117,7 @@ function levelOf(layer: any, base: LevelConfig): { lv: LevelConfig; own: string[
       finalCheck: has("final_check") ? t.final_check === true : base.finalCheck ?? false,
       alerts: alerts ?? base.alerts ?? "On",
       askAfter: has("ask_after") ? askAfterOf(t.ask_after) : base.askAfter ?? ASK_AFTER_DEFAULT,
+      decides: decides ?? base.decides ?? DECIDES_DEFAULT,
     },
   };
 }
@@ -228,7 +232,7 @@ export function setConfig(place: string, key: string, value: unknown, scope?: { 
   }
   const all = place === "all";
   const repoPlace = place.startsWith("repo:") ? place.slice(5) : null;
-  const forTasks = /^agents\.(Tasks|Reviews)$/.test(key) || ["review", "merge", "proof", "review_rounds", "must_fix", "final_check", "ask_after"].includes(key);
+  const forTasks = /^agents\.(Tasks|Reviews)$/.test(key) || ["review", "merge", "proof", "review_rounds", "must_fix", "final_check", "ask_after", "decides"].includes(key);
   const repo = repoPlace ?? (forTasks && !all ? scope?.repo ?? null : null);
   if (repo !== null && !/^(\/|[\w.-]+:\/)/.test(repo)) throw new Error("That repo isn't here any more.");
   if (repoPlace && !forTasks) throw new Error("That is set per space.");
@@ -272,6 +276,10 @@ export function setConfig(place: string, key: string, value: unknown, scope?: { 
     // fork Needs you 6b: one of the row's own choices (web/shared/ask-after.ts), minutes; null: as Everything's
     if (value !== null && !isAskAfter(value)) throw new Error("Not one of its choices.");
     task("ask_after", value);
+  } else if (key === "decides") {
+    // fork #551: Who decides, "person" or "assistant" as herdr-task reads it (who_decides.py); null: as Everything's
+    if (value !== null && !DECIDES.some(([v]) => v === value)) throw new Error("Not one of its choices.");
+    task("decides", value);
   } else if (key === "alerts" && !repo) {
     // fork Needs you 3/6: Space alerts, On or Muted (null: as Everything's)
     if (value !== null && value !== "On" && value !== "Muted") throw new Error("Not one of its choices.");
