@@ -14,6 +14,7 @@
     "mods/tasks/bin/herdr_task/settings.py",
     "service/vision.ts",
     "service/vision.test.ts",
+    "service/voice-data.ts",
     "service/main.ts",
     "service/model.ts",
     "service/next.ts",
