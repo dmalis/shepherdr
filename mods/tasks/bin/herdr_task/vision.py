@@ -189,6 +189,12 @@ def questions(text):
     return out[:20]
 
 
+def listed(qs, after=0):
+    """The questions after the first `after`, numbered on one line, ending as a sentence ends (no "?.")."""
+    s = " ".join(f"{i}. {q}" for i, q in enumerate(qs, 1) if i > after)
+    return s if s.endswith((".", "?", "!")) else s + "."
+
+
 def state_of(folder, rel):
     """The project's vision now, as Settings shows it: off, or read(folder, rel) without its text."""
     got = look(folder, rel)
@@ -314,12 +320,12 @@ def brief_part(s, t, ht, folder):
     qs = questions(text)
     if qs:
         ask = ("Before ready, answer each question of its \"Before ready\" section in one line, in order: "
-               + " ".join(f"{i}. {q}" for i, q in enumerate(qs, 1)))
+               + listed(qs))
     else:
-        ask = "Before ready, say in one line how your change fits this vision"
+        ask = "Before ready, say in one line how your change fits this vision."
     return "\n".join([
         head(v, "your checkout"), fenced(text),
-        f"{ask}. A clash with it is no reason to stop: do the task as asked and name the clash in your answer. Put the "
+        f"{ask} A clash with it is no reason to stop: do the task as asked and name the clash in your answer. Put the "
         f"answers in the pull request description you plan (`{ht} reviewed {ref} --folder {folder} --pr-body \"<it>\"`, so "
         f"your reviewer checks them) and give them to ready, one line each: `--vision \"<answers>\"`. Ready refuses a "
         f"hand-in without them. A reviewer you start yourself gets this vision and your answers in its prompt. After a "
@@ -393,7 +399,7 @@ def ready_refusal(s, t, given, ht, folder):
            else "one line on how your change fits it")
     has = f" (you gave {len(answers)})" if answers else ""
     qs = questions(text_of(t) or "")
-    left = (" Still to answer: " + " ".join(f"{i}. {q}" for i, q in enumerate(qs, 1) if i > len(answers)) + "."
+    left = (" Still to answer: " + listed(qs, after=len(answers))
             if qs else "")
     return (f"This project's vision ({v['path']}) is in your brief, so your hand-in answers {ask}{has}.{left} Run ready again "
             f"with --vision \"<answers>\" (a line each), the same answers as in your planned pull request description. "

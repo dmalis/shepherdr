@@ -374,7 +374,7 @@ class Ready(Base):
         with self.assertRaises(Fail) as e:
             self.ready("Serves the calm promise.")
         self.assertIn("(you gave 1)", str(e.exception))
-        self.assertIn("Still to answer: 2. Does it hide anything?", str(e.exception))
+        self.assertIn("Still to answer: 2. Does it hide anything? Run ready again", str(e.exception))
         self.ready("Serves the calm promise.\nHides nothing.")
         d = self.task["details"]
         self.assertIn("- Vision (VISION.md), Before ready:\n   1. Serves the calm promise.\n   2. Hides nothing.", d)
