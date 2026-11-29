@@ -43,7 +43,7 @@ export function failedSendWords(error?: string): string {
  *  with Remove: it may have gone in, so it is never sent again by itself) */
 export function unsureSendWords(error?: string): string {
   const why = (error ?? '').trim().replace(/\.$/, '')
-  return `Your message is not yet confirmed${why ? `: ${why}` : ''}. It may have reached the agent; check the chat before you send it again.`
+  return `Your message is not yet confirmed${why ? `: ${why}` : ''}. It may have reached the agent, so it won't be sent again. Remove takes it off this screen.`
 }
 
 /** a filter's new count, said once as it changes */

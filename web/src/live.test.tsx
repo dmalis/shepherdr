@@ -57,7 +57,7 @@ test('a send that just failed is said once; one already failed, or loaded failed
   const unsure = [out('a', 'unsure', 'No answer from Shepherdr.'), out('b', 'failed', 'gone')]
   expect(newlyUnsure(before, unsure).map((o) => o.cid)).toEqual(['a'])
   expect(newlyUnsure(unsure, unsure)).toEqual([])
-  expect(unsureSendWords('No answer from Shepherdr.')).toBe('Your message is not yet confirmed: No answer from Shepherdr. It may have reached the agent; check the chat before you send it again.')
+  expect(unsureSendWords('No answer from Shepherdr.')).toBe("Your message is not yet confirmed: No answer from Shepherdr. It may have reached the agent, so it won't be sent again. Remove takes it off this screen.")
 })
 
 test('loading, saved from before, offline and try again are said apart, in the same words everywhere', () => {
