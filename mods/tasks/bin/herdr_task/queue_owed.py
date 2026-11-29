@@ -22,7 +22,10 @@ HOLD = ("Pull request #{n}'s earlier entry in GitHub's merge queue may still be 
         "{err}): Herdr takes it out once GitHub answers, then merges it as asked.")
 
 
-UNSURE = "?"  # an older `true` no pull request can be named for, kept beside new ones until the tick says it
+UNSURE = "?"  # an older `true`: no pull request can be named for it, so it is kept, said once, and never acted on
+SAID = "?said"  # when the tick said it on the task
+UNSURE_WORDS = ("An earlier entry in GitHub's merge queue may still be active: a failed ready couldn't take it out, and "
+                "Herdr's older record doesn't say which pull request it was. Look on GitHub.")
 
 
 def key(number, repo):
@@ -65,11 +68,13 @@ def take_over(s, task, number, repo):
             s.dirty = True
 
 
-def still_owed(task):
+def still_owed(task, s=None):
     """The words a wait for GitHub's request limit (commands.merge_now) keeps when the task's pull request still owes
-    its earlier entry out: "" when nothing is owed for it."""
+    its earlier entry out, by this task or another of the store (s: the guard takes that over once it is asked): ""
+    when nothing is owed for it."""
     pr = task.get("pr") or {}
-    if not pr.get("number") or key(pr["number"], pr.get("repo")) not in {key(n, r) for n, r in owed(task)}:
+    tasks = [task, *((getattr(s, "data", None) or {}).get("tasks") or ())]
+    if not pr.get("number") or key(pr["number"], pr.get("repo")) not in {key(n, r) for o in tasks for n, r in owed(o)}:
         return ""
     return (f" Pull request #{pr['number']}'s earlier entry in GitHub's merge queue may still be active: Herdr takes it "
             "out once GitHub answers, then merges it as asked.")
@@ -168,14 +173,14 @@ def owed_pass(s, t, report):
     owed for it. It never queues or merges anything; one it can't name (an older `true` with no pull request on the
     task) is said, never acted on another."""
     o = t.get("dequeue_owed")
-    if (o is True and not owed(t)) or (isinstance(o, dict) and UNSURE in o):
-        report.setdefault("github_error", []).append(
-            f"{s.ref(t)}: a failed ready owed an entry out of GitHub's merge queue, which may still be active, but its "
-            "older record doesn't say which pull request it was for: look on GitHub")
-        if isinstance(o, dict):
-            o.pop(UNSURE)
-        if not isinstance(o, dict) or not o:
-            t.pop("dequeue_owed", None)
+    if o is True:
+        t["dequeue_owed"] = o = {UNSURE: now()}  # kept, never acted on: it names no pull request
+        s.dirty = True
+    if isinstance(o, dict) and UNSURE in o and SAID not in o and not t.get("attention"):
+        # said once on the task itself (its card's Needs you; the next ready, Accept or queue request clears it), never
+        # over a problem it already shows: the next pass says it once that one is gone
+        t["attention"], t["attention_at"], o[SAID] = UNSURE_WORDS, now(), now()
+        report.setdefault("github_error", []).append(f"{s.ref(t)}: {UNSURE_WORDS}")
         s.dirty = True
     for number, repo in owed(t):
         err, took = settle(t, number, repo)

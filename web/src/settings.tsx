@@ -121,7 +121,7 @@ const MERGE: [LevelConfig['merge'], string][] = [['done', 'When I mark it as don
 export const nothingWords = (merge: LevelConfig['merge']) =>
   merge === 'done' ? 'A task that changed nothing waits for you to close it.' : 'A task that changed nothing closes by itself: what it found stays in the chat.'
 // fork #576: built in, never a setting: a failed hand-in's old merge queue entry comes out before the next queue or merge
-export const QUEUE_OUT_WORDS = "A failed hand-in leaves GitHub's merge queue before it's queued again."
+export const QUEUE_OUT_WORDS = "If a failed hand-in couldn't take its pull request out of GitHub's merge queue, it comes out before it's queued again."
 
 function Tasks({ snap, place }: { snap: Snapshot; place: string }) {
   // a space's page: the repos its tasks work in (SHEP-335); Everywhere's: Everywhere or one repo

@@ -2489,7 +2489,7 @@ def merge_now(s, t, accept=False):
     until = ghbudget.held(["pr", "view"])
     if err and (ghbudget.limited(err) or (err.startswith("Couldn't reach") and until)):
         from .queue_owed import still_owed
-        err = ghbudget.wait_words(until) + still_owed(t)  # dmalis/shepherdr#576: an old entry still out there is said
+        err = ghbudget.wait_words(until) + still_owed(t, s)  # dmalis/shepherdr#576: an old entry still out there is said
         t["pr"]["wait"] = err
         if ghbudget.limited(t.get("attention")):
             t.pop("attention", None)
