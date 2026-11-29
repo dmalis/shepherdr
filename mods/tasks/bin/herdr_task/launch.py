@@ -21,7 +21,7 @@ from .agents import detail, LINE_MAX, live_agents, ROW_MAX, SUMMARY_MAX
 from .github import finish, remote_of
 from .guard import guard_argv
 from .browsers import browser_env, browser_line, browser_path, desktop_path
-from . import task_tmp
+from . import issue_link, task_tmp
 from . import github_ssh
 from . import review_sandbox
 
@@ -750,6 +750,13 @@ def closing_line(s, task, parent=None, argv=None):
              f"always give `--left`, from your very first status on, from the clock, not a feeling: `date +%s` once at the start, again "
              f"at each status, then minutes worked x (100 - done) / done, in your own working minutes and hours, never a person's "
              f"days; revise it honestly each time by as much as you were off; a rough guess beats none.")
+    # dmalis/shepherdr#334: a long background command (a release, a build) needs no hand-made heartbeat: its CLI's
+    # background job is what Herdr reads (agents.background_jobs), and the status's own --left holds it (on_it)
+    text += (" While you only wait on a command your CLI runs in the background (a build, a release, a watched CI run), one "
+             "status saying so, with `--left` covering its time, is enough until it ends: Herdr sees the job running and keeps "
+             "the task Working, so make no extra calls just to refresh it; say status again as soon as it ends or what you do "
+             "changes.")
+    text += issue_link.brief_words(s, task)  # dmalis/shepherdr#298: a repo whose pull requests must name their issue
     text += (f" Only for what truly can't wait, `{ht} alert \"<what, a few words>\" --body \"<why>\"` reaches the person at once "
              f"(a toast and a sound). A question for your Assistant (a choice you can't settle from the code, a go-ahead) is typed: "
              f"`{ht} ask {s.ref(task)} --folder {shlex.quote(s.loc['folder'])} \"<the question, one line>\" --choice \"<an answer>\"` "

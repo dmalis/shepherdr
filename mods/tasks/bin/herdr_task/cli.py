@@ -411,6 +411,8 @@ def main():
                                       "\"<task ref>: <task title>\"); a later ready with it renames the open one")
     c.add_argument("--pr-body", help="the pull request's description, as written (#1087; default: Shepherdr's summary, "
                                      "details and proof); a later ready with it replaces the open one's")
+    c.add_argument("--issue", action="append", help="an issue this work is part of, by its number (repeat it, or 12,13): its "
+                                                    "pull request says Part of #n; replaces its brief's Issues line (\"\" names none)")
     c.add_argument("--draft", action="store_true", help="open its pull request as a draft (#1155); Accept marks it ready "
                                                         "for review before merging")
     c.add_argument("--nothing", action="store_true", help="a schedule's run that found nothing to do: Done at once, no review, "

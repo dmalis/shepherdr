@@ -10,7 +10,7 @@ import subprocess
 import sys
 import time
 
-from . import after_merge, brief_rounds, cutoff, ghbudget, merge_guard, proof_hold, review_rebase, sandbox, stack, triage_fix, urgent
+from . import after_merge, brief_rounds, cutoff, ghbudget, issue_link, merge_guard, proof_hold, review_rebase, sandbox, stack, triage_fix, urgent
 from .base import Fail, git, guard, now, own_core_check, run, STORE, stop_note, VERSION
 from .settings import (
     agent_argv, agent_key, bare, check_automatic_agent, merge_policy, review_limits, set_opts, set_task, settings_block, settings_for, space_base,
@@ -851,6 +851,7 @@ def cmd_ready(args):
             if number is not None:
                 merged_pr = take_pr(s, t, number, ready=True)
             pr_words(t, args)
+            issue_link.take(t, getattr(args, "issue", None))  # dmalis/shepherdr#298: the issues its pull request names
             own_work(s, t)
             # SHEP-320: other tasks run in parallel and may have merged meanwhile: a branch that conflicts with its
             # base's newest is refused here, with what collided, rather than at its merge. Behind but clean passes.
@@ -863,8 +864,11 @@ def cmd_ready(args):
             held = None if collides or unmoved or merged_pr or not t.get("start") or in_base(s, t) or not github(s) \
                 else unpublished(s, t)
             holds = unpublished_words(s, t, held) if held else None
+            # feedback a76d11cd87: a repo that requires it refuses a pull request naming no issue, before anything is pushed
+            unlinked = None if collides or unmoved or holds or merged_pr or (t.get("start") and in_base(s, t)) else \
+                issue_link.refusal(s, t, github(s), shlex.quote(s.loc["folder"]), gh)
         else:
-            collides = unmoved = holds = None
+            collides = unmoved = holds = unlinked = None
             if getattr(args, "pr", None):
                 if not wt:
                     raise Fail("--pr is for tasks in a worktree; this one works in the folder itself.")
@@ -879,7 +883,7 @@ def cmd_ready(args):
             s.save()
             raise Fail(after_merge.ready_words(s, t, after))
         from . import review_records  # dmalis/shepherdr#4: its reviewer's own verdict on the final commit
-        refused = unmoved or collides or holds or (review_records.refusal(s, t, wt, review_refusal, carried_over)
+        refused = unmoved or collides or holds or unlinked or (review_records.refusal(s, t, wt, review_refusal, carried_over)
                                           if review_records.on(t) else review_refusal(s, t, wt))
         # dmalis/shepherdr#388: its worktree gone with work of its own: kept as it is, as when refused (below: merged
         # already, else said that the worktree is gone), never its attention, fix asked for and progress cleared
@@ -1956,6 +1960,10 @@ def remove_deleted_worktree(s, t):
                 o is not t and branch in (o.get("branch"), o.get("base")) for o in s.data["tasks"]
                 if o.get("state") != "done"):
         return f"Its worktree {wt} and branch were kept."
+    from .keep_work import kept_words, only_here  # dmalis/shepherdr#326: never commits that exist only on its branch
+    unsaved = only_here(folder, branch, t.get("base") or "main")
+    if unsaved:
+        return kept_words(wt, branch, unsaved)
     if not git(folder, "worktree", "remove", wt)[0]:
         return f"Its worktree {wt} and branch were kept. Check for local changes or files there."
     if not git(folder, "branch", "-D", "--", branch)[0]:

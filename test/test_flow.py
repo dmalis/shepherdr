@@ -153,8 +153,8 @@ class Flow(harness.Throwaway):
              "final-check": {"ready-refused": ("needs", "")}, "final-unsaid": {"ready-refused": ("needs", "")}}
 
     # A1 (#260, #352, #385): the repo a case's run sets up, other than the plain one (Flow.world); A3 (#327, finding
-    # e84d70ba69): the checks GitHub shows (test/flow/gh's checks.json)
-    WORLDS = ("fork", "unpushed", "archived", "red-optional", "running-optional", "edit")
+    # e84d70ba69): the checks GitHub shows (test/flow/gh's checks.json); A4 (#298): issue, its brief names its issue
+    WORLDS =("fork", "unpushed", "archived", "red-optional", "running-optional", "edit", "issue")
 
     def __init__(self, tree, name, steps=None, tasks=None, world=None):
         # its sockets (the service's one-copy lock, a throwaway core's) go in the harness's short runtime folder, so a
@@ -342,7 +342,8 @@ class Flow(harness.Throwaway):
         worktree = lambda: self.task().get("worktree") or self.repo  # noqa: E731
         for step in self.steps:
             if step == "add":
-                r = self.ht("add", TITLE, "--space", "sp1", "--prompt", "The login page says broken. Make it say fixed.",
+                r = self.ht("add", TITLE, "--space", "sp1", "--prompt", "The login page says broken. Make it say fixed."
+                            + ("\n\nIssues: #12. Not #99, which only looked alike." if self.world == "issue" else ""),
                             terminal=self.assistant)
             elif step == "start":
                 r = self.ht("start", "1", terminal=self.assistant)
@@ -407,6 +408,17 @@ class Flow(harness.Throwaway):
                 r = self.ht("ready", "1", "--summary", "The login page says fixed", cwd=worktree(), terminal=self.worker())
             elif step in ("ready", "ready-again"):
                 r = self.ht("ready", "1", "--summary", "The login page says fixed", cwd=worktree(), terminal=self.worker())
+            elif step == "ready-issue":
+                # A4 (feedback a76d11cd87): refused for naming no issue, the worker names it as the refusal said
+                r = self.ht("ready", "1", "--summary", "The login page says fixed", "--issue", "7", cwd=worktree(),
+                            terminal=self.worker())
+            elif step == "rm":
+                # A4 (#326): the person deletes the task; its branch holds a commit that is nowhere else
+                tree = worktree()
+                r = self.ht("rm", "1", terminal=self.assistant)
+                has = subprocess.run(["git", "-C", self.repo, "rev-parse", "-q", "--verify", "refs/heads/task/fix-the-login"],
+                                     capture_output=True, text=True)
+                r["kept"] = {"worktree": os.path.isdir(tree), "branch": has.returncode == 0}
             elif step == "rebase":
                 # A1 (#260): the worker does what ready's refusal said, word for word: its own commits onto the remote's base
                 said = next(e["out"] + e["err"] for e in reversed(out) if e["step"] == "ready")
@@ -1034,6 +1046,19 @@ MERGE_GUARD = ("old-red-auto", "red-auto", "old-red-tick", "red-tick", "old-red-
 # Main typed the same heads-up twice, mid-turn; this branch says it once, at the worker's turn end
 MOVED = ("add", "start", "round", "collide", "collide-again", "rests", "rests-again")
 CASES.update({"old-moved": (MOVED, None), "moved": (MOVED, None)})
+# A4 (#298, #347): a brief whose Issues line names #12, through an immediate merge (Merge on its own), the tick (Merge
+# once checks pass) and Accept: its pull request says Part of #12 and merges. Feedback a76d11cd87: a repo that requires
+# it refuses a pull request naming no issue, nothing pushed, then ready --issue 7 opens it and Accept merges. #326: Delete
+# keeps a branch whose commit is nowhere else (main, before it, deleted both: "old-delete")
+CASES.update({
+    "issue-auto": (REVIEWED + ("ready",), {"merge": "auto"}, "issue"),
+    "issue-tick": (REVIEWED + ("ready", "checks"), {"merge": "checks"}, "issue"),
+    "issue-accept": (REVIEWED + ("ready", "checks", "accept"), None, "issue"),
+    "issue-required": (REVIEWED + ("ready-refused", "ready-issue", "checks", "accept"), {"issue_required": True}),
+    "old-delete": (REVIEWED + ("rm",), None),
+    "delete": (REVIEWED + ("rm",), None),
+})
+ISSUE_LINK = ("issue-auto", "issue-tick", "issue-accept", "issue-required", "old-delete", "delete")
 
 
 @unittest.skipIf(NEEDS, f"the flow check needs {', '.join(NEEDS)}")
@@ -1095,6 +1120,10 @@ class FlowCheck(unittest.TestCase):
             # #533's case on this tree, and on main while main is from before it
             cls.before_533 = not os.path.exists(os.path.join(main, "mods", "tasks", "bin", "herdr_task", "heads_up.py"))
             runs += [("moved", ROOT)] + ([("old-moved", main)] if cls.before_533 else [])
+            # A4's cases on this tree, and Delete's failure on main while main is from before it
+            cls.before_a4 = not os.path.exists(os.path.join(main, "mods", "tasks", "bin", "herdr_task", "keep_work.py"))
+            runs += [(name, main if name.startswith("old-") else ROOT) for name in ISSUE_LINK
+                     if cls.before_a4 or not name.startswith("old-")]
 
         # the compared pair first, on their own: their steps read real time (core's STARTING_MS, 90 s from the start),
         # and every other case beside them on a 2-core runner pushed "menu-answered" past it ("Waits for your reply")
@@ -1538,6 +1567,43 @@ class FlowCheck(unittest.TestCase):
             e = self.at(run, step)
             self.assertEqual(([(p["number"], p["state"]) for p in e["github"]], e["merged"], self.state(run, step)),
                              ([(1, "OPEN")], False, "working"), run)
+
+    @unittest.skipIf(REAL_CORE, "the A4 cases run on the fakes only")
+    def test_its_pull_request_names_its_issue_on_every_merge_path(self):
+        """#298, #347: the brief's Issues line names #12 (and #99 only in passing). Main opened the pull request with no
+        link, and the install had to find or file one after the merge. This branch's says Part of #12, never #99, and
+        merges by itself at ready, at the tick and at Accept."""
+        for run, step in (("issue-auto", "ready"), ("issue-tick", "checks"), ("issue-accept", "accept")):
+            e = self.ran(run, step)
+            [pr] = e["github"]
+            self.assertIn("Part of #12\n", pr["body"], run)
+            self.assertNotIn("#99", pr["body"], run)
+            self.assertEqual((e["merged"], self.state(run, step)), (True, "done"), run)
+        # the plain path names no issue: its description is as before
+        self.assertNotIn("Part of", self.step("ready")["github"][0]["body"])
+
+    @unittest.skipIf(REAL_CORE, "the A4 cases run on the fakes only")
+    def test_a_repo_that_requires_an_issue_refuses_one_naming_none(self):
+        """Feedback a76d11cd87: a pull request naming no issue stopped the install, whose agent opened one by hand. With
+        tasks.issue_required on, ready refuses it before anything is pushed, saying how to name one; ready --issue 7
+        then opens it with Part of #7, and Accept merges it."""
+        e = self.ran("issue-required", "ready-refused", 1)
+        self.assertIn("names none. Name it: run ready again with --issue <its number>", e["err"] + e["out"])
+        self.assertEqual((e["github"], self.state("issue-required", "ready-refused")), ([], "working"))
+        e = self.ran("issue-required", "ready-issue")
+        self.assertIn("Part of #7\n", e["github"][0]["body"])
+        e = self.ran("issue-required", "accept")
+        self.assertEqual((e["merged"], self.state("issue-required", "accept")), (True, "done"))
+
+    @unittest.skipIf(REAL_CORE, "the A4 cases run on the fakes only")
+    def test_delete_keeps_a_branch_whose_work_is_nowhere_else(self):
+        """#326: Delete says "Its branch and files are left alone". Main (3.2.22's cleanup) removed the clean worktree and
+        then its branch, the reviewed commit nowhere else; this branch keeps both and says why."""
+        if self.before_a4:
+            self.assertEqual(self.ran("old-delete", "rm")["kept"], {"worktree": False, "branch": False})
+        e = self.ran("delete", "rm")
+        self.assertEqual(e["kept"], {"worktree": True, "branch": True})
+        self.assertIn("its branch has 1 commit not pushed or merged", e["out"])
 
     @unittest.skipIf(REAL_CORE, "the A3 cases run on the fakes only")
     def test_a_running_optional_check_follows_the_setting(self):
