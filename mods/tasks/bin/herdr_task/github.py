@@ -151,6 +151,11 @@ class Unsaid(Fail):
     say so: never Ready (nor Accept) until it does."""
 
 
+class VisionUnsaid(Unsaid):
+    """dmalis/shepherdr#581: its pull request's description couldn't be given this hand-in's vision answers: never Ready with
+    an earlier hand-in's there (a Ready task goes back to work, its merge held: commands.finalize)."""
+
+
 def unsaid_says(task):
     """What its pull request's description must say before it is Ready (dmalis/shepherdr#548: handed in without review;
     #558: a must-fix moved to a follow-up), or None when it needn't say anything of the kind."""
@@ -473,10 +478,10 @@ def described(s, task, body, want):
     return new if new.strip() != body.strip() else None
 
 
-def body_now(n, repo):
+def body_now(n, repo, run=None):
     """(ok, an open pull request's description exactly as written, err): read as JSON, since gh's -q output (and gh()'s
     strip) loses a leading indented block's spaces; a reply that isn't that JSON is taken as it came."""
-    ok, out, err = gh("pr", "view", n, "--repo", repo, "--json", "body")
+    ok, out, err = (run or gh)("pr", "view", n, "--repo", repo, "--json", "body")
     if ok:
         try:
             got = json.loads(out)
@@ -495,7 +500,7 @@ def pr_describe(s, task, summary=None):
     from . import vision
     err = vision.pr_sync(s, task, body_now, gh)
     if err is not None:
-        raise Unsaid(f"Couldn't put this hand-in's vision answers in pull request #{task['pr']['number']} ({err}): "
+        raise VisionUnsaid(f"Couldn't put this hand-in's vision answers in pull request #{task['pr']['number']} ({err}): "
                      f"its work is pushed, but it isn't Ready until its description has them; {again_words(err)}")
 
 
@@ -554,7 +559,7 @@ def _describe(s, task, summary=None):
     have = new if new is not None else body or ""
     seen = vision.with_note(s, task, have, bullet=False)
     if seen != have:
-        new = seen
+        new = vision.linked(task, seen)   # and its Part of #n lines it lacks, in that one edit (ensure reads them back)
     if new is not None:
         ok, _, err = gh("pr", "edit", n, "--repo", repo, "--body", new)
         if ok:
@@ -564,7 +569,7 @@ def _describe(s, task, summary=None):
             # Herdr wrote gets the line inside its new text, so the line was never "missing" from that)
             unsaid("GitHub refused the edit", err)
         elif seen != have:
-            raise Unsaid(f"Couldn't put this hand-in's vision answers in pull request #{n} ({err or 'GitHub refused the edit'}): "
+            raise VisionUnsaid(f"Couldn't put this hand-in's vision answers in pull request #{n} ({err or 'GitHub refused the edit'}): "
                          f"its work is pushed, but it isn't Ready until its description has them; {again_words(err)}")
 
 

@@ -20,6 +20,8 @@ sys.path.insert(0, os.path.join(ROOT, "mods", "tasks", "bin"))
 
 from herdr_task import vision  # noqa: E402
 from herdr_task.base import Fail  # noqa: E402
+from herdr_task import commands as _commands  # noqa: E402
+REAL_FINALIZE = _commands.finalize  # Ready patches it; one test runs the real one
 import test_herdr_task  # noqa: E402  (its class reused below, never imported by name: it would run here too)
 
 TEXT = """# Vision
@@ -520,6 +522,46 @@ class Ready(Base):
         with self.assertRaises(github.Unsaid) as e:
             github.pr_describe(self.store, self.task, "Done")
         self.assertIn("isn't Ready until its description says no review ran", str(e.exception))
+
+    def test_its_issue_link_goes_in_the_same_lossless_edit_and_is_read_back(self):
+        from herdr_task import github, issue_link
+        self.put(self.wt, "VISION.md", TEXT)
+        self.launch.brief(self.store, self.task, None, "sp1", ["claude"])
+        self.task.update(pr={"number": 7, "repo": "o/r"}, vision_answers=["One.", "Two."], issues=[581])
+        theirs = "    an indented code block first\n\nTheirs, with a hard break  "
+        there, calls = self.gh(theirs)
+        github.pr_describe(self.store, self.task, "Done")
+        issue_link.ensure(self.task, "o/r", github.gh)
+        self.assertEqual(len([c for c in calls if c[:2] == ("pr", "edit")]), 1)
+        self.assertTrue(there["body"].startswith("Part of #581\n\n" + theirs + "\n\n<!-- shepherdr:vision -->"))
+        self.assertEqual([c for c in calls if c[:2] == ("pr", "view")][-1][-2:], ("--json", "body"))   # read back
+        # nothing of the vision's new: ensure adds the line alone, every character kept
+        self.task.pop("issues")
+        there["body"] = theirs
+        github.pr_describe(self.store, self.task, "Done")
+        self.task["issues"] = [581]
+        calls.clear()
+        issue_link.ensure(self.task, "o/r", github.gh)
+        self.assertTrue(there["body"].startswith("Part of #581\n\n" + theirs + "\n\n<!-- shepherdr:vision -->"))
+
+    def test_a_refused_vision_edit_takes_a_ready_task_out_of_ready_its_merge_held(self):
+        from herdr_task import github
+        self.patch(self.commands, "github", lambda s: "o/r")
+        self.task.update(state="ready", mode="worktree", pr={"number": 7, "repo": "o/r"}, auto_merge=True)
+
+        def refused(s, t, repo, summary):
+            raise github.VisionUnsaid("Couldn't put this hand-in's vision answers in pull request #7 (HTTP 502)")
+        self.patch(self.commands, "pr_open", refused)
+        with self.assertRaises(github.VisionUnsaid):
+            REAL_FINALIZE(self.store, self.task)
+        self.assertEqual(self.task["state"], "running")
+        self.assertNotIn("auto_merge", self.task)
+        self.assertEqual(self.task["progress"]["text"], "Fixing: its vision answers")
+        # upstream's own refusals (no-review line) are left to its rules: a task not Ready stays as it was
+        self.task.update(state="running")
+        self.patch(self.commands, "pr_open", lambda *a: (_ for _ in ()).throw(github.Unsaid("no")))
+        with self.assertRaises(github.Unsaid):
+            REAL_FINALIZE(self.store, self.task)
 
     def test_review_off_and_a_changed_file_are_said(self):
         self.put(self.wt, "VISION.md", PLAIN)

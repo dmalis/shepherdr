@@ -7,6 +7,7 @@
     "mods/tasks/bin/herdr_task/cli.py",
     "mods/tasks/bin/herdr_task/commands.py",
     "mods/tasks/bin/herdr_task/github.py",
+    "mods/tasks/bin/herdr_task/issue_link.py",
     "mods/tasks/bin/herdr_task/launch.py",
     "mods/tasks/bin/herdr_task/review_design.py",
     "mods/tasks/bin/herdr_task/review_records.py",

@@ -25,7 +25,7 @@ test("every state says what it is in words, never by colour alone", () => {
   // a size just over the limit never reads "16 KB, over the 16 KB limit"
   expect(kb(16 * 1024 + 1)).toBe("17 KB");
   // a used one too long for the Assistant's note is said, with its size; one in its note says nothing more
-  expect(visionAssistantLine({ state: "used", path: "VISION.md", bytes: 9 * 1024, assistant: "command" })).toBe("At 9 KB it’s too long for the Assistant’s note, so the Assistant reads it by command before it plans work.");
+  expect(visionAssistantLine({ state: "used", path: "VISION.md", bytes: 9 * 1024, assistant: "command" })).toBe("At 9 KB it’s likely too long for the Assistant’s note, so the Assistant reads it by command before it plans work (an estimate: a space’s own settings can change that).");
   expect(visionAssistantLine({ state: "used", path: "VISION.md", bytes: 900, assistant: "note" })).toBeNull();
 });
 

@@ -69,7 +69,7 @@ export const visionTone = (l: VisionLook): VisionTone =>
 /** a used vision too long for the Assistant's session note: said, with its size, never hidden (dmalis/shepherdr#581; the full text at its start: #620) */
 export function visionAssistantLine(l: VisionLook): string | null {
   return l.state === 'used' && l.assistant === 'command'
-    ? `At ${kb(l.bytes ?? 0)} it’s too long for the Assistant’s note, so the Assistant reads it by command before it plans work.`
+    ? `At ${kb(l.bytes ?? 0)} it’s likely too long for the Assistant’s note, so the Assistant reads it by command before it plans work (an estimate: a space’s own settings can change that).`
     : null
 }
 

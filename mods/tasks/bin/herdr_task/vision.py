@@ -507,6 +507,13 @@ def with_note(s, t, text, bullet=True):
     return raw + ("" if raw.endswith("\n\n") else "\n" if raw.endswith("\n") else "\n\n") + part
 
 
+def linked(t, body):
+    """body with the `Part of #n` lines of the task's issues it lacks on top, every character of it kept
+    (issue_link.with_part_of)."""
+    from . import issue_link
+    return issue_link.with_part_of(body, issue_link.issues_of(t, (t.get("pr") or {}).get("repo")))
+
+
 def pr_sync(s, t, body_now, gh):
     """The task's open pull request, whoever wrote its description (Shepherdr, its agent's --pr-body, a person, an
     adopted branch): its vision part brought up to this hand-in's (new answers, who checked them), every other
@@ -521,6 +528,7 @@ def pr_sync(s, t, body_now, gh):
     new = with_note(s, t, body, bullet=False)
     if new == body:
         return None
+    new = linked(t, new)   # its Part of #n lines it lacks, in this one edit (issue_link.ensure reads them back)
     ok, _, err = gh("pr", "edit", n, "--repo", repo, "--body", new)
     if not ok:
         return err or "GitHub refused the edit"
