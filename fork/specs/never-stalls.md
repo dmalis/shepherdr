@@ -75,7 +75,10 @@ their own, and an independent Codex read ("Cut it down"), the person decided wha
      episode (`herdr_task/stall_history.py`):
      - **An episode:** its task, its kind (quiet or late), first and last seen, and how it ended (answered, worked
        again, went quiet, waiting, ready, done, archived, unseen, or still open).
-     - **Bounded:** 30 days, at most 2000 ended episodes. It is written atomically, and never holds up the news.
+     - **Bounded:** 30 days, at most 2000 ended episodes, under 1 MB. It is written atomically, and never holds up
+       the news.
+     - **Holes in the record** (the scheduler down, a list unread) never inflate it: the same mark after one is the
+       same stall; anything else ends it as unseen at its last sighting.
      - **Switched off** with the `stalls` plugin, like the view.
      - **Each red case's PR** reads `herdr-task stalls --since 7d` from the serving machine before and after: counts
        by kind, how they ended, the median and longest time to resolve, the five longest. It ranks the next case by

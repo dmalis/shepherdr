@@ -305,13 +305,51 @@ class History(unittest.TestCase):
         self.assertEqual(self.history(), [])
         self.assertEqual(self.h.load_open(), before)
 
-    def test_a_hole_in_the_record_ends_it_unseen(self):
+    def test_a_hole_in_the_record_with_the_same_mark_after_it_is_the_same_stall(self):
         self.tick({"shop#1": "quiet:5"})
-        last = self.clock
-        self.tick({"shop#1": "quiet:5"}, step=self.h.GAP_MS + 1)  # the scheduler was down, or the plugin off
-        [e] = self.history()
-        self.assertEqual((e["end"], e["ended"]), ("unseen", last))
-        self.assertEqual(self.h.load_open()["shop#1"]["first"], self.clock, "a new episode from here")
+        first = self.clock
+        self.tick({"shop#1": "quiet:5"}, step=self.h.GAP_MS + 1)  # the scheduler was down: nothing happened meanwhile
+        self.assertEqual(self.history(), [])
+        self.assertEqual(self.h.load_open()["shop#1"]["first"], first)
+
+    def test_a_hole_in_the_record_with_a_change_in_it_ends_it_unseen(self):
+        for after in ({"shop#1": "quiet:7"}, {}):  # worked in the hole and quiet again; or no longer stalled
+            with self.subTest(after=after):
+                self.tick({"shop#1": "quiet:5"})
+                last = self.clock
+                self.tick(after, {"shop#1": ("worked", None)}, step=self.h.GAP_MS + 1)
+                e = self.history()[-1]
+                self.assertEqual((e["end"], e["ended"]), ("unseen", last))
+                self.assertEqual(self.h.load_open().get("shop#1", {}).get("first"), self.clock if after else None)
+                self.tick({}, {"shop#1": ("worked", None)})
+
+    def test_archived_while_stalled_ends_it_whatever_its_mark_says(self):
+        """An idle worker with background work can be archived (herdr-task archive) and still read quiet."""
+        self.tick({"shop#1": "quiet:5"})
+        self.tick({"shop#1": "quiet:5"}, {"shop#1": ("archived", None)})
+        self.assertEqual([e["end"] for e in self.history()], ["archived"])
+        self.tick({"shop#1": "quiet:5"}, {"shop#1": ("archived", None)})
+        self.assertEqual(self.h.load_open(), {}, "never opened again")
+        self.assertEqual(len(self.history()), 1)
+
+    def test_a_full_history_of_long_titles_in_another_script_stays_readable(self):
+        """A title in another script is several bytes a character: the file is kept under what load() reads, so the
+        next write never replaces a history it couldn't read."""
+        title = "长" * self.h.TITLE
+        old = [{"key": f"shop#{i}", "title": title, "kind": "quiet", "mark": f"quiet:{10 ** 12}", "first": self.clock - i,
+                "last": self.clock - i, "ended": self.clock - i, "end": "worked"} for i in range(self.h.HISTORY_MAX, 0, -1)]
+        self.assertGreater(len(json.dumps({"version": 1, "episodes": old})), self.h.BYTES, "over what load() reads")
+        with mock.patch.object(self.h, "load_history", return_value=old):
+            self.tick({"blog#2": "quiet:5"}, read=("blog",))
+            self.tick({}, {"blog#2": ("worked", None)}, read=("blog",))
+        self.assertLessEqual(os.path.getsize(self.h.HISTORY), self.h.WRITE_BYTES)
+        kept = self.history()
+        self.assertGreater(len(kept), 1000, "only the oldest went")
+        self.assertEqual(kept[-1]["key"], "blog#2", "the newest stays")
+        self.tick({"blog#3": "quiet:5"}, read=("blog",))
+        self.tick({}, {"blog#3": ("worked", None)}, read=("blog",))
+        self.assertGreater(len(self.history()), 1000, "read back whole, and added to")
+        self.assertEqual(self.history()[-1]["key"], "blog#3")
 
     def test_bounded(self):
         with mock.patch.object(self.h, "HISTORY_MAX", 5), mock.patch.object(self.h, "OPEN_MAX", 3):
@@ -461,6 +499,18 @@ class Command(unittest.TestCase):
             self.run_cli()
             self.run_cli("--json")
         self.assertEqual(before, {p: os.path.getmtime(p) for p in before})
+
+    def test_an_open_one_no_pass_sees_any_more_stops_at_its_last_sighting(self):
+        """Its list unread for days (its folder gone): it never grows as open, and leaves the window like an ended one."""
+        ago = lambda m: self.NOW - m * MIN
+        with open(self.h.OPEN, "w") as f:
+            json.dump({"version": 1, "open": {"gone#1": {"kind": "quiet", "mark": "quiet:1", "first": ago(8 * 24 * 60 + 50),
+                                                         "last": ago(8 * 24 * 60), "title": "Gone"}}}, f)
+        s = json.loads(self.run_cli("--json")[1])
+        self.assertNotIn("gone#1", [e["key"] for e in s["longest"]])
+        s = json.loads(self.run_cli("--since", "9d", "--json")[1])
+        [e] = [e for e in s["longest"] if e["key"] == "gone#1"]
+        self.assertEqual((e["end"], e["ms"]), ("unseen", 50 * MIN))
 
     def test_nothing_yet(self):
         os.unlink(self.h.HISTORY)

@@ -7,7 +7,9 @@ time to resolve and the longest ones.
 - **What it records** is only what stall_of() already found in news_pass, plus what that pass already read of the task
   (its status, its archived flag, its wait's answer): no heuristic of its own, no hc call, no task-list write.
 - **An episode** is one task stalled with one kind of mark ("quiet" or "late") over consecutive passes. A newer mark of
-  the same kind is the same episode; another kind ends it and opens the next. Its record: the task's key
+  the same kind is the same episode; another kind ends it and opens the next, and so does archiving the task (it
+  can read quiet after, its worker's background work still going: then it never opens again). After a hole in the
+  record (GAP_MS), the same mark is the same episode; anything else ends it "unseen" at its last sighting. Its record: the task's key
   ("<slug>#<id>"), its title, the kind, the newest mark, first seen, last seen (kept to within LAST_MS) and, once it
   ended, when and how (ENDS).
 - **Two files** in `.stall-view/` beside the view's: `open.json` holds the episodes still open, and `history.json` the
@@ -15,7 +17,9 @@ time to resolve and the longest ones.
   only when it changed. history.json is written before open.json, and an episode already in it is never added again,
   so a crash between the two can't count one twice.
 - **Bounded:** at most HISTORY_MAX ended episodes, none ended over KEEP_MS ago, at most OPEN_MAX open ones, titles cut
-  to TITLE characters; a file is read only up to BYTES.
+  to TITLE characters; history.json is written under WRITE_BYTES (its oldest go first), and a file is read only up to
+  BYTES, so a write never replaces a history it couldn't read. The command measures an open episode no pass saw for
+  GAP_MS (its list unread) to its last sighting, as unseen.
 - **Never holds up the news:** news_pass calls record() last, inside a try, after the news and the stall view are saved.
 - Switched off (plugin `stalls`) it records nothing, and `herdr-task stalls` says so.
 """
@@ -34,10 +38,12 @@ HISTORY_MAX = 2000                 # ended episodes kept (a busy week has tens)
 KEEP_MS = 30 * 24 * 3600_000       # an episode ended longer ago than this goes
 OPEN_MAX = 200                     # as stalls.MAX: one per task stalled now
 TITLE = 80
-BYTES = 1024 * 1024                # HISTORY_MAX entries of ~250 bytes fit well under it
+BYTES = 1024 * 1024                # the most a file is read; HISTORY_MAX entries of ~250 bytes fit well under it
+WRITE_BYTES = BYTES * 9 // 10      # the most history.json is written (rotate()): long titles in another script fit too
 LAST_MS = 60_000                   # last seen is saved again at most this often while an episode stays open
 GAP_MS = 30 * 60_000               # no pass saw an open episode this long (the scheduler down, the plugin off): its
-                                   # record has a hole, so it ends "unseen" at its last sighting and a new one opens
+                                   # record has a hole: unless its mark is the same after it, it ends "unseen" at its
+                                   # last sighting (and a new one opens if it is still stalled)
 
 # How an episode ended, as stored, and as the command says it
 ENDS = {"answered": "answered",        # its wait or ask was answered (herdr-task answer) while it was stalled
@@ -128,17 +134,26 @@ def step(opened, found, read, unknown, looked, at):
                 del opened[key]
             continue
         s = found.get(key)
-        if at - last > GAP_MS:
-            ended.append(_ended(key, ep, last, "unseen"))
+        if (looked.get(key) or ("",))[0] == "archived":  # archived while stalled: ended, whatever its mark says now
+            ended.append(_ended(key, ep, at, "archived"))
             del opened[key]
             continue
-        if s and kind_of(s[0]) == ep.get("kind"):
+        if at - last > GAP_MS and not (s and str(s[0]) == ep.get("mark")):
+            # a hole in the record (the scheduler down, the plugin off) and something changed in it: how and when it
+            # ended isn't known. The same mark after it is the same stall: nothing happened meanwhile.
+            ended.append(_ended(key, ep, last, "unseen"))
+            del opened[key]
+            if not s:
+                continue
+        elif s and kind_of(s[0]) == ep.get("kind"):
             if str(s[0]) != ep.get("mark"):
                 ep["mark"] = str(s[0])
                 ep["last"] = at
             elif at - last >= LAST_MS:
                 ep["last"] = at
             continue
+        if key not in opened:
+            continue  # ended unseen above; a new episode opens below
         if s:  # still stalled, another kind: late then quiet, or quiet then active again but past its time
             end = "quiet" if kind_of(s[0]) == "quiet" else "worked"
         else:
@@ -148,7 +163,7 @@ def step(opened, found, read, unknown, looked, at):
         ended.append(_ended(key, ep, at, end))
         del opened[key]
     for key, (mark, _words) in found.items():
-        if key not in opened:
+        if key not in opened and (looked.get(key) or ("",))[0] != "archived":
             opened[key] = {"kind": kind_of(mark), "mark": str(mark), "first": at, "last": at,
                            "title": (looked.get(key) or ("", None, ""))[2]}
     opened = dict(sorted(opened.items(), key=lambda kv: -(kv[1].get("first") or 0))[:OPEN_MAX])
@@ -156,9 +171,13 @@ def step(opened, found, read, unknown, looked, at):
 
 
 def rotate(episodes, at):
-    """The newest HISTORY_MAX, none ended over KEEP_MS ago."""
+    """The newest HISTORY_MAX, none ended over KEEP_MS ago, and the whole file under WRITE_BYTES (a title in another
+    script is several bytes a character): never more than load() reads, so a write never drops what it can't read."""
     kept = [e for e in episodes if isinstance(e.get("ended"), (int, float)) and at - e["ended"] <= KEEP_MS]
-    return sorted(kept, key=lambda e: e["ended"])[-HISTORY_MAX:]
+    kept = sorted(kept, key=lambda e: e["ended"])[-HISTORY_MAX:]
+    while kept and len(json.dumps({"version": VERSION, "episodes": kept}).encode()) > WRITE_BYTES:
+        kept = kept[max(1, len(kept) // 10):]  # the oldest tenth goes
+    return kept
 
 
 def record(found, read, unknown, looked):
@@ -197,7 +216,13 @@ def episodes(since, at):
     """Every episode that was open at some time in the last `since` ms: the ended ones (oldest first), then the open
     ones, each with its length so far ("ms") and "end"."""
     out = [dict(e) for e in load_history() if (e.get("ended") or 0) >= at - since]
-    out += [{"key": k, **v, "ended": None, "end": "open"} for k, v in sorted(load_open().items(), key=lambda kv: kv[1].get("first") or 0)]
+    for k, v in sorted(load_open().items(), key=lambda kv: kv[1].get("first") or 0):
+        last = v.get("last") if isinstance(v.get("last"), (int, float)) else at
+        if last < at - since:
+            continue
+        # no pass saw it for GAP_MS (its list unread, the scheduler down): measured to its last sighting, as unseen
+        gone = at - last > GAP_MS
+        out.append({"key": k, **v, "ended": last if gone else None, "end": "unseen" if gone else "open"})
     for e in out:
         e["ms"] = max(0, (e["ended"] or at) - (e.get("first") or at))
     return out
