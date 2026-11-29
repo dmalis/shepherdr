@@ -45,8 +45,8 @@ sys.path.insert(0, FLOW)
 import clock  # noqa: E402  (a run's own clock: test/flow/clock.py)
 
 sys.path.remove(FLOW)
-# a slow runner on purpose (Flow.settled): seconds each step's read starts late
-SLOW_READ = float(os.environ.get("FLOW_SLOW_READ") or 0)
+# a slow runner on purpose (Flow.run, Flow.settled): seconds each step, and each step's read, starts late
+SLOW = float(os.environ.get("FLOW_SLOW") or 0)
 # how long a run waits for its service to answer, or for one snapshot, before it fails (#585: was 30 s and 10 s, which a
 # loaded runner can take with forty services starting at once)
 SLOW_LIMIT = 120
@@ -196,13 +196,20 @@ class Flow(harness.Throwaway):
         self.at = None  # the step it is on (a run that fails says where)
 
     # ---- its clock -----------------------------------------------------------------------------------------------
-    # dmalis/shepherdr#585: a run's time passes only while a step runs (test/flow/clock.py), herdr-task's and the
-    # service's alike, so what a step shows never depends on how fast the machine read it. A real core keeps the real
-    # clock: its own times (an agent's status change) are real.
+    # dmalis/shepherdr#585: a run's time moves 1 s at each step and never on its own (test/flow/clock.py), herdr-task's
+    # and the service's alike, so what a step shows never depends on how fast the machine ran it or read it. A real
+    # core keeps the real clock: its own times (an agent's status change) are real.
 
-    def clock_runs(self, runs):
+    def step_clock(self):
         if not REAL_CORE:
-            (clock.start if runs else clock.stop)(self.hcdir)
+            clock.step(self.hcdir)
+
+    def wait(self, seconds):
+        """Time the scenario lets pass: the run's clock moves on that much at once (a real core's: a real sleep)."""
+        if REAL_CORE:
+            time.sleep(seconds)
+        else:
+            clock.forward(self.hcdir, seconds * 1000)
 
     def now(self):
         """The run's time, in ms: what the test writes into the task list, the logs and GitHub's checks."""
@@ -211,7 +218,7 @@ class Flow(harness.Throwaway):
     # ---- setting up ----------------------------------------------------------------------------------------------
 
     def setup(self):
-        self.clock_runs(True)  # on time until the first step ends
+        self.step_clock()  # on the real time, until the first step
         # the start limits off (Settings > Machines; herdr_task/machine.py HOLD): a busy host (GitHub's 4-core runner)
         # would queue the start, and the path would depend on the machine instead of the code
         with open(self.settings, "w") as f:
@@ -407,7 +414,8 @@ class Flow(harness.Throwaway):
         worktree = lambda: self.task().get("worktree") or self.repo  # noqa: E731
         for step in self.steps:
             self.at = step
-            self.clock_runs(True)
+            self.step_clock()
+            time.sleep(SLOW)  # FLOW_SLOW: a slow runner, its time lost inside the step
             if step == "add":
                 r = self.ht("add", TITLE, "--space", "sp1", "--prompt", "The login page says broken. Make it say fixed."
                             + ("\n\nIssues: #12\n\nLike #99 did, keep the page's title." if self.world == "issue" else ""),
@@ -654,7 +662,7 @@ class Flow(harness.Throwaway):
                 r = {"code": 0, "out": "", "err": ""}
             elif step == "told-ready":
                 # a later round, once the news line has settled: the Assistant is told
-                time.sleep(SETTLE)
+                self.wait(SETTLE)
                 r = self.ht("tick")
             elif step == "accept":
                 r = self.ht("accept", "1", terminal=self.assistant)
@@ -671,7 +679,7 @@ class Flow(harness.Throwaway):
                 self.last_words(STATEMENT)
                 r = self.ht("tick")
             elif step in ("told-waiting", "told-on-it", "told-back"):
-                time.sleep(SETTLE)
+                self.wait(SETTLE)
                 r = self.ht("tick")
             elif step == "ask":
                 self.agent_up()
@@ -704,7 +712,7 @@ class Flow(harness.Throwaway):
                 r = self.ht("tick")
             elif step == "assistant-free":
                 self.worker_turn("idle", self.assistant)
-                time.sleep(SETTLE)
+                self.wait(SETTLE)
                 r = self.ht("tick")
             elif step == "handed-conflict":
                 self.wrote_to_worker('<hc from="a1">Your PR conflicts with main. Merge origin/main, then continue.</hc>')
@@ -761,7 +769,6 @@ class Flow(harness.Throwaway):
             # sent to it (a failing check, an answer), as a real agent is (worker_at: never the runner's clock); a ready
             # refused, or one whose merge went back to it, leaves it at work on that, unless its words say to end its turn
             # (#5's final check, out of rounds): then it rests, as a real agent does, and the task is the person's
-            self.clock_runs(False)  # read as it was when the step ended, however long the reading takes
             sends = self.sends()
             if step == "start":
                 self.worker_at("working")
@@ -1124,32 +1131,36 @@ class Flow(harness.Throwaway):
     def fresh(self):
         """A snapshot read after this step was done. A page's socket gets the service's last one at once, and opening
         it (the first page after none) starts a read of the task lists: look, wait until that read has come back and
-        the core is quiet, then look again. A real core's reads can't be seen: a pause stands in."""
+        the core is quiet, then look again. A real core's reads can't be seen: a pause stands in. A read that hasn't come
+        back within SLOW_LIMIT fails the run at this step (#585: before, the snapshot from before the step was read as
+        this step's)."""
         if REAL_CORE:
             self.look()
             time.sleep(1.5)
             return self.look()
         before = self.execs()[1]
         self.look()
-        until = time.time() + 10
-        while time.time() < until:
+        until = time.time() + SLOW_LIMIT
+        while True:
             now = self.execs()
             if now[1] > before and now[0] == now[1]:
                 time.sleep(0.15)
                 if self.execs() == now:
-                    break
+                    return self.look()
+            if time.time() >= until:
+                raise AssertionError(f"{self.name}, at its {self.at} step: the service's read of the task lists hadn't "
+                                     f"come back after {SLOW_LIMIT} s (began, came back: {now})")
             time.sleep(0.05)
-        return self.look()
 
     def settled(self, step):
         """The snapshot once the service has read this step (its task row in the section the step leads to, its
-        status words in), or the last one after 15 s: what was shown, never waited on forever. FLOW_SLOW_READ=<s>
-        starts each read that much later, as a slow runner does (#585): the run's clock stands still meanwhile, so it
-        reads the same."""
-        time.sleep(SLOW_READ)
-        until, snap = time.time() + 15, None
-        while time.time() < until:
-            snap = self.fresh()
+        status words in), or the last one after 15 s and three whole reads: what was shown, never waited on forever.
+        FLOW_SLOW=<s> starts each read that much later, as a slow runner does (#585): the run's clock stands still
+        meanwhile, so it reads the same."""
+        time.sleep(SLOW)
+        until, snap, reads = time.time() + 15, None, 0
+        while reads < 3 or time.time() < until:
+            snap, reads = self.fresh(), reads + 1
             rows = [t for t in snap.get("tasks") or [] if t.get("name") == TITLE]
             want, says = (self.READS.get(self.name) or {}).get(step) or (self.WANT.get(step), self.SAYS.get(step, ""))
             if rows and rows[0].get("state") == (want or rows[0].get("state")) and says in json.dumps(rows[0]):
@@ -2621,56 +2632,52 @@ class TheComparison(unittest.TestCase):
 
 
 class TheClock(unittest.TestCase):
-    """#585: a run's clock (test/flow/clock.py) stands still while the test reads a step, and herdr-task and the
-    service both keep it; without it, the real clock."""
+    """#585: a run's clock (test/flow/clock.py) moves only at each step, by its STEP_MS, and herdr-task and the service
+    both keep it; without it, the real clock."""
 
     def setUp(self):
         self.dir = tempfile.mkdtemp(prefix="flow-clock-")
         self.addCleanup(shutil.rmtree, self.dir, True)
 
-    def test_it_stands_still_between_steps(self):
+    def test_it_moves_only_at_a_step(self):
         self.assertIsNone(clock.read(self.dir))
-        self.assertAlmostEqual(clock.now(self.dir), time.time() * 1000, delta=1000)
-        clock.start(self.dir)
-        clock.stop(self.dir)
-        stopped = clock.now(self.dir)
-        time.sleep(0.3)
-        self.assertEqual(clock.now(self.dir), stopped, "still while stopped")
-        clock.start(self.dir)
-        self.assertLess(clock.now(self.dir) - stopped, 200, "on again from where it stopped, not from the real time")
-        self.assertGreaterEqual(clock.read(self.dir)[0], 300, "the stop is its lag behind the real clock")
+        with unittest.mock.patch.object(clock.time, "time", return_value=1_000_000.0):
+            self.assertEqual(clock.now(self.dir), 1_000_000_000, "no clock: the real one")
+            clock.step(self.dir)
+            self.assertEqual(clock.now(self.dir), 1_000_000_000, "on the real time at its first step")
+        with unittest.mock.patch.object(clock.time, "time", return_value=1_000_500.0):
+            self.assertEqual(clock.now(self.dir), 1_000_000_000, "still however long a step and its reads take")
+            clock.step(self.dir)
+            clock.step(self.dir)
+            self.assertEqual(clock.now(self.dir), 1_000_000_000 + 2 * clock.STEP_MS, "STEP_MS a step, never the real time")
 
+    @unittest.skipIf(not shutil.which("bun"), "the service's clock needs bun")
     def test_herdr_task_and_the_service_keep_it(self):
-        clock.start(self.dir)
-        clock.stop(self.dir)
-        with open(os.path.join(self.dir, clock.NAME)) as f:
-            c = json.load(f)
-        c.update(lag=3_600_000)
         with open(os.path.join(self.dir, clock.NAME), "w") as f:
-            json.dump(c, f)
-        want = int(c["stopped"] - c["lag"])
+            json.dump({"at": 1_000_000_000}, f)
         env = {**os.environ, "FLOW_HC_DIR": self.dir}
         # the service: Date.now() through the preload
         js = os.path.join(self.dir, "now.ts")
         with open(js, "w") as f:
             f.write("console.log(Date.now());\n")
         p = subprocess.run(["bun", "--preload", os.path.join(FLOW, "clock.ts"), js], env=env, capture_output=True, text=True)
-        self.assertEqual(int(p.stdout.strip()), want, p.stderr)
+        self.assertEqual(int(p.stdout.strip()), 1_000_000_000, p.stderr)
         # herdr-task: base.now through ht.py, in a tree whose herdr-task prints it
         tree = os.path.join(self.dir, "tree")
         pkg = os.path.join(tree, "mods", "tasks", "bin", "herdr_task")
         os.makedirs(pkg)
-        shutil.copy(os.path.join(ROOT, "mods", "tasks", "bin", "herdr_task", "base.py"), pkg)
-        for name in ("layout.py", "github_ssh.py", "__init__.py"):
+        for name in ("base.py", "layout.py", "github_ssh.py", "__init__.py"):
             shutil.copy(os.path.join(ROOT, "mods", "tasks", "bin", "herdr_task", name), pkg)
         with open(os.path.join(tree, "mods", "tasks", "bin", "herdr-task"), "w") as f:
             f.write("from herdr_task.base import now\nprint(now())\n")
         p = subprocess.run([sys.executable, os.path.join(FLOW, "ht.py"), tree], env=env, capture_output=True, text=True)
-        self.assertEqual(int(p.stdout.strip() or 0), want, p.stderr)
-        # without a clock: the real one
+        self.assertEqual(int(p.stdout.strip() or 0), 1_000_000_000, p.stderr)
+        # without a clock: the real one, in both
         os.remove(os.path.join(self.dir, clock.NAME))
         p = subprocess.run([sys.executable, os.path.join(FLOW, "ht.py"), tree], env=env, capture_output=True, text=True)
-        self.assertAlmostEqual(int(p.stdout.strip() or 0), time.time() * 1000, delta=5000, msg=p.stderr)
+        self.assertGreater(int(p.stdout.strip() or 0), 1_700_000_000_000, p.stderr)
+        p = subprocess.run(["bun", "--preload", os.path.join(FLOW, "clock.ts"), js], env=env, capture_output=True, text=True)
+        self.assertGreater(int(p.stdout.strip() or 0), 1_700_000_000_000, p.stderr)
 
 
 class AfterTheMerge(unittest.TestCase):
