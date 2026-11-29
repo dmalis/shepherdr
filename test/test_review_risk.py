@@ -452,6 +452,18 @@ class AMustFixMovedToAFollowUp(Base):
                 mock.patch("herdr_task.merge_guard.edited", lambda t: None), self.assertRaises(Fail) as e:
             github.pr_describe(self.store, self.task, "Says fixed")
         self.assertIn("Couldn't add the follow-up line to pull request #4", str(e.exception))
+        # the final check's finding 1: through ready, GitHub failing its state lookup (a limit, an outage) skipped the
+        # description and the task went Ready with Merge's auto merge
+        self.task["state"] = "running"
+        for said in ("API rate limit exceeded", "HTTP 503"):
+            self.task["pr"] = {"number": 4, "repo": "o/r"}
+            with mock.patch.object(commands, "github", lambda s: "o/r"), mock.patch.object(github, "pr_push", lambda *a: None), \
+                    mock.patch.object(github, "gh", lambda *a, cwd=None, said=said: (False, "", said)), \
+                    self.assertRaises(github.Unsaid) as e:
+                commands.finalize(self.store, self.task)
+            self.assertIn("isn't known to say its must-fix moved to #548", str(e.exception))
+            self.assertEqual(self.task["state"], "running", said)
+            self.assertNotIn("auto_merge", self.task)
 
     def test_the_person_in_their_own_shell_may_record_it(self):
         self.out_of_review()

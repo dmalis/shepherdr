@@ -480,8 +480,9 @@ def main():
     c.add_argument("--wait", required=True, help="the wait it answers, as its news line gave it (wait=\"…\"); one over by now sends nothing")
     c.add_argument("--settled", action="store_true", help="nothing more is needed: the wait is settled, its worker told only if it asked")
     c.add_argument("--follow-up", dest="follow_up", metavar="ISSUE",
-                   help="its reviewer's must-fix moves to this follow-up issue (#548, owner/repo#548 or its link): ready "
-                        "then takes the task's commit now as it is, and its card and pull request name the issue")
+                   help="its reviewer's must-fix moves to this follow-up issue (548, '#548' quoted in a shell, "
+                        "owner/repo#548 or its link): ready then takes the task's commit now as it is, and its card and "
+                        "pull request name the issue")
     c = cmd("feedback", cmd_feedback, "a problem in Shepherdr itself (not the project's): feedback \"<one line>\" --details \"goal, what "
             "was tried, what went wrong, expected, suggested fix\" returns at once and your Assistant offers the person to file it "
             "on GitHub; an Assistant gets whether to offer, and files it only on the person's yes (--file)", id=False)

@@ -114,8 +114,8 @@ def follow_up(s, t, issue, words, by):
     -> the words for its worker. Fail when the task has no must-fix to move or no commit here."""
     issue = " ".join(str(issue or "").split())
     if not ISSUE.match(issue):
-        raise Fail(f"--follow-up takes the issue the must-fix moves to: #548, 548, owner/repo#548 or its GitHub link "
-                   f"(got \"{issue}\"). Nothing was answered.")
+        raise Fail(f"--follow-up takes the issue the must-fix moves to: 548, '#548' (quoted: a shell drops a bare #548), "
+                   f"owner/repo#548 or its GitHub link (got \"{issue}\"). Nothing was answered.")
     from . import review_records
     from .commands import rounds_this_run
     if not review_records.on(t):
