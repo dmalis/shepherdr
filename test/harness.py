@@ -13,6 +13,12 @@ Import it after home_guard (which gives the run its throwaway HOME and TMPDIR). 
 - as_person: the person's own terminal for code that tells an agent's terminal apart (bin/shepherdr's guard_refuses),
   so a test that fakes the real home isn't refused in a task's terminal and passes the same in CI.
 - unguarded: a PATH without Shepherdr's guard folders.
+- Service (test/throwaway.py): a throwaway real service and its core, ended and removed when it closes.
+
+Everything a throwaway starts ends with it, on success, failure or interrupt (#530): each process it starts carries
+its own mark (throwaway.MARK), herdr-task's detached ones too, and close() ends them, then stops a real core while its
+runtime folder still exists. A throwaway a test never closed is closed when the run ends, and SIGTERM ends the run as
+Ctrl-C does, so that still happens.
 
 Never ask a throwaway core `hc server status` to see whether it stopped: herdr-core starts a stopped core for it
 (#276). Throwaway.running() looks at its socket instead."""
@@ -20,33 +26,34 @@ import home_guard  # noqa: F401  (first: a throwaway HOME, the agent's own termi
 
 import atexit
 import contextlib
+import itertools
 import json
 import os
 import shutil
-import socket
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from unittest import mock
 
+import throwaway
+from throwaway import CORE_ROOM, LIVE_SESSIONS, SESSION_MAX, SOCKET_MAX, Service, free_port, socket_up, unguarded  # noqa: F401
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FLOW = os.path.join(ROOT, "test", "flow")
-# a unix socket's path fits in 103 bytes on macOS (107 on Linux)
-SOCKET_MAX = 103
-# what herdr-core puts under a runtime folder: "herdr-core/<session>.holder.<8 hex>.sock" (11 + 24 + 21 bytes), for a
-# session of up to 24 bytes
-SESSION_MAX = 24
-CORE_ROOM = len("herdr-core/") + SESSION_MAX + len(".holder.12345678.sock")
 # the marks Shepherdr puts on an agent's terminal (herdr_task/guard.py)
 AGENT_MARKS = ("HERDR_GUARD_SESSION", "HERDR_GUARD_LIVE", "HERDR_GUARD_ASKED")
-# the sessions that are never a test's: Shepherdr's and the Herdr app's
-LIVE_SESSIONS = ("shepherdr", "default")
 # every start limit a machine has (herdr_task/machine.py HOLD): a harness turns them all off, so a busy host (a 4-core
 # CI runner) never queues a start and a test depends on the code, not the machine
 START_LIMITS = ("start_load", "start_memory", "start_disk")
 
 _made = []
+# the throwaways not closed yet (a test that never closed its own, or an interrupt): closed when the run ends
+_open = []
+# each throwaway's own session name, even two with the same name's first letter
+_count = itertools.count(1)
 
 
 @atexit.register
@@ -54,6 +61,26 @@ def _remove_made():
     # runs before home_guard's end of run (registered later), so its check of the shared temp folder sees none of these
     for d in _made:
         shutil.rmtree(d, ignore_errors=True)
+
+
+@atexit.register
+def _close_open():
+    # runs first (registered last): a core is stopped while its runtime folder (in _made) is still there
+    for th in list(_open):
+        try:
+            th.close()
+        except Exception as e:  # noqa: BLE001: said, and the next one still closed
+            sys.stderr.write(f"\nA throwaway didn't close: {e}\n")
+
+
+def _interrupted(signum, frame):
+    raise KeyboardInterrupt(f"signal {signum}")
+
+
+# SIGTERM ends a run as Ctrl-C does: with blocks close and _close_open runs (its default ends Python at once, so a
+# test's throwaways kept running)
+if threading.current_thread() is threading.main_thread() and signal.getsignal(signal.SIGTERM) == signal.SIG_DFL:
+    signal.signal(signal.SIGTERM, _interrupted)
 
 
 def short_dir(prefix="sh", room=CORE_ROOM + 1):
@@ -78,32 +105,6 @@ def as_person():
         yield
 
 
-def unguarded(path):
-    """PATH without any of Shepherdr's guard folders (the terminal a test runs in may be a guarded one)."""
-    return ":".join(d for d in path.split(":") if not d.rstrip("/").endswith(os.path.join(".guard", "bin")))
-
-
-def free_port():
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
-
-
-def socket_up(path):
-    """Whether something answers on this unix socket, without starting anything."""
-    if not os.path.exists(path):
-        return False
-    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    s.settimeout(2)
-    try:
-        s.connect(path)
-        return True
-    except OSError:
-        return False
-    finally:
-        s.close()
-
-
 class Throwaway:
     """One throwaway Shepherdr (see the module's words). Use it as a context manager, or call close().
 
@@ -115,8 +116,11 @@ class Throwaway:
 
     def __init__(self, tree=ROOT, name="t", real_core=False, settings=None, session=None):
         self.tree, self.name, self.real_core = tree, name, real_core
+        self.closed = False
+        # its own mark, on every process it starts (close() ends them)
+        self.token = throwaway.new_id()
         # never one of the live ones: herdr-task refuses hc then (base.not_real)
-        self.session = session or f"th{os.getpid()}{name[0]}"
+        self.session = session or f"th{os.getpid()}{name[0]}{next(_count)}"
         assert self.session not in LIVE_SESSIONS, self.session
         assert len(os.fsencode(self.session)) <= SESSION_MAX, f"{self.session}: its socket wouldn't fit (SESSION_MAX)"
         # short: a throwaway core's socket may live under it
@@ -130,6 +134,7 @@ class Throwaway:
         self.run_dir = short_dir(f"thr{name[0]}-")
         self.port = free_port()
         self.gh_remote = None
+        _open.append(self)
         self._stand_ins()
         self.write_settings(settings or {})
 
@@ -188,7 +193,9 @@ class Throwaway:
              # the run's own state, config and runtime folders (a throwaway core's too): never the live session's.
              # herdr-task's throwaway switch needs the runtime folder: every session hc names lands in it
              "XDG_STATE_HOME": os.path.join(self.root, "state"), "XDG_CONFIG_HOME": os.path.join(self.root, "config"),
-             "XDG_RUNTIME_DIR": self.run_dir}
+             "XDG_RUNTIME_DIR": self.run_dir,
+             # its mark: every process started with this env, and theirs, are its own (close() ends them)
+             throwaway.MARK: self.token}
         if self.gh_remote:
             e["FLOW_GH_REMOTE"] = self.gh_remote
         return {**e, **more}
@@ -290,18 +297,32 @@ class Throwaway:
         """real_core: whether the throwaway core runs, by its socket. Never `hc server status`: that starts it (#276)."""
         return socket_up(self.socket())
 
+    def marked(self):
+        """{pid: argv} of every process it started that still runs (its mark; throwaway.marked)."""
+        return throwaway.marked(self.token)
+
     def close(self):
-        """Stops a real throwaway core and removes every folder. A core that won't stop raises, and its folders stay
-        (its socket with them) so the failure can be seen."""
-        if self.real_core and self.running():
-            # only the throwaway session, named on the call
-            r = self.hc("server", "stop")
-            for _ in range(50):
-                if not self.running():
-                    break
-                time.sleep(0.1)
-            else:
-                raise RuntimeError(f"the throwaway core {self.session} didn't stop (hc server stop: exit {r.returncode}, "
-                                   f"{(r.stderr or r.stdout).strip()[-200:]}); its socket: {self.socket()}")
+        """Ends every process it started, stops a real throwaway core, then removes every folder, in that order (#530):
+        herdr-task's detached ones first (`_track` asks hc every 5 s: with the fake hc gone, the real one would start a
+        core for this session, and a real core stopped would start again), then the core while its runtime folder is
+        there, then, as the last resort, whatever still carries its mark. A core that won't stop raises, and its
+        folders stay (its socket with them) so the failure can be seen."""
+        if self.closed:
+            return
+        stuck = None
+        try:
+            throwaway.end(self.token, keep=throwaway.is_core)
+            if self.real_core:
+                # only the throwaway session, named on the call
+                stuck = throwaway.stop_core(self.hc, self.running, wait=5)
+        finally:
+            # last resort, whatever went wrong above
+            left = throwaway.end(self.token)
+        if stuck:
+            raise RuntimeError(f"the throwaway core {self.session} didn't stop ({stuck}; {len(left)} of its processes "
+                               f"ended); its socket: {self.socket()}")
+        self.closed = True
+        if self in _open:
+            _open.remove(self)
         shutil.rmtree(self.root, True)
         shutil.rmtree(self.run_dir, True)

@@ -63,7 +63,7 @@ copies.
 Import it after `home_guard`. Its parts:
 
 - `Throwaway()`: a throwaway Shepherdr. Its own task store, settings file (start limits off), data folder, temp and
-  runtime folders, a session of its own (`th<pid><letter>`, never `shepherdr` or `default`), and a PATH whose `hc`,
+  runtime folders, a session of its own (`th<pid><letter><n>`, never `shepherdr` or `default`), and a PATH whose `hc`,
   `gh`, `claude`, `codex` and `herdr-task` are stand-ins: the flow check's fake herdr-core (`test/flow/hc`, which logs
   every call and every message an agent would get), its fake GitHub (`test/flow/gh`), agents that only print a
   version, and this checkout's herdr-task. `th.ht("add", …)` runs herdr-task's real commands in it, nothing patched:
@@ -72,6 +72,23 @@ Import it after `home_guard`. Its parts:
   what happened. `th.env()` is the environment for anything else you run in it (the service:
   `bun service/main.ts`). `real_core=True` puts a real throwaway herdr-core behind `hc` instead, its session named on
   every call; `close()` (or `with`) stops it and removes every folder.
+- Everything a throwaway starts ends with it (dmalis/shepherdr#530): each process gets its own mark in its
+  environment (`throwaway.MARK`, from `th.env()`), herdr-task's detached ones too, and `close()` ends them, then stops
+  a real core while its runtime folder is still there, then ends whatever still carries the mark. `th.marked()` lists
+  them. A throwaway a test never closed is closed when the run ends, and SIGTERM ends a run as Ctrl-C does. Why:
+  herdr-task's `_track` asks `hc get` every 5 s; once a test removed its fake `hc`, that call reached the real one,
+  which started a real core for the test's session.
+- `Service()` (`test/throwaway.py`): a throwaway real service. A herdr-core session of its own, the service on its own
+  port, data folder, task store and settings file, Shepherdr's folders under its root (`SHEPHERDR_HOME`: a page's
+  Delete reaches only its own artifacts), Herdr's app home of its own (`HERDR_APP_HOME`: chat attachments and first
+  messages), its core in a runtime folder of its own, and herdr-task and herdr-artifact
+  wrappers that run this checkout's copies (the service is pointed at them by `SHEPHERDR_HERDR_TASK` and
+  `SHEPHERDR_HERDR_ARTIFACT`). `s.get("/api/state")` calls its API with its token; `s.hc(...)` names its session.
+  `close()` (or `with`) ends every process it started and removes its folders and the core's state folder, when it
+  made it. The service's background work is off unless `jobs=True` (its scheduler runs the installed herdr-task). A
+  herdr-core config that pins one socket for every session makes it refuse to start, and so does a `tree` whose service
+  or herdr-artifact would use the person's folders (a checkout from before SHEPHERDR_HOME alone moved them). `python3 test/throwaway.py
+  service` is the same from a shell, with your real HOME.
 - herdr-task's switch for it: `HERDR_TASK_THROWAWAY=1` (which `th.env()` sets) lets herdr-task run `hc` with a
   throwaway HOME, only while every core hc can reach is a throwaway one: `XDG_RUNTIME_DIR` is a folder of the test's
   own (each session's socket is there, so even another session named from here lands on a throwaway core),
@@ -156,7 +173,7 @@ the rows as GitHub lists them, and the names the base requires); the fake gh ans
 required-checks query and the check-runs read from it. The merge guard's cases (`MERGE_GUARD`) use it.
 
 By hand before ready, when a change touches herdr-core calls: the same path on throwaway real herdr-core sessions,
-with script agents. Each run's core gets its own `XDG_STATE_HOME` and `XDG_RUNTIME_DIR`, its session (`flow<pid><b|m>`)
+with script agents. Each run's core gets its own `XDG_STATE_HOME` and `XDG_RUNTIME_DIR`, its session (`flow<pid><letter><n>`)
 is named on every `hc` call, and the run stops that core and removes its folders, the scratch repo and its worktrees
 after. Never in CI. The worker's stand-in leaves a mark when its terminal starts it, so an installed agent CLI never
 runs unnoticed. The Assistant there is a script that never reports an agent status, so herdr-task holds its news
@@ -204,18 +221,19 @@ missing element, a page with no app or no words or still loading, a picture of o
 or a taken port, and writes no picture for that shot; the run exits 1 after trying every path. The file's head says
 the rest.
 
-A real service that touches nothing of yours. It keeps your real HOME but its own herdr-core session and its own
-folders:
+A real service that touches nothing of yours. It keeps your real HOME but its own herdr-core session, runtime folder
+and folders (artifacts and settings too), and Ctrl-C (or SIGTERM) ends it all and removes it, its core's
+`~/.local/state/herdr-core/<session>` too:
 
 ```bash
-SHEPHERDR_SESSION=try HC_SESSION=try SHEPHERDR_PORT=7801 SHEPHERDR_WEB=off SHEPHERDR_DATA=<scratch> \
-  HERDR_TASK_STORE=<scratch> HERDR_TASK_SETTINGS=<scratch file> SHEPHERDR_NO_MIGRATE=1 bun service/main.ts
-bun web/demo/live.ts 7801 <scratch>/token 7802      # a page in front of it, on 127.0.0.1:7802
+python3 test/throwaway.py service --page 7802      # prints its port, token, data folder and the hc line for its core
 ```
 
-Put wrapper scripts for `herdr-task` and `herdr-artifact` first on the PATH, so they run this checkout's copies with
-the same variables. A page can't use the service on 127.0.0.1 by itself, so `live.ts` stands between them and adds
-the token.
+`--jobs` turns on its background work, whose scheduler runs the installed herdr-task rather than this checkout's.
+
+Its herdr-task and herdr-artifact are wrappers that run this checkout's copies with the same variables. A page can't
+use the service on 127.0.0.1 by itself, so `--page` starts `web/demo/live.ts` between them, which adds the token
+(build first: `bun run build`). In a test it is `harness.Service()` ("The test harness").
 
 Never run the service or herdr-task on a changed `HOME`: a scheduler on another home can overwrite every machine's
 spaces.

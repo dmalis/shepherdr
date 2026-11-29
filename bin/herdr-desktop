@@ -45,7 +45,8 @@ sha_for() {
 
 if [ -n "${SHEPHERDR_HOME:-}" ]; then shep_data="$SHEPHERDR_HOME/data"; shep_state="$SHEPHERDR_HOME/state"
 else shep_data="${XDG_DATA_HOME:-$HOME/.local/share}/shepherdr"; shep_state="${XDG_STATE_HOME:-$HOME/.local/state}/shepherdr"; fi
-if [ "$(cut -c1 "$shep_data/LAYOUT" 2>/dev/null)" = 2 ] && [ ! -e "$HOME/.herdr/.layout-rollback" ]; then root="$shep_state/browser"
+# (SHEPHERDR_HOME: its own root while LAYOUT names no number; a move that couldn't finish writes 1)
+if { [ "$(cut -c1 "$shep_data/LAYOUT" 2>/dev/null)" = 2 ] || { [ -n "${SHEPHERDR_HOME:-}" ] && [ -z "$(cat "$shep_data/LAYOUT" 2>/dev/null | tr -dc 0-9)" ]; }; } && [ ! -e "$HOME/.herdr/.layout-rollback" ]; then root="$shep_state/browser"
 else root="$HOME/.herdr/browser"; fi
 # Shepherdr's own agent-desktop (always in its data folder, whatever the layout)
 addir="$shep_data/agent-desktop"

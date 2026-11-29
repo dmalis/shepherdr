@@ -17,7 +17,7 @@ export function where(home = HOME, env: Record<string, string | undefined> = pro
   const r = P.roots(home, env, process.platform === "darwin");
   let layout = "";
   try { layout = readFileSync(join(r.data, "LAYOUT"), "utf8"); } catch {}
-  return P.pathsFrom(home, r, P.isMigrated(layout, existsSync(join(home, P.LEGACY, P.ROLLBACK))));
+  return P.pathsFrom(home, r, P.isMigrated(layout, existsSync(join(home, P.LEGACY, P.ROLLBACK)), env));
 }
 export const DATA = process.env.SHEPHERDR_DATA || where().service;
 // The one-copy lock: a second service finds it answering. A socket's path must stay under 104 bytes (macOS; Linux 108):
