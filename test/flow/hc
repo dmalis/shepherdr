@@ -5,7 +5,9 @@ service speaks to (service/hc/client.ts). Nothing real runs: no terminal, no age
 Its folder is FLOW_HC_DIR:
 - state.json: the terminals, {"next": n, "terminals": {address: record}}; a test adds the Assistant there first (and a
   reviewer on its own menu later: a record's "screen" is what `hc read` shows of it);
-- calls.jsonl: every call's arguments;
+- calls.jsonl: every call's arguments; a machine.exec's line says whether it read the task lists ("lists": the
+  service's READ_CHANGES), and a "connect-done" line after its answer says how it ended (its code or its error, its
+  seconds, the service's limit: test_flow.py Flow.fresh);
 - sends.jsonl: every message an agent would receive ({"to": address, "text": ...}, from `hc send`, and an agent's
   first message, its argv, from `hc run`).
 
@@ -229,23 +231,33 @@ def connect():
                     continue  # credits for the events channel
                 msg = json.loads(payload)
             method, params, mid = msg.get("method"), msg.get("params") or {}, msg.get("id")
-            log(CALLS, ["connect", method, params if method != "machine.exec" else {"argv": params.get("argv", [])[:2]}])
+            argv = (params.get("argv") or []) if method == "machine.exec" else []
+            lists = {"lists": True} if any("@@herdr-task-list@@" in str(a) for a in argv[2:3]) else {}
+            log(CALLS, ["connect", method, params if method != "machine.exec" else {"argv": argv[:2], **lists}])
+            began, ended = time.monotonic(), {"error": "no answer"}
             try:
                 try:
                     result = answer(method, params)
                 except Exception as e:  # noqa: BLE001: the call's error, as a core says one
+                    ended = {"error": str(e) or type(e).__name__}
                     reply({"jsonrpc": "2.0", "id": mid, "error": {"message": str(e), "data": {"kind": getattr(e, "kind", "rpc")}}})
                     continue
                 if method == "events.subscribe":
                     events = result["channel"]
                     seen = stamp()
                 reply({"jsonrpc": "2.0", "id": mid, "result": result})
+                if method == "machine.exec":
+                    ended = {"code": result["code"]}
+            except BaseException as e:
+                ended = {"error": f"its answer: {e!r}"}
+                raise
             finally:
                 if method == "machine.exec":
-                    # one at a time, in order: the test knows a service's read has come back (test_flow.py Flow.fresh).
-                    # Come back however its answer ended (#585): a service that dropped this connection meanwhile (its
-                    # own timeout, on a loaded runner) fails the reply, and an uncounted read never let the count agree
-                    log(CALLS, ["connect-done", method])
+                    # one at a time, in order: the test knows a service's read has come back, and how (#585,
+                    # test_flow.py Flow.fresh): its code or its error, however its answer ended, and its seconds beside
+                    # the limit the service waits (its timeout + 5 s: service/model.ts exec), past which it gave up
+                    log(CALLS, ["connect-done", method, {**ended, **lists, "s": round(time.monotonic() - began, 2),
+                                                         "limit": (params.get("timeout") or 60) + 5}])
             if method == "hello":
                 framed = True
 

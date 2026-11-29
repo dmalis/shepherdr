@@ -29,6 +29,7 @@ import fcntl
 import json
 import os
 import re
+import select
 import shutil
 import socket
 import subprocess
@@ -1145,9 +1146,10 @@ class Flow(harness.Throwaway):
             raise AssertionError(f"no snapshot: {p.stderr}\n{self.service_log()}")
         return json.loads(p.stdout)
 
-    def execs(self):
-        """The service's reads through the fake core: (begun, come back). The core answers one at a time, in order."""
-        begun = done = 0
+    def reads(self):
+        """The service's reads through the fake core: how many began, how many came back, and how each read of the task
+        lists ended, in order (the core answers one at a time: the n-th that began is the n-th that ended)."""
+        begun, done, lists = 0, 0, []
         try:
             with open(os.path.join(self.hcdir, "calls.jsonl")) as f:
                 for line in f:
@@ -1155,33 +1157,72 @@ class Flow(harness.Throwaway):
                         begun += 1
                     elif line.startswith('["connect-done", "machine.exec"'):
                         done += 1
+                        end = json.loads(line)[2]
+                        if end.get("lists"):
+                            lists.append(end)
         except OSError:
             pass
-        return begun, done
+        return begun, done, lists
+
+    @staticmethod
+    def read_failed(read):
+        """Why a read of the task lists didn't give the service its lists, or None: it failed, or came back after the
+        service had stopped waiting."""
+        if "error" in read:
+            return read["error"]
+        if read.get("code") != 0:
+            return f"it exited {read.get('code')}"
+        if read["s"] >= read["limit"]:
+            return f"it came back after {read['s']} s, past the service's {read['limit']} s"
+        return None
 
     def fresh(self):
-        """A snapshot read after this step was done. A page's socket gets the service's last one at once, and opening
-        it (the first page after none) starts a read of the task lists: look, wait until that read has come back and
-        the core is quiet, then look again. A real core's reads can't be seen: a pause stands in. A read that hasn't come
-        back within READ_LIMIT fails the run at this step (#585: before, the snapshot from before the step was read as
-        this step's)."""
+        """A snapshot the service built from a whole read of the task lists that began after this step (#585). A page
+        opening (the first after none) starts one: the page stays open (snapshot.ts follow) until a read of the lists
+        that began since has come back whole and nothing else is out, then lets the service build from it and takes the
+        snapshot. A read that failed, or hasn't come back within READ_LIMIT, fails the run at this step: before, the
+        snapshot from before the step was read as this step's. A real core's reads can't be seen: a pause stands in."""
         if REAL_CORE:
             self.look()
             time.sleep(1.5)
             return self.look()
-        before = self.execs()[1]
-        self.look()
-        until = time.time() + READ_LIMIT
-        while True:
-            now = self.execs()
-            if now[1] > before and now[0] == now[1]:
-                time.sleep(0.15)
-                if self.execs() == now:
-                    return self.look()
-            if time.time() >= until:
-                raise AssertionError(f"{self.name}, at its {self.at} step: the service's read of the task lists hadn't "
-                                     f"come back after {READ_LIMIT} s (began, came back: {now})")
-            time.sleep(0.05)
+        since = len(self.reads()[2])
+        page = subprocess.Popen(["bun", os.path.join(FLOW, "snapshot.ts"), str(self.port), os.path.join(self.data, "token"),
+                                 str(SLOW_LIMIT), "follow"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, text=True, env=self.env())
+        try:
+            self.line(page)  # it joined: its read is asked for
+            until = time.time() + READ_LIMIT
+            while True:
+                begun, done, lists = self.reads()
+                if len(lists) > since and begun == done:
+                    why = self.read_failed(lists[-1])
+                    if why:
+                        raise AssertionError(f"{self.name}, at its {self.at} step: the service's read of the task lists "
+                                             f"failed: {why}\n{self.service_log()}")
+                    page.stdin.write("go\n")
+                    page.stdin.flush()
+                    return json.loads(self.line(page))
+                if time.time() >= until:
+                    raise AssertionError(f"{self.name}, at its {self.at} step: the service's read of the task lists hadn't "
+                                         f"come back after {READ_LIMIT} s (began, came back: {(begun, done)}; reads of "
+                                         f"the lists since the step: {lists[since:]})")
+                time.sleep(0.05)
+        finally:
+            if page.poll() is None:
+                page.kill()
+            page.wait()
+            for f in (page.stdin, page.stdout, page.stderr):
+                f.close()
+
+    def line(self, page):
+        """The next line a following snapshot.ts prints (its own limit is SLOW_LIMIT)."""
+        ready, _, _ = select.select([page.stdout], [], [], SLOW_LIMIT + 30)
+        out = page.stdout.readline() if ready else ""
+        if not out:
+            page.kill()
+            raise AssertionError(f"{self.name}, at its {self.at} step: no snapshot: {page.stderr.read()}\n{self.service_log()}")
+        return out
 
     def settled(self, step):
         """The snapshot once the service has read this step (its task row in the section the step leads to, its
@@ -2777,6 +2818,79 @@ class TheRunFiles(unittest.TestCase):
             f.write("{")
         with unittest.mock.patch.object(whole, "WAIT_S", 0.1), self.assertRaises(ValueError):
             whole.read(path, {})  # broken for good: a failure, never the default
+
+
+class TheReads(unittest.TestCase):
+    """#585's final check: a step's snapshot comes from a read of the task lists that began after the step and gave the
+    service its lists. A read that failed, or came back after the service stopped waiting, fails the step; it was
+    counted as come back, and the row from before the step passed as this step's."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="flow-reads-")
+        self.addCleanup(shutil.rmtree, self.dir, True)
+
+    def test_the_fake_core_says_how_each_read_ended(self):
+        asks = [{"jsonrpc": "2.0", "id": 1, "method": "machine.exec",
+                 "params": {"argv": ["sh", "-c", "printf ok # @@herdr-task-list@@"], "timeout": 60}},
+                {"jsonrpc": "2.0", "id": 2, "method": "machine.exec",
+                 "params": {"argv": ["sh", "-c", "true # @@herdr-task-list@@"], "on": "elsewhere"}},
+                {"jsonrpc": "2.0", "id": 3, "method": "machine.exec", "params": {"argv": ["sh", "-c", "exit 3"], "timeout": 20}}]
+        p = subprocess.run([sys.executable, os.path.join(FLOW, "hc"), "connect"], input="".join(json.dumps(a) + "\n" for a in asks),
+                           capture_output=True, text=True, timeout=30, env={**os.environ, "FLOW_HC_DIR": self.dir})
+        self.assertEqual([("result" in json.loads(x), "error" in json.loads(x)) for x in p.stdout.splitlines()],
+                         [(True, False), (False, True), (True, False)], p.stderr)
+        f = Flow.__new__(Flow)
+        f.hcdir = self.dir
+        begun, done, lists = f.reads()
+        self.assertEqual((begun, done), (3, 3))
+        self.assertEqual([{k: v for k, v in r.items() if k != "s"} for r in lists],
+                         [{"code": 0, "lists": True, "limit": 65}, {"error": "no such machine", "lists": True, "limit": 65}],
+                         "only the reads of the task lists, each with how it ended and the service's limit")
+        self.assertIsNone(Flow.read_failed(lists[0]))
+        self.assertEqual(Flow.read_failed(lists[1]), "no such machine")
+        self.assertEqual(Flow.read_failed({"code": 2, "s": 0.1, "limit": 65}), "it exited 2")
+        self.assertIn("past the service's 65 s", Flow.read_failed({"code": 0, "s": 70.0, "limit": 65}))
+
+    def step(self, ended):
+        """fresh() on a stand-in page (its first snapshot, then the one after "go") while the service's read of the task
+        lists ends this way 0.2 s in."""
+        f = Flow.__new__(Flow)
+        f.hcdir, f.data, f.port, f.name, f.at = self.dir, self.dir, 1, "case", "reviewed"
+        f.env = lambda: dict(os.environ)
+        f.service_log = lambda: "(its log)"
+        calls = os.path.join(self.dir, "calls.jsonl")
+        with open(calls, "w") as out:
+            out.write(json.dumps(["connect", "machine.exec", {"argv": ["sh", "-c"], "lists": True}]) + "\n")
+            out.write(json.dumps(["connect-done", "machine.exec", {"code": 0, "lists": True, "s": 0.1, "limit": 65}]) + "\n")
+
+        def read_ends():
+            with open(calls, "a") as out:
+                out.write(json.dumps(["connect", "machine.exec", {"argv": ["sh", "-c"], "lists": True}]) + "\n")
+                if ended:
+                    out.write(json.dumps(["connect-done", "machine.exec", {"lists": True, "limit": 65, **ended}]) + "\n")
+        later = threading.Timer(0.2, read_ends)
+        later.start()
+        self.addCleanup(later.join)
+        page = 'echo \'{"tasks": ["before"]}\'; read go; [ "$go" = go ] && echo \'{"tasks": ["after"]}\''
+        real = subprocess.Popen
+        with unittest.mock.patch.object(subprocess, "Popen", lambda argv, **kw: real(["sh", "-c", page], **kw)), \
+                unittest.mock.patch.object(sys.modules[__name__], "READ_LIMIT", 2):
+            return f.fresh()
+
+    def test_a_whole_read_gives_the_snapshot_built_after_it(self):
+        self.assertEqual(self.step({"code": 0, "s": 0.1}), {"tasks": ["after"]})
+
+    def test_a_failed_read_fails_its_step(self):
+        with self.assertRaisesRegex(AssertionError, r"case, at its reviewed step: .* failed: the call timed out"):
+            self.step({"error": "the call timed out", "s": 0.1})
+
+    def test_a_read_the_service_gave_up_on_fails_its_step(self):
+        with self.assertRaisesRegex(AssertionError, r"reviewed step: .* failed: it came back after 66.0 s"):
+            self.step({"code": 0, "s": 66.0})
+
+    def test_a_read_that_never_comes_back_fails_its_step(self):
+        with self.assertRaisesRegex(AssertionError, r"reviewed step: the service's read of the task lists hadn't come back"):
+            self.step(None)
 
 
 class AfterTheMerge(unittest.TestCase):

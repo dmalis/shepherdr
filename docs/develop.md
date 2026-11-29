@@ -176,12 +176,14 @@ same however slow the runner. Time a case lets pass is explicit: `Flow.wait(<s>)
 the task's own times moved back (`later()`, `age()`). The test's own times (a status line's age, a log row) come from
 `Flow.now()`, never `time.time()`. To see a slow runner on purpose, `FLOW_SLOW=25` starts every step and every read
 25 s late; the result must not change. A real core keeps the real clock. The fake core listens on its socket, so
-herdr-task's session tracker (its own process, on the real clock) never counts it gone. A service read that hasn't come
-back after 600 s fails its run at that step, instead of an older snapshot standing in for it. The run's JSON files
-(the fake core's `state.json`, the fake GitHub's `gh.json` and `checks.json`) go through `test/flow/whole.py`:
-written whole at once, read again until whole, never half a file taken for none. When the setup of the cases fails
-(unittest then counts only the other classes' tests), the error lists every run that failed, the step it was on and
-its service's log.
+herdr-task's session tracker (its own process, on the real clock) never counts it gone. A step's snapshot is one the
+service built from a read of the task lists that began after the step and came back whole: the fake core logs how
+each read ended, and the look (`snapshot.ts follow`) stays open until then and lets the service build. A read that
+failed, came back after the service stopped waiting, or hasn't come back after 600 s fails its run at that step,
+instead of an older snapshot standing in for it. The run's JSON files (the fake core's `state.json`, the fake GitHub's
+`gh.json` and `checks.json`) go through `test/flow/whole.py`: written whole at once, read again until whole, never
+half a file taken for none. When the setup of the cases fails (unittest then counts only the other classes' tests),
+the error lists every run that failed, the step it was on and its service's log.
 
 A case that needs other checks than one passing `check`: write `checks.json` in the run's fake-gh folder (`Flow.set_checks`:
 the rows as GitHub lists them, and the names the base requires); the fake gh answers the pull request's view, the
