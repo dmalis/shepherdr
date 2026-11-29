@@ -142,9 +142,10 @@ cd test && python3 -m unittest -v test_flow
 A change to the flow on purpose: add a file `test/flow/differences/<its issue>.json` holding `{"<key>": "why"}`, the
 one place a pull request lists it. A file per pull request keeps tasks built side by side from conflicting on rebase;
 the test reads them all into `DIFFERENCES` (and, for a main from before the folder, its old list). A key is the one the failure names, e.g. `accept.out` or `ready.github.0.title`; a shorter one
-(`ready.github`) excuses everything under it. An entry main's own list already has word for word doesn't count, so
-nothing needs clearing after a merge; a branch that changes that same fact again gets a failure that says the entry
-is main's and to reword its reason. Facts compare type-exact (`true` is not `1`, a missing one is not `null`).
+(`ready.github`) excuses everything under it. Each file is compared on its own: an entry main's copy of the same file
+already has word for word doesn't count, so nothing needs clearing after a merge, and every entry of a file new on the
+branch counts, whatever its name sorts against main's files. A branch that changes that same fact again gets a
+failure that says the entry is main's and to reword its reason or name it in the branch's own file. Facts compare type-exact (`true` is not `1`, a missing one is not `null`).
 
 The failure it protects: the first two steps also run on a copy of the branch whose herdr-task starts its worker with
 no parent, and must differ at exactly `start.sends.0.parent`. A change to how herdr-task starts a worker updates
