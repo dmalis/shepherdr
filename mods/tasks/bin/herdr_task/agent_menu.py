@@ -13,6 +13,8 @@ agentMenuOf; both read test/agent-menu-screens.json.
 
 import re
 
+from .wait_words import wait_line  # #584: the one wait, in the same words everywhere
+
 MENUS = (
     {"id": "rate-limit", "cli": "Codex", "what": "its rate-limit menu",
      "head": re.compile(r"^\s*Approaching rate limits\s*$"),
@@ -56,4 +58,4 @@ def note(name, menu, findings=True):
                        "go on, recording the round as usual. If they aren't, it is no review round: don't record it.")
     from .launch import own_path
     return head + (f" It stopped before its findings: it goes on once the person answers, so wait for it again "
-                   f"(`{own_path()} wait-for {name} --timeout 90`). Until it gives them, it is no review round.")
+                   f"({wait_line(name, own_path())}). Until it gives them, it is no review round.")

@@ -52,19 +52,20 @@ def message(k, why, words, end_ms=5 * 60 * 1000, asked=False):
     cli = CLI.get(cli_of(k), "Its CLI")
     # dmalis/shepherdr#475: the same wait as the brief's (#215): hc wait alone can end at its startup, turn 0
     from .launch import own_path
-    wait = f"{own_path()} wait-for {name} --timeout 90"
+    from .wait_words import wait_line  # #584: the one wait, in the same words everywhere
+    wait = wait_line(name, own_path())
     if why == "startup":
         return (f'Herdr: your reviewer {name} hasn\'t begun its review: {cli} is waiting on its start screen ("{words}") '
                 "and hasn't read your prompt yet. That screen is the person's to answer: Shepherdr shows them a card for "
                 "it under Needs you, and they can answer it in its terminal. Never press keys in it yourself, and don't "
                 "start another reviewer to get around it: it would stop on the same kind of screen. I left it running. "
-                f"Wait for it (`{wait}`): it begins once they answer. If it ends because they said "
+                f"Wait for it ({wait}): it begins once they answer. If it ends because they said "
                 "No, ask the person with your question tool how to review.")
     return (f"Herdr: your reviewer {name} hasn't begun its session: {cli}'s screen has stayed the same for "
             f"{START_MS // 1000} s before it read your prompt" + (f' (its last line: "{words}")' if words else "") + ". "
             "It may be waiting on a start screen (trust, hooks, imports or sign-in), which is the person's to answer: "
             f"read it (`hc read {name}`) and, if it asks something, tell the person \"Your reviewer is waiting on a "
-            f"startup screen; answer it in its terminal\", then wait again (`{wait}`). Never press keys in it yourself. " +
+            f"startup screen; answer it in its terminal\", then wait again ({wait}). Never press keys in it yourself. " +
             ("Its screen asks something, so I left it running for the person: its task shows under Needs you with that "
              "line. " if asked else
              f"I left it running for now; if its screen still hasn't changed {end_ms // 60000} minutes in, I'll end it as frozen. ") +
@@ -102,5 +103,6 @@ def moved_on(name):
     """dmalis/shepherdr#346: what its worker hears once a reviewer it was told is waiting on its start screen has begun
     after all (the person answered it, or it started late): the notice it already read is out of date."""
     from .launch import own_path
+    from .wait_words import wait_line
     return (f"Herdr: your reviewer {name} has begun now: it is past its start screen, so my notice that it hasn't begun "
-            f"is out of date and nobody needs to answer anything. Keep waiting for it (`{own_path()} wait-for {name} --timeout 90`).")
+            f"is out of date and nobody needs to answer anything. Keep waiting for it ({wait_line(name, own_path())}).")

@@ -5,6 +5,7 @@ import re
 
 from .reply_note import WHEN
 from .settings import OLD_INSTRUCTIONS, TEMPLATES
+from .wait_words import wait_for  # #584: the one wait, in the same words everywhere
 
 
 WORKER_MD_BEFORE_NEWS = """You work on one Herdr task. Stay within the task's scope and folder.
@@ -272,7 +273,7 @@ WORKER_MD_BEFORE_FOREGROUND = when_rule(WORKER_MD_BEFORE_WHEN)
 # background, and its empty output was read as an early return. 90 s fits, again on each exit 3; any worker template
 # still saying the 600 s words gets these (instructions()), the person's other edits kept.
 FOREGROUND_OLD = WAIT_RULE
-FOREGROUND_RULE = ("Wait for it in the foreground with `herdr-task wait-for <its name> --timeout 90` (it fits a CLI's "
+FOREGROUND_RULE = (f"Wait for it in the foreground with `{wait_for('<its name>')}` (it fits a CLI's "
                    "2-minute command limit, so it is never moved to the background; `hc wait` alone can end at its "
                    "startup or on a message to you; again on each timeout, exit 3, until it says done")
 WORKER_MD = WORKER_MD_BEFORE_FOREGROUND.replace(FOREGROUND_OLD, FOREGROUND_RULE)

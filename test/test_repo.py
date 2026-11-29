@@ -585,6 +585,79 @@ class TestsOnAThrowawayHome(unittest.TestCase):
         subprocess.run(["true"], check=True)
 
 
+class OneWaitEverywhere(unittest.TestCase):
+    """dmalis/shepherdr#584: every live line a worker or the Assistant reads names the one wait on a reviewer or helper
+    the briefs name (#562: `herdr-task wait-for <it> --timeout 90`, again on each exit 3), never the 600 s one Claude
+    Code moved to the background, nor a bare `hc wait` on a reviewer or helper. Its words come from one place,
+    wait_words.py; templates.py keeps older words only as the text its migrations look for in people's templates."""
+
+    # a plain hc wait on a reviewer or helper, as an instruction writes it (in backticks; the guard's `$me` is hc)
+    BARE = re.compile(r"`(?:hc|\$me) wait (?:<its name>|\{[^}]*\}|\$sub\b|\$t\b|\S*-review\b|\S*-helper\b)")
+    HERE = J("mods", "tasks", "bin", "herdr_task")
+
+    @classmethod
+    def setUpClass(cls):
+        import sys
+        sys.path.insert(0, J("mods", "tasks", "bin"))
+        from herdr_task import wait_words
+        cls.ww = wait_words
+
+    @staticmethod
+    def joined(text):
+        return re.sub(r'"\s*\n\s*f?"', "", text)   # a line split across two string parts
+
+    @staticmethod
+    def read(path):
+        with open(path, encoding="utf-8") as f:
+            return f.read()
+
+    def test_no_live_line_names_the_old_wait(self):
+        bad = []
+        for p in text_files():
+            if p == os.path.join(self.HERE, "templates.py"):
+                continue   # its old words, kept for its migrations; its live words are checked below
+            try:
+                with open(p, encoding="utf-8") as f:
+                    text = self.joined(f.read())
+            except (UnicodeDecodeError, OSError):
+                continue
+            if "--timeout 600" in text:
+                bad.append(f"{os.path.relpath(p, ROOT)}: --timeout 600")
+            bad += [f"{os.path.relpath(p, ROOT)}: {m.group(0)}" for m in self.BARE.finditer(text)]
+            # one constant: herdr-task's own code says the wait only through wait_words, never a number of its own
+            if p.startswith(self.HERE) and not p.endswith("wait_words.py") and re.search(r"wait-for [^`\s]+ --timeout \d", text):
+                bad.append(f"{os.path.relpath(p, ROOT)}: a wait-for --timeout of its own (use wait_words)")
+        self.assertEqual(bad, [])
+
+    def test_every_live_wait_is_the_one_wait(self):
+        from herdr_task import agent_menu, catch_up, guard, reviewer_start, templates
+        ww = self.ww
+        self.assertEqual(ww.wait_for("x-review"), f"herdr-task wait-for x-review --timeout {ww.WAIT_S}")
+        menu = {"cli": "Codex", "what": "its rate-limit menu"}
+        k = {"name": "sd-1-review", "address": "t1", "labels": {"herdr.agent": "codex"}}
+        live = {
+            "the shipped worker template": self.read(J("templates", "worker.md")),
+            "the built-in worker words": templates.WORKER_MD,
+            "the reviewer words": templates.REVIEWER_MD,
+            "the assistant template": self.read(J("templates", "assistant.md")),
+            "the guard's refusals": guard.SCRIPT,
+            "the brief's catch-up": catch_up.review_words("herdr-task", "main", 1, True),
+            "the menu note": agent_menu.note("sd-1-review", menu, findings=False),
+            "the start-screen notices": " ".join([reviewer_start.message(k, "startup", "Trust?"),
+                                                  reviewer_start.message(k, "screen", ""), reviewer_start.moved_on("sd-1-review")]),
+        }
+        for what, text in live.items():
+            self.assertFalse("--timeout 600" in text, what)
+            self.assertIsNone(self.BARE.search(text), what)
+            for m in re.finditer(r"wait-for (\S+) --timeout (\d+)", text):
+                self.assertEqual(m.group(2), str(ww.WAIT_S), what)
+        # the notices and refusals say when to wait again, as the briefs do
+        for what in ("the brief's catch-up", "the menu note", "the start-screen notices", "the guard's refusals"):
+            self.assertIn(f"--timeout {ww.WAIT_S}`, {ww.AGAIN}", live[what].replace("\\`", "`"), what)
+        self.assertIn(f"`{ww.wait_for('<its name>')}`", templates.WORKER_MD)
+        self.assertNotIn("@WAIT", guard.SCRIPT)   # every placeholder filled
+
+
 class TerminalAndScreenInMenus(unittest.TestCase):
     """Terminal and Screen are rows of the space's name menu and the task's ⋯ menu, never header buttons."""
 

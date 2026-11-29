@@ -925,9 +925,10 @@ def task_settings(s, t, space=None, argv=None, live=False):
             # dmalis/shepherdr#215: hc wait alone ends on its startup idle, before the prompt it was started with, and on a
             # message to the worker while its reviewer still works (#257)
             from .launch import own_path
+            from .wait_words import wait_line
             # #562: 90 s fits a CLI's 2-minute command limit, so the wait is never moved to the background and read early
-            text += (f"; wait for it in the foreground with `{own_path()} wait-for <its name> --timeout 90`, again on each "
-                     "exit 3 until it says done (hc wait alone can end at its startup, turn 0, or on a message to you)")
+            text += (f"; wait for it in the foreground with {wait_line('<its name>', own_path())} (hc wait alone can "
+                     "end at its startup, turn 0, or on a message to you)")
         add("Reviewer", text, {"agent": who, "model": rv.get("model"), "effort": rv.get("effort"), "command": cmd,
                               **({"speed": speed} if speed else {}),
                               **({"compact": compact_of(rv.get("compact"))} if compact_of(rv.get("compact")) and who in ("claude", "codex") else {})}, rv_by)

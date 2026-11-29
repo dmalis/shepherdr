@@ -17385,7 +17385,8 @@ class WorkersNeverStallWait(unittest.TestCase):
             self.hw.cmd_wait_for(argparse.Namespace(name="other-9-review", timeout=5))
         self.assertIn("isn't yours", str(e.exception))
         self.assertIn("wait-for", launch.OWN)
-        self.assertIn("wait-for <its name> --timeout 90", __import__("pathlib").Path(settings.__file__).read_text())
+        # #584: its words from wait_words (rendered: test_prompts.ReviewerLine)
+        self.assertIn("wait_line('<its name>'", __import__("pathlib").Path(settings.__file__).read_text())
 
     def test_any_helper_its_own_task_started_whatever_its_name_or_parent(self):
         """feedback 551e2f25ac, dmalis/shepherdr#544: wait-for refused <key>-design (not a -review/-helper name) and a
@@ -17586,10 +17587,10 @@ class WaitForSaysWhy(unittest.TestCase):
         r = subprocess.run([sys.executable, os.path.join(BIN, "herdr-task"), "wait-for", "--help"], capture_output=True, text=True)
         self.assertIn(f"default {self.hw.WAIT_S}", r.stdout.replace("\n", " "))
         self.assertIn("in the foreground, and again on each exit 3 until it says done", r.stdout.replace("\n", " "))
-        for brief in (open(settings.__file__).read(), catch_up.review_words.__code__.co_consts.__repr__(),
-                      templates.WORKER_MD):
-            self.assertRegex(re.sub(r'"\s*\n\s*f?"', "", brief), r"in the foreground with `[^`]*wait-for <its name> "
-                                                                  r"--timeout 90`")
+        # #584: the Settings line takes its words from wait_words (rendered: test_prompts.ReviewerLine)
+        self.assertIn("in the foreground with {wait_line('<its name>'", open(settings.__file__).read())
+        for brief in (catch_up.review_words("herdr-task", "main", 1, True), templates.WORKER_MD):
+            self.assertRegex(brief, r"in the foreground with `[^`]*wait-for <its name> --timeout 90`")
 
     def test_an_exit_at_its_startup_is_gone_never_done(self):
         # review round 1: an idle at turn 0 and then hc get saying it finished (exit code 7) passed for a turn that

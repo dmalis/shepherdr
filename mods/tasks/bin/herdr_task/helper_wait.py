@@ -31,12 +31,12 @@ import time
 from .agent_menu import menu_of, note as menu_note  # loaded now: an install may swap the zipapp mid-wait
 from .base import Fail, run
 from .launch import HELPER  # a worker's own helpers, as it may wait on them (<its key>-review, -helper)
+from .wait_words import WAIT_S  # #562, #584: a wait (plus its one screen read) that fits a CLI's 2-minute command limit
 
 PAUSE_S = 2  # before waiting again on an agent still at its startup idle, or after a message
 
 # Why wait-for returned, and its exit code for each (1: herdr-task refused, 2: a wrong command line, as everywhere).
 # Ended from outside: 128 + the signal, as a shell says it (130 Ctrl-C, 143 terminated, 129 hangup).
-WAIT_S = 90  # #562: a wait (plus its one screen read) that fits a CLI's 2-minute command limit, again on exit 3
 WHY = {"done": 0, "timeout": 3, "gone": 4, "stopped": 5, "blocked": 6}
 STOPS = ("SIGINT", "SIGTERM", "SIGHUP")
 
