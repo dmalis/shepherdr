@@ -1,4 +1,5 @@
 {
   "menu.out": "wait-for never returns in silence (#562): its answer says why it returned (\"why\": done, its turn ended on the menu)",
-  "menu.err": "wait-for never returns in silence (#562): a line as it starts (a run in the background shows it waits) and one plain line saying why it returned"
+  "menu.err": "wait-for never returns in silence (#562): a line as it starts (a run in the background shows it waits) and one plain line saying why it returned",
+  "start.sends.0.argv.32": "the worker's brief waits on its reviewer in the foreground, 90 s at a time, again on each exit 3 (#562): a 600 s wait outran a CLI's 2-minute command limit and was moved to the background"
 }

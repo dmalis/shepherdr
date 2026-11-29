@@ -3796,15 +3796,19 @@ class ReviewAsAHelperAgent(unittest.TestCase):
         # brief's own words win over its Settings line, which named wait-for): the shipped template, the built-in
         # words and any template still saying the old words (main's shipped one, an edited one) name wait-for
         for words in (templates.WORKER_MD, worker):
-            self.assertIn("Wait for it with `herdr-task wait-for <its name> --timeout 600`", words)
+            self.assertIn("Wait for it in the foreground with `herdr-task wait-for <its name> --timeout 90`", words)  # #562
+            self.assertIn("again on each timeout, exit 3, until it says done", words)
+            self.assertNotIn("--timeout 600", words)
             self.assertNotIn("`hc wait <its name>", words)
         self.assertIn(templates.WAIT_OLD, templates.WORKER_MD_BEFORE_WAITFOR)
-        old_shipped = worker.replace(templates.WAIT_RULE, templates.WAIT_OLD)
+        old_shipped = worker.replace(templates.FOREGROUND_RULE, templates.WAIT_OLD)
         self.assertNotEqual(old_shipped, worker)
         from unittest import mock
         with tempfile.TemporaryDirectory() as d, mock.patch.object(templates, "TEMPLATES", d):
             self.assertEqual(templates.instructions("worker"), templates.WORKER_MD.strip())  # none yet: the built-in
             for body, want in ((old_shipped, worker), (templates.WORKER_MD_BEFORE_WAITFOR, templates.WORKER_MD),
+                               (worker.replace(templates.FOREGROUND_RULE, templates.WAIT_RULE), worker),  # #562: 600 s
+                               (templates.WORKER_MD_BEFORE_FOREGROUND, templates.WORKER_MD),
                                ("My own words.\n" + old_shipped, "My own words.\n" + worker)):
                 with open(os.path.join(d, "worker.md"), "w") as f:
                     f.write(templates.TEMPLATE_HEADS["worker"] + body)
@@ -15172,7 +15176,7 @@ class ReviewerAtItsStartScreen(unittest.TestCase):
         self.assertEqual(to, "t1")
         for words in ('Codex is waiting on its start screen ("Asks to trust this folder")', "hasn't read your prompt",
                       "the person's to answer", "card for it under Needs you", "Never press keys in it yourself",
-                      "don't start another reviewer", "I left it running", " wait-for shop-t5-review --timeout 600`"):
+                      "don't start another reviewer", "I left it running", " wait-for shop-t5-review --timeout 90`"):
             self.assertIn(words, msg)
         self.assertNotIn("froze", msg)
         # it waits on the person for as long as it takes: never ended, never told again
@@ -16798,7 +16802,7 @@ class WorkersNeverStallWait(unittest.TestCase):
             return self.answers.pop(0)
         # never-stalls 4a: its visible screen once a wait ends (helper_wait.read_screen); None, unknown
         self.screen, self.reads = None, []
-        for name, value in (("hc", hc), ("read_screen", lambda t: (self.reads.append(t), self.screen)[1])):
+        for name, value in (("hc", hc), ("read_screen", lambda t, timeout=None: (self.reads.append(t), self.screen)[1])):
             p = mock.patch.object(helper_wait, name, value)
             p.start()
             self.addCleanup(p.stop)
@@ -16879,7 +16883,7 @@ class WorkersNeverStallWait(unittest.TestCase):
             self.hw.cmd_wait_for(argparse.Namespace(name="other-9-review", timeout=5))
         self.assertIn("isn't yours", str(e.exception))
         self.assertIn("wait-for", launch.OWN)
-        self.assertIn("wait-for <its name> --timeout 600", __import__("pathlib").Path(settings.__file__).read_text())
+        self.assertIn("wait-for <its name> --timeout 90", __import__("pathlib").Path(settings.__file__).read_text())
 
     def test_any_helper_its_own_task_started_whatever_its_name_or_parent(self):
         """feedback 551e2f25ac, dmalis/shepherdr#544: wait-for refused <key>-design (not a -review/-helper name) and a
@@ -16972,9 +16976,9 @@ class WaitForSaysWhy(unittest.TestCase):
             ([self.done()], None, 600, "done", 0),
             ([self.done(status="done")], None, 600, "done", 0),
             ([self.done()], menu, 600, "done", 0),  # its turn ended on its menu: its findings may be there
-            ([{**self.done(), "status": "blocked", "turn": 0} for _ in range(20)], None, 10, "timeout", 3),  # a prompt
+            ([{**self.done(), "status": "blocked", "turn": 0} for _ in range(20)], None, 10, "blocked", 6),  # a prompt
             ([{**self.done(), "status": "error"}], None, 600, "stopped", 5),
-            ([{**self.done(), "status": "blocked", "turn": 0} for _ in range(20)], menu, 10, "timeout", 3),  # its menu
+            ([{**self.done(), "status": "blocked", "turn": 0} for _ in range(20)], menu, 10, "blocked", 6),  # its menu
             ([{**self.done(), "reason": "exit", "exit_code": 1, "status": None}], None, 600, "gone", 4),
             ([{**self.done(), "reason": "exit", "signal": 9, "status": None}], None, 600, "gone", 4),
             ([self.idle0() for _ in range(20)], None, 10, "timeout", 3),
@@ -16995,12 +16999,63 @@ class WaitForSaysWhy(unittest.TestCase):
         self.answers = [dict(blocked), dict(blocked), self.done()]
         out = self.wait()
         self.assertEqual((len([c for c in self.calls if c[0] == "wait"]), out["turn"], out.get("why")), (3, 1, "done"))
-        # still blocked when the time is up: a timeout that says it waits on something
-        self.calls, self.answers = [], [dict(blocked) for _ in range(20)]
+        # still blocked when the time is up: "blocked" (exit 6), never "stopped", with what its screen shows
+        prompt = "Run the tests?\n\n> 1. Yes\n  2. No\n\n\n"
+        self.calls, self.reads, self.screen = [], [], prompt
+        self.answers = [dict(blocked) for _ in range(20)]
         out = self.wait(10)
         self.assertGreaterEqual(self.t[0], 10)
-        self.assertEqual((out.get("why"), out.get("still_blocked")), ("timeout", True))
-        self.assertIn("still waits on something mid-turn", self.hw.line("sd-1-review", out, 10, 10))
+        self.assertEqual((out.get("why"), self.hw.WHY[out["why"]], out.get("screen")),
+                         ("blocked", 6, "Run the tests?\n\n> 1. Yes\n  2. No"))
+        self.assertEqual(len(self.reads), 1)
+        said = self.hw.line("sd-1-review", out, 10, 10)
+        self.assertTrue(said.startswith("wait-for: blocked: sd-1-review waits mid-turn on a prompt, the person's to "
+                                        "answer: tell them"), said)
+        self.assertIn("ending “2. No”", said)
+        self.assertNotIn("stopped", said)
+
+    def test_its_screen_read_keeps_to_one_deadline(self):
+        # final check: one read in the loop and one more for the answer, 10 s each, made a 1 s wait 20 s long; now
+        # one read, its time cut to what is left of READ_S past the wait's end
+        timeouts = []
+        blocked = {**self.done(), "status": "blocked", "turn": 0}
+
+        def read(target, timeout=None):
+            timeouts.append(timeout)
+            self.t[0] += timeout
+        with unittest.mock.patch.object(self.hw, "read_screen", read):
+            self.answers = [dict(blocked) for _ in range(20)]
+            self.wait(1)
+            self.assertEqual(len(timeouts), 1)
+            self.assertLessEqual(self.t[0], 1 + self.hw.READ_S + self.hw.PAUSE_S)
+            # a turn that ends early reads with READ_S, never the whole time left
+            timeouts[:] = []
+            self.t, self.answers = [0.0], [self.done()]
+            self.wait(600)
+            self.assertEqual(timeouts, [self.hw.READ_S])
+
+    def test_every_wait_line_fits_a_cli_command_limit(self):
+        # the user's ask: the brief's 600 s wait outran a CLI's 2-minute command limit (Claude Code's default), was
+        # moved to the background and its empty output read as an early return. Every wait-for line Shepherdr writes
+        # says one --timeout that, with its one screen read, ends inside it; the briefs say foreground, again on exit 3
+        import glob
+        import re
+        from herdr_task import settings, catch_up, templates
+        self.assertLess(self.hw.WAIT_S + self.hw.READ_S, 120)
+        said = set()
+        texts = [open(p).read() for p in glob.glob(os.path.join(BIN, "herdr_task", "*.py"))
+                 if not p.endswith("templates.py")]   # its old words, kept to find them in people's templates
+        for text in texts + [open(os.path.join(ROOT, "templates", "worker.md")).read(), templates.WORKER_MD]:
+            text = re.sub(r'"\s*\n\s*f?"', "", text)   # a line split across two string parts
+            said |= set(re.findall(r"wait-for [^`]*?--timeout (\d+)", text))
+        self.assertEqual(said, {str(self.hw.WAIT_S)})
+        r = subprocess.run([sys.executable, os.path.join(BIN, "herdr-task"), "wait-for", "--help"], capture_output=True, text=True)
+        self.assertIn(f"default {self.hw.WAIT_S}", r.stdout.replace("\n", " "))
+        self.assertIn("in the foreground, and again on each exit 3 until it says done", r.stdout.replace("\n", " "))
+        for brief in (open(settings.__file__).read(), catch_up.review_words.__code__.co_consts.__repr__(),
+                      templates.WORKER_MD):
+            self.assertRegex(re.sub(r'"\s*\n\s*f?"', "", brief), r"in the foreground with `[^`]*wait-for <its name> "
+                                                                  r"--timeout 90`")
 
     def test_an_exit_at_its_startup_is_gone_never_done(self):
         # review round 1: an idle at turn 0 and then hc get saying it finished (exit code 7) passed for a turn that
@@ -17181,9 +17236,9 @@ class AgentOnItsMenu(unittest.TestCase):
         self.calls, self.reads, self.screen = [], [], self.menu_text()
         self.answers = [dict(blocked) for _ in range(20)]
         out = self.wait(timeout=10)
-        self.assertEqual((out["menu"], out.get("why"), len(self.reads)), ("rate-limit", "timeout", 1))
+        self.assertEqual((out["menu"], out.get("why"), len(self.reads)), ("rate-limit", "blocked", 1))
         self.assertIn("It stopped before its findings", out["note"])
-        self.assertIn("wait-for sd-1-review --timeout 600", out["note"])
+        self.assertIn("wait-for sd-1-review --timeout 90", out["note"])
         # time ran out mid-turn on it: the menu note, never "still working, wait again" alone
         self.calls, self.reads = [], []
         self.answers = [{"ended": False, "reason": "message", "status": "working", "turn": 0, "terminal": "t2", "from": "t9"} for _ in range(20)]

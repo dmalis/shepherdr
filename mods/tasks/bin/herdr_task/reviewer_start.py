@@ -47,7 +47,7 @@ def message(k, why, words, end_ms=5 * 60 * 1000):
     cli = CLI.get(cli_of(k), "Its CLI")
     # dmalis/shepherdr#475: the same wait as the brief's (#215): hc wait alone can end at its startup, turn 0
     from .launch import own_path
-    wait = f"{own_path()} wait-for {name} --timeout 600"
+    wait = f"{own_path()} wait-for {name} --timeout 90"
     if why == "startup":
         return (f'Herdr: your reviewer {name} hasn\'t begun its review: {cli} is waiting on its start screen ("{words}") '
                 "and hasn't read your prompt yet. That screen is the person's to answer: Shepherdr shows them a card for "
@@ -96,4 +96,4 @@ def moved_on(name):
     after all (the person answered it, or it started late): the notice it already read is out of date."""
     from .launch import own_path
     return (f"Herdr: your reviewer {name} has begun now: it is past its start screen, so my notice that it hasn't begun "
-            f"is out of date and nobody needs to answer anything. Keep waiting for it (`{own_path()} wait-for {name} --timeout 600`).")
+            f"is out of date and nobody needs to answer anything. Keep waiting for it (`{own_path()} wait-for {name} --timeout 90`).")

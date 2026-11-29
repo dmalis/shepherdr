@@ -448,18 +448,22 @@ def main():
             id=False)
     c.add_argument("name", help="its reviewer or helper's terminal name (<your task's key, lower case>-review), or any "
                                 "reviewer or helper your task started")
-    c.add_argument("--timeout", type=int, default=600, help="seconds to wait at most (default 600)")
+    c.add_argument("--timeout", type=int, default=90, help="seconds to wait at most (default 90, helper_wait.WAIT_S: it fits a "
+                                                          "CLI's 2-minute command limit; run it again on exit 3)")
     # dmalis/shepherdr#562: it never returns in silence; helper_wait.WHY holds these codes
     c.formatter_class = argparse.RawDescriptionHelpFormatter
     c.epilog = ("It prints hc's last answer as JSON (its \"why\" says why), and on stderr a line as it starts and one plain\n"
-                "line saying why it returned. A message to you never ends it: it arrives once the wait returns. A prompt\n"
-                "or its own menu (a rate-limit switch) doesn't end it either: it goes on once the person answers.\n"
-                "One read of its screen for that menu, as it returns, may take up to 10 s past the time.\n\n"
+                "line saying why it returned. Run it in the foreground, and again on each exit 3 until it says done.\n"
+                "A message to you never ends it: it arrives once the wait returns. A prompt or its own menu (a\n"
+                "rate-limit switch) doesn't end it either: it goes on once the person answers. Its screen is read\n"
+                "once as it returns, at most 10 s past the time.\n\n"
                 "Exit codes:\n"
                 "  0    done: its turn ended (read its answer)\n"
-                "  3    timeout: the time ran out while it still works, starts, or waits on a prompt or its menu\n"
+                "  3    timeout: the time ran out while it still works or starts (wait again)\n"
                 "  4    gone: it exited or was ended\n"
                 "  5    stopped: it stopped mid-turn on an error it reported: `hc read` it\n"
+                "  6    blocked: the time ran out while it waits mid-turn on a prompt or its own menu, the\n"
+                "       person's to answer: tell them (its screen is in the JSON's \"screen\"), then wait again\n"
                 "  1    refused (not your reviewer or helper, hc failed)\n"
                 "  130  wait-for itself was ended by Ctrl-C (SIGINT) before the turn ended\n"
                 "  143  wait-for itself was ended by its caller (SIGTERM, a time limit) before the turn ended\n"

@@ -616,7 +616,7 @@ class IssuesRestartsRefusalsAndDesign(unittest.TestCase):
         said = review_records.still_running_words(self.store, self.task)
         self.assertIn(f"Your reviewer shep-1-review is still at work on review round 1 (commit {a[:7]})", said)
         self.assertIn("Don't start another: wait for it with", said)
-        self.assertIn("wait-for shep-1-review --timeout 600", said)
+        self.assertIn("wait-for shep-1-review --timeout 90", said)
         # the new worker (another terminal) records it: the same launch, round 1
         self.answer(row, "Verdict: nothing to fix")
         with mock.patch.dict(os.environ, {"HC_TERMINAL_ID": "t2"}):
@@ -858,7 +858,7 @@ class IssuesRestartsRefusalsAndDesign(unittest.TestCase):
         v, text = self.reviewed(design=d)
         row = self.launch()
         self.assertIn("started your design reviewer shep-1-review-design", text)
-        self.assertIn("wait-for shep-1-review-design --timeout 600", text)
+        self.assertIn("wait-for shep-1-review-design --timeout 90", text)
         hc = self.start_args()
         self.assertEqual(hc[hc.index("--name") + 1], "shep-1-review-design")
         self.assertIn("herdr.role=reviewer", hc)
