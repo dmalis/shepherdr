@@ -261,7 +261,7 @@ case in test/test_review_risk.py (`TheReviewersFindings`) and, where a whole flo
 8. **A handoff promised a final check it never kept**: the words' value is stamped on the task
    (`brief_final_check`) the first time they are written, when its brief kept none.
 9. **An error, which can be a provider's refusal, started the final check again**: `reviewed` now refuses to start
-   a reviewer whose last start ended in an error until its worker passes on the person's go-ahead (`--report`).
+   a reviewer whose last start ended in an error until its worker passes on the person's go-ahead (`--report`; since #578 only `--go-ahead "<their own words>"`, never a dispute's `--report`).
 
 Of its follow-ups: a clear final check recorded while the branch moved on now sends the task to Needs you, and the
 Final check switch names its hint as its description (`aria-describedby`). Left as it was: `show` names a cap of 3
