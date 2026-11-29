@@ -9,7 +9,8 @@
 // space: the update keeps the words in a plain file beside this one).
 import { existsSync, readFileSync, renameSync, statSync, watch, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { HOME, settingsFile, where, writableSettings } from "./paths.ts";
+import { HOME, settingsFile, throwaway, where, writableSettings } from "./paths.ts";
+import { BACKUP_SH, pushRefused, writeSettingsFile } from "./settings-safe.ts";
 import * as C from "../core/settings.js";
 import { compactOf } from "../core/agents.js";
 import { SH } from "../core/paths.js";
@@ -66,11 +67,16 @@ const ON = (v: unknown) => (v ? "on" : "off");
 
 // the window's push to other machines (mods/shepherdr-settings): each gets Everywhere, its machine's and its spaces'
 // (by their ids there), marked so it knows which machine it is; a file there without the mark is that machine's own
-// (its settings file wherever that machine keeps it: Shepherdr's folders, or ~/.herdr on an older one: core/paths.js SH)
+// (its settings file wherever that machine keeps it: Shepherdr's folders, or ~/.herdr on an older one: core/paths.js SH).
+// The copy there before is kept as .1 to .5 (settings-safe.ts BACKUP_SH); one that holds no setting is never sent
+// (pushRefused, service/main.ts).
 export const PUSH = `${SH}f="$SHEP_SETTINGS"; mkdir -p "$(dirname "$f")" || exit 1
 if [ -f "$f" ] && ! grep -q '"pushed_from"' "$f"; then echo own; exit 0; fi
 if [ -f "$f" ] && [ "$(cat "$f")" = "$1" ]; then exit 0; fi
-umask 077; printf '%s\\n' "$1" > "$f.tmp" && mv "$f.tmp" "$f"`;
+umask 077; ${BACKUP_SH}printf '%s\\n' "$1" > "$f.tmp" && mv "$f.tmp" "$f"`;
+/** Whether a written file goes on to the other machines: never one that holds no setting, never from a throwaway
+ *  service (a test's, whose machines may be the person's: service/paths.ts throwaway). */
+export const mayPush = (file: any) => !throwaway() && !pushRefused(file);
 /** What one other machine is sent. */
 export function pushBody(file: any, m: string) {
   const spaces = Object.fromEntries(Object.entries(file.spaces ?? {}).filter(([id]) => id.startsWith(`${m}/`)).map(([id, v]) => [id.split("/").pop(), v]));
@@ -84,18 +90,23 @@ export function pushBody(file: any, m: string) {
  *  never writes a file with everything else gone. */
 export function readSettings(): any {
   let text: string;
-  try { text = readFileSync(settingsFile(), "utf8"); } catch (e: any) { if (e?.code === "ENOENT") return {}; throw new Error("The settings file can't be read now. Try again."); }
+  try { text = readFileSync(settingsFile(), "utf8"); } catch (e: any) {
+    // none yet: a new file. Gone while its backup is there (settings-safe.ts): something removed it, so a change
+    // never starts it again from nothing
+    if (e?.code === "ENOENT" && !existsSync(`${settingsFile()}.1`)) return {};
+    throw new Error(e?.code === "ENOENT" ? "The settings file is missing (its last copy is settings.json.1). Nothing was changed." : "The settings file can't be read now. Try again.");
+  }
   // SHEP-42's assistant.reactions comes back as agents.reactions, so a change writes it there
   try { const f = JSON.parse(text); if (f && typeof f === "object" && !Array.isArray(f)) return upgradeReactions(f); } catch {}
   throw new Error(`The settings file can't be read now (${settingsFile()} isn't valid JSON).`);
 }
 const SAFE = (k: string) => !["__proto__", "constructor", "prototype"].includes(k);
 
-export function writeSettings(next: any) {
+/** reset: the person's own action asked for Herdr's defaults, the one write that may empty the file
+ *  (service/settings-safe.ts: any other that would is refused, and the file before is kept as .1 to .5). */
+export function writeSettings(next: any, { reset = false, allow = [] }: { reset?: boolean; allow?: string[] } = {}) {
   next.version = 1;
-  const file = writableSettings();
-  writeFileSync(`${file}.web-tmp`, JSON.stringify(next, null, 2) + "\n");
-  renameSync(`${file}.web-tmp`, file);
+  writeSettingsFile(writableSettings(), next, { reset, allow });
   for (const fn of written) fn(next);
 }
 const written = new Set<(file: any) => void>();

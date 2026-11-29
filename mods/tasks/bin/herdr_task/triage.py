@@ -141,9 +141,14 @@ def settings_path():
 
 def write_key(folder, key, value):
     """The person's change to one key (None: the repo's own value goes, Everywhere's or the default holds), written
-    whole and atomically as the service writes the file."""
+    whole and atomically as the service writes the file (settings_safe: read strictly, never emptied, the one before
+    kept as .1 to .5)."""
+    from . import settings_safe
     path = settings_path()
-    d = read_settings()
+    try:
+        d = settings_safe.read_strict(path)
+    except settings_safe.SettingsEmptied as e:
+        raise Fail(f"Triage's setting wasn't changed: {e}")
     repos = d.setdefault("repos", {})
     r = repos.setdefault(folder, {})
     t = r.setdefault("triage", {})
@@ -155,12 +160,10 @@ def write_key(folder, key, value):
         r.pop("triage")
     if not r:
         repos.pop(folder)
-    d["version"] = 1
-    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-    tmp = f"{path}.triage-tmp"
-    with open(tmp, "w") as f:
-        f.write(json.dumps(d, indent=2) + "\n")
-    os.replace(tmp, path)
+    try:
+        settings_safe.write(path, d, allow=(f"repos/{folder}",))
+    except settings_safe.SettingsEmptied as e:
+        raise Fail(f"Triage's setting wasn't changed: {e}")
 
 
 # ---- the record -----------------------------------------------------------------------------

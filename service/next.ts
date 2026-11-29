@@ -187,7 +187,8 @@ export function configOf(input: { defaults: Defaults; spaces: string[]; secrets:
  *  null puts a row back to Everything's value (Reset). A task's setting asked of a space (a voice call) goes to the repo
  *  it sits on (scope.repo); on a repo, `scope` is a space sitting on it, if any (what a file not moved yet carries). */
 export function setConfig(place: string, key: string, value: unknown, scope?: { id: string; name: string; machine: string | null; folder?: string | null; repo?: string | null } | null) {
-  const next = structuredClone(file());
+  // read strictly: a file that can't be read now refuses the change, never a write of {} and one setting over all of it
+  const next = structuredClone(readSettings());
   if (key.startsWith("plugin.")) {
     const id = key.slice(7);
     if (!PLUGINS.some((p) => p.id === id && !p.always)) throw new Error("That plugin is always on.");
@@ -199,18 +200,18 @@ export function setConfig(place: string, key: string, value: unknown, scope?: { 
     for (const x of [...on]) if (!optIn(x)) on.delete(x);
     if (off.size) e.plugins_off = [...off]; else delete e.plugins_off;
     if (on.size) e.plugins_on = [...on]; else delete e.plugins_on;
-    return writeSettings(next);
+    return writeSettings(next, { allow: ["everywhere/plugins_off", "everywhere/plugins_on"] });
   }
   if (key.startsWith("shortcut.") || key === "shortcuts.reset" || key === "shortcuts.letters") {
     setShortcut(next, key, value);
-    return writeSettings(next);
+    return writeSettings(next, { allow: ["everywhere/shortcuts", "everywhere/shortcut_letters_off"] });
   }
   if (key === "analytics.on" || key === "analytics.noted") {
     // Settings › Personal analytics (SHEP-453): its switch, and its first-time note seen; for every machine
     const e = (next.everywhere ??= {});
     if (key === "analytics.on") { if (value === false) e.analytics_off = true; else delete e.analytics_off; }
     else e.analytics_noted = true;
-    return writeSettings(next);
+    return writeSettings(next, { allow: ["everywhere/analytics_off", "everywhere/analytics_noted"] });
   }
   if (key.startsWith("triage.")) {
     // Settings › Triage (fork #235): checked as herdr-task checks them (service/triage-keys.ts); the level's schedule
@@ -218,7 +219,8 @@ export function setConfig(place: string, key: string, value: unknown, scope?: { 
     if (!pluginOn("triage")) throw new Error("Triage is switched off in Settings › Plugins.");
     if (["__proto__", "constructor", "prototype"].includes(place.slice(5))) throw new Error("That repo isn't here any more.");
     setTriage(next, place, key, value, scope?.id ?? null);
-    return writeSettings(next);
+    // the one place it changed (a repo's settings move from the space they sat on: settings.ts repoLayer)
+    return writeSettings(next, { allow: place === "all" ? ["everywhere/triage"] : [`repos/${place.slice(5)}`, ...(scope?.id ? [`spaces/${scope.id}`] : [])] });
   }
   const all = place === "all";
   const repoPlace = place.startsWith("repo:") ? place.slice(5) : null;
@@ -270,7 +272,10 @@ export function setConfig(place: string, key: string, value: unknown, scope?: { 
     if (value !== null && value !== "On" && value !== "Muted") throw new Error("Not one of its choices.");
     if (value === null) delete layer.alerts; else layer.alerts = value === "Muted" ? "muted" : "on";
   } else throw new Error("That setting can't be changed here.");
-  writeSettings(next);
+  // the one place this change is in (settings-safe.ts wiped): that entry may go with its last row, nothing else
+  const entry = all ? `everywhere/${m ? ROLE[m[1] as keyof typeof ROLE] : key === "alerts" ? "alerts" : "tasks"}`
+    : repo ? `repos/${repo}` : `spaces/${place}`;
+  writeSettings(next, { allow: [entry, ...(repo && scope?.id ? [`spaces/${scope.id}`] : [])] });
 }
 
 /* ---------- the picker's lists ---------- */

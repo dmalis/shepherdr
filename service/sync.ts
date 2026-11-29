@@ -8,7 +8,8 @@ import { existsSync, readFileSync, writeFileSync, renameSync, mkdirSync } from "
 import { join, dirname, resolve } from "node:path";
 import type { Hub } from "./hub.ts";
 import type { Host } from "./host.ts";
-import { DATA, HOME, settingsFile, underTest, where, writableSettings } from "./paths.ts";
+import { DATA, HOME, settingsFile, throwaway, underTest, where, writableSettings } from "./paths.ts";
+import { BACKUP_SH, holds, sum, vouched, wiped, writeSettingsFile } from "./settings-safe.ts";
 import * as HC from "../core/host.js";
 import { SH, TEMPLATES_SH } from "../core/paths.js";
 
@@ -61,12 +62,20 @@ export class Sync {
     catch (err) { if ((err as any).kind === "not_found") return null; throw err; }
   }
 
+  /** The settings file's checksum on the host (settings-safe.ts: what a checked write left), or null. */
+  private async readSum(on: string): Promise<string | null> {
+    const r = await this.hub.call<{ code: number; stdout: string }>("machine.exec", { on, argv: ["sh", "-c", SH + '[ -e "$SHEP_SETTINGS.sum" ] || exit 3; cat "$SHEP_SETTINGS.sum"'], timeout: 20 }, 25_000);
+    return r.code === 0 ? Buffer.from(r.stdout ?? "", "base64").toString("utf8").trim() : null;
+  }
+
   /** Writes a file on the host whole (a temporary file, then renamed: never half-written). */
   private async write(on: string, rel: string, text: string) {
     // a test never writes another machine's settings or templates
-    if (underTest()) throw new Error("A test may not write another machine's files.");
-    const to = rel === REL ? SH + 'f="$SHEP_SETTINGS"; ' : rel.startsWith(`${TPL_REL}/`) ? TPL_SH : 'f="$1"; ';
-    const r = await this.hub.call<{ code: number }>("machine.exec", { on, argv: ["sh", "-c", to + 'mkdir -p "$(dirname "$f")" && umask 077 && cat > "$f.host-tmp" && mv "$f.host-tmp" "$f"', "sh", rel],
+    if (underTest() || throwaway()) throw new Error("A test may not write another machine's files.");
+    // the settings file there: its copy before kept as .1 to .5, its checksum after (settings-safe.ts)
+    const to = rel === REL ? SH + 'f="$SHEP_SETTINGS"; ' + BACKUP_SH : rel.startsWith(`${TPL_REL}/`) ? TPL_SH : 'f="$1"; ';
+    const then = rel === REL ? ' && printf \'%s\\n\' "$2" > "$f.sum.host-tmp" && mv "$f.sum.host-tmp" "$f.sum"' : "";
+    const r = await this.hub.call<{ code: number }>("machine.exec", { on, argv: ["sh", "-c", to + 'mkdir -p "$(dirname "$f")" && umask 077 && cat > "$f.host-tmp" && mv "$f.host-tmp" "$f"' + then, "sh", rel, sum(text)],
       input: Buffer.from(text).toString("base64"), timeout: 20 }, 25_000);
     if (r.code !== 0) throw new Error(`couldn't write ${rel} there`);
   }
@@ -86,19 +95,37 @@ export class Sync {
       try { theirsRaw = text === null ? {} : JSON.parse(text); } catch { theirsRaw = undefined; }
       // either side half-written or broken: wait for the next round, never merge over it
       if (mine !== undefined && theirsRaw !== undefined) {
-        const theirs = relocateSettings(theirsRaw, this.host.fromHost());
-        const here = own(mine ?? {});
-        // the first round after a move: the host's own copy wins where both say something; a pushed copy there (no move
-        // yet) is no truth, so this machine's goes in
-        const merged = merge3(base.settings ?? ("pushed_from" in theirsRaw ? {} : theirs), here, theirs);
-        if (!same(merged, here)) writeAtomic(writableSettings(), JSON.stringify({ ...merged, version: 1 }, null, 2) + "\n");
+        let theirs = relocateSettings(theirsRaw, this.host.fromHost());
+        let here = own(mine ?? {});
+        // the first round after a move (no base yet): both sides' settings, the host's where both say something. Nothing
+        // is removed then: what one side lacks is no one's removal (2026-11-29, #516: a throwaway's empty copy, read
+        // against the host's as its base, removed every setting there)
+        const was = base.settings ?? {};
+        // a side as a checked write left it (its checksum, settings-safe.ts) holds the person's own changes, removals
+        // too, however many since the last round. Any other (an older Shepherdr's, a test's, a hand edit) whose file is
+        // gone or wiped since then is no one's change (#516: a file here read {"version": 1}, and its "removals" emptied
+        // the host and so every machine): it gets the other side's copy back.
+        const trustHere = mine !== null && vouched(settingsFile());
+        const trustThere = text !== null && (await this.readSum(on)) === sum(text);
+        if (mine === null || (!trustHere && wiped(was, here))) here = own(was);
+        if (text === null || (!trustThere && wiped(was, theirs))) theirs = was;
+        const merged = merge3(was, here, theirs);
+        const now = own(mine ?? {});
+        if (!trustThere && wiped(now, merged)) throw new Error("Not synced: that would have wiped this machine's settings file.");
+        if (!same(merged, now)) writeSettingsFile(writableSettings(), { ...merged, version: 1 }, { trusted: trustThere, tmp: "host-tmp", mode: 0o600 });
         const out = relocateSettings(merged, this.host.toHost());
-        if (!same(out, own(theirsRaw)) || "pushed_from" in theirsRaw) await this.write(on, REL, JSON.stringify({ ...out, version: 1 }, null, 2) + "\n");
+        // nothing set on either side yet: nothing to send. The person's removal of the last setting there still goes
+        if ((!same(out, own(theirsRaw)) || "pushed_from" in theirsRaw) && (holds(out) || holds(own(theirsRaw)))) {
+          if (!trustHere && wiped(own(theirsRaw), out)) throw new Error(`Not synced: that would have wiped ${on}'s settings file.`);
+          await this.write(on, REL, JSON.stringify({ ...out, version: 1 }, null, 2) + "\n");
+        }
+        // only once both sides have it (a write that failed threw): the next round merges from here
         base.settings = merged;
       }
-      // the role instructions, each file whole
+      // the role instructions, each file whole. A throwaway service with the real HOME would read and write the person's
+      // own (~/.config/herdr-core/templates): it syncs them only when its XDG_CONFIG_HOME points it at its own
       base.templates ??= {};
-      for (const f of TEMPLATES) {
+      for (const f of throwaway() && !process.env.XDG_CONFIG_HOME ? [] : TEMPLATES) {
         const path = join(where().templates, f);
         const mineT = existsSync(path) ? readFileSync(path, "utf8") : null;
         const theirsT = await this.read(on, `${TPL_REL}/${f}`);

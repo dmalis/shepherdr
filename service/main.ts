@@ -59,7 +59,7 @@ import { mcpAppsRoute } from "./mcp-apps.ts";
 import { RemoteCalls, hubExec } from "./mcp/remote.ts";
 import { CallIndex } from "./mcp/records.ts";
 import { TaskLogs } from "./task-logs.ts";
-import { Settings, onWritten, PUSH, pushBody, readSettings } from "./settings.ts";
+import { Settings, onWritten, mayPush, PUSH, pushBody, readSettings } from "./settings.ts";
 import { Secrets, SecretsHome, secretValue } from "./secrets.ts";
 import { Agents } from "./agents.ts";
 import { Updates } from "./agent-update.ts";
@@ -396,7 +396,13 @@ setTimeout(() => void readDefaults(), 3000);
 setInterval(() => void readDefaults(), 10 * 60_000);
 // a change made here goes to the other machines' herdr-task (one push at a time)
 let pushing: Promise<unknown> = Promise.resolve();
-onWritten((file) => { pushing = pushing.then(() => Promise.all(model.machineNames().map((m) => exec(hub, ["sh", "-c", PUSH, "sh", pushBody(file, m)], m).catch(() => null)))); });
+// never an emptied file, and never from a throwaway service (a test's: its machines may be the person's; settings-safe.ts)
+onWritten((file) => {
+  if (!mayPush(file)) return;
+  // each machine's own copy checked too: one that would hold no setting there is never sent (#516)
+  const sends = model.machineNames().map((m) => [m, pushBody(file, m)] as const).filter(([, body]) => mayPush(JSON.parse(body)));
+  pushing = pushing.then(() => Promise.all(sends.map(([m, body]) => exec(hub, ["sh", "-c", PUSH, "sh", body], m).catch(() => null))));
+});
 settings.on(() => { model.rebuild(); void tailnet(); });
 settings.start();
 const artifacts = new Artifacts();

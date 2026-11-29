@@ -173,7 +173,9 @@ def _sh():
              'SHEP_DATA="${XDG_DATA_HOME:-$HOME/.local/share}/shepherdr"; SHEP_STATE="${XDG_STATE_HOME:-$HOME/.local/state}/shepherdr"; fi',
              f'if [ "$(cat "$SHEP_DATA/LAYOUT" 2>/dev/null | cut -c1)" = "{LAYOUT}" ] && [ ! -e "$HOME/{LEGACY}/{ROLLBACK}" ]; then',
              " ".join(f'{var(k)}="$SHEP_{b.upper()}/{rel}";' for k, (_, b, rel, _, _) in KINDS.items()),
-             "else", " ".join(f'{var(k)}="$HOME/{old}";' for k, (old, _, _, _, _) in KINDS.items()), "fi"]
+             "else", " ".join(f'{var(k)}="$HOME/{old}";' for k, (old, _, _, _, _) in KINDS.items()), "fi",
+             # a throwaway's own settings file (HERDR_TASK_SETTINGS), never the real one its HOME names (core/paths.js)
+             'if [ -n "${HERDR_TASK_SETTINGS:-}" ]; then SHEP_SETTINGS="$HERDR_TASK_SETTINGS"; fi']
     return "\n".join(lines) + "\n"
 
 
