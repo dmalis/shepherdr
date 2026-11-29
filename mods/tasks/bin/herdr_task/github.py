@@ -5,6 +5,7 @@ import json
 import os
 import re
 import shutil
+import time
 
 from .base import Fail, GH, git, hc_json, now, run, STORE
 from .agents import agent_running, detail, fit, live_agents, live_helpers, mid_turn_agents, status_word
@@ -148,6 +149,22 @@ class Unpublished(Fail):
 class Unsaid(Fail):
     """dmalis/shepherdr#548 (review round 3): handed in without review, its pull request's description couldn't be made to
     say so: never Ready (nor Accept) until it does."""
+
+
+def unsaid_says(task):
+    """What its pull request's description must say before it is Ready (dmalis/shepherdr#548: handed in without review;
+    #558: a must-fix moved to a follow-up), or None when it needn't say anything of the kind."""
+    from .review_without import holds
+    from .review_decide import moved
+    if holds(task):
+        return "no review ran"
+    return f"its must-fix moved to {moved(task)['issue']}" if moved(task) else None
+
+
+def again_words(err):
+    """When to run ready again after GitHub refused: after its request limit resets, else now."""
+    until = ghbudget.reset_at() if ghbudget.limited(err) else None
+    return f"run ready again after {ghbudget.clock(until)}." if until else "run ready again."
 
 
 class Held(list):
@@ -347,16 +364,19 @@ def pr_open(s, task, repo, summary=None):
     pr = task.get("pr") or {}
     if pr.get("number"):
         # its own repo: one kept from before #352 may be another than the remote ready pushes to now
-        ok, out, _ = gh("pr", "view", str(pr["number"]), "--repo", pr.get("repo") or repo, "--json", "state", "-q", ".state")
-        from .review_without import holds
-        from .review_decide import moved
-        if not ok and (holds(task) or moved(task)):
+        look = lambda: gh("pr", "view", str(pr["number"]), "--repo", pr.get("repo") or repo, "--json", "state", "-q", ".state")
+        ok, out, err = look()
+        says = unsaid_says(task)
+        if not ok and says and not ghbudget.limited(err):
+            # dmalis/shepherdr#548: a one-off refusal (a 503) is asked once more a few seconds later, as a push's look is
+            time.sleep(rebased_push.RETRY_S)
+            ok, out, err = look()
+        if not ok and says:
             # dmalis/shepherdr#548 (review round 4): GitHub didn't say whether it is open (a limit, an outage): handed in
             # without review, it isn't Ready (nor Accepted) until its description is known to say so; #558's final
             # check: a must-fix moved to a follow-up, the same
-            says = "no review ran" if holds(task) else f"its must-fix moved to {moved(task)['issue']}"
             raise Unsaid(f"Couldn't read pull request #{pr['number']} on GitHub, so it isn't known to say {says}: "
-                         "its work is pushed, but it isn't Ready until it does; run ready again.")
+                         f"its work is pushed, but it isn't Ready until it does; {again_words(err)}")
         if ok and out == "OPEN":
             pr_describe(s, task, summary)
             if summary:
@@ -470,13 +490,12 @@ def pr_describe(s, task, summary=None):
     from . import review_decide   # dmalis/shepherdr#558: a must-fix moved to a follow-up is named the same way
     held = holds(task) or review_decide.moved(task)
 
-    def unsaid(why):
+    def unsaid(why, err):
         # review round 2: handed in without review, its pull request must say so: ready fails until it does, and its
         # agent's --pr-body is offered again then
-        what, says = (("no-review line", "no review ran") if holds(task) else
-                      ("follow-up line", f"its must-fix moved to {review_decide.moved(task)['issue']}"))
+        what = "no-review line" if holds(task) else "follow-up line"
         raise Unsaid(f"Couldn't add the {what} to pull request #{n} ({why}): its work is pushed, but it isn't "
-                     f"Ready until its description says {says}; run ready again.")
+                     f"Ready until its description says {unsaid_says(task)}; {again_words(err)}")
     if task.pop("pr_body_new", None) and task.get("pr_body"):
         # #548: with its no-review line; dmalis/shepherdr#298: as written, its Part of #n lines on top
         ok, _, err = gh("pr", "edit", n, "--repo", repo, "--body", pr_body(s, task, summary, repo))
@@ -484,14 +503,14 @@ def pr_describe(s, task, summary=None):
             edited(task)
         elif held:
             task["pr_body_new"] = True
-            unsaid("GitHub refused the edit")
+            unsaid("GitHub refused the edit", err)
         return
     if (pr.get("branch") or task.get("pr_body")) and not held:
         return
     ok, body, err = gh("pr", "view", n, "--repo", repo, "--json", "body", "-q", ".body")
     if not ok:
         if held:
-            unsaid("GitHub didn't give its description")
+            unsaid("GitHub didn't give its description", err)
         return
     # one Herdr wrote gets this ready's; its agent's own, a person's (an adopted one) or another branch's is left as it is
     own = not (pr.get("branch") or task.get("pr_body"))
@@ -508,8 +527,10 @@ def pr_describe(s, task, summary=None):
         ok, _, err = gh("pr", "edit", n, "--repo", repo, "--body", new)
         if ok:
             edited(task)
-        elif line:
-            unsaid("GitHub refused the edit")
+        elif any(x not in (body or "") for x in lines):
+            # #548 (its review): judged by what GitHub's description says now, never by the one it refused (a description
+            # Herdr wrote gets the line inside its new text, so the line was never "missing" from that)
+            unsaid("GitHub refused the edit", err)
 
 
 def pr_title(s, task):

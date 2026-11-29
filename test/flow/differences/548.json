@@ -1,0 +1,3 @@
+{
+  "start.sends.0.argv.32": "No review ran: hand in (#548): the worker's review rule says to give its reviewer the planned pull request description (reviewed --pr-body), so it checks the wording and the issues it names"
+}
