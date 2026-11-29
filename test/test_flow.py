@@ -148,7 +148,9 @@ class Flow(harness.Throwaway):
     # turns "Working again")
     BACK = ("working", "back to its agent to fix")
     READS = {"red-tick": {"checks": BACK}, "red-accept": {"checks": BACK}, "old-red-accept": {"checks": BACK},
-             "old-red-tick": {"checks": ("done", "")}}
+             "old-red-tick": {"checks": ("done", "")},
+             # #5: the final check's refusal rests its worker; the task reads Needs you once Herdr sees it quiet
+             "final-check": {"ready-refused": ("needs", "")}, "final-unsaid": {"ready-refused": ("needs", "")}}
 
     # A1 (#260, #352, #385): the repo a case's run sets up, other than the plain one (Flow.world); A3 (#327, finding
     # e84d70ba69): the checks GitHub shows (test/flow/gh's checks.json)
@@ -483,11 +485,14 @@ class Flow(harness.Throwaway):
                 self.records[step] = json.loads(json.dumps(r["record"]))  # as kept, before normal()
             # its worker at work from its start, at rest once its ready went through, and at work again on any message
             # sent to it (a failing check, an answer), as a real agent is (worker_at: never the runner's clock); a ready
-            # refused, or one whose merge went back to it, leaves it at work on that
+            # refused, or one whose merge went back to it, leaves it at work on that, unless its words say to end its turn
+            # (#5's final check, out of rounds): then it rests, as a real agent does, and the task is the person's
             sends = self.sends()
             if step == "start":
                 self.worker_at("working")
             elif step.startswith("ready") and r["code"] == 0 and "is ready" in r["out"]:
+                self.worker_at("idle")
+            elif step.startswith("ready") and r["code"] != 0 and "end your turn" in r["out"] + r["err"]:
                 self.worker_at("idle")
             if step != "start" and not self.resting and any(x["to"] == self.worker() and "text" in x for x in sends):
                 self.worker_at("working")
