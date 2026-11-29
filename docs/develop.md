@@ -151,6 +151,10 @@ The failure it protects: the first two steps also run on a copy of the branch wh
 no parent, and must differ at exactly `start.sends.0.parent`. A change to how herdr-task starts a worker updates
 `broken()` in the test, which says so when its break no longer applies.
 
+A case that needs other checks than one passing `check`: write `checks.json` in the run's fake-gh folder (`Flow.set_checks`:
+the rows as GitHub lists them, and the names the base requires); the fake gh answers the pull request's view, the
+required-checks query and the check-runs read from it. The merge guard's cases (`MERGE_GUARD`) use it.
+
 By hand before ready, when a change touches herdr-core calls: the same path on throwaway real herdr-core sessions,
 with script agents. Each run's core gets its own `XDG_STATE_HOME` and `XDG_RUNTIME_DIR`, its session (`flow<pid><b|m>`)
 is named on every `hc` call, and the run stops that core and removes its folders, the scratch repo and its worktrees
