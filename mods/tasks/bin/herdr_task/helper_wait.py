@@ -98,7 +98,10 @@ def wait_for(name, timeout, clock=time.monotonic, sleep=time.sleep):
         # #562: its screen is read once, by one deadline: READ_S at most, and never past READ_S after the time is up
         text = screen(name, res, max(0.5, min(READ_S, end + READ_S - clock())))
         menu = menu_of(text)
-        got = {**res, "startup": seen, **({"messages": [sender(m) for m in messages]} if messages else {}),
+        # its senders' names within the same deadline; past it, their addresses alone (round 2: four slow lookups
+        # made a 90 s wait 124 s long)
+        whom = [sender(m) if clock() < end + READ_S else {"from": m} for m in messages]
+        got = {**res, "startup": seen, **({"messages": whom} if messages else {}),
                **({"menu": menu["id"]} if menu else {}), **more}
         got["why"] = why(got, menu)
         if got["why"] == "blocked" and text:
@@ -112,7 +115,8 @@ def wait_for(name, timeout, clock=time.monotonic, sleep=time.sleep):
             raise Fail(f"hc wait {name} failed: is it a terminal of yours? (hc ls shows them)")
         if a_message(res):
             messages.append(res.get("from"))
-            still = {"still_working": True}
+            # round 2: a message while it waits on a prompt or its menu keeps that block, never "still working"
+            still = {"still_blocked": True} if blocked(res) else {"still_working": True}
         elif at_startup(res):
             seen += 1
             still = {"still_startup": True}

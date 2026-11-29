@@ -17014,6 +17014,38 @@ class WaitForSaysWhy(unittest.TestCase):
         self.assertIn("ending “2. No”", said)
         self.assertNotIn("stopped", said)
 
+    def test_a_message_never_hides_a_block(self):
+        # round 2: a prompt mid-turn, then hc's wait ending on a message to the worker with it still blocked: it said
+        # "still working" (exit 3) and dropped the prompt; now the message and the block both come back (exit 6)
+        message = WorkersNeverStallWait.message
+        blocked = {**self.done(), "status": "blocked", "turn": 0}
+        self.screen = "Allow this command?\n> 1. Yes\n  2. No\n"
+        self.answers = [dict(blocked)] + [message(self, status="blocked") for _ in range(20)]
+        out = self.wait(10)
+        self.assertEqual((out.get("why"), self.hw.WHY[out["why"]], out.get("screen")),
+                         ("blocked", 6, "Allow this command?\n> 1. Yes\n  2. No"))
+        self.assertTrue(out["messages"])
+        said = self.hw.line("sd-1-review", out, 10, 10)
+        self.assertIn("waits mid-turn on a prompt", said)
+        self.assertIn("for you came in meanwhile", said)
+
+    def test_its_senders_keep_to_the_deadline(self):
+        # round 2: each sender's name is an hc get after the wait; four slow ones made a 90 s wait 124 s long. Past
+        # READ_S after the end, a sender is its address alone
+        hc = self.hw.hc
+
+        def slow(*args):
+            if args[0] == "get" and args[1] == "t9":
+                self.t[0] += 6
+            return hc(*args)
+        message = WorkersNeverStallWait.message
+        with unittest.mock.patch.object(self.hw, "hc", slow):
+            self.answers = [message(self) for _ in range(4)] + [self.done()]
+            out = self.wait(10)   # four messages, a pause each: 8 s in, then its turn ends
+        self.assertLessEqual(self.t[0], 10 + self.hw.READ_S + 6)   # one lookup may start just before it
+        self.assertEqual(len(out["messages"]), 4)
+        self.assertEqual(out["messages"][-1], {"from": "t9"})
+
     def test_its_screen_read_keeps_to_one_deadline(self):
         # final check: one read in the loop and one more for the answer, 10 s each, made a 1 s wait 20 s long; now
         # one read, its time cut to what is left of READ_S past the wait's end
