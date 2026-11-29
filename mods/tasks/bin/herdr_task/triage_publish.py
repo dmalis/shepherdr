@@ -553,8 +553,11 @@ def gate_draft(ps, key, v, pub):
     if not to:
         return keep_draft(ps, key, compose(p, pub["folder"]), pub["repo"])
     old = p.get("draft") if isinstance(p.get("draft"), dict) else None
-    if old and old.get("by") != "triage" and str((old.get("target") or {}).get("repo") or "").lower() == pub["repo"].lower():
-        return old  # an Assistant's draft for this repo stays (the person may have said yes to it)
+    there = (old or {}).get("target") or {}
+    if old and old.get("by") != "triage" and str(there.get("repo") or "").lower() == pub["repo"].lower() \
+            and (not retry(p) or (there.get("action") == "comment" and str(there.get("issue")) == str(to.get("issue")))):
+        return old  # an Assistant's draft for this repo stays (the person may have said yes to it); a retry's (#409)
+        # only when it already goes where the gate says: else the gate's comment replaces it, and its card asks again
     want = {"target": to, "title": "", "body": gate.comment_body(p, v, pub["folder"])}
     if old and old.get("by") == "triage" and fpost.same(old, want):
         return old

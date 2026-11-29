@@ -1129,6 +1129,19 @@ class LostPost(Triaged):
         (w,) = tpub.waiting_rows()
         self.assertEqual((w["key"], w["why"], w["target"]["action"]), (key, "retry", "comment"))
 
+    def test_an_assistants_own_draft_is_retried_only_where_the_gate_says(self):
+        key = self.proved()
+        with tpub.rows_lock(False) as ps:  # the space's Assistant wrote this draft, not Triage
+            ps[key] = {**ps[key], "draft": {k: v for k, v in ps[key]["draft"].items() if k != "by"}}
+        n = self.hub.add(LINE, body="Filed by hand meanwhile.", user="acme")
+        self.card(key, tri.now() + 1)
+        tpub.publish()
+        p = fb.problems_read()[key]
+        self.assertEqual((len(self.hub.creates()), self.hub.comments), (1, {}))  # neither a second issue nor a comment
+        self.assertEqual((p["draft"]["target"].get("action"), p["draft"]["target"].get("issue")), ("comment", n))
+        (w,) = tpub.waiting_rows()
+        self.assertEqual((w["key"], w["why"], w["target"]["action"]), (key, "retry", "comment"))
+
     def test_the_pages_check_again_proves_it_too_and_says_where_to_answer(self):
         key = self.lose_one()
         self.age(key)
