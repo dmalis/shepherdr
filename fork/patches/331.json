@@ -1,0 +1,11 @@
+{
+  "issue": 331,
+  "name": "another machine's older herdr-task says it's older",
+  "files": [
+    "mods/tasks/bin/herdr_task/remote_old.py",
+    "mods/tasks/bin/herdr_task/cli.py"
+  ],
+  "tests": [
+    "test/test_herdr_task.py::OlderOnAnotherMachine"
+  ]
+}

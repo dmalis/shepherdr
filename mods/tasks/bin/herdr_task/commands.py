@@ -23,7 +23,7 @@ from .agents import (
 )
 from .sessions import refresh_sessions
 from .github import (already_merged, checks_missing, collision, collision_reason, collision_words, github_unreachable, pr_for_branch, checks_since, drop_branch, expected_checks, finish, gh, github, landed, merged_here, needs_approval, note_checks, own_work, pr_adopt, pr_open,
-                     merge_checks, merge_method, mid_turn, pr_pending, pr_problem, pr_view, queue_refusal, remote_of, update_main, watch_main)
+                     merge_checks, merge_method, mid_turn, none_coming_merges, pr_pending, pr_problem, pr_view, queue_refusal, remote_of, update_main, watch_main)
 from .github import CHECKS_RUNNING as PR_CHECKS_RUNNING, PR_TITLE_MAX
 from .launch import (
     base_ref, brief, caller_labels, DETACHED, caller_space, current_base, default_branch, default_space, folder_for, handoff, launch,
@@ -2320,7 +2320,10 @@ def _merge_now(s, t, accept=False):
         if t.get("merge_queued"):
             return IN_QUEUE
         # #1044: no checks yet while some will come is never "none set up": it merges once they ran.
-        if pr_pending(v) or checks_missing(v, checks_since(s, t, v), expected_checks(s, t, v.get("headRefOid")), on_its_own) == "waiting":
+        # dmalis/shepherdr#357: a merge the person asked for counts Actions' "no run on its way" as Merge on its own does
+        # (none_coming_merges()). Optional checks still running still hold it (merge_checks()).
+        if pr_pending(v) or checks_missing(v, checks_since(s, t, v), expected_checks(s, t, v.get("headRefOid")),
+                                           none_coming_merges(t)) == "waiting":
             return CHECKS_RUNNING
         if needs_approval(v):
             t["pr"]["needs_approval"] = True

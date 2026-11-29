@@ -155,6 +155,11 @@ def remote(machine, argv):
         from .settings import machine_limits
         argv = [*argv, "--machine", machine, "--hold", json.dumps(machine_limits(machine))]
     r = remote_run(machine, argv)
+    from .remote_old import words as too_old
+    old = too_old(machine, argv, r)  # dmalis/shepherdr#331: its own older install refused a command this one knows
+    if old:
+        print(f"herdr-task: {old}", file=sys.stderr)
+        return r.returncode
     sys.stderr.write(r.stderr)
     out = r.stdout
     if r.returncode == 0 and "--json" in argv:
