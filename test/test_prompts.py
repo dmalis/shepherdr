@@ -403,7 +403,7 @@ class ResearchRound(Words):
         self.patch(commands, "review_limits", lambda s, t: (True, 1))
         self.said = []
         self.patch(commands, "say", lambda args, v, text=None: self.said.append(text))
-        self.patch(commands, "view", lambda s, t, live=None: dict(t))
+        self.patch(commands, "view", lambda s, t, live=None, helpers=(): dict(t))
         self.patch(commands, "own_core_check", lambda: None)
         self.t = {"id": 9, "title": "Which search index to use", "state": "running", "mode": "here", "agents": [],
                   "review_gate": True, "started": 1, "folder_start": self.start,

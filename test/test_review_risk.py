@@ -620,8 +620,15 @@ class TheReviewersFindings(Base):
             self.reviewed()
         self.assertIn("its provider refusing it", str(e.exception))
         self.assertEqual(len(self.task["review_launches"]), n)
-        self.reviewed(report="The person said to try again.")
+        # #578: a worker's words (a dispute, an answer) are never the person's go-ahead
+        for words in ({"report": "The finding is wrong."}, {"answer": "Fixed it."}):
+            with self.assertRaises(Fail) as e:
+                self.reviewed(**words)
+            self.assertIn('--go-ahead "<their own words>"', str(e.exception))
+            self.assertEqual(len(self.task["review_launches"]), n)
+        self.reviewed(go_ahead="The person said to try again.")
         self.assertEqual(len(self.task["review_launches"]), n + 1, "on the person's word, through the worker")
+        self.assertEqual(self.task["review_launches"][-1]["go_ahead"], "The person said to try again.")
 
     def test_a_clear_final_check_on_an_older_commit_is_checked_again_then_waits(self):
         """#558: what changed while the first final check read gets the second; while the second reads, the person's."""

@@ -19,8 +19,8 @@ class WaitLifecycle(unittest.TestCase):
         """One news pass with the task's view `v` (its agent quiet), someone last writing to it at `began`."""
         import herdr_task.wait_record as wr  # noqa: F401
         m = self.mock
-        with m.patch.object(self.news, "live_agents", return_value=[]), \
-                m.patch.object(self.news, "view", lambda s, t, live=None: dict(v)), \
+        with m.patch.object(self.news, "live_agents", return_value=[]), m.patch.object(self.news, "task_agents", return_value=([], [])), \
+                m.patch.object(self.news, "view", lambda s, t, live=None, helpers=(): dict(v)), \
                 m.patch.object(self.news, "stall_of", lambda *a: None), \
                 m.patch.object(self.news, "turn_began", lambda t, a=None: began), \
                 m.patch.object(self.news, "hc_json", lambda *a: {} if hc_up else None):

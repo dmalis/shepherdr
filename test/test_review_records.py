@@ -20,7 +20,7 @@ from unittest import mock
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "mods", "tasks", "bin"))
 
-from herdr_task import review_log, review_records, sessions  # noqa: E402
+from herdr_task import review_log, review_records, review_since, sessions  # noqa: E402
 import herdr_task.commands as commands  # noqa: E402
 
 HOME = os.environ["HOME"]
@@ -188,7 +188,7 @@ class ReviewedStartsAndRecords(unittest.TestCase):
         rv = {"agent": "codex", "command": 'env "PATH=/usr/local/bin:$PATH" codex --no-daemon -c \'x={":root"="read"}\' -m m'}
         patches = [(review_records, "run", self.hc.run), (review_records, "hc_json", self.hc.get),
                    (review_records, "reviewer_row", lambda s, t: rv), (review_records, "must_words", lambda s, t: "major and up"),
-                   (commands, "review_limits", lambda *a: (True, self.rounds)), (commands, "view", lambda s, t, live=None: {}),
+                   (commands, "review_limits", lambda *a: (True, self.rounds)), (commands, "view", lambda s, t, live=None, helpers=(): {}),
                    (commands, "carried_over", lambda *a: False)]
         self.rounds = 2
         for obj, name, value in patches:
@@ -301,10 +301,11 @@ class ReviewedStartsAndRecords(unittest.TestCase):
         v, text = self.reviewed(report="Retry is covered by test_retry; the finding reads an old file.")
         self.assertIn(f"on commit {a[:7]} (round 2 of 2", text)
         prompt = self.hc.calls[-1][-1]
-        self.assertIn("Your worker's own words on those findings (its reasons, not a reviewer's):\nRetry is covered", prompt)
-        self.assertNotIn("A round was recorded on", prompt, "the same commit: its whole change again, not an empty diff")
-        self.assertIn("your worker disputes it below: judge each finding again, on the code. That round's findings (its "
-                      "reviewer's own words):\n1. major: retry breaks.", prompt)
+        self.assertNotIn("The last recorded round", prompt, "the same commit: its whole change again, not an empty diff")
+        self.assertIn(f"Round 1, on commit {a[:12]}, verdict: must fix. Its findings (its reviewer's own words):\n1. major: "
+                      "retry breaks.\nVerdict: must fix\n\nThe newest round above, on this same commit, found what must be "
+                      "fixed, and your worker disputes it below: judge each finding again, on the code.\n\nYour worker's own "
+                      "words on those findings (its reasons, not a reviewer's):\nRetry is covered by test_retry", prompt)
 
     def test_a_stale_verdict_stays_on_the_commit_it_reviewed(self):
         a = self.commit("fixed")
@@ -331,8 +332,11 @@ class ReviewedStartsAndRecords(unittest.TestCase):
         v, text = self.reviewed()
         self.assertIn(f"on commit {b[:7]} (round 2 of 2", text)
         prompt = self.hc.calls[-1][-1]
-        self.assertIn(f"A round was recorded on {a[:12]}: review only what changed since, `git -C {self.wt} diff {a}..{b}`", prompt)
-        self.assertIn("That round's findings (its reviewer's own words):\nVerdict: must fix", prompt)
+        self.assertIn(f"The last recorded round, round 1, was on {a[:12]}: review only the task's own change since, "
+                      f"`git -C {self.wt} diff {a}..{b}`", prompt)
+        self.assertIn(f"newest first (rebased copies of ones it read left out):\n{b[:12]} the fix\n", prompt)
+        self.assertIn(f"Round 1, on commit {a[:12]}, verdict: must fix. Its findings (its reviewer's own words):\nVerdict: "
+                      "must fix", prompt)
         self.answer(self.task["review_launches"][-1], "Fixed.\nVerdict: nothing to fix")
         self.reviewed()
         self.assertIsNone(review_records.refusal(self.store, self.task, self.wt, commands.review_refusal, lambda *x: False))
@@ -982,6 +986,28 @@ class IssuesRestartsRefusalsAndDesign(unittest.TestCase):
             f.write(words)
         return path
 
+    def test_a_refused_design_reviewer_starts_again_only_on_the_persons_go_ahead(self):
+        """#578: a dispute's --report never counts as the person's go-ahead, in a design round either."""
+        self.commit("base")
+        d = self.design()
+        from herdr_task.base import Fail
+        with self.assertRaises(Fail):
+            self.reviewed(design=d, go_ahead="Try it.")   # nothing was refused yet
+        self.assertNotIn("review_launches", self.task)
+        self.reviewed(design=d)
+        self.answer(self.launch(), None, end="error")
+        v, text = self.reviewed(design=d)
+        self.assertIn('--go-ahead "<their own words>"', text)
+        n = len(self.task["review_launches"])
+        with self.assertRaises(Fail):
+            self.reviewed(design=d, report="The design is fine as it is.")
+        with self.assertRaises(Fail):
+            self.reviewed(design=d, go_ahead="   ")   # blank words are no one's go-ahead
+        self.assertEqual(len(self.task["review_launches"]), n)
+        v, text = self.reviewed(design=d, go_ahead="The person: try again.")
+        self.assertIn("started your design reviewer", text)
+        self.assertEqual(len(self.task["review_launches"]), n + 1)
+
     def test_a_design_round_is_started_waited_on_and_recorded_apart_from_review_rounds(self):
         self.commit("base")
         d = self.design()
@@ -1031,6 +1057,318 @@ class IssuesRestartsRefusalsAndDesign(unittest.TestCase):
         with self.assertRaises(Fail) as e:
             self.reviewed(design=self.design())
         self.assertIn("has had its 3 design rounds", str(e.exception))
+
+
+class LaterRoundsReadTheirOwnChange(unittest.TestCase):
+    """dmalis/shepherdr#578: a round after the first gets every earlier round (its commit, verdict, findings and its
+    worker's --answer) and diffs only the task's own change since the last reviewed commit, main's changes from a rebase
+    or a merge taken out; on ReviewedStartsAndRecords' throwaway repo, task and fakes (its setUp, reused)."""
+
+    setUp = ReviewedStartsAndRecords.setUp
+    git, commit, reviewed, answer = (ReviewedStartsAndRecords.git, ReviewedStartsAndRecords.commit,
+                                     ReviewedStartsAndRecords.reviewed, ReviewedStartsAndRecords.answer)
+
+    def main_moves(self, name="main-only.txt", words="main's own change\n"):
+        """Another task merged into main meanwhile: a commit of main's own."""
+        main = self.store.loc["folder"]
+        with open(os.path.join(main, name), "w") as f:
+            f.write(words)
+        self.git(main, "add", "-A")
+        self.git(main, "commit", "-q", "-m", f"main: {name}")
+        return self.git(main, "rev-parse", "HEAD")
+
+    def round_one(self, words="1. major: retry breaks.\nVerdict: must fix"):
+        a = self.commit("fixed")
+        self.reviewed()
+        self.answer(self.task["review_launches"][-1], words)
+        v, text = self.reviewed()
+        return a, text
+
+    def prompt(self):
+        return self.hc.calls[-1][-1]
+
+    def diff_in(self, prompt):
+        """The diff command the prompt gives its reviewer, run as it would run it."""
+        cmd = prompt.split("review only the task's own change since, `", 1)[1].split("`", 1)[0]
+        args = cmd.split()
+        self.assertEqual(args[:3], ["git", "-C", self.wt])
+        return subprocess.run(args, capture_output=True, text=True, check=True).stdout
+
+    def covers(self, prompt):
+        return prompt.split("It covers", 1)[1].split("\n\n", 1)[0]
+
+    def test_after_a_rebase_onto_a_moved_main_only_the_tasks_fix_is_read(self):
+        a, text = self.round_one()
+        self.assertIn("When you start the next round, say what you changed for each finding", text)
+        self.assertIn('--answer "<each finding: what you changed, or why not>"', text)
+        self.main_moves()
+        self.git(self.wt, "rebase", "-q", "main")
+        self.assertFalse(subprocess.run(["git", "-C", self.wt, "merge-base", "--is-ancestor", a, "HEAD"]).returncode == 0)
+        b = self.commit("the fix")
+        v, text = self.reviewed(answer="Retry now waits: login.txt's last line.")
+        prompt = self.prompt()
+        self.assertIn(f"on commit {b[:7]} (round 2 of 2", text)
+        # 1: the earlier round, the commit it read, its verdict and findings, and the worker's answer to them
+        self.assertIn(f"Round 1, on commit {a[:12]}, verdict: must fix. Its findings (its reviewer's own words):\n1. major: "
+                      "retry breaks.\nVerdict: must fix\nYour worker's own words on them (what it changed, or why not):\n"
+                      "Retry now waits: login.txt's last line.", prompt)
+        self.assertEqual(self.task["reviews"][0]["answer"], "Retry now waits: login.txt's last line.", "kept for later rounds")
+        self.assertNotIn("its reasons, not a reviewer's", prompt, "an answer is no dispute")
+        # 2: only the task's own change since, main's new file taken out, and the commits it covers
+        self.assertIn(f"The last recorded round, round 1, was on {a[:12]}", prompt)
+        self.assertIn("is a tree Herdr wrote", prompt)
+        diff = self.diff_in(prompt)
+        self.assertIn("+the fix", diff)
+        self.assertNotIn("main-only.txt", diff)
+        self.assertNotIn("+fixed", diff, "the change round 1 read isn't read again")
+        self.assertNotIn("main-only.txt", prompt, "nor in its stat")
+        self.assertEqual(self.covers(prompt), " the task's own commits since that round, newest first (rebased copies of ones "
+                         f"it read left out):\n{b[:12]} the fix", "not round 1's rebased commit, not main's")
+        self.assertNotIn("range-diff", prompt)
+
+    def test_a_local_main_ahead_of_a_stale_remote_is_the_base(self):
+        main = self.store.loc["folder"]
+        self.git(main, "update-ref", "refs/remotes/origin/main", self.git(main, "rev-parse", "main"))  # fetched at the start
+        a, _ = self.round_one()
+        self.main_moves()   # merged here, origin/main not fetched since
+        self.git(self.wt, "rebase", "-q", "main")
+        b = self.commit("the fix")
+        self.reviewed(answer="Fixed retry.")
+        prompt = self.prompt()
+        self.assertNotIn("main-only.txt", self.diff_in(prompt))
+        self.assertNotIn("main:", self.covers(prompt))
+        self.assertIn(f"{b[:12]} the fix", self.covers(prompt))
+
+    def test_after_a_merge_of_main_only_the_tasks_fix_is_read(self):
+        a, _ = self.round_one()
+        self.main_moves()
+        self.git(self.wt, "merge", "-q", "--no-ff", "-m", "Merge main", "main")
+        b = self.commit("the fix")
+        self.reviewed(answer="Fixed retry.")
+        prompt = self.prompt()
+        diff = self.diff_in(prompt)
+        self.assertIn("+the fix", diff)
+        self.assertNotIn("main-only.txt", diff)
+        covers = self.covers(prompt)
+        self.assertIn(f"{b[:12]} the fix", covers)
+        self.assertNotIn("main:", covers, "main's own commit isn't the task's")
+        self.assertIn("Merge main (a merge)", covers, "its conflict resolutions are in the diff")
+
+    def test_a_fix_made_in_a_merge_is_named(self):
+        a, _ = self.round_one()
+        self.main_moves()
+        self.git(self.wt, "merge", "-q", "--no-commit", "main")
+        with open(os.path.join(self.wt, "login.txt"), "a") as f:
+            f.write("fixed in the merge\n")
+        self.git(self.wt, "add", "-A")
+        self.git(self.wt, "commit", "-q", "-m", "Merge main, with the retry fix")
+        m = self.git(self.wt, "rev-parse", "HEAD")
+        self.reviewed(answer="Fixed retry in the merge.")
+        prompt = self.prompt()
+        self.assertIn("+fixed in the merge", self.diff_in(prompt))
+        self.assertNotIn("main-only.txt", self.diff_in(prompt))
+        self.assertIn(f"{m[:12]} Merge main, with the retry fix (a merge)", self.covers(prompt))
+        self.assertNotIn("No commit of the task's own is new", prompt)
+
+    def test_a_file_in_another_encoding_never_stops_the_next_round(self):
+        with open(os.path.join(self.wt, "legacy.txt"), "wb") as f:
+            f.write("caf\xe9 cr\xe8me\n".encode("latin-1"))
+        a, _ = self.round_one()
+        self.main_moves()
+        self.git(self.wt, "rebase", "-q", "main")
+        b = self.commit("the fix")
+        v, text = self.reviewed(answer="Fixed retry.")
+        self.assertIn(f"started your reviewer shep-1-review on commit {b[:7]}", text)
+        self.assertEqual(self.covers(self.prompt()).split("\n")[1:], [f"{b[:12]} the fix"], "matched by its bytes' patch id")
+
+    def test_the_final_check_after_a_rebase_reads_only_the_last_fix(self):
+        self.rounds = 1
+        a, _ = self.round_one()
+        self.main_moves()
+        self.git(self.wt, "rebase", "-q", "main")
+        b = self.commit("the fix")
+        self.task["reviews"][0]["answer"] = "Fixed retry."
+        prompt = review_records.prompt_for(self.store, self.task, self.wt, b, "rv-final", 2, 1, final=True)
+        self.assertIn("the final check (", prompt)
+        self.assertIn(f"Round 1, on commit {a[:12]}, verdict: must fix.", prompt)
+        self.assertIn("Your worker's own words on them (what it changed, or why not):\nFixed retry.", prompt)
+        diff = self.diff_in(prompt)
+        self.assertIn("+the fix", diff)
+        self.assertNotIn("main-only.txt", diff)
+        # a second final check lists both earlier rounds, oldest first
+        self.task["reviews"].append({"round": 2, "result": "report", "head": b, "launch": "rv-f1", "final": True,
+                                     "verdict": "must_fix", "text": "1. major: the fix forgets the log.\nVerdict: must fix",
+                                     "at": self.task["reviews"][0]["at"] + 1})
+        c = self.commit("the log")
+        prompt = review_records.prompt_for(self.store, self.task, self.wt, c, "rv-final2", 2, 1, final=True,
+                                           answer="Logged it.")
+        self.assertLess(prompt.index(f"Round 1, on commit {a[:12]}"), prompt.index(f"The final check, on commit {b[:12]}"))
+        self.assertIn("1. major: the fix forgets the log.\nVerdict: must fix\nYour worker's own words on them (what it "
+                      "changed, or why not):\nLogged it.", prompt)
+        self.assertIn(f"The last recorded round, the final check, was on {b[:12]}: review only the task's own change since, "
+                      f"`git -C {self.wt} diff {b}..{c}`", prompt)
+
+    def test_long_earlier_findings_are_never_cut_out_of_reach(self):
+        end = "\n9. major: the one at the very end.\nVerdict: must fix"
+        a, _ = self.round_one("1. major: x.\n" + "detail " * 1000 + end)
+        self.assertIn("the one at the very end", self.task["reviews"][0]["text"])
+        b = self.commit("fix 1")
+        self.reviewed(answer="Fixed x and the end one.")
+        self.answer(self.task["review_launches"][-1], "1. major: y.\n" + "more " * 4000 + "\nVerdict: must fix")
+        self.reviewed()
+        self.rounds = 3
+        c = self.commit("fix 2")
+        long_answer = "1. Fixed y: " + "because " * 1150 + "\n9. Fixed the ninth too."   # over 9,000 characters
+        self.reviewed(answer=long_answer)
+        prompt = self.prompt()
+        self.assertIn(f"at commit {c}", prompt.split("\n", 1)[0])
+        for w in ("the one at the very end", "Fixed x and the end one.", long_answer):
+            self.assertIn(w, prompt, "every earlier round and answer in full, round 1 too")
+        self.assertNotIn("(cut)", prompt)
+        self.assertEqual(self.task["reviews"][1]["answer"], long_answer, "kept whole")
+        # more than a prompt holds (many rounds): all of it in a file the prompt names, the newest beside it
+        with mock.patch.object(review_since, "INLINE_MAX", 10000):
+            prompt = review_records.prompt_for(self.store, self.task, self.wt, c, "rv-long", 3, 3, answer=long_answer)
+        path = os.path.join(self.task["tmp"], "review-rv-long-earlier.md")
+        self.assertIn(f"Every earlier round, word for word with your worker's answers, is in {path}", prompt)
+        with open(path) as f:
+            whole = f.read()
+        for w in ("the one at the very end", "Fixed x and the end one.", long_answer, "more more"):
+            self.assertIn(w, whole)
+        self.assertIn(f"In short:\nRound 1, on commit {a[:12]}, verdict: must fix.\n\nThe newest:", prompt)
+        self.assertIn(f"Round 2, on commit {b[:12]}, verdict: must fix. Its findings", prompt)
+        self.assertIn("(cut here: the rest is in the file above)", prompt, "its start here, all of it in the file")
+        self.assertLess(len(prompt), 100000, "one argument of hc run")
+
+    def test_an_answer_never_starts_a_refused_reviewer_again(self):
+        a, _ = self.round_one()
+        b = self.commit("the fix")
+        self.reviewed(answer="Changed retry.")
+        self.answer(self.task["review_launches"][-1], None, end="error")
+        v, text = self.reviewed()
+        self.assertIn("which can be its provider refusing it", text)
+        starts = len([c for c in self.hc.calls if c[:2] == ["hc", "run"]])
+        from herdr_task.base import Fail
+        with self.assertRaises(Fail) as e:
+            self.reviewed(answer="Changed retry.")
+        self.assertIn("doesn't start it again on its own", str(e.exception))
+        self.assertEqual(len([c for c in self.hc.calls if c[:2] == ["hc", "run"]]), starts)
+
+    def test_a_dispute_never_starts_a_refused_reviewer_again_only_the_persons_go_ahead(self):
+        """Found by this task's final check, older than it: a dispute's --report counted as the person's go-ahead."""
+        a, _ = self.round_one()
+        dispute = "The finding reads an old file."
+        self.reviewed(report=dispute)   # round 2, on the same commit, with the worker's reasons
+        self.assertIn(dispute, self.prompt())
+        self.answer(self.task["review_launches"][-1], None, end="error")
+        v, text = self.reviewed()
+        self.assertIn('--go-ahead "<their own words>"', text)
+        starts = len([c for c in self.hc.calls if c[:2] == ["hc", "run"]])
+        from herdr_task.base import Fail
+        for words in ({"report": dispute}, {"report": "Another reason."}, {"answer": "Fixed it."}):
+            with self.assertRaises(Fail) as e:
+                self.reviewed(**words)   # the same command again, or other words of its own
+            self.assertIn("doesn't start it again on its own", str(e.exception))
+        self.assertEqual(len([c for c in self.hc.calls if c[:2] == ["hc", "run"]]), starts)
+        # the command Herdr printed, word for word: no --report, yet the dispute the refused start was for goes on
+        self.assertIn("--go-ahead \"<their own words>\"", text)
+        v, text = self.reviewed(go_ahead="  The person: try it again. ")
+        self.assertIn("started your reviewer", text)
+        self.assertEqual(self.task["review_launches"][-1]["go_ahead"], "The person: try it again.")
+        self.assertIn(dispute, self.prompt(), "the dispute still goes with it")
+
+    def test_a_go_ahead_with_no_refused_reviewer_is_refused(self):
+        self.commit("fixed")
+        from herdr_task.base import Fail
+        with self.assertRaises(Fail) as e:
+            self.reviewed(go_ahead="Try again.")
+        self.assertIn("--go-ahead is only for after a reviewer that ended in an error", str(e.exception))
+        self.assertNotIn("review_launches", self.task)
+        self.reviewed()
+        self.answer(self.task["review_launches"][-1], None, end="error")
+        self.reviewed()
+        n = len(self.task["review_launches"])
+        with self.assertRaises(Fail):
+            self.reviewed(go_ahead="   ")   # blank words are no one's go-ahead
+        self.assertEqual(len(self.task["review_launches"]), n)
+
+    def test_an_answer_too_long_to_keep_whole_is_refused_before_anything_starts(self):
+        """The last final check: a 51,091-character answer lost its last finding's reply. Never cut: refused."""
+        self.round_one()
+        self.commit("the fix")
+        starts = len([c for c in self.hc.calls if c[:2] == ["hc", "run"]])
+        too_long = "1. Fixed: " + "x" * review_since.ANSWER_MAX + "\n9. The last one."
+        from herdr_task.base import Fail
+        with self.assertRaises(Fail) as e:
+            self.reviewed(answer=too_long)
+        self.assertIn("Nothing was started", str(e.exception))
+        self.assertEqual(len([c for c in self.hc.calls if c[:2] == ["hc", "run"]]), starts)
+        self.assertNotIn("answer", self.task["reviews"][-1])
+        whole = "1. Fixed: " + "x" * (review_since.ANSWER_MAX - 40) + "\n9. The last one."
+        self.reviewed(answer=whole)
+        self.assertEqual(self.task["reviews"][-1]["answer"], whole, "at the limit, kept whole")
+        # about 50 KB: past what goes inline, so its reviewer reads it from the earlier-rounds file, every reply in it
+        row = self.task["review_launches"][-1]
+        path = os.path.join(self.task["tmp"], f"review-{row['id']}-earlier.md")
+        self.assertIn(path, self.prompt())
+        with open(path) as f:
+            self.assertIn(whole, f.read(), "the whole answer, the last finding's reply too")
+
+    def test_with_no_temp_folder_a_long_answer_is_refused_never_cut(self):
+        """Round 2's finding: with no task temp folder, a 31,542-character answer reached its reviewer cut."""
+        self.round_one()
+        self.commit("the fix")
+        self.task["tmp"] = None
+        starts = len([c for c in self.hc.calls if c[:2] == ["hc", "run"]])
+        long_answer = "1. Fixed: " + "y" * 31500 + "\n9. The last one."
+        from herdr_task.base import Fail
+        with self.assertRaises(Fail) as e:
+            self.reviewed(answer=long_answer)
+        self.assertIn("no temp folder", str(e.exception))
+        self.assertEqual(len([c for c in self.hc.calls if c[:2] == ["hc", "run"]]), starts)
+        self.assertNotIn("answer", self.task["reviews"][-1])
+        short = "1. Fixed y.\n9. The last one."
+        self.reviewed(answer=short)
+        self.assertIn(short, self.prompt(), "a short one goes inline, whole")
+
+    def test_a_go_ahead_on_a_dispute_started_before_the_update_says_to_add_the_report(self):
+        """A refused launch from before #578 kept no dispute: the retry says to give it again, never silence."""
+        self.round_one()
+        self.reviewed(report="The finding reads an old file.")
+        row = self.task["review_launches"][-1]
+        row.pop("dispute", None)   # as a launch from before this change
+        self.answer(row, None, end="error")
+        self.reviewed()
+        n = len(self.task["review_launches"])
+        v, text = self.reviewed(go_ahead="The person: try again.")
+        self.assertIn("Nothing was started", text)
+        self.assertIn('--go-ahead "<their own words>" --report', text)
+        self.assertEqual(len(self.task["review_launches"]), n)
+
+    def test_a_change_that_wont_go_onto_the_new_main_falls_back_and_says_so(self):
+        a, _ = self.round_one()
+        self.main_moves("login.txt", "main's own login\n")   # the same file, so round 1's change conflicts with it
+        r = subprocess.run(["git", "-C", self.wt, "rebase", "main"], capture_output=True, text=True)
+        self.assertNotEqual(r.returncode, 0, "the rebase conflicts")
+        with open(os.path.join(self.wt, "login.txt"), "w") as f:
+            f.write("main's own login\nfixed\n")
+        self.git(self.wt, "add", "login.txt")
+        subprocess.run(["git", "-C", self.wt, "-c", "core.editor=true", "rebase", "--continue"], capture_output=True,
+                       check=True)
+        b = self.commit("the fix")
+        self.reviewed(answer="Fixed retry.")
+        prompt = self.prompt()
+        self.assertIn(f"`git -C {self.wt} diff {a}..{b}`", prompt)
+        self.assertIn("main's own changes couldn't be taken out of this diff (the last reviewed change doesn't go onto the "
+                      "new base cleanly)", prompt)
+        self.assertIn(f"`git -C {self.wt} range-diff main {a} {b}`", prompt)
+        self.assertIn(f"Round 1, on commit {a[:12]}, verdict: must fix.", prompt, "its findings are there all the same")
+
+    def test_a_first_round_names_its_commits(self):
+        a = self.commit("fixed")
+        self.reviewed()
+        self.assertIn(f"It covers the task's own commits, newest first:\n{a[:12]} fixed\n", self.prompt())
+        self.assertNotIn("The earlier rounds", self.prompt())
 
 
 class AnOrphanedReviewerIsStillAHelper(unittest.TestCase):

@@ -15,10 +15,10 @@ from .base import Fail, git, guard, now, own_core_check, run, STORE, stop_note, 
 from .settings import (
     agent_argv, agent_key, bare, check_automatic_agent, merge_policy, review_limits, set_opts, set_task, settings_block, settings_for, space_base,
     require_task_cli, reviewer_pick, task_settings, worker_argv, worktrees_on, setting_sources, SET_BY,
-    argv_compact, argv_for, compact_own,
+    argv_compact, argv_for, compact_own, AGENTS,
 )
 from .agents import (
-    agent_log, agent_running, background_jobs, busy_again, BY_YOU, NOT_TRUSTED, clear_stopped, job_names, own_jobs, detail, fit, LINE_MAX, live_agents, ready_turns,
+    agent_log, agent_running, background_jobs, busy_again, BY_YOU, NOT_TRUSTED, clear_stopped, job_names, own_jobs, detail, fit, LINE_MAX, live_agents, ready_turns, task_agents,
     status_word, STATUSES, SUMMARY_MAX, summary_length, WORKING_AGAIN,
 )
 from .sessions import refresh_sessions
@@ -72,10 +72,11 @@ def cmd_list(args):
             for t in s.data["tasks"]:
                 if bool(t.get("archived")) != args.archived:
                     continue
-                mine = live_agents(s.key(t)) if t["state"] in ("running", "ready") else []
+                # dmalis/shepherdr#560: its reviewers too (task_agents), as news reads it
+                mine, helpers = task_agents(s.key(t)) if t["state"] in ("running", "ready") else ([], [])
                 if mine:
                     refresh_sessions(s, t, mine)
-                v = view(s, t, [detail(k) for k in mine] if mine else [])
+                v = view(s, t, mine, helpers)
                 if t["state"] == "queued":
                     v["reason"] = queue_reason(s, t)
                 out.append(v)
@@ -1246,7 +1247,8 @@ def cmd_reviewed(args):
     from .review_records import cmd_reviewed as from_reviewer
     if from_reviewer(args):
         return  # dmalis/shepherdr#4: Herdr starts the reviewer and records its own answer (review_records.py)
-    for flag, name in (("without", "--without"), ("pr_body", "--pr-body")):
+    for flag, name in (("without", "--without"), ("pr_body", "--pr-body"), ("answer", "--answer"),
+                       ("go_ahead", "--go-ahead")):
         if getattr(args, flag, None) is not None:
             raise Fail(f"{name} is only for a task whose brief says Herdr starts its reviewer; this one records its "
                        "rounds as its brief says.")
@@ -2084,8 +2086,11 @@ def restart_argv(s, t, space, key, argv_json):
     keep = prev and prev.get("argv") and (t.get("pick_at") or 0) <= (prev.get("at") or 0)
     argv = agent_argv(None, argv_json) if argv_json else worker_argv(s, t, space, key) if key else \
         (prev["argv"] if keep else worker_argv(s, t, space))
-    if not argv_json:
-        require_task_cli(agent_key(argv))
+    if argv_json and agent_key(argv) not in AGENTS:
+        # dmalis/shepherdr#560 (upstream 1610): a restart on `sleep` took over and ended at once, every time
+        raise Fail(f"{agent_key(argv)} isn't an agent CLI, so it can't take over {s.name(t)}: a task restarts only on "
+                   "Claude Code (claude) or Codex (codex). Pick one with --agent claude or --agent codex.")
+    require_task_cli(agent_key(argv))
     # fork #219: a size it compacted at (one picked in its chat, too) goes along when it starts again on new settings,
     # unless the task has its own (start or edit --compact)
     if not argv_json and argv is not (prev or {}).get("argv") and compact_own(t.get("compact")) is None:
@@ -2214,11 +2219,24 @@ def workers(s, t):
             if agent_running(k) and (k.get("labels") or {}).get("herdr.role") != "reviewer"]
 
 
+def held_at_start(t, k):
+    """dmalis/shepherdr#560: what the agent k waits on before it began (its task's saved startup wait names it and it
+    has reported no status yet: its shell or CLI holds it on a prompt), else None. A message typed in there would
+    answer that prompt, not reach the agent."""
+    if k.get("status") or not t.get("trust_ask") or t["trust_ask"] != k.get("address"):
+        return None
+    return t.get("waits") or "a prompt on its screen"
+
+
 def tell(s, t, msg, args, person=False):
     """Sends the task's worker a message, or starts one with it when none is left. person: the person's own words
     (herdr-task reply), in at once even while it works (news.person_send). Returns (terminal, started)."""
     unarchive(s, t)
     live = workers(s, t)
+    held = live and held_at_start(t, live[-1])
+    if held:
+        raise Fail(f"{s.name(t)} hasn't started: its terminal waits on {held!r}. Answer that in its terminal; this "
+                   "message wasn't sent, so it can't answer that prompt by mistake. Send it again once its agent is up.")
     fresh = None if live else just_started(t)
     if fresh:
         # #1053: its agent is still starting (its brief on the way): never a second one beside it.

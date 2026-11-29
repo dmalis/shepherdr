@@ -57,7 +57,12 @@ export const carded = (compat: Compat, addr: string) => (compat.asks?.of(addr).l
 /** its agent waits on its own question: a card in its chat, or blocked on one only its terminal shows (a permission,
  *  a menu). A message sent now waits for the answer (dmalis/shepherdr#59). */
 export const asking = (hub: Hub, compat: Compat, addr: string) => carded(compat, addr) || (hub.terminals.get(addr) as any)?.status?.state === "blocked" ||
-  onOwnMenu(compat, addr);
+  onOwnMenu(compat, addr) || heldAtStart(hub, compat, addr);
+/** dmalis/shepherdr#560: its task's startup wait names it and it has reported no status yet: its CLI's start screen
+ *  (a trust or imports Yes/No) or its shell's prompt holds it, and a message typed now would answer that (hc send's
+ *  Enter picks the highlighted choice), so it waits until the person answers there and the agent begins. */
+export const heldAtStart = (hub: Hub, compat: Compat, addr: string) =>
+  !!(compat as any).startupWaitOn?.(addr) && !(hub.terminals.get(addr) as any)?.status?.state;
 /** never-stalls 4a: its agent waits on its own menu (Codex's rate-limit switch), its open card says: a message typed
  *  now would answer it (hc send's Enter), so it waits for the person's answer in the terminal */
 export const onOwnMenu = (compat: Compat, addr: string) => {
@@ -107,7 +112,7 @@ async function sendNow(hub: Hub, b: any, compat: Compat, again = false) {
   // closes it, so the message waits until it is answered and then goes by itself, never refused. One sent after
   // another that waits so goes after it, never before
   const afterAnswer = () => {
-    held.push({ addr: a, kind: kindOf(t) ?? "", body, hub, cid, note, asks, card: () => carded(compat, a), answer: true, text, files: sent, at: Date.now() });
+    held.push({ addr: a, kind: kindOf(t) ?? "", body, hub, cid, note, asks, card: () => carded(compat, a), answer: true, text, files: sent, at: Date.now(), ...(heldAtStart(hub, compat, a) || held.some((h) => h.addr === a && h.atStart) ? { atStart: true } : {}) });
     saveHeld();
     drain();
     return { ok: true, waiting: true, waitsFor: WAITS_ANSWER };
@@ -147,7 +152,7 @@ const said = (v: string) => v.replace(/\s+/g, " ").trim();
 // asks: its agent asks something now (dmalis/shepherdr#59): none goes then, Send now or not, as it would be typed into
 // its question. answer: one sent while it asked: it waits only while that is so, then goes at once (a working agent
 // takes it mid-turn, as any message; an answer that ended its turn gets it as the next message)
-type Held = { addr: string; kind: string; body: string; hub: Hub; cid?: string; now?: boolean; note?: () => void; asks: () => boolean; card: () => boolean; answer?: boolean; text?: string; files?: string[]; at?: number };
+type Held = { addr: string; kind: string; body: string; hub: Hub; cid?: string; now?: boolean; note?: () => void; asks: () => boolean; card: () => boolean; answer?: boolean; text?: string; files?: string[]; at?: number; atStart?: boolean };
 const held: Held[] = [];
 /** agents whose question went at the last look: what waited for its answer may go now (dmalis/shepherdr#59) */
 const cleared = new Set<string>();
@@ -159,7 +164,7 @@ const HELD_FILE = () => join(process.env.SHEPHERDR_DATA || DATA, "held.json");
 const KEEP_HELD = 24 * 60 * 60_000;
 function saveHeld() {
   try {
-    const list = held.filter((h) => h.answer && h.cid).map(({ addr, kind, body, cid, text, files, at }) => ({ addr, kind, body, cid, text, files, at }));
+    const list = held.filter((h) => h.answer && h.cid).map(({ addr, kind, body, cid, text, files, at, atStart }) => ({ addr, kind, body, cid, text, files, at, ...(atStart ? { atStart } : {}) }));
     const tmp = `${HELD_FILE()}.tmp`;
     writeFileSync(tmp, JSON.stringify(list), { mode: 0o600 });
     renameSync(tmp, HELD_FILE());
@@ -212,6 +217,9 @@ function drain() {
         const st = (m.hub.terminals.get(m.addr) as any)?.status?.state;
         const alive = m.hub.terminals.get(m.addr)?.state === "live";
         if (alive && m.asks()) { cleared.delete(m.addr); behind.add(m.addr); continue; }
+        // #560: held at its start (a prompt before it began): it goes only once that agent reports a status, never because
+        // its task's wait was cleared (Mark as done, a news pass) while the prompt may still be open
+        if (alive && m.atStart && !st) { behind.add(m.addr); continue; }
         if (alive && behind.has(m.addr)) continue;
         // its question just went: one more look first, so the hook has read its answer before anything is typed
         if (alive && m.answer && !cleared.has(m.addr)) { cleared.add(m.addr); behind.add(m.addr); continue; }

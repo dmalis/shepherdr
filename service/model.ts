@@ -26,6 +26,31 @@ const { sidebarOf, lastAssistantOf, isUnread, inOrder, byMachineOrder, machineOr
 import { SHELL, runsCommand, inFront } from "../core/send.js";
 export { runsCommand };
 
+/** dmalis/shepherdr#560: a helper is its task's when a child of one of its agents (SHEP-54), or when it is the agent
+ * its recorded startup wait names (trust_ask): a reviewer held before it starts stays on the card after its worker
+ * was replaced. `mine`: its agents' terminal ids. */
+export function helperOfTask(k: { address: string; parent?: unknown }, mine: Set<string | undefined>, waitsOn?: string | null) {
+  return mine.has(String(k.parent).split("/").pop()) || (!!waitsOn && k.address === waitsOn);
+}
+
+/** A shell in front of a task's terminal: its agent is gone, whatever status hc kept (#1022: one that died mid-turn
+ * keeps "working" for good); a shell that runs a command (fish -ic "claude ...", #780) still holds its agent once it
+ * reports a status. dmalis/shepherdr#560: and before, when it is the one its task's startup wait names (`waitsOn`,
+ * trust_ask as this hub names it): its launch shell holds it on a prompt from the person's rc files, so place() shows
+ * that wait as herdr-task list does, not "Agent stopped". Back at a plain shell (`zsh -i`), it is gone. */
+export function agentGone(k: { address: string; foreground?: any }, status: string | null, waitsOn?: string | null) {
+  const fg = k.foreground;
+  if (!SHELL.test(String(fg?.name ?? "").split("/").pop() ?? "") || (status && runsCommand(fg?.argv))) return false;
+  return !(!!waitsOn && k.address === waitsOn && runsCommand(fg?.argv));
+}
+
+/** dmalis/shepherdr#560: an address a task list's scheduler saved (trust_ask: "t5", its own machine's) as this hub
+ * sees it ("dev/t5" for a linked machine's list), so it matches that machine's terminals here. */
+export function onMachine(address: unknown, machine?: string | null) {
+  if (typeof address !== "string" || !address) return null;
+  return machine && !address.includes("/") ? `${machine}/${address}` : address;
+}
+
 /** Runs a command on a machine through herdr-core (null: here). Output comes back base64. */
 export async function exec(hub: Hub, argv: string[], on: string | null = null, timeout = 60) {
   const r = await hub.call<{ code: number; stdout: string; stderr: string }>("machine.exec", { argv, ...(on ? { on } : {}), timeout }, (timeout + 5) * 1000);
@@ -317,19 +342,19 @@ export class Model {
   /** A task's agents now: live terminals labelled with its key, on the folder's machine, not shells. */
   private agentsOf(list: List, task: any) {
     const key = `${list.slug}#${task.id}`;
-    const out: { address: string; status: string | null; role: string; turn: number; since: number }[] = [];
+    const out: { address: string; status: string | null; role: string; turn: number; since: number; held?: boolean }[] = [];
     for (const k of this.hub.terminals.values()) {
       if (k.state !== "live" || k.labels?.["herdr.task"] !== key || machineOf(k.address) !== (list.machine ?? null)) continue;
       const st = typeof k.status === "object" ? k.status?.state ?? null : null;
-      // a plain shell in front: its agent is gone, whatever status hc kept (#1022: one that died mid-turn keeps
-      // "working" for good); a shell that runs a command (fish -ic "claude ...", #780) still holds its agent
-      const fg = (k as any).foreground;
-      if (SHELL.test(String(fg?.name ?? "").split("/").pop() ?? "") && (!st || !runsCommand(fg?.argv))) continue;
+      const gone = agentGone(k as any, st, null);
+      if (gone && agentGone(k as any, st, task.trust_ask)) continue;
       // its worker's own helper (SHEP-54: its reviewer, an hc child): never one of its agents (helpersOf)
       if (isHelper(k)) continue;
       // turn: its finished turns, for a Ready task back at work (core busyAgain()); since: when its status last
       // changed (hc's status_ms), for the grace before a quiet agent needs the person (core GRACE_MS, SHEP-133)
-      out.push({ address: k.address, status: st, role: k.labels?.["herdr.role"] ?? "worker", turn: Number((k as any).turn) || 0, since: Number((k as any).status_ms) || 0 });
+      out.push({ address: k.address, status: st, role: k.labels?.["herdr.role"] ?? "worker", turn: Number((k as any).turn) || 0, since: Number((k as any).status_ms) || 0,
+        // #560: kept only for its startup wait (agentGone): its shell holds it on a prompt, never a chat target
+        ...(gone ? { held: true } : {}) });
     }
     return out;
   }
@@ -337,9 +362,9 @@ export class Model {
   /** Its worker's own helper agents now (SHEP-54): core place() counts one at work as the task at work. */
   private helpersOf(list: List, task: any, live: { address: string }[]) {
     const key = `${list.slug}#${task.id}`, mine = new Set(live.map((a) => a.address.split("/").pop()));
-    // on the folder's machine, a child of one of its agents
+    // on the folder's machine, a child of one of its agents (or the one its startup wait names, helperOfTask)
     return [...this.hub.terminals.values()].filter((k: any) => k.state === "live" && k.labels?.["herdr.task"] === key && isHelper(k)
-      && machineOf(k.address) === (list.machine ?? null) && mine.has(String(k.parent).split("/").pop()))
+      && machineOf(k.address) === (list.machine ?? null) && helperOfTask(k, mine, task.trust_ask))
       .map((k: any) => ({ address: k.address, status: typeof k.status === "object" ? k.status?.state ?? null : null }));
   }
 
@@ -353,9 +378,13 @@ export class Model {
     const prompts = new Map<string, string>();
     const read = lists.flatMap((list) => list.tasks.map((task: any) => {
       if (task.prompt) prompts.set(taskKey(list, task), String(task.prompt));
-      const live = this.agentsOf(list, task);
-      const helpers = this.helpersOf(list, task, live);
-      const p = place(list, task, { live, helpers });
+      // its startup wait's agent as this hub names it (onMachine), for all three of these
+      const asked = task.trust_ask ? { ...task, trust_ask: onMachine(task.trust_ask, list.machine) } : task;
+      // held: a worker its shell holds on the startup prompt that wait names: place() shows the wait, but it is no
+      // agent anywhere else (no chat target, no worker, its reply refused by herdr-task until it begins)
+      const seen = this.agentsOf(list, asked), live = seen.filter((a) => !a.held);
+      const helpers = this.helpersOf(list, asked, seen);
+      const p = place(list, asked, { live: seen, helpers });
       if (p.settles) settles = Math.min(settles, p.settles);
       // the % its agent's terminal reports itself (OSC 7501's progress, core ownReport), beside herdr-task status --done
       const own = live.map((a) => ownReport(this.hub.terminals.get(a.address))).find(Boolean) ?? null;
@@ -376,7 +405,8 @@ export class Model {
         // dmalis/shepherdr#119: marked urgent by the person, by herdr-task's own rule (web/shared/urgent.ts)
         urgent: isUrgent(task),
         // 3.2: the facts the app works a status out from (service/next.ts enrich), as herdr-task keeps them
-        x: { mode: task.mode ?? null, merged: !!task.merged, quiet: task.quiet ?? null, told: task.told ?? null, automation: task.automation ?? null, stopped_by: task.stopped_by ?? null, stopped_why: task.stopped_why ?? null,
+        // x.startup_wait: the agent its startup wait names, as this hub names it (#560): a Send waits while it has no status
+        x: { startup_wait: asked.trust_ask ?? null, mode: task.mode ?? null, merged: !!task.merged, quiet: task.quiet ?? null, told: task.told ?? null, automation: task.automation ?? null, stopped_by: task.stopped_by ?? null, stopped_why: task.stopped_why ?? null,
           merge_failed: task.merge_failed ?? null, attention_at: task.attention_at ?? null, after: task.after ?? null,
           // fork "Needs you 6a": its inferred wait as herdr-task keeps it (service/wait-record.ts)
           wait: task.wait ?? null, keeps_waits: list.wait_records === 1,

@@ -574,7 +574,7 @@ class BackToWork(unittest.TestCase):
         self.store = Store([])
         for mod, name, value in ((commands, "run", never), (commands, "git", never), (commands, "gh", never),
                                  (commands, "open_store", lambda args, write=True, wait=None: self.store),
-                                 (commands, "view", lambda s, t, live=None: dict(t)), (commands, "say", lambda *a: None),
+                                 (commands, "view", lambda s, t, live=None, helpers=(): dict(t)), (commands, "say", lambda *a: None),
                                  (commands, "live_agents", lambda key: self.live), (commands, "detail", lambda k: k),
                                  (commands, "refresh_sessions", lambda *a: None),
                                  (tick, "live_agents", lambda key: self.live), (tick, "detail", lambda k: k)):
@@ -2795,7 +2795,7 @@ class MergedOnlyWithOwnWork(unittest.TestCase):
         for mod, name, value in ((tick, "live_agents", lambda key: self.live), (tick, "detail", lambda k: k), (tick, "finish", done),
                                  (tick, "watch_main", lambda *a: None), (commands, "finish", done),
                                  (commands, "open_store", lambda args, write=True, wait=None: self.store),
-                                 (commands, "view", lambda s, t, live=None: dict(t)), (commands, "say", lambda *a: None),
+                                 (commands, "view", lambda s, t, live=None, helpers=(): dict(t)), (commands, "say", lambda *a: None),
                                  (commands, "live_agents", lambda key: self.live), (commands, "detail", lambda k: k)):
             p = mock.patch.object(mod, name, value)
             p.start()
@@ -3535,7 +3535,7 @@ class WorkAfterTheMerge(unittest.TestCase):
             return t
         self.store.new = new
         with mock.patch.object(store, "open_store", lambda args, write=True, wait=None: self.store), \
-                mock.patch.object(output, "say", lambda *a: None), mock.patch.object(output, "view", lambda s, t, live=None: dict(t)), \
+                mock.patch.object(output, "say", lambda *a: None), mock.patch.object(output, "view", lambda s, t, live=None, helpers=(): dict(t)), \
                 mock.patch.object(settings, "worker_argv", lambda *a, **k: ["claude"]), \
                 mock.patch.object(settings, "check_automatic_agent", lambda argv: None), \
                 mock.patch.object(queues, "queue_reason", lambda s, t: None), \
@@ -3680,7 +3680,7 @@ class TimeLeft(unittest.TestCase):
         import herdr_task.commands as commands
         self.commands, self.said = commands, []
         self.store = Store([{"id": 7, "title": "Web client", "state": "running", "agents": []}])
-        for name, value in (("open_store", lambda args, write=True, wait=None: self.store), ("view", lambda s, t, live=None: {}),
+        for name, value in (("open_store", lambda args, write=True, wait=None: self.store), ("view", lambda s, t, live=None, helpers=(): {}),
                             ("live_agents", lambda key: []), ("say", lambda args, data, text: self.said.append(text))):
             p = mock.patch.object(commands, name, value)
             p.start()
@@ -4088,7 +4088,7 @@ class PrLooks(unittest.TestCase):
         t["pr"]["checked"] = 0
         self.tick.facts(self.store, t, {"attention": []})
         v = {**dict(zip(("status", "needs", "why"), self.agents.task_status(t, self.live))), "own_work": False}
-        with unittest.mock.patch.object(self.news, "view", lambda s, t, live=None: v):
+        with unittest.mock.patch.object(self.news, "view", lambda s, t, live=None, helpers=(): v):
             event = self.news.news_state(self.store, t, self.live)[1]
         return v["status"], v["why"], event
 
@@ -4844,7 +4844,7 @@ class ReadyAfterARebase(PrLooks):
         said = []
         import argparse
         with unittest.mock.patch.object(self.commands, "open_store", lambda args, write=True, wait=None: self.store), \
-                unittest.mock.patch.object(self.commands, "view", lambda s, t, live=None: dict(t)), \
+                unittest.mock.patch.object(self.commands, "view", lambda s, t, live=None, helpers=(): dict(t)), \
                 unittest.mock.patch.object(self.commands, "say", lambda args, v, text: said.append(text)):
             self.commands.cmd_accept(argparse.Namespace(id="9", json=True, folder=None))
         self.assertEqual((t["auto_merge"], self.merges(), t["state"]), ("checks", [], "ready"))
@@ -4955,7 +4955,7 @@ class Scheduled(unittest.TestCase):
                    mock.patch.object(commands, "caller_space", lambda: None),
                    mock.patch.object(commands, "worker_argv", lambda s, t, space, key=None: ["claude"]),
                    mock.patch.object(tick, "worker_argv", lambda s, t, space, key=None: ["claude"]),
-                   mock.patch.object(commands, "live_agents", lambda key: []),
+                   mock.patch.object(commands, "live_agents", lambda key: []), mock.patch.object(commands, "task_agents", lambda key: ([], [])),
                    mock.patch.object(queues, "machine_hold", lambda: None),
                    mock.patch.object(tick, "machine_hold", lambda: None),
                    mock.patch.object(tick, "now", later)]
@@ -5527,7 +5527,7 @@ class ReviewedNamesItsCommit(unittest.TestCase):
                              "review_gate": True}])
         self.store.loc["folder"] = main
         self.task = self.store.data["tasks"][0]
-        for name, value in (("open_store", lambda args, write=True, wait=None: self.store), ("view", lambda s, t, live=None: dict(t)),
+        for name, value in (("open_store", lambda args, write=True, wait=None: self.store), ("view", lambda s, t, live=None, helpers=(): dict(t)),
                             ("say", lambda *a: None), ("review_limits", lambda *a: (True, 3))):
             p = mock.patch.object(commands, name, value)
             p.start()
@@ -5603,7 +5603,7 @@ class ReviewedFindsTheTaskWorktree(unittest.TestCase):
         self.store.loc["folder"] = self.main
         self.task = self.store.data["tasks"][0]
         self.said = []
-        for name, value in (("open_store", lambda args, write=True, wait=None: self.store), ("view", lambda s, t, live=None: {**t, "status": t["state"]}),
+        for name, value in (("open_store", lambda args, write=True, wait=None: self.store), ("view", lambda s, t, live=None, helpers=(): {**t, "status": t["state"]}),
                             ("say", lambda a, v, text=None: self.said.append(text)), ("review_limits", lambda *a: (True, 3))):
             p = mock.patch.object(commands, name, value)
             p.start()
@@ -7526,6 +7526,8 @@ class CodexAsksOnTheCard(unittest.TestCase):
             self.assertIn(f"Read(/{tmp}/**)", self._allowed(argv), argv)
             self.assertIn(f"Edit(/{tmp}/**)", self._allowed(argv), argv)
         self.assertIn(f"TMPDIR={tmp}", ran[0])
+        # dmalis/shepherdr#560: oh-my-zsh's update prompt never holds an agent's start, a worker's or a reviewer's
+        self.assertTrue(all("DISABLE_AUTO_UPDATE=true" in argv for argv in ran), ran)
         self.assertIn("--resume", resumed)
         self.assertIn("low", restarted)
         self.assertNotIn(tmp, " ".join(reviewer), "a reviewer keeps its own launch settings (settings.reviewer_command)")
@@ -7781,7 +7783,7 @@ class TaskFlow(unittest.TestCase):
         self.store.loc["folder"] = self.main
         self.task = self.store.data["tasks"][0]
         self.patch(commands, "open_store", lambda args, write=True, wait=None: self.store)
-        self.patch(commands, "view", lambda s, t, live=None: dict(t))
+        self.patch(commands, "view", lambda s, t, live=None, helpers=(): dict(t))
         self.patch(commands, "say", lambda args, v, text: self.said.append(text))
         self.patch(commands, "live_agents", lambda key: self.live)
         self.patch(commands, "detail", lambda k: k)
@@ -7931,6 +7933,30 @@ class TaskFlow(unittest.TestCase):
             self.commands.cmd_switch(self.args(space=None, agent=None, argv='["claude", "--model", "opus"]', parent=None,
                                                keep=False, when_idle=when_idle))
         return events
+
+    def test_a_restart_refuses_a_command_that_isnt_an_agent(self):
+        """dmalis/shepherdr#560 (upstream 1610): `switch --argv '["sleep", …]'` took over as `sleep`, which ended at once,
+        every restart. A restart starts only Claude Code or Codex, its argv given or resolved."""
+        self.live = [{"address": "t1", "status": {"state": "idle"}, "labels": {"herdr.task.space": "sp-a"}}]
+        self.task["agents"] = [{"address": "t1", "agent": "claude", "argv": ["claude"], "at": 1, "session": "S1"}]
+        started = []
+        for name, f in (("agent_running", lambda k: True), ("refresh_sessions", lambda *a: None), ("unarchive", lambda *a: None),
+                        ("stop_note", lambda *a, **k: None), ("parent_for", lambda parent, space: parent),
+                        ("run", lambda argv, **k: started.append(argv)), ("launch", lambda *a, **k: started.append(a))):
+            self.patch(self.commands, name, f)
+        for cmd in (self.commands.cmd_switch, self.commands.cmd_resume):
+            if cmd is self.commands.cmd_resume:
+                self.live = []  # its agent gone: resume starts one
+            with self.assertRaisesRegex(self.commands.Fail, r"^sleep isn't an agent CLI, so it can't take over .*Claude "
+                                                            r"Code \(claude\) or Codex \(codex\)"):
+                cmd(self.args(space="sp-a", agent=None, argv='["sleep", "600"]', parent=None, keep=False, when_idle=False))
+        self.assertEqual(started, [], "nothing ended, nothing started")
+        # resolved from its last start (an earlier `start --argv`): refused as before
+        self.live = [{"address": "t1", "status": {"state": "idle"}, "labels": {"herdr.task.space": "sp-a"}}]
+        self.task["agents"][0].update(argv=["sleep", "600"], agent="sleep")
+        with self.assertRaisesRegex(self.commands.Fail, "Unknown Agent 'sleep'"):
+            self.commands.cmd_switch(self.args(space=None, agent=None, argv=None, parent=None, keep=False, when_idle=False))
+        self.assertEqual(started, [])
 
     def test_switch_ends_the_old_agent_before_resuming_its_session(self):
         """SHEP-211: switch resumed the old agent's session while the old agent was mid-turn, then killed it: the
@@ -8661,6 +8687,101 @@ class TaskFlow(unittest.TestCase):
         self.assertEqual(agents.task_status(self.task, live), ("needs", "asks", "Hooks need review"))
         live[0]["status"] = "working"
         self.assertEqual(agents.task_status(self.task, live)[0], "working")
+
+    def test_an_agent_its_shell_holds_before_it_starts_needs_you(self):
+        """dmalis/shepherdr#560 (upstream 1663): oh-my-zsh's update prompt held the agent before it ran, and its task read
+        Working until the 20-minute stall notice. Now, STARTING_MS after its start with no status and no turn, it needs
+        the person, with its screen's last line; nothing answers it."""
+        from herdr_task import agents, base
+        shown = ["Last login: Sat\n[oh-my-zsh] Would you like to update? [Y/n] \n\n"]
+        reads = []
+        self.patch(agents, "_startup_seen", {})
+        self.patch(base, "run", lambda argv, **k: reads.append(argv) or subprocess.CompletedProcess(argv, 0, shown[0], ""))
+        self.task.update(started=base.now() - 60_000, agents=[{"address": "t1", "at": base.now() - 60_000}])
+        live = [{"address": "t1", "status": None, "turn": 0, "created_ms": base.now() - 60_000,
+                 "foreground": {"name": "zsh", "argv": ["/usr/bin/zsh", "-ic", '"$@"; exec "$0" -i']}}]
+        self.assertEqual(agents.task_status(self.task, live)[0], "working", "still starting")
+        self.task.update(started=base.now() - 100_000, agents=[{"address": "t1", "at": base.now() - 100_000}])
+        live[0]["created_ms"] = base.now() - 100_000
+        why = "Agent hasn't started: [oh-my-zsh] Would you like to update? [Y/n]"
+        self.assertEqual(agents.task_status(self.task, live), ("needs", "asks", why))
+        self.assertEqual(agents.startup_asked(live, self.task), ("t1", why), "news keeps its address (trust_ask)")
+        self.assertEqual({a[1] for a in reads}, {"read"}, "only read, never a key")
+        # a terminal started later beside it (a switch) is still starting
+        agents._startup_seen.clear()
+        self.assertEqual(agents.task_status(self.task, [{**live[0], "created_ms": base.now() - 5000}])[0], "working")
+        # fish keeps its agent behind it (#780): its screen tells
+        agents._startup_seen.clear()
+        fish = {**live[0], "foreground": {"name": "fish", "argv": ["fish", "-ic", "claude; exec fish -i"]}}
+        self.assertEqual(agents.task_status(self.task, [fish]), ("needs", "asks", why))
+        # its CLI runs, on a screen nobody here knows (the review's case): the same, with that screen's question
+        agents._startup_seen.clear()
+        shown[0] = "Allow external CLAUDE.md file imports?\n❯ 1. Yes\n  2. No\n\nEnter to confirm · Esc to exit\n"
+        ran = {**live[0], "foreground": {"name": "claude", "argv": ["claude"]}}
+        self.assertEqual(agents.task_status(self.task, [ran]),
+                         ("needs", "asks", "Agent hasn't started: Allow external CLAUDE.md file imports?"))
+        # a command of the person's shell start in front asking for input
+        agents._startup_seen.clear()
+        shown[0] = "Enter passphrase for key '/k/id_ed25519': "
+        asking = {**live[0], "foreground": {"name": "ssh-add", "argv": ["ssh-add"]}}
+        self.assertEqual(agents.task_status(self.task, [asking]),
+                         ("needs", "asks", "Agent hasn't started: Enter passphrase for key '/k/id_ed25519':"))
+        # a blank screen says so, its agent in front or not
+        agents._startup_seen.clear()
+        shown[0] = "\n\n"
+        for k in (live[0], ran):
+            self.assertEqual(agents.task_status(self.task, [k]), ("needs", "asks", "Agent hasn't started: its screen is blank"))
+        # the space's "Before the agent starts" command still running: not yet
+        agents._startup_seen.clear()
+        shown[0] = "Before the agent starts, this space runs:\n  npm ci\n\nadded 1200 packages\n"
+        self.assertEqual(agents.task_status(self.task, live)[0], "working")
+        agents._startup_seen.clear()
+        shown[0] = "[oh-my-zsh] Would you like to update? [Y/n] "
+        setup = {**live[0], "foreground": {"name": "sh", "argv": ["sh", "-c", "…", "herdr-setup", "npm ci"]}}
+        self.assertEqual(agents.task_status(self.task, [setup])[0], "working")
+        # a reviewer held so shows on its task's card too, from its own start, while its worker works (the review's
+        # case: its worker alone heard, and a busy worker may not read it); a helper never; once an agent reports, it began
+        agents._startup_seen.clear()
+        worker = {**live[0], "address": "t0", "status": {"state": "working"}}
+        rv = {**live[0], "address": "t5", "labels": {"herdr.role": "reviewer"}}
+        self.assertEqual(agents.task_status(self.task, [worker, rv]),
+                         ("needs", "asks", "Its reviewer hasn't started: [oh-my-zsh] Would you like to update? [Y/n]"))
+        self.assertEqual(agents.startup_asked([worker, rv], self.task)[0], "t5")
+        agents._startup_seen.clear()
+        self.assertEqual(agents.task_status(self.task, [worker, {**rv, "created_ms": base.now() - 30_000}])[0], "working")
+        self.assertEqual(agents.task_status(self.task, [worker, {**rv, "created_ms": None}])[0], "working")
+        self.assertEqual(agents.task_status(self.task, [worker, {**rv, "labels": {"herdr.role": "helper"}}])[0], "working")
+        # the final check's case: Herdr's reviewer is its worker's helper, never among live (live_agents): it comes in
+        # as helpers (task_agents), so the card's wait is written for it; given only live, nothing sees it
+        agents._startup_seen.clear()
+        shown[0] = "Allow external CLAUDE.md file imports?\n❯ 1. Yes\n  2. No\n\nEnter to confirm · Esc to exit\n"
+        helper = {**rv, "parent": "t0", "foreground": {"name": "claude", "argv": ["claude"]}}
+        why = "Its reviewer hasn't started: Allow external CLAUDE.md file imports?"
+        self.assertEqual(agents.task_status(self.task, [worker], [helper]), ("needs", "asks", why))
+        self.assertEqual(agents.task_status(self.task, [worker])[0], "working")
+        # one that ended (its shell back in front) holds nothing
+        gone = {**helper, "foreground": {"name": "zsh", "argv": ["zsh", "-i"]}}
+        self.assertEqual(agents.task_status(self.task, [worker], [gone])[0], "working")
+        self.assertEqual(agents.task_status(self.task, [{**live[0], "status": {"state": "working"}}])[0], "working")
+
+    def test_task_agents_gives_its_workers_and_its_reviewers(self):
+        """dmalis/shepherdr#560: the one way to a task's live agents with its reviewers (live_agents leaves its worker's
+        helpers out), each as hc get gives it; news and list pass the helpers on to task_status."""
+        from herdr_task import agents, news, commands
+        ls = {"terminals": [{"address": "t0", "state": "live", "labels": {}},
+                            {"address": "t5", "state": "live", "parent": "t0", "labels": {}},
+                            {"address": "t6", "state": "finished", "labels": {}}]}
+        got = {"t0": {"address": "t0", "state": "live", "status": {"state": "working"}},
+               "t5": {"address": "t5", "state": "live", "parent": "t0", "labels": {"herdr.role": "reviewer"}}}
+        self.patch(agents, "hc_json", lambda *a: ls if a[0] == "ls" else got.get(a[1]))
+        workers, helpers = agents.task_agents("dev-shop#1")
+        self.assertEqual([k["address"] for k in workers], ["t0"])
+        self.assertEqual([k["address"] for k in helpers], ["t5"])
+        self.assertEqual(workers[0]["status"], {"state": "working"}, "as hc get gives it")
+        self.assertEqual([k["address"] for k in agents.live_agents("dev-shop#1")], ["t0"])
+        import inspect
+        for f in (news.news_pass, commands.cmd_list):
+            self.assertIn("task_agents(", inspect.getsource(f))
 
     def test_low_priority_says_nothing_without_proc(self):
         """#755: no "oom_score_adj: No such file" line where /proc isn't (a Mac)."""
@@ -10401,7 +10522,7 @@ class AcceptCommandNews(unittest.TestCase):
                 self.sent.clear()
                 self.task["state"] = "running"
                 current = {"status": "needs", "needs": need, "why": "Which branch?"}
-                with self.mock.patch.object(self.news, "live_agents", return_value=[]), \
+                with self.mock.patch.object(self.news, "live_agents", return_value=[]), self.mock.patch.object(self.news, "task_agents", return_value=([], [])), \
                      self.mock.patch.object(self.news, "news_state", side_effect=lambda *a: (
                          current.copy(), "needs-you" if current["needs"] else None, None)):
                     self.news.news_pass({})
@@ -10423,8 +10544,8 @@ class WaitChangesHands(unittest.TestCase):
         self.task.update(state="running", merged=False)
         v = {"status": "working", "needs": None, "why": None}
         events = []
-        with self.mock.patch.object(self.news, "live_agents", return_value=[]), \
-                self.mock.patch.object(self.news, "view", lambda s, t, live=None: dict(v)), \
+        with self.mock.patch.object(self.news, "live_agents", return_value=[]), self.mock.patch.object(self.news, "task_agents", return_value=([], [])), \
+                self.mock.patch.object(self.news, "view", lambda s, t, live=None, helpers=(): dict(v)), \
                 self.mock.patch.object(self.news, "stall_of", lambda *a: None):
             for needs, why in ((None, None), ("reply", "Waits for your reply"), ("reply", "Waits for your reply"),
                                ("asks", "Asks permission"), ("stopped", "Agent stopped")):
@@ -10442,8 +10563,8 @@ class WaitChangesHands(unittest.TestCase):
         self.news.news_pass({})
         self.task.update(state="running", merged=False)
         v = {"status": "needs", "needs": "reply", "why": "Waits for your reply"}
-        with self.mock.patch.object(self.news, "live_agents", return_value=[]), \
-                self.mock.patch.object(self.news, "view", lambda s, t, live=None: dict(v)), \
+        with self.mock.patch.object(self.news, "live_agents", return_value=[]), self.mock.patch.object(self.news, "task_agents", return_value=([], [])), \
+                self.mock.patch.object(self.news, "view", lambda s, t, live=None, helpers=(): dict(v)), \
                 self.mock.patch.object(self.news, "stall_of", lambda *a: None):
             self.news.news_pass({})
             with open(self.news.NEWS) as f:
@@ -10483,8 +10604,8 @@ class TypedAskOutlivesOtherWaits(unittest.TestCase):
     def tick(self, **view):
         v = {"status": "working", "needs": None, "why": None, **view}
         wrote = lambda t, at, wait=None: self.wrote is not None and self.wrote > at
-        with self.mock.patch.object(self.news, "live_agents", return_value=[]), \
-                self.mock.patch.object(self.news, "view", lambda s, t, live=None: dict(v)), \
+        with self.mock.patch.object(self.news, "live_agents", return_value=[]), self.mock.patch.object(self.news, "task_agents", return_value=([], [])), \
+                self.mock.patch.object(self.news, "view", lambda s, t, live=None, helpers=(): dict(v)), \
                 self.mock.patch.object(self.news, "stall_of", lambda *a: None), \
                 self.mock.patch.object(self.news, "turn_began", lambda t: None), \
                 self.mock.patch.object(self.news, "last_question", lambda t: None), \
@@ -13228,8 +13349,8 @@ class Next32(unittest.TestCase):
             self.hc.append(list(args))
             out = json.dumps({"key": "esc", "outcome": "stopped"}) if args[:2] == ["hc", "interrupt"] else ""
             return subprocess.CompletedProcess(args, 0, out, "")
-        for mod, name, value in ((self.commands, "live_agents", lambda key: list(self.live)), (self.commands, "detail", lambda k: k),
-                                 (self.commands, "run", run), (agents, "held_ask", lambda a: None), (agents, "startup_asked", lambda live: None),
+        for mod, name, value in ((self.commands, "live_agents", lambda key: list(self.live)), (self.commands, "task_agents", lambda key: (list(self.live), [])), (self.commands, "detail", lambda k: k),
+                                 (self.commands, "run", run), (agents, "held_ask", lambda a: None), (agents, "startup_asked", lambda live, task=None: None),
                                  (output, "subagents", lambda key: []), (self.commands, "refresh_sessions", lambda *a, **k: None),
                                  (self.commands, "task_tabs", lambda s, t: []), (agents, "own_work", lambda *a, **k: False)):
             p = mock.patch.object(mod, name, value)
@@ -13359,6 +13480,74 @@ class Next32(unittest.TestCase):
         self.agent("idle", foreground={"name": "bash", "pid": 3, "argv": ["/bin/bash"]}, agent="bash")
         self.assertEqual(self.listed()[1]["stopped_by"], "error")
 
+    def test_an_agent_that_exits_before_it_starts_keeps_what_it_said(self):
+        """dmalis/shepherdr#560 (its review): its CLI exited on a startup error, its terminal back at the shell the
+        launch ends in: the task said only "Agent stopped". Now it says what the agent said last, read once, no keys."""
+        import herdr_task.tick as tick
+        self.begun()
+        screen = ["Error: invalid config: unknown field `modle` in ~/.x/config.toml\n\n➜  shop git:(main) \n\n"]
+        reads = []
+
+        def run(argv, **k):
+            reads.append(argv)
+            return subprocess.CompletedProcess(argv, 0, screen[0], "")
+
+        def pass_():
+            report = {}
+            with self.mock.patch.object(tick, "live_agents", lambda key: list(self.live)), self.mock.patch.object(tick, "detail", lambda k: k), \
+                    self.mock.patch.object(tick, "store_files", lambda *a: self.store_mod.store_files()), \
+                    self.mock.patch.object(tick, "starting", lambda t: False), self.mock.patch.object(tick, "run", run):
+                tick.stopped_pass(report)
+            return report
+        shell = {"name": "zsh", "pid": 3, "argv": ["zsh", "-i"]}
+        self.agent(None, turn=0, foreground=shell)
+        why = "Agent exited before it started: Error: invalid config: unknown field `modle` in ~/.x/config.toml"
+        self.assertEqual(pass_()["stopped"], [{"task": "APP-1", "by": "error", "why": why}])
+        v = self.listed()[1]
+        self.assertEqual((v["status"], v["needs"], v["why"]), ("needs", "stopped", why))
+        self.assertEqual([a[:2] for a in reads], [["hc", "read"]])
+        # the final check's case: a two-line prompt is no error either
+        from herdr_task.agents import exit_line
+        # round 2's case: the launch's mark line sits between what it said and the shell's prompt, however many lines
+        # that prompt has and with no blank line before it
+        from unittest import mock
+        from herdr_task import launch
+        self.assertEqual(exit_line(f"Error: invalid config: unknown field modle\n{launch.EXITED_MARK}\nshop on main\n❯ \n"),
+                         "Error: invalid config: unknown field modle")
+        self.assertEqual(exit_line(f"Error: x\n\nsee the docs\n{launch.EXITED_MARK}\n\nshop\non main\n❯ "), "see the docs")
+        self.assertEqual(exit_line(f"{launch.EXITED_MARK}\nshop on main\n❯ "), "")
+        # every launch through a shell prints it after its agent, on a line of its own, before the shell's prompt
+        with mock.patch.dict(os.environ, {"SHELL": "/bin/zsh"}):
+            self.assertIn(f'"$@"; printf "\\n%s\\n" "{launch.EXITED_MARK}"; exec "$0" -i', launch.in_shell(["claude"]))
+        with mock.patch.dict(os.environ, {"SHELL": "/usr/bin/fish"}):
+            self.assertTrue(launch.in_shell(["claude"])[2].endswith(f"; printf '\\n%s\\n' '{launch.EXITED_MARK}'; exec fish -i"))
+        # the final check's case: an error with no newline at its end still has the mark below it, run for real by sh
+        with mock.patch.dict(os.environ, {"SHELL": "/bin/sh"}):
+            sh = launch.in_shell(["printf", "Error: no newline"])
+        out = subprocess.run(["sh", "-c", sh[2].replace('; exec "$0" -i', ""), *sh[3:]],
+                             capture_output=True, text=True, timeout=10).stdout
+        self.assertEqual(out, f"Error: no newline\n{launch.EXITED_MARK}\n")
+        self.assertEqual(exit_line(out + "shop on main\n❯ "), "Error: no newline")
+        # a screen from a launch before the mark: the whole prompt block goes, not only its last row
+        self.assertEqual(exit_line("Error: invalid config: unknown field modle\n\nshop on main\n❯ \n\n\n"),
+                         "Error: invalid config: unknown field modle")
+        self.assertEqual(exit_line("Error: invalid config\nsee the docs at x\n\n~/shop main\n❯ "), "see the docs at x")
+        self.assertEqual(exit_line("Error: invalid config\n➜  shop git:(main) "), "Error: invalid config")
+        self.assertEqual(exit_line("\n\n➜  shop git:(main) "), "")
+        self.assertEqual(self.hc, [])
+        # read once: what the person types in that shell afterwards changes nothing
+        screen[0] = "➜  shop git:(main) ls\nREADME.md\n➜  shop git:(main) \n"
+        self.assertEqual(pass_()["stopped"], [])
+        self.assertEqual(self.task(1)["stopped_why"], why)
+        # one that began (it took a turn, or has a session log) is only gone, as before: a crash later, a reboot's shell
+        self.change(stopped_by=None, stopped_why=None, stopped_at=None)
+        self.agent(None, turn=2, foreground=shell)
+        self.assertEqual(pass_()["stopped"][0]["why"], "Its agent is no longer running.")
+        self.change(stopped_by=None, stopped_why=None, stopped_at=None,
+                    agents=[{"address": "t9", "agent": "claude", "argv": ["claude"], "at": 1, "log": "/x/S1.jsonl"}])
+        self.agent(None, turn=0, foreground=shell)
+        self.assertEqual(pass_()["stopped"][0]["why"], "Its agent is no longer running.")
+
     def test_a_task_is_stopped_without_a_tick_too(self):
         """Every list says so at once, also before any pass stored it."""
         self.begun()
@@ -13464,7 +13653,7 @@ class Next32(unittest.TestCase):
             t = s.find(1)
             for needs, why, event, words in cases:
                 v = {"status": "needs", "needs": needs, "why": why}
-                with self.mock.patch.object(news, "view", lambda s, t, live=None, v=v: v):
+                with self.mock.patch.object(news, "view", lambda s, t, live=None, helpers=(), v=v: v):
                     got = news.news_state(s, t, list(self.live))[1]
                 line = news.news_line(s, t, v, got)
                 self.assertEqual(got, event, needs)
@@ -13532,6 +13721,29 @@ class Next32(unittest.TestCase):
         self.add("Not started")
         with self.assertRaises(self.Fail):
             self.run_cmd(self.commands.cmd_reply, id="2", text="hello")
+
+    def test_a_reply_never_types_into_a_startup_prompt(self):
+        """dmalis/shepherdr#560 (review round 4): a worker its shell holds on a startup prompt has no chat; a reply to
+        it is refused, not sent, so the person's words can't answer "[Y/n]" by mistake. Once it began, it is sent."""
+        import herdr_task.news as news
+        self.begun()
+        wait = "Agent hasn't started: [oh-my-zsh] Would you like to update? [Y/n]"
+        self.agent(None, turn=0, foreground={"name": "zsh", "argv": ["/usr/bin/zsh", "-ic", '"$@"; exec "$0" -i', "/usr/bin/zsh", "claude"]})
+        self.live[0]["status"] = None
+        self.change(trust_ask="t9", waits=wait)
+        sent = []
+        with self.mock.patch.object(news, "person_send", lambda addr, text: (sent.append((addr, text)), "sent")[1]):
+            with self.assertRaises(self.Fail) as no:
+                self.run_cmd(self.commands.cmd_reply, id="1", text="y")
+            self.assertIn("[Y/n]", str(no.exception))
+            self.assertIn("wasn't sent", str(no.exception))
+            self.assertEqual(sent, [])
+            # its agent began: the same reply goes in, a stale wait no matter
+            self.agent("idle", turn=0)
+            self.run_cmd(self.commands.cmd_reply, id="1", text="y")
+        self.assertEqual(sent, [("t9", "y")])
+        self.assertIsNone(self.commands.held_at_start({"trust_ask": "t1"}, {"address": "t9", "status": None}))
+        self.assertEqual(self.commands.held_at_start({"trust_ask": "t9"}, {"address": "t9", "status": None}), "a prompt on its screen")
 
     # ---- the menu: done without merging, archive, move, rename, delete ----
 
@@ -14204,7 +14416,7 @@ class ParallelCollisions(unittest.TestCase):
         self.store = Store([])
         self.store.loc["folder"] = self.main
         self.patch(commands, "open_store", lambda args, write=True, wait=None: self.store)
-        self.patch(commands, "view", lambda s, t, live=None: dict(t))
+        self.patch(commands, "view", lambda s, t, live=None, helpers=(): dict(t))
         self.patch(commands, "say", lambda *a: self.said.append(a))
         self.patch(commands, "live_agents", lambda key: [])
         self.patch(commands, "refresh_sessions", lambda *a: None)
@@ -15500,19 +15712,50 @@ class ReviewerAtItsStartScreen(unittest.TestCase):
         self.assertEqual(len(self.sent), 2)   # told again, as before: it waits on its start screen once more
         self.assertNotIn("has begun", " ".join(m for _, m in self.sent))
 
+    def test_a_reviewer_its_shell_holds_before_it_starts_is_told_with_the_prompt(self):
+        """dmalis/shepherdr#560 (upstream 1663): a reviewer held by the person's shell (oh-my-zsh's update prompt) before
+        its CLI ran: its worker hears within START_MS, with the prompt's words, that it is the person's to answer."""
+        self.reviewer("t5")
+        self.screens["t5"] = "[oh-my-zsh] Would you like to update? [Y/n] "
+        self.assertEqual(self.tick(30), [])
+        self.assertEqual(self.tick(50), [])
+        got = self.tick(50)
+        self.assertEqual(got, [{"reviewer": "shop-t5-review", "why": "screen", "task": "dev-shop#1", "ended": False}])
+        msg = self.sent[0][1]
+        self.assertIn('its last line: "[oh-my-zsh] Would you like to update? [Y/n]"', msg)
+        self.assertIn("Your reviewer is waiting on a startup screen; answer it in its terminal", msg)
+        self.assertIn("Never press keys in it yourself", msg)
+        # the review's case: past five minutes it is still the person's (never ended as frozen)
+        for _ in range(12):
+            self.assertEqual(self.tick(30), [])
+        self.assertEqual(self.killed, [])
+
     def test_an_unknown_screen_before_its_session_is_the_persons_too(self):
         self.reviewer("t5", agent="claude")
-        self.screens["t5"] = "Allow external CLAUDE.md file imports?\n\n❯ 1. Yes, allow\n  2. No\n\nEnter to confirm"
+        self.screens["t5"] = "Allow external CLAUDE.md file imports?\n\n❯ 1. Yes, allow\n  2. No\n\nEnter to confirm · Esc to exit"
         self.assertEqual(self.tick(30), [])
         self.assertEqual(self.tick(50), [])
         got = self.tick(50)
         self.assertEqual(got, [{"reviewer": "shop-t5-review", "why": "screen", "task": "dev-shop#1", "ended": False}])
         msg = self.sent[0][1]
         self.assertIn("hasn't begun its session: Claude Code's screen has stayed the same for 90 s", msg)
-        self.assertIn('its last line: "Enter to confirm"', msg)
+        self.assertIn('its last line: "Enter to confirm · Esc to exit"', msg)
         self.assertIn("Your reviewer is waiting on a startup screen; answer it in its terminal", msg)
-        self.assertIn("if its screen still hasn't changed 5 minutes in, I'll end it as frozen", msg)
-        # a screen nobody knows is bounded, as before: told early, still ended at 5 minutes unchanged
+        # dmalis/shepherdr#560 (its review): a screen that asks something is the person's for as long as it takes, shown
+        # on its task's card; never ended as frozen, never told again
+        self.assertIn("Its screen asks something, so I left it running for the person: its task shows under Needs you", msg)
+        self.assertNotIn("I'll end it as frozen", msg)
+        for _ in range(30):
+            self.assertEqual(self.tick(30), [])
+        self.assertEqual((self.killed, len(self.sent)), ([], 1))
+
+    def test_an_unknown_screen_that_asks_nothing_is_still_bounded(self):
+        """A screen nobody knows that asks nothing: told early, still ended at 5 minutes unchanged, as before."""
+        self.reviewer("t5", agent="claude")
+        self.screens["t5"] = "Claude Code v9\n\n  loading plugins\n"
+        self.tick(30), self.tick(50)
+        self.assertEqual(self.tick(50)[0]["why"], "screen")
+        self.assertIn("if its screen still hasn't changed 5 minutes in, I'll end it as frozen", self.sent[0][1])
         for _ in range(6):
             self.assertEqual(self.tick(30), [])
         self.assertEqual(self.killed, [])
@@ -15725,7 +15968,7 @@ class StackedTasks(unittest.TestCase):
         self.patch(self.commands, "set_notes", lambda *a, **k: None)
         self.patch(self.commands, "task_tabs", lambda s, t: [])
         self.patch(self.commands, "name_tabs", lambda x: [])
-        self.patch(self.commands, "view", lambda s, t, live=None: {**t, "status": t["state"]})
+        self.patch(self.commands, "view", lambda s, t, live=None, helpers=(): {**t, "status": t["state"]})
         self.commands.cmd_edit(args)
         self.assertEqual(b["base"], "main")
         self.assertEqual(self.own_commits(b), ["task 2"])
@@ -16675,8 +16918,8 @@ class Urgent(unittest.TestCase):
         self.labelled = []
         # by default a running chat told what urgent means already (its label has the row)
         self.k = k or self.k_of(settings=f"review:aaaaaa,{urgent.KEY}:{urgent._hash()}")
-        for mod, name, value in ((self.news, "live_agents", lambda key: []), (self.news, "stall_of", lambda *a: None),
-                                 (self.news, "view", lambda s, t, live=None: {"status": self.status[t["id"]], "needs": None, "why": None}),
+        for mod, name, value in ((self.news, "live_agents", lambda key: []), (self.news, "task_agents", lambda key: ([], [])), (self.news, "stall_of", lambda *a: None),
+                                 (self.news, "view", lambda s, t, live=None, helpers=(): {"status": self.status[t["id"]], "needs": None, "why": None}),
                                  (self.news, "hc_json", lambda *a: self.k if a[:2] == ("get", "asst-1") else {}),
                                  (urgent, "run", lambda argv, **kw: self.labelled.append(argv))):
             p = self.mock.patch.object(mod, name, value)

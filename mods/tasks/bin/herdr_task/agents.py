@@ -56,6 +56,14 @@ def live_helpers(key):
     return [k for k, helper in _live(key) if helper]
 
 
+def task_agents(key):
+    """dmalis/shepherdr#560: all of a task's live agents, each as hc get gives it: (workers, helpers). The one way for
+    a check that must see its reviewers too (task_status(task, workers, helpers)): live_agents() leaves out its
+    worker's helpers, Herdr's reviewer among them, so a check given only those silently skips them."""
+    pairs = [(detail(k), helper) for k, helper in _live(key)]
+    return [k for k, helper in pairs if not helper], [k for k, helper in pairs if helper]
+
+
 def owner_of(k, get=None):
     """Who hears of a helper (k: its hc get): its parent, or, once that ended (Herdr's reviewer outlives its worker's
     restart, dmalis/shepherdr#544), its task's newest worker. None when neither is there."""
@@ -178,9 +186,10 @@ STATUSES = {"todo": "To do", "scheduled": "Scheduled", "queued": "Queued", "work
             "ready": "Ready", "merging": "Merging", "done": "Done"}
 
 
-def task_status(task, live):
+def task_status(task, live, helpers=()):
     """(status, needs, why): a STATUSES key; for Needs you what kind ("attention", "asks",
-    "reply", "stopped") and a one-line reason. live = its running agents (hc records)."""
+    "reply", "stopped") and a one-line reason. live = its running agents (hc records); helpers = its worker's
+    running helpers (its reviewer: task_agents), looked at only for a start that holds them (#560)."""
     st = task["state"]
     if st == "scheduled":
         from .when import starts_words
@@ -193,7 +202,7 @@ def task_status(task, live):
     # A problem Herdr just found (SHEP-133): not Needs you before GRACE_MS have passed, while its
     # agent is told and takes it up; until then the task reads as it would without it.
     if task.get("attention") and now() - (task.get("attention_at") or 0) < GRACE_MS:
-        return task_status({**task, "attention": None}, live)
+        return task_status({**task, "attention": None}, live, helpers)
     # What Herdr found that stops it (failing checks, a conflict): Needs you, unless its agent is
     # already on it (on_it()); then it is Working, with its agent's own status line.
     if task.get("attention") and not on_it(task, live):
@@ -208,7 +217,7 @@ def task_status(task, live):
         return "needs", "stopped", error_words(live)
     if "blocked" in states:
         return "needs", "asks", REASONS["question"]
-    startup = startup_asked(live)
+    startup = startup_asked([*live, *(k for k in helpers if agent_running(k))], task)
     if startup:
         return "needs", "asks", startup[1]
     # Out of review rounds (ready refused, review_out): its agent was told to end its turn and wait for its
@@ -505,9 +514,10 @@ def startup_reason(cli, screen):
     return None
 
 
-def startup_asked(live):
+def startup_asked(live, task=None):
     """An agent's address and startup prompt, if it hasn't reported status or taken a turn.
-    Read its screen at most every 5 seconds."""
+    Read its screen at most every 5 seconds. task: also one that hasn't begun (not_begun).
+    live: its agents to look at, its reviewers too (task_agents)."""
     from .base import run
     for k in live:
         cli = (k.get("labels") or {}).get("herdr.agent", "claude")
@@ -517,10 +527,83 @@ def startup_asked(live):
         seen = _startup_seen.get(address)
         if not seen or now() - seen[0] > 5000:
             screen = run(["hc", "read", address]).stdout or ""
-            seen = _startup_seen[address] = (now(), startup_reason(cli, screen))
+            seen = _startup_seen[address] = (now(), startup_reason(cli, screen), screen)
         if seen[1]:
             return address, seen[1]
+        why = not_begun(task, k, seen[2]) if task else None
+        if why:
+            return address, why
     return None
+
+
+# dmalis/shepherdr#560 (upstream 1663, 1610): an agent that never began read as Working until the 20-minute stall
+# notice: the person's shell held it on a prompt of its own before it ran (oh-my-zsh's "Would you like to update?").
+# Both CLIs report a status within seconds of reading their first message, and every start hands them one. So no
+# status and no turn STARTING_MS after its start is an agent that hasn't begun, whatever holds it: its launch shell
+# still in front (no agent process yet), or its CLI on a screen nobody here knows (Claude Code's CLAUDE.md imports
+# question). Its task needs the person, with its screen's last line: theirs to answer in its terminal. Nothing presses
+# a key or answers it (AGENTS.md: no auto-answering). Not while the space's "Before the agent starts" command runs
+# (SETUP_SH). A reviewer too (its worker also hears, reviewers.py), from its own start.
+NOT_BEGUN = "Agent hasn't started"
+REVIEWER_NOT_BEGUN = "Its reviewer hasn't started"
+SETUP_HEAD = "Before the agent starts, this space runs:"
+# A screen's last line that asks something: a question, a yes/no choice, a menu's "Enter to confirm"
+ASKS = re.compile(r"(\?|\[[yn]/[yn]\]|\([yn]/[yn]\)|\byes/no\b|enter to (?:confirm|continue|select))\W*$", re.I)
+
+
+QUESTION = re.compile(r"(\?|[\[(][yn]/[yn][\])])\W*$", re.I)
+
+
+def screen_line(screen):
+    """Its screen's question, in one line: the last of its last 8 lines with words that asks one (a menu's options
+    follow it), else its last line with words; "" when it has none."""
+    lines = [" ".join(x.split()) for x in str(screen or "").splitlines() if re.search(r"[A-Za-z]", x)]
+    asked = [x for x in lines[-8:] if QUESTION.search(x)]
+    return (asked or lines or [""])[-1]
+
+
+def not_begun(task, k, screen):
+    """Why agent k (a task's worker or reviewer, live, no status and no turn yet) hasn't begun, with its screen's last
+    line; None while it may still be starting."""
+    role = (k.get("labels") or {}).get("herdr.role")
+    if role == "helper" or (role != "reviewer" and starting(task)):
+        return None
+    born = k.get("created_ms")
+    if isinstance(born, (int, float)) and born:
+        if now() - born < STARTING_MS:
+            return None
+    elif role == "reviewer":
+        return None  # its start unknown: reviewers.py's own watch tells its worker
+    fg = k.get("foreground") or {}
+    if "herdr-setup" in (fg.get("argv") or []) or (SETUP_HEAD in str(screen or "") and "so the agent was not started" not in str(screen)):
+        return None
+    head = REVIEWER_NOT_BEGUN if role == "reviewer" else NOT_BEGUN
+    line = screen_line(screen)
+    return fit(f"{head}: {line}" if line else f"{head}: its screen is blank", 100)
+
+
+# dmalis/shepherdr#560: an agent that exited before it began (a startup error), its terminal back at its shell, was only
+# "Agent stopped": what it said stays on its screen, above the shell's prompt it came back to.
+EXITED = "Agent exited before it started"
+
+
+# launch.in_shell's line between what the agent printed last and the shell's prompt (one line or more) after it
+EXITED_MARK = "[the agent exited]"
+
+
+def exit_line(screen):
+    """What an agent that exited said last: its screen's last line with words above the shell's prompt it came back
+    to; "" when none. That prompt's whole block is below launch.in_shell's EXITED_MARK; on a screen without one (a
+    launch from before it), from its last blank line on (a two-line prompt, which starts with one), else its last line."""
+    rows = str(screen or "").splitlines()
+    while rows and not rows[-1].strip():
+        rows.pop()
+    mark = max((i for i, x in enumerate(rows) if x.strip() == EXITED_MARK), default=-1)
+    blank = max((i for i, x in enumerate(rows) if not x.strip()), default=-1)
+    above = (rows[:mark] if mark >= 0 else
+             rows[:blank] if blank > 0 and any(x.strip() for x in rows[:blank]) else rows[:-1])
+    lines = [" ".join(x.split()) for x in above if re.search(r"[A-Za-z]", x)]
+    return lines[-1] if lines else ""
 
 
 def fit(text, n=LINE_MAX):
