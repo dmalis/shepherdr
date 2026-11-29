@@ -18879,40 +18879,58 @@ class TypedAsks(unittest.TestCase):
         self.assertEqual(len(self.held), 1)
 
     def test_a_crash_keeps_its_ask_answerable(self):
-        """Its agent crashed (stopped_by error): the ask's answer is kept for the task's next agent, the crash's wait left
-        as it is. The person's Stop is still no time to answer."""
+        """Its agent crashed or hit a usage limit (stopped_by error, limit), its CLI still open: the ask's answer is kept
+        for the agent the person starts next, never sent to the stopped one, the crash's wait left as it is. The person's
+        Stop is still no time to answer."""
+        for by in ("error", "limit"):
+            with self.subTest(by):
+                with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+                    s.find(self.ref).pop("stopped_by", None)
+                    s.dirty = True
+                self.me = {}
+                wid = self.ask()["wait"]
+                self.me = {"herdr.role": "coordinator"}
+                with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+                    t = s.find(self.ref)
+                    self.wr.track(t, {"status": "needs", "needs": "stopped", "why": "Its agent crashed."}, [])
+                    t["stopped_by"] = "you"
+                    s.dirty = True
+                self.refused(self.answer, "isn't being worked on now (stopped)", wait=wid, text="Herdr's merges only.")
+                with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+                    s.find(self.ref)["stopped_by"] = by
+                    s.dirty = True
+                self.refused(self.answer, "isn't being worked on now (stopped)", wait=self.task(self.ref)["wait"]["id"], text="Go on.")
+                self.worker = "t1"  # its CLI still open
+                out = self.answer(wid, "Herdr's merges only.")
+                self.assertEqual((out["wait"], out["how"], out.get("kept")), (wid, "answered", True), "never sent")
+                t = self.task(self.ref)
+                self.assertEqual((t["ask"]["outcome"]["how"], t["wait"]["kind"], t["stopped_by"]), ("answered", "stopped", by))
+                addr, text, task = self.held[-1]
+                self.assertIn(f'wait="{wid}">Herdr\'s merges only.', text)
+                self.assertEqual(addr, f"task:{task}", "kept for the agent the person starts, not its stopped one")
+
+    def test_ready_ends_a_hidden_ask(self):
+        """Ready with the ask hidden under failing checks (a fix withdrawn, as finalize does for ready): over at once, so
+        back at work its old id is never answerable again."""
+        import herdr_task.commands as commands
+        from unittest import mock
         wid = self.ask()["wait"]
         with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
             t = s.find(self.ref)
-            self.wr.track(t, {"status": "needs", "needs": "stopped", "why": "Its agent crashed."}, [])
-            t["stopped_by"] = "you"
+            t["attention"], t["back"] = "A check fails.", {"auto": False}
+            self.wr.track(t, {"status": "needs", "needs": "attention", "why": "A check fails."}, [])
+            self.assertTrue(t["ask"].get("hidden"))
+            with mock.patch.object(commands, "live_agents", lambda key: []):
+                commands.withdraw_fix(s, t)
+            self.assertEqual((t["state"], t["ask"]["outcome"]["how"]), ("ready", "gone"))
+            t["state"] = "running"  # a new worker turn takes it back to work before a tick
             s.dirty = True
         self.me = {"herdr.role": "coordinator"}
-        self.refused(self.answer, "isn't being worked on now (stopped)", wait=wid, text="Herdr's merges only.")
-        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
-            s.find(self.ref)["stopped_by"] = "error"
-            s.dirty = True
-        self.refused(self.answer, "isn't being worked on now (stopped)", wait=self.task(self.ref)["wait"]["id"], text="Go on.")
-        out = self.answer(wid, "Herdr's merges only.")
-        self.assertEqual((out["wait"], out["how"], out.get("kept")), (wid, "answered", True), "its CLI still open: never sent")
-        t = self.task(self.ref)
-        self.assertEqual((t["ask"]["outcome"]["how"], t["wait"]["kind"], t["stopped_by"]), ("answered", "stopped", "error"))
-        addr, text, task = self.held[-1]
-        self.assertIn(f'wait="{wid}">Herdr\'s merges only.', text)
-        self.assertEqual((addr, task), (f"task:{task}", task), "kept for the agent the person starts, not its stopped one")
-
-    def test_ready_ends_a_hidden_ask(self):
-        """Ready with the ask hidden under failing checks: over at once, so back at work it is never answerable again."""
-        t = {"id": 1, "state": "running", "agents": [{"address": "t1", "at": 1}], "ask": {"id": "a" * 16, "q": "Keep?", "at": 1}}
-        self.wr.open_typed(t, t["ask"])
-        self.wr.track(t, {"status": "needs", "needs": "attention", "why": "A check fails."}, [])
-        self.assertTrue(t["ask"].get("hidden"))
-        t["state"] = "ready"
-        self.assertTrue(self.wr.leave_working(t, 5))
-        t["state"] = "running"
-        self.wr.track(t, {"status": "working"}, [])
-        self.wr.track(t, {"status": "working"}, [])
-        self.assertEqual((t["ask"]["outcome"]["how"], t["wait"]["kind"]), ("gone", "attention"))
+        self.refused(self.answer, "over or was replaced: nothing sent", wait=wid, text="Keep it.")
+        self.assertEqual(self.held, [])
+        src = open(os.path.join(BIN, "herdr_task", "commands.py")).read()
+        self.assertRegex(src, r't\["state"\], t\["ready_at"\] = "ready", now\(\)\n.*\n\s+leave_working\(t, t\["ready_at"\]\)',
+                         "ready's finalize ends it the same way")
 
     def test_a_hidden_ask_takes_a_follow_up_too(self):
         """A review decision (review_decide) hidden by a conflict: its advertised --follow-up is recorded by its id."""
