@@ -68,7 +68,9 @@ def hold_behind(s, t, address, text):
                                                  "after": wid})
             return wid
         # behind an answer still held for it: inside that answer's own entry, so it goes, or waits, with it
-        x = next(x for x in held[address] if is_answer(x))
+        x = next((x for x in held.get(address) or [] if is_answer(x)), None)
+        if x is None:  # it went out just now: the caller sends this one after it, as nothing were in its way
+            return None
         x["text"] += "\n\n" + text
     return "answer"
 
@@ -121,12 +123,13 @@ def waiting(x, tasks=None):
     """Held message x waits still: held behind its task's wait (hold_behind) and that wait is neither answered, settled
     nor over, or the person stopped the task (it goes once they carry it on, as its answers). tasks: a {key: task}
     cache for one pass."""
-    if not x.get("after"):
+    if not x.get("after") and not x.get("stop"):
         return False
     t = _cached(x.get("task"), tasks)
     if not t or t.get("state") != "running":
         return False
-    return t.get("stopped_by") == "you" or pending(t) == x["after"]
+    # "stop": a review settings notice on its own waits out the person's Stop too, as an answer does (asks.held_back)
+    return t.get("stopped_by") == "you" or bool(x.get("after")) and pending(t) == x["after"]
 
 
 def waits_on(x, t):
@@ -197,9 +200,10 @@ def settings_note(s, t, before):
         return (f" Its worker is told once you answer its wait {behind}." if behind != "answer"
                 else " Its worker is told right after your answer."), None
     # never typed at once: held as news, so held_pass's guards hold it (its turn, a question or permission card, the
-    # person typing to it), and kept for the task's next agent when none runs
-    from .news import hold
-    hold(address, note, "news", task=s.key(t))
+    # person typing to it, their Stop: `waiting`), and kept for the task's next agent when none runs
+    from .news import held_messages
+    with held_messages() as held:
+        held.setdefault(address, []).append({"text": note, "how": "news", "at": now(), "task": s.key(t), "stop": True})
     return (" Its worker is told once it rests." if live else " Its next agent is told."), address if live else None
 
 

@@ -258,6 +258,34 @@ class AnAnswerReachesTheWorkerFirst(unittest.TestCase):
         [message] = self.w.got
         self.assertIn("Final check is now on", message)
 
+    def test_a_settings_notice_on_its_own_waits_out_the_persons_stop(self):
+        """Last final check's finding: no wait, no answer held, the worker busy: edit --set, then the person's Stop. The
+        notice never starts a turn they stopped; it goes once they carry it on, or with the agent they restart."""
+        from herdr_task.news import take_kept
+        self.edit(review_records=True, mode="worktree")
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            t = s.find(self.ref)
+            t["wait"]["outcome"] = t["ask"]["outcome"] = {"how": "moved-on", "at": 2}
+            s.dirty = True
+        self.w.state = "working"
+        self.run_cmd(self.commands.cmd_edit, id=self.ref, set=["final_check=on"])
+        self.edit(stopped_by="you")
+        self.turn_ends()
+        self.assertEqual(self.w.got, [], "nothing wakes a worker the person stopped")
+        self.assertIn("Final check is now on", take_kept(self.key()), "its restart takes it")
+
+    def test_a_settings_notice_whose_answer_just_went_is_held_on_its_own(self):
+        """Last final check's follow-up: the answer it would join went out between the check and the lock: no error,
+        the notice is held on its own, after it."""
+        from herdr_task import answer_first
+        self.edit(review_records=True, mode="worktree")
+        with mock.patch.object(answer_first, "pending", lambda t: None), \
+                mock.patch.object(answer_first, "answer_held", lambda address: True):
+            out = self.run_cmd(self.commands.cmd_edit, id=self.ref, set=["final_check=on"])
+        self.assertEqual(out["worker_told"], "Its worker is told once it rests.")
+        [message] = self.w.got
+        self.assertIn("Final check is now on", message)
+
     def test_a_crashed_worker_s_answer_keeps_the_settings_notice(self):
         """Final check's finding: no worker runs (a crash) and its typed wait is still answerable: the settings notice,
         held behind the wait at its last agent's address, comes inside the answer kept for its next agent."""
