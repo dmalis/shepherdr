@@ -30,7 +30,7 @@ from .launch import (
     name_tabs, worktree_list,
     own_path, parent_for, resume_argv, set_branch, setup_for, space_for_folder, tab_title, task_tabs,
 )
-from .store import bare_by_mistake, Busy, is_task_list, locate, open_store, queue_progress, quoted, read_list, Store, store_files
+from .store import bare_by_mistake, Busy, is_task_list, locate, open_store, other_repo, queue_progress, quoted, read_list, Store, store_files
 from .queues import after_refs, after_texts, parse_after, queue_reason, set_after
 from .start_after import first_start, follow_move, moved_to, queue_at_add, show_moved, wake
 from .archive import unarchive
@@ -65,6 +65,9 @@ def cmd_list(args):
     groups = []
     for folder in folders:
         if not os.path.isdir(folder):
+            continue
+        if args.all and (why := other_repo(folder)):  # dmalis/shepherdr#599: that one left out, the rest still listed
+            print(why, file=sys.stderr)
             continue
         with Store(locate(folder), write="try") as s:
             out = []
@@ -1595,9 +1598,10 @@ def hand_up_settle(args, refs):
                     done.append(s.ref(t))
                     s.dirty = True
         except Busy:
-            # dmalis/shepherdr#599: only that list's change is refused; the ones before it are saved
-            raise Fail(f"Not saved: busy, try again. The task list for {one} is busy right now, so nothing was taken back "
-                       "there" + (f" (taken back already: {', '.join(done)})" if done else "") + ". Try again in a moment.")
+            # dmalis/shepherdr#599: only this task's change is refused; the ones before it are saved
+            raise Fail(f"Not saved: busy, try again. {one}'s task list is busy right now, so {one} wasn't taken back"
+                       + (f"; {', '.join(done)} {'was' if len(done) == 1 else 'were'} taken back already" if done else "")
+                       + ". Try again in a moment.")
     say(args, {"settled": done}, f"Taken back: {', '.join(done)}." if done else f"Nothing handed up on {', '.join(named)}.")
 
 

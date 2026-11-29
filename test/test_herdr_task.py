@@ -20141,6 +20141,16 @@ class ConfirmedSaves(unittest.TestCase):
         self.fresh_process()
         self.addCleanup(self.fresh_process)
         self.loc = self.store_mod.locate(self.folder)
+        # the folders here were all made a moment ago: count on their stamps as if they were older (later())
+        self.later()
+
+    def later(self, ns=10**15):
+        """durable's clock ns ahead of the real one, so stamps from now on count as older than its recent window."""
+        import types
+        from unittest import mock
+        p = mock.patch.object(self.durable, "time", types.SimpleNamespace(time_ns=lambda: time.time_ns() + ns))
+        p.start()
+        self.addCleanup(p.stop)
 
     def fresh_process(self):
         """What a new herdr-task knows: no folder or list confirmed by it yet, none made."""
@@ -20363,6 +20373,53 @@ class ConfirmedSaves(unittest.TestCase):
         self.assertEqual(synced[:2], [store, os.path.dirname(store)])
         self.assertEqual(self.task(1)["title"], "After")
 
+    def test_a_store_renamed_away_and_back_has_the_folder_holding_it_confirmed_again(self):
+        """Another process renames the store away, syncs its parent, and renames it back: the same folder and list
+        (their inodes as they were), but a new entry for it in its parent. A save, and an open that changes nothing,
+        confirm that parent again before counting on the list."""
+        store, above = self.store_mod.STORE, os.path.dirname(self.store_mod.STORE)
+        self.add("Before")
+        self.change("Confirmed")
+        for case in ("a save", "an unchanged open"):
+            with self.subTest(case):
+                time.sleep(0.05)  # past the coarsest clock tick of this file system, so the stamps move
+                os.rename(store, store + "-aside")
+                fd = os.open(above, os.O_RDONLY)
+                os.fsync(fd)
+                os.close(fd)
+                os.rename(store + "-aside", store)
+                with self.steps() as seen:
+                    if case == "a save":
+                        s = self.change("After the move")
+                        self.assertEqual(s.receipt[0], self.data()["revision"])
+                    else:
+                        with self.store_mod.Store(self.loc):
+                            pass
+                synced = [p for n, p in seen if n == "dir-sync"]
+                self.assertEqual(synced[:2], [store, above])
+                self.assertNotIn("file-confirm", [n for n, _ in seen], "the list itself is the one it confirmed")
+
+    def test_a_folder_changed_a_moment_ago_is_never_counted_on(self):
+        """A stamp from the last moments may not show a change made in the same clock tick: such a folder is synced
+        on every save until its stamps are older than durable.RECENT_NS."""
+        from unittest import mock
+        self.add("Before")
+        with mock.patch.object(self.durable, "time", time):  # the real clock: every folder here was just made
+            self.fresh_process()
+            self.change("Now")
+            with self.steps() as seen:
+                self.change("Again")
+            cut = time.time_ns() - self.durable.RECENT_NS
+            recent = [p for p in self.walk() if max(os.stat(p).st_mtime_ns, os.stat(p).st_ctime_ns) >= cut]
+        synced = [p for n, p in seen if n == "dir-sync"]
+        self.assertEqual(synced, recent)
+        self.assertEqual(synced[:2], [self.store_mod.STORE, os.path.dirname(self.store_mod.STORE)], "made just now")
+        # once they are older, only the list's own folder (it holds the new list)
+        self.change("Older")
+        with self.steps() as seen:
+            self.change("Counted on")
+        self.assertEqual([p for n, p in seen if n == "dir-sync"], [self.store_mod.STORE])
+
     def test_with_no_folder_known_to_be_there_it_confirms_up_to_its_file_systems_root(self):
         """A store set outside the home and temp folders (SHEPHERDR_HOME elsewhere): every folder up to the root of its
         file system (a mount point), none past it."""
@@ -20469,6 +20526,55 @@ class ConfirmedSaves(unittest.TestCase):
         with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
             s.new("Older list")
         self.assertEqual(json.loads(self.raw(path))["tasks"][-1]["title"], "Older list")
+
+    def test_list_all_leaves_out_only_the_list_another_repo_now_sits_on(self):
+        """Repo A moved aside and a fresh repo put in its place: list --all still lists every other project, and says
+        on stderr why A's list was left out; A's list stays as it was."""
+        import contextlib
+        import io
+        self.add("A's task")
+        path = self.path()
+        before = self.raw(path)
+        other = os.path.join(self.tmp, "other")
+        os.makedirs(other)
+        subprocess.run(["git", "init", "-q", "-b", "main", other], check=True)
+        self.run_cmd(self.commands.cmd_add, folder=other, title="B's task")
+        os.rename(self.folder, self.folder + "-aside")
+        os.makedirs(self.folder)
+        subprocess.run(["git", "init", "-q", "-b", "main", self.folder], check=True)
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            listed = self.run_cmd(self.commands.cmd_list, folder=other, all=True, archived=False)
+        self.assertIn("B's task", json.dumps(listed))
+        self.assertNotIn("A's task", json.dumps(listed))
+        self.assertIn("is another repo's", err.getvalue())
+        self.assertEqual(self.raw(path), before)
+
+    def test_a_busy_list_refuses_only_its_own_task_when_settling(self):
+        """alert --settled for two tasks: the first taken back, the second's list busy. The refusal is about the
+        second only, and says the first was taken back."""
+        import argparse
+        from unittest import mock
+        import herdr_task.hand_up as hand_up
+        self.add("One")
+        self.add("Two")
+        real, calls = self.commands.open_store, []
+
+        def open_store(args, **kw):
+            calls.append(args.id)
+            if len(calls) == 2:
+                raise self.store_mod.Busy("busy")
+            return real(args, **kw)
+
+        with mock.patch.object(self.commands, "open_store", open_store), \
+                mock.patch.object(hand_up, "settle", lambda ts, wait=None: True), \
+                self.assertRaises(self.Fail) as e:
+            self.commands.hand_up_settle(argparse.Namespace(folder=self.folder, wait=None, json=False), ["1", "2"])
+        with self.store_mod.Store(self.loc, write=False) as s:
+            first = s.ref(s.find(1))
+        self.assertEqual(calls, ["1", "2"])
+        self.assertEqual(str(e.exception), "Not saved: busy, try again. 2's task list is busy right now, so 2 wasn't "
+                         f"taken back; {first} was taken back already. Try again in a moment.")
 
     def test_a_later_failed_save_says_what_this_command_already_saved(self):
         self.add("First")

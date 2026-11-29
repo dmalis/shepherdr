@@ -475,17 +475,11 @@ class Store:
             return True
         pid = project_id(self.loc["folder"]) if os.path.exists(os.path.join(self.loc["folder"], ".git")) else None
         if folder == self.loc["folder"]:
-            theirs = d.get("project_id")
-            if theirs and pid != theirs:
-                # the list names its repo (SHEP-141), and the one in its folder now isn't it (another id, or none: a
-                # repo put here since): never mixed. A list from before ids keeps its folder's repo, as before.
+            why = other_repo_words(self.path, d, pid)
+            if why:
                 self.lock.close()
                 self.lock = None
-                q = shlex.quote
-                raise Fail(f"The task list for {folder} ({self.path}) is another repo's: the one that was in this folder "
-                           "before (its shepherdr.id isn't this repo's). Nothing was changed. If this is that same "
-                           f"project (cloned again), give it that id: git -C {q(folder)} config --local shepherdr.id "
-                           f"{q(theirs)}. Else move that repo back here, or move its list out of the way. Then try again.")
+                raise Fail(why)
             return True
         # the same repo, its old folder gone: its own list, moved with it (folder_store_path())
         return bool(pid) and d.get("project_id") == pid and not os.path.isdir(folder)
@@ -916,6 +910,32 @@ def store_files(folder=None):
         return [store_path(locate(folder)["folder"])[1]]
     names = sorted(f for f in os.listdir(STORE) if f.endswith(".json")) if os.path.isdir(STORE) else []
     return [p for p in (os.path.join(STORE, f) for f in names) if is_task_list(read_list(p))]
+
+
+def other_repo_words(path, d, pid):
+    """dmalis/shepherdr#599: the refusal when the list d (at path) names its repo (project_id, SHEP-141) and the repo
+    in its folder now isn't it (another id, or none: a repo put there since); None when it is, or the list is from
+    before ids (it keeps its folder's repo, as before). Never mixed."""
+    theirs = d.get("project_id") if isinstance(d, dict) else None
+    if not theirs or pid == theirs:
+        return None
+    folder, q = d.get("folder"), shlex.quote
+    return (f"The task list for {folder} ({path}) is another repo's: the one that was in this folder before (its "
+            "shepherdr.id isn't this repo's). Nothing was changed. If this is that same project (cloned again), give "
+            f"it that id: git -C {q(folder)} config --local shepherdr.id {q(theirs)}. Else move that repo back here, or "
+            "move its list out of the way. Then try again.")
+
+
+def other_repo(folder):
+    """other_repo_words() for the list kept for folder, read without its lock (list --all leaves that one out and
+    says why, instead of failing every project)."""
+    loc = locate(folder)
+    path = Store(loc).path
+    d = read_list(path)
+    if not is_task_list(d) or d.get("folder") != loc["folder"]:
+        return None
+    pid = project_id(loc["folder"]) if os.path.exists(os.path.join(loc["folder"], ".git")) else None
+    return other_repo_words(path, d, pid)
 
 
 def read_list(p):

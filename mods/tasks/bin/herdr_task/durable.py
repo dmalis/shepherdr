@@ -16,6 +16,7 @@ success is never said before a save that fails."""
 
 import os
 import sys
+import time
 
 DIR_FLAGS = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
 
@@ -54,10 +55,9 @@ class Failed(Exception):
         self.err, self.replaced = err, replaced
 
 
-# folders confirmed on disk by this process: {path: (device, inode, the folder under it on the way to the list, as
-# (device, inode))}. A folder replaced since (removed and made again, by any process) has another inode, so it is
-# confirmed again, and so is the one holding it: its entry for it changed. The list's own folder is synced after
-# every rename.
+# folders confirmed on disk by this process: {path: (device, inode, mtime, ctime)}. Any change since, by any process
+# (an entry added, removed or renamed in it, even renamed away and back; the folder itself renamed or made again),
+# moves its stamps, so it is confirmed again. The list's own folder is synced after every rename.
 _confirmed = {}
 # lists confirmed as they are now, by this process: {path: (device, inode, mtime, size)} (every save is a new file)
 _files = {}
@@ -103,13 +103,14 @@ def confirm(path, top=None):
     try:
         st = os.fstat(fd)
         seen = (st.st_dev, st.st_ino, st.st_mtime_ns, st.st_size)
-        if _files.get(path) == seen:
-            return
-        step("file-confirm", path)
-        os.fsync(fd)
+        known = _files.get(path) == seen
+        if not known:
+            step("file-confirm", path)
+            os.fsync(fd)
     finally:
         os.close(fd)
-    dirs(os.path.dirname(path), top)
+    # the same file still needs the folders that lead to it as they are now (one may have moved since)
+    dirs(os.path.dirname(path), top, mine=not known)
     _files[path] = seen
 
 
@@ -131,24 +132,31 @@ def chain(d, top=None):
     return out
 
 
-def dirs(d, top=None):
-    """Syncs d, then each other folder of chain(d, top) this process hasn't confirmed as it is now, holding the one
-    under it as it is now. Any of them that can't be opened or synced raises OSError: the list isn't confirmed."""
+def dirs(d, top=None, mine=True):
+    """Syncs d (mine: this process just put the list in it), then each folder of chain(d, top) this process hasn't
+    confirmed as it is now. Any of them that can't be opened or synced raises OSError: the list isn't confirmed."""
     d = os.path.abspath(d)
-    below = None
+    start = time.time_ns()
     for p in chain(d, top):
         step("dir-open", p)
         fd = os.open(p, DIR_FLAGS)
         try:
             st = os.fstat(fd)
-            seen = (st.st_dev, st.st_ino, below)
-            if p == d or _confirmed.get(p) != seen:
+            seen = (st.st_dev, st.st_ino, st.st_mtime_ns, st.st_ctime_ns)
+            if (mine and p == d) or _confirmed.get(p) != seen:
                 step("dir-sync", p)
                 os.fsync(fd)
-                _confirmed[p] = seen
-            below = (st.st_dev, st.st_ino)
+                # a stamp this recent may not show a change made in the same clock tick: confirmed again next time
+                if max(st.st_mtime_ns, st.st_ctime_ns) < start - RECENT_NS:
+                    _confirmed[p] = seen
+                else:
+                    _confirmed.pop(p, None)
         finally:
             os.close(fd)
+
+
+# how old a folder's stamps must be before this process counts on them (2 s: the coarsest file system clocks)
+RECENT_NS = 2 * 10**9
 
 
 # ---- what a command says, held while it holds a list it will change ----------------------------------------------
