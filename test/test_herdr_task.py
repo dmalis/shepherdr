@@ -15288,6 +15288,21 @@ class StartAfter(unittest.TestCase):
             self.assertEqual(self.tick_at(self.now_ms()), [f"APP-{n}"])
             self.assertEqual(self.tick_at(self.now_ms()), [])
 
+    def test_a_title_with_a_comma_is_one_task(self):
+        """Review round 1: --after "Review, Test" --after Publish waited for Review and Test, not the task of that title, and
+        started while it was still running."""
+        for title in ("Review", "Test", "Review, Test", "Publish"):
+            self.running(title)
+        self.done_by_hand("Review")
+        self.done_by_hand("Test")
+        self.done_by_hand("Publish")
+        v = self.add("Ship", after=["Review, Test", "Publish"])
+        self.assertEqual((v["after"], v["reason"]), ([3, 4], 'after "Review, Test"'))
+        self.assertEqual(self.tick_at(self.now_ms()), [])
+        self.done_by_hand("Review, Test")
+        self.assertEqual(self.tick_at(self.now_ms()), ["APP-5"])
+        self.assertEqual(self.add("Both", after="Review, Publish")["after"], [1, 4])  # no such title: still split
+
     def test_edit_after_takes_every_one_and_empty_clears(self):
         a, b = self.running("A"), self.running("B")
         self.add("Later")

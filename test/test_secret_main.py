@@ -413,11 +413,28 @@ class SetNameAfterMachine(Machine):
         import contextlib
         import io
         self.be(M3, {"id": M3, "at": 1}, vault=[])
-        for argv in (("--machine",), ("--machine", "vm-b"), ()):
+        for argv in (("--machine",), ("--machine", "vm-b"), (), ("--machine=BUILD",)):
             with contextlib.redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit):
                 self.run_set(*argv)
             self.assertIn("name the secret", err.getvalue(), argv)
             self.assertEqual(self.read, [], "stopped before the piped value was read")
+
+    def test_an_explicit_machine_or_a_remove_without_a_name_changes_nothing(self):
+        """Review round 1: --machine=BUILD names the machine, and rm never guesses a name: neither touches the BUILD kept."""
+        import contextlib
+        import io
+        kept = [{"name": "BUILD", "scope": "machine", "machine": None, "space": None, "value": "old"}]
+        self.be(M3, {"id": M3, "at": 1}, vault=kept)
+        for argv in (["set", "--machine=BUILD"], ["rm", "--machine=BUILD"], ["rm", "--machine", "BUILD"]):
+            self.read = []
+            stdin = types.SimpleNamespace(isatty=lambda: False, read=lambda: self.read.append(1) or "new\n")
+            with mock.patch.object(secret.sys, "stdin", stdin), contextlib.redirect_stderr(io.StringIO()) as err, \
+                    self.assertRaises(SystemExit):
+                secret.main(argv)
+            self.assertIn("name the secret", err.getvalue(), argv)
+            self.assertEqual(self.read, [], argv)
+            with open(secret.VAULT) as f:
+                self.assertEqual(json.load(f)["secrets"], kept, argv)
 
 
 class Cancel(unittest.TestCase):

@@ -26,8 +26,8 @@ def after_texts(value):
 
 
 def parse_after(s, value):
-    """Every --after (after_texts), each parsed on its own (a title may hold a comma only in a flag of its own) and
-    merged, each task once: (this folder's task ids, other tasks)."""
+    """Every --after (after_texts), each parsed on its own and merged, each task once: (this folder's task ids, other
+    tasks)."""
     ids, ext = [], []
     for text in after_texts(value) or []:
         more_ids, more_ext = parse_after_one(s, text)
@@ -41,6 +41,10 @@ def parse_after_one(s, text):
     comma-separated (SHEP-322; keys alone may be split by spaces too). Another folder's on this machine by its key
     ("WEB-2"), another machine's with the machine first ("vm-b:HAT-12"): {ref, machine, prefix, id}."""
     ids, ext = [], []
+    whole = " ".join(str(text or "").split())
+    exact = [t for t in s.data["tasks"] if " ".join(str(t.get("title") or "").split()) == whole]
+    if len(exact) == 1 and "," in whole:
+        return [exact[0]["id"]], []  # a title that holds a comma is that one task, never split into others
     keyish = re.compile(r"#?[0-9]+|[A-Za-z]+[0-9]*-[0-9]+|.+?[:/][A-Za-z]+[0-9]*-[0-9]+")
     words = [w for w in re.split(r"[,\s]+", text or "") if w.strip()]
     parts = words if all(keyish.fullmatch(w) for w in words) else [p.strip() for p in (text or "").split(",") if p.strip()]
