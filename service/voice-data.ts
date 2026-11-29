@@ -54,6 +54,7 @@ export const NOT_DATA: Record<string, string> = {
   "action:catalog": "the picker's lists (a machine's agents and their models): look data's models has the same menus",
   "action:voice-check": "Settings › Voice's test of the ElevenLabs key: a call that is on already proves it works",
   "action:send-state": "fork #59: the page asking about its own message waiting for an answer (waiting, went, failed): its row over the box says it",
+  "action:artifact-held": "dmalis/shepherdr#535: an artifact page asking where its own held answers are now (held, sent, lost): the line under the page says it",
   "action:radar": "fork #406: the Radar prototype's Start over, answered only by the demo (web/demo/serve.ts); Radar is off for real users",
 };
 
