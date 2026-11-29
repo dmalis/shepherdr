@@ -539,6 +539,21 @@ export function lastWords(a: any, now = Date.now()): string {
   return `${day} ${clock(d)}${how ? ` · ${how}` : ""}`;
 }
 
+const CHECKED = ["nothing", "started", "queued", "not-started", "refused", "failed"];
+/** dmalis/shepherdr#350: a schedule's latest settled check, from its own record (last_check); an older list without one
+ *  only by its newest run, when that run is a check's own record (nothing to do, or failed). None without a check. */
+export function lastCheckOf(a: any): import("../web/shared/types.ts").LastCheck | undefined {
+  if (!a?.check) return undefined;
+  const said = (x: any) => (typeof x === "string" && x.trim() ? { said: x.trim().slice(0, 200) } : {});
+  const c = a.last_check;
+  if (c && typeof c === "object" && Number(c.at) > 0 && CHECKED.includes(c.result)) return { at: Number(c.at), result: c.result, ...said(c.said) };
+  const run = (Array.isArray(a.runs) ? a.runs : []).reduce((m: any, r: any) => (!m || Number(r?.at ?? 0) > Number(m.at ?? 0) ? r : m), null);
+  if (!(Number(run?.at) > 0)) return undefined;
+  if (run.nothing === "check") return { at: Number(run.at), result: "nothing", ...said(run.said) };
+  if (run.check_failed) return { at: Number(run.at), result: "failed", ...said(run.check_failed) };
+  return undefined;
+}
+
 /** a schedule's id for the app: its machine, its list's folder and its own id there */
 export const scheduleId = (a: any) => `${a.machine ?? ""}|${a.folder}|${a.id}`;
 export function scheduleOf(id: string): { machine: string | null; folder: string; id: string } | null {
@@ -566,7 +581,8 @@ export function schedulesOf(list: any[], spaces: any[], everything: string | und
     const s = named ?? spaces.find((x) => (x.machine ?? null) === machine && x.folder === a.folder);
     const place = s?.id ?? everything ?? "";
     const once = a.every?.kind === "once";
-    const runs = (Array.isArray(a.runs) ? a.runs : []).map((r: any) => ({ at: Number(r.at) || 0, ...(r.task ? { task: machine ? `${machine}:${r.task}` : String(r.task) } : {}), ...(r.error ? { error: String(r.error).slice(0, 200) } : {}),
+    const lastCheck = lastCheckOf(a);
+    const runs =(Array.isArray(a.runs) ? a.runs : []).map((r: any) => ({ at: Number(r.at) || 0, ...(r.task ? { task: machine ? `${machine}:${r.task}` : String(r.task) } : {}), ...(r.error ? { error: String(r.error).slice(0, 200) } : {}),
       ...(r.nothing === "check" ? { checked: true } : {}), ...(r.check_failed ? { checkFailed: String(r.check_failed).slice(0, 200) } : {}) }));
     const overrides = a.set ?? {};
     const base = defaults?.(a.folder, machine);
@@ -578,6 +594,7 @@ export function schedulesOf(list: any[], spaces: any[], everything: string | und
       ...(a.next_run && !a.paused ? { nextAt: a.next_run, nextWords: nextWords(a.next_run) } : {}),
       ...(lastWords(a) ? { last: lastWords(a) } : {}), ...(once ? { once: true } : {}), ...(runs.length ? { runs } : {}), ...(agent ? { agent } : {}),
       ...(a.last_error ? { error: String(a.last_error.message ?? "") } : {}), machine,
+      ...(a.check ? { checks: true } : {}), ...(lastCheck ? { lastCheck } : {}),
     });
     void taskOf;
   }

@@ -13,3 +13,23 @@ test("a run its check settled says so", () => {
   expect(s.runs).toEqual([{ at, checked: true }, { at: at + 1, checkFailed: "it took longer than 120 s" }, { at: at + 2, task: "A-1" }]);
   expect(s.error).toBe("Its check failed since 9:00: x");
 });
+
+// dmalis/shepherdr#350: a schedule's latest settled check, on its row: its own record, else an older list's explicit one
+test("a schedule's last check comes from its own record, else only an older list's check record", () => {
+  const at = new Date(2026, 10, 22, 9, 0).getTime();
+  const row = (a: any) => schedulesOf([{ id: 1, title: "Watch", folder: "/a", machine: "vm-b", every: { text: "hourly" }, ...a }], [], "ev", () => undefined).ev[0];
+  // its own record wins over runs a Run now added after it
+  const own = row({ check: "exit 1", last_check: { at, result: "nothing", said: "all quiet" }, runs: [{ at: at + 5, why: "run now", task: "A-1" }] });
+  expect([own.checks, own.lastCheck, own.id]).toEqual([true, { at, result: "nothing", said: "all quiet" }, "vm-b|/a|1"]);
+  expect(row({ check: "x", last_check: { at, result: "queued", said: "two tasks already run" } }).lastCheck).toEqual({ at, result: "queued", said: "two tasks already run" });
+  // an older list: its newest run, only when that run is a check's own record
+  expect(row({ check: "x", runs: [{ at, why: "time", nothing: "check", said: "quiet" }] }).lastCheck).toEqual({ at, result: "nothing", said: "quiet" });
+  expect(row({ check: "x", runs: [{ at, why: "time", check_failed: "its command wasn't found (127)", tries: 3 }] }).lastCheck).toEqual({ at, result: "failed", said: "its command wasn't found (127)" });
+  expect(row({ check: "x", runs: [{ at, why: "time", nothing: "check" }, { at: at + 1, why: "time", task: "A-1" }] }).lastCheck).toBeUndefined();
+  expect(row({ check: "x", runs: [{ at, why: "time", nothing: "triage", said: "Triage is off" }] }).lastCheck).toBeUndefined();
+  expect(row({ check: "x", last_check: { at, result: "made-up" } }).lastCheck).toBeUndefined();
+  // no check: no line, whatever is kept
+  const none = row({ last_check: { at, result: "nothing" }, runs: [{ at, why: "time", nothing: "check" }] });
+  expect([none.checks, none.lastCheck]).toEqual([undefined, undefined]);
+  expect(row({ check: "x" }).checks).toBe(true);
+});

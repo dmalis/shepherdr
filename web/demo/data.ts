@@ -244,13 +244,15 @@ export const tasks: Task[] = [
 
 const sched = (id: string, name: string, pl: string, when: string, nextWords: string, last: string, what: string, x: Partial<Automation> = {}): Automation => ({ id, name, place: pl, when, what, on: true, next: [], nextWords, last, ...x })
 export const automations: Record<string, Automation[]> = {
-  [EV]: [sched('EV-S1', 'Morning brief', EV, 'Every day 7:30', 'tomorrow 7:30', 'today 7:30 · 3 ready, 1 question', 'Tell me what needs me today.'), sched('EV-S2', 'Renew the domain', EV, 'Once · Fri 27 Nov 9:00', '', '', "Remind me to renew the shop's domain.", { once: true })],
+  [EV]: [sched('EV-S1', 'Morning brief', EV, 'Every day 7:30', 'tomorrow 7:30', 'today 7:30 · 3 ready, 1 question', 'Tell me what needs me today.'), sched('EV-S2', 'Renew the domain', EV, 'Once · Fri 27 Nov 9:00', '', '', "Remind me to renew the shop's domain.", { once: true }),
+    // dmalis/shepherdr#350: a check that found nothing all night shows on its row, with no run
+    sched('EV-S3', 'Watch for new releases', EV, 'Every hour', 'in 40 min', '', 'Read the release notes and tell me what changed.', { checks: true, lastCheck: { at: NOW - 20 * min, result: 'nothing', said: 'nothing new' } })],
   [P.shop]: [
-    sched('SHOP-S2', 'Update the changelog', P.shop, 'When a task is merged', '', 'last week, after Fix cart rounding merged', 'Add the merged task to the changelog.'),
+    sched('SHOP-S2', 'Update the changelog', P.shop, 'When a task is merged', '', 'last week, after Fix cart rounding merged', 'Add the merged task to the changelog.', { checks: true }),
     sched('SHOP-S3', 'Look for stuck work', P.shop, 'Every 30 minutes', 'in 12 min', '10:30 · nothing to do', 'Look over #shop. If something is stuck or failing, deal with it or tell me.', { runs: [{ at: NOW - 18 * min, task: 'SHOP-10' }, { at: NOW - 48 * min, task: 'SHOP-9' }] }),
-    sched('SHOP-S1', 'Dependency check', P.shop, 'Mondays 9:00', 'in 7 days', 'today 9:00 · 3 packages behind, updating', 'Check for outdated packages and tell me what you find.', { runs: [{ at: today(9), task: 'SHOP-16' }] }),
+    sched('SHOP-S1', 'Dependency check', P.shop, 'Mondays 9:00', 'in 7 days', 'today 9:00 · 3 packages behind, updating', 'Check for outdated packages and tell me what you find.', { runs: [{ at: today(9), task: 'SHOP-16' }], checks: true, lastCheck: { at: today(9), result: 'started' } }),
   ],
-  [P.blog]: [sched('BLOG-S1', 'Broken link check', P.blog, 'Every night 2:00', 'in 9h', 'last night 2:00 · 1 link fixed', 'Check every link on the site and fix the broken ones.', { runs: [{ at: today(2), task: 'BLOG-6' }] })],
+  [P.blog]: [sched('BLOG-S1', 'Broken link check', P.blog, 'Every night 2:00', 'in 9h', 'last night 2:00 · 1 link fixed', 'Check every link on the site and fix the broken ones.', { runs: [{ at: today(2), task: 'BLOG-6' }, { at: NOW - 35 * min, checkFailed: "its command wasn't found (127)" }], checks: true, lastCheck: { at: NOW - 35 * min, result: 'failed', said: "its command wasn't found (127)" } })],
 }
 
 const art = (id: string, title: string, pl: string, at: number, x: Record<string, unknown> = {}) => ({ id, title, place: pl, v: 3, at, when: '', by: '', keeper: '', versions: [{ n: 3, at, when: '', by: '', html: 1 }, { n: 2, at: at - 4 * day, when: '', by: '', html: 1 }, { n: 1, at: at - 7 * day, when: '', by: '', html: 1 }], thumb: true, ...x })

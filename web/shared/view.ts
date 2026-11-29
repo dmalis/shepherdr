@@ -476,6 +476,29 @@ export function scheduleLine(a: Automation): string {
   return a.when + (a.nextWords ? ` · next ${a.nextWords}` : '')
 }
 
+const CHECK_WORDS: Record<NonNullable<Automation['lastCheck']>['result'], string> = {
+  nothing: 'Nothing to do', started: 'Run started', queued: 'Found work, waiting to start',
+  'not-started': "Found work, couldn't start", refused: 'Found work, held back', failed: 'Check failed',
+}
+
+/** "today 9:00", "yesterday 23:10", "Friday 7:30", "21 Nov 7:30": as its menu's Last ran */
+export function dayClock(at: number, now = Date.now()): string {
+  const d = new Date(at), days = Math.round((new Date(now).setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / 86400000)
+  const day = days === 0 ? 'today' : days === 1 ? 'yesterday' : days > 1 && days < 7 ? d.toLocaleDateString('en', { weekday: 'long' }) : `${d.getDate()} ${d.toLocaleDateString('en', { month: 'short' })}`
+  return `${day} ${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`
+}
+
+/** dmalis/shepherdr#350: a schedule with a check, its row's line for it: when its latest check ended (lead) and how
+ *  (word): "Last check today 9:00 · Nothing to do", else "No check recorded"; none without a check. warn: the check
+ *  failed or its run couldn't start, said in amber as a failed check is (docs/design.md). text: the line in words. */
+export function checkLine(a: Automation, now = Date.now()): { lead: string; word: string; text: string; warn?: true } | null {
+  if (!a.checks) return null
+  const c = a.lastCheck
+  if (!c) return { lead: '', word: 'No check recorded', text: 'No check recorded' }
+  const lead = `Last check ${dayClock(c.at, now)} · `, word = CHECK_WORDS[c.result] ?? 'Done'
+  return { lead, word, text: lead + word, ...(c.result === 'failed' || c.result === 'not-started' ? { warn: true as const } : {}) }
+}
+
 /** the artifacts a view lists: things made to keep (a task's proof stays on its task), newest first */
 export function artifactsIn(snap: Snapshot, placeId: string): Artifact[] {
   const all = isEverything(snap, placeId)

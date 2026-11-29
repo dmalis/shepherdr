@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
-import type { Snapshot, Task } from './types.ts'
+import type { Automation, Snapshot, Task } from './types.ts'
 import { withAttention } from './attention.ts'
-import { artifactsIn, doneWords, isEverything, isHomeSpace, tasksIn, etaOf, folderName, folderOf, headerWhere, leftShort, leftWords, listOf, needsCount, placeOf, ringOf, nowGroups, spaceLabel, spaceName, spacesOf, statusWord, headLine, taskGroup, taskLine, taskWhen, tstate } from './view.ts'
+import { artifactsIn, checkLine, scheduleLine, doneWords, isEverything, isHomeSpace, tasksIn, etaOf, folderName, folderOf, headerWhere, leftShort, leftWords, listOf, needsCount, placeOf, ringOf, nowGroups, spaceLabel, spaceName, spacesOf, statusWord, headLine, taskGroup, taskLine, taskWhen, tstate } from './view.ts'
 
 const task = (x: Partial<Task>): Task => ({ id: 'T-1', name: 'A task', place: 'shop', status: 'work', state: 'work', on: 'mini', created: '', age: '', ...x })
 
@@ -240,4 +240,24 @@ test('a kept proof appears in Artifacts while a current proof stays on its task'
   for (const place of ['shop', 'home']) {
     expect(artifactsIn(s, place).map((a) => a.id)).toEqual(['kept', 'page'])
   }
+})
+
+// dmalis/shepherdr#350: a schedule with a check says when it last checked and how, on its row
+test("a schedule's check line pairs its result with its time", () => {
+  const now = new Date(2026, 10, 29, 10, 0).getTime(), at = new Date(2026, 10, 29, 3, 5).getTime()
+  const row = (x: Partial<Automation>): Automation => ({ name: 'Watch', when: 'Hourly', what: '', on: true, next: [], checks: true, ...x })
+  const text = (x: Partial<Automation>, when = now) => checkLine(row(x), when)?.text
+  expect(text({ lastCheck: { at, result: 'nothing', said: 'all quiet' } })).toBe('Last check today 3:05 · Nothing to do')
+  expect(text({ lastCheck: { at, result: 'started' } })).toBe('Last check today 3:05 · Run started')
+  expect(text({ lastCheck: { at, result: 'queued' } })).toBe('Last check today 3:05 · Found work, waiting to start')
+  expect(text({ lastCheck: { at, result: 'not-started' } })).toBe("Last check today 3:05 · Found work, couldn't start")
+  expect(text({ lastCheck: { at, result: 'refused' } })).toBe('Last check today 3:05 · Found work, held back')
+  expect(checkLine(row({ lastCheck: { at, result: 'failed' } }), now)).toEqual({ lead: 'Last check today 3:05 · ', word: 'Check failed', text: 'Last check today 3:05 · Check failed', warn: true })
+  expect(checkLine(row({ lastCheck: { at, result: 'nothing' } }), now)?.warn).toBeUndefined()
+  expect(text({ lastCheck: { at, result: 'nothing' } }, now + 86400000)).toBe('Last check yesterday 3:05 · Nothing to do')
+  expect(text({ lastCheck: { at, result: 'nothing' } }, now + 10 * 86400000)).toBe('Last check 29 Nov 3:05 · Nothing to do')
+  expect(text({})).toBe('No check recorded')
+  expect(checkLine(row({ checks: undefined, lastCheck: { at, result: 'nothing' } }))).toBeNull()
+  // a paused schedule keeps its check line under its Paused
+  expect([scheduleLine(row({ on: false })), text({ on: false, lastCheck: { at, result: 'nothing' } })]).toEqual(['Paused', 'Last check today 3:05 · Nothing to do'])
 })
