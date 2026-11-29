@@ -27,6 +27,7 @@
     "web/demo/data.ts",
     "web/demo/serve.ts",
     "test/flow/differences/581.json",
+    "test/test_herdr_task.py",
     "VISION.md",
     "fork/sync/vision.py"
   ],

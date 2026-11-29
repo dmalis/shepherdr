@@ -501,28 +501,32 @@ def with_note(s, t, text, bullet=True):
         return raw[:a] + part + raw[b + len(PR_END):]   # every other character as it was
     if not lines:
         return raw
-    return f"{text}\n\n{part}" if text else part
+    if not raw.strip():
+        return part
+    # added after what is there, every character of it kept (no trimming of its end)
+    return raw + ("" if raw.endswith("\n\n") else "\n" if raw.endswith("\n") else "\n\n") + part
 
 
-def pr_sync(s, t, gh):
+def pr_sync(s, t, body_now, gh):
     """The task's open pull request, whoever wrote its description (Shepherdr, its agent's --pr-body, a person, an
     adopted branch): its vision part brought up to this hand-in's (new answers, who checked them), every other
-    character as it is (read as JSON: gh's -q output loses a description's leading and trailing whitespace)."""
+    character as it is (body_now: github's exact read). None, or GitHub's error when it refused the edit."""
     pr = t.get("pr") or {}
     if not pr.get("number") or not pr.get("repo") or not note(s, t):
-        return
+        return None
     n, repo = str(pr["number"]), pr["repo"]
-    ok, out, _ = gh("pr", "view", n, "--repo", repo, "--json", "body")
-    try:
-        body = json.loads(out).get("body") if ok else None
-    except (ValueError, AttributeError):
-        body = None
-    if not isinstance(body, str):
-        return
+    ok, body, err = body_now(n, repo)
+    if not ok:
+        return err or "GitHub didn't give its description"   # unread: never Ready with an earlier hand-in's answers there
     new = with_note(s, t, body, bullet=False)
-    if new != body and gh("pr", "edit", n, "--repo", repo, "--body", new)[0]:
-        from .merge_guard import edited
-        edited(t)
+    if new == body:
+        return None
+    ok, _, err = gh("pr", "edit", n, "--repo", repo, "--body", new)
+    if not ok:
+        return err or "GitHub refused the edit"
+    from .merge_guard import edited
+    edited(t)
+    return None
 
 
 # ---- the Assistant -----------------------------------------------------------------------------------------------
@@ -546,7 +550,8 @@ def assistant_gets(folder, rel, text):
     command)."""
     try:
         from .assistant_settings import note_room, rows
-        room = note_room(rows(None, folder=folder))
+        rs = rows(None, folder=folder)
+        room = note_room(rs, next((r["value"] for r in rs if r["key"] == "reactions"), "on") == "on")   # as its note
     except Exception:  # noqa: BLE001: unknown is said as the command, never as the whole text
         return "command"
     return "note" if len(assistant_whole(HOW, folder, rel, text)) <= room else "command"

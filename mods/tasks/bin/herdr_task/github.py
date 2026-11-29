@@ -473,12 +473,30 @@ def described(s, task, body, want):
     return new if new.strip() != body.strip() else None
 
 
+def body_now(n, repo):
+    """(ok, an open pull request's description exactly as written, err): read as JSON, since gh's -q output (and gh()'s
+    strip) loses a leading indented block's spaces; a reply that isn't that JSON is taken as it came."""
+    ok, out, err = gh("pr", "view", n, "--repo", repo, "--json", "body")
+    if ok:
+        try:
+            got = json.loads(out)
+            if isinstance(got, dict) and isinstance(got.get("body"), str):
+                return True, got["body"], err
+        except ValueError:
+            pass
+    return ok, out, err
+
+
 def pr_describe(s, task, summary=None):
     """Its description as below, then its vision part brought up to this hand-in's, whoever wrote the rest
-    (dmalis/shepherdr#581: vision.pr_sync, after every way the description is or isn't updated)."""
+    (dmalis/shepherdr#581: vision.pr_sync, after every way the description is or isn't updated). GitHub refusing that
+    edit is said, never Ready with an earlier hand-in's answers there."""
     _describe(s, task, summary)
     from . import vision
-    vision.pr_sync(s, task, gh)
+    err = vision.pr_sync(s, task, body_now, gh)
+    if err is not None:
+        raise Unsaid(f"Couldn't put this hand-in's vision answers in pull request #{task['pr']['number']} ({err}): "
+                     f"its work is pushed, but it isn't Ready until its description has them; {again_words(err)}")
 
 
 def _describe(s, task, summary=None):
@@ -515,7 +533,7 @@ def _describe(s, task, summary=None):
         return
     if (pr.get("branch") or task.get("pr_body")) and not held:
         return
-    ok, body, err = gh("pr", "view", n, "--repo", repo, "--json", "body", "-q", ".body")
+    ok, body, err = body_now(n, repo)   # dmalis/shepherdr#581: as written (gh's -q output loses its leading spaces)
     if not ok:
         if held:
             unsaid("GitHub didn't give its description", err)

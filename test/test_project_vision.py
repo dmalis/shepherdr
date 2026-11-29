@@ -482,6 +482,23 @@ class Ready(Base):
         self.assertIn("1. Newer one.", body)
         self.assertLess(body.index("<!-- /shepherdr:vision -->"), body.index(github.MARK_END))
 
+    def test_a_refused_edit_is_never_ready_and_the_author_s_text_keeps_every_character(self):
+        from herdr_task import github
+        self.put(self.wt, "VISION.md", TEXT)
+        self.launch.brief(self.store, self.task, None, "sp1", ["claude"])
+        self.task.update(pr={"number": 7, "repo": "o/r"}, vision_answers=["One.", "Two."])
+        theirs = "    an indented code block first\n\nTheirs, with a hard break  "
+        there, calls = self.gh(theirs)
+        github.pr_describe(self.store, self.task, "Done")
+        self.assertTrue(there["body"].startswith(theirs + "\n\n<!-- shepherdr:vision -->"))
+        # GitHub refuses the edit: said, never Ready with an earlier hand-in's answers there
+        self.task["vision_answers"] = ["New one.", "New two."]
+        self.patch(github, "gh", lambda *a: (True, json.dumps({"body": theirs}), "") if a[:2] == ("pr", "view")
+                   else (False, "", "HTTP 502"))
+        with self.assertRaises(github.Unsaid) as e:
+            github.pr_describe(self.store, self.task, "Done")
+        self.assertIn("vision answers in pull request #7 (HTTP 502)", str(e.exception))
+
     def test_review_off_and_a_changed_file_are_said(self):
         self.put(self.wt, "VISION.md", PLAIN)
         self.launch.brief(self.store, self.task, None, "sp1", ["claude"])
