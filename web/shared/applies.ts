@@ -21,7 +21,7 @@ export const WHEN_WORDS: Record<AppliesWhen, string> = {
   'brief-ready': 'From its brief, and again when it says ready', wait: 'When a wait opens', launch: 'At its agent’s next start',
 }
 /** the task page's words for a value its brief or its adding kept */
-export const KEPT_WORDS: Partial<Record<AppliesWhen, string>> = { brief: 'Kept from its brief', added: 'Kept from when it was added' }
+export const KEPT_WORDS: Partial<Record<AppliesWhen, string>> = { brief: 'Kept from its brief', added: 'Kept from when it was added', launch: 'Since its agent last started' }
 
 /** herdr-task's word for who set a value (settings.py FROM_WORDS' keys, brief_review's by) as a source; undefined: its
  *  record says nothing (older history) */
@@ -61,7 +61,8 @@ function mixedNote(fields: Record<string, AppliesFrom>, from: AppliesFrom): stri
   if (!other.length) return undefined
   const by = new Map<AppliesFrom, string[]>()
   for (const [f, src] of other) by.set(src, [...(by.get(src) ?? []), f === 'fast' ? 'speed' : f])
-  return [...by].map(([src, fs]) => `${fs.join(' and ')} from ${FROM_WORDS[src]}`).join('; ')
+  const words = [...by].map(([src, fs]) => `${fs.join(' and ')} from ${FROM_WORDS[src]}`).join('; ')
+  return words.charAt(0).toUpperCase() + words.slice(1)
 }
 
 export const MERGE_WORDS: Record<string, string> = { ask: 'When I mark it as done', checks: 'When all checks pass', auto: 'Right away' }
@@ -119,8 +120,9 @@ export function taskApplies(project: AppliesRow[], f: TaskSettingFacts, t: Pick<
     const base = at(id)
     if (!base && !over) return
     const r = { ...base!, ...(over ?? {}) } as AppliesRow
-    // a value kept or set for this task beside what the project gives new tasks now
-    if (base && over && (over.from === 'task' || over.kept) && over.value !== undefined && over.value !== base.value && r.usual === undefined) r.usual = base.value
+    // a value kept or set for this task beside what the project gives new tasks now (not Herdr's own default: its words
+    // say what happens, not a value to compare)
+    if (base && over && (over.from === 'task' || over.kept) && over.value !== undefined && over.value !== base.value && !('usual' in over) && base.from !== 'default') r.usual = base.value
     out.push(r)
   }
   // Review: its own --set, else its brief's, else the project's (not started yet)
@@ -143,8 +145,10 @@ export function taskApplies(project: AppliesRow[], f: TaskSettingFacts, t: Pick<
     else push('final_check', set.final_check ? { value: onOff(set.final_check === 'on'), from: 'task' }
       : brief && brief.finalCheck !== undefined ? { value: onOff(brief.finalCheck), from: brief.finalCheck ? fromBy(brief.finalCheckBy) : 'unknown', kept: true } : null)
     const own = f.reviewer && (f.reviewer.agent || f.reviewer.model || f.reviewer.effort)
-    push('reviewer', own ? { value: pickWords(f.reviewer!), from: 'task' }
-      : f.reviewerUsed ? { value: cliName(f.reviewerUsed), from: 'unknown', kept: true, note: 'The CLI its brief named' } : null)
+    // its brief names only the reviewer's CLI: beside the project's, only when that is another CLI
+    const sameCli = !!f.reviewerUsed && (at('reviewer')?.value ?? '').startsWith(cliName(f.reviewerUsed))
+    push('reviewer', own ? { value: pickWords(f.reviewer!), from: 'task', note: undefined }
+      : f.reviewerUsed ? { value: cliName(f.reviewerUsed), from: 'unknown', kept: true, note: 'Its brief names the CLI only', ...(sameCli ? { usual: undefined } : {}) } : null)
   }
   // Merge: its own, else the project's, read when it says ready; what holds it now beside it
   const hold = mergeHold(f, t)
@@ -165,10 +169,12 @@ export function taskApplies(project: AppliesRow[], f: TaskSettingFacts, t: Pick<
   const nowWords = f.launched ? pickWords(f.launched) : undefined
   const moved = !!(nowWords && nextWords && nowWords !== nextWords)
   push('agent', {
-    ...(nowWords ? { value: nowWords } : nextWords ? { value: nextWords } : {}),
+    ...(nowWords ? { value: nowWords, kept: true } : nextWords ? { value: nextWords } : {}),
     // started on settings that changed since: which level gave it then isn't kept
     ...(f.ownAgent ? { from: 'task' as const } : moved ? { from: 'unknown' as const } : {}),
-    ...(moved ? { pending: `Next start: ${nextWords}` } : {}),
+    ...(moved ? { pending: `Next start: ${nextWords}`, usual: undefined } : {}),
+    // which level gave each part is the project's pick's, not the running agent's
+    ...(nowWords ? { note: undefined } : {}),
   })
   // Checkout and base: fixed when it was added
   if (f.mode) {

@@ -58,6 +58,30 @@ Settings › Tasks has "Applies to" at the top: Everything, or a repo picked fro
 folders that have tasks or a space, by machine). On a repo, each row says "Same as Everything", or "Set here" with
 Reset.
 
+### What applies here
+
+A repo's Tasks page, and a task's menu on its page, open **What applies here** (dmalis/shepherdr#602): a read-only
+list of the values that shape its tasks (review, rounds, Must fix, Final check, reviewer, Merge, Proof, Who decides,
+Ask me after, the task agent, checkout and base branch). Each row says:
+
+- **Where it comes from:** Everywhere, This project, This task, Default (Herdr's own, nothing set), This machine (an
+  older machine setting herdr-task still reads) or Unknown (the task's record doesn't say). A value set by hand keeps
+  its source even when it equals the default; an empty value (null) follows the level above; Off and 0 are values.
+- **When it reaches a task:** when it is added (checkout, base branch), from its brief when it starts (review, rounds,
+  Final check, reviewer, Who decides), at each review round (Must fix), when it says ready (Merge), from its brief and
+  again at ready (Proof), when a wait opens (Ask me after), or at its agent's next start (the task agent).
+- **On a task:** a value kept from its brief or from when it was added shows as kept, with "This project now: …" when
+  the project gives new tasks something else, so a task's own seven rounds sit beside the project's two. A changed
+  agent shows "Next start: …". Merge shows its chosen value with what holds it now: waiting for proof, a risky change,
+  GitHub's checks, a failed merge, or why a Ready task waits for you. Ask me after shows when the open wait becomes
+  yours.
+
+Its "Built in" part lists what Shepherdr does with no setting: a wait is yours after 5 minutes unless Ask me after says
+otherwise; a GitHub check is slow at twice its usual time or 10 minutes past it, whichever is later, or after 30
+minutes with no usual time; review with no count is 3 rounds and Must fix is major and up; a merge that would happen
+on its own waits for missing proof and for a risky change. Values are changed where they live (the rows above, a
+task's own Edit); the list only reads them.
+
 ## A space's own settings
 
 A space's menu › Settings opens the window for that space: Agents (its own Assistant, "Chats"), Tasks and Secrets.

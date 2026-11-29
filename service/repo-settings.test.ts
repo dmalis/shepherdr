@@ -117,7 +117,7 @@ test("#602: another machine's repo by its own key, its older machine layer, and 
     expect([shop.merge.value, shop.merge.from]).toEqual(["Right away", "legacy"]);
     // the repo's effort over Everywhere's agent and model, as herdr-task merges a pick (the editor's whole-pick overlay
     // shows Everywhere's here)
-    expect([api.agent.value, api.agent.from, api.agent.note]).toEqual(["Claude Code · opus · high", "project", "agent and model from Everywhere"]);
+    expect([api.agent.value, api.agent.from, api.agent.note]).toEqual(["Claude Code · opus · high", "project", "Agent and model from Everywhere"]);
     expect([api.must_fix.value, api.must_fix.from]).toEqual(["Everything", "everywhere"]);
   });
 });

@@ -1,0 +1,31 @@
+/* What applies here (dmalis/shepherdr#602, applies-sheet.tsx): a read-only sheet. Each group is an inset list (an edge,
+   not a fill: cards in docs/design.md); each row its name and value on one line, then where the value comes from (a
+   quiet pill, as VS Code labels a setting's scope) and when it reaches a task; what holds a task now sits under its value
+   in amber with a clock, as GitHub lists an open merge requirement under the merge button. */
+.ap{display:grid;gap:4px;min-width:0}
+.ap .hd{height:var(--btn);padding:0}
+.ap-sub{color:var(--fg);font-size:var(--ui);line-height:var(--uil);font-weight:600;overflow-wrap:anywhere}
+.ap-in{color:var(--muted);font-weight:400}
+.ap-lead,.ap-none{color:var(--muted);font-size:var(--sec);line-height:var(--secl)}
+.ap-none{padding:12px 0}
+.ap-grp{display:grid;gap:4px;margin-top:12px}
+.ap-grp h3{margin:0;padding:0 4px;color:var(--muted);font-size:var(--sec);line-height:var(--secl);font-weight:500}
+.ap-grp dl{display:grid;border-radius:12px;box-shadow:inset 0 0 0 1px var(--line2)}
+.ap-row{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:12px;row-gap:2px;padding:10px 16px}
+.ap-row+.ap-row{background-image:linear-gradient(var(--line),var(--line));background-size:calc(100% - 16px) 1px;background-position:right top;background-repeat:no-repeat}
+.ap-row>dd{margin:0}
+.ap-row>dt{min-width:0;font-size:var(--ui);line-height:var(--uil);font-weight:500}
+.ap-v{min-width:0;max-width:24ch;color:var(--fg);font-size:var(--ui);line-height:var(--uil);text-align:end;overflow-wrap:anywhere}
+.ap-m,.ap-x,.ap-hold{grid-column:1/-1;min-width:0;font-size:var(--sec);line-height:var(--secl)}
+.ap-m{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;color:var(--muted)}
+.ap-from{padding:0 8px;border-radius:999px;background-color:var(--control);color:var(--sub);font-weight:500}
+/* a task's own value is the one to notice: its pill in the ink, as a modified setting in VS Code */
+.ap-from[data-from="task"]{background-color:var(--fg);color:var(--canvas)}
+.ap-from:is([data-from="default"],[data-from="unknown"]){padding:0 7px;background-color:transparent;box-shadow:inset 0 0 0 1px var(--line2);color:var(--muted)}
+.ap-x{color:var(--muted);overflow-wrap:anywhere}
+.ap-pend{color:var(--sub)}
+.ap-hold{display:flex;align-items:flex-start;gap:4px;color:var(--amber);font-weight:500}
+.ap-hold>.i{flex:none;width:var(--ic-xs);height:var(--ic-xs);margin-top:3px}
+.ap-wide{color:var(--sub)}
+/* a phone: a value under its name, so neither is squeezed */
+@media(max-width:480px){.ap-row{grid-template-columns:minmax(0,1fr)}.ap-v{text-align:start;color:var(--sub)}}
