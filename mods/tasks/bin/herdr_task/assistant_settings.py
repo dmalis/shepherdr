@@ -16,6 +16,7 @@ from .base import hc_json, now, run, STORE
 from .settings import DEFAULTS, LOCAL_MACHINE, MUST_WORDS, REPO_SECTIONS, SETTINGS, agent_key, bare, read_settings, repo_own
 from .launch import coordinators, is_coordinator
 from . import asking, asks, reactions, urgent
+from .reply_note import SETTINGS_ON
 
 # What an Assistant was last told, on its terminal: "review:1a2b3c,merge:…", a short hash of each line.
 LABEL = "herdr.settings"
@@ -178,7 +179,7 @@ def rows(space, d=None, folder=None):
              "with why and its agent doesn't start)") if setup else "none", "on" if setup else "off", [("tasks", "setup")]),
             ("reactions", "Reactions", "on (react to some of the person's messages with one emoji)" if reacting
              else "off (never react to the person's messages)", "on" if reacting else "off", [("agents", "reactions")]),
-            ("suggestions", "Suggested replies", "on (end each reply with one to three replies the person would likely send next, or one per option, up to five, when it asks a question with options; each at most 30 characters, makes sense alone and names what it is about; shown as bubbles to tap, a tapped one sent as a reply to that message)"
+            ("suggestions", "Suggested replies", SETTINGS_ON  # dmalis/shepherdr#499: the brief's line, reply_note.WHEN
              if suggesting else "off (no suggested replies)", "on" if suggesting else "off", [("agents", "suggestions")]),
             ("feedback", "Feedback offers", f"on (offer once to file a Shepherdr problem as an issue on {repo}, only on the person's yes. {FEEDBACK_SHAPE}. {FEEDBACK_POST})"
              if offering else "off (never offer feedback for Shepherdr; file nothing)", "on" if offering else "off",

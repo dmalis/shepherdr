@@ -3,6 +3,7 @@
 import os
 import re
 
+from .reply_note import WHEN
 from .settings import OLD_INSTRUCTIONS, TEMPLATES
 
 
@@ -224,7 +225,26 @@ SOCKETS_OLD = "to check each is fixed: code a round passed isn't reviewed again.
 SOCKETS_RULE = (SOCKETS_OLD + " Its sandbox refuses unix sockets, so before you start it, run the change's checks that "
                 "need one yourself (a throwaway herdr-core session or a test that starts one, a throwaway service, a "
                 "browser check, `herdr-browser`) and put what each showed in its prompt.")
-WORKER_MD = WORKER_MD_BEFORE_SOCKETS.replace(SOCKETS_OLD, SOCKETS_RULE)
+WORKER_MD_BEFORE_WHEN = WORKER_MD_BEFORE_SOCKETS.replace(SOCKETS_OLD, SOCKETS_RULE)
+# dmalis/shepherdr#499: suggested replies only when they save the person a step (reply_note.WHEN, the one rule the
+# Settings line and the session note say too), never "each reply" and "always at least one". The same words in
+# templates/worker.md and assistant.md; any worker template still saying the old ones gets them (instructions()).
+WHEN_PAIRS = (
+    ("end each reply with lines of their own", "end a reply with lines of their own"),
+    ("best first, in their own words. When your message", "best first, in their own words. Write them " + WHEN + ". When your message"),
+    ("Always at least one, except when you ask a multiple-choice question that already has its own cards, or the reply is a no-reply.",
+     "None in a no-reply, or when you ask a multiple-choice question that already has its own cards."),
+)
+
+
+def when_rule(body):
+    """body with the suggested replies' old "every reply" words changed to WHEN's (the person's other edits kept)."""
+    for old, new in WHEN_PAIRS:
+        body = body.replace(old, new)
+    return body
+
+
+WORKER_MD = when_rule(WORKER_MD_BEFORE_WHEN)
 
 REVIEWER_MD_BEFORE_SUBAGENT = """You review one Herdr task's work before it can merge. Read only: never edit files, commit or push.
 - Read the task, then the diff of its branch against its base, and run the project's checks.
@@ -312,7 +332,7 @@ OLD_WORKER_READY = """You work on one Herdr task. Stay within the task's scope a
 - When the work is finished, run the `herdr-task ready` command given at the end of your brief, with a short summary. That puts the task in Ready for the person, who accepts it. Never mark a task done yourself.
 """
 OLD_WORKER_MD = OLD_WORKER_READY.split("- When the work is finished")[0]
-OLD_WORKERS = (WORKER_MD_BEFORE_SOCKETS, WORKER_MD_BEFORE_WAITFOR, WORKER_MD_BEFORE_STARTUP, WORKER_MD_BEFORE_TRUST,WORKER_MD_BEFORE_LIMIT_ROUNDS, WORKER_MD_BEFORE_TURN0, WORKER_MD_BEFORE_NOROUND, WORKER_MD_BEFORE_LIMIT, WORKER_MD_BEFORE_OPTIONS, WORKER_MD_BEFORE_REPLIES, WORKER_MD_BEFORE_DELTA, WORKER_MD_BEFORE_TESTS, WORKER_MD_BEFORE_ROW, WORKER_MD_BEFORE_CLOCK, WORKER_MD_BEFORE_LIVE, WORKER_MD_BEFORE_WAIT, WORKER_MD_BEFORE_ASK, WORKER_MD_BEFORE_OFTEN, WORKER_MD_BEFORE_SUGGEST, WORKER_MD_BEFORE_COMMAND, WORKER_MD_BEFORE_FEEDBACK, WORKER_MD_BEFORE_SUBAGENTS, WORKER_MD_BEFORE_LEFT, WORKER_MD_BEFORE_DETAILS, WORKER_MD_BEFORE_CUT, WORKER_MD_BEFORE_ESTIMATE, WORKER_MD_BEFORE_SUMMARY, WORKER_MD_BEFORE_GATE, WORKER_MD_BEFORE_TEMPLATES, WORKER_MD_BEFORE_NEWS, OLD_WORKER_READY, OLD_WORKER_MD, OLD_WORKER_MD.replace(OLD_WORKER_MD.split("\n")[0], OLD_WORKER_FIRST), OLD_WORKER_REVIEW)
+OLD_WORKERS = (WORKER_MD_BEFORE_WHEN, WORKER_MD_BEFORE_SOCKETS, WORKER_MD_BEFORE_WAITFOR, WORKER_MD_BEFORE_STARTUP, WORKER_MD_BEFORE_TRUST,WORKER_MD_BEFORE_LIMIT_ROUNDS, WORKER_MD_BEFORE_TURN0, WORKER_MD_BEFORE_NOROUND, WORKER_MD_BEFORE_LIMIT, WORKER_MD_BEFORE_OPTIONS, WORKER_MD_BEFORE_REPLIES, WORKER_MD_BEFORE_DELTA, WORKER_MD_BEFORE_TESTS, WORKER_MD_BEFORE_ROW, WORKER_MD_BEFORE_CLOCK, WORKER_MD_BEFORE_LIVE, WORKER_MD_BEFORE_WAIT, WORKER_MD_BEFORE_ASK, WORKER_MD_BEFORE_OFTEN, WORKER_MD_BEFORE_SUGGEST, WORKER_MD_BEFORE_COMMAND, WORKER_MD_BEFORE_FEEDBACK, WORKER_MD_BEFORE_SUBAGENTS, WORKER_MD_BEFORE_LEFT, WORKER_MD_BEFORE_DETAILS, WORKER_MD_BEFORE_CUT, WORKER_MD_BEFORE_ESTIMATE, WORKER_MD_BEFORE_SUMMARY, WORKER_MD_BEFORE_GATE, WORKER_MD_BEFORE_TEMPLATES, WORKER_MD_BEFORE_NEWS, OLD_WORKER_READY, OLD_WORKER_MD, OLD_WORKER_MD.replace(OLD_WORKER_MD.split("\n")[0], OLD_WORKER_FIRST), OLD_WORKER_REVIEW)
 
 
 TEMPLATE_HEADS = {
@@ -357,6 +377,8 @@ def instructions(role):
     # that grew past the built-in (main's reviewer.md has its Questions line) or one the person edited, the rest kept.
     if role == "worker" and SOCKETS_RULE not in body:
         body = body.replace(SOCKETS_OLD, SOCKETS_RULE)
+    if role == "worker":
+        body = when_rule(body)
     if role == "reviewer" and REVIEWER_SOCKETS_RULE not in body:
         body = body.replace(REVIEWER_SOCKETS_OLD, REVIEWER_SOCKETS_RULE).replace(REVIEWER_SERVER_OLD, REVIEWER_SERVER_RULE)
     new = head + body.strip() + "\n"

@@ -10,13 +10,27 @@ HANDIN = ("A hand-in asks nothing: your ready summary and the message you end wi
           "something, ask with your CLI's question tool before ready and wait: the task shows under Needs you until "
           "they answer.")
 
-# dmalis/shepherdr#440: the same rule as the brief's (templates/worker.md): every reply, but never a hand-in. It once said
-# "only when your message asks the person something", the brief "always at least one", and agents had to guess.
-FORM = ("Suggested replies (on in Settings), as your brief says: end each reply with one to three `<hc suggest=\"…\"/>` "
-        "lines, the messages the person would most likely send next (one per option, up to five, when it asks a question "
-        "with options), each on a line of its own, last in the reply, at most 30 characters each. None in a hand-in (as "
-        "above), in a no-reply, or when a question already has its own cards. Never a \"Suggested replies:\" heading or a "
-        "list: that shows as plain text.")
+# dmalis/shepherdr#499: when a reply gets suggested replies at all, the one rule every place says (the templates and the
+# built-in worker words, templates.WHEN_PAIRS; the session note, FORM; the Settings line, SETTINGS_ON, in the brief and
+# the Assistant's note). "End each reply" once put "Sounds good" bubbles under every status update, which taught the
+# person to ignore them all. Gmail's and Slack's smart replies show only on a message that invites an answer.
+WHEN = ("only when they save the person a step: your message asks something or offers options, or there is a clear next "
+        "action they would likely take; never on a reply that only reports, and never a bare acknowledgement "
+        "(\"Sounds good\", \"Ok\", \"Thanks\")")
+
+# The Settings line's words when Suggested replies is on: the brief's (settings.task_settings) and the Assistant's
+# (assistant_settings.rows) are the same line.
+SETTINGS_ON = ("on (end a reply with one to three replies the person would likely send next, " + WHEN + "; one per "
+               "option, up to five, when it asks a question with options; each at most 30 characters, makes sense alone "
+               "and names what it is about; shown as bubbles to tap, a tapped one sent as a reply to that message)")
+
+# dmalis/shepherdr#440: the same rule as the brief's (templates/worker.md), never a hand-in. It once said "only when your
+# message asks the person something", the brief "always at least one", and agents had to guess; #499 gave both WHEN.
+FORM = ("Suggested replies (on in Settings), as your brief says: write them " + WHEN + ". Then end the reply with one to "
+        "three `<hc suggest=\"…\"/>` lines, the messages the person would most likely send next (one per option, up to "
+        "five, when it asks a question with options), each on a line of its own, last in the reply, at most 30 characters "
+        "each. None in a hand-in (as above), in a no-reply, or when a question already has its own cards. Never a "
+        "\"Suggested replies:\" heading or a list: that shows as plain text.")
 
 # a task's own agent: its terminal carries the task's label (launch.py)
 TASK_LABEL = "herdr.task"

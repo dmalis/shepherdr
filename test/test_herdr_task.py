@@ -6523,7 +6523,8 @@ class AssistantSettings(unittest.TestCase):
         self.assertEqual(len(note.split("\n")), 18)  # head, 15 lines (Suggested replies, Urgent tasks: dmalis/shepherdr#119, Asking the person, Answering a task's wait, Repo settings), briefs that work as written (dmalis/shepherdr#442), the Reactions guide
         self.assertIn("- Repo settings: none (every repo has the task lines above)", note)
         self.assertIn("the task lines below are Everywhere's", note)
-        self.assertIn("- Suggested replies: on (end each reply with one to three replies", note)
+        from herdr_task.reply_note import SETTINGS_ON  # dmalis/shepherdr#499: the brief's line, one rule
+        self.assertIn("- Suggested replies: " + SETTINGS_ON + "\n", note)
 
     def test_the_block_for_a_space_with_its_own(self):
         """SHEP-335: the task lines are the repo's the space sits on (repos[<folder>]), its own lines (Reactions) the
@@ -7557,7 +7558,8 @@ class TaskFlow(unittest.TestCase):
         """SHEP-186: a worker's brief says whether its replies end with a suggested next message: on by default,
         and off when Settings › Agents turns it off (the agent then writes no suggest line)."""
         settings = self.settings({})
-        self.assertIn("- Suggested replies: on (your reply ends with one to three replies the person would likely send next",
+        from herdr_task.reply_note import SETTINGS_ON  # dmalis/shepherdr#499: the Assistant's line, one rule
+        self.assertIn("- Suggested replies: " + SETTINGS_ON,
                       settings.settings_block(self.store, self.task))
         settings = self.settings({"everywhere": {"agents": {"suggestions": False}}})
         self.assertIn("- Suggested replies: off (no suggested replies) (your setting everywhere)",

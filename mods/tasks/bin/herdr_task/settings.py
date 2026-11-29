@@ -13,6 +13,7 @@ import time
 from .base import Fail, git, HOME, WHERE
 from . import flags as FLAGS
 from . import review_sandbox
+from .reply_note import SETTINGS_ON
 
 
 # What each agent key starts by default. Unknown keys run as themselves; --argv overrides.
@@ -953,9 +954,10 @@ def task_settings(s, t, space=None, argv=None, live=False):
         (by_layer(s, space, "tasks", f"{agent}_flags", extra, []) if extra else None)
     add("Agent", text, {"agent": agent, "model": model, "effort": effort, "flags": extra,
                        **({"speed": speed} if speed else {}), **({"compact": argv_compact(argv)} if compact else {})}, a_by)
-    # Suggested replies (SHEP-186): the reply ends with one to three replies the person would likely send next (templates/worker.md)
+    # Suggested replies (SHEP-186): replies the person would likely send next, only when they save a step (dmalis/shepherdr#499:
+    # one rule, reply_note.WHEN, the same line as the Assistant's)
     sug = (cfg.get("agents") or {}).get("suggestions") is not False
-    add("Suggested replies", "on (your reply ends with one to three replies the person would likely send next, or one per option, up to five, when it asks a question with options; each at most 30 characters, makes sense alone and names what it is about; shown as bubbles to tap, a tapped one sent as a reply to that message)" if sug
+    add("Suggested replies", SETTINGS_ON if sug
         else "off (no suggested replies)", sug, by_layer(s, space, "agents", "suggestions", sug, True))
     return lines
 
