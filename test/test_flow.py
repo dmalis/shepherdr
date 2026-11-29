@@ -43,6 +43,7 @@ FLOW = os.path.join(ROOT, "test", "flow")
 REAL_CORE = os.environ.get("FLOW_REAL_CORE") == "1"
 sys.path.insert(0, FLOW)
 import clock  # noqa: E402  (a run's own clock: test/flow/clock.py)
+import whole  # noqa: E402  (its files read and written whole: test/flow/whole.py)
 
 sys.path.remove(FLOW)
 # a slow runner on purpose (Flow.run, Flow.settled): seconds each step, and each step's read, starts late
@@ -254,11 +255,10 @@ class Flow(harness.Throwaway):
             self.assistant = json.loads(r.stdout)["address"]
             self.seen.add(self.assistant)
             return
-        with open(os.path.join(self.hcdir, "state.json"), "w") as f:
-            json.dump({"next": 1, "terminals": {"a1": {
+        whole.write(os.path.join(self.hcdir, "state.json"), {"next": 1, "terminals": {"a1": {
                 "address": "a1", "name": "assistant", "state": "live", "status": {"state": "idle"}, "turn": 1, "status_ms": 0,
                 "created_ms": 0, "cols": 80, "rows": 24, "cwd": self.repo, "argv": ["claude"], "parent": None,
-                "labels": {"herdr.role": "coordinator", "herdr.coordinator.space": "sp1"}}}}, f)
+                "labels": {"herdr.role": "coordinator", "herdr.coordinator.space": "sp1"}}}})
 
     def set_world(self, git):
         """A1's repos (WORLDS). fork (#352): origin is the person's fork, and a remote named upstream its parent, which gh
@@ -295,8 +295,7 @@ class Flow(harness.Throwaway):
 
     def set_checks(self, rows, required):
         """What GitHub shows for the pull request's checks from now on (test/flow/gh's checks.json)."""
-        with open(os.path.join(self.hcdir, "checks.json"), "w") as f:
-            json.dump({"rows": rows, "required": required}, f)
+        whole.write(os.path.join(self.hcdir, "checks.json"), {"rows": rows, "required": required})
 
     def env(self, **more):
         world = {"fork": {"FLOW_GH_PARENT": "up/shop"}, "archived": {"FLOW_GH_ARCHIVED": "1"}}.get(getattr(self, "world", None), {})
@@ -800,8 +799,7 @@ class Flow(harness.Throwaway):
         import datetime
         import uuid
         row = self.task()["review_launches"][-1]
-        with open(os.path.join(self.hcdir, "state.json")) as f:
-            term = json.load(f)["terminals"][row["address"]]
+        term = whole.read(os.path.join(self.hcdir, "state.json"))["terminals"][row["address"]]
         prompt = term["argv"][-1]
         now = datetime.datetime.fromtimestamp(self.now() / 1000, datetime.timezone.utc)
         stamp = now.isoformat().replace("+00:00", "Z")
@@ -2678,6 +2676,73 @@ class TheClock(unittest.TestCase):
         self.assertGreater(int(p.stdout.strip() or 0), 1_700_000_000_000, p.stderr)
         p = subprocess.run(["bun", "--preload", os.path.join(FLOW, "clock.ts"), js], env=env, capture_output=True, text=True)
         self.assertGreater(int(p.stdout.strip() or 0), 1_700_000_000_000, p.stderr)
+
+
+class TheRunFiles(unittest.TestCase):
+    """#585: a run's JSON files are read only once whole (test/flow/whole.py). Another task's run once failed its setup
+    on a state file read while it was written; the fakes took half a file for none (no terminals, one passing check)."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="flow-files-")
+        self.addCleanup(shutil.rmtree, self.dir, True)
+
+    def half_then_whole(self, name, data):
+        """The file half written now, and whole 0.2 s later, as a writer in place leaves it meanwhile."""
+        path = os.path.join(self.dir, name)
+        text = json.dumps(data)
+        with open(path, "w") as f:
+            f.write(text[:len(text) // 2])
+        later = threading.Timer(0.2, whole.write, (path, data))
+        later.start()
+        self.addCleanup(later.join)
+        return path
+
+    def fake(self, name, env):
+        """test/flow's stand-in by that name, loaded as a module with its run folder in env."""
+        import importlib.machinery
+        import importlib.util
+        with unittest.mock.patch.dict(os.environ, env), unittest.mock.patch.object(sys, "path", [FLOW, *sys.path]):
+            loader = importlib.machinery.SourceFileLoader(f"flow_{name}", os.path.join(FLOW, name))
+            spec = importlib.util.spec_from_loader(loader.name, loader)
+            module = importlib.util.module_from_spec(spec)
+            loader.exec_module(module)
+        return module
+
+    def test_a_half_written_file_is_read_once_whole(self):
+        path = self.half_then_whole("state.json", {"terminals": {"a1": {"address": "a1"}}})
+        self.assertEqual(whole.read(path), {"terminals": {"a1": {"address": "a1"}}})
+
+    def test_the_fakes_never_take_half_a_file_for_none(self):
+        red = {"rows": [{"__typename": "CheckRun", "name": "lint", "status": "COMPLETED", "conclusion": "FAILURE"}], "required": ["lint"]}
+        self.half_then_whole("checks.json", red)
+        gh = self.fake("gh", {"FLOW_GH_DIR": self.dir})
+        self.assertEqual(gh.checks(), (red["rows"], ["lint"]), "the red check, not the one passing check of no file")
+        self.half_then_whole("state.json", {"next": 2, "terminals": {"a1": {"address": "a1"}}})
+        hc = self.fake("hc", {"FLOW_HC_DIR": self.dir})
+        self.assertEqual(list(hc.read_state()["terminals"]), ["a1"], "the Assistant's terminal, not none")
+
+    def test_a_write_is_whole_at_once(self):
+        path = os.path.join(self.dir, "gh.json")
+        a, b = {"prs": [{"n": i} for i in range(2000)]}, {"prs": [{"m": i} for i in range(3000)]}
+        whole.write(path, a)
+        writer = threading.Thread(target=lambda: [whole.write(path, (a, b)[i % 2]) for i in range(200)])
+        writer.start()
+        seen = []
+        while writer.is_alive():
+            with open(path) as f:
+                seen.append(json.load(f))  # a plain read: never half a file
+        writer.join()
+        self.assertTrue(seen and all(x in (a, b) for x in seen))
+
+    def test_no_file_or_a_broken_one(self):
+        path = os.path.join(self.dir, "docs.json")
+        self.assertEqual(whole.read(path, {}), {}, "no file: the default")
+        with self.assertRaises(FileNotFoundError):
+            whole.read(path)
+        with open(path, "w") as f:
+            f.write("{")
+        with unittest.mock.patch.object(whole, "WAIT_S", 0.1), self.assertRaises(ValueError):
+            whole.read(path, {})  # broken for good: a failure, never the default
 
 
 class AfterTheMerge(unittest.TestCase):

@@ -14,6 +14,8 @@ state.json changes), machine.list (no other machine), machine.exec (here, as a p
 (kept in docs.json), server.status, terminal.get, terminal.list and terminal.read (a "screen"). Anything else is an error, so a new call shows."""
 import base64, fcntl, json, os, select, struct, subprocess, sys, time
 
+import whole  # its files read and written whole (test/flow/whole.py, beside it)
+
 D = os.environ.get("FLOW_HC_DIR") or os.path.dirname(os.path.abspath(__file__))
 STATE, CALLS, SENDS, DOCS = (os.path.join(D, n) for n in ("state.json", "calls.jsonl", "sends.jsonl", "docs.json"))
 # what service/hc/client.ts requires of a core (REQUIRED), plus the version it accepts
@@ -33,20 +35,13 @@ class Locked:
 
     def __exit__(self, *exc):
         if json.dumps(self.data, sort_keys=True) != self.was:
-            tmp = STATE + ".tmp"
-            with open(tmp, "w") as f:
-                json.dump(self.data, f, indent=1, sort_keys=True)
-            os.replace(tmp, STATE)
+            whole.write(STATE, self.data, indent=1, sort_keys=True)
         fcntl.flock(self.f, fcntl.LOCK_UN)
         self.f.close()
 
 
 def read_state():
-    try:
-        with open(STATE) as f:
-            d = json.load(f)
-    except (OSError, ValueError):
-        d = {}
+    d = whole.read(STATE, {})
     d.setdefault("next", 1)
     d.setdefault("terminals", {})
     return d
@@ -293,11 +288,7 @@ def answer(method, p):
     if method in ("doc.get", "doc.set"):
         if p.get("on"):
             raise CoreError("not_found", "no such machine")
-        try:
-            with open(DOCS) as f:
-                docs = json.load(f)
-        except (OSError, ValueError):
-            docs = {}
+        docs = whole.read(DOCS, {})
         name = p.get("name", "")
         if method == "doc.get":
             if name not in docs:
@@ -307,8 +298,7 @@ def answer(method, p):
         if p.get("version", 0) != have["version"]:
             raise CoreError("conflict", "the document changed")
         docs[name] = {"value": p.get("value"), "version": have["version"] + 1}
-        with open(DOCS, "w") as f:
-            json.dump(docs, f)
+        whole.write(DOCS, docs)
         return {"version": docs[name]["version"]}
     raise CoreError("unsupported", f"the flow check's fake core has no {method}")
 

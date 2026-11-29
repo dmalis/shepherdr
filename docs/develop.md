@@ -176,7 +176,9 @@ same however slow the runner. Time a case lets pass is explicit: `Flow.wait(<s>)
 the task's own times moved back (`later()`, `age()`). The test's own times (a status line's age, a log row) come from
 `Flow.now()`, never `time.time()`. To see a slow runner on purpose, `FLOW_SLOW=25` starts every step and every read
 25 s late; the result must not change. A real core keeps the real clock. A service read that never comes back fails
-its run at that step, instead of an older snapshot standing in for it. When the setup of the cases fails (unittest then counts only the other classes' tests), the error
+its run at that step, instead of an older snapshot standing in for it. The run's JSON files (the fake core's
+`state.json`, the fake GitHub's `gh.json` and `checks.json`) go through `test/flow/whole.py`: written whole at once,
+read again until whole, never half a file taken for none. When the setup of the cases fails (unittest then counts only the other classes' tests), the error
 lists every run that failed, the step it was on and its service's log.
 
 A case that needs other checks than one passing `check`: write `checks.json` in the run's fake-gh folder (`Flow.set_checks`:

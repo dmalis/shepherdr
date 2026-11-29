@@ -6,23 +6,19 @@ requires}); a merge moves the scratch remote's base branch (FLOW_GH_REMOTE, a ba
 Every call is logged in gh-calls.jsonl. A call it doesn't know fails, so a new one shows in the log."""
 import fcntl, json, os, re, subprocess, sys
 
+import whole  # its files read and written whole (test/flow/whole.py, beside it)
+
 D = os.environ["FLOW_GH_DIR"]
 STATE, CALLS = os.path.join(D, "gh.json"), os.path.join(D, "gh-calls.jsonl")
 REPO = "flow/shop"
 
 
 def load():
-    try:
-        with open(STATE) as f:
-            return json.load(f)
-    except (OSError, ValueError):
-        return {"prs": []}
+    return whole.read(STATE, {"prs": []})
 
 
 def save(d):
-    with open(STATE + ".tmp", "w") as f:
-        json.dump(d, f, indent=1, sort_keys=True)
-    os.replace(STATE + ".tmp", STATE)
+    whole.write(STATE, d, indent=1, sort_keys=True)
 
 
 def opt(a, name, default=None):
@@ -34,12 +30,8 @@ PASSING = [{"__typename": "CheckRun", "name": "check", "status": "COMPLETED", "c
 
 def checks():
     """(rows, required names or None): checks.json's, else the one passing check and no answer on what is required."""
-    try:
-        with open(os.path.join(D, "checks.json")) as f:
-            c = json.load(f)
-        return c["rows"], c.get("required")
-    except (OSError, ValueError, KeyError):
-        return PASSING, None
+    c = whole.read(os.path.join(D, "checks.json"), None)
+    return (c["rows"], c.get("required")) if c else (PASSING, None)
 
 
 def base_oid(branch):
