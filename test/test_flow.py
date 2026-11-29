@@ -1167,12 +1167,8 @@ CASES.update({
     "old-delete": (REVIEWED + ("rm",), None),
     "delete": (REVIEWED + ("rm",), None),
 })
-ISSUE_LINK = ("issue-auto", "issue-tick", "issue-accept", "issue-required", "old-delete", "delete")
-ISSUE_LINK = ("issue-auto", "issue-tick", "issue-accept", "issue-required", "issue-edit-fails", "old-delete", "delete")
-ISSUE_LINK = ("issue-auto", "issue-tick", "issue-accept", "issue-required", "issue-edit-fails", "issue-limited", "issue-body-fails", "issue-queue", "old-delete", "delete")
 ISSUE_LINK = ("issue-auto", "issue-tick", "issue-accept", "issue-required", "issue-edit-fails", "issue-limited", "issue-body-fails", "issue-queue",
               "issue-queued-edit", "issue-unlink-refused", "old-delete", "delete")
-MERGE_GUARD = ("old-red-auto","red-auto", "old-red-tick", "red-tick", "old-red-accept", "red-accept", "running-auto", "old-edit", "edit")
 
 
 @unittest.skipIf(NEEDS, f"the flow check needs {', '.join(NEEDS)}")
