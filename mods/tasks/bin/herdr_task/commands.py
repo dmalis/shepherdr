@@ -22,7 +22,7 @@ from .agents import (
     status_word, STATUSES, SUMMARY_MAX, summary_length, WORKING_AGAIN,
 )
 from .sessions import refresh_sessions
-from .github import (Unpublished, Unsaid, archived as repo_archived, unpublished, unpublished_words, already_merged, checks_missing, collision, collision_reason, collision_words, github_unreachable, pr_for_branch, checks_since, drop_branch, expected_checks, finish, gh, github, landed, merged_here, needs_approval, note_checks, own_work, pr_adopt, pr_open,
+from .github import (Unpublished, Unsaid, again_words, unsaid_says, archived as repo_archived, unpublished, unpublished_words, already_merged, checks_missing, collision, collision_reason, collision_words, github_unreachable, pr_for_branch, checks_since, drop_branch, expected_checks, finish, gh, github, landed, merged_here, needs_approval, note_checks, own_work, pr_adopt, pr_open,
                      merge_checks, merge_method, mid_turn, none_coming_merges, pr_pending, pr_problem, pr_view, queue_refusal, remote_of, update_main, watch_main)
 from .github import CHECKS_RUNNING as PR_CHECKS_RUNNING, PR_TITLE_MAX
 from .launch import (
@@ -1597,6 +1597,12 @@ def finalize(s, t):
             raise
         except Fail as e:
             failed = str(e)
+            says = unsaid_says(t)
+            if says:
+                # dmalis/shepherdr#548: any step before its description's (a push, GitHub's limit) failing leaves a hand-in
+                # without review, or a must-fix moved to a follow-up, out of Ready (so out of Accept) until it says so
+                raise Unsaid(f"{failed.rstrip()}\nIt isn't Ready until its pull request says {says}: "
+                             f"{again_words(failed)}")
             if ghbudget.limited(failed) and (t.get("pr") or {}).get("number"):
                 # dmalis/shepherdr#201: pushed, its pull request already open, only GitHub's request limit kept Herdr from
                 # looking: Ready as usual, and the tick reads it and merges it once the limit resets

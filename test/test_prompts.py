@@ -549,6 +549,29 @@ class OneRepliesRule(unittest.TestCase):
                     self.assertNotIn("Always at least one", f.read())  # written back: hc templates shows the same
 
 
+class PlannedDescriptionToTheReviewer(unittest.TestCase):
+    """dmalis/shepherdr#548: the worker template says to give the reviewer the planned pull request description
+    (reviewed --pr-body), once, in the review rule; an older template, unedited or edited, gets it."""
+
+    def test_the_shipped_built_in_and_older_templates_say_it(self):
+        import tempfile
+        from herdr_task import templates
+        with open(os.path.join(H.ROOT, "templates", "worker.md")) as f:
+            shipped = templates.FRONT.sub("", f.read())
+        for words in (shipped, templates.WORKER_MD):
+            self.assertEqual(words.count(templates.PR_BODY_RULE), 1)
+            self.assertIn('herdr-task reviewed --pr-body "<it>"', words)
+        old = shipped.replace(templates.PR_BODY_RULE + " ", "")
+        self.assertNotIn("--pr-body \"<it>\"", old)
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(templates, "TEMPLATES", d):
+            for body, want in ((old, shipped), ("My own words.\n" + old, "My own words.\n" + shipped),
+                               (templates.WORKER_MD_BEFORE_WHEN, templates.WORKER_MD)):
+                with open(os.path.join(d, "worker.md"), "w") as f:
+                    f.write(templates.TEMPLATE_HEADS["worker"] + body)
+                self.assertEqual(templates.instructions("worker"), want.strip())
+                self.assertEqual(templates.instructions("worker"), want.strip(), "once, the second read too")
+
+
 class AssistantNote(unittest.TestCase):
     """#275, #442: the Assistant's session note says how a brief works as written (our words, from our own file: the
     templates stay upstream's), after its settings, before the Reactions words (upstream's tests read them last)."""
