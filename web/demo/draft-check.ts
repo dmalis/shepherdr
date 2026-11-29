@@ -2,7 +2,8 @@
 // real reloads:
 //   whole     a draft with words, an @ pick, a folded paste, a reply and a file comes back whole and sends the same
 //   midway    a file still going up when the page reloads goes up again from its kept bytes and is sent
-//   sending   a send of two files, one up and one still going up, cut off by a reload: both go with it after
+//   sending   a send of two files, one up and one still going up, cut off by a reload: nothing goes by itself (it
+//             says Not delivered, dmalis/shepherdr#598), and Send again sends both with it
 //   lost      two files whose kept bytes are gone are each named in the box after the reload, and not sent
 //   full      with the browser's storage full, Send leaves the words in the box until the send is delivered, and a
 //             reload before that brings them back
@@ -179,8 +180,16 @@ const shot = async (p: Page, name: string) => {
   hold = false
   for (const r of held.splice(0)) await r.continue().catch(() => undefined)
   await page.waitForTimeout(1500)
+  // never asked of Shepherdr before the reload: nothing goes by itself, it waits for Send again (dmalis/shepherdr#598)
+  say('sending: nothing is sent by itself after the reload', sends.length === 0, sends)
+  const line = page.locator('.sst[data-send="failed"]').first()
+  const words = (await line.innerText({ timeout: 5000 }).catch(() => '')).replace(/\s+/g, ' ').trim()
+  say('sending: it says Not delivered, with Send again', /^Not delivered/.test(words) && /Send again/.test(words), words)
+  await line.getByRole('button', { name: 'Send again' }).focus().catch(() => undefined)
+  await page.keyboard.press('Enter')
+  await page.waitForTimeout(2000)
   const s = sends.at(-1)
-  say('sending: both files go with the send after the reload', s?.text === 'both screenshots' && s.attachments.length === 2 && s.attachments.every(Boolean), s)
+  say('sending: Send again sends both files with it, once', sends.length === 1 && s?.text === 'both screenshots' && s.attachments.length === 2 && s.attachments.every(Boolean), s)
   await ctx.close()
 }
 

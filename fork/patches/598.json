@@ -12,6 +12,7 @@
     "web/plugins/chat/queued.ts",
     "web/demo/live-check.ts",
     "web/demo/send-check.ts",
+    "web/demo/draft-check.ts",
     "web/demo/serve.ts",
     "docs/agents-and-terms.md",
     "docs/develop.md"
@@ -23,7 +24,8 @@
     "web/src/live.test.tsx",
     "web/src/feel.test.ts",
     "web/plugins/chat/asking-box.test.tsx",
-    "web/plugins/chat/command.test.ts"
+    "web/plugins/chat/command.test.ts",
+    "web/plugins/voice/box.test.tsx"
   ],
   "umbrella": 595
 }
