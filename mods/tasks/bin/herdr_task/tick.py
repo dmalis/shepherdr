@@ -833,13 +833,29 @@ def memory_guard(report):
 YOU_GRACE_MS = 15000  # after the person's Stop, its agent may read working a moment longer
 
 
+def exited_early(s, t, mine):
+    """dmalis/shepherdr#560: "Agent exited before it started: <what it said>" when its agent exited before it began (a
+    startup error: no status, no turn, no session log), its terminal back at its shell; else None. Only reads."""
+    from .agents import EXITED, exit_line, fit, HELPER_ROLES
+    if str(t.get("stopped_why") or "").startswith(EXITED):
+        return t["stopped_why"]  # read once: what the person types in that shell afterwards isn't what it said
+    workers = [k for k in mine if k.get("state") in (None, "live") and (k.get("labels") or {}).get("herdr.role") not in HELPER_ROLES]
+    if not workers or any(k.get("turn") or status_word(k) for k in workers):
+        return None
+    k = workers[-1]
+    if agent_log(t, k["address"]):
+        return None  # it began a session: a crash later on, or a reboot's fresh shell
+    line = exit_line(run(["hc", "read", k["address"]]).stdout or "")
+    return fit(f"{EXITED}: {line}" if line else EXITED, 200)
+
+
 def stopped_now(s, t, mine):
     """(by, why) for a Working task whose agent can't go on by itself, or None: no agent of its own runs
     (crashed, its terminal gone or left a plain shell), it reports an error, or its log ends on a turn its
     provider cut off (out of allowance: its plan's limit)."""
     running = [k for k in mine if agent_running(k)]
     if not running:
-        return None if starting(t) else ("error", GONE)
+        return None if starting(t) else ("error", exited_early(s, t, mine) or GONE)
     workers = [k for k in running if (k.get("labels") or {}).get("herdr.role") != "reviewer"]
     if not workers or any(status_word(k) == "working" for k in workers):
         return None

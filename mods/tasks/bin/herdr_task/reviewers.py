@@ -86,7 +86,9 @@ def verdict(k, seen, at, text):
         seen["screen"], seen["since"] = words, at
         return None
     same = at - seen.get("since", at)
-    if same >= FROZEN_MS:
+    # dmalis/shepherdr#560: before its session, a screen that asks something (a prompt of the person's shell, Claude
+    # Code's imports question) is the person's to answer, shown on its task's card (agents.not_begun): never frozen
+    if same >= FROZEN_MS and not (reviewer_start.before_session(k) and reviewer_start.asks(text)):
         return "frozen", last_line(text)
     # #212: no status yet and no screen anyone knows: its worker hears early, and it's still ended at FROZEN_MS
     return ("screen", last_line(text)) if same >= reviewer_start.START_MS and reviewer_start.before_session(k) else None

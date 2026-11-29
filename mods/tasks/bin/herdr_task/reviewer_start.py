@@ -13,7 +13,7 @@ busy worker is withdrawn once its reviewer moved on (withdraw).
 Nothing here presses a key or answers a screen (AGENTS.md "Nothing that risks a ban").
 """
 
-from .agents import startup_reason, status_word
+from .agents import ASKS, screen_line, startup_reason, status_word
 
 # Still the same screen this long and no status ever reported: it hasn't begun its session (both CLIs report working
 # within seconds of reading their prompt).
@@ -41,6 +41,11 @@ def before_session(k):
     return not status_word(k)
 
 
+def asks(text):
+    """dmalis/shepherdr#560: its screen's last line asks something (a question, a yes/no choice, "Enter to confirm")."""
+    return bool(ASKS.search(screen_line(text)))
+
+
 def message(k, why, words, end_ms=5 * 60 * 1000):
     """What its worker hears: what it waits on, that it is the person's, that it was left running and what to do."""
     name = k.get("name") or k["address"]
@@ -59,8 +64,10 @@ def message(k, why, words, end_ms=5 * 60 * 1000):
             f"{START_MS // 1000} s before it read your prompt" + (f' (its last line: "{words}")' if words else "") + ". "
             "It may be waiting on a start screen (trust, hooks, imports or sign-in), which is the person's to answer: "
             f"read it (`hc read {name}`) and, if it asks something, tell the person \"Your reviewer is waiting on a "
-            f"startup screen; answer it in its terminal\", then wait again (`{wait}`). Never press keys in it yourself. I left it "
-            f"running for now; if its screen still hasn't changed {end_ms // 60000} minutes in, I'll end it as frozen. "
+            f"startup screen; answer it in its terminal\", then wait again (`{wait}`). Never press keys in it yourself. " +
+            ("Its screen asks something, so I left it running for the person: its task shows under Needs you with that "
+             "line. " if asks(words) else
+             f"I left it running for now; if its screen still hasn't changed {end_ms // 60000} minutes in, I'll end it as frozen. ") +
             f"If it shows no question, end it now (`hc kill {name}`) and start it once more; it is no review round.")
 
 

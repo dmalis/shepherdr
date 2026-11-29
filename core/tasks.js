@@ -168,8 +168,8 @@ export function place(list, task, { live = [], helpers = [], loaded = true, now 
   // kept on the task by its scheduler (task.waits), else the standard reason.
   else if (states.includes("blocked")) need("asks", task.waits ?? REASONS.question);
   // Startup prompts such as folder trust: the agent reports no status while they show; herdr-task's scheduler read
-  // it off the screen (task.trust_ask: that agent's address).
-  else if (task.trust_ask && live.some((a) => a.address === task.trust_ask && !a.status)) need("asks", task.waits ?? REASONS.trust);
+  // it off the screen (task.trust_ask: that agent's address). dmalis/shepherdr#560: its reviewer's too (a helper here).
+  else if (task.trust_ask && [...live, ...helpers].some((a) => a.address === task.trust_ask && !a.status)) need("asks", task.waits ?? REASONS.trust);
   // #995: its question or permission waits on the chat's card while its agent reads working (Codex, until its hook
   // returns): herdr-task's scheduler saw the card's request (task.held_ask: that agent's address).
   else if (task.held_ask && live.some((a) => a.address === task.held_ask)) need("asks", task.waits ?? REASONS.question);

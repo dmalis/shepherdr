@@ -8654,11 +8654,18 @@ class TaskFlow(unittest.TestCase):
         agents._startup_seen.clear()
         fish = {**live[0], "foreground": {"name": "fish", "argv": ["fish", "-ic", "claude; exec fish -i"]}}
         self.assertEqual(agents.task_status(self.task, [fish]), ("needs", "asks", why))
-        # its agent runs and drew its own screen: startup_reason's to place, never a guess here
+        # its CLI runs, on a screen nobody here knows (the review's case): the same, with that screen's question
         agents._startup_seen.clear()
-        shown[0] = "Allow external CLAUDE.md file imports?\n❯ 1. Yes\n  2. No\n"
+        shown[0] = "Allow external CLAUDE.md file imports?\n❯ 1. Yes\n  2. No\n\nEnter to confirm · Esc to exit\n"
         ran = {**live[0], "foreground": {"name": "claude", "argv": ["claude"]}}
-        self.assertEqual(agents.task_status(self.task, [ran])[0], "working")
+        self.assertEqual(agents.task_status(self.task, [ran]),
+                         ("needs", "asks", "Agent hasn't started: Allow external CLAUDE.md file imports?"))
+        # a command of the person's shell start in front asking for input
+        agents._startup_seen.clear()
+        shown[0] = "Enter passphrase for key '/k/id_ed25519': "
+        asking = {**live[0], "foreground": {"name": "ssh-add", "argv": ["ssh-add"]}}
+        self.assertEqual(agents.task_status(self.task, [asking]),
+                         ("needs", "asks", "Agent hasn't started: Enter passphrase for key '/k/id_ed25519':"))
         # a blank screen says so, its agent in front or not
         agents._startup_seen.clear()
         shown[0] = "\n\n"
@@ -8672,9 +8679,18 @@ class TaskFlow(unittest.TestCase):
         shown[0] = "[oh-my-zsh] Would you like to update? [Y/n] "
         setup = {**live[0], "foreground": {"name": "sh", "argv": ["sh", "-c", "…", "herdr-setup", "npm ci"]}}
         self.assertEqual(agents.task_status(self.task, [setup])[0], "working")
-        # a reviewer's is reviewers.py's (its worker hears); once its agent reports, it began
+        # a reviewer held so shows on its task's card too, from its own start, while its worker works (the review's
+        # case: its worker alone heard, and a busy worker may not read it); a helper never; once an agent reports, it began
         agents._startup_seen.clear()
-        self.assertEqual(agents.task_status(self.task, [{**live[0], "labels": {"herdr.role": "reviewer"}}])[0], "working")
+        worker = {**live[0], "address": "t0", "status": {"state": "working"}}
+        rv = {**live[0], "address": "t5", "labels": {"herdr.role": "reviewer"}}
+        self.assertEqual(agents.task_status(self.task, [worker, rv]),
+                         ("needs", "asks", "Its reviewer hasn't started: [oh-my-zsh] Would you like to update? [Y/n]"))
+        self.assertEqual(agents.startup_asked([worker, rv], self.task)[0], "t5")
+        agents._startup_seen.clear()
+        self.assertEqual(agents.task_status(self.task, [worker, {**rv, "created_ms": base.now() - 30_000}])[0], "working")
+        self.assertEqual(agents.task_status(self.task, [worker, {**rv, "created_ms": None}])[0], "working")
+        self.assertEqual(agents.task_status(self.task, [worker, {**rv, "labels": {"herdr.role": "helper"}}])[0], "working")
         self.assertEqual(agents.task_status(self.task, [{**live[0], "status": {"state": "working"}}])[0], "working")
 
     def test_low_priority_says_nothing_without_proc(self):
@@ -13349,6 +13365,46 @@ class Next32(unittest.TestCase):
         self.agent("idle", foreground={"name": "bash", "pid": 3, "argv": ["/bin/bash"]}, agent="bash")
         self.assertEqual(self.listed()[1]["stopped_by"], "error")
 
+    def test_an_agent_that_exits_before_it_starts_keeps_what_it_said(self):
+        """dmalis/shepherdr#560 (its review): its CLI exited on a startup error, its terminal back at the shell the
+        launch ends in: the task said only "Agent stopped". Now it says what the agent said last, read once, no keys."""
+        import herdr_task.tick as tick
+        self.begun()
+        screen = ["Error: invalid config: unknown field `modle` in ~/.x/config.toml\n\n➜  shop git:(main) \n\n"]
+        reads = []
+
+        def run(argv, **k):
+            reads.append(argv)
+            return subprocess.CompletedProcess(argv, 0, screen[0], "")
+
+        def pass_():
+            report = {}
+            with self.mock.patch.object(tick, "live_agents", lambda key: list(self.live)), self.mock.patch.object(tick, "detail", lambda k: k), \
+                    self.mock.patch.object(tick, "store_files", lambda *a: self.store_mod.store_files()), \
+                    self.mock.patch.object(tick, "starting", lambda t: False), self.mock.patch.object(tick, "run", run):
+                tick.stopped_pass(report)
+            return report
+        shell = {"name": "zsh", "pid": 3, "argv": ["zsh", "-i"]}
+        self.agent(None, turn=0, foreground=shell)
+        why = "Agent exited before it started: Error: invalid config: unknown field `modle` in ~/.x/config.toml"
+        self.assertEqual(pass_()["stopped"], [{"task": "APP-1", "by": "error", "why": why}])
+        v = self.listed()[1]
+        self.assertEqual((v["status"], v["needs"], v["why"]), ("needs", "stopped", why))
+        self.assertEqual([a[:2] for a in reads], [["hc", "read"]])
+        self.assertEqual(self.hc, [])
+        # read once: what the person types in that shell afterwards changes nothing
+        screen[0] = "➜  shop git:(main) ls\nREADME.md\n➜  shop git:(main) \n"
+        self.assertEqual(pass_()["stopped"], [])
+        self.assertEqual(self.task(1)["stopped_why"], why)
+        # one that began (it took a turn, or has a session log) is only gone, as before: a crash later, a reboot's shell
+        self.change(stopped_by=None, stopped_why=None, stopped_at=None)
+        self.agent(None, turn=2, foreground=shell)
+        self.assertEqual(pass_()["stopped"][0]["why"], "Its agent is no longer running.")
+        self.change(stopped_by=None, stopped_why=None, stopped_at=None,
+                    agents=[{"address": "t9", "agent": "claude", "argv": ["claude"], "at": 1, "log": "/x/S1.jsonl"}])
+        self.agent(None, turn=0, foreground=shell)
+        self.assertEqual(pass_()["stopped"][0]["why"], "Its agent is no longer running.")
+
     def test_a_task_is_stopped_without_a_tick_too(self):
         """Every list says so at once, also before any pass stored it."""
         self.begun()
@@ -15503,6 +15559,9 @@ class ReviewerAtItsStartScreen(unittest.TestCase):
         self.assertIn('its last line: "[oh-my-zsh] Would you like to update? [Y/n]"', msg)
         self.assertIn("Your reviewer is waiting on a startup screen; answer it in its terminal", msg)
         self.assertIn("Never press keys in it yourself", msg)
+        # the review's case: past five minutes it is still the person's (never ended as frozen)
+        for _ in range(12):
+            self.assertEqual(self.tick(30), [])
         self.assertEqual(self.killed, [])
 
     def test_an_unknown_screen_before_its_session_is_the_persons_too(self):
@@ -15516,8 +15575,21 @@ class ReviewerAtItsStartScreen(unittest.TestCase):
         self.assertIn("hasn't begun its session: Claude Code's screen has stayed the same for 90 s", msg)
         self.assertIn('its last line: "Enter to confirm"', msg)
         self.assertIn("Your reviewer is waiting on a startup screen; answer it in its terminal", msg)
-        self.assertIn("if its screen still hasn't changed 5 minutes in, I'll end it as frozen", msg)
-        # a screen nobody knows is bounded, as before: told early, still ended at 5 minutes unchanged
+        # dmalis/shepherdr#560 (its review): a screen that asks something is the person's for as long as it takes, shown
+        # on its task's card; never ended as frozen, never told again
+        self.assertIn("Its screen asks something, so I left it running for the person: its task shows under Needs you", msg)
+        self.assertNotIn("I'll end it as frozen", msg)
+        for _ in range(30):
+            self.assertEqual(self.tick(30), [])
+        self.assertEqual((self.killed, len(self.sent)), ([], 1))
+
+    def test_an_unknown_screen_that_asks_nothing_is_still_bounded(self):
+        """A screen nobody knows that asks nothing: told early, still ended at 5 minutes unchanged, as before."""
+        self.reviewer("t5", agent="claude")
+        self.screens["t5"] = "Claude Code v9\n\n  loading plugins\n"
+        self.tick(30), self.tick(50)
+        self.assertEqual(self.tick(50)[0]["why"], "screen")
+        self.assertIn("if its screen still hasn't changed 5 minutes in, I'll end it as frozen", self.sent[0][1])
         for _ in range(6):
             self.assertEqual(self.tick(30), [])
         self.assertEqual(self.killed, [])
