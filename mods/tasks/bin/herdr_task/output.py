@@ -21,13 +21,14 @@ def typed_waits(task):
     return bool(a and w and w.get("typed") and w["id"] == a["id"] and not written_since(task, shown_since(a), wait=a["id"]))
 
 
-def view(s, task, live=None):
+def view(s, task, live=None, helpers=()):
+    """helpers: its worker's (its reviewer), as task_agents gives them: a start that holds one is the person's (#560)."""
     known, live = live is not None, live if live is not None else []
     running = [k for k in live if agent_running(k)]
     v = dict(task)
     v["key"] = s.key(task)
     v["folder"] = s.loc["folder"]
-    v["status"], v["needs"], v["why"] = task_status(task, running)
+    v["status"], v["needs"], v["why"] = task_status(task, running, helpers)
     base = v["status"]  # before a typed ask's override: its own background work is read from this (own_work below)
     if v["status"] == "working" and task.get("state") == "running" and running and typed_waits(task):
         # Stalls 2d (fork/specs/typed-asks.md): its worker asked typed (herdr-task ask) and nobody answered yet: it waits

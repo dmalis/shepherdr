@@ -86,7 +86,9 @@ def verdict(k, seen, at, text):
         seen["screen"], seen["since"] = words, at
         return None
     same = at - seen.get("since", at)
-    if same >= FROZEN_MS:
+    # dmalis/shepherdr#560: before its session, a screen that asks something (a prompt of the person's shell, Claude
+    # Code's imports question) is the person's to answer, shown on its task's card (agents.not_begun): never frozen
+    if same >= FROZEN_MS and not (reviewer_start.before_session(k) and reviewer_start.asks(text)):
         return "frozen", last_line(text)
     # #212: no status yet and no screen anyone knows: its worker hears early, and it's still ended at FROZEN_MS
     return ("screen", last_line(text)) if same >= reviewer_start.START_MS and reviewer_start.before_session(k) else None
@@ -195,7 +197,7 @@ def reviewer_pass(report, read=screen_text):
                     from .news import send_or_hold
                     # #434: a screen that states a refusal (an expired sign-in) gets no "start it once more"
                     send_or_hold(parent, message(k, why, words, False, text) if why == "screen" and refused_why(k, why, words, text)
-                                 else reviewer_start.message(k, why, words, FROZEN_MS))
+                                 else reviewer_start.message(k, why, words, FROZEN_MS, asked=reviewer_start.asks(text)))
                     seen["parent"], seen["name"] = parent, k.get("name") or row["address"]
                 seen["asked"] = why
                 report.setdefault("reviewers", []).append({"reviewer": k.get("name") or row["address"], "why": why,

@@ -188,7 +188,7 @@ class ReviewedStartsAndRecords(unittest.TestCase):
         rv = {"agent": "codex", "command": 'env "PATH=/usr/local/bin:$PATH" codex --no-daemon -c \'x={":root"="read"}\' -m m'}
         patches = [(review_records, "run", self.hc.run), (review_records, "hc_json", self.hc.get),
                    (review_records, "reviewer_row", lambda s, t: rv), (review_records, "must_words", lambda s, t: "major and up"),
-                   (commands, "review_limits", lambda *a: (True, self.rounds)), (commands, "view", lambda s, t, live=None: {}),
+                   (commands, "review_limits", lambda *a: (True, self.rounds)), (commands, "view", lambda s, t, live=None, helpers=(): {}),
                    (commands, "carried_over", lambda *a: False)]
         self.rounds = 2
         for obj, name, value in patches:

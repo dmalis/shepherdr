@@ -31,6 +31,13 @@ describe("a task's status (as herdr-task's task_status)", () => {
     // Answered: it reports a status, and the old mark is no ask.
     expect(at({ id: 1, state: "running", started: NOW - 10_000, trust_ask: "t1" }, [{ address: "t1", status: "working" }]).section).toBe("working");
   });
+  test("dmalis/shepherdr#560: its reviewer held before it starts needs you, while its worker works", () => {
+    const task = { id: 1, state: "running", started: NOW - 600_000, trust_ask: "t5", waits: "Its reviewer hasn't started: [oh-my-zsh] Would you like to update? [Y/n]" };
+    const worker = [{ address: "t1", status: "working" }];
+    expect(place(list([task]), task, { live: worker, helpers: [{ address: "t5", status: null }], now: NOW }))
+      .toMatchObject({ section: "needs", needs: "asks", why: task.waits });
+    expect(place(list([task]), task, { live: worker, helpers: [{ address: "t5", status: "working" }], now: NOW }).section).toBe("working");
+  });
   test("working while its agent works, or while just started", () => {
     expect(at({ id: 1, state: "running" }, [{ address: "t1", status: "working" }]).section).toBe("working");
     expect(at({ id: 1, state: "running", started: NOW - 10_000 }).section).toBe("working");

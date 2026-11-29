@@ -14,7 +14,7 @@ from .base import guard, hc_json, now, run, STORE
 from .settings import bare, settings_for
 from .agents import (
     agent_log, agent_running, asking, detail, fit, from_person, front, last_question, live_agents, log_tail, said, starting,
-    status_word, REASONS, STATUSES, startup_asked, turn_began, written_since,
+    status_word, REASONS, STATUSES, startup_asked, task_agents, turn_began, written_since,
 )
 from .sessions import session_of
 from .launch import coordinator_in, core_spaces, everything_of, tilde_of
@@ -181,10 +181,11 @@ def accept_failure(t):
     return failure_words(aa) + (f". All its output: {aa['log']}" if aa.get("log") else "")
 
 
-def news_state(s, t, live):
-    """What news would say of this task now: {status, why, event, stall}, with live = its running agents."""
+def news_state(s, t, live, helpers=()):
+    """What news would say of this task now: {status, why, event, stall}, with live = its running agents (helpers:
+    its worker's, task_agents)."""
     if t["state"] in ("running", "ready"):
-        v = view(s, t, live)
+        v = view(s, t, live, helpers)
     else:
         v = {"status": t["state"] if t["state"] in STATUSES else "todo", "needs": None, "why": None}
     event = {"ready": "ready", "done": "done", "needs": "needs-you"}.get(v["status"])
@@ -240,8 +241,11 @@ def news_pass(report, folder=None):
                 if t["state"] in ("running", "ready") and hc_json("ls", "--label", f"herdr.task={s.key(t)}") is None:
                     unknown.add(key)
                     continue
-                live = [k for k in map(detail, live_agents(s.key(t))) if agent_running(k)] if t["state"] in ("running", "ready") else []
-                v, event, stall = news_state(s, t, live)
+                # dmalis/shepherdr#560: its reviewers too (helpers), for a start that holds one
+                workers, helpers = task_agents(s.key(t)) if t["state"] in ("running", "ready") else ([], [])
+                live = [k for k in workers if agent_running(k)]
+                helpers = [k for k in helpers if agent_running(k)]
+                v, event, stall = news_state(s, t, live, helpers)
                 # dmalis/shepherdr "Needs you 6a": its inferred wait kept here, with its id, generation, first and deadline
                 # (wait_record.py); a new question in the same status is a new wait. Not while herdr-core can't be read.
                 waited = (wait_record.open_wait(t) or {}).get("id")
@@ -285,7 +289,7 @@ def news_pass(report, folder=None):
                         t.pop("waits", None)
                     s.dirty = True
                 # Keep the address in the existing trust_ask field while the startup prompt waits.
-                startup = startup_asked(live) if v.get("needs") == "asks" else None
+                startup = startup_asked([*live, *helpers], t) if v.get("needs") == "asks" else None
                 trust = startup[0] if startup else None
                 if s.write and t.get("trust_ask") != trust:
                     if trust:
