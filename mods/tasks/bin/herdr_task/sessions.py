@@ -214,7 +214,9 @@ def _start(path, cwd=None):
                     said = _words((o.get("message") or {}).get("content"))
                 elif o.get("type") == "response_item" and p.get("role") == "user":
                     w = _words(p.get("content"))
-                    if not w.lstrip().startswith("<"):  # not Codex's own <environment_context> or instructions
+                    # not Codex's own <environment_context> or instructions; dmalis/shepherdr#4: nor the AGENTS.md item
+                    # Codex 0.172 logs as a user message before the prompt (its reviewer's log was never found by it)
+                    if not (w.lstrip().startswith("<") or w.lstrip().startswith("# AGENTS.md instructions for ")):
                         at, said = at or _ms(o.get("timestamp")), w
                 if said:
                     break

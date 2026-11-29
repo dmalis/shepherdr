@@ -255,6 +255,7 @@ edits the file, or edit it yourself.
 | `tasks.setup` | A shell command run in each new worktree before its agent starts |
 | `tasks.start_notes`, `tasks.finish_notes` | Steps a task's agent does first and last |
 | `tasks.accept_command` | A shell command run in the repo once a task is Done |
+| `tasks.review_records` | Off: a worktree task's agent starts its reviewer and records each round itself, as before. On (the default): Herdr starts the reviewer on the task's commit and records the reviewer's own findings and verdict from its log; ready refuses a commit whose verdict is must fix. Read when a brief is written, so a running task keeps its own |
 | `automations.enabled` | Off: schedules don't run |
 | `machine.start_memory`, `machine.start_load`, `machine.start_disk` | A machine's limits before new tasks start there |
 | `machine.low_priority`, `machine.worker_memory` | How task agents run on a machine |

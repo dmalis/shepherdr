@@ -132,6 +132,14 @@ def message(k, why, words, ended, screen=None):
                      "other CLI (no retrying on another agent after a provider's refusal). Ask the person with your "
                      "question tool, saying what it said; start the same reviewer again only once they say so.")
         return " ".join(parts)
+    if (k.get("labels") or {}).get("herdr.review"):
+        # dmalis/shepherdr#4: Herdr started it (review_records.py): the same command starts it once more, never by hand
+        # and never on the other CLI
+        task = name[:-len("-review")].upper() if name.endswith("-review") else "<your task>"  # its name: <ref>-review
+        from .launch import own_path
+        parts.append(f"Run `{own_path()} reviewed {task}` (with your --folder) to start it once more; if that one fails "
+                     "too, ask the person with your question tool, saying what failed.")
+        return " ".join(parts)
     if why == "error":
         parts.append("Start it once more with a smaller prompt (only the diff and what it needs)")
     else:

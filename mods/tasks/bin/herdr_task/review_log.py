@@ -1,0 +1,126 @@
+"""A reviewer's own answer, read from its own session log (dmalis/shepherdr#4, fork/specs/reviewer-owns-verdict.md).
+
+The round's findings are the reviewer's words, never its worker's retelling: the answer to the prompt Herdr launched it
+with (its first turn), from the log of exactly that launch. Local files only: nothing here contacts a provider,
+types into the reviewer or answers its screens (docs/agents-and-terms.md, "Transcript, context and token estimates").
+
+A turn counts only by the log's own word that it ended: Codex's task_complete (without an error) for that turn, or
+Claude Code's assistant message whose stop_reason is end_turn and that has words of its own. Anything else (cut off,
+an API error, thinking only, still writing) is no answer.
+"""
+
+import json
+import re
+
+from .agents import said
+
+TEXT_MAX = 8000  # what a record keeps of it (kept(): its head and its end); its verdict is read from all of it
+
+
+def kept(words):
+    """What a record keeps of an answer: all of it up to TEXT_MAX, else its start and its end (where its verdict is)."""
+    words = str(words or "")
+    if len(words) <= TEXT_MAX:
+        return words
+    tail = 2000
+    return words[:TEXT_MAX - tail] + "\n\n(… cut: the whole answer is in its log …)\n\n" + words[-tail:]
+# The verdict line the prompt asks for, last in the reviewer's answer. Only these two words count; code never judges
+# the findings themselves, it reads the reviewer's own decision.
+VERDICT = re.compile(r"^[\s*_`>#-]*verdict\s*[:：]\s*[*_`]*\s*(must[\s-]*fix|nothing[\s-]+to[\s-]+fix)\b[\s*_`.!]*$", re.I)
+
+
+def _rows(path):
+    try:
+        with open(path, errors="replace") as f:
+            for line in f:
+                try:
+                    d = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(d, dict):
+                    yield d
+    except OSError:
+        return
+
+
+def _user_words(d):
+    """A user message's words (Claude Code's user entry, Codex's user message item), else None. Tool results and
+    meta entries are none."""
+    p = d.get("payload") or {}
+    if d.get("type") == "response_item" and p.get("role") == "user":
+        return "\n".join(str(x.get("text") or "") for x in p.get("content") or [] if isinstance(x, dict))
+    if d.get("type") == "user" and not d.get("isSidechain") and not d.get("isMeta"):
+        c = (d.get("message") or {}).get("content")
+        if isinstance(c, str):
+            return c
+        if isinstance(c, list) and not any(isinstance(x, dict) and x.get("type") == "tool_result" for x in c):
+            return "\n".join(str(x.get("text") or "") for x in c if isinstance(x, dict) and x.get("type") == "text")
+    return None
+
+
+def injected(words):
+    """A user item the CLI itself adds, never someone's message: Codex's <environment_context> and its "# AGENTS.md
+    instructions for <folder>" (Codex 0.172 logs it as a user message before the prompt), a hook's or task's notice."""
+    w = str(words or "").lstrip()
+    return w.startswith("<") or w.startswith("# AGENTS.md instructions for ")
+
+
+def _typed(words):
+    """Someone's own message (the launch prompt, or a next turn)."""
+    return bool(words and words.strip()) and not injected(words)
+
+
+def first_answer(path, launch):
+    """(words, None) of the reviewer's first turn in its log: its last message of the turn that answered the launch
+    prompt; (None, why) when there is none: "not this launch" (its first message doesn't name the launch id), "cut off"
+    (its turn was aborted), "an error" (an error ended it), "no words" (it ended with nothing to say), "no answer yet"
+    (no end of that turn in the log, or a later turn began before one)."""
+    named = re.compile(rf"(?<![\w-]){re.escape(launch)}(?![\w-])")
+    started, texts, last_id = False, [], None
+    for d in _rows(path):
+        p = d.get("payload") or {}
+        words = _user_words(d)
+        if not started:
+            if _typed(words):
+                if not named.search(words):
+                    return None, "not this launch"
+                started = True
+            continue
+        if _typed(words) and not (d.get("type") == "response_item" and named.search(words)):
+            return None, "no answer yet"  # someone typed to it before its first turn ended: never the record
+        if d.get("type") == "event_msg":
+            if p.get("type") == "turn_aborted":
+                return None, "cut off"
+            if p.get("type") == "task_complete":
+                if isinstance(p.get("error"), dict):
+                    return None, "an error"
+                got = str(p.get("last_agent_message") or "").strip() or "\n".join(texts).strip()
+                return (got, None) if got else (None, "no words")
+            continue
+        if d.get("type") == "assistant" and not d.get("isSidechain") and d.get("isApiErrorMessage"):
+            return None, "an error"
+        text = said(d)
+        if text is None:
+            continue
+        msg = (d.get("message") or {}) if d.get("type") == "assistant" else {}
+        mid = msg.get("id")
+        if text:
+            if mid and mid == last_id:
+                texts.append(text)
+            else:
+                texts, last_id = [text], mid
+        if msg.get("stop_reason") == "end_turn":
+            # Claude Code: the turn's last message, its words in entries of the same message id (thinking only: none)
+            if texts and mid and mid == last_id:
+                return "\n".join(texts).strip(), None
+            return None, "no words"
+    return None, "no answer yet"
+
+
+def verdict(words):
+    """"must_fix" or "clear" from the answer's last non-empty line, else None (no verdict line)."""
+    lines = [x for x in str(words or "").splitlines() if x.strip()]
+    m = VERDICT.match(lines[-1]) if lines else None
+    if not m:
+        return None
+    return "must_fix" if m.group(1).lower().startswith("must") else "clear"

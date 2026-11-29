@@ -495,6 +495,8 @@ def cmd_show(args):
         last = r.get("last")
         if last and v.get("review_out"):
             text.append(f"last round ({(last.get('head') or '')[:7] or 'no commit'}): {last.get('text') or 'no findings given'}")
+        from .review_records import show_lines  # dmalis/shepherdr#4, #255: its reviewer's launch and own record
+        text += show_lines(t)
     if v.get("agents_md"):
         text.append(f"for AGENTS.md: {v['agents_md']}")
     if v.get("pr"):
@@ -875,7 +877,9 @@ def cmd_ready(args):
         if after is not None:
             s.save()
             raise Fail(after_merge.ready_words(s, t, after))
-        refused = unmoved or collides or holds or review_refusal(s, t, wt)
+        from . import review_records  # dmalis/shepherdr#4: its reviewer's own verdict on the final commit
+        refused = unmoved or collides or holds or (review_records.refusal(s, t, wt, review_refusal, carried_over)
+                                          if review_records.on(t) else review_refusal(s, t, wt))
         # dmalis/shepherdr#388: its worktree gone with work of its own: kept as it is, as when refused (below: merged
         # already, else said that the worktree is gone), never its attention, fix asked for and progress cleared
         gone_tree = bool(wt) and not os.path.isdir(wt) and not (t.get("start") and in_base(s, t))
@@ -1217,6 +1221,9 @@ def cmd_reviewed(args):
     it started as its hc child, as its brief says). Uses one of its Review rounds; `ready` then accepts that
     commit. Out of rounds it is refused: ready then takes the fix unreviewed (#1557); only the person adds a round."""
     own_core_check()
+    from .review_records import cmd_reviewed as from_reviewer
+    if from_reviewer(args):
+        return  # dmalis/shepherdr#4: Herdr starts the reviewer and records its own answer (review_records.py)
     with open_store(args) as s:
         t = s.find(args.id)
         if t["state"] not in ("running", "ready"):
@@ -1318,6 +1325,9 @@ def cmd_review_more(args):
             note = (f"Your Assistant added one review round to {s.name(t)}: {rounds + 1} in all. Have your final commit reviewed "
                     "(what changed since the last reviewed commit: does it fix that round's findings?), "
                     f"record it with `{ht} reviewed {s.ref(t)} --folder {folder} --report \"<findings, a line>\"`, then run ready again.")
+            from . import review_records  # dmalis/shepherdr#4: Herdr starts its reviewer
+            if review_records.on(t):
+                note = review_records.more_words(s, t, rounds)
             r = send_or_hold(live[-1]["address"], note)
             if r == NO_AGENT:
                 # SHEP-324: its agent exited just now: kept for the agent that restarts the task
@@ -1678,6 +1688,11 @@ def cmd_review(args):
             text = f.read()
     with open_store(args) as s:
         t = s.find(args.id)
+        from . import review_records
+        if review_records.on(t) and not t.get("review"):
+            # dmalis/shepherdr#4: no review of the old kind pending; its rounds are its reviewer's own records
+            raise Fail(f"{s.name(t)} has no review of this kind waiting: its rounds are recorded from its reviewer's own "
+                       f"log. Its agent runs `reviewed`.")
         rv = t.pop("review", None) or {}
         cfg = settings_for(s, t.get("space"))["tasks"]
         of = rv.get("of") or int(cfg.get("review_rounds") or 1)
