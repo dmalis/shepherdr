@@ -281,7 +281,7 @@ class IssuePass(World):
 
     def test_our_own_files_ship_nothing(self):
         self.assertFalse(issues.ships([".github/workflows/fork-check.yml", "fork/sync/issues.py", "FORK.md",
-                                       ".github/ISSUE_TEMPLATE/bug.yml"]))
+                                       "VISION.md", ".github/ISSUE_TEMPLATE/bug.yml"]))
         self.assertTrue(issues.ships([".github/workflows/check.yml"]))
 
 

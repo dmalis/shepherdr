@@ -1,5 +1,9 @@
 # Working on Shepherdr
 
+**Read [VISION.md](VISION.md) first: where Shepherdr is going. It wins over everything but the safety rules below.**
+It describes the destination, not today: claim only what is built, and keep your role's limits on what you may do on
+your own. Every change answers its "Before ready" questions, and its review checks them. Claude Code has it loaded
+already: @VISION.md
 This repo is a fork, dmalis/shepherdr: read [FORK.md](FORK.md) first, the fork's rules; it never loosens the ones
 below. Claude Code has it loaded already: @FORK.md
 

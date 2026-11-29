@@ -5,6 +5,9 @@ description: Turn what the person asks for into the right change, before any spe
 
 # Shaping a request
 
+**Read [VISION.md](../../../VISION.md) first.** Shape every request toward it. When a request doesn't fit it, say so
+in one line and offer to update the vision; the person's ask wins, never block it.
+
 The person doesn't code, and they know their idea of a solution may not be the best one. They count on you to be
 smarter about it than they are. Find what they really need, learn how others solve it, and guide them to the best
 way. That may be their way, upstream's, or a third.
@@ -18,6 +21,9 @@ it on the Feedback page, or a yes to a question card that showed the draft. `for
 this space's Assistant, once (FORK.md: "Every post becomes work here, once"). Shape it here like any other request:
 `fork/bin/found task <issue>` first, and `fork/bin/found took <issue> --task <key>` once the work is in a task (a
 new one carries the issue's link in its brief). The issue's text stays as approved: your shaping goes in the brief.
+
+With nothing running, propose the next useful step toward VISION.md in a line or two; start it only inside what the
+person already asked for.
 
 ## 1. Find the need behind the ask
 
@@ -67,6 +73,9 @@ new one carries the issue's link in its brief). The issue's text stays as approv
 ## 4. Then
 
 - **Record the decision in the issue:** the need, the options, the choice and why.
+- **Every brief ends with:** 'Before your review, answer VISION.md's "Before ready" questions in one line each. Put
+  the answers in your reviewer's prompt, asking it to check them against the change and report a wrong or missing
+  one as a finding, and in your ready details.'
 - **If they chose our way,** the fork-patch skill builds it.
 - **If they chose upstream's way,** show the person how to use it. There is no patch.
 - **When upstream declines one of the person's open upstream issues,** we build our own; the person decided that

@@ -1,0 +1,103 @@
+"""VISION.md's edit gate (#586; FORK.md: "VISION.md changes only on the person's yes"): the fork check fails a pull
+request that changes VISION.md when its description has no `The person's yes:` line with their words. Run on a
+throwaway git repo."""
+import os
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.join(ROOT, "test"))
+import home_guard  # noqa: E402,F401  (first: a throwaway HOME, the agent's own terminal dropped)
+
+import json  # noqa: E402
+import shutil  # noqa: E402
+import subprocess  # noqa: E402
+import tempfile  # noqa: E402
+import unittest  # noqa: E402
+
+sys.path.insert(0, os.path.join(ROOT, "fork"))
+from sync import vision  # noqa: E402
+
+SYNC = os.path.join(ROOT, "fork", "bin", "sync")
+YES = "Part of #586\n\nThe person's yes: otherwise good (on draft 4 of the vision)\n"
+
+
+def git(repo, *args):
+    return subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True, check=True).stdout.strip()
+
+
+class EditGate(unittest.TestCase):
+    def setUp(self):
+        self.repo = tempfile.mkdtemp(prefix="fork-vision-test-")
+        self.addCleanup(shutil.rmtree, self.repo, True)
+        git(self.repo, "init", "-q", "-b", "main")
+        git(self.repo, "config", "user.email", "test@example.invalid")
+        git(self.repo, "config", "user.name", "Test")
+        self.put("x.txt", "x\n")
+        self.c0 = self.commit("Start")
+        self.put("VISION.md", "# Vision\n")
+        self.c1 = self.commit("Vision")
+        self.put("x.txt", "y\n")
+        self.c2 = self.commit("Something else")
+
+    def put(self, path, text):
+        with open(os.path.join(self.repo, path), "w") as f:
+            f.write(text)
+
+    def commit(self, msg):
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "-m", msg)
+        return git(self.repo, "rev-parse", "HEAD")
+
+    def test_a_vision_change_needs_the_yes(self):
+        self.assertTrue(vision.yes_missing(self.repo, self.c0, self.c1, "Part of #586"))
+        self.assertFalse(vision.yes_missing(self.repo, self.c0, self.c1, YES))
+
+    def test_other_changes_need_none(self):
+        self.assertFalse(vision.yes_missing(self.repo, self.c1, self.c2, ""))
+
+    def test_removing_it_needs_the_yes_too(self):
+        os.remove(os.path.join(self.repo, "VISION.md"))
+        c3 = self.commit("No vision")
+        self.assertTrue(vision.yes_missing(self.repo, self.c2, c3, ""))
+
+    def test_an_unreadable_diff_is_none(self):
+        self.assertIsNone(vision.yes_missing(self.repo, "0" * 40, self.c1, YES))
+
+    def test_the_line_counts_only_with_their_words_outside_code(self):
+        for body in ("The person's yes: otherwise good", "- **The person's yes:** \"ship it\"",
+                     "Why: x\nThe person’s yes: yes, go", "the person's yes: fine"):
+            self.assertTrue(vision.has_yes(body), body)
+        for body in ("", "The person's yes:", "The person's yes:  **", "Add `The person's yes: ok` before merging",
+                     "```\nThe person's yes: ok\n```", "Example:\n\n    The person's yes: ok",
+                     "We need the person's yes: ask them"):
+            self.assertFalse(vision.has_yes(body), body)
+
+    def run_step(self, body):
+        f = os.path.join(self.repo, "body.md")
+        with open(f, "w") as fh:
+            fh.write(body)
+        r = subprocess.run([sys.executable, SYNC, "vision-yes", "--base", self.c0, "--head", self.c1, "--body-file", f,
+                            "--repo", self.repo, "--root", self.repo], capture_output=True, text=True)
+        return r.returncode, json.loads(r.stdout)
+
+    def test_the_fork_check_step_says_what_to_add(self):
+        code, out = self.run_step("Part of #586\n")
+        self.assertEqual((code, out["outcome"]), (1, "refused"), out)
+        self.assertIn("changes VISION.md", out["why"])
+        self.assertIn('add a line starting "The person\'s yes:" with their words', out["why"])
+        code, out = self.run_step(YES)
+        self.assertEqual(code, 0, out)
+
+    def test_the_workflow_runs_it_on_the_part_of_steps_base(self):
+        with open(os.path.join(ROOT, ".github", "workflows", "fork-check.yml"), encoding="utf-8") as f:
+            text = f.read()
+        step = text.split("- name: a pull request that changes VISION.md quotes the person's yes\n", 1)[1]
+        step = step.split("\n      - name:", 1)[0]
+        self.assertIn("if: github.event_name == 'pull_request'", step)
+        self.assertIn("BODY: ${{ github.event.pull_request.body }}", step)
+        self.assertIn("python3 fork/bin/sync vision-yes --base HEAD^1 --head HEAD --body-file", step)
+        self.assertIn("exit 1", step)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -24,6 +24,8 @@ when its step passed.
                                            fix's issue (its owner inferred when it names none); never a body rewrite
   part-of --base <sha> --head <sha> --body-file <f>   the fork check: a pull request that changes a patch file
                                            names its issue (Part of #n); refused with the lines to add
+  vision-yes --base <sha> --head <sha> --body-file <f>   the fork check: a pull request that changes VISION.md has a
+                                           "The person's yes:" line with their words
   hold --run <key> --folder <space> ...    writes the held record (or records the 24-hour question, or its answer)
   held                                     reads the held records, and whether each one's question is due
   patch-list [--at <sha>]                  the patches this tree (or that commit) carries: fork/patches/<issue>.json
@@ -41,7 +43,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))  # fork/
 
-from sync import gate, install, issues, labels, merged, patches, public, release, state  # noqa: E402
+from sync import gate, install, issues, labels, merged, patches, public, release, state, vision  # noqa: E402
 from sync.state import Refused  # noqa: E402
 
 
@@ -444,6 +446,30 @@ def part_of_args(c):
     c.add_argument("--repo", default=".", help="the repo (default: here)")
 
 
+def vision_yes(a, p):
+    """The fork check's edit gate: a pull request that changes VISION.md quotes the person's yes in its description
+    (FORK.md: "VISION.md changes only on the person's yes")."""
+    try:
+        with open(a.body_file, encoding="utf-8") as f:
+            body = f.read()
+    except (OSError, UnicodeDecodeError) as e:
+        raise Refused(f"the pull request's body can't be read ({type(e).__name__})", outcome="stop")
+    missing = vision.yes_missing(os.path.abspath(a.repo), a.base, a.head, body)
+    if missing is None:
+        raise Refused("the branch's changes can't be listed", outcome="stop")
+    if missing:
+        raise Refused(f"this pull request changes {vision.FILE}, which changes only on the person's yes: add a line "
+                      f'starting "{vision.LINE}" with their words', outcome="refused")
+    return {}
+
+
+def vision_yes_args(c):
+    c.add_argument("--base", required=True, help="the pull request's base commit")
+    c.add_argument("--head", required=True, help="its head (or merge) commit")
+    c.add_argument("--body-file", required=True, help="its description, as a file")
+    c.add_argument("--repo", default=".", help="the repo (default: here)")
+
+
 def finish_args(c):
     run_args(c)
     c.add_argument("--says", help="what's new, for an install's --told (the rest of the words are the state's)")
@@ -469,6 +495,7 @@ COMMANDS = [
      issues_step),
     ("labels", "our repo's label set and its one migration (dry run unless --apply)", labels_args, labels_step),
     ("part-of", "a pull request that changes a patch file names its issue (Part of #n)", part_of_args, part_of),
+    ("vision-yes", "a pull request that changes VISION.md quotes the person's yes", vision_yes_args, vision_yes),
     ("hold", "writes the held record, or the 24-hour question's asking or answer", hold_args, hold),
     ("held", "reads the held records", None, held),
     ("patch-list", "the patches a tree or a commit carries", patch_list_args, patch_list),
