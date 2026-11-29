@@ -1588,10 +1588,11 @@ def finalize(s, t):
     # dmalis/shepherdr#385: GitHub keeps its repo archived (read-only): nothing can be pushed, opened or merged there, so it
     # merges here as a repo without GitHub does; a pull request it already has there can't, said
     frozen = repo_archived(s) if not local and not repo and not failed and os.path.isdir(wt) else None
-    if frozen and (t.get("pr") or {}).get("number"):
-        failed = (f"Its GitHub repo {frozen} is archived (read-only), so its pull request #{t['pr']['number']} can't take a "
-                  "push or merge there. The person unarchives it on GitHub, then ready again.")
-        frozen = None
+    if frozen:
+        try:
+            archived_pr(s, t)  # one open there (recorded, or its agent's): never merged here behind it
+        except Fail as e:
+            failed, frozen = str(e).replace("; nothing merged", ""), None
     t["state"], t["ready_at"] = "ready", now()
     for k in ("attention", "merge_requested", "review", "waits_why", "closed_alone"):
         t.pop(k, None)
@@ -2394,6 +2395,19 @@ def _merge_now(s, t, accept=False):
     return None
 
 
+def archived_pr(s, t):
+    """dmalis/shepherdr#385: a task in an archived GitHub repo merges here only when GitHub (still readable) says no pull
+    request of its is open there: one is refused, with why (merging here would leave it open), and so is no answer."""
+    frozen = repo_archived(s)
+    if not frozen:
+        return
+    number = (t.get("pr") or t.get("pr_seen") or {}).get("number") or (pr_for_branch(t, frozen, strict=True) or {}).get("number")
+    if number:
+        raise Fail(f"{s.name(t)} has pull request #{number} on {frozen}, which is archived (read-only): it can't take a "
+                   "push or merge there, and merging here would leave it open; nothing merged. The person unarchives the "
+                   "repo on GitHub, or closes that pull request, then try again.")
+
+
 def own_open_pr(s, t):
     """#988: a task with no pull request on record, in a GitHub repo: the open one for its branch (its
     agent opened it, ready never knew) is recorded on the task, so it merges there, never here behind
@@ -2404,6 +2418,7 @@ def own_open_pr(s, t):
         why = github_unreachable(s)
         if why:
             raise Fail(f"Couldn't ask GitHub whether {s.name(t)} has a pull request ({why}); nothing merged. Try again.")
+        archived_pr(s, t)
         return None
     # dmalis/shepherdr#201: only GitHub's own "none" lets it merge here; a call it refused or held for its request limit
     # (or any failed call) is no answer, else an open pull request its agent made would be passed by

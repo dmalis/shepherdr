@@ -763,7 +763,11 @@ class FlowCheck(unittest.TestCase):
             runs += [("typed", ROOT), ("incident", ROOT), ("old-incident", main)]
             # feedback b0a66147cb: this tree, and this tree with the merge dropped again (main has the fix once merged)
             runs += [("kept-merge", ROOT), ("dropped-merge", dropping(os.path.join(cls.dir, "dropped")))]
-            runs += [(name, main if name.startswith("old-") else ROOT) for name in SAFE_PUSH]
+            # A1's cases on this tree, and each failure on main while main is from before it (once merged, main is this)
+            with open(os.path.join(main, "mods", "tasks", "bin", "herdr_task", "github.py")) as f:
+                cls.before_a1 = "def unpublished(" not in f.read()
+            runs += [(name, main if name.startswith("old-") else ROOT) for name in SAFE_PUSH
+                     if cls.before_a1 or not name.startswith("old-")]
 
         both = [threading.Thread(target=one, args=x) for x in runs]
         for t in both:
@@ -999,9 +1003,10 @@ class FlowCheck(unittest.TestCase):
         """#352: in a fork's clone gh picks the parent (its remote named upstream) when no repo is named. Main opened the
         pull request there and failed; this branch asks GitHub about the remote it pushes to, the fork, and its pull
         request opens, passes its checks (the tick), merges at Accept, and merges at once with Merge on its own."""
-        old = self.ran("old-fork", "ready", 1)
-        self.assertIn("is ready, but: Couldn't open a pull request: pull request create failed: GraphQL: Head sha can't be blank", old["out"])
-        self.assertEqual(old["github"], [])
+        if self.before_a1:
+            old = self.ran("old-fork", "ready", 1)
+            self.assertIn("is ready, but: Couldn't open a pull request: pull request create failed: GraphQL: Head sha can't be blank", old["out"])
+            self.assertEqual(old["github"], [])
         ready = self.ran("fork", "ready")
         self.assertIn('"Fix the login" is ready: pull request #1, https://github.com/flow/shop/pull/1.', ready["out"])
         self.assertEqual(self.state("fork", "checks"), "ready")
@@ -1018,8 +1023,9 @@ class FlowCheck(unittest.TestCase):
         it with the task's branch and Accept merged it onto GitHub's main. This branch refuses ready, the task still
         Working and nothing pushed; the rebase its words name moves only the task's commit, and then ready opens the
         pull request, and Accept, the tick (Merge once checks pass) and an immediate merge each land only that commit."""
-        self.ran("old-unpushed", "ready")
-        self.assertEqual(self.at("old-unpushed", "accept")["remote"], ["Fix the login", "Owner's draft", "First"])
+        if self.before_a1:
+            self.ran("old-unpushed", "ready")
+            self.assertEqual(self.at("old-unpushed", "accept")["remote"], ["Fix the login", "Owner's draft", "First"])
         for run in ("unpushed", "unpushed-auto", "unpushed-tick"):
             refused = self.ran(run, "ready", 1)
             self.assertIn("task/fix-the-login holds 1 commit of main that isn't on origin yet (<sha> Owner's draft): its pull "
@@ -1039,8 +1045,9 @@ class FlowCheck(unittest.TestCase):
     def test_an_archived_repo_is_ready_and_merges_here(self):
         """#385: GitHub refuses pushes to an archived repo. Main said "is ready, but" and left the task for the person;
         this branch sees the repo archived, says so, pushes nothing, and the task is Ready and merges here at Accept."""
-        old = self.ran("old-archived", "ready", 1)
-        self.assertIn("is ready, but: Couldn't push task/fix-the-login: remote: This repository was archived", old["out"])
+        if self.before_a1:
+            old = self.ran("old-archived", "ready", 1)
+            self.assertIn("is ready, but: Couldn't push task/fix-the-login: remote: This repository was archived", old["out"])
         ready = self.ran("archived", "ready")
         self.assertIn('"Fix the login" is ready. Its GitHub repo flow/shop is archived (read-only), so nothing was pushed and no '
                       "pull request opened: it merges here, in this folder.", ready["out"])
