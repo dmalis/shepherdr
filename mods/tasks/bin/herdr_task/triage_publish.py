@@ -584,6 +584,81 @@ def gate_one(key, copy, pub, facts, judged, recent):
     return go
 
 
+def ref_of(c):
+    """A candidate as the judge names it: "#n" for an issue, "task:KEY" for a task."""
+    return f"#{c['issue']['number']}" if c.get("issue") else f"task:{(c.get('task') or {}).get('key')}"
+
+
+def maybe_rows(repo):
+    """The rows the gate holds as maybe a duplicate, waiting for one judgement (`triage maybe`), oldest first: [{key,
+    line, details, fix, candidates: [{ref, title, why, closed?}]}]. A row the scoring run already judged on these very
+    words isn't listed; one that joins another held row is settled with it."""
+    judged = judged_of(repo)
+    out = []
+    copies = tri.record_read().get("copies") or {}
+    for ps in (fbm.problems_read(), copies):
+        for key, p in ps.items():
+            v = p.get("gate") if isinstance(p, dict) else None
+            if not isinstance(v, dict) or v.get("go") != "maybe" or not eligible(p) or p.get("joined"):
+                continue
+            if (judged.get(key) or {}).get("sig") == gate.sig(p):
+                continue
+            cands = [{"ref": ref_of(c), "title": (c.get("issue") or c.get("task") or {}).get("title") or "", "why": c.get("why") or "",
+                      **({"closed": True} if c.get("closed") else {})} for c in v.get("candidates") or []]
+            out.append({"key": key, "at": int(p.get("at") or 0), "line": fbm.one_line(p.get("line") or "", 200),
+                        "details": fbm.trim(p.get("details"))[:1200] if p.get("details") else "",
+                        "fix": fbm.one_line(p.get("fix") or "", 300), "candidates": cands, **({"joins": v["joins"]} if v.get("joins") else {})})
+    return sorted(out, key=lambda r: r["at"])
+
+
+def judge(repo, answers):
+    """The scoring run's answers for held rows (`triage judge`): [{key, same_as: "#n" | "task:KEY" | null, why}]. Each is
+    checked: its row is held as maybe now, and same_as is one of the candidates it was given (or null: a new problem).
+    A row that joins another takes that row's answer too. Kept in Triage's record (`judged`) with the row's words, so
+    changed words ask again; the next publisher pass acts on it. -> {applied: [keys], refused: [{key, why}]}"""
+    if not isinstance(answers, list):
+        raise Fail("triage judge takes one JSON list: [{key, same_as, why}].")
+    rows = {r["key"]: r for r in maybe_rows(repo)}
+    every = {**(tri.record_read().get("copies") or {}), **fbm.problems_read()}
+    applied, refused, keep = [], [], {}
+    for a in answers:
+        key = a.get("key") if isinstance(a, dict) else None
+        r = rows.get(key)
+        if not r:
+            refused.append({"key": key, "why": "not a row held as maybe a duplicate now (triage maybe lists them)"})
+            continue
+        same = a.get("same_as")
+        refs = [c["ref"] for c in r["candidates"]]
+        if same is not None and same not in refs:
+            refused.append({"key": key, "why": f"same_as must be one of {', '.join(refs) or 'its candidates'}, or null"})
+            continue
+        why = fbm.one_line(str(a.get("why") or ""), 200)
+        if not why:
+            refused.append({"key": key, "why": "why: one plain line"})
+            continue
+        val = int(same[1:]) if isinstance(same, str) and same.startswith("#") else same
+        for k in [key] + [k2 for k2, r2 in rows.items() if r2.get("joins") == key]:
+            if k in every:
+                keep[k] = {"same_as": val, "why": why, "sig": gate.sig(every[k]), "at": now()}
+        applied.append(key)
+    if keep:
+        with tri.record() as d:
+            r = tri.repo_rec(d, repo)
+            r["judged"] = {**{k: v for k, v in (r.get("judged") or {}).items() if k in every}, **keep}
+    return {"applied": applied, "refused": refused}
+
+
+def gate_check(folder, repo, title, details="", fix=""):
+    """`triage gate`, read only: the gate's verdict for a problem about to be filed by hand (a skill's `gh issue
+    create`), with its words for the person."""
+    facts = gate_facts({"repo": repo, "folder": folder}, tri.ctx_for(folder, repo))
+    if facts is None:
+        raise Fail("GitHub couldn't be read to check for duplicates: file nothing yet, try again.")
+    p = {"line": title, "details": details, "fix": fix, "at": now(), "reports": [{"at": now()}]}
+    v = gate.decide(p, facts)
+    return {**v, "words": gate.words(v)}
+
+
 def after_post(key, copy, pub, facts, recent):
     """A post went out: a new issue is open for the rest of the pass; a comment covers its issue for a day."""
     with rows_lock(copy) as ps:

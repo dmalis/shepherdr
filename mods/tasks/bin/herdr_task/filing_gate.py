@@ -433,6 +433,22 @@ def fpost_key(key):
     return mark_key(key)
 
 
+def for_file(p, key, repo):
+    """The gate for `feedback --file` (an Assistant drafting for the person, before Triage is on): GitHub read with plain
+    gh, the tasks of every checkout of the repo. -> the verdict, or None when GitHub couldn't be read."""
+    def read(argv):
+        try:
+            r = fbm.run([fbm.GH, *argv])
+        except OSError:
+            return False, ""
+        return r.returncode == 0, r.stdout
+    try:
+        opened, closed = read_issues(repo, read)
+    except OSError:
+        return None
+    return decide(p, Facts(repo, opened, closed, read_tasks(None, repo)), key=key)
+
+
 # ---- what each verdict posts ----------------------------------------------------------------
 
 def comment_body(p, v, folder=None):
