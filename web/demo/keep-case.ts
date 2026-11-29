@@ -5,9 +5,9 @@
 // and puts it back in the cookie before the app opens its socket.
 // Each page's case is its own (dmalis/shepherdr#466): the cookie is named by the demo's port (`demo-case-7799`,
 // caseCookie), as a browser keeps cookies by host and not by port, so two demos on one host never reset each other;
-// and the script tags the tab's own calls to the demo (`x-demo-case` on its fetches, `?demo-case=` on its socket),
-// which the demo reads first, so two tabs of one demo don't either. The cookie stays for what no script sends
-// (a picture's address).
+// and the script tags the tab's own fetches to the demo (`x-demo-case`, read before the cookie) and puts its case back
+// in the cookie as it opens its socket, so two tabs of one demo don't either. The cookie stays for what no script
+// sends (a picture's address).
 const run = (cookie: string) => {
   try {
     const q = new URLSearchParams(location.search).get('case')
@@ -26,12 +26,13 @@ const run = (cookie: string) => {
       headers.set('x-demo-case', kase)
       return f.call(this, input, { ...init, headers })
     } as typeof fetch
+    // its socket's address stays as the app makes it (checks route it by that): the cookie is the tab's case again
+    // just as the socket opens, and the handshake carries it
     const W = window.WebSocket
     window.WebSocket = class extends W {
       constructor(u: string | URL, p?: string | string[]) {
-        const x = ours(u)
-        x?.searchParams.set('demo-case', kase)
-        super(x ?? u, p)
+        if (ours(u)) document.cookie = `${cookie}=${kase}; Path=/; SameSite=Lax`
+        super(u, p)
       }
     }
   } catch {}
@@ -48,7 +49,7 @@ export const keepCase = (html: string, cookie: string) => html.replace(/<head>/i
 
 /** the case a call to the demo is for: the tab's own tag first, else the demo's cookie */
 export function caseOf(req: Request, cookie: string): string | undefined {
-  const tagged = req.headers.get('x-demo-case') ?? new URL(req.url).searchParams.get('demo-case')
+  const tagged = req.headers.get('x-demo-case')
   if (tagged && /^\w+$/.test(tagged)) return tagged
   return new RegExp(`(?:^|;\\s*)${cookie}=(\\w+)`).exec(req.headers.get('cookie') ?? '')?.[1]
 }

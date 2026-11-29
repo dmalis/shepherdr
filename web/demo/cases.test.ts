@@ -52,7 +52,9 @@ async function open(d: Demo, jar: Jar, address: string) {
   const script = /<script>((?:(?!<\/script>)[\s\S])*?sessionStorage(?:(?!<\/script>)[\s\S])*?)<\/script>/.exec(html)?.[1]
   if (!script) throw new Error('the start page has no keep-case script')
   const tab = new Map<string, string>()
-  const win: { fetch: typeof fetch; WebSocket: typeof WebSocket } = { fetch, WebSocket }
+  // the browser's socket: its handshake carries the jar's cookies as they are when it opens
+  const Sock = class extends WebSocket { constructor(u: string | URL) { super(u, { headers: { cookie: jar.header } } as any) } }
+  const win: { fetch: typeof fetch; WebSocket: typeof WebSocket } = { fetch, WebSocket: Sock as typeof WebSocket }
   const g = globalThis as Record<string, unknown>
   /** run as the page, with its address, storage and window */
   const asPage = <T>(f: () => T): T => {
@@ -70,7 +72,7 @@ async function open(d: Demo, jar: Jar, address: string) {
   const connect = async () => {
     ws?.close()
     snaps.length = 0
-    ws = asPage(() => new win.WebSocket(`${d.url.replace('http:', 'ws:')}/api/ws`, { headers: { cookie: jar.header } } as any))
+    ws = asPage(() => new win.WebSocket(`${d.url.replace('http:', 'ws:')}/api/ws`))
     ws.onmessage = (e) => { const m = JSON.parse(String(e.data)); if (m.type === 'snapshot') snaps.push(m.snapshot) }
     await new Promise<void>((ok, no) => { ws.onopen = () => ok(); ws.onerror = () => no(new Error('the demo socket failed')) })
     for (let i = 0; i < 50 && !snaps.length; i++) await Bun.sleep(20)
