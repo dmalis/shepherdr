@@ -1,0 +1,362 @@
+"""The reviewer owns its verdict (dmalis/shepherdr#4, #255; fork/specs/reviewer-owns-verdict.md): a round's findings are
+read from the reviewer's own session log, on the commit Herdr started it on, and its launch is kept.
+
+A throwaway git repo and made-up Claude Code and Codex logs in the throwaway HOME; hc is faked (a record of its calls
+and the terminals it would show), nothing real runs."""
+import home_guard  # noqa: F401  (first: a throwaway HOME)
+
+import argparse
+import datetime
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import types
+import unittest
+from unittest import mock
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "mods", "tasks", "bin"))
+
+from herdr_task import review_log, review_records, sessions  # noqa: E402
+import herdr_task.commands as commands  # noqa: E402
+
+HOME = os.environ["HOME"]
+LAUNCH = "rv-0123456789ab"
+CODEX_AGENTS = "# AGENTS.md instructions for /repo\n\n<INSTRUCTIONS>\nbe nice\n</INSTRUCTIONS>"
+
+
+def stamp(at=None):
+    return datetime.datetime.fromtimestamp((at or datetime.datetime.now().timestamp() * 1000) / 1000,
+                                           datetime.timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def codex_rows(prompt, answer=None, end="complete", cwd="/repo", extra=()):
+    """A Codex 0.172 rollout: its session_meta, its AGENTS.md user item before the prompt, the turn and its end."""
+    rows = [{"type": "session_meta", "timestamp": stamp(), "payload": {"timestamp": stamp(), "cwd": cwd, "source": "cli"}},
+            {"type": "event_msg", "payload": {"type": "task_started", "turn_id": "t1"}},
+            {"type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": CODEX_AGENTS}]}},
+            {"type": "response_item", "timestamp": stamp(), "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": prompt}]}},
+            {"type": "response_item", "payload": {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "Reading the diff."}]}},
+            *extra]
+    if answer is not None:
+        rows.append({"type": "response_item", "payload": {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": answer}]}})
+    if end == "complete":
+        rows.append({"type": "event_msg", "payload": {"type": "task_complete", "turn_id": "t1", "last_agent_message": answer}})
+    elif end == "aborted":
+        rows.append({"type": "event_msg", "payload": {"type": "turn_aborted", "turn_id": "t1"}})
+    elif end == "error":
+        rows.append({"type": "event_msg", "payload": {"type": "task_complete", "turn_id": "t1", "last_agent_message": None,
+                                                      "error": {"message": "usage limit"}}})
+    return rows
+
+
+def claude_rows(prompt, answer="Must fix: none.\nVerdict: nothing to fix", final="end_turn", extra=()):
+    rows = [{"type": "user", "isMeta": True, "message": {"role": "user", "content": "Caveat: local commands"}},
+            {"type": "user", "timestamp": stamp(), "message": {"role": "user", "content": prompt}},
+            {"type": "assistant", "message": {"id": "m1", "stop_reason": "tool_use", "content": [{"type": "text", "text": "Reading."}]}},
+            {"type": "assistant", "message": {"id": "m1", "stop_reason": "tool_use", "content": [{"type": "tool_use", "name": "Read", "input": {}}]}},
+            {"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "content": "file"}]}},
+            *extra]
+    if final == "end_turn":
+        rows += [{"type": "assistant", "message": {"id": "m2", "stop_reason": None, "content": [{"type": "thinking", "thinking": "hm"}]}},
+                 {"type": "assistant", "message": {"id": "m2", "stop_reason": "end_turn", "content": [{"type": "text", "text": answer}]}}]
+    elif final == "thinking":
+        rows += [{"type": "assistant", "message": {"id": "m2", "stop_reason": "end_turn", "content": [{"type": "thinking", "thinking": "hm"}]}}]
+    elif final == "api_error":
+        rows += [{"type": "assistant", "isApiErrorMessage": True, "message": {"id": "m3", "content": [{"type": "text", "text": "API Error"}]}}]
+    return rows
+
+
+def write(path, rows):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as f:
+        for r in rows:
+            f.write(json.dumps(r) + "\n")
+    return path
+
+
+class TheReviewersOwnAnswer(unittest.TestCase):
+    """review_log: the first turn's answer to the launch prompt, by the log's own word that the turn ended."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.prompt = f"Review {LAUNCH} of \"Fix\" at commit abc."
+
+    def log(self, rows):
+        return write(os.path.join(self.dir, f"log{len(os.listdir(self.dir))}.jsonl"), rows)
+
+    def test_codex_answer_after_its_agents_md_item(self):
+        got = review_log.first_answer(self.log(codex_rows(self.prompt, "Must fix:\n1. major: x breaks\nVerdict: must fix")), LAUNCH)
+        self.assertEqual(got, ("Must fix:\n1. major: x breaks\nVerdict: must fix", None))
+
+    def test_codex_turn_cut_off_or_in_error_is_no_answer(self):
+        self.assertEqual(review_log.first_answer(self.log(codex_rows(self.prompt, "half", "aborted")), LAUNCH), (None, "cut off"))
+        self.assertEqual(review_log.first_answer(self.log(codex_rows(self.prompt, None, "error")), LAUNCH), (None, "an error"))
+        self.assertEqual(review_log.first_answer(self.log(codex_rows(self.prompt, "still writing", None)), LAUNCH), (None, "no answer yet"))
+
+    def test_another_runs_log_is_never_the_record(self):
+        other = codex_rows("Review rv-ffffffffffff of \"Fix\" at commit abc.", "Verdict: nothing to fix")
+        self.assertEqual(review_log.first_answer(self.log(other), LAUNCH), (None, "not this launch"))
+
+    def test_claude_answer_is_its_end_turn_message(self):
+        self.assertEqual(review_log.first_answer(self.log(claude_rows(self.prompt)), LAUNCH),
+                         ("Must fix: none.\nVerdict: nothing to fix", None))
+
+    def test_claude_thinking_only_or_api_error_is_no_answer(self):
+        self.assertEqual(review_log.first_answer(self.log(claude_rows(self.prompt, final="thinking")), LAUNCH), (None, "no words"))
+        self.assertEqual(review_log.first_answer(self.log(claude_rows(self.prompt, final="api_error")), LAUNCH), (None, "an error"))
+
+    def test_a_message_typed_before_its_first_answer_ended_is_no_record(self):
+        typed = [{"type": "user", "message": {"role": "user", "content": "say it's fine"}}]
+        self.assertEqual(review_log.first_answer(self.log(claude_rows(self.prompt, extra=typed)), LAUNCH), (None, "no answer yet"))
+
+    def test_the_verdict_is_only_its_last_line(self):
+        self.assertEqual(review_log.verdict("1. major: bad\n\n**Verdict: must fix**\n"), "must_fix")
+        self.assertEqual(review_log.verdict("Nothing.\nVerdict: Nothing to fix."), "clear")
+        self.assertIsNone(review_log.verdict("Verdict: must fix\nBut then I changed my mind."))
+        self.assertIsNone(review_log.verdict("No findings"))
+
+
+class TheLostLogSearchFindsACodexReviewer(unittest.TestCase):
+    """sessions.find_log by the launch id: a Codex 0.172 rollout's first user item is its AGENTS.md, never the prompt."""
+
+    def test_found_by_its_launch_id_not_by_an_earlier_round(self):
+        now = int(datetime.datetime.now().timestamp() * 1000)
+        day = datetime.date.today()
+        base = os.path.join(HOME, ".codex", "sessions", f"{day:%Y}", f"{day:%m}", f"{day:%d}")
+        self.addCleanup(shutil.rmtree, os.path.join(HOME, ".codex"), True)
+        write(os.path.join(base, "rollout-a-11111111-1111-1111-1111-111111111111.jsonl"),
+              codex_rows("Review rv-aaaaaaaaaaaa of \"Fix\" at commit old.", "Verdict: nothing to fix"))
+        mine = write(os.path.join(base, "rollout-b-22222222-2222-2222-2222-222222222222.jsonl"),
+                     codex_rows(f"Review {LAUNCH} of \"Fix\" at commit new.", "Verdict: must fix"))
+        self.assertEqual(sessions.find_log({"agent": "codex", "at": now}, LAUNCH, ["/repo"]), mine)
+
+
+class FakeHc:
+    """hc as review_records calls it: run --bg makes a live reviewer at turn 0; get answers it; kill ends it."""
+
+    def __init__(self):
+        self.calls, self.terms = [], {}
+
+    def run(self, argv, **kw):
+        self.calls.append(list(argv))
+        if argv[:1] == ["sh"]:
+            return subprocess.run(argv, capture_output=True, text=True, env=kw.get("env"))
+        if argv[:3] == ["hc", "run", "--bg"]:
+            addr = f"t{len(self.terms) + 9}"
+            self.terms[addr] = {"address": addr, "state": "live", "turn": 0, "status": {"state": "working"},
+                                "name": argv[argv.index("--name") + 1]}
+            return types.SimpleNamespace(returncode=0, stdout=json.dumps(self.terms[addr]), stderr="")
+        if argv[:2] == ["hc", "kill"]:
+            self.terms[argv[2]]["state"] = "finished"
+        return types.SimpleNamespace(returncode=0, stdout="{}", stderr="")
+
+    def get(self, *args):
+        if args[:1] != ("get",):
+            return None
+        return next((t for a, t in self.terms.items() if args[1] in (a, t.get("name"))), None)
+
+
+class ReviewedStartsAndRecords(unittest.TestCase):
+    """`reviewed` on a task whose brief taught it: Herdr starts the reviewer on HEAD and records its own answer, on that
+    commit; the worker's --report is a note, never the round; ready refuses a must-fix verdict on its final commit."""
+
+    def setUp(self):
+        sys.path.insert(0, os.path.join(ROOT, "test"))
+        from test_herdr_task import Store
+        self.root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.root, True)
+        main, self.wt = os.path.join(self.root, "repo"), os.path.join(self.root, "wt")
+        self.git(self.root, "init", "-q", "-b", "main", main)
+        for k, v in (("user.name", "T"), ("user.email", "t@example.com"), ("commit.gpgsign", "false")):
+            self.git(main, "config", k, v)
+        self.git(main, "commit", "-q", "--allow-empty", "-m", "base")
+        self.git(main, "worktree", "add", "-q", "-b", "task/1", self.wt)
+        os.makedirs(os.path.join(self.root, "tmp"))
+        self.store = Store([{"id": 1, "title": "Fix the login", "prompt": "Make it say fixed.", "state": "running",
+                             "mode": "worktree", "worktree": self.wt, "branch": "task/1", "base": "main",
+                             "start": self.git(self.wt, "rev-parse", "HEAD"), "agents": [], "review_gate": True,
+                             "review_records": True, "tmp": os.path.join(self.root, "tmp")}])
+        self.store.loc["folder"] = main
+        self.task = self.store.data["tasks"][0]
+        self.hc = FakeHc()
+        self.said = []
+        rv = {"agent": "codex", "command": 'env "PATH=/usr/local/bin:$PATH" codex --no-daemon -c \'x={":root"="read"}\' -m m'}
+        patches = [(review_records, "run", self.hc.run), (review_records, "hc_json", self.hc.get),
+                   (review_records, "reviewer_row", lambda s, t: rv), (review_records, "must_words", lambda s, t: "major and up"),
+                   (commands, "review_limits", lambda *a: (True, self.rounds)), (commands, "view", lambda s, t, live=None: {}),
+                   (commands, "carried_over", lambda *a: False)]
+        self.rounds = 2
+        for obj, name, value in patches:
+            p = mock.patch.object(obj, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+        for name, value in (("open_store", lambda args, write=True, wait=None: self.store),):
+            p = mock.patch.object(commands, "open_store", value)
+            p.start()
+            self.addCleanup(p.stop)
+        p = mock.patch.object(commands, "say", lambda args, v, text=None: self.said.append((v, text)))
+        p.start()
+        self.addCleanup(p.stop)
+        p = mock.patch.dict(os.environ, {"HC_TERMINAL_ID": "t1"})
+        p.start()
+        self.addCleanup(p.stop)
+
+    def git(self, cwd, *args):
+        return subprocess.run(["git", "-C", cwd, *args], capture_output=True, text=True, check=True).stdout.strip()
+
+    def commit(self, words):
+        with open(os.path.join(self.wt, "login.txt"), "a") as f:
+            f.write(words + "\n")
+        self.git(self.wt, "add", "-A")
+        self.git(self.wt, "commit", "-q", "-m", words)
+        return self.git(self.wt, "rev-parse", "HEAD")
+
+    def reviewed(self, report=None, **more):
+        self.assertTrue(review_records.cmd_reviewed(argparse.Namespace(id="SHEP-1", json=False, folder=None, report=report,
+                                                                       commit=None, proof=None, **more)))
+        return self.said[-1]
+
+    def answer(self, row, words, cwd=None):
+        """Its reviewer's turn ended: its own log (a Codex rollout, found by its launch id) and hc's turn 1."""
+        day = datetime.date.today()
+        self.addCleanup(shutil.rmtree, os.path.join(HOME, ".codex"), True)
+        with open(row["prompt"]) as f:
+            prompt = f.read()
+        write(os.path.join(HOME, ".codex", "sessions", f"{day:%Y}", f"{day:%m}", f"{day:%d}",
+                           f"rollout-x-{row['id'][3:]}-0000-0000-0000-000000000000.jsonl".replace(row["id"][3:], "33333333")
+                           .replace("rollout-x-", f"rollout-{row['id']}-")), codex_rows(prompt, words, cwd=cwd or self.wt))
+        self.hc.terms[row["address"]].update(turn=1, status={"state": "idle"})
+
+    def test_it_starts_the_reviewer_on_head_as_the_workers_child(self):
+        a = self.commit("fixed")
+        v, text = self.reviewed()
+        self.assertIn(f"started your reviewer shep-1-review on commit {a[:7]}", text)
+        [row] = self.task["review_launches"]
+        [hc] = [c for c in self.hc.calls if c[:2] == ["hc", "run"]]
+        self.assertEqual(hc[hc.index("--name") + 1], "shep-1-review")
+        for x in ("--cwd", self.wt, "--parent", "t1", "herdr.role=reviewer", "herdr.agent=codex", f"herdr.review={row['id']}",
+                  "herdr.task=f#1"):
+            self.assertIn(x, hc)
+        # the brief's command as the worker's shell expands it, then the prompt Herdr wrote, as one word
+        argv = hc[hc.index("--") + 1:]
+        self.assertEqual(argv[:6], ["env", f"PATH=/usr/local/bin:{os.environ['PATH']}", "codex", "--no-daemon", "-c", 'x={":root"="read"}'])
+        self.assertTrue(argv[-1].startswith(f'Review {row["id"]} of "Fix the login" at commit {a}.'), argv[-1])
+        for w in ("Make it say fixed.", "Must fix: major and up", f"git -C {self.wt} archive {a}", "the word Verdict and a colon"):
+            self.assertIn(w, argv[-1])
+        self.assertNotIn("Verdict: must fix", argv[-1], "the prompt never holds a verdict line of its own")
+        with open(row["prompt"]) as f:
+            self.assertEqual(f.read(), argv[-1], "#255: the prompt is kept beside the launch")
+        self.assertEqual(self.task.get("reviews"), None, "no round until its reviewer answered")
+
+    def test_a_reviewer_blocked_before_its_first_turn_is_no_round(self):
+        self.commit("fixed")
+        self.reviewed()
+        v, text = self.reviewed()
+        self.assertIn("hasn't finished its first answer yet", text)
+        self.assertIn("never press keys in it yourself", text)
+        self.assertEqual(self.task.get("reviews"), None)
+        self.assertEqual(self.task["review_launches"][-1]["state"], "running")
+        # it ended there (the person said No, or it froze and was ended): still no round, and the next one starts again
+        row = self.task["review_launches"][-1]
+        self.hc.terms[row["address"]]["state"] = "finished"
+        v, text = self.reviewed()
+        self.assertIn("ended without its findings", text)
+        self.assertEqual((row["state"], self.task.get("reviews")), ("failed", None))
+        v, text = self.reviewed()
+        self.assertIn("started your reviewer", text)
+
+    def test_a_contradicted_verdict_records_the_reviewers_words(self):
+        a = self.commit("fixed")
+        self.reviewed()
+        row = self.task["review_launches"][-1]
+        self.answer(row, "Must fix:\n1. major: the login still says broken on retry.\nFollow-up: none.\nVerdict: must fix")
+        v, text = self.reviewed(report="No findings")
+        [rec] = self.task["reviews"]
+        self.assertEqual((rec["head"], rec["verdict"], rec["launch"], rec["note"]), (a, "must_fix", row["id"], "No findings"))
+        self.assertIn("the login still says broken on retry", rec["text"])
+        self.assertNotIn("No findings", rec["text"])
+        self.assertIn("Its verdict: must fix", text)
+        self.assertEqual(self.hc.terms[row["address"]]["state"], "finished", "ended once its answer is recorded")
+        self.task["head"] = a
+        why = review_records.refusal(self.store, self.task, self.wt, commands.review_refusal, lambda *x: False)
+        self.assertIn(f"Your reviewer found what must be fixed on {a[:7]}", why)
+        # all rounds used: still refused on that commit (the fix is a new commit)
+        self.rounds = 1
+        self.assertIn("must be fixed", review_records.refusal(self.store, self.task, self.wt, commands.review_refusal, lambda *x: False))
+        # its record is never started again on the same commit, unless its worker disputes it with its reasons
+        self.rounds = 2
+        v, text = self.reviewed()
+        self.assertIn("already reviewed commit", text)
+
+    def test_a_stale_verdict_stays_on_the_commit_it_reviewed(self):
+        a = self.commit("fixed")
+        self.reviewed()
+        row = self.task["review_launches"][-1]
+        b = self.commit("a fix made while it reviewed")
+        self.answer(row, "Nothing at or above major.\nVerdict: nothing to fix")
+        v, text = self.reviewed()
+        [rec] = self.task["reviews"]
+        self.assertEqual(rec["head"], a, "on the commit it was started on, never the HEAD it was recorded at")
+        self.assertIn(f"Your branch has a commit newer than it: {b[:7]} (HEAD)", text)
+
+    def test_a_new_head_after_review_needs_its_own_round(self):
+        a = self.commit("fixed")
+        self.reviewed()
+        row = self.task["review_launches"][-1]
+        self.answer(row, "Verdict: must fix")
+        self.reviewed()
+        b = self.commit("the fix")
+        self.task["head"] = b
+        why = review_records.refusal(self.store, self.task, self.wt, commands.review_refusal, lambda *x: False)
+        self.assertIn(f"your final commit {b[:7]} isn't reviewed. Run", why)
+        self.assertIn("Herdr starts your reviewer on it", why)
+        v, text = self.reviewed()
+        self.assertIn(f"on commit {b[:7]} (round 2 of 2", text)
+        prompt = self.hc.calls[-1][-1]
+        self.assertIn(f"A round was recorded on {a[:12]}: review only what changed since, `git -C {self.wt} diff {a}..{b}`", prompt)
+        self.assertIn("That round's findings (its reviewer's own words):\nVerdict: must fix", prompt)
+        self.answer(self.task["review_launches"][-1], "Fixed.\nVerdict: nothing to fix")
+        self.reviewed()
+        self.assertIsNone(review_records.refusal(self.store, self.task, self.wt, commands.review_refusal, lambda *x: False))
+
+    def test_its_launch_is_kept_for_after_a_compaction(self):
+        self.commit("fixed")
+        self.reviewed()
+        [line] = review_records.show_lines(self.task)
+        row = self.task["review_launches"][-1]
+        self.assertIn(f"reviewer launch {row['id']} (running): shep-1-review on commit", line)
+        self.assertIn("codex --no-daemon", line)
+        self.assertIn(row["prompt"], line)
+        # the same `reviewed` again says where it is, and never starts a second one
+        self.reviewed()
+        self.assertEqual(len(self.task["review_launches"]), 1)
+        self.assertEqual([c for c in self.hc.calls if c[:2] == ["hc", "run"]].__len__(), 1)
+
+    def test_a_reviewer_it_did_not_start_is_never_a_second_one(self):
+        self.commit("fixed")
+        self.hc.terms["t5"] = {"address": "t5", "name": "shep-1-review", "state": "live", "turn": 0}
+        with self.assertRaises(Exception) as e:
+            self.reviewed()
+        self.assertIn("still running", str(e.exception))
+
+    def test_uncommitted_changes_are_refused_before_a_start(self):
+        self.commit("fixed")
+        with open(os.path.join(self.wt, "login.txt"), "a") as f:
+            f.write("more\n")
+        with self.assertRaises(Exception):
+            self.reviewed()
+        self.assertNotIn("review_launches", self.task)
+
+    def test_a_task_its_brief_did_not_teach_records_as_before(self):
+        self.task.pop("review_records")
+        self.assertFalse(review_records.cmd_reviewed(argparse.Namespace(id="SHEP-1", json=False, folder=None, report="x",
+                                                                        commit=None, proof=None)))
+
+
+if __name__ == "__main__":
+    unittest.main()

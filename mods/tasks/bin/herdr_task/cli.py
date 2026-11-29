@@ -397,7 +397,11 @@ def main():
                                                   "(refused when it changed anything)")
     c = cmd("reviewed", cmd_reviewed, "a task's agent records one review round of its current commit (Review: on): ready then "
                                       "accepts that commit; uses one of its Review rounds")
-    c.add_argument("--report", help="the round's findings in a line (levels, what was fixed)")
+    c.add_argument("--report", help="the round's findings in a line (levels, what was fixed); where Herdr starts the "
+                                    "reviewer (its brief says so): only your own note, never the round's findings")
+    # dmalis/shepherdr#4: what the worker's own checks showed (those its reviewer's sandbox can't run), for its prompt
+    c.add_argument("--context", metavar="FILE", help="where Herdr starts the reviewer: a file of what your own checks "
+                                                     "showed, for its prompt")
     c.add_argument("--commit", help="the commit the reviewer read, never a fix committed after it; only needed when you "
                                     "committed since (default: HEAD, the newest commit of the task's branch, wherever it is "
                                     "checked out)")

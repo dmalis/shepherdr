@@ -165,8 +165,9 @@ class Flow(harness.Throwaway):
         # the start limits off (Settings > Machines; herdr_task/machine.py HOLD): a busy host (GitHub's 4-core runner)
         # would queue the start, and the path would depend on the machine instead of the code
         with open(self.settings, "w") as f:
+            # review_records off on the one path main also runs (dmalis/shepherdr#4): its own case is CASES "records"
             json.dump({"everywhere": {"tasks": {"worktree_root": self.trees, "review_rounds": 1, "merge": "ask", "proof": False,
-                                                **self.tasks_settings},
+                                                "review_records": False, **self.tasks_settings},
                                       "machine": dict.fromkeys(START_LIMITS)}}, f)
         # dmalis/shepherdr#488, the failure the stall view protects: its observation data unreadable (a torn stalls
         # snapshot here, a torn sync record in the home: FlowCheck.setUpClass) changes nothing else on the path
@@ -324,6 +325,21 @@ class Flow(harness.Throwaway):
                     f.write("login: fixed\n")
                 subprocess.run(["git", "commit", "-qam", "Fix the login"], cwd=worktree(), env=self.env(), check=True, capture_output=True)
                 r = self.ht("reviewed", "1", "--report", "No findings", cwd=worktree(), terminal=self.worker())
+            # dmalis/shepherdr#4, #255 (CASES "records"): Herdr starts the reviewer and records its own answer
+            elif step in ("review-start", "review-fix"):
+                self.commit(worktree(), "login: fixed\n" if step == "review-start" else "login: fixed, on retry too\n")
+                r = self.ht("reviewed", "1", cwd=worktree(), terminal=self.worker())
+            elif step == "review-blocked":
+                # its reviewer still on its first turn (its start screen, or at work): no round
+                r = self.ht("reviewed", "1", cwd=worktree(), terminal=self.worker())
+            elif step in ("review-done", "review-fixed"):
+                # its turn ended: its own Codex log says must fix, its worker says "No findings"
+                self.review_answer("1. major: the login still says broken on retry.\nVerdict: must fix" if step == "review-done"
+                                   else "Nothing at or above major.\nVerdict: nothing to fix")
+                r = self.ht("reviewed", "1", *(["--report", "No findings"] if step == "review-done" else []),
+                            cwd=worktree(), terminal=self.worker())
+            elif step == "ready-refused":
+                r = self.ht("ready", "1", "--summary", "The login page says fixed", cwd=worktree(), terminal=self.worker())
             elif step in ("ready", "ready-again"):
                 r = self.ht("ready", "1", "--summary", "The login page says fixed", cwd=worktree(), terminal=self.worker())
             elif step == "rebase":
@@ -388,6 +404,41 @@ class Flow(harness.Throwaway):
             out.append({"step": step, **r, "sends": self.sends(), **started, **touched, **self.github(), **self.settled(step),
                         **({"remote": self.remote_log()} if self.world else {})})
         return out
+
+    def commit(self, wt, words):
+        with open(os.path.join(wt, "login.txt"), "w") as f:
+            f.write(words)
+        subprocess.run(["git", "commit", "-qam", "Fix the login"], cwd=wt, env=self.env(), check=True, capture_output=True)
+
+    def review_answer(self, words):
+        """The reviewer Herdr started ended its first turn with these words: its own Claude Code log (found by the launch
+        id its prompt opens with, in its worktree's projects folder) and the fake core's turn 1."""
+        import datetime
+        import uuid
+        row = self.task()["review_launches"][-1]
+        with open(os.path.join(self.hcdir, "state.json")) as f:
+            term = json.load(f)["terminals"][row["address"]]
+        prompt = term["argv"][-1]
+        folder = os.path.join(os.environ["HOME"], ".claude", "projects", re.sub(r"[^A-Za-z0-9]", "-", row["cwd"]))
+        os.makedirs(folder, exist_ok=True)
+        stamp = datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
+        mid = "msg_" + uuid.uuid4().hex
+        rows = [{"type": "user", "timestamp": stamp, "message": {"role": "user", "content": prompt}},
+                {"type": "assistant", "message": {"id": mid, "role": "assistant", "stop_reason": "tool_use",
+                                                  "content": [{"type": "tool_use", "name": "Read", "input": {}}]}},
+                {"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "content": "login: fixed"}]}},
+                {"type": "assistant", "message": {"id": mid + "2", "role": "assistant", "stop_reason": "end_turn",
+                                                  "content": [{"type": "text", "text": words}]}}]
+        with open(os.path.join(folder, f"{uuid.uuid4()}.jsonl"), "w") as f:
+            f.writelines(json.dumps(x) + "\n" for x in rows)
+        with open(os.path.join(self.hcdir, "state.json.lock"), "a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            with open(os.path.join(self.hcdir, "state.json")) as f:
+                s = json.load(f)
+            s["terminals"][row["address"]].update(turn=1, status={"state": "idle", "app": "codex"})
+            with open(os.path.join(self.hcdir, "state.json.tmp"), "w") as f:
+                json.dump(s, f, indent=1, sort_keys=True)
+            os.replace(os.path.join(self.hcdir, "state.json.tmp"), os.path.join(self.hcdir, "state.json"))
 
     def agent_up(self):
         """The fake core shows the worker's terminal running its agent, at rest (a real core's agent field)."""
@@ -734,6 +785,11 @@ CASES = {
     # #385: GitHub says the repo is archived and refuses its pushes
     "old-archived": (("add", "start", "round", "reviewed", "ready"), None, "archived"),
     "archived": (("add", "start", "round", "reviewed", "ready", "accept"), None, "archived"),
+    # dmalis/shepherdr#4, #255: Herdr starts the reviewer and records its own words on the commit it read: blocked
+    # before its first turn is no round, its must-fix verdict stands against the worker's "No findings", ready refuses
+    # that commit, and the fix (a new head) gets its own round before ready takes it
+    "records": (("add", "start", "round", "review-start", "review-blocked", "review-done", "ready-refused", "review-fix",
+                 "review-fixed", "ready"), {"review_records": True, "review_rounds": 2}),
 }
 # feedback b0a66147cb: Accept's merge sets off a schedule whose check is down. Before, the merge was dropped; now it is
 # kept, checked again, and a run names it once the check works (dropping() puts the old code back to compare)
@@ -779,7 +835,7 @@ class FlowCheck(unittest.TestCase):
             # the failure it protects: this tree with a worker that no longer reports to its Assistant
             runs.append(("break", broken(os.path.join(cls.dir, "break"))))
             # Stalls 2d's cases (CASES): the typed ask and answer on this branch, the stale-wait incident on both
-            runs += [("typed", ROOT), ("incident", ROOT), ("old-incident", main)]
+            runs += [("typed", ROOT), ("incident", ROOT), ("old-incident", main), ("records", ROOT)]
             # feedback b0a66147cb: this tree, and this tree with the merge dropped again (main has the fix once merged)
             runs += [("kept-merge", ROOT), ("dropped-merge", dropping(os.path.join(cls.dir, "dropped")))]
             # A1's cases on this tree, and each failure on main while main is from before it (once merged, main is this)
@@ -1074,6 +1130,51 @@ class FlowCheck(unittest.TestCase):
         accept = self.ran("archived", "accept")
         self.assertIn('"Fix the login" accepted: merged into main; done.', accept["out"])
         self.assertEqual(accept["remote"], ["First"], "nothing went to the archived repo")
+
+    @unittest.skipIf(REAL_CORE, "the slice cases run on the fakes only")
+    def test_the_reviewer_owns_its_verdict(self):
+        """dmalis/shepherdr#4, #255: `reviewed` starts the reviewer as the worker's child on its HEAD; blocked before its
+        first turn it is no round; its own must-fix words are the round, on the commit it read, whatever the worker
+        says; ready refuses that commit; the fix gets its own round, with the last one's findings, before ready."""
+        run = lambda name: self.at("records", name)  # noqa: E731
+        start = run("review-start")
+        self.assertEqual((start["code"], start["err"]), (0, ""), start["out"])
+        self.assertIn("started your reviewer flow-1-review on commit <sha> (round 1 of 2, not recorded yet)", start["out"])
+        [rv] = start["sends"]
+        self.assertEqual((rv["to"], rv["parent"], rv["labels"]["herdr.role"], rv["labels"]["herdr.review"]),
+                         ("t3", self.worker_of("records"), "reviewer", "rv-<sha>"), "the worker's own child, its launch id labelled")
+        self.assertTrue(rv["argv"][-1].startswith(f"Review {rv['labels']['herdr.review']} of \"Fix the login\" at commit <sha>."))
+        self.assertIn("The login page says broken. Make it say fixed.", rv["argv"][-1])
+        blocked = run("review-blocked")
+        self.assertEqual(blocked["code"], 0, blocked["out"])
+        self.assertIn("hasn't finished its first answer yet", blocked["out"])
+        self.assertEqual(blocked["sends"], [])
+        done = run("review-done")
+        self.assertEqual((done["code"], done["err"]), (0, ""), done["out"])
+        self.assertIn("review round 1 of 2 recorded for commit <sha>, from your reviewer's own log", done["out"])
+        self.assertIn("Its verdict: must fix", done["out"])
+        self.assertIn("the login still says broken on retry", done["out"])
+        self.assertEqual(self.row_of("records", "review-done").get("review"), "changes")
+        refused = run("ready-refused")
+        self.assertNotEqual(refused["code"], 0, refused["out"])
+        self.assertIn("Your reviewer found what must be fixed on <sha> (its verdict: must fix)", refused["out"] + refused["err"])
+        self.assertEqual(refused["github"], [], "no pull request for that commit")
+        fix = run("review-fix")
+        self.assertIn("(round 2 of 2, not recorded yet)", fix["out"])
+        [rv2] = fix["sends"]
+        self.assertIn("That round's findings (its reviewer's own words):\n1. major: the login still says broken on retry.", rv2["argv"][-1])
+        self.assertIn("review round 2 of 2 recorded", run("review-fixed")["out"])
+        self.assertEqual(self.row_of("records", "review-fixed").get("review"), "passed")
+        ready = run("ready")
+        self.assertEqual((ready["code"], ready["err"]), (0, ""), ready["out"])
+        self.assertIn("is ready: pull request #1", ready["out"])
+
+    def worker_of(self, run):
+        return next(x["to"] for e in self.runs[run] if e["step"] == "start" for x in e["sends"] if "argv" in x)
+
+    def row_of(self, run, name):
+        [t] = [t for t in self.at(run, name)["tasks"] if t.get("name") == TITLE]
+        return t
 
     def test_branch_equals_main(self):
         branch, main = flatten(self.runs["branch"]), flatten(self.runs["main"])
