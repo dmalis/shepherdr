@@ -359,7 +359,7 @@ def pr_open(s, task, repo, summary=None):
             pr_describe(s, task, summary)
             if summary:
                 pr_note(task, pr.get("repo") or repo, summary)
-            issue_link.ensure(task, repo, gh)  # dmalis/shepherdr#298: its Part of #n lines, the ones it lacks
+            issue_link.try_ensure(task, repo, gh)  # dmalis/shepherdr#298: its Part of #n lines, the ones it lacks
             return pr
         if ok and pr.get("taken"):
             # --pr (#1155): the pull request it took is closed: said, never a new one of its own instead.
@@ -373,7 +373,7 @@ def pr_open(s, task, repo, summary=None):
         pr_describe(s, task, summary)
         if summary:
             pr_note(task, repo, summary)
-        issue_link.ensure(task, repo, gh)  # dmalis/shepherdr#298
+        issue_link.try_ensure(task, repo, gh)  # dmalis/shepherdr#298
         return task["pr"]
     # SHEP-59: never a second pull request for a branch that already had one merged (one at its tip
     # is done before this: already_merged()); commits made since go on a new branch.

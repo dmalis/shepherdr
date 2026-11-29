@@ -13,7 +13,7 @@ a76d11cd87). Ready never opens an issue itself: its agent checks for one already
 
 import re
 
-from .base import Fail
+from .base import Fail, now
 
 BRIEF_LINE = re.compile(r"^[ \t]*(?:[-*][ \t]+)?(?:\*\*)?issues?(?:\*\*)?[ \t]*:(?:\*\*)?(.*)$", re.I | re.M)
 
@@ -139,8 +139,10 @@ def _confirmed(task):
 def out_of_queue(task, repo=None):
     """A4 rounds 2 and 3: GitHub merges a pull request in its merge queue (or set to merge by itself) without asking
     Herdr again, whoever put it there (Herdr, an agent's gh pr merge, GitHub's button), so one whose link isn't
-    confirmed leaves it until it is. That merge was asked for: it merges by itself once the link is there, through the
-    merge guard (an Accept is never lost). (ok, words for the person when it couldn't)."""
+    confirmed leaves it until it is. Only a merge Herdr made itself (an Accept, Merge on its own: merge_queued) comes
+    back, as a push's dequeue does (#1215's `dequeued`, which ready's merge policy reads), and never past a risk hold;
+    one queued from outside Herdr is never made an automatic merge of Herdr's (round 4). (ok, words for the person
+    when it couldn't)."""
     pr = task.get("pr") or {}
     if not pr.get("number") or not (pr.get("repo") or repo):
         return True, None
@@ -152,9 +154,31 @@ def out_of_queue(task, repo=None):
         ok, err = unqueue(q)
         if not ok:
             return False, f"taking it out of GitHub's merge queue failed: {err}"
-        task["auto_merge"] = task.get("auto_merge") or "checks"
+        if task.get("merge_queued"):
+            task["dequeued"] = now()
+            if not task.get("risk_held"):
+                task["auto_merge"] = task.get("auto_merge") or "checks"
     task.pop("merge_queued", None)
     return True, None
+
+
+def try_ensure(task, repo, gh):
+    """Ready (round 4): a link GitHub won't take just now never fails ready, so its merge policy and its reviewer's
+    risk hold apply as always; the line stays owed (task[PENDING]) and the merge guard holds every merge until GitHub
+    shows it."""
+    try:
+        return ensure(task, repo, gh)
+    except Fail:
+        return False
+
+
+def ready_words(task):
+    """What ready adds while a line is owed."""
+    left = task.get(PENDING)
+    if not left:
+        return ""
+    return (f" GitHub doesn't show {', '.join(left)} on its pull request yet (GitHub refused the edit or couldn't be "
+            "reached just now): it merges only once it does, and Herdr adds it on its own.")
 
 
 def link_pass(t, gh):

@@ -211,19 +211,41 @@ class OpenPullRequest(unittest.TestCase):
         self.assertEqual(t["merge_queued"], 1)
 
     def test_a_queue_herdr_wasn_t_told_of_is_asked_too(self):
-        """Round 3: queued on GitHub by hand (no merge_queued here): GitHub is asked anyway, it leaves the queue, and
-        the merge asked for is kept (it merges by itself through the guard once the link is there)."""
+        """Round 3: queued on GitHub by hand (no merge_queued here): GitHub is asked anyway and it leaves the queue.
+        Round 4: a merge from outside Herdr is never made Herdr's own (it could pass Ask or a risk hold); Herdr's own
+        (merge_queued) comes back as a push's dequeue does, never past a risk hold."""
         t = {"issues": [7], "pr": {"number": 3, "repo": REPO}, "link_missing": ["Part of #7"]}
         took = []
         with mock.patch("herdr_task.github.queue_entry", lambda task: {"in": False, "auto": True, "id": "PR_3"}), \
                 mock.patch("herdr_task.github.unqueue", lambda q: (took.append(q["id"]), (True, None))[1]):
             self.assertTrue(issue_link.link_pass(t, FakeGh("No link.", edit_ok=False)))
-        self.assertEqual((took, t["auto_merge"]), (["PR_3"], "checks"))
-        t["auto_merge"] = "auto"
+        self.assertEqual((took, t.get("auto_merge"), t.get("dequeued")), (["PR_3"], None, None))
         with mock.patch("herdr_task.github.queue_entry", lambda task: {"in": True, "auto": False, "id": "PR_3"}), \
                 mock.patch("herdr_task.github.unqueue", lambda q: (True, None)):
+            issue_link.out_of_queue(dict(t, merge_queued=1, risk_held=True))
+            mine = dict(t, merge_queued=1)
+            issue_link.out_of_queue(mine)
+            t["auto_merge"], t["merge_queued"] = "auto", 1
             issue_link.out_of_queue(t)
+        self.assertEqual((mine["auto_merge"], bool(mine["dequeued"])), ("checks", True))
+        held = dict(t, merge_queued=1, risk_held=True)
+        held.pop("auto_merge")
+        with mock.patch("herdr_task.github.queue_entry", lambda task: {"in": True, "auto": False, "id": "PR_3"}), \
+                mock.patch("herdr_task.github.unqueue", lambda q: (True, None)):
+            issue_link.out_of_queue(held)
+        self.assertNotIn("auto_merge", held)  # a risk the person hasn't seen: never merged by itself
         self.assertEqual(t["auto_merge"], "auto")  # Merge on its own stays as it was
+
+    def test_a_link_github_won_t_take_never_fails_ready(self):
+        """Round 4: ready stopped at a failed edit before its merge policy and risk hold; now it goes through, the line
+        owed (the merge guard holds every merge), and says so."""
+        t = {"issues": [7], "pr": {"number": 3, "repo": REPO}, "link_missing": ["Part of #7"]}
+        with mock.patch("herdr_task.github.queue_entry", lambda task: {"in": False, "auto": False, "id": "PR_3"}):
+            self.assertFalse(issue_link.try_ensure(t, REPO, FakeGh("No link.", edit_ok=False)))
+        self.assertEqual(t["link_missing"], ["Part of #7"])
+        self.assertIn("GitHub doesn't show Part of #7 on its pull request yet", issue_link.ready_words(t))
+        self.assertTrue(issue_link.try_ensure(t, REPO, FakeGh("No link.")))
+        self.assertEqual(issue_link.ready_words(t), "")
         with mock.patch("herdr_task.github.queue_entry", lambda task: {"in": False, "auto": False, "id": "PR_3"}):
             self.assertEqual(issue_link.out_of_queue({"pr": {"number": 3, "repo": REPO}}), (True, None))
 

@@ -1646,7 +1646,8 @@ def finalize(s, t):
         from .checkwait import fresh  # dmalis/shepherdr#42: the checks of the commit before aren't this hand-in's
         fresh(pr)
         msg = (f"{s.name(t)} is ready: pull request #{pr['number']}, {pr['url']}. It shows Working until its checks "
-               "pass and GitHub says it can merge; a failing check or a conflict comes back to you to fix.")
+               "pass and GitHub says it can merge; a failing check or a conflict comes back to you to fix.") \
+            + issue_link.ready_words(t)  # dmalis/shepherdr#298 round 4: a line GitHub doesn't show yet
     # dmalis/shepherdr#215: Proof on and none found: a merge on its own waits for the person, never before its proof
     merge = merge_policy(s, t)
     policy = proof_hold.policy(s, t, merge)
