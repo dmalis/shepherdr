@@ -42,11 +42,13 @@ export function reachable(graph, known = []) {
     const r = route.join(">");
     const name = node.core?.name || route[route.length - 1] || node.host || "";
     const live = new Set((node.assistants ?? []).map((a) => a.space).filter(Boolean));
-    const own = (node.spaces ?? []).filter((s) => s?.id && !s.machine);
     // the machine's core name, the name its link gave, or "@" and its core id (core/host.js)
     const called = [name, route[route.length - 1], node.core?.id && `@${node.core.id}`].filter(Boolean);
     const mine = known.filter((k) => k?.id && (route.length ? called.includes(k.machine) : !k.machine || called.includes(k.machine)));
     const every = node.everything ?? mine.find((s) => s.everything)?.id;
+    // #374: an entry with no name and no folder is a stale copy (an older release reads another machine's spaces from
+    // the window's old list): no space to offer; the known one with its id, if any, is listed in its place
+    const own = (node.spaces ?? []).filter((s) => s?.id && !s.machine && (s.name || s.folder || s.id === every));
     for (const s of [...own, ...mine]) {
       if (!s?.id) continue;
       const root = s.id === every;

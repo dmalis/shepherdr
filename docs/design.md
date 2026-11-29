@@ -15,8 +15,8 @@ Two kinds of line here:
 `test/test_design.py` checks a few rules a machine can: raw colours, font sizes off the scale, endless animations,
 hover outside `@media (hover: hover)`, a monospace stack written out and a z-index layer written as a number may only
 get fewer in stylesheets and inline styles, the grey of second lines and a control's edge pass contrast on their main
-surfaces, whatever moves stops under each reduced-motion switch alone, and every haptic goes through `haptic()` with
-no hidden switch.
+surfaces, whatever moves stops under each reduced-motion switch alone, every haptic goes through `haptic()` with
+no hidden switch, and no new class is defined in two stylesheets.
 
 People keep Shepherdr open all day, on a phone between other things and on a desktop beside their editor. They come
 back to ask four things: what needs me, what is stuck, what just landed, what is going on in this project. The app
@@ -44,6 +44,10 @@ answers those first, stays quiet otherwise, and never makes them wait for it.
   popover at its button with a mouse and a sheet from the bottom on a phone; a dialog can become a sheet on a phone.
   Plain menus move with the arrow keys and close on Tab; a form keeps Tab inside and gives focus back when it closes
   (`web/src/layer-focus.ts`).
+- **Class names:** a class is defined by one stylesheet, the one a rule styles it on its own in (`.grp{…}`); others
+  style it only in context (`.app.phone .grp`). A new component's classes get a name no other stylesheet defines, or
+  it takes on that one's layout: a card group named `.grp` came out a flex row from the sidebar's `.grp` (#405).
+  `test/test_design.py` lists the classes two files define today; that list only gets shorter.
 - **Words:** the vocabulary of [docs/develop.md](develop.md); keys as [docs/shortcuts.md](shortcuts.md) lists them.
 - **A new colour token** gets a value in light (`:root`), the device's dark (`prefers-color-scheme: dark`), Dark
   (`[data-theme="dark"]`) and Night (`[data-theme="night"]`), measured for contrast on the surfaces it sits on in each,
