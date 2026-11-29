@@ -23,6 +23,7 @@ from .output import line, minutes, view
 from .answered import prompt_answered
 from . import urgent
 from . import wait_record
+from . import stall_history
 
 
 # ---- news -----------------------------------------------------------------------------------
@@ -180,6 +181,7 @@ def news_pass(report, folder=None):
     unknown = set()
     marks = {}  # dmalis/shepherdr#119: key -> urgent now, for every list this pass reads
     stalled, read = {}, set()  # dmalis/shepherdr#488: the stalls found, and the lists read, kept for the app (stalls.py)
+    looked = {}  # dmalis/shepherdr#536: what this pass read of each task, for how a stall of it ended (stall_history.py)
     for path in store_files(folder):
         d = read_list(path)
         if not d or not os.path.isdir(d.get("folder") or ""):
@@ -286,6 +288,7 @@ def news_pass(report, folder=None):
                 current[key] = cur
                 if stall:
                     stalled[key] = stall
+                looked[key] = stall_history.seen(t, v)
                 marks[key] = urgent.urgent_now(t)
                 prev = mine.get(str(t["id"]))
                 mine[str(t["id"])] = {"status": cur["status"], "stall": cur["stall"] or (prev or {}).get("stall"),
@@ -378,8 +381,9 @@ def news_pass(report, folder=None):
             except Exception:  # never stops the news
                 pass
             # Read before the news: a <no-reply> to it leaves it read (news_read()).
-            read = (k.get("labels") or {}).get(READ) if k else None
-            if k and str(read) == str(k.get("turn")) and to not in quiet:
+            # (its own name: `read` is the lists this pass read, which keep() and record() take below)
+            turn_read = (k.get("labels") or {}).get(READ) if k else None
+            if k and str(turn_read) == str(k.get("turn")) and to not in quiet:
                 quiet[to] = {"turn": k.get("turn"), "at": now()}
     # Settings changed for a space: its running Assistant told once, in one message (assistant_settings.py).
     try:
@@ -406,6 +410,12 @@ def news_pass(report, folder=None):
         keep(stalled, read, unknown)
     except Exception as e:  # never stops the news
         report["stalls_error"] = str(e)
+    # dmalis/shepherdr#536: the same stalls as episodes, for `herdr-task stalls` (stall_history.py). After the view: a
+    # failure here never stops the news or the view
+    try:
+        stall_history.record(stalled, read, unknown, looked)
+    except Exception as e:  # never stops the news
+        report["stall_history_error"] = str(e)
 
 
 READ = "herdr.chat.read"  # the Assistant's turn last read (mods/chat/unread.js)
