@@ -128,10 +128,30 @@ def note(name, out, menu=None):
     return " ".join(said) or None
 
 
+def own_task(me):
+    """The task the caller's terminal works on (its herdr.task label), or None."""
+    labels = ((hc("get", me) if me else None) or {}).get("labels") or {}
+    return labels.get("herdr.task") or None
+
+
+def ours(me, t):
+    """feedback 551e2f25ac, dmalis/shepherdr#544: a reviewer or helper the caller's own task started, whatever its name
+    (<key>-design) and whoever its parent was (a reviewer that outlived the worker this one replaced): its labels say
+    the caller's task and a helper's role."""
+    from .agents import HELPER_ROLES
+    labels = (t or {}).get("labels") or {}
+    if labels.get("herdr.role") not in HELPER_ROLES or not labels.get("herdr.task"):
+        return False
+    return labels["herdr.task"] == own_task(me)
+
+
 def cmd_wait_for(args):
-    if not HELPER.fullmatch(args.name or ""):
-        raise Fail("wait-for is for your own reviewer or helper (<your task's key, lower case>-review or -helper).")
-    me, t = os.environ.get("HC_TERMINAL_ID"), hc("get", args.name)
-    if me and t and t.get("parent") not in (me, None):
+    me, t = os.environ.get("HC_TERMINAL_ID"), hc("get", args.name) if args.name else None
+    if me and t and (t.get("parent") == me or ours(me, t)):
+        pass   # its own child, or one its task started
+    elif not HELPER.fullmatch(args.name or ""):
+        raise Fail("wait-for is for a reviewer or helper your task started (<your task's key, lower case>-review or "
+                   "-helper, or any other its task's labels say).")
+    elif me and t and t.get("parent") not in (me, None):
         raise Fail(f"{args.name} isn't yours (another agent started it): wait-for is for the reviewer or helper you started.")
     print(json.dumps(wait_for(args.name, max(1, int(args.timeout)))))

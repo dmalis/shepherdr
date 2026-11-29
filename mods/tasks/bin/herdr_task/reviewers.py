@@ -8,7 +8,7 @@ import re
 import shutil
 
 from .base import hc_json, now, run, STORE
-from .agents import error_words, parent_of, status_word
+from .agents import error_words, owner_of, status_word
 from . import refusals, reviewer_start
 from .settings import reviewer_command
 
@@ -184,7 +184,7 @@ def reviewer_pass(report, read=screen_text):
         if why in reviewer_start.WAITS:
             # #212: left running for the person; its worker hears once of each
             if seen.get("asked") != why:
-                parent = parent_of(k)
+                parent = owner_of(k, hc_json)  # #544: its new worker once its own ended
                 if parent:
                     from .news import send_or_hold
                     # #434: a screen that states a refusal (an expired sign-in) gets no "start it once more"
@@ -199,7 +199,7 @@ def reviewer_pass(report, read=screen_text):
         if why != "error":
             from .tick import quiet_hc
             ended = quiet_hc("kill", k).returncode == 0
-        parent = parent_of(k)
+        parent = owner_of(k, hc_json)  # #544
         if parent:
             from .news import send_or_hold
             send_or_hold(parent, message(k, why, words, ended, text))

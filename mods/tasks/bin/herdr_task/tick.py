@@ -680,6 +680,12 @@ def end_done(s, t, report, pressed=False):
     if not pressed and now() - done_at < DONE_GRACE_MS:
         return []
     me = os.environ.get("HC_TERMINAL_ID")
+    # dmalis/shepherdr#544: a reviewer outlives its worker (a restart keeps its round): once its worker ended, it ends
+    # with the task, before the task's temp folder goes
+    from .agents import orphans
+    for h in orphans(s.key(t)) if t.get("review_launches") else []:
+        if h.get("address") != me and quiet_hc("kill", h).returncode == 0:
+            stop_note("end-done", task=s.ref(t), terminal=h["address"], status="helper", pressed=pressed)
     live = [detail(k) for k in live_agents(s.key(t))]
     live = [k for k in live if k.get("address") != me and (k.get("labels") or {}).get("herdr.role") != "coordinator"]
     if not live:

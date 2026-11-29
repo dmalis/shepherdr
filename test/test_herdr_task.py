@@ -16728,6 +16728,31 @@ class WorkersNeverStallWait(unittest.TestCase):
         self.assertIn("wait-for", launch.OWN)
         self.assertIn("wait-for <its name> --timeout 600", __import__("pathlib").Path(settings.__file__).read_text())
 
+    def test_any_helper_its_own_task_started_whatever_its_name_or_parent(self):
+        """feedback 551e2f25ac, dmalis/shepherdr#544: wait-for refused <key>-design (not a -review/-helper name) and a
+        reviewer that outlived the worker this one replaced (its parent the old worker). Both are its task's, by their
+        labels; another task's reviewer, or a terminal that is no helper, is still refused."""
+        import argparse
+        from herdr_task.base import Fail
+        terms = {"t26": {"address": "t26", "state": "live", "labels": {"herdr.task": "f#1", "herdr.role": "worker"}},
+                 "sd-1-design": {"address": "t30", "state": "live", "parent": "t26",
+                                 "labels": {"herdr.task": "f#1", "herdr.role": "helper"}},
+                 "sd-1-review": {"address": "t31", "state": "live", "parent": "t20",   # its old worker, ended
+                                 "labels": {"herdr.task": "f#1", "herdr.role": "reviewer"}},
+                 "sd-2-review": {"address": "t32", "state": "live", "parent": "t21",
+                                 "labels": {"herdr.task": "f#2", "herdr.role": "reviewer"}},
+                 "sd-1-shell": {"address": "t33", "state": "live", "parent": "t20", "labels": {"herdr.task": "f#1"}}}
+        waited = []
+        with unittest.mock.patch.object(self.hw, "hc", lambda *a: dict(terms[a[1]]) if a[0] == "get" and a[1] in terms else None), \
+                unittest.mock.patch.object(self.hw, "wait_for", lambda name, timeout: waited.append(name) or {}), \
+                unittest.mock.patch.dict(os.environ, {"HC_TERMINAL_ID": "t26"}):
+            for name in ("sd-1-design", "sd-1-review"):
+                self.hw.cmd_wait_for(argparse.Namespace(name=name, timeout=5))
+            for name in ("sd-2-review", "sd-1-shell"):
+                with self.assertRaises(Fail):
+                    self.hw.cmd_wait_for(argparse.Namespace(name=name, timeout=5))
+        self.assertEqual(waited, ["sd-1-design", "sd-1-review"])
+
     def test_hc_says_what_it_relies_on(self):
         """The seam: hc wait's own help says a terminal started with no launch task ends on idle (what wait-for works
         around); a hc whose help no longer says so may have fixed it in herdr-core."""

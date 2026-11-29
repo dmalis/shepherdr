@@ -18,6 +18,7 @@ risks a ban"): it runs the brief's own Reviewer command with `hc run`, reads its
 only once its answer is recorded.
 """
 
+import argparse
 import json
 import os
 import secrets
@@ -132,6 +133,12 @@ def brief_words(s, t, ht, folder):
             f"words) and in your summary, or ask the person. Lost track (after a compaction)? Run `{cmd}` again: it says "
             f"where your reviewer is and what to do next, and starts it when none is running; `{ht} show {s.ref(t)} "
             f"--folder {folder}` prints its exact launch command. Never rebuild it from a summary or a log."
+            # #543: the issues and description it checks; feedback c9ffcc8272: a design round before building
+            f" Herdr hands your reviewer the issues your brief names and your planned pull request description (add "
+            f"`--pr-body \"<it>\"` to reviewed), as its sandbox can't reach GitHub. A design review before you build (when "
+            f"your brief asks for one): write the design in a file and run `{cmd} --design <the file>`; Herdr starts your "
+            f"reviewer on it the same way, as a design round that uses none of your review rounds; wait for it, then run "
+            f"the same command again to record its verdict."
             # #266: the risk line its reviewer ends with
             " Your reviewer also says whether your change is risky to merge unseen (its Risky change line): a yes, or "
             "none, keeps it from merging on its own, and the person merges it from its card."
@@ -156,8 +163,9 @@ def launches(t):
     return [x for x in t.get("review_launches") or [] if isinstance(x, dict)]
 
 
-def running(t):
-    return next((x for x in reversed(launches(t)) if x.get("state") == "running"), None)
+def running(t, design=False):
+    """The launch still running: a code round's, or (design) a design round's (review_design.py)."""
+    return next((x for x in reversed(launches(t)) if x.get("state") == "running" and bool(x.get("design")) == design), None)
 
 
 def records(t):
@@ -231,7 +239,7 @@ def last_round(t, wt, sha, final=False):
                       or (final and git(wt, "cat-file", "-e", r["head"] + "^{commit}")[0]))), None)
 
 
-def prompt_for(s, t, wt, sha, launch, round_no, rounds, context=None, note=None, final=False):
+def prompt_for(s, t, wt, sha, launch, round_no, rounds, context=None, note=None, final=False, issues=None):
     """The reviewer's prompt, written by Herdr: the launch line first (its log is found and checked by it), the brief
     word for word, what to read by sha, the Must fix level, the last round's own words and the verdict contract (its
     risk line, then its verdict line)."""
@@ -275,6 +283,8 @@ def prompt_for(s, t, wt, sha, launch, round_no, rounds, context=None, note=None,
     if context:
         parts.append("What your worker's own checks showed (your sandbox can't run those that need a unix socket):\n"
                      + cut(context, CONTEXT_MAX))
+    if issues:
+        parts.append(issues)   # dmalis/shepherdr#543: the task's issues and planned description, read for it
     parts.append("Your findings are your last message: must-fix apart from follow-up, each with its proof and its level. End "
                  "that message with two lines of their own, in this order. First the risk line: the words Risky change and a "
                  "colon, then yes and a few words on why when merging the task's whole change (against its base, not only what this round reads) with no person looking could lose or "
@@ -286,28 +296,37 @@ def prompt_for(s, t, wt, sha, launch, round_no, rounds, context=None, note=None,
     return "\n\n".join(parts)
 
 
-def start(s, t, wt, sha, round_no, rounds, context=None, note=None, final=False):
+def start(s, t, wt, sha, round_no, rounds, context=None, note=None, final=False, design=None):
     """Starts the reviewer on sha (the task's HEAD) as the worker's own child and keeps its launch row. Returns it.
-    final: the final check (#5), one more round once all are used."""
+    final: the final check (#5), one more round once all are used. design: (its copy's path, its text, its hash), a
+    design to review before it is built (review_design.py): a design round, which uses none of the review rounds."""
     # the Reviewer its brief gave (stamped by brief_words), so a later sign-in check never swaps its CLI
     rv = t.get("review_reviewer") or reviewer_row(s, t)
     if not rv:
         raise Fail(f"{s.name(t)} has no Reviewer command in its settings, so Herdr can't start its reviewer: ask the person "
                    "with your question tool.")
     base = t.get("base") or "main"
-    if not last_round(t, wt, sha, final) and not fork_of(wt, base, sha):
+    if not design and not last_round(t, wt, sha, final) and not fork_of(wt, base, sha):
         # every diff its reviewer reads has two commits, never the working files
         raise Fail(f"Herdr can't find {base} (this task's base branch) here, so it can't say what your change is: run "
                    f"`git -C {shlex.quote(wt)} fetch origin {base}`, then reviewed again. No reviewer started.")
     launch = "rv-" + secrets.token_hex(6)
     key = s.key(t)
-    name = f"{s.ref(t).lower()}-review"   # as the brief names it (wait-for's HELPER), its label the task's key
+    # as the brief names it (wait-for's HELPER), its label the task's key; a design round beside a code round
+    name = f"{s.ref(t).lower()}-review" + ("-design" if design else "")
     other = hc_json("get", name)
     if other and other.get("state") == "live":
         raise Fail(f"A reviewer named {name} is still running ({other.get('address')}), not one Herdr started for this round: "
                    f"wait for it to end, or end it (`hc kill {name}`), then run reviewed again. Herdr starts your reviewer itself.")
     agent = rv.get("agent") or "claude"
-    prompt = prompt_for(s, t, wt, sha, launch, round_no, rounds, context, note, final)
+    # dmalis/shepherdr#543: what its sandbox can't fetch from GitHub, in a file it can read
+    from . import review_issues
+    issues = review_issues.write(s, t, wt, launch)[1]
+    if design:
+        from . import review_design
+        prompt = review_design.prompt_for(s, t, wt, sha, launch, design, issues)
+    else:
+        prompt = prompt_for(s, t, wt, sha, launch, round_no, rounds, context, note, final, issues)
     argv = expand(rv["command"])
     keep = None
     tmp = t.get("tmp")
@@ -319,7 +338,9 @@ def start(s, t, wt, sha, round_no, rounds, context=None, note=None, final=False)
         except OSError:
             keep = None
     me = os.environ.get("HC_TERMINAL_ID")
-    hc_argv = ["hc", "run", "--bg", "--json", "--name", name, "--cwd", wt, *(["--parent", me] if me else []),
+    # dmalis/shepherdr#544: it outlives its worker, so a restart (switch, resume) leaves its round running for the next
+    # worker (start_again tells it); the task's end ends it (end_orphans)
+    hc_argv = ["hc", "run", "--bg", "--json", "--name", name, "--cwd", wt, *(["--parent", me, "--outlive-parent"] if me else []),
                "--label", f"herdr.task={key}", "--label", "herdr.role=reviewer", "--label", f"herdr.agent={agent}",
                "--label", f"herdr.review={launch}", "--", *argv, prompt]
     try:
@@ -342,7 +363,8 @@ def start(s, t, wt, sha, round_no, rounds, context=None, note=None, final=False)
     row = {"id": launch, "sha": sha, "round": round_no, "agent": agent, "name": name, "address": got["address"], "at": now(),
            "state": "running", "command": rv["command"], "argv": argv, "prompt": keep, "cwd": wt,
            "hc": hc_argv[:-1],   # #255: the whole launch but its prompt (that is its file)
-           "risk_line": True,    # #266: its prompt asks for the risk line, so its record must carry one
+           **({"design": True, "design_file": design[0], "design_hash": design[2]} if design else
+              {"risk_line": True}),    # #266: its prompt asks for the risk line, so its record must carry one
            **({"final": True} if final else {})}
     t.setdefault("review_launches", []).append(row)
     del t["review_launches"][:-20]
@@ -356,6 +378,45 @@ def shown_command(row):
                            "--label", "herdr.role=reviewer", "--label", f"herdr.review={row.get('id')}", "--",
                            *(row.get("argv") or [])]
     return shlex.join(hc) + " " + (f"\"$(cat {shlex.quote(row['prompt'])})\"" if row.get("prompt") else "<its prompt>")
+
+
+# ---- a worker restart (dmalis/shepherdr#544) ---------------------------------------------------------------------
+
+def still_running_words(s, t):
+    """What a worker that takes over (switch, resume, a restart with a message) hears of a review round still running:
+    its reviewer outlived the worker it replaces (start: --outlive-parent), so it waits for it and records it; "" when
+    none runs. A reviewer that ended with its old worker before its answer (one started before it outlived them) is
+    marked failed here, so the new worker's one `reviewed` starts the same round again: no round is used."""
+    if not on(t):
+        return ""
+    from .launch import own_path
+    ht, ref, folder = own_path(), s.ref(t), shlex.quote(s.loc["folder"])
+    said = []
+    for design in (False, True):
+        row = running(t, design)
+        if not row:
+            continue
+        name = row.get("name") or row.get("address")
+        cmd = f"`{ht} reviewed {ref} --folder {folder}" + (
+            f" --design {shlex.quote(row['design_path'])}`" if design and row.get("design_path") else
+            " --design <your design file>`" if design else "`")
+        which = "your design round" if design else f"review round {row.get('round')}"
+        k = hc_json("get", row["address"])
+        if k and k.get("state") == "live":
+            said.append(f"Your reviewer {name} is still at work on {which} (commit {row['sha'][:7]}): Herdr left it running "
+                        f"when your agent restarted, and it is yours now. Don't start another: wait for it with `{ht} "
+                        f"wait-for {name} --timeout 600`, then run {cmd}: Herdr records its own findings.")
+            continue
+        words = answer_of(s, t, row, k)[0]
+        if words is not None:
+            said.append(f"Your reviewer {name} gave its answer on {which} (commit {row['sha'][:7]}) before your agent "
+                        f"restarted: run {cmd} and Herdr records it.")
+            continue
+        row["state"], row["why"] = "failed", "restarted"
+        s.dirty = True
+        said.append(f"Your reviewer {name} on {which} (commit {row['sha'][:7]}) ended with the agent you replace, before "
+                    f"its findings: no round used. Run {cmd} and Herdr starts it again on the same round.")
+    return " ".join(said)
 
 
 # ---- the record -------------------------------------------------------------------------------------------------
@@ -458,7 +519,12 @@ def verdict_word(rec):
 
 WHY = {"cut off": "its turn was cut off", "an error": "it ended in an error", "no words": "it ended with no words",
        "not this launch": "its log is another run's", "no log": "Herdr found no log of it",
-       "no answer yet": "it ended before its answer"}
+       "no answer yet": "it ended before its answer",
+       "restarted": "it ended with the agent it belonged to (a restart)"}   # #544
+# dmalis/shepherdr#548: the person's two answers to a refused reviewer, each one command ({again}: reviewed, unclosed)
+REFUSED_CHOICES = ("Offer them two choices. Try again: once they say so, run {again} --report \"<their go-ahead>\"`. Hand it "
+                   "in without review: once they say so, run {again} --without \"<their own words>\"`, then say ready (its "
+                   "card and pull request say no review ran and why, and the person merges it).")
 
 
 # ---- reviewed ---------------------------------------------------------------------------------------------------
@@ -468,6 +534,10 @@ def cmd_reviewed(args):
     False (nothing done) for any other task, which then records as before."""
     if getattr(args, "proof", None):
         return False   # dmalis/shepherdr#423: an artifact's round keeps its own path
+    if getattr(args, "design", None) is not None:
+        # feedback c9ffcc8272: a design round before building, beside the code rounds and none of them
+        from . import review_design
+        return review_design.cmd(args)
     from . import commands as c  # its open_store, view and say, as the commands use them (and tests stand in for)
     from .launch import own_path
     from .commands import (STATUSES, newer_words, rounds_this_run, rounds_used, work_tree,
@@ -478,11 +548,14 @@ def cmd_reviewed(args):
             return False
         if t["state"] not in ("running", "ready"):
             raise Fail(f"{s.name(t)} isn't being worked on ({STATUSES.get(t['state'], t['state'])}).")
+        ht, ref, folder = own_path(), s.ref(t), shlex.quote(s.loc["folder"])
+        again = f"`{ht} reviewed {ref} --folder {folder}`"
         review, rounds = c.review_limits(s, t)
         if not review:
             raise Fail(f"Review is off for {s.name(t)}: there is no round to record.")
-        ht, ref, folder = own_path(), s.ref(t), shlex.quote(s.loc["folder"])
-        again = f"`{ht} reviewed {ref} --folder {folder}`"
+        if getattr(args, "pr_body", None) is not None:
+            c.pr_words(t, argparse.Namespace(pr_title=None, pr_body=args.pr_body))   # #543: the description it checks
+            s.dirty = True
         if getattr(args, "commit", None):
             raise Fail(f"Herdr records each round on the commit it started your reviewer on, so --commit isn't needed: run "
                        f"{again}.")
@@ -497,7 +570,16 @@ def cmd_reviewed(args):
         used = rounds_used(t)
         out = {"round": used, "rounds": rounds}
         row = running(t)
-        if row:
+        if getattr(args, "without", None) is not None:
+            # dmalis/shepherdr#548: the person's word to hand it in without review, after a refused reviewer
+            from .review_without import hand_in
+            if row:
+                raise Fail(f"Your reviewer {row.get('name')} is still running (commit {row['sha'][:7]}): wait for it with "
+                           f"`{ht} wait-for {row.get('name')} --timeout 600`, then run {again}. --without is only for after "
+                           "a reviewer its provider refused.")
+            text = hand_in(s, t, head, args.without, out)
+            v = c.view(s, t)
+        elif row:
             rec, why, k = collect(s, t, row, getattr(args, "report", None))
             if rec:
                 rec["round"] = used + 1
@@ -543,11 +625,14 @@ def cmd_reviewed(args):
             elif why == "an error":
                 # an error may be its provider's refusal (a limit, a sign-in): never started again without the person
                 # (docs/agents-and-terms.md, "A reviewer its provider refused")
+                # dmalis/shepherdr#548: recorded as refused; the person may also hand it in without review
+                row["refused"] = True
+                s.dirty = True
                 text = (f"{s.name(t)}: your reviewer {row.get('name')} (commit {row['sha'][:7]}) ended without its findings: "
-                        f"{WHY[why]}, which can be its provider refusing it (a limit or a sign-in). It is no review round. "
-                        "Don't start it again and don't review with the other CLI: ask the person with your question tool, "
-                        f"saying what failed. Once they say to try again, run {again[:-1]} --report \"<their go-ahead>\"`.")
-                out.update(failed=why)
+                        f"{WHY[why]}, which can be its provider refusing it (a limit, a sign-in or a content filter). It is no "
+                        "review round. Don't start it again and don't review with the other CLI: ask the person with your "
+                        f"question tool, saying what failed. {REFUSED_CHOICES.format(again=again[:-1])}")
+                out.update(failed=why, refused=True)
             else:
                 text = (f"{s.name(t)}: your reviewer {row.get('name')} (commit {row['sha'][:7]}) ended without its findings: "
                         f"{WHY.get(why, why)}. It is no review round. Run {again} to start it once more; if that one fails "
@@ -563,12 +648,16 @@ def cmd_reviewed(args):
             fc = final_check(s, t)[0]
             # #5: once the rounds are used, a dispute is the person's (they add a round), never the final check's
             disputed = done and done.get("verdict") == "must_fix" and getattr(args, "report", None) and not (fc and used >= rounds)
-            last = (launches(t) or [None])[-1]
-            if last and last.get("state") == "failed" and last.get("why") == "an error" and not getattr(args, "report", None):
+            from .review_without import holds, refused
+            if refused(t) and not getattr(args, "report", None):
                 # its last start ended in an error, maybe its provider's refusal: started again only on the person's word
+                if holds(t):
+                    raise Fail(f"{s.name(t)}: the person said to hand it in without review after your reviewer was refused "
+                               "(recorded): say ready. To have it reviewed after all, only on their word, run "
+                               f"{again[:-1]} --report \"<their go-ahead>\"`.")
                 raise Fail(f"{s.name(t)}: your reviewer's last start ended in an error, which can be its provider refusing "
-                           "it (a limit or a sign-in), so Herdr doesn't start it again on its own. Ask the person with your "
-                           f"question tool; once they say to try again, run {again[:-1]} --report \"<their go-ahead>\"`.")
+                           "it (a limit, a sign-in or a content filter), so Herdr doesn't start it again on its own. Ask the "
+                           f"person with your question tool. {REFUSED_CHOICES.format(again=again[:-1])}")
             if done and not disputed:
                 wrong = ("all rounds are used, so ask the person with your question tool (only they add a round)"
                          if fc and used >= rounds else "run reviewed with `--report \"<why>\"` to have it reviewed again "
@@ -652,6 +741,9 @@ def refusal(s, t, wt, base_refusal, carried):
                             f"wrong: while rounds are left, run {again[:-1]} --report \"<why>\"` to have it reviewed again "
                             "with your reasons; else ask the person with your question tool (only they add a round).")
                 break
+    from .review_without import holds
+    if holds(t):
+        return None   # dmalis/shepherdr#548: the person said to hand it in without review, after a refused reviewer
     why = base_refusal(s, t, wt)
     if not why:
         if not (fc and t.get("review_gate") and head and wt and os.path.isdir(wt)) or (t.get("start") and c.in_base(s, t)):
@@ -727,13 +819,20 @@ def show_lines(t):
     row = (launches(t) or [None])[-1]
     if row:
         out.append(f"reviewer launch {row.get('id')} ({row.get('state')}" + (f": {WHY.get(row['why'], row['why'])}" if row.get("why")
-                   else "") + f"): {row.get('name')} on commit {(row.get('sha') or '')[:7]}, started as: {shown_command(row)}")
+                   else "") + (", maybe refused by its provider" if row.get("refused") else "")
+                   + f"): {row.get('name')} on commit {(row.get('sha') or '')[:7]}, started as: {shown_command(row)}")
     rec = (records(t) or [None])[-1]
     if rec:
         out.append(f"reviewer's own record ({(rec.get('head') or '')[:7]}" + (", the final check" if rec.get("final") else "")
                    + f"): verdict {verdict_word(rec)}" + (f"; risky change: {risk_short(rec['risk'])}" if "risk" in rec else ""))
     if t.get("risk_held"):
         out.append(f"merge on its own held: {t['risk_held'].get('why')}")
+    from .review_without import note
+    if note(t):
+        out.append(note(t))   # dmalis/shepherdr#548
+    design = next((r for r in reversed(t.get("design_reviews") or []) if isinstance(r, dict)), None)
+    if design:
+        out.append(f"design round ({design.get('file') or 'its design'}): verdict {verdict_word(design)}")
     return out
 
 

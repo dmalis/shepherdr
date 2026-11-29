@@ -897,6 +897,9 @@ def cmd_ready(args):
                     t.pop("details", None)
             elif details:
                 t["details"] = details
+            from .review_without import with_note
+            if with_note(t.get("details"), t) != t.get("details"):
+                t["details"] = with_note(t.get("details"), t)   # dmalis/shepherdr#548: the card says no review ran
             # Its proof artifact (--proof <id>, else its newest one titled "... · Proof"), linked from
             # the person's Accept card.
             proof = find_proof(s, t, getattr(args, "proof", None))
@@ -1226,6 +1229,10 @@ def cmd_reviewed(args):
     from .review_records import cmd_reviewed as from_reviewer
     if from_reviewer(args):
         return  # dmalis/shepherdr#4: Herdr starts the reviewer and records its own answer (review_records.py)
+    for flag, name in (("without", "--without"), ("pr_body", "--pr-body")):
+        if getattr(args, flag, None) is not None:
+            raise Fail(f"{name} is only for a task whose brief says Herdr starts its reviewer; this one records its "
+                       "rounds as its brief says.")
     with open_store(args) as s:
         t = s.find(args.id)
         if t["state"] not in ("running", "ready"):
@@ -1966,6 +1973,11 @@ def cmd_rm(args):
                     ended.append(k["address"])
                 else:
                     busy = True
+            from .agents import orphans
+            for k in orphans(s.key(t)) if t.get("review_launches") else []:   # #544: a reviewer Herdr started outlives its worker
+                stop_note("rm-kill", task=s.ref(t), terminal=k["address"], by="rm")
+                if run(["hc", "kill", k["address"]]).returncode == 0:
+                    ended.append(k["address"])
         kept = "Its worktree was kept because its agent is still running." if busy and t.get("worktree") else None
         if not busy:
             kept = remove_deleted_worktree(s, t)
@@ -2030,8 +2042,13 @@ def _start_again(s, t, space, key, argv_json, message, parent, nudge):
     argv = restart_argv(s, t, space, key, argv_json)
     same = prev and agent_key(argv) == prev.get("agent")
     res = resume_argv(argv, prev["session"], folder_for(s, t)) if same and prev.get("session") else None
+    # dmalis/shepherdr#544: a review round still running (its reviewer outlived the worker this one replaces) is its own
+    from .review_records import still_running_words
+    held = still_running_words(s, t)
     if res:
-        return launch(s, t, argv, space, message or nudge, parent=parent, resume=res), True
+        first = "\n\n".join(x for x in (message or nudge, held) if x) or None
+        return launch(s, t, argv, space, first, parent=parent, resume=res), True
+    message = "\n\n".join(x for x in (message, held) if x) or None
     text = handoff(s, t, prev, parent, argv) + (("\n\n" + message) if message else "")
     t["review_gate"] = True
     return launch(s, t, argv, space, text, parent=parent), False

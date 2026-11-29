@@ -498,5 +498,285 @@ class ReviewedStartsAndRecords(unittest.TestCase):
                                                                         commit=None, proof=None)))
 
 
+class IssuesRestartsRefusalsAndDesign(unittest.TestCase):
+    """dmalis/shepherdr#543, #544, #548 and feedback c9ffcc8272, on ReviewedStartsAndRecords' task and fakes (its setUp,
+    reused, so its own tests don't run twice)."""
+
+    setUp = ReviewedStartsAndRecords.setUp
+    git, commit, reviewed, answer, refused = (ReviewedStartsAndRecords.git, ReviewedStartsAndRecords.commit,
+                                             ReviewedStartsAndRecords.reviewed, ReviewedStartsAndRecords.answer,
+                                             ReviewedStartsAndRecords.refused)
+
+    def launch(self):
+        return self.task["review_launches"][-1]
+
+    def start_args(self):
+        [*_, hc] = [c for c in self.hc.calls if c[:2] == ["hc", "run"]]
+        return hc
+
+    # ---- #543: what its sandbox can't fetch ------------------------------------------------------------------------
+
+    def gh(self, issues):
+        """gh issue view as GitHub answers it, for these issue numbers; every call kept."""
+        calls = []
+
+        def run(argv, **kw):
+            calls.append(list(argv))
+            n = int(argv[argv.index("view") + 1])
+            if n not in issues:
+                return types.SimpleNamespace(returncode=1, stdout="", stderr="GraphQL: Could not resolve to an issue")
+            return types.SimpleNamespace(returncode=0, stdout=json.dumps(issues[n]), stderr="")
+        from herdr_task import ghbudget, review_issues, store
+        for obj, name, value in ((review_issues, "run", run), (ghbudget, "held", lambda args: None),
+                                 (store, "remote_repo", lambda folder: "o/r")):
+            p = mock.patch.object(obj, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+        return calls
+
+    def test_the_reviewer_gets_the_issues_and_the_planned_description(self):
+        self.task["prompt"] = "Fix the login (#12). Its spec: `see #99 in code`."
+        calls = self.gh({7: {"number": 7, "title": "Login says broken", "state": "OPEN", "url": "https://x/7",
+                             "body": "Retry must say fixed too.",
+                             "comments": [{"author": {"login": "pat"}, "createdAt": "2026-11-28T10:00:00Z",
+                                           "body": "And the error page."}]},
+                         12: {"number": 12, "title": "Old login bug", "state": "CLOSED", "body": "", "comments": []}})
+        self.commit("fixed")
+        v, text = self.reviewed(pr_body="Says fixed on retry.\n\nPart of #7")
+        row = self.launch()
+        path = os.path.join(self.task["tmp"], f"review-{row['id']}-issues.md")
+        with open(path) as f:
+            got = f.read()
+        for w in ("## The planned pull request description", "(your worker's own (--pr-body))", "Says fixed on retry.",
+                  "## #7 (Part of): Login says broken", "State: open · https://x/7", "Retry must say fixed too.",
+                  "pat, 2026-11-28:\nAnd the error page.", "## #12 (named in the brief): Old login bug", "(no body)"):
+            self.assertIn(w, got)
+        self.assertNotIn("#99", got, "a number in code is no issue")
+        self.assertEqual([c[c.index("view") + 1] for c in calls], ["7", "12"], "Part of first")
+        self.assertTrue(all(c[1:3] == ["issue", "view"] and "--repo" in c for c in calls), "gh issue view only")
+        with open(row["prompt"]) as f:
+            prompt = f.read()
+        self.assertIn(f"read for you when this round started: {path} (the planned pull request description and the issues "
+                      "the task names: #7, #12)", prompt)
+        self.assertEqual(self.task["pr_body"], "Says fixed on retry.\n\nPart of #7", "kept for ready")
+
+    def test_an_issue_github_cant_give_says_so_and_the_round_still_starts(self):
+        self.task["prompt"] = "Part of #5"
+        self.gh({})
+        self.commit("fixed")
+        v, text = self.reviewed()
+        self.assertIn("started your reviewer", text)
+        with open(os.path.join(self.task["tmp"], f"review-{self.launch()['id']}-issues.md")) as f:
+            got = f.read()
+        self.assertIn("## #5 (Part of)\n\nHerdr couldn't read it: GraphQL: Could not resolve to an issue.", got)
+        self.assertIn("There is none yet: ready writes it", got)
+
+    def test_no_temp_folder_is_no_file_and_no_words(self):
+        from herdr_task import review_issues
+        self.task["tmp"] = os.path.join(self.root, "gone")
+        self.assertEqual(review_issues.write(self.store, self.task, self.wt, "rv-x"), (None, None))
+
+    # ---- #544: a restart keeps its reviewer's round ----------------------------------------------------------------
+
+    def test_its_reviewer_outlives_its_worker(self):
+        self.commit("fixed")
+        self.reviewed()
+        hc = self.start_args()
+        self.assertEqual(hc[hc.index("--parent"):hc.index("--parent") + 3], ["--parent", "t1", "--outlive-parent"])
+
+    def test_a_new_worker_is_told_of_its_live_reviewer_and_records_its_round(self):
+        a = self.commit("fixed")
+        self.reviewed()
+        row = self.launch()
+        said = review_records.still_running_words(self.store, self.task)
+        self.assertIn(f"Your reviewer shep-1-review is still at work on review round 1 (commit {a[:7]})", said)
+        self.assertIn("Don't start another: wait for it with", said)
+        self.assertIn("wait-for shep-1-review --timeout 600", said)
+        # the new worker (another terminal) records it: the same launch, round 1
+        self.answer(row, "Verdict: nothing to fix")
+        with mock.patch.dict(os.environ, {"HC_TERMINAL_ID": "t2"}):
+            v, text = self.reviewed()
+        self.assertIn("review round 1 of 2 recorded", text)
+        self.assertEqual([r["launch"] for r in self.task["reviews"]], [row["id"]])
+
+    def test_a_reviewer_that_answered_before_the_restart_is_recorded(self):
+        self.commit("fixed")
+        self.reviewed()
+        row = self.launch()
+        self.answer(row, "Verdict: must fix")
+        self.hc.terms[row["address"]]["state"] = "finished"
+        said = review_records.still_running_words(self.store, self.task)
+        self.assertIn("gave its answer on review round 1", said)
+        v, text = self.reviewed()
+        self.assertIn("review round 1 of 2 recorded", text)
+
+    def test_one_that_ended_with_its_old_worker_starts_again_on_the_same_round(self):
+        a = self.commit("fixed")
+        self.reviewed()
+        row = self.launch()
+        self.hc.terms[row["address"]]["state"] = "finished"   # killed with its parent, before --outlive-parent
+        said = review_records.still_running_words(self.store, self.task)
+        self.assertIn("ended with the agent you replace, before its findings: no round used", said)
+        self.assertEqual((row["state"], row["why"]), ("failed", "restarted"))
+        v, text = self.reviewed()
+        self.assertIn(f"on commit {a[:7]} (round 1 of 2", text, "the same round, none counted")
+        self.assertEqual(commands.rounds_used(self.task), 0)
+
+    def test_no_launch_running_says_nothing(self):
+        self.assertEqual(review_records.still_running_words(self.store, self.task), "")
+
+    # ---- #548: a refused reviewer, then the person's hand-in without review ----------------------------------------
+
+    def refuse(self):
+        a = self.commit("fixed")
+        self.reviewed()
+        row = self.launch()
+        self.answer(row, None, end="error")
+        v, text = self.reviewed()
+        return a, row, v, text
+
+    def test_a_refused_reviewer_is_recorded_and_offers_both_choices(self):
+        a, row, v, text = self.refuse()
+        self.assertTrue(row["refused"])
+        self.assertEqual((row["state"], row["why"]), ("failed", "an error"))
+        self.assertIn("which can be its provider refusing it", text)
+        self.assertIn("--without", text)
+        self.assertTrue(v.get("refused"))
+        from herdr_task.base import Fail
+        with self.assertRaises(Fail) as e:
+            self.reviewed()
+        self.assertIn("doesn't start it again on its own", str(e.exception))
+
+    def test_the_persons_hand_in_without_review_passes_ready_and_says_so(self):
+        from herdr_task import github, review_without
+        from herdr_task.base import Fail
+        a, row, *_ = self.refuse()
+        self.task["head"] = a
+        self.assertIn("isn't reviewed", self.refused())
+        with self.assertRaises(Fail):
+            self.reviewed(without=" ")   # the person's own words, never empty
+        v, text = self.reviewed(without="Ready without review")
+        self.assertIn("recorded the person's word to hand it in without review (\"Ready without review\")", text)
+        self.assertIsNone(self.refused(), "ready takes it")
+        note = review_without.note(self.task)
+        self.assertEqual(note, "No review ran: its Codex reviewer ended in an error before its findings (which can be its "
+                               "provider refusing it), and the person said to hand it in without review: “Ready without "
+                               "review”.")
+        self.assertEqual(review_without.with_note("- Says fixed", self.task), f"- Says fixed\n- {note}")
+        self.assertEqual(review_without.with_note(f"- Says fixed\n- {note}", self.task), f"- Says fixed\n- {note}", "once")
+        self.task["pr_body"] = "Says fixed.\n\nPart of #7"
+        self.assertIn(note, github.pr_body(self.store, self.task, "Says fixed"))
+        # a reviewer's own must-fix on the final commit still refuses it
+        self.task["reviews"] = [{"head": a, "verdict": "must_fix", "text": "Verdict: must fix", "at": 1, "launch": "rv-1"}]
+        self.assertIn("must be fixed", self.refused())
+
+    def test_no_hand_in_without_a_refused_reviewer(self):
+        from herdr_task.base import Fail
+        self.commit("fixed")
+        with self.assertRaises(Fail) as e:
+            self.reviewed(without="Ready without review")
+        self.assertIn("wasn't refused", str(e.exception))
+        self.reviewed()
+        with self.assertRaises(Fail) as e:
+            self.reviewed(without="Ready without review")
+        self.assertIn("is still running", str(e.exception))
+        self.assertNotIn("review_without", self.task)
+
+    def test_handed_in_without_review_never_merges_on_its_own(self):
+        from herdr_task import review_risk
+        a, *_ = self.refuse()
+        self.reviewed(without="Ready without review")
+        self.task["head"] = a
+        with mock.patch.object(commands, "review_limits", lambda *x: (True, 2)):
+            self.assertEqual(review_risk.policy(self.store, self.task, "auto"), "ask")
+            self.assertIn("no review ran", self.task["risk_held"]["why"])
+            self.assertEqual(review_risk.policy(self.store, self.task, "ask"), "ask")
+
+    # ---- feedback c9ffcc8272: a design round before building --------------------------------------------------------
+
+    def design(self, words="Plan: say fixed on retry too."):
+        path = os.path.join(self.root, "design.md")
+        with open(path, "w") as f:
+            f.write(words)
+        return path
+
+    def test_a_design_round_is_started_waited_on_and_recorded_apart_from_review_rounds(self):
+        self.commit("base")
+        d = self.design()
+        v, text = self.reviewed(design=d)
+        row = self.launch()
+        self.assertIn("started your design reviewer shep-1-review-design", text)
+        self.assertIn("wait-for shep-1-review-design --timeout 600", text)
+        hc = self.start_args()
+        self.assertEqual(hc[hc.index("--name") + 1], "shep-1-review-design")
+        self.assertIn("herdr.role=reviewer", hc)
+        self.assertIn("--outlive-parent", hc)
+        self.assertTrue(row["design"])
+        with open(row["prompt"]) as f:
+            prompt = f.read()
+        self.assertTrue(prompt.startswith(f"Review {row['id']} of"), prompt[:80])
+        self.assertIn(row["design_file"], prompt)
+        with open(row["design_file"]) as f:
+            self.assertEqual(f.read(), "Plan: say fixed on retry too.", "the copy this round reads")
+        # a code round is its own: a running design round never blocks or stands for one
+        self.assertIsNone(review_records.running(self.task))
+        v, text = self.reviewed(design=d)
+        self.assertIn("hasn't finished its answer yet", text)
+        self.answer(row, "1. major: retry also needs the error page.\nVerdict: must fix")
+        v, text = self.reviewed(design=d)
+        self.assertIn("design round 1 recorded", text)
+        self.assertIn("It uses none of your review rounds. Its verdict: must fix", text)
+        [rec] = self.task["design_reviews"]
+        self.assertEqual((rec["verdict"], rec["design"], rec["file"]), ("must_fix", True, os.path.basename(row["design_file"])))
+        self.assertEqual((self.task.get("reviews"), commands.rounds_used(self.task)), (None, 0))
+        v, text = self.reviewed(design=d)
+        self.assertIn("already reviewed this design", text)
+        # the code's own round 1 after it
+        v, text = self.reviewed()
+        self.assertIn("(round 1 of 2", text)
+
+    def test_design_rounds_are_bounded(self):
+        from herdr_task import review_design
+        from herdr_task.base import Fail
+        self.commit("base")
+        self.task["design_reviews"] = [{"hash": str(i), "verdict": "clear"} for i in range(review_design.ROUNDS)]
+        with self.assertRaises(Fail) as e:
+            self.reviewed(design=self.design())
+        self.assertIn("has had its 3 design rounds", str(e.exception))
+
+
+class AnOrphanedReviewerIsStillAHelper(unittest.TestCase):
+    """dmalis/shepherdr#544: its parent ended (a restart), a reviewer is still its task's helper, never a second worker;
+    its news goes to the task's new worker, and it ends with the task."""
+
+    def setUp(self):
+        from herdr_task import agents
+        self.agents = agents
+        self.terms = {"t2": {"address": "t2", "state": "live", "parent": "a1", "labels": {}},           # the new worker
+                      "t9": {"address": "t9", "state": "live", "parent": "t1", "labels": {}},           # its old reviewer
+                      "t1": {"address": "t1", "state": "finished", "labels": {}}}
+        full = {"t9": {"herdr.role": "reviewer", "herdr.task": "f#1"}, "t2": {"herdr.role": "worker", "herdr.task": "f#1"}}
+
+        def hc_json(*a):
+            if a[0] == "ls":   # hc ls gives no labels
+                return {"terminals": [dict(t, labels={}) for t in self.terms.values()]}
+            t = self.terms.get(a[1])
+            return dict(t, labels=full.get(a[1], {})) if t else None
+        p = mock.patch.object(agents, "hc_json", hc_json)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_it_is_a_helper_and_an_orphan(self):
+        self.assertEqual([k["address"] for k in self.agents.live_agents("f#1")], ["t2"])
+        self.assertEqual([k["address"] for k in self.agents.live_helpers("f#1")], ["t9"])
+        self.assertEqual([k["address"] for k in self.agents.orphans("f#1")], ["t9"])
+
+    def test_its_news_goes_to_the_new_worker(self):
+        k = dict(self.terms["t9"], labels={"herdr.task": "f#1"})
+        self.assertEqual(self.agents.owner_of(k), "t2")
+        self.terms["t1"]["state"] = "live"
+        self.assertEqual(self.agents.owner_of(k), "t1", "its own parent while it lives")
+
+
 if __name__ == "__main__":
     unittest.main()

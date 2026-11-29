@@ -425,6 +425,17 @@ def main():
     # dmalis/shepherdr#4: what the worker's own checks showed (those its reviewer's sandbox can't run), for its prompt
     c.add_argument("--context", metavar="FILE", help="where Herdr starts the reviewer: a file of what your own checks "
                                                      "showed, for its prompt")
+    # dmalis/shepherdr#548: the person's word to hand it in without review, after its reviewer's provider refused it
+    c.add_argument("--without", metavar="WORDS", help="only after your reviewer ended in an error (maybe its provider "
+                                                      "refusing it): the person's own words saying to hand it in without "
+                                                      "review; ready then takes it, saying no review ran and why")
+    # dmalis/shepherdr#543: the pull request description its reviewer checks (as ready's --pr-body)
+    c.add_argument("--pr-body", dest="pr_body", help="where Herdr starts the reviewer: the pull request description you "
+                                                     "plan (kept, as ready's --pr-body), for your reviewer to check")
+    # feedback c9ffcc8272: a design round before building
+    c.add_argument("--design", metavar="FILE", help="where Herdr starts the reviewer: have a design reviewed before you "
+                                                    "build it (a design round, none of your review rounds); run it again "
+                                                    "once its reviewer is done to record its verdict")
     c.add_argument("--commit", help="the commit the reviewer read, never a fix committed after it; only needed when you "
                                     "committed since (default: HEAD, the newest commit of the task's branch, wherever it is "
                                     "checked out)")
@@ -435,7 +446,8 @@ def main():
     c = cmd("wait-for", lambda a: __import__("herdr_task.helper_wait", fromlist=["cmd_wait_for"]).cmd_wait_for(a),
             "a task's agent waits on its own reviewer or helper until it really stops (hc wait, again through its startup)",
             id=False)
-    c.add_argument("name", help="its reviewer or helper's terminal name (<your task's key, lower case>-review)")
+    c.add_argument("name", help="its reviewer or helper's terminal name (<your task's key, lower case>-review), or any "
+                                "reviewer or helper your task started")
     c.add_argument("--timeout", type=int, default=600, help="seconds to wait at most (default 600)")
     cmd("review-more", cmd_review_more, "the Assistant gives a task one more review round, once all are used (never its own agent)")
     c = cmd("status", cmd_status, "a task's agent says what it's doing now, at the start, each natural step and at least every 5 minutes: status 4 \"Fixing the two failing tests\" --done 40 --left 5m")

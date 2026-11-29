@@ -75,6 +75,12 @@ def policy(s, t, merge):
         return merge
     head = t["head"]
     rec = for_head(s, t, t.get("worktree"), head)
+    from .review_without import RISK, holds
+    if holds(t) and not (rec and rec.get("head") == head):
+        # dmalis/shepherdr#548: handed in without review: no reviewer judged its risk, so the person merges it
+        t["risk_checked"] = head
+        t["risk_held"] = {"head": head, "why": RISK + "."}
+        return "ask" if merge in ("auto", "checks") else merge
     if not rec or "risk" not in rec:
         # no record asked for the line (one from before it, or none): nothing new holds it, here or at the merge
         for k in ("risk_held", "risk_checked"):

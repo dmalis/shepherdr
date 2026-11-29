@@ -491,13 +491,15 @@ def pr_body(s, task, summary=None):
     """Short: what ready said (summary), the details and its proof's title (SHEP-322: no task key; its marks find it). Never the
     brief: that stays with the task in Shepherdr. Between its marks (#1208), so a later ready keeps what was added around
     it. Its agent's own (--pr-body, #1087) instead, as written, when given."""
+    from .review_without import with_note   # dmalis/shepherdr#548: no review ran, said plainly
     if task.get("pr_body"):
-        return task["pr_body"]
+        return with_note(task["pr_body"], task, bullet=False)
     lines = [MARK_START]
     if summary and summary.strip():
         lines += ["## Summary", "", summary.strip()]
-    if (task.get("details") or "").strip():
-        lines += ["", "## Details", "", task["details"].strip()]
+    details = with_note(task.get("details"), task)
+    if (details or "").strip():
+        lines += ["", "## Details", "", details.strip()]
     proof = (task.get("proof") or {}).get("title")
     if proof:
         proof = re.sub(rf"^{re.escape(s.ref(task))}\b[:\s-]*", "", proof, flags=re.I) or proof
