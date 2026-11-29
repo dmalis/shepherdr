@@ -883,6 +883,15 @@ class IssuesRestartsRefusalsAndDesign(unittest.TestCase):
         self.assertIn("Couldn't reach GitHub to open its pull request: HTTP 503", str(e.exception))
         self.assertIn("isn't Ready until its pull request says no review ran", str(e.exception))
         self.assertEqual(self.task["state"], "running")
+        # the final check: gh not signed in reads as a repo without GitHub (github() None, nothing unreachable), yet its
+        # saved pull request stays open there
+        with mock.patch.object(commands, "github", lambda s: None), \
+                mock.patch.object(commands, "github_unreachable", lambda s: None), \
+                mock.patch.object(commands, "repo_archived", lambda s: None), \
+                self.assertRaises(github.Unsaid) as e:
+            commands.finalize(self.store, self.task)
+        self.assertIn("Couldn't ask GitHub about its pull request #4", str(e.exception))
+        self.assertEqual(self.task["state"], "running")
 
     def test_a_one_off_lookup_failure_is_looked_at_again(self):
         """A 503 from GitHub for the state lookup is asked once more, a few seconds later; the description then gets its

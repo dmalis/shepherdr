@@ -1617,6 +1617,12 @@ def finalize(s, t):
             archived_pr(s, t)  # one open there (recorded, or its agent's): never merged here behind it
         except Fail as e:
             failed, frozen = str(e).replace("; nothing merged", ""), None
+    saved = (t.get("pr") or {}).get("number")
+    if saved and not (failed or local or repo or frozen) and unsaid_says(t):
+        # #548's final check: gh not signed in (or no access) reads as a repo without GitHub, yet a pull request it opened
+        # before stays there, its description not known to say so
+        failed = (f"Couldn't ask GitHub about its pull request #{saved}: gh can't read its repo (not signed in, or no "
+                  "access).")
     says = unsaid_says(t) if failed else None
     if says:
         # dmalis/shepherdr#548: any step before its description's failing (a push, GitHub's limit, its repo unreachable)
