@@ -461,13 +461,16 @@ def pr_describe(s, task, summary=None):
         if gh("pr", "edit", n, "--repo", repo, "--title", fit_title(task["pr_title"]))[0]:
             edited(task)
     from .review_without import holds, note, with_note
-    held = holds(task)
+    from . import review_decide   # dmalis/shepherdr#558: a must-fix moved to a follow-up is named the same way
+    held = holds(task) or review_decide.moved(task)
 
     def unsaid(why):
         # review round 2: handed in without review, its pull request must say so: ready fails until it does, and its
         # agent's --pr-body is offered again then
-        raise Unsaid(f"Couldn't add the no-review line to pull request #{n} ({why}): its work is pushed, but it isn't "
-                     "Ready until its description says no review ran; run ready again.")
+        what, says = (("no-review line", "no review ran") if holds(task) else
+                      ("follow-up line", f"its must-fix moved to {review_decide.moved(task)['issue']}"))
+        raise Unsaid(f"Couldn't add the {what} to pull request #{n} ({why}): its work is pushed, but it isn't "
+                     f"Ready until its description says {says}; run ready again.")
     if task.pop("pr_body_new", None) and task.get("pr_body"):
         ok, _, err = gh("pr", "edit", n, "--repo", repo, "--body", pr_body(s, task, summary))   # #548: with its no-review line
         if ok:
@@ -486,11 +489,14 @@ def pr_describe(s, task, summary=None):
     # one Herdr wrote gets this ready's; its agent's own, a person's (an adopted one) or another branch's is left as it is
     own = not (pr.get("branch") or task.get("pr_body"))
     new = described(s, task, body, pr_body(s, task, summary)) if own else None
-    line = note(task) if held else None
-    if line and line not in (new if new is not None else body or ""):
+    lines = [x for x in (note(task), review_decide.note(task)) if x]
+    line = next((x for x in lines if x not in (new if new is not None else body or "")), None)
+    if line:
         # dmalis/shepherdr#548: handed in without review: whoever wrote its description, this hand-in's line is added
-        # to what it says, once, its text kept (an older "No review ran" of another commit is no reason to skip it)
-        new = with_note(new if new is not None else body or "", task, bullet=False)
+        # to what it says, once, its text kept (an older "No review ran" of another commit is no reason to skip it);
+        # #558: a must-fix moved to a follow-up, the same way
+        new = review_decide.with_note(with_note(new if new is not None else body or "", task, bullet=False), task,
+                                      bullet=False)
     if new is not None:
         ok, _, err = gh("pr", "edit", n, "--repo", repo, "--body", new)
         if ok:

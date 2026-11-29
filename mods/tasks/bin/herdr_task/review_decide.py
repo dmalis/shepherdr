@@ -3,15 +3,17 @@
 The final check (#5, review_records.py) runs at most FINAL_MAX times per task: after a final check's must-fix, the
 worker's next `reviewed` has its fix checked once more, only what changed. Once that bound is reached and the review
 still holds ready (a must-fix, no verdict, or a commit changed after the last check), Herdr opens the task's wait
-itself, once, with the findings in it (`wait`): a typed ask, so its Assistant's waiting news carries the question, its
-choices and the findings, and it is answered as any typed ask (`herdr-task answer`). It goes where a worker's typed ask
-goes today (its Assistant, who hands up what only the person decides); #551's setting routes typed asks later, and
-this wait with them.
+itself, once per unanswered decision, with the findings in it (`wait`): a typed ask (its question, choices and
+findings), answered as any typed ask (`herdr-task answer`). Today the person decides it: it is handed up at once
+(hand_up.py), a Needs you card with the findings and the three choices; `route()` is where #551's setting will say
+who decides instead.
 
-The deciding side (the Assistant, or the person in their own shell) may move the must-fix to a follow-up issue:
+The deciding side (the person, in their own shell or through the Assistant) may move the must-fix to a follow-up issue:
 `herdr-task answer <task> --wait <id> --follow-up <issue> ["<words>"]` records it on the task (`review_follow_up`), bound
 to the task's commit then. Ready then takes that commit as it is (a restack or a clean merge of the base too), and its
-card's details and its pull request's description name the follow-up. A later commit needs a review, or a new decision.
+card's details and its pull request's description name the follow-up (never the answer's words: those are the
+worker's). A commit no reviewer read (a fix after the last final check) never merges on its own: the person's Accept
+does (`unread`, review_risk.policy). A later commit needs a review, or a new decision: a new wait.
 
 Nothing here starts, types into or reads an agent: it writes the task list (AGENTS.md "Nothing that risks a ban")."""
 
@@ -57,8 +59,11 @@ def wait(s, t, what, findings=None):
     recs = records(t)
     key = (recs[-1].get("launch") if recs else None) or "none"
     a = t.get("ask") if isinstance(t.get("ask"), dict) else None
-    if a and a.get("review") == key:
-        return a
+    w = wait_record.open_wait(t)
+    if a and a.get("review") == key and w and w.get("id") == a.get("id") and not wait_record.answered(w):
+        return a   # the same unanswered decision: quiet, the same wait
+    # else a new one: none yet, or that one was answered or closed and the review still holds ready (a commit after
+    # a follow-up, say): a decision the deciding side can reach, never a closed wait's id
     from .commands import review_limits, rounds_used
     rounds = review_limits(s, t)[1]
     text = " ".join(str(findings if findings is not None else (recs[-1].get("text") if recs else "") or "").split())
@@ -77,8 +82,19 @@ def wait(s, t, what, findings=None):
         from .settings import settings_for
         return settings_for(s, t.get("space"))
     wait_record.open_typed(t, ask, settings=settings)
+    # today the person decides it (#558): handed up at once, its card the findings and the three choices; #551's
+    # setting may leave it with the Assistant later (route())
+    if route(s, t) == "person":
+        from . import hand_up
+        hand_up.mark([t], secrets.token_hex(4), f"Review is used up: {what}"[:120], why=text, choices=CHOICES,
+                     wait=ask["id"])
     s.dirty = True
     return ask
+
+
+def route(s, t):
+    """Who decides a used-up review (#558): "person" today. The one place #551's setting will answer instead."""
+    return "person"
 
 
 def asked_words(ask):
@@ -146,8 +162,26 @@ def note(t):
     if not f:
         return None
     who = {"assistant": "its Assistant", "person": "the person"}.get(f.get("by"), "the deciding side")
-    return (f"{MARK}: {f['issue']}. Its reviewer's must-fix on {str(f.get('on') or '')[:7]} was moved there by {who}"
-            + (f": “{f['words']}”." if f.get("words") else "."))
+    # public (a pull request's description): the issue, the commit and who, never the answer's own words, which
+    # stay with the task and its worker
+    return f"{MARK}: {f['issue']}. Its reviewer's must-fix on {str(f.get('on') or '')[:7]} was moved there by {who}."
+
+
+# #558: a follow-up hands in a commit a reviewer never read (a fix after the last final check): its risk is no one's
+UNREAD = ("Waits for you to merge it: its must-fix was moved to a follow-up ({issue}), and the commit it hands in has "
+          "changes no reviewer read")
+
+
+def unread(t, head):
+    """The merge hold's words when the follow-up covers head but its commit isn't the one the reviewer read, else
+    None (review_risk.policy)."""
+    f = moved(t)
+    if not f or not f.get("on") or f["head"] == f["on"]:
+        return None
+    from . import commands as c
+    if f["head"] in c.moved_reviewed(t, {f["on"]}):
+        return None
+    return UNREAD.format(issue=f["issue"]) + "."
 
 
 def with_note(text, t, bullet=True):

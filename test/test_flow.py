@@ -1538,6 +1538,11 @@ class FlowCheck(unittest.TestCase):
         waits = {a.get("id") for e in self.runs["final-bound"] for a in e["actions"]["actions"] if a["kind"] == "wait"}
         self.assertLessEqual(len(waits), 1, waits)
         self.assertEqual(self.state("final-bound", "ready-refused"), "needs", "Needs you")
+        # round 1's finding 5: today the person decides: handed up at once, the person's card, its own words
+        for step in ("ready-refused", "told-waiting"):
+            [(owner, up, what, _)] = self.waits("final-bound", step)
+            self.assertEqual((owner, up), ("you", "asked"), step)
+            self.assertTrue(what.startswith("Review is used up: the last final check found a must-fix"), what)
         told = [x["text"] for e in self.runs["final-bound"] for x in e["sends"]
                 if str(x.get("text") or "").startswith("<herdr-news") and 'ask="typed"' in x["text"]]
         self.assertTrue(told, [x.get("text", "")[:200] for e in self.runs["final-bound"] for x in e["sends"]])

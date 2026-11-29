@@ -152,9 +152,12 @@ verdict, the branch moved while it read, a commit after it, or a round the perso
 `review_out` is set as before and Herdr opens the task's wait itself (`review_decide.wait`): a typed ask
 (fork/specs/typed-asks.md) by `herdr`, its question saying why, the three ways out and the findings (cut at 1500
 characters; `show` has them all), its choices "Add a review round", "Move it to a follow-up issue", "Turn Final check
-off for it". Once per newest record: ready's refusals and a fix after it keep the same wait. A typed ask goes where a
-worker's goes (its Assistant first, who hands up what only the person decides), so #551's routing of typed asks takes
-it along. The worker is told the wait's id and never to ask for a round.
+off for it". Once per unanswered decision: ready's refusals and a fix after it keep the same wait while it is open
+and unanswered; once it was answered or closed and the review still holds ready (a commit after a follow-up, say), a
+new one, so the worker is never sent to a closed wait's id. Today the person decides it: Herdr hands it up at once
+(hand_up.py; `review_decide.route()` says "person"), a Needs you card whose line is "Review is used up: <why>", the
+findings its next line (300 characters) and the three choices its chips; its Assistant still hears the typed wait's
+news. #551's setting answers `route()` instead. The worker is told the wait's id and never to ask for a round.
 
 **A must-fix moved to a follow-up.** The deciding side answers that wait (or any reply wait of the task) with
 `herdr-task answer <task> --wait <id> --follow-up <issue> ["<words>"]`: only its Assistant or the person in their own
@@ -162,16 +165,20 @@ shell (answer's own check), only when this run has a must-fix record, and the is
 `owner/repo#548`, its link). It records `review_follow_up = {issue, head, on, launch, words, by, at}` bound to the
 task's commit then, clears `review_out`, and the worker gets the words plus what Herdr recorded. `covers()` (that
 commit, Herdr's restack of it, or a clean merge of the base onto it) passes `passed_for` and ready's refusal before any
-must-fix check; `reviewed` says to say ready. The card's details and the pull request's description get one line,
-"Must-fix moved to a follow-up: <issue> …". A newer commit is not what was decided: it needs a review or a new answer.
-Final check stays on.
+must-fix check; `reviewed` says to say ready. The card's details and the pull request's description (Herdr's own, or
+one a person or its agent wrote, once, its text kept, as #548's line) get one line, "Must-fix moved to a follow-up:
+<issue>. Its reviewer's must-fix on <sha> was moved there by <who>.": never the answer's words, which stay the
+worker's and the task list's. When the commit it hands in isn't the one the reviewer read (a fix after the last final
+check), no reviewer judged its risk: Merge on its own waits for the person's Accept (`review_decide.unread`,
+`review_risk.policy`). A newer commit is not what was decided: it needs a review or a new answer. Final check stays
+on.
 
 | Situation (final check on, rounds used) | Before | Now |
 |---|---|---|
 | First final check: must fix | Needs you; a round added by hand | The worker fixes and runs reviewed: the second final check |
 | Second final check: clear | — | Ready |
-| Second final check: must fix | — | Needs you, one wait with the findings |
-| Must fix moved to a follow-up | Final check turned off by hand | Ready takes that commit; card and PR name the issue |
+| Second final check: must fix | — | Needs you at once, one wait with the findings and choices |
+| Must fix moved to a follow-up | Final check turned off by hand | Ready takes that commit; card and PR name the issue; an unread fix waits for Accept |
 
 Tests: `test/test_review_risk.py` (`FinalCheck`, `AMustFixMovedToAFollowUp`); `test/test_flow.py` cases "final-again"
 (the second final check passes and merges on its own; main's stop as "old-final-again") and "final-bound" (the bound

@@ -81,6 +81,13 @@ def policy(s, t, merge):
         t["risk_checked"] = head
         t["risk_held"] = {"head": head, "why": RISK + "."}
         return "ask" if merge in ("auto", "checks") else merge
+    from . import review_decide
+    unread = review_decide.unread(t, head) if review_decide.covers(s, t, t.get("worktree"), head) else None
+    if unread:
+        # dmalis/shepherdr#558: a must-fix moved to a follow-up on a commit no reviewer read: the person merges it
+        t["risk_checked"] = head
+        t["risk_held"] = {"head": head, "why": unread}
+        return "ask" if merge in ("auto", "checks") else merge
     if not rec or "risk" not in rec:
         # no record asked for the line (one from before it, or none): nothing new holds it, here or at the merge
         for k in ("risk_held", "risk_checked"):

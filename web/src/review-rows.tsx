@@ -8,7 +8,7 @@ import { Own, SRow } from './settings.tsx'
 import { Choice as Seg } from './choice.tsx'
 import { Tgl } from './ui.tsx'
 
-const FINAL = 'Once all rounds are used, the last fix is reviewed once more, and a fix after that once again. If both find a must-fix, the task waits for you.'
+const FINAL = 'Once all rounds are used, the last fix is reviewed once more, and a fix after that once again. If a must-fix is still left, the task waits for you.'
 
 const rounds = (ROUNDS as [number, string][]).filter(([n]) => n > 0)
 const must = MUST_FIX as [NonNullable<LevelConfig['mustFix']>, string][]

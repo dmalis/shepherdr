@@ -349,12 +349,99 @@ class AMustFixMovedToAFollowUp(Base):
         self.assertIn("moved to follow-up #548", text)
         from herdr_task import review_decide, github
         self.assertIn("Must-fix moved to a follow-up: #548.", review_decide.with_note("- Fixed the login", self.task))
-        self.assertIn("by its Assistant: “Move it to #548, the restart follow-up.”", review_decide.note(self.task))
+        self.assertTrue(review_decide.note(self.task).endswith("was moved there by its Assistant."))
         self.task["details"] = "- Fixed the login"
-        self.assertIn("Must-fix moved to a follow-up: #548", github.pr_body(self.store, self.task, "The login says fixed"))
+        body = github.pr_body(self.store, self.task, "The login says fixed")
+        self.assertIn("Must-fix moved to a follow-up: #548", body)
+        # round 1's finding 1: the answer's own words are the worker's, never in the public pull request
+        self.assertNotIn("the restart follow-up", body)
+        self.task["pr_body"] = "My own words."
+        self.assertNotIn("the restart follow-up", github.pr_body(self.store, self.task, "The login says fixed"))
+        self.assertEqual(self.policy(), "auto", "the commit the reviewer read: its own risk line, as before")
         # a newer commit is no longer what was decided
         self.commit("one more change")
         self.assertIsNotNone(self.refusal())
+
+    def policy(self, merge="auto"):
+        self.task["head"] = self.git(self.wt, "rev-parse", "HEAD")
+        return review_risk.policy(self.store, self.task, merge)
+
+    def test_the_bound_is_the_persons_at_once_with_its_findings(self):
+        """Round 1's finding 5: today the person decides, so the wait is handed up at once, the findings and choices
+        on its card."""
+        self.out_of_review()
+        w = self.task["wait"]
+        self.assertEqual(w["id"], self.task["ask"]["id"])
+        up = w.get("up") or {}
+        self.assertTrue(up.get("what", "").startswith("Review is used up: the last final check found a must-fix"), up)
+        self.assertIn("retry still loses the draft", up.get("why", ""))
+        from herdr_task import review_decide
+        self.assertEqual(up.get("choices"), list(review_decide.CHOICES))
+        self.assertEqual(up.get("lead"), w["id"])
+
+    def test_a_fix_no_reviewer_read_waits_for_the_persons_accept(self):
+        """Round 1's finding 2: the worker commits its fix after the second final check (as it is told), then the
+        follow-up is recorded on that commit: ready takes it, but it never merges on its own."""
+        self.out_of_review()
+        fixed = self.commit("fix after the last final check")
+        self.answer_wait("#548")
+        self.assertEqual(self.task["review_follow_up"]["head"], fixed)
+        self.assertIsNone(self.refusal())
+        self.assertEqual(self.policy("auto"), "ask")
+        self.assertIn("its must-fix was moved to a follow-up (#548)", self.task["risk_held"]["why"])
+        self.assertEqual(self.policy("checks"), "ask")
+        self.assertEqual(self.policy("ask"), "ask")
+
+    def test_a_commit_after_the_answer_gets_a_new_wait_it_can_reach(self):
+        """Round 1's finding 3: the answer lands before the worker's fix; the fix's commit is refused again: a new open
+        wait, never the answered one's id; refused again, the same one."""
+        self.out_of_review()
+        self.answer_wait("#548")
+        old = self.task["wait"]["id"]
+        self.commit("fix after the answer")
+        said = self.refusal()
+        new = self.task["wait"]["id"]
+        self.assertNotEqual(new, old)
+        self.assertIn(f"(wait {new})", said)
+        self.assertNotIn(old, said)
+        from herdr_task import wait_record
+        self.assertEqual(wait_record.open_wait(self.task)["id"], new)
+        self.refusal()
+        self.assertEqual(self.task["wait"]["id"], new, "the same unanswered decision: quiet")
+        self.answer_wait("#548")   # reachable: the follow-up on the new commit
+        self.assertIsNone(self.refusal())
+
+    def test_an_open_pull_request_gets_the_follow_up_line(self):
+        """Round 1's finding 4: an open pull request whose description isn't Herdr's (a person's, its agent's own) got
+        no follow-up line at ready; GitHub refusing the edit fails ready."""
+        from herdr_task import github
+        from herdr_task.base import Fail
+        self.out_of_review()
+        self.answer_wait("#548", "Private words.")
+        self.task["pr"] = {"number": 4, "repo": "o/r"}
+        self.task["pr_body"] = "My own words."
+        sent, shown = [], {"body": "My own words."}
+
+        def gh(*args, cwd=None):
+            if args[:2] == ("pr", "view"):
+                return True, shown["body"], ""
+            if args[:2] == ("pr", "edit"):
+                sent.append(args[args.index("--body") + 1])
+                shown["body"] = sent[-1]
+            return True, "", ""
+        with mock.patch.object(github, "gh", gh), mock.patch("herdr_task.merge_guard.edited", lambda t: None):
+            github.pr_describe(self.store, self.task, "Says fixed")
+            self.assertEqual(len(sent), 1)
+            self.assertTrue(sent[0].startswith("My own words.\n\nMust-fix moved to a follow-up: #548."), sent[0])
+            self.assertNotIn("Private words", sent[0])
+            github.pr_describe(self.store, self.task, "Says fixed")
+            self.assertEqual(len(sent), 1, "once")
+        shown["body"] = "My own words."
+        with mock.patch.object(github, "gh", lambda *a, cwd=None: (True, shown["body"], "") if a[1] == "view"
+                               else (False, "", "HTTP 403")), \
+                mock.patch("herdr_task.merge_guard.edited", lambda t: None), self.assertRaises(Fail) as e:
+            github.pr_describe(self.store, self.task, "Says fixed")
+        self.assertIn("Couldn't add the follow-up line to pull request #4", str(e.exception))
 
     def test_the_person_in_their_own_shell_may_record_it(self):
         self.out_of_review()
