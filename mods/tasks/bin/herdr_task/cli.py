@@ -629,6 +629,12 @@ def main():
     c.add_argument("--json", action="store_true")
     c.add_argument("words", nargs=argparse.REMAINDER, help="the flags, after -- (e.g. -- --advisor opus), or as one quoted line")
     c.set_defaults(fn=cmd_flags)
+    # dmalis/shepherdr#536: the stall history news_pass keeps (stall_history.py), read only
+    c = sub.add_parser("stalls", help="which stalls happened (read only): counts by kind and by how they ended, the median "
+                                      "and longest time to resolve, and the five longest")
+    c.add_argument("--since", default="7d", help="how far back: 7d (default), 24h, 90m, 2w")
+    c.add_argument("--json", action="store_true")
+    c.set_defaults(fn=lambda a: __import__("herdr_task.stall_history", fromlist=["cmd_stalls"]).cmd_stalls(a))
     auto_cmd("rm", "remove it")
     auto_cmd("run-now", "add and start its task now")
     from .triage import add_parser as triage_parser
