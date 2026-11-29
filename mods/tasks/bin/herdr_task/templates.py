@@ -237,10 +237,22 @@ WHEN_PAIRS = (
 )
 
 
+# Feedback e36a360f8c: --done is a percent, never a count of steps (an agent passed 5 for five steps and its card showed
+# 5%). Any worker template still saying the old words gets these (instructions()), the person's other edits kept.
+DONE_PAIRS = (
+    ("how far through the whole task you are (`--done`).",
+     "how far through the whole task you are (`--done`, a percent from 0 to 100, never a count of steps)."),
+    ("`--done` is the honest share of the whole task finished: steps done",
+     "`--done` is the honest share of the whole task finished, as a percent: steps done"),
+)
+
+
 def when_rule(body):
-    """body with the suggested replies' old "every reply" words changed to WHEN's (the person's other edits kept)."""
-    for old, new in WHEN_PAIRS:
-        body = body.replace(old, new)
+    """body with the suggested replies' old "every reply" words changed to WHEN's, and --done's unit said
+    (DONE_PAIRS); the person's other edits kept."""
+    for old, new in WHEN_PAIRS + DONE_PAIRS:
+        if new not in body:
+            body = body.replace(old, new)
     return body
 
 

@@ -688,7 +688,7 @@ def closing_line(s, task, parent=None, argv=None):
             from .catch_up import research_words  # dmalis/shepherdr#423, #464: a round on its artifact, not a commit
             text += research_words(ht, s.ref(task), shlex.quote(s.loc["folder"]))
     text += (f" At the start, at each natural step and at least every 5 minutes while you work, say how it's going: `{ht} status {s.ref(task)} --folder {shlex.quote(s.loc['folder'])} "
-             f"\"<what you're doing now, at most {ROW_MAX} characters, a few plain words>\" --done <% of the whole task> --left <your best guess of how long is left, like 20m>`: "
+             f"\"<what you're doing now, at most {ROW_MAX} characters, a few plain words>\" --done <percent of the whole task done, 0-100, never a count of steps> --left <your best guess of how long is left, like 20m>`: "
              f"always give `--left`, from your very first status on, from the clock, not a feeling: `date +%s` once at the start, again "
              f"at each status, then minutes worked x (100 - done) / done, in your own working minutes and hours, never a person's "
              f"days; revise it honestly each time by as much as you were off; a rough guess beats none.")

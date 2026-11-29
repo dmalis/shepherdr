@@ -17,8 +17,27 @@ REMOTE = re.compile(r"(.+?)[:/]([A-Za-z]+[0-9]*-[0-9]+)")
 EXT_EVERY = 60000  # how often a queue asks another machine about a task it waits for (ms)
 
 
-def parse_after(s, text):
-    """--after: (this folder's task numbers, other tasks). Tasks here by title or key ("Add the API route", HAT-3, 3),
+def after_texts(value):
+    """--after as given: a list (the flag repeated, #386: each one counts), or one string (a caller's own). The
+    non-empty ones; [] for `--after ""` (clears), None when there was no --after."""
+    if value is None:
+        return None
+    return [v for v in ([value] if isinstance(value, str) else value) if (v or "").strip()]
+
+
+def parse_after(s, value):
+    """Every --after (after_texts), each parsed on its own (a title may hold a comma only in a flag of its own) and
+    merged, each task once: (this folder's task ids, other tasks)."""
+    ids, ext = [], []
+    for text in after_texts(value) or []:
+        more_ids, more_ext = parse_after_one(s, text)
+        ids += [i for i in more_ids if i not in ids]
+        ext += [x for x in more_ext if x["ref"] not in {y["ref"] for y in ext}]
+    return ids, ext
+
+
+def parse_after_one(s, text):
+    """One --after: (this folder's task numbers, other tasks). Tasks here by title or key ("Add the API route", HAT-3, 3),
     comma-separated (SHEP-322; keys alone may be split by spaces too). Another folder's on this machine by its key
     ("WEB-2"), another machine's with the machine first ("vm-b:HAT-12"): {ref, machine, prefix, id}."""
     ids, ext = [], []
