@@ -12,6 +12,11 @@ worker acted on half the decision. So:
   settled or closes without an answer they go on their own (`waiting`), to the task's worker now (`rehome`); a task the
   person stopped keeps them until they carry it on, as its answers. An inferred wait they wait behind becomes a typed
   ask by Herdr under its own id (`answerable`), so Herdr's next pass keeps it answerable.
+- dmalis/shepherdr#591: only the answer a save committed goes. `answer` stages one entry per wait (`stage`, its
+  `token` saved with the answer); a rerun takes an unsaved try's entry back, and its notices with it. The token is
+  read from the list on disk, also from the wait before (`prev`) when a newer wait took the record before it went. The
+  person's Stop holds the held list's lock from its interrupt to its save (commands.cmd_stop): no held message starts a
+  turn in between.
 - An answer held for a worker goes before anything else held for it (`first`); nothing else goes while it can't
   (news.held_pass), and a message for that worker meanwhile is held behind it (`answer_held`, news.send_or_hold); a
   notice behind it joins its own entry (`hold_behind`).
@@ -87,18 +92,43 @@ def answerable(t):
     w.update(typed=True, mark=f"ask:{w['id']}")
 
 
-def gather(held, key, wait):
-    """The notices held behind task `key`'s wait `wait`, from any of its agents' addresses (a worker restarted since),
-    taken out of the held list `held`, oldest first: they go inside the answer's own entry."""
+def _take(held, pick):
+    """The entries `pick` chooses, taken out of the held list `held` (any address)."""
     out = []
     for addr, items in list(held.items()):
-        mine = [x for x in items if x.get("task") == key and x.get("after") == wait]
+        mine = [x for x in items if pick(x)]
         if mine:
             out += mine
             items[:] = [x for x in items if x not in mine]
             if not items:
                 held.pop(addr)
-    return [x["text"] for x in sorted(out, key=lambda x: x.get("at") or 0)]
+    return out
+
+
+def gather(held, key, wait):
+    """The notices held behind task `key`'s wait `wait`, from any of its agents' addresses (a worker restarted since),
+    taken out of the held list `held`, oldest first (the entries, as they were): they go inside the answer's own entry,
+    which keeps them (`notices`) to give back should its answer never take (`prune`)."""
+    out = _take(held, lambda x: x.get("task") == key and x.get("after") == wait)
+    return sorted(out, key=lambda x: x.get("at") or 0)
+
+
+def stage(held, addr, key, wait, line, notice, token):
+    """`answer`'s one held entry for task `key`'s wait `wait`, at `addr`, before its task list is saved: its words
+    (`line`), what waited behind that wait (gather), and its own decision's notice. `gate` and `token`: it goes only once
+    the list holds this very answer (unsaved). dmalis/shepherdr#591: an entry an earlier try staged for the same wait is
+    taken back first (its save never came: the wait is still unanswered, or this command would have been refused), its
+    gathered notices kept for this one, so a rerun, the same words or changed ones, holds one entry, the one it saves."""
+    stale = _take(held, lambda x: x.get("task") == key and x.get("gate") == wait)
+    notices = sorted([n for x in stale for n in x.get("notices") or []] + gather(held, key, wait),
+                     key=lambda x: x.get("at") or 0)
+    unit = "\n\n".join([line, *(n["text"] for n in notices), *([notice] if notice else [])])
+    from . import news
+    news.hold(addr, unit, "news", task=key)  # held_messages is reentrant: this same list
+    for x in reversed(held.get(addr) or []):
+        if x.get("text") == unit and not x.get("gate"):
+            x.update(gate=wait, token=token, **({"notices": notices} if notices else {}))
+            break
 
 
 def _task(key):
@@ -132,26 +162,53 @@ def waiting(x, tasks=None):
     return t.get("stopped_by") == "you" or bool(x.get("after")) and pending(t) == x["after"]
 
 
-def saved(t, wid):
-    """Whether task t's list holds the answer to its wait `wid` (its wait's answer, or its ask's outcome)."""
-    w, a = t.get("wait") or {}, t.get("ask") or {}
-    return (isinstance(w, dict) and w.get("id") == wid and bool(w.get("answer"))) or \
-        (isinstance(a, dict) and a.get("id") == wid and (a.get("outcome") or {}).get("how") in ("answered", "settled"))
+def answers_to(t, wid):
+    """The answers task t's list holds to its wait `wid`: its wait's, the wait before it's (`prev`: replaced since its
+    answer, dmalis/shepherdr#591), its ask's outcome."""
+    w, a = t.get("wait") if isinstance(t.get("wait"), dict) else {}, t.get("ask") if isinstance(t.get("ask"), dict) else {}
+    p = w.get("prev") if isinstance(w.get("prev"), dict) else {}
+    out = [r["answer"] for r in (w, p) if r.get("id") == wid and wait_record.answered(r)]
+    if a.get("id") == wid and isinstance(a.get("outcome"), dict) and a["outcome"].get("how") in ("answered", "settled"):
+        out.append(a["outcome"])
+    return out
 
 
-def unsaved(x, tasks=None, t=None):
+def saved(t, wid, token=None):
+    """Whether task t's list holds the answer to its wait `wid`: the one held entry `token` carries (stage), so a
+    try whose save failed never goes on a later save of other words or another decision (dmalis/shepherdr#591). An entry
+    held before tokens (no token) takes any answer to it."""
+    return any(not token or r.get("token") == token for r in answers_to(t, wid))
+
+
+def unsaved(x, tasks=None):
     """Held answer x (its `gate`: the wait it answers) whose decision its task list doesn't hold yet: `answer` holds it
-    before the save, so a crash after the save never loses it, and it goes only once that save is on disk. -> "wait"
-    (the save may still come, or a rerun of the same answer saves it), "drop" (that wait is over without it: the
-    answer never took), or None (saved, or not gated)."""
+    before the save, so a crash after the save never loses it, and it goes only once that save is on disk. Read from
+    the list on disk only (dmalis/shepherdr#591: a record in memory is no proof of a save, nor is a list that can't be
+    read). -> "wait" (the save may still come, a rerun saves it, or the list couldn't be read), "drop" (that wait is
+    over, or answered, without it: the answer never took), or None (saved, or not gated)."""
     wid = x.get("gate")
     if not wid:
         return None
-    t = t or _cached(x.get("task"), tasks)
-    if not t or saved(t, wid):
+    t = _cached(x.get("task"), tasks)
+    if not t:
+        return "wait"
+    if saved(t, wid, x.get("token")):
         return None
     w, a = wait_record.open_wait(t), wait_record.open_ask(t)
-    return "wait" if (w and w["id"] == wid) or (a and a["id"] == wid) else "drop"
+    return "wait" if (w and w["id"] == wid and not wait_record.answered(w)) or (a and a["id"] == wid) else "drop"
+
+
+def prune(items, tasks):
+    """held_pass, first: one agent's held entries without the answers that never took (unsaved: "drop"), each one's
+    gathered notices given back as they were (dmalis/shepherdr#591): they go on their own now, as when their wait
+    closes unanswered."""
+    out = []
+    for x in items:
+        if unsaved(x, tasks) == "drop":
+            out += x.get("notices") or []
+        else:
+            out.append(x)
+    return out
 
 
 def waits_on(x, t):

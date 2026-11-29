@@ -182,7 +182,6 @@ def cmd_answer(args):
                    "its own: give it alone or with your words, not with --settled.")
     if bool(text) == settled and not decided:
         raise Fail("Give the answer's words, or --settled when nothing more is needed (not both).")
-    from .news import hold
     me = caller()
     try:
         with open_store(args, wait=LOCK_WAIT) as s:
@@ -202,13 +201,15 @@ def cmd_answer(args):
             a = t.get("ask") if isinstance(t.get("ask"), dict) else None
             at = now()
             how = "settled" if settled else "answered"
+            # dmalis/shepherdr#591: saved with the answer, and on its held entry: only what this save commits goes
+            token = secrets.token_hex(8)
             if hidden and hidden["id"] == args.wait and (not w or w["id"] != args.wait):
                 # feedback 5e26511521: its worker's typed ask, open while another wait (a conflict, failing checks)
                 # holds the task's wait record: answered by its own id, that other wait left as it is
                 if follow is not None:
                     from .review_decide import follow_up
                     text = follow_up(s, t, follow, text, "assistant" if me.get("herdr.role") == "coordinator" else "person")
-                hidden["outcome"] = {"how": how, "at": at}
+                hidden["outcome"] = {"how": how, "at": at, "token": token}
                 hidden.pop("hidden", None)
                 typed = True
             else:
@@ -224,10 +225,10 @@ def cmd_answer(args):
                     # dmalis/shepherdr#558: the deciding side moves the must-fix to a follow-up: ready takes this commit
                     from .review_decide import follow_up
                     text = follow_up(s, t, follow, text, "assistant" if me.get("herdr.role") == "coordinator" else "person")
-                wait_record.settle_answered(w, how, at)
+                wait_record.settle_answered(w, how, at, token)
                 typed = bool(a and a.get("id") == w["id"] and w.get("typed"))
             if typed and not a.get("outcome"):
-                a["outcome"] = {"how": how, "at": at}
+                a["outcome"] = {"how": how, "at": at, "token": token}
             notice, want = None, (None, None)
             if more or final is not None:
                 from .answer_first import decide
@@ -242,19 +243,13 @@ def cmd_answer(args):
                 # round while its agent rests, and kept for the task's next agent if this one ends first (take_kept)
                 addr = to or (None if crashed else ((t.get("agents") or [{}])[-1] or {}).get("address")) or f"task:{key}"
                 from .news import held_messages
-                from .answer_first import gather
+                from .answer_first import stage
                 with held_messages() as held:
-                    again = any(str(x.get("text") or "").startswith(line) for x in held.get(addr) or [])
-                    if not again:  # a rerun after a crash before this save holds it once (R2)
-                        # dmalis/shepherdr#580: one held entry, so one message that goes or waits whole: the answer,
-                        # then what waited for this wait (review-more's or edit's notice) and its own decision's notice
-                        # (in this lock: held_messages is reentrant)
-                        unit = "\n\n".join([line, *gather(held, key, args.wait), *([notice] if notice else [])])
-                        hold(addr, unit, "news", task=key)
-                        # it goes only once this decision is saved (answer_first.unsaved); a rerun saves it
-                        for x in held.get(addr) or []:
-                            if x.get("text") == unit:
-                                x["gate"] = args.wait
+                    # dmalis/shepherdr#580: one held entry, so one message that goes or waits whole: the answer, then
+                    # what waited for this wait (review-more's or edit's notice) and its own decision's notice. It goes
+                    # only once this save holds its token (answer_first.unsaved); a rerun after a crash before the save
+                    # (R2), the same words or others, holds one entry, the one it saves (dmalis/shepherdr#591)
+                    stage(held, addr, key, args.wait, line, notice, token)
                 kept = not to
             s.dirty = True
             worker = None if crashed or line else worker_of(s, t)

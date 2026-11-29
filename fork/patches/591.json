@@ -1,0 +1,18 @@
+{
+  "issue": 591,
+  "name": "Held answers: close the three races",
+  "files": [
+    "mods/tasks/bin/herdr_task/answer_first.py",
+    "mods/tasks/bin/herdr_task/asks.py",
+    "mods/tasks/bin/herdr_task/commands.py",
+    "mods/tasks/bin/herdr_task/news.py",
+    "mods/tasks/bin/herdr_task/wait_record.py",
+    "docs/agents-and-terms.md"
+  ],
+  "tests": [
+    "test/test_answer_first.py",
+    "test/test_herdr_task.py::Next32.test_stop_pauses_and_the_next_message_carries_on",
+    "test/test_herdr_task.py::Next32.test_no_on_the_folder_trust_screen_stops_it_saying_why",
+    "test/test_herdr_task.py::TypedAsks"
+  ]
+}
