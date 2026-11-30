@@ -19,6 +19,7 @@ import { setChatSide, type Layout, type Side } from './sides.ts'
 import { ReviewRows } from './review-rows.tsx'
 import { DecidesRow } from './decides-row.tsx'
 import { AppliesRowButton } from './applies-sheet.tsx'
+import { VisionRow } from './vision-row.tsx'
 import { About } from './about.tsx'
 import { SecretList } from './secrets-list.tsx'
 import { AGENT_USAGE, notRead } from '@core/agent-usage.js'
@@ -148,6 +149,8 @@ function TaskRows({ snap, place }: { snap: Snapshot; place: string }) {
       <SRow label={<>Proof<Own place={place} own={own('proof')} k="proof" /></>}><Tgl label="Proof" on={lv.proof} onChange={(v) => void set(place, 'proof', v)} /></SRow>
       {/* fork #551: who answers a task's questions, you or Shepherdr */}
       <DecidesRow place={place} lv={lv} own={own} />
+      {/* fork #581: the project's vision file and, for a repo, its state */}
+      <VisionRow snap={snap} place={place} lv={lv} own={own} />
       {/* fork Needs you 6b: a repo's own Ask me after (Everything's is on Settings › Notifications) */}
       {place.startsWith('repo:') && <AskAfterRow snap={snap} place={place} />}
     </>
@@ -390,7 +393,7 @@ function Plugins({ snap }: { snap: Snapshot }) {
     <>
       <p className="hint">Every feature is a plugin. Turn off what you don't use.</p>
       {(snap.config?.plugins ?? []).map((p) => (
-        <SRow key={p.id} label={p.name}>{p.always ? <span className="val">Always on</span> : <Tgl label={p.name} on={p.on} onChange={(v) => void set('all', `plugin.${p.id}`, v)} />}</SRow>
+        <SRow key={p.id} label={p.about ? <>{p.name}<small>{p.about}</small></> : p.name}>{p.always ? <span className="val">Always on</span> : <Tgl label={p.name} on={p.on} onChange={(v) => void set('all', `plugin.${p.id}`, v)} />}</SRow>
       ))}
     </>
   )

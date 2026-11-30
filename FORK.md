@@ -34,12 +34,16 @@ test rules, or the rules for agents' own logins and settings. Its two exceptions
 | This space | `~/development/projects/shepherdr-dev`. Tasks work in worktrees of it |
 | Install folder | `~/development/projects/shepherdr`: the live Shepherdr's checkout, detached at the installed tag. Only the install step moves it |
 | Record of all work | Issues and pull requests on dmalis/shepherdr |
-| Our own files | `FORK.md`, `fork/` (specs, scripts, their tests), `.agents/skills/` (linked from `.claude/skills/`), the fork paragraph at the top of AGENTS.md |
+| Our own files | `FORK.md`, `VISION.md`, `fork/` (specs, scripts, their tests), `.agents/skills/` (linked from `.claude/skills/`), the fork paragraph at the top of AGENTS.md |
 | Going back on "Work never stalls unseen" | [fork/REVERT.md](fork/REVERT.md): the stall view by its plugin switch, any piece by a revert pull request |
 
 ## Rules
 
 - **Nothing that risks a ban:** every task checks it before ready (AGENTS.md: "Nothing that risks a ban").
+- **VISION.md changes only on the person's yes.** An agent proposes the edit in a pull request of its own that names
+  the reason and quotes the person's yes; its task is set `merge=ask`. The yes is the person accepting that pull
+  request themselves: the `The person's yes:` line the fork check asks for is only an audit note, which an agent can
+  write.
 - **Everything here is public.** No customer or project names, business data or secrets, home paths (`/home/...`,
   `/Users/...`), host names, the person's email or their private settings, in any file, commit, issue or pull
   request. Commits use the repo's no-reply email (`git config user.email`); never change it. Before `ready`, read

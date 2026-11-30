@@ -1,0 +1,23 @@
+/* "Project vision" on Settings › Tasks (dmalis/shepherdr#581): the row, its path field under it and its file's state
+   as a line with an icon and words (docs/design.md, Colour: green when agents get it, amber when a file is there but
+   can't be used, red when the path itself is wrong, quiet when there's none or it's off; never colour alone). The
+   checking mark is the app's own Working ring (ds.css .i.turn), which follows the Motion setting. */
+/* one row of Settings › Tasks' group (settings-look.css: a row in a wrapper of its own is a .kset) */
+.vis-row{display:grid;gap:8px;padding-bottom:12px}
+.vis-fld{display:grid;gap:4px;min-width:0}
+.vis-fld .inp{font-family:var(--mono);font-size:var(--code)}
+.vis-fld .inp:disabled{color:var(--muted);background:transparent;box-shadow:inset 0 0 0 1px var(--line);cursor:not-allowed}
+.vis-err{display:flex;align-items:flex-start;gap:6px;margin:0;color:var(--red);font-size:var(--sec);line-height:var(--secl)}
+.vis-err .i{flex:none;margin-top:2px}
+.vis-state{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px;min-width:0}
+.vis-line{display:flex;align-items:flex-start;gap:8px;min-width:0;flex:1 1 14rem;color:var(--sub);font-size:var(--sec);line-height:var(--secl)}
+.vis-line>span{min-width:0;overflow-wrap:anywhere}
+.vis-line small{display:block;color:var(--muted)}
+.vis-line .i{flex:none;width:var(--ic-sm);height:var(--ic-sm);margin-top:2px}
+.vis-state[data-tone="ok"] .vis-line{color:var(--fg)}
+.vis-state[data-tone="ok"] .vis-line .i{color:var(--green)}
+.vis-state[data-tone="warn"] .vis-line .i{color:var(--amber)}
+.vis-state[data-tone="bad"] .vis-line .i{color:var(--red)}
+.vis-state[data-tone="quiet"] .vis-line .i{color:var(--muted)}
+.vis-text{margin:0;max-height:min(60vh,520px);overflow:auto;overscroll-behavior:contain;padding:12px;border-radius:8px;background:var(--well);box-shadow:inset 0 0 0 1px var(--line);font:var(--code)/var(--codel) var(--mono);color:var(--sub);white-space:pre-wrap;overflow-wrap:anywhere}
+.vis-text:focus-visible{outline:2px solid var(--fg);outline-offset:2px}

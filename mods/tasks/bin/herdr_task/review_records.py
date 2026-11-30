@@ -303,6 +303,10 @@ def prompt_for(s, t, wt, sha, launch, round_no, rounds, context=None, note=None,
                      + cut(context, CONTEXT_MAX))
     if issues:
         parts.append(issues)   # dmalis/shepherdr#543: the task's issues and planned description, read for it
+    from .vision import reviewer_part   # dmalis/shepherdr#581: the copy its worker got, checked in this round
+    seen = reviewer_part(s, t)
+    if seen:
+        parts.append(seen)
     parts.append("Your findings are your last message: must-fix apart from follow-up, each with its proof and its level. End "
                  "that message with two lines of their own, in this order. First the risk line: the words Risky change and a "
                  "colon, then yes and a few words on why when merging the task's whole change (against its base, not only what this round reads) with no person looking could lose or "
@@ -388,12 +392,14 @@ def start(s, t, wt, sha, round_no, rounds, context=None, note=None, final=False,
                        "sandbox (Codex: with sandbox_permissions \"require_escalated\"; it runs without asking).")
         raise Fail(f"Herdr couldn't start your reviewer: {said[:300] or 'hc run failed'}. "
                    "It is no review round. Run reviewed again once; if it fails again, ask the person with your question tool.")
+    from .vision import reviewer_gets as vision_in
     row = {"id": launch, "sha": sha, "round": round_no, "agent": agent, "name": name, "address": got["address"], "at": now(),
            "state": "running", "command": rv["command"], "argv": argv, "prompt": keep, "cwd": wt,
            "hc": hc_argv[:-1],   # #255: the whole launch but its prompt (that is its file)
            **({"design": True, "design_file": design[0], "design_hash": design[2]} if design else
               {"risk_line": True}),    # #266: its prompt asks for the risk line, so its record must carry one
            **({"final": True} if final else {}),
+           **({"vision": True} if not design and vision_in(s, t) else {}),   # dmalis/shepherdr#581: for its hand-in
            **({"dispute": note} if note and not design else {})}   # #578: carried into a retry on the person's go-ahead
     t.setdefault("review_launches", []).append(row)
     del t["review_launches"][:-20]

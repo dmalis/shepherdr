@@ -436,6 +436,8 @@ export interface Task {
   needsAtWas?: number
   /** the last merge failed: why, in one line */
   mergeFailed?: string
+  /** dmalis/shepherdr#581: the project vision it started with (its path, kept then), only when one was used */
+  vision?: { path: string; at?: number }
   /** it is in a git repository, on its own branch or worktree ("branch"), or changed the folder itself ("folder") */
   repo?: 'branch' | 'folder'
   /** the task it waits for, by title */
@@ -1990,6 +1992,8 @@ export interface LevelConfig {
   askAfter?: number
   /** fork #551: Who decides (tasks.decides): who answers a task's questions, the person (the default) or the Assistant */
   decides?: 'person' | 'assistant'
+  /** fork #581: the project's vision file (tasks.vision), a path inside the project; VISION.md unless set; false: off for this project */
+  vision?: string | false
 }
 
 /** dmalis/shepherdr#602 (web/shared/applies.ts): where a value that shapes tasks comes from. legacy: a machine's own
@@ -2110,7 +2114,8 @@ export interface Config {
   /** secrets by name (never their values): for every space, or one space */
   secrets: { name: string; scope: string; at?: number }[]
   /** every feature is a plugin: the optional ones and whether each is on */
-  plugins: { id: string; name: string; on: boolean; always?: boolean }[]
+  /** about: a plugin's line under its name (fork #581) */
+  plugins: { id: string; name: string; on: boolean; always?: boolean; about?: string }[]
   /** each agent subscription's use for its current windows */
   plans: { name: string; windows: { name: string; used: number; resets?: string }[] }[]
   /** the one command to run on a new machine to link it */

@@ -1,0 +1,85 @@
+// The Project vision plugin (dmalis/shepherdr#581): a project's vision file, kept as tasks.vision in the settings file
+// (Everything's or a repo's; false: off for that repo; a task's own with `herdr-task set <task> vision=<path|off>`), a
+// path inside the project, default VISION.md. herdr-task reads and checks the file itself
+// (mods/tasks/bin/herdr_task/vision.py); these are the page's and the service's words for it, and the same path check,
+// so the service refuses what herdr-task would.
+
+export const VISION_PLUGIN = 'vision'
+export const VISION_KEY = 'vision'
+export const VISION_DEFAULT = 'VISION.md'
+export const VISION_PATH_MAX = 300
+/** what herdr-task puts in an agent's instructions at most (vision.py CAP) */
+export const VISION_CAP = 16 * 1024
+
+/** the file's state, as `herdr-task vision --json` says it */
+export type VisionState = 'used' | 'missing' | 'unreadable' | 'too_big' | 'outside' | 'off'
+
+/** what herdr-task says of one project's file, or of the copy a task kept */
+export interface VisionLook {
+  state: VisionState
+  path: string
+  /** where its path comes from: "default", "Everywhere", "repo" (herdr-task's words) */
+  from?: string
+  bytes?: number
+  /** the cap a too-big file is over, in bytes */
+  cap?: number
+  /** when the file last changed, ms */
+  changed?: number
+  /** a task's copy: when it was kept, ms */
+  at?: number
+  /** off for this project only (the plugin is on) */
+  here?: true
+  why?: string
+  questions?: string[]
+  /** how the space's Assistant gets a used one: in its session note, or by the read-now command its note names */
+  assistant?: 'note' | 'command'
+  /** on Read only */
+  text?: string
+}
+
+/** a path's problem as it is typed, in herdr-task's words (vision.py path_problem); null: fine. A path to a file that
+ *  isn't there is fine: it shows as no file. */
+export function visionPathProblem(v: string): string | null {
+  if (!v.trim()) return 'Give a path, or Reset to use the default.'
+  if (v.length > VISION_PATH_MAX) return `A path of at most ${VISION_PATH_MAX} characters.`
+  if (/[\0\r\n]/.test(v)) return 'A path on one line.'
+  if (v.trim().startsWith('/') || v.trim().startsWith('~') || v.trim().startsWith('\\') || /^[A-Za-z]:/.test(v.trim())) return 'This path leaves the project folder. Use a path inside it, like docs/VISION.md.'
+  if (v.trim().split(/[\\/]/).includes('..')) return 'This path leaves the project folder. Use a path inside it, without “..”.'
+  return null
+}
+
+/** a size as the row says it: 3 KB (rounded up, so a file just over the limit never reads as the limit) */
+export const kb = (n: number) => `${Math.max(1, Math.ceil(n / 1024))} KB`
+
+/** "changed 2 hours ago" */
+export function changedWords(ms: number, now = Date.now()): string {
+  const m = Math.max(0, Math.round((now - ms) / 60000))
+  if (m < 1) return 'changed just now'
+  const [n, unit] = m < 60 ? [m, 'minute'] : m < 60 * 24 ? [Math.round(m / 60), 'hour'] : m < 60 * 24 * 30 ? [Math.round(m / 1440), 'day'] : [Math.round(m / 43200), 'month']
+  return `changed ${n} ${unit}${n === 1 ? '' : 's'} ago`
+}
+
+/** the tone of a state: ok (agents get it), warn (a file is there but can't be used), bad (the path itself is wrong),
+ *  quiet (nothing to do: no file, off). Never shown by colour alone: each has its icon and words. */
+export type VisionTone = 'ok' | 'warn' | 'bad' | 'quiet'
+export const visionTone = (l: VisionLook): VisionTone =>
+  l.state === 'used' ? 'ok' : l.state === 'unreadable' || l.state === 'too_big' ? 'warn' : l.state === 'outside' ? 'bad' : 'quiet'
+
+/** the state's line, as the row says it */
+/** a used vision too long for the Assistant's session note: said, with its size, never hidden (dmalis/shepherdr#581; the full text at its start: #620) */
+export function visionAssistantLine(l: VisionLook): string | null {
+  return l.state === 'used' && l.assistant === 'command'
+    ? `At ${kb(l.bytes ?? 0)} it’s likely too long for the Assistant’s note, so the Assistant reads it by command before it plans work (an estimate: a space’s own settings can change that).`
+    : null
+}
+
+export function visionLine(l: VisionLook): string {
+  switch (l.state) {
+    case 'used': return `${l.path} · used`
+    case 'missing': return `No vision file at ${l.path}. Work goes on as usual.`
+    case 'unreadable': return `Can’t read ${l.path}${l.why ? ` (${l.why})` : ''}. Tasks start without it.`
+    case 'too_big': return `${l.path} is ${kb(l.bytes ?? 0)}, over the ${kb(l.cap ?? VISION_CAP)} limit: agents get only its path.`
+    case 'outside': return 'This path leaves the project folder, so it isn’t used.'
+    case 'off': return l.here ? 'Off for this project' : 'Project vision is off everywhere'
+  }
+}
