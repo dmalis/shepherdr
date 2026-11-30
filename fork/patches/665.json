@@ -1,0 +1,13 @@
+{
+  "issue": 665,
+  "name": "The flow check's refresh and resync match their own replies",
+  "files": [
+    "test/test_flow.py",
+    "test/flow/hc",
+    "test/flow/snapshot.ts",
+    "docs/develop.md"
+  ],
+  "tests": [
+    "test/test_flow.py"
+  ]
+}
