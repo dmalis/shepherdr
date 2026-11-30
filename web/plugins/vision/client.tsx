@@ -6,17 +6,20 @@
 // only when the task used one (as GitHub's quiet timeline events sit among a pull request's comments). Switched off in
 // Settings › Plugins, the service sends no vision on a task, so the line is gone too.
 import { definePlugin, type Thread } from '@client/kernel.ts'
-import { openVision } from '@client/vision-row.tsx'
+import { later, laterFailed } from '@client/later.tsx'
 import { Btn, I } from '@client/ui.tsx'
 import type { Snapshot, Task } from '@shared/types.ts'
 import './vision.css'
+
+// the reader is Settings' (vision-row.tsx), so it comes when Read is first pressed, not with the first screen (later.tsx)
+const row = later(() => import('@client/vision-row.tsx'), 'vision')
 
 export function VisionLine({ t }: { t: Task & { vision: NonNullable<Task['vision']> } }) {
   return (
     <div className="vis-task" data-card={`vision:${t.id}`}>
       <I n="doc" c="s16" />
       <span>Vision: <b translate="no">{t.vision.path}</b> <span className="vis-when">(as it was when the task started)</span></span>
-      <Btn small onClick={() => openVision({ task: t.id }, `Vision: ${t.vision.path}`)} aria-label={`Read ${t.vision.path} as it was when the task started`}>Read</Btn>
+      <Btn small onClick={() => void row.load().then((m) => m.openVision({ task: t.id }, `Vision: ${t.vision.path}`), laterFailed)} aria-label={`Read ${t.vision.path} as it was when the task started`}>Read</Btn>
     </div>
   )
 }

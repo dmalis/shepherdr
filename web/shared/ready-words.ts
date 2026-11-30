@@ -23,12 +23,6 @@ export const LATER = 'Not now'
 export const REVIEW_AGAIN = 'Review again'
 export const REVIEW_AGAIN_BUSY = 'Asking for a review…'
 
-/** dmalis/shepherdr#673: a Ready card put off with Not now, said on the card itself ("back … tomorrow at 14:05") */
-export const snoozedLine = (when: string) =>
-  when === 'until you wake it' ? 'Put off until you wake it. Something new about it brings it back sooner.'
-    : `Back under Needs you ${when}, or sooner if something new comes up.`
-export const snoozedToast = (when: string) => (when === 'until you wake it' ? 'Put off until you wake it' : `Put off until ${when}`)
-
 export function readyWords(t: Task): ReadyWords {
   const w = words(t)
   return t.reviewAgain && onBranch(t) && !t.nothingToMerge ? { ...w, again: REVIEW_AGAIN } : w

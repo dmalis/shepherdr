@@ -4,7 +4,8 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import type { Snapshot, Task } from '@shared/types.ts'
 import { doneWords } from '@shared/view.ts'
 import { snapshot } from '../../demo/data.ts'
-import { LATER, readyWords, REVIEW_AGAIN, snoozedLine } from '@shared/ready-words.ts'
+import { LATER, readyWords, REVIEW_AGAIN } from '@shared/ready-words.ts'
+import { snoozedLine } from '@client/snooze-line.tsx'
 import { reviewActionId } from '@shared/attention.ts'
 import { mockModule } from '@client/mock-module.ts'
 
@@ -118,14 +119,18 @@ test('unreviewed or a must-fix still open: its line, then Review again before th
   expect(LATER).toBe('Not now')
 })
 
-test('put off with Not now: the card says until when, with Wake now and Another time, and no Not now', () => {
+test('put off with Not now: the card says until when, with Wake now and Another time, and no Not now', async () => {
   const t = { ...ready, repo: 'branch', base: 'main', summary: 'x', needsAt: 5 } as Task
   const key = reviewActionId(t)
   const was = snap.attention
   snap.attention = { at: 0, actions: [], snoozed: [{ id: key, owner: 'you', kind: 'review', what: 'x', since: 5, task: t.id, snooze: { key, at: 10, until: null, task: t.id } } as any] }
   try {
     const html = renderToStaticMarkup(<ReviewCard t={t} ctx="thread" />)
-    const s = html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')
+    // its line's code comes after the first screen (later.tsx): rendered here from its own module
+    const { SnoozedLine } = await import('@client/snooze-line.tsx')
+    const line = renderToStaticMarkup(<SnoozedLine item={{ key }} s={{ key, at: 10, until: null }} />)
+    const s = (html + line).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')
+    expect(readFileSync(new URL('../../src/snooze.tsx', import.meta.url), 'utf8')).toContain("later(() => import('./snooze-line.tsx'))")
     expect(s).toContain('Put off until you wake it.')
     expect(s).toContain('Wake now')
     expect(s).toContain('Another time')
