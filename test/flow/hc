@@ -7,14 +7,14 @@ Its folder is FLOW_HC_DIR:
   reviewer on its own menu later: a record's "screen" is what `hc read` shows of it);
 - calls.jsonl: every call's arguments; a machine.exec's line says whether it read the task lists ("lists": the
   service's READ_CHANGES), and a "connect-done" line after its answer says how it ended (its code or its error, its
-  seconds, the service's limit: test_flow.py Flow.fresh);
+  seconds from when the service sent it, the service's limit: test_flow.py Flow.fresh);
 - sends.jsonl: every message an agent would receive ({"to": address, "text": ...}, from `hc send`, and an agent's
   first message, its argv, from `hc run`).
 
 `connect` answers hello, rpc.discover, events.subscribe (the terminals now, then the whole list again whenever
 state.json changes), machine.list (no other machine), machine.exec (here, as a plain program), doc.get and doc.set
 (kept in docs.json), server.status, terminal.get, terminal.list and terminal.read (a "screen"). Anything else is an error, so a new call shows."""
-import base64, fcntl, json, os, select, struct, subprocess, sys, time
+import base64, fcntl, json, os, queue, struct, subprocess, sys, threading, time
 
 import whole  # its files read and written whole (test/flow/whole.py, beside it)
 
@@ -182,12 +182,53 @@ def frame(channel, kind, payload):
     return struct.pack("<IBI", channel, kind, len(payload)) + payload
 
 
+def requests(stdin, into):
+    """The service's requests as they arrive, each with when it came (#665): read beside the answering, so a request
+    queued behind a slow call is stamped when the service sent it, as the service's own timeout starts then
+    (service/hc/client.ts call). Plain lines until hello, frames after (the client sends nothing else before hello's
+    answer); None at the end, or once one can't be read (the link ends, as it did when the answering read them)."""
+    try:
+        read_requests(stdin, into)
+    finally:
+        into.put(None)
+
+
+def read_requests(stdin, into):
+    buf, framed = b"", False
+    while True:
+        chunk = os.read(stdin.fileno(), 65536)
+        if not chunk:
+            return
+        at = time.monotonic()
+        buf += chunk
+        while True:
+            if not framed:
+                nl = buf.find(b"\n")
+                if nl < 0:
+                    break
+                line, buf = buf[:nl], buf[nl + 1:]
+                msg = json.loads(line)
+                framed = msg.get("method") == "hello"
+            else:
+                if len(buf) < 9:
+                    break
+                ch, kind, n = struct.unpack("<IBI", buf[:9])
+                if len(buf) < 9 + n:
+                    break
+                payload, buf = buf[9:9 + n], buf[9 + n:]
+                if ch != 0 or kind != 0:
+                    continue  # credits for the events channel
+                msg = json.loads(payload)
+            into.put((at, msg))
+
+
 def connect():
     stdin, stdout = sys.stdin.buffer, sys.stdout.buffer
-    buf = b""
     framed = False
     events = None  # the events channel once subscribed
     seen = None
+    arrivals = queue.Queue()
+    threading.Thread(target=requests, args=(stdin, arrivals), daemon=True).start()
 
     def reply(obj):
         data = json.dumps(obj).encode()
@@ -201,65 +242,54 @@ def connect():
             return 0
 
     while True:
-        r, _, _ = select.select([stdin], [], [], 0.2)
+        try:
+            got = arrivals.get(timeout=0.2)
+        except queue.Empty:
+            got = False
         if events is not None and stamp() != seen:
             seen = stamp()
             note = {"jsonrpc": "2.0", "method": "missed", "params": {"seq": seen, "terminals": list(read_state()["terminals"].values())}}
             stdout.write(frame(events, 0, json.dumps(note).encode() + b"\n"))
             stdout.flush()
-        if not r:
-            continue
-        chunk = os.read(stdin.fileno(), 65536)
-        if not chunk:
+        if got is None:
             return
-        buf += chunk
-        while True:
-            if not framed:
-                nl = buf.find(b"\n")
-                if nl < 0:
-                    break
-                line, buf = buf[:nl], buf[nl + 1:]
-                msg = json.loads(line)
-            else:
-                if len(buf) < 9:
-                    break
-                ch, kind, n = struct.unpack("<IBI", buf[:9])
-                if len(buf) < 9 + n:
-                    break
-                payload, buf = buf[9:9 + n], buf[9 + n:]
-                if ch != 0 or kind != 0:
-                    continue  # credits for the events channel
-                msg = json.loads(payload)
-            method, params, mid = msg.get("method"), msg.get("params") or {}, msg.get("id")
-            argv = (params.get("argv") or []) if method == "machine.exec" else []
-            lists = {"lists": True} if any("@@herdr-task-list@@" in str(a) for a in argv[2:3]) else {}
-            log(CALLS, ["connect", method, params if method != "machine.exec" else {"argv": argv[:2], **lists}])
-            began, ended = time.monotonic(), {"error": "no answer"}
+        if got is False:
+            continue
+        sent, msg = got
+        method, params, mid = msg.get("method"), msg.get("params") or {}, msg.get("id")
+        argv = (params.get("argv") or []) if method == "machine.exec" else []
+        lists = {"lists": True} if any("@@herdr-task-list@@" in str(a) for a in argv[2:3]) else {}
+        log(CALLS, ["connect", method, params if method != "machine.exec" else {"argv": argv[:2], **lists}])
+        began, ended = time.monotonic(), {"error": "no answer"}
+        try:
             try:
-                try:
-                    result = answer(method, params)
-                except Exception as e:  # noqa: BLE001: the call's error, as a core says one
-                    ended = {"error": str(e) or type(e).__name__}
-                    reply({"jsonrpc": "2.0", "id": mid, "error": {"message": str(e), "data": {"kind": getattr(e, "kind", "rpc")}}})
-                    continue
-                if method == "events.subscribe":
-                    events = result["channel"]
-                    seen = stamp()
-                reply({"jsonrpc": "2.0", "id": mid, "result": result})
-                if method == "machine.exec":
-                    ended = {"code": result["code"]}
-            except BaseException as e:
-                ended = {"error": f"its answer: {e!r}"}
-                raise
-            finally:
-                if method == "machine.exec":
-                    # one at a time, in order: the test knows a service's read has come back, and how (#585,
-                    # test_flow.py Flow.fresh): its code or its error, however its answer ended, and its seconds beside
-                    # the limit the service waits (its timeout + 5 s: service/model.ts exec), past which it gave up
-                    log(CALLS, ["connect-done", method, {**ended, **lists, "s": round(time.monotonic() - began, 2),
-                                                         "limit": (params.get("timeout") or 60) + 5}])
-            if method == "hello":
-                framed = True
+                result = answer(method, params)
+            except Exception as e:  # noqa: BLE001: the call's error, as a core says one
+                ended = {"error": str(e) or type(e).__name__}
+                reply({"jsonrpc": "2.0", "id": mid, "error": {"message": str(e), "data": {"kind": getattr(e, "kind", "rpc")}}})
+                continue
+            if method == "events.subscribe":
+                events = result["channel"]
+                seen = stamp()
+            reply({"jsonrpc": "2.0", "id": mid, "result": result})
+            if method == "machine.exec":
+                ended = {"code": result["code"]}
+        except BaseException as e:
+            ended = {"error": f"its answer: {e!r}"}
+            raise
+        finally:
+            if method == "machine.exec":
+                # one at a time, in order: the test knows a service's read has come back, and how (#585,
+                # test_flow.py Flow.fresh): its code or its error, however its answer ended, and its seconds beside
+                # the limit the service waits (its timeout + 5 s: service/model.ts exec), past which it gave up.
+                # They count from when the service sent it, as the service's do, its wait behind other calls
+                # ("queued") too: from when it began, one queued behind a slow call passed as in time (#665)
+                done = time.monotonic()
+                log(CALLS, ["connect-done", method, {**ended, **lists, "s": round(done - sent, 2),
+                                                     "queued": round(began - sent, 2),
+                                                     "limit": (params.get("timeout") or 60) + 5}])
+        if method == "hello":
+            framed = True
 
 
 class CoreError(Exception):
