@@ -3,10 +3,11 @@
 // opens one in place: a shell's command, what it printed last and Stop; a helper's last words and Stop. Nothing shows
 // when none run. 3.1's JobsTag, smaller.
 import { useEffect, useState } from 'react'
-import { tryAct, useChat, watchAlso } from '@client/kernel.ts'
+import { tryAct, useChat, useChatLastKnown, watchAlso } from '@client/kernel.ts'
 import { Btn, I } from '@client/ui.tsx'
 import type { IconName } from '@client/icons.ts'
 import type { Chat, Job } from '@shared/types.ts'
+import { LAST_KNOWN } from '@client/states.ts'
 
 /** how long it has run, as the window counts it: seconds for a minute, then minutes, then hours */
 export function ago(at: number, now: number, until?: number): string {
@@ -52,20 +53,21 @@ function useNow(on: boolean) {
   return now
 }
 
-export function Jobs({ chat }: { chat: Chat | undefined }) {
+/** `past`: the chat is last known (fork #596): the rows say so, and their clocks stop */
+export function Jobs({ chat, past = false }: { chat: Chat | undefined; past?: boolean }) {
   const jobs = jobsShown(chat?.jobs ?? [])
   const [all, setAll] = useState(false)
   const [opened, setOpened] = useState<string | null>(null)
-  const now = useNow(jobs.length > 0)
+  const now = useNow(jobs.length > 0 && !past)
   if (!chat || !jobs.length) return null
-  const rows = jobs.map((j) => <JobRow key={j.id} j={j} chat={chat.key} now={now} open={opened === j.id} toggle={() => setOpened(opened === j.id ? null : j.id)} />)
+  const rows = jobs.map((j) => <JobRow key={j.id} j={j} chat={chat.key} now={now} past={past} open={opened === j.id} toggle={() => setOpened(opened === j.id ? null : j.id)} />)
   // one shows as itself; more fold into one line that opens to them all (a phone keeps its room for the chat)
   if (jobs.length === 1) return <div className="jobs">{rows}</div>
   return (
     <div className="jobs">
       <button type="button" className="fold quiet" aria-expanded={all} onClick={() => setAll(!all)}>
         <I n="layers" c="s16" />
-        <span className="ql">{jobsWords(jobs)}</span>
+        <span className="ql">{past ? `${LAST_KNOWN} · ` : ''}{jobsWords(jobs)}</span>
         <I n={all ? 'down' : 'right'} c="s16 qv" />
       </button>
       {all && <div className="jobl">{rows}</div>}
@@ -73,7 +75,7 @@ export function Jobs({ chat }: { chat: Chat | undefined }) {
   )
 }
 
-function JobRow({ j, chat, now, open, toggle }: { j: Job; chat: string; now: number; open: boolean; toggle: () => void }) {
+function JobRow({ j, chat, now, past, open, toggle }: { j: Job; chat: string; now: number; past: boolean; open: boolean; toggle: () => void }) {
   // a CLI's own subagent has nothing more to show and can't be stopped from here; an ended helper no longer opens
   const open_ = opens(j)
   const words = (
@@ -81,8 +83,9 @@ function JobRow({ j, chat, now, open, toggle }: { j: Job; chat: string; now: num
       <I n={iconOf(j)} c="s16" />
       <span className="ql">
         {j.title}
-        {j.kind === 'child' && j.status && <span className={j.status === 'needs' ? 'qm c-ask' : 'qm'}>{STATE[j.status]}</span>}
-        <span className="qm">{ago(j.at, now, j.ended)}</span>
+        {past && <span className="qm">{LAST_KNOWN}</span>}
+        {j.kind === 'child' && j.status && <span className={j.status === 'needs' && !past ? 'qm c-ask' : 'qm'}>{STATE[j.status]}</span>}
+        {!past && <span className="qm">{ago(j.at, now, j.ended)}</span>}
       </span>
     </>
   )
@@ -136,9 +139,11 @@ function Output({ chat, id }: { chat: string; id: string }) {
 function HelperWords({ chat }: { chat: string }) {
   useEffect(() => watchAlso(chat), [chat])
   const c = useChat(chat)
+  const past = useChatLastKnown(chat)
   if (!c) return <p className="qw">Loading…</p>
   const said = c.messages.filter((m) => m.who === 'agent' && typeof m.text === 'string' && m.text.trim()).slice(-2)
-  if (!said.length) return <p className="qw">{c.working ? c.doing || 'Working' : 'Nothing said yet.'}</p>
+  // fork #596: shown from before the link went: what it was doing then, said as last known
+  if (!said.length) return <p className="qw">{c.working ? (past ? `${LAST_KNOWN} · ${c.doing || 'Working'}` : c.doing || 'Working') : 'Nothing said yet.'}</p>
   return (
     <>
       {said.map((m) => <p key={m.id} className="qt jobw">{m.text}</p>)}

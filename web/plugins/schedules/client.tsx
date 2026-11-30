@@ -3,13 +3,14 @@
 // and repeating alike; each row has a menu (when it last ran, Run now, Pause, View history, Edit). Made by asking in
 // a chat; changed from its row's Edit.
 import { useState } from 'react'
-import { definePlugin, getState, openTask, setUI, tryAct, useSnap } from '@client/kernel.ts'
-import { openDialog, openForm, openMenu } from '@client/overlay.tsx'
+import { definePlugin, getState, setUI, tryAct, useLastKnown, useSnap } from '@client/kernel.ts'
+import { openForm, openMenu } from '@client/overlay.tsx'
 import { AgentField, pickFor, SpaceField, type Pick } from '@client/picker.tsx'
-import { Btn, Empty, I, IB, Row } from '@client/ui.tsx'
-import { dayLabel } from '@plugins/chat/days.ts'
+import { Btn, Empty, I, IB } from '@client/ui.tsx'
+import { LAST_KNOWN } from '@client/states.ts'
 import './schedules.css'
-import { checkLine, doneWords, isEverything, scheduleLine, schedulesOf, statusWord, taskLine, taskOf, tstate, whereWords, type Schedule } from '@shared/view.ts'
+import { checkLine, isEverything, scheduleLine, schedulesOf, whereWords, type Schedule } from '@shared/view.ts'
+import { History } from './history.tsx'
 
 /** what each does, said with a spinner while it takes longer than a moment (its menu is gone once tapped) */
 const DOING: Record<string, string> = { run: 'Starting a run…', pause: 'Pausing…', resume: 'Resuming…', edit: 'Sending the change…' }
@@ -55,37 +56,9 @@ function edit(x: Schedule) {
   )
 }
 
-const clock = (at: number) => {
-  const d = new Date(at)
-  return `${dayLabel(at)} ${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`
-}
-
-/** History: a plain list of earlier runs, newest first, each with how it ended; each opens its task */
+/** History: a plain list of earlier runs, newest first (history.tsx: it follows the schedule live, by its id) */
 function history(x: Schedule) {
-  openDialog(
-    (close) => {
-      const snap = getState().snap!
-      const runs = [...(x.runs ?? [])].sort((a, b) => b.at - a.at)
-      return (
-        <>
-          <h2>{x.name}</h2>
-          <p>Earlier runs</p>
-          {/* min-width 0: a long line (a reason it failed) ends in an ellipsis instead of widening the dialog */}
-          <div style={{ minWidth: 0 }}>
-            {runs.map((r) => {
-              const t = taskOf(snap, r.task)
-              // dmalis/shepherdr#229: a run its check settled started no task
-              const how = r.error ? `Did not start · ${r.error}` : r.checkFailed ? `Check failed · ${r.checkFailed}` : r.checked ? 'Nothing to do · checked first' : t ? (tstate(t) === 'done' || tstate(t) === 'archived' ? doneWords(t) : taskLine(t) || statusWord(t).word) : 'Done'
-              return <Row key={r.at} icon={r.checkFailed ? 'warn' : 'check'} label={clock(r.at)} sub={how} end={t ? <I n="right" c="s16" /> : undefined} disabled={!t} onClick={() => { close(); if (t) openTask(t.id) }} />
-            })}
-            {!runs.length && <div className="empty"><span>It has not run yet.</span></div>}
-          </div>
-          <div className="acts"><Btn onClick={close}>Close</Btn></div>
-        </>
-      )
-    },
-    { label: `${x.name}: earlier runs` },
-  )
+  openForm(({ close }) => <History id={x.id} name={x.name} close={close} />, { label: `${x.name}: earlier runs` })
 }
 
 function menu(anchor: Element, x: Schedule) {
@@ -104,6 +77,8 @@ function menu(anchor: Element, x: Schedule) {
 
 function Scheduled({ place }: { place: string }) {
   const snap = useSnap()
+  // fork #596: Shepherdr can't be reached: each row is last known, with no "next" time (it may have run since)
+  const past = useLastKnown()
   if (!snap) return null
   const inSpace = !isEverything(snap, place)
   const list = schedulesOf(snap, place)
@@ -119,7 +94,7 @@ function Scheduled({ place }: { place: string }) {
               <I n="clock" c="c-mute" />
               <span className="n">
                 <span className="l1">{x.name}</span>
-                <span className="l2">{scheduleLine(x)}</span>
+                <span className="l2">{past ? `${LAST_KNOWN} · ${scheduleLine({ ...x, nextWords: undefined })}` : scheduleLine(x)}</span>
                 {check && <span className="l2 sch-check">{check.lead}{check.warn ? <b className="c-working">{check.word}</b> : check.word}</span>}
                 {!inSpace && <span className="l2">{whereWords(snap, x.place)}</span>}
               </span>

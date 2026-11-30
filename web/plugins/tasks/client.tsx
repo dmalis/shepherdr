@@ -5,13 +5,13 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { PaneFrame, placeholderOf, showList } from '@client/App.tsx'
 import { newSpaceDialog, renameDialog } from '@client/list.tsx'
-import { definePlugin, getState, go, has, type Command, maximize, sideHidden, minimize, notice, openTask, registry, setUI, togglePane, tryAct, act, attempt, useSnap, useStore, useUI, type MenuRow, type Thread } from '@client/kernel.ts'
+import { definePlugin, getState, go, has, type Command, maximize, sideHidden, minimize, notice, openTask, registry, setUI, togglePane, tryAct, act, attempt, useLastKnown, useSnap, useStore, useUI, type MenuRow, type Thread } from '@client/kernel.ts'
 import { confirm, openDialog, openForm, openMenu } from '@client/overlay.tsx'
 import { AgentField, pickFor, PickSummary, reportedPick, useCatalog, type Pick } from '@client/picker.tsx'
 import { edge } from '@client/resize.ts'
 import { ActBtn, ActError, Btn, Cnt, cx, Empty, Hd, useSayOnChange, I, IB, MenuGroup, Row, useCardActs } from '@client/ui.tsx'
 import { waiting } from '@client/pending.ts'
-import { filterCountWords } from '@client/states.ts'
+import { filterCountWords, LAST_KNOWN, lastKnownSaid, withoutLeft } from '@client/states.ts'
 import { copyText } from '@client/copy.ts'
 import { appliesMenuRow } from '@client/applies-sheet.tsx'
 import { alertWhat, taskAlerts, type Alert } from '@shared/needs-you.ts'
@@ -128,9 +128,12 @@ export function RepoLine({ snap, t }: { snap: Snapshot; t: Task }) {
  *  "Merged #1314". Plain words (the strip under the title links to GitHub); it never gives way before the model. */
 export function HeadPr({ t }: { t: Task }) {
   const st = prState(t)
+  const past = useLastKnown()
   if (!t.pr || !st) return null
   const n = t.pr.number
-  const spoken = st === 'merged' ? `merged, pull request ${n}` : `pull request ${n}, ${PR_WORDS[st]}`
+  const said = st === 'merged' ? `merged, pull request ${n}` : `pull request ${n}, ${PR_WORDS[st]}`
+  // fork #596: its checks may have moved on since: said as last known (the header's line says it on screen)
+  const spoken = past ? lastKnownSaid(said) : said
   return (
     <span className="hpr" role="img" aria-label={spoken}>
       <span aria-hidden="true">·</span>{st === 'merged' ? <><I n="merged" /><span className="pn">Merged #{n}</span></> : <><span className="pn">PR #{n}</span><ChecksMark st={st} t={t} /></>}
@@ -142,9 +145,12 @@ export function HeadPr({ t }: { t: Task }) {
  *  GitHub), and where it works: its own worktree, or the folder itself. Nothing for a task outside a repo. */
 export function GitStrip({ t }: { t: Task }) {
   const on = useUI((u) => u.jump === `strip:${t.id}`)
+  // fork #596: a pull request's state from before the link went, still open on GitHub: said as last known
+  const past = useLastKnown()
   const branch = onBranch(t)
   if (!branch && t.repo !== 'folder' && !t.pr) return null
   const st = prState(t)
+  const prWords = past && st !== 'merged' && st !== 'closed' ? `${LAST_KNOWN} · ${PR_WORDS[st!]}` : PR_WORDS[st!]
   return (
     <div className={cx('gstrip', on && 'jump')} data-card={`strip:${t.id}`}>
       {branch && (
@@ -159,7 +165,7 @@ export function GitStrip({ t }: { t: Task }) {
           <I n={st === 'merged' ? 'merged' : 'pr'} />
           <span className="pn">PR #{t.pr.number}</span>
           <ChecksMark st={st} t={t} />
-          <span className={cx('tr', st === 'failed' ? failTone(t) : 'mu')}>{PR_WORDS[st!]}</span>
+          <span className={cx('tr', st === 'failed' ? failTone(t) : 'mu')}>{prWords}</span>
           <a className="gh" href={t.pr.url} target="_blank" rel="noreferrer" aria-label={`Pull request ${t.pr.number} on GitHub`}>GitHub<I n="ext" /></a>
         </div>
       ) : branch && (
@@ -352,6 +358,8 @@ export function ReviewCard({ t, ctx }: { t: Task; ctx: 'chat' | 'thread' }) {
   const Tile = registry.views.tile
   // its buttons answer at once and wait together (pending.ts): Mark as done holds until the server's state moves on
   const acts = useCardActs(`review:${t.id}`, `${tstate(t)}|${t.status ?? ''}|${t.mergeFailed ?? ''}`)
+  // fork #596: a merge seen going before the link went may be over by now: said as last known, nothing turning
+  const past = useLastKnown()
   if (!snap) return null
   const s = tstate(t)
   // closed by its Merge setting with nothing to merge: what it found stays in the line (dmalis/shepherdr#29)
@@ -431,7 +439,9 @@ export function ReviewCard({ t, ctx }: { t: Task; ctx: 'chat' | 'thread' }) {
         <>
           <div className="acts">
             <Btn disabled={waiting(acts.now) || merging} onClick={() => { later.add(t.id); bump((n) => n + 1) }}>{rw.later}</Btn>
-            {merging ? (
+            {merging && past ? (
+              <Btn kind={ctx === 'chat' ? 'str' : 'pri'} aria-disabled data-past="">{LAST_KNOWN} · Merging</Btn>
+            ) : merging ? (
               <Btn kind={ctx === 'chat' ? 'str' : 'pri'} className="busy" aria-disabled aria-busy><I n="working" c="s16" />Merging…</Btn>
             ) : (
               <ActBtn acts={acts} id="accept" kind={ctx === 'chat' ? 'str' : 'pri'} busy={rw.busy} run={() => attempt({ type: 'accept', task: t.id })}>
@@ -524,7 +534,9 @@ function TaskHead({ task: t, where, scrolled }: { task: Task; where: 'chat' | 'p
   const big = where === 'chat'
   // #1473: how it is doing, live, as its row in the list: its ring and its words (maximized, then its space)
   const live = (snap && snap.tasks.find((x) => x.id === t.id)) || t
-  const line = headLine(live)
+  // fork #596: Shepherdr can't be reached: its status as last known, with no time left
+  const past = useLastKnown()
+  const line = past ? `${LAST_KNOWN} · ${withoutLeft(taskLine(live) || statusWord(live).word)}` : headLine(live)
   return (
     <Hd
       back={big ? undefined : { label: 'Back to tasks', run: () => setUI({ task: null }) }}
@@ -560,12 +572,15 @@ function TaskHead({ task: t, where, scrolled }: { task: Task; where: 'chat' | 'p
  *  where it works is over its title in the header, dmalis/shepherdr#100) */
 function TaskTop({ task: t }: { task: Task }) {
   const snap = useSnap()
+  // fork #596: Shepherdr can't be reached: the status is said as last known, in no status colour, with no time left
+  const past = useLastKnown()
   if (!snap) return null
   const w = statusWord(t)
-  const left = leftWords(etaOf(t))
-  const strong = w.tone === 'ask' || w.tone === 'ready' || w.tone === 'warn'
+  const left = past ? '' : leftWords(etaOf(t))
+  const strong = !past && (w.tone === 'ask' || w.tone === 'ready' || w.tone === 'warn')
   return (
     <div className="status">
+      {past && <span>{LAST_KNOWN} ·</span>}
       {/* UI 11: red only for what waits on you, a failed check amber (docs/design.md, Colour) */}
       {strong ? <b className={w.tone === 'ask' ? 'c-red' : w.tone === 'warn' ? 'c-working' : `c-${w.tone}`}>{w.word}</b> : w.word}
       {/* fork Needs you 5/6: a wait its space's Shepherdr handles says what it is about, quietly */}
@@ -635,8 +650,10 @@ export function TaskRow({ snap, t, tag, alert }: { snap: Snapshot; t: Task; tag:
   const cur = useUI((u) => u.task === t.id)
   const down = placeDown(snap, t.place)
   const s = tstate(t)
+  // fork #596: Shepherdr can't be reached: its line starts "Last known ·" (its mark dims, StatusIcon)
+  const past = useLastKnown() && !down
   // fork Needs you 5/6: one with an open action keeps its last known row, saying it can't be checked now
-  const sub = down && t.action ? `${cantCheck(down.name)} · ${taskLine(t)}` : down ? `Can't reach ${down.name} · last seen ${{ ask: 'asking', working: 'working', ready: 'ready', next: 'waiting', done: 'done', archived: 'done' }[s]}` : taskLine(t)
+  const sub = down && t.action ? `${cantCheck(down.name)} · ${taskLine(t)}` : down ? `Can't reach ${down.name} · last seen ${{ ask: 'asking', working: 'working', ready: 'ready', next: 'waiting', done: 'done', archived: 'done' }[s]}` : past ? `${LAST_KNOWN} · ${withoutLeft(taskLine(t) || statusWord(t).word)}` : taskLine(t)
   const when = down ? '' : taskWhen(t)
   // a slide to the right replies to it in the space's chat, as to a message (Reply in chat); fork #185: a slide to the
   // left shows its safe actions (swipe.tsx), and a press held still opens its menu, as a message's does
@@ -655,7 +672,7 @@ export function TaskRow({ snap, t, tag, alert }: { snap: Snapshot; t: Task; tag:
           {/* fork UI 14: one line of what it needs or just did (an alert's kind, then its words) */}
           {/* dmalis/shepherdr#415: an urgent one's line starts with "Urgent ·" */}
           {alert && !down ? (
-            <span className="l2 one"><UrgentTag t={t} more /><span className="alw">{alertWhat(alert)}</span>{alert.body && <> · {alert.body}</>}</span>
+            <span className="l2 one">{past && `${LAST_KNOWN} · `}<UrgentTag t={t} more /><span className="alw">{alertWhat(alert)}</span>{alert.body && <> · {alert.body}</>}</span>
           ) : (sub || t.urgent) && <span className="l2 one"><UrgentTag t={t} more={!!sub} />{sub}</span>}
           {/* one repo picked leaves the line out, unless it says the space it came from (dmalis/shepherdr#131) */}
           {(tag || !!fromSpace(snap, t)) && t.work && <RepoLine snap={snap} t={t} />}
@@ -703,6 +720,8 @@ const EMPTY_VIEW: Record<View, string> = { needs: 'Nothing needs you', working: 
 function Now({ snap, place }: { snap: Snapshot; place: string }) {
   const ui = useUI()
   const f = ui.tf
+  // fork #596: while Shepherdr can't be reached, the Needs you count is last known: its header says so in words
+  const past = useLastKnown()
   // one repo picked: its head on top (its space, or Make it a space), and the rows leave out its tag
   const repo = f.repo.length === 1 ? reposOf(snap).find((r) => r.key === f.repo[0]) : undefined
   // and the quiet lines other plugins put over the groups (stalls: an install held, dmalis/shepherdr#488)
@@ -752,6 +771,7 @@ function Now({ snap, place }: { snap: Snapshot; place: string }) {
           <div key={g.name} style={{ display: 'contents' }}>
             <button type="button" className="grp" aria-expanded={isOpen} onClick={() => setUI({ open: { ...ui.open, [key]: !isOpen } })}>
               {g.name} · {g.tasks.length + questions.length + chats.length}
+              {past && g.name === 'Needs you' && <span className="grp-past"> · {LAST_KNOWN}</span>}
               <I n="down" c="s16" />
             </button>
             {/* its hand-up's words when that is what its row leads with (another of its actions has a row of its own below) */}
@@ -922,9 +942,11 @@ function TasksButton() {
   const tf = useUI((u) => u.tf)
   // red: what needs you here, and a tap lists it (web/src/needs-count.tsx); else the filter's own quiet count
   const red = snap ? needsCount(snap, at) : 0
+  // fork #596: Shepherdr can't be reached: the count is last known, quiet, never red (red is someone who must act now)
+  const past = useLastKnown()
   return (
-    <IB icon="tasks" label={red ? `Tasks, ${needsWords(red)}` : 'Tasks'} pressed={on} onClick={() => (red && listNeeds([at])) || togglePane('tasks')}>
-      {snap && (red ? <span className="cnt needs">{red}</span> : <Cnt n={filterCount(snap, tf, at)} />)}
+    <IB icon="tasks" label={red ? `Tasks, ${past ? lastKnownSaid(needsWords(red)) : needsWords(red)}` : 'Tasks'} pressed={on} onClick={() => (red && listNeeds([at])) || togglePane('tasks')}>
+      {snap && (red ? <span className={cx('cnt', !past && 'needs')}>{red}</span> : <Cnt n={filterCount(snap, tf, at)} />)}
     </IB>
   )
 }

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from 'bun:test'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { KEEP_MS, onSaid, resetSaid, saidLines, say } from './live.ts'
 import { newlyFailed, newlyUnsure, type Outgoing } from './outbox.ts'
-import { failedSendWords, filterCountWords, LOADING, offlineWords, staleWords, timeWords, TRY_AGAIN, UNREACHABLE, unsureSendWords } from './states.ts'
+import { failedSendWords, filterCountWords, lastKnownSaid, LOADING, offlineWords, staleWords, timeWords, TRY_AGAIN, UNREACHABLE, unsureSendWords } from './states.ts'
 import { reset as resetToasts, toast } from './toasts.ts'
 import { Empty, Failed, LiveRegion, Loading, Stale } from './ui.tsx'
 
@@ -70,9 +70,11 @@ test('loading, saved from before, offline and try again are said apart, in the s
   // a day before: its weekday too
   expect(timeWords(at - 86400_000, now)).not.toBe(timeWords(at, now))
   expect(staleWords(at, "Can't reach Shepherdr.", now)).toMatch(/^Can't reach Shepherdr\. Last updated (2:02|14:02)/)
-  expect(offlineWords(at, false, now)).toMatch(/^Can't reach Shepherdr · last updated (2:02|14:02)/)
+  // fork #596: since the first failure seen, the same through every try; an update says so after it
+  expect(offlineWords(at, false, now)).toMatch(/^Can't reach Shepherdr since (2:02|14:02)/)
   expect(offlineWords(null)).toBe("Can't reach Shepherdr")
-  expect(offlineWords(at, true, now)).toBe('Shepherdr is updating · back in a moment')
+  expect(offlineWords(at, true, now)).toMatch(/^Can't reach Shepherdr since (2:02|14:02).* · it's updating$/)
+  expect(lastKnownSaid('Working')).toBe('Last known: Working')
   expect(filterCountWords(0)).toBe('No tasks match')
   expect(filterCountWords(1)).toBe('1 task shown')
   expect(filterCountWords(4)).toBe('4 tasks shown')
