@@ -1,0 +1,14 @@
+{
+  "issue": 725,
+  "name": "A finished reviewer wakes its idle worker",
+  "files": [
+    "mods/tasks/bin/shepherdr_task/review_wake.py",
+    "mods/tasks/bin/shepherdr_task/tick.py",
+    "docs/agents-and-terms.md",
+    "test/test_review_wake.py"
+  ],
+  "tests": [
+    "test/test_review_wake.py",
+    "test/test_review_records.py"
+  ]
+}

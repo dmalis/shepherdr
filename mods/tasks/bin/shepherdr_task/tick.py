@@ -587,6 +587,12 @@ def tick_turn(s, report):
                 report.setdefault("github_error", []).append(f"{s.ref(t)}: {e}")
         if t.get("worktree") and t["state"] in ("running", "ready"):
             facts(s, t, report)
+            if t.get("review_launches"):
+                try:
+                    from .review_wake import wake   # dmalis/shepherdr#725: a finished reviewer wakes its idle worker
+                    wake(s, t, report)
+                except Exception as e:  # never stops the tick
+                    report.setdefault("github_error", []).append(f"{s.ref(t)}: {e}")
             if t["state"] == "ready" and (t.get("pr") or {}).get("news"):
                 try:
                     pr_deliver(s, t, report)
