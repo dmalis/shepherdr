@@ -13,7 +13,8 @@
     "mods/tasks/bin/herdr_task/commands.py",
     "test/test_herdr_task.py",
     "test/home_guard.py",
-    "test/flow/ht_fault.py"
+    "test/flow/ht_fault.py",
+    "test/test_answer_first.py"
   ],
   "tests": [
     "test/test_herdr_task.py::ConfirmedSaves",
@@ -22,6 +23,7 @@
     "test/test_herdr_task.py::TaskListSaveSeams",
     "test/test_herdr_task.py::DoubleStart",
     "test/test_herdr_task.py::ReadOnlyStore",
-    "test/test_flow.py"
+    "test/test_flow.py",
+    "test/test_answer_first.py::AnAnswerReachesTheWorkerFirst"
   ]
 }

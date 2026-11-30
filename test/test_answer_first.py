@@ -904,8 +904,12 @@ class AnAnswerReachesTheWorkerFirst(unittest.TestCase):
         lock reentrant within a process (Stop holds it across its interrupt and save), and every wait record that
         replaces another building its `prev` in one place (wait_record.prev_of)."""
         import inspect
-        from herdr_task import commands, news, store, wait_record
-        self.assertIn("os.replace(tmp, self.path)", inspect.getsource(store.Store.save))
+        from herdr_task import commands, durable, news, store, wait_record
+        # the write moved with dmalis/shepherdr#599: save() commits, commit() hands the whole list to durable.replace,
+        # which renames a temp file over it
+        self.assertIn("receipt = self.commit()", inspect.getsource(store.Store.save))
+        self.assertIn('durable.replace(self.path, text + "\\n", self.top())', inspect.getsource(store.Store.commit))
+        self.assertIn("os.replace(tmp, path)", inspect.getsource(durable.replace))
         self.assertIn("if _held_open:", inspect.getsource(news.held_messages))
         src = inspect.getsource(commands.cmd_stop)
         lock = "with held_messages(), hc_bounded(STOP_WAIT_S):"
