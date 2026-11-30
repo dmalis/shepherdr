@@ -47,7 +47,6 @@ export function lookOf(j: any): VisionLook | null {
     ...(typeof j.text === "string" && j.state === "used" ? { text: j.text.slice(0, TEXT_MAX) } : {}),
     ...(WAYS.has(j.assistant) ? { assistant: j.assistant } : {}),
     ...(bySpace(j.assistant_by_space) ? { assistantBySpace: bySpace(j.assistant_by_space)! } : {}),
-    ...(j.rebuilds === true && j.state !== "used" ? { rebuilds: true } : {}),
     ...(Array.isArray(j.questions) ? { questions: j.questions.filter((q: unknown) => typeof q === "string").slice(0, 20).map((q: string) => q.slice(0, 300)) } : {}),
   };
 }

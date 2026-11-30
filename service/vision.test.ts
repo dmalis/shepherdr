@@ -38,12 +38,6 @@ test("every state says what it is in words, never by colour alone", () => {
   const by = [{ way: "command", spaces: ["shop", 3] }, { way: "elsewhere", spaces: ["x"] }, { way: "note", spaces: ["blog"] }];
   expect(lookOf({ state: "used", path: "VISION.md", assistant: "note", assistant_by_space: by })?.assistantBySpace)
     .toEqual([{ way: "command", spaces: ["shop"] }, { way: "note", spaces: ["blog"] }]);
-  // not used now, but its Assistants had it: their resumes rebuild, said in words
-  expect(lookOf({ state: "off", path: "VISION.md", rebuilds: true })?.rebuilds).toBe(true);
-  expect(lookOf({ state: "used", path: "VISION.md", rebuilds: true })).not.toHaveProperty("rebuilds");
-  expect(visionAssistantLine({ state: "missing", path: "VISION.md", rebuilds: true }))
-    .toBe("This project’s Assistants rebuild their instructions each time they resume, so a vision they had before isn’t used.");
-  expect(visionAssistantLine({ state: "off", path: "VISION.md" })).toBeNull();
   expect(chatPicks({ sp1: { agent: "codex", model: "x" }, sp2: { agent: "other" }, sp3: null })).toEqual({ sp1: "codex" });
   expect(chatPicks(undefined)).toEqual({});
   // one way left: nothing to tell apart

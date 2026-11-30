@@ -37,6 +37,10 @@ class Base(test_project_vision.Base):
         self.files = tempfile.mkdtemp(prefix="vision-start-")
         self.addCleanup(shutil.rmtree, self.files, True)
         self.patch(vision_start, "FILES", self.files)
+        records = tempfile.mkdtemp(prefix="vision-records-")
+        self.addCleanup(shutil.rmtree, records, True)
+        self.patch(vision_start, "CONVERSATIONS", os.path.join(records, "conversations"))
+        self.patch(vision_start, "LAUNCHES", os.path.join(records, "launches"))
         self.help = HELP
         self.patch(vision_start, "help_of", lambda prog: self.help)
         self.put(self.main, "VISION.md", TEXT)
@@ -115,8 +119,13 @@ class Start(Base):
 
 
 class Resume(Base):
-    def test_every_resume_gets_a_fresh_copy_and_the_snapshot_switch(self):
+    def ran(self, argv, session="abc"):
+        """The tick's record of a running conversation (revive.record_of): its agent's own argv."""
+        vision_start.note_conversation(session, argv)
+
+    def test_a_resume_of_a_conversation_started_with_it_gets_a_fresh_copy_and_the_switch(self):
         first = self.start(["claude", "--model", "opus"])
+        self.ran(first)
         old = self.ours(first)
         # the restart parsers keep the flag with its value (revive.base_argv), then it resumes
         kind, base = revive.base_argv([*first, "--resume", "abc"])
@@ -124,31 +133,44 @@ class Resume(Base):
         again = self.start(revive.resume_argv(kind, base, "abc"))
         self.assertEqual(again.count(vision_start.FLAG), 1)
         self.assertEqual(self.ours(again), old)
-        # which copy its recorded prompt holds isn't known for sure: the one given now is used
+        # its recorded prompt holds a copy: the one given now is used
         self.assertEqual(again[3:5], [vision_start.SNAPSHOT, "off"])
         self.put(self.main, "VISION.md", TEXT + "One more line.\n")
-        changed = self.start(revive.resume_argv(kind, base, "abc"))
+        changed = self.start(revive.resume_argv(*revive.base_argv(again), "abc"))
         p = self.ours(changed)
         self.assertNotEqual(p, old)
-        i = changed.index(vision_start.FLAG)
-        self.assertEqual(changed[i + 2:i + 4], [vision_start.SNAPSHOT, "off"])
+        self.assertEqual(changed[1:5], [vision_start.FLAG, p, vision_start.SNAPSHOT, "off"])
         self.assertEqual(changed[-2:], ["--resume", "abc"])
         with open(p, encoding="utf-8") as f:
             self.assertTrue(f.read().endswith("One more line.\n"))
-        # resumed once more, and again: its recorded prompt may still hold the first copy, so the switch stays (once)
+        # resumed again and again: Shepherdr's own flags come out and go back in, once
         twice = self.start(revive.resume_argv(*revive.base_argv(changed), "abc"))
-        self.assertEqual((twice.count(vision_start.FLAG), twice.count(vision_start.SNAPSHOT)), (1, 1))
         thrice = self.start(revive.resume_argv(*revive.base_argv(twice), "abc"))
-        self.assertEqual((thrice.count(vision_start.FLAG), thrice.count(vision_start.SNAPSHOT)), (1, 1))
-        self.assertEqual(self.ours(thrice), p)
-        # a fresh conversation gets none of its own; the one already in its argv stays (none is ever taken out)
-        self.assertEqual(self.start(["claude"]).count(vision_start.SNAPSHOT), 0)
+        self.assertEqual(thrice, changed)
+        # a fresh conversation from that argv (restart.sh's handoff): Shepherdr's switch comes out, its flag is new
         fresh = self.start(revive.base_argv(thrice)[1])
-        self.assertEqual((fresh.count(vision_start.FLAG), fresh.count(vision_start.SNAPSHOT)), (1, 1))
+        self.assertEqual(fresh, ["claude", vision_start.FLAG, p, "--model", "opus"])
 
-    def test_a_record_that_lost_the_switch_still_gets_it(self):
+    def test_a_conversation_never_given_one_gets_no_switch(self):
+        # the reviewer's repro: one start with the vision, switched off, a new chat; its resumes get no switch
+        self.ran(self.start(["claude"]), "abc")
+        self.off()
+        new = self.start(["claude"])
+        self.ran(new, "new1")
+        self.assertEqual(self.start([*new, "--resume", "new1"]), ["claude", "--resume", "new1"])
+        # vision on again: a conversation from before it (or one Shepherdr has no record of) gets the flag alone; its
+        # first prompt stays, and its note says to read the current file
+        self.use({})
+        argv = self.start(["claude", "--resume", "new1"])
+        self.assertEqual(argv[1], vision_start.FLAG)
+        self.assertNotIn(vision_start.SNAPSHOT, argv)
+        self.ran(argv, "new1")   # a resume without the switch: its prompt didn't take our file
+        self.assertFalse(vision_start.had_file("new1"))
+        self.assertNotIn(vision_start.SNAPSHOT, self.start(["claude", "--continue"]))   # no id: no record to go by
+
+    def test_a_record_without_our_words_goes_by_the_conversation(self):
         # the web's restart records the launch's argv from before the sh line ran: no flag of ours, no switch
-        self.start(["claude"])
+        self.ran(self.start(["claude"]))
         self.put(self.main, "VISION.md", TEXT + "B\n")
         for _ in range(2):
             argv = self.start(["claude", "--model", "opus", "--resume", "abc"])
@@ -156,18 +178,16 @@ class Resume(Base):
             self.assertEqual(argv[3:5], [vision_start.SNAPSHOT, "off"])
             with open(self.ours(argv), encoding="utf-8") as f:
                 self.assertTrue(f.read().endswith("B\n"))
-
-    def test_a_session_from_before_this_gets_it_with_the_switch(self):
-        argv = self.start(["claude", "--resume", "abc"])
-        self.assertIn(vision_start.SNAPSHOT, argv)
-        self.assertIn(vision_start.SNAPSHOT, self.start(revive.resume_argv(*revive.base_argv(argv), "abc")))
+        self.assertNotIn(vision_start.SNAPSHOT, self.start(["claude", "--model", "opus", "--resume", "xyz"]))
 
     def test_the_person_s_own_snapshot_choice_stays(self):
+        self.ran(self.start(["claude"]))
         argv = self.start(["claude", vision_start.SNAPSHOT, "on", "--resume", "abc"])
         self.assertEqual(argv.count(vision_start.SNAPSHOT), 1)
         self.assertEqual(argv[-4:], [vision_start.SNAPSHOT, "on", "--resume", "abc"])
 
     def test_a_cli_without_the_snapshot_flag_resumes_without_it(self):
+        self.ran(self.start(["claude"]))
         self.help = HELP.replace(vision_start.SNAPSHOT, "--other")
         argv = self.start(["claude", "--resume", "abc"])
         self.assertIn(vision_start.FLAG, argv)
@@ -181,9 +201,10 @@ class Resume(Base):
 
     def test_the_flag_is_dropped_once_there_is_nothing_to_give(self):
         first = self.start(["claude", "--model", "opus"])
+        self.ran(first)
         self.off()
-        # the conversation may have recorded a prompt with the vision: resumes rebuild it, now and at each later one,
-        # through its own record or one that lost our words
+        # its recorded prompt holds the vision: resumes rebuild it, now and at each later one, through its own record
+        # or one that lost our words
         off = ["claude", vision_start.SNAPSHOT, "off", "--model", "opus", "--resume", "abc"]
         self.assertEqual(self.start([*first, "--resume", "abc"]), off)
         kind, base = revive.base_argv(off)
@@ -194,13 +215,14 @@ class Resume(Base):
         back = self.start(revive.resume_argv(kind, base, "abc"))
         self.assertEqual(back[1], vision_start.FLAG)
         self.assertEqual((back.count(vision_start.SNAPSHOT), back[3:5]), (1, [vision_start.SNAPSHOT, "off"]))
-        # off again, then a fresh conversation: no flag, no copy; the switch it had stays
+        # off again, then a fresh conversation: nothing of Shepherdr's at all
         self.off()
         kind, base = revive.base_argv(self.start(revive.resume_argv(*revive.base_argv(back), "abc")))
-        self.assertEqual(self.start(base), ["claude", vision_start.SNAPSHOT, "off", "--model", "opus"])
+        self.assertEqual(self.start(base), ["claude", "--model", "opus"])
 
     def test_switch_off_holds_after_its_copy_expired_or_went(self):
         first = self.start(["claude", "--model", "opus"])
+        self.ran(first)
         old = time.time() - 31 * 86400
         os.utime(self.ours(first), (old, old))
         self.put(self.main, "VISION.md", TEXT + "B\n")
@@ -209,13 +231,19 @@ class Resume(Base):
         self.off()
         kind, base = revive.base_argv([*first, "--resume", "abc"])
         self.assertEqual(self.start(revive.resume_argv(kind, base, "abc"))[1:3], [vision_start.SNAPSHOT, "off"])
-        # the copies all gone too: the folder's record, or the argv naming one of ours, still says it may be there
+        # the copies all gone too: the conversation's record still says it took one
         shutil.rmtree(vision_start.FILES)
         self.assertEqual(self.start(revive.resume_argv(kind, base, "abc"))[1:3], [vision_start.SNAPSHOT, "off"])
-        self.assertEqual(self.start(["claude", "--resume", "abc"]), ["claude", "--resume", "abc"])
 
-    def test_a_cli_put_back_without_the_switch_drops_only_ours(self):
+    def test_a_copy_that_cannot_be_written_on_a_resume_still_rebuilds(self):
+        first = self.start(["claude"])
+        self.ran(first)
+        self.patch(vision_start, "copy_for", lambda *a: (_ for _ in ()).throw(OSError("read-only")))
+        self.assertEqual(self.start([*first, "--resume", "abc"]), ["claude", vision_start.SNAPSHOT, "off", "--resume", "abc"])
+
+    def test_a_cli_put_back_without_the_switch_drops_only_shepherdr_s(self):
         first = self.start(["claude", "--model", "opus"])
+        self.ran(first)
         ours = self.start(revive.resume_argv(*revive.base_argv([*first, "--resume", "abc"]), "abc"))
         self.off()
         lead = self.start(revive.resume_argv(*revive.base_argv(ours), "abc"))
@@ -223,35 +251,14 @@ class Resume(Base):
         self.help = HELP.replace(vision_start.SNAPSHOT, "--other")   # a Claude Code before 2.1.257
         self.assertEqual(self.start(revive.resume_argv(*revive.base_argv(lead), "abc")), ["claude", "--model", "opus", "--resume", "abc"])
         self.use({})
-        argv = self.start(ours)   # ours right after our flag's value
+        argv = self.start(ours)   # Shepherdr's switch right after its flag's value
         self.assertNotIn(vision_start.SNAPSHOT, argv)
         self.assertEqual(argv[1], vision_start.FLAG)
-        # the person's own, not where Shepherdr puts one, stays
-        own = ["claude", "--model", "opus", vision_start.SNAPSHOT, "off", "--resume", "abc"]
-        self.assertEqual(self.start(own)[3:], own[1:])
-
-    def test_settings_says_the_project_s_assistants_rebuild(self):
-        import argparse
-        import contextlib
-        import io
-
-        def look():
-            out = io.StringIO()
-            with contextlib.redirect_stdout(out):
-                vision.cmd_vision(argparse.Namespace(id=None, folder=self.main, json=True, text=False, space=None))
-            return json.loads(out.getvalue())
-        os.remove(os.path.join(self.main, "VISION.md"))
-        self.assertNotIn("rebuilds", look())   # never given one: nothing to say
-        self.put(self.main, "VISION.md", TEXT)
-        self.start(["claude"])
-        self.assertNotIn("rebuilds", look())   # used: the line says how it gets it
-        self.off()
-        self.assertIs(look()["rebuilds"], True)
-
-    def test_a_copy_that_cannot_be_written_on_a_resume_still_rebuilds(self):
-        first = self.start(["claude"])
-        self.patch(vision_start, "copy_for", lambda *a: (_ for _ in ()).throw(OSError("read-only")))
-        self.assertEqual(self.start([*first, "--resume", "abc"]), ["claude", vision_start.SNAPSHOT, "off", "--resume", "abc"])
+        # the person's own stays, wherever it is (the CLI refusing it is theirs to see); only an argv exactly as
+        # Shepherdr made it counts as Shepherdr's
+        for own in (["claude", "--model", "opus", vision_start.SNAPSHOT, "off", "--resume", "abc"],
+                    ["claude", vision_start.SNAPSHOT, "off", "--model", "sonnet", "--resume", "abc"]):
+            self.assertEqual(self.start(own)[3:], own[1:])
 
     def test_no_switch_where_no_copy_was_given(self):
         os.remove(os.path.join(self.main, "VISION.md"))
@@ -268,14 +275,34 @@ class Resume(Base):
         argv = self.start(own)
         self.assertEqual(argv[1:3], [vision_start.FLAG, self.ours(argv)])
         self.assertEqual(argv[3:], own[1:])
-        # our flag right before it: its next restarts keep it, and none is added beside it
+        self.ran(argv)
+        # Shepherdr's flag right before it: its next restarts keep theirs, and none is added beside it
         again = self.start([*revive.base_argv(argv)[1], "--resume", "abc"])
         self.assertEqual(again.count(vision_start.SNAPSHOT), 1)
         self.assertEqual(revive.base_argv(again)[1][3:], own[1:])
-        # a switch of ours on this folder's resumes never costs another command its own
+        # a switch Shepherdr gave this project's other resumes never costs their command its own
         self.off()
-        self.start(["claude", "--resume", "abc"])
+        self.assertEqual(self.start(["claude", "--resume", "abc"])[1:3], [vision_start.SNAPSHOT, "off"])
         self.assertEqual(self.start(own), own)
+        self.assertEqual(self.start([*own, "--resume", "abc"]), [*own, "--resume", "abc"])
+
+    real_write = staticmethod(vision_start._write)
+
+    def test_the_tick_records_each_conversation_from_its_agent_s_argv(self):
+        with open(os.path.join(ROOT, "mods", "tasks", "bin", "herdr_task", "revive.py")) as f:
+            src = f.read()
+        self.assertIn('    sid, log = session_of(pid)\n    if not sid:\n        return None\n    from .vision_start import '
+                      'note_conversation\n    note_conversation(sid, fg.get("argv"))', src)
+        p = self.ours(self.start(["claude"]))
+        vision_start.note_conversation("../x", ["claude", vision_start.FLAG, p])   # never a path out of the store
+        self.assertEqual(os.listdir(vision_start.CONVERSATIONS) if os.path.isdir(vision_start.CONVERSATIONS) else [], [])
+        vision_start.note_conversation("abc", ["claude", "--model", "opus"])
+        self.assertFalse(vision_start.had_file("abc"))
+        self.patch(vision_start, "_write", lambda *a: (_ for _ in ()).throw(OSError("read-only")))
+        vision_start.note_conversation("abc", ["claude", vision_start.FLAG, p])   # a store it can't write: no raise
+        self.patch(vision_start, "_write", self.real_write)
+        vision_start.note_conversation("abc", ["claude", vision_start.FLAG, p, vision_start.SNAPSHOT, "off", "--resume", "abc"])
+        self.assertTrue(vision_start.had_file("abc"))
 
     def test_revive_keeps_a_file_flag_and_its_value_together(self):
         kind, out = revive.base_argv(["claude", "--append-system-prompt-file", "/x/y.md", "--system-prompt-snapshot",
@@ -329,7 +356,11 @@ class Note(Base):
         self.assertNotIn("kiwi-orchard-7", note)
         self.assertIn("this resumed conversation may use an earlier copy it recorded. Run "
                       f"`herdr-task vision --folder {self.main}` to read the current one", note)
-        # with our switch: sure
+        # a conversation Shepherdr has no record of taking a copy: no switch, so not sure either
+        argv = self.start(["claude", "--resume", "abc"])
+        self.assertEqual(vision_start.started_with({"foreground": {"argv": argv}}), (self.ours(argv), False))
+        # one that took a copy (the tick's record): Shepherdr's switch, so sure
+        vision_start.note_conversation("abc", self.start(["claude"]))
         argv = self.start(["claude", "--resume", "abc"])
         self.assertEqual(vision_start.started_with({"foreground": {"argv": argv}}), (self.ours(argv), True))
 

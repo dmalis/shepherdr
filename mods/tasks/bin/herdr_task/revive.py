@@ -125,6 +125,8 @@ def record_of(k):
     sid, log = session_of(pid)
     if not sid:
         return None
+    from .vision_start import note_conversation
+    note_conversation(sid, fg.get("argv"))   # dmalis/shepherdr#620: whether this conversation runs with our vision file
     return {"kind": kind, "session": sid, "log": log, "argv": argv, "cwd": fg.get("cwd") or k.get("cwd"),
             "pid": k.get("pid"), "working": status_word(k) in ("working", "blocked"), "shell": shell, "boot": boot_id()}
 

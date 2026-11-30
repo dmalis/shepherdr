@@ -152,44 +152,86 @@ def key_of(folder):
     return hashlib.sha256(os.path.realpath(folder).encode("utf-8")).hexdigest()[:12]
 
 
-def given_mark(folder):
-    """The file that says an Assistant on folder was ever given a copy of its vision: kept for good (copy_for's
-    housekeeping never removes it), so a conversation that may have recorded one is known after its copy is gone."""
-    return os.path.join(FILES, f"{key_of(folder)}.given")
+# What Shepherdr supplied, recorded in its own store: per conversation (its session id) whether it was started with a
+# vision file of ours, and per launch (the argv it made, as a restart's record keeps it) where its snapshot switch is.
+CONVERSATIONS = os.path.join(STORE, ".vision", "conversations")
+LAUNCHES = os.path.join(STORE, ".vision", "launches")
 
 
-def touch(p):
+def _write(p, data):
     try:
-        os.makedirs(FILES, mode=0o700, exist_ok=True)
-        with open(p, "a"):
-            pass
+        os.makedirs(os.path.dirname(p), mode=0o700, exist_ok=True)
+        tmp = f"{p}.{os.getpid()}.tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f)
+        os.replace(tmp, p)
     except OSError:
         pass
 
 
-def snap_mark(folder):
-    """The file that says Shepherdr put a snapshot switch in an Assistant's argv on folder (where with_vision puts one:
-    right after the agent's word, or right after our flag's value): one there is dropped only for a CLI without it."""
-    return os.path.join(FILES, f"{key_of(folder)}.snap")
+def _read(p):
+    try:
+        with open(p, encoding="utf-8") as f:
+            v = json.load(f)
+        return v if isinstance(v, dict) else None
+    except (OSError, ValueError):
+        return None
 
 
-def without_our_switch(argv, at, folder):
-    """argv without the snapshot switch Shepherdr put in it (snap_mark, at its place), for a CLI that lacks the switch
-    and would refuse to start with it; the person's own elsewhere is left."""
-    if not os.path.exists(snap_mark(folder)):
-        return argv
-    spots = [at + 1]
-    for i, a in enumerate(argv):
-        if a == FLAG and i + 1 < len(argv) and is_ours(argv[i + 1]):
-            spots.append(i + 2)
-        elif a.startswith(FLAG + "=") and is_ours(a[len(FLAG) + 1:]):
-            spots.append(i + 1)
-    for i in spots:
-        if argv[i:i + 2] == [SNAPSHOT, "off"]:
-            return [*argv[:i], *argv[i + 2:]]
-        if argv[i:i + 1] == [f"{SNAPSHOT}=off"]:
-            return [*argv[:i], *argv[i + 1:]]
-    return argv
+def _conversation(session):
+    return os.path.join(CONVERSATIONS, f"{session}.json") if re.fullmatch(r"[A-Za-z0-9._-]{1,128}", str(session or "")) \
+        and not str(session).startswith(".") else None
+
+
+def had_file(session):
+    """Whether the conversation `session` was started (or resumed) with a vision file Shepherdr supplied."""
+    p = _conversation(session)
+    return bool(p and (_read(p) or {}).get("file"))
+
+
+def note_conversation(session, argv):
+    """Records that the conversation `session` runs with a vision file Shepherdr supplied, when its agent's own argv
+    names one (revive.record_of, each tick: a fresh start's id is known only once it runs)."""
+    try:
+        argv = [str(a) for a in argv or []]
+        args = argv[agent_at(argv) + 1:]
+        resumed = bool(session_in(args)) or any(a in RESUMES for a in args)
+        # a resume keeps the prompt it recorded first unless its snapshot switch is off: our file isn't in that one
+        if ours_in(argv) and (not resumed or snapshot_of(args) == "off"):
+            mark_had(session)
+    except Exception:  # noqa: BLE001: never costs the tick its other records
+        pass
+
+
+def mark_had(session):
+    p = _conversation(session)
+    if p and not had_file(session):
+        _write(p, {"file": True, "at": int(time.time())})
+
+
+def _launch(argv):
+    """The launch record's file for this argv (revive.base_argv's words: what a restart's record keeps of it)."""
+    from .revive import base_argv
+    _, base = base_argv(argv)
+    return os.path.join(LAUNCHES, hashlib.sha256(json.dumps(base).encode("utf-8")).hexdigest()[:32] + ".json") if base else None
+
+
+def session_in(args):
+    """The conversation id these agent arguments resume (`--resume <id>`), or None (a fresh one, or `--continue`)."""
+    for i, a in enumerate(args):
+        if a in ("--resume", "-r") and i + 1 < len(args) and not args[i + 1].startswith("-"):
+            return args[i + 1]
+        if a.startswith("--resume="):
+            return a[len("--resume="):]
+    return None
+
+
+def without_our_switch(argv, at):
+    """argv without the snapshot switch Shepherdr supplied to it (its launch record: this argv as Shepherdr made it, and
+    the place of its switch); a switch it has no record of supplying is the person's own and stays."""
+    rec = _read(_launch(argv) or "")
+    i = at + rec["at"] if rec and isinstance(rec.get("at"), int) else -1
+    return [*argv[:i], *argv[i + 2:]] if i > at and argv[i:i + 2] == [SNAPSHOT, "off"] else argv
 
 
 def snapshot_of(args):
@@ -204,8 +246,7 @@ def snapshot_of(args):
 
 
 def without_ours(argv):
-    """argv without our flag and its value. A snapshot switch is never taken out, whoever set it: once off, an
-    Assistant's restarts keep it so (its prompt always built from the copy it gets then)."""
+    """argv without our flag and its value (a path in our store: never the person's)."""
     out, i = [], 0
     argv = [str(a) for a in argv]
     while i < len(argv):
@@ -279,13 +320,14 @@ def with_vision(argv, cwd, space=None):
     our flag from an earlier start dropped when nothing is to be given (or its copy can't be written). Codex and
     anything else: as it was. Never raises.
 
-    A resumed conversation reuses the system prompt recorded on its first request until it is compacted, and which copy
-    that was isn't known for sure (a restart's record may keep an earlier argv), so a resume that gets our flag passes
-    `--system-prompt-snapshot off` right after it: the copy given now is the one used. A resume with nothing to give,
-    whose argv still names a copy of ours or whose folder's Assistants were ever given one (given_mark), passes it right
-    after the agent's word, so a switched-off or removed vision isn't brought back. A snapshot switch already in the
-    argv (the person's own, or ours from an earlier start) is left as it is and none is added: without_ours never takes
-    one out, so ours stays at that Assistant's later restarts."""
+    Shepherdr's own flags are worked out again at each start: the ones it supplied before (our flag by its path in our
+    store, the snapshot switch by its launch record) come out, the person's own arguments are never touched, and only
+    what the installed CLI's --help lists goes back in. A resumed conversation reuses the system prompt recorded on its
+    first request until it is compacted, so a resume (`--resume <id>`) of a conversation whose prompt took a vision file
+    of ours (had_file: recorded by the tick from its agent's own argv) passes `--system-prompt-snapshot off`, right after
+    our flag or, with nothing to give now, right after the agent's word: the copy given now is the one used, and a
+    switched-off or removed vision isn't brought back. Never for another conversation, and never beside a snapshot
+    switch of the person's own; a resume without it keeps its first prompt, and its session note says so."""
     argv = [str(a) for a in argv or []]
     out = argv
     try:
@@ -293,30 +335,24 @@ def with_vision(argv, cwd, space=None):
         if at < 0 or os.path.basename(argv[at]) != "claude":
             return argv
         folder = folder_of(cwd)
-        snap_ok = supports(argv[at])[1]
-        if not snap_ok:
-            argv = without_our_switch(argv, at, folder)   # a CLI without it (one put back to before 2.1.257) would refuse
-        was = ours_in(argv)
-        out = without_ours(argv)
+        out = without_ours(without_our_switch(argv, at))
         rest = out[at + 1:]
-        resuming = any(a in RESUMES or a.startswith("--resume=") for a in rest)
-        keep_off = resuming and snapshot_of(rest) is None and snap_ok   # this resume rebuilds its prompt
+        session = session_in(rest)
+        keep_off = had_file(session) and snapshot_of(rest) is None and supports(out[at])[1]
         want = wanted(folder, space) if eligible(out, at) else None
         p = None
         if want:
             try:
                 p = copy_for(folder, want[1], want[2])
-                touch(given_mark(folder))
             except OSError:
                 p = None
-        if p:
-            if keep_off:
-                touch(snap_mark(folder))
-            return [*out[:at + 1], FLAG, p, *([SNAPSHOT, "off"] if keep_off else []), *rest]
-        if keep_off and (was or os.path.exists(given_mark(folder))):
-            touch(snap_mark(folder))
-            return [*out[:at + 1], SNAPSHOT, "off", *rest]
-        return out
+        add = [FLAG, p] if p else []
+        if keep_off:
+            add += [SNAPSHOT, "off"]
+        new = [*out[:at + 1], *add, *rest]
+        if keep_off and _launch(new):
+            _write(_launch(new), {"at": len(add) - 1, "session": session})   # the switch's place after the agent's word
+        return new
     except Exception:  # noqa: BLE001: the vision never stops an Assistant's start
         return out
 
