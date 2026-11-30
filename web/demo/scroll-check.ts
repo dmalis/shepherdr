@@ -36,69 +36,64 @@ const gap = (page: Page, chat = EV) => page.locator(`[data-scroll="${chat}"]`).e
 /** In the page: a chat's distance from its foot as its next frame is painted, which is what a person sees. A
  *  ResizeObserver made now calls back first in that frame's layout, after the chat's own (stick.ts keepAtEnd, made when
  *  the chat opened), which keeps the chat at its end, and before the paint. Read at any other moment, a render that has
- *  just grown the chat (a review card's evidence coming in, dmalis/shepherdr#636) shows a gap no frame paints. */
-const painted = (sc: Element) => new Promise<number>((done, fail) => {
-  const timer = setTimeout(() => {
-    ro.disconnect()
-    fail(new Error('no frame was painted within 3 s, so where the chat stands was not seen'))
-  }, 3000)
-  const ro = new ResizeObserver(() => {
-    ro.disconnect()
-    clearTimeout(timer)
-    done(sc.scrollHeight - sc.clientHeight - sc.scrollTop)
-  })
-  ro.observe(sc)
-})
-/** a card whose content comes late (lateEvidence), let go once bottom() watches it */
-type Late = { card: string; release: () => void }
-type Grown = { grew: number; now: number; read: number }
-
-/** The chat is at its newest line as painted. With `late`, the read is taken the moment that card grows: the moment
- *  this check once read too early on GitHub's runners (dmalis/shepherdr#636). */
-const bottom = async (page: Page, why: string, chat = EV, late?: Late) => {
-  await frames(page)
-  const sc = page.locator(`[data-scroll="${chat}"]`)
-  let distance: number
-  if (!late) distance = await sc.evaluate(painted)
-  else {
-    // the watch is in place before the card's content goes; the read starts in the very render that grows it
-    await sc.locator(`[data-card="${late.card}"]`).evaluate((el, read) => {
-      const sc = el.closest('.scroll')!
-      const h = el.getBoundingClientRect().height
-      ;(window as unknown as { grown: Promise<Grown> }).grown = new Promise((done, fail) => {
-        const timer = setTimeout(() => {
-          mo.disconnect()
-          fail(new Error('the card did not grow within 5 s of its content being let go'))
-        }, 5000)
-        const mo = new MutationObserver(() => {
-          const grew = el.getBoundingClientRect().height - h
-          if (!grew) return
-          mo.disconnect()
-          clearTimeout(timer)
-          const now = sc.scrollHeight - sc.clientHeight - sc.scrollTop
-          ;(new Function(`return (${read})`)() as typeof painted)(sc).then((read) => done({ grew, now, read }), fail)
-        })
-        mo.observe(el, { childList: true, subtree: true, characterData: true })
-      })
-    }, painted.toString())
-    late.release()
-    const got = await page.evaluate(() => (window as unknown as { grown: Promise<Grown> }).grown)
-    console.log(`  ${why}: the card grew ${got.grew}px, ${got.now}px from the bottom until the next paint, ${got.read}px as painted`)
-    distance = got.read
+ *  just grown the chat (a review card's evidence coming in, dmalis/shepherdr#636) shows a gap no frame paints.
+ *  `late`: a card whose content is held (lateEvidence). The read then starts in the very render that grows it, the
+ *  moment this check once read too early on GitHub's runners; the content is let go from here, once the watch is in. */
+type Read = { distance: number; grew?: number; now?: number }
+const atPaint = (sc: Element, late: string | null) => new Promise<Read>((done, fail) => {
+  const gap = () => sc.scrollHeight - sc.clientHeight - sc.scrollTop
+  const read = (seen: Omit<Read, 'distance'>) => {
+    const timer = setTimeout(() => {
+      ro.disconnect()
+      fail(new Error('no frame was painted within 3 s, so where the chat stands was not seen'))
+    }, 3000)
+    const ro = new ResizeObserver(() => {
+      ro.disconnect()
+      clearTimeout(timer)
+      done({ distance: gap(), ...seen })
+    })
+    ro.observe(sc)
   }
-  assert.ok(distance <= 1, `${why}: ${distance}px from the bottom as painted`)
+  if (!late) return read({})
+  const card = sc.querySelector(`[data-card="${late}"]`)
+  if (!card) return fail(new Error(`no ${late} card in the chat`))
+  const was = card.getBoundingClientRect().height
+  const timer = setTimeout(() => {
+    mo.disconnect()
+    fail(new Error(`the ${late} card did not grow within 5 s of its content being let go`))
+  }, 5000)
+  const mo = new MutationObserver(() => {
+    const grew = card.getBoundingClientRect().height - was
+    if (!grew) return
+    mo.disconnect()
+    clearTimeout(timer)
+    read({ grew, now: gap() })
+  })
+  mo.observe(card, { childList: true, subtree: true, characterData: true })
+  void fetch('let-late-go')
+})
+
+/** The chat is at its newest line as painted. `late`: read as that card grows (lateEvidence). */
+const bottom = async (page: Page, why: string, chat = EV, late?: string) => {
+  await frames(page)
+  const got = await page.locator(`[data-scroll="${chat}"]`).evaluate(atPaint, late ?? null)
+  if (late) console.log(`  ${why}: the card grew ${got.grew}px, ${got.now}px from the bottom until the next paint, ${got.distance}px as painted`)
+  assert.ok(got.distance <= 1, `${why}: ${got.distance}px from the bottom as painted`)
 }
 
 /** dmalis/shepherdr#636: a review card fetches its evidence once it is drawn, and grows when it comes (its files line),
- *  in a render of the card alone. Held from now until what it returns is called. */
-async function lateEvidence(page: Page, card: string): Promise<Late> {
+ *  in a render of the card alone. Held from now until bottom(…, late) lets it go. */
+async function lateEvidence(page: Page) {
   let release!: () => void
   const held = new Promise<void>((resolve) => { release = resolve })
+  await page.route('**/let-late-go', (route) => {
+    release()
+    return route.fulfill({ status: 204 })
+  })
   await page.route('**/api/action', async (route) => {
     if (route.request().postDataJSON()?.type === 'evidence') await held
     await route.fallback()
   })
-  return { card, release }
 }
 
 async function history(page: Page, initial: Message[] = [], earlier = false) {
@@ -268,11 +263,11 @@ async function runChecks() {
         await bottom(page, 'notification opens the same chat')
 
         update(messages.slice(-100), shop)
-        const late = await lateEvidence(page, 'review:SHOP-12')
+        await lateEvidence(page)
         open({ place: shop })
         await page.locator(`[data-scroll="${shop}"] ${newest}`).waitFor()
         await bottom(page, 'another space opens', shop)
-        await bottom(page, 'its review card fills in after it opened', shop, late)
+        await bottom(page, 'its review card fills in after it opened', shop, 'review:SHOP-12')
         await bottom(page, 'its review card filled in', shop)
 
         update(messages.slice(-100), taskChat, true)
