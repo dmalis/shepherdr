@@ -15765,26 +15765,59 @@ class SyncRunOpensNoPullRequest(unittest.TestCase):
                 self.commands.cmd_ready(self.args())
         return str(e.exception), opened, t
 
+    def mine(self, **kw):
+        """The pipeline's run record naming this task (SHEP-7, in this store's folder)."""
+        return {"key": "SHEP-7", "folder": self.store.loc["folder"], **kw}
+
     def test_a_sync_run_is_refused_and_named_its_syncs_pull_request(self):
-        said, opened, t = self.run_ready({"may_update": True}, {"phase": "tried", "sync": {"pr": 741}})
+        said, opened, t = self.run_ready({"may_update": True},
+                                         {"phase": "tried", "run": self.mine(), "sync": {"pr": 741}})
         self.assertEqual(opened, [])
         self.assertIn("#741", said)
         self.assertIn("fork/bin/sync finish", said)
         self.assertIn("--nothing", said)
         self.assertEqual(t["state"], "running")  # nothing of it changed
 
-    def test_without_a_recorded_pull_request_it_still_refuses(self):
-        for state in (None, {"phase": "selected"}, "not a state"):
-            said, opened, _ = self.run_ready({"may_update": True}, state)
-            self.assertEqual(opened, [])
-            self.assertIn("A sync's own pull request", said, state)
+    def test_before_the_pull_request_is_recorded_it_names_the_sync_branch(self):
+        # #738 review: the sync PR is open while its checks run, but its number is recorded only once the gates pass
+        said, opened, _ = self.run_ready({}, {"phase": "tried", "run": self.mine(),
+                                              "sync": {"branch": "sync/v3.2.40", "pr": None}})
+        self.assertEqual(opened, [])
+        self.assertIn("`sync/v3.2.40`", said)
 
-    def test_another_schedules_run_is_not_a_sync(self):
+    def test_a_run_holding_only_the_lease_is_refused(self):
+        # preflight took the lease; the run record is still an earlier run's
+        said, opened, _ = self.run_ready({}, {"phase": "selected", "run": {"key": "SHEP-2", "folder": "/x"},
+                                              "lease": {"run": "SHEP-7", "folder": self.store.loc["folder"]}})
+        self.assertEqual(opened, [])
+        self.assertIn("A sync's own pull request", said)
+
+    def test_a_schedule_that_may_update_is_not_by_that_a_sync_run(self):
+        # #738 review: the permission isn't the identity; nothing in the pipeline's state names this task
         from shepherdr_task import sync_run
-        t = {"id": 7, "title": "Nightly", "automation": 3}
-        self.store.data.update(tasks=[t], automations=[{"id": 3, "title": "Nightly"}])
-        self.assertIsNone(sync_run.refusal(self.store, t))
-        self.assertIsNone(sync_run.refusal(self.store, {"id": 8, "title": "By hand"}))
+        t = {"id": 7, "title": "Upstream sync", "automation": 3}
+        self.store.data.update(tasks=[t], automations=[{"id": 3, "title": "Upstream sync", "may_update": True}])
+        d = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, d)
+        path = os.path.join(d, "state.json")
+        with self.mock.patch.object(sync_run, "state_path", lambda: path):
+            for state in (None, "not a state", {"run": {"key": "SHEP-2", "folder": self.store.loc["folder"]}},
+                          {"run": {"key": "SHEP-7", "folder": "/another/space"}}):
+                if state is not None:
+                    with open(path, "w") as f:
+                        json.dump(state, f)
+                self.assertIsNone(sync_run.refusal(self.store, t), state)
+
+    def test_another_task_is_not_a_sync(self):
+        from shepherdr_task import sync_run
+        self.store.data.update(tasks=[{"id": 7, "title": "Upstream sync"}, {"id": 8, "title": "By hand"}])
+        d = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, d)
+        path = os.path.join(d, "state.json")
+        with open(path, "w") as f:
+            json.dump({"run": self.mine()}, f)
+        with self.mock.patch.object(sync_run, "state_path", lambda: path):
+            self.assertIsNone(sync_run.refusal(self.store, {"id": 8, "title": "By hand"}))
 
 
 class MergedWhileWaiting(unittest.TestCase):

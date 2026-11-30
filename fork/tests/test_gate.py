@@ -183,7 +183,8 @@ class Merge(World):
 
     def test_a_cancelled_head_check_with_a_newer_passed_run_merges(self):
         # #738: the head's own check cancelled by a second run of it on the same head, which passed
-        self.set_gh(checks={"*": GREEN, self.head: [dict(GREEN[0], conclusion="cancelled"), *GREEN]})
+        self.set_gh(checks={"*": GREEN, self.head: [dict(GREEN[0], conclusion="cancelled", id=1),
+                                                    dict(GREEN[0], id=2), GREEN[1]]})
         code, out = self.sync("merge", "7")
         self.assertEqual((code, self.st()["phase"]), (0, "merged"), out)
 
@@ -379,13 +380,26 @@ class MainChecks(World):
     def test_a_cancelled_run_with_a_newer_run_of_the_same_check_is_no_verdict(self):
         # #738: GitHub cancelled a PR head's check when a second run of it started on the same head; the newer run
         # decides, as main's `check` already does
-        cancelled = dict(GREEN[0], conclusion="cancelled")
-        self.assertEqual(gate.runs_state([cancelled, GREEN[0], GREEN[1]], gate.CHECKS),
-                         {"check": "success", "fork-check": "success"})
-        self.assertEqual(gate.runs_state([cancelled, RUNNING[0], GREEN[1]], gate.CHECKS)["check"], "running")
-        self.assertEqual(gate.runs_state([cancelled, self.RED[0], GREEN[1]], gate.CHECKS)["check"], "failed: failure")
+        cancelled = dict(GREEN[0], conclusion="cancelled", id=1)
+        passed, running, red = dict(GREEN[0], id=2), dict(RUNNING[0], id=2), dict(self.RED[0], id=2)
+        for order in ([cancelled, passed], [passed, cancelled]):          # the API's order doesn't matter
+            self.assertEqual(gate.runs_state([*order, GREEN[1]], gate.CHECKS),
+                             {"check": "success", "fork-check": "success"})
+        self.assertEqual(gate.runs_state([cancelled, running, GREEN[1]], gate.CHECKS)["check"], "running")
+        self.assertEqual(gate.runs_state([cancelled, red, GREEN[1]], gate.CHECKS)["check"], "failed: failure")
         # two cancelled runs and nothing else: still no pass
-        self.assertEqual(gate.runs_state([cancelled, cancelled, GREEN[1]], gate.CHECKS)["check"], "failed: cancelled")
+        self.assertEqual(gate.runs_state([cancelled, dict(cancelled, id=2), GREEN[1]], gate.CHECKS)["check"],
+                         "failed: cancelled")
+
+    def test_a_cancelled_run_after_a_passed_one_still_holds(self):
+        # #738 review: the newest run of the check was cancelled, and nothing followed it: an older pass masks nothing
+        older, newer = dict(GREEN[0], id=1), dict(GREEN[0], conclusion="cancelled", id=2)
+        for order in ([older, newer], [newer, older]):
+            self.assertEqual(gate.runs_state([*order, GREEN[1]], gate.CHECKS)["check"], "failed: cancelled")
+        # GitHub's start time orders them first, the id after
+        a = dict(GREEN[0], id=9, started_at="2026-11-30T10:00:00Z")
+        b = dict(GREEN[0], conclusion="cancelled", id=3, started_at="2026-11-30T10:05:00Z")
+        self.assertEqual(gate.runs_state([a, b, GREEN[1]], gate.CHECKS)["check"], "failed: cancelled")
 
 
 class Workflows(unittest.TestCase):

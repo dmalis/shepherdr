@@ -177,6 +177,26 @@ def save(p, data):
 
 
 @contextlib.contextmanager
+def steps(p):
+    """The install steps' own flock (dmalis/shepherdr#738): `fork/bin/sync` install, health, rollback and recover hold
+    it from start to end, and so does the watchdog's look, so neither acts while the other's step is under way (the
+    state's flock is held only around each read and write). Never waited for: yields False when another holds it. A
+    process that dies lets go of it."""
+    import fcntl
+    os.makedirs(p.dir, mode=0o700, exist_ok=True)
+    fd = os.open(os.path.join(p.dir, "steps.lock"), os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            yield False
+            return
+        yield True
+    finally:
+        os.close(fd)
+
+
+@contextlib.contextmanager
 def locked(p, wait=LOCK_WAIT_S):
     """Holds the flock while the caller reads and changes the state; saves it on a clean exit if it changed. An
     exception leaves the state as it was: a step that fails writes nothing it didn't save itself."""

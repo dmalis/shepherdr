@@ -11,7 +11,11 @@ outcome read, health, and on failure rollback. It acts only when all of these ho
 - the phase is open and has stood for STALL_S;
 - the lease's run is still open, and (live) may ask for the update: a run of a schedule the person let update
   Shepherdr. It acts as that run, with the run's key as the terminal key update-shepherdr compares;
-- it holds its own flock, so a second watchdog stops at once. Every state change still takes the state's flock.
+- it holds the install steps' flock (state.steps), which the run's own install, health, rollback and recover hold
+  too, so it never acts while a step is under way, and a run's step waits while it acts. Every state change still
+  takes the state's flock.
+
+Its rollback is unattended: it never has an agent's hook file written (install.rollback's `unattended`).
 
 When it acts, it tells the person, and the record lands in the state (`watchdog`). With no install open, it removes
 its timer.
@@ -38,6 +42,7 @@ OPEN = ("installing", "installed", "rolling-back")
 SCRATCH_TIMER = "FORK_SYNC_SCRATCH_TIMER"
 HERE = os.path.dirname(os.path.abspath(__file__))       # fork/sync
 SYNC = os.path.join(os.path.dirname(HERE), "bin", "sync")
+TREE = os.path.dirname(os.path.dirname(HERE))           # the checkout: fork/ and mods/ beside each other
 
 
 def macos():
@@ -79,20 +84,26 @@ def tool(*argv):
 
 
 def copy_code(p):
-    """fork/bin/sync and fork/sync/*.py into the state folder: the timer runs these, whatever happens to the
-    worktree it came from."""
+    """The pipeline's code into the state folder, in the checkout's own layout: fork/bin/sync, fork/sync/*.py and the
+    task CLI's package (mods/tasks/bin/<package>/, which rollback and health import beside fork/: gate.TASKS_BIN).
+    The timer runs these, whatever happens to the worktree it came from."""
+    from . import gate
     dest = code_dir(p)
     tmp = dest + ".new"
     shutil.rmtree(tmp, ignore_errors=True)
-    os.makedirs(os.path.join(tmp, "bin"), mode=0o700)
-    os.makedirs(os.path.join(tmp, "sync"), mode=0o700)
-    shutil.copy2(SYNC, os.path.join(tmp, "bin", "sync"))
+    os.makedirs(os.path.join(tmp, "fork", "bin"), mode=0o700)
+    os.makedirs(os.path.join(tmp, "fork", "sync"), mode=0o700)
+    shutil.copy2(SYNC, os.path.join(tmp, "fork", "bin", "sync"))
     for f in os.listdir(HERE):
         if f.endswith(".py"):
-            shutil.copy2(os.path.join(HERE, f), os.path.join(tmp, "sync", f))
+            shutil.copy2(os.path.join(HERE, f), os.path.join(tmp, "fork", "sync", f))
+    rel = os.path.relpath(gate.TASKS_BIN, TREE)                  # mods/tasks/bin
+    pkg = names.package(gate.TASKS_BIN)
+    shutil.copytree(os.path.join(gate.TASKS_BIN, pkg), os.path.join(tmp, rel, pkg),
+                    ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
     shutil.rmtree(dest, ignore_errors=True)
     os.replace(tmp, dest)
-    return os.path.join(dest, "bin", "sync")
+    return os.path.join(dest, "fork", "bin", "sync")
 
 
 def argv_for(p, repo):
@@ -119,8 +130,10 @@ def systemd_quote(word):
 
 
 def unit_text(argv, env):
+    """KillMode=process: the update a rollback asks for runs in its own process session (self_update.spawn) and
+    outlives the look that asked; systemd's default would kill it with the oneshot service's cgroup."""
     service = ("[Unit]\nDescription=Shepherdr fork: finish a stalled install (fork/sync/watchdog.py)\n\n"
-               "[Service]\nType=oneshot\n" +
+               "[Service]\nType=oneshot\nKillMode=process\n" +
                "".join(f"Environment={systemd_quote(f'{k}={v}')}\n" for k, v in sorted(env.items())) +
                "ExecStart=" + " ".join(systemd_quote(a) for a in argv) + "\n")
     timer = ("[Unit]\nDescription=Shepherdr fork: the install's watchdog\n\n"
@@ -143,6 +156,7 @@ def plist_text(argv, env):
             "".join(f"<key>{escape(k)}</key>{s(v)}" for k, v in sorted(env.items())) + "</dict>\n"
             f"<key>StartInterval</key><integer>{EVERY_S}</integer>\n"
             "<key>RunAtLoad</key><false/>\n"
+            "<key>AbandonProcessGroup</key><true/>\n"       # the update asked for outlives the look (unit_text)
             "</dict></plist>\n")
 
 
@@ -197,33 +211,20 @@ def disarm(p):
     return "removed"
 
 
-@contextlib.contextmanager
-def only_one(p):
-    """The watchdog's own flock, never waited for: yields False when another watchdog holds it."""
-    import fcntl
-    os.makedirs(p.dir, mode=0o700, exist_ok=True)
-    fd = os.open(os.path.join(p.dir, "watchdog.lock"), os.O_RDWR | os.O_CREAT, 0o600)
-    try:
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            yield False
-            return
-        yield True
-    finally:
-        os.close(fd)
-
-
 def tell(p, run, did, outcome, why=None, live=True):
     """The person hears what the watchdog did: an alert from a terminal of its own on herdr-core, which stays in the
     bell as any alert not from a task's agent does (a watchdog run has no terminal, and borrowing the run's would
-    speak as its agent), and a record kept in the state (`watchdog`, with whether the alert went)."""
+    speak as its agent), and a record kept in the state (`watchdog`). The alert is a label on that terminal, so the
+    terminal is kept after its command ends (no --rm): with the service down when it fires, the alert is still there
+    when the service comes back. The previous alert's terminal goes first (its name is reused). `told` says the
+    alert's terminal started, not that the person read it."""
     rec = {"at": state.stamp(), "run": run, "did": did, "outcome": outcome, **({"why": why} if why else {})}
     title = f"The Shepherdr install stalled: the watchdog {did}"
     body = f"Outcome: {outcome}." + (f" {why}" if why else "") + " fork/bin/sync preflight says where it stands."
     told = False
     if live or os.environ.get(SCRATCH_TIMER) == "1":       # a scratch root's alert goes to its test's fake hc only
-        code, _ = tool("hc", "run", "--bg", "--no-parent", "--no-notify", "--rm", "--name", NAME, "--",
+        tool("hc", "kill", NAME)                           # the watchdog's own previous alert, if one is kept
+        code, _ = tool("hc", "run", "--bg", "--no-parent", "--no-notify", "--name", NAME, "--",
                        names.task(), "alert", title[:240], "--body", body[:4000])
         told = code == 0
     rec["told"] = told
@@ -233,30 +234,36 @@ def tell(p, run, did, outcome, why=None, live=True):
 
 
 def finish_it(p, run, folder, repo, live, now, sleep):
-    """The install step's own steps from where the phase stands, until it is final or waits. -> (did, outcome, why)."""
+    """The install step's own steps from where the phase stands, until it is final or waits. -> (did, outcome, why):
+    did in words, a step that was refused said as tried ("tried to roll back"), never as done."""
     did, failed_health = [], False
+
+    def words():
+        return [d[0] for d in did]
     for _ in range(6):
         with state.locked(p) as st:
             phase, ins, rb = st.get("phase"), dict(st.get("install") or {}), dict(st.get("rollback") or {})
         try:
             if phase == "installed" and failed_health:
-                did.append("rolled back")
-                install.rollback(p, run, folder, live=live, now=now, sleep=sleep)
+                did.append(["rolled back", "tried to roll back"])
+                install.rollback(p, run, folder, live=live, now=now, sleep=sleep, unattended=True)
             elif phase == "installing" and ins.get("ask"):
-                did.append("read the update's outcome")
+                did.append(["read the update's outcome", "tried to read the update's outcome"])
                 install.install(p, run, folder, repo, ins["sha"], live=live, now=now, sleep=sleep)
             elif phase == "installing":
                 # never asked for: the watchdog asks no update of the candidate, only rollback's of the baseline
-                did.append("rolled back an install whose update was never asked for")
-                install.rollback(p, run, folder, live=live, now=now, sleep=sleep)
+                did.append(["rolled back an install whose update was never asked for",
+                            "tried to roll back an install whose update was never asked for"])
+                install.rollback(p, run, folder, live=live, now=now, sleep=sleep, unattended=True)
             elif phase == "installed":
-                did.append("ran health")
+                did.append(["ran health", "tried to run health"])
                 install.health(p, run, folder, repo, ins["sha"], live=live, sleep=sleep)
             elif phase == "rolling-back":
-                did.append("finished the rollback" if not rb.get("recover") else "finished the recover")
-                install.rollback(p, run, folder, live=live, now=now, sleep=sleep)
+                did.append(["finished the rollback", "tried to finish the rollback"] if not rb.get("recover") else
+                           ["finished the recover", "tried to finish the recover"])
+                install.rollback(p, run, folder, live=live, now=now, sleep=sleep, unattended=True)
             else:
-                return did, phase, None
+                return words(), phase, None
         except Refused as e:
             out = e.fields.get("outcome")
             if out == "failed" and e.fields.get("next") == "health":
@@ -265,17 +272,19 @@ def finish_it(p, run, folder, repo, live, now, sleep):
                 failed_health = True        # health failed: the install step's own rollback is next
                 continue
             if out == "wait" and e.fields.get("next") == "health":
-                return did, "waiting", e.why  # health passed, only the tag is pending: the next tick retries it
-            return did, out or "stopped", e.why
+                return words(), "waiting", e.why  # health passed, only the tag is pending: the next tick retries it
+            if out != "wait" and did:
+                did[-1][0] = did[-1][1]     # refused: it was tried, not done
+            return words(), out or "stopped", e.why
     with state.locked(p) as st:
-        return did, st.get("phase"), None
+        return words(), st.get("phase"), None
 
 
 def watchdog(p, repo, live=True, now=time.time, sleep=time.sleep, owner=state.task_state):
     """`watchdog`: one look, from the timer. Returns its JSON fields; refused only when another watchdog runs."""
-    with only_one(p) as mine:
+    with state.steps(p) as mine:
         if not mine:
-            raise Refused("another watchdog is running", outcome="nothing")
+            raise Refused("another install step holds the install (the run, or another look)", outcome="nothing")
         with state.locked(p) as st:
             phase, at, lease = st.get("phase"), st.get("phase_at"), dict(st.get("lease") or {})
         if phase not in OPEN:

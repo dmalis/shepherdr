@@ -359,14 +359,21 @@ and only the schedule's next run would finish it: with Shepherdr's service or sc
 install step (and `recover`, as it enters `rolling-back`) sets a user timer before anything moves: systemd `--user`
 (`~/.config/systemd/user/fork-sync-watchdog.{service,timer}`) on Linux, a launchd agent
 (`~/Library/LaunchAgents/local.fork-sync-watchdog.plist`) on macOS, every 5 minutes. It runs `fork/bin/sync
-watchdog` from a copy of the pipeline's code in the state folder (`watchdog/`), so it outlives the run's worktree,
-with the arming run's `PATH` and herdr-core session and nothing else. Its names hold neither `shepherdr` nor
-`herdr`: those units are the live install's.
+watchdog` from a copy of the pipeline's code in the state folder (`watchdog/`, in the checkout's layout:
+`fork/bin/sync`, `fork/sync/` and the task CLI's package under `mods/tasks/bin/`, which rollback imports), so it
+outlives the run's worktree, with the arming run's `PATH` and herdr-core session and nothing else. The unit keeps the
+update a rollback asks for alive after the look ends (`KillMode=process`; launchd's `AbandonProcessGroup`). Its
+names hold neither `shepherdr` nor `herdr`: those units are the live install's.
+
+**One step at a time.** `install`, `health`, `rollback` and `recover` hold the install steps' `flock`
+(`steps.lock`) from start to end, and so does each look. Neither waits for it: a run's step that finds the watchdog
+acting is refused with `wait` and nothing done (call it again; it then reads where the watchdog left the phase), and a
+look that finds a step under way does nothing. A process that dies lets go of it. Every state change still takes the
+state's own `flock`.
 
 Each look (`fork/sync/watchdog.py`):
 
-1. Its own `flock` (`watchdog.lock`), never waited for: a second look stops at once. Every state change still takes
-   the state's `flock`.
+1. The steps' `flock`, never waited for: a run's step or a second look under way, it stops at once.
 2. No install open (any other phase): it removes the timer and does nothing else.
 3. The phase stood less than 20 minutes: the run may still be finishing it. Nothing.
 4. The lease's run isn't open (`shepherdr-task show`): the schedule's next run takes the lease and resumes. Nothing.
@@ -376,12 +383,24 @@ Each look (`fork/sync/watchdog.py`):
    update's outcome (still running: nothing, the next look reads it); `installing` with no ask never asks for the
    candidate, it rolls back; `installed` runs health, and on a failed health the rollback; `rolling-back` finishes
    the rollback (or the recover). It never starts an install.
-7. When it acted, it tells the person: an alert from a terminal of its own (`hc run --bg --no-parent --rm`, so it
-   stays in the bell, never speaking as the run's agent) and the record in the state (`watchdog`). Once no install
-   is open, it removes the timer.
+   Its rollback never has an agent's settings written: before the baseline's update is asked for, the baseline's
+   own installer runs on copies of the agents' hook files (install's hooks check, aimed at the baseline). One it
+   would write, or a rule that can't be run, holds the rollback for the person (`held`, kind `hooks`), nothing moved.
+7. When it acted, it tells the person: an alert from a terminal of its own (`hc run --bg --no-parent`, so it stays in
+   the bell, never speaking as the run's agent) and the record in the state (`watchdog`; a step that was refused is
+   said as tried). The alert is a label on that terminal, so the terminal is kept after its command ends: with the
+   service down, the alert is still there when it comes back. The previous alert's terminal goes first (`hc kill
+   fork-sync-watchdog`, its own name). `told` says the alert's terminal started, not that the person read it. Once no
+   install is open, it removes the timer.
 
-A timer that can't be set is recorded (`timer`) and never stops the install. A scratch root sets none unless its
-test says so (`FORK_SYNC_SCRATCH_TIMER=1`, with fake `systemctl` and `launchctl` first on `PATH`).
+So a stall is finished from 20 minutes after the phase last moved, at the first look after that (looks are 5
+minutes apart): 20 to 25 minutes, once the look's own checks pass.
+
+A timer that can't be set (no user manager to reach) is recorded (`timer` in the state) and never stops the install:
+a machine where it can't be set would otherwise never install again. The install's JSON line says it (`timer`:
+`set`, `not here` or `failed: …`), and the run's report tells the person that a stall then waits for the schedule's
+next run, as before the watchdog. A scratch root sets none unless its test says so (`FORK_SYNC_SCRATCH_TIMER=1`,
+with fake `systemctl` and `launchctl` first on `PATH`).
 
 ## Narrow exceptions
 
@@ -517,9 +536,11 @@ wait for them: CI reports after the install ([Installing our own merges](#instal
 
 The sync PR is not the task's own pull request, so the run can't finish through `ready`'s pull request path:
 
-- `ready --summary` and `ready --pr <n>` are refused for a run of a schedule that may update Shepherdr, before
-  anything is pushed or opened (dmalis/shepherdr#738: a second pull request for one sync). The refusal names the
-  sync's own pull request (`sync.pr` in the state) and the command `finish` prints.
+- `ready --summary` and `ready --pr <n>` are refused for a sync run, before anything is pushed or opened
+  (dmalis/shepherdr#738: a second pull request for one sync). A task is a sync run when the pipeline's state names
+  it: its run record (`run`) or its lease, by key and space folder, both kept after finish. A schedule's permission
+  to update Shepherdr isn't that: another schedule may have it. The refusal names the sync's own pull request
+  (`sync.pr`, recorded at the merge gates; before that, its branch `sync.branch`) and the command `finish` prints.
 - `ready --nothing` and `--told` refuse a branch with commits that origin/main, as the worktree last fetched it,
   doesn't hold.
 

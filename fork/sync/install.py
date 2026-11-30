@@ -1153,14 +1153,21 @@ def install(p, run_key, folder, repo, sha, live=True, hostname=None, env=None, n
                          "base_version": base.get("version"), "at": state.stamp(), "before": before, "ask": None,
                          "update": None, "health": None}
         st["rollback"] = None
-    arm_watchdog(p, repo, s.live)
-    return move_and_ask(p, s, run_key, folder, sha, base=before_base(snap), now=now, sleep=sleep)
+    timer = arm_watchdog(p, repo, s.live)
+    try:
+        got = move_and_ask(p, s, run_key, folder, sha, base=before_base(snap), now=now, sleep=sleep)
+    except Refused as e:
+        e.fields.setdefault("timer", timer)
+        raise
+    return dict(got, timer=timer) if isinstance(got, dict) else got
 
 
 def arm_watchdog(p, repo, live):
     """dmalis/shepherdr#738: the phase is open, so the watchdog's timer is set before anything moves; if this run
     dies or stalls, the timer finishes the install with these same steps (fork/sync/watchdog.py). A timer that can't
-    be set is recorded and never stops the install."""
+    be set never stops the install (a machine whose user manager can't be reached would never install again): it is
+    recorded, and the install's JSON line says it (`timer`), so the run's report tells the person that a stall now
+    waits for the schedule's next run, as before the watchdog."""
     from . import watchdog                # it imports this module
     got = watchdog.arm(p, repo, live)
     with state.locked(p) as st:
@@ -1448,9 +1455,14 @@ def push_tag(repo, sha, version):
 
 # --- rollback ---
 
-def rollback(p, run_key, folder, live=True, hostname=None, env=None, now=time.time, sleep=time.sleep):
+def rollback(p, run_key, folder, live=True, hostname=None, env=None, now=time.time, sleep=time.sleep,
+             unattended=False):
     """`rollback`: back to the baseline, verified by health on it. Called again (phase rolling-back) it resumes: the
-    checkout, the ask or the outcome, whichever comes next."""
+    checkout, the ask or the outcome, whichever comes next.
+
+    unattended (the watchdog, dmalis/shepherdr#738): before the baseline's update is asked for, the baseline's own
+    installer is run on copies of the agents' hook files, as install's check runs the candidate's; one it would write
+    holds the rollback for the person, nothing moved. The watchdog never has an agent's settings written."""
     s = site(p, live, hostname)
     with state.locked(p) as st:
         state.owns_lease(st, run_key, folder)
@@ -1462,6 +1474,16 @@ def rollback(p, run_key, folder, live=True, hostname=None, env=None, now=time.ti
     if phase not in ("installing", "installed", "rolling-back") or not ins.get("sha") or ins.get("sha") != cand:
         raise Refused(f"nothing to roll back (phase {phase or 'none'})", outcome="stop")
     base_sha = ins.get("baseline") or base.get("sha")
+    if unattended and not rb.get("ask"):
+        try:
+            changed = hooks_would_change(s, s.folder, base_sha)
+        except Refused as e:
+            changed, why = None, e.why
+        if changed or changed is None:
+            words = " and ".join(HOOK_NAMES[f] for f in changed) if changed else None
+            raise Refused((f"the baseline's update would write {words}" if words else
+                           f"whether the baseline's update writes an agent's hook file can't be told ({why})") +
+                          ": the person runs the rollback; nothing moved", outcome="held", kind="hooks", gate="hooks")
     if phase != "rolling-back":
         if ins.get("passed"):
             raise Refused("health passed on the candidate (its tag is pending): run health, not rollback",

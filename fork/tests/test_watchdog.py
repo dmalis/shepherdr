@@ -78,10 +78,11 @@ class Watchdog(World):
         self.assertIn(["systemctl", "--user", "enable", "--now", "fork-sync-watchdog.timer"], self.calls("systemctl"))
         with open(self.unit()) as f:
             text = f.read()
-        copy = os.path.join(self.p.dir, "watchdog", "bin", "sync")
-        self.assertTrue(os.path.isfile(copy) and os.path.isfile(os.path.join(self.p.dir, "watchdog", "sync",
+        copy = os.path.join(self.p.dir, "watchdog", "fork", "bin", "sync")
+        self.assertTrue(os.path.isfile(copy) and os.path.isfile(os.path.join(self.p.dir, "watchdog", "fork", "sync",
                                                                               "install.py")))
         self.assertIn(f'"{copy}" "watchdog" "--repo" "{self.wt}" "--root" "{self.root}"', text)
+        self.assertIn("\nKillMode=process\n", text, "the update a rollback asks for outlives the look")
         self.assertNotIn("SHEPHERDR_BROWSER_TASK", text, "the timer carries no task key: it sets the run's own")
         self.assertNotIn("shepherdr", os.path.basename(self.unit()).lower(), "named apart from the live units")
 
@@ -100,6 +101,8 @@ class Watchdog(World):
             self.assertTrue(os.path.isfile(plist))
             boot = [c for c in self.calls("launchctl") if c[1] == "bootstrap"]
             self.assertEqual(boot, [["launchctl", "bootstrap", f"gui/{os.getuid()}", plist]])
+            with open(plist) as f:
+                self.assertIn("<key>AbandonProcessGroup</key><true/>", f.read(), "the update outlives the look")
             with state.locked(self.p) as st:
                 state.set_phase(st, "healthy")
             self.assertEqual(self.look()["timer"], "removed")
@@ -166,9 +169,12 @@ class Watchdog(World):
         rec = self.st()["watchdog"]
         self.assertEqual((rec["run"], rec["outcome"], rec["told"]), (self.RUN, "healthy", True))
         [alert] = self.alerts()
+        # kept after its command ends (no --rm): the alert is a label on that terminal, there when the service is back
         self.assertEqual(alert[1:alert.index("--") + 1],
-                         ["run", "--bg", "--no-parent", "--no-notify", "--rm", "--name", "fork-sync-watchdog", "--"])
+                         ["run", "--bg", "--no-parent", "--no-notify", "--name", "fork-sync-watchdog", "--"])
         self.assertIn("watchdog", alert[alert.index("alert") + 1])
+        hc = self.calls("hc")
+        self.assertEqual(hc[hc.index(alert) - 1], ["hc", "kill", "fork-sync-watchdog"], "the previous alert first")
 
     def test_a_running_update_is_waited_for_quietly(self):
         self.set(plan=["running"])
@@ -209,19 +215,86 @@ class Watchdog(World):
         heads = [a["head"] for a in self.load_cfg().get("asked_with", [])]
         self.assertNotIn(self.C, heads, "the candidate's update was never asked for")
 
+    def test_its_rollback_never_has_an_agents_hook_file_written(self):
+        """#738 review: the baseline's installer would write a hook file: the watchdog holds the rollback for the
+        person, nothing moved, and says so; the run's own rollback is as before."""
+        self.set(plan=["ok", "ok"])
+        self.install()
+        self.put_share("service/main.ts", "// spoiled\n")       # health fails at files
+        with mock.patch.object(install, "hooks_would_change", return_value=[".claude/settings.json"]) as sim:
+            out = self.look()
+        self.assertEqual(sim.call_args.args[1:], (self.folder, self.B), "the baseline's own rule, in the folder")
+        self.assertEqual((out["acted"], out["outcome"], out["did"]), (True, "held", "ran health, then tried to roll back"))
+        self.assertEqual((self.st()["phase"], self.head(), len(self.asks())), ("installed", self.C, 1),
+                         "nothing moved, no second ask")
+        self.assertIn("Claude Code's settings", self.st()["watchdog"]["why"])
+        self.assertEqual(len(self.alerts()), 1)
+
+    def test_its_rollback_holds_when_the_baseline_rule_cant_be_run(self):
+        self.set(plan=["ok"])
+        with mock.patch.object(install, "move_and_ask", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.install()
+        with mock.patch.object(install, "hooks_would_change", side_effect=Refused("bin/shepherdr can't be read")):
+            out = self.look()
+        self.assertEqual((out["outcome"], self.st()["phase"], self.asks()), ("held", "installing", []))
+
+    def test_a_timer_that_cant_be_set_is_said_in_the_installs_line(self):
+        path = os.path.join(self.bin, "systemctl")
+        with open(path, "w") as f:
+            f.write("#!/bin/sh\necho 'Failed to connect to bus' >&2\nexit 1\n")
+        self.set(plan=["ok"])
+        out = self.install()
+        self.assertEqual(out["timer"], "failed: Failed to connect to bus")
+        self.assertEqual(self.st()["phase"], "installed", "never a reason to stop the install")
+
+    def test_the_copy_carries_what_rollback_imports(self):
+        """#738 review: the timer runs the copy; rollback and health import the task CLI's package beside fork/
+        (gate.TASKS_BIN), so the copy has it in the same layout."""
+        self.set(plan=["ok"])
+        self.install()
+        script = os.path.join(self.tmp, "imports.py")
+        with open(script, "w") as f:
+            f.write("import importlib, sys\nsys.path.insert(0, sys.argv[1])\nfrom sync import gate, names\n"
+                    "sys.path.insert(0, gate.TASKS_BIN)\n"             # as install.py does before these imports
+                    "for m in ('layout', 'rename'):\n"
+                    "    print(importlib.import_module(names.package(gate.TASKS_BIN) + '.' + m).__file__)\n")
+        fork = os.path.join(self.p.dir, "watchdog", "fork")
+        r = subprocess.run([sys.executable, "-I", script, fork], capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        for f in r.stdout.split():
+            self.assertTrue(f.startswith(os.path.join(self.p.dir, "watchdog", "mods", "tasks", "bin") + os.sep), f)
+
     # --- one at a time ---
-    def test_the_flock_stops_a_second_watchdog(self):
-        self.died_after_its_ask()
+    def hold_steps(self):
         os.makedirs(self.p.dir, exist_ok=True)
-        fd = os.open(os.path.join(self.p.dir, "watchdog.lock"), os.O_RDWR | os.O_CREAT, 0o600)
+        fd = os.open(os.path.join(self.p.dir, "steps.lock"), os.O_RDWR | os.O_CREAT, 0o600)
         self.addCleanup(os.close, fd)
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return fd
+
+    def test_a_step_under_way_stops_the_watchdog(self):
+        """The install steps' flock: a run's step (or a second look) holds it, and the look does nothing."""
+        self.died_after_its_ask()
+        fd = self.hold_steps()
         with self.assertRaises(Refused) as e:
             self.look()
         self.assertEqual(e.exception.fields["outcome"], "nothing")
         self.assertEqual(self.st()["phase"], "installing")
         fcntl.flock(fd, fcntl.LOCK_UN)
         self.assertTrue(self.look()["acted"])
+
+    def test_the_runs_steps_wait_while_the_watchdog_acts(self):
+        """#738 review: the run's own install, health, rollback and recover take the same flock, so a run that
+        comes back never undoes what the watchdog is doing: refused with wait, nothing done."""
+        self.set(plan=["ok"])
+        self.install()
+        self.hold_steps()
+        for step in (["install", self.C], ["health", self.C], ["rollback"], ["recover"]):
+            code, out = self.sync(*step)
+            self.assertEqual((code, out["outcome"]), (1, "wait"), step)
+            self.assertIn("call this step again", out["why"])
+        self.assertEqual((self.st()["phase"], self.head(), len(self.asks())), ("installed", self.C, 1))
 
     def test_the_timers_command(self):
         """What the timer runs: fork/bin/sync watchdog, one JSON line; no install open, it removes the timer."""

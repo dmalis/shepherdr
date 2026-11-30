@@ -146,6 +146,9 @@ it found: report that, never a guess at why, and never repair `main` by force.
    It also sets the install's watchdog timer (`timer` in the state): if this run dies or stalls with the install
    open, the timer finishes it 20 minutes on with these same steps and alerts the person (`watchdog` in the state
    says what it did). Never set, start or remove that timer yourself; it removes itself once no install is open.
+   The install's line says whether it was set (`timer`); `failed: …` goes in the run's report: a stall then waits
+   for the schedule's next run. A step refused with `wait` because "another install step holds the install" is the
+   watchdog finishing it: call the step again a few minutes on, and go on from the phase it left.
 2. `fork/bin/sync health <candidate>`. Pass: **installed**: the candidate is the new baseline, its `ours-*` tag is
    pushed, and the held records its release carries are over (`held_over`).
 3. `rollback` (health said so): back to the baseline, verified by health on it. `rolled-back`: the failed commit is

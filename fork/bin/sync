@@ -41,6 +41,7 @@ The git steps work in the current folder, the run's worktree (--repo names anoth
 --root <dir> (the home unless named: the rehearsal and tests use a scratch one). A new step is one more entry in
 COMMANDS."""
 import argparse
+import contextlib
 import json
 import os
 import subprocess
@@ -341,12 +342,25 @@ def baseline_args(c):
                                                   "baseline (on the fork's main, the installed build, whole, clean, its shepherdr-task answers)")
 
 
+@contextlib.contextmanager
+def one_step(p):
+    """The install steps' flock (state.steps): a run's step never runs while the watchdog finishes the install, nor
+    the watchdog while a run's step is under way. Refused with `wait`, nothing done: call the step again."""
+    with state.steps(p) as mine:
+        if not mine:
+            raise Refused("another install step holds the install (the watchdog finishing it, or another call): call "
+                          "this step again in a few minutes; preflight says where it stands", outcome="wait")
+        yield
+
+
 def install_step(a, p):
-    return install.install(p, a.run, a.folder, os.path.abspath(a.repo), a.sha, live=live(a))
+    with one_step(p):
+        return install.install(p, a.run, a.folder, os.path.abspath(a.repo), a.sha, live=live(a))
 
 
 def health(a, p):
-    return install.health(p, a.run, a.folder, os.path.abspath(a.repo), a.sha, live=live(a))
+    with one_step(p):
+        return install.health(p, a.run, a.folder, os.path.abspath(a.repo), a.sha, live=live(a))
 
 
 def sha_args(c):
@@ -355,11 +369,13 @@ def sha_args(c):
 
 
 def rollback(a, p):
-    return install.rollback(p, a.run, a.folder, live=live(a))
+    with one_step(p):
+        return install.rollback(p, a.run, a.folder, live=live(a))
 
 
 def recover(a, p):
-    return install.recover(p, a.run, a.folder, live=live(a))
+    with one_step(p):
+        return install.recover(p, a.run, a.folder, live=live(a))
 
 
 def finish(a, p):
