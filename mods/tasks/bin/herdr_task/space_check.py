@@ -14,8 +14,9 @@ another space). Its answer is one of:
   reached; its service isn't running or doesn't serve now; the link answered for another core part way through; the
   list isn't there, names this space for a machine the serving one can't name, or this machine's spaces were never
   carried into it; or an archived id with the same id names another machine (an older host's words after Serve from
-  moved the data: archived ids are never translated); or, for a schedule stopped before Shepherdr last moved host, a move
-  that doesn't say it brought the list along (the host record's `copied`, written by Serve from).
+  moved the data: archived ids are never translated); or a live space the list may have lost the archive or removal of:
+  the host record's `unproven` (Serve from: a move while the host before was offline, carried on by every move after)
+  is later than the schedule's stop and than the space's own making.
 
 Nothing here writes. Reads go through herdr-core's API in Shepherdr's session (carry_over.rpc, guarded like every hc
 call), each step a call of its own, so the before and after reads of the link and of the serving machine's own node
@@ -97,8 +98,8 @@ def named_here(machine, me):
 def check(space, now_ms, stopped_at=None, alias=None):
     """{"state": "live"|"archived"|"removed"|"unknown", "why": words, "name": the space's name or None, "host": the
     serving machine as named here (None: this one)} for `space` (a bare id) of this machine. stopped_at: when the
-    schedule stopped with it (0: before that was recorded), for Resume: the list must have come along with every host
-    move since. alias: the machine name the space was given with ("vm/sp1"): it must still name this machine in the same
+    schedule stopped with it (0: before that was recorded; a move passes 0: the new space's whole past counts), for
+    Resume: a live answer must not predate what the list may lack. alias: the machine name the space was given with ("vm/sp1"): it must still name this machine in the same
     read of the serving machine's words."""
     try:
         return _check(str(space), now_ms, stopped_at, alias)
@@ -118,12 +119,6 @@ def _check(space, now_ms, stopped_at=None, alias=None):
     if failed(here_rec):
         raise Unknown(f"this machine's record of which machine serves Shepherdr couldn't be read ({_why(here_rec)})")
     host = rec["id"] if rec else me
-    if rec and stopped_at is not None:
-        moved = rec["moved"] if isinstance(rec.get("moved"), (int, float)) else rec["at"]
-        if stopped_at < moved and rec.get("copied") is not True:
-            raise Unknown("Shepherdr moved to the machine that serves it after this schedule stopped, and that move doesn't "
-                          "say it brought the list of spaces along (the machine before may have been offline), so that list "
-                          "may not hold this space's archive or removal", hint="move it to a live space")
     on = None
     if host != me:
         on = next((n for n, m in links.items() if m.get("id") == host), None)
@@ -163,7 +158,31 @@ def _check(space, now_ms, stopped_at=None, alias=None):
         bound = words.get(alias)
         if not (bound == me or (bound is None and alias == my_name)):
             raise Unknown(f"the serving machine doesn't name this machine {alias} now")
-    return _decide(space, doc.get("value"), n2, me, host, on)
+    out = _decide(space, doc.get("value"), n2, me, host, on)
+    src = theirs or rec
+    if out["state"] == "live" and src and stopped_at is not None:
+        lost = src.get("unproven") if "unproven" in src else src["at"]  # a record from before: its own time
+        made = out.get("made")
+        if isinstance(lost, (int, float)) and stopped_at < lost and not (isinstance(made, (int, float)) and made >= lost):
+            raise Unknown("Shepherdr moved to the machine that serves it while the machine before may have been offline, "
+                          "and its list of spaces may not hold what changed there, this space's archive or removal "
+                          "included", hint="newer")
+    out["seen"] = {"on": on, "recs": [_seen(rec)] + ([_seen(theirs)] if on else [])}
+    return out
+
+
+def _seen(r):
+    return [r["id"], r["at"]] if r else None
+
+
+def still(seen):
+    """Inside the list's lock, before a save: the record of which machine serves Shepherdr is still the one checked (a
+    Serve from meanwhile may have brought a list without that space), here and on the serving machine. Else Fail."""
+    reqs = [("doc.get", {"name": HOST_DOC})] + ([("doc.get", {"name": HOST_DOC, "on": seen["on"]})] if seen["on"] else [])
+    got = rpc(reqs)
+    if any(failed(x) for x in got) or [_seen(_record(x)) for x in got] != seen["recs"]:
+        raise Fail("Shepherdr's serving machine changed, or couldn't be read again, while the space was checked, so nothing "
+                   "was changed: try again")
 
 
 def _decide(space, value, node, me, host, on):
@@ -196,7 +215,7 @@ def _decide(space, value, node, me, host, on):
     archived = bar.get("archived") if isinstance(bar, dict) else None
     archived = [str(x) for x in archived] if isinstance(archived, list) else []
     name = (member or {}).get("name") or None
-    out = {"name": name, "host": on}
+    out = {"name": name, "host": on, "made": (member or {}).get("at")}
     # archived: in the list and named archived (Archive keeps a space in the list; Remove takes it out and may leave its
     # archived id behind, so an id there alone says nothing)
     if member:

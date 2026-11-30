@@ -161,13 +161,13 @@ if ((record?.id ?? me.id) !== toId && (was === null || connected.includes(was)))
 }
 
 // ---- 4. the record everywhere -------------------------------------------------------------------------------------
-// dmalis/shepherdr#563: where the shared data came from. moved: when it last moved host; copied: whether step 3 brought
-// it along (false: the old host was offline, so the new one's list may lack what changed there). Serving from the same
-// machine again keeps both. Resume trusts the list for a schedule stopped before `moved` only when copied is true.
+// dmalis/shepherdr#563: unproven: the time before which the shared list may lack a space's archive or removal (a move
+// while the host before was offline kept the new host's own, older list). Every later move carries it on, since copying
+// that list again doesn't bring back what it lacks; a record from before this has none, so its own time stands.
 const now = Date.now(), same = (record?.id ?? me.id) === toId;
 const ran = !same && (was === null || connected.includes(was));
-const came = same ? { ...(typeof record?.copied === "boolean" ? { copied: record.copied } : {}), ...(Number.isFinite(record?.moved) ? { moved: record.moved } : {}) } : { copied: ran, moved: now };
-const next = { id: toId, at: now, by: me.id, ...came };
+const before = record ? ("unproven" in record ? (Number.isFinite(record.unproven) ? record.unproven : null) : record.at) : null;
+const next = { id: toId, at: now, by: me.id, unproven: same || ran ? before : now };
 await setDoc(HOST_DOC, next, null);
 for (const m of connected) await setDoc(HOST_DOC, next, m).catch(() => {});
 

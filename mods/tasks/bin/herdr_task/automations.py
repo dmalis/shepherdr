@@ -1,5 +1,6 @@
 """Automations (a saved task added again by a time or an event), and the scheduler's loop."""
 
+import contextlib
 import datetime
 import fcntl
 import fnmatch
@@ -520,10 +521,17 @@ def space_pause(args, stop):
     space, out = bare(args.space), []
     # dmalis/shepherdr#563: the close (or reopen) is recorded before any list is touched (space_close)
     from . import space_close
-    if stop and getattr(args, "saved", False):
-        space_close.saved(space, now())
+    close = getattr(args, "close", None)
+    if getattr(args, "saved", False):
+        if not (stop and close):
+            raise Fail("Which close is saved? auto pause --space <space id> --all --close <its id> --saved.")
+        space_close.saved(space, now(), close)
         return say(args, [], f"The close of space {space} is saved.")
-    (space_close.closing if stop else space_close.reopened)(space, now())
+    if stop:
+        space_close.closing(space, now(), close) if close else space_close.stopped(space, now())
+    else:
+        busy = getattr(args, "busy", None)
+        space_close.reopened(space, now(), None if busy is None else [x for x in busy.split(",") if x])
     for p in store_files():
         d = read_list(p)
         if not d or not os.path.isdir(d.get("folder") or "") or not any(bare(a.get("space") or "") == space for a in d.get("automations") or []):
@@ -579,7 +587,7 @@ def cmd_auto(args):
         # Another machine's automation asks (fetch_feed): this folder's tasks now. Reads only.
         print(json.dumps(feed(args.folder)))
         return
-    with open_store(args) as s:
+    with (move.hold() if move else contextlib.nullcontext()), open_store(args) as s:  # dmalis/shepherdr#563
         autos = s.data.setdefault("automations", [])
         msg, heads = "", ""
         if sub == "add":

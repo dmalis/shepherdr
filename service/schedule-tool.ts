@@ -6,6 +6,16 @@ import { spawn } from "./spawn.ts";
 
 type At = { id: string | number; folder: string; machine?: string | null };
 
+// dmalis/shepherdr#563: Archive and Remove each tell herdr-task their own close (`<run>:<n>`), stopped before the space's
+// new state is saved and saved after (space_close.py). Unarchive passes the closes still under way (`--busy`), so one
+// that stopped part way (the service restarted, or its save didn't reach the machine) no longer holds a Resume back.
+const closeRun = crypto.randomUUID().replace(/-/g, "").slice(0, 12);
+const busy = new Set<string>();
+let closes = 0;
+export function openClose(): string { const id = `${closeRun}:${++closes}`; busy.add(id); return id; }
+export function closeDone(id: string) { busy.delete(id); }
+export const busyCloses = () => `--busy=${[...busy].join(",")}`;
+
 /** The CLI's JSON answer, or its refusal as an Error in its own words. */
 export async function scheduleTool(at: At, args: string[]): Promise<any> {
   const bin = process.env.SHEPHERDR_HERDR_TASK || "herdr-task";

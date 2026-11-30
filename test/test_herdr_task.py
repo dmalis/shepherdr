@@ -16695,7 +16695,7 @@ class SpaceCores:
         links) and the shared document (its spaces, the ones archived, the machines whose spaces it carried over)."""
         self.host = host
         for docs in self.cores.values():
-            docs["shepherdr.host"] = {"id": host, "at": 1000, "by": host}
+            docs["shepherdr.host"] = {"id": host, "at": 1000, "by": host, "unproven": None}
         self.cores[host]["shepherdr.node"] = {"id": host, "serving": True, "at": "now", "links": names or {}}
         self.cores[host]["shepherdr"] = {"spaces": [{"id": "sp1", "name": "Shop", "folder": "/x", "machine": None}] if spaces is None else spaces,
                                          "spaces-chat": {"archived": archived or []},
@@ -16761,16 +16761,23 @@ class SpaceResume(unittest.TestCase):
         self.clock = self.T0
 
     def stop_space(self, space, ago=6 * 60_000, saved=True):
-        """Archive or Remove's pause of `space`, `ago` ms back, and (saved) the service's word once it wrote the space's
-        new state (auto pause --space --all --saved)."""
+        """Archive or Remove's pause of `space` with a close of its own (`--close <id>`), `ago` ms back, and (saved) the
+        service's word once it wrote the space's new state (`--saved`). Its close id."""
+        self.closes = getattr(self, "closes", 0) + 1
+        close = f"run1:{self.closes}"
         now, self.clock = self.clock, self.clock - ago
         try:
-            Schedules32.stop_space(self, space)
-            if saved:
-                with self.mock.patch.object(self.au, "store_files", lambda folder=None: self.store_mod.store_files(folder)):
-                    self.auto("pause", space=space, all=True, saved=True)
+            with self.mock.patch.object(self.au, "store_files", lambda folder=None: self.store_mod.store_files(folder)):
+                self.auto("pause", space=space, all=True, close=close)
+                if saved:
+                    self.auto("pause", space=space, all=True, close=close, saved=True)
         finally:
             self.clock = now
+        return close
+
+    def unarchive(self, space, busy=None):
+        with self.mock.patch.object(self.au, "store_files", lambda folder=None: self.store_mod.store_files(folder)):
+            self.auto("resume", space=space, all=True, busy=busy)
 
     def cli(self, *argv, folder=None):
         """herdr-task auto <argv> --folder <it> --json, through cli.main as a person or the web app runs it."""
@@ -16959,16 +16966,30 @@ class SpaceResume(unittest.TestCase):
         is said at once."""
         cores = SpaceCores(self)
         self.seed()
-        with self.mock.patch.object(self.au, "store_files", lambda folder=None: self.store_mod.store_files(folder)):
-            self.auto("pause", space="sp1", all=True)  # Archive again: its state not written yet
+        self.stop_space("sp1", ago=0, saved=False)  # Archive again: its state not written yet
         self.refused("resume", "1", words=r"^\"Sweep\" can't resume yet: the space sp1 is being archived or removed, and that isn't saved yet\. Nothing was changed: try again in a moment\. If it stopped part way, archive that space and unarchive it\.$")
         cores.archived = ["sp1"]  # it landed; the service's word hasn't come yet
         self.refused("resume", "1", words="^\"Sweep\" can't resume: the space \"Shop\" is archived")
-        cores.archived = []
-        with self.mock.patch.object(self.au, "store_files", lambda folder=None: self.store_mod.store_files(folder)):
-            self.auto("resume", space="sp1", all=True)  # Unarchive: every close of it is over
-        a = self.saved()[0]
-        self.assertNotIn("space_paused", a)
+
+    def test_unarchive_leaves_a_close_still_under_way_and_clears_one_that_stopped_part_way(self):
+        """Unarchive while another Archive of the same space is under way (the service says which: --busy) doesn't
+        clear that close: its schedules stay held until it is saved. One no run of the service finishes any more (not
+        in --busy) is over. By hand (no --busy), every close stays."""
+        import herdr_task.space_close as sc
+        SpaceCores(self)
+        self.seed()
+        second = self.stop_space("sp1", ago=0, saved=False)  # registered, its pause done, its write not yet
+        self.unarchive("sp1", busy=second)
+        self.assertEqual(sc.of("sp1")["ids"], [second])
+        self.stop_space("sp1", ago=0, saved=False)  # (the second Archive's own pause, after Unarchive)
+        self.refused("resume", "1", words="can't resume yet: the space sp1 is being archived or removed")
+        self.unarchive("sp1")  # by hand: both stay
+        self.assertEqual(sc.of("sp1")["open"], 2)
+        self.unarchive("sp1", busy="")  # neither is under way: both stopped part way
+        self.assertEqual(sc.of("sp1")["open"], 0)
+        self.stop_space("sp1")
+        self.assertEqual(self.cli("resume", "1")[0], 0)
+        self.assertNotIn("space_paused", self.saved()[0])
 
     def test_a_close_of_the_space_while_it_is_checked_refuses_the_save(self):
         """A close that starts after the space was read and is saved before the resume's save still moves the count."""
@@ -17016,32 +17037,98 @@ class SpaceResume(unittest.TestCase):
         cores.hooks.append(lambda m, p: m == "doc.get" and p.get("name") == "shepherdr" and setattr(self, "clock", self.T0 + 56 * 60_000))
         self.refused("resume", "1", words="^\"Sweep\" was a one-off whose time has passed, so it stays paused")
 
-    def test_after_a_host_move_that_didnt_bring_the_list_an_older_stop_cant_be_checked(self):
-        """Serve from while the old host was offline keeps the new host's own, older list (copied: false): an archive or
-        removal saved on the old host before it may be missing there. Only a move that says it brought the list along
-        (copied: true) is trusted for a stop before it; a record from before this says neither. A stop after the move
-        went through the new host."""
+    def test_after_a_host_move_that_may_have_kept_an_older_list_an_older_stop_cant_be_checked(self):
+        """Serve from while the old host was offline keeps the new host's own, older list: an archive or removal saved on
+        the old host before may be missing there. The host record's `unproven` says since when, and every later move
+        carries it on (a connected move copies that same list); a record from before this change has none, so its own
+        time stands. A stop after it went through the new host; a space added after it has its whole past there."""
         cores = SpaceCores(self)
         self.seed()  # stopped at 7:59
-        moved = self.T0 - 3 * 60_000
-        words = r"^Can't check the space: Shepherdr moved to the machine that serves it after this schedule stopped, and that move doesn't say it brought the list of spaces along.*nothing was changed; move it to a live space \(.*auto edit APP-A1 --space"
-        for rec in ({"copied": False, "moved": moved}, {"at": moved}):  # offline; and a record from before
+        lost = self.T0 - 3 * 60_000
+        words = r"^Can't check the space: Shepherdr moved to the machine that serves it while the machine before may have been offline.*nothing was changed; move it to a space added since then \(.*auto edit APP-A1 --space"
+        for rec in ({"at": lost, "unproven": lost}, {"at": self.T0, "unproven": lost}, {"at": lost}):  # offline; a move after; a record from before
             for docs in cores.cores.values():
-                docs["shepherdr.host"] = {"id": "C-mini", "at": moved, "by": "C-mini", **rec}
+                docs["shepherdr.host"] = {"id": "C-mini", "by": "C-mini", **rec}
             with self.subTest(rec=rec):
                 self.refused("resume", "1", words=words)
-        for docs in cores.cores.values():
-            docs["shepherdr.host"] = {"id": "C-mini", "at": self.T0, "by": "C-mini", "copied": False, "moved": moved}
+        # a move to a space as old as the list's gap is refused too; to one added since, it moves (and resumes)
+        cores.doc["spaces"] += [{"id": "sp8", "name": "Old", "folder": "/o", "machine": None, "at": lost - 1},
+                                {"id": "sp9", "name": "Notes", "folder": "/n", "machine": None, "at": lost + 1}]
+        self.refused("edit", "1", "--space", "sp8", words=words.replace("^", "^", 1))
+        self.assertEqual(self.cli("edit", "1", "--space", "sp9")[0], 0)
+        self.assertEqual(self.saved()[0]["space_pause_at"], 0)  # its new space counts for its whole past
+        self.assertEqual(self.cli("resume", "1")[0], 0)
         self.clock += 10 * 60_000
-        self.stop_space("sp1")  # 8:09, after the move
+        self.stop_space("sp9")  # 8:09, after the gap
         self.assertEqual(self.cli("resume", "1")[0], 0)
 
-    def test_a_host_move_that_brought_the_list_along_is_trusted(self):
+    def test_a_host_record_with_no_gap_is_trusted(self):
         cores = SpaceCores(self)
         self.seed()
         for docs in cores.cores.values():
-            docs["shepherdr.host"] = {"id": "C-mini", "at": self.T0, "by": "C-mini", "copied": True, "moved": self.T0 - 60_000}
+            docs["shepherdr.host"] = {"id": "C-mini", "at": self.T0, "by": "C-mini", "unproven": None}
         self.assertEqual(self.cli("resume", "1")[0], 0)
+
+    def test_a_close_counted_while_a_move_saves_finds_it_moved_and_stops_it(self):
+        """Archive of the new space counted after the move's last look but before its save: it waits for that save (one
+        lock), then finds the schedule in that space and stops it again; Resume then waits for that close."""
+        import threading
+        import herdr_task.space_close as sc
+        cores = SpaceCores(self)
+        cores.doc["spaces"].append({"id": "sp9", "name": "Notes", "folder": "/n", "machine": None})
+        self.seed()
+        reads, done, archive = [], [], []
+        main = threading.current_thread()
+        say = self.au.say
+
+        def quiet(args, view, msg):  # the thread's words stay out of the command's own
+            if threading.current_thread() is main:
+                say(args, view, msg)
+        p = self.mock.patch.object(self.au, "say", quiet)
+        p.start()
+        self.addCleanup(p.stop)
+
+        def run():
+            self.au.space_pause(self.argparse.Namespace(space="sp9", all=True, close="run1:99", saved=False, busy=None, json=True), True)
+            done.append(self.saved()[0]["space"])
+
+        def archive_during_the_save(m, q):
+            if m == "doc.get" and q.get("name") == "shepherdr.host":
+                reads.append(1)
+                if len(reads) == 3:  # still(): inside the edit's store, its lock held
+                    archive.append(threading.Thread(target=run))
+                    archive[0].start()
+                    archive[0].join(0.3)
+                    self.assertEqual(done, [])  # it waits for the move's save
+        cores.hooks.append(archive_during_the_save)
+        with self.mock.patch.object(self.au, "store_files", lambda folder=None: self.store_mod.store_files(folder)):
+            self.assertEqual(self.cli("edit", "1", "--space", "sp9")[0], 0)
+            archive[0].join(10)
+        self.assertEqual(done, ["sp9"])
+        a = self.saved()[0]
+        self.assertEqual((a["space"], a["space_paused"]), ("sp9", True))
+        self.assertEqual(sc.of("sp9")["ids"], ["run1:99"])
+        cores.hooks.clear()
+        self.refused("resume", "1", words="can't resume yet: the space sp9 is being archived or removed")
+
+    def test_a_serving_machine_that_changes_before_the_save_refuses_it(self):
+        """Serve from between the check and the save: the list checked may not be the one Shepherdr serves now."""
+        cores = SpaceCores(self)
+        cores.doc["spaces"].append({"id": "sp9", "name": "Notes", "folder": "/n", "machine": None})
+        self.seed()
+        nodes = []
+
+        def serve_from(m, q):
+            if m == "doc.get" and q.get("name") == "shepherdr.node":
+                nodes.append(1)
+                if len(nodes) == 2:  # the check read the host record already
+                    cores.cores["C-mini"]["shepherdr.host"] = {"id": "C-mini", "at": 2000, "by": "C-mini", "unproven": None}
+        cores.hooks.append(serve_from)
+        words = r"^Shepherdr's serving machine changed, or couldn't be read again, while the space was checked"
+        self.refused("edit", "1", "--space", "sp9", words=words)
+        nodes.clear()
+        cores.cores["C-mini"]["shepherdr.host"]["at"] = 1000
+        self.refused("resume", "1", words=words)
 
     def test_resume_with_a_space_gives_the_edit_command(self):
         SpaceCores(self)
@@ -17069,7 +17156,7 @@ class SpaceResume(unittest.TestCase):
         gate = __import__("pathlib").Path(ROOT, "mods", "tasks", "bin", "herdr_task", "schedule_gate.py").read_text()
         self.assertEqual(set(re.findall(r'a\.pop\("(\w+)"\)\["whys"\]', gate)), set(sr.HELD))
         serve_from = __import__("pathlib").Path(ROOT, "service", "serve-from.ts").read_text()
-        self.assertIn("const next = { id: toId, at: now, by: me.id, ...came };", serve_from)
+        self.assertIn("const next = { id: toId, at: now, by: me.id, unproven: same || ran ? before : now };", serve_from)
         self.assertIn("await setDoc(HOST_DOC, next, null);", serve_from)
         self.assertIn('"back": a.get("space_back")', gate)
         self.assertIn('if j.get("back") != a.get("space_back"):', gate)
@@ -17077,7 +17164,9 @@ class SpaceResume(unittest.TestCase):
         self.assertIn("const r = await scheduleOp(at, body.op);", main)
         self.assertIn("return json(r);", main)
         # the close is saved once its state is written: Archive's write, and Remove's act
-        self.assertIn('"auto", "pause", "--space", bare, "--all", "--saved"', main)
+        self.assertIn('"auto", "pause", "--space", bare, "--all", "--close", close, "--folder"', main)
+        self.assertIn('"auto", "pause", "--space", bare, "--all", "--close", close, "--saved"', main)
+        self.assertIn('"--all", busyCloses(), "--folder"', main)
         self.assertIn('try { await store.set("spaces-chat", bar); } finally { await closing?.(); }', main)
         self.assertIn("const r = await act(hub, body, compat).finally(() => closing?.());", main)
 

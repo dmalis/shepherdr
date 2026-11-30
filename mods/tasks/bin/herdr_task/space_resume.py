@@ -13,9 +13,12 @@ space's schedules could never run again.
   dropped. A space named for a machine ("vm/sp1") must name this machine in the serving machine's words, in the same
   read as the space's; one of another machine is refused before its prefix is taken off.
 - Exact, not timed: a close of the space that isn't saved yet (space_close: the service says when Archive or Remove has
-  written its state) holds Resume and a move there, and a close or reopen meanwhile (its count moved) or any change to
-  the schedule (an edit, a pause, a stop again: each stop leaves a new `space_pause_mark`) refuses the save. The check
-  reads another machine, so it runs outside the list's lock, and nothing is active before that save.
+  written its state) holds Resume and a move there, and a close or reopen meanwhile (its count moved), any change to
+  the schedule (an edit, a pause, a stop again: each stop leaves a new `space_pause_mark`) or a new serving machine
+  refuses the save. The check reads another machine, so it runs outside the list's lock; the save runs under
+  space_close's lock too, so a close counted after that save finds the schedule in its new state and stops it.
+- A move's new space counts for its whole past (space_check's stopped_at 0, kept until Resume): after a move of the
+  serving machine that may have kept an older list, only a space added since is known to be live.
 - Work from before it stopped never comes back aimed elsewhere: a queued run waiting for another space refuses the
   resume until it is removed; the reasons a check, a fold or a gap held are dropped; and each recovery gets a new
   `space_back`, so a check asked before it (schedule_gate) can't start a run with its answer.
@@ -82,7 +85,8 @@ def refusal(s, a, v, space, doing):
     title = _quoted(a)
     move = f"move it to a live space ({_cmd(s, a, 'edit', '--space', '<space id>')}), then resume it"
     if v["state"] == "unknown":
-        then = move if v.get("hint") else "try again once that machine answers"
+        then = ("try again once that machine answers" if not v.get("hint") else move if v["hint"] != "newer" else
+                f"move it to a space added since then ({_cmd(s, a, 'edit', '--space', '<space id>')}), then resume it")
         return f"Can't check the space: {v['why']}. {title} stays stopped and nothing was changed; {then}."
     if v["state"] == "archived":
         return (f"{title} can't {doing}: the space {space_words(v, space)} is archived. Nothing was changed: unarchive "
@@ -162,11 +166,13 @@ def resume(args):
     if space:
         at = (a.get("space_pause_at") or 0) if stopped else None  # 0: stopped before stops were timed
         v = _checked(s, a, bare(space), "resume", closes or {"open": 0}, stopped_at=at)
-    with au.open_store(args) as s:
+    with space_close.held(), au.open_store(args) as s:
         a = _find(s, aid)
         if snapshot(a) != before or (closes is not None and space_close.of(bare(space)) != closes):
             raise Fail(f"{_quoted(a)} changed while its space was checked (an edit, a pause, or its space archived, removed "
                        "or stopped again), so nothing was changed: look at it again, then resume it.")
+        if space:
+            space_check.still(v["seen"])
         now = au.now()  # the clock its next time is worked out by
         why = _expired(s, a, now)
         if why:
@@ -204,14 +210,23 @@ class Move:
                 return
             before = snapshot(a)
         closes = space_close.of(args.space)
-        v = _checked(s, a, args.space, "move there", closes, alias=alias)  # outside the list's lock, as resume's
-        self.before, self.closes, self.name, self.to = before, closes, space_words(v, args.space), args.space
+        # outside the list's lock, as resume's; its whole past counts (0)
+        v = _checked(s, a, args.space, "move there", closes, stopped_at=0, alias=alias)
+        self.before, self.closes, self.name, self.to, self.seen = before, closes, space_words(v, args.space), args.space, v["seen"]
+
+    def hold(self):
+        """Around the edit's store: space_close's lock, through its save (see the module)."""
+        import contextlib
+        return space_close.held() if self.before else contextlib.nullcontext()
 
     def check(self, a):
-        """Inside the edit's store: the schedule and its new space's closes still as they were when it was checked."""
-        if self.before and (snapshot(a) != self.before or space_close.of(self.to) != self.closes):
+        """Inside the edit's store: the schedule, its new space's closes and the serving machine still as checked."""
+        if not self.before:
+            return
+        if snapshot(a) != self.before or space_close.of(self.to) != self.closes:
             raise Fail(f"{_quoted(a)} changed while the space was checked (an edit, a pause, or a space archived, removed "
                        "or stopped again), so nothing was changed: look at it again, then move it.")
+        space_check.still(self.seen)
 
     def done(self, s, a, args):
         """After its fields are set: the old space's parent goes, and the words say it is still stopped."""
@@ -220,7 +235,7 @@ class Move:
         from . import automations as au
         if not args.parent:
             a.pop("parent", None)
-        # its stop counts from now: the list's word on its new space is from now (space_check's stopped_at)
-        a["space_pause_at"] = au.now()
+        # its new space counts for its whole past, as the move checked it (space_check's stopped_at)
+        a["space_pause_at"] = 0
         return (f"\nIt moved to the space {self.name} and is still stopped: resume it to run it there "
                 f"({_cmd(s, a, 'resume')}).")
