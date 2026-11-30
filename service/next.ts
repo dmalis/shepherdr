@@ -16,7 +16,7 @@ import { ASK_AFTER_DEFAULT, askAfterOf, isAskAfter } from "../web/shared/ask-aft
 import { DECIDES, DECIDES_DEFAULT, decidesOf } from "../web/shared/decides.ts";
 import { waitOf } from "./wait-record.ts";
 import { setTriage, triageConfig } from "./triage-keys.ts";
-import { layersFor, spaceApplies } from "./applies.ts";
+import { layersFor, repoOwnAt, spaceApplies } from "./applies.ts";
 import { repoApplies } from "../web/shared/applies.ts";
 
 /** the plugins: Tasks, Artifacts, Search and Alerts are always on; the rest each have a switch */
@@ -186,7 +186,7 @@ export function configOf(input: { defaults: Defaults; spaces: string[]; secrets:
   const repos: Config["repos"] = known.map(({ plain, ...r }) => {
     const mine = repoOwn(f, r), { lv, own } = levelOf(mine, all);
     // dmalis/shepherdr#602: What applies here, as herdr-task merges the layers (its machine's older one too)
-    return { ...r, ...lv, own, applies: repoApplies(layersFor(f, r.machine, mine), { plain }) };
+    return { ...r, ...lv, own, applies: repoApplies(layersFor(f, r.machine, repoOwnAt(f, r.key, r.folder, r.machine, null, REPO_SECTIONS)), { plain }) };
   });
   const off = offPlugins();
   return {
@@ -433,8 +433,7 @@ export function enrich(snap: Snapshot, f: Facts): Snapshot {
     const k = `${key}|${r.space ?? ""}`;
     if (!own.has(k)) {
       sf ??= file();
-      const ids = f.spaces.filter((sp) => spaceRepo(sp) === key).map((sp) => sp.id);
-      own.set(k, spaceApplies(sf, key, r.folder, r.machine ?? null, r.space, repoOwn(sf, { key, spaces: ids }), REPO_SECTIONS));
+      own.set(k, spaceApplies(sf, key, r.folder, r.machine ?? null, r.space, REPO_SECTIONS));
     }
     return own.get(k);
   };

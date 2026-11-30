@@ -128,19 +128,54 @@ test('review round 2: what herdr-task resolves, where the sheet once guessed', (
   // ready and the person's: its saved line, not today's setting
   const now = repoApplies(layers({ tasks: { merge: 'auto' } }))
   const ask = byId(taskApplies(now, { repo: '/r', mode: 'worktree', handedIn: true }, { status: 'ready', waitsWhy: 'Waits for you to merge it: in this repo, tasks merge only when you say so.' })).merge
-  expect(ask).toMatchObject({ value: 'When I mark it as done', from: 'unknown', kept: true, usual: 'Right away' })
+  expect(ask).toMatchObject({ value: 'When I mark it as done', from: 'project', kept: true, usual: 'Right away' })
   const proof = byId(taskApplies(now, { repo: '/r', mode: 'worktree', handedIn: true, holds: { proof: true } }, { status: 'ready', waitsWhy: 'x' })).merge
   expect(proof).toMatchObject({ value: 'On its own', from: 'unknown', hold: 'Waiting for proof' })
   const local = byId(taskApplies(now, { repo: '/r', mode: 'worktree', handedIn: true }, { status: 'ready', waitsWhy: 'Waits for you to close it.' })).merge
   expect(local).toMatchObject({ value: 'Waits for you', note: 'What it was set to when it said ready isn’t recorded' })
   expect(mergeHold({ repo: '/r', needsApproval: true }, { status: 'ready' })).toBe('Needs an approval on GitHub')
   expect(mergeHold({ repo: '/r', backWhy: 'its pull request doesn’t name its issue on GitHub yet' }, t0)).toBe('Back at work: its pull request doesn’t name its issue on GitHub yet')
-  // a start --here since, and a base moved since: not "when it was added"
+  // a base moved since: not "when it was added"
   const wt = byId(taskApplies(two, { repo: '/r', mode: 'worktree', base: 'main', baseSet: true, baseMoved: true }, t0))
-  expect([wt.checkout.when, wt.base.when, wt.base.from]).toEqual(['start', 'moved', 'unknown'])
+  expect([wt.base.when, wt.base.from]).toEqual(['moved', 'unknown'])
   // a folder its task list says has no git: in the folder itself, no base
   const plain = byId(repoApplies(layers(), { plain: true }))
   expect([plain.checkout.value, plain.base]).toEqual(['In the folder itself', undefined])
+})
+
+test('final check: the source a saved line names, its own speed, and timings the record can’t tell', () => {
+  // the saved line names where its Merge came from; today's value beside it, Herdr's default after a Reset too
+  const ready = { status: 'ready' as const }
+  const said = (line: string, project = repoApplies(layers({ tasks: { merge: 'auto' } }))) =>
+    byId(taskApplies(project, { repo: '/r', mode: 'worktree', handedIn: true }, { ...ready, waitsWhy: line })).merge
+  expect(said('Waits for you to merge it: in every space, tasks merge only when you say so.')).toMatchObject({ value: 'When I mark it as done', from: 'everywhere', usual: 'Right away' })
+  expect(said('Waits for you to merge it: on this machine, tasks merge only when you say so.').from).toBe('legacy')
+  expect(said('Waits for you to merge it: this task was set to merge only when you say so.').from).toBe('task')
+  expect(said('Waits for you to close it: it has nothing to merge, and by default tasks finish only when you say so.').from).toBe('default')
+  const reset = said('Waits for you to merge it: in this repo, tasks merge only when you say so.', repoApplies(layers({ tasks: { merge: null } }, { tasks: { merge: 'checks' } })))
+  expect([reset.from, reset.usual]).toEqual(['project', 'When all checks pass'])
+  // an older start command and a configured Fast, set aside by its own Regular (worker_argv, SPEEDS): no command note
+  const old = repoApplies(layers({}, { worker: { argv: ['codex', '-m', 'gpt-5'], fast: true } }))
+  const regular = byId(taskApplies(old, { repo: '/r', ownAgent: { speed: 'regular', speedOrPerm: true } }, t0)).agent
+  expect([regular.value, regular.from, regular.note]).toEqual(['Claude Code', 'task', undefined])
+  // checkout (an edit --here before it starts) and its own base (set at add or by an edit since): timing not recorded
+  const wt = byId(taskApplies(repoApplies(layers()), { repo: '/r', mode: 'here' }, t0))
+  expect([wt.checkout.when, wt.checkout.from]).toEqual(['unrecorded', 'unknown'])
+  const own = byId(taskApplies(repoApplies(layers()), { repo: '/r', mode: 'worktree', base: 'release', baseSet: true }, t0)).base
+  expect([own.when, own.from]).toEqual(['unrecorded', 'task'])
+  const fromSetting = byId(taskApplies(repoApplies(layers()), { repo: '/r', mode: 'worktree', base: 'release', baseSet: true, baseBy: 'space' }, t0)).base
+  expect(fromSetting.when).toBe('added')
+})
+
+test('#602 seam: the final check’s rules are herdr-task’s own', () => {
+  const w = read('mods/tasks/bin/herdr_task/waits.py')
+  expect(w).toContain('MERGE_WHERE = {"repo": "in this repo", "space": "in this space", "machine": "on this machine",\n               "Everywhere": "in every space", "default": "by default"}')
+  expect(read('mods/tasks/bin/herdr_task/settings.py')).toContain('SPEEDS = {"regular": False, "fast": True, "ultrafast": "ultrafast"}')
+  // an edit sets checkout before it starts; a base set at add or edit keeps the same fields; a setting's only at add
+  const cmd = read('mods/tasks/bin/herdr_task/commands.py')
+  expect(cmd).toContain('if (args.here or args.worktree) and not adopt:')
+  expect(cmd).toContain('t["base"], t["base_set"], t["base_by"] = own, True, "space"')
+  expect(cmd).toContain('own = space_base(s, space) if new and t.get("mode") == "worktree" else ""')
 })
 
 test('#602 seam: round 2’s rules are herdr-task’s own', () => {
@@ -196,6 +231,6 @@ test('#602 seam: the facts herdr-task keeps and the rules it starts by, and the 
   expect(read('web/src/settings.tsx')).toContain('{repo && <AppliesRowButton repo={repo} />}')
   expect(read('web/plugins/tasks/client.tsx')).toContain('...(th && t.settings ? [appliesMenuRow(t)] : []),')
   expect(read('service/model.ts')).toContain('settings: taskFacts(task) },')
-  expect(read('service/next.ts')).toContain('applies: repoApplies(layersFor(f, r.machine, mine), { plain }) }')
+  expect(read('service/next.ts')).toContain('applies: repoApplies(layersFor(f, r.machine, repoOwnAt(f, r.key, r.folder, r.machine, null, REPO_SECTIONS)), { plain }) }')
   expect(read('service/next.ts')).toContain('settings: { repo: repo602, ...(x.settings ?? {}), ...(rows602 ? { applies: rows602 } : {}) },')
 })

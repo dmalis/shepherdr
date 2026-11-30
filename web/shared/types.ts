@@ -1998,7 +1998,7 @@ export type AppliesFrom = 'everywhere' | 'project' | 'task' | 'default' | 'legac
 /** when a value reaches a task: when added (its checkout, its base), from its brief, at each review round, when it
  *  says ready, from its brief and again at ready, when a wait opens, at its agent's next start, when it was queued
  *  (its agent's start command), when its worktree is made (a base no one set: the folder's branch then) */
-export type AppliesWhen = 'added' | 'brief' | 'round' | 'ready' | 'brief-ready' | 'wait' | 'launch' | 'queued' | 'worktree' | 'start' | 'moved'
+export type AppliesWhen = 'added' | 'brief' | 'round' | 'ready' | 'brief-ready' | 'wait' | 'launch' | 'queued' | 'worktree' | 'moved' | 'unrecorded'
 /** one row of What applies here */
 export interface AppliesRow {
   id: 'review' | 'rounds' | 'must_fix' | 'final_check' | 'reviewer' | 'merge' | 'proof' | 'decides' | 'ask_after' | 'agent' | 'checkout' | 'base'
@@ -2049,7 +2049,7 @@ export interface TaskSettingFacts {
   /** the reviewer its brief kept, which every round starts (CLI, model, effort read from its command, never the command) */
   reviewerKept?: { agent: string; model?: string | null; effort?: string | null }
   /** its own agent fields (start or edit), and when they were last edited (ms) */
-  ownAgent?: { agent?: string; model?: string; effort?: string; speedOrPerm?: boolean }
+  ownAgent?: { agent?: string; model?: string; effort?: string; speed?: 'regular' | 'fast' | 'ultrafast'; speedOrPerm?: boolean }
   pickAt?: number
   /** its last agent as it was started: CLI, model, effort, read from its command (never the command itself), and when */
   launched?: { agent: string; model?: string | null; effort?: string | null }

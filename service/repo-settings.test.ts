@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { configOf, repoOwn, reposOf, setConfig, spaceRepo } from "./next.ts";
-import { spaceApplies, taskFacts } from "./applies.ts";
+import { repoOwnAt, spaceApplies, taskFacts } from "./applies.ts";
 import { REPO_SECTIONS } from "./settings.ts";
 import { relocateSettings } from "../core/host.js";
 
@@ -145,16 +145,26 @@ test("#602: an older file's two spaces on one folder: a task gets its own space'
   const first = repoOwn(f, { key: "/r/old", spaces: ["spa", "spb"] });
   expect(first).toEqual({ tasks: { merge: "auto" } });
   const merge = (rows: any) => rows?.find((r: any) => r.id === "merge");
-  expect(merge(spaceApplies(f, "/r/old", "/r/old", null, "spb", first, REPO_SECTIONS))).toMatchObject({ value: "When I mark it as done", from: "project" });
+  expect(merge(spaceApplies(f, "/r/old", "/r/old", null, "spb", REPO_SECTIONS))).toMatchObject({ value: "When I mark it as done", from: "project" });
   // the folder's own rows already are the first space's; a "repos" entry wins over every space
-  expect(spaceApplies(f, "/r/old", "/r/old", null, "spa", first, REPO_SECTIONS)).toBeUndefined();
-  expect(spaceApplies({ ...f, repos: { "/r/old": {} } }, "/r/old", "/r/old", null, "spb", first, REPO_SECTIONS)).toBeUndefined();
+  expect(spaceApplies(f, "/r/old", "/r/old", null, "spa", REPO_SECTIONS)).toBeUndefined();
+  expect(spaceApplies({ ...f, repos: { "/r/old": {} } }, "/r/old", "/r/old", null, "spb", REPO_SECTIONS)).toBeUndefined();
   // another machine's spaces, keyed "<machine>/<id>" here: its task's own space by that id; one whose space isn't on the
   // folder gets the first one there that is, in the file's order (repo_own), never a space of this machine's
   const remote = { version: 1, spaces: { spa: { folder: "/r", tasks: { merge: "checks" } }, "vm/spa": { folder: "/r", tasks: { merge: "auto" } }, "vm/spb": { folder: "/r", tasks: { merge: "ask" } }, "vm/spc": { folder: "/x" } } };
-  expect(merge(spaceApplies(remote, "vm:/r", "/r", "vm", "vm/spb", {}, REPO_SECTIONS))).toMatchObject({ value: "When I mark it as done" });
-  expect(merge(spaceApplies(remote, "vm:/r", "/r", "vm", "vm/spc", {}, REPO_SECTIONS))).toMatchObject({ value: "Right away" });
-  expect(merge(spaceApplies(remote, "/r", "/r", null, "spb", {}, REPO_SECTIONS))).toMatchObject({ value: "When all checks pass" });
+  expect(merge(spaceApplies(remote, "vm:/r", "/r", "vm", "vm/spb", REPO_SECTIONS))).toMatchObject({ value: "When I mark it as done" });
+  // its space isn't on the folder: the folder's rows, which are the first space there's
+  expect(spaceApplies(remote, "vm:/r", "/r", "vm", "vm/spc", REPO_SECTIONS)).toBeUndefined();
+  expect(repoOwnAt(remote, "vm:/r", "/r", "vm", null, REPO_SECTIONS)).toEqual({ tasks: { merge: "auto" } });
+  expect(repoOwnAt(remote, "/r", "/r", null, null, REPO_SECTIONS)).toEqual({ tasks: { merge: "checks" } });
+  // the project's rows take the same first space, even one with no task settings (Herdr's default then), never a
+  // later one that has some; exact folder only
+  const bare = { version: 1, spaces: { "vm/a": { folder: "/r" }, "vm/b": { folder: "/r", tasks: { merge: "auto" } }, "vm/c": { folder: "/r/sub", tasks: { merge: "checks" } } } };
+  expect(repoOwnAt(bare, "vm:/r", "/r", "vm", null, REPO_SECTIONS)).toEqual({});
+  withFile(bare, () => {
+    const cfg = configOf({ defaults: { Chats: pick, Tasks: pick, Reviews: codex }, spaces: [], secrets: [], plans: {} as any, repos: [{ key: "vm:/r", folder: "/r", machine: "vm", name: "r", spaces: ["vm/b"], tasks: 1 }] });
+    expect(merge(cfg.repos?.find((r) => r.key === "vm:/r")?.applies)).toMatchObject({ value: "When I mark it as done", from: "default" });
+  });
 });
 
 test("#602: the facts a task's record gives for its merge, its own speed, and a moved base", () => {

@@ -17,19 +17,25 @@ export function layersFor(f: any, machine: string | null, own: any): Layers {
   return { everywhere: obj(f?.everywhere), legacy: obj(machines[machine ?? (word(f?.here) ?? "local")]), project: obj(own) };
 }
 
-/** A task's own project rows where an older settings file (no "repos" entry for its folder) keeps them on a space, as
- *  herdr-task's repo_own reads them on the task's machine: the task's space when it sits on that folder, else the first
- *  space there that does, in the file's order. The serving file keys another machine's spaces "<machine>/<id>" (the
- *  file pushed there: bare ids), and the task's space comes the same way (model.ts). None when they are the folder's
- *  rows already (folderOwn: next.ts repoOwn). sections: the repo's task sections. */
-export function spaceApplies(f: any, key: string, folder: string, machine: string | null, space: unknown, folderOwn: any, sections: readonly string[]) {
-  if (obj(f?.repos)[key]) return undefined;
+/** A repo's own task settings as herdr-task's repo_own reads them on its machine: its "repos" entry, else (an older
+ *  file) the task's space when it sits on that exact folder, else the first space there that does, in the file's order,
+ *  settings or none. The serving file keys another machine's spaces "<machine>/<id>" (the file pushed there: bare ids),
+ *  and a task's space comes the same way (model.ts). sections: the repo's task sections. */
+export function repoOwnAt(f: any, key: string, folder: string, machine: string | null, space: unknown, sections: readonly string[]): any {
+  const only = (v: unknown) => Object.fromEntries(Object.entries(obj(v)).filter(([k]) => sections.includes(k)));
+  const r = obj(f?.repos)[key];
+  if (r && typeof r === "object" && !Array.isArray(r)) return only(r);
   const there = Object.entries(obj(f?.spaces)).filter(([id, v]) => (machine ? id.startsWith(`${machine}/`) : !id.includes("/")) && obj(v).folder === folder);
   const hit = (typeof space === "string" && there.find(([id]) => id === space)) || there[0];
-  const sp = hit ? obj(hit[1]) : undefined;
-  if (!sp) return undefined;
-  const own = Object.fromEntries(Object.entries(sp).filter(([k]) => sections.includes(k)));
-  return JSON.stringify(own) === JSON.stringify(obj(folderOwn)) ? undefined : repoApplies(layersFor(f, machine, own));
+  return only(hit?.[1]);
+}
+
+/** A task's own project rows where an older settings file keeps them on its own space (repoOwnAt with its space) and
+ *  they differ from the folder's (the same with none). Else none: the folder's rows are its. */
+export function spaceApplies(f: any, key: string, folder: string, machine: string | null, space: unknown, sections: readonly string[]) {
+  if (obj(f?.repos)[key] || typeof space !== "string") return undefined;
+  const own = repoOwnAt(f, key, folder, machine, space, sections);
+  return JSON.stringify(own) === JSON.stringify(repoOwnAt(f, key, folder, machine, null, sections)) ? undefined : repoApplies(layersFor(f, machine, own));
 }
 
 const SET_KEYS = ["review", "review_rounds", "must_fix", "merge", "proof", "final_check", "decides"] as const;
@@ -68,9 +74,11 @@ export function taskFacts(task: any): Omit<TaskSettingFacts, "repo"> {
   const kAgent = word(kr.agent, 40) ?? kp?.agent;
   if (kAgent) out.reviewerKept = { agent: kAgent, ...(kp?.model ? { model: kp.model } : {}), ...(kp?.effort ? { effort: kp.effort } : {}) };
   const own = { agent: word(t.agent, 40), model: word(t.model), effort: word(t.effort, 20) };
-  // its own speed or permission sets an older start command aside too (settings.py worker_argv): only that it has one
+  // its own speed or permission sets an older start command aside too (settings.py worker_argv); its speed (one of
+  // SPEEDS' names) goes over the fields, its permission only counts
   const more = !!(word(t.speed, 20) || word(t.perm, 20));
-  if (own.agent || own.model || own.effort || more) out.ownAgent = { ...Object.fromEntries(Object.entries(own).filter(([, v]) => v)), ...(more ? { speedOrPerm: true } : {}) } as any;
+  const speed = ["regular", "fast", "ultrafast"].includes(t.speed) ? t.speed : undefined;
+  if (own.agent || own.model || own.effort || more) out.ownAgent = { ...Object.fromEntries(Object.entries(own).filter(([, v]) => v)), ...(speed ? { speed } : {}), ...(more ? { speedOrPerm: true } : {}) } as any;
   if (num(t.pick_at)) out.pickAt = num(t.pick_at);
   const agents = Array.isArray(t.agents) ? t.agents : [];
   const last = obj(agents[agents.length - 1]);
