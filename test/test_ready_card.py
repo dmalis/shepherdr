@@ -147,8 +147,14 @@ class ReviewAgain(unittest.TestCase):
         v, text = self.press()
         self.assertEqual((v["again"], v["added"]), ("unreviewed", False), "the refused start used no round")
         self.assertEqual(self.task["state"], "running")
-        for k in ("review_without", "risk_held", "risk_checked", "waits_why"):
+        for k in ("review_without", "waits_why"):
             self.assertNotIn(k, self.task)
+        # the merge hold stands until the next hand-in is judged again: the same unreviewed commit never merges on its own
+        a = self.task["head"]
+        self.assertEqual(review_risk.merge_hold(self.task, a), review_risk.HELD)
+        self.assertEqual(review_risk.merge_hold(self.task, "other"), review_risk.HELD)
+        self.assertIsNone(review_risk.merge_hold(self.task, a, accept=True), "the person's own Accept still merges it")
+        self.task["risk_held"] = {"head": a, "why": "x", "again": "unreviewed"}
         [(to, note)] = self.sent
         self.assertEqual(to, "w1")
         self.assertIn('--go-ahead "Review again"', note)
@@ -182,6 +188,18 @@ class ReviewAgain(unittest.TestCase):
         self.assertEqual(kept, ["w1"])
         self.assertIn("once it is restarted", text)
 
+    def test_a_stopped_worker_gets_it_when_the_task_restarts(self):
+        from herdr_task import news
+        self.hand_in_unreviewed(rounds=2)
+        self.live, kept = [], []
+        with mock.patch.object(news, "hold", lambda address, text, how, task=None: kept.append((address, task, text))):
+            v, text = self.press()
+        [(address, task, note)] = kept
+        self.assertEqual((address, task), (f"task:{self.store.key(self.task)}", self.store.key(self.task)), "kept for the task's next agent (news.take_kept)")
+        self.assertIn('--go-ahead "Review again"', note)
+        self.assertIn("once it is restarted", text)
+        self.assertEqual(self.sent, [])
+
     def test_the_seams_it_relies_on(self):
         """#673 pins: #617's add_round and its person-only plan, back_to_work, review_without's record, the CLI's verb."""
         import inspect
@@ -198,8 +216,36 @@ class ReviewAgain(unittest.TestCase):
         self.assertIsNone(overrides.refusal(["--on", "mini", "review-again", "1"]), "the person's app: it goes")
 
 
+class AHandInFromBefore(unittest.TestCase):
+    """A Ready card held unreviewed before #673 (risk_held without "again"): the tick gives it the line and Review again."""
+    setUp, git, commit, reviewed, answer = _R.setUp, _R.git, _R.commit, _R.reviewed, _R.answer
+    refuse = TheCardsLine.refuse
+
+    def test_the_tick_upgrades_it_once(self):
+        a = self.refuse()
+        self.reviewed(without="Ready without review")
+        self.task.update(head=a, state="ready", risk_checked=a, risk_held={"head": a, "why": "Not reviewed: handed in without review."}, waits_why="Not reviewed: handed in without review.")
+        ready_card.upgrade(self.store, self.task)
+        self.assertEqual(self.task["risk_held"]["again"], "unreviewed")
+        self.assertEqual(ready_card.again_of(self.task), "unreviewed")
+        self.assertEqual(self.task["waits_why"], f"Not reviewed: its reviewer stopped with an error on {a[:7]}.")
+        # one held for another reason (a risk line) is looked at once, and keeps its words
+        self.task.update(risk_held={"head": a, "why": "Waits: risky."}, waits_why="Waits: risky.")
+        self.task.pop("review_without")
+        ready_card.upgrade(self.store, self.task)
+        self.assertEqual(self.task["risk_held"], {"head": a, "why": "Waits: risky.", "again": None})
+        self.assertEqual(self.task["waits_why"], "Waits: risky.")
+        self.assertIsNone(ready_card.again_of(self.task))
+
+    def test_the_tick_calls_it(self):
+        import inspect
+        from herdr_task import tick
+        self.assertIn("ready_card.upgrade(s, t)", inspect.getsource(tick.tick_turn))
+
+
 del _R  # its tests run in test_review_records only
 
 
 if __name__ == "__main__":
     unittest.main()
+

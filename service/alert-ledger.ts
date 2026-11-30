@@ -105,6 +105,14 @@ export class AlertLedger {
     return !r || !!r.missing || !!r.closed;
   }
 
+  /** dmalis/shepherdr#673: the actions back from a snooze (their time came, or something new about them): their alerts
+   *  are new again, so the card comes back with an alert of its own, not as the one it had before Not now */
+  renew(actions: string[]) {
+    if (!actions.length) return;
+    const back = new Set(actions);
+    for (const [k, v] of this.sent) if (v.action && back.has(v.action)) { this.sent.delete(k); this.dirty = true; }
+  }
+
   /** alerts made but not kept (the file couldn't be written): none of them went, so they are new next time */
   unsend(keys: string[]) {
     for (const k of keys) { const a = this.sent.get(k)?.action; if (a) this.alerted.delete(a); this.sent.delete(k); }
@@ -125,6 +133,8 @@ export class AlertLedger {
   track(att: Attention, away: (r: { task?: string; place?: string }) => boolean = () => false) {
     const at = this.clock();
     const open = new Set<string>();
+    // dmalis/shepherdr#673: one the person put off (Not now) is still open, only out of Needs you meanwhile
+    for (const a of att.snoozed ?? []) if (a.owner === "you") open.add(a.id);
     for (const a of att.actions) {
       if (a.owner !== "you") continue;
       open.add(a.id);

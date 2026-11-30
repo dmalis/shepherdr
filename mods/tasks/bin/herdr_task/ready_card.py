@@ -106,6 +106,22 @@ def again_of(t):
     return h.get("again") if t.get("state") == "ready" and isinstance(h, dict) and h.get("again") in (UNREVIEWED, MUST_FIX) else None
 
 
+def upgrade(s, t):
+    """A Ready card held before #673 (its risk_held has no "again": #548's words only): its line and Review again,
+    worked out once from the same record, at the tick (tick_turn), so a hand-in already waiting gets them too."""
+    h = t.get("risk_held")
+    if t.get("state") != "ready" or not isinstance(h, dict) or "again" in h or not t.get("head") or h.get("head") != t["head"]:
+        return
+    from . import review_risk
+    held = hold(s, t, t["head"], review_risk.for_head(s, t, t.get("worktree"), t["head"])) if review_risk.covered(s, t) else None
+    if held:
+        t["risk_held"] = {"head": t["head"], **held}
+        t["waits_why"] = held["why"]
+    else:
+        t["risk_held"] = {**h, "again": None}   # nothing to offer: looked at once
+    s.dirty = True
+
+
 def worker_note(s, t, case, added, rounds):
     from .launch import own_path
     cmd = f"{own_path()} reviewed {s.ref(t)} --folder {shlex.quote(s.loc['folder'])}"
@@ -146,23 +162,23 @@ def cmd_review_again(args):
             added = True
         if case == UNREVIEWED:
             t.pop("review_without", None)   # the person's hand-in without review is taken back by this
-        for k in ("risk_held", "risk_checked"):
-            t.pop(k, None)
+        # risk_held and risk_checked stay: the merge hold stands until ready judges the next hand-in again (policy)
+        # or the person accepts it; asking for a review never lets the same unreviewed commit merge on its own
         back_to_work(s, t, "the person asked for another review", "Review again")
         note = worker_note(s, t, case, added, rounds)
         live = workers(s, t)
         told, kept = None, False
-        if live:
-            from .news import hold, NO_AGENT, send_or_hold
-            r = send_or_hold(live[-1]["address"], note)
-            if r == NO_AGENT:
-                hold(live[-1]["address"], note, "send", task=s.key(t))
-                kept = True
-            else:
-                told = live[-1]["address"] if r else None
+        from .news import hold, NO_AGENT, send_or_hold
+        r = send_or_hold(live[-1]["address"], note) if live else NO_AGENT
+        if r == NO_AGENT:
+            # its agent stopped: kept for the agent that restarts the task (news.take_kept), as ask_closed keeps one
+            hold(live[-1]["address"] if live else f"task:{s.key(t)}", note, "send", task=s.key(t))
+            kept = True
+        else:
+            told = live[-1]["address"] if r else None
         s.dirty = True
         v = view(s, t)
     end = (f"; told {told}." if told else "; its agent had stopped: the message goes to it once it is restarted." if kept
-           else "; no agent is running to tell: restart it from its card.")
+           else "; its agent didn't take the message: send it again from its chat.")
     say(args, {**v, "again": case, "added": added, "told": told},
         f"{s.name(t)} goes back for another review" + (f" ({rounds + 1} rounds now)" if added else "") + end)

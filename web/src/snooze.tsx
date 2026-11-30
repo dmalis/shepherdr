@@ -30,11 +30,15 @@ export async function snooze(item: Item, until: number | null): Promise<string |
   return null
 }
 
+/** the item Wake now just brought back: its card gives the keyboard to Not now (tasks' ReviewCard) */
+let woke: string | null = null
+export const tookWake = (key: string) => { if (woke !== key) return false; woke = null; return true }
+
 /** Wake now, or Undo: back under Needs you at once */
 export async function wake(key: string, undo = false): Promise<string | null> {
   const no = await attempt({ type: 'wake', key })
   if (no) notice(no, { tone: 'error' })
-  else if (!undo) notice('Back under Needs you', { tone: 'ok' })
+  else if (!undo) { woke = key; notice('Back under Needs you', { tone: 'ok' }) }
   return no
 }
 

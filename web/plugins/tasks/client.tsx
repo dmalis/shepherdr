@@ -38,7 +38,7 @@ import { shortcutOf, shortcutRow, ShortcutBtn } from './shortcut.tsx'
 import { afterMergeNote, offersAfterMerge } from '@shared/after-merge.ts'
 import { ChecksCard } from './checks-card.tsx'
 import { QueueEntryCard } from './queue-entry.tsx'
-import { notNowUntil, snooze, snoozeOf, SnoozedLine, type Item as SnoozeItem } from '@client/snooze.tsx'
+import { notNowUntil, snooze, snoozeOf, SnoozedLine, tookWake, type Item as SnoozeItem } from '@client/snooze.tsx'
 import { reviewActionId } from '@shared/attention.ts'
 import { UrgentMark, UrgentTag, UrgentWord, urgentRows } from './urgent.tsx'
 import { explainAt, explainHeld, HeadRing } from './marks.tsx'
@@ -399,6 +399,9 @@ export function ReviewCard({ t, ctx }: { t: Task; ctx: 'chat' | 'thread' }) {
   // dmalis/shepherdr#673: its Needs you item, and its snooze while it is put off
   const item: SnoozeItem = { key: reviewActionId(t), task: t.id, chat: taskChat(t), what: t.name }
   const snoozed = snoozeOf(snap, item.key)
+  // Wake now took its own line (and the keyboard with it) away: the keyboard goes to Not now, back in its place
+  const acts0 = useRef<HTMLDivElement>(null)
+  useEffect(() => { if (!snoozed && tookWake(item.key) && document.activeElement === document.body) acts0.current?.querySelector<HTMLButtonElement>('button')?.focus() }, [!!snoozed])
   const files = ev?.diff?.list ?? []
   // what its checks say, in their own words where they have some ("site builds")
   const checks = ev?.checks && ev.checks.state !== 'none' && ev.checks.state !== 'unknown' ? (ev.checks.state === 'passed' ? ev.checks.text || 'checks passed' : ev.checks.state === 'failed' ? 'checks failed' : 'checks running') : ''
@@ -448,7 +451,7 @@ export function ReviewCard({ t, ctx }: { t: Task; ctx: 'chat' | 'thread' }) {
         <span className="s">Can't reach {down.name}: this waits until the link is back</span>
       ) : (
         <>
-          <div className="acts">
+          <div className="acts" ref={acts0}>
             {!snoozed && (
               <ActBtn acts={acts} id="later" hold={false} busy="Putting it off…" disabled={merging} run={() => snooze(item, notNowUntil(snap))}>
                 {rw.later}

@@ -28,7 +28,7 @@ from .archive import archive_pass
 from . import task_tmp
 from . import after_merge
 from . import checkwait
-from . import cutoff, issue_link, merge_guard, ready_again, wait_record
+from . import cutoff, issue_link, merge_guard, ready_again, ready_card, wait_record
 from .browsers import browser_pass
 from .output import progress_clock, say
 from .commands import back_to_work, begin, merge_failed, merge_now, merge_waits, MERGE_FAILED, restack, workers
@@ -560,6 +560,8 @@ def tick_turn(s, report):
             report.setdefault("github_error", []).append(f"{s.ref(t)}: {e}")
         if t["state"] == "ready":
             back_pass(s, t, report)
+        if t["state"] == "ready":
+            ready_card.upgrade(s, t)   # dmalis/shepherdr#673: a card held before it gets its line and Review again
         if t["state"] == "ready" and not t.get("waits_why"):
             # a Ready card from before it said why it waits (dmalis/shepherdr#29): kept once, while that still holds
             why = waits_now(s, t)

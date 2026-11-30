@@ -218,7 +218,7 @@ const ledger = new AlertLedger();
 const chatOfAddress = (a: string) => { for (const [k, v] of ((compat as any).chats ?? new Map()) as Map<string, string>) if (v === a) return k; return null; };
 // fork Needs you 5/6: every open action, worked out once (service/attention.ts), with the alerts it reads: what the pages,
 // the badge, the glance feed and push all count
-const alertNewAnd = (snap: any) => { try { snap.alerts = agentAlerts(hub.terminals.values(), snap, chatOfAddress, HOME); try { plainAsks.stamp(snap); snap.snoozes = snoozes.list(); attend(snap); snoozes.settle(snap); snap.snoozes = snoozes.list(); keepTyped(snap); wakeForTyped(snap, () => model.rebuild(), Date.now(), (ms) => Promise.all(ms.map((m) => model.reread(m)))); wakeForHandUp(snap, () => model.rebuild(), Date.now(), (ms) => Promise.all(ms.map((m) => model.reread(m)))); } catch (err) { console.error(`attention: ${(err as Error).message}`); } alertNew(snap); snap.inbox = inbox.list(); } catch {} return snap; };
+const alertNewAnd = (snap: any) => { try { snap.alerts = agentAlerts(hub.terminals.values(), snap, chatOfAddress, HOME); try { plainAsks.stamp(snap); snap.snoozes = snoozes.list(); attend(snap); ledger.renew(snoozes.settle(snap)); snap.snoozes = snoozes.list(); keepTyped(snap); wakeForTyped(snap, () => model.rebuild(), Date.now(), (ms) => Promise.all(ms.map((m) => model.reread(m)))); wakeForHandUp(snap, () => model.rebuild(), Date.now(), (ms) => Promise.all(ms.map((m) => model.reread(m)))); } catch (err) { console.error(`attention: ${(err as Error).message}`); } alertNew(snap); snap.inbox = inbox.list(); } catch {} return snap; };
 // what waits on you now, as the last alerts said it: the app icon's count and the tags of the alerts that may stay (the
 // service worker asks after a notification's button did something: GET /api/waiting)
 let waitingNow = { count: 0, tags: [] as string[] };
@@ -829,10 +829,10 @@ async function doAction(body: any): Promise<Response> {
   }
   // dmalis/shepherdr#673: Not now (or a time picked) puts a Needs you item off; Wake now and Undo bring it back
   if (body?.type === "snooze") {
-    const s = snoozes.add(body);
-    return json(s ? { ok: true, snooze: s } : { ok: false, error: "That isn't a time Not now can put it off until." });
+    const r = snoozes.add(body);
+    return json("error" in r ? { ok: false, error: r.error } : { ok: true, snooze: r.snooze });
   }
-  if (body?.type === "wake") return json({ ok: true, woke: snoozes.wake(body.key) });
+  if (body?.type === "wake") { const r = snoozes.wake(body.key); return json("error" in r ? { ok: false, error: r.error } : { ok: true, woke: r.woke }); }
   // Settings › Personal analytics, and the page's own events for it (service/analytics.ts)
   if (body?.type === "analytics") {
     try { return json(await analyticsAction(body, (key, value) => { setConfig("all", key, value); model.rebuild(); })); }

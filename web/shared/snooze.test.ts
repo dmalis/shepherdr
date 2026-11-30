@@ -46,13 +46,12 @@ test('something new about it wakes it early: its agent wrote, its merge failed, 
   expect(woken(put(), [{ ...other, since: T0 - 10 }], {}, T0 + 20)).toBeNull()
 })
 
-test('settled: the woken and the gone are let go; the next wake time is the soonest', () => {
+test('settled: the woken, and the gone (the store waits before letting those go); the next wake time is the soonest', () => {
   const a = put(), b = put({ key: 'review:SHOP-2:1', task: 'SHOP-2', until: T0 + 2 * DAY })
   const shown = projectAttention(snapOf([ready()], [a, b]), T0 + 100)
-  // SHOP-2 isn't there any more (merged): let go once its grace is past
-  expect(settled([a, b], [...shown.actions, ...(shown.snoozed ?? [])], {}, T0 + 100)).toEqual([])
-  expect(settled([a, b], [...shown.actions, ...(shown.snoozed ?? [])], {}, T0 + 120_000)).toEqual([b.key])
-  expect(settled([a], [], {}, T0 + DAY)).toEqual([a.key])
+  // SHOP-2 isn't there (merged, or not read yet): gone, never woken
+  expect(settled([a, b], [...shown.actions, ...(shown.snoozed ?? [])], {}, T0 + 100)).toEqual({ woke: [], gone: [b.key] })
+  expect(settled([a], [], {}, T0 + DAY)).toEqual({ woke: [a.key], gone: [] })
   expect(nextWake([a, b, put({ key: 'k', until: null })])).toBe(T0 + DAY)
   expect(nextWake([])).toBeUndefined()
   // Shepherdr's own waits are never held by a snooze

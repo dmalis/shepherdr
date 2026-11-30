@@ -64,10 +64,13 @@ export function applySnoozes(actions: Action[], snoozes: Snooze[] | undefined, s
   return { shown, snoozed }
 }
 
-/** the snoozes no longer needed: woken, or about an item that is gone (handled elsewhere: merged, answered) */
-export function settled(snoozes: Snooze[], actions: Action[], snap: Snap, now: number, grace = 60_000): string[] {
+/** the snoozes over now (woken: their time came, or something new about them), and those whose item isn't among the
+ *  actions (gone: merged, answered; or not read yet, as just after a restart, which is why the store waits before
+ *  letting one go: service/snooze.ts) */
+export function settled(snoozes: Snooze[], actions: Action[], snap: Snap, now: number): { woke: string[]; gone: string[] } {
   const ids = new Set(actions.map((a) => a.id))
-  return snoozes.filter((s) => woken(s, actions, snap, now) || (!ids.has(s.key) && now - s.at > grace)).map((s) => s.key)
+  const woke = snoozes.filter((s) => woken(s, actions, snap, now))
+  return { woke: woke.map((s) => s.key), gone: snoozes.filter((s) => !woke.includes(s) && !ids.has(s.key)).map((s) => s.key) }
 }
 
 /** the next wake time among them (ms), or undefined */
