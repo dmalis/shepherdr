@@ -26,5 +26,22 @@ if not hasattr(base, "THROWAWAY"):
 _hc = os.environ.get("FLOW_HC_DIR")
 if _hc and clock.read(_hc) is not None:
     base.now = lambda: clock.now(_hc)
+    # #585: wait-for says how long it waited ("after 1 s"), from time.monotonic: that count is the run's clock too.
+    # Its waiting doesn't change: wait_for took the real monotonic and sleep as its defaults when it was defined
+    try:
+        import herdr_task.helper_wait as _wait  # noqa: E402
+    except ImportError:  # a tree from before it
+        _wait = None
+    if _wait is not None:
+        import time as _time  # noqa: E402
+
+        class _Time:
+            def __getattr__(self, name):
+                return getattr(_time, name)
+
+            @staticmethod
+            def monotonic():
+                return clock.now(_hc) / 1000
+        _wait.time = _Time()
 sys.argv = [f"{tree}/mods/tasks/bin/herdr-task", *sys.argv[2:]]
 runpy.run_path(sys.argv[0], run_name="__main__")

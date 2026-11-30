@@ -2741,6 +2741,22 @@ class TheClock(unittest.TestCase):
             clock.step(self.dir)
             self.assertEqual(clock.now(self.dir), 1_000_000_000 + 2 * clock.STEP_MS, "STEP_MS a step, never the real time")
 
+    def test_wait_for_counts_its_wait_on_it(self):
+        """Four cores shared with four busy loops: a wait-for took a real second, and its last line read "after 1 s"
+        where main's read "after 0 s" (menu.err). How long it waits stays on the real clock."""
+        with open(os.path.join(self.dir, clock.NAME), "w") as f:
+            json.dump({"at": 1_000_000_000}, f)
+        tree = os.path.join(self.dir, "tree")
+        shutil.copytree(os.path.join(ROOT, "mods", "tasks", "bin", "herdr_task"),
+                        os.path.join(tree, "mods", "tasks", "bin", "herdr_task"),
+                        ignore=shutil.ignore_patterns("__pycache__"))
+        with open(os.path.join(tree, "mods", "tasks", "bin", "herdr-task"), "w") as f:
+            f.write("import time\nfrom herdr_task import helper_wait as w\n"
+                    "print(w.time.monotonic(), w.wait_for.__defaults__ == (time.monotonic, time.sleep))\n")
+        p = subprocess.run([sys.executable, os.path.join(FLOW, "ht.py"), tree],
+                           env={**os.environ, "FLOW_HC_DIR": self.dir}, capture_output=True, text=True)
+        self.assertEqual(p.stdout.split(), ["1000000.0", "True"], p.stderr)
+
     @unittest.skipIf(not shutil.which("bun"), "the service's clock needs bun")
     def test_herdr_task_and_the_service_keep_it(self):
         with open(os.path.join(self.dir, clock.NAME), "w") as f:
