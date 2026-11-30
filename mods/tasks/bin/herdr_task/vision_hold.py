@@ -15,7 +15,7 @@ Bound to the exact head, as the risk hold is: judged on the commit being merged,
 one merge guard (merge_guard.pr_merge: merge_hold), from its merge base with the base commit GitHub diffs its pull
 request against (pr_base), so a later push or a retarget that adds a vision change waits too. That commit is never
 fetched with the task list held: the tick fetches it (fetch_owed) and the merge waits meanwhile. The file's path
-matches in any letter case, and a vision file that is a link watches the file it points to too (watched_paths).
+matches in any letter case; a vision path that is, or passes through, a link holds (LINKED).
 
 The person's Accept is for one exact pair, the head commit and base commit its card showed (vision_held, sent with
 the click: offer): right before GitHub's merge call both are read again (merge_hold), and if either differs nothing
@@ -41,6 +41,8 @@ LINE = {"accept": "wait for the person's Accept: a pull request that changes {pa
         "merge": "like any other change: a change to {path} merges as Merge says"}
 WHY = "Waits for your Accept: it changes the project's vision file"
 UNREAD = "Waits for your Accept: Herdr couldn't read whether it changes the project's vision file"
+LINKED = ("Waits for your Accept: the project's vision file is a link, or inside one, so Herdr can't read "
+          "what its change does to it")
 HELD = "Waits for your Accept: a change to the project's vision file holds a merge on its own"   # merge_waits' word
 TOLD = " It won't merge on its own: it changes the project's vision file, so the person reads it and merges it from its card."
 
@@ -116,6 +118,7 @@ def _have(folder, sha):
 
 
 OWED = "owed"            # changes(): its base commit on GitHub isn't here yet
+LINK = "link"            # changes(): the vision path is, or passes through, a symlink
 FETCH_GRACE_MS = 10 * 60000   # how long a merge waits for that commit to be fetched before it parks as unread
 FETCH_TIMEOUT_S = 60
 
@@ -184,13 +187,17 @@ def changes(s, t, head, rel, base=None):
         mb = _newest_base(folder, (f"origin/{name}", name), head)
     if not mb:
         return None
-    paths = watched_paths(folder, rel, (mb, head))
-    if paths is None:
-        return None
+    # the path is, or passes through, a link at its base or its head: what its change does can't be read from the
+    # path, so it holds (LINKED); one that can't be read all the way holds as unread
+    for c in (mb, head):
+        linked = _linked(folder, c, rel)
+        if linked is None:
+            return None
+        if linked:
+            return LINK
     # a rename is a delete and an add (--no-renames): the file's own path shows either way; a path inside the project,
     # read from its folder, never as a pattern, in any case (a case-insensitive disk takes vision.md for VISION.md)
-    ok, out, _ = git(folder, "diff", "--no-renames", "--name-only", mb, head, "--",
-                     *(":(icase,literal)" + p for p in paths))
+    ok, out, _ = git(folder, "diff", "--no-renames", "--name-only", mb, head, "--", ":(icase,literal)" + _norm(rel))
     return bool(out.strip()) if ok else None
 
 
@@ -198,41 +205,23 @@ def _norm(rel):
     return posixpath.normpath(str(rel).replace(os.sep, "/"))
 
 
-def _link(folder, commit, path):
-    """(is a symlink, where it points) for path at commit: a path inside the project, or None for one outside it.
-    (None, None): it couldn't be read."""
-    d, name = posixpath.split(path)
-    ok, out, _ = git(folder, "ls-tree", "-z", commit, *(["--", d + "/"] if d else []))
-    if not ok:
-        return None, None
-    for entry in out.split("\0"):
-        meta, _, p = entry.partition("\t")
-        if posixpath.basename(p).lower() != name.lower() or not meta.startswith("120000 "):
-            continue
-        ok, target, _ = git(folder, "cat-file", "blob", meta.split()[2])
+def _linked(folder, commit, rel):
+    """Whether rel, or a folder on its way, is a symlink at commit (any letter case): True, False (none is, or the path
+    isn't there), or None when it couldn't be read."""
+    d = ""
+    for name in _norm(rel).split("/"):
+        ok, out, _ = git(folder, "ls-tree", "-z", commit, *(["--", d + "/"] if d else []))
         if not ok:
-            return None, None
-        to = posixpath.normpath(posixpath.join(d, target.strip()))
-        return True, None if to.startswith(("/", "../")) or to == ".." else to
-    return False, None
-
-
-def watched_paths(folder, rel, commits):
-    """The vision file's path, and where it points as a symlink at any of commits (a link to a link too), so a change
-    to the file it points to counts as one to it. None: one couldn't be read."""
-    paths, todo = [], [_norm(rel)]
-    while todo and len(paths) < 8:
-        p = todo.pop()
-        if p in paths:
-            continue
-        paths.append(p)
-        for c in commits:
-            is_link, to = _link(folder, c, p)
-            if is_link is None:
-                return None
-            if to and to not in paths:
-                todo.append(to)
-    return paths
+            return None
+        here = [e.partition("\t") for e in out.split("\0") if e]
+        here = [(meta, path) for meta, _, path in here if posixpath.basename(path).lower() == name.lower()]
+        if any(meta.startswith("120000 ") for meta, _ in here):
+            return True
+        trees = [path for meta, path in here if meta.split(" ")[1:2] == ["tree"]]
+        if not trees:
+            return False
+        d = trees[0]
+    return False
 
 
 def watching(s, t, head):
@@ -299,7 +288,7 @@ def judge(s, t, head, base=None):
     t.pop("vision_fetch", None)
     if got is False:
         return None
-    return (WHY if got else UNREAD) + "."
+    return (LINKED if got == LINK else WHY if got else UNREAD) + "."
 
 
 # ---- ready, the merge guard and Accept ---------------------------------------------------------------------------
@@ -357,8 +346,8 @@ def merge_hold(s, t, head, accept=False, call=None):
         return f"Couldn't reach pull request #{(t.get('pr') or {}).get('number')} on GitHub."
     at = pair(now.get("head") or head, now)
     want = t.get("vision_for")
-    if want == "now" and at["head"] == head:
-        want = t["vision_for"] = at   # Merge "ask me first": its Accept is for the pair GitHub shows at its merge
+    if want == "now" and accept and at["head"] == head:
+        want = t["vision_for"] = at   # Merge "ask me first": the person's Accept reaching its merge is for this pair
     if want == at and at["head"] == head:
         t.pop("vision_held", None)
         t.pop("vision_fetch", None)
@@ -368,10 +357,39 @@ def merge_hold(s, t, head, accept=False, call=None):
         return why   # its base commit is fetched first (fetch_owed): tried again; the hold and the Accept kept as they were
     if not why and isinstance(want, dict):
         why = MOVED + "."   # an Accept for another pair: nothing merges on it
+    if not why and want == "now" and at["head"] == head:
+        t["vision_for"] = at   # a retry: an earlier Accept is bound only once this pair's diff was checked
     if not why:
         t.pop("vision_held", None)
         return None   # (a head GitHub moved off: --match-head-commit refuses the merge itself)
     return park(t, at, why)
+
+
+def by_person(args=None):
+    """The caller is the person (their own shell, Shepherdr's app), as dmalis/shepherdr#617 tells their calls apart
+    (overrides.kind): never an agent's terminal, nor an agent's accept sent to another machine or as a job
+    (--by-agent, cli.main)."""
+    if getattr(args, "by_agent", False):
+        return False
+    from .launch import caller_labels
+    from .overrides import kind
+    return kind(caller_labels()) == "person"
+
+
+def refused(s, t, args):
+    """commands.cmd_accept, before anything is accepted: a vision hold is the person's own to Accept, and only for the
+    pair its card shows now (--head and --base, as every Accept of theirs sends them). -> the words, or None."""
+    held = t.get("vision_held")
+    if not held or not watching(s, t, held.get("head")):
+        return None
+    if not by_person(args):
+        return (f"{held.get('why') or WHY + '.'} Only the person's own Accept merges it, on its card: nothing "
+                "accepted from an agent's terminal.")
+    if card_pair(getattr(args, "head", None), getattr(args, "base", None)) != pair(held.get("head"), held.get("base")):
+        h, b = str(held.get("head") or "")[:7], str(held.get("base") or "")[:7]
+        return (f"It waits for the Accept of the pair its card shows now, commit {h} against base {b} "
+                f"(--head {held.get('head')} --base {held.get('base')}): nothing accepted.")
+    return None
 
 
 def offer(t, head=None, base=None):
@@ -386,13 +404,16 @@ def offer(t, head=None, base=None):
 
 def asked(s, t):
     """The person's Accept (commands._merge_now, before anything can wait): it is for one exact pair, the one its card
-    showed (offer(), else the one held). Nothing held: Merge "ask me first" accepts the pair GitHub shows at its merge,
-    as before; a merge on its own accepts nothing here, so a vision change GitHub shows later holds and its card shows
-    it."""
+    sent (offer()) when that is the pair held now; without it, or for another pair, nothing is accepted. Nothing held:
+    Merge "ask me first" accepts the pair GitHub shows at its merge, once that pair's diff is checked (merge_hold); a
+    merge on its own accepts nothing here, so a vision change GitHub shows later holds and its card shows it."""
     card = t.pop("vision_card", None)
     held = t.get("vision_held")
-    if card or held:
-        t["vision_for"] = card or pair(held.get("head"), held.get("base"))
+    if held:
+        if card and card == pair(held.get("head"), held.get("base")):
+            t["vision_for"] = card
+        else:
+            t.pop("vision_for", None)
         return
     try:
         from .settings import merge_policy

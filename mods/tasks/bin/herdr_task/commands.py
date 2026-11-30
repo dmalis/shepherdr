@@ -2778,6 +2778,10 @@ def cmd_accept(args):
         t = s.find(args.id)
         if t["state"] != "ready":
             raise Fail(f"{s.name(t)} isn't ready ({t['state']}); only a Ready task can be accepted.")
+        from . import vision_hold  # dmalis/shepherdr#616: a vision hold is the person's own Accept, for the pair its card shows
+        no = vision_hold.refused(s, t, args)
+        if no:
+            raise Fail(f"{s.name(t)} isn't accepted. {no}")
         # Its agent at work again since it said ready: never accepted half done. Working again
         # (saved), and refused after the store is.
         if busy_again(t, [detail(k) for k in live_agents(s.key(t))]):
@@ -2807,7 +2811,6 @@ def cmd_accept(args):
         elif t.get("pr") or own_open_pr(s, t):
             how = "github"
             t["merge_asked"] = now()  # SHEP-320: as cmd_merge
-            from . import vision_hold  # dmalis/shepherdr#616: the pair its card showed, sent with the Accept
             vision_hold.offer(t, getattr(args, "head", None), getattr(args, "base", None))
             error = merge_now(s, t, accept=True)
             if error == IN_QUEUE:

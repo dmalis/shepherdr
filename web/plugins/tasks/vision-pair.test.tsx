@@ -2,6 +2,7 @@ import { expect, mock, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { Snapshot, Task } from '@shared/types.ts'
+import { acceptPair } from '@shared/vision-changes.ts'
 import { snapshot } from '../../demo/data.ts'
 
 // dmalis/shepherdr#616 (Codex's check): the Accept is for one exact pair. A card held for a change to the vision file
@@ -24,7 +25,20 @@ test('a held card shows the pair its Accept is for, under why it waits', () => {
   expect(text({ waitsWhy: why })).not.toContain('Accept merges commit')
 })
 
-test('its Accept sends the pair the card shows', () => {
-  const src = readFileSync(new URL('./client.tsx', import.meta.url), 'utf8')
-  expect(src).toContain("attempt({ type: 'accept', task: t.id, ...(t.visionHeld ? { head: t.visionHeld.head, base: t.visionHeld.base } : {}) })")
+test('acceptPair: the pair a held task shows, and nothing for one not held', () => {
+  const p = { head: 'a'.repeat(40), base: 'b'.repeat(40) }
+  expect(acceptPair({ visionHeld: p })).toEqual(p)
+  expect(acceptPair({})).toEqual({})
+})
+
+// Codex's focused check: every Accept sends it (herdr-task accepts nothing for a hold without it): the card, the E
+// shortcut, voice and the phone alert's Mark as done
+const src = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8')
+test('every Accept path sends the pair the card shows', () => {
+  expect(src('./client.tsx')).toContain("run={() => attempt({ type: 'accept', task: t.id, ...acceptPair(t) })}")
+  expect(src('./client.tsx')).toContain("void tryAct({ type: 'accept', task: t.id, ...acceptPair(t) }, undefined, onBranch(t) ? 'Merging…' : 'Marking as done…')")
+  expect(src('../../../service/voice-tools.ts')).toContain('body = { type: "accept", task: t.id, ...acceptPair(t) }')
+  expect(src('../../../service/push.ts')).toContain('accept: { task: t.id, ...acceptPair(t) }')
+  expect(src('../../public/sw.js')).toContain("act({ type: 'accept', task: d.accept.task, ...(d.accept.head && d.accept.base ? { head: d.accept.head, base: d.accept.base } : {}) })")
+  for (const f of ['./client.tsx', '../../../service/voice-tools.ts']) expect(src(f)).not.toMatch(/type: ["']accept["'], task: t\.id \}/)
 })

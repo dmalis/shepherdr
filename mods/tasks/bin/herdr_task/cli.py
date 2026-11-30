@@ -236,6 +236,10 @@ def main():
         print(f"herdr-task: {verb} runs on the machine that has the task, from its own agent's terminal: nothing sent.",
               file=sys.stderr)
         return 1
+    if verb == "accept" and lead and in_agent_terminal() and "--by-agent" not in rest:
+        # dmalis/shepherdr#616: an agent's accept sent to another machine or run as a job says so there, where its
+        # terminal can't be read: a vision hold is the person's own Accept (vision_hold.refused)
+        argv.insert(argv.index(verb) + 1, "--by-agent")
     if argv[:1] == ["--detach"]:
         # #1211: the window's way to run an action that may outlast its 30 s (an Accept waiting on GitHub's merge)
         argv = argv[1:]
@@ -605,6 +609,7 @@ def main():
     # dmalis/shepherdr#616: the pair (head and base commit) its card showed held for a vision change: merged only at it
     c.add_argument("--head", help="the head commit its card showed held (with --base): merged only while GitHub shows that pair")
     c.add_argument("--base", help="the base commit its card showed held (with --head)")
+    c.add_argument("--by-agent", action="store_true", help=argparse.SUPPRESS)  # from an agent's terminal (main)
     agent_opts(c)
     c.add_argument("--space")
     cmd("reopen", lambda a: cmd_state(a, "reopen"), "undo done or ready; a queued or scheduled task goes back to to do")

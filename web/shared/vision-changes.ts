@@ -52,3 +52,7 @@ export const visionPairArgs = (b: { head?: unknown; base?: unknown } | null | un
   const p = visionPairOf(b)
   return p ? ['--head', p.head, '--base', p.base] : []
 }
+
+/** what every Accept of a held task sends (the card, the E shortcut, voice, the phone's alert): the pair its card shows.
+ *  herdr-task accepts nothing for a hold without it */
+export const acceptPair = (t: { visionHeld?: VisionPair }): Partial<VisionPair> => (t.visionHeld ? { head: t.visionHeld.head, base: t.visionHeld.base } : {})

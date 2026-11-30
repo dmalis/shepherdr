@@ -246,7 +246,8 @@ self.addEventListener('notificationclick', (e) => {
   n.close()
   const then = (p) => e.waitUntil(p.then(refresh))
   if (e.action === 'later') return
-  if (e.action === 'accept' && d.accept) return then(act({ type: 'accept', task: d.accept.task }).then((r) => said(n, r, 'Done ✓', n.body)))
+  // dmalis/shepherdr#616: a vision hold's pair, as its card sends it
+  if (e.action === 'accept' && d.accept) return then(act({ type: 'accept', task: d.accept.task, ...(d.accept.head && d.accept.base ? { head: d.accept.head, base: d.accept.base } : {}) }).then((r) => said(n, r, 'Done ✓', n.body)))
   if (e.action === 'restart-all' && d.restart) return then(act({ type: 'restart-all', alert: d.restart.alert }).then((r) => said(n, r, 'Restarting ✓', n.body)))
   if (/^\d+$/.test(e.action) && d.answer)
     return then(act({ type: 'answer', chat: d.answer.chat, question: d.answer.question, choice: Number(e.action), fromAlert: true }).then((r) => said(n, r, 'Answered ✓', label)))

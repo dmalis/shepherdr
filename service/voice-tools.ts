@@ -12,6 +12,7 @@ import { planRows, windowWords, whyWords, healthWords } from "../core/machines.j
 import { AGENT_USAGE, notRead } from "../core/agent-usage.js";
 import { withAttention, yours } from "../web/shared/attention.ts";
 import { artifactsIn, everything, isEverything, isTilde, listOf, machineLabel, machineWarn, needsCount, nowGroups, onBranch, scheduleLine, schedulesOf, spaceLabel, spacesOf, etaOf, leftWords, statusWord, taskInSpace, taskLine, taskWhen, tstate, unreachable, whereWords } from "../web/shared/view.ts";
+import { acceptPair } from "../web/shared/vision-changes.ts";
 import { slottedSpaces } from "../web/shared/group-slots.ts";
 import { SOURCES, scrub, render, at, search, segments, type SourceArgs } from "./voice-data.ts";
 import { lookPage, type PageRead } from "./voice-page.ts";
@@ -871,7 +872,7 @@ async function act(snap: Snapshot, where: Where, io: VoiceIO, p: any, id: string
         if (s === "ready") {
           // the review card's button: on its own branch it merges, else it is just done
           const merges = onBranch(t);
-          ask = merges ? `Mark ${n} as done and merge it?` : `Mark ${n} as done?`; body = { type: "accept", task: t.id };
+          ask = merges ? `Mark ${n} as done and merge it?` : `Mark ${n} as done?`; body = { type: "accept", task: t.id, ...acceptPair(t) };  // dmalis/shepherdr#616: its card's pair
           did = merges ? `${n} is marked as done: it merges now.` : `${n} is marked as done.`;
         } else {
           // the menu's Mark as done on one not handed in: done as it is, nothing merged

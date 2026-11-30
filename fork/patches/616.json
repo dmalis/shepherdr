@@ -25,7 +25,10 @@
     "service/actions.ts",
     "service/model.ts",
     "web/plugins/tasks/client.tsx",
-    "web/demo/data.ts"
+    "web/demo/data.ts",
+    "service/voice-tools.ts",
+    "service/push.ts",
+    "web/public/sw.js"
   ],
   "tests": [
     "test/test_vision_hold.py",
