@@ -310,6 +310,14 @@ class ExtraRounds(unittest.TestCase):
         actions = open(os.path.join(ROOT, "service", "actions.ts")).read()
         decide = actions[actions.index('case "task-decide"'):actions.index('case "task-override"')]
         self.assertNotIn('"--", ', decide)
+        # to another machine: only the card's own choice, from no agent's terminal; any other answer as before
+        for argv, agent in ((["herdr-task", "--on", "mini", "answer", self.ref, "--wait", WAIT, "Rename it"], False),
+                            (["herdr-task", "--on", "mini", "answer", self.ref, "--wait", WAIT, "--review-more", "x"], True)):
+            err = io.StringIO()
+            with mock.patch.object(sys, "argv", argv), contextlib.redirect_stderr(err), \
+                    mock.patch("herdr_task.feedback_page.in_agent_terminal", lambda: agent):
+                self.assertEqual(cli.main(), 1, argv)
+            self.assertIn("machine that has the task", err.getvalue())
 
 
 class Overrides(unittest.TestCase):
