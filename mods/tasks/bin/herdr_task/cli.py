@@ -447,6 +447,10 @@ def main():
     c.add_argument("--without", metavar="WORDS", help="only after your reviewer ended in an error (maybe its provider "
                                                       "refusing it): the person's own words saying to hand it in without "
                                                       "review; ready then takes it, saying no review ran and why")
+    # dmalis/shepherdr#623: a round the worker records itself names the vision answers its reviewer checked
+    c.add_argument("--vision", help="a round you record yourself (--report): the project vision answers your reviewer "
+                                    "checked, one line each, so the hand-in can say they were checked; where Herdr starts "
+                                    "the reviewer it reads them from your planned description itself")
     # dmalis/shepherdr#543: the pull request description its reviewer checks (as ready's --pr-body)
     c.add_argument("--pr-body", dest="pr_body", help="where Herdr starts the reviewer: the pull request description you "
                                                      "plan (kept, as ready's --pr-body), for your reviewer to check")

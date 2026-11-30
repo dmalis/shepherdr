@@ -1330,9 +1330,12 @@ def cmd_reviewed(args):
             raise Fail(f"All {rounds} review rounds of {s.name(t)} are used: that is the number the person asked for, so no "
                        "more review. Fix what the last round found at or above Must fix, commit, and say ready, writing on "
                        "the card (its details) that the last fix wasn't reviewed again.")
+        from .vision import SEEN, seen_by_worker  # dmalis/shepherdr#623: the vision answers this round checked
+        seen = seen_by_worker(t, getattr(args, "vision", None))
         text = " ".join(str(args.report or "").split())[:2000]
         t.setdefault("reviews", []).append({"round": used + 1, "result": "report", "text": text, "at": now(), "head": head,
-                                            "by": os.environ.get("HC_TERMINAL_ID"), **(art or {})})
+                                            "by": os.environ.get("HC_TERMINAL_ID"), **(art or {}),
+                                            **({SEEN: seen} if seen else {})})
         t.pop("review_out", None)
         s.dirty = True
         v = view(s, t)
