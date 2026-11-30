@@ -21,7 +21,7 @@ import { iconValue } from "../core/space-icon.js";
 import { withGroupSlots } from "../core/group-slots.js";
 const { READ, assistantOf, withMove, withSection, withoutSection, withSectionName, withIcon, withMachineLook, withOrder, withMachineOrder, DELETED, deletedSection, withRestoredSection } = SP as any;
 import { type Compat } from "./compat.ts";
-import { answeredWith, failedFor, goingNow, noteFailed, noteWent, once, saidOf, wentIn } from "./send-once.ts";
+import { answeredWith, failedFor, goingNow, noteFailed, noteWent, once, release, saidOf, wentIn } from "./send-once.ts";
 import { saidKey } from "../web/shared/said.ts";
 import { execTemplate, ownId, withoutSpace } from "./spaces.ts";
 import * as MA from "../core/machine-add.js";
@@ -205,12 +205,14 @@ export function forgetHeld(wipe = false) {
  *  failed, or unknown (a restart that lost it). Never sends anything itself, so no Enter goes for a stuck one. */
 function sendState(cid: string) {
   // dmalis/shepherdr#657: which words went by this id (a question's card shows which of its answers it was)
-  const s = saidOf(cid) ?? held.find((x) => x.cid === cid)?.said;
+  const s = saidOf(cid) ?? held.find((x) => x.cid === cid)?.said ?? onItsWay.get(cid) ?? firsts.get(cid) ?? offlineSaid(cid);
   const said = s ? { said: s } : {};
   const h = held.find((x) => x.cid === cid);
   if (h) return { ok: true, state: "waiting", waitsFor: h.answer ? WAITS_ANSWER : "turn", ...said };
   // dmalis/shepherdr#657: a fresh Assistant's first message that waits for it to get past its start screen
   if (firsts.has(cid)) return { ok: true, state: "waiting", waitsFor: WAITS_ANSWER, ...said };
+  // dmalis/shepherdr#657: kept for its machine to come back, its Assistant started then
+  if ([...starts.values()].some((w) => w.cids.has(cid))) return { ok: true, state: "waiting", ...said };
   // dmalis/shepherdr#671: out of the held line, not yet noted as went in: it is going in now
   if (onItsWay.has(cid) || goingNow(cid)) return { ok: true, state: "sending", ...said };
   const went = wentIn(cid);
@@ -221,11 +223,11 @@ function sendState(cid: string) {
 }
 /** dmalis/shepherdr#657: first messages (by their page's id) of a fresh Assistant hc couldn't hand them to yet (its
  *  CLI's start screen): they go once it is idle past it (firstWhenIdle), then count as went in, or fail */
-const firsts = new Set<string>();
+const firsts = new Map<string, string>();
 /** agents a held message is going to right now: a new send waits behind it (dmalis/shepherdr#59) */
 const inFlight = new Set<string>();
 /** the ids of held messages going in right now (dmalis/shepherdr#671): asked about meanwhile, they say so */
-const onItsWay = new Set<string>();
+const onItsWay = new Map<string, string | undefined>();
 let draining: ReturnType<typeof setInterval> | null = null, busy = false;
 function drain() {
   draining ??= setInterval(async () => {
@@ -252,7 +254,7 @@ function drain() {
         // one that can't go now is told to its page (Chat.failed: Not sent, with Retry), never dropped quietly
         if (alive) m.note?.();
         if (alive && m.answer) inFlight.add(m.addr);
-        if (m.cid) onItsWay.add(m.cid);
+        if (m.cid) onItsWay.set(m.cid, m.said);
         const at = Date.now();
         const r: any = alive
           ? await sendFromChat({ hc: asPerson(m.hub), sleep: (ms: number) => Bun.sleep(ms), status: () => (m.hub.terminals.get(m.addr) as any)?.status?.state ?? null, card: m.card, asking: m.asks }, m.addr, m.kind, m.body).catch((e: Error) => ({ code: 1, stderr: e.message })).finally(() => { if (m.answer) inFlight.delete(m.addr); })
@@ -261,7 +263,7 @@ function drain() {
         if (m.cid) onItsWay.delete(m.cid);
         // it asks again (a next question right after the answer): back in its place, waiting for that answer too
         if (r.code !== 0 && r.asking) { held.splice(Math.min(i, held.length), 0, { ...m, now: false }); cleared.delete(m.addr); behind.add(m.addr); continue; }
-        if (r.code !== 0 && m.cid) noteFailed(m.addr, m.cid, refusal(r).message, !!r.stuck);
+        if (r.code !== 0 && m.cid) noteFailed(m.addr, m.cid, refusal(r).message, !!r.stuck, m.said);
         // it went: asked again with its id (a page that lost its answer, or checking on it), it says so, across a restart
         if (r.code === 0 && m.cid) noteWent(m.cid, at, m.said);
       }
@@ -275,18 +277,44 @@ function drain() {
 
 // An Assistant's first message for a space whose machine is offline (the window's chat does the same): kept here and
 // sent again, so the Assistant starts there once the machine is back. One per space, the latest words; a day at most.
-const starts = new Map<string, { b: any; hub: Hub; compat: Compat; at: number }>();
+// dmalis/shepherdr#657: started here, not sent again through act (whose send-once answer for its id is still "waiting"):
+// each message it gathered, by its page's id, then says went in, waits for the start screen, or failed with Retry.
+const starts = new Map<string, { b: any; hub: Hub; compat: Compat; at: number; cids: Map<string, string>; msgs: any[] }>();
+/** a page's message kept for its machine to come back: its words (dmalis/shepherdr#657), or undefined */
+const offlineSaid = (cid: string) => { for (const w of starts.values()) if (w.cids.has(cid)) return w.cids.get(cid); };
+/** how often a start kept for an offline machine looks whether it is back (ms; tests: less) */
+export const START_WAIT = { every: 15_000 };
 let startTimer: ReturnType<typeof setInterval> | null = null;
 function startWhenBack() {
   startTimer ??= setInterval(async () => {
     const up = new Set((await addedMachines()).filter((m: any) => m.state === "connected").map((m: any) => m.name));
     for (const [space, w] of [...starts]) {
       const machine = space.split("/")[0];
-      if (Date.now() - w.at > 86_400_000) starts.delete(space);
-      else if (up.has(machine)) { starts.delete(space); await act(w.hub, w.b, w.compat).catch(() => null); }
+      const ids = [...w.cids];
+      if (Date.now() - w.at > 86_400_000) {
+        starts.delete(space);
+        for (const [id, s] of ids) noteFailed(w.b.chat, id, "Its machine didn't come back within a day.", false, s);
+      } else if (up.has(machine)) {
+        starts.delete(space);
+        // an Assistant started there meanwhile (another device): each message goes to it by its own id, as any send
+        if (w.compat.addrOf(w.b.chat)) {
+          for (const m of w.msgs) {
+            if (typeof m.cid === "string") release(m.cid.slice(0, 80));
+            await act(w.hub, m, w.compat).catch(() => null);
+          }
+          continue;
+        }
+        try {
+          const r: any = await startFresh(w.hub, w.b, w.compat, { ids, msgs: w.msgs });
+          // in at its start (one that waits past its start screen, or for its machine again, is noted then)
+          if (!r?.waiting) for (const [id, s] of ids) noteWent(id, r?.at ?? Date.now(), s);
+        } catch (e) {
+          for (const [id, s] of ids) noteFailed(w.b.chat, id, (e as Error).message || "The Assistant didn't start.", false, s);
+        }
+      }
     }
     if (!starts.size && startTimer) { clearInterval(startTimer); startTimer = null; }
-  }, 15_000);
+  }, START_WAIT.every);
 }
 
 // An Assistant whose CLI showed a screen of its own (trust this folder) before hc could hand it its first message: the
@@ -298,10 +326,10 @@ function startWhenBack() {
 /** how often a fresh Assistant past its start screen is looked at for its first message (ms; tests: less) */
 export const FIRST_WAIT = { every: 2000 };
 // dmalis/shepherdr#657: `ended` hears how it ended: went in (when), or not, with why (`turn`: it began without it).
-export function firstWhenIdle(hub: Hub, addr: string, text: string, every = 2000, ended?: (r: { went: boolean; at?: number; why?: string; turn?: boolean }) => void) {
+export function firstWhenIdle(hub: Hub, addr: string, text: string, every = 2000, ended?: (r: { went: boolean; at?: number; why?: string; turn?: boolean; stuck?: boolean }) => void) {
   const until = Date.now() + 15 * 60_000;
   let busy = false;
-  const stop = (r: { went: boolean; at?: number; why?: string; turn?: boolean }) => { clearInterval(timer); ended?.(r); };
+  const stop = (r: { went: boolean; at?: number; why?: string; turn?: boolean; stuck?: boolean }) => { clearInterval(timer); ended?.(r); };
   const timer = setInterval(async () => {
     const t: any = hub.terminals.get(addr);
     if (!t || t.state !== "live") return stop({ went: false, why: "The Assistant ended before your message reached it." });
@@ -319,8 +347,9 @@ export function firstWhenIdle(hub: Hub, addr: string, text: string, every = 2000
       }
       clearInterval(timer);
       const at = Date.now();
-      const r: any = await hub.send(addr, text).catch((e: Error) => ({ code: 1, stderr: e.message }));
-      ended?.(r?.code === 0 ? { went: true, at } : { went: false, why: refusal(r).message });
+      // dmalis/shepherdr#657: as the chat sends (core/send.js): one that stays in Claude Code's box is stuck, never went in
+      const r: any = await sendFromChat({ hc: asPerson(hub), sleep: (ms: number) => Bun.sleep(ms), status: () => (hub.terminals.get(addr) as any)?.status?.state ?? null, card: () => false, asking: () => false }, addr, kindOf(t) ?? "", text).catch((e: Error) => ({ code: 1, stderr: e.message }));
+      ended?.(r?.code === 0 ? { went: true, at } : { went: false, why: refusal(r).message, stuck: !!r?.stuck });
     } finally { busy = false; }
   }, every);
   return timer;
@@ -374,7 +403,7 @@ function taskOf(b: any) {
 
 /** A space's Assistant chat with no Assistant yet: the first message starts it (the assistant template) with the
  *  message as its task, labelled for its space. -> { ok, started, at, addr }, or { waiting } for an offline machine. */
-async function startFresh(hub: Hub, b: any, compat: Compat): Promise<any> {
+async function startFresh(hub: Hub, b: any, compat: Compat, back?: { ids: [string, string][]; msgs: any[] }): Promise<any> {
   // a space's Assistant chat with no Assistant yet: the first message starts it (the assistant template) with the
   // message as its task, labelled for its space
   const space = b.chat.slice(2).replace(":", "/"), sp = compat.spaceOf(space);
@@ -386,8 +415,11 @@ async function startFresh(hub: Hub, b: any, compat: Compat): Promise<any> {
   const task = [feedbackLine(b.feedback) + text, ...files].join("\n\n");
   // its machine offline: it waits (the web shows it waiting to be reached) and starts once the machine is back
   if (sp.machine && !(await addedMachines()).some((m: any) => m.name === sp.machine && m.state === "connected")) {
-    const was = starts.get(space)?.b.text;
-    starts.set(space, { b: { ...b, text: was ? `${was}\n\n${text}` : text }, hub, compat, at: Date.now() });
+    const had = starts.get(space);
+    // dmalis/shepherdr#657: each message's page id kept with it, so each says waiting, then went or failed, when it starts
+    const cids = new Map(had?.cids ?? []);
+    for (const [id, s] of back?.ids ?? (typeof b.cid === "string" && b.cid ? [[b.cid.slice(0, 80), saidKey(text)] as [string, string]] : [])) cids.set(id, s);
+    starts.set(space, { b: { ...b, text: had ? `${had.b.text}\n\n${text}` : text }, hub, compat, at: Date.now(), cids, msgs: [...(had?.msgs ?? []), ...(back ? back.msgs : [b])] });
     startWhenBack();
     return { ok: true, waiting: true };
   }
@@ -407,15 +439,19 @@ async function startFresh(hub: Hub, b: any, compat: Compat): Promise<any> {
   // dmalis/shepherdr#657: hc couldn't hand it its first message (its CLI's start screen, a trust Yes/No that only the
   // person answers): it waits, and counts as went in only once it really goes; never "started" as if it went
   const waits = out.first_message?.sent === false;
+  // the pages' ids it carries: this send's, or (a start kept for an offline machine) every message it gathered
+  const ids: [string, string][] = back?.ids ?? (cid ? [[cid, saidKey(text)]] : []);
   if (waits) {
-    if (cid) firsts.add(cid);
+    for (const [id, s] of ids) firsts.set(id, s);
     firstWhenIdle(hub, addr, tpl.words ? `${tpl.words}\n\n${task}` : task, FIRST_WAIT.every, (r) => {
-      if (!cid) return;
-      firsts.delete(cid);
+      if (!ids.length) return;
       // it began without it: in only when its log has the person's words after all (hc got it in late)
       const seen = r.turn && (compat.reader?.(addr)?.conv?.items ?? []).some((x: any) => x.kind === "user" && said(String(x.text ?? "")).includes(said(text)));
-      if (r.went || seen) noteWent(cid, r.at ?? Date.now(), saidKey(text));
-      else noteFailed(addr, cid, r.why ?? "It didn't reach the Assistant.");
+      for (const [id, s] of ids) {
+        firsts.delete(id);
+        if (r.went || seen) noteWent(id, r.at ?? Date.now(), s);
+        else noteFailed(addr, id, r.why ?? "It didn't reach the Assistant.", !!r.stuck, s);
+      }
     });
   }
   try { mkdirSync(first, { recursive: true }); writeFileSync(writable(join(first, `${String(addr).replace(/[^\w.-]/g, "_")}.txt`)), text); } catch {}
@@ -883,6 +919,13 @@ export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
       const words = saidKey(String(b.text ?? "").trim());
       if (w?.said && w.said !== words) return answeredWith(w.said);
       if (w) return { ok: true, waiting: true, waitsFor: w.answer ? WAITS_ANSWER : "turn" };
+      // out of the held line and going in right now (one kept across a restart has no send-once record meanwhile):
+      // the same one, never a second, whatever its words
+      if (onItsWay.has(cid)) {
+        const was = onItsWay.get(cid);
+        if (was && was !== words) return answeredWith(was);
+        return { ok: true, waiting: true, waitsFor: "turn" };
+      }
       return once(cid, async (again) => (typeof b.was === "string" && arrived(b, compat)) || sendNow(hub, b, compat, again), words);
     }
     case "stop": {

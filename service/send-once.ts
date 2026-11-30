@@ -55,6 +55,7 @@ export function once(cid: string, go: (again: boolean) => Promise<unknown>, said
   const on = going.get(cid);
   if (on) return on;
   if (said) saids.set(cid, said);
+  tried.delete(cid);
   const p = go(stuck.has(cid));
   going.set(cid, p);
   p.then(
@@ -70,18 +71,34 @@ export function once(cid: string, go: (again: boolean) => Promise<unknown>, said
       going.delete(cid);
       if ((e as { stuck?: boolean })?.stuck) stuck.add(cid);
       // it never went: another answer may go in its place; one still in the box keeps its words
-      else saids.delete(cid);
+      else {
+        saids.delete(cid);
+        if (said) tried.set(cid, said);
+      }
     },
   );
   return p;
 }
 
+/** dmalis/shepherdr#657: a send whose answer was "waiting" (kept for its machine to come back) goes now: its id is
+ *  free for that one go (its words stay its own meanwhile, so another answer under it is still refused) */
+export function release(cid: string) {
+  const was = load().get(cid);
+  if (!(was?.result as { waiting?: boolean } | undefined)?.waiting) return;
+  load().delete(cid);
+  if (was?.said) saids.set(cid, was.said);
+}
+
 /** a send by this id is on its way in now (dmalis/shepherdr#657: a second page asking says so) */
 export const goingNow = (cid: string) => going.has(cid);
 
+/** the words of sends by an id that failed (dmalis/shepherdr#657): its card still shows which answer, with Retry;
+ *  another answer may go in its place, since nothing went */
+const tried = new Map<string, string>();
+
 /** the fingerprint of the words a send by this id carried (dmalis/shepherdr#657), while it is known here */
 export function saidOf(cid: string): string | null {
-  return load().get(cid)?.said ?? saids.get(cid) ?? null;
+  return load().get(cid)?.said ?? saids.get(cid) ?? tried.get(cid) ?? null;
 }
 
 /** when a send went in (by its page's id), from its kept answer: null when it didn't, or isn't known here */
@@ -95,6 +112,7 @@ export function wentIn(cid: string): number | null {
 /** a held message went in after its first answer said waiting (dmalis/shepherdr#59): asked again with its id, the
  *  answer is now that it went in (kept on disk, so a restart never sends it twice) */
 export function noteWent(cid: string, at: number, said?: string) {
+  tried.delete(cid);
   const d = load();
   const was = d.get(cid)?.said ?? said;
   d.set(cid, { at: Date.now(), result: { ok: true, at }, ...(was ? { said: was } : {}) });
@@ -103,13 +121,15 @@ export function noteWent(cid: string, at: number, said?: string) {
 
 /** held messages that couldn't go once the agent was free, by agent address: the page shows them failed with Retry */
 const heldFailed = new Map<string, { cid: string; error: string; at: number }[]>();
-export function noteFailed(addr: string, cid: string, error: string, stayed = false) {
+export function noteFailed(addr: string, cid: string, error: string, stayed = false, said?: string) {
   // it stayed in Claude Code's box: its Retry presses Enter only
   if (stayed) stuck.add(cid);
-  // still in the box, its words stay its own: another answer under its id is refused (dmalis/shepherdr#657)
-  const was = load().get(cid)?.said;
+  // still in the box, its words stay its own: another answer under its id is refused (dmalis/shepherdr#657); one that
+  // never went keeps its words only to be shown (its card's Retry)
+  const was = load().get(cid)?.said ?? saids.get(cid) ?? said;
   if (stayed && was) saids.set(cid, was);
   else if (!stayed) saids.delete(cid);
+  if (was) tried.set(cid, was);
   // its Retry goes again (its answer was "held", not "in")
   if (load().delete(cid)) save();
   const list = (heldFailed.get(addr) ?? []).filter((f) => f.cid !== cid && Date.now() - f.at < KEEP);
@@ -131,5 +151,6 @@ export function forgetAll() {
   going.clear();
   stuck.clear();
   saids.clear();
+  tried.clear();
   heldFailed.clear();
 }

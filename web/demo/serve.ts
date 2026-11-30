@@ -36,7 +36,7 @@ import { caseCookie, caseOf, keepCase } from './keep-case.ts'
 // fork Needs you 5/6: what needs the person, worked out as the service does (service/attention.ts)
 import { withAttention } from '../shared/attention.ts'
 import { keepTyped } from '../../service/typed-kept.ts'
-import { saidKey } from '../shared/said.ts'
+import { answerKey, saidKey } from '../shared/said.ts'
 /** a snapshot as the service sends it: Needs you, then the typed asks that were the person's at the last read (#592) */
 const served = (s: Snapshot) => { const out = withAttention(s); keepTyped(out); return out }
 
@@ -327,6 +327,8 @@ function action(a: Record<string, any>): unknown {
     if (was) return was.state === 'went' ? { ok: true, at: Date.now() } : { ok: true, waiting: true, waitsFor: 'turn' }
     answers.set(a.cid, { state: 'waiting', said })
     setTimeout(() => (answers.set(a.cid, { state: 'went', said, at: Date.now() }), say(a.chat, { who: 'you', text: a.text, cid: a.cid })), ANSWER_TURN)
+    // then Shepherdr passes it on: the hand-up taken back on every task it holds (templates/assistant.md), so the card goes
+    setTimeout(() => each((snap) => { snap.tasks = snap.tasks.map((x) => (x.wait?.up && answerKey(x.wait.up.lead, x.wait.up.what) === a.cid ? { ...x, wait: { ...x.wait, up: { ...x.wait.up, settled: true } } } : x)) }), ANSWER_TURN + 3000)
     return { ok: true, waiting: true, waitsFor: 'turn' }
   }
   // #1560: a message held for the agent's turn waits here until Send now (or goes with Remove)

@@ -5,6 +5,8 @@
 // - an Assistant hc couldn't hand the answer to (its start screen, first_message.sent false), or that ended first:
 //   waiting, then went in only once it really goes, or failed; never typed into its start screen;
 // - the same send replayed before a fresh Assistant shows here: one start, one answer.
+// The review's: a replay while an answer kept across a restart goes in; a start kept for an offline machine; a first
+// message left in Claude Code's box; a failure that keeps which answer it was.
 // Fake hub and a stand-in hc, no real agent.
 import { afterAll, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
@@ -14,19 +16,21 @@ import { Compat } from "./compat.ts";
 import * as A from "./actions.ts";
 import { forgetAll } from "./send-once.ts";
 import { saidKey } from "../web/shared/said.ts";
+import { SETTLE } from "../core/send.js";
 
 const { act, forgetHeld } = A;
 setDefaultTimeout(30_000);
 // (the first message of a fresh Assistant is looked for this often here, not every 2 s)
 if ((A as any).FIRST_WAIT) (A as any).FIRST_WAIT.every = 20;
+if ((A as any).START_WAIT) (A as any).START_WAIT.every = 20;
 
 const SPACE = { "herdr.role": "coordinator", "herdr.coordinator.space": "sp1", "herdr.space": "sp1", "herdr.agent": "codex" };
 const Q = "“Ship it now or wait for the release?”";
 const YES = `${Q}: Ship it now`, NO = `${Q}: Wait for the release`;
 
 // hc for a fresh start: records each run, answers as herdr-core does; `first` says whether it handed over the message
-const dir = mkdtempSync(join(tmpdir(), "shep-answer-once-")), ran = join(dir, "ran.txt"), first = join(dir, "first"), hcFile = join(dir, "hc");
-writeFileSync(hcFile, `#!/bin/sh\nprintf '%s\\n' "$*" >> "${ran}"\n[ "$1" = run ] && echo "{\\"address\\":\\"t7\\",\\"first_message\\":{\\"sent\\":$(cat "${first}")}}"\nexit 0\n`, { mode: 0o755 });
+const dir = mkdtempSync(join(tmpdir(), "shep-answer-once-")), ran = join(dir, "ran.txt"), first = join(dir, "first"), hcFile = join(dir, "hc"), machines = join(dir, "machines"), screen = join(dir, "screen");
+writeFileSync(hcFile, `#!/bin/sh\nprintf '%s\\n' "$*" >> "${ran}"\n[ "$1" = machine ] && cat "${machines}"\n[ "$1" = read ] && cat "${screen}"\n[ "$1" = run ] && echo "{\\"address\\":\\"t7\\",\\"first_message\\":{\\"sent\\":$(cat "${first}")}}"\nexit 0\n`, { mode: 0o755 });
 const hcWas = process.env.SHEPHERDR_HC;
 process.env.SHEPHERDR_HC = hcFile;
 afterAll(() => { if (hcWas === undefined) delete process.env.SHEPHERDR_HC; else process.env.SHEPHERDR_HC = hcWas; });
@@ -62,7 +66,7 @@ function world(fresh = false) {
 const answer = (w: { hub: any; compat: any }, key: string, text: string) => act(w.hub, { type: "send", chat: "p:sp1", text, human: true, cid: key }, w.compat) as Promise<any>;
 const state = (w: { hub: any; compat: any }, key: string) => act(w.hub, { type: "send-state", cid: key }, w.compat) as Promise<any>;
 
-beforeEach(() => { forgetAll(); forgetHeld(true); writeFileSync(ran, ""); writeFileSync(first, "true"); });
+beforeEach(() => { forgetAll(); forgetHeld(true); writeFileSync(ran, ""); writeFileSync(first, "true"); writeFileSync(machines, JSON.stringify({ machines: [] })); writeFileSync(screen, ""); });
 
 test("two tabs: a second answer to the same question is refused and told which went; only the first reaches Shepherdr", async () => {
   const w = world();
@@ -155,7 +159,8 @@ test("an Assistant that ends before the answer reached it: failed, and its Retry
   await answer(w, "hu-q6-1", YES);
   w.hub.terminals.set("t7", { address: "t7", state: "finished", status: null, labels: { ...SPACE } });
   for (let i = 0; i < 50; i++) { if ((await state(w, "hu-q6-1")).state === "failed") break; await Bun.sleep(20); }
-  expect(await state(w, "hu-q6-1")).toMatchObject({ state: "failed", error: expect.stringContaining("ended") });
+  // its words kept: the card still shows which answer, with Retry (review: a failure lost them)
+  expect(await state(w, "hu-q6-1")).toMatchObject({ state: "failed", error: expect.stringContaining("ended"), said: saidKey(YES) });
   expect(w.sent).toEqual([]);
   // Retry: a fresh start again (the space has no Assistant), the answer its first message
   writeFileSync(first, "true");
@@ -177,4 +182,65 @@ test("an Assistant that fails to start: the answer is not in, and Retry tries ag
   }
   expect(await answer(w, "hu-q7-1", YES)).toMatchObject({ ok: true, started: true });
   expect(runs().length).toBe(1);
+});
+
+const until = async (ok: () => Promise<boolean> | boolean, ms = 5000) => { for (let t = Date.now(); Date.now() - t < ms && !(await ok()); ) await Bun.sleep(20); };
+
+test("a restart, then a replay while the kept answer goes in: refused, or the same one, never a second send", async () => {
+  const w = world();
+  const t = w.hub.terminals.get("t1");
+  t.status = { state: "blocked" };
+  expect(await answer(w, "hu-q8-1", YES)).toMatchObject({ waiting: true });
+  // a restart: what waits comes back from disk; nothing else is known here
+  forgetHeld();
+  forgetAll();
+  w.slowly(1500);
+  t.status = { state: "idle" };
+  await until(async () => (await state(w, "hu-q8-1")).state === "sending");
+  expect(await state(w, "hu-q8-1")).toMatchObject({ state: "sending", said: saidKey(YES) });
+  // (main's line took it out of the held list first: another answer under its id went as a second message)
+  expect(await answer(w, "hu-q8-1", NO)).toMatchObject({ ok: false, answered: true, said: saidKey(YES) });
+  expect(await answer(w, "hu-q8-1", YES)).toMatchObject({ ok: true, waiting: true });
+  await until(async () => (await state(w, "hu-q8-1")).state === "went");
+  expect(w.sent.map((s) => s.text)).toEqual([YES]);
+  expect(await answer(w, "hu-q8-1", NO)).toMatchObject({ ok: false, answered: true, said: saidKey(YES) });
+});
+
+test("a first message kept for an offline machine starts its Assistant once that is back: waiting until then, then in", async () => {
+  const w = world(true);
+  w.compat.spaceList = [{ id: "m1/sp2", machine: "m1", folder: "/srv/shop", assistant: null }];
+  w.compat.addrOf = () => null;
+  const send = (text: string) => act(w.hub, { type: "send", chat: "p:m1:sp2", text, human: true, cid: "hu-q9-1" }, w.compat) as Promise<any>;
+  expect(await send(YES)).toMatchObject({ ok: true, waiting: true });
+  expect(await state(w, "hu-q9-1")).toMatchObject({ state: "waiting", said: saidKey(YES) });
+  expect(await send(NO)).toMatchObject({ ok: false, answered: true, said: saidKey(YES) });
+  expect(runs()).toEqual([]);
+  writeFileSync(machines, JSON.stringify({ machines: [{ name: "m1", state: "connected" }] }));
+  // (it was sent again through the send action, whose kept answer for its id still said waiting: no Assistant started)
+  await until(async () => (await state(w, "hu-q9-1")).state === "went");
+  expect(runs().length).toBe(1);
+  expect(runs()[0]).toContain("--on m1");
+  expect(runs()[0]).toMatch(/Ship it now$/);
+  expect(await state(w, "hu-q9-1")).toMatchObject({ state: "went", said: saidKey(YES) });
+  expect(await send(YES)).toMatchObject({ ok: true });
+  expect(runs().length).toBe(1);
+});
+
+test("a first message that stays in Claude Code's box: failed as stuck with its words, never counted as in", async () => {
+  const was = { ...SETTLE };
+  Object.assign(SETTLE, { looks: 3, every: 10 });
+  try {
+    writeFileSync(first, "false");
+    const w = world(true);
+    expect(await answer(w, "hu-q10-1", YES)).toMatchObject({ waiting: true });
+    // past its start screen, but Claude Code took no Enter: the words sit in its box
+    writeFileSync(screen, `──────\n❯ ${YES}\n──────\n`);
+    w.hub.terminals.set("t7", { address: "t7", state: "live", foreground: { name: "claude" }, status: { state: "idle" }, turn: 0, labels: { ...SPACE, "herdr.agent": "claude" } });
+    await until(async () => (await state(w, "hu-q10-1")).state === "failed");
+    expect(w.sent).toEqual([{ addr: "t7", text: YES }]);
+    // (main's first message counted hc send's word: "in" while it sat in the box)
+    expect(await state(w, "hu-q10-1")).toMatchObject({ state: "failed", said: saidKey(YES) });
+  } finally {
+    Object.assign(SETTLE, was);
+  }
 });

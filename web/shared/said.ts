@@ -10,3 +10,7 @@ export function saidKey(text: string): string {
   }
   return `${s.length.toString(36)}.${h.toString(36)}`
 }
+
+/** a handed-up question's one send id: its lead wait and its words, the same for every task it holds (each was handed
+ *  up at its own moment, so never a time), in every tab and after a reload; never which answer (a second is refused) */
+export const answerKey = (lead: string, what: string) => `hu-${lead}-${saidKey(what)}`.slice(0, 80)

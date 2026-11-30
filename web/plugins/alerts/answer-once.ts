@@ -6,10 +6,11 @@
 // back. One store for every card of the same question, so its tray row, its task's card and a side pane agree.
 import { useEffect, useSyncExternalStore } from 'react'
 import { act } from '@client/kernel.ts'
-import { saidKey } from '@shared/said.ts'
+import { answerKey, saidKey } from '@shared/said.ts'
 
-/** the question's one send id: its lead wait and when it was handed up (never which answer: a second pick is refused) */
-export const answerKey = (lead: string, at: number | string) => `hu-${lead}-${at}`.slice(0, 80)
+export { answerKey } from '@shared/said.ts'
+/** the send id of the question a card shows (its hand-up): the same from every task the question holds */
+export const questionKey = (u: { lead: string; what: string }) => answerKey(u.lead, u.what)
 
 /** what became of a question's answer. none: nothing went by its id; lost: this page's send got no answer back (it may
  *  or may not have gone: Retry with the same id finds out) */
@@ -39,15 +40,40 @@ const changed = () => {
   version++
   for (const l of listeners) l()
 }
+/** what this device last knew of each question's answer, across reloads (a day): an answer the service no longer
+ *  knows (a restart, its hour-long record gone) is never offered again as if nothing went */
+const KEPT = 'shepherdr.handups'
+type Kept = Record<string, { state: AnswerState['state']; said?: string; at: number }>
+function kept(): Kept {
+  try {
+    return JSON.parse(globalThis.localStorage?.getItem(KEPT) || '{}') as Kept
+  } catch {
+    return {}
+  }
+}
+function keep(key: string, s: AnswerState) {
+  try {
+    const all = kept()
+    for (const [k, v] of Object.entries(all)) if (Date.now() - v.at > 86_400_000) delete all[k]
+    if (s.state === 'none') delete all[key]
+    else all[key] = { state: s.state, ...(s.said ? { said: s.said } : {}), at: Date.now() }
+    globalThis.localStorage?.setItem(KEPT, JSON.stringify(all))
+  } catch {}
+}
 const set = (key: string, s: AnswerState) => {
   states.set(key, s)
+  keep(key, s)
   changed()
 }
 export const answerOf = (key: string): AnswerState => states.get(key) ?? { state: 'none' }
 /** tests: a new page */
-export function forgetAnswers() {
+export function forgetAnswers(device = false) {
   states.clear()
   own.clear()
+  if (device)
+    try {
+      globalThis.localStorage?.removeItem(KEPT)
+    } catch {}
   changed()
 }
 
@@ -60,18 +86,25 @@ export async function checkAnswer(key: string): Promise<AnswerState> {
   } catch {
     return answerOf(key)
   }
-  const said = typeof s?.said === 'string' ? s.said : undefined
-  const was = answerOf(key)
+  // this page's own word, else this device's from before a reload
+  const k = kept()[key]
+  const was = states.get(key) ?? (k ? { state: k.state, said: k.said } : answerOf(key))
+  // the answer it was: the service's word, else the one this page tried (a failure keeps its choice and Retry)
+  const said = typeof s?.said === 'string' ? s.said : was.said
   const next: AnswerState =
     s?.state === 'went' || s?.state === 'waiting' || s?.state === 'sending'
       ? { state: s.state, said }
       : s?.state === 'failed'
         ? { state: 'failed', said, error: s.error || "It didn't reach Shepherdr." }
         : // unknown to the service: this page's own send on its way (not there yet) or that got no answer back stays
-          // so (Retry), else nothing went
-          (was.state === 'sending' && own.has(key)) || was.state === 'lost' || was.state === 'failed'
-          ? was
-          : { state: 'none' }
+          // so (Retry); one it said was on its way or waiting and then lost (a restart) is not confirmed (Retry, the
+          // same id); else nothing went
+          // (one it said went in stays so: asked again, the service refuses any other answer only for an hour)
+          (was.state === 'sending' && own.has(key)) || was.state === 'lost' || was.state === 'failed' || was.state === 'went'
+          ? { ...was, ...(was.state === 'failed' && !was.error ? { error: "It didn't reach Shepherdr." } : {}), ...(was.state === 'lost' ? { error: LOST } : {}) }
+          : was.state === 'sending' || was.state === 'waiting'
+            ? { state: 'lost', said, error: LOST }
+            : { state: 'none' }
   set(key, next)
   return next
 }
