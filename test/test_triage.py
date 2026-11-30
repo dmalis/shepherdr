@@ -607,6 +607,27 @@ class Scoring(Triaged):
             self.assertTrue(body.endswith("lists every hold."))
             held = {n: x for n, x in held.items() if n not in batch}
 
+    def test_no_doc_offers_a_by_hand_way_to_lift_a_hold(self):
+        # #721 round 4: removing a hold from the record by hand races a scoring run and can lose a newer hold
+        repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        for doc in ("docs/settings.md", "fork/specs/issue-loop.md", "docs/agents-and-terms.md"):
+            text = open(os.path.join(repo_root, doc), encoding="utf-8").read()
+            self.assertNotIn("under `ban_risk` in Triage's", text, doc)
+            self.assertNotIn("removes its entry from the record", text, doc)
+            self.assertNotIn("by hand outside any agent's terminal", text, doc)
+        self.assertNotIn("by hand", tri.LIFT)
+
+    def test_a_long_digest_still_names_every_hold(self):
+        # #721 round 4: the digest is cut at its length limit; holds come first so the cut never drops them
+        for i in range(80):
+            self.hub.add(f"A long waiting issue title number {i} " + "x" * 90, labels=("bug", f"score:{i % 5 + 1}"))
+        a = self.hub.add("Auto-answer the trust prompt", body="Press enter for it.")
+        self.scores([self.entry(a, ban_risk="answers an agent's own prompt")])
+        text = tri.digest_text(self.folder, REPO, tri.ctx_for(self.folder, REPO))
+        self.assertTrue(text.endswith(" …"))  # it was cut
+        self.assertIn("Held from any fix for a possible ban risk: Auto-answer the trust prompt", text)
+        self.assertLess(text.index("Held from any fix"), text.index("Waiting, score 5:"))
+
     def test_a_hold_stays_and_every_hold_is_listed_whatever_its_alert_did(self):
         a = self.hub.add("Auto-answer the trust prompt", body="Press enter for it.")
         with mock.patch.object(tri, "alert", lambda title, body: False):  # the alert never reaches the person
@@ -617,11 +638,12 @@ class Scoring(Triaged):
         st = json.loads(out)
         self.assertEqual(st["ban_held"][str(a)]["why"], "answers an agent's own prompt")
         self.assertIn("permanent for now", st["ban_lift"])
+        self.assertNotIn(".triage.json", st["ban_lift"])  # round 4: editing the record by hand can lose a newer hold
         view = tri.view([self.folder])
         self.assertIn(str(a), next(r for r in view["repos"] if r["folder"] == self.folder)["ban_held"])
         text = tri.digest_text(self.folder, REPO, tri.ctx_for(self.folder, REPO))
-        self.assertIn("held from any fix for a possible ban risk (answers an agent's own prompt): "
-                      "Auto-answer the trust prompt", text)
+        self.assertIn("Held from any fix for a possible ban risk: Auto-answer the trust prompt", text)
+        self.assertIn("(answers an agent's own prompt)", text)
         # scored again, same text: still held, no new alert; a changed text alerts again, still held
         self.hub.label(a, "needs-triage")
         self.scores([self.entry(a, ban_risk="answers an agent's own prompt")])

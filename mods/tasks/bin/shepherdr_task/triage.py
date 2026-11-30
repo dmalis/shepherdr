@@ -924,8 +924,8 @@ def held_list(repo):
             for n, x in sorted(held.items(), key=lambda kv: int(kv[0]) if str(kv[0]).isdigit() else 0)}
 
 
-LIFT = ("No command lifts a hold yet, so it is permanent for now: the issue never gets a fix. The only way is by hand, "
-        "outside an agent's terminal: delete its entry under ban_risk in Triage's record (.triage.json in the task store).")
+LIFT = ("No way to lift a hold exists yet, so it is permanent for now: the issue never gets a fix. Don't edit Triage's "
+        "record to remove one: a scoring run at the same time can lose a newer hold. A way only the person can use comes later.")
 
 
 def hold_risks(folder, repo, risky, waiting):
@@ -1261,6 +1261,10 @@ def digest_text(folder, repo, ctx, at=None):
     has = lambda x, l: l in labels_of(x)
     flowless = lambda x: not set(labels_of(x)) & set(FLOW) and not set(labels_of(x)) & set(SKIP)
     lines = [f"Triage's week in {repo}."]
+    by_n = {str(x["number"]): x for x in rows}  # #721: holds first, so the length cut below never drops one
+    lines += section("Held from any fix for a possible ban risk:", [(titled(by_n[n]) if n in by_n else f"#{n}")
+                                                                    + f" ({cut(x.get('why'), 120)})"
+                                                                    for n, x in held_list(repo).items()])
     lines += section("Live:", [titled(x) for x in closed])
     lines += section("Being fixed:", [titled(x) for x in rows if has(x, "fixing")])
     for n in range(5, 0, -1):
@@ -1279,9 +1283,6 @@ def digest_text(folder, repo, ctx, at=None):
     if n_yes:
         needs.append(f"{n_yes} finding{'' if n_yes == 1 else 's'} wait{'s' if n_yes == 1 else ''} for your yes before "
                      f"{'it is' if n_yes == 1 else 'they are'} filed (Feedback page)")
-    by_n = {str(x["number"]): x for x in rows}
-    needs += [f"held from any fix for a possible ban risk ({cut(x.get('why'), 120)}): "
-              + (titled(by_n[n]) if n in by_n else f"#{n}") for n, x in held_list(repo).items()]  # #721
     lines += section("Needs you:", needs)
     if len(lines) == 1:
         lines.append("Nothing new this week.")

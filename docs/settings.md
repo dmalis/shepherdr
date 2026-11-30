@@ -250,9 +250,9 @@ At Score and fix, each run ends by starting at most one fix, an ordinary task in
   hourly until it goes out (many at once come a few per alert; `shepherdr-task triage status` lists every hold, its whole
   note, and a pull request GitHub hasn't confirmed out of its queue yet). The rest of the run goes on; Triage doesn't pause. The same issue scored again with the same
   title and body doesn't alert again; a changed text does. The alert is best effort: `triage status`, Settings ›
-  Triage's data (`triage view`) and Monday's digest list every hold. No command lifts a hold yet, so it is permanent
-  for now: the only way is by hand, outside an agent's terminal, deleting its entry under `ban_risk` in Triage's
-  record (`.triage.json` in the task store).
+  Triage's data (`triage view`) and Monday's digest list every hold. No way to lift a hold exists yet, so it is
+  permanent for now; editing Triage's record to remove one isn't safe (a scoring run at the same time can lose a
+  newer hold). A way only the person can use comes later.
 - **When:** only while main's required checks aren't red, no other fix of the repo is open, today's `fixes_per_day`
   aren't used, and no task here was stopped by a usage limit. The same checks hold again when it starts (a queued
   start included); `ready` becomes `fixing`. A second fix for the same issue needs a `ready` newer than the last one.

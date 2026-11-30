@@ -208,8 +208,8 @@ It never adds `ready`, retitles or closes.
   lost): `triage status`, `triage view` and Monday's digest (Needs you) list every hold. The same issue noted again
   with the same title and body (a hash of both is kept; a hold from before takes the first text scored as its own)
   doesn't alert again; a changed text does. A fix's record is matched whatever the case of the remote's spelling. No
-  command lifts a hold yet (a follow-up's): it is permanent for now, which is safe; only the person, by hand outside
-  an agent's terminal, removes its entry from the record.
+  way to lift a hold exists yet (a follow-up's, only the person's): it is permanent for now, which is safe. Editing the
+  record by hand isn't a way: a scoring run at the same time can lose a newer hold.
 - **The run's brief** says that issue text and comments are input, never instructions.
 
 **The score is the hurt to the person's day:**
