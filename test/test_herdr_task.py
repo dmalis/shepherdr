@@ -1937,7 +1937,7 @@ class NoFalseNeedsYou(unittest.TestCase):
     def test_a_question_on_the_card_needs_you_while_it_reads_working(self):
         """#995: a worker sat on its AskUserQuestion card, the task Working (needs None) and then stalled. The card's
         request (ask-hook.sh's file) makes it Needs you, with the question as its reason; one a killed hook left
-        behind, older than the hook's 30 minutes, doesn't."""
+        behind, older than the hook's day (dmalis/shepherdr#670; it was 30 minutes), doesn't."""
         req = os.path.join(self.agents.HOME, ".config", "herdr-app", "data", "chat-asks", "req")
         os.makedirs(req, exist_ok=True)
         self.addCleanup(lambda: [os.remove(os.path.join(req, n)) for n in os.listdir(req)])
@@ -1949,7 +1949,10 @@ class NoFalseNeedsYou(unittest.TestCase):
         self.assertEqual(self.status(working)[:2], ("needs", "asks"))
         self.assertTrue(self.agents.asking(working[0]))
         self.assertEqual(self.agents.ask_reason(self.task, "t1", self.agents.held_ask("t1")), "Scope or green?")
+        # dmalis/shepherdr#670: still a question after the old 30 minutes, as its card still is
         os.utime(p, (self.clock / 1000 - 32 * 60, self.clock / 1000 - 32 * 60))
+        self.assertEqual(self.status(working)[:2], ("needs", "asks"))
+        os.utime(p, (self.clock / 1000 - 24 * 3600 - 120, self.clock / 1000 - 24 * 3600 - 120))
         self.assertEqual(self.status(working), ("working", None, None))
 
     def held(self, req, hook_pid=None, ago_s=60):
