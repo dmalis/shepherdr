@@ -26,6 +26,7 @@ LABEL = "herdr.resume"
 # Flags whose next word is their value (core/agents.js CLAUDE_VALUE, CODEX_VALUE), so it isn't taken
 # for a first message.
 CLAUDE_VALUE = {"--add-dir", "--mcp-config", "--append-system-prompt", "--system-prompt", "--allowedTools", "--allowed-tools",
+                "--append-system-prompt-file", "--system-prompt-file", "--system-prompt-snapshot",  # dmalis/shepherdr#620
                 "--disallowedTools", "--disallowed-tools", "--agent", "--agents", "--plugin-dir", "--fallback-model",
                 "--output-format", "--input-format", "--name", "--setting-sources", "--betas", "--debug-file",
                 "--model", "--effort", "--settings", "--permission-mode", "--autocompact"}
@@ -304,7 +305,8 @@ def restart_assistant(k, message):
     conversation isn't known. This machine's terminals only. -> the new address, or None."""
     from .guard import assistant_argv   # dmalis/shepherdr#247: guarded, as a fresh Assistant
     from .launch import clean_env, mcp_wrap
-    addr = str((k or {}).get("address") or "")
+    from .vision_start import with_vision
+    addr =str((k or {}).get("address") or "")
     if not addr or "/" in addr:
         return None
     os.makedirs(STORE, exist_ok=True)
@@ -332,6 +334,7 @@ def restart_assistant(k, message):
         base = ["hc", "run", "--bg", "--json", "--no-parent", "--cwd", cwd, *keep, *place, "--label", "herdr.role=coordinator"]
         if rec.get("kind") in ("claude", "codex") and rec.get("session") and rec.get("argv"):
             argv = mcp_wrap(resume_argv(rec["kind"], list(rec["argv"]), rec["session"], message), cwd)
+            argv = with_vision(argv, cwd, space_of(k))   # dmalis/shepherdr#620: a fresh copy of its vision, by its flag
             r = run([*base, "--label", f"herdr.agent={rec['kind']}", "--", *clean_env(assistant_argv(argv))])
         elif message:
             r = run([*base, "assistant", message])

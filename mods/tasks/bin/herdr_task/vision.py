@@ -583,9 +583,13 @@ def assistant_whole(how, folder, rel, text):
 
 
 def assistant_gets(folder, rel, text):
-    """How an Assistant on this project gets a used vision: "note" (its text in its session note) or "command" (too long
-    beside Shepherdr's own words there, as Everywhere's settings and Reactions on make them: named, with its read-now
+    """How an Assistant on this project gets a used vision: "instructions" (a Claude Code one, at its start:
+    vision_start, dmalis/shepherdr#620), "note" (its text in its session note) or "command" (too long beside
+    Shepherdr's own words there, as Everywhere's settings and Reactions on make them: named, with its read-now
     command)."""
+    from .vision_start import in_instructions
+    if in_instructions(folder):
+        return "instructions"
     try:
         from .assistant_settings import note_room, rows
         rs = rows(None, folder=folder)
@@ -595,11 +599,12 @@ def assistant_gets(folder, rel, text):
     return "note" if len(assistant_whole(HOW, folder, rel, text)) <= room else "command"
 
 
-def assistant_part(folder, space=None, room=None):
+def assistant_part(folder, space=None, room=None, given=None):
     """The Assistant's session note part: the vision of the project its space sits on, and how it uses visions; ""
     with the plugin off. A project without one adds nothing but the one how-to line (no reminder to write one). room:
     the characters left in its note (Claude Code keeps a hook's context whole only up to 10,000; past it, a preview):
-    a vision that doesn't fit is named with the command that prints it, to run before shaping work there."""
+    a vision that doesn't fit is named with the command that prints it, to run before shaping work there. given: the
+    copy its session started with in its instructions (vision_start, #620): no text here, only whether it changed."""
     if not on():
         return ""
     from types import SimpleNamespace
@@ -607,6 +612,9 @@ def assistant_part(folder, space=None, room=None):
     if not folder:
         return how
     rel, _ = path_of(SimpleNamespace(loc={"folder": folder}), None, space)
+    if given:
+        from .vision_start import session_part
+        return session_part(how, folder, rel, given)
     if rel is None:
         return how   # off for this space's project
     got = read(folder, rel)
@@ -656,8 +664,8 @@ def cmd_vision(args):
     data = {**got, "folder": loc["folder"], "from": FROM_WORDS.get(by, by), "plugin": on()}
     if got.get("state") == "used":
         data["questions"] = questions(got["text"])
-        # how the space's Assistant gets it: in its session note, or (too long beside Shepherdr's own words there) by
-        # the read-now command its note names; the full text at its start is #620
+        # how the space's Assistant gets it: in its instructions from its start (Claude Code, #620), in its session
+        # note, or (too long beside Shepherdr's own words there) by the read-now command its note names
         data["assistant"] = assistant_gets(loc["folder"], rel, got["text"])
     if got.get("state") == "too_big":
         data["cap"] = CAP

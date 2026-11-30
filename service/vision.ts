@@ -22,7 +22,7 @@ export function lookOf(j: any): VisionLook | null {
     ...(j.here === true ? { here: true } : {}),
     ...(typeof j.why === "string" ? { why: j.why.slice(0, 200) } : {}),
     ...(typeof j.text === "string" && j.state === "used" ? { text: j.text.slice(0, TEXT_MAX) } : {}),
-    ...(j.assistant === "note" || j.assistant === "command" ? { assistant: j.assistant } : {}),
+    ...(j.assistant === "instructions" || j.assistant === "note" || j.assistant === "command" ? { assistant: j.assistant } : {}),
     ...(Array.isArray(j.questions) ? { questions: j.questions.filter((q: unknown) => typeof q === "string").slice(0, 20).map((q: string) => q.slice(0, 300)) } : {}),
   };
 }

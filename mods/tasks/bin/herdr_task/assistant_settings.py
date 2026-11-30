@@ -261,9 +261,10 @@ def session_note(terminal):
     run(["hc", "label", terminal, f"{reactions.LABEL}={'on' if on else 'off'}"])
     from .brief_check import ASSISTANT_NOTE  # dmalis/shepherdr#275, #442: briefs that work as written
     from .vision import assistant_part  # dmalis/shepherdr#581: its project's vision, while the plugin is on
+    from .vision_start import started_with  # dmalis/shepherdr#620: or in its instructions, from its start
     try:
         # Claude Code keeps a hook's context whole up to 10,000 characters (hooks/session-note.sh's own words first)
-        seen = assistant_part(space_folder(space_of(k)), space_of(k), room=note_room(rs, on))
+        seen = assistant_part(space_folder(space_of(k)), space_of(k), room=note_room(rs, on), given=started_with(k))
     except Exception:  # noqa: BLE001: its vision never stops a session's start
         seen = ""
     # its vision before the brief words: upstream's tests read those, then the Reactions words, last

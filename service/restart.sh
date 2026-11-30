@@ -141,6 +141,10 @@ tpl=$tdir/assistant.md
 # MCP Apps: the agent's stdio MCP servers behind herdr-mcp, the folder's own too (core/clean-env.js MCP_WRAP, the same
 # line; test_repo keeps them equal). herdr-mcp decides whether MCP Apps is on here; without it, the command as it was.
 mcpwrap='w=$(herdr-mcp --wrap -- "$@" 2>/dev/null) && [ -n "$w" ] && eval "set -- $w";'
+# dmalis/shepherdr#620: then an Assistant (Claude Code) gets a fresh copy of its project's vision by its documented
+# system prompt flag, on a resume too (core/vision-start.js VISION_START, the same line; test_vision_start keeps them
+# equal). herdr-task there decides; without it, the command as it was.
+[ "$role" = coordinator ] && mcpwrap+=' v=$(herdr-task _assistant-vision -- "$@" 2>/dev/null) && [ -n "$v" ] && eval "set -- $v";'
 # A coordinator restarted without an argv: the assistant template's own command and words.
 own=""
 [ -z "$argv" ] && [ "$role" = coordinator ] && own=$(awk '/^---[[:space:]]*$/ {f++; next} f == 1 && sub(/^command:[ \t]*/, "") {print; exit}' "$tpl" 2>/dev/null)

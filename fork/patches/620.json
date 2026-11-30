@@ -1,0 +1,30 @@
+{
+  "issue": 620,
+  "name": "The Assistant gets a long vision's text itself, in its instructions",
+  "files": [
+    "mods/tasks/bin/herdr_task/vision_start.py",
+    "mods/tasks/bin/herdr_task/vision.py",
+    "mods/tasks/bin/herdr_task/assistant_settings.py",
+    "mods/tasks/bin/herdr_task/cli.py",
+    "mods/tasks/bin/herdr_task/revive.py",
+    "core/vision-start.js",
+    "core/agents.js",
+    "service/spaces.ts",
+    "service/restart.sh",
+    "service/vision.ts",
+    "web/shared/vision.ts",
+    "web/demo/serve.ts",
+    "docs/agents-and-terms.md",
+    "docs/plugins.md",
+    "test/test_vision_start.py",
+    "test/test_project_vision.py",
+    "core/vision-start.test.js",
+    "service/vision.test.ts"
+  ],
+  "tests": [
+    "test/test_vision_start.py",
+    "test/test_project_vision.py",
+    "core/vision-start.test.js",
+    "service/vision.test.ts"
+  ]
+}

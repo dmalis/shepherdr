@@ -11,6 +11,7 @@ import * as NS from "../core/newspace.js";
 import * as SP from "../core/spaces.js";
 import { AGENT_PATH, cleanCommand, wrappedCommand } from "../core/clean-env.js";
 import { TEMPLATES_SH } from "../core/paths.js";
+import { withVision } from "../core/vision-start.js";
 import { argvFor, NAMES, CHOICE_KEY, choiceOf, withChoice } from "../core/agents.js";
 import { spawn } from "./spawn.ts";
 
@@ -102,7 +103,8 @@ export async function execTemplate(hub: Hub, name: string, machine: string | nul
     }
   }
   const one = `herdr-${name}-${Date.now().toString(36)}`;
-  const file = `---\nname: ${one}\ndescription: A one-off ${name} start that execs its command (Shepherdr's service), removed after use.\ncommand: ${startCommand(cmd)}\n---\n${src.slice(head[0].length)}`;
+  // dmalis/shepherdr#620: an Assistant gets its project's vision by its system prompt flag (core/vision-start.js)
+  const file = `---\nname: ${one}\ndescription: A one-off ${name} start that execs its command (Shepherdr's service), removed after use.\ncommand: ${name === "assistant" ? withVision(startCommand(cmd)) : startCommand(cmd)}\n---\n${src.slice(head[0].length)}`;
   const w = await exec(hub, ["sh", "-c", DIR + 'printf "%s" "$2" > "$dir/$1.md"', "x", one, file], machine).catch(() => null);
   if (w?.code !== 0) return plain;
   return { name: one, words: src.slice(head[0].length).trim(), done: () => void exec(hub, ["sh", "-c", DIR + 'rm -f "$dir/$1.md"', "x", one], machine).catch(() => null) };

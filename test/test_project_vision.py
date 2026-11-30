@@ -718,6 +718,8 @@ class Command(Base):
             with contextlib.redirect_stdout(out):
                 vision.cmd_vision(argparse.Namespace(id=None, folder=self.main, json=True, text=False, space=None))
             return json.loads(out.getvalue())
+        from herdr_task import vision_start   # a Codex Assistant, or a Claude Code without the flag (#620's own tests)
+        self.patch(vision_start, "in_instructions", lambda folder, space=None: False)
         self.put(self.main, "VISION.md", TEXT)
         self.assertEqual(look()["assistant"], "note")
         # within the 16 KB cap, too long for its session note: Settings says so (the full text at its start: #620)
