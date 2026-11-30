@@ -1,0 +1,3 @@
+{
+  "menu.out": "Herdr's mark covers every notice it sends, and only those (#653): Herdr's notice about a helper on its menu (agent_menu.note) ends with Herdr's <herdr-notice h=\"…\" n=\"…\"/> tag, which now carries the notice's own id, put in Herdr's record before it goes, so a copy of it reads as someone writing. The chat hides the tag; the words are the same."
+}
