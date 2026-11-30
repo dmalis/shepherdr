@@ -44,6 +44,9 @@ class Watchdog(World):
         env = mock.patch.dict(os.environ, {"FORK_SYNC_SCRATCH_TIMER": "1"})
         env.start()
         self.addCleanup(env.stop)
+        linux = mock.patch.object(watchdog, "macos", return_value=False)    # systemd's path, on a Mac too
+        linux.start()
+        self.addCleanup(linux.stop)
         self.ready_to_install()
 
     # --- helpers ---
@@ -204,13 +207,23 @@ class Watchdog(World):
         self.assertEqual(len(self.asks()), 2, "the rollback's own ask, for the baseline")
         self.assertEqual(len(self.alerts()), 1)
 
-    def test_installing_before_any_ask_is_rolled_back_never_asked(self):
-        """The run died before its ask: the watchdog never asks for the candidate; rollback's checks see the folder
-        at the baseline and finish with health on it."""
+    def died_after_it_moved(self):
+        """The run moved the folder to the candidate, then died before its ask."""
         self.set(plan=["ok"])
-        with mock.patch.object(install, "move_and_ask", side_effect=KeyboardInterrupt):
+        real = install.checkout
+
+        def moved_then_died(s, sha):
+            real(s, sha)
+            raise KeyboardInterrupt
+        with mock.patch.object(install, "checkout", side_effect=moved_then_died):
             with self.assertRaises(KeyboardInterrupt):
                 self.install()
+        self.assertEqual((self.st()["phase"], self.head()), ("installing", self.C))
+
+    def test_installing_before_any_ask_is_rolled_back_never_asked(self):
+        """The run moved the folder and died before its ask: the watchdog never asks for the candidate; rollback
+        takes the folder back to the baseline and finishes with health on it."""
+        self.died_after_it_moved()
         out = self.look()
         self.assertEqual((out["acted"], out["phase"]), (True, "rolled-back"))
         self.assertEqual(self.head(), self.B)
@@ -233,10 +246,7 @@ class Watchdog(World):
         self.assertEqual(len(self.alerts()), 1)
 
     def test_its_rollback_holds_when_the_baseline_rule_cant_be_run(self):
-        self.set(plan=["ok"])
-        with mock.patch.object(install, "move_and_ask", side_effect=KeyboardInterrupt):
-            with self.assertRaises(KeyboardInterrupt):
-                self.install()
+        self.died_after_it_moved()
         with mock.patch.object(install, "hooks_would_change", side_effect=Refused("bin/shepherdr can't be read")):
             out = self.look()
         self.assertEqual((out["outcome"], self.st()["phase"], self.asks()), ("held", "installing", []))
@@ -253,18 +263,27 @@ class Watchdog(World):
 
     # --- second review: an install that never moved, a resumed one, a lost worktree, a tag that won't land ---
     def died_before_it_moved(self):
-        """The run died after the phase opened, before the folder moved: installed.json is the baseline's, from
-        before this install began (as a real one is; the world's is from this same second)."""
+        """The run died after the phase opened, before the folder moved: installed.json is still the baseline's, as
+        install's before-picture saw it (the world's is written in this same second, as the review's case)."""
         self.set(plan=["ok"])
         with mock.patch.object(install, "move_and_ask", side_effect=KeyboardInterrupt):
             with self.assertRaises(KeyboardInterrupt):
                 self.install()
+
+    def test_a_record_rewritten_in_the_same_second_is_never_untouched(self):
+        """Final review: the baseline's update rewrote installed.json in the second the install began (same version,
+        same source): the stand-down's check is the record as install pictured it, not its seconds-wide stamp."""
+        self.died_before_it_moved()
         path = os.path.join(self.share, "installed.json")
         with open(path) as f:
             rec = json.load(f)
-        rec["at"] = time.strftime("%Y%m%d-%H%M%S", time.localtime(time.time() - 3600))
+        rec["at"] = time.strftime("%Y%m%d-%H%M%S", time.localtime(state.parse_stamp(self.st()["install"]["at"]) - 1))
+        rec["rewritten"] = True
         with open(path, "w") as f:
             json.dump(rec, f)
+        out = self.look()
+        self.assertFalse(out["did"].startswith("found the install stopped before anything moved"), out["did"])
+        self.assertIn("rolled back", out["did"])
 
     def test_an_install_that_never_moved_restarts_and_quarantines_nothing(self):
         self.died_before_it_moved()
@@ -338,6 +357,67 @@ class Watchdog(World):
         self.assertEqual((outs[2]["outcome"], outs[2]["timer"], self.st()["phase"]), ("waiting", "kept", "installed"))
         self.assertIn("couldn't push the install's tag", outs[2]["did"])
         self.assertEqual(len(self.alerts()), 1, "once")
+
+    def test_a_tag_alert_that_failed_is_tried_again(self):
+        """Final review: a tag alert that couldn't go out is never taken as said: the next look tries it again."""
+        self.died_after_its_ask()
+        hc = os.path.join(self.bin, "hc")
+        good = open(hc).read()
+        with mock.patch.object(install, "push_tag", return_value=None):
+            outs = [self.look() for _ in range(2)]
+            with open(hc, "w") as f:
+                f.write("#!/bin/sh\nexit 1\n")
+            outs.append(self.look())
+            with open(hc, "w") as f:
+                f.write(good)
+            outs += [self.look() for _ in range(2)]
+        self.assertEqual([o["acted"] for o in outs], [False, False, True, True, False])
+        self.assertEqual([o.get("told") for o in outs[2:4]], [False, True])
+        self.assertEqual(len(self.alerts()), 1, "said once it went out, then never again")
+
+    def test_merges_that_came_in_keep_the_runs_lease(self):
+        """Final review: a merge recorded while the run held the lease (precheck's pending) is the run's to settle,
+        as finish keeps the lease for it: the look finishes the install and keeps the lease, never stranding it."""
+        self.died_after_its_ask()
+        from sync import merged
+        with state.locked(self.p) as st:
+            merged.record_pending(st, "A merged task")
+        out = self.look()
+        self.assertEqual((out["acted"], out["phase"]), (True, "healthy"))
+        self.assertIn("kept the run's lease: merges came in meanwhile", out["did"])
+        self.assertNotIn(LET_GO, out["did"])
+        self.assertEqual(self.st()["lease"]["run"], self.RUN, "the run settles them when it comes back")
+        self.assertTrue(self.st()["pending"])
+
+    def test_a_look_cut_short_before_it_let_go_is_finished_by_the_next(self):
+        """Final review: a look that made the install healthy and died before letting go of the lease: the next
+        look (the phase final) lets go of it, then removes the timer."""
+        self.died_after_its_ask()
+        real = watchdog.finish_it
+
+        def finished_then_died(*a, **kw):
+            real(*a, **kw)
+            raise KeyboardInterrupt
+        with mock.patch.object(watchdog, "finish_it", side_effect=finished_then_died):
+            with self.assertRaises(KeyboardInterrupt):
+                self.look()
+        self.assertEqual(self.st()["phase"], "healthy")
+        out = self.look()
+        self.assertEqual((out["acted"], out["timer"], out.get("did")), (False, "removed", [LET_GO]))
+        self.assertIsNone(self.st()["lease"])
+
+    def test_a_run_that_finishes_its_own_install_keeps_its_lease(self):
+        """A look that found the update still running, then the run came back and made it healthy: the run's own
+        finish lets go of its lease, never the next look."""
+        self.died_after_its_ask()
+        with mock.patch.object(watchdog, "finish_it", return_value=([], "wait", "still running")):
+            self.assertFalse(self.look()["acted"])
+        self.install()
+        self.health()
+        self.assertEqual(self.st()["phase"], "healthy")
+        out = self.look()
+        self.assertNotIn("did", out)
+        self.assertEqual(self.st()["lease"]["run"], self.RUN)
 
     def test_a_timer_that_cant_be_set_is_said_in_the_installs_line(self):
         path = os.path.join(self.bin, "systemctl")

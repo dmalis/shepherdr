@@ -242,16 +242,46 @@ TAG_TRIES = 3                         # looks in a row whose only failure was th
 
 
 def tag_stuck(p, sha):
-    """One more look whose health passed but whose tag couldn't be pushed. True once, on the TAG_TRIES-th."""
+    """One more look whose health passed but whose tag couldn't be pushed. True from the TAG_TRIES-th on, until
+    `tag_told` records an alert that went out: one that failed is tried again on the next look."""
     with state.locked(p) as st:
         t = dict(st.get("watchdog_tag") or {})
         if t.get("sha") != sha:
             t = {"sha": sha, "tries": 0, "told": False}
         t["tries"] += 1
-        tell_now = t["tries"] >= TAG_TRIES and not t["told"]
-        t["told"] = t["told"] or tell_now
         st["watchdog_tag"] = t
-    return tell_now
+    return t["tries"] >= TAG_TRIES and not t["told"]
+
+
+def tag_told(p, sha):
+    with state.locked(p) as st:
+        t = dict(st.get("watchdog_tag") or {})
+        if t.get("sha") == sha:
+            st["watchdog_tag"] = dict(t, told=True)
+
+
+def acted_on(st):
+    """The install a watchdog look acts on: its run, its folder and the install record's own commit and start."""
+    lease, ins = st.get("lease") or {}, st.get("install") or {}
+    return {"run": lease.get("run"), "folder": lease.get("folder"), "sha": ins.get("sha"), "at": ins.get("at")}
+
+
+def let_go(st):
+    """Under the state's lock, after a look acted (`acting`, recorded before it began): with the phase final and the
+    lease still that run's, the lease goes, so a run left open never holds every later run out; a look cut short
+    before it let go is finished by the next one. Merges recorded meanwhile keep it, as `finish` keeps it: the run
+    settles them when it comes back, or the next run once it is done (dmalis/shepherdr#738). Returns the words for
+    `did`, or None."""
+    mark = st.get("watchdog_acting")
+    if not mark or st.get("phase") not in state.FINAL:
+        return None
+    st["watchdog_acting"] = None
+    if acted_on(st) != mark:
+        return None                                     # another run took the lease, or another install began
+    if st.get("pending"):
+        return "kept the run's lease: merges came in meanwhile, and the run installs them when it comes back"
+    state.release_lease(st, mark["run"], mark["folder"])
+    return "let go of the run's lease, so the next run can start"
 
 
 def durable_repo(repo, folder, sha):
@@ -336,8 +366,9 @@ def watchdog(p, repo, live=True, now=time.time, sleep=time.sleep, owner=state.ta
             raise Refused("another install step holds the install (the run, or another look)", outcome="nothing")
         with state.locked(p) as st:
             phase, at, lease = st.get("phase"), st.get("phase_at"), dict(st.get("lease") or {})
+            late = let_go(st) if phase not in OPEN else None      # a look cut short before it let go of the lease
         if phase not in OPEN:
-            return {"acted": False, "phase": phase, "timer": disarm(p)}
+            return {"acted": False, "phase": phase, "timer": disarm(p), **({"did": [late]} if late else {})}
         try:
             age = now() - state.parse_stamp(at)
         except (TypeError, ValueError):
@@ -359,6 +390,7 @@ def watchdog(p, repo, live=True, now=time.time, sleep=time.sleep, owner=state.ta
                     return {"acted": False, "phase": phase, "why": why}
             with state.locked(p) as st:
                 sha = (st.get("install") or {}).get("sha")
+                st["watchdog_acting"] = acted_on(st)
             repo = durable_repo(repo, folder, sha)
             did, outcome, why = finish_it(p, run, folder, repo, live, now, sleep)
         finally:
@@ -366,6 +398,9 @@ def watchdog(p, repo, live=True, now=time.time, sleep=time.sleep, owner=state.ta
                 os.environ.pop("SHEPHERDR_BROWSER_TASK", None)
             else:
                 os.environ["SHEPHERDR_BROWSER_TASK"] = saved
+        with state.locked(p) as st:
+            if st.get("phase") in OPEN:
+                st["watchdog_acting"] = None    # still open: a run that comes back and finishes it lets go itself
         if outcome == "waiting":
             # health passed, only its tag is pending: the next look retries it, quietly until it has failed TAG_TRIES
             # times, then the person hears it once (a tag that never lands leaves the install unfinished)
@@ -373,6 +408,8 @@ def watchdog(p, repo, live=True, now=time.time, sleep=time.sleep, owner=state.ta
                 return {"acted": False, "phase": phase, "why": why}
             rec = tell(p, run, "ran health, which passed, but couldn't push the install's tag", outcome, why,
                        live=live)
+            if rec["told"]:
+                tag_told(p, sha)
             return {"acted": True, "phase": "installed", "did": rec["did"], "outcome": outcome, "told": rec["told"],
                     "timer": "kept"}
         if not did or outcome == "wait":
@@ -380,11 +417,9 @@ def watchdog(p, repo, live=True, now=time.time, sleep=time.sleep, owner=state.ta
             return {"acted": False, "phase": phase, "why": why or "the update is still running"}
         with state.locked(p) as st:
             left = st.get("phase")
-            lease = st.get("lease") or {}
-            if left in state.FINAL and (lease.get("run"), lease.get("folder")) == (run, folder):
-                # its run stalled: a lease kept by a task that stays open would refuse every later run
-                state.release_lease(st, run, folder)
-                did.append("let go of the run's lease, so the next run can start")
+            gone = let_go(st)
+            if gone:
+                did.append(gone)
         rec = tell(p, run, ", then ".join(did), outcome, why, live=live)
         timer = disarm(p) if left not in OPEN else "kept"
         return {"acted": True, "phase": left, "did": rec["did"], "outcome": outcome, "told": rec["told"],

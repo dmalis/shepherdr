@@ -144,13 +144,14 @@ it found: report that, never a guess at why, and never repair `main` by force.
    `shepherdr update` or touch the install folder yourself. A `held` with kind `permission` is the schedule not yet
    allowed to update: hold it ([Held](#held)); finish then tells the person the version is ready to install.
    It also sets the install's watchdog timer (`timer` in the state): if this run dies or stalls with the install
-   open, the timer finishes it 20 minutes on with these same steps and alerts the person (`watchdog` in the state
-   says what it did). Never set, start or remove that timer yourself; it removes itself once no install is open.
+   open, the timer acts on it 20 minutes on with these same steps while this run is open, and alerts the person
+   (`watchdog` in the state says what it did). Never set, start or remove that timer yourself; it removes itself once no install is open.
    The install's line says whether it was set (`timer`); `failed: …` goes in the run's report: a stall then waits
    for the schedule's next run. A step refused with `wait` because "another install step holds the install" is the
    watchdog finishing it: call the step again a few minutes on, and go on from the phase it left. Once it reaches a
    final phase it lets go of this run's lease, so a step then refused with "doesn't own the lease" while `watchdog`
-   in the state names this run means the watchdog finished the install: report what it did and finish. A
+   in the state names this run means the watchdog finished the install: report what it did and finish. Merges that
+   came in meanwhile keep the lease with this run: finish then says `again`, and you install them as usual. A
    `rolled-back` whose rollback record says `untouched` moved nothing and quarantined nothing: the candidate may be
    installed by the next run.
 2. `fork/bin/sync health <candidate>`. Pass: **installed**: the candidate is the new baseline, its `ours-*` tag is

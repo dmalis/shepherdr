@@ -1158,6 +1158,19 @@ class Recover(World):
         self.assertEqual((out["outcome"], out["baseline"], self.st()["phase"]), ("rolled-back", self.B, "rolled-back"))
         self.assertEqual(len(self.asks()), 2, "asked once")
 
+    def test_a_recover_whose_unsent_ask_cant_be_read_waits(self):
+        """Final review: as a rollback's, a recover's unmarked ask whose update can't be read waits, never broken."""
+        self.set(plan=["ok"])
+        with mock.patch.object(install, "ask_update", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.recover()
+        with Resume.unread_once(self), self.assertRaises(Refused) as e:
+            self.recover()
+        self.assertEqual((e.exception.fields["outcome"], self.st()["phase"], len(self.asks())),
+                         ("wait", "rolling-back", 1))
+        self.assertEqual(self.rollback()["outcome"], "rolled-back")
+        self.assertEqual(len(self.asks()), 2, "asked once")
+
     def test_a_later_break_after_the_runs_finish(self):
         """The run finished (the lease let go) and is still open: its own terminal recovers, taking the free lease
         and letting go of it again. Once the run is done, the update can't be asked: refused, nothing moved."""
@@ -1418,6 +1431,26 @@ class Resume(World):
         self.assertEqual((out["outcome"], self.st()["phase"], self.head(), len(self.asks())),
                          ("rolled-back", "rolled-back", self.B, 2))
         self.assertIs(self.st()["rollback"]["ask"]["sent"], True)
+
+    def unread_once(self):
+        """update_status can't be read on its first call (the service restarting), then reads as before."""
+        real, calls = install.update_status, []
+
+        def status(*a, **kw):
+            calls.append(a)
+            return None if len(calls) == 1 else real(*a, **kw)
+        return mock.patch.object(install, "update_status", side_effect=status)
+
+    def test_a_rollback_whose_unsent_ask_cant_be_read_waits(self):
+        """Final review: the ask never marked sent and the update's state can't be read: refused `wait`, the phase
+        as it was, never the install's older update read as this one's failure; the next call asks once."""
+        self.died_between_its_record_and_its_ask()
+        with self.unread_once(), self.assertRaises(Refused) as e:
+            self.rollback()
+        self.assertEqual((e.exception.fields["outcome"], self.st()["phase"], len(self.asks())),
+                         ("wait", "rolling-back", 1))
+        out = self.rollback()
+        self.assertEqual((out["outcome"], self.st()["phase"], len(self.asks())), ("rolled-back", "rolled-back", 2))
 
     def test_a_rollback_that_died_between_its_record_and_its_ask_checks_again(self):
         self.died_between_its_record_and_its_ask()

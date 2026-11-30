@@ -115,6 +115,15 @@ def record(s):
     return rec if isinstance(rec, dict) else None
 
 
+def record_hash(s):
+    """installed.json's bytes, hashed: the install's before-picture of it (an update rewrites it), or None."""
+    try:
+        with open(s.record, "rb") as f:
+            return hashlib.sha256(f.read()).hexdigest()
+    except OSError:
+        return None
+
+
 def version_at(repo, sha):
     """The VERSION in bin/shepherdr at that commit, or None."""
     ok, text, _ = git(repo, "show", f"{sha}:bin/shepherdr")
@@ -859,15 +868,17 @@ def ask_once(p, s, key, run_key, folder):
     return ask
 
 
-def never_sent(s, ask):
+def never_sent(s, ask, step):
     """dmalis/shepherdr#738: an ask whose call died between its record and the call. True when it was never marked
     sent (an older record has no `sent`: taken as made) and no update has begun since it; one that has is this one.
-    False when the update's state can't be read (its outcome is then unknown, never a second ask)."""
+    An unmarked ask whose update's state can't be read is refused with `wait`, the phase as it was: read as
+    sent, an older update would be taken for its failure; read as unsent, it could be asked twice."""
     if not ask or ask.get("sent") is not False:
         return False
     u = update_status(s, ask["task"], ask["folder"])
     if u is None:
-        return False
+        raise Refused(f"the {step}'s update may not have been asked for, and its state can't be read: call {step} "
+                      "again", outcome="wait", gate="resume")
     at = u.get("at")
     return not isinstance(at, (int, float)) or at < ask["asked"]
 
@@ -1101,7 +1112,7 @@ def before_checks(s, st, repo, sha, run_key, folder, env=None, ours=False):
         why = may_ask(run_key, folder, env)
         if why:
             raise Refused(why, outcome="held", kind="permission", gate="permission")
-    before = {"hooks": hook_shas(s)}                                                                    # 8
+    before = {"hooks": hook_shas(s), "record": record_hash(s)}                                          # 8
     if s.live:
         found = assistants()
         if found is None:
@@ -1508,7 +1519,7 @@ def rollback(p, run_key, folder, live=True, hostname=None, env=None, now=time.ti
     if phase not in ("installing", "installed", "rolling-back") or not ins.get("sha") or ins.get("sha") != cand:
         raise Refused(f"nothing to roll back (phase {phase or 'none'})", outcome="stop")
     base_sha = ins.get("baseline") or base.get("sha")
-    unsent = phase == "rolling-back" and never_sent(s, rb.get("ask"))
+    unsent = phase == "rolling-back" and never_sent(s, rb.get("ask"), "rollback")
     if unattended and (not rb.get("ask") or unsent):
         try:
             changed = hooks_would_change(s, s.folder, base_sha)
@@ -1616,13 +1627,21 @@ def stand_down(p, run_key, folder, live=True, hostname=None, sleep=time.sleep):
         return None
     rec = record(s) or {}
     rec_at = stamp_epoch(rec.get("at"))
-    try:
-        began = state.parse_stamp(ins.get("at"))
-    except (TypeError, ValueError):
-        return None
     if (rec.get("version") != version_at(s.folder, base_sha) or not same_path(rec.get("source"), s.folder)
-            or rec.get("whole") is not True or rec_at is None or rec_at >= began):
+            or rec.get("whole") is not True or rec_at is None):
         return None
+    pictured = (ins.get("before") or {}).get("record")
+    if pictured:
+        # installed.json as install's before-picture saw it, byte for byte: no update has rewritten it since
+        if record_hash(s) != pictured:
+            return None
+    else:
+        # an install begun before the picture kept it: written before the phase opened (a second's resolution)
+        try:
+            if rec_at >= state.parse_stamp(ins.get("at")):
+                return None
+        except (TypeError, ValueError):
+            return None
     lines = health_lines(s, s.folder, base_sha, ins, {"at": rec_at * 1000}, candidate=False, sleep=sleep)
     failed = next(((n, w) for n, ok, w in lines if not ok), None)
     words = [{"line": n, "ok": ok, **({"why": w} if w else {})} for n, ok, w in lines]
@@ -1751,7 +1770,7 @@ def recover(p, run_key, folder, live=True, hostname=None, env=None, now=time.tim
             raise Refused(f"the install folder can't be checked out at the recovery point {target[:12]}",
                           outcome="broken")
         rb = dict(rb, ask=ask_once(p, s, "rollback", run_key, folder))
-    elif resumed and never_sent(s, rb["ask"]):
+    elif resumed and never_sent(s, rb["ask"], "recover"):
         # dmalis/shepherdr#738: recorded, then the call died before it was made: made now, once, its checks again
         why = recover_resume_checks(s, run_key, folder, rb, env)
         if not why and not folder_at(s, target):

@@ -319,7 +319,8 @@ A quarantined SHA stays out until a new commit replaces it. A fix is a new SHA, 
 A rollback across upstream's rename lists each MCP registration the update changed, against the backup the update
 made (dmalis/shepherdr#739): a registration counts as changed when its command, arguments, environment or its
 enabled flag differ (a Codex server turned off is a change), and the backup's `after` is the entry as it is now,
-read from the agent's own documented command, never what the update meant to write.
+never what the update meant to write: Codex's from its own documented command (`codex mcp list --json`), Claude
+Code's from its `.claude.json`, read only, as the rename reads it.
 
 ### Recover (dmalis/shepherdr#619)
 
@@ -384,8 +385,9 @@ Each look (`fork/sync/watchdog.py`):
    main` fetched once when the commit is missing): a stalled run's worktree may be removed, its space stays.
 7. Then only the install step's own steps, from where the phase stands: `installing` with an ask reads the
    update's outcome (still running: nothing, the next look reads it); `installing` with no ask never asks for the
-   candidate. If nothing moved (the folder clean at the baseline, `installed.json` still the baseline's whole record
-   from before this install began), it runs health on the baseline as it stands, whose doctor lets go of the sync
+   candidate. If nothing moved (the folder clean at the baseline, `installed.json` the baseline's whole record and,
+   byte for byte, the one install's before-picture hashed: `before.record`; an install begun before the picture
+   kept it compares the record's stamp with the install's start instead), it runs health on the baseline as it stands, whose doctor lets go of the sync
    hold: no update, no restart, no quarantine (the candidate was never tried; the next run may install it), and the
    phase is `rolled-back` with `untouched` in the rollback's record. Health failing there is refused (`unknown`,
    nothing moved: the person looks). If the folder moved, it rolls back. `installed` runs health, and on a failed
@@ -393,26 +395,35 @@ Each look (`fork/sync/watchdog.py`):
    Its rollback never has an agent's settings written: before the baseline's update is asked for, the baseline's
    own installer runs on copies of the agents' hook files (install's hooks check, aimed at the baseline). One it
    would write, or a rule that can't be run, holds the rollback for the person (`held`, kind `hooks`), nothing moved.
-8. A final phase reached, it lets go of the run's lease when the lease is still that run's: a stalled run's task may
-   stay open, and its lease would refuse every later run.
+8. A final phase reached, it lets go of the run's lease when the lease is still that run's and the install is the
+   one it acted on: a stalled run's task may stay open, and its lease would refuse every later run. It records that
+   install (`watchdog_acting`: run, folder, the install's commit and start) before it acts, so a look cut short
+   before it let go is finished by the next look; a look that left the phase open drops it, so a run that comes back
+   and finishes the install lets go itself. Merges recorded while the run held the lease (`pending`) keep it, as
+   `finish` keeps it: the run settles and installs them when it comes back, or the next run once it is done.
 9. When it acted, it tells the person: an alert from a terminal of its own (`hc run --bg --no-parent`, so it stays in
    the bell, never speaking as the run's agent) and the record in the state (`watchdog`; a step that was refused is
    said as tried). The alert is a label on that terminal, so the terminal is kept after its command ends: with the
    service down, the alert is still there when it comes back. The previous alert's terminal goes first (`hc kill
    fork-sync-watchdog`, its own name). `told` says the alert's terminal started, not that the person read it. The
    same news as its last alert (run, what it did, outcome and why) is never said again: a held step is looked at
-   every 5 minutes. Health that passed with only the tag failing is retried quietly; after 3 looks in a row the
-   person hears it once. Once no install is open, it removes the timer.
+   every 5 minutes. Health that passed with only the tag failing is retried quietly; from 3 looks in a row the
+   person hears it, once the alert went out (one that failed is tried again on the next look). Once no install is
+   open, it removes the timer.
 
 **An ask is recorded, then made, then marked made.** A rollback's or recover's update ask is written to the state
 before its call (`sent: false`) and marked `sent: true` after it, so a step that died in between is told apart from
 an update that failed: called again, with no update begun since the ask, it runs its checks again (and finds the
-folder at its target) and makes the ask once; a check that fails is refused, nothing asked. An ask with no `sent`
-(older state) is taken as made. A resumed install that hadn't asked yet sets the timer again before it moves
-anything.
+folder at its target) and makes the ask once; a check that fails is refused, nothing asked. An unmarked ask whose
+update's state can't be read is refused with `wait`, the phase as it was: never read as made (an older update would
+be taken for its failure) nor as unmade (it could be asked twice). An ask with no `sent` (older state) is taken as
+made. A resumed install that hadn't asked yet sets the timer again before it moves anything.
 
-So a stall is finished from 20 minutes after the phase last moved, at the first look after that (looks are 5
-minutes apart): 20 to 25 minutes, once the look's own checks pass.
+So a stall whose run is still open is acted on at the first look 20 minutes after the phase last moved (looks are 5
+minutes apart: 20 to 25 minutes), once the look's checks pass. That is no promise of a finished install: an update
+still running is waited for, a held rollback (an agent's hook file) and failing health on an untouched baseline
+wait for the person, a tag that won't push waits, and a run that is done or closed is left to the schedule's next
+run, which with the scheduler down may be long.
 
 A timer that can't be set (no user manager to reach) is recorded (`timer` in the state) and never stops the install:
 a machine where it can't be set would otherwise never install again. The install's JSON line says it (`timer`:
