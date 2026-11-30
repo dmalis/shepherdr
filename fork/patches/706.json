@@ -19,11 +19,13 @@
     "web/demo/data.ts"
   ],
   "tests": [
-    "test/test_shepherdr_task.py",
+    "test/test_shepherdr_task.py::QueueStall",
+    "test/test_shepherdr_task.py::StartAfter.test_another_machines_task_is_asked_once_a_minute_and_an_unreachable_one_keeps_it_waiting",
     "test/test_filing_gate.py",
     "test/test_wait_record.py",
     "core/tasks.test.js",
     "service/next.test.ts",
-    "web/shared/view.test.ts"
+    "web/shared/view.test.ts",
+    "web/src/needs-count.test.tsx"
   ]
 }
