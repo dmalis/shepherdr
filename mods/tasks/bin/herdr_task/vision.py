@@ -382,9 +382,62 @@ def reviewer_gets(s, t):
 
 # ---- the hand-in -------------------------------------------------------------------------------------------------
 
-def answers_of(text):
+def answers_of(text, need=0):
+    """--vision's answers, a line each; with need (the questions' count, 2 or more), one line of numbered answers
+    ("1. a 2. b 3. c") is read as its need answers (dmalis/shepherdr#690: on_one_line)."""
     lines = [ln.strip() for ln in str(text or "").replace("\r", "").split("\n")]
-    return [ln for ln in lines if ln]
+    lines = [ln for ln in lines if ln]
+    if len(lines) == 1 and need >= 2:
+        return on_one_line(lines[0], need) or lines
+    return lines
+
+
+# a number and its mark ("2." or "2)") then a space, at a line's start or after a space: a place in a one-line list
+# (one ending the line ends a sentence: "Already covered by promise 3.")
+NUMBERED = re.compile(r"(?:^|(?<=\s))(\d{1,2})([.)])[ \t]+")
+
+
+def on_one_line(line, need):
+    """A line of need numbered answers ("1. a 2. b", or "1) a 2) b") as its answers, each kept with its own number as a
+    line of its own would be ("1. a", "2. b"), or None. Only when exactly one run of numbers 1..need, in order, with one
+    mark, starts at the line's start, gives each answer words, and isn't followed by a need+1 with words after it (a
+    longer list): other numbers in an answer's words ("Serves promise 4.", or one ending the line) stay its words, as
+    does the one number right after the line's own "1." ("1. 2. No message is lost unseen.", as own_text reads "1. 7.
+    X"). Anything else (a number missing or out of place,
+    an answer with no words, one more run that fits, with either mark, as in "1. Retries 2. times 2. …", "… 2. times
+    2) …" or "… 2. times. 2. 3. …") is one answer, as written, and ready asks for the rest."""
+    hits = [(int(m.group(1)), m) for m in NUMBERED.finditer(line)]
+    if not hits or hits[0][0] != 1 or hits[0][1].start() != 0:
+        return None
+    # only the line's first mark is surely a list mark: the one number right after it is answer 1's own words ("1. 7.
+    # 2. …" keeps its 2. as a place)
+    if len(hits) > 1 and not line[hits[0][1].end():hits[1][1].start()].strip():
+        hits = hits[:1] + hits[2:]
+    # ways[i]: how many runs go on from hit i to need, either mark (one with the other mark is still a second way to read
+    # the line) and an answer with no words too (a mark that may be one), counted up to 2: more than one is enough to
+    # refuse
+    ways = [0] * len(hits)
+    for i in range(len(hits) - 1, -1, -1):
+        n = hits[i][0]
+        ways[i] = 1 if n == need else min(2, sum(ways[j] for j in range(i + 1, len(hits)) if hits[j][0] == n + 1))
+    if ways[0] != 1:
+        return None
+    picked = [0]
+    while hits[picked[-1]][0] < need:
+        i = picked[-1]
+        picked.append(next(j for j in range(i + 1, len(hits)) if hits[j][0] == hits[i][0] + 1 and ways[j]))
+    if len({hits[i][1].group(2) for i in picked}) != 1 or any(n == need + 1 for n, _ in hits[picked[-1] + 1:]):
+        return None
+    starts = [hits[i][1] for i in picked]
+    ends = [m.start() for m in starts[1:]] + [len(line)]
+    if any(not line[m.end():end].strip() for m, end in zip(starts, ends)):
+        return None
+    return [line[m.start():end].strip() for m, end in zip(starts, ends)]
+
+
+def need_of(t):
+    """How many "Before ready" questions the task's kept vision asks (0: one line on how the change fits)."""
+    return int((kept(t) or {}).get("questions") or 0)
 
 
 # ---- which answers a round saw (dmalis/shepherdr#623) ------------------------------------------------------------
@@ -434,24 +487,24 @@ def own_text(a, place):
     return a[m.end():] if m and (m.group(1) is None or int(m.group(1)) == place) else a
 
 
-def same_form(answers, part=False):
+def same_form(answers, part=False, need=0):
     """Answers as compared, at most 20 (as ready keeps them), each with its runs of whitespace as one space, so neither
     style nor spacing reads as a change, and a change to the words does: --vision lines as ready keeps them
-    (answers_of) without their own list mark (own_text); a part's answers (part: marked_answers, which took each line's
-    list mark already) as they are."""
+    (answers_of, with need as ready reads them) without their own list mark (own_text); a part's answers (part:
+    marked_answers, which took each line's list mark already) as they are."""
     text = "\n".join(answers) if isinstance(answers, (list, tuple)) else answers
     out = []
-    for place, a in enumerate(answers_of(text), 1):
+    for place, a in enumerate(answers_of(text, need), 1):
         a = " ".join((a if part else own_text(a, place)).split())
         if a:
             out.append(a)
     return out[:20]
 
 
-def evidence(answers, part=False):
+def evidence(answers, part=False, need=0):
     """{hash, answers}: the answers a round saw, their text bounded (ANSWERS_MAX characters in all), their hash of the
     whole lines; None without any."""
-    lines = same_form(answers, part)
+    lines = same_form(answers, part, need)
     if not lines:
         return None
     text, room = [], ANSWERS_MAX
@@ -505,7 +558,7 @@ def seen_by_worker(t, given):
     if len(str(given)) > ANSWERS_MAX:
         raise Fail(f"Your --vision is {len(str(given)):,} characters: give the answers your reviewer checked in "
                    f"{ANSWERS_MAX:,} at most, one line each. Nothing was recorded.")
-    got = evidence(given)
+    got = evidence(given, need=need_of(t))   # read as ready reads them, so one line of numbered answers matches
     if not got:
         raise Fail("Your --vision is empty: give the answers your reviewer checked, one line each. Nothing was recorded.")
     return got
@@ -516,7 +569,7 @@ def ready_refusal(s, t, given, ht, folder):
     v = kept(t)
     if not v or v.get("state") != "used" or not on():
         return None
-    answers = answers_of(given)
+    answers = answers_of(given, need_of(t))
     need = int(v.get("questions") or 0) or 1
     if given is not None and len(str(given)) > ANSWERS_MAX:
         return (f"Your --vision is {len(str(given)):,} characters: answer in {ANSWERS_MAX:,} at most, one line each, "
@@ -529,8 +582,11 @@ def ready_refusal(s, t, given, ht, folder):
     qs = questions(text_of(t) or "")
     left = (" Still to answer: " + listed(qs, after=len(answers))
             if qs else "")
+    # #690: the shapes ready reads, so a refused one shows what would be taken
+    shape = (" (a line each, or numbered in order on one line: \""
+             + " ".join(f"{i}. …" for i in range(1, need + 1)) + "\")") if need >= 2 else " (one line)"
     return (f"This project's vision ({v['path']}) is in your brief, so your hand-in answers {ask}{has}.{left} Run ready again "
-            f"with --vision \"<answers>\" (a line each), the same answers as in your planned pull request description. "
+            f"with --vision \"<answers>\"{shape}, the same answers as in your planned pull request description. "
             f"`{ht} vision {s.ref(t)} --folder {folder}` prints the vision and its questions again.")
 
 
@@ -566,7 +622,7 @@ def unsaved(s, t, handed, e):
 
 def keep_answers(t, given):
     """Kept for the card and the pull request (with_note)."""
-    answers = answers_of(given)
+    answers = answers_of(given, need_of(t))
     if answers and kept(t) and kept(t).get("state") == "used":
         t["vision_answers"] = answers[:20]
     elif given is not None and not answers:

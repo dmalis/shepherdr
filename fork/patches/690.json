@@ -1,0 +1,10 @@
+{
+  "issue": 690,
+  "name": "Project vision: numbered answers on one line are read as each question's answer",
+  "files": [
+    "mods/tasks/bin/herdr_task/vision.py"
+  ],
+  "tests": [
+    "test/test_project_vision.py"
+  ]
+}
