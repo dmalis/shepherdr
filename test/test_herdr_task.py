@@ -15380,13 +15380,16 @@ class ReadyAndPrFlow(unittest.TestCase):
         sent = []
         self.patch(cli, "remote", lambda machine, argv: sent.append((machine, argv)) or 0)
         path = self.body_file(self.BODY)
-        dash = self.body_file(self.BODY, name="-1")
+        for name in ("-1", "-2026-11-30.md", "-"):
+            self.body_file(self.BODY, name=name)
         here = os.getcwd()
         self.addCleanup(os.chdir, here)
         os.chdir(self.root)
         for argv in (["ready", "SHEP-1", "--pr-body", path], ["reviewed", "SHEP-1", f"--pr-body={path}"],
                      ["--detach", "ready", "SHEP-1", "--pr-body", path],
-                     ["ready", "SHEP-1", "--pr-body", "-1"],                      # a value to argparse, as here
+                     # a value or not to argparse depending on its version: a file here either way
+                     ["ready", "SHEP-1", "--pr-body", "-1"], ["ready", "SHEP-1", "--pr-body", "-2026-11-30.md"],
+                     ["ready", "SHEP-1", "--pr-body", "-"],
                      ["ready", "SHEP-1", "--pr-body", "Words.", "--pr-body", path]):   # the last one counts
             with self.subTest(argv=argv):
                 code, said, _ = self.cli_run("--on", "box", *argv)
@@ -15394,7 +15397,6 @@ class ReadyAndPrFlow(unittest.TestCase):
                 self.assertIn("on this machine", said)
                 self.assertIn("runs on box", said)
                 self.assertNotIn("$(cat", said)
-        self.assertTrue(os.path.isfile(dash))
         for argv in (["ready", "SHEP-1", "--summary", "Done.", "--pr-body", "Words.", "--draft"],
                      ["ready", "SHEP-1", "--pr-body", path, "--pr-body", "Words."],   # the last one counts
                      ["ready", "SHEP-1", "--pr-body", "--draft"],          # a missing value there, as here
