@@ -17,6 +17,7 @@ import { DECIDES, DECIDES_DEFAULT, decidesOf } from "../web/shared/decides.ts";
 import { VISION_DEFAULT, visionPathProblem } from "../web/shared/vision.ts";
 import { DEFAULT as EXTRA_DEFAULT, extraRoundsOf, isExtraRounds, KEY as EXTRA_KEY } from "../web/shared/overrides.ts";  // fork #617
 import { waitOf } from "./wait-record.ts";
+import { typedAskOf } from "./typed-ask.ts";
 import { setTriage, triageConfig } from "./triage-keys.ts";
 import { layersFor, repoOwnAt, repoOwnSpace, spaceApplies, spacesOn, spreadChange } from "./applies.ts";
 import { repoApplies } from "../web/shared/applies.ts";
@@ -532,6 +533,8 @@ export function enrich(snap: Snapshot, f: Facts): Snapshot {
       ...(t.status === "need" || t.status === "ready" || stopped ? { needsAt: x.attention_at ?? r.ready_at ?? r.started ?? undefined } : {}),
       // fork "Needs you 6a": its open inferred wait, kept where it happens (service/wait-record.ts)
       ...waitOf(x, r.needs, t.status === "need" || !!stopped),
+      // dmalis/shepherdr#592: its worker's typed ask while it waits on its answer, for the question tray
+      ...((a) => (a ? { typedAsk: a } : {}))(typedAskOf(x.ask, !t.archived && (t.status === "need" || t.status === "work"))),
       ...(t.status === "done" && r.ready_at ? { needsAtWas: r.ready_at } : {}),
       ...(x.merge_failed ? { mergeFailed: String(x.merge_failed).slice(0, 200) } : {}),
       // dmalis/shepherdr#581: the vision it started with, only when one was used and the plugin is on

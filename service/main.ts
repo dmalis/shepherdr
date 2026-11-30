@@ -69,6 +69,7 @@ import { Push, alertsOf, agentAlerts, pushChanges, waitingTags } from "./push.ts
 import { Inbox } from "./inbox.ts";
 import { waiting } from "../web/shared/alerts.ts";
 import { attend, wakeForHandUp } from "./attention.ts";
+import { keepTyped, wakeForTyped } from "./typed-kept.ts";
 import { PlainAsks } from "./plain-ask.ts";
 import { AlertLedger, eventOf } from "./alert-ledger.ts";
 import { BELL_ONLY } from "../web/shared/reach.ts";
@@ -213,7 +214,7 @@ const ledger = new AlertLedger();
 const chatOfAddress = (a: string) => { for (const [k, v] of ((compat as any).chats ?? new Map()) as Map<string, string>) if (v === a) return k; return null; };
 // fork Needs you 5/6: every open action, worked out once (service/attention.ts), with the alerts it reads: what the pages,
 // the badge, the glance feed and push all count
-const alertNewAnd = (snap: any) => { try { snap.alerts = agentAlerts(hub.terminals.values(), snap, chatOfAddress, HOME); try { plainAsks.stamp(snap); attend(snap); wakeForHandUp(snap, () => model.rebuild(), Date.now(), (ms) => Promise.all(ms.map((m) => model.reread(m)))); } catch (err) { console.error(`attention: ${(err as Error).message}`); } alertNew(snap); snap.inbox = inbox.list(); } catch {} return snap; };
+const alertNewAnd = (snap: any) => { try { snap.alerts = agentAlerts(hub.terminals.values(), snap, chatOfAddress, HOME); try { plainAsks.stamp(snap); attend(snap); keepTyped(snap); wakeForTyped(snap, () => model.rebuild(), Date.now(), (ms) => Promise.all(ms.map((m) => model.reread(m)))); wakeForHandUp(snap, () => model.rebuild(), Date.now(), (ms) => Promise.all(ms.map((m) => model.reread(m)))); } catch (err) { console.error(`attention: ${(err as Error).message}`); } alertNew(snap); snap.inbox = inbox.list(); } catch {} return snap; };
 // what waits on you now, as the last alerts said it: the app icon's count and the tags of the alerts that may stay (the
 // service worker asks after a notification's button did something: GET /api/waiting)
 let waitingNow = { count: 0, tags: [] as string[] };

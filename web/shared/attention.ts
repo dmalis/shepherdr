@@ -157,7 +157,7 @@ function waitWhat(t: Task, n?: Need): string {
 }
 
 /** the name of a machine that can't be read now (off, or still connecting): not this one */
-function staleOf(snap: Pick<AttentionSnap, 'machines'>, machine: string | undefined): string | undefined {
+export function staleOf(snap: Pick<AttentionSnap, 'machines'>, machine: string | undefined): string | undefined {
   const m = machine ? (snap.machines ?? []).find((x) => x.machine === machine) : undefined
   return m && !m.here && m.status === 'off' ? m.name : undefined
 }
@@ -165,7 +165,7 @@ function staleOf(snap: Pick<AttentionSnap, 'machines'>, machine: string | undefi
 /** no Shepherdr chat runs in this space for sure (stopped, or none started), read fresh from its machine. Not knowing
  *  (its machine out of reach, a space the snapshot doesn't list, one from before spaces said) keeps the wait Shepherdr's,
  *  quiet, as such waits were before this list. */
-function noShepherdr(snap: AttentionSnap, place: string): boolean {
+export function noShepherdr(snap: AttentionSnap, place: string): boolean {
   const p = place ? snap.places.find((x) => x.id === place) : undefined
   if (!p || staleOf(snap, p.machine)) return false
   return p.shepherdr === 'stopped' || p.shepherdr === 'none'

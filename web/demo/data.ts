@@ -527,7 +527,35 @@ const HANDUP: Record<string, Partial<Task>> = {
     wait: { id: 'w-shop21', gen: 1, kind: 'attention', first: NOW - 9 * min, deadline: NOW - 4 * min } },
 }
 
-export function snapshot(mode: 'normal' | 'empty' | 'down' | 'more' | 'long' | 'one' | 'five' | 'post' | 'ship' | 'machines' | 'handup' | 'triage' | 'drafts' | 'cards' | 'radar' | 'asks' | 'stalls' | 'gate' | 'law' = 'normal'): Snapshot {
+// dmalis/shepherdr#592: ?case=pins, four questions wait on you in #shop at once, each from another source: #shop's
+// Shepherdr's own card, SHOP-14's question card, SHOP-21's typed ask (herdr-task ask) past its Ask me after time, and a
+// hand-up holding SHOP-24 and SHOP-25. ?case=pinstop: the same, with #shop's Shepherdr stopped
+export const PIN_OWN = 'q-ship'
+export const PIN_PLACE = P.shop
+const PIN_OWN_Q: Question = { id: PIN_OWN, title: 'Ship the checkout button today, or wait for the copy review?', kind: 'Question', choices: [{ label: 'Ship today' }, { label: 'Wait for the review' }], to: '' }
+export const PIN_OWN_MSG: Message = { id: `ask:${PIN_OWN}`, who: 'agent', at: NOW - 30 * min, question: PIN_OWN_Q }
+const PIN_PAY_Q: Question = { id: 'q-pay', title: 'Which provider should I switch to, Stripe or Adyen?', kind: 'Question', choices: [{ label: 'Stripe' }, { label: 'Adyen' }], other: true, to: '' }
+export const PIN_TYPED = { id: 'w-shop21', q: 'Should the email templates keep the old image sizes?', choices: ['Keep the old sizes', 'Use the thumbnails'], first: NOW - 12 * min, deadline: NOW - 7 * min }
+const PIN_UP = { at: NOW - 5 * min, what: 'Which search index should suggestions use?', why: 'The new one is faster but needs a rebuild tonight.', choices: ['The new index', 'Keep the old one'], lead: 'w-shop25' }
+const pinWorker = (id: string) => ({ chat: `${id}/worker`, role: 'worker' as const, cli: 'claude' as const, status: 'need' as const, running: true, age: '', note: '' })
+const PINS: Record<string, Partial<Task>> = {
+  'SHOP-21': { status: 'need', state: 'need', needsAt: PIN_TYPED.first, agent: pinWorker('SHOP-21'), report: { msg: PIN_TYPED.q }, checksWait: undefined,
+    wait: { id: PIN_TYPED.id, gen: 1, kind: 'reply', first: PIN_TYPED.first, deadline: PIN_TYPED.deadline }, typedAsk: PIN_TYPED } as Partial<Task>,
+  'SHOP-25': { status: 'need', state: 'need', needsAt: NOW - 8 * min, agent: pinWorker('SHOP-25'), report: { msg: PIN_UP.what }, wait: { id: 'w-shop25', gen: 1, kind: 'reply', first: NOW - 8 * min, deadline: NOW - 3 * min, up: PIN_UP } },
+  'SHOP-24': { status: 'need', state: 'need', needsAt: NOW - 6 * min, agentIdle: undefined, agent: pinWorker('SHOP-24'), report: { msg: 'Which index for the email search box?' }, wait: { id: 'w-shop24', gen: 1, kind: 'reply', first: NOW - 6 * min, deadline: NOW - min, up: PIN_UP } },
+}
+const pinsDay = (s: Snapshot, stopped: boolean): Snapshot => ({
+  ...s,
+  places: s.places.map((p) => (p.id === P.shop && stopped ? { ...p, shepherdr: 'stopped' as const } : p)),
+  tasks: s.tasks.map((t) => (PINS[t.id] ? { ...t, ...PINS[t.id] } : t)),
+  needs: [...s.needs,
+    { id: PIN_OWN, chat: P.shop, place: P.shop, at: PIN_OWN_MSG.at!, question: PIN_OWN_Q },
+    { id: 'q-pay', chat: 'SHOP-14/worker', place: P.shop, task: 'SHOP-14', at: NOW - 2 * hour, question: PIN_PAY_Q },
+    ...['SHOP-21', 'SHOP-25', 'SHOP-24'].map((id) => ({ id: 'attention', chat: `${id}/worker`, place: P.shop, task: id, at: NOW - 6 * min, text: PINS[id]!.report!.msg, assistantFirst: true as const }))],
+})
+
+export function snapshot(mode: 'normal' | 'empty' | 'down' | 'more' | 'long' | 'one' | 'five' | 'post' | 'ship' | 'machines' | 'handup' | 'triage' | 'drafts' | 'cards' | 'radar' | 'asks' | 'stalls' | 'gate' | 'law' | 'pins' | 'pinstop' = 'normal'): Snapshot {
+  if (mode === 'pins' || mode === 'pinstop') return pinsDay(snapshot('normal'), mode === 'pinstop')
   if (mode === 'asks') return asksDay(snapshot('normal'))
   if (mode === 'stalls') return stallsDay(snapshot('normal'))
   if (mode === 'law') return lawDay(snapshot('normal'))   // dmalis/shepherdr#617

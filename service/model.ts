@@ -413,6 +413,8 @@ export class Model {
           queue_unsure: task.queue_unsure ? true : null,
           // fork "Needs you 6a": its inferred wait as herdr-task keeps it (service/wait-record.ts)
           wait: task.wait ?? null, keeps_waits: list.wait_records === 1,
+          // dmalis/shepherdr#592: its worker's typed ask (service/typed-ask.ts)
+          ask: task.ask ?? null,
           // another folder's or machine's tasks it still waits for, by title (dmalis/shepherdr#54: its Start dialog says so)
           after_ext: Array.isArray(task.after_ext) ? task.after_ext.filter((e: any) => e && e.state !== "done" && e.state !== "gone").map((e: any) => ({ title: String(e.title ?? e.ref ?? "") })) : null,
           closed_unmerged: !!task.closed_unmerged,
