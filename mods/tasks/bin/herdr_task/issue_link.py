@@ -14,6 +14,7 @@ a76d11cd87). Ready never opens an issue itself: its agent checks for one already
 import re
 
 from .base import Fail
+from . import ghbudget
 
 BRIEF_LINE = re.compile(r"^[ \t]*(?:[-*][ \t]+)?(?:\*\*)?issues?(?:\*\*)?[ \t]*:(?:\*\*)?(.*)$", re.I | re.M)
 
@@ -141,8 +142,9 @@ def ensure(task, repo, gh):
     added = False
     if ok and lines_for(body, issues):
         ok, _, err = gh("pr", "edit", n, "--repo", there, "--body", with_part_of(body, issues))
-        if not ok:
-            # dmalis/shepherdr#635: the edit itself refused: nothing of this hand-in is kept (vision.unsaved)
+        if not ok and not ghbudget.limited(err):
+            # dmalis/shepherdr#635: GitHub refused the edit itself (never a request-limit hold, as before): nothing of
+            # this hand-in is kept (vision.unsaved)
             raise unlinked(task, repo, err, LinkRefused)
         if ok:
             from .merge_guard import edited  # e84d70ba69: a workflow that runs on `edited` starts again

@@ -13,6 +13,7 @@ import json
 import os
 import sys
 import unittest
+import time
 from types import SimpleNamespace
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -788,6 +789,92 @@ class Ready(Base):
         t = saved()
         self.assertEqual((t["summary"], t["vision_answers"]), ("Theirs", ["Other one.", "Other two."]))
         self.assertEqual(t["details"], first["details"])   # what this hand-in alone changed is put back
+
+    def test_a_newer_hand_in_saved_meanwhile_keeps_its_state_and_merge(self):
+        """#635's review: another ready went through while this one let the list go for its push (its own ready_try);
+        this one's edit then refused: the newer hand-in stays Ready, merging on its own, its words kept."""
+        from herdr_task import github
+        saved, first, there = self.second_ready(self.refusing)
+
+        def meanwhile(s, t, repo, summary):
+            t.update(ready_try="theirs", summary="Theirs", state="ready", auto_merge="checks")
+            return github.pr_describe(s, t, summary)
+        self.patch(self.commands, "pr_open", meanwhile)
+        with self.assertRaises(vision.Unsaved) as e:
+            self.ready_with(vision="New one.\nNew two.", summary="Mine")
+        self.assertIn("a newer one of", str(e.exception))
+        t = saved()
+        self.assertEqual((t["state"], t["auto_merge"], t["summary"]), ("ready", "checks", "Theirs"))
+
+    def test_a_refused_edit_takes_the_pull_request_it_was_for_out_of_the_queue(self):
+        """#635's review: ready --pr 8 on a task saved with #7, its title edit refused: #7 is the task's again, and #8,
+        the one whose edit was refused, is the one taken out of GitHub's merge queue."""
+        from herdr_task import queue_owed
+        saved, first, there = self.second_ready(self.refusing)
+        self.patch(self.commands, "take_pr", lambda s, t, n, **k: t.update(pr={"number": int(n), "repo": "o/r"}))
+        asked = []
+        self.patch(queue_owed, "out_of_queue", lambda t, n, repo: asked.append((n, repo)) or "")
+        with self.assertRaises(vision.Unsaved):
+            self.ready_with(vision="Old one.\nOld two.", pr="8", pr_title="A new title")
+        self.assertEqual(asked, [(8, "o/r")])
+        self.assertEqual(saved()["pr"]["number"], 7)
+
+    def title_and_body(self, ok):
+        from herdr_task import github
+        calls = []
+        self.patch(github, "gh", lambda *a: calls.append(a) or ((True, "", "") if ok else (False, "", "HTTP 502")))
+        self.task.update(pr={"number": 7, "repo": "o/r"}, pr_title="New title", pr_title_new=True, pr_body="Mine.",
+                         pr_body_new=True)
+        return calls
+
+    def test_a_new_title_goes_in_the_same_edit_as_its_description(self):
+        """#635's review: ready --pr-title with --pr-body: one edit carries both, never the title taken alone."""
+        from herdr_task import github
+        calls = self.title_and_body(True)
+        github.pr_describe(self.store, self.task, "Done")
+        [edit] = [a for a in calls if a[:2] == ("pr", "edit")]
+        self.assertIn("--title", edit)
+        self.assertIn("--body", edit)
+        self.assertNotIn("pr_title_new", self.task)
+
+    def test_a_refused_description_takes_its_title_with_it(self):
+        from herdr_task import github
+        calls = self.title_and_body(False)
+        with self.assertRaises(github.Refused):
+            github.pr_describe(self.store, self.task, "Done")
+        self.assertEqual([a for a in calls if a[:2] == ("pr", "edit") and "--body" not in a], [])   # no title alone
+        self.assertTrue(self.task["pr_title_new"])
+
+    def test_a_refused_issue_line_posts_no_summary_comment(self):
+        """#635's review: the summary comment goes on its pull request only once its Part of #n lines are there; a
+        refused edit posts none (nothing of that hand-in is kept)."""
+        from herdr_task import github, issue_link
+        calls = []
+
+        def gh(*a):
+            calls.append(a[:2])
+            if a[:2] == ("pr", "view"):
+                return True, json.dumps({"body": "Theirs."}), ""
+            return False, "", "HTTP 502"
+        self.patch(github, "gh", gh)
+        self.task.update(pr={"number": 7, "repo": "o/r"}, issues=[600])
+        with self.assertRaises(issue_link.LinkRefused):
+            github.linked_then_noted(self.task, "o/r", "o/r", "New summary")
+        self.assertNotIn(("pr", "comment"), calls)
+
+    def test_a_request_limit_hold_keeps_its_unlinked_path(self):
+        """#635's review: Herdr's own wait for GitHub's request limit is no refusal: Unlinked, as before, never
+        LinkRefused (the hand-in kept)."""
+        from herdr_task import ghbudget, issue_link
+
+        def gh(*a):
+            if a[:2] == ("pr", "view"):
+                return True, json.dumps({"body": "Theirs."}), ""
+            return False, "", ghbudget.held_err(time.time() * 1000 + 60000)
+        self.task.update(pr={"number": 7, "repo": "o/r"}, issues=[600])
+        with self.assertRaises(issue_link.Unlinked) as e:
+            issue_link.ensure(self.task, "o/r", gh)
+        self.assertNotIsInstance(e.exception, issue_link.LinkRefused)
 
     def test_review_off_and_a_changed_file_are_said(self):
         self.put(self.wt, "VISION.md", PLAIN)

@@ -30,6 +30,7 @@ import shlex
 import stat
 
 from .base import Fail, git, now, plugin_off, STORE
+from . import ghbudget
 
 PLUGIN, KEY, LABEL = "vision", "vision", "Vision"
 DEFAULT = "VISION.md"
@@ -619,6 +620,12 @@ def unsaved(s, t, handed, e):
     if not refused and not (isinstance(e, Unsaid) and (kept(t) or {}).get("state") == "used"):
         return None
     before, wrote = handed["before"], handed["wrote"]
+    why = " ".join(str(e).split())
+    if t.get("ready_try") != wrote.get("ready_try"):
+        # another ready saved its own hand-in while this one let the list go for its push: that one is the task's now,
+        # its state, merge and pin its own; nothing of this one is put back over it
+        return Unsaved(f"{why} This hand-in wasn't saved: a newer one of {s.name(t)} was saved meanwhile, and stays.")
+    pr = dict(t.get("pr") or {})   # the pull request whose edit was refused, before its own pr is put back
     for k in set(before) | set(wrote):
         if _plain(before.get(k)) == wrote.get(k) or _plain(t.get(k)) != wrote.get(k):
             continue   # not this hand-in's change, or saved since by another command
@@ -638,7 +645,6 @@ def unsaved(s, t, handed, e):
     if refused:
         # Working until a ready goes through (the person's call on #635): Accept is refused and nothing of Herdr's merges
         # or queues it, as after a failed link (commands.link_failed), and the stall check watches it meanwhile
-        pr = t.get("pr") or {}
         if isinstance(e, Unsaid):   # a refused Part of #n edit (issue_link.LinkRefused) took it out already
             from .queue_owed import out_of_queue
             words = out_of_queue(t, pr.get("number"), pr.get("repo"))
@@ -647,8 +653,7 @@ def unsaved(s, t, handed, e):
         for k in ("auto_merge", "merge_queued", "dequeued"):
             t.pop(k, None)
     s.dirty = True
-    why = " ".join(str(e).split())
-    kept_words = (f"This hand-in wasn't saved: {s.name(t)} keeps what it had saved before, which matches its pull "
+    kept_words =(f"This hand-in wasn't saved: {s.name(t)} keeps what it had saved before, which matches its pull "
                   f"request's description")
     if isinstance(e, Unlinked):   # its own words say it isn't Ready and to run the same command again
         return Unsaved(f"{why}{words} {kept_words}.")
@@ -830,6 +835,8 @@ def pr_sync(s, t, body_now, gh):
     new = linked(t, new)   # its Part of #n lines it lacks, in this one edit (issue_link.ensure reads them back)
     ok, _, err = gh("pr", "edit", n, "--repo", repo, "--body", new)
     if not ok:
+        if ghbudget.limited(err):
+            return err   # a request limit, as before (dmalis/shepherdr#201)
         return EditRefused(err or "GitHub refused the edit")   # dmalis/shepherdr#635: refused, not unread
     from .merge_guard import edited
     edited(t)

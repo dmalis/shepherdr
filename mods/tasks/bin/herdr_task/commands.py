@@ -969,6 +969,8 @@ def cmd_ready(args):
             clear_stopped(t)
             # Its agents' turns now: a later turn of theirs takes it back to work (busy_again()).
             t["ready_turns"] = ready_turns(live_agents(s.key(t)))
+            # dmalis/shepherdr#635: this hand-in's own mark, so a refused one never rolls back a newer one saved meanwhile
+            t["ready_try"] = os.urandom(6).hex()
             s.dirty = True
     if refused:
         raise Fail(refused)

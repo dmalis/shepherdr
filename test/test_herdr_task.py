@@ -15258,8 +15258,8 @@ class ReadyAndPrFlow(unittest.TestCase):
         github, asked = self.gh_with(["Short body."])
         github.pr_open(self.store, self.task, "o/r", "Done")
         edits = [a for a in asked if a[:2] == ("pr", "edit")]
-        self.assertIn(("pr", "edit", "9", "--repo", "o/r", "--title", "fix(api): retry"), edits)
-        self.assertIn(("pr", "edit", "9", "--repo", "o/r", "--body", "Shorter."), edits)
+        # dmalis/shepherdr#635: in one edit, never the title taken alone and the description refused
+        self.assertEqual(edits, [("pr", "edit", "9", "--repo", "o/r", "--body", "Shorter.", "--title", "fix(api): retry")])
         github, asked = self.gh_with(["Shorter."])
         github.pr_open(self.store, self.task, "o/r", "Done again")
         self.assertEqual([a for a in asked if a[:2] == ("pr", "edit")], [])  # its own words stay
