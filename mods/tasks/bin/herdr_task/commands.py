@@ -1,6 +1,7 @@
 """The task commands: add, start, status, ready, accept, merge and the rest."""
 
 import argparse
+import contextlib
 import json
 import os
 import re
@@ -30,7 +31,7 @@ from .launch import (
     name_tabs, worktree_list,
     own_path, parent_for, resume_argv, set_branch, setup_for, space_for_folder, tab_title, task_tabs,
 )
-from .store import bare_by_mistake, Busy, is_task_list, locate, open_store, queue_progress, quoted, read_list, Store, store_files
+from .store import bare_by_mistake, Busy, is_task_list, locate, open_store, OtherRepo, queue_progress, quoted, read_list, Store, store_files
 from .queues import after_refs, after_texts, parse_after, queue_reason, set_after
 from .start_after import first_start, follow_move, moved_to, queue_at_add, show_moved, wake
 from .archive import unarchive
@@ -66,7 +67,14 @@ def cmd_list(args):
     for folder in folders:
         if not os.path.isdir(folder):
             continue
-        with Store(locate(folder), write="try") as s:
+        with contextlib.ExitStack() as held:
+            try:
+                s = held.enter_context(Store(locate(folder), write="try"))
+            except OtherRepo as e:  # dmalis/shepherdr#599: that one left out, the rest still listed
+                if not args.all:
+                    raise
+                print(e, file=sys.stderr)
+                continue
             out = []
             archived = sum(1 for t in s.data["tasks"] if t.get("archived"))
             for t in s.data["tasks"]:
@@ -1570,7 +1578,7 @@ def hand_up_mark(args, refs, alert_id, title, body, choices):
                 if w:
                     seen.append(w)
         except Busy:
-            raise Fail("The task list is busy right now. Try again in a moment.")
+            raise Fail("Not saved: busy, try again. The task list is busy right now, so nothing was changed. Try again in a moment.")
     if not seen:
         return [], [], named
     lead = hand_up.lead_of(seen)
@@ -1588,7 +1596,7 @@ def hand_up_mark(args, refs, alert_id, title, body, choices):
     if missed and handed:
         print(f"{', '.join(missed)}: its task list was busy, so this question doesn't hold it. Hand it up again for it.", file=sys.stderr)
     elif missed:
-        raise Fail("The task list is busy right now. Try again in a moment.")
+        raise Fail("Not saved: busy, try again. The task list is busy right now, so nothing was changed. Try again in a moment.")
     return handed, fresh, named
 
 
@@ -1606,7 +1614,10 @@ def hand_up_settle(args, refs):
                     done.append(s.ref(t))
                     s.dirty = True
         except Busy:
-            raise Fail("The task list is busy right now. Try again in a moment.")
+            # dmalis/shepherdr#599: only this task's change is refused; the ones before it are saved
+            raise Fail(f"Not saved: busy, try again. {one}'s task list is busy right now, so {one} wasn't taken back"
+                       + (f"; {', '.join(done)} {'was' if len(done) == 1 else 'were'} taken back already" if done else "")
+                       + ". Try again in a moment.")
     say(args, {"settled": done}, f"Taken back: {', '.join(done)}." if done else f"Nothing handed up on {', '.join(named)}.")
 
 

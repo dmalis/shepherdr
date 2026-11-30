@@ -207,6 +207,9 @@ def start_run(own_home=True):
     for v in TEMP_VARS:
         os.environ[v] = tmp
     os.environ[RUN_VAR] = run
+    # dmalis/shepherdr#599: a saved task list's folders are confirmed up to this run's own folder, never the guarded
+    # temp folder above it
+    os.environ["HERDR_TASK_SYNC_TOP"] = run
     tempfile.tempdir = None  # gettempdir() reads TMPDIR again
     atexit.register(end_run, run, shared, before, me, shared_with=shared_with)
     return run
