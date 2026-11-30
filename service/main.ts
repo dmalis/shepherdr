@@ -88,7 +88,7 @@ import { CHOICE_KEY, choiceOf, compactOf } from "../core/agents.js";
 const SC = SCORE as any;
 const { SCAN, scanned, commandList, MENU } = SL as any;
 import * as HCORE from "../core/host.js";
-import { visionLook } from "./vision.ts";  // dmalis/shepherdr#581
+import { chatPicks, visionLook } from "./vision.ts";  // dmalis/shepherdr#581, #620
 const { serveChoice } = HCORE as any;
 import { iconValue, isPicture } from "../core/space-icon.js";
 import * as MN from "../core/mentions.js";
@@ -844,7 +844,7 @@ async function doAction(body: any): Promise<Response> {
     const key = typeof body.repo === "string" ? body.repo : "";
     const repo = (shown?.config?.repos ?? []).find((r) => r.key === key);
     if (!repo) return json({ ok: false, error: "That repo isn't here any more." });
-    try { return json({ ok: true, look: await visionLook(repo.folder, remote(repo.machine), { text: body.text === true }, there) }); }
+    try { return json({ ok: true, look: await visionLook(repo.folder, remote(repo.machine), { text: body.text === true, picks: chatPicks(model.value(CHOICE_KEY)) }, there) }); }
     catch (err) { return json({ ok: false, error: (err as Error).message }); }
   }
   // 3.2's settings window: one value for everything ("all") or a space; null puts a space's row back (Reset)

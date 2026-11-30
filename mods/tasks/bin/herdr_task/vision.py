@@ -753,24 +753,53 @@ def assistant_whole(how, folder, rel, text):
     return "\n".join([how, f"This space's project vision ({rel} in {folder}): {DIRECTION}.", fenced(text)])
 
 
-def assistant_gets(folder, rel, text):
-    """How an Assistant on this project gets a used vision: "note" (its text in its session note) or "command" (too long
-    beside Shepherdr's own words there, as Everywhere's settings and Reactions on make them: named, with its read-now
-    command)."""
+def assistant_gets(folder, rel, text, space=None):
+    """How an Assistant on this project (in space, else by the settings every space there starts from) gets a used
+    vision: "instructions" (a Claude Code one, at its start: vision_start, dmalis/shepherdr#620), "note" (its text in its
+    session note) or "command" (too long beside Shepherdr's own words there, as the settings and Reactions on make them:
+    named, with its read-now command); "instructions_or_note" / "instructions_or_command" when the space's agent pick
+    isn't known here for sure (vision_start.start_argv): a Claude Code one in its instructions, Codex by its note."""
+    from .vision_start import pick_argv, start_argv, takes_flag
     try:
         from .assistant_settings import note_room, rows
-        rs = rows(None, folder=folder)
+        rs = rows(space, folder=folder)
         room = note_room(rs, next((r["value"] for r in rs if r["key"] == "reactions"), "on") == "on")   # as its note
+        note = "note" if len(assistant_whole(HOW, folder, rel, text)) <= room else "command"
     except Exception:  # noqa: BLE001: unknown is said as the command, never as the whole text
-        return "command"
-    return "note" if len(assistant_whole(HOW, folder, rel, text)) <= room else "command"
+        note = "command"
+    argv = start_argv(folder, space)
+    if argv is not None:
+        return "instructions" if takes_flag(argv) else note
+    from .vision_start import agent_at
+    base = pick_argv(folder, space)
+    at = agent_at(base)
+    claude = base if at >= 0 and os.path.basename(base[at]) == "claude" else ["claude"]   # Settings' Claude command, else a plain one
+    return f"instructions_or_{note}" if takes_flag(claude) else note
 
 
-def assistant_part(folder, space=None, room=None):
+def assistant_ways(folder, rel, text):
+    """(how this project's Assistants get its vision: its spaces' one way, or by agent when it has no space here (its
+    chat pick isn't known); [{way, spaces: [names]}] when its spaces differ): Settings' repo row says it (#620)."""
+    from .launch import core_spaces
+    from .vision_start import folder_of
+    by = {}
+    for x in core_spaces():
+        if folder_of(x["folder"]) == folder:
+            by.setdefault(assistant_gets(folder, rel, text, str(x["id"])), []).append(str(x.get("name") or x["id"]))
+    if len(by) == 1:
+        return next(iter(by)), []
+    if not by:
+        return assistant_gets(folder, rel, text), []
+    return assistant_gets(folder, rel, text), [{"way": w, "spaces": sorted(n)} for w, n in sorted(by.items())]
+
+
+def assistant_part(folder, space=None, room=None, given=None):
     """The Assistant's session note part: the vision of the project its space sits on, and how it uses visions; ""
     with the plugin off. A project without one adds nothing but the one how-to line (no reminder to write one). room:
     the characters left in its note (Claude Code keeps a hook's context whole only up to 10,000; past it, a preview):
-    a vision that doesn't fit is named with the command that prints it, to run before shaping work there."""
+    a vision that doesn't fit is named with the command that prints it, to run before shaping work there. given: the
+    copy its session started with in its instructions and whether its prompt surely uses it (vision_start.started_with,
+    #620): no text here, only whether it changed."""
     if not on():
         return ""
     from types import SimpleNamespace
@@ -778,6 +807,9 @@ def assistant_part(folder, space=None, room=None):
     if not folder:
         return how
     rel, _ = path_of(SimpleNamespace(loc={"folder": folder}), None, space)
+    if given and given[0]:
+        from .vision_start import session_part
+        return session_part(how, folder, rel, given[0], given[1])
     if rel is None:
         return how   # off for this space's project
     got = read(folder, rel)
@@ -827,9 +859,11 @@ def cmd_vision(args):
     data = {**got, "folder": loc["folder"], "from": FROM_WORDS.get(by, by), "plugin": on()}
     if got.get("state") == "used":
         data["questions"] = questions(got["text"])
-        # how the space's Assistant gets it: in its session note, or (too long beside Shepherdr's own words there) by
-        # the read-now command its note names; the full text at its start is #620
-        data["assistant"] = assistant_gets(loc["folder"], rel, got["text"])
+        # how the space's Assistant gets it: in its instructions from its start (Claude Code, #620), in its session
+        # note, or (too long beside Shepherdr's own words there) by the read-now command its note names
+        data["assistant"], by_space = assistant_ways(loc["folder"], rel, got["text"])
+        if by_space:
+            data["assistant_by_space"] = by_space
     if got.get("state") == "too_big":
         data["cap"] = CAP
     if getattr(args, "json", False):

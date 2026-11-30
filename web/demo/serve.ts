@@ -168,7 +168,7 @@ function demoVision(a: any, c: NonNullable<Snapshot['config']>) {
   const look = (x: object) => ({ ok: true, look: { path: v, from, ...x } })
   if (v === 'docs/vision.docx') return look({ state: 'unreadable', why: 'not a text file' })
   if (v.startsWith('shared/')) return look({ state: 'outside', why: 'its real path is outside the project’s folder' })
-  if (r.name === 'shop' && v === 'VISION.md') return look({ state: 'used', bytes: DEMO_VISION.length, changed: Date.now() - 2 * 86_400_000, questions: ['Which promise does it serve?', 'Does it keep checkout fast?', 'Does it change what customers see?'], ...(a.text ? { text: DEMO_VISION } : {}) })
+  if (r.name === 'shop' && v === 'VISION.md') return look({ state: 'used', bytes: DEMO_VISION.length, changed: Date.now() - 2 * 86_400_000, assistant: 'instructions', questions: ['Which promise does it serve?', 'Does it keep checkout fast?', 'Does it change what customers see?'], ...(a.text ? { text: DEMO_VISION } : {}) })
   // a long one: used by tasks, too long for the Assistant's note (it reads it by command)
   if (v === 'docs/direction.md') return look({ state: 'used', bytes: 11 * 1024, changed: Date.now() - 3 * 86_400_000, assistant: 'command', ...(a.text ? { text: DEMO_VISION } : {}) })
   if (r.name === 'notes') return look({ state: 'too_big', bytes: 48 * 1024, changed: Date.now() - 9 * 86_400_000, cap: 16 * 1024 })
