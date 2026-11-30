@@ -219,6 +219,8 @@ def news_pass(report, folder=None):
     marks = {}  # dmalis/shepherdr#119: key -> urgent now, for every list this pass reads
     stalled, read = {}, set()  # dmalis/shepherdr#488: the stalls found, and the lists read, kept for the app (stalls.py)
     looked = {}  # dmalis/shepherdr#536: what this pass read of each task, for how a stall of it ended (stall_history.py)
+    from .overdue import Found
+    overdue = Found(full=not folder)  # dmalis/shepherdr#597: every wait this pass read, for the app's overdue list
     for path in store_files(folder):
         d = read_list(path)
         if not d or not os.path.isdir(d.get("folder") or ""):
@@ -238,6 +240,7 @@ def news_pass(report, folder=None):
                 s.dirty = True
             for t in s.data["tasks"]:
                 key = f"{s.slug}#{t['id']}"
+                overdue.seen(s, t)
                 if t["state"] in ("running", "ready") and hc_json("ls", "--label", f"herdr.task={s.key(t)}") is None:
                     unknown.add(key)
                     continue
@@ -334,6 +337,7 @@ def news_pass(report, folder=None):
                 current[key] = cur
                 if stall:
                     stalled[key] = stall
+                overdue.task(s, t, v)
                 looked[key] = stall_history.seen(t, v)
                 marks[key] = urgent.urgent_now(t)
                 prev = mine.get(str(t["id"]))
@@ -417,6 +421,7 @@ def news_pass(report, folder=None):
             ids = {str(t["id"]) for t in s.data["tasks"]}
             for k in [k for k in mine if k not in ids and k != "_init"]:
                 mine.pop(k)
+            overdue.schedules(s)
     report.setdefault("news", [])
     # Still true? A line whose task moved on since (or was removed) goes unsaid.
     def holds(x):
@@ -483,7 +488,10 @@ def news_pass(report, folder=None):
     # and its outbox are saved: slow or failing, it never holds up or undoes what was sent
     try:
         from .stalls import keep
-        keep(stalled, read, unknown)
+        overdue.machine()  # dmalis/shepherdr#597: the held messages left after held_pass, and the reviewers' watch
+        keep(stalled, read, unknown, overdue)
+        if overdue.error:
+            report["waits_error"] = overdue.error
     except Exception as e:  # never stops the news
         report["stalls_error"] = str(e)
     # dmalis/shepherdr#536: the same stalls as episodes, for `herdr-task stalls` (stall_history.py). After the view: a
@@ -825,8 +833,14 @@ def hold(address, text, how="send", task=None, keep_ms=None, mark=None):
     of NEWS_KEEP_MS (restart.sh's handoff to an agent on its own menu, which waits on the person: `_hold <t> --long`).
     mark: what the page that sent it asks after it by (held_marks, dmalis/shepherdr#535)."""
     with held_messages() as held:
-        held.setdefault(address, []).append({"text": text, "how": how, "at": now(), **({"task": task} if task else {}),
-                                             **({"keep": keep_ms} if keep_ms else {}), **({"mark": mark} if mark else {})})
+        held.setdefault(address, []).append(held_item(text, how, **({"task": task} if task else {}),
+                                                      **({"keep": keep_ms} if keep_ms else {}), **({"mark": mark} if mark else {})))
+
+
+def held_item(text, how, **more):
+    """A message to keep in HELD, as every enqueue makes it: held now, with its own id (the key of its row in the list
+    of overdue waits, dmalis/shepherdr#597: two the same, held at once, stay two)."""
+    return {"text": text, "how": how, "at": now(), **more, "id": os.urandom(6).hex()}
 
 
 def held_keep_ms(x):
@@ -958,14 +972,21 @@ def held_pass(report, only=None):
                         x["task"] = task
                 if not task and is_assistant(k):
                     restart.append((k, list(items)))
+                from .overdue import saw
+                # dmalis/shepherdr#597: what it saw, its shell in front; a restart that works takes the messages with it
+                saw(addr, k, "stopped" if task else "shell")
                 continue
-            if f == "other" or typing(addr, k) or codex_busy(k) or asking(k):
-                # blocked: on a question card (#1213), and hc send would answer its dialog. Stalls 2d: so is a question
-                # or permission its chat hook holds while its status misses it (asking(), #995)
-                continue
-            if any(is_answer(x) and (held_back(x) or unsaved(x, tasks)) for x in items):
+            # blocked: on a question card (#1213), and hc send would answer its dialog. Stalls 2d: so is a question
+            # or permission its chat hook holds while its status misses it (asking(), #995)
+            blocked = ("other" if f == "other" else "typing" if typing(addr, k) else "busy" if codex_busy(k)
+                       else "asking" if asking(k) else None)
+            if not blocked and any(is_answer(x) and (held_back(x) or unsaved(x, tasks)) for x in items):
                 # dmalis/shepherdr#580: an answer that waits for the person's go, or for its decision's save, holds all
                 # that follows it
+                blocked = "answer"
+            from .overdue import saw
+            saw(addr, k, blocked)  # dmalis/shepherdr#597: what holds them, for the overdue list
+            if blocked:
                 continue
             for how in ("news", "send"):
                 # Stalls 2d: an answer for a task the person stopped waits until they carry it on (asks.held_back)

@@ -1,7 +1,7 @@
 // A fictional day for the demo (bun web/demo/serve.ts): Sam, the machines mac-mini, vm, studio and pi, the spaces
 // shop, blog, notes and garden-app. Nothing here is real; it fills the same shapes the service sends, so every screen can be
 // looked at, and compared with the design, without a single agent running.
-import type { Automation, Catalog, Chat, Config, MachineLimits, Message, Place, Question, Snapshot, Task, InboxItem, FeedbackList, TriageBatchItem, TriageView } from '../shared/types.ts'
+import type { Automation, Catalog, Chat, Config, MachineLimits, Message, Place, Question, Snapshot, StallWait, Task, InboxItem, FeedbackList, TriageBatchItem, TriageView } from '../shared/types.ts'
 import { demoFacts, outOfFileSlots } from './machine-facts.ts'
 import { RADAR_SHEPHERDR, radarDay, radarTriage } from './radar.ts'
 import * as CW from '../../core/checks-wait.js'
@@ -289,7 +289,9 @@ export const config: Config = {
     { key: 'vm:/', folder: '/', machine: 'vm', name: '/', spaces: [P.vmRoot], tasks: 0, agents: { Chats: cc('sonnet', 'medium'), Tasks: ccf('opus', 'high'), Reviews: { agent: 'codex', model: 'gpt-6.2-sol', effort: 'high', fast: false, perm: null } }, review: false, merge: 'done', proof: true, own: [] },
   ],
   secrets: [{ name: 'GITHUB_TOKEN', scope: 'all' }, { name: 'STRIPE_KEY', scope: P.shop }],
-  plugins: [['tasks', 'Tasks', true], ['artifacts', 'Artifacts', true], ['terminal', 'Terminal', false], ['screens', 'Screens', false], ['voice', 'Voice', false], ['schedules', 'Schedules', false], ['reactions', 'Reactions', false], ['search', 'Search', true], ['alerts', 'Alerts', true], ['vision', 'Project vision', false, 'Gives your agents the project’s vision file, when it has one.']].map(([id, name, always, about]) => ({ id: id as string, name: name as string, on: true, ...(always ? { always: true } : {}), ...(about ? { about: about as string } : {}) })),
+  plugins: [['tasks', 'Tasks', true], ['artifacts', 'Artifacts', true], ['terminal', 'Terminal', false], ['screens', 'Screens', false], ['voice', 'Voice', false], ['schedules', 'Schedules', false], ['reactions', 'Reactions', false], ['search', 'Search', true], ['alerts', 'Alerts', true], ['vision', 'Project vision', false, 'Gives your agents the project’s vision file, when it has one.']].map(([id, name, always, about]) => ({ id: id as string, name: name as string, on: true, ...(always ? { always: true } : {}), ...(about ? { about: about as string } : {}) }))
+    // dmalis/shepherdr#597: the Stalls switch with its display limits, as service/next.ts PLUGINS says them
+    .concat({ id: 'stalls', name: 'Stalls', on: true, about: 'Lists what holds work up. A stop shows at once; a waiting task, reviewer, held message or blocked schedule run after 5 minutes; a wait on another project’s task after 20. A working task shows after 20 minutes with nothing happening, or once it runs past its own estimate by as much again (at least 20 minutes). A space lists up to 50 waits of each kind, fewer if a machine’s list would pass 128 KB, and counts the overdue rest: herdr-task overdue lists every one. Quiet or late working tasks aren’t capped. Only the list: retries and alerts keep their own times.' } as never),
   plans: [{ name: 'ElevenLabs Creator', windows: [{ name: 'Characters', used: 76, resets: 'Resets Monday 9:00' }] }],
   addMachine: 'hc machine add <name>',
   desktops: ['mac-mini'],
@@ -356,9 +358,24 @@ const menuQ = (): Question => ({ id: MENU_CARD, title: 'A reviewer of Bigger che
   choices: [{ label: 'Switch to gpt-6-luna · Uses fewer credits for upcoming turns' }, { label: 'Keep current model' }, { label: 'Keep current model (never show again) · Hide future rate limit reminders about switching models' }],
   press: true, noNote: true, terminalChat: 't:t51', menu: { id: 'rate-limit', cli: 'Codex', terminal: 'shop-15-review' } } as Question)
 export const MENU_ASK: Message = { id: `ask:${MENU_CARD}`, who: 'agent', question: menuQ() }
+// dmalis/shepherdr#597: and the overdue waits, oldest first, one of each kind, as the service sends them (past their
+// limits): a dependency on another machine's task with no start time on record (since Shepherdr first saw it), a
+// stopped task, a schedule's run held by its failed check, SHOP-22 gone quiet, a task on its checks, a request from
+// another space held for delivery with no cause on record, a reviewer on its sign-in screen, a message held for an
+// Assistant while the person writes to it
+export const STALL_WAITS: StallWait[] = [
+  { id: '|after:blog#9::vm:PORTAL-3', kind: 'after', what: 'Dark mode for code blocks', since: NOW - 2 * 60 * min, observed: true, cause: 'after “Shared button styles” on vm', task: 'BLOG-9', place: P.blog },
+  { id: '|stopped:garden#4:1', kind: 'stopped', what: 'Photo upload', since: NOW - 52 * min, cause: "Out of allowance: its plan's limit", task: 'vm:GARDEN-4', place: P.garden },
+  { id: 'vm|schedule:shop:3', kind: 'schedule', what: 'Nightly price export', since: NOW - 41 * min, cause: 'its check failed: the price feed did not answer', place: P.vmShop },
+  { id: '|quiet:shop#22:1', kind: 'quiet', what: 'Share the review checklist', since: NOW - 25 * min, cause: null, task: 'SHOP-22', place: P.shop },
+  { id: '|wait:5e1d2c3b4a596877', kind: 'waiting', what: 'Switch payment provider', since: NOW - 18 * min, cause: 'Checks failed on its pull request', task: 'SHOP-14', place: P.shop },
+  { id: '|held:t31:1:0', kind: 'ask', what: 'A request from shop on vm to notes', since: NOW - 12 * min, cause: null, place: P.notes },
+  { id: '|reviewer:t52:1', kind: 'reviewer', what: 'The reviewer of Rewrite the setup guide', since: NOW - 9 * min, cause: 'Codex needs you to sign in', task: 'DOCS-3', place: P.docs },
+  { id: '|held:t12:1:0', kind: 'held', what: 'A message for blog’s Assistant', since: NOW - 7 * min, cause: 'the person is writing to it', place: P.blog, more: 2 },
+]
 const stallsDay = (s: Snapshot): Snapshot => ({
   ...s,
-  stalls: { held: [{ id: '12', what: 'v3.2.25 waits on patch #12: its tests fail on the new release', since: NOW - 3 * 60 * min, task: 'SHOP-16' }] },
+  stalls: { held: [{ id: '12', what: 'v3.2.25 waits on patch #12: its tests fail on the new release', since: NOW - 3 * 60 * min, task: 'SHOP-16' }], waits: STALL_WAITS },
   needs: [...(s.needs ?? []), { id: MENU_CARD, chat: 'SHOP-15/worker', place: P.shop, task: 'SHOP-15', at: NOW - 6 * min, question: menuQ() }],
   tasks: s.tasks.map((t) => (t.id === 'SHOP-22' ? { ...t, stall: { words: 'Went quiet: nothing for 25 min', since: NOW - 25 * min } }
     : t.id === 'SHOP-15' ? { ...t, status: 'need' as const, state: 'need' as const, needsAt: NOW - 6 * min, sub: MENU_ROW, report: { ...t.report, msg: MENU_ROW, paused: true } } : t)),
