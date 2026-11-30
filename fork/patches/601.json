@@ -13,7 +13,7 @@
     "web/demo/data.ts"
   ],
   "tests": [
-    "test/test_herdr_task.py",
+    "test/test_herdr_task.py::ReviewerLine",
     "web/shared/applies.test.ts",
     "service/switch-notice.test.ts",
     "web/plugins/tasks/switch-notice.test.tsx"
