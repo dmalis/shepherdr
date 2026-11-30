@@ -130,14 +130,27 @@ def follow_branches(main, t, s=None):
     its task says. Never the tip they were cut from: that holds the commits, not proof a follow-up has them."""
     names = list(t.get("after_merge_carries") or [])
     if s is not None:
-        fid = ((t.get("after_merge") or {}).get("follow_up") or {}).get("id")
-        names += [x.get("branch") for x in s.data.get("tasks", []) if fid and x.get("id") == fid]
+        names.append(branch_of(s, ((t.get("after_merge") or {}).get("follow_up") or {}).get("id")))
     tips = []
     for br in names:
         sha = _rev(main, f"refs/heads/{br}^{{commit}}") if br else None
         if sha and sha not in tips:
             tips.append(sha)
     return tips
+
+
+def branch_of(s, tid):
+    """The branch of the task with this id, while that task is here, else None."""
+    return next((x.get("branch") for x in s.data.get("tasks", []) if tid and x.get("id") == tid), None)
+
+
+def _keep_carrier(s, t, follow):
+    """dmalis/shepherdr#649: the follow-up its after_merge names, kept in after_merge_carries before that record is
+    replaced. A task saved before #630 has the link only there, and a refresh after a new commit drops it."""
+    br = branch_of(s, (follow or {}).get("id"))
+    have = t.get("after_merge_carries") or []
+    if br and br not in have:
+        t["after_merge_carries"] = [*have, br]
 
 
 def _carried(main, along, sha):
@@ -295,6 +308,7 @@ def record(s, t, ask=False, force=False):
     got = left_after(s, t, ask)
     if got and got.get("unsure"):
         return got  # #630: what it had stays, and it is read again next time
+    _keep_carrier(s, t, follow)  # #649: before the record that names it is replaced
     kept = got is None and bool(follow)
     if kept:
         # carried by its follow-up: still said, its branch reset back too (#630: never offered a second time)

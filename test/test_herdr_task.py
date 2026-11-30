@@ -3824,6 +3824,29 @@ class WorkAfterTheMerge(unittest.TestCase):
         with self.assertRaises(Fail):
             self.follow_up()
 
+    def test_a_refresh_never_forgets_an_earlier_follow_up(self):
+        """dmalis/shepherdr#649: a task saved before #630 names its first follow-up only in after_merge.follow_up (no
+        after_merge_carries). A new commit replaces that record at the next refresh: the follow-up's branch is kept
+        first, so a later refresh, and the next follow-up, never take Retry again."""
+        tip = self.merged()
+        self.task.update(state="done", merged=True, merged_head=tip, merged_head_by="github", space="sp1")
+        self.put("retry.txt", "retry\n", "Retry")
+        first, _ = self.follow_up()
+        self.task.pop("after_merge_carries")  # as saved before #630
+        self.assertEqual(self.task["after_merge"]["follow_up"]["id"], first["id"])
+        self.put("timeout.txt", "timeout\n", "Time out")
+        got = self.after_merge.record(self.store, self.task)
+        self.assertEqual([c["s"] for c in got["commits"]], ["Time out"])
+        got = self.after_merge.record(self.store, self.task, force=True)
+        self.assertEqual([c["s"] for c in got["commits"]], ["Time out"])
+        self.assertEqual(self.task["after_merge_carries"], [first["branch"]])
+        second, _ = self.follow_up()
+        self.assertIn("got 1 change after", second["prompt"])
+        self.assertIn("Time out", second["prompt"])
+        self.assertNotIn("Retry", second["prompt"])
+        self.assertEqual(self.git(self.main, "log", "--format=%s", f"main..{second['branch']}"), "Time out")
+        self.assertEqual(self.task["after_merge_carries"], [first["branch"], second["branch"]])
+
     def test_a_commit_merged_into_main_then_reverted_beside_a_new_one_is_offered_too(self):
         """#630 review 2: the very commit merged into main (git cherry leaves it out: main holds it by history), that
         merge reverted, and a newer commit on top: both are offered."""
