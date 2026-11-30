@@ -4,7 +4,7 @@
 // whichever answers first wins (the hook reads one answer, then the card closes everywhere). Another machine's agents
 // (the web served from a machine other than theirs) ask in that machine's data/chat-asks: read and answered through
 // herdr-core's link.
-import { watch, readdirSync, readFileSync, writeFileSync, renameSync, existsSync, statSync, mkdirSync, unlinkSync } from "node:fs";
+import { watch, readdirSync, readFileSync, writeFileSync, renameSync, existsSync, statSync, mkdirSync, unlinkSync, linkSync } from "node:fs";
 import { join } from "node:path";
 import { DATA, appHome, writable } from "./paths.ts";
 import * as A from "../core/asks.js";
@@ -24,17 +24,29 @@ export const LIST = `${THERE}
 for f in "$d"/req/*.json; do [ -f "$f" ] || continue; n=\${f##*/}; n=\${n%.json}; [ -f "$d/ans/$n.json" ] && continue
   printf 'req\\t%s\\t' "$n"; tr '\\n\\t' '  ' < "$f"; echo; done
 for n in "$@"; do [ -f "$d/end/$n" ] && printf 'end\\t%s\\t%s\\n' "$n" "$(head -n 1 "$d/end/$n")"; done; echo done; exit 0`;
-// An answer there, as answer() writes one here: how it went (end/<id>), then the answer (stdin) in place at once.
-// dmalis/shepherdr#670's review: delivered only once the hook took the answer (it renames it, ask-hook.sh), never when
-// it stopped waiting first: then the answer is taken back and how it ended stays. Its how goes first, for every other
-// copy of the card, but never over the hook's own (noclobber), and counts only while it is still ours. Exit 3: it isn't
-// waiting any more; 4: it didn't take it in time (taken back, still waiting).
-const ANSWER = `${THERE}; mkdir -p "$d/ans" "$d/end"; r="$d/req/$1.json" a="$d/ans/$1.json" e="$d/end/$1"; [ -f "$r" ] || exit 3
-[ -z "$2" ] || (set -C; printf '%s\\n' "$2" > "$e") 2>/dev/null
-cat > "$a.tmp" && mv "$a.tmp" "$a" || exit 1
-i=0; while [ -f "$a" ] && [ -f "$r" ] && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
-if [ -f "$a" ] && rm "$a" 2>/dev/null; then [ -f "$r" ] && exit 4; exit 3; fi
-if [ -n "$2" ]; then [ "$(cat "$e" 2>/dev/null)" = "$2" ] || exit 3; else [ ! -f "$e" ] || exit 3; fi`;
+// An answer there, as answer() writes one here: the answer (stdin) in place at once, then how it went (end/<id>).
+// dmalis/shepherdr#670's review: one answer at a time (a hard link, which never replaces one already there: exit 5 for
+// a second pick), and delivered only on the hook's receipt for this very answer (ask-hook.sh writes it once the CLI has
+// it), never when it stopped first: then the answer is taken back. Its how is for every other copy of the card, never
+// over the hook's own (noclobber), and taken back with the answer when this pick wrote it. Exit 3: it isn't waiting any
+// more; 4: it didn't take it in time (taken back, still waiting).
+const ANSWER = `${THERE}; mkdir -p "$d/ans" "$d/end"; r="$d/req/$1.json" a="$d/ans/$1.json" e="$d/end/$1" h="$2" w=0; s="$a.sent"; [ -f "$r" ] || exit 3
+t="$a.$$"; cat > "$t" || { rm -f "$t"; exit 1; }
+if ! ln "$t" "$a" 2>/dev/null; then rm -f "$t"; [ -f "$r" ] || exit 3; exit 5; fi
+x=$(cat "$t"); rm -f "$t"
+if [ -n "$h" ] && (set -C; printf '%s\\n' "$h" > "$e") 2>/dev/null; then w=1; fi
+back() { [ "$w" = 1 ] && [ "$(cat "$e" 2>/dev/null)" = "$h" ] && rm -f "$e"; }
+i=0; while [ "$i" -lt 100 ]; do
+  if [ -f "$s" ]; then y=$(cat "$s"); rm -f "$s"; [ "$y" = "$x" ] && exit 0; back; exit 3; fi
+  if [ -f "$a" ]; then
+    if { [ ! -f "$r" ] || [ "$i" -ge 50 ]; } && rm "$a" 2>/dev/null; then back; [ -f "$r" ] && exit 4; exit 3; fi
+  elif [ ! -f "$r" ] && [ ! -f "$a.got" ] && [ ! -f "$s" ]; then back; exit 3; fi
+  sleep 0.1; i=$((i + 1))
+done
+back; exit 3`;
+
+/** dmalis/shepherdr#670's review: a pick while another answer to the same question is on its way to the agent */
+const ONE_AT_A_TIME = "Another answer to this question is on its way to the agent: this one wasn't sent.";
 
 /** machine and local: another machine's ask, by that machine's name and its own id there (its id here: <machine>/<local>) */
 export type Ask = { id: string; terminal: string; at: number; req: any; words: any; machine?: string; local?: string };
@@ -241,7 +253,8 @@ export class Asks {
     // As the window's answerAsk(): first how it went (end/<id>, for every other copy of the card), then the answer.
     const how = howAnswered(ask, out, "on the web");
     if (ask.machine) {
-      const r = await this.hub?.call<{ code: number }>("machine.exec", { on: ask.machine, argv: ["sh", "-c", ANSWER, "sh", ask.local!, how ?? ""], input: Buffer.from(out).toString("base64"), timeout: 10 }, 15_000).catch(() => null);
+      const r = await this.hub?.call<{ code: number }>("machine.exec", { on: ask.machine, argv: ["sh", "-c", ANSWER, "sh", ask.local!, how ?? ""], input: Buffer.from(out).toString("base64"), timeout: 15 }, 20_000).catch(() => null);
+      if (r?.code === 5) throw new Error(ONE_AT_A_TIME);
       if (r?.code === 3) { this.open.delete(id); this.ended(ask); for (const fn of this.listeners) fn(); throw new Error("That question was answered already."); }
       if (r?.code !== 0) throw new Error(`It didn't reach ${ask.machine}: try again.`);
       this.open.delete(id);
@@ -255,15 +268,18 @@ export class Asks {
       this.open.delete(id); this.ended(ask); for (const fn of this.listeners) fn();
       throw new Error("That question isn't waiting here any more: answer it in its terminal.");
     }
-    // its how first, for every other copy of the card, never over the hook's own (an end it wrote as it stopped)
-    const end = writable(join(dir(), "end", id));
-    if (how) try { writeFileSync(end, `${how}\n`, { flag: "wx" }); } catch {}
+    // one answer at a time: a hard link never replaces one already there (the window's, or another pick's)
     const file = writable(join(dir(), "ans", `${id}.json`));
-    writeFileSync(`${file}.tmp`, out);
-    renameSync(`${file}.tmp`, file);
+    const tmp = `${file}.${process.pid}.${++this.picks}`;
+    writeFileSync(tmp, out);
+    try { linkSync(tmp, file); } catch { throw new Error(ONE_AT_A_TIME); } finally { try { unlinkSync(tmp); } catch {} }
+    // its how, for every other copy of the card, never over the hook's own (an end it wrote as it stopped)
+    const end = writable(join(dir(), "end", id));
+    let wrote = false;
+    if (how) try { writeFileSync(end, `${how}\n`, { flag: "wx" }); wrote = true; } catch {}
     this.open.delete(id);
     for (const fn of this.listeners) fn();
-    const got = await this.taken(id, file, how);
+    const got = await this.taken(id, file, out, wrote ? how : null);
     if (got === "slow") {
       this.open.set(id, ask);
       for (const fn of this.listeners) fn();
@@ -278,20 +294,30 @@ export class Asks {
    *  0.3 s; as it stops on its own, its last look at the terminal takes a moment) */
   deliverWait = 5000;
 
-  /** Whether the hook took the answer in file: "taken" (it renamed it, and how it ended is still ours), "ended" (it
-   *  stopped waiting without it: taken back, its own end record stays) or "slow" (still waiting, not taken in time:
-   *  taken back). ANSWER's loop, here. */
-  private async taken(id: string, file: string, how: string | null | undefined): Promise<"taken" | "ended" | "slow"> {
-    const req = join(dir(), "req", `${id}.json`), end = join(dir(), "end", id);
-    const ours = () => {
-      try { return how ? readFileSync(end, "utf8") === `${how}\n` : false; } catch { return !how; }
-    };
+  private picks = 0;
+
+  /** Whether the hook delivered the answer in file (out): "taken" (its receipt, ask-hook.sh's <file>.sent, holds this
+   *  very answer), "ended" (it stopped without delivering it: taken back) or "slow" (still waiting, not taken in time:
+   *  taken back). How it went (end/<id>), when this pick wrote it (how), goes with an answer taken back, so the record
+   *  is only ever the answer the hook delivered. ANSWER's loop, here. */
+  private async taken(id: string, file: string, out: string, how: string | null | undefined): Promise<"taken" | "ended" | "slow"> {
+    const req = join(dir(), "req", `${id}.json`), end = join(dir(), "end", id), sent = `${file}.sent`;
+    const back = () => { try { if (how && readFileSync(end, "utf8") === `${how}\n`) unlinkSync(end); } catch {} };
     for (const t0 = Date.now(); ;) {
-      if (!existsSync(file)) return ours() ? "taken" : "ended";
-      if (!existsSync(req) || Date.now() - t0 >= this.deliverWait) {
-        try { unlinkSync(file); } catch { return ours() ? "taken" : "ended"; }
-        return existsSync(req) ? "slow" : "ended";
+      const late = Date.now() - t0;
+      if (existsSync(sent)) {
+        let got: string | null = null;
+        try { got = readFileSync(sent, "utf8"); unlinkSync(sent); } catch {}
+        if (got === out) return "taken";
+        back();
+        return "ended";
       }
+      if (existsSync(file)) {
+        if (!existsSync(req) || late >= this.deliverWait) {
+          try { unlinkSync(file); back(); return existsSync(req) ? "slow" : "ended"; } catch {}   // else the hook just took it
+        }
+      } else if (!existsSync(req) && !existsSync(`${file}.got`) && !existsSync(sent)) { back(); return "ended"; }
+      if (late >= this.deliverWait * 2) { back(); return "ended"; }
       await Bun.sleep(50);
     }
   }

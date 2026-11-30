@@ -84,7 +84,7 @@ ans="$d/ans/$id.json"
 end="$d/end/$id"
 seen="$d/seen/$id"
 # An answer it didn't take stays (dmalis/shepherdr#670's review): the app that wrote it sees it wasn't delivered and
-# takes it back. One it takes, it renames first, so the app knows it went.
+# takes it back. One it takes, it renames first, and leaves its receipt once written, so the app knows it went.
 done_() { rm -f "$req" "$req.tmp" "$ans.got" "$seen"; exit 0; }
 # Over without a decision from here: why, for the card's quiet line, then go.
 ended() { printf '%s\n' "$1" > "$end.tmp" 2>/dev/null && mv "$end.tmp" "$end" 2>/dev/null; done_; }
@@ -148,7 +148,8 @@ armed=0
 i=0
 while [ "$(( $(date +%s) - began ))" -lt "$limit" ]; do
   if [ -f "$ans" ] && mv "$ans" "$ans.got" 2>/dev/null; then
-    cat "$ans.got" 2>/dev/null
+    # its receipt (ans/<id>.json.sent) only once the answer is written to the CLI: what the app counts as delivered
+    cat "$ans.got" 2>/dev/null && mv "$ans.got" "$ans.sent" 2>/dev/null
     done_
   fi
   if [ "$unseen" -ge 0 ] && [ ! -f "$seen" ] && [ "$i" -ge "$unseen" ]; then

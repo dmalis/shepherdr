@@ -13,15 +13,21 @@ const { Compat } = await import("./compat.ts");
 
 const put = (id: string, req: unknown) => writeFileSync(join(dir, "req", `${id}.json`), JSON.stringify(req));
 
-// The hook's side (ask-hook.sh): it takes an answer by renaming it (here into took/, what the agent got) and its
-// request goes. One to an id in `away` it never takes: its hook stopped waiting (dmalis/shepherdr#670).
+// The hook's side (ask-hook.sh): it takes an answer by renaming it (here into took/, what the agent got), writes it to
+// the CLI and leaves its receipt (<answer>.sent), and its request goes. One to an id in `away` it never takes: its hook
+// stopped waiting (dmalis/shepherdr#670). One to an id in `cut` it takes, then stops before writing it (Claude's
+// timeout, between the two): no receipt.
 const took = join(dir, "took");
 mkdirSync(took, { recursive: true });
-const away = new Set<string>();
+const away = new Set<string>(), cut = new Set<string>();
 setInterval(() => {
   for (const f of readdirSync(join(dir, "ans"))) {
     if (!f.endsWith(".json") || away.has(f.slice(0, -5))) continue;
-    try { renameSync(join(dir, "ans", f), join(took, f)); rmSync(join(dir, "req", f), { force: true }); } catch {}
+    try {
+      renameSync(join(dir, "ans", f), join(took, f));
+      if (!cut.has(f.slice(0, -5))) writeFileSync(join(dir, "ans", `${f}.sent`), readFileSync(join(took, f)));
+      rmSync(join(dir, "req", f), { force: true });
+    } catch {}
   }
 }, 10).unref();
 // the other machines' hook loops (Bun.spawn below) stop after the file, whatever its tests did
@@ -108,8 +114,8 @@ test("another machine's ask: a card here, answered there", async () => {
   const td = join(there, "data", "chat-asks");
   for (const d of ["req", "ans", "end"]) mkdirSync(join(td, d), { recursive: true });
   writeFileSync(join(td, "req", "t12.1700000000.7.json"), JSON.stringify({ tool_name: "Bash", tool_input: { command: "npm\ttest", description: "Run\nthe tests" } }));
-  // its hook there (ask-hook.sh): takes the answer by renaming it, and its request goes
-  const hookThere = Bun.spawn(["sh", "-c", 'while :; do for f in "$0"/ans/*.json; do [ -f "$f" ] && mv "$f" "$f.got" && rm -f "$0/req/${f##*/}"; done; sleep 0.05; done', td], { stdout: "ignore", stderr: "ignore" });
+  // its hook there (ask-hook.sh): takes the answer by renaming it, leaves its receipt, and its request goes
+  const hookThere = Bun.spawn(["sh", "-c", 'while :; do for f in "$0"/ans/*.json; do [ -f "$f" ] && mv "$f" "$f.got" && cp "$f.got" "$f.sent" && rm -f "$0/req/${f##*/}"; done; sleep 0.05; done', td], { stdout: "ignore", stderr: "ignore" });
   loops.push(hookThere);
   const calls: any[] = [];
   const hub: any = {
@@ -287,6 +293,61 @@ test("dmalis/shepherdr#670's review: a hook that stopped first keeps its own how
   await asks.answer(slow, { choice: 3 });
   expect(sent(`${slow}.json`).hookSpecificOutput.decision.updatedInput.answers["Which way?"]).toBe("West");
   expect(asks.endsOf("t73").at(-1)?.how).toMatch(/on the web/);
+});
+
+test("dmalis/shepherdr#670's review: a hook stopped after it took the answer, before writing it to Claude: not delivered", async () => {
+  const id = "t75.100.1";
+  put(id, { tool_name: "Bash", tool_input: { command: "ls" } });
+  cut.add(id);
+  const asks = new Asks();
+  asks.start();
+  await expect(asks.answer(id, { choice: 0 })).rejects.toThrow("answer it in its terminal");
+  expect(existsSync(join(dir, "end", id))).toBe(false);
+  expect(asks.endsOf("t75").at(-1)?.how).not.toMatch(/on the web/);
+});
+
+test("dmalis/shepherdr#670's review: an Allow not taken in time, then a Deny taken: the Deny is what counts and is recorded", async () => {
+  const id = "t76.100.1";
+  put(id, { tool_name: "Bash", tool_input: { command: "rm -r build" } });
+  away.add(id);
+  const asks = new Asks();
+  asks.start();
+  asks.deliverWait = 200;
+  await expect(asks.answer(id, { choice: 0 })).rejects.toThrow("try again");
+  expect(existsSync(join(dir, "end", id))).toBe(false);
+  away.delete(id);
+  await asks.answer(id, { choice: 1 });
+  expect(sent(`${id}.json`).hookSpecificOutput.decision.behavior).toBe("deny");
+  expect(readFileSync(join(dir, "end", id), "utf8")).toBe("Denied on the web\n");
+  expect(asks.endsOf("t76").at(-1)?.how).toBe("Denied on the web");
+});
+
+test("dmalis/shepherdr#670's review: two picks on another machine at once: only the one its hook took counts", async () => {
+  const there = mkdtempSync(join(tmpdir(), "shep-asks-m6-"));
+  const td = join(there, "data", "chat-asks");
+  for (const d of ["req", "ans", "end"]) mkdirSync(join(td, d), { recursive: true });
+  const local = "t77.1700000000.9";
+  writeFileSync(join(td, "req", `${local}.json`), JSON.stringify(four));
+  // its hook there looks a moment later (both picks on their way by then), takes one answer and is done
+  const hookThere = Bun.spawn(["sh", "-c", 'sleep 0.6; for f in "$0"/ans/*.json; do [ -f "$f" ] && mv "$f" "$f.got" && cp "$f.got" "$f.sent" && rm -f "$0/req/${f##*/}" && exit 0; done', td], { stdout: "ignore", stderr: "ignore" });
+  loops.push(hookThere);
+  // herdr-core runs each machine.exec on its own, side by side
+  const hub: any = { async call(_m: string, p: any) {
+    const r = Bun.spawn(p.argv, { env: { ...process.env, HERDR_APP_HOME: there }, stdin: p.input ? Buffer.from(p.input, "base64") : "ignore", stdout: "pipe", stderr: "ignore" });
+    const out = await new Response(r.stdout).arrayBuffer();
+    return { code: await r.exited, stdout: Buffer.from(out).toString("base64") };
+  } };
+  const asks = new Asks();
+  asks.remote(hub, () => ["m6/t77"]);
+  await (asks as any).poll();
+  const picks = await Promise.allSettled([asks.answer(`m6/${local}`, { choice: 0 }), asks.answer(`m6/${local}`, { choice: 3 })]);
+  await hookThere.exited;
+  const got = JSON.parse(readFileSync(join(td, "ans", `${local}.json.got`), "utf8")).hookSpecificOutput.decision.updatedInput.answers["Which way?"];
+  const way = ["North", "East", "South", "West"];
+  expect(picks.map((x) => x.status).sort()).toEqual(["fulfilled", "rejected"]);
+  expect(way[picks[0].status === "fulfilled" ? 0 : 3]).toBe(got);
+  const no = picks.find((x) => x.status === "rejected") as PromiseRejectedResult;
+  expect(String(no.reason)).toMatch(/wasn't sent|answered already/);
 });
 
 test("dmalis/shepherdr#670's review: another machine's hook that stopped without the pick: refused there too", async () => {

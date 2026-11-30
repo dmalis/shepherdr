@@ -97,6 +97,19 @@ class AskHook(unittest.TestCase):
         self.assertEqual(json.loads(out), json.loads(ALLOW))
         self.assertFalse(os.path.exists(os.path.join(self.asks, "req", ask + ".json")), "the card closes")
 
+    def test_an_answer_written_to_the_cli_leaves_its_receipt(self):
+        # dmalis/shepherdr#670's review: the app counts an answer as delivered only on this receipt (service/asks.ts
+        # taken), which the hook writes once the answer went out to the CLI, holding that very answer
+        p = self.start()
+        ask = self.waiting()
+        a = os.path.join(self.asks, "ans", ask + ".json")
+        with open(a, "w") as f:
+            f.write(ALLOW)
+        self.assertEqual(json.loads(self.out(p)), json.loads(ALLOW))
+        with open(a + ".sent") as f:
+            self.assertEqual(f.read(), ALLOW)
+        self.assertFalse(os.path.exists(a) or os.path.exists(a + ".got"))
+
     def test_answered_in_the_terminal_closes_the_card(self):
         p = self.start()
         ask = self.waiting()
