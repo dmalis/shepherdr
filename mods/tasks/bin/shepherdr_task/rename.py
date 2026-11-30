@@ -547,16 +547,20 @@ def step_mcp(c, folders=()):
                "put_back": ["claude", "mcp", "add-json", name, json.dumps(s), "-s", scope],
                "put_new": ["claude", "mcp", "add-json", name, json.dumps(new), "-s", scope]}
         _keep_registrations(c, [row])
-        _pend(c, row)          # before the remove: a run killed between the two leaves it pending
+        # the review of #733: pending, and changed for a rollback, before the remove: a run killed during it, or a
+        # remove that did its work and still reported an error (a timeout), is never lost
+        _pend(c, row)
+        _mark_changed(c, row)
         r1 = c.cli(["claude", "mcp", "remove", name, "-s", scope], cwd=proj)
-        if r1[0] == 0:
-            _mark_changed(c, row)
-        r2 = c.cli(row["put_new"], cwd=proj) if r1[0] == 0 else (1, "")
-        if r2[0] == 0 or r1[0] != 0:
-            _unpend(c, row)    # registered again, or never removed
+        removed = r1[0] == 0 or _registered(c, row) is not True
+        if not removed:
+            _mark_changed(c, row, False)    # still there as it was: nothing for a rollback or a retry
+            _unpend(c, row)
+        r2 = c.cli(row["put_new"], cwd=proj) if removed else (1, "")
         if r2[0] == 0:
+            _unpend(c, row)
             c.did(f"{where}: now behind {NEW}-mcp")
-        elif r1[0] == 0:
+        elif removed:
             _add_failed(c, row, where)
         else:
             c.left.append(f"{where} still runs {OLD}-mcp (claude mcp couldn't change it): change its command to {NEW}-mcp")
@@ -584,16 +588,20 @@ def step_mcp(c, folders=()):
                "put_back": ["codex", "mcp", "add", str(name), *envs, "--", tr["command"], *(tr.get("args") or [])],
                "put_new": ["codex", "mcp", "add", str(name), *envs, "--", _mcp_new(tr["command"]), *(tr.get("args") or [])]}
         _keep_registrations(c, [row])
+        # the review of #733: pending, and changed for a rollback, before the remove: a run killed during it, or a
+        # remove that did its work and still reported an error (a timeout), is never lost
         _pend(c, row)
+        _mark_changed(c, row)
         r1 = c.cli(["codex", "mcp", "remove", name])
-        if r1[0] == 0:
-            _mark_changed(c, row)
-        r2 = c.cli(row["put_new"]) if r1[0] == 0 else (1, "")
-        if r2[0] == 0 or r1[0] != 0:
+        removed = r1[0] == 0 or _registered(c, row) is not True
+        if not removed:
+            _mark_changed(c, row, False)    # still there as it was: nothing for a rollback or a retry
             _unpend(c, row)
+        r2 = c.cli(row["put_new"]) if removed else (1, "")
         if r2[0] == 0:
+            _unpend(c, row)
             c.did(f"{where}: now behind {NEW}-mcp")
-        elif r1[0] == 0:
+        elif removed:
             _add_failed(c, row, where)
         else:
             c.left.append(f"{where} still runs {OLD}-mcp (codex mcp couldn't change it): change its command to {NEW}-mcp")
@@ -634,6 +642,27 @@ def _add_failed(c, row, where):
         return
     c.left.append(f"{where} was removed and couldn't be registered again: kept in Shepherdr's state folder, "
                   f"`{NEW}-task rename` tries again")
+
+
+def _registered(c, row):
+    """Whether `row`'s registration is there now (its agent, scope, project and name): True, False, or None when its
+    agent's list can't be read."""
+    if row["agent"] == "claude":
+        try:
+            d = json.loads(_read(c.p(".claude.json")) or "{}")
+        except ValueError:
+            return None
+        servers = d.get("mcpServers") if row.get("scope") == "user" else \
+            ((d.get("projects") or {}).get(row.get("project")) or {}).get("mcpServers")
+        return isinstance(servers, dict) and row.get("name") in servers
+    code, out = c.cli(["codex", "mcp", "list", "--json"])
+    try:
+        servers = json.loads(out) if code == 0 else None
+    except ValueError:
+        servers = None
+    if not isinstance(servers, list):
+        return None
+    return any(isinstance(s, dict) and s.get("name") == row.get("name") for s in servers)
 
 
 def _pend(c, row):
@@ -762,10 +791,10 @@ def restore_old_labels(home=None, state=None, hc=True, env=None, session=None):
                 break
             k = None
         if k is None:
-            if c.hc("get", address, "--json")[0] != 0 and address not in [str(t.get("address")) for t in
-                                                                           _listed(c)]:
-                continue        # gone since the list: nothing of it to find
-            unread.append(address)
+            now = _listed(c)
+            if now is not None and address not in [str(t.get("address")) for t in now]:
+                continue        # a list that worked says it's gone: nothing of it to find
+            unread.append(address)      # still listed, or the list failed: never taken as gone
         else:
             read.append(k)
     for k in read:
@@ -780,11 +809,14 @@ def restore_old_labels(home=None, state=None, hc=True, env=None, session=None):
 
 
 def _listed(c):
+    """The live terminals, or None when hc couldn't list them."""
     code, out = c.hc("ls", "--json")
+    if code != 0:
+        return None
     try:
-        return [t for t in (json.loads(out) or {}).get("terminals") or [] if isinstance(t, dict)] if code == 0 else []
+        return [t for t in (json.loads(out) or {}).get("terminals") or [] if isinstance(t, dict)]
     except (ValueError, AttributeError):
-        return []
+        return None
 
 
 def space_folders(c):

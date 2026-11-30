@@ -520,6 +520,74 @@ class AddFailsAfterTheRemove(unittest.TestCase):
         self.assertEqual((self.claude_fb()["command"], self.claude_fb()["env"]), ("shepherdr-mcp", {"TOKEN": "s3cret-claude"}))
         self.assertEqual(self.pending(), [])
 
+    def backup_rows(self):
+        rows = []
+        backups = os.path.join(self.state, "rename-backup")
+        for stamp in sorted(os.listdir(backups)):
+            path = os.path.join(backups, stamp, "mcp-registrations.json")
+            if os.path.exists(path):
+                with open(path) as f:
+                    rows += json.load(f)
+        return rows
+
+    def test_killed_right_after_the_remove_keeps_a_rollback_record(self):
+        """Round 3 of the review of #733: the run dies just after its CLI removed the registration. It was marked
+        changed before the remove, so a rollback still puts it back, also after the next run registered it again."""
+        class Killed(Exception):
+            pass
+
+        def cli(argv, cwd=None):
+            if argv[:4] == ["claude", "mcp", "remove", "fb"] and argv[-1] == "user":
+                self.cli_ok(argv, cwd)
+                raise Killed()
+            return self.cli_ok(argv, cwd)
+        self.cli = cli
+        with self.assertRaises(Killed):
+            self.run_it()
+        self.assertIsNone(self.claude_fb())
+        fb = lambda: [r for r in self.backup_rows() if rename._row_key(r) == ("claude", "user", None, "fb")]
+        self.assertTrue(fb() and all(r["changed"] is True for r in fb()), "a rollback puts it back")
+        self.assertIn(("claude", "user", None, "fb"), {rename._row_key(r) for r in self.pending()})
+        del self.cli
+        self.run_it()
+        self.assertEqual(self.claude_fb()["command"], "shepherdr-mcp")
+        self.assertEqual(self.pending(), [])
+        self.assertTrue(fb()[0]["changed"] is True and json.loads(fb()[0]["put_back"][4])["command"] == "herdr-mcp",
+                        "the oldest record still puts back the server from before the move")
+
+    def test_a_remove_that_worked_but_said_it_failed(self):
+        """Round 3 of the review of #733: a remove that did its work and still reported an error (a timeout). What
+        is registered says it's gone, so it's moved on as removed: registered behind the new tool, or, when that and
+        the way back both fail, kept pending and named by leftovers."""
+        real_cli = self.cli
+
+        def cli(argv, cwd=None):
+            if argv[:3] in (["claude", "mcp", "remove"], ["codex", "mcp", "remove"]):
+                real_cli(argv, cwd)
+                return 1, "timed out"
+            return real_cli(argv, cwd)
+        self.cli = cli
+        self.run_it()
+        self.assertEqual(self.claude_fb()["command"], "shepherdr-mcp")
+        self.assertEqual(self.codex_fb()["transport"]["command"], "shepherdr-mcp")
+        self.assertEqual(self.pending(), [])
+        self.assertTrue(all(r["changed"] is True for r in self.backup_rows()))
+
+    def test_a_remove_that_worked_but_said_it_failed_and_cant_be_added(self):
+        self.refuse = {"new", "old"}
+        real_cli = self.cli
+
+        def cli(argv, cwd=None):
+            if argv[:3] == ["claude", "mcp", "remove"]:
+                real_cli(argv, cwd)
+                return 1, "timed out"
+            return real_cli(argv, cwd)
+        self.cli = cli
+        self.run_it()
+        self.assertIsNone(self.claude_fb())
+        self.assertIn(("claude", "user", None, "fb"), {rename._row_key(r) for r in self.pending()})
+        self.assertTrue(any("Claude Code's MCP server fb" in x and "waits" in x for x in self.left_now()))
+
     def test_a_local_server_named_like_a_user_one_stays_pending(self):
         """Round 2 of the review of #733: a retry matches by agent, scope, project and name, so a user-scope fb that
         is registered never drops a project's own fb that is still waiting."""
@@ -606,6 +674,23 @@ class LabelsBackOnRollback(unittest.TestCase):
                 return real(*a) if first else gone(*a)
             return (1, "") if a[:2] == ("get", "t1") else real(*a)
         self.assertEqual(self.restore(hc), (True, None))
+
+    def test_an_unread_terminal_with_the_list_failing_too_fails_the_restore(self):
+        """Round 3 of the review of #733: `hc get t1` fails and the second `hc ls` fails too. Only a list that
+        worked can say t1 is gone: the restore fails, naming it."""
+        self.run_it()
+        real = fake_hc(self.terminals, self.hc_calls)
+        lists = []
+
+        def hc(*a):
+            if a[:1] == ("ls",):
+                lists.append(a)
+                return real(*a) if len(lists) == 1 else (1, "")
+            return (1, "") if a[:2] == ("get", "t1") else real(*a)
+        ok, why = self.restore(hc)
+        self.assertFalse(ok)
+        self.assertIn("t1", why)
+        self.assertNotIn("herdr.task", next(k for k in self.terminals if k["address"] == "t1")["labels"])
 
     def test_no_core_to_read_is_no_rollback_line_passed(self):
         ok, why = self.restore(lambda *a: (1, ""))
