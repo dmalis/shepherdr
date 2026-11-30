@@ -390,12 +390,36 @@ def answers_of(text):
 # ---- which answers a round saw (dmalis/shepherdr#623) ------------------------------------------------------------
 
 SEEN = "vision_seen"   # on a launch row and its round: {hash, answers} of the answers that round was given
-LIST_MARK = re.compile(r"^(?:\d{1,2}[.)]|[-*+])[ \t]+")
+# every list mark an answer starts with: the part's own numbering, and any the worker put in its --vision line too
+LIST_MARK = re.compile(r"^(?:(?:\d{1,2}[.)]|[-*+])[ \t]+)+")
+FENCE = re.compile(r"^[ ]{0,3}(`{3,}|~{3,})")
+
+
+def part_span(raw):
+    """(start, end) of a pull request description's vision part, or None: a line that is only PR_START, then the
+    first line after it that is only PR_END, both outside code fences (a description that quotes the marks, in a
+    fence or within a sentence, keeps that text as it is). The nearest PR_START before that PR_END, so a stray one
+    above never takes the text between. One finder for reading the part (marked_answers) and replacing it (with_note)."""
+    fence, start, at = None, None, 0
+    for ln in raw.split("\n"):
+        m = FENCE.match(ln)
+        if fence:
+            if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence) and not ln[m.end():].strip():
+                fence = None
+        elif m:
+            fence = m.group(1)
+        elif len(ln) - len(ln.lstrip(" ")) <= 3 and ln.strip() == PR_START:
+            start = at + ln.index(PR_START)
+        elif len(ln) - len(ln.lstrip(" ")) <= 3 and ln.strip() == PR_END and start is not None:
+            return start, at + ln.index(PR_END) + len(PR_END)
+        at += len(ln) + 1
+    return None
 
 
 def same_form(answers):
-    """Answers as compared: each line as ready keeps it (answers_of), without its list mark ("1.", "2)", "-") and with
-    its runs of whitespace as one space, at most 20 (as ready keeps them), so neither style nor spacing reads as a change."""
+    """Answers as compared: each line as ready keeps it (answers_of), without the list marks it starts with ("1.", "2)",
+    "-", or "1. 7." for an answer the worker numbered too) and with its runs of whitespace as one space, at most 20 (as
+    ready keeps them), so neither style nor spacing reads as a change."""
     text = "\n".join(answers) if isinstance(answers, (list, tuple)) else answers
     out = []
     for a in answers_of(text):
@@ -425,12 +449,11 @@ def marked_answers(description):
     lines, an indented line after one joined to it. None when the part is missing, unclosed (a copy cut short) or holds
     none."""
     raw = str(description or "").replace("\r", "")
-    a = raw.find(PR_START)
-    b = raw.find(PR_END, a + len(PR_START)) if a >= 0 else -1
-    if a < 0 or b < 0:
+    span = part_span(raw)
+    if not span:
         return None
     out = []
-    for ln in raw[a + len(PR_START):b].split("\n"):
+    for ln in raw[span[0] + len(PR_START):span[1] - len(PR_END)].split("\n"):
         hit = ITEM.match(ln)
         if hit:
             out.append(hit.group(1).strip())
@@ -543,7 +566,7 @@ def check_words(s, t):
     its reviewer got, a round its worker recorded (`reviewed --report`) by its own --vision, said as its own. One that
     saw other answers is named; one with no record of them is never "checked"."""
     from .review_records import launches
-    from .commands import carried_over, rounds_this_run
+    from .commands import carried_over, moved_reviewed, rounds_this_run
     rows = {x.get("id"): x for x in launches(t)}
 
     def seen(r):
@@ -562,7 +585,9 @@ def check_words(s, t):
             h = r["head"]
             if h not in holds:
                 try:
-                    holds[h] = bool(head) and (h == head or bool(carried_over(s, t, where, {h}, head)))
+                    # as ready's own rule: the commit, Herdr's own restack of it (stack.move), or one it carries over to
+                    holds[h] = bool(head) and (h == head or head in moved_reviewed(t, {h})
+                                               or bool(carried_over(s, t, where, {h}, head)))
                 except Exception:  # noqa: BLE001: unknown is said as not checked again, never as checked
                     holds[h] = False
             return holds[h]
@@ -644,10 +669,10 @@ def with_note(s, t, text, bullet=True):
         add = "\n".join(("   " if ind else "- ") + ln for ln, ind in lines)
         t["vision_note"] = add
         return f"{text}\n{add}" if text else add
-    a, b = raw.find(PR_START), raw.find(PR_END)
+    span = part_span(raw)   # #623: the same part marked_answers reads, never a quoted mark
     part = (PR_START + "\n" + "\n".join(("   " if ind else "") + ln for ln, ind in lines) + "\n" + PR_END) if lines else ""
-    if a >= 0 and b > a:
-        return raw[:a] + part + raw[b + len(PR_END):]   # every other character as it was
+    if span:
+        return raw[:span[0]] + part + raw[span[1]:]   # every other character as it was
     if not lines:
         return raw
     if not raw.strip():

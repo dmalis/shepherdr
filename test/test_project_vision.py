@@ -757,6 +757,44 @@ class WhichAnswers(Base):
         self.assertEqual(self.line("  - Serves the calm promise.  \n\n2) Hides  nothing.\n"),
                          "Its reviewer checked this change against the vision")
 
+    def test_an_answer_that_starts_with_a_number_reads_the_same_on_both_sides(self):
+        # review round 1: "1. 7. Done says…" in the part and in --vision; or the worker's own number in only one
+        self.planned("7. Done says what is proven.\nHides nothing.")
+        self.round()
+        for given in ("1. 7. Done says what is proven.\n2. Hides nothing.", "7. Done says what is proven.\nHides nothing.",
+                      "Done says what is proven.\nHides nothing."):
+            self.assertEqual(self.line(given), "Its reviewer checked this change against the vision", given)
+
+    def test_quoted_marks_are_never_read_or_replaced_only_the_part_itself(self):
+        # review round 1: a description that quotes the marks (in a fence, in a sentence, a stray one on its own line)
+        real = vision.PR_START + "\n1. Serves the calm promise.\n2. Hides nothing.\n" + vision.PR_END
+        quoted = ("Adds it.\n\n```diff\n+  answers between " + vision.PR_START + " and " + vision.PR_END + "\n```\n\n"
+                  "~~~\n" + vision.PR_START + "\n1. Not an answer.\n" + vision.PR_END + "\n~~~\n\n"
+                  "Put them between `" + vision.PR_START + "` and `" + vision.PR_END + "`.\n\n"
+                  + vision.PR_START + "\nA stray opening mark, and this paragraph is the author's.\n\n")
+        body = quoted + real + "\n\nAfter, kept.\n"
+        self.assertEqual(vision.marked_answers(body), ["Serves the calm promise.", "Hides nothing."])
+        self.task["vision_answers"] = ["Serves the calm promise.", "Hides more."]
+        new = vision.with_note(self.store, self.task, body, bullet=False)
+        self.assertTrue(new.startswith(quoted + vision.PR_START + "\n"), new)
+        self.assertTrue(new.endswith(vision.PR_END + "\n\nAfter, kept.\n"))
+        self.assertIn("   2. Hides more.", new)
+        self.assertNotIn("2. Hides nothing.", new)
+        # only quoted marks: a part is added after the text, which stays as it was
+        new = vision.with_note(self.store, self.task, quoted, bullet=False)
+        self.assertTrue(new.startswith(quoted))
+        self.assertEqual(vision.marked_answers(quoted), None)
+
+    def test_herdr_s_own_restack_of_the_reviewed_commit_keeps_its_answers_checked(self):
+        # review round 1: as ready's rule (commands.moved_reviewed), a commit stack.move made from the reviewed one
+        self.planned(self.ANSWERS)
+        _, rec = self.round()
+        moved = self.commit(self.wt, "the same work on a new base", "b.txt")
+        self.assertEqual(self.line(self.ANSWERS),
+                         "Its reviewer checked an earlier commit against the vision; the last change wasn't checked again")
+        self.task["moved_heads"] = [{"from": rec["head"], "to": moved}]
+        self.assertEqual(self.line(self.ANSWERS), "Its reviewer checked this change against the vision")
+
     def test_answers_replaced_after_the_round_on_the_same_commit_name_the_round(self):
         self.planned(self.ANSWERS)
         self.round()
