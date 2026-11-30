@@ -348,8 +348,11 @@ def waive(t, rnd, words, head):
 
 def outcomes(slots):
     """"Codex passed; Claude Code stopped with an error (maybe refused by its provider)": each slot, plain words."""
-    return "; ".join(f"{cli(x.get('agent'))} {OUTCOME.get(x.get('outcome') or x.get('state'), x.get('outcome') or x.get('state'))}"
-                     for x in slots if isinstance(x, dict))
+    def said(x):
+        w = x.get("outcome") or x.get("state")
+        again = " (started again: it stopped before its findings)" if w == "running" and (x.get("tries") or 0) > 1 else ""
+        return f"{cli(x.get('agent'))} {OUTCOME.get(w, w)}{again}"
+    return "; ".join(said(x) for x in slots if isinstance(x, dict))
 
 
 def status_words(s, t, rnd, again, ht, lead=None):
