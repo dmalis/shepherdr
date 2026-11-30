@@ -12,8 +12,7 @@
     "web/shared/types.ts",
     "web/plugins/alerts/answer-once.ts",
     "web/plugins/alerts/hand-up.tsx",
-    "web/demo/serve.ts",
-    "web/plugins/vision/client.tsx"
+    "web/demo/serve.ts"
   ],
   "tests": [
     "service/answer-once.test.ts",
