@@ -2021,6 +2021,68 @@ class EachReviewerOnItsOwn(unittest.TestCase):
         self.reviewed()
         self.assertEqual(len(self.starts()), 2)
 
+    def test_a_failed_lookup_never_proves_a_reviewer_didnt_start(self):
+        """The last final check's blocker, its own fake-core case: Claude Code's start timed out, its terminal ended in
+        an error (its provider refused it), it left no log, and herdr-core's first `hc ls` failed. The slot stays
+        unconfirmed; the next lookup finds the ended terminal and it is refused, never started again without the
+        person's own word."""
+        self.two()
+        real = self.hc.run
+
+        def run(argv, **kw):
+            got = real(argv, **kw)
+            if argv[:3] == ["hc", "run", "--bg"] and argv[argv.index("--") + 1] == "claude":
+                raise subprocess.TimeoutExpired(argv, 30)
+            return got
+        with mock.patch.object(review_records, "run", run):
+            self.reviewed()
+        addr = next(a for a, x in self.hc.terms.items() if x["labels"].get("shepherdr.agent") == "claude")
+        self.hc.terms[addr].update(state="finished", turn=1, status={"state": "error"})
+        self.answer(self.rows()[1], "Risky change: no\nVerdict: nothing to fix")
+        real_get = self.hc.get
+        fails = {"ls": 1}
+
+        def get(*args):
+            if args[:2] == ("ls", "--label") and fails["ls"]:
+                fails["ls"] -= 1
+                return None   # herdr-core didn't answer the lookup
+            return real_get(*args)
+        with mock.patch.object(review_records, "hc_json", get):
+            self.reviewed()
+            sl = self.task["review_round"]["slots"][1]
+            self.assertEqual(sl["state"], "starting", "a failed lookup proves nothing: still unconfirmed")
+            self.assertEqual(len(self.starts()), 2)
+            v, text = self.reviewed()   # the lookup answers now: the ended terminal, read before any retry
+        self.assertEqual(self.task["review_round"]["slots"][1]["state"], "refused")
+        self.assertIn("is the person's", text)
+        for _ in range(2):
+            self.reviewed()
+        self.assertEqual(len(self.starts()), 2, "never started again without the person's word")
+
+    def test_a_failed_slot_whose_unconfirmed_start_ran_is_read_not_retried(self):
+        """Before an automatic retry, each earlier start of that slot with no launch row is looked up: one hc or its log
+        knows is read on (here refused), never started again; a lookup that fails holds the retry."""
+        self.two()
+        self.reviewed()
+        r = self.rows()
+        self.answer(r[1], "Risky change: no\nVerdict: nothing to fix")
+        self.answer(r[2], None, end="error")
+        self.hc.terms[r[2]["address"]]["state"] = "finished"
+        self.task["review_launches"].remove(r[2])   # as if hc never confirmed it
+        self.task["review_round"]["slots"][1].update(state="failed", why="it didn't start", tries=1)
+        real_get = self.hc.get
+        with mock.patch.object(review_records, "hc_json",
+                               lambda *a: None if a[:2] == ("ls", "--label") else real_get(*a)):
+            self.reviewed()
+        self.assertEqual(len(self.starts()), 2, "a lookup that failed holds the retry")
+        self.reviewed()
+        self.assertEqual(self.task["review_round"]["slots"][1]["state"], "starting", "it ran: unconfirmed, read next")
+        v, text = self.reviewed()
+        self.assertEqual(len(self.starts()), 2, "it ran: read, never started again")
+        self.assertEqual(self.task["review_round"]["slots"][1]["state"], "refused")
+        self.reviewed()
+        self.assertEqual(len(self.starts()), 2)
+
     def test_hc_refusing_a_start_still_fails_it(self):
         """hc said it didn't start (an error exit): that slot is failed as before, started again once."""
         self.two()

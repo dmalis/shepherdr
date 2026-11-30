@@ -20,6 +20,8 @@ BLANK_MS = 90 * 1000
 # Its screen the same, timers and spinners aside, this long while still on its first turn: it froze (Codex "Working"
 # at 0% context for 30 minutes, #1439). A reviewer at work reads files, so its screen moves.
 FROZEN_MS = 5 * 60 * 1000
+# a reviewer start saved before its `hc run` with no launch row yet: this long its reviewed may still be at it (2 x HC_S)
+STARTING_MS = 60 * 1000
 
 
 def screen_text(address):
@@ -162,8 +164,14 @@ def task_wake(s, t, report, get=None, worker=None):
     from . import review_slots
     rows = running_all(t)
     rnd = review_slots.current(t)
-    if not rows or (rnd and any(x.get("state") in ("waiting", "starting") for x in rnd["slots"])):
-        return None   # nothing out, or reviewed is starting one: its own words say what next
+    loose = review_slots.unconfirmed(t, rnd) if rnd else []
+    if rnd and any(x.get("state") == "waiting" or (x.get("state") == "starting" and x not in loose)
+                   for x in rnd["slots"]):
+        return None   # reviewed is starting one: its own words say what next
+    if any(not x.get("unsure") and now() - int(x.get("at") or 0) < STARTING_MS for x in loose):
+        return None   # maybe its reviewed is still at that start (a crash mid-start shows once this has passed)
+    if not rows and not loose:
+        return None   # nothing out
     # once per wait: a round's own launches (a slot collected keeps the key; one started again is a new wait)
     ids = [x.get("launch") for x in rnd["slots"] if x.get("launch")] if rnd else [r.get("id") for r in rows]
     key = (rnd["id"] + ":" if rnd else "") + ",".join(sorted(str(i) for i in ids))
@@ -172,6 +180,17 @@ def task_wake(s, t, report, get=None, worker=None):
     get = get or hc_json
     if not all(settled(s, t, r, get("get", r.get("address")) if r.get("address") else None) for r in rows):
         return None   # one still at work, or not yet past collect's moment: its worker's own wait-for sees the end
+    # the final check's finding: a start hc never confirmed (left "starting", no launch row) is read as reviewed
+    # would read it (review_slots.pending): settled once it ended, or it never started; then its worker reconciles it
+    for sl in loose:
+        row = review_slots.pending(s, t, rnd, sl, ls=get)
+        if row is None:
+            return None   # herdr-core didn't answer: nothing known yet
+        if row.get("address") and not settled(s, t, row, get("get", row["address"])):
+            if row.get("quiet_since") and sl.get("quiet_since") != row["quiet_since"]:
+                sl["quiet_since"] = row["quiet_since"]   # one moment, adopt hands it on to collect
+                s.dirty = True
+            return None
     if worker is None:
         from .asks import worker_of
         worker = worker_of(s, t)

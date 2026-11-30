@@ -130,7 +130,9 @@ reviewer takes exactly the path it took before (its own tests unchanged).
   launch id before its own start: a restart keeps every slot's state, a `reviewed` that died between two starts
   starts the waiting one next time, and one that died mid-start finds its reviewer again by that id's label, live or
   ended, or by its own log once herdr-core forgot it, and reads how it ended: one that ended in an error stays the
-  person's. A start `hc run` never confirmed (a timeout, no address) stays "starting" and is read the same way. Only a
+  person's. A start `hc run` never confirmed (a timeout, no address) stays "starting" and is read the same way; a lookup
+  herdr-core didn't answer proves nothing (still unconfirmed), and an automatic retry first reads every earlier start of
+  that slot with no launch row. The scheduler wakes an idle worker once such a start has settled. Only a
   launch with neither a terminal nor a log never started, and starts once more.
 - **Each slot on its own.** Agent and model ("default" when Settings names none: its CLI's own), commit, what it
   covered (the whole change, or what changed since the last commit that reviewer itself judged: one skipped earlier

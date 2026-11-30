@@ -359,7 +359,8 @@ def launch(s, t, wt, rnd, rounds, which, answer=None, go_ahead=None):
         last = judged_last(t, wt, rnd["sha"], sl.get("agent"))
         lid = "rv-" + secrets.token_hex(6)
         name = f"{s.ref(t).lower()}-review" + (f"-{sl['slot']}" if sl["slot"] > 1 else "")
-        for k in ("why", "text", "verdict", "risk", "log", "by", "done_at", "waived", "was", "blocked", "cut"):
+        for k in ("why", "text", "verdict", "risk", "log", "by", "done_at", "waived", "was", "blocked", "cut", "unsure",
+                  "quiet_since"):
             sl.pop(k, None)
         sl.update(state="starting", launch=lid, name=name, at=now(), tries=int(sl.get("tries") or 0) + 1,
                   tried=(sl.get("tried") or [])[-4:] + [lid], covered=covered_words(t, wt, rnd["sha"], last))
@@ -375,7 +376,7 @@ def launch(s, t, wt, rnd, rounds, which, answer=None, go_ahead=None):
             if isinstance(e, rr.Unsure):
                 # maybe it started: stays "starting", so the next reviewed reads how it ended first (adopt), and a
                 # refused one is never retried (the final check's blocker)
-                sl["why"] = str(e)[:300]
+                sl.update(why=str(e)[:300], unsure=True)
                 continue
             if BUSY in str(e):
                 sl["tries"] -= 1   # its old reviewer still at rest by that name: no try spent, started next time
@@ -387,13 +388,14 @@ def launch(s, t, wt, rnd, rounds, which, answer=None, go_ahead=None):
     return first
 
 
-def adopt(s, t, rnd, sl):
-    """A slot saved as starting whose `reviewed` stopped before its launch row was kept (a crash mid-start): its
-    reviewer, if it started, is found by its launch id's label (live or ended) or, once hc forgot it, by its own log
-    (its first message names the launch id), and read on like any launch: one that ended in an error (maybe its
-    provider refusing it) is refused, the person's, never started again on its own (review round 3). Only a launch
-    with neither a terminal nor a log of its own never started, and starts once more."""
-    got = hc_json("ls", "--label", f"shepherdr.review={sl.get('launch')}") or {}
+def pending(s, t, rnd, sl, ls=None):
+    """The launch row of a slot left "starting" with none kept (a crash mid-start, or a start hc never confirmed), as
+    herdr-core and its own log say now: its terminal by its launch id's label (live preferred, else ended), else the
+    log its first message names. -> the row (no address and no log: it never started), or None when herdr-core
+    didn't answer the lookup (unknown). ls: hc's lookup (the scheduler passes its own)."""
+    got = (ls or hc_json)("ls", "--label", f"shepherdr.review={sl.get('launch')}")
+    if not isinstance(got, dict):
+        return None
     found = got.get("terminals") or []
     k = next((x for x in found if x.get("state") == "live"), None) or next(iter(found), None)
     tmp = t.get("tmp")
@@ -402,14 +404,37 @@ def adopt(s, t, rnd, sl):
            "address": (k or {}).get("address"), "at": sl.get("at") or now(), "state": "running",
            "command": sl.get("command"), "prompt": prompt if prompt and os.path.isfile(prompt) else None,
            "cwd": t.get("worktree"), "risk_line": True, "slot": sl["slot"], "round_id": rnd["id"], "adopted": True,
+           **({"quiet_since": sl["quiet_since"]} if sl.get("quiet_since") else {}),   # the wake's moment, kept
            **({"final": True} if rnd.get("final") else {})}
     if not k:
         from .review_records import answer_of
         _, why, log = answer_of(s, t, row, None)
-        if not log:
-            sl.update(state="failed", why="it didn't start (Herdr stopped while starting it)")
-            return None
-        row["log"] = log   # it ran: its log says how it ended
+        if log:
+            row["log"] = log   # it ran: its log says how it ended
+    return row
+
+
+def unconfirmed(t, rnd):
+    """Its slots left "starting" with no launch row kept: reviewed reads each one before anything starts again."""
+    return [x for x in rnd["slots"] if x.get("state") == "starting" and x.get("launch") and not row_of(t, x)]
+
+
+def adopt(s, t, rnd, sl):
+    """A slot saved as starting whose `reviewed` stopped before its launch row was kept (a crash mid-start): its
+    reviewer, if it started, is found by its launch id's label (live or ended) or, once hc forgot it, by its own log
+    (its first message names the launch id), and read on like any launch: one that ended in an error (maybe its
+    provider refusing it) is refused, the person's, never started again on its own (review round 3). Only a launch
+    with neither a terminal nor a log of its own never started, and starts once more: only when herdr-core answered
+    the lookup (the final check's blocker: a lookup that failed proves nothing, so the slot stays "starting" and is
+    read again next time)."""
+    row = pending(s, t, rnd, sl)
+    if row is None:
+        sl["why"] = "Herdr couldn't look its reviewer up yet: reviewed reads it again"
+        s.dirty = True
+        return None   # unconfirmed: never failed, never started again on a lookup that failed
+    if not row.get("address") and not row.get("log"):
+        sl.update(state="failed", why="it didn't start (Herdr stopped while starting it)")
+        return None
     t.setdefault("review_launches", []).append(row)
     del t["review_launches"][:-20]
     sl["state"] = "running"
@@ -478,15 +503,31 @@ def restart_failed(s, t, wt, rnd, rounds):
     for sl in rnd["slots"]:
         if sl.get("state") != "failed" or int(sl.get("tries") or 0) >= TRIES:
             continue
-        left = None
+        left = unsure = None
         for lid in sl.get("tried") or []:
-            got = hc_json("ls", "--label", f"shepherdr.review={lid}") or {}
+            got = hc_json("ls", "--label", f"shepherdr.review={lid}")
+            if not isinstance(got, dict):
+                unsure = "Herdr couldn't look up its earlier start"   # unknown: never a retry on a failed lookup
+                break
+            if not any(x.get("id") == lid for x in t.get("review_launches") or []):
+                # a start never confirmed (no launch row): it ran if hc or its own log knows it; read how it ended
+                # before anything starts again (the final check's blocker: a refused one is never retried)
+                probe = dict(sl, launch=lid)
+                row = pending(s, t, rnd, probe, ls=lambda *a: got)
+                if row and (row.get("address") or row.get("log")):
+                    unsure = lid
+                    break
             for k in got.get("terminals") or []:
                 if k.get("state") != "live":
                     continue
                 k = hc_json("get", k.get("address")) or k
                 if rr.end({"address": k.get("address")}, k) == "left":
                     left = k.get("name") or k.get("address")
+        if unsure:
+            if unsure.startswith("rv-"):
+                sl.update(state="starting", launch=unsure)   # adopted and read on by the next reviewed
+                s.dirty = True
+            continue
         if left:
             sl["blocked"] = left
         else:
