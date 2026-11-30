@@ -18799,49 +18799,116 @@ class ReviewerThatNeverAnswers(unittest.TestCase):
         for _ in range(15):
             self.assertEqual(self.tick(30), [])
 
-    def test_a_finished_reviewer_wakes_its_idle_worker_once(self):
-        """dmalis/shepherdr#725: a reviewer Herdr started gave its answer while its worker sat idle (a message had cut its
-        wait short): the worker hears once to collect it, by the news path, never keys in either agent. A worker at
-        work hears nothing (its own wait sees the end); a reviewer the worker started itself is not Herdr's to call."""
+    def wake_setup(self):
+        """A task at work with two reviewers Herdr started for its open round, and its worker t1."""
         from unittest import mock
-        from shepherdr_task.ask_closed import MARKED
-        worker = {"address": "t1", "state": "live", "status": {"state": "working"}}
-        task = {"id": 1, "state": "running"}
-        answered = {"t5": False, "t7": True}
-        get = self.rv.hc_json
+        self.terms = {"t1": {"address": "t1", "state": "live", "status": {"state": "working"}},
+                      "t5": {"address": "t5", "state": "live", "turn": 0, "status": {"state": "working"}},
+                      "t7": {"address": "t7", "state": "live", "turn": 0, "status": {"state": "working"}}}
+        self.task = {"id": 1, "state": "running", "started": 1,
+                     "review_round": {"id": "rd-1", "state": "open", "slots": [{"state": "running"}, {"state": "running"}]},
+                     "review_launches": [{"id": "rv-a", "address": "t5", "name": "shop-1-review", "state": "running",
+                                          "round_id": "rd-1"},
+                                         {"id": "rv-b", "address": "t7", "name": "shop-1-review-2", "state": "running",
+                                          "round_id": "rd-1"}]}
+        self.s = types.SimpleNamespace(ref=lambda t: "SHOP-1", key=lambda t: "dev-shop#1", dirty=False)
+        self.woken = []
 
-        def hc_json(*args):
-            return worker if args[:2] == ("get", "t1") else get(*args)
-        lb = {"shepherdr.role": "reviewer", "shepherdr.agent": "claude", "shepherdr.task": "dev-shop#1"}
-        with mock.patch.object(self.rv, "hc_json", hc_json), \
-                mock.patch.object(self.rv, "task_row", lambda key: task if key == "dev-shop#1" else None), \
-                mock.patch.object(self.rv, "answered", lambda k: answered[k["address"]]):
-            self.reviewer("t5", name="shop-1-review", turn=1, status={"state": "idle"},
-                          labels=dict(lb, **{"shepherdr.review": "rv-0123456789ab"}))
-            self.reviewer("t6", turn=1, status={"state": "idle"})   # started by its worker: no shepherdr.review label
-            self.assertEqual(self.tick(30), [])
-            self.assertEqual(self.sent, [], "a worker at work is never nudged")
-            worker["status"] = {"state": "idle"}
-            self.assertEqual(self.tick(30), [], "its log has no answer yet: nothing to collect")
-            answered["t5"] = True
-            task["stopped_by"] = "you"
-            self.assertEqual(self.tick(30), [], "the person's Stop: its worker stays as they left it")
-            task.pop("stopped_by")
-            self.reviewer("t7", name="shop-1-review-2", turn=1, status={"state": "idle"},
-                          labels=dict(lb, **{"shepherdr.review": "rv-ba9876543210"}))
-            got = self.tick(30)
-            self.assertEqual(len(got), 1, "one notice a worker, however many reviewers finished")
-            self.assertEqual((got[0]["why"], got[0]["task"], got[0]["ended"]), ("finished", "dev-shop#1", False))
-            (to, msg), = self.sent
-            self.assertEqual(to, "t1")
-            self.assertRegex(msg, r"your reviewer shop-1-review(-2)? has finished its answer")
-            self.assertIn("reviewed SHOP-1`", msg)
-            self.assertTrue(MARKED.match(msg), "Herdr's own notice, marked: never read as someone writing to an open ask")
-            self.assertEqual(self.tick(30), [], "told a moment ago: its reviewed collects both at once")
-            self.assertEqual(len(self.tick(600)), 1, "still idle ten minutes on: the other one, once")
-            self.assertEqual(len(self.sent), 2)
-            self.assertEqual(self.tick(600), [], "each reviewer once")
-        self.assertEqual(self.killed, [], "nothing ended: only its worker is told")
+        def send_or_hold(address, text, how="send", for_task=None):
+            self.woken.append((address, text, for_task))
+            return "sent"
+        p = mock.patch("shepherdr_task.news.send_or_hold", send_or_hold)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def wake(self):
+        report = {}
+        got = self.rv.task_wake(self.s, self.task, report, get=lambda verb, a: self.terms.get(a), worker="t1")
+        return got, report
+
+    def test_a_finished_reviewer_wakes_its_idle_worker_once(self):
+        """dmalis/shepherdr#725: every reviewer Herdr started for a task's round gave its answer (or ended) while its
+        worker sat idle (a message had cut its wait short): the worker hears once to run reviewed, by the news path,
+        never keys in either agent. A worker at work hears nothing (its own wait sees the end)."""
+        from shepherdr_task.ask_closed import MARKED
+        self.wake_setup()
+        self.terms["t1"]["status"] = {"state": "idle"}
+        self.assertEqual(self.wake()[0], None, "both at work: nothing to collect")
+        self.terms["t5"].update(turn=1, status={"state": "idle"})
+        self.assertEqual(self.wake()[0], None, "one still at work: never woken for half a round")
+        self.terms["t7"].update(state="finished")   # ended (its answer kept, or none): reviewed says which
+        self.terms["t1"]["status"] = {"state": "working"}
+        self.assertEqual(self.wake()[0], None, "a worker at work is never nudged")
+        self.terms["t1"]["status"] = {"state": "idle"}
+        got, report = self.wake()
+        self.assertEqual(got, "t1")
+        (to, msg, for_task), = self.woken
+        self.assertEqual((to, for_task), ("t1", "dev-shop#1"), "a notice about its task: held while the person stops it")
+        self.assertIn("your reviewers shop-1-review and shop-1-review-2 are done", msg)
+        self.assertIn("reviewed SHOP-1`", msg)
+        self.assertIn("It is no review round until you do", msg)
+        self.assertTrue(MARKED.match(msg), "Herdr's own notice, marked: never read as someone writing to an open ask")
+        self.assertEqual(report["reviewers"], [{"reviewer": "shop-1-review, shop-1-review-2", "why": "finished",
+                                                "task": "dev-shop#1", "ended": False}])
+        self.assertEqual(self.task["review_woke"], "rd-1:rv-a,rv-b")
+        self.assertTrue(self.s.dirty)
+        self.assertEqual(self.wake()[0], None, "once for that set of reviewers")
+        self.assertEqual(len(self.woken), 1)
+        # one started again for the same round: a new wait, so a new notice once it is done
+        self.task["review_launches"][1].update(state="failed")
+        self.task["review_launches"].append({"id": "rv-c", "address": "t8", "name": "shop-1-review-2", "state": "running",
+                                             "round_id": "rd-1"})
+        self.terms["t8"] = {"address": "t8", "state": "live", "turn": 1, "status": {"state": "error"}}
+        self.assertEqual(self.wake()[0], "t1", "an error is settled too: reviewed records it as the person's")
+        self.assertEqual(self.task["review_woke"], "rd-1:rv-a,rv-c")
+        self.assertEqual(len(self.woken), 2)
+
+    def test_no_wake_while_stopped_starting_or_with_its_worker_gone(self):
+        self.wake_setup()
+        for k in ("t1", "t5", "t7"):
+            self.terms[k].update(turn=1, status={"state": "idle"})
+        self.task["stopped_by"] = "you"
+        self.assertEqual(self.wake()[0], None, "the person's Stop: its worker stays as they left it")
+        self.task.pop("stopped_by")
+        self.task["review_round"]["slots"][1]["state"] = "waiting"
+        self.assertEqual(self.wake()[0], None, "reviewed is starting one: its own words say what next")
+        self.task["review_round"]["slots"][1]["state"] = "running"
+        self.terms["t1"]["state"] = "finished"
+        self.assertEqual(self.wake()[0], None, "its worker gone: its next agent runs reviewed")
+        self.terms["t1"]["state"] = "live"
+        self.task["state"] = "done"
+        self.assertEqual(self.wake()[0], None)
+        self.task["state"] = "running"
+        self.task["review_launches"] = []
+        self.assertEqual(self.wake()[0], None, "nothing Herdr started: nothing to wake for")
+        self.assertEqual(self.woken, [])
+
+    def test_one_reviewer_without_a_round_wakes_too(self):
+        """One reviewer (no review_round), as before #730's slots: its worker woken once when it finished."""
+        self.wake_setup()
+        self.task.pop("review_round")
+        self.task["review_launches"] = self.task["review_launches"][:1]
+        self.task["review_launches"][0].pop("round_id")
+        self.terms["t1"]["status"] = {"state": "idle"}
+        self.terms["t5"].update(turn=1, status={"state": "idle"})
+        self.assertEqual(self.wake()[0], "t1")
+        self.assertIn("your reviewer shop-1-review is done", self.woken[0][1])
+        self.assertEqual(self.task["review_woke"], "rv-a")
+        with open(os.path.join(BIN, "shepherdr_task", "tick.py")) as f:
+            self.assertIn("task_wake(s, t, report)", f.read(), "each tick asks, for every task at work with a launch")
+
+    def test_a_notice_for_a_stopped_task_is_held_back(self):
+        """news' Stop guard (asks.held_back) holds a notice that names its task while the person has it stopped."""
+        from unittest import mock
+        from shepherdr_task import asks
+        tasks = {"tasks": [{"id": 1, "stopped_by": "you"}]}
+        path = os.path.join(self.tmp, "dev-shop.json")
+        with mock.patch("shepherdr_task.store.store_files", lambda: [path]), \
+                mock.patch("shepherdr_task.store.read_list", lambda p: tasks):
+            self.assertTrue(asks.held_back({"text": "@notice Herdr: your reviewer is done", "for_task": "dev-shop#1"}))
+            self.assertFalse(asks.held_back({"text": "@notice Herdr: something", "for_task": None}), "no task: as before")
+            tasks["tasks"][0].pop("stopped_by")
+            self.assertFalse(asks.held_back({"text": "@notice Herdr: your reviewer is done", "for_task": "dev-shop#1"}))
 
     def test_an_error_is_no_round_and_stays_to_be_read(self):
         """#1450: a reply cut off by the provider's filter ends the turn in an error, before any findings."""

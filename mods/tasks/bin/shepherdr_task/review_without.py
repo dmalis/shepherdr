@@ -62,9 +62,11 @@ def note(t):
     if not w:
         return None
     if w.get("slots"):
-        # dmalis/shepherdr#730: several reviewers, none of which gave its findings: each one's own outcome
-        return (f"{MARK}: none of its reviewers gave its findings ({w['slots']}), and the person said to hand it in "
-                f"without review: “{w.get('words')}”.")
+        # dmalis/shepherdr#730: several reviewers, none of which gave its findings: each one's own outcome, the commit
+        # they were started on, and a risk an earlier round of this run found
+        return (f"{MARK}: none of its reviewers gave its findings on commit {str(w.get('sha') or '')[:7]} ({w['slots']}), "
+                f"and the person said to hand it in without review: “{w.get('words')}”."
+                + (f" An earlier round said it is risky: {w['risk']}." if w.get("risk") else ""))
     cli = {"codex": "Codex", "claude": "Claude Code"}.get(w.get("agent"))
     who = f"its {cli} reviewer" if cli else "its reviewer"
     return (f"{MARK}: {who} ended in an error before its findings (which can be its provider refusing it), and the "
@@ -75,9 +77,26 @@ def with_note(text, t, bullet=True):
     """text with the no-review line added once (as a details bullet, or a paragraph); dmalis/shepherdr#730: and each
     reviewer's outcome, when the task had several (review_slots.note)."""
     from .review_slots import note as slots_note
+    text = stale_out(text, t)
     for line in (note(t), slots_note(t)):
         text = _add(text, line, bullet)
     return text
+
+
+def stale_out(text, t):
+    """dmalis/shepherdr#730: text without Herdr's own review lines from an earlier hand-in (its "No review ran" line
+    once a round was recorded since, an older "Reviewers (round …" line): each hand-in says what holds now."""
+    from .review_slots import note as slots_note, several
+    if not text or not several(t):
+        return text   # one reviewer: as before
+    keep = {note(t), slots_note(t)}
+    out = []
+    for line in str(text).split("\n"):
+        bare = line[2:] if line.startswith("- ") else line
+        if bare not in keep and (bare.startswith(MARK + ":") or bare.startswith("Reviewers (round ")):
+            continue
+        out.append(line)
+    return "\n".join(out)
 
 
 def _add(text, line, bullet):

@@ -92,6 +92,14 @@ def policy(s, t, merge):
         t["risk_checked"] = head
         t["risk_held"] = {"head": head, "why": unread}
         return "ask" if merge in ("auto", "checks") else merge
+    from .review_slots import cli, skipped
+    gone = skipped(t)
+    if gone:
+        # dmalis/shepherdr#730: a reviewer skipped on the person's word that hasn't judged the change since: later rounds
+        # by the others never vouch for what it missed, so the person merges it
+        t["risk_checked"] = head
+        t["risk_held"] = {"head": head, "why": f"{WAIVED} ({' and '.join(cli(a) for a in gone)})."}
+        return "ask" if merge in ("auto", "checks") else merge
     if not rec or "risk" not in rec:
         # no record asked for the line (one from before it, or none): nothing new holds it, here or at the merge
         for k in ("risk_held", "risk_checked"):

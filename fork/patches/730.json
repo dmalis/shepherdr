@@ -8,7 +8,12 @@
     "mods/tasks/bin/shepherdr_task/reviewers.py",
     "mods/tasks/bin/shepherdr_task/review_risk.py",
     "mods/tasks/bin/shepherdr_task/settings.py",
+    "mods/tasks/bin/shepherdr_task/news.py",
+    "mods/tasks/bin/shepherdr_task/asks.py",
+    "mods/tasks/bin/shepherdr_task/tick.py",
+    "mods/tasks/bin/shepherdr_task/cli.py",
     "service/model.ts",
+    "service/review-slots.test.ts",
     "fork/specs/last-mile.md",
     "test/test_review_records.py",
     "test/test_shepherdr_task.py"
