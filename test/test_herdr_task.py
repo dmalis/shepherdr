@@ -6091,14 +6091,14 @@ class MainRedTestedMerges(unittest.TestCase):
             p.start()
             self.addCleanup(p.stop)
 
-    def notice(self, red):
+    def notice(self, red, merged=None):
         """The notice when the newest finished push run, a failing one, ran on `red`: newer commits have none yet."""
         history = self.git("rev-list", "main").split()  # newest first, as GitHub's commits list
         self.answers.update(history=history, runs=[{"headSha": red, "status": "completed", "conclusion": "failure",
                                                     "url": "https://github.com/o/r/actions/runs/7", "workflowName": "Check", "databaseId": 7}])
         with open(os.path.join(self.dir, "answers.json"), "w") as f:
             json.dump(self.answers, f)
-        w = {"repo": "o/r", "space": "sp1", "merged": [{"ref": "SHEP-9", "title": "Add skills", "pr": 41, "at": 1, "sha": self.merge}]}
+        w = {"repo": "o/r", "space": "sp1", "merged": merged or [{"ref": "SHEP-9", "title": "Add skills", "pr": 41, "at": 1, "sha": self.merge}]}
         report = {}
         self.ghnews.main_check(self.store, "main", w, report)
         self.assertEqual(report["main_red"], [{"folder": self.store.loc["folder"], "branch": "main", "commit": red}])
@@ -6130,6 +6130,29 @@ class MainRedTestedMerges(unittest.TestCase):
         text = self.notice(self.old)
         self.assertNotIn("Add skills", text)
         self.assertIn(f"couldn't say whether commit {self.old[:7]} includes 1 of the tasks", text)
+
+    def test_a_tested_merge_behind_many_newer_ones_is_named(self):
+        """The watch keeps 30 merges and the notice shows 10: every one is checked before the 10 are picked."""
+        merged = [{"ref": "SHEP-9", "title": "Add skills", "pr": 41, "at": 1, "sha": self.merge}]
+        for i in range(11):
+            self.git("commit", "-q", "--allow-empty", "-m", f"later {i}", day="2026-11-29")
+            merged.append({"ref": f"SHEP-{20 + i}", "title": f"Later {i}", "pr": 50 + i, "at": 2 + i, "sha": self.git("rev-parse", "HEAD")})
+        text = self.notice(self.merge, merged)
+        self.assertIn('the failing commit includes: "Add skills" (#41, key SHEP-9).', text)
+        self.assertIn("11 more merged after that commit", text)
+        self.assertNotIn("Later", text)
+
+    def test_a_shallow_clone_asks_github(self):
+        """A shallow clone holds both commits but not the history between them: its "not included" is no answer."""
+        self.git("commit", "-q", "--allow-empty", "-m", "after", day="2026-11-29")
+        after = self.git("rev-parse", "HEAD")
+        self.git("branch", "m", self.merge)
+        shallow = os.path.join(self.dir, "shallow")
+        subprocess.run(["git", "clone", "-q", "--depth", "1", "file://" + self.repo, shallow], check=True, capture_output=True)
+        subprocess.run(["git", "-C", shallow, "fetch", "-q", "--depth", "1", "origin", "m"], check=True, capture_output=True)
+        self.store.loc["folder"] = shallow
+        self.answers["compare"] = {f"{self.merge}...{after}": "ahead"}
+        self.assertIn('"Add skills" (#41, key SHEP-9)', self.notice(after))
 
 
 class Store:

@@ -10,11 +10,16 @@ SHOWN = 10  # the newest merges a notice speaks of
 
 def includes(folder, repo, merge, sha):
     """Whether commit `sha` holds merge commit `merge`: True or False, or None when neither git here nor GitHub can
-    say. Git here when it has both commits, else GitHub's compare."""
+    say. Git here when it has both commits, else GitHub's compare. A shallow clone's "no" is no answer: the history
+    between the two may just be missing."""
     if not merge or not sha:
         return None
     if folder and all(git(folder, "cat-file", "-e", f"{c}^{{commit}}")[0] for c in (merge, sha)):
-        return git(folder, "merge-base", "--is-ancestor", merge, sha)[0]
+        if git(folder, "merge-base", "--is-ancestor", merge, sha)[0]:
+            return True
+        ok, shallow, _ = git(folder, "rev-parse", "--is-shallow-repository")
+        if ok and shallow == "false":
+            return False
     ok, out, _ = gh("api", f"repos/{repo}/compare/{merge}...{sha}", "--jq", ".status")
     if not ok:
         return None
@@ -33,11 +38,11 @@ def commit_day(folder, repo, sha):
 def lines(folder, repo, merged, sha):
     """The notice's lines on the tasks merged while the branch was watched, for the failing commit `sha`: only those
     it includes are named; when it includes none, that the run is older than the merges, with its commit and day."""
-    shown = (merged or [])[-SHOWN:]
-    if not shown:
+    if not merged:
         return []
-    said = [(m, includes(folder, repo, m.get("sha"), sha)) for m in shown]
-    tested = [m for m, yes in said if yes]
+    # Every watched merge is checked, then the newest SHOWN tested ones named: an older one may be the only one tested
+    said = [(m, includes(folder, repo, m.get("sha"), sha)) for m in merged]
+    tested = [m for m, yes in said if yes][-SHOWN:]
     later = sum(1 for _, yes in said if yes is False)
     unknown = sum(1 for _, yes in said if yes is None)
     out = []
