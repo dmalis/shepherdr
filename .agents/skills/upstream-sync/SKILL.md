@@ -147,8 +147,11 @@ it found: report that, never a guess at why, and never repair `main` by force.
    pushed, and the held records its release carries are over (`held_over`).
 3. `rollback` (health said so): back to the baseline, verified by health on it. `rolled-back`: the failed commit is
    quarantined; comment `report` (after `public-check`) on the open `pipeline` issue, or open one. Its `mcp`, when
-   there (a rollback across upstream's rename), lists the MCP registrations the update changed, which the rollback
-   leaves as they are: give the person each one with its commands, in their chat only, never on GitHub.
+   there (a rollback across upstream's rename), names each MCP registration the update changed (agent, scope, name),
+   which the rollback leaves as it is, with its state and what to do (present: nothing; missing: add it back from
+   the backup; unsure: compare with the backup). Give the person those lines and the owner-only file `mcp_file`
+   names, in their chat only. Never open that file to paste from it: no command, argument or value of a registration
+   goes into chat, a log or GitHub, since they can hold keys.
 
 ## 7. Finish and report
 

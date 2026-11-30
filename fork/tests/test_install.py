@@ -10,9 +10,10 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 sys.path.insert(0, os.path.join(ROOT, "test"))
 import home_guard  # noqa: E402,F401  (first: a throwaway HOME, the agent's own terminal dropped)
 
+import contextlib  # noqa: E402
+import io  # noqa: E402
 import json  # noqa: E402
 import re  # noqa: E402
-import shlex  # noqa: E402
 import shutil  # noqa: E402
 import subprocess  # noqa: E402
 import tempfile  # noqa: E402
@@ -574,64 +575,104 @@ class Outcomes(World):
         self.assertIn("failed at the update", fin["told"])
         self.assertIsNone(self.st()["lease"])
 
-    def test_a_rollback_across_the_rename_changes_no_registration_and_lists_them(self):
-        """The Assistant's call on #733: back on a build from before the rename, the MCP registrations the move
-        changed stay as they are; health's `mcp` line names each (agent, scope, name, before and after), and the
-        result gives the agent's own commands that would put it back, its keys hidden. No agent CLI runs."""
+    SECRET = "s3cret-api-key"
+
+    def mcp_rollback(self, codex_list):
+        """A rollback across the rename with three registrations the move changed: Claude Code's user fb (still as it
+        was), its local fb in /p/one (gone), and Codex's fb (now different, or `codex_list` fails). Each holds a key
+        as an argument. -> (result, the agent CLI calls, what was printed)."""
         self.set(plan=["failed", "ok"])
         with self.assertRaises(Refused):
             self.install()
         with self.assertRaises(Refused):
             self.health()
         old, new = install.names.OLD + "-mcp", install.names.NEW + "-mcp"
-        secret = "s3cret-key"
-        rows = [{"agent": "claude", "scope": "user", "project": None, "name": "fb", "changed": True,
-                 "put_back": ["claude", "mcp", "add-json", "fb", json.dumps({"command": old, "env": {"K": secret}}),
-                              "-s", "user"],
-                 "put_new": ["claude", "mcp", "add-json", "fb", json.dumps({"command": new, "env": {"K": secret}}),
-                             "-s", "user"]},
+        user = {"command": old, "args": ["--api-key", self.SECRET]}
+        with open(os.path.join(self.root, ".claude.json"), "w") as f:
+            json.dump({"mcpServers": {"fb": user}, "projects": {"/p/one": {"mcpServers": {}}}}, f)
+        codex_before = {"name": "fb", "transport": {"type": "stdio", "command": old, "args": ["--api-key", self.SECRET]}}
+        add = lambda cmd, server: ["claude", "mcp", "add-json", "fb", json.dumps(server), "-s", cmd]
+        rows = [{"agent": "claude", "scope": "user", "project": None, "name": "fb", "changed": True, "server": user,
+                 "put_back": add("user", user), "put_new": add("user", dict(user, command=new))},
                 {"agent": "claude", "scope": "local", "project": "/p/one", "name": "fb", "changed": True,
-                 "put_back": ["claude", "mcp", "add-json", "fb", json.dumps({"command": old}), "-s", "local"],
-                 "put_new": ["claude", "mcp", "add-json", "fb", json.dumps({"command": new}), "-s", "local"]},
-                {"agent": "codex", "name": "fb", "changed": True,
-                 "put_back": ["codex", "mcp", "add", "fb", "--env", f"K={secret}", "--", old, "fb"],
-                 "put_new": ["codex", "mcp", "add", "fb", "--env", f"K={secret}", "--", new, "fb"]},
-                {"agent": "codex", "name": "fb", "changed": True,
-                 "put_back": ["codex", "mcp", "add", "fb", "--", new], "put_new": ["codex", "mcp", "add", "fb", "--", new]}]
+                 "server": user, "put_back": add("local", user), "put_new": add("local", dict(user, command=new))},
+                {"agent": "codex", "name": "fb", "changed": True, "server": codex_before,
+                 "put_back": ["codex", "mcp", "add", "fb", "--", old, "--api-key", self.SECRET],
+                 "put_new": ["codex", "mcp", "add", "fb", "--", new, "--api-key", self.SECRET]}]
         ran = []
         real = install.run
 
         def run(argv, **kw):
             if argv[0] in ("claude", "codex"):
                 ran.append(argv)
-                return 0, "", ""
+                return codex_list if argv == ["codex", "mcp", "list", "--json"] else (0, "", "")
             return real(argv, **kw)
+        printed = io.StringIO()
         with mock.patch.object(install, "crossed_rename", return_value=True), \
-                mock.patch.object(install, "kept_registrations", return_value=rows) as kept, \
-                mock.patch.object(install, "restore_labels", return_value=(True, None)) as labels, \
-                mock.patch.object(install, "run", run):
+                mock.patch.object(install, "kept_registrations", return_value=rows), \
+                mock.patch.object(install, "restore_labels", return_value=(True, None)), \
+                mock.patch.object(install, "run", run), \
+                contextlib.redirect_stdout(printed), contextlib.redirect_stderr(printed):
             out = self.rollback()
+        # what fork/bin/sync prints for it (main): one JSON line of the result
+        printed.write(json.dumps({"ok": True, "step": "rollback", **out}))
+        return out, ran, printed.getvalue()
+
+    def test_a_rollback_across_the_rename_changes_no_registration_and_names_their_states(self):
+        """The Assistant's call on #733: back on a build from before the rename, the MCP registrations the move
+        changed stay as they are. Health's `mcp` line and the result name each by agent, scope and name, with its
+        state and guidance (never a removal); no command, argument or value goes in the result, the state or what
+        is printed. The full before and after go in one owner-only file in the sync's state folder."""
+        new = install.names.NEW + "-mcp"
+        changed = {"name": "fb", "transport": {"type": "stdio", "command": new, "args": ["--api-key", self.SECRET]}}
+        out, ran, printed = self.mcp_rollback((0, json.dumps([changed]), ""))
         self.assertEqual(out["outcome"], "rolled-back")
-        self.assertEqual(ran, [], "a rollback changes no registration")
-        labels.assert_called_once()
-        self.assertGreater(kept.call_args[0][1], 0, "only what this install's move changed")
-        self.assertEqual(out["lines"][-2]["line"], "labels")
-        mcp = out["lines"][-1]
-        self.assertEqual((mcp["line"], mcp["ok"]), ("mcp", True))
-        for who in ("Claude Code's fb (user)", "Claude Code's fb (local)", "Codex's fb (user)"):
-            self.assertIn(f"{who}: {old} -> {new}", mcp["why"])
-        self.assertEqual([(e["agent"], e["scope"], e["before"], e["after"]) for e in out["mcp"]],
-                         [("claude", "user", old, new), ("claude", "local", old, new), ("codex", "user", old, new)])
-        cmds = [e["commands"] for e in out["mcp"]]
-        self.assertTrue(cmds[0].startswith("claude mcp remove fb -s user && claude mcp add-json fb "))
-        self.assertIn(shlex.quote(json.dumps({"command": old, "env": {"K": install.HIDDEN}})), cmds[0])
-        self.assertTrue(cmds[1].startswith("cd /p/one && claude mcp remove fb -s local && "))
-        self.assertEqual(cmds[2], f"codex mcp remove fb && codex mcp add fb --env 'K={install.HIDDEN}' -- {old} fb")
-        self.assertNotIn(secret, json.dumps(out) + json.dumps(self.st()), "keys never reach the result or the state")
+        self.assertEqual(ran, [["codex", "mcp", "list", "--json"]], "only Codex's own list is read: nothing changes")
+        self.assertEqual(out["mcp"], [
+            {"agent": "claude", "scope": "user", "name": "fb", "state": "present", "what": "nothing to do"},
+            {"agent": "claude", "scope": "local", "name": "fb", "state": "missing", "what": "add it back from the backup"},
+            {"agent": "codex", "scope": "user", "name": "fb", "state": "unsure", "what": "compare with the backup"}])
+        line = out["lines"][-1]
+        self.assertEqual((out["lines"][-2]["line"], line["line"], line["ok"]), ("labels", "mcp", True))
+        for words in ("Claude Code's fb (user): present, nothing to do",
+                      "Claude Code's fb (local): missing, add it back from the backup",
+                      "Codex's fb (user): unsure, compare with the backup", out["mcp_file"]):
+            self.assertIn(words, line["why"])
+        self.assertNotIn("remove", json.dumps(out))
+        with open(self.p.state) as f:
+            state_text = f.read()
+        for where, text in (("the result", json.dumps(out)), ("the state", state_text), ("what was printed", printed)):
+            self.assertNotIn(self.SECRET, text, where)
+            self.assertNotIn("--api-key", text, where)
         self.assertEqual(self.st()["rollback"]["mcp"], out["mcp"])
+        self.assertTrue(out["mcp_file"].startswith("~/"), "no home path")
+        path = os.path.join(self.root, out["mcp_file"][2:])
+        self.assertEqual(os.path.dirname(path), self.p.dir)
+        self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
+        with open(path) as f:
+            kept = json.load(f)
+        self.assertEqual([(k["agent"], k["scope"], k["project"], k["state"]) for k in kept],
+                         [("claude", "user", None, "present"), ("claude", "local", "/p/one", "missing"),
+                          ("codex", None, None, "unsure")])
+        self.assertIn(self.SECRET, json.dumps(kept), "the full before and after are in the owner-only file")
+
+    def test_a_registration_whose_list_cant_be_read_is_unsure(self):
+        out, _, printed = self.mcp_rollback((1, "", "codex: not signed in"))
+        self.assertEqual([e["state"] for e in out["mcp"]], ["present", "missing", "unsure"])
+        self.assertNotIn(self.SECRET, printed)
+
+    def test_a_registration_present_as_before_needs_nothing(self):
+        old = install.names.OLD + "-mcp"
+        same = {"name": "fb", "transport": {"type": "stdio", "command": old, "args": ["--api-key", self.SECRET]},
+                "enabled": True}
+        out, _, _ = self.mcp_rollback((0, json.dumps([same]), ""))
+        self.assertEqual(out["mcp"][2]["state"], "present")
+        self.assertEqual(out["mcp"][2]["what"], "nothing to do")
 
     def test_a_rollback_with_nothing_changed_has_a_plain_mcp_line(self):
         self.assertEqual(install.registrations_line([]), (True, None))
+        p = state.Paths(self.root)
+        self.assertEqual(install.registrations_now(mock.Mock(home=self.root), p, []), ([], None))
 
     def test_task_labels_not_given_back_leave_the_rollback_broken(self):
         """The review of #733: back before the rename, a running worker whose task label can't be given back under

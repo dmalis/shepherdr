@@ -450,67 +450,98 @@ def restore_labels(s):
         return False, f"the task labels couldn't be given back ({type(e).__name__})"
 
 
-HIDDEN = "<in the backup>"
+WHAT = {"present": "nothing to do", "missing": "add it back from the backup", "unsure": "compare with the backup"}
+WHO = {"claude": "Claude Code", "codex": "Codex"}
 
 
-def registrations_to_put_back(rows):
-    """Each registration the move changed (the oldest row per server: the one from before it), for the person: its
-    agent, scope, name, before and after, and the agent's own documented commands that would put it back (`claude mcp
-    remove` + `add-json`, `codex mcp remove` + `add`). A rollback runs none of them (the Assistant's call on #733:
-    each automatic restore brought a new blocker): the registrations stay as the update left them. Env values and
-    headers, which can hold keys, are shown as HIDDEN: they are in the row's owner-only backup file. -> [entry]."""
-    import shlex
-    seen, out = set(), []
+def registrations_now(s, p, rows, now=time.time):
+    """The Assistant's call on #733: a rollback changes no MCP registration, and says as little as it can about them.
+    Each one the move changed (the oldest row per server: the one from before it) -> [{agent, scope, name, state,
+    what}], where state is present (as it was before the move), missing, or unsure (different, or its agent's list
+    can't be read), and what is the state's own guidance, never a removal. No command, argument or config value goes
+    in there: those can hold keys. The full before and after go in one owner-only file (0600) in the sync's state
+    folder -> (entries, its path), or ([], None) with nothing changed."""
+    seen, picked = set(), []
     for r in rows:
         key = (r["agent"], r.get("scope"), r.get("project"), r.get("name"))
-        if key in seen:
-            continue
-        seen.add(key)
-        name = str(r.get("name"))
-        back, new = [str(x) for x in r["put_back"]], [str(x) for x in r.get("put_new") or []]
+        if key not in seen:
+            seen.add(key)
+            picked.append(r)
+    if not picked:
+        return [], None
+    claude = codex = None
+    entries, kept = [], []
+    for r in picked:
         if r["agent"] == "claude":
-            scope = str(r.get("scope"))
-            remove = ["claude", "mcp", "remove", name, "-s", scope]
-            server = lambda argv: _json(argv[4]) if len(argv) > 4 else {}
-            before, after = server(back).get("command"), server(new).get("command")
-            shown = back[:4] + [json.dumps(_hidden(server(back)))] + back[5:]
+            claude = _claude_servers(s) if claude is None else claude
+            got = None if claude is None else claude["user"] if r.get("scope") == "user" else \
+                claude["local"].get(r.get("project")) or {}
+            here = None if got is None else got.get(r.get("name"), False)
+            same = lambda now_, before: now_ == before
         else:
-            scope = "user"
-            remove = ["codex", "mcp", "remove", name]
-            cmd = lambda argv: argv[argv.index("--") + 1] if "--" in argv[:-1] else None
-            before, after = cmd(back), cmd(new)
-            shown = [f"{a.split('=', 1)[0]}={HIDDEN}" if i and back[i - 1] == "--env" and "=" in a else a
-                     for i, a in enumerate(back)]
-        cd = f"cd {shlex.quote(r['project'])} && " if r.get("project") and r["agent"] == "claude" and scope != "user" \
-            else ""
-        out.append({"agent": r["agent"], "scope": scope, "project": r.get("project"), "name": name,
-                    "before": before, "after": after or f"{names.NEW}-mcp",
-                    "commands": f"{cd}{shlex.join(remove)} && {shlex.join(shown)}",
-                    **({"backup": r["_from"]} if r.get("_from") else {})})
-    return out
+            codex = _codex_servers(s) if codex is None else codex
+            here = None if codex is None else codex.get(r.get("name"), False)
+            same = lambda now_, before: _codex_run(now_) == _codex_run(before)
+        before = r.get("server")
+        state_ = "missing" if here is False else \
+            "present" if isinstance(here, dict) and isinstance(before, dict) and same(here, before) else "unsure"
+        scope = str(r.get("scope") or "user")
+        entries.append({"agent": r["agent"], "scope": scope, "name": str(r.get("name")), "state": state_,
+                        "what": WHAT[state_]})
+        kept.append({**{k: r.get(k) for k in ("agent", "scope", "project", "name")}, "state": state_,
+                     "before": before, "after": r.get("put_new"), "put_back": r.get("put_back")})
+    os.makedirs(p.dir, exist_ok=True)
+    fd, path = tempfile.mkstemp(prefix=time.strftime("rollback-mcp-%Y%m%d-%H%M%S-", time.gmtime(now())),
+                                suffix=".json", dir=p.dir)     # 0600: its rows can hold keys
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(kept, f, indent=1)
+        f.flush()
+        os.fsync(f.fileno())
+    return entries, path
 
 
-def _json(text):
+def _claude_servers(s):
+    """{user: {name: server}, local: {project: {name: server}}} from Claude Code's own file, read only (as the rename
+    reads it); None when it can't be read."""
     try:
-        got = json.loads(text)
+        with open(os.path.join(s.home, ".claude.json"), encoding="utf-8") as f:
+            d = json.load(f)
+    except FileNotFoundError:
+        d = {}
+    except (OSError, ValueError):
+        return None
+    if not isinstance(d, dict):
+        return None
+    servers = lambda v: v.get("mcpServers") if isinstance(v, dict) and isinstance(v.get("mcpServers"), dict) else {}
+    projects = d.get("projects") if isinstance(d.get("projects"), dict) else {}
+    return {"user": servers(d), "local": {proj: servers(v) for proj, v in projects.items()}}
+
+
+def _codex_servers(s):
+    """{name: server} from `codex mcp list --json` (Codex's own documented command, read only); None when it fails."""
+    code, out, _ = run(["codex", "mcp", "list", "--json"], cwd=s.home, timeout=60)
+    try:
+        got = json.loads(out) if code == 0 else None
     except ValueError:
-        return {}
-    return got if isinstance(got, dict) else {}
+        return None
+    if not isinstance(got, list):
+        return None
+    return {x.get("name"): x for x in got if isinstance(x, dict) and x.get("name")}
 
 
-def _hidden(server):
-    return {k: ({n: HIDDEN for n in v} if k in ("env", "headers") and isinstance(v, dict) else v)
-            for k, v in server.items()}
+def _codex_run(server):
+    tr = (server or {}).get("transport") or {}
+    return tr.get("command"), list(tr.get("args") or []), dict(tr.get("env") or {})
 
 
-def registrations_line(entries):
-    """Health's `mcp` line on a rollback across the rename: always ok (it changes nothing), naming each one."""
+def registrations_line(entries, shown=None):
+    """Health's `mcp` line on a rollback across the rename: always ok (it changes nothing). Names each registration
+    by agent, scope and name, its state and what to do, and the owner-only file with the before and after."""
     if not entries:
         return True, None
-    who = {"claude": "Claude Code", "codex": "Codex"}
-    return True, ("left as the update made them, to put back by hand if wanted (the rollback's `mcp` has the "
-                  "commands): " + "; ".join(f"{who[e['agent']]}'s {e['name']} ({e['scope']}): {e['before']} -> "
-                                            f"{e['after']}" for e in entries))
+    return True, (f"the update's MCP registrations are left as they are; before and after are in {shown} "
+                  "(owner-only): " + "; ".join(f"{WHO[e['agent']]}'s {e['name']} ({e['scope']}): {e['state']}, "
+                                               f"{e['what']}" for e in entries))
 
 
 def hooks_would_change(s, repo, sha):
@@ -1446,16 +1477,16 @@ def rollback(p, run_key, folder, live=True, hostname=None, env=None, now=time.ti
     # back before upstream's rename: the running terminals' task labels as the baseline reads them, before its health
     labels = restore_labels(s) if crossed else None
     lines = health_lines(s, s.folder, base_sha, ins, seen, candidate=False, sleep=sleep)
-    mcp = []
+    mcp, mcp_file = [], None
     if crossed:
-        # the agents' MCP servers the move registered behind the new tool stay so: listed with the commands that would
-        # put each back, for the person (the Assistant's call on #733), never run here
+        # the agents' MCP servers the move registered behind the new tool stay so: each named with its state, for the
+        # person (the Assistant's call on #733); before and after only in an owner-only file
         try:
             since = calendar.timegm(time.strptime(str(ins.get("at")), "%Y-%m-%dT%H:%M:%SZ")) - 1
         except ValueError:
             since = 0
-        mcp = registrations_to_put_back(kept_registrations(s, since))
-        lines = list(lines) + [("labels", *labels), ("mcp", *registrations_line(mcp))]
+        mcp, mcp_file = registrations_now(s, p, kept_registrations(s, since))
+        lines = list(lines) + [("labels", *labels), ("mcp", *registrations_line(mcp, mcp_file and p.show(mcp_file)))]
     failed = next(((n, w) for n, ok, w in lines if not ok), None)
     words = [{"line": n, "ok": ok, **({"why": w} if w else {})} for n, ok, w in lines]
     if failed:
@@ -1463,11 +1494,11 @@ def rollback(p, run_key, folder, live=True, hostname=None, env=None, now=time.ti
         raise Refused(f"health on the baseline failed at {failed[0]}: {failed[1]}", outcome="broken", lines=words)
     with state.locked(p) as st:
         step = (st.get("install") or {}).get("failed") or "health"
-        st["rollback"] = dict(st.get("rollback") or {}, health=words, **({"mcp": mcp} if mcp else {}))
+        st["rollback"] = dict(st.get("rollback") or {}, health=words, **({"mcp": mcp, "mcp_file": p.show(mcp_file)} if mcp else {}))
         state.quarantine(st, cand, step)
         state.set_phase(st, "rolled-back")
     return {"outcome": "rolled-back", "baseline": base_sha, "quarantined": cand, "lines": words,
-            **({"mcp": mcp} if mcp else {}), "report": report(ins, base, step)}
+            **({"mcp": mcp, "mcp_file": p.show(mcp_file)} if mcp else {}), "report": report(ins, base, step)}
 
 
 def rollback_checks(s, run_key, folder, cand, base_sha, env=None):

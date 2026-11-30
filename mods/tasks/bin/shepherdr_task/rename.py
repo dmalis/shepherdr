@@ -724,7 +724,7 @@ def _keep_registrations(c, rows):
     in this run's backup folder (mcp-registrations.json, added to), before its CLI changes it. Only one the move goes
     on to change: one it leaves alone (a disabled Codex server, one with settings `codex mcp add` can't set, a gone
     project's) is never listed. `changed` turns true just before its CLI removes the old registration (_mark_changed):
-    a rollback lists only those, with the commands that would put each back, for the person, and runs none of them.
+    a rollback names only those, with whether each is present, missing or unsure, and changes none of them.
     A project's .mcp.json and .codex/config.toml are backed up as files (c.backup)."""
     if c.dry or not rows:
         return
