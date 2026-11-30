@@ -18,9 +18,13 @@ export type Item = { key: string; task?: string; chat?: string; what?: string }
 export const snoozeOf = (snap: Pick<Snapshot, 'attention'> | null | undefined, key: string): Snooze | undefined =>
   snap?.attention?.snoozed?.find((a) => a.id === key)?.snooze
 
+/** the item this page just put off: its line takes the keyboard Not now had */
+let justPut: string | null = null
+
 /** puts it off until `until` (null: until woken); the toast says until when, with Undo. -> an error's words, or null */
 export async function snooze(item: Item, until: number | null): Promise<string | null> {
   const no = await attempt({ type: 'snooze', ...item, until })
+  if (!no) justPut = item.key
   if (no) return no
   notice(snoozedToast(untilWords(until)), { tone: 'ok', ms: 5000, act: { label: 'Undo', run: () => void wake(item.key, true) } })
   return null
@@ -55,14 +59,24 @@ const local = (ms: number) => {
 /** a card's line while its item is put off: until when, Wake now and Another time; a time picked in place */
 export function SnoozedLine({ item, s }: { item: Item; s: Snooze }) {
   const [picking, setPicking] = useState(false)
+  const wakeBtn = useRef<HTMLButtonElement>(null)
+  const other = useRef<HTMLButtonElement>(null)
+  // Not now had the keyboard and is gone (this line took its place): the keyboard goes to Wake now, never the page
+  useEffect(() => {
+    if (justPut !== item.key) return
+    justPut = null
+    if (document.activeElement === document.body) wakeBtn.current?.focus()
+  }, [])
+  // the picker closed (Put off or Cancel): the keyboard goes back to what opened it
+  const closed = () => { setPicking(false); requestAnimationFrame(() => other.current?.focus()) }
   return (
     <div className="snz" data-snoozed="">
       <span className="s">{snoozedLine(untilWords(s.until))}</span>
       <span className="snz-acts">
-        <button type="button" className="lk" onClick={() => void wake(item.key)}>Wake now</button>
-        <button type="button" className="lk" aria-haspopup="menu" onClick={(e) => snoozeMenu(e.currentTarget, item, () => setPicking(true))}>Another time</button>
+        <button ref={wakeBtn} type="button" className="lk" onClick={() => void wake(item.key)}>Wake now</button>
+        <button ref={other} type="button" className="lk" aria-haspopup="menu" onClick={(e) => snoozeMenu(e.currentTarget, item, () => setPicking(true))}>Another time</button>
       </span>
-      {picking && <TimePick item={item} done={() => setPicking(false)} />}
+      {picking && <TimePick item={item} done={closed} />}
     </div>
   )
 }
