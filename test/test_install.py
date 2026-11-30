@@ -42,6 +42,15 @@ def run(*args, ok=True, build=False):
     return p
 
 
+def own_words(out, *roots):
+    """#676: `out` with the paths it prints (this checkout, the scratch roots) taken out, so a word a test looks for
+    matches only Shepherdr's own words, never a folder's name (a task's worktree is named after its title)."""
+    paths = {q for p in (ROOT, *roots) for q in (p, os.path.realpath(p))}
+    for p in sorted(paths, key=len, reverse=True):
+        out = out.replace(p, "<path>")
+    return out
+
+
 def tree(top):
     out = {}
     for d, dirs, files in os.walk(top):
@@ -169,7 +178,7 @@ class Install(unittest.TestCase):
         self.assertFalse(os.path.exists(self.p(".herdr/sync-hold")))
         self.assertIs(rec["whole"], True)
         d = run("doctor", "--root", self.root)
-        self.assertIn("whole", d.stdout)
+        self.assertIn("whole", own_words(d.stdout, self.root))
 
         # Again: nothing changes, no hold, no second hook.
         again = run("install", "--root", self.root, "--yes").stdout
@@ -234,7 +243,7 @@ class Install(unittest.TestCase):
             self.assertFalse(rec.get("keys"))
             self.assertTrue(os.path.isfile(os.path.join(root, SHARE, "herdr/open-shepherdr/main.js")), "kept in the source for a machine that has Herdr")
             self.assertTrue(os.path.islink(os.path.join(root, ".local/bin/shepherdr")))
-            self.assertIn("whole", run("doctor", "--root", root).stdout)
+            self.assertIn("whole", own_words(run("doctor", "--root", root).stdout, root))
             run("uninstall", "--root", root)
             self.assertFalse(os.path.exists(os.path.join(root, SHARE, "service")))
             self.assertFalse(os.path.lexists(os.path.join(root, ".local/bin/herdr-task")))
@@ -263,7 +272,7 @@ class Install(unittest.TestCase):
         self.assertIn("mods/open-shepherdr isn't Shepherdr's: left alone", out)
         self.assertEqual(open(self.p(APP, "mods/open-shepherdr/main.js")).read(), "// someone's own\n")
         self.assertEqual(json.load(open(self.p(APP, "keys.json"))), {})
-        self.assertIn("whole", run("doctor", "--root", self.root).stdout)
+        self.assertIn("whole", own_words(run("doctor", "--root", self.root).stdout, self.root))
         run("install", "--root", self.root, "--yes", "--adopt")
         self.assertIn("Open Shepherdr", open(self.p(APP, "mods/open-shepherdr/main.js")).read())
         self.assertEqual(json.load(open(self.p(APP, "keys.json")))["global"]["ctrl-shift-o"], "mod.open:open-shepherdr")
@@ -275,15 +284,26 @@ class Install(unittest.TestCase):
         out = run("install", "--root", self.root, "--yes", "--no-hooks").stdout
         self.assertEqual(json.load(open(self.p(".claude/settings.json"))), {"model": "x"})
         self.assertEqual(json.load(open(self.p(RECORD)))["hooks"], [])
-        self.assertNotIn("hook", run("doctor", "--root", self.root).stdout)
-        self.assertIn("done.", out)
+        self.assertNotIn("hook", own_words(run("doctor", "--root", self.root).stdout, self.root), "doctor says nothing about hooks")
+        self.assertIn("done.", own_words(out, self.root))
+
+    def test_a_missing_hook_still_shows_through_own_words(self):
+        """#676: own_words takes out only the paths, so test_no_hooks still sees a hook line doctor prints."""
+        run("install", "--root", self.root, "--yes")
+        with open(self.p(".claude/settings.json"), "w") as f:
+            json.dump({"model": "x"}, f)
+        words = own_words(run("doctor", "--root", self.root).stdout, self.root)
+        self.assertIn("hook missing in .claude/settings.json (SessionStart)", words)
+        self.assertIn(" under <path> (from <path>, ", words)
+        self.assertNotIn(self.root, words)
+        self.assertNotIn(ROOT, words)
 
     def test_web_flag_is_the_same_install(self):
         """`--web` (3.1's web-only install) is still accepted: every install is that one now."""
         out = run("install", "--web", "--root", self.root, "--yes").stdout
-        self.assertNotIn("web-only", out)
+        self.assertNotIn("web-only", own_words(out, self.root))
         self.assertTrue(os.path.isfile(self.p(APP, "mods/open-shepherdr/mod.json")))
-        self.assertIn("whole", run("doctor", "--root", self.root).stdout)
+        self.assertIn("whole", own_words(run("doctor", "--root", self.root).stdout, self.root))
         self.assertRegex(run("update", "--web", "--root", self.root, "--yes", "--source", ROOT).stdout, r"files: \d+ same\n")
 
     def test_install_moves_the_data_into_shepherdrs_own_folders(self):
@@ -347,7 +367,7 @@ class Install(unittest.TestCase):
                     self.assertTrue(os.path.isfile(os.path.normpath(os.path.join(d, m.group(1)))), f"{os.path.relpath(os.path.join(d, f), share)} imports {m.group(1)}, not installed")
         text = open(self.p(UNIT)).read()
         self.assertIn(self.p(".local/share/shepherdr/service/main.ts"), text)
-        self.assertNotIn("funnel", text)
+        self.assertNotIn("funnel", own_words(text, self.root))
         run("uninstall", "--root", self.root)
         self.assertFalse(os.path.exists(self.p(UNIT)))
         self.assertFalse(os.path.exists(self.p(".local/share/shepherdr/service/main.ts")))
@@ -1467,7 +1487,7 @@ class SwitchFromTheWindow(unittest.TestCase):
         # (d) old artifacts are converted once, by the new herdr-artifact's own command when it has one
         if b'"convert"' in open(self.p(SHARE, "mods/artifacts/bin/herdr-artifact"), "rb").read():
             self.assertRegex(out, r"  artifacts: |the old artifacts weren't turned into pages")
-        self.assertIn("whole", run("doctor", "--root", self.root).stdout)
+        self.assertIn("whole", own_words(run("doctor", "--root", self.root).stdout, self.root))
         # again: a plain update, no second switch
         again = run("update", "--root", self.root, "--yes", "--source", ROOT).stdout
         self.assertNotIn("switching from", again)
@@ -1635,7 +1655,7 @@ class WindowNotices(unittest.TestCase):
         self.assertEqual(open(self.p(APP, "shared.json")).read(), '{"layout": "shepherdr"}')
         doctor = run("doctor", "--root", self.root).stdout
         self.assertIn("30 of Shepherdr 3.1's old views show a notice that Shepherdr lives in the web app", doctor)
-        self.assertIn("whole", doctor)
+        self.assertIn("whole", own_words(doctor, self.root))
         # again: said once, nothing rewritten
         before = tree(self.p(APP))
         again = run("update", "--root", self.root, "--yes", "--source", ROOT).stdout
@@ -1747,7 +1767,7 @@ class AgentBrowser(unittest.TestCase):
         self.assertEqual((st["ok"], st["from"], st["version"]), (True, "shepherdr", "0.41.1"))
         # next time: no install
         p = self.hbr("--task", "a#1", "snapshot")
-        self.assertNotIn("installing", p.stderr)
+        self.assertNotIn("installing", own_words(p.stderr, self.tmp))
 
     def test_help_answers_at_once_without_installing(self):
         # GitHub #1173: --help with an off-pin agent-browser waited on a download, saying nothing
@@ -1757,7 +1777,7 @@ class AgentBrowser(unittest.TestCase):
             self.assertEqual(p.returncode, 0, (args, p.stderr))
             self.assertIn("your own tab in your space's browser", p.stdout)
             self.assertIn("this machine has 0.31.1", p.stdout)
-            self.assertNotIn("installing", p.stderr)
+            self.assertNotIn("installing", own_words(p.stderr, self.tmp))
             self.assertFalse(os.path.exists(self.mine), args)
         # with a usable one, agent-browser's own help follows
         p = self.hbr("--help", path=self.on_path("0.41.1"))
@@ -1802,7 +1822,7 @@ class AgentBrowser(unittest.TestCase):
         p = self.hbr("--task", "a#1", "open", "x", path=newer)
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn("path --session herdr-a-1", p.stdout)
-        self.assertNotIn("installing", p.stderr)
+        self.assertNotIn("installing", own_words(p.stderr, self.tmp))
         self.assertFalse(os.path.exists(self.mine))
         self.assertEqual(self.hbr("--bin", path=newer).stdout.strip(), os.path.join(newer, "agent-browser"))
 
@@ -1815,7 +1835,7 @@ class AgentBrowser(unittest.TestCase):
         # not tried again for a while: the same message at once
         p = self.hbr("--task", "a#1", "open", "x")
         self.assertEqual(p.returncode, 127)
-        self.assertNotIn("installing", p.stderr)
+        self.assertNotIn("installing", own_words(p.stderr, self.tmp))
         self.assertIn("couldn't download it", p.stderr)
         self.assertIn("couldn't download it", self.status()["failed"])
         # a download that isn't the pinned release is never kept
