@@ -114,7 +114,9 @@ class AnAnswerReachesTheWorkerFirst(unittest.TestCase):
             p.start()
             self.addCleanup(p.stop)
         self.ref = self.add("Sticker book", here=True)["ref"]
-        self.edit(state="running", started=1, agents=[{"address": "t1", "agent": "claude", "at": 1}])
+        # dmalis/shepherdr#730: Final check is kept only by tasks briefed before it went; these tests are of such a task
+        self.edit(state="running", started=1, agents=[{"address": "t1", "agent": "claude", "at": 1}],
+                  brief_final_check={"on": False})
         self.open_review_wait()
 
     def edit(self, **kw):
