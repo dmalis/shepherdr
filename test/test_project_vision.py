@@ -813,6 +813,31 @@ class WhichAnswers(Base):
         self.assertTrue(new.startswith(quoted))
         self.assertEqual(vision.marked_answers(quoted), None)
 
+    def test_a_fenced_example_s_sample_answers_never_count_as_checked(self):
+        # the person's answer to the final check: a fence with a 4-space-indented backtick line inside, then the part
+        example = ("Adds it.\n\n```markdown\nA description:\n    ```\n" + vision.PR_START + "\n1. Sample answer.\n"
+                   + vision.PR_END + "\n    ```\n```\n\n")
+        self.planned(self.ANSWERS)
+        self.task["pr_body"] = example + self.task["pr_body"].split("\n\n", 1)[1]
+        _, rec = self.round()
+        self.assertEqual(rec["vision_seen"]["answers"], ["Serves the calm promise.", "Hides nothing."])
+        self.assertEqual(self.line("Sample answer."),
+                         "Its reviewer checked earlier answers (round 1); these weren't checked")
+        self.assertEqual(self.line(self.ANSWERS), "Its reviewer checked this change against the vision")
+        body = vision.with_note(self.store, self.task, self.task["pr_body"], bullet=False)
+        self.assertTrue(body.startswith(example + vision.PR_START + "\n"), body)
+        self.assertEqual(body.count("Sample answer."), 1)
+
+    def test_a_later_round_with_no_record_still_names_the_round_that_saw_earlier_answers(self):
+        # the person's answer to the final check: round 1 saw other answers, round 2 on the same commit kept none
+        self.planned(self.ANSWERS)
+        _, rec = self.round()
+        self.task["pr_body"] = "No vision part this time."
+        self.round(sha=rec["head"], n=2)
+        self.assertEqual(self.line("Serves the calm promise.\nHides the old menu."),
+                         "Its reviewer checked earlier answers (round 1), and no record shows round 2 saw these answers")
+        self.assertEqual(self.line(self.ANSWERS), "Its reviewer checked this change against the vision")
+
     def test_herdr_s_own_restack_of_the_reviewed_commit_keeps_its_answers_checked(self):
         # review round 1: as ready's rule (commands.moved_reviewed), a commit stack.move made from the reviewed one
         self.planned(self.ANSWERS)

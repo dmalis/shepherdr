@@ -408,9 +408,11 @@ def part_span(raw):
     for ln in raw.split("\n"):
         m = FENCE.match(ln)
         if fence:
-            # closed only by a fence of its kind with the very lead its opening line had (its indent, its quote): a
-            # fence-like line indented inside it is its text. A close Markdown allows at another indent keeps it open
-            # here, so the part goes unfound and one is added after the text: never a rewrite
+            # closed only by a fence of its character, at least its length, nothing after it, with the very lead its
+            # opening line had (the same container and indent, so within CommonMark's 3 spaces): every close this takes
+            # is one CommonMark takes, so a fence-like line indented inside it ("    ```") stays its text. A close
+            # CommonMark allows at another indent keeps it open here: the part goes unfound and one is added after
+            # the text, never a rewrite
             if (m and ln[:m.start(1)] == lead and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence)
                     and not ln[m.end():].strip()):
                 fence = None
@@ -620,12 +622,18 @@ def check_words(s, t):
             return "Its reviewer checked this change against the vision"
         if same:
             return f"Its worker's own review round checked this change against the vision ({round_name(same[-1])})"
-        last = on_head[-1]
-        if seen(last):
-            who = "Its reviewer" if last.get("launch") else "Its worker's own review round"
-            return f"{who} checked earlier answers ({round_name(last)}); these weren't checked"
-        return (f"Its reviewer was given the vision for this change ({round_name(last)}), but no record shows it saw "
-                "these answers")
+        other = [i for i, r in enumerate(on_head) if seen(r)]
+        if other:
+            # the newest round that saw other answers is named, also when a later one kept no record of its own
+            d = on_head[other[-1]]
+            who = "Its reviewer" if d.get("launch") else "Its worker's own review round"
+            later = on_head[other[-1] + 1:]
+            if later:
+                return (f"{who} checked earlier answers ({round_name(d)}), and no record shows {round_name(later[-1])} saw "
+                        "these answers")
+            return f"{who} checked earlier answers ({round_name(d)}); these weren't checked"
+        return (f"Its reviewer was given the vision for this change ({round_name(on_head[-1])}), but no record shows it "
+                "saw these answers")
     if rounds:
         return "Not checked: its review ran without the vision"
     if (t.get("brief_review") or {}).get("on") is False:
