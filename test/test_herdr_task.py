@@ -22719,6 +22719,21 @@ class ReviewerPacketCarriesTheProof(unittest.TestCase):
         self.assertNotIn("fix-the-login-ab12", packet)
         self.assertNotIn("?artifact=", packet, "no web link known on this machine: only the files")
 
-    def test_no_proof_published_adds_nothing(self):
+    def test_no_proof_yet_says_so_in_one_line_while_proof_is_on(self):
+        from unittest import mock
+        from herdr_task import review_proof
         self.publish()
-        self.assertNotIn("The task's proof", self.packet())
+        with mock.patch.object(review_proof, "asked", lambda s, t: True):
+            packet = self.packet()
+        [line] = [x for x in packet.split("\n") if "proof" in x.lower() and "No proof yet" in x]
+        self.assertTrue(line.startswith("No proof yet: "), line)
+        self.assertNotIn("The task's proof", packet)
+
+    def test_with_proof_off_no_proof_adds_nothing(self):
+        from unittest import mock
+        from herdr_task import review_proof
+        self.publish()
+        with mock.patch.object(review_proof, "asked", lambda s, t: False):
+            packet = self.packet()
+        self.assertNotIn("No proof yet", packet)
+        self.assertNotIn("The task's proof", packet)

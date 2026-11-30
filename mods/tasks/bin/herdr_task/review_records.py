@@ -126,8 +126,10 @@ def brief_words(s, t, ht, folder):
     if rv:
         t["review_reviewer"] = {"agent": rv.get("agent"), "command": rv["command"]}   # the brief's, for every start
     cmd = f"{ht} reviewed {s.ref(t)} --folder {folder}"
+    from .review_proof import brief_step   # dmalis/shepherdr#678: its proof before its round, for its reviewer's packet
     return (f" Herdr starts your reviewer, not you: this replaces the Review rule's `hc run` start, its prompt, its `hc read`, "
-            f"and the `--report` and `--commit` above. Commit, run your checks that need a unix socket, then run `{cmd}` "
+            f"and the `--report` and `--commit` above. Commit, run your checks that need a unix socket"
+            f"{brief_step(s, t)}, then run `{cmd}` "
             f"(add `--context <a file>` with what those checks showed): Herdr starts your reviewer on your HEAD with the "
             f"brief's Reviewer command and writes its prompt (the brief, the diff by sha, the Must fix level, the last "
             f"round's findings). Wait for it with the `wait-for` it names, then run `{cmd}` again: Herdr records your "

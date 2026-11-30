@@ -74,11 +74,29 @@ def link(aid):
     return None
 
 
+def asked(s, t):
+    """Whether the task's Settings block asks for proof (its Proof line); False when it can't be read."""
+    from .proof_hold import asked as proof_asked
+    try:
+        return proof_asked(s, t)
+    except Exception:  # noqa: BLE001: a settings file that can't be read: no proof words, as with Proof off
+        return False
+
+
+def brief_step(s, t):
+    """The brief's review step, before its `reviewed`: the proof first, while Proof is on ("" when off), so its
+    reviewer's packet has it. The proof's own rules (the worker template's Proof rule) stay as they are."""
+    return (", publish your proof page (Proof is on: `herdr-artifact publish <dir> --task <your task's key> --proof`, as "
+            "your Proof rule says) so your reviewer's packet lists its files, and update it (`herdr-artifact update`) "
+            "when a later fix changes what it shows") if asked(s, t) else ""
+
+
 def words(s, t):
-    """The packet's proof part, or None when the task has published no proof."""
+    """The packet's proof part: its files, else "No proof yet" in one line while Proof is on; None with Proof off."""
     a = artifact(s, t)
     if not a:
-        return None
+        return ("No proof yet: this task hasn't published its proof page, though its Proof setting asks for one, so "
+                "there is none to check in this round.") if asked(s, t) else None
     where = folder_of(a)
     files = [f for f in (a.get("files") or []) if isinstance(f, str)]
     url = link(a["id"])
