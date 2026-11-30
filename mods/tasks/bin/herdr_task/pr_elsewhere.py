@@ -5,7 +5,9 @@ that task's own `add --pr` will (take_pr, on a task made as add makes it) and sa
 that its agent can run itself, with or without an Assistant. The new task starts at the pull request's head on GitHub,
 so commits only the checkout has are named: a push when it only moves that pull request's own branch forward, else
 the cherry-pick that carries them in the new task. ready itself changes nothing here: no checkout, ref or pull request
-moves, and the task keeps its own pull request and history.
+moves, and the task keeps its own pull request and history. What the checkout has is read against the branch that pull
+request merges into, and add --pr is said only where add's own base lookup finds that branch, after the one command
+that tracks it when this clone doesn't (dmalis/shepherdr#630).
 
 Without --pr, the words say the same path with the number to fill in. ready's checks on the checkout hold first
 (held_back(): uncommitted changes, a detached HEAD away from its branch's own tip), and a branch name gone after a
@@ -81,10 +83,16 @@ def carried(s, t, wt, v):
     main = s.loc["folder"]
     # what its own pull request already has (merged or not) is never work to carry
     own = (t.get("merged_head"), (t.get("pushed") or {}).get("sha"))
-    nots = [head, upstream(s, t)] + [x for x in own if x and _rev(main, f"{x}^{{commit}}")]
+    # dmalis/shepherdr#630: read against the branch #n merges into (its task's base only as shared history)
+    into = target(main, v.get("baseRefName") or "main")
+    nots = [head] + [x for x in (into, upstream(s, t), *own) if x and _rev(main, f"{x}^{{commit}}")]
     ok, out, _ = git(wt, "log", "--reverse", "--format=%H %P%x09%s", "HEAD", "--not", *nots)
-    # a commit whose change #n or the base already has (cherry-picked there) is no work to carry: git cherry's "-"
-    there = applied(wt, head, "HEAD") | applied(wt, nots[1], "HEAD")
+    if not ok:
+        return (f" Herdr can't tell which commits only this checkout has (git couldn't compare it with #{n}'s head): "
+                f"look with `git -C {_q(wt)} log --oneline HEAD --not {head}` before the new task starts.")
+    # a commit whose change #n or the branch it merges into already has (cherry-picked there) is no work to carry: git
+    # cherry's "-"
+    there = applied(wt, head, "HEAD") | (applied(wt, into, "HEAD") if into else set())
     every, merges = [], []
     for ln in (out.splitlines() if ok else []):
         shas, _, subject = ln.partition("\t")
@@ -115,6 +123,16 @@ def carried(s, t, wt, v):
                  f"own that a cherry-pick leaves out: redo {'that merge' if len(merges) == 1 else 'each merge'} there and "
                  f"bring those edits over ({'; '.join(f'`git show --remerge-diff {m[0]}`' for m in merges)} shows them)")
     return said + "."
+
+
+def target(main, branch):
+    """A pull request's target branch as this clone has it: the remote's (what it merges into), else the local one;
+    None when it has neither (dmalis/shepherdr#630)."""
+    from .github import remote_of
+    for ref in (f"refs/remotes/{remote_of(main)}/{branch}", f"refs/heads/{branch}"):
+        if _rev(main, ref):
+            return ref
+    return None
 
 
 def applied(folder, onto, tip):
@@ -243,10 +261,19 @@ def words(s, t, number, wt, lead):
               f"is now, run the tests for what it touches, and hand it in as usual: ready pushes to {branch}, no other "
               "pull request.")
     add, start = commands(s, t, title, n, prompt)
-    if first:
-        # add's own base lookup fetches the base and needs it tracked: this clone's fetch doesn't track it
-        add = (f"`{first}` (this repo's base branch {probe['base']} isn't tracked here, and add needs it: that makes it "
-               f"tracked), then {add}")
+    # add's own base lookup fetches the base and needs it tracked: what this clone's fetch doesn't track comes first
+    firsts = [(first, f"this repo's base branch {probe['base']} isn't tracked here")] if first else []
+    if base != probe.get("base"):
+        # dmalis/shepherdr#630: add --pr takes #n's own target as its base too (take_pr's set_base)
+        missing, track = base_there(s.loc["folder"], base)
+        if missing:
+            return (f"{lead} Pull request #{n} merges into {base}, but: {missing} A new task taking it would be refused "
+                    f"for it too, so there's no command for one yet: retarget #{n} onto a branch that's there, then run "
+                    "ready again.")
+        if track:
+            firsts.append((track, f"#{n} merges into {base}, which isn't tracked here"))
+    for cmd, why in reversed(firsts):
+        add = f"`{cmd}` ({why}, and add needs it: that makes it tracked), then {add}"
     return (f"{lead} Pull request #{n} ({branch}) goes in as a task of its own that takes it, no Assistant needed: "
             f"{add}, then {start}, with the key add prints. Its worktree starts at #{n}'s head on GitHub "
             f"({head[:9] or 'its newest commit'}), and its ready hands in #{n} itself.{carried(s, t, wt, v)} "

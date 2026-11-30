@@ -1,0 +1,12 @@
+{
+  "issue": 630,
+  "name": "ready says nothing to land only when it has proven it",
+  "files": [
+    "mods/tasks/bin/herdr_task/after_merge.py",
+    "mods/tasks/bin/herdr_task/pr_elsewhere.py"
+  ],
+  "tests": [
+    "test/test_herdr_task.py::WorkOnARenamedBranch",
+    "test/test_herdr_task.py::WorkAfterTheMerge"
+  ]
+}
