@@ -18804,29 +18804,44 @@ class ReviewerThatNeverAnswers(unittest.TestCase):
         wait short): the worker hears once to collect it, by the news path, never keys in either agent. A worker at
         work hears nothing (its own wait sees the end); a reviewer the worker started itself is not Herdr's to call."""
         from unittest import mock
+        from shepherdr_task.ask_closed import MARKED
         worker = {"address": "t1", "state": "live", "status": {"state": "working"}}
+        task = {"id": 1, "state": "running"}
+        answered = {"t5": False, "t7": True}
         get = self.rv.hc_json
 
         def hc_json(*args):
             return worker if args[:2] == ("get", "t1") else get(*args)
-        with mock.patch.object(self.rv, "hc_json", hc_json):
-            self.reviewer("t5", name="shop-1-review-2", turn=1, status={"state": "idle"},
-                          labels={"shepherdr.role": "reviewer", "shepherdr.agent": "claude", "shepherdr.task": "dev-shop#1",
-                                  "shepherdr.review": "rv-0123456789ab"})
+        lb = {"shepherdr.role": "reviewer", "shepherdr.agent": "claude", "shepherdr.task": "dev-shop#1"}
+        with mock.patch.object(self.rv, "hc_json", hc_json), \
+                mock.patch.object(self.rv, "task_row", lambda key: task if key == "dev-shop#1" else None), \
+                mock.patch.object(self.rv, "answered", lambda k: answered[k["address"]]):
+            self.reviewer("t5", name="shop-1-review", turn=1, status={"state": "idle"},
+                          labels=dict(lb, **{"shepherdr.review": "rv-0123456789ab"}))
             self.reviewer("t6", turn=1, status={"state": "idle"})   # started by its worker: no shepherdr.review label
             self.assertEqual(self.tick(30), [])
             self.assertEqual(self.sent, [], "a worker at work is never nudged")
             worker["status"] = {"state": "idle"}
+            self.assertEqual(self.tick(30), [], "its log has no answer yet: nothing to collect")
+            answered["t5"] = True
+            task["stopped_by"] = "you"
+            self.assertEqual(self.tick(30), [], "the person's Stop: its worker stays as they left it")
+            task.pop("stopped_by")
+            self.reviewer("t7", name="shop-1-review-2", turn=1, status={"state": "idle"},
+                          labels=dict(lb, **{"shepherdr.review": "rv-ba9876543210"}))
             got = self.tick(30)
-            self.assertEqual(got, [{"reviewer": "shop-1-review-2", "why": "finished", "task": "dev-shop#1", "ended": False}])
+            self.assertEqual(len(got), 1, "one notice a worker, however many reviewers finished")
+            self.assertEqual((got[0]["why"], got[0]["task"], got[0]["ended"]), ("finished", "dev-shop#1", False))
             (to, msg), = self.sent
             self.assertEqual(to, "t1")
-            self.assertIn("your reviewer shop-1-review-2 has finished its answer", msg)
+            self.assertRegex(msg, r"your reviewer shop-1-review(-2)? has finished its answer")
             self.assertIn("reviewed SHOP-1`", msg)
-            self.assertEqual(self.tick(30), [])
-            self.assertEqual(len(self.sent), 1, "once per reviewer")
+            self.assertTrue(MARKED.match(msg), "Herdr's own notice, marked: never read as someone writing to an open ask")
+            self.assertEqual(self.tick(30), [], "told a moment ago: its reviewed collects both at once")
+            self.assertEqual(len(self.tick(600)), 1, "still idle ten minutes on: the other one, once")
+            self.assertEqual(len(self.sent), 2)
+            self.assertEqual(self.tick(600), [], "each reviewer once")
         self.assertEqual(self.killed, [], "nothing ended: only its worker is told")
-        self.assertEqual(self.killed, [])
 
     def test_an_error_is_no_round_and_stays_to_be_read(self):
         """#1450: a reply cut off by the provider's filter ends the turn in an error, before any findings."""

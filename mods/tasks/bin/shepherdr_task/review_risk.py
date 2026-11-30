@@ -20,6 +20,8 @@ WHY = "Waits for you to merge it: its reviewer marked it a risky change"
 NO_LINE = "Waits for you to merge it: its reviewer gave no risk line, which is required, so it counts as risky"
 MOVED = ("Waits for you to merge it: its pull request is at another commit than the one its reviewer's risk line was "
          "read for at ready")
+WAIVED = ("Waits for you to merge it: one of its reviewers was skipped on your word, so not every reviewer judged its "
+          "risk")
 TOLD = " It won't merge on its own: the person reads it and merges it from its card."
 HELD = "Waits for your Accept: its reviewer's risk line holds a merge on its own"
 
@@ -54,7 +56,9 @@ def for_head(s, t, wt, head):
 
 def hold_words(rec):
     """Why this record holds an automatic merge, or None. A record from before the risk line (its prompt never asked:
-    no "risk" key) holds nothing."""
+    no "risk" key) holds nothing. dmalis/shepherdr#730: a round with a reviewer skipped on the person's word holds."""
+    if rec and rec.get("waived"):
+        return WAIVED + "."
     if not rec or "risk" not in rec:
         return None
     r = rec["risk"]

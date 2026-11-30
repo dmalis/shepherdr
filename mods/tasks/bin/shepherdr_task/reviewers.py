@@ -118,15 +118,49 @@ def task_of(name):
 
 
 # dmalis/shepherdr#725: a reviewer Herdr started that gave its answer while its worker sits idle: the worker hears once
+WOKE = "~woke"   # in the state file beside the reviewers: never an hc address
+WAKE_GAP_MS = 10 * 60 * 1000
 FINISHED = ("Herdr: your reviewer {name} has finished its answer. Run `{again}` (with your --folder): Herdr records its "
             "own findings. It is no review round until you do.")
 
 
-def wake(k, seen, get=None):
-    """dmalis/shepherdr#725: a reviewer Herdr started (its shepherdr.review label) at rest after its first turn, whose
-    worker is idle (it stopped waiting: a message cut its wait short), tells that worker once to collect it, the way
-    task news goes (news.send_or_hold). Returns the worker's address when told. Only words: nothing typed into the
-    reviewer, nothing answered for it."""
+def task_row(key):
+    """The saved task a shepherdr.task label names ("<list>#<id>"), read only, or None."""
+    from .store import read_list, store_files
+    slug, _, n = str(key or "").rpartition("#")
+    for p in store_files():
+        if os.path.basename(p)[:-5] != slug:
+            continue
+        d = read_list(p) or {}
+        return next((t for t in d.get("tasks") or [] if str(t.get("id")) == n), None)
+    return None
+
+
+def answered(k):
+    """Its own session log (the CLI's local file, found from its process as review_records reads it) holds the finished
+    answer of its first turn: something to collect."""
+    from .review_log import first_answer
+    from .sessions import session_of
+    pid = (k.get("foreground") or {}).get("pid")
+    try:
+        log = session_of(pid)[1] if pid else None
+        return bool(log) and first_answer(log, (k.get("labels") or {}).get("shepherdr.review"))[0] is not None
+    except Exception:  # noqa: BLE001: a process gone mid-read, a log not there yet: nothing to collect yet
+        return False
+
+
+@notice  # dmalis/shepherdr#639: Herdr's own words, never someone writing to an open ask
+def finished_words(name):
+    from .launch import own_path
+    return FINISHED.format(name=name, again=f"{own_path()} reviewed {task_of(name)}")
+
+
+def wake(k, seen, get=None, woken=None, has_answer=None):
+    """dmalis/shepherdr#725: a reviewer Herdr started (its shepherdr.review label) whose first turn's answer is in its
+    log, while its worker is idle (it stopped waiting: a message cut its wait short) and its task isn't stopped, tells
+    that worker once to collect it, as task news goes (news.send_or_hold), marked as Herdr's own notice. One notice a
+    worker each WAKE_GAP_MS (woken: {worker: when}). Returns the worker's address when told. Only words: nothing
+    typed into the reviewer, nothing answered for it."""
     get = get or hc_json
     labels = k.get("labels") or {}
     if seen.get("woke") or not labels.get("shepherdr.review") or labels.get("shepherdr.review.design"):
@@ -136,15 +170,21 @@ def wake(k, seen, get=None):
     if not ((k.get("turn") or 0) >= 1 and status_word(k) in ("idle", "done")):
         return None
     parent = owner_of(k, get)
-    pk = get("get", parent) if parent else None
+    if not parent or (woken is not None and parent in woken):   # told a moment ago: reviewed collects all at once
+        return None
+    pk = get("get", parent)
     if not pk or pk.get("state") != "live" or status_word(pk) not in ("idle", "done"):
         return None   # at work (its own wait-for sees the end): never a nudge it doesn't need
-    from .launch import own_path
+    t = task_row(labels.get("shepherdr.task"))
+    if not t or t.get("state") != "running" or t.get("stopped_by"):
+        return None   # the person's Stop (or a task no longer at work): its worker stays as they left it
+    if not (has_answer or answered)(k):
+        return None   # nothing to collect yet: reviewed would only say to wait
     from .news import send_or_hold
-    name = k.get("name") or k["address"]
-    text = FINISHED.format(name=name, again=f"{own_path()} reviewed {task_of(name)}")
-    if send_or_hold(parent, text) in ("sent", "held"):
+    if send_or_hold(parent, finished_words(k.get("name") or k["address"])) in ("sent", "held"):
         seen["woke"] = now()
+        if woken is not None:
+            woken[parent] = now()
         return parent
     return None
 
@@ -211,6 +251,8 @@ def reviewer_pass(report, read=screen_text):
     if not live and not state:
         return
     keep, at = {}, now()
+    # dmalis/shepherdr#725: each worker told its reviewer finished, and when: one notice a worker at most each WAKE_GAP_MS
+    woken = {p: w for p, w in (state.get(WOKE) or {}).items() if at - w < WAKE_GAP_MS}
     for row in live:
         k = hc_json("get", row["address"]) or row
         seen = keep[row["address"]] = dict(state.get(row["address"]) or {})
@@ -227,7 +269,7 @@ def reviewer_pass(report, read=screen_text):
                 from .news import send_or_hold
                 send_or_hold(parent, reviewer_start.moved_on(name))
         if not v:
-            if wake(k, seen):   # dmalis/shepherdr#725: its answer is in while its worker sits idle
+            if wake(k, seen, woken=woken):   # dmalis/shepherdr#725: its answer is in while its worker sits idle
                 report.setdefault("reviewers", []).append({"reviewer": k.get("name") or row["address"], "why": "finished",
                                                            "task": (k.get("labels") or {}).get("shepherdr.task"), "ended": False})
             continue
@@ -264,5 +306,7 @@ def reviewer_pass(report, read=screen_text):
     for address, old in state.items():
         if address not in keep and old.get("asked"):
             reviewer_start.withdraw(old)   # #212: it ended on its start screen (the person said No, or it was killed)
+    if woken:
+        keep[WOKE] = woken
     if keep != state:
         _save(keep)

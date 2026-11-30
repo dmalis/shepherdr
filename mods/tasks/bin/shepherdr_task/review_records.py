@@ -336,13 +336,14 @@ def prompt_for(s, t, wt, sha, launch, round_no, rounds, context=None, note=None,
 
 
 def start(s, t, wt, sha, round_no, rounds, context=None, note=None, final=False, design=None, answer=None, reviewer=None,
-          slot=None):
+          slot=None, launch_id=None):
     """Starts the reviewer on sha (the task's HEAD) as the worker's own child and keeps its launch row. Returns it.
     final: the final check (#5), one more round once all are used. design: (its copy's path, its text, its hash), a
     design to review before it is built (review_design.py): a design round, which uses none of the review rounds.
     answer (#578, --answer): what its worker changed for each finding of the newest round, kept on that round.
     reviewer, slot (#730, review_slots.py): one of several reviewers, {agent, command} and its number (2 on: named
-    <task>-review-2 and so on, as upstream's worker.md names them)."""
+    <task>-review-2 and so on, as upstream's worker.md names them), launch_id: its launch id, saved with its round
+    before this starts it (review_slots.adopt finds it by that label after a crash mid-start)."""
     from .review_since import ANSWER_MAX
     answer = str(answer).strip() if answer else None
     if answer and len(answer) > ANSWER_MAX:
@@ -360,7 +361,7 @@ def start(s, t, wt, sha, round_no, rounds, context=None, note=None, final=False,
         # every diff its reviewer reads has two commits, never the working files
         raise Fail(f"Herdr can't find {base} (this task's base branch) here, so it can't say what your change is: run "
                    f"`git -C {shlex.quote(wt)} fetch origin {base}`, then reviewed again. No reviewer started.")
-    launch = "rv-" + secrets.token_hex(6)
+    launch = launch_id or "rv-" + secrets.token_hex(6)
     key = s.key(t)
     # as the brief names it (wait-for's HELPER), its label the task's key; a design round beside a code round
     name = f"{s.ref(t).lower()}-review" + ("-design" if design else f"-{slot}" if slot and slot > 1 else "")
@@ -656,6 +657,11 @@ def cmd_reviewed(args):
         row = running(t)
         from . import review_slots
         rnd = review_slots.current(t)   # #730: an open round of several reviewers, each on its own
+        if getattr(args, "without", None) is not None and not rnd and review_slots.several(t) and not row:
+            # #730: with several reviewers, the person's word names a reviewer of an open round
+            raise Fail(f"With several reviewers, --without goes with an open round: run {again} (it starts each reviewer "
+                       "that may run and says which wait for the person), then --without with their words naming the one "
+                       "to go on without.")
         if getattr(args, "without", None) is not None and not rnd:
             # dmalis/shepherdr#548: the person's word to hand it in without review, after a refused reviewer
             from .review_without import hand_in
@@ -722,6 +728,9 @@ def cmd_reviewed(args):
                            "round's verdict (must fix when any reviewer's is)" if rnd else
                            f"reviewer's own log ({how}). Its verdict")
                         + f": {verdict_word(rec)}.{risk_words(rec)}"
+                        # #730: a reviewer skipped on the person's word: no pass of its own, so the person merges it
+                        + (" A reviewer was skipped on the person's word, so its merge waits for the person: say so in "
+                           "your ready details." if rec.get("waived") else "")
                         + (newer_words(where, branch, rec["head"], rounds - used - 1) if not rec.get("final") else "")
                         + then + f"\n\nIts own words, as recorded:\n{rec['text']}")
                 out.update(round=used + 1, recorded=True, verdict=rec.get("verdict"), head=rec["head"],
@@ -770,7 +779,8 @@ def cmd_reviewed(args):
             fc = final_check(s, t)[0]
             from .review_without import holds, refused
             go_ahead = " ".join(str(getattr(args, "go_ahead", None) or "").split())
-            if getattr(args, "go_ahead", None) is not None and not (go_ahead and refused(t)):
+            slots_held = review_slots.several(t) and review_slots.held(t)   # #730: reviewers the person holds
+            if getattr(args, "go_ahead", None) is not None and not (go_ahead and (refused(t) or slots_held)):
                 raise Fail(f"--go-ahead is only for after a reviewer that ended in an error (maybe its provider refusing "
                            f"it), with the person's own words to try again: run {again}.")
             # #578: only the person's --go-ahead starts it again, never a dispute's or an answer's words (--report, --answer)
@@ -839,7 +849,7 @@ def cmd_reviewed(args):
                 if review_slots.several(t):
                     # #730: every reviewer of the round at once, each on its own; one that can't start never passes
                     rnd = review_slots.begin(s, t, wt, head, used + 1, rounds, context, report, final,
-                                             answer=getattr(args, "answer", None))
+                                             answer=getattr(args, "answer", None), go_ahead=go_ahead or None)
                     text = review_slots.status_words(s, t, rnd, again, ht, lead=(
                         f"{s.name(t)}: started your reviewers on commit {head[:7]} ({which}, not recorded yet): "
                         f"{review_slots.outcomes(rnd['slots'])}."))

@@ -454,8 +454,9 @@ export class Model {
         reviewerNotice: task.brief_reviewer_fallback?.notice ?? null,
         // its last recorded review round (shepherdr-task reviews: report and pass passed, changes asked for changes), for the
         // glance feed's Ready items (SHEP-447)
-        // dmalis/shepherdr#4: a round recorded from its reviewer's own log whose verdict is must fix asked for changes
-        review: ((r) => (r?.result === "changes" || r?.verdict === "must_fix" ? "changes" : r?.result === "pass" || r?.result === "report" ? "passed" : null))((Array.isArray(task.reviews) ? task.reviews : []).filter((x: any) => ["report", "pass", "changes"].includes(x?.result)).pop()),
+        // dmalis/shepherdr#4: a round recorded from its reviewer's own log whose verdict is must fix asked for changes;
+        // dmalis/shepherdr#730: one with a reviewer skipped on the person's word didn't pass
+        review: ((r) => (r?.result === "changes" || r?.verdict === "must_fix" ? "changes" : r?.waived ? null : r?.result === "pass" || r?.result === "report" ? "passed" : null))((Array.isArray(task.reviews) ? task.reviews : []).filter((x: any) => ["report", "pass", "changes"].includes(x?.result)).pop()),
         agents: (Array.isArray(task.agents) ? task.agents : []).map((a: any) => ({ address: a.address ?? null, at: a.at ?? 0, ended: a.ended ?? null })),
         logs: (Array.isArray(task.agents) ? task.agents : []).map((a: any) => a.log).filter((x: unknown) => typeof x === "string"),
       };

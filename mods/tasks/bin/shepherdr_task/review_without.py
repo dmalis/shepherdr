@@ -61,6 +61,10 @@ def note(t):
     w = holds(t)
     if not w:
         return None
+    if w.get("slots"):
+        # dmalis/shepherdr#730: several reviewers, none of which gave its findings: each one's own outcome
+        return (f"{MARK}: none of its reviewers gave its findings ({w['slots']}), and the person said to hand it in "
+                f"without review: “{w.get('words')}”.")
     cli = {"codex": "Codex", "claude": "Claude Code"}.get(w.get("agent"))
     who = f"its {cli} reviewer" if cli else "its reviewer"
     return (f"{MARK}: {who} ended in an error before its findings (which can be its provider refusing it), and the "
