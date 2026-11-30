@@ -661,6 +661,35 @@ class AtTheMerge(Base):
         self.assertEqual((self.merges, self.task["state"], self.task.get("accepted_at"), self.task.get("vision_for")),
                          ([], "ready", None, None))
 
+    def test_an_agent_s_accept_of_any_vision_change_is_refused_in_any_merge_mode(self):
+        """the Assistant's answer: Merge "ask me first", nothing held: an agent's Accept of a pull request that changes
+        the vision file is refused, nothing accepted; one that leaves it alone goes on, binding no pair unchecked; the
+        person's isn't refused"""
+        from herdr_task import launch
+        import herdr_task.settings as settings
+        a, b = self.parked_push()
+        for k in ("vision_held", "auto_merge", "waits_why"):
+            self.task.pop(k, None)
+        self.patch(settings, "merge_policy", lambda s, t: "ask")
+        self.pr_base = {**self.pr_base, "head": b}
+        self.patch(launch, "caller_labels", lambda: {"herdr.role": "worker", "herdr.task": "SD-1"})
+        with self.assertRaisesRegex(Fail, "Only the person's own Accept merges a change"):
+            commands.cmd_accept(self.args())
+        self.assertEqual((self.merges, self.task["state"], self.task.get("accepted_at")), ([], "ready", None))
+        self.assertNotIn("vision_agent", self.task)
+        # GitHub at a, which leaves it alone: the agent's Accept is no vision Accept, so a push between binds nothing
+        self.pr_base = {**self.pr_base, "head": a}
+        self.assertIsNone(vision_hold.refused(self.store, self.task, self.args()))
+        vision_hold.asked(self.store, self.task)
+        self.assertEqual(self.task["vision_for"], "checked")
+        self.pr_base = {**self.pr_base, "head": b}
+        self.assertEqual(vision_hold.merge_hold(self.store, self.task, b, accept=True), vision_hold.HELD)
+        self.assertEqual(self.task["vision_held"]["head"], b)
+        # the person's own Accept still merges as before (test_merge_ask_me_first_s_accept_still_merges)
+        self.patch(launch, "caller_labels", lambda: {})
+        self.task.pop("vision_held")
+        self.assertIsNone(vision_hold.refused(self.store, self.task, self.args()))
+
     def test_who_accepts_is_told_by_617_s_check(self):
         """by_person: overrides.kind of the calling terminal's labels; --by-agent is never the person"""
         from herdr_task import launch, overrides

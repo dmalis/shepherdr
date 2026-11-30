@@ -357,7 +357,7 @@ def merge_hold(s, t, head, accept=False, call=None):
         return why   # its base commit is fetched first (fetch_owed): tried again; the hold and the Accept kept as they were
     if not why and isinstance(want, dict):
         why = MOVED + "."   # an Accept for another pair: nothing merges on it
-    if not why and want == "now" and at["head"] == head:
+    if not why and want in ("now", "checked") and at["head"] == head:
         t["vision_for"] = at   # a retry: an earlier Accept is bound only once this pair's diff was checked
     if not why:
         t.pop("vision_held", None)
@@ -376,15 +376,31 @@ def by_person(args=None):
     return kind(caller_labels()) == "person"
 
 
+AGENT = "Only the person's own Accept merges a change to the project's vision file: nothing accepted from an agent's terminal."
+
+
 def refused(s, t, args):
-    """commands.cmd_accept, before anything is accepted: a vision hold is the person's own to Accept, and only for the
-    pair its card shows now (--head and --base, as every Accept of theirs sends them). -> the words, or None."""
+    """commands.cmd_accept, before anything is accepted: an Accept of a pull request that changes the vision file, held
+    or not, in any Merge mode, is the person's own, and a vision hold's only for the pair its card shows now (--head
+    and --base, as every Accept of theirs sends them). -> the words, or None. An agent's Accept let through (nothing
+    changes the file now) is marked (vision_agent), so its merge binds no pair unchecked (asked, merge_hold)."""
+    person = by_person(args)
+    t.pop("vision_agent", None)
     held = t.get("vision_held")
     if not held or not watching(s, t, held.get("head")):
+        if person or not t.get("pr") or not watching(s, t, t.get("head") or "-"):
+            return None
+        now = pr_base(t)
+        head = (now or {}).get("head") or t.get("head")
+        if not head or not watching(s, t, head):
+            return None
+        why = judge(s, t, head, now) if now else f"Couldn't reach pull request #{(t.get('pr') or {}).get('number')} on GitHub."
+        if why:
+            return f"{why} {AGENT}"
+        t["vision_agent"] = True
         return None
-    if not by_person(args):
-        return (f"{held.get('why') or WHY + '.'} Only the person's own Accept merges it, on its card: nothing "
-                "accepted from an agent's terminal.")
+    if not person:
+        return f"{held.get('why') or WHY + '.'} {AGENT}"
     if card_pair(getattr(args, "head", None), getattr(args, "base", None)) != pair(held.get("head"), held.get("base")):
         h, b = str(held.get("head") or "")[:7], str(held.get("base") or "")[:7]
         return (f"It waits for the Accept of the pair its card shows now, commit {h} against base {b} "
@@ -408,6 +424,7 @@ def asked(s, t):
     Merge "ask me first" accepts the pair GitHub shows at its merge, once that pair's diff is checked (merge_hold); a
     merge on its own accepts nothing here, so a vision change GitHub shows later holds and its card shows it."""
     card = t.pop("vision_card", None)
+    agent = t.pop("vision_agent", False)
     held = t.get("vision_held")
     if held:
         if card and card == pair(held.get("head"), held.get("base")):
@@ -423,7 +440,7 @@ def asked(s, t):
     if own:
         t.pop("vision_for", None)
     else:
-        t["vision_for"] = "now"
+        t["vision_for"] = "checked" if agent else "now"   # an agent's: bound only once its pair's diff is checked
 
 
 def settle(s, t, v):
