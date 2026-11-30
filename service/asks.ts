@@ -242,6 +242,12 @@ export class Asks {
       for (const fn of this.listeners) fn();
       return;
     }
+    // dmalis/shepherdr#670: its hook stopped waiting (its request is gone) before this refresh saw it: the answer
+    // would reach nothing and its "answered" overwrite how it really ended, as ANSWER's exit 3 refuses it there
+    if (!existsSync(join(dir(), "req", `${id}.json`))) {
+      this.open.delete(id); this.ended(ask); for (const fn of this.listeners) fn();
+      throw new Error("That question isn't waiting here any more: answer it in its terminal.");
+    }
     if (how) writeFileSync(writable(join(dir(), "end", id)), `${how}\n`);
     const file = writable(join(dir(), "ans", `${id}.json`));
     writeFileSync(`${file}.tmp`, out);

@@ -141,6 +141,45 @@ def _allowing(cur, rules):
     return merged
 
 
+# dmalis/shepherdr#670: an Assistant's question hook with its day, in its own --settings: the same words as
+# core/ask-wait.js ASK_WAIT_COMMAND (test_herdr_task pins them), which an install's own copy steps aside for
+ASK_WAIT_COMMAND = 'HERDR_ASK_CHAINED=1 sh "$HOME/.local/share/shepherdr/hooks/ask-hook.sh"'
+
+
+def _allow_hook(h):
+    return isinstance(h, dict) and " _allow --command " in str(h.get("command", ""))
+
+
+def _waited(entries):
+    """PermissionRequest entries with a worker's own hook (_allow) given its day (an older launch's 30 minutes
+    raised, a longer one kept) and the Assistant's launch hook (ASK_WAIT_COMMAND) taken out: a worker has its own."""
+    out = []
+    for e in entries if isinstance(entries, list) else []:
+        if isinstance(e, dict) and isinstance(e.get("hooks"), list):
+            if any(isinstance(h, dict) and "HERDR_ASK_CHAINED=1 " in str(h.get("command", "")) for h in e["hooks"]):
+                continue
+            e = {**e, "hooks": [{**h, "timeout": max(CLAUDE_ASK_TIMEOUT, h["timeout"]) if isinstance(h.get("timeout"), (int, float))
+                                  else CLAUDE_ASK_TIMEOUT} if _allow_hook(h) else h for h in e["hooks"]]}
+        out.append(e)
+    return out
+
+
+def with_ask_wait(out, assistant):
+    """A Claude argv (from its claude word on), resumed by a carry-over as it was launched, whose question hook waits
+    a day: a worker's own (_allow) raised from an older launch's 30 minutes; an Assistant's launch hook added once."""
+    cur, i = _settings_in(list(out))
+    if i is None and "--settings" in out[:-1]:
+        return out  # a --settings it can't read stays as it is
+    hooks = dict(cur.get("hooks") or {}) if isinstance(cur.get("hooks"), dict) else {}
+    asks = _waited(hooks.get("PermissionRequest"))
+    if assistant:
+        asks.append({"hooks": [{"type": "command", "command": ASK_WAIT_COMMAND, "timeout": CLAUDE_ASK_TIMEOUT}]})
+    elif not asks:
+        return out
+    hooks["PermissionRequest"] = asks
+    return _with_settings(list(out), i, {**cur, "hooks": hooks})
+
+
 def _with_settings(out, i, merged):
     if i is not None:
         out[i + 1] = json.dumps(merged)
@@ -198,18 +237,8 @@ def own_argv(argv, folder=None, tmp=None):
         cur, i = _settings_in(out)
         merged = _allowing(cur, rules)
         hooks = dict(cur.get("hooks") or {}) if isinstance(cur.get("hooks"), dict) else {}
-        asks, ours = [], False
-        for e in hooks.get("PermissionRequest") or []:
-            if isinstance(e, dict) and isinstance(e.get("hooks"), list):
-                hs = []
-                for h in e["hooks"]:
-                    if isinstance(h, dict) and " _allow --command " in str(h.get("command", "")):
-                        # dmalis/shepherdr#670: a worker resumed with its old launch's 30 minutes waits a day too
-                        ours, h = True, {**h, "timeout": max(CLAUDE_ASK_TIMEOUT, h.get("timeout") or 0)
-                                         if isinstance(h.get("timeout"), (int, float)) else CLAUDE_ASK_TIMEOUT}
-                    hs.append(h)
-                e = {**e, "hooks": hs}
-            asks.append(e)
+        asks = _waited(hooks.get("PermissionRequest"))
+        ours = any(_allow_hook(h) for e in asks if isinstance(e, dict) for h in e.get("hooks") or [])
         if not ours:
             asks.append(hook)
         hooks["PermissionRequest"] = asks
@@ -399,10 +428,10 @@ def ask_card(raw):
     try:
         # Codex's request has its turn_id (ask-hook.sh tells them apart the same way)
         wait = ASK_TIMEOUT if b'"turn_id"' in raw else CLAUDE_ASK_TIMEOUT
-        # dmalis/shepherdr#670: the hook ends its own wait 30 s before this one, so it closes its request and
+        # dmalis/shepherdr#670: the hook ends its own wait 10 s before this one, so it closes its request and
         # records how it ended (a kill at the deadline left a live request and no end)
         r = subprocess.run(["sh", hook], input=raw, capture_output=True, timeout=wait - 10,
-                           env={**os.environ, "HERDR_ASK_CHAINED": "1", "HERDR_ASK_LIMIT": str(wait - 40)})
+                           env={**os.environ, "HERDR_ASK_CHAINED": "1", "HERDR_ASK_LIMIT": str(wait - 20)})
     except (OSError, subprocess.SubprocessError):
         return ""
     out = r.stdout.decode("utf-8", "replace").strip()

@@ -202,3 +202,19 @@ test("a one-question card through the answer action: a pick, several picks, or t
   const got = (id: string) => JSON.parse(readFileSync(join(dir, "ans", `${id}.json`), "utf8")).hookSpecificOutput.decision.updatedInput.answers["Which sizes?"];
   expect([got("t61.100.1"), got("t62.100.1"), got("t63.100.1")]).toEqual(["M", "S, M", "XL"]);
 });
+
+test("dmalis/shepherdr#670: a pick that comes after its hook stopped waiting is refused, and how it ended stays", async () => {
+  const id = "t70.100.1";
+  put(id, { tool_name: "AskUserQuestion", tool_input: { questions: [{ question: "Which way?", header: "Way", options: [
+    { label: "North" }, { label: "East" }, { label: "South" }, { label: "West" }] }] } });
+  const asks = new Asks();
+  asks.start();
+  expect(asks.of("t70").length).toBe(1);
+  // the hook's wait ran out: it wrote how it ended and took its request back, before the next refresh
+  writeFileSync(join(dir, "end", id), "No answer in the app in 24 hours, so it waits in its terminal\n");
+  rmSync(join(dir, "req", `${id}.json`));
+  await expect(asks.answer(id, { choice: 2 })).rejects.toThrow("answer it in its terminal");
+  expect(existsSync(join(dir, "ans", `${id}.json`))).toBe(false);
+  expect(readFileSync(join(dir, "end", id), "utf8")).toBe("No answer in the app in 24 hours, so it waits in its terminal\n");
+  expect(asks.of("t70").length).toBe(0);
+});

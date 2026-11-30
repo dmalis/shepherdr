@@ -8805,9 +8805,42 @@ class CodexAsksOnTheCard(unittest.TestCase):
         # started with them already: its own --settings carried, the rules once each
         again, _ = carry_over.resume_command({**k, "argv": argv}, {"session": "S2", "kind": "claude"})
         self.assertEqual(self._allowed(again).count(f"Edit(/{tmp}/**)"), 1)
-        for lb in ({"herdr.task": "dev#6", "herdr.role": "reviewer"}, {"herdr.task": "dev#6", "herdr.role": "helper"}, {}):
+        for lb in ({"herdr.task": "dev#6", "herdr.role": "reviewer"}, {"herdr.task": "dev#6", "herdr.role": "helper"}):
             argv, _ = carry_over.resume_command({**k, "labels": lb}, {"session": "S1", "kind": "claude"})
             self.assertNotIn("--settings", argv, lb)
+        # an Assistant: no temp folder rules, only its question hook's day (dmalis/shepherdr#670)
+        argv, _ = carry_over.resume_command({**k, "labels": {}}, {"session": "S1", "kind": "claude"})
+        self.assertEqual(self._allowed(argv), [])
+
+    def test_a_carried_over_claude_agent_waits_a_day_on_its_question(self):
+        # dmalis/shepherdr#670: carry-over resumes from the saved argv: a worker launched with its hook's 30 minutes
+        # and an Assistant launched with none of its own both wait a day from then on; a reviewer keeps its own
+        sys.path.insert(0, BIN)
+        from herdr_task import carry_over, launch
+        allow = {"type": "command", "command": "/x/python3 /x/herdr-task _allow --command /x/herdr-task", "timeout": 1800}
+        old = json.dumps({"fastMode": False, "hooks": {"PermissionRequest": [{"hooks": [allow]}], "Stop": [{"hooks": []}]}})
+        worker = {"argv": ["claude", "--settings", old, "the brief"], "labels": {"herdr.task": "dev#6"}}
+        argv, _ = carry_over.resume_command(worker, {"session": "S1", "kind": "claude"})
+        st = json.loads(argv[argv.index("--settings") + 1])
+        self.assertEqual([h["timeout"] for e in st["hooks"]["PermissionRequest"] for h in e["hooks"]], [86400])
+        self.assertIn("_allow", st["hooks"]["PermissionRequest"][0]["hooks"][0]["command"])
+        self.assertEqual((st["fastMode"], list(st["hooks"])), (False, ["PermissionRequest", "Stop"]))
+        assistant = {"argv": ["sh", "-c", "x", "claude", "--model", "opus", "--settings", '{"fastMode":true}'], "labels": {}}
+        argv, _ = carry_over.resume_command(assistant, {"session": "S2", "kind": "claude"})
+        st = json.loads(argv[argv.index("--settings") + 1])
+        self.assertTrue(st["fastMode"])
+        self.assertEqual(st["hooks"]["PermissionRequest"], [{"hooks": [{"type": "command", "command": launch.ASK_WAIT_COMMAND, "timeout": 86400}]}])
+        # resumed again: still one
+        again, _ = carry_over.resume_command({**assistant, "argv": argv}, {"session": "S3", "kind": "claude"})
+        self.assertEqual(len(json.loads(again[again.index("--settings") + 1])["hooks"]["PermissionRequest"]), 1)
+        reviewer = {**worker, "labels": {"herdr.task": "dev#6", "herdr.role": "reviewer"}}
+        argv, _ = carry_over.resume_command(reviewer, {"session": "S4", "kind": "claude"})
+        self.assertEqual(json.loads(argv[argv.index("--settings") + 1]), json.loads(old))
+        # a task worker restarted from an Assistant-style argv (the service's argvFor) keeps only its own hook
+        mixed = json.dumps({"hooks": {"PermissionRequest": [{"hooks": [{"type": "command", "command": launch.ASK_WAIT_COMMAND, "timeout": 86400}]}]}})
+        own = launch.own_argv(["claude", "--settings", mixed, "go"])
+        [entry] = json.loads(own[own.index("--settings") + 1])["hooks"]["PermissionRequest"]
+        self.assertIn(" _allow --command ", entry["hooks"][0]["command"])
 
     def test_launch_gives_a_claude_worker_its_temp_folder_on_start_resume_and_restart(self):
         # dmalis/shepherdr#528: every start of a task's Claude worker goes through launch(): a first start, a resume

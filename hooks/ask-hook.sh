@@ -42,12 +42,13 @@ command -v hc >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && watch=1
 [ "$watch" = 1 ] || fresh || exit 0
 # A task worker runs its own hook too (herdr-task _allow: Codex's in its argv, Claude's in its
 # --settings, SHEP-139), which hands this what it doesn't allow itself ($HERDR_ASK_CHAINED): the
-# agent waits for both, so this copy steps aside. Codex's is inside a -c value (hooks.PermissionRequest=...),
+# agent waits for both, so this copy steps aside. So does it for an Assistant started with this hook in its own
+# --settings ("HERDR_ASK_CHAINED=1 sh …", core/ask-wait.js: its day-long wait, dmalis/shepherdr#670). Codex's is inside a -c value (hooks.PermissionRequest=...),
 # never a word of its own: matching only a bare "_allow" put two cards up for each ask (#866).
 if [ -z "${HERDR_ASK_CHAINED:-}" ] && [ "$watch" = 1 ] \
   && hc get "$t" --json 2>/dev/null | jq -e '(.argv // []) as $a | ($a | index("_allow")) != null
        or any($a[]; tostring | startswith("hooks.PermissionRequest=") and contains(" _allow --command "))
-       or (($a | index("--settings")) as $i | $i != null and (($a[$i + 1] // "") | tostring | contains(" _allow --command ")))' >/dev/null 2>&1; then
+       or (($a | index("--settings")) as $i | $i != null and (($a[$i + 1] // "") | tostring | (contains(" _allow --command ") or contains("HERDR_ASK_CHAINED=1 "))))' >/dev/null 2>&1; then
   exit 0
 fi
 # Codex's Approve for me (#1464): Codex runs this before its own automatic review, which answers the request (a
@@ -85,10 +86,11 @@ if grep -q '"turn_id"' "$req" 2>/dev/null; then
 fi
 case "${HERDR_ASK_LIMIT:-}" in ''|*[!0-9]*) ;; *) limit=$HERDR_ASK_LIMIT ;; esac
 # "24 hours", "30 minutes": a wait as the card's line says it
+# (to the nearest hour or minute: a worker's hook ends its wait seconds before its launch's own limit)
 span() {
-  if [ "$1" -ge 7200 ]; then echo "$(( $1 / 3600 )) hours"
-  elif [ "$1" -ge 3600 ]; then echo "an hour"
-  elif [ "$1" -ge 120 ]; then echo "$(( $1 / 60 )) minutes"
+  if [ "$1" -ge 5400 ]; then echo "$(( ($1 + 1800) / 3600 )) hours"
+  elif [ "$1" -ge 3300 ]; then echo "an hour"
+  elif [ "$1" -ge 90 ]; then echo "$(( ($1 + 30) / 60 )) minutes"
   else echo "$1 seconds"; fi
 }
 # The words when the wait ran out (the CLI's timeout stopped this hook, or its own limit): the CLI still asks, in its

@@ -23,6 +23,16 @@ test("another prompt on the screen keeps the plain line, though a question ran o
   expect(screenWhy(run, { ends: [{ ...ends[0], title: "Run: ls -la notes" }] })).toBe(ONLY_TERMINAL.ranOut("24 hours"));
 });
 
+test("another question that starts the same keeps the plain line", () => {
+  const first = "For the rollout of the new checkout flow, which region goes first?";
+  const second = { ...dialog, words: "For the rollout of the new checkout flow, who signs it off?", all: "For the rollout of the new checkout flow, who signs it off?\n❯ 1. Sam" };
+  const ends = [{ title: first, how: "No answer in the app in 24 hours, so it waits in its terminal", at: 2, done: dialog.opened - 1000 }];
+  expect(screenWhy(second, { ends })).toBe(ONLY_TERMINAL.dialog("Claude Code"));
+  // wrapped across lines on the screen, the same question still matches
+  const wrapped = { ...dialog, all: "For the rollout of the new checkout\n  flow, which region goes first?\n❯ 1. EU" };
+  expect(screenWhy(wrapped, { ends })).toBe(ONLY_TERMINAL.ranOut("24 hours"));
+});
+
 test("one that ran out long before, or none, is the CLI's own dialog", () => {
   const old = [{ title: "Which order for the notes?", how: "No answer in the app in 30 minutes, so it waits in its terminal", at: 1, done: dialog.opened - 3_600_000 }];
   expect(screenWhy(dialog, { ends: old })).toBe(ONLY_TERMINAL.dialog("Claude Code"));

@@ -5,6 +5,7 @@ import home_guard  # noqa: F401  (first: every test on a throwaway home, never t
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -147,6 +148,28 @@ class AskHook(unittest.TestCase):
         p.wait()
         p.stdout.close()
 
+    def test_an_assistant_with_its_own_hook_has_one_card(self):
+        # dmalis/shepherdr#670: an Assistant's launch carries this hook with its day (core/ask-wait.js argvFor): the
+        # settings file's copy (its 30 minutes) steps aside, and the launch's own copy asks on the card
+        argv = json.loads(subprocess.run(["bun", "-e", "import { argvFor } from './core/agents.js'; console.log(JSON.stringify("
+                                          "argvFor({ agent: 'claude', model: 'opus' }, { agent: null, argv: [] }).argv))"],
+                                         capture_output=True, text=True, check=True, cwd=ROOT).stdout)
+        self.term({"state": "live", "status": "working", "argv": argv})
+        self.assertEqual(self.out(self.start()), b"")
+        self.assertIsNone(self.waiting(0.2))
+        st = json.loads(argv[argv.index("--settings") + 1])
+        [entry] = st["hooks"]["PermissionRequest"]
+        self.assertEqual(entry["hooks"][0]["timeout"], 86400)
+        # its own command, as Claude Code runs it in a shell: the launch's copy, chained, waits on the card
+        cmd = entry["hooks"][0]["command"].replace('"$HOME/.local/share/shepherdr/hooks/ask-hook.sh"', HOOK)
+        e = {"PATH": f"{self.bin}:{os.environ['PATH']}", "HOME": self.tmp, "HERDR_APP_HOME": self.app,
+             "HC_TERMINAL_ID": "t9", "FAKE_HC_STATE": self.state}
+        p = subprocess.Popen(["sh", "-c", cmd], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=e, start_new_session=True)
+        self.addCleanup(lambda: (os.killpg(p.pid, signal.SIGKILL), p.wait(), p.stdout.close()))
+        p.stdin.write(json.dumps(REQ).encode())
+        p.stdin.close()
+        self.assertIsNotNone(self.waiting())
+
     def test_codex_on_approve_for_me_gets_no_card(self):
         # #1464: an Assistant on Codex's Approve for me: Codex runs this before its own review, which answers, so no
         # card waits on the person; the same Codex on Auto still asks on it
@@ -273,14 +296,14 @@ class AskHook(unittest.TestCase):
         from herdr_task import launch
         e = {"PATH": f"{self.bin}:{os.environ['PATH']}", "HOME": self.tmp, "HERDR_APP_HOME": self.app,
              "HC_TERMINAL_ID": "t9", "FAKE_HC_STATE": self.state}
-        with mock.patch.object(launch, "CLAUDE_ASK_TIMEOUT", 43), mock.patch.object(launch, "ask_hook", return_value=HOOK), \
+        with mock.patch.object(launch, "CLAUDE_ASK_TIMEOUT", 25), mock.patch.object(launch, "ask_hook", return_value=HOOK), \
                 mock.patch.dict(os.environ, e):
             began = time.time()
             self.assertEqual(launch.ask_card(json.dumps(REQ).encode()), "", "no decision: Claude asks in its terminal")
-        self.assertLess(time.time() - began, 20, "it ended its own wait, long before the launch's")
+        self.assertLess(time.time() - began, 14, "it ended its own wait, before the launch's")
         self.assertEqual(os.listdir(os.path.join(self.asks, "req")), [], "no request is left open")
         [ask] = os.listdir(os.path.join(self.asks, "end"))
-        self.assertEqual(self.ended(ask), "No answer in the app in 3 seconds, so it waits in its terminal")
+        self.assertEqual(self.ended(ask), "No answer in the app in 5 seconds, so it waits in its terminal")
 
 
 if __name__ == "__main__":

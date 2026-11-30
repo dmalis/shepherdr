@@ -2102,8 +2102,9 @@ class InstalledBuild(unittest.TestCase):
 
 class AskHookTimeout(unittest.TestCase):
     """dmalis/shepherdr#670: Claude Code ended the question hook at its 30-minute timeout, so a question asked while the
-    person was away could only be answered in its terminal. Claude's hook now waits a day, as ask-hook.sh does for it;
-    an install from before has only that one number of only our entry raised. Codex's stays 30 minutes."""
+    person was away could only be answered in its terminal. Its day-long wait comes in each agent's own launch
+    (core/ask-wait.js, herdr-task's own_argv), never by changing the person's Claude or Codex settings: an install writes
+    the hooks as before, and an update leaves an entry that is there as it is."""
 
     def setUp(self):
         self.root = tempfile.mkdtemp(prefix="shepherdr-test-")
@@ -2115,48 +2116,21 @@ class AskHookTimeout(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.root, ignore_errors=True)
 
-    def hooks(self, f):
-        with open(os.path.join(self.root, f)) as h:
-            return {h["command"]: h.get("timeout") for e in json.load(h)["hooks"]["PermissionRequest"] for h in e["hooks"]}
-
-    def set_hooks(self):
+    def test_an_update_leaves_the_agents_settings_as_they_are(self):
+        before = {"model": "x", "hooks": {"PermissionRequest": [{"hooks": [{"type": "command", "command": self.ours, "timeout": 900}]}],
+                                         "SessionStart": [{"hooks": [{"type": "command", "command": "mine", "timeout": 5}]}]}}
+        for f in (".claude/settings.json", ".codex/hooks.json"):
+            with open(os.path.join(self.root, f), "w") as h:
+                json.dump(before, h)
         self.sh.set_hooks(self.sh.Run(self.root, False), {}, True)
-
-    def test_a_new_install_waits_a_day_for_claude(self):
-        self.set_hooks()
-        self.assertEqual(self.hooks(".claude/settings.json"), {self.ours: 86400})
-        self.assertEqual(self.hooks(".codex/hooks.json"), {self.ours: 1800})
-
-    def test_an_update_raises_only_our_shorter_timeout(self):
-        before = {"model": "x", "hooks": {"PermissionRequest": [
-            {"hooks": [{"type": "command", "command": "mine --ask", "timeout": 1800}]},
-            {"hooks": [{"type": "command", "command": self.ours, "timeout": 1800}]}]}}
-        with open(os.path.join(self.root, ".claude/settings.json"), "w") as f:
-            json.dump(before, f)
-        self.set_hooks()
-        with open(os.path.join(self.root, ".claude/settings.json")) as f:
-            after = json.load(f)
-        self.assertEqual(after["model"], "x")
-        self.assertEqual(self.hooks(".claude/settings.json"), {"mine --ask": 1800, self.ours: 86400})
-        self.assertEqual(len(after["hooks"]["PermissionRequest"]), 2, "raised in place, never a second entry")
-        # a longer one the person set stays theirs
-        after["hooks"]["PermissionRequest"][1]["hooks"][0]["timeout"] = 172800
-        with open(os.path.join(self.root, ".claude/settings.json"), "w") as f:
-            json.dump(after, f)
-        self.set_hooks()
-        self.assertEqual(self.hooks(".claude/settings.json")[self.ours], 172800)
-
-    def test_an_update_never_changes_codexs_hook(self):
-        # Codex trusts a hook by its exact entry, timeout too: a changed one would ask the person to trust it again
-        before = {"hooks": {"PermissionRequest": [{"hooks": [{"type": "command", "command": self.ours, "timeout": 900}]}]}}
-        with open(os.path.join(self.root, ".codex/hooks.json"), "w") as f:
-            json.dump(before, f)
-        self.set_hooks()
-        with open(os.path.join(self.root, ".codex/hooks.json")) as f:
-            self.assertEqual(json.load(f)["hooks"]["PermissionRequest"], before["hooks"]["PermissionRequest"])
+        for f in (".claude/settings.json", ".codex/hooks.json"):
+            with open(os.path.join(self.root, f)) as h:
+                after = json.load(h)
+            self.assertEqual(after["hooks"]["PermissionRequest"], before["hooks"]["PermissionRequest"], f)
+            self.assertEqual(after["model"], "x")
 
     def test_the_hook_waits_as_long_as_its_timeouts(self):
-        # ask-hook.sh's own limit for Claude is the timeout the installer and a worker's launch give it
+        # ask-hook.sh's own limit for Claude is the timeout each launch gives it; Codex's stays 30 minutes
         with open(os.path.join(ROOT, "hooks", "ask-hook.sh")) as f:
             hook = f.read()
         self.assertRegex(hook, r"\nlimit=86400\n")
@@ -2165,3 +2139,8 @@ class AskHookTimeout(unittest.TestCase):
         from herdr_task import launch
         self.assertEqual(launch.CLAUDE_ASK_TIMEOUT, 86400)
         self.assertEqual(launch.ASK_TIMEOUT, 1800)
+        with open(os.path.join(ROOT, "core", "ask-wait.js")) as f:
+            core = f.read()
+        self.assertIn("export const CLAUDE_ASK_WAIT = 86400;", core)
+        # the Assistant's launch hook and herdr-task's carry-over give the same words
+        self.assertIn(f"export const ASK_WAIT_COMMAND = '{launch.ASK_WAIT_COMMAND}';", core)
