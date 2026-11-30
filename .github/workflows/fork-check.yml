@@ -67,3 +67,15 @@ jobs:
           why=$(printf '%s' "$out" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("why", ""))')
           echo "::error::$why"
           exit 1
+      - name: a pull request that changes VISION.md quotes the person's yes
+        # FORK.md: VISION.md changes only on the person's yes. CI can't see the yes itself, only the line that quotes it
+        if: github.event_name == 'pull_request'
+        env:
+          BODY: ${{ github.event.pull_request.body }}
+        run: |
+          printf '%s' "$BODY" > "$RUNNER_TEMP/body.md"
+          out=$(python3 fork/bin/sync vision-yes --base HEAD^1 --head HEAD --body-file "$RUNNER_TEMP/body.md" --root "$RUNNER_TEMP") && exit 0
+          echo "$out"
+          why=$(printf '%s' "$out" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("why", ""))')
+          echo "::error::$why"
+          exit 1

@@ -1,0 +1,6 @@
+/* The Project vision plugin (dmalis/shepherdr#581): its one quiet line in a task's chat, where the task started: an
+   event in the timeline, not a card (docs/design.md: quiet content is muted text, no fill). Nothing here moves. */
+.vis-task{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;min-width:0;margin:4px 0;color:var(--muted);font-size:var(--sec);line-height:var(--secl)}
+.vis-task>.i{flex:none;width:var(--ic-sm);height:var(--ic-sm)}
+.vis-task>span{min-width:0;flex:1 1 12rem;overflow-wrap:anywhere}
+.vis-task b{color:var(--sub);font-weight:500;font-family:var(--mono);font-size:var(--code)}

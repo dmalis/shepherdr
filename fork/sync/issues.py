@@ -42,7 +42,7 @@ LIVE_MARK = "<!-- shepherdr-live {} -->"
 UPSTREAM_MARK = "<!-- shepherdr-upstream {} -->"
 # our own files: a pull request that changes only these ships nothing (the fork check's workflow and the issue forms
 # among them)
-OWN_FILES = ("FORK.md", ".github/workflows/fork-check.yml")
+OWN_FILES = ("FORK.md", "VISION.md", ".github/workflows/fork-check.yml")
 OWN_DIRS = ("fork/", ".agents/", ".claude/skills/", ".github/ISSUE_TEMPLATE/")   # .claude/skills: FORK.md's (#375)
 SYNC_BRANCH = "sync/"
 LIST_LIMIT = "500"
@@ -148,8 +148,8 @@ def own(path):
 
 
 def ships(paths):
-    """Whether any of the paths is outside our own files (FORK.md, the fork check's workflow, fork/, .agents/,
-    .claude/skills/, the issue forms)."""
+    """Whether any of the paths is outside our own files (FORK.md, VISION.md, the fork check's workflow, fork/,
+    .agents/, .claude/skills/, the issue forms)."""
     return any(not own(p) for p in paths)
 
 

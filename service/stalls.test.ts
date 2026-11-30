@@ -343,7 +343,7 @@ test("a task waiting on two other projects' tasks, both overdue: one row each, e
 });
 
 test("Settings says the display limits where the Stalls switch is, as LIMITS has them", () => {
-  const hint = PLUGINS.find((p) => p.id === "stalls")!.hint!;
+  const hint = PLUGINS.find((p) => p.id === "stalls")!.about!;
   expect(LIMITS.stopped).toBe(0);
   expect(hint).toContain("A stop shows at once");
   expect(hint).toContain(`a waiting task, reviewer, held message or blocked schedule run after ${LIMITS.waiting / MIN} minutes`);

@@ -88,6 +88,7 @@ import { CHOICE_KEY, choiceOf, compactOf } from "../core/agents.js";
 const SC = SCORE as any;
 const { SCAN, scanned, commandList, MENU } = SL as any;
 import * as HCORE from "../core/host.js";
+import { visionLook } from "./vision.ts";  // dmalis/shepherdr#581
 const { serveChoice } = HCORE as any;
 import { iconValue, isPicture } from "../core/space-icon.js";
 import * as MN from "../core/mentions.js";
@@ -824,6 +825,26 @@ async function doAction(body: any): Promise<Response> {
   // Settings › Personal analytics, and the page's own events for it (service/analytics.ts)
   if (body?.type === "analytics") {
     try { return json(await analyticsAction(body, (key, value) => { setConfig("all", key, value); model.rebuild(); })); }
+    catch (err) { return json({ ok: false, error: (err as Error).message }); }
+  }
+  // Settings › Project vision (dmalis/shepherdr#581): one repo's vision file now, as herdr-task reads it there
+  if (body?.type === "vision") {
+    if (!pluginOn("vision")) return json({ ok: false, error: "Project vision is switched off in Settings › Plugins." });
+    const remote = (m: string | null | undefined) => (m && m !== me?.host ? m : null);
+    // another machine is read through herdr-core's own exec, read only (never `herdr-task --on`, which copies its bundle)
+    const there = (m: string, argv: string[], timeout: number) => exec(hub, argv, m, timeout);
+    // a task's: the copy it kept from its start
+    if (typeof body.task === "string") {
+      const t = compat.taskOf(body.task);
+      if (!t) return json({ ok: false, error: "No such task." }, 404);
+      try { return json({ ok: true, look: await visionLook(t.folder, remote(t.machine), { task: t.ref }, there) }); }
+      catch (err) { return json({ ok: false, error: (err as Error).message }); }
+    }
+    // a repo the Applies to picker lists (Settings' own list: spaces' repos and the folders tasks work in)
+    const key = typeof body.repo === "string" ? body.repo : "";
+    const repo = (shown?.config?.repos ?? []).find((r) => r.key === key);
+    if (!repo) return json({ ok: false, error: "That repo isn't here any more." });
+    try { return json({ ok: true, look: await visionLook(repo.folder, remote(repo.machine), { text: body.text === true }, there) }); }
     catch (err) { return json({ ok: false, error: (err as Error).message }); }
   }
   // 3.2's settings window: one value for everything ("all") or a space; null puts a space's row back (Reset)

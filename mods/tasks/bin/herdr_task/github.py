@@ -151,6 +151,11 @@ class Unsaid(Fail):
     say so: never Ready (nor Accept) until it does."""
 
 
+class VisionUnsaid(Unsaid):
+    """dmalis/shepherdr#581: its pull request's description couldn't be given this hand-in's vision answers: nothing of this
+    hand-in is kept (vision.unsaved, from cmd_ready), so the task's answers still match what the description says."""
+
+
 def unsaid_says(task):
     """What its pull request's description must say before it is Ready (dmalis/shepherdr#548: handed in without review;
     #558: a must-fix moved to a follow-up), or None when it needn't say anything of the kind."""
@@ -473,7 +478,35 @@ def described(s, task, body, want):
     return new if new.strip() != body.strip() else None
 
 
+def body_now(n, repo, run=None):
+    """(ok, an open pull request's description exactly as written, err): read as JSON, since gh's -q output (and gh()'s
+    strip) loses a leading indented block's spaces; a reply that isn't that JSON is taken as it came."""
+    ok, out, err = (run or gh)("pr", "view", n, "--repo", repo, "--json", "body")
+    if ok:
+        try:
+            got = json.loads(out)
+            if isinstance(got, dict) and isinstance(got.get("body"), str):
+                return True, got["body"], err
+        except ValueError:
+            pass
+    return ok, out, err
+
+
 def pr_describe(s, task, summary=None):
+    """Its description as below, then its vision part brought up to this hand-in's, whoever wrote the rest
+    (dmalis/shepherdr#581: vision.pr_sync, after every way the description is or isn't updated). GitHub refusing that
+    edit is said, never Ready with an earlier hand-in's answers there."""
+    if _describe(s, task, summary):
+        return   # its description read and written in full, vision part and all: read no more (a failed second read
+        # would undo a hand-in GitHub already shows)
+    from . import vision
+    err = vision.pr_sync(s, task, body_now, gh)
+    if err is not None:
+        raise VisionUnsaid(f"GitHub didn't take this hand-in's vision answers in pull request #{task['pr']['number']}'s "
+                           f"description ({err}).")
+
+
+def _describe(s, task, summary=None):
     """#1004: an open pull request whose description Herdr wrote (pr_body()) gets the one this ready says (its summary,
     details and proof), only its own part (#1208); one written by a person or an agent, or another branch's it continues
     (#828), is left as it is. #1087: a title or description its agent gave (ready --pr-title/--pr-body) replaces the
@@ -504,10 +537,10 @@ def pr_describe(s, task, summary=None):
         elif held:
             task["pr_body_new"] = True
             unsaid("GitHub refused the edit", err)
-        return
+        return ok   # dmalis/shepherdr#581: pr_body() wrote its vision part too
     if (pr.get("branch") or task.get("pr_body")) and not held:
         return
-    ok, body, err = gh("pr", "view", n, "--repo", repo, "--json", "body", "-q", ".body")
+    ok, body, err = body_now(n, repo)   # dmalis/shepherdr#581: as written (gh's -q output loses its leading spaces)
     if not ok:
         if held:
             unsaid("GitHub didn't give its description", err)
@@ -521,8 +554,14 @@ def pr_describe(s, task, summary=None):
         # dmalis/shepherdr#548: handed in without review: whoever wrote its description, this hand-in's line is added
         # to what it says, once, its text kept (an older "No review ran" of another commit is no reason to skip it);
         # #558: a must-fix moved to a follow-up, the same way
-        new = review_decide.with_note(with_note(new if new is not None else body or "", task, bullet=False), task,
-                                      bullet=False)
+        # dmalis/shepherdr#581: added after it, every character of the author's text kept (never trimmed)
+        base = new if new is not None else body or ""
+        new = appended(base, [x for x in lines if x not in base])
+    from . import vision   # dmalis/shepherdr#581: this hand-in's vision part in the same one edit
+    have = new if new is not None else body or ""
+    seen = vision.with_note(s, task, have, bullet=False)
+    if seen != have:
+        new = vision.linked(task, seen)   # and its Part of #n lines it lacks, in that one edit (ensure reads them back)
     if new is not None:
         ok, _, err = gh("pr", "edit", n, "--repo", repo, "--body", new)
         if ok:
@@ -531,6 +570,18 @@ def pr_describe(s, task, summary=None):
             # #548 (its review): judged by what GitHub's description says now, never by the one it refused (a description
             # Herdr wrote gets the line inside its new text, so the line was never "missing" from that)
             unsaid("GitHub refused the edit", err)
+        elif seen != have:
+            raise VisionUnsaid(f"GitHub didn't take this hand-in's vision answers in pull request #{n}'s description "
+                               f"({err or 'it refused the edit'}).")
+    return True if new is None else ok   # dmalis/shepherdr#581: read, and its vision part written in this one edit
+
+
+def appended(text, parts):
+    """dmalis/shepherdr#581: text with each part added as a paragraph after it, every character of text kept."""
+    for p in parts:
+        text = p if not text.strip() else (
+            text + ("" if text.endswith("\n\n") else "\n" if text.endswith("\n") else "\n\n") + p)
+    return text
 
 
 def pr_title(s, task):
@@ -567,14 +618,21 @@ def pr_body(s, task, summary=None, repo=None):
     from . import review_decide   # dmalis/shepherdr#558: a must-fix moved to a follow-up, named
     issues = issue_link.issues_of(task, repo or (task.get("pr") or {}).get("repo"))  # dmalis/shepherdr#298
     if task.get("pr_body"):
-        return issue_link.with_part_of(review_decide.with_note(with_note(task["pr_body"], task, bullet=False), task,
-                                                               bullet=False), issues)
+        from . import vision   # dmalis/shepherdr#581: its vision answers and who checked them, in its own description too
+        return issue_link.with_part_of(vision.with_note(s, task, review_decide.with_note(
+            with_note(task["pr_body"], task, bullet=False), task, bullet=False), bullet=False), issues)
     lines = [MARK_START, *issue_link.lines_for("", issues), *([""] if issues else [])]
     if summary and summary.strip():
         lines += ["## Summary", "", summary.strip()]
     details = review_decide.with_note(with_note(task.get("details"), task), task)
+    from . import vision   # dmalis/shepherdr#581: its vision lines as their own marked part, not the card's bullets
+    if task.get("vision_note") and details:
+        details = details.replace(task["vision_note"], "").rstrip()
+    part = vision.with_note(s, task, "", bullet=False)
     if (details or "").strip():
         lines += ["", "## Details", "", details.strip()]
+    if part:
+        lines += ["", part]
     proof = (task.get("proof") or {}).get("title")
     if proof:
         proof = re.sub(rf"^{re.escape(s.ref(task))}\b[:\s-]*", "", proof, flags=re.I) or proof

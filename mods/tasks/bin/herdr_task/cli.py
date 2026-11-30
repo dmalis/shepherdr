@@ -420,6 +420,9 @@ def main():
                                                     "pull request says Part of #n; replaces its brief's Issues line (\"\" names none)")
     c.add_argument("--draft", action="store_true", help="open its pull request as a draft (#1155); Accept marks it ready "
                                                         "for review before merging")
+    c.add_argument("--vision", help="your answers to the project vision's \"Before ready\" questions, one line each (else one "
+                                    "line on how the change fits it); required while your brief has a project vision "
+                                    "(dmalis/shepherdr#581)")
     c.add_argument("--nothing", action="store_true", help="a schedule's run that found nothing to do: Done at once, no review, "
                                                           "no alert, no message (refused when it changed anything)")
     c.add_argument("--told", metavar="TEXT", help="a schedule's run that only has something to say (a brief, a reminder): the "
@@ -835,6 +838,15 @@ def main():
     c.add_argument("--here", action="store_true", help="this machine only, not your other machines too")
     c.add_argument("--json", action="store_true")
     c.set_defaults(fn=analytics.cmd_analytics)
+    # dmalis/shepherdr#581: the Project vision plugin (vision.py)
+    c = sub.add_parser("vision", help="a project's vision file: its path, where that comes from and its state, with its text "
+                                      "when used; with a task, the copy it kept from its start")
+    c.add_argument("id", nargs="?", help="a task (4, #4 or its key): the vision it started with")
+    c.add_argument("--folder", help="the project's folder (default: here)")
+    c.add_argument("--space", help="the space whose settings apply (default: the one on the folder)")
+    c.add_argument("--json", action="store_true")
+    c.add_argument("--text", action="store_true", help="with --json: its text too")
+    c.set_defaults(fn=lambda a: __import__("herdr_task.vision", fromlist=["cmd_vision"]).cmd_vision(a))
     c = sub.add_parser("_task-tmp")  # a task's temp folder, made for the web app's terminal opened before its agent (task_tmp.py)
     c.add_argument("id")
     c.add_argument("--folder")

@@ -14,6 +14,7 @@ import { MUST_FIX, ROUNDS } from "../core/settings.js";
 import { compactOf } from "../core/agents.js";
 import { ASK_AFTER_DEFAULT, askAfterOf, isAskAfter } from "../web/shared/ask-after.ts";
 import { DECIDES, DECIDES_DEFAULT, decidesOf } from "../web/shared/decides.ts";
+import { VISION_DEFAULT, visionPathProblem } from "../web/shared/vision.ts";
 import { waitOf } from "./wait-record.ts";
 import { setTriage, triageConfig } from "./triage-keys.ts";
 import { layersFor, repoOwnAt, repoOwnSpace, spaceApplies, spacesOn, spreadChange } from "./applies.ts";
@@ -22,7 +23,7 @@ import { repoApplies } from "../web/shared/applies.ts";
 /** the plugins: Tasks, Artifacts, Search and Alerts are always on; the rest each have a switch */
 /** offByDefault: off until switched on in Settings › Plugins (kept in everywhere.plugins_on). demo: only the demo
  *  (web/demo) shows it, a prototype: always off here, and not in Settings › Plugins, so it can't be switched on */
-export const PLUGINS: { id: string; name: string; hint?: string; always?: boolean; offByDefault?: boolean; demo?: boolean }[] = [
+export const PLUGINS: { id: string; name: string; always?: boolean; offByDefault?: boolean; demo?: boolean; about?: string }[] = [
   { id: "tasks", name: "Tasks", always: true }, { id: "artifacts", name: "Artifacts", always: true }, { id: "terminal", name: "Terminal" },
   { id: "screens", name: "Screens" }, { id: "voice", name: "Voice" }, { id: "schedules", name: "Schedules" }, { id: "reactions", name: "Reactions" },
   { id: "recaps", name: "Recaps" }, { id: "mcp-apps", name: "MCP Apps" },
@@ -32,8 +33,10 @@ export const PLUGINS: { id: string; name: string; hint?: string; always?: boolea
   { id: "feedback", name: "Feedback" },
   { id: "triage", name: "Triage" },
   // dmalis/shepherdr#488: the quiet stall view, on by default (quiet only: never counted, never pushed)
-  // dmalis/shepherdr#597: its overdue list's built-in display limits (service/stalls.ts LIMITS), said where it is switched
-  { id: "stalls", name: "Stalls", hint: "Lists what holds work up. A stop shows at once; a waiting task, reviewer, held message or blocked schedule run after 5 minutes; a wait on another project’s task after 20. A working task shows after 20 minutes with nothing happening, or once it runs past its own estimate by as much again (at least 20 minutes). A space lists up to 50 waits of each kind, fewer if a machine’s list would pass 128 KB, and counts the overdue rest: herdr-task overdue lists every one. Quiet or late working tasks aren’t capped. Only the list: retries and alerts keep their own times." },
+  // dmalis/shepherdr#597: its overdue list's built-in display limits (service/stalls.ts LIMITS), said under its switch (about)
+  { id: "stalls", name: "Stalls", about: "Lists what holds work up. A stop shows at once; a waiting task, reviewer, held message or blocked schedule run after 5 minutes; a wait on another project’s task after 20. A working task shows after 20 minutes with nothing happening, or once it runs past its own estimate by as much again (at least 20 minutes). A space lists up to 50 waits of each kind, fewer if a machine’s list would pass 128 KB, and counts the overdue rest: herdr-task overdue lists every one. Quiet or late working tasks aren’t capped. Only the list: retries and alerts keep their own times." },
+  // dmalis/shepherdr#581: a project's vision file, read once as a task starts and given to its agents (herdr-task vision.py)
+  { id: "vision", name: "Project vision", about: "Gives your agents the project’s vision file, when it has one." },
   { id: "radar", name: "Radar (prototype)", offByDefault: true, demo: true },
 ];
 
@@ -103,6 +106,10 @@ function levelOf(layer: any, base: LevelConfig): { lv: LevelConfig; own: string[
   if (has("ask_after")) own.push("ask_after");
   const decides = decidesOf(t.decides);  // fork #551
   if (decides) own.push("decides");
+  // fork #581: a path, or false: off for this project
+  const vision = t.vision === false || (typeof t.vision === "string" && /^(off|false|none)$/i.test(t.vision.trim())) ? false
+    : typeof t.vision === "string" && !visionPathProblem(t.vision) ? t.vision.trim() : null;
+  if (vision !== null) own.push("vision");
   // fork Needs you 3/6: Space alerts, kept as "alerts": "muted" | "on" in a space's own settings
   const alerts = layer?.alerts === "muted" ? "Muted" : layer?.alerts === "on" ? "On" : null;
   if (alerts) own.push("alerts");
@@ -121,6 +128,7 @@ function levelOf(layer: any, base: LevelConfig): { lv: LevelConfig; own: string[
       alerts: alerts ?? base.alerts ?? "On",
       askAfter: has("ask_after") ? askAfterOf(t.ask_after) : base.askAfter ?? ASK_AFTER_DEFAULT,
       decides: decides ?? base.decides ?? DECIDES_DEFAULT,
+      vision: vision ?? base.vision ?? VISION_DEFAULT,
     },
   };
 }
@@ -194,7 +202,7 @@ export function configOf(input: { defaults: Defaults; spaces: string[]; secrets:
   return {
     all, spaces, repos,
     secrets: input.secrets.map((s) => ({ name: s.name, scope: s.space ?? "all" })),
-    plugins: PLUGINS.filter((p) => !p.demo).map((p) => ({ id: p.id, name: p.name, on: !off.includes(p.id), ...(p.always ? { always: true } : {}), ...(p.hint ? { hint: p.hint } : {}) })),
+    plugins: PLUGINS.filter((p) => !p.demo).map((p) => ({ id: p.id, name: p.name, on: !off.includes(p.id), ...(p.always ? { always: true } : {}), ...(p.about ? { about: p.about } : {}) })),
     plans: input.plans,
     shortcuts: shortcutsOf(f),
     // Settings › Triage (fork #235): its keys, Everywhere's and each of this machine's repos'
@@ -245,7 +253,7 @@ export function setConfig(place: string, key: string, value: unknown, scope?: { 
   }
   const all = place === "all";
   const repoPlace = place.startsWith("repo:") ? place.slice(5) : null;
-  const forTasks = /^agents\.(Tasks|Reviews)$/.test(key) || ["review", "merge", "proof", "review_rounds", "must_fix", "final_check", "ask_after", "decides"].includes(key);
+  const forTasks = /^agents\.(Tasks|Reviews)$/.test(key) || ["review", "merge", "proof", "review_rounds", "must_fix", "final_check", "ask_after", "vision", "decides"].includes(key);
   const repo = repoPlace ?? (forTasks && !all ? scope?.repo ?? null : null);
   if (repo !== null && !/^(\/|[\w.-]+:\/)/.test(repo)) throw new Error("That repo isn't here any more.");
   if (repoPlace && !forTasks) throw new Error("That is set per space.");
@@ -304,6 +312,16 @@ export function setConfig(place: string, key: string, value: unknown, scope?: { 
     // fork #551: Who decides, "person" or "assistant" as herdr-task reads it (who_decides.py); null: as Everything's
     if (value !== null && !DECIDES.some(([v]) => v === value)) throw new Error("Not one of its choices.");
     task("decides", value);
+  } else if (key === "vision") {
+    // fork #581: the project's vision file, a path inside the project as herdr-task checks it (vision.py); null: as
+    // Everything's (Everything's own null: VISION.md)
+    if (!pluginOn("vision")) throw new Error("Project vision is switched off in Settings › Plugins.");
+    // false: off for this project, a repo's own value only (Everything's off is the plugin's switch)
+    if (value === false && !repo) throw new Error("Turn Project vision off for everything in Settings › Plugins.");
+    if (value !== null && value !== false && typeof value !== "string") throw new Error("Not a path.");
+    const p = typeof value === "string" ? visionPathProblem(value) : null;
+    if (p) throw new Error(p);
+    task("vision", typeof value === "string" ? value.trim() : value);
   } else if (key === "alerts" && !repo) {
     // fork Needs you 3/6: Space alerts, On or Muted (null: as Everything's)
     if (value !== null && value !== "On" && value !== "Muted") throw new Error("Not one of its choices.");
@@ -507,6 +525,8 @@ export function enrich(snap: Snapshot, f: Facts): Snapshot {
       ...waitOf(x, r.needs, t.status === "need" || !!stopped),
       ...(t.status === "done" && r.ready_at ? { needsAtWas: r.ready_at } : {}),
       ...(x.merge_failed ? { mergeFailed: String(x.merge_failed).slice(0, 200) } : {}),
+      // dmalis/shepherdr#581: the vision it started with, only when one was used and the plugin is on
+      ...(x.vision?.state === "used" && typeof x.vision.path === "string" && pluginOn("vision") ? { vision: { path: x.vision.path.slice(0, 300), ...(typeof x.vision.at === "number" ? { at: x.vision.at } : {}) } } : {}),
       // nothing to merge, closed by its Merge setting at ready, or why a Ready one waits for the person (herdr_task/waits.py)
       ...(x.nothing_to_merge ? { nothingToMerge: true, ...(Array.isArray(x.left_files) && x.left_files.length ? { leftFiles: x.left_files.slice(0, 20).map(String) } : {}) } : {}),
       ...(x.closed_alone && t.status === "done" ? { closedAlone: true } : {}),

@@ -148,8 +148,9 @@ def ensure(task, repo, gh):
     if not issues or not pr.get("number"):
         return False
     n, there = str(pr["number"]), pr.get("repo") or repo
-    view = ("pr", "view", n, "--repo", there, "--json", "body", "-q", ".body")
-    ok, body, err = gh(*view)
+    from .github import body_now   # dmalis/shepherdr#581: read as written (gh's -q output loses leading spaces)
+    view = lambda: body_now(n, there, gh)
+    ok, body, err = view()
     added = False
     if ok and lines_for(body, issues):
         ok, _, err = gh("pr", "edit", n, "--repo", there, "--body", with_part_of(body, issues))
@@ -157,7 +158,7 @@ def ensure(task, repo, gh):
             from .merge_guard import edited  # e84d70ba69: a workflow that runs on `edited` starts again
             edited(task)
             added = True
-            ok, body, err = gh(*view)  # read back: what GitHub shows decides
+            ok, body, err = view()  # read back: what GitHub shows decides
             if ok and lines_for(body, issues):
                 ok, err = False, "GitHub's description still lacks them after the edit"
     if ok:

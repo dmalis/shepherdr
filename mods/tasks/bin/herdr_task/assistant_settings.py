@@ -260,7 +260,26 @@ def session_note(terminal):
     run(["hc", "label", terminal, f"{LABEL}={digest(rs)}"])
     run(["hc", "label", terminal, f"{reactions.LABEL}={'on' if on else 'off'}"])
     from .brief_check import ASSISTANT_NOTE  # dmalis/shepherdr#275, #442: briefs that work as written
-    return block(rs) + "\n" + ASSISTANT_NOTE + "\n" + (reactions.GUIDE if on else reactions.OFF)
+    from .vision import assistant_part  # dmalis/shepherdr#581: its project's vision, while the plugin is on
+    try:
+        # Claude Code keeps a hook's context whole up to 10,000 characters (hooks/session-note.sh's own words first)
+        seen = assistant_part(space_folder(space_of(k)), space_of(k), room=note_room(rs, on))
+    except Exception:  # noqa: BLE001: its vision never stops a session's start
+        seen = ""
+    # its vision before the brief words: upstream's tests read those, then the Reactions words, last
+    return block(rs) + "\n" + (seen + "\n" if seen else "") + ASSISTANT_NOTE + "\n" + (reactions.GUIDE if on else reactions.OFF)
+
+
+NOTE_MAX = 10000   # dmalis/shepherdr#581: what Claude Code keeps whole of a hook's additionalContext
+HOOK_WORDS = 1500  # hooks/session-note.sh's own words before the note, with room to spare
+
+
+def note_room(rs, reactions_on=True):
+    """dmalis/shepherdr#581: the characters an Assistant's session note has left for its project's vision, beside its
+    settings block (rows rs), the brief guide and the Reactions words."""
+    from .brief_check import ASSISTANT_NOTE
+    rest = block(rs) + "\n" + ASSISTANT_NOTE + "\n" + (reactions.GUIDE if reactions_on else reactions.OFF)
+    return NOTE_MAX - HOOK_WORDS - len(rest)
 
 
 def cmd_session_note(args):

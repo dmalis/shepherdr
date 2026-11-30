@@ -136,6 +136,43 @@ const say = (key: string, m: Partial<Message>) => { (chats[key] ??= { key, messa
 const analytics = { on: true, noted: false }
 let demoVoiceKey = ''
 
+/** Settings › Tasks' Project vision row (#581), what herdr-task would say of each repo's file: shop has one in use
+ *  (Read shows it), blog none, notes one too big, the VM can't be reached. Typed paths show the other states:
+ *  docs/vision.docx can't be read, shared/VISION.md is a link out of the project. A task's: the copy it kept. */
+export const DEMO_VISION = `# Shop's vision
+
+A small shop that feels fast and honest. Customers find a thing, pay and get it, with nothing in the way.
+
+## What we keep
+
+- Checkout in three steps or fewer, under a second each.
+- Prices with tax and shipping shown before the cart.
+- No dark patterns: no fake timers, no pre-ticked extras.
+
+## Before ready
+
+1. Which promise does it serve?
+2. Does it keep checkout fast?
+3. Does it change what customers see?
+`
+function demoVision(a: any, c: NonNullable<Snapshot['config']>) {
+  if (typeof a.task === 'string') return { ok: true, look: { state: 'used', path: 'VISION.md', bytes: DEMO_VISION.length, at: Date.now() - 50 * 60_000, text: DEMO_VISION } }
+  const r = c.repos.find((x) => x.key === a.repo)
+  if (!r) return { ok: false, error: 'That repo isn’t here any more.' }
+  if (r.machine) return { ok: false, error: `${r.machine} can’t be reached.` }
+  const v = r.vision ?? c.all.vision ?? 'VISION.md'
+  const from = r.own.includes('vision') ? 'repo' : c.all.vision && c.all.vision !== 'VISION.md' ? 'Everywhere' : 'default'
+  if (v === false) return { ok: true, look: { state: 'off', path: c.all.vision || 'VISION.md', here: true, from } }
+  const look = (x: object) => ({ ok: true, look: { path: v, from, ...x } })
+  if (v === 'docs/vision.docx') return look({ state: 'unreadable', why: 'not a text file' })
+  if (v.startsWith('shared/')) return look({ state: 'outside', why: 'its real path is outside the project’s folder' })
+  if (r.name === 'shop' && v === 'VISION.md') return look({ state: 'used', bytes: DEMO_VISION.length, changed: Date.now() - 2 * 86_400_000, questions: ['Which promise does it serve?', 'Does it keep checkout fast?', 'Does it change what customers see?'], ...(a.text ? { text: DEMO_VISION } : {}) })
+  // a long one: used by tasks, too long for the Assistant's note (it reads it by command)
+  if (v === 'docs/direction.md') return look({ state: 'used', bytes: 11 * 1024, changed: Date.now() - 3 * 86_400_000, assistant: 'command', ...(a.text ? { text: DEMO_VISION } : {}) })
+  if (r.name === 'notes') return look({ state: 'too_big', bytes: 48 * 1024, changed: Date.now() - 9 * 86_400_000, cap: 16 * 1024 })
+  return look({ state: 'missing' })
+}
+
 const H = 3600_000
 function demoAnalytics(days: number) {
   const k = days === 1 ? 0.2 : days === 30 ? 4 : 1
@@ -436,6 +473,17 @@ function action(a: Record<string, any>): unknown {
     return { ok: true }
   }
   if (a.type === 'automation') each((snap) => { for (const r of Object.values(snap.triage?.repos ?? {})) if (r.schedule?.id === a.id && (a.op === 'pause' || a.op === 'resume')) r.schedule = { ...r.schedule, paused: a.op === 'pause' } })
+  // Settings › Project vision (dmalis/shepherdr#581): each repo's file as herdr-task would say it, and its path kept per
+  // repo as the service keeps it
+  if (a.type === 'vision') return demoVision(a, state.normal.config!)
+  if (a.type === 'config' && a.key === 'vision') {
+    each((snap) => {
+      const c = snap.config!
+      if (a.place === 'all') return void (c.all = { ...c.all, vision: a.value ?? 'VISION.md' })
+      c.repos = c.repos.map((r) => (`repo:${r.key}` === a.place ? { ...r, vision: a.value ?? c.all.vision ?? 'VISION.md', own: a.value === null ? r.own.filter((x) => x !== 'vision') : [...new Set([...r.own, 'vision'])] } : r))
+    })
+    return { ok: true }
+  }
   if (a.type === 'config') {
     each((snap) => {
       const c = snap.config!
@@ -600,6 +648,8 @@ const listening = Bun.serve<Sock['data'], never>({
       // work, so its Report can be followed to the page
       if (kase === 'fail' && body.type === 'send') return new Response(FAILED_SEND, { status: 400 })
       if (kase === 'fail' && body.type !== 'feedback') return Response.json({ ok: false, error: FAILED })
+      // a machine that can't be reached answers a vision check only after herdr-task's wait, so "Checking…" shows first
+      if (body.type === 'vision' && typeof body.repo === 'string' && body.repo.startsWith('vm:')) await Bun.sleep(2500)
       const out = (action(body) ?? { ok: true }) as Record<string, unknown>
       // a refusal as the service gives it: its words, plain, with its status
       return typeof out.status === 'number' && typeof out.text === 'string' ? new Response(out.text, { status: out.status }) : Response.json(out)
