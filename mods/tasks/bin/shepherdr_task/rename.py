@@ -21,7 +21,9 @@ What it changes, each step safe to run again, backed up first (state/rename-back
   Claude Code and Codex            MCP servers the person put behind herdr-mcp (user and local scope) registered again
                                    behind shepherdr-mcp, through their own CLIs (`claude mcp remove|add-json`,
                                    `codex mcp remove|add`); a project's .mcp.json or .codex/config.toml in a space's
-                                   folder gets the one word changed (left for the person to commit)
+                                   folder gets the one word changed (left for the person to commit). One removed but
+                                   not added again is put back as it was, or kept in state/rename-mcp-pending.json
+                                   (owner-only) for the next run; the log names servers only (#734)
 
 agents_pass() (the scheduler, every round while any is left): an agent started before the update is restarted on its
 own conversation once it is idle (a task: `shepherdr-task switch --when-idle`; an Assistant: revive's restart), with a
@@ -542,16 +544,17 @@ def step_mcp(c, folders=()):
             c.did(f"{where}: would go behind {NEW}-mcp")
             continue
         row = {"agent": "claude", "scope": scope, "project": proj, "name": name, "server": s,
-               "put_back": ["claude", "mcp", "add-json", name, json.dumps(s), "-s", scope]}
+               "put_back": ["claude", "mcp", "add-json", name, json.dumps(s), "-s", scope],
+               "put_new": ["claude", "mcp", "add-json", name, json.dumps(new), "-s", scope]}
         _keep_registrations(c, [row])
         r1 = c.cli(["claude", "mcp", "remove", name, "-s", scope], cwd=proj)
         if r1[0] == 0:
             _mark_changed(c, row)
-        r2 = c.cli(["claude", "mcp", "add-json", name, json.dumps(new), "-s", scope], cwd=proj) if r1[0] == 0 else (1, "")
+        r2 = c.cli(row["put_new"], cwd=proj) if r1[0] == 0 else (1, "")
         if r2[0] == 0:
             c.did(f"{where}: now behind {NEW}-mcp")
         elif r1[0] == 0:
-            c.left.append(f"{where}: removed but couldn't be added again: add it back with {NEW}-mcp: {json.dumps(new)}")
+            _add_failed(c, row, where)
         else:
             c.left.append(f"{where} still runs {OLD}-mcp (claude mcp couldn't change it): change its command to {NEW}-mcp")
     code, out = c.cli(["codex", "mcp", "list", "--json"])
@@ -575,16 +578,22 @@ def step_mcp(c, folders=()):
             continue
         envs = [x for k, v in (tr.get("env") or {}).items() for x in ("--env", f"{k}={v}")]
         row = {"agent": "codex", "name": name, "server": s,
-               "put_back": ["codex", "mcp", "add", str(name), *envs, "--", tr["command"], *(tr.get("args") or [])]}
+               "put_back": ["codex", "mcp", "add", str(name), *envs, "--", tr["command"], *(tr.get("args") or [])],
+               "put_new": ["codex", "mcp", "add", str(name), *envs, "--", _mcp_new(tr["command"]), *(tr.get("args") or [])]}
         _keep_registrations(c, [row])
         r1 = c.cli(["codex", "mcp", "remove", name])
         if r1[0] == 0:
             _mark_changed(c, row)
-        r2 = c.cli(["codex", "mcp", "add", name, *envs, "--", _mcp_new(tr["command"]), *(tr.get("args") or [])]) if r1[0] == 0 else (1, "")
+        r2 = c.cli(row["put_new"]) if r1[0] == 0 else (1, "")
         if r2[0] == 0:
             c.did(f"{where}: now behind {NEW}-mcp")
+        elif r1[0] == 0:
+            _add_failed(c, row, where)
         else:
-            c.left.append(f"{where}: couldn't be registered again behind {NEW}-mcp: run `codex mcp add {name} -- {NEW}-mcp {' '.join(tr.get('args') or [])}`")
+            c.left.append(f"{where} still runs {OLD}-mcp (codex mcp couldn't change it): change its command to {NEW}-mcp")
+    _retry_pending(c, {("claude", n) for _, _, n, s in found if isinstance(s, dict) and _mcp_old(s.get("command"))}
+                   | {("codex", (s or {}).get("name")) for s in (servers if isinstance(servers, list) else [])
+                      if isinstance(s, dict) and _mcp_old(((s.get("transport") or {}).get("command")))})
     for folder in folders:
         if os.path.realpath(folder) == os.path.realpath(c.home):
             continue   # the home folder's .codex/config.toml is Codex's own config: never written (its CLI did that above)
@@ -602,6 +611,62 @@ def _registrations_file(c):
     return os.path.join(c.state, "rename-backup", c.stamp, "mcp-registrations.json")
 
 
+PENDING = "rename-mcp-pending.json"
+
+
+def _add_failed(c, row, where):
+    """The review of #733: its CLI removed the old registration but couldn't add it behind the new tool. Put back as it
+    was at once (still the old tool: a later run changes it again); if that fails too, kept in the state folder's
+    pending list (owner-only), which every run tries again and leftovers (doctor) names. The log gets the server's
+    name only: its settings can hold a key."""
+    if c.cli(row["put_back"], cwd=row.get("project"))[0] == 0:
+        _mark_changed(c, row, False)
+        c.left.append(f"{where} couldn't go behind {NEW}-mcp, so it is registered again as it was: `{NEW}-task rename` tries again")
+        return
+    _save_registrations(c, lambda had: [r for r in had if _row_key(r) != _row_key(row)] + [row],
+                        os.path.join(c.state, PENDING))
+    c.pended = getattr(c, "pended", set()) | {_row_key(row)}
+    c.left.append(f"{where} was removed and couldn't be registered again: kept in Shepherdr's state folder, "
+                  f"`{NEW}-task rename` tries again")
+
+
+def _retry_pending(c, seen):
+    """The pending registrations added again behind the new tool; one this run found registered under the old tool
+    again (a rollback put it back) was handled by the pass itself and leaves the list."""
+    path = os.path.join(c.state, PENDING)
+    rows = _pending(path)
+    if not rows or c.dry:
+        return
+    keep, now = [], getattr(c, "pended", set())
+    for r in rows:
+        where = f"{'Claude Code' if r.get('agent') == 'claude' else 'Codex'}'s {r.get('name')}"
+        if _row_key(r) in now:
+            keep.append(r)      # kept by this very pass (said already): the next run tries it
+            continue
+        if (r.get("agent"), r.get("name")) in seen:
+            continue
+        if c.cli([str(x) for x in r["put_new"]], cwd=r.get("project"))[0] == 0:
+            c.did(f"{where}: registered again, behind {NEW}-mcp")
+        else:
+            keep.append(r)
+            c.left.append(f"{where} is still waiting to be registered again: `{NEW}-task rename` tries again")
+    _save_registrations(c, lambda had: keep, path)
+
+
+def _pending(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            rows = json.load(f)
+    except (OSError, ValueError):
+        return []
+    return [r for r in rows if isinstance(r, dict) and r.get("agent") in ("claude", "codex")
+            and isinstance(r.get("put_new"), list) and r["put_new"][:1] == [r["agent"]]] if isinstance(rows, list) else []
+
+
+def _row_key(r):
+    return (r.get("agent"), r.get("scope"), r.get("project"), r.get("name"))
+
+
 def _keep_registrations(c, rows):
     """dmalis/shepherdr#734: an MCP registration about to change, with the agent CLI's own command that puts it back,
     in this run's backup folder (mcp-registrations.json, added to), before its CLI changes it. Only one the move goes
@@ -614,21 +679,22 @@ def _keep_registrations(c, rows):
     _save_registrations(c, lambda had: had + [dict(r, changed=False) for r in rows])
 
 
-def _mark_changed(c, row):
-    """The registration `row` was removed by its CLI: the move changed it, so a rollback puts it back."""
+def _mark_changed(c, row, changed=True):
+    """The registration `row` was removed by its CLI: the move changed it, so a rollback puts it back (False: it was
+    put back as it was)."""
     if c.dry:
         return
-    key = lambda r: (r.get("agent"), r.get("scope"), r.get("project"), r.get("name"))
-    _save_registrations(c, lambda had: [dict(r, changed=True) if isinstance(r, dict) and key(r) == key(row) else r
-                                        for r in had])
+    _save_registrations(c, lambda had: [dict(r, changed=changed) if isinstance(r, dict) and _row_key(r) == _row_key(row)
+                                        else r for r in had])
 
 
-def _save_registrations(c, change):
-    """This run's mcp-registrations.json as change(its rows), written owner-only and synced."""
-    folder = os.path.dirname(_registrations_file(c))
+def _save_registrations(c, change, path=None):
+    """This run's mcp-registrations.json (or `path`) as change(its rows), written owner-only and synced."""
+    path = path or _registrations_file(c)
+    folder = os.path.dirname(path)
     os.makedirs(folder, mode=0o700, exist_ok=True)
-    os.chmod(folder, 0o700)     # a server's env can hold a key: only the owner reads this run's backup
-    path = _registrations_file(c)
+    if folder != c.state:
+        os.chmod(folder, 0o700)     # a server's env can hold a key: only the owner reads this run's backup
     try:
         with open(path, encoding="utf-8") as f:
             had = json.load(f)
@@ -642,6 +708,28 @@ def _save_registrations(c, change):
         f.flush()
         os.fsync(f.fileno())
     os.replace(tmp, path)
+
+
+def restore_old_labels(home=None, state=None, hc=True, env=None, session=None):
+    """dmalis/shepherdr#734: back on a build from before the rename (the fork's rollback), each live terminal's
+    shepherdr.* labels set again under their old herdr.* names, kept beside the new ones (an update later moves them
+    again, as step_labels does now), so the older build still finds its running workers and their tasks. hc off (a
+    scratch root, a test without a fake): nothing to do. -> (ok, why)."""
+    c = Ctx(home, state, False, hc, False, session, env)
+    if not c.hc_on:
+        return True, None
+    if c.hc("ls", "--json")[0] != 0:
+        return False, "the terminals couldn't be listed to give their task labels back"
+    bad = []
+    for k in _terminals(c):
+        labels = k.get("labels") or {}
+        sets = [f"{OLD}.{n[len(NEW) + 1:]}={v}" for n, v in labels.items()
+                if n.startswith(NEW + ".") and v not in (None, "") and f"{OLD}.{n[len(NEW) + 1:]}" not in labels]
+        if sets and c.hc("label", k["address"], *sets)[0] != 0:
+            bad.append(str(k["address"]))
+    if bad:
+        return False, "these terminals' task labels couldn't be given back: " + ", ".join(bad)
+    return True, None
 
 
 def space_folders(c):
@@ -804,6 +892,8 @@ def leftovers(home=None, state=None, hc=True, cli=True, env=None, session=None, 
         servers = []
     out += [f"Codex's MCP server {s.get('name')} runs {OLD}-mcp" for s in servers if isinstance(servers, list) and isinstance(s, dict)
             and _mcp_old(((s.get("transport") or {}).get("command")))]
+    out += [f"{'Claude Code' if r['agent'] == 'claude' else 'Codex'}'s MCP server {r.get('name')} was removed by the "
+            f"update and waits to be registered again (`{NEW}-task rename`)" for r in _pending(os.path.join(c.state, PENDING))]
     code, so = c.cli(["agent-browser", "session", "list"], timeout=20)
     if code == 0:
         wait = " (kept as a stand-in until older agents restart)" if n else ""

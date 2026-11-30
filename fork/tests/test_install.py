@@ -597,13 +597,42 @@ class Outcomes(World):
         self.fail = None
         with mock.patch.object(install, "crossed_rename", return_value=True), \
                 mock.patch.object(install, "kept_registrations", return_value=rows) as kept, \
+                mock.patch.object(install, "restore_labels", return_value=(True, None)) as labels, \
                 mock.patch.object(install, "run", run):
             out = self.rollback()
         self.assertEqual(out["outcome"], "rolled-back")
-        self.assertEqual(out["lines"][-1], {"line": "mcp", "ok": True})
+        self.assertEqual(out["lines"][-2:], [{"line": "labels", "ok": True}, {"line": "mcp", "ok": True}])
+        labels.assert_called_once()
         self.assertEqual(ran, [["claude", "mcp", "remove", "fb", "-s", "user"], rows[0]["put_back"],
                                ["codex", "mcp", "remove", "fb"], rows[1]["put_back"]])
         self.assertGreater(kept.call_args[0][1], 0, "only what this install's move kept")
+
+    def test_task_labels_not_given_back_leave_the_rollback_broken(self):
+        """The review of #733: back before the rename, a running worker whose task label can't be given back under
+        its old name is lost to the baseline's service: health on the baseline fails at that line."""
+        self.set(plan=["failed", "ok"])
+        with self.assertRaises(Refused):
+            self.install()
+        with self.assertRaises(Refused):
+            self.health()
+        with mock.patch.object(install, "crossed_rename", return_value=True), \
+                mock.patch.object(install, "kept_registrations", return_value=[]), \
+                mock.patch.object(install, "restore_labels", return_value=(False, "these terminals' task labels "
+                                                                            "couldn't be given back: t1")):
+            with self.assertRaises(Refused) as e:
+                self.rollback()
+        self.assertEqual(e.exception.fields["outcome"], "broken")
+        self.assertIn("labels", e.exception.why)
+
+    def test_the_label_restore_runs_the_pipelines_own_rename(self):
+        s = mock.Mock(home=self.root)
+        with mock.patch.object(install, "names") as n:
+            n.package.return_value = "shepherdr_task"
+            sys.path.insert(0, install.gate.TASKS_BIN)
+            import shepherdr_task.rename as rename
+            with mock.patch.object(rename, "restore_old_labels", return_value=(True, None)) as r:
+                self.assertEqual(install.restore_labels(s), (True, None))
+        r.assert_called_once_with(home=self.root)
 
     def test_registrations_not_put_back_leave_the_rollback_broken(self):
         s = mock.Mock(home=self.root)

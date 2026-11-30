@@ -39,7 +39,7 @@ class Merge(World):
 
     def reviewed(self, head):
         self.set_ht({self.RUN: {"state": "running", "review_rounds": {"used": 1, "of": 2,
-                                                                       "last": {"head": head, "text": "no findings"}}}})
+                                                                       "last": {"head": head, "text": "No findings.\n\nRisky change: no\nVerdict: nothing to fix"}}}})
 
     def held_at(self, gate_name, *args):
         code, out = self.sync("merge", "7", *args)
@@ -89,7 +89,7 @@ class Merge(World):
 
     def test_a_round_that_ends_in_must_fix_holds(self):
         """The round on the head is the reviewer's own words, read by Herdr's rules (review_log): must fix on its last
-        line holds the merge, bold or not; nothing to fix, or a round recorded without a verdict (--report), merges."""
+        line holds the merge, bold or not; only nothing to fix merges."""
         for line in ("Verdict: must fix", "Verdict: **must fix**", "**Verdict:** Must-fix"):
             with self.subTest(line):
                 self.set_ht({self.RUN: {"state": "running", "review_rounds": {"used": 1, "of": 2, "last": {
@@ -100,6 +100,20 @@ class Merge(World):
                          "its last line counts")
         self.assertEqual(gate.review_words("No findings."), (None, "no risk line"))
         self.assertEqual(gate.review_words(None), (None, "no risk line"))
+
+    def test_a_round_without_a_clear_verdict_holds(self):
+        """The review of #733: a worker's `reviewed --report` saves the report on one line (" ".join(report.split()),
+        commands.py), so its "Verdict: must fix" can't be read as a verdict line. Such a round, or one with no
+        verdict at all, holds: only the reviewer's clear verdict on the exact head merges."""
+        report = "## Must fix\n\n- **Blocker**: x\n\nRisky change: yes, x\nVerdict: must fix"
+        saved = " ".join(report.split())[:2000]           # what the --report record keeps
+        self.assertEqual(gate.review_words(saved)[0], None)
+        for text in (saved, "No findings.", ""):
+            with self.subTest(text):
+                self.set_ht({self.RUN: {"state": "running", "review_rounds": {"used": 1, "of": 2, "last": {
+                    "head": self.head, "text": text}}}})
+                out = self.held_at("review")
+                self.assertIn("no clear verdict", out["why"])
 
     def test_the_risk_line_is_read_and_doesnt_hold(self):
         """FORK.md: a sync merges once its checks pass. The reviewer's risk line, by Herdr's rule, goes into merge's
@@ -126,7 +140,8 @@ class Merge(World):
     def test_a_run_that_takes_the_lease_over_resumes_the_merge(self):
         """The run that tried the head ended (done) before merging; the next run takes the lease over and merges,
         the review rounds read from the run that recorded the head."""
-        self.set_ht({self.RUN: {"state": "done", "review_rounds": {"used": 1, "of": 2, "last": {"head": self.head}}},
+        self.set_ht({self.RUN: {"state": "done", "review_rounds": {"used": 1, "of": 2, "last": {
+                         "head": self.head, "text": "No findings.\nVerdict: nothing to fix"}}},
                      "SYNC-2": {"state": "running"}})
         with state.locked(self.p) as st:          # preflight's takeover (its CLI wiring: test_state's SyncCommand)
             self.assertEqual(state.take_lease(st, "SYNC-2", self.space, owner=lambda *a: "done"),

@@ -563,6 +563,10 @@ def gates(p, reviewer, repo, pr, v, branch, head, rel, now=time.time, sleep=time
     verdict, risk = review_words(round_.get("text"))
     if verdict == "must_fix":
         raise held(f"the last review round on {head[:12]} ends in must fix", "review")
+    if verdict != "clear":
+        # only the reviewer's own clear verdict merges: a round with none (a worker's --report, saved on one line, so
+        # a must fix in it can't be read) holds like must fix (the review of #733)
+        raise held(f"the last review round on {head[:12]} has no clear verdict (Verdict: nothing to fix)", "review")
     main = release.fetch_main(repo)                                             # 3
     if not is_ancestor(repo, main, head):
         raise held(f"{main} is not an ancestor of {head}", "up-to-date")

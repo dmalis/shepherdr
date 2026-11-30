@@ -413,6 +413,137 @@ class RegistrationsKept(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(self.state, "rename-backup")))
 
 
+class AddFailsAfterTheRemove(unittest.TestCase):
+    """The review of #733: an agent's CLI removed the old MCP registration but couldn't add it behind the new tool.
+    It is put back as it was at once, or, if that fails too, kept for the next run to try again and named by
+    leftovers (doctor). The log and the journal name the server only: its env can hold a key."""
+    setUp_move, cli_ok, run_it = Move.setUp, Move.cli, Move.run_it
+
+    def setUp(self):
+        self.setUp_move()
+        path = os.path.join(self.home, ".claude.json")
+        with open(path) as f:
+            d = json.load(f)
+        d["mcpServers"]["fb"]["env"] = {"TOKEN": "s3cret-claude"}
+        with open(path, "w") as f:
+            json.dump(d, f)
+        self.codex[0]["transport"]["env"]["KEY"] = "s3cret-codex"
+        self.refuse = set()      # what fails: "new" (an add behind shepherdr-mcp), "old" (an add behind herdr-mcp)
+
+    def cli(self, argv, cwd=None):
+        if argv[:3] == ["claude", "mcp", "add-json"] or argv[:3] == ["codex", "mcp", "add"]:
+            cmd = json.loads(argv[4])["command"] if argv[2] == "add-json" else argv[argv.index("--") + 1]
+            if ("new" if cmd.endswith("shepherdr-mcp") else "old") in self.refuse:
+                self.cli_calls.append((argv, cwd))
+                return 1, "refused"
+        return self.cli_ok(argv, cwd)
+
+    def claude_fb(self):
+        with open(os.path.join(self.home, ".claude.json")) as f:
+            return json.load(f)["mcpServers"].get("fb")
+
+    def codex_fb(self):
+        return next((s for s in self.codex if s["name"] == "fb"), None)
+
+    def no_secret_written(self, res):
+        for path in ("rename.log", "rename.json"):
+            with open(os.path.join(self.state, path)) as f:
+                text = f.read()
+            self.assertNotIn("s3cret", text, path)
+        self.assertNotIn("s3cret", json.dumps(res))
+
+    def pending(self):
+        path = os.path.join(self.state, rename.PENDING)
+        if not os.path.exists(path):
+            return None
+        self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
+        with open(path) as f:
+            return json.load(f)
+
+    def test_put_back_as_it_was_when_the_add_fails(self):
+        self.refuse = {"new"}
+        res = self.run_it()
+        self.assertEqual(self.claude_fb()["command"], "herdr-mcp")
+        self.assertEqual(self.claude_fb()["env"], {"TOKEN": "s3cret-claude"})
+        self.assertEqual(self.codex_fb()["transport"]["command"], "herdr-mcp")
+        self.assertTrue(any("registered again as it was" in x for x in res["left"]), res["left"])
+        self.no_secret_written(res)
+        self.assertFalse(self.pending())
+        backups = os.path.join(self.state, "rename-backup")
+        (stamp,) = os.listdir(backups)
+        with open(os.path.join(backups, stamp, "mcp-registrations.json")) as f:
+            self.assertTrue(all(r["changed"] is False for r in json.load(f)), "nothing for a rollback to replay")
+        # a later run, with the CLI working, moves it
+        self.refuse = set()
+        self.run_it()
+        self.assertEqual(self.claude_fb()["command"], "shepherdr-mcp")
+
+    def test_kept_for_the_next_run_when_it_cant_be_put_back_either(self):
+        self.refuse = {"new", "old"}
+        res = self.run_it()
+        self.assertIsNone(self.claude_fb())
+        self.assertIsNone(self.codex_fb())
+        self.assertTrue(any("kept in Shepherdr's state folder" in x for x in res["left"]), res["left"])
+        self.no_secret_written(res)
+        self.assertEqual({(r["agent"], r["name"]) for r in self.pending()},
+                         {("claude", "fb"), ("claude", "loc"), ("codex", "fb")})
+        self.assertTrue(any("waits to be registered again" in x for x in self.left_now()), self.left_now())
+        # the next run, with the CLI working: registered behind the new tool, its env kept, the list empty
+        self.refuse = set()
+        res = self.run_it()
+        self.assertEqual((self.claude_fb()["command"], self.claude_fb()["env"]), ("shepherdr-mcp", {"TOKEN": "s3cret-claude"}))
+        self.assertEqual((self.codex_fb()["transport"]["command"], self.codex_fb()["transport"]["env"]["KEY"]),
+                         ("shepherdr-mcp", "s3cret-codex"))
+        self.assertEqual(self.pending(), [])
+        self.assertFalse([x for x in self.left_now() if "waits" in x])
+        self.no_secret_written(res)
+
+    def left_now(self):
+        return rename.leftovers(home=self.home, state=self.state, store=self.store, hc=fake_hc(self.terminals, []),
+                                cli=self.cli)
+
+
+class LabelsBackOnRollback(unittest.TestCase):
+    """The review of #733: the move renames each live terminal's herdr.* labels, so a rollback to a build from
+    before it lost its running workers. restore_old_labels gives them back under the old names, beside the new ones,
+    and an update after that moves them again."""
+    setUp, cli, run_it = Move.setUp, Move.cli, Move.run_it
+
+    def restore(self, hc=None):
+        return rename.restore_old_labels(home=self.home, state=self.state, hc=hc or fake_hc(self.terminals, self.hc_calls))
+
+    def test_a_running_worker_keeps_its_task_label_under_both_names(self):
+        self.run_it()
+        t1 = next(k for k in self.terminals if k["address"] == "t1")
+        self.assertNotIn("herdr.task", t1["labels"])
+        self.assertEqual(self.restore(), (True, None))
+        self.assertEqual((t1["labels"]["herdr.task"], t1["labels"]["herdr.role"]), ("dev-x#1", "worker"))
+        self.assertEqual(t1["labels"]["shepherdr.task"], "dev-x#1")
+        self.assertEqual(t1["labels"]["keep.me"], "1")
+        coord = next(k for k in self.terminals if k["address"] == "t3")
+        self.assertEqual(coord["labels"]["herdr.role"], "coordinator")   # one started by the new build too
+        # updated again: the old names go, the new ones stay as they were
+        self.run_it()
+        self.assertEqual({n for n in t1["labels"] if n.startswith("herdr.")}, set())
+        self.assertEqual(t1["labels"]["shepherdr.task"], "dev-x#1")
+
+    def test_a_label_hc_refuses_says_which_terminal(self):
+        self.run_it()
+        real = fake_hc(self.terminals, self.hc_calls)
+        refuse = lambda *a: (1, "") if a[:1] == ("label",) and a[1] == "t1" else real(*a)
+        ok, why = self.restore(refuse)
+        self.assertFalse(ok)
+        self.assertIn("t1", why)
+
+    def test_no_core_to_read_is_no_rollback_line_passed(self):
+        ok, why = self.restore(lambda *a: (1, ""))
+        self.assertFalse(ok)
+        self.assertIn("listed", why)
+
+    def test_a_scratch_root_without_hc_does_nothing(self):
+        self.assertEqual(rename.restore_old_labels(home=self.home, state=self.state), (True, None))
+
+
 class NeverRevived(unittest.TestCase):
     """After 3.2.27 the scheduler restarted the agents of done, stopped and archived tasks with the rename note, and
     switch brought those tasks back to work. Only a task at work (Working, or Ready not yet accepted), or an

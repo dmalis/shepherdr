@@ -436,6 +436,19 @@ def kept_registrations(s, since):
     return rows
 
 
+def restore_labels(s):
+    """Back before upstream's rename: each live terminal's task labels under the names the baseline reads (the
+    review of #733: the move renamed them, so the older service lost its running workers). -> (ok, why)."""
+    import importlib
+    if gate.TASKS_BIN not in sys.path:
+        sys.path.insert(0, gate.TASKS_BIN)
+    rename = importlib.import_module(names.package(gate.TASKS_BIN) + ".rename")
+    try:
+        return rename.restore_old_labels(home=s.home)
+    except Exception as e:      # never a reason to leave the rollback unreported: its health line says so
+        return False, f"the task labels couldn't be given back ({type(e).__name__})"
+
+
 def restore_registrations(s, rows):
     """Each kept registration put back as it was before the move, with its agent's own documented commands (`claude
     mcp remove` + `add-json`, `codex mcp remove` + `add`), as the move changed it. -> (ok, why)."""
@@ -1386,14 +1399,18 @@ def rollback(p, run_key, folder, live=True, hostname=None, env=None, now=time.ti
         broken(p, cand, base_sha, "the rollback's update")
         raise Refused(f"the rollback's update {'failed' if got == 'failed' else 'has no outcome'}", outcome="broken",
                       update=seen)
+    crossed = s.live and crossed_rename(s.folder, base_sha, cand)
+    # back before upstream's rename: the running terminals' task labels as the baseline reads them, before its health
+    labels = restore_labels(s) if crossed else None
     lines = health_lines(s, s.folder, base_sha, ins, seen, candidate=False, sleep=sleep)
-    if s.live and crossed_rename(s.folder, base_sha, cand):
-        # back before upstream's rename: the agents' MCP servers the move registered behind the new tool, as they were
+    if crossed:
+        # and the agents' MCP servers the move registered behind the new tool, as they were
         try:
             since = calendar.timegm(time.strptime(str(ins.get("at")), "%Y-%m-%dT%H:%M:%SZ")) - 1
         except ValueError:
             since = 0
-        lines = list(lines) + [("mcp", *restore_registrations(s, kept_registrations(s, since)))]
+        lines = list(lines) + [("labels", *labels),
+                               ("mcp", *restore_registrations(s, kept_registrations(s, since)))]
     failed = next(((n, w) for n, ok, w in lines if not ok), None)
     words = [{"line": n, "ok": ok, **({"why": w} if w else {})} for n, ok, w in lines]
     if failed:
