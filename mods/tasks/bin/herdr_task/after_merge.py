@@ -145,9 +145,12 @@ def branch_of(s, tid):
 
 
 def _keep_carrier(s, t, follow):
-    """dmalis/shepherdr#649: the follow-up its after_merge names, kept in after_merge_carries before that record is
-    replaced. A task saved before #630 has the link only there, and a refresh after a new commit drops it."""
-    br = branch_of(s, (follow or {}).get("id"))
+    """dmalis/shepherdr#649: the follow-up its after_merge names, kept in after_merge_carries when a refresh drops that
+    record's link (a task saved before #630 has it only there). Only one that picked its commits cleanly, as
+    cmd_follow_up keeps them: one that didn't starts from its base alone, which proves nothing carried."""
+    if not follow or follow.get("picked") is False:
+        return
+    br = branch_of(s, follow.get("id"))
     have = t.get("after_merge_carries") or []
     if br and br not in have:
         t["after_merge_carries"] = [*have, br]
@@ -308,13 +311,14 @@ def record(s, t, ask=False, force=False):
     got = left_after(s, t, ask)
     if got and got.get("unsure"):
         return got  # #630: what it had stays, and it is read again next time
-    _keep_carrier(s, t, follow)  # #649: before the record that names it is replaced
     kept = got is None and bool(follow)
     if kept:
         # carried by its follow-up: still said, its branch reset back too (#630: never offered a second time)
         got = {k: had[k] for k in ("n", "commits", "tip", "on_main") if k in had}
     if got is not None and follow and (kept or (follow.get("tip") == tip and follow.get("picked") is False)):
         got["follow_up"] = follow  # the follow-up has (or, not picked cleanly, carries by hand) exactly these
+    if follow and not (got or {}).get("follow_up"):
+        _keep_carrier(s, t, follow)  # #649: the record that names it is replaced
     if got != had:
         if got is None:
             t.pop("after_merge", None)
