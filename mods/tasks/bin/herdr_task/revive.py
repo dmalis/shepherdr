@@ -304,7 +304,7 @@ def restart_assistant(k, message):
     its first message (None: none, its conversation only resumed: back_after_boot); the old terminal ends. A new one from the assistant template, the message its task, when its
     conversation isn't known. This machine's terminals only. -> the new address, or None."""
     from .guard import assistant_argv   # dmalis/shepherdr#247: guarded, as a fresh Assistant
-    from .launch import clean_env, mcp_wrap
+    from .launch import assistant_ask_wait, clean_env, mcp_wrap
     from .vision_start import stock_start, with_vision
     addr = str((k or {}).get("address") or "")
     if not addr or "/" in addr:
@@ -335,6 +335,7 @@ def restart_assistant(k, message):
         if rec.get("kind") in ("claude", "codex") and rec.get("session") and rec.get("argv"):
             argv = mcp_wrap(resume_argv(rec["kind"], list(rec["argv"]), rec["session"], message), cwd)
             argv = with_vision(argv, cwd, space_of(k))   # dmalis/shepherdr#620: a fresh copy of its vision, by its flag
+            argv = assistant_ask_wait(argv)   # dmalis/shepherdr#670: its question hook's day, started before it or not
             r = run([*base, "--label", f"herdr.agent={rec['kind']}", "--", *clean_env(assistant_argv(argv))])
         elif message:
             one, done = stock_start("assistant", cwd)   # dmalis/shepherdr#620: its vision's flag, as the service's start

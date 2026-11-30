@@ -3,7 +3,8 @@
 // person's own Claude settings files. Its settings file's copy of the hook (installed with its 30 minutes) steps aside
 // for an agent started with this one (hooks/ask-hook.sh), so the question keeps its card for a day. Task workers get
 // theirs from herdr-task (launch.py own_argv); this is the Assistant's (core/agents.js argvFor) and the same words
-// herdr-task's carry-over gives an Assistant started before it (launch.py ASK_WAIT_COMMAND; test_ask_wait pins both).
+// herdr-task gives every Assistant start and resume (launch.py ASK_WAIT_COMMAND, assistant_ask_wait;
+// test_install's AskHookTimeout pins both).
 
 /** a day, as hooks/ask-hook.sh waits for Claude */
 export const CLAUDE_ASK_WAIT = 86400;

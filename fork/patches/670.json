@@ -8,6 +8,8 @@
     "core/only-terminal.js",
     "mods/tasks/bin/herdr_task/launch.py",
     "mods/tasks/bin/herdr_task/carry_over.py",
+    "mods/tasks/bin/herdr_task/vision_start.py",
+    "mods/tasks/bin/herdr_task/revive.py",
     "mods/tasks/bin/herdr_task/agents.py",
     "service/asks.ts",
     "service/compat.ts",
@@ -22,6 +24,7 @@
     "core/ask-wait.test.js",
     "core/only-terminal.test.js",
     "service/only-terminal.test.ts",
-    "service/asks.test.ts"
+    "service/asks.test.ts",
+    "test/test_vision_start.py"
   ]
 }

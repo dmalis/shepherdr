@@ -383,11 +383,12 @@ def session_part(how, folder, rel, path, sure=True):
 
 
 def cmd_assistant_vision(args):
-    """`herdr-task _assistant-vision -- <argv>`: the argv an Assistant starts with here (with_vision), shell-quoted
-    for ASSISTANT_SH's eval; nothing when it is unchanged."""
+    """`herdr-task _assistant-vision -- <argv>`: the argv an Assistant starts with here (with_vision, and its question
+    hook's day: launch.assistant_ask_wait), shell-quoted for ASSISTANT_SH's eval; nothing when it is unchanged."""
     words = list(args.words or [])
     if words[:1] == ["--"]:
         words = words[1:]
-    out = with_vision(words, os.getcwd())
+    from .launch import assistant_ask_wait
+    out = assistant_ask_wait(with_vision(words, os.getcwd()))   # dmalis/shepherdr#670: its question hook's day
     if out != words:
         print(" ".join(shlex.quote(a) for a in out))

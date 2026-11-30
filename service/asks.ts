@@ -4,7 +4,7 @@
 // whichever answers first wins (the hook reads one answer, then the card closes everywhere). Another machine's agents
 // (the web served from a machine other than theirs) ask in that machine's data/chat-asks: read and answered through
 // herdr-core's link.
-import { watch, readdirSync, readFileSync, writeFileSync, renameSync, existsSync, statSync, mkdirSync } from "node:fs";
+import { watch, readdirSync, readFileSync, writeFileSync, renameSync, existsSync, statSync, mkdirSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { DATA, appHome, writable } from "./paths.ts";
 import * as A from "../core/asks.js";
@@ -25,9 +25,16 @@ for f in "$d"/req/*.json; do [ -f "$f" ] || continue; n=\${f##*/}; n=\${n%.json}
   printf 'req\\t%s\\t' "$n"; tr '\\n\\t' '  ' < "$f"; echo; done
 for n in "$@"; do [ -f "$d/end/$n" ] && printf 'end\\t%s\\t%s\\n' "$n" "$(head -n 1 "$d/end/$n")"; done; echo done; exit 0`;
 // An answer there, as answer() writes one here: how it went (end/<id>), then the answer (stdin) in place at once.
-const ANSWER = `${THERE}; mkdir -p "$d/ans" "$d/end"; [ -f "$d/req/$1.json" ] || exit 3
-[ -z "$2" ] || printf '%s\\n' "$2" > "$d/end/$1"
-cat > "$d/ans/$1.json.tmp" && mv "$d/ans/$1.json.tmp" "$d/ans/$1.json"`;
+// dmalis/shepherdr#670's review: delivered only once the hook took the answer (it renames it, ask-hook.sh), never when
+// it stopped waiting first: then the answer is taken back and how it ended stays. Its how goes first, for every other
+// copy of the card, but never over the hook's own (noclobber), and counts only while it is still ours. Exit 3: it isn't
+// waiting any more; 4: it didn't take it in time (taken back, still waiting).
+const ANSWER = `${THERE}; mkdir -p "$d/ans" "$d/end"; r="$d/req/$1.json" a="$d/ans/$1.json" e="$d/end/$1"; [ -f "$r" ] || exit 3
+[ -z "$2" ] || (set -C; printf '%s\\n' "$2" > "$e") 2>/dev/null
+cat > "$a.tmp" && mv "$a.tmp" "$a" || exit 1
+i=0; while [ -f "$a" ] && [ -f "$r" ] && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+if [ -f "$a" ] && rm "$a" 2>/dev/null; then [ -f "$r" ] && exit 4; exit 3; fi
+if [ -n "$2" ]; then [ "$(cat "$e" 2>/dev/null)" = "$2" ] || exit 3; else [ ! -f "$e" ] || exit 3; fi`;
 
 /** machine and local: another machine's ask, by that machine's name and its own id there (its id here: <machine>/<local>) */
 export type Ask = { id: string; terminal: string; at: number; req: any; words: any; machine?: string; local?: string };
@@ -248,12 +255,44 @@ export class Asks {
       this.open.delete(id); this.ended(ask); for (const fn of this.listeners) fn();
       throw new Error("That question isn't waiting here any more: answer it in its terminal.");
     }
-    if (how) writeFileSync(writable(join(dir(), "end", id)), `${how}\n`);
+    // its how first, for every other copy of the card, never over the hook's own (an end it wrote as it stopped)
+    const end = writable(join(dir(), "end", id));
+    if (how) try { writeFileSync(end, `${how}\n`, { flag: "wx" }); } catch {}
     const file = writable(join(dir(), "ans", `${id}.json`));
     writeFileSync(`${file}.tmp`, out);
     renameSync(`${file}.tmp`, file);
     this.open.delete(id);
+    for (const fn of this.listeners) fn();
+    const got = await this.taken(id, file, how);
+    if (got === "slow") {
+      this.open.set(id, ask);
+      for (const fn of this.listeners) fn();
+      throw new Error("It didn't reach the agent: try again.");
+    }
     this.ended(ask);
     for (const fn of this.listeners) fn();
+    if (got === "ended") throw new Error("That question isn't waiting here any more: answer it in its terminal.");
+  }
+
+  /** dmalis/shepherdr#670's review: how long an answer here waits for its hook to take it (ask-hook.sh polls every
+   *  0.3 s; as it stops on its own, its last look at the terminal takes a moment) */
+  deliverWait = 5000;
+
+  /** Whether the hook took the answer in file: "taken" (it renamed it, and how it ended is still ours), "ended" (it
+   *  stopped waiting without it: taken back, its own end record stays) or "slow" (still waiting, not taken in time:
+   *  taken back). ANSWER's loop, here. */
+  private async taken(id: string, file: string, how: string | null | undefined): Promise<"taken" | "ended" | "slow"> {
+    const req = join(dir(), "req", `${id}.json`), end = join(dir(), "end", id);
+    const ours = () => {
+      try { return how ? readFileSync(end, "utf8") === `${how}\n` : false; } catch { return !how; }
+    };
+    for (const t0 = Date.now(); ;) {
+      if (!existsSync(file)) return ours() ? "taken" : "ended";
+      if (!existsSync(req) || Date.now() - t0 >= this.deliverWait) {
+        try { unlinkSync(file); } catch { return ours() ? "taken" : "ended"; }
+        return existsSync(req) ? "slow" : "ended";
+      }
+      await Bun.sleep(50);
+    }
   }
 }

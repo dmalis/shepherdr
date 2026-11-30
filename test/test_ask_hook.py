@@ -170,6 +170,78 @@ class AskHook(unittest.TestCase):
         p.stdin.close()
         self.assertIsNotNone(self.waiting())
 
+    def test_an_assistant_started_by_the_service_asks_once_and_waits_a_day(self):
+        # dmalis/shepherdr#670's review: a four-option question through the service's real start line for an
+        # Assistant, as its template's own `claude` and as a Settings pick (argvFor): a stand-in for Claude Code runs
+        # both copies of the hook, its settings file's (the installer's, 30 minutes) and its launch's own, as Claude
+        # Code does. One card, and the copy that waits on it is the one with the day: still waiting after 30 minutes.
+        js = ("import { wrappedCommand } from './core/clean-env.js'; import { withVision } from './core/vision-start.js';"
+              "import { argvFor } from './core/agents.js';"
+              "const w = (a) => (/^[\\w@%+=:,./-]+$/.test(a) ? a : `'${String(a).replace(/'/g, `'\\\\''`)}'`);"
+              "console.log(JSON.stringify([withVision(wrappedCommand('claude')),"
+              " withVision(wrappedCommand(argvFor({ agent: 'claude', model: 'opus' }, { agent: null, argv: [] }).argv.map(w).join(' ')))]))")
+        starts = json.loads(subprocess.run(["bun", "-e", js], capture_output=True, text=True, check=True, cwd=ROOT).stdout)
+        home = os.path.join(self.tmp, "home")
+        local = os.path.join(home, ".local")
+        os.makedirs(os.path.join(local, "bin"))
+        os.makedirs(os.path.join(local, "share", "shepherdr"))
+        os.symlink(os.path.join(ROOT, "hooks"), os.path.join(local, "share", "shepherdr", "hooks"))
+        os.symlink(os.path.join(ROOT, "mods", "tasks", "bin", "herdr-task"), os.path.join(local, "bin", "herdr-task"))
+        # Claude Code's part: each PermissionRequest hook under sh -c with the ask on stdin, its settings file's first
+        with open(os.path.join(local, "bin", "claude"), "w") as f:
+            f.write("#!/usr/bin/env python3\n"
+                    "import json, os, subprocess, sys, threading, time\n"
+                    "a = sys.argv[1:]\n"
+                    "if '--help' in a or '--version' in a: sys.exit(0)\n"
+                    "st = json.loads(a[a.index('--settings') + 1]) if '--settings' in a else {}\n"
+                    "hooks = [{'command': os.environ['FILE_HOOK'], 'timeout': 1800}]\n"
+                    "hooks += [h for e in st.get('hooks', {}).get('PermissionRequest', []) for h in e.get('hooks', [])]\n"
+                    "ran = open(os.environ['RAN'], 'a', buffering=1)\n"
+                    "def run(h):\n"
+                    "    p = subprocess.Popen(['sh', '-c', h['command']], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL)\n"
+                    "    p.stdin.write(os.environ['ASK'].encode()); p.stdin.close()\n"
+                    "    ran.write(json.dumps({'timeout': h.get('timeout'), 'pid': p.pid}) + '\\n')\n"
+                    "    p.wait(); ran.write(json.dumps({'ended': p.pid}) + '\\n')\n"
+                    "for h in hooks: threading.Thread(target=run, args=(h,), daemon=True).start()\n"
+                    "time.sleep(120)\n")
+        os.chmod(os.path.join(local, "bin", "claude"), 0o755)
+        four = {**REQ, "tool_name": "AskUserQuestion", "tool_input": {"questions": [{"question": "Which way?", "header": "Way",
+                "options": [{"label": "North"}, {"label": "East"}, {"label": "South"}, {"label": "West"}]}]}}
+        for n, start in enumerate(starts):
+            with self.subTest(start=("the template's own claude", "a Settings pick")[n]):
+                shutil.rmtree(self.asks, ignore_errors=True)
+                self.later(0)
+                ran = os.path.join(self.tmp, f"ran{n}")
+                # hc's record of it: the start line under sh -c, as herdr-core runs a template's command
+                self.term({"state": "live", "status": "blocked", "argv": ["sh", "-c", start]})
+                env = {"PATH": f"{self.bin}:/usr/bin:/bin", "HOME": home, "HERDR_APP_HOME": self.app, "HC_TERMINAL_ID": "t9",
+                       "FAKE_HC_STATE": self.state, "HERDR_TASK_STORE": os.path.join(self.tmp, "store"),
+                       "HC_SESSION": "ask-hook-test", "SHEPHERDR_SESSION": "ask-hook-test", "RAN": ran,
+                       "ASK": json.dumps(four), "FILE_HOOK": f"sh '{HOOK}'"}
+                p = subprocess.Popen(["sh", "-c", start], cwd=self.tmp, env=env, stdout=subprocess.DEVNULL,
+                                     stderr=subprocess.DEVNULL, start_new_session=True)
+                self.addCleanup(lambda p=p: (os.killpg(p.pid, signal.SIGKILL), p.wait()))
+
+                def rows():
+                    try:
+                        with open(ran) as f:
+                            return [json.loads(x) for x in f]
+                    except OSError:
+                        return []
+                end = time.time() + 30
+                while time.time() < end and not (len([r for r in rows() if "pid" in r]) >= 2 and any("ended" in r for r in rows())):
+                    time.sleep(0.1)
+                time.sleep(1)
+                gone = {r["ended"] for r in rows() if "ended" in r}
+                waits = [r["timeout"] for r in rows() if "pid" in r and r["pid"] not in gone]
+                self.assertEqual(waits, [86400], rows())   # the settings file's copy stepped aside; the day's waits
+                req = os.path.join(self.asks, "req")
+                self.assertEqual(len(os.listdir(req)), 1)
+                self.later(31 * 60)   # past the settings file's 30 minutes: still its card
+                time.sleep(1.5)
+                self.assertEqual(len([f for f in os.listdir(req) if f.endswith(".json")]), 1)
+                os.killpg(p.pid, signal.SIGKILL)
+
     def test_codex_on_approve_for_me_gets_no_card(self):
         # #1464: an Assistant on Codex's Approve for me: Codex runs this before its own review, which answers, so no
         # card waits on the person; the same Codex on Auto still asks on it

@@ -180,6 +180,20 @@ def with_ask_wait(out, assistant):
     return _with_settings(list(out), i, {**cur, "hooks": hooks})
 
 
+def assistant_ask_wait(argv):
+    """An Assistant's argv with its question hook's day in its own --settings (with_ask_wait), from its claude word on
+    (any words before it kept): every way an Assistant starts runs it, as it execs (herdr-task _assistant-vision) or
+    as revive resumes it (dmalis/shepherdr#670's review). Codex and anything else: as it is. Never raises."""
+    out = [str(a) for a in argv or []]
+    try:
+        at = next((i for i, a in enumerate(out) if (i == 0 or not a.startswith("-")) and os.path.basename(a) in ("claude", "codex")), -1)
+        if at < 0 or os.path.basename(out[at]) != "claude":
+            return out
+        return [*out[:at], *with_ask_wait(out[at:], assistant=True)]
+    except Exception:  # noqa: BLE001: the wait never stops an Assistant's start
+        return out
+
+
 def _with_settings(out, i, merged):
     if i is not None:
         out[i + 1] = json.dumps(merged)

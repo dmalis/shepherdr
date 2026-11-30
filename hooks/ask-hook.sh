@@ -45,6 +45,26 @@ command -v hc >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && watch=1
 # agent waits for both, so this copy steps aside. So does it for an Assistant started with this hook in its own
 # --settings ("HERDR_ASK_CHAINED=1 sh …", core/ask-wait.js: its day-long wait, dmalis/shepherdr#670). Codex's is inside a -c value (hooks.PermissionRequest=...),
 # never a word of its own: matching only a bare "_allow" put two cards up for each ask (#866).
+# dmalis/shepherdr#670's review: an Assistant's launch --settings can be added only as it starts (core/vision-start.js
+# eval, herdr-task _assistant-vision) or sit inside its start's sh -c line, where hc's record of its argv doesn't show
+# them as words: its own process does. The processes this runs under, up to the agent's own (the first that names
+# claude), are read for the launch's copy of this hook.
+own_hook() {
+  p=$PPID n=0
+  while [ "$n" -lt 5 ] && [ "${p:-0}" -gt 1 ] 2>/dev/null; do
+    if [ -r "/proc/$p/cmdline" ]; then
+      a=$(tr '\000' ' ' < "/proc/$p/cmdline" 2>/dev/null)
+      p=$(sed 's/.*) //' "/proc/$p/stat" 2>/dev/null | cut -d' ' -f2)
+    else
+      a=$(ps -ww -o args= -p "$p" 2>/dev/null) || return 1
+      p=$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' ')
+    fi
+    case "$a" in *'"HERDR_ASK_CHAINED=1 sh '*) return 0 ;; *ask-hook.sh*) ;; *claude*) return 1 ;; esac
+    n=$((n + 1))
+  done
+  return 1
+}
+[ -z "${HERDR_ASK_CHAINED:-}" ] && own_hook && exit 0
 if [ -z "${HERDR_ASK_CHAINED:-}" ] && [ "$watch" = 1 ] \
   && hc get "$t" --json 2>/dev/null | jq -e '(.argv // []) as $a | ($a | index("_allow")) != null
        or any($a[]; tostring | startswith("hooks.PermissionRequest=") and contains(" _allow --command "))
@@ -63,13 +83,15 @@ req="$d/req/$id.json"
 ans="$d/ans/$id.json"
 end="$d/end/$id"
 seen="$d/seen/$id"
-done_() { rm -f "$req" "$req.tmp" "$ans" "$seen"; exit 0; }
+# An answer it didn't take stays (dmalis/shepherdr#670's review): the app that wrote it sees it wasn't delivered and
+# takes it back. One it takes, it renames first, so the app knows it went.
+done_() { rm -f "$req" "$req.tmp" "$ans.got" "$seen"; exit 0; }
 # Over without a decision from here: why, for the card's quiet line, then go.
 ended() { printf '%s\n' "$1" > "$end.tmp" 2>/dev/null && mv "$end.tmp" "$end" 2>/dev/null; done_; }
 # Claude stops the hook itself when its prompt is refused or interrupted in the terminal.
 trap 'ended "$(how declined)"' TERM INT HUP
 mkdir -p "$d/req" "$d/ans" "$d/end" 2>/dev/null || exit 0
-find "$d/end" "$d/seen" -type f -mmin +1440 -delete 2>/dev/null
+find "$d/end" "$d/seen" "$d/ans" -type f -mmin +1440 -delete 2>/dev/null
 cat > "$req.tmp" 2>/dev/null && mv "$req.tmp" "$req" 2>/dev/null || done_
 # Codex's request (its turn_id): how long a card may go unread before Codex asks in its terminal.
 unseen=-1
@@ -125,8 +147,8 @@ armed=0
 # Up to its limit (the hook's timeout in the CLI's settings is the same).
 i=0
 while [ "$(( $(date +%s) - began ))" -lt "$limit" ]; do
-  if [ -f "$ans" ]; then
-    cat "$ans" 2>/dev/null
+  if [ -f "$ans" ] && mv "$ans" "$ans.got" 2>/dev/null; then
+    cat "$ans.got" 2>/dev/null
     done_
   fi
   if [ "$unseen" -ge 0 ] && [ ! -f "$seen" ] && [ "$i" -ge "$unseen" ]; then
