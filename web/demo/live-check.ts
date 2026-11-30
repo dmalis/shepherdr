@@ -174,6 +174,8 @@ async function lastKnownTasks(when: string) {
   check((await page.locator('.row.tk .l2', { hasText: /^Last known · / }).count()) > 0, `${when}: task rows say Last known`)
   check((await page.locator('.cnt.needs').count()) === 0, `${when}: no red count`)
   check((await page.locator('.vrow .past-sr', { hasText: 'last known' }).count()) === 1, `${when}: the Needs you count is said as last known`)
+  const grp = (await page.locator('button.grp', { hasText: 'Needs you' }).first().innerText().catch(() => '')).replace(/\s+/g, ' ').trim()
+  check(/^Needs you · \d+ · Last known$/.test(grp), `${when}: the Needs you group says Last known in words (${grp})`)
   check((await page.locator('.i.turn, .wdots, .tl').count()) === 0, `${when}: nothing turns or bounces, no time left`)
 }
 await lastKnownTasks('cut off')

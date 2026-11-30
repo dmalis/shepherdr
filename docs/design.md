@@ -332,8 +332,9 @@ Use these before making anything new; each has its states in `ds.css`.
   itself, and the line stays through every try and wake until a link gives its own whole snapshot, when the line goes
   and the new data shows in the same redraw. Meanwhile every status shown reads **Last known**, in words and to a
   screen reader ("Last known: Working"): its mark at half opacity and still (no turning ring, no dots, no countdown,
-  no time left, a reported share kept as it was), a Needs you count quiet instead of red, an open question as history
-  to read, with no buttons. Reports, chats and their words stay readable, and the box still sends (the outbox). A
+  no time left, a reported share kept as it was), a Needs you count quiet instead of red (said as last known to a
+  screen reader; the Tasks pane's group header reads "Needs you · 13 · Last known", the one word for the badges that
+  have no room for it), an open question as history to read, with no buttons. Reports, chats and their words stay readable, and the box still sends (the outbox). A
   screen reader hears the loss once and, after it, "Shepherdr is back." once. A pane that failed for it asks again
   once the link is back. A first load never shows a blank page: Loading…, under the same line once the link fails.
   An error says what happened and what to do.

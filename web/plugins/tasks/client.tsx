@@ -717,6 +717,8 @@ const EMPTY_VIEW: Record<View, string> = { needs: 'Nothing needs you', working: 
 function Now({ snap, place }: { snap: Snapshot; place: string }) {
   const ui = useUI()
   const f = ui.tf
+  // fork #596: while Shepherdr can't be reached, the Needs you count is last known: its header says so in words
+  const past = useLastKnown()
   // one repo picked: its head on top (its space, or Make it a space), and the rows leave out its tag
   const repo = f.repo.length === 1 ? reposOf(snap).find((r) => r.key === f.repo[0]) : undefined
   // and the quiet lines other plugins put over the groups (stalls: an install held, dmalis/shepherdr#488)
@@ -766,6 +768,7 @@ function Now({ snap, place }: { snap: Snapshot; place: string }) {
           <div key={g.name} style={{ display: 'contents' }}>
             <button type="button" className="grp" aria-expanded={isOpen} onClick={() => setUI({ open: { ...ui.open, [key]: !isOpen } })}>
               {g.name} · {g.tasks.length + questions.length + chats.length}
+              {past && g.name === 'Needs you' && <span className="grp-past"> · {LAST_KNOWN}</span>}
               <I n="down" c="s16" />
             </button>
             {/* its hand-up's words when that is what its row leads with (another of its actions has a row of its own below) */}
