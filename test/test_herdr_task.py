@@ -15264,6 +15264,88 @@ class ReadyAndPrFlow(unittest.TestCase):
         github.pr_open(self.store, self.task, "o/r", "Done again")
         self.assertEqual([a for a in asked if a[:2] == ("pr", "edit")], [])  # its own words stay
 
+    # ---- dmalis/shepherdr#692: the description from a file, never a path posted as one -----------------------------
+    def cli_run(self, *argv):
+        """herdr-task <argv> through cli.main, as an agent runs it; ready stops at ready_words and reviewed at Herdr's
+        reviewer step, each keeping the args they got. (exit code, what it said, those args or None)"""
+        import contextlib
+        import io
+        import herdr_task.review_records as review_records
+        from herdr_task import cli
+        got = []
+
+        def stop(args):
+            got.append(args)
+            raise self.commands.Fail("stopped here by the test")
+        self.patch(self.commands, "own_core_check", lambda: None)
+        self.patch(self.commands, "ready_words", stop)
+        self.patch(review_records, "cmd_reviewed", lambda args: got.append(args) or True)
+        out = io.StringIO()
+        with self.mock.patch.object(sys, "argv", ["herdr-task", *argv]), contextlib.redirect_stdout(out), \
+                contextlib.redirect_stderr(out):
+            code = cli.main()
+        return code, out.getvalue(), (got[0] if got else None)
+
+    def body_file(self, text, name="pr.md", mode="w"):
+        path = os.path.join(self.root, name)
+        with open(path, mode, **({} if "b" in mode else {"encoding": "utf-8"})) as f:
+            f.write(text)
+        return path
+
+    BODY = "## Summary\n\nReads the description from a file.\n\n<!-- shepherdr:vision -->\n1. ✓ fits\n<!-- /shepherdr:vision -->\n"
+
+    def test_ready_and_reviewed_read_the_description_from_pr_body_file(self):
+        path = self.body_file(self.BODY)
+        for verb in ("ready", "reviewed"):
+            with self.subTest(verb=verb):
+                code, said, args = self.cli_run(verb, "SHEP-1", "--pr-body-file", path)
+                self.assertIsNotNone(args, said)
+                self.assertEqual(args.pr_body, self.BODY)   # the file's text, UTF-8, never its path
+        # the same path into the description as --pr-body: the pull request opens with the file's words
+        self.remote()
+        self.commit(self.task["worktree"], "work", "a.txt")
+        self.commands.pr_words(self.task, args)
+        github, asked = self.gh_with([""])
+        github.pr_open(self.store, self.task, "o/r", "Done")
+        create = next(a for a in asked if a[:2] == ("pr", "create"))
+        self.assertIn("Reads the description from a file.", create[create.index("--body") + 1])
+        self.assertNotIn(path, create[create.index("--body") + 1])
+
+    def test_a_path_given_as_pr_body_is_refused_naming_pr_body_file(self):
+        path = self.body_file(self.BODY)
+        here = os.getcwd()
+        self.addCleanup(os.chdir, here)
+        os.chdir(self.root)
+        for verb in ("ready", "reviewed"):
+            for given in (path, f"  {path}\n", "pr.md"):   # whole value, stripped; relative to where it runs
+                with self.subTest(verb=verb, given=given):
+                    code, said, args = self.cli_run(verb, "SHEP-1", "--pr-body", given)
+                    self.assertEqual(code, 1)
+                    self.assertIsNone(args)   # refused before anything else
+                    self.assertIn("--pr-body-file", said)
+                    self.assertIn("is the path of a file", said)
+        # words that only mention a file, or a path that names no file, are a description as written
+        for given in ("See pr.md for the rest.", "missing.md", "Part of #692\npr.md"):
+            with self.subTest(given=given):
+                code, said, args = self.cli_run("ready", "SHEP-1", "--pr-body", given)
+                self.assertEqual(args.pr_body, given)
+
+    def test_pr_body_file_refuses_a_missing_empty_or_unreadable_file_with_why(self):
+        empty, folder = self.body_file("  \n\n"), os.path.join(self.root, "notes")
+        os.mkdir(folder)
+        latin = self.body_file(b"caf\xe9\n", name="latin.md", mode="wb")
+        for given, why in ((os.path.join(self.root, "gone.md"), "isn't a file here"), (folder, "it's a folder"),
+                           (empty, "is empty"), (latin, "isn't UTF-8"), ("", "needs the path")):
+            with self.subTest(given=given):
+                code, said, args = self.cli_run("ready", "SHEP-1", "--pr-body-file", given)
+                self.assertEqual(code, 1)
+                self.assertIsNone(args)
+                self.assertIn(why, said)
+        code, said, args = self.cli_run("ready", "SHEP-1", "--pr-body", "Text.", "--pr-body-file", self.body_file("x"))
+        self.assertEqual((code, args), (1, None))
+        self.assertIn("not both", said)
+        self.assertNotIn("Text.", self.task.get("pr_body") or "")
+
     def test_accept_takes_a_draft_out_of_draft_before_merging(self):
         self.task.update(state="ready", pr={"number": 9, "url": "u", "repo": "o/r"}, pr_draft=True)
         views = [{"state": "OPEN", "mergeable": "MERGEABLE", "mergeStateStatus": "DRAFT", "statusCheckRollup": [],

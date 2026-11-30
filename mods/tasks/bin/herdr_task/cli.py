@@ -428,6 +428,9 @@ def main():
                                       "\"<task ref>: <task title>\"); a later ready with it renames the open one")
     c.add_argument("--pr-body", help="the pull request's description, as written (#1087; default: Shepherdr's summary, "
                                      "details and proof); a later ready with it replaces the open one's")
+    # dmalis/shepherdr#692: the description from a file, as gh's --body-file
+    c.add_argument("--pr-body-file", dest="pr_body_file", metavar="FILE",
+                   help="as --pr-body, read from this file (UTF-8); a --pr-body that is only a file's path is refused")
     c.add_argument("--issue", action="append", help="an issue this work is part of, by its number (repeat it, or 12,13): its "
                                                     "pull request says Part of #n; replaces its brief's Issues line (\"\" names none)")
     c.add_argument("--draft", action="store_true", help="open its pull request as a draft (#1155); Accept marks it ready "
@@ -465,6 +468,9 @@ def main():
     # dmalis/shepherdr#543: the pull request description its reviewer checks (as ready's --pr-body)
     c.add_argument("--pr-body", dest="pr_body", help="where Herdr starts the reviewer: the pull request description you "
                                                      "plan (kept, as ready's --pr-body), for your reviewer to check")
+    # dmalis/shepherdr#692: the description from a file, as gh's --body-file
+    c.add_argument("--pr-body-file", dest="pr_body_file", metavar="FILE",
+                   help="as --pr-body, read from this file (UTF-8); a --pr-body that is only a file's path is refused")
     # feedback c9ffcc8272: a design round before building
     c.add_argument("--design", metavar="FILE", help="where Herdr starts the reviewer: have a design reviewed before you "
                                                     "build it (a design round, none of your review rounds); run it again "
