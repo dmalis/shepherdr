@@ -324,15 +324,23 @@ recovery point (`recovery`, the newest install CI passed).
    machine, the runner's CLI or the recorded source, as for an install; the install folder isn't clean at the
    baseline (someone moved it); the recovery point's commit isn't in the folder; its installer would write an
    agent's hook file (install's hooks check); live, the ask isn't allowed from this terminal.
-2. Then phase `rolling-back` (the rollback record says `recover`, so a resume through `rollback` goes on as a
-   recover), `checkout --detach <recovery sha>`, the update asked from the run's own terminal, its outcome read.
+2. Then the run's sync hold in both files (refused, nothing moved, when it can't be written: the last healthy
+   doctor let go of it), phase `rolling-back` (the rollback record says `recover`, so a resume through `rollback`
+   goes on as a recover), `checkout --detach <recovery sha>`, the update asked from the run's own terminal, its
+   outcome read. A recover that died before its ask runs the CLI, hooks and terminal checks and writes the hold
+   again before it moves or asks; one that fails is **unknown**, nothing asked.
 3. The agents' hook files as they were before, then health on the recovery point (the lines rollback runs on the
    baseline). Pass: **rolled back**: the recovery point is the baseline, the install it left is quarantined
    (`its later use (recover)`, so it is never the recovery point again), and the install is counted (path
    `recover`). Anything else is **unknown: rollback failed** (phase `broken`, both SHAs quarantined, the lease kept).
 
 It needs only the run's existing terminal and `update-shepherdr`, so it works while task starts are broken: health's
-tasks line lists a scratch store and starts no worker. Live, an Assistants list that can't be read before it moves
+tasks line lists a scratch store and starts no worker. The run is any open run of a schedule that may update, from
+its own terminal, including one whose `finish` already let go of the lease (a break found later): a free lease is
+taken as the folder moves and let go once rolled back; another run's open lease refuses it. A done run can't ask for
+the update (`update-shepherdr` refuses it), so `recover` refuses with nothing moved; then the schedule's next run
+recovers, and while no task can start, going back is the person's own update of the install folder to the
+recovery point's tag. Live, an Assistants list that can't be read before it moves
 counts as none, so health then checks only that they can be listed after. Nothing calls `recover` on its own yet: the
 per-project "After a broken install" setting and the signals that define "broken" come later.
 

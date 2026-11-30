@@ -836,9 +836,85 @@ class Recover(World):
         self.assertEqual((out["outcome"], out["baseline"]), ("rolled-back", self.B))
         self.assertEqual(len(self.asks()), 2, "never asked twice")
 
-    def finish(self):
+    def test_a_later_break_after_the_runs_finish(self):
+        """The run finished (the lease let go) and is still open: its own terminal recovers, taking the free lease
+        and letting go of it again. Once the run is done, the update can't be asked: refused, nothing moved."""
+        self.assertEqual(self.finish(says="3.2.22 with our patches")["outcome"], "installed")
+        self.assertIsNone(self.st()["lease"])
+        self.set(tasks={self.RUN: {"state": "done", "automation": 7}})
+        with self.assertRaises(Refused) as e:
+            self.recover()
+        self.assertEqual((e.exception.fields["gate"], self.head(), len(self.asks())), ("permission", self.C, 1))
+        self.assertIn("is done", e.exception.why)
+        self.assertEqual((self.st()["phase"], self.st()["lease"]), ("healthy", None), "nothing taken")
+        self.set(tasks={self.RUN: {"state": "ready", "automation": 7}}, plan=["ok"])
+        self.assertEqual(self.recover()["outcome"], "rolled-back")
+        st = self.st()
+        self.assertEqual((st["phase"], self.head(), st["lease"]), ("rolled-back", self.B, None))
+        # another run's open lease refuses it
+        with state.locked(self.p) as st:
+            st["lease"] = {"run": "SYNC-2", "folder": self.space, "at": state.stamp()}
+            st["recovery"] = {"sha": self.C, "version": "3.2.22"}
+        with self.assertRaises(Refused) as e:
+            self.recover()
+        self.assertIn("SYNC-2", e.exception.why)
+
+    def test_refused_when_the_sync_hold_cant_be_written(self):
+        """The last healthy doctor let go of both holds: the recover writes them before the folder moves, or moves
+        nothing (linked machines never take the recovery point's helpers before its health)."""
+        for path in (os.path.join(self.root, ".herdr", "sync-hold"),
+                     os.path.join(self.root, ".local", "state", "shepherdr", "sync-hold")):
+            if os.path.exists(path):
+                os.remove(path)
+        shutil.rmtree(os.path.join(self.root, ".herdr"))
+        with open(os.path.join(self.root, ".herdr"), "w") as f:     # a file where the hold's folder goes
+            f.write("x\n")
+        with self.assertRaises(Refused) as e:
+            self.recover()
+        self.assertEqual((e.exception.fields["gate"], self.head(), len(self.asks())), ("hold", self.C, 1))
+        self.assertEqual((self.st()["phase"], self.st()["rollback"]), ("healthy", None))
+        os.remove(os.path.join(self.root, ".herdr"))
+        self.set(plan=["ok"])
+        self.assertEqual(self.recover()["outcome"], "rolled-back")
+        last = self.load_cfg()["asked_with"][-1]
+        self.assertEqual((last["head"], last["holds"]), (self.B, [install.HOLD_LINE + "\n"] * 2),
+                         "both holds were there when the update was asked")
+
+    def test_a_resumed_recover_checks_again_before_it_moves(self):
+        """A recover that died after its phase was written and before its checkout: its resume (through rollback,
+        as the walk does) runs the terminal and hooks checks again and asks nothing when one fails."""
+        with mock.patch.object(install, "checkout", side_effect=RuntimeError("the run died")):
+            with self.assertRaises(RuntimeError):
+                self.recover()
+        self.assertEqual((self.st()["phase"], self.head(), len(self.asks())), ("rolling-back", self.C, 1))
+        with mock.patch.dict(os.environ, {"HERDR_BROWSER_TASK": "OTHER-2"}):
+            with self.assertRaises(Refused) as e:
+                self.rollback()
+        self.assertEqual((e.exception.fields["outcome"], e.exception.fields["gate"]), ("unknown", "resume"))
+        self.assertIn("own terminal", e.exception.why)
+        with mock.patch.object(install, "hooks_would_change", return_value=[".claude/settings.json"]):
+            with self.assertRaises(Refused) as e:
+                self.rollback()
+        self.assertIn("the update would write", e.exception.why)
+        settings = os.path.join(self.root, ".claude", "settings.json")
+        with open(settings, "rb") as f:
+            kept = f.read()
+        with open(settings, "ab") as f:
+            f.write(b"\n")
+        with self.assertRaises(Refused) as e:
+            self.rollback()
+        self.assertIn("hook file changed", e.exception.why)
+        self.assertEqual((self.st()["phase"], self.head(), len(self.asks())), ("rolling-back", self.C, 1),
+                         "nothing moved, nothing asked")
+        with open(settings, "wb") as f:
+            f.write(kept)
+        self.set(plan=["ok"])
+        self.assertEqual(self.rollback()["outcome"], "rolled-back")
+        self.assertEqual((self.head(), len(self.asks())), (self.B, 2))
+
+    def finish(self, says=None):
         with mock.patch.object(gate, "fetch_for_finish"), mock.patch.object(gate, "branch_problem"):
-            return gate.finish(self.p, self.RUN, self.space, self.wt)
+            return gate.finish(self.p, self.RUN, self.space, self.wt, says=says)
 
 
 class Resume(World):

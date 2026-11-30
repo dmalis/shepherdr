@@ -1319,14 +1319,24 @@ def recover(p, run_key, folder, live=True, hostname=None, env=None, now=time.tim
     nothing and leaves the phase as it was), the install folder checked out at it, the update asked from the run's
     own terminal, health on it. Health passing makes it the baseline and quarantines the install it left; anything
     else is broken, as for rollback. It starts no task: only the run's terminal and update-shepherdr, and health's
-    tasks line lists a scratch store. Called again (phase rolling-back, a recover under way) it resumes."""
+    tasks line lists a scratch store. Called again (phase rolling-back, a recover under way) it resumes, its checks
+    and the sync hold again before anything moves.
+
+    The run is any open run of a schedule that may update, from its own terminal: one whose finish let go of the
+    lease too (a later break). A free lease is taken as the folder moves and let go once it is rolled back; another
+    run's open lease refuses it. A done run can't ask for the update: refused, nothing moved."""
     s = site(p, live, hostname)
     with state.locked(p) as st:
-        state.owns_lease(st, run_key, folder)
+        if st.get("lease"):
+            state.owns_lease(st, run_key, folder)
         phase, rb = st.get("phase"), dict(st.get("rollback") or {})
         point, base = dict(st.get("recovery") or {}), dict(st.get("baseline") or {})
         bad = state.quarantined(st, point.get("sha"))
-    if phase != "rolling-back" or not rb.get("recover"):
+    resumed = phase == "rolling-back" and rb.get("recover")
+    if resumed:
+        with state.locked(p) as st:
+            state.owns_lease(st, run_key, folder)
+    else:
         if phase not in state.FINAL and phase is not None:
             raise Refused(f"the phase is {phase}: finish that first (preflight says where to resume); nothing moved",
                           outcome="stop")
@@ -1342,23 +1352,36 @@ def recover(p, run_key, folder, live=True, hostname=None, env=None, now=time.tim
                           "nothing moved", outcome="stop", gate="quarantine")
         before = recover_checks(s, run_key, folder, left, target, env)
         with state.locked(p) as st:
+            took = not st.get("lease")
+            if took:
+                st["lease"] = {"run": run_key, "folder": folder, "at": state.stamp()}
             state.owns_lease(st, run_key, folder)
             if st.get("phase") != phase or (st.get("baseline") or {}).get("sha") != left:
                 raise Refused("the state moved meanwhile; nothing moved", outcome="stop")
+            # the sync to other machines held before the folder moves (the last healthy doctor let go of it):
+            # refused, nothing written or moved
+            hold_sync(s)
             state.set_phase(st, "rolling-back")
             st["rollback"] = rb = {"sha": target, "from": left, "recover": True, "version": point.get("version"),
                                    "tag": point.get("tag"), "at": state.stamp(), "before": before, "ask": None,
-                                   "update": None}
+                                   "update": None, "took_lease": run_key if took else None}
     target, left = rb["sha"], rb.get("from")
     if not rb.get("ask"):
         if not folder_at(s, left, target):
             recover_broken(p, left, target, "the install folder changed during the recover")
             raise Refused("the install folder is at neither the installed commit nor the recovery point, or has "
                           "changes: someone else's change; nothing moved", outcome="broken")
-        try:
-            hold_sync(s)    # the run's hold through the update: the recovery point's healthy doctor lets go
-        except Refused:
-            pass            # it is already there; never a reason to stay on the install that broke
+        if resumed:
+            # a recover that died before its ask: whoever had the folder or this terminal since, its checks again
+            why = recover_resume_checks(s, run_key, folder, rb, env)
+            if not why:
+                try:
+                    hold_sync(s)
+                except Refused as e:
+                    why = e.why
+            if why:
+                raise Refused(f"the recover stopped before its update was asked for, and now {why}: nothing was "
+                              "asked; the person looks", outcome="unknown", gate="resume")
         if not checkout(s, target):
             recover_broken(p, left, target, "the recover's checkout")
             raise Refused(f"the install folder can't be checked out at the recovery point {target[:12]}",
@@ -1407,6 +1430,8 @@ def recover(p, run_key, folder, live=True, hostname=None, env=None, now=time.tim
             {"sha": target, "version": rec.get("version"), "at": state.stamp(), "tag": rb.get("tag"),
              "run": run_key, "path": "recover"}]
         state.set_phase(st, "rolled-back")
+        if rb.get("took_lease") == run_key and (st.get("lease") or {}).get("run") == run_key:
+            state.release_lease(st, run_key, folder)    # it was free when the recover began: free again
     return {"outcome": "rolled-back", "baseline": target, "version": rec.get("version"), "tag": rb.get("tag"),
             "quarantined": left, "lines": words}
 
@@ -1442,6 +1467,30 @@ def recover_checks(s, run_key, folder, left, target, env=None):
         # a broken install may not list its Assistants: then health checks only that they can be listed afterwards
         before["assistants"] = assistants() or []
     return before
+
+
+def recover_resume_checks(s, run_key, folder, rb, env=None):
+    """Before a resumed recover moves the folder or asks: the updater, the CLI and the source; the agents' hook files
+    as its checks found them and still none its update would write; (live) the ask allowed from this terminal. None,
+    or why not."""
+    try:
+        updater(s)
+        installed_cli(s)
+        recorded_source(s)
+    except Refused as e:
+        return e.why
+    was = (rb.get("before") or {}).get("hooks")
+    if not was or hook_shas(s) != was:
+        return "an agent's hook file changed since the recover's checks"
+    try:
+        changed = hooks_would_change(s, s.folder, rb.get("sha"))
+    except Refused as e:
+        return e.why
+    if changed:
+        return "the update would write " + " and ".join(HOOK_NAMES[f] for f in changed)
+    if s.live:
+        return may_ask(run_key, folder, env)
+    return None
 
 
 def recover_broken(p, left, target, step, health=None):
