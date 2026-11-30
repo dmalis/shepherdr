@@ -20399,6 +20399,42 @@ class ConfirmedSaves(unittest.TestCase):
                 self.assertEqual(synced[:2], [store, above])
                 self.assertNotIn("file-confirm", [n for n, _ in seen], "the list itself is the one it confirmed")
 
+    def test_a_linked_store_has_the_folders_of_both_paths_confirmed(self):
+        """The store reached through a link (Shepherdr's folders moved to another disk leave tasks a link,
+        test_layout.py's test_another_disk). The folder holding the link and the ones holding the real folder are all
+        confirmed; the real folder renamed away and back has its parent confirmed again, by a save and by an open
+        that changes nothing."""
+        from unittest import mock
+        real = os.path.join(self.tmp, "other-disk", "tasks")
+        link = os.path.join(self.tmp, "herdr", "tasks")
+        os.makedirs(real)
+        os.makedirs(os.path.dirname(link))
+        os.symlink(real, link)
+        with mock.patch.object(self.store_mod, "STORE", link):
+            with self.steps() as seen:
+                self.add("Linked")
+            synced = [p for n, p in seen if n == "dir-sync"]
+            for d in (link, os.path.dirname(link), os.path.dirname(real), self.tmp):
+                self.assertIn(d, synced)
+            self.assertNotIn(real, synced, "the real folder itself: synced once, through the link")
+            self.assertEqual(self.path().startswith(link + os.sep), True)
+            for case in ("a save", "an unchanged open"):
+                with self.subTest(case):
+                    time.sleep(0.05)  # past the coarsest clock tick of this file system, so the stamps move
+                    os.rename(real, real + "-aside")
+                    fd = os.open(os.path.dirname(real), os.O_RDONLY)
+                    os.fsync(fd)
+                    os.close(fd)
+                    os.rename(real + "-aside", real)
+                    with self.steps() as seen:
+                        if case == "a save":
+                            self.change("After the move")
+                        else:
+                            with self.store_mod.Store(self.loc):
+                                pass
+                    self.assertIn(os.path.dirname(real), [p for n, p in seen if n == "dir-sync"])
+            self.assertEqual(self.task(1)["title"], "After the move")
+
     def test_a_folder_changed_a_moment_ago_is_never_counted_on(self):
         """A stamp from the last moments may not show a change made in the same clock tick: such a folder is synced
         on every save until its stamps are older than durable.RECENT_NS."""

@@ -303,6 +303,10 @@ def open_lock(path):
         return None, False
 
 
+class OtherRepo(Fail):
+    """dmalis/shepherdr#599: the list kept for this folder names another repo (other_repo_words())."""
+
+
 class Busy(Fail):
     """The list's lock not free within a change's wait."""
 
@@ -479,7 +483,7 @@ class Store:
             if why:
                 self.lock.close()
                 self.lock = None
-                raise Fail(why)
+                raise OtherRepo(why)
             return True
         # the same repo, its old folder gone: its own list, moved with it (folder_store_path())
         return bool(pid) and d.get("project_id") == pid and not os.path.isdir(folder)
@@ -924,18 +928,6 @@ def other_repo_words(path, d, pid):
             "shepherdr.id isn't this repo's). Nothing was changed. If this is that same project (cloned again), give "
             f"it that id: git -C {q(folder)} config --local shepherdr.id {q(theirs)}. Else move that repo back here, or "
             "move its list out of the way. Then try again.")
-
-
-def other_repo(folder):
-    """other_repo_words() for the list kept for folder, read without its lock (list --all leaves that one out and
-    says why, instead of failing every project)."""
-    loc = locate(folder)
-    path = Store(loc).path
-    d = read_list(path)
-    if not is_task_list(d) or d.get("folder") != loc["folder"]:
-        return None
-    pid = project_id(loc["folder"]) if os.path.exists(os.path.join(loc["folder"], ".git")) else None
-    return other_repo_words(path, d, pid)
 
 
 def read_list(p):

@@ -117,15 +117,16 @@ def confirm(path, top=None):
 def chain(d, top=None):
     """The folders a list in d needs on disk to be found again: d and each one above it, up to top when d is in it
     (the person's home folder, there long before herdr-task), else up to the root of d's file system (where it is
-    mounted). Any of them may be new (a first save; one that never finished, its process gone; a store made again),
+    mounted), by the path as written. Any of them may be new (a first save; one that never finished, its process gone; a store made again),
     so none is taken as on disk without being confirmed."""
     d = os.path.abspath(d)
     top = os.path.abspath(top) if top and (d + os.sep).startswith(os.path.abspath(top) + os.sep) else None
     out, p = [d], d
-    dev = os.stat(d).st_dev
-    while p != top:
+    # by the path as written: a link on the way is an entry in the folder above it, never a mount (dirs() adds the
+    # folders of the real path)
+    while p != top and not (top is None and os.path.ismount(p)):
         up = os.path.dirname(p)
-        if up == p or (top is None and os.stat(up).st_dev != dev):
+        if up == p:
             break
         p = up
         out.append(p)
@@ -137,7 +138,14 @@ def dirs(d, top=None, mine=True):
     confirmed as it is now. Any of them that can't be opened or synced raises OSError: the list isn't confirmed."""
     d = os.path.abspath(d)
     start = time.time_ns()
-    for p in chain(d, top):
+    walk = chain(d, top)
+    real = os.path.realpath(d)
+    if real != d:
+        # a store reached through a link (a store moved to another disk, test_layout.py): the folders holding the
+        # real one count too, its own folder synced already through d
+        rtop = os.path.realpath(top) if top else None
+        walk += [p for p in chain(real, rtop)[1:] if p not in walk]
+    for p in walk:
         step("dir-open", p)
         fd = os.open(p, DIR_FLAGS)
         try:
