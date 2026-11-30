@@ -236,9 +236,9 @@ def main():
         print(f"shepherdr-task: {verb} runs on the machine that has the task, from its own agent's terminal: nothing sent.",
               file=sys.stderr)
         return 1
-    if verb == "accept" and lead and in_agent_terminal() and "--by-agent" not in rest:
-        # dmalis/shepherdr#616: an agent's accept sent to another machine or run as a job says so there, where its
-        # terminal can't be read: a vision hold is the person's own Accept (vision_hold.refused)
+    if verb in ("accept", "merge") and lead and in_agent_terminal() and "--by-agent" not in rest:
+        # dmalis/shepherdr#616 (#730: its Merge too): an agent's accept sent to another machine or run as a job says so
+        # there, where its terminal can't be read: a vision hold is the person's own Accept (vision_hold.refused)
         argv.insert(argv.index(verb) + 1, "--by-agent")
     if argv[:1] == ["--detach"]:
         # #1211: the window's way to run an action that may outlast its 30 s (an Accept waiting on GitHub's merge)
@@ -822,6 +822,7 @@ def main():
     c.add_argument("--withdraw", action="store_true", help="take back a fix request that no longer applies (its agent stood "
                    "down, or it was fixed elsewhere): the task goes back to Ready and that problem isn't raised again at the same commit")
     c = cmd("merge", cmd_merge, "ask the task's agent to merge it (the Merge button)")
+    c.add_argument("--by-agent", action="store_true", help=argparse.SUPPRESS)  # from an agent's terminal (main)
     agent_opts(c)
     c.add_argument("--space")
     c = cmd("resume", cmd_resume, "continue a stopped task")

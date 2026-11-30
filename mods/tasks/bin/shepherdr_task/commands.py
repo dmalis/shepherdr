@@ -1829,6 +1829,7 @@ def finalize(s, t):
             t["attention"], t["attention_at"] = held, now()
             return msg + " " + held
         landing.local_record(s, t)  # dmalis/shepherdr#730: its landing record, before the merge here
+        landing.rebasing(s, t)
         try:
             sent, started = tell(s, t, local_merge_msg(s, t), None)
             t["merge_requested"] = now()
@@ -1906,13 +1907,15 @@ def cmd_state(args, state):
             if t["state"] == "done" and t.get("merged"):
                 t["kept_open"] = True
                 t["was_merged"] = True  # SHEP-423: its merge stays a fact (done again: merged, not "not merged")
-            for k in ("reviews", "review", "auto_merge", "merged", "nothing_to_merge", "accepted_at", "merge_asked", "merge_by", "landing_accepted", "merge_queued", "closed_unmerged", "kept_why",
+            for k in ("reviews", "review", "auto_merge", "merged", "nothing_to_merge", "accepted_at", "merge_asked", "merge_by", "landing_accepted", "landing_local", "merge_queued", "closed_unmerged", "kept_why",
                       "quiet", "told", "told_sent", "waits_why", "closed_alone", "left_files"):
                 t.pop(k, None)
         if state == "done" and (t.get("was_merged") or (t.get("worktree") and (merged_here(s, t) or landed(s, t)))):
             # SHEP-423: reopened after it merged (to tag a release, say), then done again: still merged. Squash-merged on
             # GitHub, merged_here can't tell, and it was filed "Done · not merged": a schedule listening for "merged" missed it.
             t["merged"] = True
+            from .landing import landed as landing_landed
+            landing_landed(s, t)   # dmalis/shepherdr#730: the commit its agent landed here, on its record
         elif state == "done" and t.get("mode") == "worktree" and (t.get("worktree") or t.get("pr")) and not t.get("merged"):
             # 3.2: Mark as done from its menu closes it without merging ("Done · not merged"): its branch and
             # pull request are left as they are.
@@ -2465,7 +2468,7 @@ def cmd_reply(args):
             s.dirty = True
         elif was == "done":
             # as reopen: Working again (not merged: closed without it, or nothing to merge)
-            for k in ("reviews", "review", "auto_merge", "merged", "nothing_to_merge", "accepted_at", "merge_asked", "merge_by", "landing_accepted", "merge_queued", "closed_unmerged", "kept_why",
+            for k in ("reviews", "review", "auto_merge", "merged", "nothing_to_merge", "accepted_at", "merge_asked", "merge_by", "landing_accepted", "landing_local", "merge_queued", "closed_unmerged", "kept_why",
                       "quiet", "told", "told_sent", "waits_why", "closed_alone", "left_files", "attention"):
                 t.pop(k, None)
             t["state"], t["reopened_at"] = "running", now()
@@ -2775,6 +2778,7 @@ def cmd_merge(args):
                 raise Fail(merge_guard.local(t))  # dmalis/shepherdr#411: the one guard for a merge here (#235)
             from .landing import local_record
             local_record(s, t, accept=by_person(args))  # dmalis/shepherdr#730: its landing record, first
+            landing.rebasing(s, t)
             t["merge_requested"] = now()
             s.dirty = True
             sent, started = tell(s, t, local_merge_msg(s, t), args)
@@ -2810,16 +2814,20 @@ def in_base(s, t):
 def ff_merge(s, t):
     """Lands a task's branch in its base branch here when that is a fast-forward (the base is
     checked out in the main folder and the branch already holds it: exactly the tested work, no
-    new combination). Returns whether it did; git refuses to touch uncommitted files."""
+    new combination). Returns whether it did; git refuses to touch uncommitted files.
+    dmalis/shepherdr#730: with a landing record, exactly the commit it names (the branch's tip when it was written)."""
     main, br, base = s.loc["folder"], t.get("branch"), t.get("base") or "main"
     ok, cur, _ = git(main, "symbolic-ref", "--short", "HEAD")
-    if not (br and git(main, "merge-base", "--is-ancestor", base, br)[0]):
+    what = t.get("landing_local") or br
+    if not (br and git(main, "merge-base", "--is-ancestor", base, what)[0]):
         return False
+    if t.get("landing_local") and branch_tip(s, t) != what:
+        return False   # its branch moved since its record: its agent merges it, the record says which commit
     if ok and cur == base:
-        return git(main, "merge", "--ff-only", br)[0]
+        return git(main, "merge", "--ff-only", what)[0]
     # A base not checked out here (a task's own --base): its branch moves forward to the task's
     # (git refuses unless it's a fast-forward, or when another worktree has it checked out).
-    return git(main, "fetch", ".", f"{br}:{base}")[0]
+    return git(main, "fetch", ".", f"{what}:{base}")[0]
 
 
 def cmd_accept(args):
@@ -2864,7 +2872,7 @@ def cmd_accept(args):
         # merge that first waits on its checks still merges it (landing.merge_hold), never another commit
         t["merge_by"] = "person" if vision_hold.by_person(args) else "agent"
         if t["merge_by"] == "person" and (getattr(args, "head", None) or t.get("head")):
-            t["landing_accepted"] = getattr(args, "head", None) or t.get("head")
+            t["landing_accepted"] = {"head": getattr(args, "head", None) or t.get("head"), "base": landing.base_of(t)}
         if not wt:
             # Worked in the folder itself: nothing to merge.
             finish(s, t)
@@ -2905,13 +2913,14 @@ def cmd_accept(args):
             if not t["merged"]:
                 t["nothing_to_merge"] = True
             finish(s, t, even_if_busy=True)
-        elif landing.local_record(s, t, accept=t["merge_by"] == "person") or ff_merge(s, t):
+        elif landing.local_record(s, t, accept=t["merge_by"] == "person", exact=True) or ff_merge(s, t):
             # dmalis/shepherdr#730: its landing record (None) first, kept for its agent's merge below too
             how = "merged"
             t["merged"] = True
             finish(s, t, even_if_busy=True)
         else:
             how = "agent"
+            landing.rebasing(s, t)   # #730: its record says its agent rebases it before it lands
             t["merge_requested"] = now()
             sent, started = tell(s, t, local_merge_msg(s, t), args)
         v = view(s, t)

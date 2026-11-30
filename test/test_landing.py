@@ -427,7 +427,7 @@ class ReviewRoundOne(Base):
         a = self.round(BILLING)
         self.assertEqual(self.policy("auto"), "ask")
         self.assertEqual(landing.merge_hold(self.store, self.task, a), landing.HELD, "the tick's merge: held")
-        self.task["landing_accepted"] = a   # cmd_accept by the person, then a wait on checks
+        self.task["landing_accepted"] = {"head": a, "base": landing.base_of(self.task)}   # the person's Accept
         self.assertIsNone(landing.merge_hold(self.store, self.task, a), "the tick's retry merges what they accepted")
         self.task["landing_held"] = {"why": "x"}
         self.assertEqual(landing.merge_hold(self.store, self.task, "e" * 40), landing.HELD, "another commit: not theirs")
@@ -511,6 +511,166 @@ class ReviewRoundOne(Base):
             for pair in ("review_not_green=merge", "tasks.review_not_green=ask"):
                 with self.subTest(pair):
                     self.assertTrue(overrides.refusal(["--on", "mini", "edit", "X-1", "--set", pair]))
+
+
+class ReviewRoundTwo(Base):
+    """The final check's findings: what lands stays bound to what was decided and checked."""
+    must_fix_used = ShepherdrDecides.must_fix_used   # its tests run once, in ShepherdrDecides
+
+    def test_any_slot_that_names_an_item_holds_it(self):
+        self.task["reviews"] = [{"result": "pass", "at": 10 ** 10, "ask_first": None,
+                                 "slots": [{"ask_first": None}, {"ask_first": ["billing"]}]}]
+        self.assertEqual(landing.named_this_run(self.task), ["billing"])
+
+    def test_an_agents_merge_before_ready_meets_the_same_holds(self):
+        self.round(MUST)
+        self.head()
+        self.assertEqual(self.task["state"], "running")
+        agent = argparse.Namespace(by_agent=True)
+        with mock.patch.object(commands, "merge_policy", lambda s, t: "auto"):
+            self.assertIn(landing.UNBOUND, landing.refused(self.store, self.task, agent))
+        with mock.patch.object(commands, "merge_policy", lambda s, t: "ask"):
+            self.assertIn(landing.MERGE_ASK, landing.refused(self.store, self.task, agent))
+
+    def test_an_agents_merge_sent_to_another_machine_says_so(self):
+        from shepherdr_task import cli, feedback_page
+        sent = []
+        with mock.patch.object(feedback_page, "in_agent_terminal", lambda: True), \
+                mock.patch.object(cli, "remote", lambda machine, argv: sent.append(argv) or 0), \
+                mock.patch.object(sys, "argv", ["shepherdr-task", "--on", "mini", "merge", "X-1"]):
+            cli.main()
+        self.assertTrue(sent and "--by-agent" in sent[-1], sent)
+
+    def test_a_persons_wait_and_a_landing_request_take_only_their_own_answer(self):
+        self.must_fix_used()
+        a = self.task["ask"]
+        agent = argparse.Namespace(wait=a["id"], by_agent=True)
+        self.assertIn("--land", landing.answer_refused(self.store, self.task, a, agent, True))
+        self.assertIsNone(landing.answer_refused(self.store, self.task, a, agent, False))
+        mine = {"id": "p1", "person": True}
+        self.assertIn("the person's to decide",
+                      landing.answer_refused(self.store, self.task, mine, argparse.Namespace(wait="p1", by_agent=True), True))
+
+    def test_a_decision_is_bound_to_the_base_history_it_was_asked_on(self):
+        a = self.must_fix_used()
+        ask = self.task["ask"]
+        self.assertEqual(ask["landing_base"], "main")
+        self.assertTrue(ask["landing_point"])
+        with mock.patch.object(landing, "point", lambda s, t, head: "d" * 40):
+            with self.assertRaises(Fail) as e:
+                self.decide("merge")
+            self.assertIn("another base", str(e.exception))
+            self.assertNotIn("landing_decision", self.task)
+            self.assertIsNone(landing.open_request(self.task, a, "main", "d" * 40), "asked again on the new history")
+        self.decide("merge")
+        self.assertEqual(self.task["landing_decision"]["point"], ask["landing_point"])
+        self.assertIsNotNone(landing.decision(self.store, self.task, a))
+        with mock.patch.object(landing, "point", lambda s, t, head: "d" * 40):
+            self.assertIsNone(landing.decision(self.store, self.task, a), "what was decided isn't what merges")
+
+    def test_the_persons_accept_is_of_its_head_and_base(self):
+        a = self.round(NONE)
+        self.head()
+        self.task["landing_accepted"] = {"head": a, "base": "main"}
+        self.assertTrue(landing.accepted(self.task, a))
+        self.assertFalse(landing.accepted(self.task, "e" * 40))
+        self.task["pr"]["base"] = "release"
+        self.assertFalse(landing.accepted(self.task, a), "another base than they accepted")
+        self.task["landing_accepted"] = a
+        self.assertFalse(landing.accepted(self.task, a), "an older bare head is no Accept of this base")
+
+    def test_github_showing_another_base_holds_the_merge(self):
+        self.task["landing_accepted"] = {"head": "a" * 40, "base": "main"}
+        self.task["auto_merge"] = "auto"
+        self.assertIsNone(landing.view_hold(self.task, {"baseRefName": "main"}))
+        self.assertEqual(landing.view_hold(self.task, {"baseRefName": "release"}), landing.HELD)
+        self.assertIn(landing.BASE_MOVED, self.task["waits_why"])
+        self.assertNotIn("landing_accepted", self.task)
+        self.assertNotIn("auto_merge", self.task)
+        self.assertIsNone(landing.view_hold(self.task, {"baseRefName": "release"}, accept=True), "their own Accept")
+
+    def test_a_decision_made_before_its_checks_waits_for_all_of_them(self):
+        from shepherdr_task import merge_guard
+        a = self.must_fix_used()
+        self.assertFalse(self.task["ask"]["landing_checks"])
+        self.assertIn("waits for all of them to finish", self.task["ask"]["q"])
+        self.decide("merge")
+        self.assertIs(self.task["landing_decision"]["checks_seen"], False)
+        running = {"baseRefName": "main", "headRefOid": a,
+                   "statusCheckRollup": [{"name": "lint", "status": "IN_PROGRESS", "conclusion": ""}]}
+        self.assertEqual(landing.view_hold(self.task, running), merge_guard.RUNNING)
+        self.assertIn(merge_guard.RUNNING, (commands.CHECKS_RUNNING,), "a wait, never a failure")
+        done = {"baseRefName": "main", "headRefOid": a,
+                "statusCheckRollup": [{"name": "lint", "status": "COMPLETED", "conclusion": "SUCCESS"}]}
+        self.assertIsNone(landing.view_hold(self.task, done))
+        self.task["landing_decision"]["checks_seen"] = True
+        self.assertIsNone(landing.view_hold(self.task, running), "decided on its checks: as the merge settings say")
+        self.task["pr"].update(checks="passed", checks_at={"head": a})
+        self.assertTrue(landing.checks_read(self.task, a))
+        self.assertFalse(landing.checks_read(self.task, "e" * 40))
+
+    def test_a_follow_up_names_its_issue_never_a_comment(self):
+        url = "https://github.com/o/r/issues/41"
+        self.assertEqual(landing.issue_url({"state": "filed"}, {"state": "posted", "url": url + "#issuecomment-9"}), url)
+        self.assertEqual(landing.issue_url({"state": "filed", "outcome": {"url": url}},
+                                           {"state": "posted", "url": "https://github.com/o/r/issues/7#issuecomment-1"}), url)
+        self.assertIsNone(landing.issue_url({}, {"state": "waiting"}))
+        a = self.must_fix_used()
+        self.decide("follow-up", "Say fixed on the error page too")
+        [f] = self.task["follow_ups"]
+        rows = {}
+
+        @contextlib.contextmanager
+        def problems():
+            yield rows
+        with mock.patch.object(feedback, "problems", problems), \
+                mock.patch.object(feedback, "add_report", lambda ps, key, rep, fix=None, kind=None: ps.setdefault(key, {"line": rep["line"]})), \
+                mock.patch.object(feedback, "problems_read", lambda: rows):
+            landing.follow_ups_pass(self.store, self.task)
+            rows[f["key"]].update(state="filed", outcome={"url": url},
+                                  post={"state": "posted", "url": url + "#issuecomment-9"})
+            landing.follow_ups_pass(self.store, self.task)
+        self.assertEqual([f["state"], f["issue"], f["url"], f["repo"]], ["filed", 41, url, "o/r"])
+        self.assertIn("(#41)", landing.text(landing.record(self.store, self.task, a)))
+
+
+class LocalMergeIsTheCheckedTip(Base):
+    """A merge here lands exactly the commit its record names."""
+
+    def setUp(self):
+        super().setUp()
+        del self.task["pr"]
+        self.main = self.store.loc["folder"]
+        self.a = self.round(NONE)
+        self.head()
+
+    def test_accept_refuses_a_branch_moved_since_it_was_handed_in(self):
+        b = self.commit("after ready")
+        with self.assertRaises(Fail) as e:
+            landing.local_record(self.store, self.task, accept=True, exact=True)
+        self.assertIn(f"its branch is at {b[:7]}, not {self.a[:7]}", str(e.exception))
+        self.assertNotIn("landing_local", self.task)
+        self.assertFalse(self.task.get("landings"), "no record for a commit that doesn't merge")
+
+    def test_the_fast_forward_lands_the_recorded_tip_only(self):
+        landing.local_record(self.store, self.task, accept=True, exact=True)
+        self.assertEqual(self.task["landing_local"], self.a)
+        self.assertEqual(self.task["landings"][-1]["head"], self.a)
+        self.commit("raced in after the record")
+        self.assertFalse(commands.ff_merge(self.store, self.task), "moved since its record: never merged here")
+        self.assertNotEqual(self.git(self.main, "rev-parse", "main"), self.a)
+        self.git(self.wt, "reset", "-q", "--hard", self.a)
+        self.assertTrue(commands.ff_merge(self.store, self.task))
+        self.assertEqual(self.git(self.main, "rev-parse", "main"), self.a)
+
+    def test_its_agents_merge_says_it_rebases_and_what_landed(self):
+        landing.local_record(self.store, self.task)
+        landing.rebasing(self.store, self.task)
+        rec = self.task["landings"][-1]
+        self.assertIn(f"- Commit: {self.a[:7]}, rebased onto main by its agent before it lands", landing.text(rec))
+        self.git(self.main, "merge", "-q", "--ff-only", "task/1")
+        landing.landed(self.store, self.task)
+        self.assertIn(f"; landed as {self.a[:7]}", landing.text(rec))
 
 
 if __name__ == "__main__":

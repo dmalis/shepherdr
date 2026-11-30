@@ -168,7 +168,7 @@ def pr_merge(t, head, method="--squash", v=None, s=None, call=None, accept=False
             v = read(s, t, v)
             note(t, v)
             v = cutoff.read(s, t, v)
-    why = hold(t, head, v)
+    why = hold(t, head, v) or landing.view_hold(t, v, accept)   # #730: the base GitHub merges into, read now
     if why:
         return False, why, True
     from .issue_link import merge_hold, required
