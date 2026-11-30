@@ -27,6 +27,7 @@ from .assistant_settings import cmd_session_note
 from .feedback import KINDS as FEEDBACK_KINDS, cmd_feedback
 from .sandbox import cmd_sandbox
 from .after_merge import cmd_follow_up
+from .queue_owed import cmd_queue_checked
 from .asks import cmd_answer, cmd_ask
 
 # SHEP-370: a title a phone's task row shows uncut (only asked, never refused)
@@ -589,6 +590,9 @@ def main():
     # dmalis/shepherdr#48: a merged task's commits after its merge, as a task of their own
     cmd("follow-up", cmd_follow_up, "a merged task's commits after its merge (ready refuses a second pull request): adds and "
                                   "starts a follow-up task from its base with them cherry-picked on top, titled from them")
+    # dmalis/shepherdr#576: an older record's earlier merge queue entry (it names no pull request), checked by the person
+    cmd("queue-checked", cmd_queue_checked, "the person checked GitHub for the earlier merge queue entry an older record "
+                                          "couldn't name: its task's notice is cleared")
     cmd("unarchive", cmd_unarchive, "bring an archived task back into its list (only when the person asks; writing to it does too)")
     c = cmd("edit", cmd_edit, "change a task")
     c.add_argument("--title", help=TITLE_HELP)

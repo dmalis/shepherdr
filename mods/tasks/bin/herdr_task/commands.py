@@ -1670,10 +1670,16 @@ def finalize(s, t):
         # (#1007), and a Ready task without its pull request yet could be accepted (merged here) meanwhile.
         try:
             pr = pr_open(s, t, repo, t.get("summary"))
-        except (Unpublished, Unsaid):
-            # dmalis/shepherdr#260: nothing pushed, and never Ready for it (cmd_ready refuses it first, as a rule); #548: a
-            # pull request handed in without review that doesn't say so yet is never Ready (nor Accepted) either
-            raise
+        except Unpublished:
+            raise  # dmalis/shepherdr#260: nothing pushed, and never Ready for it (cmd_ready refuses it first, as a rule)
+        except Unsaid as e:
+            # #548: a pull request handed in without review that doesn't say so yet is never Ready (nor Accepted) either;
+            # dmalis/shepherdr#576: its issue lines missing or unconfirmed too, it goes the way a failed link goes
+            from . import github as live  # the module's gh as it is now, as pr_open's own reads use it
+            raised, unlinked = issue_link.after_unsaid(t, repo, live.gh, e)
+            if unlinked:
+                link_failed(s, t)
+            raise raised
         except issue_link.Unlinked:
             link_failed(s, t)
             raise
@@ -2483,7 +2489,8 @@ def merge_now(s, t, accept=False):
     # "Couldn't reach" is the limit only while the budget its pull request's read spends is out (not REST's alone)
     until = ghbudget.held(["pr", "view"])
     if err and (ghbudget.limited(err) or (err.startswith("Couldn't reach") and until)):
-        err = ghbudget.wait_words(until)
+        from .queue_owed import still_owed
+        err = ghbudget.wait_words(until) + still_owed(t, s)  # dmalis/shepherdr#576: an old entry still out there is said
         t["pr"]["wait"] = err
         if ghbudget.limited(t.get("attention")):
             t.pop("attention", None)
@@ -2728,7 +2735,7 @@ def cmd_accept(args):
     once when there is nothing to merge, else merged first, as the merge settings say how: a pull
     request is squash-merged on GitHub (or merges once its checks pass); a local branch is
     fast-forwarded when it can be, else its agent merges it (rebase, checks) and marks it done."""
-    error, how, sent, started, back = None, "done", None, False, False
+    error, how, sent, started, back, held = None, "done", None, False, False, ""
     with open_store(args) as s:
         t = s.find(args.id)
         if t["state"] != "ready":
@@ -2769,8 +2776,9 @@ def cmd_accept(args):
                 # Accepted: it merges by itself once they pass, or once it's approved (Merging).
                 t["auto_merge"], how, error = "checks", "approval" if error == WAITS_APPROVAL else "checks", None
             elif issue_link.waits(error):
-                # dmalis/shepherdr#298: accepted; it merges once GitHub shows its issue lines (its agent's ready adds them)
-                t["auto_merge"], how, error = "checks", "link", None
+                # dmalis/shepherdr#298: accepted; it merges once GitHub shows its issue lines (its agent's ready adds them);
+                # #576: or once a failed ready's old queue entry is out
+                t["auto_merge"], how, held, error = "checks", "link", error, None
             elif error == triage_fix.PAUSED:
                 # dmalis/shepherdr#235: accepted while Triage is paused: it merges on Resume if its checks still pass
                 t["auto_merge"], how, error = "checks", "paused", None
@@ -2812,8 +2820,9 @@ def cmd_accept(args):
             "checks": f"{s.name(t)} accepted: it merges once its checks pass.",
             "paused": f"{s.name(t)} accepted: Triage is paused for this repo, so it merges once Triage resumes and its checks pass.",
             "approval": f"{s.name(t)} accepted: it merges once it's approved.",
-            "link": f"{s.name(t)} accepted: it merges once its pull request names its issue on GitHub (Part of #n; "
-                    "its agent's ready adds it).",
+            "link": f"{s.name(t)} accepted: " + (held if "Part of #" not in held else
+                                                 "it merges once its pull request names its issue on GitHub (Part of #n; "
+                                                 "its agent's ready adds it)."),
             "limit": f"{s.name(t)} accepted: {(t.get('pr') or {}).get('wait')}, by itself.",
             "queue": f"{s.name(t)} accepted: pull request #{(t.get('pr') or {}).get('number')} is in GitHub's merge queue; done once GitHub merges it.",
             "agent": f"{s.name(t)} accepted: merge asked of {sent}" + (" (a new agent)" if started else "")}[how]

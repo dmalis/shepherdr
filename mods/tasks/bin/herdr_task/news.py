@@ -24,6 +24,7 @@ from .answered import prompt_answered
 from . import urgent
 from . import wait_record
 from . import stall_history
+from . import queue_owed
 
 
 # ---- news -----------------------------------------------------------------------------------
@@ -97,6 +98,8 @@ def news_line(s, t, v, event, words=None):
             "told": f"{title}, a schedule's run, says: {words}",
             # Its space's "When a task is accepted" command failed (after_accept.py): the task stays done.
             "accept-failed": f"{title} is done, but its \"When a task is accepted\" command failed: {words}",
+            # dmalis/shepherdr#576: an older record's merge queue entry no pull request can be named for (queue_owed.py)
+            "queue-entry": f"{title} may have an earlier merge queue entry still active: {words}",
             "done": f"{title} is done" + (": merged" if t.get("merged") else
                                           # closed by its Merge setting at ready (waits.py): what it found, for the Assistant
                                           f": nothing to merge, closed by its Merge setting" + (f" · {said}" if said else "")
@@ -166,7 +169,7 @@ def untold(t):
 
 
 # Lines that stand apart: neither replaced by a newer word on the same task nor dropped when it moved on.
-APART = {"accept-failed", "told"}
+APART = {"accept-failed", "told", "queue-entry"}
 
 
 def accept_failed(t):
@@ -226,7 +229,8 @@ def news_pass(report, folder=None):
         if not d or not os.path.isdir(d.get("folder") or ""):
             continue
         # (a wait still open on a task gone since is closed too: wait_record.track)
-        active = any(t.get("state") in ("running", "ready") or accept_failed(t) or untold(t) or wait_record.open_wait(t)
+        active = any(t.get("state") in ("running", "ready") or accept_failed(t) or untold(t) or queue_owed.untold(t)
+                     or wait_record.open_wait(t)
                      for t in d.get("tasks") or [])
         with Store(locate(d["folder"]), write=active) as s:
             mine = seen.setdefault(s.slug, {})
@@ -357,14 +361,22 @@ def news_pass(report, folder=None):
                 if told:
                     t["told_sent"] = now()
                     s.dirty = True
+                # dmalis/shepherdr#576: an earlier merge queue entry no pull request can be named for, told once, even
+                # on a first look (queue_owed.py)
+                unnamed = s.write and queue_owed.untold(t) and bool(t.get("space")) and not t.get("archived")
+                if unnamed:
+                    t[queue_owed.NOTICE]["told"] = now()
+                    s.dirty = True
                 # Stalls 2d: a typed ask is news even on a first look (its ask command opened it: never old news)
                 # (feedback 5e26511521: also one another wait hides: it is told on its own below)
                 asked = first and bool(ask)
-                if (first and not failed and not told and not asked) or t.get("archived") or not t.get("space"):
+                if (first and not failed and not told and not asked and not unnamed) or t.get("archived") or not t.get("space"):
                     continue
                 lines = [("told", news_line(s, t, v, "told", t["told"]))] if told else []
                 if failed:
                     lines.append(("accept-failed", news_line(s, t, v, "accept-failed", accept_failure(t))))
+                if unnamed:
+                    lines.append(("queue-entry", news_line(s, t, v, "queue-entry", queue_owed.news_words(s.ref(t)))))
                 # Taken back to work after it said ready (back_to_work(), busy_again()): told as it happens.
                 # Its agent took up what needed the person (failing checks: on_it()) too.
                 wait_cleared = (prev or {}).get("status") == "needs" and (prev or {}).get("needs") in ("asks", "reply")

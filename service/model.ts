@@ -409,6 +409,8 @@ export class Model {
         // x.startup_wait: the agent its startup wait names, as this hub names it (#560): a Send waits while it has no status
         x: { startup_wait: asked.trust_ask ?? null, mode: task.mode ?? null, merged: !!task.merged, quiet: task.quiet ?? null, told: task.told ?? null, automation: task.automation ?? null, stopped_by: task.stopped_by ?? null, stopped_why: task.stopped_why ?? null,
           merge_failed: task.merge_failed ?? null, attention_at: task.attention_at ?? null, after: task.after ?? null,
+          // dmalis/shepherdr#576: an older record's earlier merge queue entry, never acted on (herdr_task/queue_owed.py)
+          queue_unsure: task.queue_unsure ? true : null,
           // fork "Needs you 6a": its inferred wait as herdr-task keeps it (service/wait-record.ts)
           wait: task.wait ?? null, keeps_waits: list.wait_records === 1,
           // another folder's or machine's tasks it still waits for, by title (dmalis/shepherdr#54: its Start dialog says so)

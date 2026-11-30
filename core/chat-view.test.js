@@ -88,6 +88,14 @@ describe("rows", () => {
     const out = newsTimeline([{ kind: "agent", at: 50 }, { kind: "news", id: "n1", at: 300, ref: "H-1", event: "waiting", needs: "reply", text: '"Fix login" is waiting: Done?' }], tasks, { start: 0 });
     expect(out.at(-1)).toMatchObject({ event: "waiting", needs: "reply", mark: "needs", text: "Done?", live: true });
   });
+  test("an earlier merge queue entry's line after a wait keeps that wait live while the task still waits (dmalis/shepherdr#576)", () => {
+    const tasks = new Map([["H-1", { title: "Fix login", status: "needs", started: 100 }]]);
+    const out = newsTimeline([{ kind: "agent", at: 50 },
+      { kind: "news", id: "n1", at: 300, ref: "H-1", event: "waiting", needs: "reply", text: '"Fix login" is waiting: Done?' },
+      { kind: "news", id: "n2", at: 400, ref: "H-1", event: "queue-entry", text: '"Fix login" may have an earlier merge queue entry still active: Look on GitHub.' }], tasks, { start: 0 });
+    expect(out.map((e) => [e.event, e.live])).toEqual([["started", false], ["waiting", true], ["queue-entry", false]]);
+    expect(out.at(-1)).toMatchObject({ what: "may have an earlier merge queue entry still active", text: "Look on GitHub." });
+  });
   test("no ready line while its checks still run (SHEP-175)", () => {
     const tasks = new Map([["H-1", { title: "A", status: "working", started: 100, ready_at: 300 }]]);
     expect(newsTimeline([{ kind: "agent", at: 50 }], tasks, { start: 0 }).map((e) => e.event)).toEqual(["started"]);

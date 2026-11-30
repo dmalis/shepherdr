@@ -463,6 +463,8 @@ export interface Task {
   mergeFailed?: string
   /** dmalis/shepherdr#581: the project vision it started with (its path, kept then), only when one was used */
   vision?: { path: string; at?: number }
+  /** dmalis/shepherdr#576: an older record's earlier merge queue entry may still be active, until someone checked GitHub */
+  queueUnsure?: boolean
   /** it is in a git repository, on its own branch or worktree ("branch"), or changed the folder itself ("folder") */
   repo?: 'branch' | 'folder'
   /** the task it waits for, by title */
@@ -1878,6 +1880,8 @@ export type Action =
   | { type: 'reopen'; chat: string }
   /** a merged task's commits after its merge: add and start a follow-up task from its base carrying them (dmalis/shepherdr#48) */
   | { type: 'follow-up'; chat: string }
+  /** dmalis/shepherdr#576: the person checked GitHub for an older record's earlier merge queue entry (herdr-task queue-checked) */
+  | { type: 'task-queue-checked'; chat: string }
   /** SHEP-38: start a task that hasn't started by itself later (herdr-task edit --at / --in, the words as typed), take that
    *  back (off: back to To do) or start a scheduled one now */
   | { type: 'schedule'; chat: string; at?: string; in?: string; off?: boolean; now?: boolean }

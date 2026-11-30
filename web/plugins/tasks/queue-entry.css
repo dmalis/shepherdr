@@ -1,0 +1,4 @@
+/* An older record's earlier merge queue entry (queue-entry.tsx, dmalis/shepherdr#576): the checks card's head, an amber
+   warning mark at the first line of a title that may wrap */
+.qecard .qehead{display:flex;align-items:flex-start;gap:8px;min-width:0}
+.qecard .qehead>.i{flex:none;width:16px;height:16px;margin-top:.15em;color:var(--amber)}

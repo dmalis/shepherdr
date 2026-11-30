@@ -458,6 +458,8 @@ class Flow(harness.Throwaway):
                 # A4 (feedback a76d11cd87): refused for naming no issue, the worker names it as the refusal said
                 r = self.ht("ready", "1", "--summary", "The login page says fixed", "--issue", "7", cwd=worktree(),
                             terminal=self.worker())
+            elif step == "edit-once":
+                open(os.path.join(self.hcdir, "edit-fails-once"), "w").close()  # #576: only the next edit refused
             elif step in ("edit-down", "edit-up", "limit-down", "limit-up"):
                 # A4 (#298): GitHub refuses description edits (test/flow/gh's edit-fails), or reads past its request
                 # limit (limited), then takes them again; the limit's reset is Herdr's own wait, gone (ghbudget)
@@ -574,6 +576,16 @@ class Flow(harness.Throwaway):
                     "auto_merge": t.get("auto_merge"), "merge_queued": bool(t.get("merge_queued")), "attention": t.get("attention"),
                     "queue_reads": sum(1 for c in calls if any("isInMergeQueue" in x for x in c)),
                     "merges": sum(1 for c in calls if c[:2] == ["pr", "merge"])})}
+            elif step.startswith("look-queue"):
+                # #576: the queue as the task list and the fake GitHub keep it, and the queue's calls in order
+                r = {"code": 0, "err": "", "out": json.dumps(self.queue_state())}
+            elif step == "follow-up-recorded":
+                # #558: its deciding side moved a must-fix to follow-up #9 on its newest commit (the review it records)
+                head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=worktree(), capture_output=True, text=True).stdout.strip()
+                ms = int(time.time() * 1000)
+                self.edit_task(lambda t: t.update(review_follow_up={"issue": "#9", "head": head, "on": head, "words": "",
+                                                                     "by": "assistant", "at": ms}))
+                r = {"code": 0, "out": "", "err": ""}
             elif step in ("tick-again", "tick-again-2"):
                 self.later(lambda t: None)  # the scheduler's next look at its pull request
                 r = self.ht("tick")
@@ -1029,6 +1041,25 @@ class Flow(harness.Throwaway):
         main = tip("refs/heads/main")
         return {"github": [{k: p[k] for k in ("number", "state", "head", "base", "title", "body")} for p in prs],
                 "merged": any(p.get("merged") == main for p in prs)}
+
+    def queue_state(self):
+        """#576: the task's queue fields as its list keeps them, the pull requests in the fake GitHub's merge queue, and
+        GitHub's calls that change a queue or a description, in order (merge, dequeue, no-auto, body)."""
+        with open(os.path.join(self.hcdir, "gh-calls.jsonl")) as f:
+            calls = [json.loads(line) for line in f if line.strip()]
+        with open(os.path.join(self.hcdir, "gh.json")) as f:
+            prs = json.load(f)["prs"]
+        what = lambda c: ("merge" if c[:2] == ["pr", "merge"] else "body" if c[:2] == ["pr", "edit"] and "--body" in c  # noqa: E731
+                          else "dequeue" if any("dequeuePullRequest" in x for x in c)
+                          else "no-auto" if any("disablePullRequestAutoMerge" in x for x in c) else None)
+        t = self.task()
+        owed = t.get("dequeue_owed")
+        return {"state": t.get("state"), "owed": sorted(owed) if isinstance(owed, dict) else owed,
+                "merge_queued": bool(t.get("merge_queued")), "auto_merge": t.get("auto_merge"),
+                "pushed": (t.get("pushed") or {}).get("sha"),
+                "prs": [{"number": p["number"], "state": p["state"], "queued": bool(p.get("queued")), "sha": p["sha"],
+                         "body": p["body"]} for p in prs],
+                "calls": [w for w in map(what, calls) if w]}
 
     # ---- the service's snapshot ----------------------------------------------------------------------------------
 
@@ -2300,6 +2331,117 @@ class FlowCheck(unittest.TestCase):
         for d in own if not REAL_CORE else ():
             self.assertTrue(any(excused(k, [d]) and fact(branch, k) != fact(main, k) for k in keys),
                             f"{d} is listed in DIFFERENCES but equals main: drop it")
+
+
+# dmalis/shepherdr#576: Ready's merge queue state after GitHub fails part-way, each case a run of its own (one test
+# each, selectable alone). Merge on its own, links optional, the base with a merge queue. QUEUE_OWED: queued at ready;
+# ready --issue 7 under GitHub's request limit owes the dequeue; GitHub back, ready --issue "" at the same commit (no
+# issue line to add) queues it again; a later tick. FOLLOW_UP_REFUSED: queued at ready, then a must-fix moved to a
+# follow-up and ready --issue 7 at the same commit while GitHub refuses that one description edit (only that one: it
+# takes the next); then ready again.
+QUEUE_OWED = REVIEWED + ("queue-on", "ready", "look-queue-queued", "limit-down", "ready-issue", "look-queue-owed",
+                         "limit-up", "ready-unlink", "look-queue-requeued", "tick-again", "look-queue-ticked")
+FOLLOW_UP_REFUSED = REVIEWED + ("queue-on", "ready", "follow-up-recorded", "look-queue-queued", "edit-once", "ready-issue",
+                                "look-queue-refused", "ready-issue-again", "look-queue-again")
+
+
+@unittest.skipIf(NEEDS, f"the flow check needs {', '.join(NEEDS)}")
+@unittest.skipIf(REAL_CORE, "the #576 cases run on the fakes only")
+class QueueAfterAFailure(unittest.TestCase):
+    """#576 on this branch. FLOW_ON_BASE=1 runs the same cases and assertions on main (base_ref(), as git archive gives
+    it) with this branch's fakes: a before-check by hand, where each case fails at its first wrong state."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.dir = tempfile.mkdtemp(prefix="flow-576-")
+        cls.tree = ROOT
+        if os.environ.get("FLOW_ON_BASE") == "1":
+            cls.tree = os.path.join(cls.dir, "main")
+            unpack(base_ref(), cls.tree)
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.dir, True)
+
+    def run_case(self, name, steps):
+        f = Flow(self.tree, name, steps, {"merge": "auto"})
+        try:
+            out = f.run()
+        except BaseException as e:
+            raise AssertionError(f"the {name} run failed: {e}\n{f.service_log()}") from e
+        finally:
+            f.close()
+        self.runs = {e["step"]: e for e in out}
+        self.trail = json.dumps([(e["step"], e["code"], e["out"][-400:], e["err"][-600:]) for e in out], indent=1)
+        return self.runs
+
+    def ran(self, step, code=0):
+        e = self.runs[step]
+        self.assertEqual(e["code"], code, f"{step}: {e['out']} {e['err']}\n{self.trail}")
+        return e
+
+    def queue(self, step):
+        return json.loads(self.ran(step)["out"])
+
+    def test_a_successful_ready_survives_the_next_tick(self):
+        """A failed ready owed the dequeue (GitHub's request limit); ready --issue "" at the same commit, before any tick,
+        settled it before it queued the pull request again; the next tick leaves the new entry, and the task's marker
+        agrees with GitHub's queue throughout."""
+        self.run_case("queue-owed", QUEUE_OWED)
+        q = self.queue("look-queue-queued")
+        self.assertEqual(([p["queued"] for p in q["prs"]], q["merge_queued"], q["calls"]), ([True], True, ["merge"]), self.trail)
+        # the GitHub path reached: the issue-link ready failed on the limit, and the dequeue it couldn't do is owed
+        e = self.ran("ready-issue", 1)
+        self.assertIn("Couldn't add Part of #7 to pull request #1's description", e["err"], self.trail)
+        self.assertIn("Herdr takes it out once GitHub answers", e["err"], self.trail)
+        q = self.queue("look-queue-owed")
+        self.assertEqual((q["state"], bool(q["owed"]), q["merge_queued"], q["auto_merge"]), ("running", True, False, None), q)
+        self.assertEqual(([p["queued"] for p in q["prs"]], q["calls"]), ([True], ["merge"]), q)  # still in GitHub's queue
+        # GitHub back: the same commit, naming no issue (none to add), Merge on its own
+        e = self.ran("ready-unlink")
+        self.assertIn("is ready: pull request #1", e["out"], self.trail)
+        q = self.queue("look-queue-requeued")
+        self.assertFalse(q["owed"], q)  # settled by this ready
+        self.assertEqual(q["calls"], ["merge", "dequeue", "merge"], q)  # the old entry out before the new request
+        self.assertEqual(([(p["number"], p["state"], p["queued"]) for p in q["prs"]], q["merge_queued"], q["state"]),
+                         ([(1, "OPEN", True)], True, "ready"), q)
+        queued_at = q["prs"][0]["sha"]
+        self.assertEqual(queued_at, q["pushed"], q)
+        # the next tick leaves the new entry: no dequeue, no second queue request, the same commit queued
+        self.ran("tick-again")
+        q = self.queue("look-queue-ticked")
+        self.assertEqual(q["calls"], ["merge", "dequeue", "merge"], q)
+        self.assertEqual(([(p["number"], p["state"], p["queued"], p["sha"]) for p in q["prs"]], q["merge_queued"], q["owed"]),
+                         ([(1, "OPEN", True, queued_at)], True, None), q)
+
+    def test_a_refused_follow_up_edit_takes_it_out_of_the_queue(self):
+        """Queued at ready, a must-fix moved to a follow-up, then ready --issue 7 at the same commit while GitHub refuses
+        that description edit alone: ready fails on that refusal, its missing Part of #7 (read, never added by an edit of
+        its own) takes it out of GitHub's queue as a failed link does, and nothing asks for a merge; ready again writes
+        both lines first."""
+        self.run_case("follow-up-refused", FOLLOW_UP_REFUSED)
+        q = self.queue("look-queue-queued")
+        self.assertEqual(([p["queued"] for p in q["prs"]], q["merge_queued"], q["calls"]), ([True], True, ["merge"]), self.trail)
+        e = self.ran("ready-issue", 1)
+        self.assertIn("Couldn't add the follow-up line to pull request #1 (GitHub refused the edit)", e["err"], self.trail)
+        q = self.queue("look-queue-refused")
+        self.assertEqual(q["calls"], ["merge", "body", "dequeue"], q)  # the GitHub path reached: the edit refused
+        self.assertNotIn("Part of #7", q["prs"][0]["body"], q)
+        # its Part of #7 missing too: out of GitHub's queue (nothing owed: GitHub took it out), Working, no merge asked
+        self.assertEqual(([(p["number"], p["queued"]) for p in q["prs"]], q["owed"]), ([(1, False)], None), q)
+        self.assertEqual((q["state"], q["merge_queued"], q["auto_merge"]), ("running", False, None), q)
+        self.assertEqual(q["calls"].count("merge"), 1, q)  # no merge asked on that failed hand-in
+        self.assertIn("Couldn't add Part of #7 to pull request #1's description", e["err"], self.trail)
+        e = self.ran("ready-issue-again")
+        self.assertIn("is ready: pull request #1", e["out"], self.trail)
+        q = self.queue("look-queue-again")
+        [pr] = q["prs"]
+        self.assertIn("Part of #7", pr["body"], q)
+        self.assertIn("Must-fix moved to a follow-up: #9.", pr["body"], q)
+        # the refused hand-in: its one edit (follow-up and Part of #7 lines) refused, then out of the queue, with no edit
+        # of its own between; this one: the description first, then queued again under Merge on its own
+        self.assertEqual(q["calls"], ["merge", "body", "dequeue", "body", "merge"], q)
+        self.assertEqual((pr["number"], pr["queued"], q["merge_queued"]), (1, True, True), q)
 
 
 def own_differences(main, theirs=None, ours=None):
