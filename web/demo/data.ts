@@ -507,6 +507,13 @@ const draftsDay = (s: Snapshot): Snapshot => ({ ...s, triage: { ...s.triage!, ca
 // and 4 stopped agents, each kind one card past 3
 const MORE_READY = ['Gift cards at checkout', 'Order history export', 'Faster image upload', 'Address autocomplete']
 const MORE_STOPPED = ['Stock alerts by email', 'Coupon page redesign', 'Shipping rates table', 'Returns form']
+// ?case=review (dmalis/shepherdr#673): hand-ins their review didn't clear, each with herdr-task's own line and Review
+// again, and one Ready card put off with Not now (until tomorrow), under the Tasks pane's Put off
+const reviewDay = (s: Snapshot): Snapshot => ({ ...s, tasks: [...s.tasks,
+  task('SHOP-31', 'Refresh tokens before they expire', P.shop, 'ready', { needsAt: NOW - 40 * min, repo: 'branch', worktree: true, branch: 'task/refresh-tokens-before-they-expire', base: 'main', summary: 'Tokens refresh a minute before they expire, so long sessions stay signed in.', reviewAgain: 'unreviewed', waitsWhy: 'Not reviewed: its reviewer stopped with an error on 3f9c2a1. An earlier review flagged a risk: the refresh can race a sign-out in another tab.' }),
+  task('SHOP-32', 'Keep the cart when signing in', P.shop, 'ready', { needsAt: NOW - 2 * hour, repo: 'branch', worktree: true, branch: 'task/keep-the-cart-when-signing-in', base: 'main', summary: 'A guest cart now merges into the account cart at sign-in.', reviewAgain: 'must_fix', waitsWhy: 'Reviewed twice, 1 must-fix still open: two of the same item in both carts end up as one line, losing the guest quantity.' }),
+  ], snoozes: [{ key: `review:SHOP-12:${NOW - 8 * hour}`, at: NOW - 5 * min, until: NOW + 20 * hour, task: 'SHOP-12', chat: 'SHOP-12/worker', what: 'Faster product search' }] })
+
 const cardsDay = (s: Snapshot): Snapshot => ({ ...s, tasks: [...s.tasks,
   ...MORE_READY.map((name, i) => task(`SHOP-4${i}`, name, P.shop, 'ready', { needsAt: NOW - (90 - i * 20) * min, repo: 'branch', summary: `${name}: done and checked.`, waitsWhy: 'Waits for you to merge it: in this repo, tasks merge only when you say so.' })),
   ...MORE_STOPPED.map((name, i) => task(`SHOP-5${i}`, name, P.shop, 'need', { needsAt: NOW - (70 - i * 15) * min, stopped: { by: 'error', why: 'its session ended' }, report: { msg: 'Working on it', progress: 40, paused: true } }))] })
@@ -560,7 +567,8 @@ const pinsDay = (s: Snapshot, stopped: boolean): Snapshot => ({
     ...['SHOP-21', 'SHOP-25', 'SHOP-24'].map((id) => ({ id: 'attention', chat: `${id}/worker`, place: P.shop, task: id, at: NOW - 6 * min, text: PINS[id]!.report!.msg, assistantFirst: true as const }))],
 })
 
-export function snapshot(mode: 'normal' | 'empty' | 'down' | 'more' | 'long' | 'one' | 'five' | 'post' | 'ship' | 'machines' | 'handup' | 'triage' | 'drafts' | 'cards' | 'radar' | 'asks' | 'stalls' | 'gate' | 'law' | 'pins' | 'pinstop' = 'normal'): Snapshot {
+export function snapshot(mode: 'normal' | 'empty' | 'down' | 'more' | 'long' | 'one' | 'five' | 'post' | 'ship' | 'machines' | 'handup' | 'triage' | 'drafts' | 'cards' | 'radar' | 'asks' | 'stalls' | 'gate' | 'law' | 'pins' | 'pinstop' | 'review' = 'normal'): Snapshot {
+  if (mode === 'review') return reviewDay(snapshot('normal'))   // dmalis/shepherdr#673
   if (mode === 'pins' || mode === 'pinstop') return pinsDay(snapshot('normal'), mode === 'pinstop')
   if (mode === 'asks') return asksDay(snapshot('normal'))
   if (mode === 'stalls') return stallsDay(snapshot('normal'))

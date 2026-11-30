@@ -74,7 +74,8 @@ test('the why line says what waits on you, right under the question', () => {
   expect(s.indexOf('Merge its changes into main?')).toBeLessThan(s.indexOf(why))
   expect(s.indexOf(why)).toBeLessThan(s.indexOf('Faster search.'))
   // the demo's cards speak the new way: no line a setting's name and value
-  for (const t of snap.tasks.filter((x) => x.waitsWhy)) {
+  // (a hand-in its review didn't clear says herdr-task's own line instead, dmalis/shepherdr#673)
+  for (const t of snap.tasks.filter((x) => x.waitsWhy && !x.reviewAgain)) {
     expect(t.waitsWhy).toStartWith('Waits for you to ')
     expect(t.waitsWhy).not.toContain(' is When I mark it as done')
   }

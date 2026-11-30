@@ -35,6 +35,7 @@ import { demoBuild, demoBuilds } from './builds.ts'
 import { caseCookie, caseOf, keepCase } from './keep-case.ts'
 // fork Needs you 5/6: what needs the person, worked out as the service does (service/attention.ts)
 import { withAttention } from '../shared/attention.ts'
+import { snoozeFor, snoozeOf } from '../shared/snooze.ts'
 import { keepTyped } from '../../service/typed-kept.ts'
 /** a snapshot as the service sends it: Needs you, then the typed asks that were the person's at the last read (#592) */
 const served = (s: Snapshot) => { const out = withAttention(s); keepTyped(out); return out }
@@ -47,7 +48,7 @@ let CASE = caseCookie(port), BUILD = `demo-build-${port}`
 const cookieOf = (req: Request, name: string) => new RegExp(`(?:^|;\\s*)${name}=(\\w+)`).exec(req.headers.get('cookie') ?? '')?.[1]
 /** the days a page can be opened on (?case=…, each its own snapshot in data.ts); any other case (fail, nopics,
  *  slowfiles) shows the normal day and changes only how the demo answers */
-const MODES = ['normal', 'empty', 'down', 'more', 'long', 'one', 'five', 'post', 'ship', 'machines', 'handup', 'triage', 'drafts', 'cards', 'radar', 'asks', 'stalls', 'gate', 'law', 'pins', 'pinstop'] as const
+const MODES = ['normal', 'empty', 'down', 'more', 'long', 'one', 'five', 'post', 'ship', 'machines', 'handup', 'triage', 'drafts', 'cards', 'radar', 'asks', 'stalls', 'gate', 'law', 'pins', 'pinstop', 'review'] as const
 type Mode = (typeof MODES)[number]
 const modeOf = (c: string | undefined): Mode => ((MODES as readonly string[]).includes(c ?? '') ? (c as Mode) : 'normal')
 type Sock = { send(s: string): void; data: { mode: Mode; watch: string[]; app?: string; build?: string } }
@@ -403,6 +404,24 @@ function action(a: Record<string, any>): unknown {
     else patchTask(t.id, { status: 'done', doneAt: Date.now() })
     return { ok: true }
   }
+  // dmalis/shepherdr#673: Not now puts an item off, Wake now and Undo bring it back (service/snooze.ts's list)
+  if (a.type === 'snooze') {
+    const s = snoozeOf(a, Date.now())
+    if (!s) return { ok: false, error: "That isn't a time Not now can put it off until." }
+    each((snap) => { snap.snoozes = [s, ...(snap.snoozes ?? []).filter((x) => x.key !== s.key)] })
+    return { ok: true, snooze: s }
+  }
+  if (a.type === 'wake') {
+    each((snap) => { snap.snoozes = (snap.snoozes ?? []).filter((x) => x.key !== a.key) })
+    return { ok: true }
+  }
+  // Review again: one more round, its agent back at work (herdr-task's review-again)
+  if (a.type === 'task-decide' && a.act === 'review_again') {
+    const t = taskOf(a.chat)
+    if (!t?.reviewAgain) return { ok: false, error: 'This task has nothing to review again. Nothing was changed.' }
+    patchTask(t.id, { status: 'work', reviewAgain: undefined, waitsWhy: undefined, needsAt: undefined })
+    return { ok: true }
+  }
   if (a.type === 'evidence') {
     const files: Record<string, [string, number, number][]> = { 'SHOP-12': [['src/search/index.ts', 42, 17], ['src/search/cache.ts', 58, 0], ['test/search.test.ts', 31, 2]], 'BLOG-10': [['content/about.md', 3, 3]] }
     const list = (files[a.task] ?? []).map(([path, added, removed]) => ({ path, added, removed }))
@@ -504,6 +523,11 @@ function action(a: Record<string, any>): unknown {
       if (a.place === 'all') return void (c.all = { ...c.all, vision: a.value ?? 'VISION.md' })
       c.repos = c.repos.map((r) => (`repo:${r.key}` === a.place ? { ...r, vision: a.value ?? c.all.vision ?? 'VISION.md', own: a.value === null ? r.own.filter((x) => x !== 'vision') : [...new Set([...r.own, 'vision'])] } : r))
     })
+    return { ok: true }
+  }
+  // dmalis/shepherdr#673: Not now's length, as the service keeps it
+  if (a.type === 'config' && a.key === 'snooze.for') {
+    each((snap) => { snap.config = { ...snap.config!, snoozeFor: snoozeFor(a.value) } })
     return { ok: true }
   }
   if (a.type === 'config') {
