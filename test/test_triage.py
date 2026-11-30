@@ -576,6 +576,8 @@ class Scoring(Triaged):
         a = self.hub.add("Auto-answer the trust prompt")
         with mock.patch.object(tri, "alert", lambda title, body: False):
             self.scores([self.entry(a, ban_risk="answers a prompt")])
+        with tri.record() as d:  # a scoring run due on any day: else only Monday's digest reads GitHub (#721)
+            tri.repo_rec(d, REPO)["last_score"] = 0
         with mock.patch.object(tri, "waiting_count", side_effect=tri.Fail("GitHub didn't answer.")):
             self.assertEqual(self.triage("due")[0], 1)  # the failure's alert, alone: the hold stays untold
             self.assertEqual([t for t, _ in self.alerts], ["Triage can't check its repo"])
