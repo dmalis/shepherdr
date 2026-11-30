@@ -34,6 +34,9 @@ from . import review_sandbox
 
 # How long Codex waits on the permission hook: as the chat's card waits (ask-hook.sh).
 ASK_TIMEOUT = 1800
+# dmalis/shepherdr#670: how long Claude Code waits on it: a day, as ask-hook.sh's own wait for Claude, so a worker's
+# question asked while the person is away keeps its card (at 30 minutes only its terminal could answer it).
+CLAUDE_ASK_TIMEOUT = 86400
 OWN = ["ready", "reviewed", "status", "alert", "feedback", "show", "list", "where", "tell-assistant",
        "wait-for",  # dmalis/shepherdr#215: its wait on its own reviewer
        "ask",  # Stalls 2d: its typed question to its Assistant (asks.py)
@@ -191,7 +194,7 @@ def own_argv(argv, folder=None, tmp=None):
         if dont_ask_default(out, folder):
             out = out[:1] + ["--permission-mode", "default"] + out[1:]
         rules = own_rules(path) + tmp_rules(tmp, folder)
-        hook = {"hooks": [{"type": "command", "command": ask_command(path), "timeout": ASK_TIMEOUT}]}
+        hook = {"hooks": [{"type": "command", "command": ask_command(path), "timeout": CLAUDE_ASK_TIMEOUT}]}
         cur, i = _settings_in(out)
         merged = _allowing(cur, rules)
         hooks = dict(cur.get("hooks") or {}) if isinstance(cur.get("hooks"), dict) else {}
@@ -384,7 +387,9 @@ def ask_card(raw):
     if not hook:
         return ""
     try:
-        r = subprocess.run(["sh", hook], input=raw, capture_output=True, timeout=ASK_TIMEOUT - 10,
+        # Codex's request has its turn_id (ask-hook.sh tells them apart the same way)
+        wait = ASK_TIMEOUT if b'"turn_id"' in raw else CLAUDE_ASK_TIMEOUT
+        r = subprocess.run(["sh", hook], input=raw, capture_output=True, timeout=wait - 10,
                            env={**os.environ, "HERDR_ASK_CHAINED": "1"})
     except (OSError, subprocess.SubprocessError):
         return ""

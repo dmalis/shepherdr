@@ -56,7 +56,8 @@ if [ "$watch" = 1 ] && hc get "$t" --json 2>/dev/null | jq -e '(.argv // []) | i
   exit 0
 fi
 
-id="$t.$(date +%s).$$"
+began=$(date +%s)
+id="$t.$began.$$"
 req="$d/req/$id.json"
 ans="$d/ans/$id.json"
 end="$d/end/$id"
@@ -71,11 +72,28 @@ find "$d/end" "$d/seen" -type f -mmin +1440 -delete 2>/dev/null
 cat > "$req.tmp" 2>/dev/null && mv "$req.tmp" "$req" 2>/dev/null || done_
 # Codex's request (its turn_id): how long a card may go unread before Codex asks in its terminal.
 unseen=-1
+# dmalis/shepherdr#670: how long the card waits, in seconds, as the hook's timeout in the CLI's settings: Claude
+# Code's a day (bin/shepherdr HOOKS, herdr-task's launch.py CLAUDE_ASK_TIMEOUT), so a question asked while the person
+# is away still has its card when they come back; Codex's 30 minutes (its hook's timeout, kept so Codex never asks to
+# trust it again). HERDR_ASK_LIMIT: a shorter one, for tests.
+limit=86400
 if grep -q '"turn_id"' "$req" 2>/dev/null; then
   w="${HERDR_ASK_SEEN_WAIT:-20}"
   case "$w" in ''|*[!0-9]*) w=20 ;; esac
   unseen=$((w * 10 / 3))
+  limit=1800
 fi
+case "${HERDR_ASK_LIMIT:-}" in ''|*[!0-9]*) ;; *) limit=$HERDR_ASK_LIMIT ;; esac
+# "24 hours", "30 minutes": a wait as the card's line says it
+span() {
+  if [ "$1" -ge 7200 ]; then echo "$(( $1 / 3600 )) hours"
+  elif [ "$1" -ge 3600 ]; then echo "an hour"
+  elif [ "$1" -ge 120 ]; then echo "$(( $1 / 60 )) minutes"
+  else echo "$1 seconds"; fi
+}
+# The words when the wait ran out (the CLI's timeout stopped this hook, or its own limit): the CLI still asks, in its
+# terminal only. core/only-terminal.js reads them ("No answer in the app in …"), for the card that opens its terminal.
+ranout() { echo "No answer in the app in $(span "$(( $(date +%s) - began ))"), so it waits in its terminal"; }
 
 # Claude's own status now: blocked, working, idle, done; "gone" once the terminal ended.
 status() {
@@ -88,6 +106,13 @@ how() {
   sleep 0.5
   r=$(python3 "$(dirname "$0")/ask-end.py" "$req" 2>/dev/null)
   [ "$r" = answered ] && { echo "Allowed in the terminal"; return; }  # dmalis/shepherdr#45: Claude's log shows it ran
+  # dmalis/shepherdr#670: stopped with nothing in its log while it still asks on its screen, after at least the
+  # shortest timeout Shepherdr gives this hook (30 minutes): the CLI's timeout, not a No or an Esc in the terminal
+  if [ -z "$r" ] && [ "$1" = declined ] && [ "$watch" = 1 ] && [ "$(( $(date +%s) - began ))" -ge 1790 ] \
+    && [ "$(status)" = blocked ]; then
+    ranout
+    return
+  fi
   case "${r:-$1}" in
     declined) echo "Declined or interrupted in the terminal" ;;
     *) echo "Answered in the terminal" ;;
@@ -95,9 +120,9 @@ how() {
 }
 armed=0
 
-# Up to 30 minutes (the hook's timeout in settings.json is the same).
+# Up to its limit (the hook's timeout in the CLI's settings is the same).
 i=0
-while [ "$i" -lt 6000 ]; do
+while [ "$(( $(date +%s) - began ))" -lt "$limit" ]; do
   if [ -f "$ans" ]; then
     cat "$ans" 2>/dev/null
     done_
@@ -117,4 +142,4 @@ while [ "$i" -lt 6000 ]; do
   sleep 0.3
   i=$((i + 1))
 done
-ended "No answer here in 30 minutes; it waits in the terminal"
+ended "$(ranout)"

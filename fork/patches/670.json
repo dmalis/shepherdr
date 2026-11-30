@@ -1,0 +1,22 @@
+{
+  "issue": 670,
+  "name": "A question the hook carries keeps its card",
+  "files": [
+    "hooks/ask-hook.sh",
+    "bin/shepherdr",
+    "mods/tasks/bin/herdr_task/launch.py",
+    "mods/tasks/bin/herdr_task/agents.py",
+    "core/only-terminal.js",
+    "service/compat.ts",
+    "web/shared/types.ts",
+    "web/plugins/chat/cards.tsx",
+    "web/plugins/chat/only-terminal.css",
+    "docs/agents-and-terms.md"
+  ],
+  "tests": [
+    "test/test_ask_hook.py",
+    "test/test_install.py",
+    "core/only-terminal.test.js",
+    "service/only-terminal.test.ts"
+  ]
+}

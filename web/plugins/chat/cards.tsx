@@ -18,6 +18,7 @@ import { Markdown } from './markdown.tsx'
 import { PromptBody } from './prompt-body.tsx'
 import { PastQuestion, PastSecret } from './last-known.tsx'
 import { isPast } from '@client/past.ts'
+import './only-terminal.css'
 
 /** a quiet line where a card was, once it is settled */
 export function DoneRow({ icon = 'check', children }: { icon?: 'check' | 'warn'; children: React.ReactNode }) {
@@ -61,6 +62,7 @@ function TerminalCard({ q, chat }: { q: Question; chat: string }) {
         : context ? <span style={{ whiteSpace: 'pre-line' }}>{context}</span>
         : q.parts?.map((p) => <span key={p.title}>{p.title}</span>)}
       {q.choices.map((c, i) => <span className="s" key={i}>{c.label}{c.description ? ` ${c.description}` : ''}</span>)}
+      {q.onlyTerminal && <span className="onlyterm"><I n="info" c="s16" /><span>{q.onlyTerminal}</span></span>}
       {has('terminal') ? (
         <div className="acts">
           <Btn kind="pri" onClick={() => {

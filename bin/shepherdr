@@ -513,8 +513,10 @@ WINDOW_RAN = ("spaces-chat", "tabs-tasks", "workspace-chrome-shepherdr", "chat",
 HOOKS = [  # (file under home, event, entry): the agents' question and permission cards
     (".claude/settings.json", "SessionStart",
      {"matcher": "^(startup|resume|clear|compact)$", "hooks": [{"type": "command", "command": "sh '{share}/hooks/session-note.sh'", "timeout": 10}]}),
+    # dmalis/shepherdr#670: a day, as the hook's own wait for Claude Code: a question asked while the person is away
+    # keeps its card; at the old 30 minutes Claude Code ended the hook and only its terminal could answer
     (".claude/settings.json", "PermissionRequest",
-     {"hooks": [{"type": "command", "command": "sh '{share}/hooks/ask-hook.sh'", "timeout": 1800}]}),
+     {"hooks": [{"type": "command", "command": "sh '{share}/hooks/ask-hook.sh'", "timeout": 86400}]}),
     (".codex/hooks.json", "SessionStart",
      {"hooks": [{"type": "command", "command": "sh '{share}/hooks/session-note.sh'", "timeout": 10}]}),
     # Codex's approvals on the chat's card too (SHEP-91); a task worker's own hook hands them on instead
@@ -1345,6 +1347,18 @@ def put_back(r, rec, only=None):
             rec["replaced"].pop(rel, None)
 
 
+def raise_timeout(groups, cmd, timeout):
+    """dmalis/shepherdr#670: our own hook (cmd, as we wrote it) already there with a shorter timeout than ours gets
+    ours: only that number of only our entry; a longer one, or anyone else's, stays. -> whether it changed."""
+    changed = False
+    for g in groups:
+        for h in (g.get("hooks") or []) if isinstance(g, dict) else []:
+            if isinstance(h, dict) and h.get("command") == cmd and isinstance(timeout, int) and (
+                    not isinstance(h.get("timeout"), (int, float)) or h["timeout"] < timeout):
+                h["timeout"], changed = timeout, True
+    return changed
+
+
 def set_hooks(r, rec, add):
     """The agents' hooks in Claude Code's and Codex's settings. add True: ours go in (once); False: ours come out;
     None (--no-hooks): neither. Every time, the entries a 3.1 install wrote (…/herdr-app/mods/chat/) come out: those
@@ -1387,6 +1401,8 @@ def set_hooks(r, rec, add):
             if not any(isinstance(h, dict) and h.get("command") == cmd for g in lst if isinstance(g, dict) for h in g.get("hooks") or []):
                 lst.append(entry)
                 changed = added = True
+            elif raise_timeout(lst, cmd, entry["hooks"][0].get("timeout")):
+                changed = True
             done.append([f, event, cmd])
         if not hooks:
             del d["hooks"]

@@ -8695,7 +8695,8 @@ class CodexAsksOnTheCard(unittest.TestCase):
         st = json.loads(argv[argv.index("--settings") + 1])
         [entry] = st["hooks"]["PermissionRequest"]
         self.assertIn(" _allow --command ", entry["hooks"][0]["command"])
-        self.assertEqual(entry["hooks"][0]["timeout"], launch.ASK_TIMEOUT)
+        # dmalis/shepherdr#670: a day, as ask-hook.sh waits for Claude (at 30 minutes only its terminal could answer)
+        self.assertEqual(entry["hooks"][0]["timeout"], 86400)
         self.assertFalse(st["fastMode"])
         self.assertIn("Stop", st["hooks"])
         # resumed (its argv given again): still one hook, and its allow rules not repeated

@@ -34,10 +34,25 @@ class AskHook(unittest.TestCase):
         os.chmod(os.path.join(self.bin, "hc"), 0o755)
         self.state = os.path.join(self.tmp, "state.json")
         self.term({"state": "live", "status": "working", "argv": ["claude"]})
+        # dmalis/shepherdr#670: `date +%s` moved on by the seconds in a file (later()), so a wait of minutes or a day
+        # is tried at once; every other date as it is
+        self.shift = os.path.join(self.tmp, "shift")
+        with open(os.path.join(self.bin, "date"), "w") as f:
+            f.write(f'#!/bin/sh\nif [ "$1" = +%s ]; then echo $(( $({shutil.which("date")} +%s) + $(cat {self.shift} 2>/dev/null || echo 0) ))\n'
+                    f'else exec {shutil.which("date")} "$@"; fi\n')
+        os.chmod(os.path.join(self.bin, "date"), 0o755)
         self.asks = os.path.join(self.app, "data", "chat-asks")
 
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def later(self, seconds):
+        with open(self.shift, "w") as f:
+            f.write(str(seconds))
+
+    def ended(self, ask):
+        with open(os.path.join(self.asks, "end", ask)) as f:
+            return f.read().strip()
 
     def term(self, t):
         with open(self.state + ".tmp", "w") as f:
@@ -197,6 +212,57 @@ class AskHook(unittest.TestCase):
         p.kill()
         p.wait()
         p.stdout.close()
+
+    # dmalis/shepherdr#670: the Assistant's question asked at 08:38 had its card for exactly 30 minutes: at 09:08 Claude
+    # Code's timeout for this hook stopped it, Claude asked only in its terminal, and the hook wrote "Declined or
+    # interrupted in the terminal". Claude's card now waits a day; a stop by the timeout says the wait ran out.
+
+    def test_a_claude_question_still_has_its_card_after_30_minutes(self):
+        p = self.start()
+        ask = self.waiting()
+        self.term({"state": "live", "status": "blocked", "argv": ["claude"]})
+        self.later(31 * 60)
+        time.sleep(1.5)
+        self.assertIsNone(p.poll(), "Claude Code's card still waits for the person")
+        self.assertTrue(os.path.exists(os.path.join(self.asks, "req", ask + ".json")))
+        with open(os.path.join(self.asks, "ans", ask + ".json"), "w") as f:
+            f.write(ALLOW)
+        self.assertEqual(json.loads(self.out(p)), json.loads(ALLOW))
+
+    def test_stopped_by_the_clis_timeout_says_the_wait_ran_out(self):
+        # the CLI stops the hook (SIGTERM) and still asks on its screen (blocked), with no answer in its log
+        p = self.start()
+        ask = self.waiting()
+        self.term({"state": "live", "status": "blocked", "argv": ["claude"]})
+        time.sleep(0.5)
+        self.later(30 * 60)
+        p.terminate()
+        self.assertEqual(self.out(p), b"")
+        self.assertEqual(self.ended(ask), "No answer in the app in 30 minutes, so it waits in its terminal")
+
+    def test_declined_in_the_terminal_still_says_so(self):
+        # a No or an Esc there: Claude stops the hook too, and stops asking
+        p = self.start()
+        ask = self.waiting()
+        self.term({"state": "live", "status": "blocked", "argv": ["claude"]})
+        time.sleep(0.5)
+        self.term({"state": "live", "status": "idle", "argv": ["claude"]})
+        p.terminate()
+        self.out(p)
+        self.assertEqual(self.ended(ask), "Declined or interrupted in the terminal")
+
+    def test_its_own_limit_ends_a_day_for_claude_and_30_minutes_for_codex(self):
+        p = self.start()
+        ask = self.waiting()
+        self.later(24 * 3600)
+        self.assertEqual(self.out(p), b"", "no decision: Claude asks in its terminal")
+        self.assertEqual(self.ended(ask), "No answer in the app in 24 hours, so it waits in its terminal")
+        self.later(0)
+        p = self.start(req=self.CODEX_REQ, HERDR_ASK_SEEN_WAIT="60")
+        ask = self.waiting()
+        self.later(30 * 60)
+        self.assertEqual(self.out(p), b"")
+        self.assertEqual(self.ended(ask), "No answer in the app in 30 minutes, so it waits in its terminal")
 
 
 if __name__ == "__main__":
