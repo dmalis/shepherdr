@@ -1,0 +1,367 @@
+// dmalis/shepherdr#602, What applies here: each value that shapes a project's tasks and each task, where it comes from
+// (Everywhere, This project, This task, Herdr's default, an older machine setting, or not recorded), when it reaches a
+// task, and what holds the task now, beside the chosen value (as GitHub shows a branch's merge requirements beside its
+// merge button). Read only: the settings file's layers as herdr-task merges them (herdr_task/settings.py settings_for:
+// Everywhere, then the machine's older layer, then the repo's, field by field, null inherits, false and 0 are values) and
+// the facts herdr-task keeps on a task (its own --set, what its brief kept, its base, its launch). A value a task kept
+// whose level its record doesn't name shows as not recorded, today's value beside it. Nothing here is kept anywhere.
+import type { AgentPick, AppliesFrom, AppliesRow, AppliesWhen, Task, TaskSettingFacts, WaitOwner } from './types.ts'
+import { ASK_AFTER_DEFAULT, askAfterOf, askAfterWords } from './ask-after.ts'
+import { DECIDES, DECIDES_DEFAULT, decidesOf } from './decides.ts'
+
+/** a settings file's three layers for one repo, least specific first: Everywhere's, this machine's older one (set
+ *  before machine scope went, SHEP-335: herdr-task still reads it), the repo's own (its "repos" entry, else the space
+ *  sitting on it) */
+export interface Layers { everywhere: any; legacy: any; project: any }
+
+export const FROM_WORDS: Record<AppliesFrom, string> = {
+  everywhere: 'Everywhere', project: 'This project', task: 'This task', default: 'Default', legacy: 'This machine (older setting)', unknown: 'Not recorded',
+}
+export const WHEN_WORDS: Record<AppliesWhen, string> = {
+  added: 'When a task is added', brief: 'From its brief, when it starts', round: 'At each review round', ready: 'When it says ready',
+  'brief-ready': 'From its brief, and again when it says ready', wait: 'When a wait opens', launch: 'At its agent’s next start',
+  queued: 'When it is queued', worktree: 'When its worktree is made', moved: 'When it is moved onto another base', unrecorded: 'When it was set isn’t recorded',
+}
+/** the task page's words for a value its brief, its adding, its launch, its wait or its ready kept */
+export const KEPT_WORDS: Partial<Record<AppliesWhen, string>> = {
+  brief: 'Kept from its brief', added: 'Kept from when it was added', launch: 'Since its agent last started', ready: 'Set when it said ready or was accepted',
+  wait: 'Fixed when this wait opened', queued: 'Chosen when it was queued', worktree: 'Read when its worktree was made',
+  moved: 'Moved onto it after it was added', unrecorded: 'When it was set isn’t recorded',
+}
+
+/** herdr-task's word for who set a value (settings.py FROM_WORDS' keys, brief_review's by) as a source; undefined: its
+ *  record says nothing (older history) */
+export function fromBy(by: unknown): AppliesFrom {
+  if (by === null) return 'default'
+  return by === 'task' ? 'task' : by === 'repo' || by === 'folder' || by === 'space' ? 'project' : by === 'machine' ? 'legacy' : by === 'all' ? 'everywhere' : 'unknown'
+}
+
+const has = (v: unknown) => v !== undefined && v !== null
+const part = (layer: any, section: string) => (layer && typeof layer === 'object' && layer[section] && typeof layer[section] === 'object' ? layer[section] : {})
+const ORDER: [keyof Layers, AppliesFrom][] = [['project', 'project'], ['legacy', 'legacy'], ['everywhere', 'everywhere']]
+/** a CLI, model or effort as words: a short name, never anything longer a setting or a command may hold */
+const name = (v: unknown, n = 80) => (typeof v === 'string' && /^[\w.:@/[\]-]+$/.test(v.trim()) ? v.trim().slice(0, n) : undefined)
+
+/** one value as herdr-task reads it: the most specific layer holding it (null inherits), else undefined from 'default' */
+export function valueOf(l: Layers, section: string, key: string): { v: unknown; from: AppliesFrom } {
+  for (const [k, from] of ORDER) { const p = part(l[k], section); if (has(p[key])) return { v: p[key], from } }
+  return { v: undefined, from: 'default' }
+}
+
+/** (agent, model, effort, speed) a launch command asks for, as herdr-task's argv_for writes them (settings.py
+ *  argv_model, argv_speed): its CLI's name, those two words and its tier only, never the command */
+export function argvPick(argv: unknown): { agent: string; model: string | null; effort: string | null; fast?: AgentPick['fast'] } | undefined {
+  if (!Array.isArray(argv) || !argv.length) return undefined
+  const a = argv.map(String)
+  const agent = name(a[0]!.split('/').pop(), 40)
+  if (!agent) return undefined
+  let model: unknown = null, effort: unknown = null, fast: AgentPick['fast'] | undefined
+  for (let i = 0; i < a.length - 1; i++) {
+    const nxt = a[i + 1]!
+    if (a[i] === '--model' || a[i] === '-m') model = nxt
+    else if (a[i] === '--effort') effort = nxt
+    else if ((a[i] === '-c' || a[i] === '--config') && nxt.startsWith('model_reasoning_effort=')) effort = nxt.split('=', 2)[1]!.replace(/["']/g, '')
+  }
+  // its tier, as argv_speed reads it: `--flag value` or `--flag=value`, the last one said
+  for (let i = 0; i < a.length; i++) {
+    const eq = a[i]!.indexOf('=')
+    const [flag, value] = eq > 0 ? [a[i]!.slice(0, eq), a[i]!.slice(eq + 1)] : [a[i]!, a[i + 1] ?? '']
+    if (agent === 'codex' && (flag === '-c' || flag === '--config') && value.startsWith('service_tier=')) {
+      const tier = value.split('=', 2)[1]!.replace(/["']/g, '')
+      // SPEED_VALUES' words; Codex's own priority is Fast
+      const w = tier
+      fast = w === 'priority' || w === 'fast' || w === 'on' ? true : ['ultrafast', 'ultra-fast', 'ultra fast'].includes(w) ? 'ultrafast' : false
+    } else if (agent === 'claude' && flag === '--settings' && value.startsWith('{')) {
+      try { const v = JSON.parse(value)?.fastMode; if (typeof v === 'boolean') fast = v } catch { /* not JSON: no tier */ }
+    }
+  }
+  return { agent, model: name(model) ?? null, effort: name(effort, 20) ?? null, ...(fast !== undefined ? { fast } : {}) }
+}
+
+/** an agent pick merged field by field, as herdr-task does (settings_for: out[section].update), each field's source. An
+ *  older setting's launch command (argv) wins, as worker_argv runs it: only its CLI, model and effort come back */
+export function pickOf(l: Layers, section: 'worker' | 'reviewer'): { pick: Partial<AgentPick>; from: AppliesFrom; fields: Record<string, AppliesFrom>; command?: true; plain?: Partial<AgentPick> } {
+  const pick: Record<string, unknown> = {}, fields: Record<string, AppliesFrom> = {}
+  let cmd: { pick: Partial<AgentPick>; from: AppliesFrom } | undefined
+  for (const [k, from] of [...ORDER].reverse()) {
+    const p = part(l[k], section)
+    for (const f of ['agent', 'model', 'effort'] as const) { const v = name(p[f], f === 'model' ? 80 : 40); if (v) { pick[f] = v; fields[f] = from } }
+    if (p.fast === true || p.fast === false || p.fast === 'ultrafast') { pick.fast = p.fast; fields.fast = from }
+    const a = argvPick(p.argv)
+    if (a) cmd = { pick: { agent: a.agent, ...(a.model ? { model: a.model } : {}), ...(a.effort ? { effort: a.effort } : {}), ...(a.fast !== undefined ? { fast: a.fast } : {}) } as Partial<AgentPick>, from }
+  }
+  // the fields beside it: what a task's own model, effort, speed or permission starts from instead
+  if (cmd) return { pick: cmd.pick, from: cmd.from, fields: {}, command: true, plain: pick as Partial<AgentPick> }
+  const from = ORDER.find(([, f]) => Object.values(fields).includes(f))?.[1] ?? 'default'
+  return { pick: pick as Partial<AgentPick>, from, fields }
+}
+
+const CLI: Record<string, string> = { claude: 'Claude Code', codex: 'Codex' }
+const cliName = (a: unknown) => (typeof a === 'string' ? CLI[a] ?? a : '')
+/** an agent pick in words: "Codex · gpt-5 · high" */
+export function pickWords(p: { agent?: string | null; model?: string | null; effort?: string | null; fast?: unknown }): string {
+  return [cliName(p.agent), p.model, p.effort, p.fast === 'ultrafast' ? 'Ultra-fast' : p.fast === true ? 'Fast' : null].filter(Boolean).join(' · ')
+}
+/** "effort from This project; the rest from Everywhere": only when a pick's fields come from more than one layer */
+function mixedNote(fields: Record<string, AppliesFrom>, from: AppliesFrom): string | undefined {
+  const other = Object.entries(fields).filter(([, f]) => f !== from)
+  if (!other.length) return undefined
+  const by = new Map<AppliesFrom, string[]>()
+  for (const [f, src] of other) by.set(src, [...(by.get(src) ?? []), f === 'fast' ? 'speed' : f])
+  const words = [...by].map(([src, fs]) => `${fs.join(' and ')} from ${FROM_WORDS[src]}`).join('; ')
+  return words.charAt(0).toUpperCase() + words.slice(1)
+}
+const pickNote = (p: ReturnType<typeof pickOf>) => (p.command ? 'From an older setting’s start command' : mixedNote(p.fields, p.from))
+
+export const MERGE_WORDS: Record<string, string> = { ask: 'When I mark it as done', checks: 'When all checks pass', auto: 'Right away' }
+const MUST: Record<string, string> = { blocker: 'Blockers', major: 'Major and up', minor: 'Everything' }
+const onOff = (v: boolean) => (v ? 'On' : 'Off')
+const rounds = (n: number) => `${n} ${n === 1 ? 'round' : 'rounds'}`
+const notes = (...n: (string | false | undefined)[]) => n.filter(Boolean).join('. ') || undefined
+/** Herdr's count for a task reviewed with no Review rounds set (settings.py task_settings) */
+export const ROUNDS_DEFAULT = 3
+const NO_RECORDS = 'It needs reviewer records, which are off'
+
+/** A project's rows: what its tasks get from now on, each with its source and when it reaches a task. plain: its task
+ *  list says it is a folder without git (no worktree, no base) */
+export function repoApplies(l: Layers, opts: { plain?: boolean } = {}): AppliesRow[] {
+  const out: AppliesRow[] = []
+  const row = (r: AppliesRow) => out.push(r)
+  const rr = valueOf(l, 'tasks', 'review_rounds')
+  const n = Number(rr.v) || 0
+  row({ id: 'review', label: 'Review by a second agent', value: onOff(n > 0), from: rr.from, when: 'brief' })
+  row({ id: 'rounds', label: 'Review rounds', value: n > 0 ? rounds(n) : `${rounds(ROUNDS_DEFAULT)} when a task turns review on`, from: n > 0 ? rr.from : 'default', when: 'brief' })
+  const mf = valueOf(l, 'tasks', 'must_fix')
+  row({ id: 'must_fix', label: 'Must fix', value: MUST[String(mf.v)] ?? MUST.major!, from: MUST[String(mf.v)] ? mf.from : 'default', when: 'round' })
+  // Final check runs only in a worktree where reviewer records cover it (review_records.py final_check;
+  // tasks.review_records, default on): set to On without them, it says so
+  const fc = valueOf(l, 'tasks', 'final_check')
+  const covered = valueOf(l, 'tasks', 'review_records').v !== false
+  row({ id: 'final_check', label: 'Final check', value: onOff(fc.v === true && covered), from: fc.from, when: 'brief', covered,
+    ...(fc.v === true && !covered ? { note: `Set to On. ${NO_RECORDS} here` } : {}) })
+  const rv = pickOf(l, 'reviewer')
+  row({ id: 'reviewer', label: 'Reviewer', value: rv.from === 'default' ? 'The other CLI, else the task’s own' : pickWords(rv.pick), from: rv.from, when: 'brief', pick: rv.plain ?? rv.pick, ...(pickNote(rv) ? { note: pickNote(rv) } : {}) })
+  const m = valueOf(l, 'tasks', 'merge')
+  row({ id: 'merge', label: 'Merge', value: MERGE_WORDS[String(m.v)] ?? MERGE_WORDS.ask!, from: MERGE_WORDS[String(m.v)] ? m.from : 'default', when: 'ready' })
+  const p = valueOf(l, 'tasks', 'proof')
+  row({ id: 'proof', label: 'Proof', value: onOff(p.v !== false), from: p.from, when: 'brief-ready' })
+  const d = valueOf(l, 'tasks', 'decides')
+  const dv = decidesOf(d.v)
+  row({ id: 'decides', label: 'Who decides', value: decidesWords(dv ?? DECIDES_DEFAULT), from: dv ? d.from : 'default', when: 'brief' })
+  const aa = valueOf(l, 'tasks', 'ask_after')
+  row({ id: 'ask_after', label: 'Ask me after', value: askAfterWords(has(aa.v) ? askAfterOf(aa.v) : ASK_AFTER_DEFAULT), from: aa.from, when: 'wait' })
+  const w = pickOf(l, 'worker')
+  // with no CLI set and no start command, Claude Code (settings.py worker_pick)
+  row({ id: 'agent', label: 'Task agent', value: pickWords(w.from === 'default' ? { agent: 'claude' } : w.pick) || 'Claude Code', from: w.from, when: 'launch',
+    pick: w.command ? w.plain ?? {} : { agent: 'claude', ...w.pick }, ...(w.command ? { cmd: w.pick } : {}),
+    ...(pickNote(w) ? { note: pickNote(w) } : {}) })
+  // a folder without git works in itself (settings.py worktrees_on); plain: its task list says it isn't a git repo
+  const wt = valueOf(l, 'tasks', 'worktrees')
+  if (opts.plain) row({ id: 'checkout', label: 'Checkout', value: 'In the folder itself', from: 'default', when: 'added', note: 'Not a git repo, so its tasks work in the folder itself' })
+  else row({ id: 'checkout', label: 'Checkout', value: wt.v === false ? 'In the folder itself' : 'Its own worktree', from: wt.from, when: 'added', ...(wt.v === false ? {} : { note: 'In a git repo; a folder without git works in itself' }) })
+  if (opts.plain) return out
+  // a base set here is kept when a task is added (commands.py set_base); none: the folder's branch when its worktree is
+  // made (launch.py)
+  const b = valueOf(l, 'tasks', 'base')
+  const base = typeof b.v === 'string' ? b.v.trim() : ''
+  row({ id: 'base', label: 'Base branch', value: base || 'The folder’s current branch', from: base ? b.from : 'default', when: base ? 'added' : 'worktree' })
+  return out
+}
+
+const decidesWords = (v: string) => DECIDES.find(([x]) => x === v)?.[1] ?? v
+
+/** The task page's rows: its project's (its own space's, for an older settings file), with what the task set itself,
+ *  what its brief, its launch, its wait or its ready kept (beside what the project gives now), and what holds it. What
+ *  its record doesn't say stays not recorded. */
+export function taskApplies(project: AppliesRow[], f: TaskSettingFacts, t: Pick<Task, 'status' | 'checksWait' | 'waitsWhy' | 'mergeFailed' | 'wait'>, owner?: WaitOwner | null, now = Date.now()): AppliesRow[] {
+  const rows = f.applies ?? project
+  const at = (id: AppliesRow['id']) => rows.find((r) => r.id === id)
+  const set = f.set ?? {}
+  const brief = f.brief
+  const started = !!f.launched
+  const out: AppliesRow[] = []
+  const push = (id: AppliesRow['id'], over: Partial<AppliesRow> | null) => {
+    const base = at(id)
+    if (!base && !over) return
+    const r = { ...base!, ...(over ?? {}) } as AppliesRow
+    // a value kept or set for this task beside what the project gives new tasks now (not Herdr's own default: its words
+    // say what happens, not a value to compare)
+    if (base && over && (over.from === 'task' || over.kept) && over.value !== undefined && over.value !== base.value && !('usual' in over) && base.from !== 'default') r.usual = base.value
+    delete r.covered
+    delete r.pick
+    out.push(r)
+  }
+  // Review: its own --set, else its brief's, else the project's (not started yet)
+  const ownReview = set.review !== undefined ? set.review === 'on' : set.review_rounds !== undefined ? set.review_rounds > 0 : undefined
+  const reviewOn = ownReview ?? (brief ? brief.on : at('review')?.value === 'On')
+  push('review', ownReview !== undefined ? { value: onOff(ownReview), from: 'task' }
+    : brief ? { value: onOff(brief.on), from: fromBy(brief.by), kept: true } : null)
+  if (reviewOn) {
+    const added = f.roundsAdded ?? 0
+    const plus = added ? `${added} added by Shepherdr` : undefined
+    const projRounds = Number(/^\d+/.exec(at('rounds')?.value ?? '')?.[0]) || ROUNDS_DEFAULT
+    const usual = { usual: rounds(projRounds) }
+    const own = set.review_rounds !== undefined && set.review_rounds > 0 ? set.review_rounds : 0
+    // a cap its brief's words set (brief_rounds.py), then one set for it by hand (edit tells a running task at once)
+    if (own && f.briefRounds === own) push('rounds', { value: rounds(own + added), from: 'task', kept: true, when: 'brief', ...usual, note: notes('Its brief caps it', plus) })
+    else if (own) push('rounds', { value: rounds(own + added), from: 'task', when: 'round', ...usual, ...(plus ? { note: plus } : {}) })
+    // its own count, even 0, sets its brief's aside (settings.py show: "review_rounds" in its --set)
+    else if (brief?.rounds && set.review_rounds === undefined) push('rounds', { value: rounds(brief.rounds + added), from: fromBy(brief.roundsBy), kept: true, ...(brief.rounds !== projRounds ? usual : {}), ...(plus ? { note: plus } : {}) })
+    else if (at('rounds')?.from === 'default') push('rounds', { value: rounds(ROUNDS_DEFAULT + added), from: 'default', ...(plus ? { note: plus } : {}) })
+    else push('rounds', added ? { value: rounds(projRounds + added), note: plus } : null)
+    push('must_fix', set.must_fix ? { value: MUST[set.must_fix] ?? set.must_fix, from: 'task' } : null)
+    // Final check: its own, else its brief's, else an older handoff's, else the project's (review_records.py
+    // final_check), and only in its own worktree where reviewer records cover it
+    const pfc = at('final_check')
+    const fc: Partial<AppliesRow> & { on: boolean } = set.final_check ? { on: set.final_check === 'on', from: 'task' }
+      : brief && brief.finalCheck !== undefined ? { on: brief.finalCheck, from: brief.finalCheck ? fromBy(brief.finalCheckBy) : 'unknown', kept: true }
+        : f.finalKept ? { on: f.finalKept.on, from: f.finalKept.on ? fromBy(f.finalKept.by) : 'unknown', kept: true }
+          : { on: pfc?.value === 'On' || /^Set to On/.test(pfc?.note ?? '') }
+    const covered = f.records ?? pfc?.covered !== false
+    const { on, ...shown } = fc
+    if (f.mode && f.mode !== 'worktree') push('final_check', { ...shown, value: 'Off', note: on ? 'Set to On, but it needs a task in its own worktree' : 'Only for a task in its own worktree' })
+    else if (!covered) push('final_check', { ...shown, value: 'Off', note: on ? `Set to On. ${NO_RECORDS} for it` : `${NO_RECORDS} for it` })
+    else push('final_check', fc.from || covered !== pfc?.covered ? { ...shown, value: onOff(on), note: undefined } : null)
+    // Reviewer: the one its brief kept starts every round (review_records.py start); its own pick, from its next brief,
+    // over the project's field by field (settings.py reviewer_pick: another CLI starts from its own defaults)
+    const pr = at('reviewer')?.pick ?? {}
+    const or = f.reviewer
+    const resolved = or && (or.agent || or.model || or.effort)
+      ? { ...(or.agent && or.agent !== pr.agent ? { agent: or.agent } : pr), ...(or.model ? { model: or.model } : {}), ...(or.effort ? { effort: or.effort } : {}) } : undefined
+    const ownPick = resolved ? (resolved.agent ? pickWords(resolved) : `The other CLI · ${pickWords(resolved)}`) : undefined
+    const kept = f.reviewerKept ? pickWords(f.reviewerKept) : undefined
+    const sameCli = !!kept && (at('reviewer')?.value ?? '').startsWith(kept)
+    push('reviewer', kept ? { value: kept, from: 'unknown', kept: true, note: undefined, ...(sameCli ? { usual: undefined } : {}),
+      ...(ownPick && ownPick !== kept ? { pending: `Its own pick, from its next brief: ${ownPick}` } : {}) }
+      : ownPick ? { value: ownPick, from: 'task', note: undefined } : null)
+  }
+  // Merge: set when it said ready (or was accepted) and kept since; before that its own, else the project's. What holds
+  // it now beside it.
+  const hold = mergeHold(f, t)
+  // today's Merge beside the one it kept, when its value or its known source differs: a default one too (after a
+  // Reset), with that source when the value is the same
+  const pm = at('merge')
+  const today = (v: string, from: AppliesFrom) => {
+    if (!pm) return {}
+    const otherFrom = from !== 'unknown' && pm.from !== from
+    return pm.value !== v ? { usual: otherFrom ? `${pm.value}, from ${FROM_WORDS[pm.from]}` : pm.value }
+      : otherFrom ? { usual: `${pm.value}, from ${FROM_WORDS[pm.from]}` } : {}
+  }
+  if (f.mode === 'here') push('merge', { value: 'Nothing to merge', from: 'default', note: 'It works in the folder itself; you mark it as done' })
+  else if (f.autoMerge) {
+    const from: AppliesFrom = set.merge === f.autoMerge ? 'task' : 'unknown'
+    push('merge', { value: MERGE_WORDS[f.autoMerge]!, from, kept: true, ...today(MERGE_WORDS[f.autoMerge]!, from), ...(hold ? { hold } : {}) })
+  } else if (f.handedIn) {
+    // ready and the person's: its saved line says it was When I mark it as done and where that came from (waits.py
+    // waits_why, MERGE_WHERE), else a hold or nothing to merge made it so and what it was set to then isn't kept
+    const ww = t.waitsWhy ?? ''
+    const ask = /only when you say so/.test(ww)
+    const from = ask ? mergeWhere(ww) : 'unknown'
+    push('merge', ask ? { value: MERGE_WORDS.ask!, from, kept: true, when: 'ready', ...today(MERGE_WORDS.ask!, from), ...(hold ? { hold } : {}) }
+      : f.holds?.proof ? { value: 'On its own', from, kept: true, when: 'ready', note: 'Right away or when all checks pass; which one isn’t recorded', ...today('', from), ...(hold ? { hold } : {}) }
+        : { value: 'Waits for you', from, kept: true, when: 'ready', note: 'What it was set to when it said ready isn’t recorded', ...today('', from), ...(hold ? { hold } : {}) })
+  }
+  else push('merge', { ...(set.merge ? { value: MERGE_WORDS[set.merge] ?? set.merge, from: 'task' as const } : {}), ...(hold ? { hold } : {}) })
+  push('proof', set.proof ? { value: onOff(set.proof === 'on'), from: 'task' } : null)
+  // Who decides: what its latest brief said; started before the setting existed, its brief said you (history unknown)
+  const dk = f.decidesKept
+  push('decides', dk ? { value: decidesWords(dk.value), from: fromBy(dk.by), kept: true }
+    : started ? { value: decidesWords(DECIDES_DEFAULT), from: 'unknown', kept: true, note: 'Started before this setting: its brief said you' }
+      : set.decides ? { value: decidesWords(set.decides), from: 'task' } : null)
+  // Ask me after: an open wait keeps the time it opened with (its deadline); whose it is now, as Needs you counts it
+  // (owner: its action in attention.ts, the one projection: handed up, no Shepherdr in its space, or past its time)
+  const w = t.wait
+  if (w && w.deadline > 0 && w.first > 0 && w.deadline >= w.first) {
+    const mine = owner?.owner === 'you'
+    const hold = mine ? (owner!.up === 'asked' ? 'Shepherdr handed it to you' : owner!.up === 'no-shepherdr' ? 'Yours now: no Shepherdr runs in its space' : 'This wait is yours now')
+      : owner?.deadline ? (owner.deadline > now ? `This wait is yours at ${clock(owner.deadline)}` : undefined) : undefined
+    const note = mine ? undefined : w.statement ? 'Its agent asked nothing, so its time hands nothing to you' : w.up?.settled ? 'Answered, so its time no longer counts' : undefined
+    push('ask_after', { value: askAfterWords(Math.round((w.deadline - w.first) / 60_000)), from: 'unknown', kept: true, ...(hold ? { hold } : {}), ...(note ? { note } : {}) })
+  } else push('ask_after', null)
+  // Task agent: the next start's pick (its own over the project's)
+  // (settings.py worker_pick and worker_argv): an older start command, unless its own model, effort, speed or
+  // permission sets it aside, or its own CLI differs; another CLI starts from its own defaults
+  const pa = at('agent')?.pick ?? {}
+  const cmd = at('agent')?.cmd
+  const o = f.ownAgent
+  const other = !!o?.agent && o.agent !== pa.agent
+  const next = cmd && !o?.model && !o?.effort && !o?.speedOrPerm && !other ? cmd
+    : o ? { agent: 'claude', ...(other ? { agent: o.agent } : pa), ...strip({ model: o.model, effort: o.effort }), ...(o.speed ? { fast: SPEED[o.speed] } : {}) }
+      : cmd ?? pa
+  const nextWords = next ? pickWords(next) : undefined
+  if (f.launched) {
+    // a restart starts its last command again unless its pick was edited after it (commands.py restart_argv)
+    const nowWords = pickWords(f.launched)
+    const edited = (f.pickAt ?? 0) > (f.launchedAt ?? 0)
+    // its tier counts too (argv_speed): a Fast launch whose pick went back to Standard starts Standard
+    const tier = (p: { fast?: unknown } | undefined) => p?.fast ?? false
+    const changed = edited && !!next && (nextWords !== nowWords || tier(next) !== tier(f.launched))
+    const restart = changed ? `${nextWords}${tier(next) === false && tier(f.launched) !== false ? ' · Standard' : ''}` : undefined
+    push('agent', { value: nowWords, from: 'unknown', kept: true, note: edited ? undefined : 'A restart starts it the same way',
+      ...(restart ? { pending: `Next start: ${restart}`, usual: undefined } : {}) })
+  } else if (f.queued) {
+    // its queue entry starts the agent chosen then (tick.py: queue.argv first)
+    push('agent', { value: pickWords(f.queued), from: 'unknown', kept: true, when: 'queued', note: undefined })
+  } else push('agent', { ...(nextWords ? { value: nextWords } : {}), ...(o ? { from: 'task' as const, note: undefined } : {}) })
+  // Checkout: set when it was added, by an edit or a start since (commands.py cmd_edit, cmd_start: the record can't
+  // tell which); base: its own, set when it was added or by an edit before it started (the same fields either way), a
+  // setting's when it was added (base_by), else the folder's branch when its worktree was made, or moved since
+  // (stack.py move)
+  if (f.mode) push('checkout', { value: f.mode === 'here' ? 'In the folder itself' : 'Its own worktree', from: 'unknown', kept: true, when: 'unrecorded', note: undefined })
+  if (f.mode === 'worktree') {
+    const fromProject = f.baseBy === 'space' || f.baseBy === 'repo'
+    push('base', f.baseMoved && f.base ? { value: f.base, from: 'unknown', kept: true, when: 'moved' }
+      : f.baseSet ? { value: f.base ?? '', from: fromProject ? 'unknown' : 'task', kept: true, when: fromProject ? 'added' : 'unrecorded', ...(fromProject ? { note: 'A setting’s base when it was added' } : {}) }
+      : f.base ? { value: `${f.base}, the folder’s branch then`, from: 'default', kept: true, when: 'worktree' }
+        : { value: 'The folder’s current branch', from: 'default', when: 'worktree' })
+  }
+  return out
+}
+
+/** where a saved "only when you say so" line says its Merge came from (waits.py waits_why and MERGE_WHERE) */
+function mergeWhere(line: string): AppliesFrom {
+  if (/this task was set to/.test(line)) return 'task'
+  const where: [string, AppliesFrom][] = [['in this repo', 'project'], ['in this space', 'project'], ['on this machine', 'legacy'], ['in every space', 'everywhere'], ['by default', 'default']]
+  return where.find(([w]) => line.includes(`${w},`) || line.includes(`${w} tasks`))?.[1] ?? 'unknown'
+}
+/** a task's own speed in its CLI's terms (settings.py SPEEDS) */
+const SPEED: Record<string, AgentPick['fast']> = { regular: false, fast: true, ultrafast: 'ultrafast' }
+const strip = (p: Record<string, unknown>) => Object.fromEntries(Object.entries(p).filter(([, v]) => has(v) && v !== ''))
+const clock = (ms: number) => new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' }).format(ms)
+/** core/tasks.js readyWait's words that say only that it merges by itself, not what it waits on */
+const ITSELF = new Set(['Merging', 'Merges once its checks pass'])
+
+/** what holds its merge now, in a few words, from what herdr-task already keeps (proof_hold, review_risk, a failed
+ *  merge, its checks' wait, GitHub's approval, queue or limit as its row says them, why a Ready task waits for the
+ *  person). Ready to merge by itself with no such cause kept (an issue line GitHub doesn't show yet, say): not recorded */
+export function mergeHold(f: TaskSettingFacts, t: Pick<Task, 'status' | 'checksWait' | 'waitsWhy' | 'mergeFailed'>): string | undefined {
+  if (t.status === 'done') return undefined
+  if (f.holds?.proof) return 'Waiting for proof'
+  if (f.holds?.risk) return 'Waiting for you: its reviewer marked it a risky change'
+  if (t.mergeFailed) return `Last merge failed: ${t.mergeFailed}`
+  if (t.checksWait?.line) return t.checksWait.line
+  if (f.mergeWait && !ITSELF.has(f.mergeWait)) return f.mergeWait
+  // GitHub's approval holds a merge the person asks for too (github.py merge_checks)
+  if (f.needsApproval) return 'Needs an approval on GitHub'
+  if (t.status === 'ready' && t.waitsWhy) return t.waitsWhy
+  // back at work from Ready (its issue link, a failed merge): nothing merges until it says ready again
+  if (f.backWhy) return `Back at work: ${f.backWhy}`
+  if (f.mergeWait) return 'Waiting to merge by itself; what it waits on isn’t recorded'
+  return undefined
+}
+
+/** Built in: what Herdr does on its own, with its timings, so nothing that decides how work goes is hidden
+ *  (wait_record.py ASK_AFTER_MIN, checkwait.py SLOW_OVER and SLOW_NONE, settings.py's 3 rounds and Must fix major,
+ *  proof_hold.py, review_risk.py, waits.py closes_alone; a web send's, web/src/outbox.ts prune and send.ts, dmalis/shepherdr#598) */
+export const SLOW_OVER_MIN = 10
+export const SLOW_NONE_MIN = 30
+export const BUILT_IN: { label: string; words: string; issue?: number }[] = [
+  { label: 'Ask me after', words: `With nothing set, a wait is yours after ${ASK_AFTER_DEFAULT} minutes. A question only you can answer is yours at once.` },
+  { label: 'Slow checks', words: `A GitHub check is called slow at twice its usual time or ${SLOW_OVER_MIN} minutes past it, whichever is later; with no usual time, after ${SLOW_NONE_MIN} minutes.` },
+  { label: 'Review rounds', words: `A task with review on and no count set gets ${ROUNDS_DEFAULT} rounds. Must fix is major and up unless set.` },
+  { label: 'Proof', words: 'With Proof on and none yet, a merge that would happen on its own waits for you.' },
+  { label: 'Risky changes', words: 'When its reviewer marks a change risky, or gives no risk line, a merge that would happen on its own waits for you.' },
+  { label: 'Nothing to merge', words: 'A task in its own worktree that changed nothing and left no new files closes by itself, unless its merge waits for you.' },
+  { label: 'Unconfirmed sends', issue: 598,
+    words: 'When the page can’t confirm that a message you sent arrived, it stays in its chat as Not yet confirmed, with Remove. Shepherdr never sends it again by itself. Its own late answer still confirms it while the page stays open; after a reload it stays, however old, until you remove it or its chat is gone.' },
+]

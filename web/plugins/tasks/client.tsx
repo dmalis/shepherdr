@@ -13,6 +13,7 @@ import { ActBtn, ActError, Btn, Cnt, cx, Empty, Hd, useSayOnChange, I, IB, MenuG
 import { waiting } from '@client/pending.ts'
 import { filterCountWords } from '@client/states.ts'
 import { copyText } from '@client/copy.ts'
+import { appliesMenuRow } from '@client/applies-sheet.tsx'
 import { alertWhat, taskAlerts, type Alert } from '@shared/needs-you.ts'
 import { askInChat, focusBox, focusChat, focusTask } from '@client/commands.ts'
 import { SpaceIcon } from '@client/space-icon.tsx'
@@ -237,6 +238,8 @@ export function taskRows(t: Task, where: 'row' | 'thread'): MenuRow[] | null {
     ]),
     { icon: every ? 'layers' : 'hash', label: `Show in ${spaceLabel(snap, t.place)}`, line: views.length + viewSwitch.length > 0, run: () => go(t.place) },
     ...(t.work ? [{ icon: 'folder' as const, label: `All tasks in ${workName(t)}`, run: () => showRepo(workKey(t)) }] : []),
+    // dmalis/shepherdr#602: each value it runs with, its source and timing, and what holds it, read only
+    ...(th && t.settings ? [appliesMenuRow(t)] : []),
     ...extra.filter((r) => r.label === 'Show screen'),
     ...(s === 'next' ? [{ icon: 'folder' as const, label: 'Move to', sub: spacesOf(snap).filter((p) => p.id !== t.place && !p.archived).map((p) => ({ label: spaceLabel(snap, p.id), run: () => void tryAct({ type: 'task-move', chat, place: p.id }, undefined, 'Moving…') })) }] : []),
     // from the menu it closes without merging: "Done · not merged" for a task on its own branch

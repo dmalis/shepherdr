@@ -16,6 +16,8 @@ import { ASK_AFTER_DEFAULT, askAfterOf, isAskAfter } from "../web/shared/ask-aft
 import { DECIDES, DECIDES_DEFAULT, decidesOf } from "../web/shared/decides.ts";
 import { waitOf } from "./wait-record.ts";
 import { setTriage, triageConfig } from "./triage-keys.ts";
+import { layersFor, repoOwnAt, repoOwnSpace, spaceApplies, spacesOn, spreadChange } from "./applies.ts";
+import { repoApplies } from "../web/shared/applies.ts";
 
 /** the plugins: Tasks, Artifacts, Search and Alerts are always on; the rest each have a switch */
 /** offByDefault: off until switched on in Settings › Plugins (kept in everywhere.plugins_on). demo: only the demo
@@ -124,7 +126,7 @@ function levelOf(layer: any, base: LevelConfig): { lv: LevelConfig; own: string[
 
 /** SHEP-335: a repo (or plain folder) tasks work in, on its machine: its key in settings.json "repos" (core/host.js
  *  repoKey), the spaces sitting on it and how many tasks work there. */
-export type RepoInfo = { key: string; folder: string; machine: string | null; name: string; spaces: string[]; tasks: number };
+export type RepoInfo = { key: string; folder: string; machine: string | null; name: string; spaces: string[]; tasks: number; plain?: boolean };
 const only = (layer: any, keep: (k: string) => boolean) => Object.fromEntries(Object.entries(layer && typeof layer === "object" ? layer : {}).filter(([k]) => keep(k)));
 /** A repo's own task settings: its "repos" entry, else (a file not moved yet) the task settings of a space on it. */
 export function repoOwn(f: any, r: { key: string; spaces: string[] }): any {
@@ -146,7 +148,7 @@ export const spaceRepo = (sp: { folder?: string; machine?: string | null; git?: 
  *  the snapshot's, `on` their machine by name; host: this machine's name). A space in a repo's subfolder or worktree is
  *  on the repo's main checkout, as herdr-task keys a folder's tasks. Most tasks first. */
 export function reposOf(spaces: { id: string; folder?: string; machine?: string | null; git?: { repo?: string } | null; archived?: boolean }[],
-  tasks: { on?: string; taskFolder?: string }[], host: string | null): RepoInfo[] {
+  tasks: { on?: string; taskFolder?: string; work?: { repo?: boolean } }[], host: string | null): RepoInfo[] {
   const out = new Map<string, RepoInfo>();
   const at = (machine: string | null, folder: string) => {
     const key = repoKey(machine, folder);
@@ -155,7 +157,12 @@ export function reposOf(spaces: { id: string; folder?: string; machine?: string 
     return r;
   };
   for (const sp of spaces) if (sp.folder) at(sp.machine ?? null, repoFolder(sp)).spaces.push(sp.id);
-  for (const t of tasks) if (t.taskFolder) at(!t.on || t.on === host ? null : t.on, t.taskFolder).tasks++;
+  for (const t of tasks) if (t.taskFolder) {
+    const r = at(!t.on || t.on === host ? null : t.on, t.taskFolder);
+    r.tasks++;
+    // dmalis/shepherdr#602: its task list says it is a folder without git (store.py loc kind)
+    if (t.work?.repo === false) r.plain = true;
+  }
   return [...out.values()].sort((a, b) => b.tasks - a.tasks || a.folder.localeCompare(b.folder));
 }
 
@@ -176,7 +183,12 @@ export function configOf(input: { defaults: Defaults; spaces: string[]; secrets:
     const { machine, folder } = repoOf(key);
     known.push({ key, folder, machine, name: folder.split("/").filter(Boolean).pop() ?? "/", spaces: [], tasks: 0 });
   }
-  const repos: Config["repos"] = known.map((r) => { const { lv, own } = levelOf(repoOwn(f, r), all); return { ...r, ...lv, own }; });
+  const repos: Config["repos"] = known.map(({ plain, ...r }) => {
+    // dmalis/shepherdr#602: an older file's space settings as herdr-task picks them (repo_own), for the editor and
+    // What applies here alike
+    const mine = repoOwnAt(f, r.key, r.folder, r.machine, null, REPO_SECTIONS), { lv, own } = levelOf(mine, all);
+    return { ...r, ...lv, own, applies: repoApplies(layersFor(f, r.machine, mine), { plain }) };
+  });
   const off = offPlugins();
   return {
     all, spaces, repos,
@@ -239,7 +251,18 @@ export function setConfig(place: string, key: string, value: unknown, scope?: { 
   if (!all && !repoPlace && !scope) throw new Error("That space isn't here any more.");
   if (!all && !repoPlace && forTasks && !repo) throw new Error("This space isn't in a repo or folder tasks can use.");
   if (!all && ["__proto__", "constructor", "prototype"].includes(place)) throw new Error("That space isn't here any more.");
-  const layer = all ? (next.everywhere ??= {}) : repo ? repoLayer(next, repo, scope?.id ?? null) : ((next.spaces ??= {})[place] ??= {});
+  // dmalis/shepherdr#602: a repo's own change moves an older file's space settings from the space its page showed
+  // (repoOwnSpace, herdr-task's repo_own), not just any space on it
+  const at = repoPlace?.match(/^([\w.-]+):(\/.*)$/);
+  const created = !!repoPlace && !next.repos?.[repoPlace];
+  const from = created ? repoOwnSpace(next, at ? at[2]! : repoPlace!, at ? at[1]! : null, null) ?? null : scope?.id ?? null;
+  // ... and when the spaces there keep different task settings, a repo entry would change what the others' tasks get:
+  // the change goes into each of them instead (spreadChange), nothing else changed
+  const there = created ? spacesOn(next, at ? at[2]! : repoPlace!, at ? at[1]! : null) : [];
+  const own = (id: string) => JSON.stringify(Object.fromEntries(REPO_SECTIONS.map((k) => [k, next.spaces?.[id]?.[k] ?? null])));
+  const split = there.length > 1 && there.some((id) => own(id) !== own(there[0]!));
+  const before = split ? structuredClone(Object.fromEntries(REPO_SECTIONS.filter((k) => k in (next.spaces?.[from!] ?? {})).map((k) => [k, next.spaces[from!][k]]))) : null;
+  const layer = all ? (next.everywhere ??= {}) : repo ? repoLayer(next, repo, from) : ((next.spaces ??= {})[place] ??= {});
   if (!all && !repo) {
     if (scope!.folder) layer.folder = scope!.folder;
     layer.name = scope!.name;
@@ -285,10 +308,19 @@ export function setConfig(place: string, key: string, value: unknown, scope?: { 
     if (value !== null && value !== "On" && value !== "Muted") throw new Error("Not one of its choices.");
     if (value === null) delete layer.alerts; else layer.alerts = value === "Muted" ? "muted" : "on";
   } else throw new Error("That setting can't be changed here.");
+  if (split) {
+    // dmalis/shepherdr#602: into each space on the folder, the first one's moved settings put back; no repo entry
+    const after = structuredClone(next.repos[repoPlace!]);
+    delete next.repos[repoPlace!];
+    if (!Object.keys(next.repos).length) delete next.repos;
+    Object.assign(next.spaces[from!], before);
+    const wrote = spreadChange(next, there, before, after, REPO_SECTIONS);
+    return writeSettings(next, { allow: wrote.map((id) => `spaces/${id}`) });
+  }
   // the one place this change is in (settings-safe.ts wiped): that entry may go with its last row, nothing else
   const entry = all ? `everywhere/${m ? ROLE[m[1] as keyof typeof ROLE] : key === "alerts" ? "alerts" : "tasks"}`
     : repo ? `repos/${repo}` : `spaces/${place}`;
-  writeSettings(next, { allow: [entry, ...(repo && scope?.id ? [`spaces/${scope.id}`] : [])] });
+  writeSettings(next, { allow: [entry, ...(repo && from ? [`spaces/${from}`] : [])] });
 }
 
 /* ---------- the picker's lists ---------- */
@@ -414,6 +446,18 @@ export function enrich(snap: Snapshot, f: Facts): Snapshot {
     const open = all.filter((x: any) => x.section !== "done");
     return open.length ? open : all.slice(0, 1);
   };
+  // dmalis/shepherdr#602: a task's own project rows where an older settings file keeps them on its own space (read
+  // once, only when a task has settings facts)
+  let sf: any;
+  const own = new Map<string, ReturnType<typeof spaceApplies>>();
+  const spaceRows = (key: string, r: any) => {
+    const k = `${key}|${r.space ?? ""}`;
+    if (!own.has(k)) {
+      sf ??= file();
+      own.set(k, spaceApplies(sf, key, r.folder, r.machine ?? null, r.space, REPO_SECTIONS));
+    }
+    return own.get(k);
+  };
   let needs = snap.needs;
   const tasks: Task[] = snap.tasks.map((t0) => {
     let t = t0;
@@ -443,9 +487,12 @@ export function enrich(snap: Snapshot, f: Facts): Snapshot {
     const waits = ext.length ? [...open, ...ext] : here;
     const after = waits[0]?.title as string | undefined;
     const defaults = defaultsForTask(f.config, r.folder, r.machine ?? null);
+    const repo602 = repoKey(r.machine ?? null, r.folder), rows602 = x.settings ? spaceRows(repo602, r) : undefined;
     return {
       ...t,
       plannedAgent: taskPick(x.pick ?? {}, defaults),
+      // dmalis/shepherdr#602: what explains its settings, by the folder it works in on its machine (whichever space asked)
+      settings: { repo: repo602, ...(x.settings ?? {}), ...(rows602 ? { applies: rows602 } : {}) },
       // on its own branch or worktree (also one set to, not started yet), changed in the folder itself, or not a repo
       repo: r.branch || r.pr || (r.worktree && r.worktree !== r.folder) || (x.mode === "worktree" && s?.git) ? "branch" : s?.git ? "folder" : undefined,
       ...(stopped ? { stopped, status: "need" as const } : {}),

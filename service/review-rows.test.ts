@@ -98,3 +98,62 @@ test("#5: Final check, set and Reset for Everything and a repo, as herdr-task re
   const py = readFileSync(join(import.meta.dir, "../mods/tasks/bin/herdr_task/review_records.py"), "utf8");
   expect(py).toContain(`.get("final_check") is True`);
 });
+
+// dmalis/shepherdr#602, What applies here: the whole path, the stored task (herdr-task's JSON) through the model's row
+// and enrich to the task page's rows, beside its repo's. A failure here means a seam the view relies on moved.
+test("#602: a task's own seven rounds, its brief's kept rounds and Merge right away beside Waiting for proof", async () => {
+  const { Model } = await import("./model.ts");
+  const { enrich } = await import("./next.ts");
+  const { taskApplies } = await import("../web/shared/applies.ts");
+  writeFileSync(file, JSON.stringify({ everywhere: { tasks: { review_rounds: 3 } }, repos: { "/r/shop": { tasks: { review_rounds: 2, merge: "auto" } } } }));
+  const argv = ["codex", "--no-daemon", "-m", "gpt-5", "-c", 'model_reasoning_effort="high"', "--dangerously-bypass-approvals-and-sandbox"];
+  const stored = [
+    { id: 1, title: "Seven", state: "ready", mode: "worktree", worktree: "/wt1", base: "main", set: { review_rounds: 7 },
+      brief_review: { on: true, by: "repo", rounds: 2, rounds_by: "repo", final_check: false }, proof_held: true,
+      agents: [{ argv, agent: "codex" }], review_reviewer: { agent: "claude", command: "env claude --permission-mode dontAsk" } },
+    { id: 2, title: "Kept", state: "running", mode: "worktree", worktree: "/wt2", base: "main",
+      brief_review: { on: true, by: "all", rounds: 3, rounds_by: "all", final_check: true, final_check_by: "task" } },
+    // said ready under "checks", the project's Right away since; waits for GitHub's approval
+    { id: 3, title: "Approval", state: "ready", mode: "worktree", worktree: "/wt3", base: "main", auto_merge: "checks",
+      pr: { number: 5, url: "u", needs_approval: true }, review_records: false, set: { final_check: "on" },
+      brief_review: { on: true, by: "repo", rounds: 2, rounds_by: "repo" },
+      // its pick edited after its last start: the next start takes it
+      agents: [{ argv: ["claude", "--model", "opus"], agent: "claude", at: 100 }], effort: "low", pick_at: 200 },
+    // queued on Codex before the project moved: its queue entry starts Codex
+    { id: 4, title: "Queued", state: "queued", mode: "worktree", base: "main", queue: { argv: ["codex", "-m", "gpt-5", "--private-arg"] } },
+  ];
+  const m = new Model({ terminals: new Map(), on: () => () => {} } as any, { put: () => {} } as any) as any;
+  m.lists = new Map([[null, [{ slug: "shop", name: "shop", prefix: "SHOP", folder: "/r/shop", machine: null, tasks: stored }]]]);
+  m.value = () => undefined;
+  try { m.build(); } catch { /* the spaces half needs more of the service; the rows are made first */ }
+  if (m.settleTimer) clearTimeout(m.settleTimer);
+  const t = (id: number, status: string) => ({ id: `SHOP-${id}`, name: "x", place: "sp1", status, state: status, on: "box", created: "", age: "", taskFolder: "/r/shop" });
+  const snap: any = { places: [{ id: "sp1", chat: "p:sp1", name: "shop" }], tasks: [t(1, "ready"), t(2, "work"), t(3, "work"), t(4, "queued")], machines: [], needs: [] };
+  const c = config();
+  const out: any = enrich(snap, { spaces: [], rows: m.rows, archived: [], asked: () => null, reportOf: () => null, config: c } as any);
+  const repo = c.repos!.find((r) => r.key === "/r/shop")!;
+  const one = out.tasks[0], two = out.tasks[1];
+  // by the folder it works in, on its machine; no launch command reaches the app
+  expect(one.settings.repo).toBe("/r/shop");
+  expect(JSON.stringify(out.tasks)).not.toContain("dontAsk");
+  expect(JSON.stringify(out.tasks)).not.toContain("dangerously");
+  expect(JSON.stringify(out.tasks)).not.toContain("private-arg");
+  const rows = (x: any) => Object.fromEntries(taskApplies(repo.applies!, x.settings, x).map((r) => [r.id, r]));
+  const a = rows(one), b = rows(two), c3 = rows(out.tasks[2]), d = rows(out.tasks[3]);
+  expect(a.rounds).toMatchObject({ value: "7 rounds", from: "task", when: "round", usual: "2 rounds" });
+  // Proof held it at ready: it was set to merge on its own (proof_hold.policy), which way isn't kept
+  expect(a.merge).toMatchObject({ value: "On its own", from: "unknown", kept: true, usual: "Right away", hold: "Waiting for proof" });
+  // a restart starts its last command again: no next start promised
+  expect(a.agent).toMatchObject({ value: "Codex · gpt-5 · high", from: "unknown", note: "A restart starts it the same way" });
+  expect(a.agent.pending).toBeUndefined();
+  expect(a.reviewer).toMatchObject({ value: "Claude Code", kept: true });
+  // its merge as set when it said ready, beside what it waits on now; Final check off without reviewer records
+  expect(c3.merge).toMatchObject({ value: "When all checks pass", from: "unknown", kept: true, usual: "Right away", hold: "Merges once it's approved" });
+  expect(c3.final_check).toMatchObject({ value: "Off", from: "task", note: "Set to On. It needs reviewer records, which are off for it" });
+  expect(c3.agent).toMatchObject({ value: "Claude Code · opus", pending: "Next start: Claude Code · low" });
+  expect(d.agent).toMatchObject({ value: "Codex · gpt-5", from: "unknown", kept: true, when: "queued" });
+  // kept from its brief: Everywhere's 3 then, the repo's 2 now
+  expect(b.rounds).toMatchObject({ value: "3 rounds", from: "everywhere", kept: true, usual: "2 rounds" });
+  expect(b.final_check).toMatchObject({ value: "On", from: "task", kept: true });
+  expect(b.merge.hold).toBeUndefined();
+});

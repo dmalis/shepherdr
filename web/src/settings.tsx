@@ -18,6 +18,7 @@ import { Choice as Seg } from './choice.tsx'
 import { setChatSide, type Layout, type Side } from './sides.ts'
 import { ReviewRows } from './review-rows.tsx'
 import { DecidesRow } from './decides-row.tsx'
+import { AppliesRowButton } from './applies-sheet.tsx'
 import { About } from './about.tsx'
 import { SecretList } from './secrets-list.tsx'
 import { AGENT_USAGE, notRead } from '@core/agent-usage.js'
@@ -127,6 +128,8 @@ function Tasks({ snap, place }: { snap: Snapshot; place: string }) {
   return (
     <>
       <AppliesTo snap={snap} repo={repo} />
+      {/* dmalis/shepherdr#602: each value its tasks get, its source and timing, read only */}
+      {repo && <AppliesRowButton repo={repo} />}
       {repo && <Agents snap={snap} place={`repo:${repo.key}`} only={['Tasks', 'Reviews']} />}
       <TaskRows snap={snap} place={repo ? `repo:${repo.key}` : 'all'} />
     </>

@@ -5,6 +5,7 @@ import type { Automation, Catalog, Chat, Config, MachineLimits, Message, Place, 
 import { demoFacts, outOfFileSlots } from './machine-facts.ts'
 import { RADAR_SHEPHERDR, radarDay, radarTriage } from './radar.ts'
 import * as CW from '../../core/checks-wait.js'
+import { repoApplies } from '../shared/applies.ts'
 import { plainSuggests } from '../../core/plain-suggests.js'
 
 const NOW = Date.now()
@@ -175,7 +176,11 @@ export const tasks: Task[] = [
   task('SHOP-17', "Download last month's invoices", P.shop, 'need', { needsAt: NOW - 4 * min, blocked: 'auth', report: { msg: 'Needs your hands: enter the sign-in code', progress: 20, paused: true } }),
   // dmalis/shepherdr#42: said ready, merges on its own, its pull request's checks still run: what it waits for, a still
   // dot, a checks card in its pane (never "Merging")
-  task('SHOP-21', 'Thumbnails on the product list', P.shop, 'work', { started: NOW - 50 * min, repo: 'branch', worktree: true, branch: 'task/thumbnails-on-the-product-list', base: 'main', pr: { number: 216, url: 'https://github.com/example/shop/pull/216', checks: 'running' }, summary: 'Product list pictures load as small thumbnails first, so the page shows in half the time.', report: { msg: 'Waiting for GitHub’s checks', progress: 100 }, checksWait: CW.waitWords({ runs: SHOP21_RUNS, more: false, auto: true }) as Task['checksWait'] }),
+  task('SHOP-21', 'Thumbnails on the product list', P.shop, 'work', { started: NOW - 50 * min, repo: 'branch', worktree: true, branch: 'task/thumbnails-on-the-product-list', base: 'main', pr: { number: 216, url: 'https://github.com/example/shop/pull/216', checks: 'running' }, summary: 'Product list pictures load as small thumbnails first, so the page shows in half the time.', report: { msg: 'Waiting for GitHub’s checks', progress: 100 }, checksWait: CW.waitWords({ runs: SHOP21_RUNS, more: false, auto: true }) as Task['checksWait'],
+    // dmalis/shepherdr#602: seven review rounds of its own, Merge right away of its own, held for its proof; started on
+    // Opus before shop moved its Tasks agent to extra-high effort
+    settings: { repo: '/Users/sam/dev/shop', set: { review_rounds: 7, merge: 'auto' }, brief: { on: true, by: 'task', rounds: 7, roundsBy: 'task', finalCheck: true, finalCheckBy: 'repo' },
+      reviewerKept: { agent: 'codex', model: 'gpt-5' }, launched: { agent: 'claude', model: 'opus', effort: 'high' }, launchedAt: NOW - 50 * min, mode: 'worktree', base: 'main', holds: { proof: true } } }),
   // dmalis/shepherdr#132 slice 11: a check failed and went back to its agent to fix: its own amber mark, never
   // Needs you's red, as nothing waits on the person
   task('SHOP-25', 'Search suggestions as you type', P.shop, 'work', { started: NOW - 40 * min, repo: 'branch', worktree: true, branch: 'task/search-suggestions', base: 'main', pr: { number: 218, url: 'https://github.com/example/shop/pull/218', checks: 'failed' }, report: { msg: 'Fixing the failed check', progress: 90 }, checksWait: CW.waitWords({ runs: [{ name: 'lint', state: 'passed', at: NOW - 12 * min, end: NOW - 10 * min, typical: 2 * min }, { name: 'check', state: 'failed', at: NOW - 9 * min, end: NOW - 3 * min, typical: 14 * min }], more: false, auto: true, back: true }) as Task['checksWait'] }),
@@ -292,6 +297,12 @@ export const config: Config = {
   // Everywhere's defaults as the service's (Ask me before merging on: a fix waits for you until a repo trusts its fixes)
   triage: { all: { level: 'off', fix_from: 4, fixes_per_day: 3, ask_merge: true }, repos: Object.fromEntries(['/Users/sam/dev/shop', '/Users/sam/dev/blog', '/Users/sam/notes'].map((k) => [k, { level: 'off' as const, fix_from: 4, fixes_per_day: 3, ask_merge: true, own: [] }])) },
 }
+
+// dmalis/shepherdr#602, What applies here: each repo's rows from a fictional settings file's layers, as the service works
+// them out (shop sets its own rounds, Must fix, Final check, Merge and its Tasks agent's effort)
+const EVERYWHERE = { worker: { agent: 'claude', model: 'opus', effort: 'high', fast: true }, reviewer: { agent: 'codex', model: 'gpt-6.2-sol', effort: 'high' }, tasks: { merge: 'ask', proof: true } }
+const OWN: Record<string, object> = { '/Users/sam/dev/shop': { worker: { effort: 'xhigh', fast: false }, tasks: { review_rounds: 2, must_fix: 'blocker', final_check: true, merge: 'checks' } } }
+for (const r of config.repos!) r.applies = repoApplies({ everywhere: EVERYWHERE, legacy: {}, project: OWN[r.key] ?? {} })
 
 // what machine.py sends for each agent CLI it finds: where to see its plan usage, never a read
 const noUsage: MachineLimits = {

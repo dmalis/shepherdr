@@ -945,6 +945,8 @@ def task_settings(s, t, space=None, argv=None, live=False):
             by_layer(s, space, "tasks", "review_rounds", rounds, 3))
         if kept_rounds:
             lines[-1]["kept"] = True   # #527: show says the number is its brief's
+        if "review_rounds" in sets or kept_rounds:
+            lines[-1]["usual"] = rounds_cfg if rounds_cfg > 0 else 3   # #602: what its repo's tasks get now, beside it
         from .review_records import final_line  # dmalis/shepherdr#5: one more round of the last fix, when asked for
         final = final_line(s, t, space)
         if final:
@@ -998,9 +1000,11 @@ def settings_block(s, t, space=None, argv=None, live=False, sources=False):
             t.pop("brief_reviewer_fallback", None)
     def by(x):
         said = SET_BY[x["by"]] if x["by"] else "Herdr's default"
+        # dmalis/shepherdr#602: show puts the count its repo's tasks get now beside a task's own or kept one
+        usual = f"; usually {x['usual']} here" if sources and x.get("usual") not in (None, x["value"]) else ""
         if sources and x.get("kept"):
-            return f" (its brief's: {said} when it started)"   # dmalis/shepherdr#527: kept while it runs
-        return f" ({said})" if x["by"] or sources else ""
+            return f" (its brief's: {said} when it started{usual})"   # dmalis/shepherdr#527: kept while it runs
+        return f" ({said}{usual})" if x["by"] or sources else ""
     rows = [f"- {x['label']}: {x['text']}" + by(x) for x in lines]
     # Codex's sandbox can't start here (SHEP-227, #998): the worker hears it in its brief and tells the person.
     word = sandbox_word(lines, argv or (t["agents"][-1].get("argv") if t.get("agents") else None) or worker_argv(s, t, space))

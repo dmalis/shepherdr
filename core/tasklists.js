@@ -122,10 +122,11 @@ export function panelLists(stdout, files = new Map()) {
 // is megabytes, and over herdr-core's link to a machine on a home connection that filled its upload. READ_CHANGES
 // sends only what changed since the last read: a list whose file is the same comes back as "=", and in one that
 // changed, each task the service already has (by a hash of it) comes back as {"=": hash}, the others whole with
-// their "#" hash. What the service never uses (AGENTS.md notes, a brief's review, a PR note) is left out. Without
-// python3 there it is READ_LISTS, whole.
+// their "#" hash. What the service never uses (AGENTS.md notes, a PR note) is left out; a brief's review comes along
+// (dmalis/shepherdr#602: What applies here shows the rounds its brief kept, a few words). Without python3 there it is
+// READ_LISTS, whole.
 // exec("sh", ["-c", READ_CHANGES, ...changesArgs(files)], { on }); changedLists(stdout, files) -> { lists, files, stale }.
-const CHANGES_DROP = ["agents_md", "brief_review", "pr_note"];
+export const CHANGES_DROP = ["agents_md", "pr_note"];
 const CHANGES_PY = `import hashlib, json, os, stat, sys
 known = {}
 for a in sys.argv[1:]:

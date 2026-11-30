@@ -14,6 +14,7 @@ import { HOME } from "./paths.ts";
 import * as T from "../core/tasks.js";
 import { checksWait } from "../core/checks-wait.js";
 import { isUrgent } from "../web/shared/urgent.ts";
+import { taskFacts } from "./applies.ts";
 // dmalis/shepherdr#42: checks' words without the time left (" · about 8 min", " · almost done")
 const sansLeft = (w: unknown) => (typeof w === "string" ? w.replace(/ · (about \d+ min|almost done)$/, "") : w);
 import { FIND } from "../core/chat-log.js";
@@ -426,7 +427,9 @@ export class Model {
           // what a Ready task waits on while its checks run, as its row says (dmalis/shepherdr#42)
           // its row's words are its checks' (read a moment apart: a minute's turn may change the time left, never the rest)
           checks_wait: ((cw) => (cw && p.section === "working" && sansLeft(p.why) === sansLeft(cw.line) ? cw : null))(checksWait(task)),
-          pick: { agent: task.agent, model: task.model, effort: task.effort, speed: task.speed, perm: task.perm, compact: task.compact } },
+          pick: { agent: task.agent, model: task.model, effort: task.effort, speed: task.speed, perm: task.perm, compact: task.compact },
+          // dmalis/shepherdr#602: what explains its settings (What applies here), only what that view shows
+          settings: taskFacts(task) },
         scheduled_for: task.state === "scheduled" ? task.scheduled_for ?? null : null,
         started: task.started ?? null, ready_at: task.ready_at ?? null, done_at: task.done_at ?? null,
         summary: task.summary ?? null, details: task.details ?? null, pr: task.pr ?? task.pr_seen ?? null, prompt: String(task.prompt ?? "").slice(0, 500), why: p.why ?? null,

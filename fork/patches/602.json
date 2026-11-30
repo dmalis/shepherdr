@@ -1,0 +1,26 @@
+{
+  "issue": 602,
+  "name": "What applies here: each setting and its source",
+  "files": [
+    "web/shared/applies.ts",
+    "web/shared/types.ts",
+    "service/applies.ts",
+    "service/model.ts",
+    "service/next.ts",
+    "core/tasklists.js",
+    "mods/tasks/bin/herdr_task/settings.py",
+    "web/src/applies-sheet.tsx",
+    "web/src/applies-sheet.css",
+    "web/src/settings.tsx",
+    "web/plugins/tasks/client.tsx",
+    "web/demo/data.ts",
+    "docs/settings.md"
+  ],
+  "tests": [
+    "service/repo-settings.test.ts",
+    "service/review-rows.test.ts",
+    "core/tasklists.test.js",
+    "web/shared/applies.test.ts",
+    "test/test_herdr_task.py::TaskFlow.test_rounds_inherited_overridden_and_kept_from_the_brief"
+  ]
+}
