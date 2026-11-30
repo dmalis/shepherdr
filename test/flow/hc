@@ -5,7 +5,9 @@ service speaks to (service/hc/client.ts). Nothing real runs: no terminal, no age
 Its folder is FLOW_HC_DIR:
 - state.json: the terminals, {"next": n, "terminals": {address: record}}; a test adds the Assistant there first (and a
   reviewer on its own menu later: a record's "screen" is what `hc read` shows of it);
-- calls.jsonl: every call's arguments;
+- calls.jsonl: every call's arguments; a machine.exec's line says whether it read the task lists ("lists": the
+  service's READ_CHANGES), and a "connect-done" line after its answer says how it ended (its code or its error, its
+  seconds, the service's limit: test_flow.py Flow.fresh);
 - sends.jsonl: every message an agent would receive ({"to": address, "text": ...}, from `hc send`, and an agent's
   first message, its argv, from `hc run`).
 
@@ -13,6 +15,8 @@ Its folder is FLOW_HC_DIR:
 state.json changes), machine.list (no other machine), machine.exec (here, as a plain program), doc.get and doc.set
 (kept in docs.json), server.status, terminal.get, terminal.list and terminal.read (a "screen"). Anything else is an error, so a new call shows."""
 import base64, fcntl, json, os, select, struct, subprocess, sys, time
+
+import whole  # its files read and written whole (test/flow/whole.py, beside it)
 
 D = os.environ.get("FLOW_HC_DIR") or os.path.dirname(os.path.abspath(__file__))
 STATE, CALLS, SENDS, DOCS = (os.path.join(D, n) for n in ("state.json", "calls.jsonl", "sends.jsonl", "docs.json"))
@@ -33,20 +37,13 @@ class Locked:
 
     def __exit__(self, *exc):
         if json.dumps(self.data, sort_keys=True) != self.was:
-            tmp = STATE + ".tmp"
-            with open(tmp, "w") as f:
-                json.dump(self.data, f, indent=1, sort_keys=True)
-            os.replace(tmp, STATE)
+            whole.write(STATE, self.data, indent=1, sort_keys=True)
         fcntl.flock(self.f, fcntl.LOCK_UN)
         self.f.close()
 
 
 def read_state():
-    try:
-        with open(STATE) as f:
-            d = json.load(f)
-    except (OSError, ValueError):
-        d = {}
+    d = whole.read(STATE, {})
     d.setdefault("next", 1)
     d.setdefault("terminals", {})
     return d
@@ -234,21 +231,33 @@ def connect():
                     continue  # credits for the events channel
                 msg = json.loads(payload)
             method, params, mid = msg.get("method"), msg.get("params") or {}, msg.get("id")
-            log(CALLS, ["connect", method, params if method != "machine.exec" else {"argv": params.get("argv", [])[:2]}])
+            argv = (params.get("argv") or []) if method == "machine.exec" else []
+            lists = {"lists": True} if any("@@herdr-task-list@@" in str(a) for a in argv[2:3]) else {}
+            log(CALLS, ["connect", method, params if method != "machine.exec" else {"argv": argv[:2], **lists}])
+            began, ended = time.monotonic(), {"error": "no answer"}
             try:
-                result = answer(method, params)
-            except Exception as e:  # noqa: BLE001: the call's error, as a core says one
-                reply({"jsonrpc": "2.0", "id": mid, "error": {"message": str(e), "data": {"kind": getattr(e, "kind", "rpc")}}})
+                try:
+                    result = answer(method, params)
+                except Exception as e:  # noqa: BLE001: the call's error, as a core says one
+                    ended = {"error": str(e) or type(e).__name__}
+                    reply({"jsonrpc": "2.0", "id": mid, "error": {"message": str(e), "data": {"kind": getattr(e, "kind", "rpc")}}})
+                    continue
+                if method == "events.subscribe":
+                    events = result["channel"]
+                    seen = stamp()
+                reply({"jsonrpc": "2.0", "id": mid, "result": result})
                 if method == "machine.exec":
-                    log(CALLS, ["connect-done", method])
-                continue
-            if method == "events.subscribe":
-                events = result["channel"]
-                seen = stamp()
-            reply({"jsonrpc": "2.0", "id": mid, "result": result})
-            if method == "machine.exec":
-                # one at a time, in order: the test knows a service's read has come back (test_flow.py Flow.fresh)
-                log(CALLS, ["connect-done", method])
+                    ended = {"code": result["code"]}
+            except BaseException as e:
+                ended = {"error": f"its answer: {e!r}"}
+                raise
+            finally:
+                if method == "machine.exec":
+                    # one at a time, in order: the test knows a service's read has come back, and how (#585,
+                    # test_flow.py Flow.fresh): its code or its error, however its answer ended, and its seconds beside
+                    # the limit the service waits (its timeout + 5 s: service/model.ts exec), past which it gave up
+                    log(CALLS, ["connect-done", method, {**ended, **lists, "s": round(time.monotonic() - began, 2),
+                                                         "limit": (params.get("timeout") or 60) + 5}])
             if method == "hello":
                 framed = True
 
@@ -291,11 +300,7 @@ def answer(method, p):
     if method in ("doc.get", "doc.set"):
         if p.get("on"):
             raise CoreError("not_found", "no such machine")
-        try:
-            with open(DOCS) as f:
-                docs = json.load(f)
-        except (OSError, ValueError):
-            docs = {}
+        docs = whole.read(DOCS, {})
         name = p.get("name", "")
         if method == "doc.get":
             if name not in docs:
@@ -305,8 +310,7 @@ def answer(method, p):
         if p.get("version", 0) != have["version"]:
             raise CoreError("conflict", "the document changed")
         docs[name] = {"value": p.get("value"), "version": have["version"] + 1}
-        with open(DOCS, "w") as f:
-            json.dump(docs, f)
+        whole.write(DOCS, docs)
         return {"version": docs[name]["version"]}
     raise CoreError("unsupported", f"the flow check's fake core has no {method}")
 

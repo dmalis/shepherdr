@@ -29,7 +29,9 @@ import fcntl
 import json
 import os
 import re
+import select
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -41,6 +43,19 @@ import unittest.mock
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FLOW = os.path.join(ROOT, "test", "flow")
 REAL_CORE = os.environ.get("FLOW_REAL_CORE") == "1"
+sys.path.insert(0, FLOW)
+import clock  # noqa: E402  (a run's own clock: test/flow/clock.py)
+import whole  # noqa: E402  (its files read and written whole: test/flow/whole.py)
+
+sys.path.remove(FLOW)
+# a slow runner on purpose (Flow.run, Flow.settled): seconds each step, and each step's read, starts late
+SLOW = float(os.environ.get("FLOW_SLOW") or 0)
+# how long a run waits for its service to answer, or for one snapshot, before it fails (#585: was 30 s and 10 s, which a
+# loaded runner can take with forty services starting at once)
+SLOW_LIMIT = 120
+# how long a step waits for the service's read of the task lists to come back before its run fails: a read stuck this
+# long is broken, not slow (one core shared with twelve busy loops took more than 120 s before a first read began)
+READ_LIMIT = 600
 
 # What a branch changes in the flow on purpose: one file per pull request in test/flow/differences/ (<its issue>.json,
 # {"<key>": "why"}), so tasks built side by side never edit the same lines. The key is the one a failure names:
@@ -184,10 +199,55 @@ class Flow(harness.Throwaway):
         self.assistant = "a1"
         self.sent, self.seen, self.heard = 0, set(), 0
         self.resting = False  # agent_up(): the case rests its worker on purpose
+        self.at = None  # the step it is on (a run that fails says where)
+        self.listener = None  # its core's socket (core_answers())
+
+    # ---- its clock -----------------------------------------------------------------------------------------------
+    # dmalis/shepherdr#585: a run's time moves 1 s at each step and never on its own (test/flow/clock.py), herdr-task's
+    # and the service's alike, so what a step shows never depends on how fast the machine ran it or read it. A real
+    # core keeps the real clock: its own times (an agent's status change) are real.
+
+    def step_clock(self):
+        if not REAL_CORE:
+            clock.step(self.hcdir)
+
+    def wait(self, seconds):
+        """Time the scenario lets pass: the run's clock moves on that much at once (a real core's: a real sleep)."""
+        if REAL_CORE:
+            time.sleep(seconds)
+        else:
+            clock.forward(self.hcdir, seconds * 1000)
+
+    def now(self):
+        """The run's time, in ms: what the test writes into the task list, the logs and GitHub's checks."""
+        return clock.now(self.hcdir)
 
     # ---- setting up ----------------------------------------------------------------------------------------------
 
+    def core_answers(self):
+        """#585: the fake core's socket answers, as a live core's does. herdr-task's session tracker (`_track`, its own
+        process, on the real clock) asks hc only while a core listens there (base.core_listening): with none it counted
+        the core gone and ended the worker after 60 real seconds (CORE_GONE_GRACE), mid-path on a slow runner (a round's
+        logs_found). Every connection is taken and closed: nothing speaks on it, the fake hc answers the calls."""
+        if REAL_CORE:
+            return
+        path = self.socket()
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        self.listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.listener.bind(path)
+        self.listener.listen(64)
+
+        def answer(s):
+            while True:
+                try:
+                    s.accept()[0].close()
+                except OSError:
+                    return
+        threading.Thread(target=answer, args=(self.listener,), daemon=True).start()
+
     def setup(self):
+        self.step_clock()  # on the real time, until the first step
+        self.core_answers()
         # the start limits off (Settings > Machines; herdr_task/machine.py HOLD): a busy host (GitHub's 4-core runner)
         # would queue the start, and the path would depend on the machine instead of the code
         with open(self.settings, "w") as f:
@@ -223,11 +283,10 @@ class Flow(harness.Throwaway):
             self.assistant = json.loads(r.stdout)["address"]
             self.seen.add(self.assistant)
             return
-        with open(os.path.join(self.hcdir, "state.json"), "w") as f:
-            json.dump({"next": 1, "terminals": {"a1": {
+        whole.write(os.path.join(self.hcdir, "state.json"), {"next": 1, "terminals": {"a1": {
                 "address": "a1", "name": "assistant", "state": "live", "status": {"state": "idle"}, "turn": 1, "status_ms": 0,
                 "created_ms": 0, "cols": 80, "rows": 24, "cwd": self.repo, "argv": ["claude"], "parent": None,
-                "labels": {"herdr.role": "coordinator", "herdr.coordinator.space": "sp1"}}}}, f)
+                "labels": {"herdr.role": "coordinator", "herdr.coordinator.space": "sp1"}}}})
 
     def set_world(self, git):
         """A1's repos (WORLDS). fork (#352): origin is the person's fork, and a remote named upstream its parent, which gh
@@ -264,8 +323,7 @@ class Flow(harness.Throwaway):
 
     def set_checks(self, rows, required):
         """What GitHub shows for the pull request's checks from now on (test/flow/gh's checks.json)."""
-        with open(os.path.join(self.hcdir, "checks.json"), "w") as f:
-            json.dump({"rows": rows, "required": required}, f)
+        whole.write(os.path.join(self.hcdir, "checks.json"), {"rows": rows, "required": required})
 
     def env(self, **more):
         world = {"fork": {"FLOW_GH_PARENT": "up/shop"}, "archived": {"FLOW_GH_ARCHIVED": "1"}}.get(getattr(self, "world", None), {})
@@ -278,10 +336,12 @@ class Flow(harness.Throwaway):
 
     def start_service(self, tries=5):
         self.log = open(os.path.join(self.root, "service.log"), "w")
-        self.service = subprocess.Popen(["bun", "service/main.ts"], cwd=self.tree, env=self.env(), stdout=self.log,
-                                        stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+        # the run's clock in the service (test/flow/clock.ts), on main's tree too
+        self.service = subprocess.Popen(["bun", "--preload", os.path.join(FLOW, "clock.ts"), "service/main.ts"], cwd=self.tree,
+                                        env=self.env(), stdout=self.log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
         token = os.path.join(self.data, "token")
-        until = time.time() + 30
+        # #585: a limit that fails the run is for what never comes, not for a slow machine: forty services start at once
+        until = time.time() + SLOW_LIMIT
         while time.time() < until:
             if self.service.poll() is not None:
                 # its port was free when picked (harness.free_port) and taken before the service bound it: every run
@@ -316,6 +376,12 @@ class Flow(harness.Throwaway):
                 self.log.close()
             if self.held:
                 self.held.close()
+            if self.listener:
+                try:
+                    self.listener.shutdown(socket.SHUT_RDWR)  # wakes its accept()
+                except OSError:
+                    pass
+                self.listener.close()
         finally:
             # what it started ended, a real core stopped (only the throwaway session, named on the call), the folders
             # removed
@@ -380,6 +446,9 @@ class Flow(harness.Throwaway):
         out = []
         worktree = lambda: self.task().get("worktree") or self.repo  # noqa: E731
         for step in self.steps:
+            self.at = step
+            self.step_clock()
+            time.sleep(SLOW)  # FLOW_SLOW: a slow runner, its time lost inside the step
             if step == "add":
                 r = self.ht("add", TITLE, "--space", "sp1", "--prompt", "The login page says broken. Make it say fixed."
                             + ("\n\nIssues: #12\n\nLike #99 did, keep the page's title." if self.world == "issue" else ""),
@@ -621,12 +690,12 @@ class Flow(harness.Throwaway):
             elif step == "rerun-passes":
                 # GitHub lists the run the edit started, and it passed
                 self.set_checks([CHECK_OK, {**FORK_CHECK_RED, "conclusion": "SUCCESS", "startedAt": time.strftime(
-                    "%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "detailsUrl": "https://github.com/flow/shop/actions/runs/9/job/9"}],
+                    "%Y-%m-%dT%H:%M:%SZ", time.gmtime(self.now() / 1000)), "detailsUrl": "https://github.com/flow/shop/actions/runs/9/job/9"}],
                     ["check", "fork-check"])
                 r = {"code": 0, "out": "", "err": ""}
             elif step == "told-ready":
                 # a later round, once the news line has settled: the Assistant is told
-                time.sleep(SETTLE)
+                self.wait(SETTLE)
                 r = self.ht("tick")
             elif step == "accept":
                 r = self.ht("accept", "1", terminal=self.assistant)
@@ -643,7 +712,7 @@ class Flow(harness.Throwaway):
                 self.last_words(STATEMENT)
                 r = self.ht("tick")
             elif step in ("told-waiting", "told-on-it", "told-back"):
-                time.sleep(SETTLE)
+                self.wait(SETTLE)
                 r = self.ht("tick")
             elif step == "ask":
                 self.agent_up()
@@ -665,7 +734,7 @@ class Flow(harness.Throwaway):
             # Assistant came back and handed it over, and the worker rested again
             elif step == "conflict-on-it":
                 self.worker_turn("working", self.assistant)
-                ms = int(time.time() * 1000)
+                ms = self.now()
                 self.edit_task(lambda t: (t.update(attention="It conflicts with the base branch.", attention_at=ms - 600_000,
                                                    progress={"text": "Asked the Assistant", "at": ms, "set": ms, "left": 1_800_000}),
                                           t["ask"].update(at=t["ask"]["at"] - 60_000)))
@@ -676,7 +745,7 @@ class Flow(harness.Throwaway):
                 r = self.ht("tick")
             elif step == "assistant-free":
                 self.worker_turn("idle", self.assistant)
-                time.sleep(SETTLE)
+                self.wait(SETTLE)
                 r = self.ht("tick")
             elif step == "handed-conflict":
                 self.wrote_to_worker('<hc from="a1">Your PR conflicts with main. Merge origin/main, then continue.</hc>')
@@ -713,7 +782,7 @@ class Flow(harness.Throwaway):
                 r = self.ht("auto", "add", "Install", "--on", "merged", "--prompt", "Install what was merged.",
                             "--check", "no-such-check-command-469", terminal=self.assistant)
                 self.edit_list(lambda d: d["automations"][0].update(
-                    check_failing={"since": int(time.time() * 1000) - 3_600_000, "message": "it wasn't found"}))
+                    check_failing={"since": self.now() - 3_600_000, "message": "it wasn't found"}))
             elif step in ("looked", "scheduled", "scheduled-again"):
                 # the scheduler's own round, which runs schedules and their checks (a tick doesn't); its first only looks
                 r = self.ht("scheduler", "--once")
@@ -764,10 +833,9 @@ class Flow(harness.Throwaway):
         import datetime
         import uuid
         row = self.task()["review_launches"][-1]
-        with open(os.path.join(self.hcdir, "state.json")) as f:
-            term = json.load(f)["terminals"][row["address"]]
+        term = whole.read(os.path.join(self.hcdir, "state.json"))["terminals"][row["address"]]
         prompt = term["argv"][-1]
-        now = datetime.datetime.now(datetime.timezone.utc)
+        now = datetime.datetime.fromtimestamp(self.now() / 1000, datetime.timezone.utc)
         stamp = now.isoformat().replace("+00:00", "Z")
         if row.get("agent") == "codex":
             # the CLI its brief named (here Codex, the other CLI): a Codex 0.172 rollout, its AGENTS.md item first
@@ -793,6 +861,7 @@ class Flow(harness.Throwaway):
         os.makedirs(folder, exist_ok=True)
         with open(os.path.join(folder, name), "w") as f:
             f.writelines(json.dumps(x) + "\n" for x in rows)
+        os.utime(os.path.join(folder, name), (now.timestamp(),) * 2)  # written at the run's time, as its rows say
         with open(os.path.join(self.hcdir, "state.json.lock"), "a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             with open(os.path.join(self.hcdir, "state.json")) as f:
@@ -858,7 +927,7 @@ class Flow(harness.Throwaway):
                 d = json.load(f)
             for t in d.get("tasks", []) if isinstance(d, dict) else []:
                 if t.get("title") == TITLE:
-                    t["base_moved"] = int(time.time() * 1000)
+                    t["base_moved"] = self.now()
                     with open(path + ".flow", "w") as f:
                         json.dump(d, f)
                     os.replace(path + ".flow", path)
@@ -889,6 +958,7 @@ class Flow(harness.Throwaway):
         with open(log, "w") as f:
             f.write(json.dumps({"type": "assistant", "timestamp": "2026-11-29T12:00:00Z",
                                 "message": {"role": "assistant", "content": [{"type": "text", "text": text}]}}) + "\n")
+        os.utime(log, (self.now() / 1000,) * 2)  # written at the run's time (herdr-task reads a log's file time)
         for name in sorted(os.listdir(self.store)):
             path = os.path.join(self.store, name)
             if not name.endswith(".json") or name.startswith("."):
@@ -920,11 +990,15 @@ class Flow(harness.Throwaway):
                     return
 
     def wrote_to_worker(self, text):
-        """Someone (its Assistant) wrote to the worker now: a message row in its session log, kept as its agent's log."""
+        """Someone (its Assistant) wrote to the worker now: a message row in its session log, kept as its agent's log.
+        Now is the run's time, to the millisecond as Claude Code writes it, and the log's file time with it (#585: a
+        second ahead, or a real-time file, read as a message after the next step's)."""
         log = os.path.join(self.root, "worker-session.jsonl")
+        ms = self.now()
+        stamp = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(ms / 1000)) + f".{ms % 1000:03d}Z"
         with open(log, "a") as f:
-            f.write(json.dumps({"type": "user", "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 1)),
-                                "message": {"role": "user", "content": text}}) + "\n")
+            f.write(json.dumps({"type": "user", "timestamp": stamp, "message": {"role": "user", "content": text}}) + "\n")
+        os.utime(log, (ms / 1000, ms / 1000))
         self.edit_task(lambda t: t["agents"][-1].update(log=log))
 
     def edit_list(self, change):
@@ -1064,54 +1138,118 @@ class Flow(harness.Throwaway):
     # ---- the service's snapshot ----------------------------------------------------------------------------------
 
     def look(self, quiet=False):
-        p = subprocess.run(["bun", os.path.join(FLOW, "snapshot.ts"), str(self.port), os.path.join(self.data, "token")],
-                           capture_output=True, text=True, timeout=30, env=self.env())
-        if p.returncode != 0:
+        p = subprocess.run(["bun", os.path.join(FLOW, "snapshot.ts"), str(self.port), os.path.join(self.data, "token"),
+                            str(SLOW_LIMIT)], capture_output=True, text=True, timeout=SLOW_LIMIT + 30, env=self.env())
+        # bdb2c39efe: a line without its end was cut off (snapshot.ts exits only once it is out): never half a snapshot
+        if p.returncode != 0 or not p.stdout.endswith("\n"):
             if quiet:
                 return None
-            raise AssertionError(f"no snapshot: {p.stderr}\n{self.service_log()}")
+            raise AssertionError(f"no snapshot{' (cut off)' if p.returncode == 0 else ''}: {p.stderr}\n{self.service_log()}")
         return json.loads(p.stdout)
 
-    def execs(self):
-        """The service's reads through the fake core: (begun, come back). The core answers one at a time, in order."""
-        begun = done = 0
+    def reads(self):
+        """The service's reads through the fake core: how many began, how many came back, how many reads of the task lists
+        began, and how each that came back ended, in order (the core answers one at a time: the n-th that began is the
+        n-th that ended, and it runs a read as it logs its start: one that began after a step read what the step wrote)."""
+        begun, done, lists_begun, lists = 0, 0, 0, []
         try:
             with open(os.path.join(self.hcdir, "calls.jsonl")) as f:
                 for line in f:
                     if line.startswith('["connect", "machine.exec"'):
                         begun += 1
+                        lists_begun += bool(json.loads(line)[2].get("lists"))
                     elif line.startswith('["connect-done", "machine.exec"'):
                         done += 1
+                        end = json.loads(line)[2]
+                        if end.get("lists"):
+                            lists.append(end)
         except OSError:
             pass
-        return begun, done
+        return begun, done, lists_begun, lists
+
+    @staticmethod
+    def read_failed(read):
+        """Why a read of the task lists didn't give the service its lists, or None: it failed, or came back after the
+        service had stopped waiting."""
+        if "error" in read:
+            return read["error"]
+        if read.get("code") != 0:
+            return f"it exited {read.get('code')}"
+        if read["s"] >= read["limit"]:
+            return f"it came back after {read['s']} s, past the service's {read['limit']} s"
+        return None
 
     def fresh(self):
-        """A snapshot read after this step was done. A page's socket gets the service's last one at once, and opening
-        it (the first page after none) starts a read of the task lists: look, wait until that read has come back and
-        the core is quiet, then look again. A real core's reads can't be seen: a pause stands in."""
+        """A snapshot the service built from a whole read of the task lists that began after this step (#585). A page
+        opening (the first after none) starts one: the page stays open (snapshot.ts follow) until a read of the lists
+        that began since has come back whole and nothing else is out. Then it probes: once the probe is answered the
+        service has taken that read's answer (its link answers in order), and any read it started from there has begun
+        (the fake core logged it). A new one is waited for the same way; with none, the page takes the snapshot. A read
+        that failed, or hasn't come back within READ_LIMIT, fails the run at this step: before, the snapshot from before
+        the step was read as this step's. A real core's reads can't be seen: a pause stands in."""
         if REAL_CORE:
             self.look()
             time.sleep(1.5)
             return self.look()
-        before = self.execs()[1]
-        self.look()
-        until = time.time() + 10
-        while time.time() < until:
-            now = self.execs()
-            if now[1] > before and now[0] == now[1]:
-                time.sleep(0.15)
-                if self.execs() == now:
-                    break
-            time.sleep(0.05)
-        return self.look()
+        since = self.reads()[2]  # the reads of the lists begun so far: before this step's look, some from before the step
+        page = subprocess.Popen(["bun", os.path.join(FLOW, "snapshot.ts"), str(self.port), os.path.join(self.data, "token"),
+                                 str(SLOW_LIMIT), "follow"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, text=True, env=self.env())
+        def tell(line):
+            try:
+                page.stdin.write(line + "\n")
+                page.stdin.flush()
+            except BrokenPipeError:  # it ended: say why, not where the pipe broke
+                page.wait()
+                raise AssertionError(f"{self.name}, at its {self.at} step: the look ended (exit {page.returncode}): "
+                                     f"{page.stderr.read()}\n{self.service_log()}") from None
+        try:
+            self.line(page)  # it joined: its read is asked for
+            until = time.time() + READ_LIMIT
+            while True:
+                begun, done, _, lists = self.reads()
+                if len(lists) > since and begun == done:
+                    why = self.read_failed(lists[-1])
+                    if why:
+                        raise AssertionError(f"{self.name}, at its {self.at} step: the service's read of the task lists "
+                                             f"failed: {why}\n{self.service_log()}")
+                    tell("probe")
+                    self.line(page)
+                    if self.reads()[2] == len(lists):  # no read of the lists began since that answer was taken
+                        tell("take")
+                        return json.loads(self.line(page))
+                    continue
+                if time.time() >= until:
+                    raise AssertionError(f"{self.name}, at its {self.at} step: the service's read of the task lists hadn't "
+                                         f"come back after {READ_LIMIT} s (began, came back: {(begun, done)}; reads of "
+                                         f"the lists since the step: {lists[since:]})")
+                time.sleep(0.05)
+        finally:
+            if page.poll() is None:
+                page.kill()
+            page.wait()
+            for f in (page.stdin, page.stdout, page.stderr):
+                f.close()
+
+    def line(self, page):
+        """The next line a following snapshot.ts prints (its own limit is SLOW_LIMIT)."""
+        ready, _, _ = select.select([page.stdout], [], [], SLOW_LIMIT + 30)
+        out = page.stdout.readline() if ready else ""
+        if not out.endswith("\n"):  # none, or cut off (bdb2c39efe)
+            page.kill()
+            raise AssertionError(f"{self.name}, at its {self.at} step: no snapshot{' (cut off)' if out else ''}: "
+                                 f"{page.stderr.read()}\n{self.service_log()}")
+        return out
 
     def settled(self, step):
         """The snapshot once the service has read this step (its task row in the section the step leads to, its
-        status words in), or the last one after 15 s: what was shown, never waited on forever."""
-        until, snap = time.time() + 15, None
-        while time.time() < until:
-            snap = self.fresh()
+        status words in), or the last one after 15 s and three whole reads: what was shown, never waited on forever.
+        FLOW_SLOW=<s> starts each read that much later, as a slow runner does (#585): the run's clock stands still
+        meanwhile, so it reads the same."""
+        time.sleep(SLOW)
+        until, snap, reads = time.time() + 15, None, 0
+        while reads < 3 or time.time() < until:
+            snap, reads = self.fresh(), reads + 1
             rows = [t for t in snap.get("tasks") or [] if t.get("name") == TITLE]
             want, says = (self.READS.get(self.name) or {}).get(step) or (self.WANT.get(step), self.SAYS.get(step, ""))
             if rows and rows[0].get("state") == (want or rows[0].get("state")) and says in json.dumps(rows[0]):
@@ -1437,14 +1575,14 @@ class FlowCheck(unittest.TestCase):
                 cls.runs[name] = normal(f.run(), f)
                 cls.raw[name], cls.records[name] = f.raw, f.records
             except BaseException as e:  # noqa: BLE001: said below, with the service's log
-                errors[name] = e
+                errors[name] = (f.at if f else None, e)
             finally:
                 if f:
                     cls.logs[name] = f.service_log()
                     try:
                         f.close()
                     except BaseException as e:  # noqa: BLE001: a clean-up that failed fails the check too (#530)
-                        errors.setdefault(name, e)
+                        errors.setdefault(name, ("clean-up", e))
         runs = [("branch", ROOT), ("main", main)]
         if not REAL_CORE:
             # the failure it protects: this tree with a worker that no longer reports to its Assistant
@@ -1482,9 +1620,10 @@ class FlowCheck(unittest.TestCase):
             runs += [(name, main if name.startswith("old-") else ROOT) for name in ISSUE_LINK
                      if cls.before_a4 or not name.startswith("old-")]
 
-        # the compared pair first, on their own: their steps read real time (core's STARTING_MS, 90 s from the start),
-        # and every other case beside them on a 2-core runner pushed "menu-answered" past it ("Waits for your reply")
-        # and the rest a few per core at a time: all ~90 at once on that runner pushed one tick past its 120 s (A4)
+        # the compared pair first, on their own: every other case beside them on a 2-core runner once pushed
+        # "menu-answered" past core's STARTING_MS (90 s from the start: "Waits for your reply"). Each run's clock now
+        # keeps that from happening (#585); the pair still goes first, the quickest to compare.
+        # The rest a few per core at a time: all ~90 at once on that runner pushed one tick past its 120 s (A4)
         gate = threading.BoundedSemaphore(int(os.environ.get("FLOW_AT_ONCE") or max(8, 4 * (len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count() or 2))))
 
         def gated(*x):
@@ -1496,8 +1635,13 @@ class FlowCheck(unittest.TestCase):
                 t.start()
             for t in both:
                 t.join()
-        for name, e in errors.items():
-            raise AssertionError(f"the {name} run failed: {e}\n{cls.logs.get(name, '')}") from e
+        # #585: every run that failed, each with the step it was on, what went wrong and its service's log, so a failure
+        # that stops every case here (unittest then counts only the other classes' tests) says where it came from
+        if errors:
+            said = [f"the {name} run failed{f' at its {at} step' if at else ' before its first step'}: "
+                    f"{type(e).__name__}: {e}\n{cls.logs.get(name, '')}" for name, (at, e) in errors.items()]
+            raise AssertionError(f"{len(errors)} of {len(runs)} runs failed:\n\n" + "\n\n".join(said)) \
+                from next(iter(errors.values()))[1]
 
     @classmethod
     def tearDownClass(cls):
@@ -1632,8 +1776,9 @@ class FlowCheck(unittest.TestCase):
     @unittest.skipIf(REAL_CORE, "the stand-in worker is the fake core's")
     def test_no_round_finds_a_lost_log(self):
         """No agent ends on the way, so no round reports a lost log (tick's lost_logs_pass: logs_found). Its session
-        tracker (herdr-task _track) ends a worker whose terminal shows no agent for 60 s, on the wall clock: the stand-in
-        worker had none, and the line printed one round apart on main and the branch on a busy runner (worker_at)."""
+        tracker (herdr-task _track) ends a worker whose terminal shows no agent for 60 s, or whose core stays away 60 s,
+        on the wall clock: the stand-in worker had no agent (worker_at), and the fake core no socket (core_answers()), so
+        a slow runner printed the line mid-path (#585)."""
         for run in ("branch", "main"):  # the compared path, Done only at its last step
             for e in self.runs[run]:
                 self.assertNotIn("logs_found", e["out"], f"{run} {e['step']}")
@@ -2574,6 +2719,299 @@ class TheComparison(unittest.TestCase):
         # the most loaded, fullest machine still has room
         full = {"cores": 4, "load": 400.0, "cpu": 10000, "memory": 100, "disk": 100, "disks": []}
         self.assertIsNone(machine.hold_reason(full, given))
+
+
+class TheClock(unittest.TestCase):
+    """#585: a run's clock (test/flow/clock.py) moves only at each step, by its STEP_MS, and herdr-task and the service
+    both keep it; without it, the real clock."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="flow-clock-")
+        self.addCleanup(shutil.rmtree, self.dir, True)
+
+    def test_it_moves_only_at_a_step(self):
+        self.assertIsNone(clock.read(self.dir))
+        with unittest.mock.patch.object(clock.time, "time", return_value=1_000_000.0):
+            self.assertEqual(clock.now(self.dir), 1_000_000_000, "no clock: the real one")
+            clock.step(self.dir)
+            self.assertEqual(clock.now(self.dir), 1_000_000_000, "on the real time at its first step")
+        with unittest.mock.patch.object(clock.time, "time", return_value=1_000_500.0):
+            self.assertEqual(clock.now(self.dir), 1_000_000_000, "still however long a step and its reads take")
+            clock.step(self.dir)
+            clock.step(self.dir)
+            self.assertEqual(clock.now(self.dir), 1_000_000_000 + 2 * clock.STEP_MS, "STEP_MS a step, never the real time")
+
+    def test_wait_for_counts_its_wait_on_it(self):
+        """Four cores shared with four busy loops: a wait-for took a real second, and its last line read "after 1 s"
+        where main's read "after 0 s" (menu.err). How long it waits stays on the real clock."""
+        with open(os.path.join(self.dir, clock.NAME), "w") as f:
+            json.dump({"at": 1_000_000_000}, f)
+        tree = os.path.join(self.dir, "tree")
+        shutil.copytree(os.path.join(ROOT, "mods", "tasks", "bin", "herdr_task"),
+                        os.path.join(tree, "mods", "tasks", "bin", "herdr_task"),
+                        ignore=shutil.ignore_patterns("__pycache__"))
+        with open(os.path.join(tree, "mods", "tasks", "bin", "herdr-task"), "w") as f:
+            f.write("import time\nfrom herdr_task import helper_wait as w\n"
+                    "print(w.time.monotonic(), w.wait_for.__defaults__ == (time.monotonic, time.sleep))\n")
+        p = subprocess.run([sys.executable, os.path.join(FLOW, "ht.py"), tree],
+                           env={**os.environ, "FLOW_HC_DIR": self.dir}, capture_output=True, text=True)
+        self.assertEqual(p.stdout.split(), ["1000000.0", "True"], p.stderr)
+
+    @unittest.skipIf(not shutil.which("bun"), "the service's clock needs bun")
+    def test_herdr_task_and_the_service_keep_it(self):
+        with open(os.path.join(self.dir, clock.NAME), "w") as f:
+            json.dump({"at": 1_000_000_000}, f)
+        env = {**os.environ, "FLOW_HC_DIR": self.dir}
+        # the service: Date.now() through the preload
+        js = os.path.join(self.dir, "now.ts")
+        with open(js, "w") as f:
+            f.write("console.log(Date.now());\n")
+        p = subprocess.run(["bun", "--preload", os.path.join(FLOW, "clock.ts"), js], env=env, capture_output=True, text=True)
+        self.assertEqual(int(p.stdout.strip()), 1_000_000_000, p.stderr)
+        # herdr-task: base.now through ht.py, in a tree whose herdr-task prints it
+        tree = os.path.join(self.dir, "tree")
+        pkg = os.path.join(tree, "mods", "tasks", "bin", "herdr_task")
+        os.makedirs(pkg)
+        for name in ("base.py", "layout.py", "github_ssh.py", "__init__.py"):
+            shutil.copy(os.path.join(ROOT, "mods", "tasks", "bin", "herdr_task", name), pkg)
+        with open(os.path.join(tree, "mods", "tasks", "bin", "herdr-task"), "w") as f:
+            f.write("from herdr_task.base import now\nprint(now())\n")
+        p = subprocess.run([sys.executable, os.path.join(FLOW, "ht.py"), tree], env=env, capture_output=True, text=True)
+        self.assertEqual(int(p.stdout.strip() or 0), 1_000_000_000, p.stderr)
+        # without a clock: the real one, in both
+        os.remove(os.path.join(self.dir, clock.NAME))
+        p = subprocess.run([sys.executable, os.path.join(FLOW, "ht.py"), tree], env=env, capture_output=True, text=True)
+        self.assertGreater(int(p.stdout.strip() or 0), 1_700_000_000_000, p.stderr)
+        p = subprocess.run(["bun", "--preload", os.path.join(FLOW, "clock.ts"), js], env=env, capture_output=True, text=True)
+        self.assertGreater(int(p.stdout.strip() or 0), 1_700_000_000_000, p.stderr)
+
+
+class TheRunFiles(unittest.TestCase):
+    """#585: a run's JSON files are read only once whole (test/flow/whole.py). Another task's run once failed its setup
+    on a state file read while it was written; the fakes took half a file for none (no terminals, one passing check)."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="flow-files-")
+        self.addCleanup(shutil.rmtree, self.dir, True)
+
+    def half_then_whole(self, name, data):
+        """The file half written now, and whole 0.2 s later, as a writer in place leaves it meanwhile."""
+        path = os.path.join(self.dir, name)
+        text = json.dumps(data)
+        with open(path, "w") as f:
+            f.write(text[:len(text) // 2])
+        later = threading.Timer(0.2, whole.write, (path, data))
+        later.start()
+        self.addCleanup(later.join)
+        return path
+
+    def fake(self, name, env):
+        """test/flow's stand-in by that name, loaded as a module with its run folder in env."""
+        import importlib.machinery
+        import importlib.util
+        with unittest.mock.patch.dict(os.environ, env), unittest.mock.patch.object(sys, "path", [FLOW, *sys.path]):
+            loader = importlib.machinery.SourceFileLoader(f"flow_{name}", os.path.join(FLOW, name))
+            spec = importlib.util.spec_from_loader(loader.name, loader)
+            module = importlib.util.module_from_spec(spec)
+            loader.exec_module(module)
+        return module
+
+    def test_a_half_written_file_is_read_once_whole(self):
+        path = self.half_then_whole("state.json", {"terminals": {"a1": {"address": "a1"}}})
+        self.assertEqual(whole.read(path), {"terminals": {"a1": {"address": "a1"}}})
+
+    def test_the_fakes_never_take_half_a_file_for_none(self):
+        red = {"rows": [{"__typename": "CheckRun", "name": "lint", "status": "COMPLETED", "conclusion": "FAILURE"}], "required": ["lint"]}
+        self.half_then_whole("checks.json", red)
+        gh = self.fake("gh", {"FLOW_GH_DIR": self.dir})
+        self.assertEqual(gh.checks(), (red["rows"], ["lint"]), "the red check, not the one passing check of no file")
+        self.half_then_whole("state.json", {"next": 2, "terminals": {"a1": {"address": "a1"}}})
+        hc = self.fake("hc", {"FLOW_HC_DIR": self.dir})
+        self.assertEqual(list(hc.read_state()["terminals"]), ["a1"], "the Assistant's terminal, not none")
+
+    def test_a_write_is_whole_at_once(self):
+        path = os.path.join(self.dir, "gh.json")
+        a, b = {"prs": [{"n": i} for i in range(2000)]}, {"prs": [{"m": i} for i in range(3000)]}
+        whole.write(path, a)
+        writer = threading.Thread(target=lambda: [whole.write(path, (a, b)[i % 2]) for i in range(200)])
+        writer.start()
+        seen = []
+        while writer.is_alive():
+            with open(path) as f:
+                seen.append(json.load(f))  # a plain read: never half a file
+        writer.join()
+        self.assertTrue(seen and all(x in (a, b) for x in seen))
+
+    def test_no_file_or_a_broken_one(self):
+        path = os.path.join(self.dir, "docs.json")
+        self.assertEqual(whole.read(path, {}), {}, "no file: the default")
+        with self.assertRaises(FileNotFoundError):
+            whole.read(path)
+        with open(path, "w") as f:
+            f.write("{")
+        with unittest.mock.patch.object(whole, "WAIT_S", 0.1), self.assertRaises(ValueError):
+            whole.read(path, {})  # broken for good: a failure, never the default
+
+
+class TheReads(unittest.TestCase):
+    """#585's final check: a step's snapshot comes from a read of the task lists that began after the step and gave the
+    service its lists. A read that failed, or came back after the service stopped waiting, fails the step; it was
+    counted as come back, and the row from before the step passed as this step's."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="flow-reads-")
+        self.addCleanup(shutil.rmtree, self.dir, True)
+
+    def test_the_fake_core_says_how_each_read_ended(self):
+        asks = [{"jsonrpc": "2.0", "id": 1, "method": "machine.exec",
+                 "params": {"argv": ["sh", "-c", "printf ok # @@herdr-task-list@@"], "timeout": 60}},
+                {"jsonrpc": "2.0", "id": 2, "method": "machine.exec",
+                 "params": {"argv": ["sh", "-c", "true # @@herdr-task-list@@"], "on": "elsewhere"}},
+                {"jsonrpc": "2.0", "id": 3, "method": "machine.exec", "params": {"argv": ["sh", "-c", "exit 3"], "timeout": 20}}]
+        p = subprocess.run([sys.executable, os.path.join(FLOW, "hc"), "connect"], input="".join(json.dumps(a) + "\n" for a in asks),
+                           capture_output=True, text=True, timeout=30, env={**os.environ, "FLOW_HC_DIR": self.dir})
+        self.assertEqual([("result" in json.loads(x), "error" in json.loads(x)) for x in p.stdout.splitlines()],
+                         [(True, False), (False, True), (True, False)], p.stderr)
+        f = Flow.__new__(Flow)
+        f.hcdir = self.dir
+        begun, done, lists_begun, lists = f.reads()
+        self.assertEqual((begun, done, lists_begun), (3, 3, 2))
+        self.assertEqual([{k: v for k, v in r.items() if k != "s"} for r in lists],
+                         [{"code": 0, "lists": True, "limit": 65}, {"error": "no such machine", "lists": True, "limit": 65}],
+                         "only the reads of the task lists, each with how it ended and the service's limit")
+        self.assertIsNone(Flow.read_failed(lists[0]))
+        self.assertEqual(Flow.read_failed(lists[1]), "no such machine")
+        self.assertEqual(Flow.read_failed({"code": 2, "s": 0.1, "limit": 65}), "it exited 2")
+        self.assertIn("past the service's 65 s", Flow.read_failed({"code": 0, "s": 70.0, "limit": 65}))
+
+    def step(self, ended, out_before=False, again=False):
+        """fresh() on a stand-in page (its first snapshot, "probed" to each probe, then the one it takes) while the
+        service's read of the task lists ends this way 0.2 s in; out_before: one more, begun before the step, came back
+        whole meanwhile; again: the read's answer started one more read, logged by the time the first probe is answered.
+        The probes the page answered are counted in its folder's probes file."""
+        f = Flow.__new__(Flow)
+        f.hcdir, f.data, f.port, f.name, f.at = self.dir, self.dir, 1, "case", "reviewed"
+        f.env = lambda: dict(os.environ)
+        f.service_log = lambda: "(its log)"
+        calls = os.path.join(self.dir, "calls.jsonl")
+        with open(calls, "w") as out:
+            out.write(json.dumps(["connect", "machine.exec", {"argv": ["sh", "-c"], "lists": True}]) + "\n")
+            out.write(json.dumps(["connect-done", "machine.exec", {"code": 0, "lists": True, "s": 0.1, "limit": 65}]) + "\n")
+            if out_before:
+                out.write(json.dumps(["connect", "machine.exec", {"argv": ["sh", "-c"], "lists": True}]) + "\n")
+
+        def read_ends():
+            with open(calls, "a") as out:
+                if out_before:
+                    out.write(json.dumps(["connect-done", "machine.exec", {"code": 0, "lists": True, "s": 0.1, "limit": 65}]) + "\n")
+                    return
+                out.write(json.dumps(["connect", "machine.exec", {"argv": ["sh", "-c"], "lists": True}]) + "\n")
+                if ended:
+                    out.write(json.dumps(["connect-done", "machine.exec", {"lists": True, "limit": 65, **ended}]) + "\n")
+        later = threading.Timer(0.2, read_ends)
+        later.start()
+        self.addCleanup(later.join)
+        more = json.dumps(["connect", "machine.exec", {"argv": ["sh", "-c"], "lists": True}]) + "\n" + json.dumps(
+            ["connect-done", "machine.exec", {"code": 0, "lists": True, "s": 0.1, "limit": 65}])
+        if again:
+            with open(os.path.join(self.dir, "again"), "w") as out:
+                out.write(more + "\n")
+        page = ('echo \'{"tasks": ["before"]}\'; while read c; do case "$c" in '
+                f'probe) echo . >> "{self.dir}/probes"; [ -f "{self.dir}/again" ] && cat "{self.dir}/again" >> "{calls}" '
+                f'&& rm "{self.dir}/again"; echo probed;; '
+                'take) echo \'{"tasks": ["after"]}\'; exit;; esac; done')
+        real = subprocess.Popen
+        with unittest.mock.patch.object(subprocess, "Popen", lambda argv, **kw: real(["sh", "-c", page], **kw)), \
+                unittest.mock.patch.object(sys.modules[__name__], "READ_LIMIT", 2):
+            return f.fresh()
+
+    def probes(self):
+        with open(os.path.join(self.dir, "probes")) as f:
+            return len(f.read().split())
+
+    def test_a_whole_read_gives_the_snapshot_built_after_it(self):
+        self.assertEqual(self.step({"code": 0, "s": 0.1}), {"tasks": ["after"]})
+        self.assertEqual(self.probes(), 1)
+
+    def test_a_read_its_answer_started_is_waited_for(self):
+        """One core shared with twelve busy loops: the service took the read's answer late, and the read it then
+        started was the one its snapshot came from; the snapshot before it lacked the reviewed step's review."""
+        self.assertEqual(self.step({"code": 0, "s": 0.1}, again=True), {"tasks": ["after"]})
+        self.assertEqual(self.probes(), 2, "probed again once that read came back")
+
+    def test_a_failed_read_fails_its_step(self):
+        with self.assertRaisesRegex(AssertionError, r"case, at its reviewed step: .* failed: the call timed out"):
+            self.step({"error": "the call timed out", "s": 0.1})
+
+    def test_a_read_the_service_gave_up_on_fails_its_step(self):
+        with self.assertRaisesRegex(AssertionError, r"reviewed step: .* failed: it came back after 66.0 s"):
+            self.step({"code": 0, "s": 66.0})
+
+    def test_a_read_begun_before_the_step_is_not_its_read(self):
+        """It read the lists as they were before the step, however late it came back (one starved core: the reviewed
+        step's row without its review, the before-step read taken for the step's)."""
+        with self.assertRaisesRegex(AssertionError, r"reviewed step: the service's read of the task lists hadn't come back"):
+            self.step(None, out_before=True)
+
+    def test_a_read_that_never_comes_back_fails_its_step(self):
+        with self.assertRaisesRegex(AssertionError, r"reviewed step: the service's read of the task lists hadn't come back"):
+            self.step(None)
+
+    @unittest.skipIf(not shutil.which("bun"), "snapshot.ts needs bun")
+    def test_a_big_snapshot_read_late_comes_whole(self):
+        """bdb2c39efe: snapshot.ts exited right after printing, and a pipe holds 64 KB: a bigger snapshot a busy test
+        read late was cut there, and setUpClass failed on half a snapshot. A stand-in service socket sends 1 MB."""
+        server = os.path.join(self.dir, "service.ts")
+        with open(server, "w") as f:
+            f.write('const big = { tasks: Array.from({ length: 20000 }, (_, i) => ({ id: i, sub: "x".repeat(40) })) };\n'
+                    'const s = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: (req, s) => (s.upgrade(req) ? undefined : '
+                    'new Response("no", { status: 400 })), websocket: { open(ws) { ws.send(JSON.stringify({ type: "snapshot", '
+                    'snapshot: big })); }, message() {} } });\nconsole.log(s.port);\n')
+        token = os.path.join(self.dir, "token")
+        with open(token, "w") as f:
+            f.write("t")
+        srv = subprocess.Popen(["bun", server], stdout=subprocess.PIPE, text=True)
+        self.addCleanup(srv.wait)
+        self.addCleanup(srv.kill)
+        port = srv.stdout.readline().strip()
+        look = subprocess.Popen(["bun", os.path.join(FLOW, "snapshot.ts"), port, token, "20"], stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE)
+        time.sleep(1.5)  # read late, as a busy test does
+        out, err = look.communicate(timeout=30)
+        self.assertEqual(look.returncode, 0, err)
+        self.assertEqual(len(json.loads(out)["tasks"]), 20000, f"{len(out)} bytes")
+
+    @unittest.skipIf(not shutil.which("bun"), "snapshot.ts needs bun")
+    def test_a_following_look_gives_only_the_snapshot_it_asked_for(self):
+        """One core shared with twelve busy loops: a change the service couldn't send as a patch came as a whole
+        snapshot, the look took it for its answer and ended, and the step's probe met a broken pipe. A stand-in service
+        sends one unasked between the first and the one asked for."""
+        server = os.path.join(self.dir, "service.ts")
+        with open(server, "w") as f:
+            f.write('const snap = (n) => JSON.stringify({ type: "snapshot", snapshot: { n } });\n'
+                    'const s = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: (req, s) => (s.upgrade(req) ? undefined : '
+                    'new Response("{}")), websocket: { open(ws) { ws.send(snap("first")); setTimeout(() => ws.send(snap('
+                    '"unasked")), 100); }, message(ws, m) { if (JSON.parse(String(m)).type === "resync") ws.send(snap('
+                    '"asked")); } } });\nconsole.log(s.port);\n')
+        token = os.path.join(self.dir, "token")
+        with open(token, "w") as f:
+            f.write("t")
+        srv = subprocess.Popen(["bun", server], stdout=subprocess.PIPE, text=True)
+        self.addCleanup(srv.wait)
+        self.addCleanup(srv.kill)
+        port = srv.stdout.readline().strip()
+        look = subprocess.Popen(["bun", os.path.join(FLOW, "snapshot.ts"), port, token, "20", "follow"],
+                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.addCleanup(look.wait)
+        self.addCleanup(look.kill)
+        self.assertEqual(json.loads(look.stdout.readline()), {"n": "first"})
+        time.sleep(0.5)  # the unasked one has come
+        look.stdin.write("probe\n")
+        look.stdin.flush()
+        self.assertEqual(look.stdout.readline(), "probed\n", look.poll() is not None and look.stderr.read())
+        look.stdin.write("take\n")
+        look.stdin.flush()
+        self.assertEqual(json.loads(look.stdout.readline()), {"n": "asked"})
 
 
 class AfterTheMerge(unittest.TestCase):

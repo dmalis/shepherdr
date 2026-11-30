@@ -168,6 +168,24 @@ The failure it protects: the first two steps also run on a copy of the branch wh
 no parent, and must differ at exactly `start.sends.0.parent`. A change to how herdr-task starts a worker updates
 `broken()` in the test, which says so when its break no longer applies.
 
+Same result on any machine: each run keeps its own clock (`test/flow/clock.py`). It never passes on its own: it moves
+1 s at the start of each step and stands still through the step and the test's reads of it. herdr-task takes it
+through `test/flow/ht.py` (`base.now`) and the service through a preload (`bun --preload test/flow/clock.ts`), so
+time-based lines (Herdr's 20 s grace before Needs you, the 90 s an agent counts as starting, "Ready just now") read the
+same however slow the runner. Time a case lets pass is explicit: `Flow.wait(<s>)` (never `time.sleep` in a step), or
+the task's own times moved back (`later()`, `age()`). The test's own times (a status line's age, a log row) come from
+`Flow.now()`, never `time.time()`. To see a slow runner on purpose, `FLOW_SLOW=25` starts every step and every read
+25 s late; the result must not change. A real core keeps the real clock. The fake core listens on its socket, so
+herdr-task's session tracker (its own process, on the real clock) never counts it gone. A step's snapshot is one the
+service built from a read of the task lists that began after the step and came back whole: the fake core logs how
+each read ended, and the look (`snapshot.ts follow`) stays open until then, probes the service (a folder list over
+the same link, answered in order) until it started no new read, and lets its build timer run. A read that
+failed, came back after the service stopped waiting, or hasn't come back after 600 s fails its run at that step,
+instead of an older snapshot standing in for it. The run's JSON files (the fake core's `state.json`, the fake GitHub's
+`gh.json` and `checks.json`) go through `test/flow/whole.py`: written whole at once, read again until whole, never
+half a file taken for none. When the setup of the cases fails (unittest then counts only the other classes' tests),
+the error lists every run that failed, the step it was on and its service's log.
+
 A case that needs other checks than one passing `check`: write `checks.json` in the run's fake-gh folder (`Flow.set_checks`:
 the rows as GitHub lists them, and the names the base requires); the fake gh answers the pull request's view, the
 required-checks query and the check-runs read from it. The merge guard's cases (`MERGE_GUARD`) use it.

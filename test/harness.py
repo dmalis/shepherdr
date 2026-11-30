@@ -150,6 +150,7 @@ class Throwaway:
         for name in ("gh",) if self.real_core else ("hc", "gh"):
             shutil.copy(os.path.join(FLOW, name), os.path.join(self.bin, name))
             os.chmod(os.path.join(self.bin, name), 0o755)
+        shutil.copy(os.path.join(FLOW, "whole.py"), self.bin)  # the stand-ins read and write their files whole with it
         # herdr-task for the service and for anything herdr-task runs again by name: this tree's
         self._script("herdr-task", f'exec "{sys.executable}" "{FLOW}/ht.py" "{self.tree}" "$@"')
         # an agent: herdr-task's own looks at it get a version; in a real core's terminal it leaves a mark (so a test
@@ -232,8 +233,10 @@ class Throwaway:
             "address": address, "name": address, "state": "live", "status": {"state": "idle"}, "turn": 1, "status_ms": 0,
             "created_ms": 0, "cols": 80, "rows": 24, "cwd": self.root, "argv": ["claude"], "parent": None, "labels": {},
             **record}
-        with open(path, "w") as f:
+        tmp = f"{path}.{os.getpid()}.tmp"  # whole at once: the fake core reads it meanwhile (#585)
+        with open(tmp, "w") as f:
             json.dump(state, f)
+        os.replace(tmp, path)
         return address
 
     def add_assistant(self, space="sp1", address="a1", cwd=None):
