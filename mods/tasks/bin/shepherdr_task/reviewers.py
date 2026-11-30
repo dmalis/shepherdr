@@ -131,13 +131,18 @@ def done_words(names, ref):
     return DONE_WORDS.format(who=who, are="is" if len(names) == 1 else "are", again=f"{own_path()} reviewed {ref}")
 
 
-def settled(s, t, row, k):
+def settled(s, t, row, k, get=None):
     """A reviewer `reviewed` can go on from, as review_records.collect judges it: ended (or gone), in an error, or at
     rest after its first turn with its answer in its own log, or with none past the moment collect gives it to write
-    one (LOST_MS, then collect fails it and starts it again). One at work, starting or on its start screen (turn 0)
-    isn't (reviewer_start tells its worker of a start screen). Never a wake collect would only answer "still
-    reviewing" to: the moment is collect's own (the row's quiet_since, started here or there, the same one), so the
-    worker's reviewed right after the wake fails it and starts it again (the final check's finding)."""
+    one (LOST_MS, then collect records it as stopped). One at work, starting or on its start screen (turn 0) isn't
+    (reviewer_start tells its worker of a start screen). Never a wake collect would only answer "still reviewing" to:
+    the moment is collect's own (the row's quiet_since, started here or there, the same one). A failed `hc get` is
+    unknown, never settled (the Assistant's check): gone only when herdr-core answers its label lookup without it."""
+    if not k and row.get("address"):
+        got = (get or hc_json)("ls", "--label", f"shepherdr.review={row.get('id')}")
+        if not isinstance(got, dict):
+            return False   # herdr-core didn't answer: unknown
+        k = next(iter(got.get("terminals") or []), None)
     if not k or k.get("state") != "live" or status_word(k) == "error":
         return True
     from .review_records import LOST_MS, answer_of, at_rest
@@ -168,7 +173,7 @@ def task_wake(s, t, report, get=None, worker=None):
     if rnd and any(x.get("state") == "waiting" or (x.get("state") == "starting" and x not in loose)
                    for x in rnd["slots"]):
         return None   # reviewed is starting one: its own words say what next
-    if any(not x.get("unsure") and now() - int(x.get("at") or 0) < STARTING_MS for x in loose):
+    if any(now() - int(x.get("at") or 0) < STARTING_MS for x in loose):
         return None   # maybe its reviewed is still at that start (a crash mid-start shows once this has passed)
     if not rows and not loose:
         return None   # nothing out
@@ -178,19 +183,10 @@ def task_wake(s, t, report, get=None, worker=None):
     if t.get("review_woke") == key:
         return None
     get = get or hc_json
-    if not all(settled(s, t, r, get("get", r.get("address")) if r.get("address") else None) for r in rows):
-        return None   # one still at work, or not yet past collect's moment: its worker's own wait-for sees the end
-    # the final check's finding: a start hc never confirmed (left "starting", no launch row) is read as reviewed
-    # would read it (review_slots.pending): settled once it ended, or it never started; then its worker reconciles it
-    for sl in loose:
-        row = review_slots.pending(s, t, rnd, sl, ls=get)
-        if row is None:
-            return None   # herdr-core didn't answer: nothing known yet
-        if row.get("address") and not settled(s, t, row, get("get", row["address"])):
-            if row.get("quiet_since") and sl.get("quiet_since") != row["quiet_since"]:
-                sl["quiet_since"] = row["quiet_since"]   # one moment, adopt hands it on to collect
-                s.dirty = True
-            return None
+    if not all(settled(s, t, r, get("get", r.get("address")) if r.get("address") else None, get) for r in rows):
+        return None   # one still at work, unknown, or not yet past collect's moment: the key stays unused
+    # a crash mid-start (a slot left "starting", no launch row): its worker's reviewed reads it (review_slots.adopt:
+    # read on if herdr-core or its log knows it, else the person's), so it is told once that moment has passed
     if worker is None:
         from .asks import worker_of
         worker = worker_of(s, t)
@@ -198,7 +194,7 @@ def task_wake(s, t, report, get=None, worker=None):
     if not wk or wk.get("state") != "live" or status_word(wk) not in ("idle", "done"):
         return None   # at work (its own wait sees the end), or gone (its next agent runs reviewed): no nudge
     from .news import send_or_hold
-    names = [str(r.get("name") or r.get("address")) for r in rows]
+    names = [str(r.get("name") or r.get("address")) for r in rows] + [str(x.get("name")) for x in loose if x.get("name")]
     if send_or_hold(worker, done_words(names, s.ref(t)), for_task=s.key(t)) not in ("sent", "held"):
         return None
     t["review_woke"] = key

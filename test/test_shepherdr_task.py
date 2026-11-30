@@ -18832,49 +18832,51 @@ class ReviewerThatNeverAnswers(unittest.TestCase):
         got = self.rv.task_wake(self.s, self.task, report, get=lambda verb, a: self.terms.get(a), worker="t1")
         return got, report
 
-    def test_an_unconfirmed_start_that_settled_wakes_its_worker_to_reconcile_it(self):
-        """The last final check's finding: Claude Code's start was never confirmed (hc run timed out: its slot left
-        "starting", no launch row). Codex gave its answer, the worker sits idle: the scheduler looks that launch up as
-        reviewed would, and once it has ended (here in an error) wakes the worker once to reconcile it."""
+    def test_a_failed_hc_get_is_unknown_and_keeps_the_wake(self):
+        """The Assistant's check, Codex's case: a transient `hc get` failure on a reviewer is unknown, never settled:
+        no wake and the once-key stays unused; it wakes once herdr-core answers that the reviewer has ended."""
+        self.wake_setup()
+        self.terms["t1"]["status"] = {"state": "idle"}
+        self.terms["t5"].update(turn=1, status={"state": "idle"})
+        self.terms["t7"].update(turn=1, status={"state": "idle"})
+        down = {"get": True, "ls": True}
+
+        def get(verb, *a):
+            if verb == "get" and a[0] == "t7" and down["get"]:
+                return None   # hc get failed
+            if verb == "ls":
+                if down["ls"]:
+                    return None   # and the label lookup too
+                return {"terminals": [x for x in self.terms.values() if x["address"] == "t7"]}
+            return self.terms.get(a[0])
+        wake = lambda: self.rv.task_wake(self.s, self.task, {}, get=get, worker="t1")
+        self.assertIsNone(wake(), "unknown: never settled")
+        self.assertNotIn("review_woke", self.task, "the once-key stays unused")
+        down["ls"] = False
+        self.terms["t7"]["state"] = "finished"
+        self.assertEqual(wake(), "t1", "herdr-core answers: it ended")
+        self.assertEqual(len(self.woken), 1)
+
+    def test_a_crash_mid_start_with_no_launch_rows_wakes_its_worker(self):
+        """The Assistant's check: a round whose only reviewer start is left "starting" with no launch row (reviewed
+        died mid-start) is visited too; once that start can no longer be in progress its idle worker is told once to
+        run reviewed, which reads it (or makes it the person's)."""
         from shepherdr_task.reviewers import STARTING_MS
         self.wake_setup()
         rnd = self.task["review_round"]
-        rnd.update(sha="abc1234", round=1)
-        rnd["slots"][0].update(slot=1, agent="codex")
-        rnd["slots"][1].update(slot=2, agent="claude", state="starting", at=self.clock[0])
-        self.task["review_launches"].pop()   # hc never confirmed rv-b
-        self.terms["t7"]["labels"] = {"shepherdr.review": "rv-b"}
+        rnd["slots"] = [{"slot": 1, "agent": "codex", "state": "starting", "launch": "rv-x", "name": "shop-1-review",
+                         "at": self.clock[0]}]
+        self.task["review_launches"] = []
         self.terms["t1"]["status"] = {"state": "idle"}
-        self.terms["t5"].update(turn=1, status={"state": "idle"})
-        lookup = {"up": False}
-
-        def get(verb, *a):
-            if verb == "ls":
-                if not lookup["up"]:
-                    return None   # herdr-core didn't answer
-                v = a[1].partition("=")[2]
-                return {"terminals": [x for x in self.terms.values() if (x.get("labels") or {}).get("shepherdr.review") == v]}
-            return self.terms.get(a[0])
-
-        def wake():
-            return self.rv.task_wake(self.s, self.task, {}, get=get, worker="t1")
-        self.assertIsNone(wake(), "a start saved a moment ago: its reviewed may still be at it")
-        rnd["slots"][1]["unsure"] = True   # hc run timed out: reviewed is done with it
-        self.assertIsNone(wake(), "the lookup failed: nothing known yet")
-        lookup["up"] = True
-        self.assertIsNone(wake(), "found at work")
-        self.terms["t7"].update(state="finished", turn=1, status={"state": "error"})
-        self.assertEqual(wake(), "t1", "ended in an error: its worker reconciles it (reviewed records it as refused)")
-        self.assertEqual(len(self.woken), 1)
-        self.assertIsNone(wake(), "once")
-        # a crash mid-start (no unsure mark) counts once its reviewed can no longer be at it
-        self.task.pop("review_woke")
-        self.woken.clear()
-        rnd["slots"][1].pop("unsure")
-        rnd["slots"][1]["at"] = self.clock[0]
-        self.assertIsNone(wake())
+        self.assertIsNone(self.wake()[0], "its reviewed may still be at that start")
         self.clock[0] += STARTING_MS
-        self.assertEqual(wake(), "t1")
+        self.assertEqual(self.wake()[0], "t1")
+        self.assertIn("shop-1-review", self.woken[0][1])
+        self.assertIsNone(self.wake()[0], "once")
+
+    def test_the_tick_visits_a_round_with_no_launch_rows(self):
+        with open(os.path.join(os.path.dirname(__file__), "..", "mods", "tasks", "bin", "shepherdr_task", "tick.py")) as f:
+            self.assertIn('(t.get("review_launches") or t.get("review_round"))', f.read())
 
     def test_a_finished_reviewer_wakes_its_idle_worker_once(self):
         """dmalis/shepherdr#725: every reviewer Herdr started for a task's round gave its answer (or ended) while its

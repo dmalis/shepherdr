@@ -41,8 +41,8 @@ LOST_MS = 2 * 60 * 1000
 
 class Unsure(Fail):
     """`hc run` may have started the reviewer, but didn't say so (a timeout, or no answer to read): with several
-    reviewers its slot stays "starting", so the next reviewed finds it by its launch id and reads how it ended before
-    anything starts again (review_slots.adopt; the final check's blocker: a refused one is never retried)."""
+    reviewers its slot is the person's at once, "didn't confirm its start", and never started again on its own
+    (review_slots.launch)."""
 
 
 def hc_json(*args):
@@ -567,6 +567,13 @@ def collect(s, t, row, note=None):
     (None, why, k): "waiting" while there is none yet, else why there never will be (the launch failed). Its caller
     saves the round, then ends the reviewer (end)."""
     k = hc_json("get", row["address"]) if row.get("address") else None   # #730: one found by its log alone
+    if k is None and row.get("address") and row.get("round_id"):
+        # #730, the Assistant's check: a failed `hc get` is unknown, never "ended"; gone only when herdr-core answers
+        # its label lookup without it (one reviewer keeps upstream's reading)
+        got = hc_json("ls", "--label", f"shepherdr.review={row.get('id')}")
+        if not isinstance(got, dict):
+            return None, "waiting", None
+        k = next(iter(got.get("terminals") or []), None)
     live = bool(k) and k.get("state") == "live"
     error = ((k or {}).get("status") or {}).get("state") == "error"
     if live and not (k.get("turn") or 0) and not error:

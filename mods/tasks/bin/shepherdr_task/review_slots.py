@@ -8,9 +8,10 @@ model, the commit it read, what it covered (from the last commit it judged itsel
 risk line, and its outcome:
 
 - passed / must_fix: its own verdict line;
-- failed: it ended before its findings, gave no verdict line, or didn't start. It is started again on its own once,
-  on the round's commit, once every reviewer it started before has ended, and the round waits for it; after that it
-  is the person's;
+- failed: it ended before its findings, gave no verdict line, or its start was never confirmed (hc run timed out,
+  or reviewed stopped mid-start and herdr-core can't show it). It is the person's at once, like a refusal: Herdr never
+  starts a reviewer again on its own once any start of that slot was attempted (the Assistant's check: this removes
+  the ban risk instead of guarding it). Only a slot with no start at all (`waiting`) gets its first start;
 - refused: it ended in an error, which can be its provider refusing it. Herdr never starts it again on its own and no
   other reviewer stands in (AGENTS.md "Nothing that risks a ban"): the person says to try again (`--go-ahead`) or to go
   on without it (`--without`), each with their own words and the reviewer they are for named (`--reviewer <cli>`);
@@ -18,8 +19,8 @@ risk line, and its outcome:
   never started without the person: their go-ahead checks it again first;
 - waived: the person's recorded word to go on without it.
 
-What is the person's outlives the round (`t["review_held"]`, per agent, this run): a later round never starts a refused
-or missing reviewer again without their --go-ahead, and one they said to go on without stays skipped, with their words.
+What is the person's outlives the round (`t["review_held"]`, per agent, this run): a later round never starts a refused,
+failed or missing reviewer again without their --go-ahead, and one they said to go on without stays skipped, with their words.
 A reviewer skipped on their word holds the merge for the person until it has judged the change itself (skipped()).
 
 The round (`t["review_round"]`, saved with every slot waiting before any reviewer starts, so a crash mid-start loses
@@ -41,9 +42,8 @@ from .base import Fail, now
 CLI = {"codex": "Codex", "claude": "Claude Code"}
 WORDS_MAX = 500
 SLOT_MAX = 40000   # a slot's own words, kept whole up to this (its log has the rest): a record stays readable
-TRIES = 2   # a failed slot is started again on its own once; after that only on the person's word
 DONE = ("passed", "must_fix", "waived")
-THEIRS = ("refused", "missing")   # the person's to retry or waive
+THEIRS = ("refused", "missing", "failed")   # the person's to retry or waive: never started again on its own
 OUTCOME = {"passed": "passed", "must_fix": "found what must be fixed", "running": "still reviewing",
            "starting": "starting", "failed": "stopped before its findings",
            "refused": "stopped with an error (maybe refused by its provider)", "missing": "couldn't run here",
@@ -162,9 +162,9 @@ def brief_words(t):
     names = " and ".join(cli(x.get("agent")) for x in t["review_reviewers"])
     return (f" You have {len(t['review_reviewers'])} reviewers ({names}, one per Reviewer line): Herdr starts them side by "
             "side on the same commit, each on its own, and records each one's own findings; never start any yourself. A "
-            "round passes only when every one passes. One that stops before its findings or gives no verdict line is "
-            "started again on its own (no round used); one that stops with an error (maybe its provider refusing it) or "
-            "can't run here waits for the person, and Herdr keeps the others' results.")
+            "round passes only when every one passes. One that stops before its findings, gives no verdict line, stops "
+            "with an error (maybe its provider refusing it), never confirms its start or can't run here waits for the "
+            "person (no round used): Herdr never starts it again on its own, and keeps the others' results.")
 
 
 # ---- what is the person's, across rounds ---------------------------------------------------------------------------
@@ -176,7 +176,7 @@ def held(t):
 
 
 def hold_theirs(t, rnd):
-    """Keeps each slot that is now the person's (refused, missing, failed twice, or skipped on their word) on the task,
+    """Keeps each slot that is now the person's (refused, failed, missing, or skipped on their word) on the task,
     so no later round starts it again on its own."""
     h = dict(held(t))
     for x in rnd["slots"]:
@@ -323,7 +323,7 @@ def begin(s, t, wt, sha, round_no, rounds, context=None, note=None, final=False,
         if w and w.get("waived"):
             x.update(state="waived", waived=w["waived"], was=w.get("state"), why=w.get("why"))
         elif w:
-            x.update(state=w.get("state") if w.get("state") in THEIRS else "refused", tries=TRIES,
+            x.update(state=w.get("state") if w.get("state") in THEIRS else "refused",
                      why=(w.get("why") or OUTCOME["refused"]) + f" (round {w.get('round')}; only the person starts it again)")
         elif not x.get("command"):
             x.update(state="missing", why=x.get("why") or f"{cli(x.get('agent'))} can't review here.")
@@ -334,11 +334,11 @@ def begin(s, t, wt, sha, round_no, rounds, context=None, note=None, final=False,
                    "ready. To have it reviewed after all, only on their word, run reviewed with --go-ahead \"<their own "
                    "words>\" --reviewer <cli>.")
     t["review_round"] = rnd
-    _save(s)   # every slot waiting, on disk before any reviewer starts: a crash mid-start loses none (restart_failed)
+    _save(s)   # every slot waiting, on disk before any reviewer starts: a crash mid-start loses none (start_waiting)
     go = [x for x in rnd["slots"] if x.get("state") == "waiting"]
     first = launch(s, t, wt, rnd, rounds, go, answer=answer)
-    if go and not any(x.get("state") in ("running", "starting") for x in rnd["slots"]) and first:
-        t.pop("review_round", None)
+    if go and not any(x.get("state") in ("running", "starting") or x.get("unsure") for x in rnd["slots"]) and first:
+        t.pop("review_round", None)   # an unconfirmed start keeps its round: it may have begun
         s.dirty = True
         raise first   # nothing started (no base here, a reviewer by that name already running): no round, as before
     hold_theirs(t, rnd)
@@ -374,12 +374,10 @@ def launch(s, t, wt, rnd, rounds, which, answer=None, go_ahead=None):
         except Fail as e:
             first = first or e
             if isinstance(e, rr.Unsure):
-                # maybe it started: stays "starting", so the next reviewed reads how it ended first (adopt), and a
-                # refused one is never retried (the final check's blocker)
-                sl.update(why=str(e)[:300], unsure=True)
+                # maybe it started: the person's at once, never started again on its own (the Assistant's check)
+                sl.update(state="failed", unsure=True,
+                          why=f"{cli(sl.get('agent'))} didn't confirm its start (Herdr couldn't tell whether it began)")
                 continue
-            if BUSY in str(e):
-                sl["tries"] -= 1   # its old reviewer still at rest by that name: no try spent, started next time
             sl.update(state="failed", why=f"it didn't start: {str(e)[:300]}")
             continue
         row.update(slot=sl["slot"], round_id=rnd["id"], **({"go_ahead": sl["go_ahead"]} if sl.get("go_ahead") else {}))
@@ -388,12 +386,11 @@ def launch(s, t, wt, rnd, rounds, which, answer=None, go_ahead=None):
     return first
 
 
-def pending(s, t, rnd, sl, ls=None):
-    """The launch row of a slot left "starting" with none kept (a crash mid-start, or a start hc never confirmed), as
-    herdr-core and its own log say now: its terminal by its launch id's label (live preferred, else ended), else the
-    log its first message names. -> the row (no address and no log: it never started), or None when herdr-core
-    didn't answer the lookup (unknown). ls: hc's lookup (the scheduler passes its own)."""
-    got = (ls or hc_json)("ls", "--label", f"shepherdr.review={sl.get('launch')}")
+def pending(s, t, rnd, sl):
+    """The launch row of a slot left "starting" with none kept (a crash mid-start), as herdr-core and its own log say
+    now: its terminal by its launch id's label (live preferred, else ended), else the log its first message names.
+    -> the row (no address and no log: nothing known of it), or None when herdr-core didn't answer the lookup."""
+    got = hc_json("ls", "--label", f"shepherdr.review={sl.get('launch')}")
     if not isinstance(got, dict):
         return None
     found = got.get("terminals") or []
@@ -404,7 +401,6 @@ def pending(s, t, rnd, sl, ls=None):
            "address": (k or {}).get("address"), "at": sl.get("at") or now(), "state": "running",
            "command": sl.get("command"), "prompt": prompt if prompt and os.path.isfile(prompt) else None,
            "cwd": t.get("worktree"), "risk_line": True, "slot": sl["slot"], "round_id": rnd["id"], "adopted": True,
-           **({"quiet_since": sl["quiet_since"]} if sl.get("quiet_since") else {}),   # the wake's moment, kept
            **({"final": True} if rnd.get("final") else {})}
     if not k:
         from .review_records import answer_of
@@ -415,25 +411,20 @@ def pending(s, t, rnd, sl, ls=None):
 
 
 def unconfirmed(t, rnd):
-    """Its slots left "starting" with no launch row kept: reviewed reads each one before anything starts again."""
+    """Its slots left "starting" with no launch row kept (a crash mid-start): the next reviewed reads each one."""
     return [x for x in rnd["slots"] if x.get("state") == "starting" and x.get("launch") and not row_of(t, x)]
 
 
 def adopt(s, t, rnd, sl):
-    """A slot saved as starting whose `reviewed` stopped before its launch row was kept (a crash mid-start): its
-    reviewer, if it started, is found by its launch id's label (live or ended) or, once hc forgot it, by its own log
-    (its first message names the launch id), and read on like any launch: one that ended in an error (maybe its
-    provider refusing it) is refused, the person's, never started again on its own (review round 3). Only a launch
-    with neither a terminal nor a log of its own never started, and starts once more: only when herdr-core answered
-    the lookup (the final check's blocker: a lookup that failed proves nothing, so the slot stays "starting" and is
-    read again next time)."""
+    """A slot saved as starting whose `reviewed` stopped before its launch row was kept (a crash mid-start): a reviewer
+    herdr-core or its own log knows is read on like any launch (one that ended in an error is refused). Anything else
+    (the lookup failed, nothing found) is the person's at once, "didn't confirm its start": never started again on its
+    own (the Assistant's check: no retry path at all, rather than one that guards a refused reviewer)."""
     row = pending(s, t, rnd, sl)
-    if row is None:
-        sl["why"] = "Herdr couldn't look its reviewer up yet: reviewed reads it again"
+    if row is None or (not row.get("address") and not row.get("log")):
+        sl.update(state="failed", unsure=True,
+                  why=f"{cli(sl.get('agent'))} didn't confirm its start (Herdr stopped while starting it)")
         s.dirty = True
-        return None   # unconfirmed: never failed, never started again on a lookup that failed
-    if not row.get("address") and not row.get("log"):
-        sl.update(state="failed", why="it didn't start (Herdr stopped while starting it)")
         return None
     t.setdefault("review_launches", []).append(row)
     del t["review_launches"][:-20]
@@ -494,46 +485,10 @@ def step(s, t, rnd, note=None):
     return done
 
 
-def restart_failed(s, t, wt, rnd, rounds):
-    """Starts each slot not started yet (a crash mid-start left it waiting), and again, on its own, each failed slot not
-    yet tried twice once every reviewer it started before has ended: an old one at rest is ended first; one someone is
-    talking to is never interrupted, and the slot waits for it (`blocked`). Returns the slots started."""
-    from . import review_records as rr
-    go = []
-    for sl in rnd["slots"]:
-        if sl.get("state") != "failed" or int(sl.get("tries") or 0) >= TRIES:
-            continue
-        left = unsure = None
-        for lid in sl.get("tried") or []:
-            got = hc_json("ls", "--label", f"shepherdr.review={lid}")
-            if not isinstance(got, dict):
-                unsure = "Herdr couldn't look up its earlier start"   # unknown: never a retry on a failed lookup
-                break
-            if not any(x.get("id") == lid for x in t.get("review_launches") or []):
-                # a start never confirmed (no launch row): it ran if hc or its own log knows it; read how it ended
-                # before anything starts again (the final check's blocker: a refused one is never retried)
-                probe = dict(sl, launch=lid)
-                row = pending(s, t, rnd, probe, ls=lambda *a: got)
-                if row and (row.get("address") or row.get("log")):
-                    unsure = lid
-                    break
-            for k in got.get("terminals") or []:
-                if k.get("state") != "live":
-                    continue
-                k = hc_json("get", k.get("address")) or k
-                if rr.end({"address": k.get("address")}, k) == "left":
-                    left = k.get("name") or k.get("address")
-        if unsure:
-            if unsure.startswith("rv-"):
-                sl.update(state="starting", launch=unsure)   # adopted and read on by the next reviewed
-                s.dirty = True
-            continue
-        if left:
-            sl["blocked"] = left
-        else:
-            sl.pop("blocked", None)
-            go.append(sl)
-    go += [x for x in rnd["slots"] if x.get("state") == "waiting"]
+def start_waiting(s, t, wt, rnd, rounds):
+    """Starts each slot with no start at all yet (a crash between two starts left it waiting): its first start. Never
+    one that was started once: that is the person's (the Assistant's check). Returns the slots started."""
+    go = [x for x in rnd["slots"] if x.get("state") == "waiting" and not x.get("launch")]
     if go:
         launch(s, t, wt, rnd, rounds, go)
     return [x for x in go if x.get("state") == "running"]
@@ -591,8 +546,8 @@ def slot_record(x, rnd):
 
 def advance(s, t, wt, rnd, args, rounds, again, ht, head, out):
     """`reviewed` with a round open: the person's word first (--go-ahead starts only the reviewers --reviewer names
-    again, --without skips them), then each running slot read, its result saved, a failed one ended and started again
-    on its own, and any not started yet (a crash mid-start) started.
+    again, --without skips them), then each running slot read and its result saved (one with no findings is the
+    person's at once), and any with no start at all yet (a crash between two starts) given its first start.
     -> (rec, words, ended): rec, the round's record once complete (review_records numbers, keeps and reports it;
     ended() ends each slot's reviewer after it is saved and says how), else None and what reviewed says."""
     from .review_records import end
@@ -611,12 +566,12 @@ def advance(s, t, wt, rnd, args, rounds, again, ht, head, out):
                           "round. Say ready: its card and its pull request's description say that no review ran and why, "
                           "and it waits for the person to merge it."), None
     elif getattr(args, "go_ahead", None) is not None:
-        # the person's to start again: refused, missing, failed twice, or skipped on their word (one reviewer a command:
+        # the person's to start again: refused, failed, missing, or skipped on their word (one reviewer a command:
         # a second's go-ahead while the round is still open)
         mine = theirs(rnd) + [x for x in rnd["slots"] if x.get("state") == "waived"]
         if not (go and mine):
             raise Fail("--go-ahead is only for a reviewer that waits for the person (stopped with an error, can't run here, "
-                       f"failed twice, or skipped on their word), with the person's own words to try again: run {again}.")
+                       f"stopped before its findings, or skipped on their word), with the person's own words to try again: run {again}.")
         mine = named(mine, go, "try again", picked, rnd["slots"])
         cmds = [live_command(s, t, x.get("agent")) for x in mine]
         for x, (cmd, why, _) in zip(mine, cmds):
@@ -645,8 +600,8 @@ def advance(s, t, wt, rnd, args, rounds, again, ht, head, out):
                                             "left": f"left running on a later turn (`hc kill {row.get('name')}` once it rests)"}[e])
     for row, k, sl in done:
         if sl.get("state") == "failed":
-            end_one(row, k)   # no verdict: ended now, so the same name can start again on its own
-    restart_failed(s, t, wt, rnd, rounds)
+            end_one(row, k)   # no verdict: ended now (at rest only); the person decides whether it starts again
+    start_waiting(s, t, wt, rnd, rounds)
     hold_theirs(t, rnd)
     rec = record(t, rnd) if complete(rnd) else None
     if rec is None:
@@ -666,9 +621,8 @@ def advance(s, t, wt, rnd, args, rounds, again, ht, head, out):
 # ---- the person's word on a slot that is theirs -------------------------------------------------------------------
 
 def theirs(rnd):
-    """The slots only the person retries or waives: refused, missing, and failed ones tried twice."""
-    return [x for x in rnd["slots"] if x.get("state") in THEIRS
-            or (x.get("state") == "failed" and int(x.get("tries") or 0) >= TRIES)]
+    """The slots only the person retries or waives: refused, failed (any start that gave no findings) and missing."""
+    return [x for x in rnd["slots"] if x.get("state") in THEIRS]
 
 
 def waive(s, t, rnd, words, head, picked=None):
@@ -682,7 +636,7 @@ def waive(s, t, rnd, words, head, picked=None):
     mine = theirs(rnd)
     if not mine:
         raise Fail("No reviewer of this round is waiting for the person (none was refused, none is missing, and none "
-                   "failed twice), so there's nothing to go on without: run reviewed.")
+                   "stopped before its findings), so there's nothing to go on without: run reviewed.")
     for x in named(mine, words, "go on without", picked, rnd["slots"]):
         x.update(state="waived", waived=words, waived_at=now(), was=x.get("state"))
     if any(x.get("state") in ("passed", "must_fix", "running", "starting", "waiting") for x in rnd["slots"]) or theirs(rnd):
@@ -706,9 +660,8 @@ def outcomes(slots, plain=False):
     plain: a skipped one says what it had done first ("couldn't run here, then skipped on your word")."""
     def said(x):
         w = x.get("outcome") or x.get("state")
-        again = " (started again: it stopped before its findings)" if w == "running" and (x.get("tries") or 0) > 1 else ""
         was = f"{OUTCOME.get(x['was'], x['was'])}, then " if w == "waived" and x.get("was") and plain else ""
-        return f"{cli(x.get('agent'))} {was}{OUTCOME.get(w, w)}{again}"
+        return f"{cli(x.get('agent'))} {was}{OUTCOME.get(w, w)}"
     return "; ".join(said(x) for x in slots if isinstance(x, dict))
 
 
@@ -723,7 +676,6 @@ def status_words(s, t, rnd, again, ht, lead=None):
                     + (" (the final check)" if rnd.get("final") else "")
                     + f" (no round recorded yet): {outcomes(rnd['slots'])}.")
     running = [x for x in rnd["slots"] if x.get("state") in ("running", "starting")]
-    blocked = [x for x in rnd["slots"] if x.get("state") == "failed" and x.get("blocked")]
     mine = theirs(rnd)
     parts = [head]
     if running:
@@ -732,10 +684,6 @@ def status_words(s, t, rnd, again, ht, lead=None):
                      "each one's own findings. A start screen (trust, hooks, imports or sign-in) is the person's to answer: "
                      "tell them \"Your reviewer is waiting on a startup screen; answer it in its terminal\", and never press "
                      "keys in it yourself.")
-    for x in blocked:
-        parts.append(f"{cli(x.get('agent'))} starts again once its old reviewer {x['blocked']} has ended (someone is "
-                     f"talking to it; Herdr never interrupts a turn): wait for it with {wait_line(x['blocked'], ht)}, then "
-                     f"run {again} again.")
     if mine:
         who = " and ".join(f"{cli(x.get('agent'))} ({x.get('why') or OUTCOME.get(x.get('state'))})" for x in mine)
         kept = [x for x in rnd["slots"] if x.get("state") in ("passed", "must_fix")]

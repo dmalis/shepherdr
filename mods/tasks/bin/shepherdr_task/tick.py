@@ -585,7 +585,7 @@ def tick_turn(s, report):
                 issue_link.owed_dequeue(s, t, report)  # dmalis/shepherdr#298: a failed ready's queue entry, out once GitHub answers
             except Exception as e:  # never stops the tick
                 report.setdefault("github_error", []).append(f"{s.ref(t)}: {e}")
-        if t["state"] == "running" and t.get("review_launches"):
+        if t["state"] == "running" and (t.get("review_launches") or t.get("review_round")):   # a crash mid-start: a round, no rows
             try:
                 from .reviewers import task_wake
                 task_wake(s, t, report)   # dmalis/shepherdr#725: its reviewers are done while its worker sits idle

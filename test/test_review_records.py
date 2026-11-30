@@ -1546,20 +1546,24 @@ class EachReviewerOnItsOwn(unittest.TestCase):
         self.answer(r[1], "Risky change: no\nVerdict: nothing to fix")
         self.hc.terms[r[2]["address"]].update(state="finished")   # it ended with no answer in its log
         v, text = self.reviewed()
-        self.assertEqual(len(self.starts()), 3, "only the missing reviewer started again")
+        self.assertEqual(len(self.starts()), 2, "the Assistant's check: never started again on its own")
+        self.assertNotIn("reviews", self.task)
+        self.assertEqual(commands.rounds_used(self.task), 0, "a missing reviewer never uses a round")
+        self.assertIn("Codex passed; Claude Code stopped before its findings", text)
+        self.assertIn("is the person's", text)
+        self.assertIn("--go-ahead", text)
+        # only the person's word reruns it: only that reviewer, on the round's own commit
+        v, text = self.reviewed(go_ahead="Try Claude once more", reviewer=["claude"])
         again = self.rows()[2]
         self.assertNotEqual(again["id"], r[2]["id"])
         self.assertEqual((again["sha"], again["name"]), (a, "shep-1-review-2"), "on the round's own commit")
-        self.assertNotIn("reviews", self.task)
-        self.assertEqual(commands.rounds_used(self.task), 0, "a missing reviewer never uses a round")
-        self.assertIn("Codex passed; Claude Code still reviewing", text)
-        # a missing verdict line is no pass either: that reviewer runs again on its own, never a pass
+        self.assertEqual(len(self.starts()), 3)
+        # a missing verdict line is no pass either: the person's again
         self.answer(again, "Looks fine to me.")
         v, text = self.reviewed()
         self.assertNotIn("reviews", self.task)
-        self.assertEqual(len(self.starts()), 3, "tried twice: the third start is the person's")
+        self.assertEqual(len(self.starts()), 3)
         self.assertIn("Claude Code (it gave no Verdict line) is the person's", text)
-        self.assertIn("--go-ahead", text)
         v, text = self.reviewed(go_ahead="Try Claude once more", reviewer=["claude"])
         self.assertEqual(len(self.starts()), 4)
         self.answer(self.rows()[2], "Risky change: no\nVerdict: nothing to fix")
@@ -1698,10 +1702,13 @@ class EachReviewerOnItsOwn(unittest.TestCase):
         self.task["head"] = a
         self.assertIsNotNone(review_records.refusal(self.store, self.task, self.wt, commands.review_refusal, lambda *x: False))
         self.assertFalse(review_records.passed_for(self.store, self.task, self.wt, a, lambda *x: False))
-        v, text = self.reviewed()   # Codex's result kept; Claude Code started again on its own, once
+        v, text = self.reviewed()   # Codex's result kept; Claude Code is the person's, never started again on its own
         self.assertNotIn("reviews", self.task)
-        self.assertEqual(self.rows()[2]["sha"], a)
-        self.assertIn("Codex passed; Claude Code still reviewing", text)
+        self.assertEqual(len(self.starts()), 2)
+        self.assertIn("Codex passed; Claude Code stopped before its findings", text)
+        self.assertIn("is the person's", text)
+        self.reviewed(go_ahead="Start Claude again", reviewer=["claude"])
+        self.assertEqual((len(self.starts()), self.rows()[2]["sha"]), (3, a), "only on the person's word")
 
     def test_a_restart_mid_round_keeps_both_reviewers_state(self):
         a = self.two()
@@ -1993,98 +2000,82 @@ class EachReviewerOnItsOwn(unittest.TestCase):
         self.assertEqual(self.task["review_round"]["slots"][1]["state"], "refused")
         self.assertEqual(len(self.starts()), 2)
 
-    def test_a_start_hc_never_confirmed_is_read_before_any_retry(self):
-        """The final check's blocker: `hc run` started Claude Code, which its provider refused, but timed out before
-        saying so. The slot stays "starting": the next reviewed finds it by its launch id and reads how it ended, so
-        it is refused, the person's, never started again on its own."""
-        self.two()
+    def timing_out(self, *agents):
+        """hc run that starts the reviewer, then never answers, for these CLIs."""
         real = self.hc.run
 
         def run(argv, **kw):
             got = real(argv, **kw)
-            if argv[:3] == ["hc", "run", "--bg"] and argv[argv.index("--") + 1] == "claude":
-                raise subprocess.TimeoutExpired(argv, 30)   # it started; hc's answer never came
-            return got
-        with mock.patch.object(review_records, "run", run):
-            self.reviewed()
-        sl = self.task["review_round"]["slots"][1]
-        self.assertEqual(sl["state"], "starting", "unconfirmed: never failed (that would start it again)")
-        self.assertEqual(len(self.starts()), 2)
-        addr = next(a for a, x in self.hc.terms.items() if x["labels"].get("shepherdr.agent") == "claude")
-        self.hc.terms[addr].update(turn=1, status={"state": "error"})   # its provider refused it
-        self.answer(self.rows()[1], "Risky change: no\nVerdict: nothing to fix")
-        v, text = self.reviewed()
-        self.assertEqual(self.task["review_round"]["slots"][1]["state"], "refused")
-        self.assertEqual(len(self.starts()), 2, "never started again on its own")
-        self.assertIn("is the person's", text)
-        self.hc.terms[addr]["state"] = "finished"
-        self.reviewed()
-        self.assertEqual(len(self.starts()), 2)
-
-    def test_a_failed_lookup_never_proves_a_reviewer_didnt_start(self):
-        """The last final check's blocker, its own fake-core case: Claude Code's start timed out, its terminal ended in
-        an error (its provider refused it), it left no log, and herdr-core's first `hc ls` failed. The slot stays
-        unconfirmed; the next lookup finds the ended terminal and it is refused, never started again without the
-        person's own word."""
-        self.two()
-        real = self.hc.run
-
-        def run(argv, **kw):
-            got = real(argv, **kw)
-            if argv[:3] == ["hc", "run", "--bg"] and argv[argv.index("--") + 1] == "claude":
+            if argv[:3] == ["hc", "run", "--bg"] and argv[argv.index("--") + 1] in agents:
                 raise subprocess.TimeoutExpired(argv, 30)
             return got
-        with mock.patch.object(review_records, "run", run):
-            self.reviewed()
-        addr = next(a for a, x in self.hc.terms.items() if x["labels"].get("shepherdr.agent") == "claude")
+        return mock.patch.object(review_records, "run", run)
+
+    def test_a_start_hc_never_confirmed_is_the_persons(self):
+        """The Assistant's check: Claude Code's start timed out (it began, and its provider refused it). Its slot is the
+        person's at once, "didn't confirm its start": never started again on its own, whatever hc says later."""
+        a = self.two()
+        with self.timing_out("claude"):
+            v, text = self.reviewed()
+        sl = self.task["review_round"]["slots"][1]
+        self.assertEqual((sl["state"], len(self.starts())), ("failed", 2))
+        self.assertIn("Claude Code didn't confirm its start", text)
+        addr = next(x for x, k in self.hc.terms.items() if k["labels"].get("shepherdr.agent") == "claude")
         self.hc.terms[addr].update(state="finished", turn=1, status={"state": "error"})
         self.answer(self.rows()[1], "Risky change: no\nVerdict: nothing to fix")
-        real_get = self.hc.get
-        fails = {"ls": 1}
-
-        def get(*args):
-            if args[:2] == ("ls", "--label") and fails["ls"]:
-                fails["ls"] -= 1
-                return None   # herdr-core didn't answer the lookup
-            return real_get(*args)
-        with mock.patch.object(review_records, "hc_json", get):
-            self.reviewed()
-            sl = self.task["review_round"]["slots"][1]
-            self.assertEqual(sl["state"], "starting", "a failed lookup proves nothing: still unconfirmed")
-            self.assertEqual(len(self.starts()), 2)
-            v, text = self.reviewed()   # the lookup answers now: the ended terminal, read before any retry
-        self.assertEqual(self.task["review_round"]["slots"][1]["state"], "refused")
+        for _ in range(3):
+            v, text = self.reviewed()
+        self.assertEqual(len(self.starts()), 2, "never started again on its own")
         self.assertIn("is the person's", text)
-        for _ in range(2):
-            self.reviewed()
-        self.assertEqual(len(self.starts()), 2, "never started again without the person's word")
+        self.reviewed(go_ahead="Start Claude again", reviewer=["claude"])
+        self.assertEqual((len(self.starts()), self.rows()[2]["sha"]), (3, a), "only on the person's word")
 
-    def test_a_failed_slot_whose_unconfirmed_start_ran_is_read_not_retried(self):
-        """Before an automatic retry, each earlier start of that slot with no launch row is looked up: one hc or its log
-        knows is read on (here refused), never started again; a lookup that fails holds the retry."""
+    def test_every_start_timing_out_keeps_the_round_and_starts_nothing_again(self):
+        """Codex's case: every start timed out. The round is kept (they may have begun), both are the person's, and
+        nothing starts again on its own."""
+        self.two()
+        with self.timing_out("codex", "claude"):
+            v, text = self.reviewed()
+        self.assertIn("review_round", self.task, "kept: they may have begun")
+        self.assertEqual([x["state"] for x in self.task["review_round"]["slots"]], ["failed", "failed"])
+        for _ in range(2):
+            v, text = self.reviewed()
+        self.assertEqual(len(self.starts()), 2)
+        self.assertIn("are the person's", text)
+        self.assertNotIn("reviews", self.task)
+
+    def test_a_recovered_errored_reviewer_with_a_failed_get_and_no_log_is_never_restarted(self):
+        """Codex's case: a crash mid-start; `hc ls` finds the reviewer (ended in an error), then `hc get` fails and it
+        has no log. A failed get is unknown: while the label lookup answers, it is read as refused; while that fails
+        too, it waits. Never started again on its own."""
         self.two()
         self.reviewed()
         r = self.rows()
         self.answer(r[1], "Risky change: no\nVerdict: nothing to fix")
-        self.answer(r[2], None, end="error")
-        self.hc.terms[r[2]["address"]]["state"] = "finished"
-        self.task["review_launches"].remove(r[2])   # as if hc never confirmed it
-        self.task["review_round"]["slots"][1].update(state="failed", why="it didn't start", tries=1)
-        real_get = self.hc.get
-        with mock.patch.object(review_records, "hc_json",
-                               lambda *a: None if a[:2] == ("ls", "--label") else real_get(*a)):
+        self.task["review_launches"].remove(r[2])
+        self.task["review_round"]["slots"][1]["state"] = "starting"
+        self.hc.terms[r[2]["address"]].update(state="finished", turn=1, status={"state": "error"})
+        real = self.hc.get
+        ls_up = {"on": False}
+
+        def get(*args):
+            if args[:1] == ("get",) and args[1] == r[2]["address"]:
+                return None   # hc get fails
+            if args[:2] == ("ls", "--label") and not ls_up["on"] and self.task["review_round"]["slots"][1]["state"] != "starting":
+                return None   # after it was found, the lookup fails too for a while
+            return real(*args)
+        with mock.patch.object(review_records, "hc_json", get), \
+                mock.patch("shepherdr_task.review_records.logs_of", lambda *a: iter([])):
             self.reviewed()
-        self.assertEqual(len(self.starts()), 2, "a lookup that failed holds the retry")
-        self.reviewed()
-        self.assertEqual(self.task["review_round"]["slots"][1]["state"], "starting", "it ran: unconfirmed, read next")
-        v, text = self.reviewed()
-        self.assertEqual(len(self.starts()), 2, "it ran: read, never started again")
+            self.assertEqual(self.task["review_round"]["slots"][1]["state"], "running", "found by ls: unknown, waits")
+            self.assertEqual(len(self.starts()), 2)
+            ls_up["on"] = True
+            v, text = self.reviewed()
         self.assertEqual(self.task["review_round"]["slots"][1]["state"], "refused")
-        self.reviewed()
-        self.assertEqual(len(self.starts()), 2)
+        self.assertEqual(len(self.starts()), 2, "never started again on its own")
 
     def test_hc_refusing_a_start_still_fails_it(self):
-        """hc said it didn't start (an error exit): that slot is failed as before, started again once."""
+        """hc said it didn't start (an error exit): that slot is failed, the person's."""
         self.two()
         real = self.hc.run
 
@@ -2127,19 +2118,23 @@ class EachReviewerOnItsOwn(unittest.TestCase):
         self.reviewed()
         self.assertEqual(self.task["reviews"][-1]["slots"][1]["model"], "c")
 
-    def test_a_first_missing_verdict_is_started_again_at_once(self):
+    def test_a_missing_verdict_is_the_persons_at_once(self):
+        """The Assistant's check: no automatic retry at all. A reviewer with no Verdict line is ended (at rest) and
+        waits for the person; their word starts it again on the round's commit."""
         a = self.two()
         self.reviewed()
         r = self.rows()
         self.answer(r[1], "Risky change: no\nVerdict: nothing to fix")
         self.answer(r[2], "Looks fine to me.")   # no Verdict line, its reviewer still live at rest
         v, text = self.reviewed()
-        self.assertEqual(self.hc.terms[r[2]["address"]]["state"], "finished", "ended before its name starts again")
-        self.assertEqual(len(self.starts()), 3)
-        self.assertEqual((self.rows()[2]["sha"], self.task["review_round"]["slots"][1]["state"]), (a, "running"))
-        self.assertIn("Claude Code still reviewing (started again: it stopped before its findings)", text)
+        self.assertEqual(self.hc.terms[r[2]["address"]]["state"], "finished", "ended at rest")
+        self.assertEqual(len(self.starts()), 2, "never started again on its own")
+        self.assertEqual(self.task["review_round"]["slots"][1]["state"], "failed")
+        self.assertIn("Claude Code (it gave no Verdict line) is the person's", text)
+        self.reviewed(go_ahead="Run Claude again", reviewer=["claude"])
+        self.assertEqual((len(self.starts()), self.rows()[2]["sha"]), (3, a))
 
-    def test_a_start_its_old_reviewer_blocks_spends_no_try(self):
+    def test_a_reviewer_someone_talks_to_is_left_and_waits_for_the_person(self):
         self.two()
         self.reviewed()
         r = self.rows()
@@ -2147,39 +2142,24 @@ class EachReviewerOnItsOwn(unittest.TestCase):
         self.answer(r[2], "Looks fine to me.")
         with mock.patch.object(review_records, "end", lambda row, k: "left"):   # someone talks to it: left running
             v, text = self.reviewed()
-        sl = self.task["review_round"]["slots"][1]
-        self.assertEqual((sl["state"], sl["tries"]), ("failed", 1), "no try spent on a name still taken")
-        self.assertIn("starts again once its old reviewer shep-1-review-2 has ended", text, "a next step, never a stall")
-        self.assertIn("wait-for shep-1-review-2", text)
-        self.hc.terms[r[2]["address"]]["state"] = "finished"
-        self.reviewed()
-        self.assertEqual(self.task["review_round"]["slots"][1]["state"], "running")
+        self.assertEqual(self.task["review_round"]["slots"][1]["state"], "failed")
+        self.assertIn("left running on a later turn", text)
+        self.assertEqual(len(self.starts()), 2, "nothing started on its own")
 
-    def test_a_failure_saved_before_its_reviewer_ended_is_ended_on_recovery(self):
-        """Review round 2: `reviewed` died after saving the failed result, before ending its reviewer: the next one
-        ends that old reviewer (found by its launch id) and starts the slot again, never stuck on the busy name."""
+    def test_a_failure_saved_before_its_reviewer_ended_never_starts_on_recovery(self):
+        """Review round 2's case under the Assistant's check: `reviewed` died after saving the failed result: the next
+        one starts nothing on its own; the slot waits for the person."""
         self.two()
         self.reviewed()
         r = self.rows()
         self.answer(r[1], "Risky change: no\nVerdict: nothing to fix")
         self.answer(r[2], "Looks fine to me.")   # no Verdict line
         sl = self.task["review_round"]["slots"][1]
-        k = self.hc.terms[r[2]["address"]]
-        k["labels"] = {"shepherdr.review": r[2]["id"]}
-        # as if it died right after the save: the slot failed at one try, its old reviewer still live at rest
         r[2]["state"] = "recorded"
         sl.update(state="failed", why="it gave no Verdict line")
-        real = review_slots_hc = __import__("shepherdr_task.review_slots", fromlist=["hc_json"]).hc_json
-
-        def hc_json(*x):
-            if x[:2] == ("ls", "--label"):
-                return {"terminals": [k] if x[2] == f"shepherdr.review={r[2]['id']}" else []}
-            return real(*x)
-        with mock.patch("shepherdr_task.review_slots.hc_json", hc_json):
-            v, text = self.reviewed()
-        self.assertEqual(k["state"], "finished", "the old reviewer ended first")
-        self.assertEqual((sl["state"], sl["tries"], len(self.starts())), ("running", 2, 3))
-        self.assertTrue(review_slots_hc)
+        v, text = self.reviewed()
+        self.assertEqual((sl["state"], len(self.starts())), ("failed", 2))
+        self.assertIn("is the person's", text)
 
     def test_a_crash_between_two_starts_starts_the_other_on_recovery(self):
         """Review round 2: `reviewed` died after starting Codex, before Claude Code: its slot is on disk, waiting, and
@@ -2236,7 +2216,9 @@ class EachReviewerOnItsOwn(unittest.TestCase):
         self.reviewed()
         self.assertEqual([x["outcome"] for x in self.task["reviews"][-1]["slots"]], ["passed", "passed"])
 
-    def test_a_crash_mid_start_with_nothing_started_starts_it_once_more(self):
+    def test_a_crash_mid_start_with_nothing_found_is_the_persons(self):
+        """The Assistant's check: a start herdr-core and the logs know nothing of didn't confirm: the person's, never
+        started again on its own."""
         self.two()
         self.reviewed()
         r = self.rows()
@@ -2244,9 +2226,11 @@ class EachReviewerOnItsOwn(unittest.TestCase):
         self.hc.terms[r[2]["address"]]["state"] = "finished"
         self.task["review_round"]["slots"][1]["state"] = "starting"
         with mock.patch("shepherdr_task.review_slots.hc_json", lambda *x: {"terminals": []}):
-            self.reviewed()
-        self.assertEqual(len(self.starts()), 3)
-        self.assertEqual(self.task["review_round"]["slots"][1]["state"], "running")
+            v, text = self.reviewed()
+        self.assertEqual(len(self.starts()), 2)
+        self.assertEqual(self.task["review_round"]["slots"][1]["state"], "failed")
+        self.assertIn("Claude Code didn't confirm its start", text)
+        self.assertIn("is the person's", text)
 
     def test_each_slot_keeps_its_model_and_whole_findings(self):
         self.two()
