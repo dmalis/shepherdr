@@ -169,7 +169,7 @@ def untold(t):
 
 
 # Lines that stand apart: neither replaced by a newer word on the same task nor dropped when it moved on.
-APART = {"accept-failed", "told", "queue-entry"}
+APART = {"accept-failed", "told", "queue-entry", "ask-closed"}  # ask-closed: dmalis/shepherdr#639
 
 
 def accept_failed(t):
@@ -231,6 +231,7 @@ def news_pass(report, folder=None):
         # (a wait still open on a task gone since is closed too: wait_record.track)
         active = any(t.get("state") in ("running", "ready") or accept_failed(t) or untold(t) or queue_owed.untold(t)
                      or wait_record.open_wait(t)
+                     or t.get("ask_closed")  # dmalis/shepherdr#639: a closed question still to tell
                      for t in d.get("tasks") or [])
         with Store(locate(d["folder"]), write=active) as s:
             mine = seen.setdefault(s.slug, {})
@@ -370,6 +371,12 @@ def news_pass(report, folder=None):
                 # Stalls 2d: a typed ask is news even on a first look (its ask command opened it: never old news)
                 # (feedback 5e26511521: also one another wait hides: it is told on its own below)
                 asked = first and bool(ask)
+                # dmalis/shepherdr#639: an ask that closed unanswered is never silent, even once its task is archived:
+                # its worker hears why, its Assistant gets the question (ask_closed.py)
+                if s.write and t.get("space"):
+                    from . import ask_closed
+                    ask_closed.tell(s, t, live, outbox, state, {"key": key, "space": told_in(bare(t["space"])), "status": v["status"],
+                                    "folder": os.path.basename(s.loc["folder"]), "urgent": marks[key]})
                 if (first and not failed and not told and not asked and not unnamed) or t.get("archived") or not t.get("space"):
                     continue
                 lines = [("told", news_line(s, t, v, "told", t["told"]))] if told else []
@@ -449,7 +456,8 @@ def news_pass(report, folder=None):
             return False
         return bool(c) and (c["stall"] == x["stall"] if x["event"] == "stalled" else c["status"] == x["status"])
     # (a typed ask's line keeps while its ask is open: holds() drops it once it is over, feedback 5e26511521)
-    outbox[:] = [x for x in outbox if holds(x) and (ask_of(x) or now() - x["at"] < NEWS_KEEP_MS)]
+    from . import ask_closed  # dmalis/shepherdr#639: a closed question's line waits for its Assistant
+    outbox[:] = [x for x in outbox if holds(x) and (ask_of(x) or ask_closed.kept(x, now(), NEWS_KEEP_MS))]
     for space in dict.fromkeys(x["space"] for x in outbox):
         batch = [x for x in outbox if x["space"] == space and x["key"] not in unknown
                  and not (ask_of(x) and x["key"] not in current)]  # (an ask's line: only once a pass read its task)
@@ -459,13 +467,18 @@ def news_pass(report, folder=None):
             continue
         to = coordinator_in(space)
         k = hc_json("get", to) if to else None
+        batch = [x for x in batch if ask_closed.can_send(x, k)]  # dmalis/shepherdr#639: never into the held queue
+        if not batch:
+            continue
         # dmalis/shepherdr#119: urgent tasks' lines first, each marked as its task is now, led by what urgent means
         # for a running chat not told yet
         batch = urgent.first(batch, marks, k)
         lead = urgent.lead(k, batch) if to else None
-        if to and news_send(to, "\n".join(([lead[0]] if lead else []) + [x["text"] for x in batch])):
+        got = news_send(to, "\n".join(([lead[0]] if lead else []) + [x["text"] for x in batch])) if to else False
+        if got:
             urgent.told(to, lead)
             outbox[:] = [x for x in outbox if x not in batch]
+            ask_closed.sent(state, batch, got, now())  # dmalis/shepherdr#639: its notices leave their tasks next pass
             report["news"].append({"to": to, "lines": [x["text"] for x in batch]})
             # Kept for the main machine's home Assistant, which keeps every machine's overview.
             try:
@@ -553,7 +566,7 @@ def news_send(address, text, check=True):
     k = hc_json("get", address)
     f = front(k)
     if f == "shell":
-        return bool(not_typed(address, text, "news", k))
+        return "held" if not_typed(address, text, "news", k) else False  # (dmalis/shepherdr#639: held, not delivered)
     if f != "agent":
         return False
     if check and typing(address, k):
@@ -826,6 +839,8 @@ def held_messages():
                 held = json.load(f)
         except (OSError, ValueError):
             held = {}
+        from .ask_closed import upgrade
+        upgrade(held)  # dmalis/shepherdr#639: Herdr's notices held before they were marked get their mark, once
         _held_open.append(held)
         try:
             yield held

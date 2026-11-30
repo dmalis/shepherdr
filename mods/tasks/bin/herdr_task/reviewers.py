@@ -7,6 +7,7 @@ import platform
 import re
 import shutil
 
+from .ask_closed import notice
 from .base import hc_json, now, run, STORE
 from .agents import error_words, owner_of, status_word
 from . import refusals, reviewer_start
@@ -110,6 +111,7 @@ def refused_why(k, why, words, screen):
     return refusals.stated(screen, prompt) or (refusals.refusal(words) if why == "error" else None)
 
 
+@notice  # dmalis/shepherdr#639: Herdr's own words, never someone writing to an open ask
 def message(k, why, words, ended, screen=None):
     """What its worker hears: why, that it is no round, and what to do next. screen: its screen, when read."""
     name = k.get("name") or k["address"]

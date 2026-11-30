@@ -13,6 +13,7 @@ busy worker is withdrawn once its reviewer moved on (withdraw).
 Nothing here presses a key or answers a screen (AGENTS.md "Nothing that risks a ban").
 """
 
+from .ask_closed import notice
 from .agents import ASKS, screen_line, startup_reason, status_word
 
 # Still the same screen this long and no status ever reported: it hasn't begun its session (both CLIs report working
@@ -46,6 +47,7 @@ def asks(text):
     return bool(ASKS.search(screen_line(text)))
 
 
+@notice  # dmalis/shepherdr#639: Herdr's own words, never someone writing to an open ask
 def message(k, why, words, end_ms=5 * 60 * 1000, asked=False):
     """What its worker hears: what it waits on, that it is the person's, that it was left running and what to do."""
     name = k.get("name") or k["address"]
@@ -99,6 +101,7 @@ def begun(k):
     return status_word(k) not in (None, "", "blocked") or bool(k.get("turn"))
 
 
+@notice  # dmalis/shepherdr#639: Herdr's own words, never someone writing to an open ask
 def moved_on(name):
     """dmalis/shepherdr#346: what its worker hears once a reviewer it was told is waiting on its start screen has begun
     after all (the person answered it, or it started late): the notice it already read is out of date."""
