@@ -25,6 +25,8 @@ def refused(t):
     """The newest code-round launch, when it ended in an error (maybe its provider refusing it), else None."""
     from .review_records import launches
     last = next((x for x in reversed(launches(t)) if not x.get("design")), None)
+    if last and last.get("round_id"):
+        return None   # dmalis/shepherdr#730: one of several reviewers: its round keeps it (review_slots.py)
     return last if last and last.get("state") == "failed" and last.get("why") == "an error" else None
 
 
@@ -66,8 +68,15 @@ def note(t):
 
 
 def with_note(text, t, bullet=True):
-    """text with the no-review line added once (as a details bullet, or a paragraph)."""
-    line = note(t)
+    """text with the no-review line added once (as a details bullet, or a paragraph); dmalis/shepherdr#730: and each
+    reviewer's outcome, when the task had several (review_slots.note)."""
+    from .review_slots import note as slots_note
+    for line in (note(t), slots_note(t)):
+        text = _add(text, line, bullet)
+    return text
+
+
+def _add(text, line, bullet):
     if not line or line in str(text or ""):   # review round 2: this hand-in's own line, not any "No review ran"
         return text
     text = str(text or "").rstrip()

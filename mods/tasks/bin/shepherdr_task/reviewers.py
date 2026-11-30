@@ -111,6 +111,43 @@ def refused_why(k, why, words, screen):
     return refusals.stated(screen, prompt) or (refusals.refusal(words) if why == "error" else None)
 
 
+def task_of(name):
+    """The task ref in a reviewer's name: <ref>-review, or one of several (dmalis/shepherdr#730): <ref>-review-2."""
+    m = re.match(r"^(.+)-review(?:-\d+)?$", str(name or ""))
+    return m.group(1).upper() if m else "<your task>"
+
+
+# dmalis/shepherdr#725: a reviewer Herdr started that gave its answer while its worker sits idle: the worker hears once
+FINISHED = ("Herdr: your reviewer {name} has finished its answer. Run `{again}` (with your --folder): Herdr records its "
+            "own findings. It is no review round until you do.")
+
+
+def wake(k, seen, get=hc_json):
+    """dmalis/shepherdr#725: a reviewer Herdr started (its shepherdr.review label) at rest after its first turn, whose
+    worker is idle (it stopped waiting: a message cut its wait short), tells that worker once to collect it, the way
+    task news goes (news.send_or_hold). Returns the worker's address when told. Only words: nothing typed into the
+    reviewer, nothing answered for it."""
+    labels = k.get("labels") or {}
+    if seen.get("woke") or not labels.get("shepherdr.review") or labels.get("shepherdr.review.design"):
+        return None
+    if str(k.get("name") or "").endswith("-review-design"):
+        return None
+    if not ((k.get("turn") or 0) >= 1 and status_word(k) in ("idle", "done")):
+        return None
+    parent = owner_of(k, get)
+    pk = get("get", parent) if parent else None
+    if not pk or pk.get("state") != "live" or status_word(pk) not in ("idle", "done"):
+        return None   # at work (its own wait-for sees the end): never a nudge it doesn't need
+    from .launch import own_path
+    from .news import send_or_hold
+    name = k.get("name") or k["address"]
+    text = FINISHED.format(name=name, again=f"{own_path()} reviewed {task_of(name)}")
+    if send_or_hold(parent, text) in ("sent", "held"):
+        seen["woke"] = now()
+        return parent
+    return None
+
+
 @notice  # dmalis/shepherdr#639: Herdr's own words, never someone writing to an open ask
 def message(k, why, words, ended, screen=None):
     """What its worker hears: why, that it is no round, and what to do next. screen: its screen, when read."""
@@ -141,7 +178,7 @@ def message(k, why, words, ended, screen=None):
         # and never on the other CLI
         design = name.endswith("-review-design")   # feedback c9ffcc8272: a design round's, started again as one
         base = name[:-len("-design")] if design else name
-        task = base[:-len("-review")].upper() if base.endswith("-review") else "<your task>"  # its name: <ref>-review
+        task = task_of(base)
         from .launch import own_path
         import shlex
         file = (k.get("labels") or {}).get("shepherdr.review.design")
@@ -189,6 +226,9 @@ def reviewer_pass(report, read=screen_text):
                 from .news import send_or_hold
                 send_or_hold(parent, reviewer_start.moved_on(name))
         if not v:
+            if wake(k, seen):   # dmalis/shepherdr#725: its answer is in while its worker sits idle
+                report.setdefault("reviewers", []).append({"reviewer": k.get("name") or row["address"], "why": "finished",
+                                                           "task": (k.get("labels") or {}).get("shepherdr.task"), "ended": False})
             continue
         why, words = v
         if why in reviewer_start.WAITS:

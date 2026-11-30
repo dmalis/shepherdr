@@ -108,23 +108,16 @@ def final_line(s, t, space=None):
     return (FINAL_WORDS, True, by) if v else None
 
 
-def several(s, t):
-    """Whether the task has more than one reviewer (3.2.26: a task's reviewers, Settings' reviewer.agents). Herdr starts
-    and records one reviewer, so such a task keeps upstream's way: its worker runs each in parallel and records a round
-    only when every one passes (templates/worker.md)."""
-    try:
-        from .settings import reviewer_picks
-        return len(reviewer_picks(s, t)) > 1
-    except Exception:  # noqa: BLE001: a settings file that can't be read, or a CLI not here: one reviewer, as before
-        return False
-
-
 def brief_words(s, t, ht, folder):
     """The brief's words for it, right after the closing line's review sentence, which they replace; stamps the task.
-    "" (and unstamped) for a task it doesn't cover. Called each time a brief or a handoff is written."""
-    if not (ENABLED and t.get("mode") == "worktree" and setting_on(s, t)) or several(s, t):
+    "" (and unstamped) for a task it doesn't cover. Called each time a brief or a handoff is written. Several reviewers
+    (3.2.26's reviewer.agents) are each started and recorded on their own (review_slots.py, dmalis/shepherdr#730)."""
+    if not (ENABLED and t.get("mode") == "worktree" and setting_on(s, t)):
         t.pop("review_records", None)
+        t.pop("review_reviewers", None)
         return ""
+    from . import review_slots
+    review_slots.stamp(s, t)   # #730: several reviewers, one slot each, fixed with the brief
     t["review_records"] = True
     if "final_check" not in (t.get("brief_review") if isinstance(t.get("brief_review"), dict) else {}) and "brief_final_check" not in t:
         # #5: a handoff (no keep_review) keeps what its words promise, as a brief does (keep_review)
@@ -167,7 +160,8 @@ def brief_words(s, t, ht, folder):
                "still finds what must be fixed, fix it, commit, set your status line to \"Final check found a must-fix\" "
                "and end your turn: Herdr hands the findings to whoever decides for the task, and their answer comes to "
                "you. Never ask for a review round yourself."
-               if final_check(s, t)[0] else ""))
+               if final_check(s, t)[0] else "")
+            + review_slots.brief_words(t))   # #730: several reviewers, each on its own
 
 
 def lost_words(s, t, ht, folder):
@@ -186,6 +180,11 @@ def launches(t):
 def running(t, design=False):
     """The launch still running: a code round's, or (design) a design round's (review_design.py)."""
     return next((x for x in reversed(launches(t)) if x.get("state") == "running" and bool(x.get("design")) == design), None)
+
+
+def running_all(t, design=False):
+    """Every launch still running, oldest first: one, or a round's several reviewers (review_slots.py, #730)."""
+    return [x for x in launches(t) if x.get("state") == "running" and bool(x.get("design")) == design]
 
 
 def records(t):
@@ -336,11 +335,14 @@ def prompt_for(s, t, wt, sha, launch, round_no, rounds, context=None, note=None,
     return "\n\n".join(parts)
 
 
-def start(s, t, wt, sha, round_no, rounds, context=None, note=None, final=False, design=None, answer=None):
+def start(s, t, wt, sha, round_no, rounds, context=None, note=None, final=False, design=None, answer=None, reviewer=None,
+          slot=None):
     """Starts the reviewer on sha (the task's HEAD) as the worker's own child and keeps its launch row. Returns it.
     final: the final check (#5), one more round once all are used. design: (its copy's path, its text, its hash), a
     design to review before it is built (review_design.py): a design round, which uses none of the review rounds.
-    answer (#578, --answer): what its worker changed for each finding of the newest round, kept on that round."""
+    answer (#578, --answer): what its worker changed for each finding of the newest round, kept on that round.
+    reviewer, slot (#730, review_slots.py): one of several reviewers, {agent, command} and its number (2 on: named
+    <task>-review-2 and so on, as upstream's worker.md names them)."""
     from .review_since import ANSWER_MAX
     answer = str(answer).strip() if answer else None
     if answer and len(answer) > ANSWER_MAX:
@@ -349,7 +351,7 @@ def start(s, t, wt, sha, round_no, rounds, context=None, note=None, final=False,
                    "each finding what you changed, or why not, in fewer words (your reviewer reads the code itself), "
                    "and run the same command again. Nothing was started.")
     # the Reviewer its brief gave (stamped by brief_words), so a later sign-in check never swaps its CLI
-    rv = t.get("review_reviewer") or reviewer_row(s, t)
+    rv = reviewer or t.get("review_reviewer") or reviewer_row(s, t)
     if not rv:
         raise Fail(f"{s.name(t)} has no Reviewer command in its settings, so Herdr can't start its reviewer: ask the person "
                    "with your question tool.")
@@ -361,7 +363,7 @@ def start(s, t, wt, sha, round_no, rounds, context=None, note=None, final=False,
     launch = "rv-" + secrets.token_hex(6)
     key = s.key(t)
     # as the brief names it (wait-for's HELPER), its label the task's key; a design round beside a code round
-    name = f"{s.ref(t).lower()}-review" + ("-design" if design else "")
+    name = f"{s.ref(t).lower()}-review" + ("-design" if design else f"-{slot}" if slot and slot > 1 else "")
     other = hc_json("get", name)
     if other and other.get("state") == "live":
         raise Fail(f"A reviewer named {name} is still running ({other.get('address')}), not one Herdr started for this round: "
@@ -453,10 +455,8 @@ def still_running_words(s, t):
     from .launch import own_path
     ht, ref, folder = own_path(), s.ref(t), shlex.quote(s.loc["folder"])
     said = []
-    for design in (False, True):
-        row = running(t, design)
-        if not row:
-            continue
+    # #730: a round's several reviewers, each on its own (review_slots.step reads what this marks)
+    for design, row in [(d, x) for d in (False, True) for x in (running_all(t, d) if not d else [running(t, d)]) if x]:
         name = row.get("name") or row.get("address")
         cmd = f"`{ht} reviewed {ref} --folder {folder}" + (
             f" --design {shlex.quote(row['design_path'])}`" if design and row.get("design_path") else
@@ -652,7 +652,9 @@ def cmd_reviewed(args):
         used = rounds_used(t)
         out = {"round": used, "rounds": rounds}
         row = running(t)
-        if getattr(args, "without", None) is not None:
+        from . import review_slots
+        rnd = review_slots.current(t)   # #730: an open round of several reviewers, each on its own
+        if getattr(args, "without", None) is not None and not rnd:
             # dmalis/shepherdr#548: the person's word to hand it in without review, after a refused reviewer
             from .review_without import hand_in
             if row:
@@ -661,13 +663,20 @@ def cmd_reviewed(args):
                            "a reviewer its provider refused.")
             text = hand_in(s, t, head, args.without, out)
             v = c.view(s, t)
-        elif row:
-            rec, why, k = collect(s, t, row, getattr(args, "report", None))
+        elif rnd or row:
+            slots_said = None
+            if rnd:
+                # #730: each reviewer read on its own; the round is recorded once every one has its outcome
+                rec, slots_said, ended_how = review_slots.advance(s, t, wt, rnd, args, rounds, again, ht, head, out)
+                why, k = (None if rec else "slots"), None
+            else:
+                rec, why, k = collect(s, t, row, getattr(args, "report", None))
             if rec:
                 rec["round"] = used + 1
                 t.setdefault("reviews", []).append(rec)
-                from .settings import reviewer_ran   # dmalis/shepherdr#601: its reviewer did start
-                reviewer_ran(t, row.get("agent"))
+                if not rnd:
+                    from .settings import reviewer_ran   # dmalis/shepherdr#601: its reviewer did start
+                    reviewer_ran(t, row.get("agent"))
                 t.pop("review_out", None)
                 tip = git(where, "rev-parse", branch)[1]
                 from . import review_decide
@@ -697,19 +706,28 @@ def cmd_reviewed(args):
                     then += ANSWER_WORDS.format(again=again[:-1])   # #578: the next round reads it beside the findings
                 if hasattr(s, "save"):
                     s.save()   # the round is kept before anything else can fail (its reviewer ended or not)
-                ended = end(row, k)
-                how = {"ended": f"{row.get('name')} ended", "gone": f"{row.get('name')} had ended",
-                       "left": f"{row.get('name')} left running: it is at work on a later turn, so it wasn't interrupted; "
-                               f"end it once it rests (`hc kill {row.get('name')}`)"}[ended]
+                if rnd:
+                    how = ended_how()   # #730: each slot's reviewer, ended once the round is kept
+                else:
+                    ended = end(row, k)
+                    how = {"ended": f"{row.get('name')} ended", "gone": f"{row.get('name')} had ended",
+                           "left": f"{row.get('name')} left running: it is at work on a later turn, so it wasn't interrupted; "
+                                   f"end it once it rests (`hc kill {row.get('name')}`)"}[ended]
                 which = (f"the final check ({review_decide.nth(review_decide.finals_used(t))}, one more round after all "
                          f"{rounds})" if rec.get("final") else f"review round {used + 1} of {rounds}")
                 text = (f"{s.name(t)}: {which} recorded for commit {rec['head'][:7]}, from your "
-                        f"reviewer's own log ({how}). Its verdict: {verdict_word(rec)}.{risk_words(rec)}"
+                        + (f"reviewers' own logs, each on its own ({review_slots.outcomes(rec['slots'])}; {how}). The "
+                           "round's verdict (must fix when any reviewer's is)" if rnd else
+                           f"reviewer's own log ({how}). Its verdict")
+                        + f": {verdict_word(rec)}.{risk_words(rec)}"
                         + (newer_words(where, branch, rec["head"], rounds - used - 1) if not rec.get("final") else "")
                         + then + f"\n\nIts own words, as recorded:\n{rec['text']}")
                 out.update(round=used + 1, recorded=True, verdict=rec.get("verdict"), head=rec["head"],
                            **({"final": True} if rec.get("final") else {}),
-                           **({"risk": rec["risk"]} if "risk" in rec else {}))
+                           **({"risk": rec["risk"]} if "risk" in rec else {}),
+                           **({"slots": review_slots.outcomes(rec["slots"])} if rnd else {}))
+            elif slots_said is not None:
+                text = slots_said   # #730: each reviewer's outcome so far, and the one next step
             elif why == "waiting":
                 name = row.get("name") or row.get("address")
                 text = (f"{s.name(t)}: your reviewer {name} hasn't finished its first answer yet (commit {row['sha'][:7]}): "
@@ -814,16 +832,27 @@ def cmd_reviewed(args):
                             context = f.read(CONTEXT_MAX + 1)
                     except OSError as e:
                         raise Fail(f"Herdr couldn't read --context {args.context}: {e.strerror or e}.")
-                row = start(s, t, wt, head, used + 1, rounds, context, report, final,
-                            answer=getattr(args, "answer", None))
-                if go_ahead:
-                    row["go_ahead"] = go_ahead[:2000]   # the person's words it was started again on, kept with it
                 which = (f"the final check ({review_decide.nth(review_decide.finals_used(t) + 1)}): one more round after "
                          f"all {rounds}, of your last fix" if final else f"round {used + 1} of {rounds}")
-                text = (f"{s.name(t)}: started your reviewer {row['name']} on commit {head[:7]} ({which}, "
-                        f"not recorded yet). Wait for it with {wait_line(row['name'], ht)}, then run {again} "
-                        "again: Herdr records its own findings.")
-                out.update(started=row["name"], launch=row["id"], head=head, **({"final": True} if final else {}))
+                if review_slots.several(t):
+                    # #730: every reviewer of the round at once, each on its own; one that can't start never passes
+                    rnd = review_slots.begin(s, t, wt, head, used + 1, rounds, context, report, final,
+                                             answer=getattr(args, "answer", None))
+                    text = review_slots.status_words(s, t, rnd, again, ht, lead=(
+                        f"{s.name(t)}: started your reviewers on commit {head[:7]} ({which}, not recorded yet): "
+                        f"{review_slots.outcomes(rnd['slots'])}."))
+                    out.update(started=[x.get("name") for x in rnd["slots"] if x.get("state") == "running"],
+                               launch=rnd["id"], head=head, slots=review_slots.outcomes(rnd["slots"]),
+                               **({"final": True} if final else {}))
+                else:
+                    row = start(s, t, wt, head, used + 1, rounds, context, report, final,
+                                answer=getattr(args, "answer", None))
+                    if go_ahead:
+                        row["go_ahead"] = go_ahead[:2000]   # the person's words it was started again on, kept with it
+                    text = (f"{s.name(t)}: started your reviewer {row['name']} on commit {head[:7]} ({which}, "
+                            f"not recorded yet). Wait for it with {wait_line(row['name'], ht)}, then run {again} "
+                            "again: Herdr records its own findings.")
+                    out.update(started=row["name"], launch=row["id"], head=head, **({"final": True} if final else {}))
             v = c.view(s, t)
     c.say(args, {**v, **out}, text)
     return True
@@ -887,6 +916,12 @@ def refusal(s, t, wt, base_refusal, carried):
             return None
         if passed_for(s, t, wt, head, carried):
             return None   # the last round (or the final check) passed on this very commit
+    from . import review_slots
+    rnd = review_slots.current(t)
+    if rnd:
+        # #730: a round of several reviewers isn't recorded until every one has its outcome
+        return (f"Review is on and your final commit {(head or '')[:7]} has no round recorded yet. "
+                + review_slots.status_words(s, t, rnd, again, ht))
     row = running(t)
     if row:
         return (f"Review is on and your final commit {(head or '')[:7]} has no round recorded yet. Your reviewer "
@@ -970,6 +1005,8 @@ def show_lines(t):
     if rec:
         out.append(f"reviewer's own record ({(rec.get('head') or '')[:7]}" + (", the final check" if rec.get("final") else "")
                    + f"): verdict {verdict_word(rec)}" + (f"; risky change: {risk_short(rec['risk'])}" if "risk" in rec else ""))
+    from .review_slots import show_lines as slot_lines
+    out += slot_lines(t)   # #730: each reviewer of a round, on its own
     if t.get("risk_held"):
         out.append(f"merge on its own held: {t['risk_held'].get('why')}")
     from . import review_decide
