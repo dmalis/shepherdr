@@ -582,21 +582,31 @@ def assistant_whole(how, folder, rel, text):
     return "\n".join([how, f"This space's project vision ({rel} in {folder}): {DIRECTION}.", fenced(text)])
 
 
-def assistant_gets(folder, rel, text):
-    """How an Assistant on this project gets a used vision: "instructions" (a Claude Code one, at its start:
-    vision_start, dmalis/shepherdr#620), "note" (its text in its session note) or "command" (too long beside
-    Shepherdr's own words there, as Everywhere's settings and Reactions on make them: named, with its read-now
-    command)."""
+def assistant_gets(folder, rel, text, space=None):
+    """How an Assistant on this project (in space, else by the settings every space there starts from) gets a used
+    vision: "instructions" (a Claude Code one, at its start: vision_start, dmalis/shepherdr#620), "note" (its text in its
+    session note) or "command" (too long beside Shepherdr's own words there, as the settings and Reactions on make them:
+    named, with its read-now command)."""
     from .vision_start import in_instructions
-    if in_instructions(folder):
+    if in_instructions(folder, space):
         return "instructions"
     try:
         from .assistant_settings import note_room, rows
-        rs = rows(None, folder=folder)
+        rs = rows(space, folder=folder)
         room = note_room(rs, next((r["value"] for r in rs if r["key"] == "reactions"), "on") == "on")   # as its note
     except Exception:  # noqa: BLE001: unknown is said as the command, never as the whole text
         return "command"
     return "note" if len(assistant_whole(HOW, folder, rel, text)) <= room else "command"
+
+
+def assistant_ways(folder, rel, text):
+    """(how a space on this project gets its vision by the settings they share, the other ways that some spaces there
+    get it by their own Assistant settings): Settings' repo row says both (#620)."""
+    from .settings import read_settings
+    spaces = read_settings().get("spaces")
+    there = [i for i, v in (spaces if isinstance(spaces, dict) else {}).items() if isinstance(v, dict) and v.get("folder") == folder]
+    main = assistant_gets(folder, rel, text)
+    return main, sorted({assistant_gets(folder, rel, text, i) for i in there} - {main})
 
 
 def assistant_part(folder, space=None, room=None, given=None):
@@ -666,7 +676,9 @@ def cmd_vision(args):
         data["questions"] = questions(got["text"])
         # how the space's Assistant gets it: in its instructions from its start (Claude Code, #620), in its session
         # note, or (too long beside Shepherdr's own words there) by the read-now command its note names
-        data["assistant"] = assistant_gets(loc["folder"], rel, got["text"])
+        data["assistant"], others = assistant_ways(loc["folder"], rel, got["text"])
+        if others:
+            data["assistant_also"] = others
     if got.get("state") == "too_big":
         data["cap"] = CAP
     if getattr(args, "json", False):

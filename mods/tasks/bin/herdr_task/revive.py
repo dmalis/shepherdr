@@ -305,7 +305,7 @@ def restart_assistant(k, message):
     conversation isn't known. This machine's terminals only. -> the new address, or None."""
     from .guard import assistant_argv   # dmalis/shepherdr#247: guarded, as a fresh Assistant
     from .launch import clean_env, mcp_wrap
-    from .vision_start import with_vision
+    from .vision_start import stock_start, with_vision
     addr =str((k or {}).get("address") or "")
     if not addr or "/" in addr:
         return None
@@ -337,7 +337,9 @@ def restart_assistant(k, message):
             argv = with_vision(argv, cwd, space_of(k))   # dmalis/shepherdr#620: a fresh copy of its vision, by its flag
             r = run([*base, "--label", f"herdr.agent={rec['kind']}", "--", *clean_env(assistant_argv(argv))])
         elif message:
-            r = run([*base, "assistant", message])
+            one, done = stock_start("assistant", cwd)   # dmalis/shepherdr#620: its vision's flag, as the service's start
+            r = run([*base, one, message])
+            done()
         else:
             return None
         try:

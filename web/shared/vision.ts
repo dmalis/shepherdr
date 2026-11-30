@@ -34,6 +34,8 @@ export interface VisionLook {
   /** how the space's Assistant gets a used one: in its instructions from its start (#620), in its session note, or by
    *  the read-now command its note names */
   assistant?: 'instructions' | 'note' | 'command'
+  /** the other ways some spaces on this project get it, by their own Assistant settings */
+  assistantAlso?: ('instructions' | 'note' | 'command')[]
   /** on Read only */
   text?: string
 }
@@ -71,11 +73,14 @@ export const visionTone = (l: VisionLook): VisionTone =>
  *  (Claude Code, dmalis/shepherdr#620), in its session note, or by command when it is too long for that note (#581) */
 export function visionAssistantLine(l: VisionLook): string | null {
   if (l.state !== 'used') return null
-  if (l.assistant === 'instructions') return 'The Assistant gets it in its instructions each time it starts.'
-  if (l.assistant === 'note') return 'The Assistant gets it in its session note.'
-  return l.assistant === 'command'
-    ? `At ${kb(l.bytes ?? 0)} it’s likely too long for the Assistant’s note, so the Assistant reads it by command before it plans work (an estimate: a space’s own settings can change that).`
-    : null
+  const main = l.assistant === 'instructions' ? 'The Assistant gets it in its instructions each time it starts.'
+    : l.assistant === 'note' ? 'The Assistant gets it in its session note.'
+    : l.assistant === 'command'
+      ? `At ${kb(l.bytes ?? 0)} it’s likely too long for the Assistant’s note, so the Assistant reads it by command before it plans work (an estimate: a space’s own settings can change that).`
+      : null
+  const ways = { instructions: 'in its instructions', note: 'in its session note', command: 'by command' }
+  const also = (l.assistantAlso ?? []).filter((w) => w !== l.assistant).map((w) => ways[w])
+  return main && also.length ? `${main} A space here with its own Assistant settings gets it ${also.join(' or ')}.` : main
 }
 
 export function visionLine(l: VisionLook): string {

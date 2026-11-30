@@ -8,6 +8,8 @@ import type { VisionLook } from "../web/shared/vision.ts";
 const STATES = new Set(["used", "missing", "unreadable", "too_big", "outside", "off"]);
 /** the most text a Read carries (herdr-task never uses more than 16 KB) */
 const TEXT_MAX = 20_000;
+/** how a space's Assistant gets a used vision (dmalis/shepherdr#620) */
+const WAYS = new Set<unknown>(["instructions", "note", "command"]);
 
 /** herdr-task's answer, checked: only the fields the page shows */
 export function lookOf(j: any): VisionLook | null {
@@ -22,7 +24,8 @@ export function lookOf(j: any): VisionLook | null {
     ...(j.here === true ? { here: true } : {}),
     ...(typeof j.why === "string" ? { why: j.why.slice(0, 200) } : {}),
     ...(typeof j.text === "string" && j.state === "used" ? { text: j.text.slice(0, TEXT_MAX) } : {}),
-    ...(j.assistant === "instructions" || j.assistant === "note" || j.assistant === "command" ? { assistant: j.assistant } : {}),
+    ...(WAYS.has(j.assistant) ? { assistant: j.assistant } : {}),
+    ...(Array.isArray(j.assistant_also) && j.assistant_also.some((w: unknown) => WAYS.has(w)) ? { assistantAlso: j.assistant_also.filter((w: unknown) => WAYS.has(w)) } : {}),
     ...(Array.isArray(j.questions) ? { questions: j.questions.filter((q: unknown) => typeof q === "string").slice(0, 20).map((q: string) => q.slice(0, 300)) } : {}),
   };
 }
