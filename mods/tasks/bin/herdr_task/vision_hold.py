@@ -22,6 +22,7 @@ Merge "ask me first" tasks wait for the person anyway; their card stays as it wa
 import json
 import os
 import posixpath
+import re
 
 from .base import git
 
@@ -102,15 +103,31 @@ def _newest_base(folder, refs, head):
     return best
 
 
+def _have(folder, sha):
+    return bool(sha) and git(folder, "cat-file", "-e", f"{sha}^{{commit}}")[0]
+
+
 def changes(s, t, head, rel, base=None):
-    """Whether head's change against its base branch (GitHub's files changed: from their merge base) adds, changes,
-    renames or removes rel. base: its pull request's base on GitHub (a retargeted one's), else the task's. None: it
-    couldn't be read here (the commit, or its base, isn't here)."""
+    """Whether head's change against its base (GitHub's files changed: from their merge base) adds, changes, renames
+    or removes rel. base: its pull request's base on GitHub ({name, oid}: the very commit GitHub diffs against, a
+    retargeted one's too), fetched here when this repo doesn't have it yet; None: the task's base branch here. None:
+    it couldn't be read here (the commit, or its base, isn't here)."""
     folder = (getattr(s, "loc", None) or {}).get("folder")
     if not folder or not os.path.isdir(folder) or not head:
         return None
-    base = base or t.get("base") or "main"
-    mb = _newest_base(folder, (f"origin/{base}", base), head)
+    if base:
+        oid, name = base.get("oid"), base.get("name")
+        if not _have(folder, oid) and name:
+            from .github import remote_of
+            remote = remote_of(folder)
+            git(folder, "fetch", "-q", "--no-tags", remote, f"+refs/heads/{name}:refs/remotes/{remote}/{name}")
+        if not _have(folder, oid):
+            return None
+        ok, mb, _ = git(folder, "merge-base", oid, head)
+        mb = mb.strip() if ok else None
+    else:
+        name = t.get("base") or "main"
+        mb = _newest_base(folder, (f"origin/{name}", name), head)
     if not mb:
         return None
     # a rename is a delete and an add (--no-renames): the file's own path shows either way; a path inside the project,
@@ -123,10 +140,11 @@ def changes(s, t, head, rel, base=None):
 def accepted_heads(t):
     """The commits the person's Accept covers: the one accepted, and Herdr's own restacks of it."""
     a = t.get("vision_accepted")
+    a = {a} if isinstance(a, str) else {x for x in a if isinstance(x, str)} if isinstance(a, list) else set()
     if not a:
         return set()
     from .commands import moved_reviewed
-    return {a} | moved_reviewed(t, {a})
+    return a | moved_reviewed(t, a)
 
 
 def watching(s, t, head):
@@ -139,17 +157,24 @@ def watching(s, t, head):
 
 
 def pr_base(t, call=None):
-    """Its pull request's base branch on GitHub now (a retargeted one's), or None when GitHub couldn't say."""
+    """Its pull request's base on GitHub now, {name, oid} (a retargeted one's: the commit GitHub diffs it against), or
+    None when GitHub couldn't say."""
     from . import github
     pr = t.get("pr") or {}
     if not pr.get("number") or not pr.get("repo"):
         return None
-    ok, out, _ = (call or github.gh)("pr", "view", str(pr["number"]), "--repo", pr["repo"], "--json", "baseRefName")
+    ok, out, _ = (call or github.gh)("pr", "view", str(pr["number"]), "--repo", pr["repo"], "--json",
+                                     "baseRefName,baseRefOid")
     try:
-        b = json.loads(out).get("baseRefName") if ok else None
+        v = json.loads(out) if ok else None
+        name, oid = v.get("baseRefName"), v.get("baseRefOid")
     except (ValueError, TypeError, AttributeError):
         return None
-    return b if isinstance(b, str) and b.strip() else None
+    if not isinstance(oid, str) or not re.fullmatch(r"[0-9a-f]{40}", oid):
+        return None
+    # a branch name only to fetch it by (never one an option could be read from)
+    ok_name = isinstance(name, str) and name and not name.startswith("-") and not re.search(r"[\s:^~?*\[\\]", name)
+    return {"name": name if ok_name else None, "oid": oid}
 
 
 def judge(s, t, head, base=None):
@@ -170,8 +195,12 @@ def policy(s, t, merge):
     the vision file; else Merge's own. A merge the person already asked for (merge_asked, dequeued: an earlier Accept)
     is held too at a head their Accept didn't cover. Keeps t["vision_held"] ({head, why}) while it holds."""
     would = merge in ("auto", "checks") or t.get("merge_asked") or t.get("dequeued")
-    # a pull request's only: a merge here in the folder, with no pull request, follows Merge as before
-    why = judge(s, t, t.get("head")) if would and t.get("pr") else None
+    # a pull request's only: a merge here in the folder, with no pull request, follows Merge as before. Judged against
+    # its base on GitHub; GitHub not saying it, nothing said here: the merge guard judges the merge itself (merge_hold)
+    why = None
+    if would and t.get("pr") and watching(s, t, t.get("head")):
+        base = pr_base(t)
+        why = judge(s, t, t.get("head"), base) if base else None
     if not why:
         t.pop("vision_held", None)
         return merge
@@ -208,11 +237,13 @@ def merge_hold(s, t, head, accept=False, call=None):
 
 def accepted(t, head=None):
     """The person's Accept (commands._merge_now with accept, before anything can wait; and the merge call itself): the
-    commit they accepted merges, checks pending or not, and nothing later on its word."""
-    t.pop("vision_held", None)
-    head = head or t.get("head")
-    if head:
-        t["vision_accepted"] = head
+    commit they accepted merges, checks pending or not, and nothing later on its word. The commit its card showed held
+    is accepted too: one GitHub showed after ready (a push Herdr didn't make) merges once ready pushes it, never asked
+    for again; the push itself stays upstream's to pin (merge_wait.head_waits)."""
+    held = (t.pop("vision_held", None) or {}).get("head")
+    heads = [h for h in dict.fromkeys((head or t.get("head"), held)) if isinstance(h, str) and h]
+    if heads:
+        t["vision_accepted"] = heads
 
 
 def card_words(t):

@@ -27,7 +27,7 @@ export const visionChangesWords = (v: string) => VISION_CHANGES.find(([x]) => x 
 export const visionChangesAbout = (v: VisionChanges) =>
   v === 'merge'
     ? 'A pull request that changes the vision file merges as Merge says, like any other.'
-    : 'A pull request that changes the vision file never merges on its own. It waits for your Accept, whatever Merge says.'
+    : 'A pull request that changes the vision file never merges on its own. It waits for your Accept, whatever Merge says, and so does one whose change Herdr can’t read.'
 
 /** the hold's words, as herdr-task says them on the card (vision_hold.WHY) */
 export const VISION_HOLD_WORDS = 'Waits for your Accept: it changes the project’s vision file'
