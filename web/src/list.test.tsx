@@ -137,7 +137,7 @@ test("the main machine has its own ~ row too, first, with the full menu; Everyth
   expect(html.slice(0, html.indexOf('data-machine='))).toContain('Everything')
 })
 
-test("a machine's plus opens New space with that machine picked", () => {
+test("a machine's plus opens New space with that machine picked", async () => {
   // the heading's plus, found in the drawn tree and pressed
   const find = (n: ReactNode, label: string): ReactElement<{ onClick: () => void }> | undefined => {
     if (!n || typeof n !== 'object') return
@@ -153,6 +153,8 @@ test("a machine's plus opens New space with that machine picked", () => {
     find((List as (p: { snap: Snapshot }) => ReactNode)({ snap }), 'New space on vm')!.props.onClick()
     return null
   }
+  // it opens once its folder field's code is here (a later part)
+  for (let t = Date.now(); !layersNow().length && Date.now() - t < 5000; ) await new Promise((r) => setTimeout(r, 10))
   const [form] = layersNow()
   expect(form?.label).toBe('New space')
   expect(renderToStaticMarkup(<>{form!.render(() => {})}</>)).toContain('data-picked-machine="vm"')
@@ -414,7 +416,7 @@ test('keys: down and up move through the rows and wrap, Enter picks the row move
 
 test('the New space dialog has the folder list on its Folder field; the Name still follows the folder', async () => {
   const { newSpaceDialog } = await import('./list.tsx')
-  newSpaceDialog('vm', { name: '', folder: '~/dev/shop/' })
+  await newSpaceDialog('vm', { name: '', folder: '~/dev/shop/' })
   const [form] = layersNow()
   const html = renderToStaticMarkup(<>{form!.render(() => {})}</>)
   expect(html).toContain('role="combobox"')

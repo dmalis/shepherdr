@@ -5,7 +5,7 @@ import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { compressDir } from './compress.ts'
-import { BUDGET, baseText, explain, firstScreen, grew, readBase, via, type Base } from './first-screen.ts'
+import { BUDGET, NEAR, baseText, explain, firstScreen, grew, headroom, readBase, via, type Base } from './first-screen.ts'
 import { firstScreenMap, MAP, steadyNames, writeMap, type BuildMap } from './first-screen-map.ts'
 import { CHANGELOG_ID } from './shared/changelog.ts'
 
@@ -190,6 +190,68 @@ test('the build writes the map: each module’s chunk, size, static imports, own
   expect(map.modules['web/src/again.ts']).toEqual({ chunk: '', size: 0, imports: ['web/src/shared.ts'] })
   // and the app's build uses it
   expect(readFileSync(at('./vite.config.ts'), 'utf8')).toContain("firstScreenMap(at('../'))")
+})
+
+// dmalis/shepherdr#724: the room left is said on every run, and a pull request that brings it under 3 kB is warned
+test('the headroom is said on every run: over the budget fails, under 3 kB warns, else it is only said', () => {
+  expect(NEAR).toBe(3 * 1024)
+  expect(headroom(BUDGET - 20 * 1024)).toEqual({ level: 'ok', text: "headroom: 20.0 kB left of the first screen's 250.0 kB budget (230.0 kB sent)" })
+  expect(headroom(BUDGET - NEAR).level).toBe('ok')
+  const near = headroom(BUDGET - NEAR + 1)
+  expect(near.level).toBe('near')
+  expect(near.text).toContain('under 3.0 kB')
+  expect(headroom(BUDGET).level).toBe('near')
+  expect(headroom(BUDGET + 1024)).toEqual({ level: 'over', text: "the first screen's script is 251.0 kB sent, 1.0 kB over the 250.0 kB budget" })
+})
+
+test('under 3 kB left the check still passes, and on GitHub warns on the pull request, with what grew', async () => {
+  const d = await dist({ 'index.html': '<script type="module" src="./assets/index-a1b2c3d4.js"></script>', 'assets/index-a1b2c3d4.js': noise(4000, 7) })
+  // the copy sent is what is counted: 1 kB left
+  writeFileSync(join(d, 'assets/index-a1b2c3d4.js.br'), Buffer.alloc(BUDGET - 1024))
+  writeMap(d, { entry: 'web/index.html', modules: { 'web/index.html': { chunk: 'assets/index-a1b2c3d4.js', size: 0, imports: ['web/src/main.tsx'] }, 'web/src/main.tsx': { chunk: 'assets/index-a1b2c3d4.js', size: 4000, imports: [], br: 3000 } } })
+  writeFileSync(join(d, 'base.json'), JSON.stringify({ br: 1000, modules: { 'web/src/main.tsx': 1000 } }))
+  const summary = join(d, 'summary.md')
+  const env = { ...process.env, GITHUB_ACTIONS: 'true', GITHUB_STEP_SUMMARY: summary }
+  const run = Bun.spawnSync(['bun', at('./first-screen.ts'), d, `--base=${join(d, 'base.json')}`], { env })
+  expect(run.exitCode).toBe(0)
+  const out = run.stdout.toString()
+  expect(out).toContain("::warning title=First screen::headroom: 1.0 kB left of the first screen's 250.0 kB budget")
+  expect(out).toContain('+2.0 kB  src/main.tsx  1.0 kB → 2.9 kB')
+  expect(readFileSync(summary, 'utf8')).toContain('1.0 kB left')
+  // off GitHub, the same words with no workflow command; with room, no warning
+  const local = Bun.spawnSync(['bun', at('./first-screen.ts'), d, `--base=${join(d, 'base.json')}`], { env: { ...process.env, GITHUB_ACTIONS: '' } })
+  expect(local.stdout.toString()).toContain('headroom: 1.0 kB left')
+  expect(local.stdout.toString()).not.toContain('::warning')
+  writeFileSync(join(d, 'assets/index-a1b2c3d4.js.br'), Buffer.alloc(BUDGET - 10 * 1024))
+  const roomy = Bun.spawnSync(['bun', at('./first-screen.ts'), d, `--base=${join(d, 'base.json')}`], { env })
+  expect(roomy.exitCode).toBe(0)
+  expect(roomy.stdout.toString()).toContain('headroom: 10.0 kB left')
+  expect(roomy.stdout.toString()).not.toContain('::warning')
+})
+
+test('the first screen is built as one file: every module the page imports statically, in one group', () => {
+  expect(readFileSync(at('./vite.config.ts'), 'utf8')).toContain("codeSplitting: { groups: [{ name: 'first', tags: ['$initial'] }] }")
+})
+
+test('what the first screen does not need comes later: an MCP app’s view, the vision reader, What’s new, New space’s folder field', () => {
+  const src = (p: string) => readFileSync(at(p), 'utf8')
+  expect(src('./plugins/mcp-apps/client.tsx')).toContain("later(() => import('./view.tsx'), 'mcp-apps')")
+  // until it is here, the card's loading shell holds its place at the view's first height
+  expect(src('./plugins/mcp-apps/client.tsx')).toContain('<div className="mcpv-b" style={{ height: 180 }}>')
+  expect(src('./plugins/mcp-apps/view.tsx')).toContain('const [height, setHeight] = useState(180)')
+  expect(src('./plugins/mcp-apps/client.tsx')).not.toMatch(/from '\.\/(view|bridge)\.tsx?'/)
+  expect(src('./plugins/vision/client.tsx')).toContain("later(() => import('@client/vision-row.tsx'), 'vision')")
+  expect(src('./plugins/vision/client.tsx')).not.toMatch(/from '@client\/vision-row\.tsx'/)
+  expect(src('./plugins/whatsnew/client.tsx')).toContain("laterView(() => import('./whats-new.tsx').then((m) => m.WhatsNew)")
+  expect(src('./plugins/whatsnew/client.tsx')).not.toMatch(/from '\.\/whats-new\.tsx'/)
+  expect(src('./src/list.tsx')).toContain("const folderField = later(() => import('./folder-field.tsx'))")
+  // one dialog however often it is asked for while the field comes (later.tsx's openLater)
+  expect(src('./src/list.tsx')).toContain('= openLater(folderField, (_m, machine?: string, pre?: { name: string; folder: string }) => openNewSpace(machine, pre))')
+  expect(src('./plugins/vision/client.tsx')).toContain('const openReader = openLater(reader, ')
+  // an MCP view whose code can't come says so in its card, with Reload (a browser may keep a failed module fetch)
+  expect(src('./plugins/mcp-apps/client.tsx')).toContain('failed={failed} reload={updateNow} />')
+  expect(src('./plugins/mcp-apps/client.tsx')).toContain('}, [!!app, View, failed])')
+  expect(src('./src/list.tsx')).not.toMatch(/from '\.\/folder-field\.tsx'/)
 })
 
 test('the base in the repo is a saved first screen under the budget', () => {

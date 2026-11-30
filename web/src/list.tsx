@@ -18,7 +18,7 @@ import { offersRepo, untilde } from '@core/newspace.js'
 import { attr } from './attr.ts'
 import { copyText } from './copy.ts'
 import { DictateButton } from './dictate.tsx'
-import { FolderField } from './folder-field.tsx'
+import { later, openLater } from './later.tsx'
 import { press, pressing } from './drag.ts'
 import { haptic } from './feel.ts'
 import { calm, IOS } from './motion.ts'
@@ -216,8 +216,19 @@ function useFolderHelp(machine: string | null, path: string) {
   return { info, inRepo }
 }
 
+/** New space's folder field: a later part (later.tsx), fetched while the page is idle after the first screen. The
+ *  dialog opens once it is here, so the field never comes in after the rest, and a second ask while it comes opens
+ *  one dialog */
+const folderField = later(() => import('./folder-field.tsx'))
+function FolderField(p: Parameters<typeof import('./folder-field.tsx').FolderField>[0]) {
+  const F = folderField()!.FolderField
+  return <F {...p} />
+}
+
 /** New space; from a repo's tasks (SHEP-325, "Make it a space") with its name and folder filled in */
-export function newSpaceDialog(machine?: string, pre?: { name: string; folder: string }) {
+export const newSpaceDialog: (machine?: string, pre?: { name: string; folder: string }) => Promise<void> = openLater(folderField, (_m, machine?: string, pre?: { name: string; folder: string }) => openNewSpace(machine, pre))
+
+function openNewSpace(machine?: string, pre?: { name: string; folder: string }) {
   openForm(
     function Form({ close }) {
       const snap = getState().snap!

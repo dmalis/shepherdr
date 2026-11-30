@@ -17,8 +17,9 @@ import { MAP, type BuildMap } from './first-screen-map.ts'
 
 /** docs/design.md's budget, which the check holds every build to */
 export const BUDGET = 250 * 1024
-/** under this much left, a passing check says what grew too */
-const NEAR = 5 * 1024
+/** under this much left, a passing check warns, with what grew: the pull request that eats the room is told, not the
+ *  next one (dmalis/shepherdr#724) */
+export const NEAR = 3 * 1024
 
 export const BASE = fileURLToPath(new URL('./first-screen.base.json', import.meta.url))
 
@@ -142,6 +143,23 @@ export function baseText(r: Report, map: BuildMap): string {
   return `{\n  "br": ${r.br},\n  "modules": {\n${ids.map((id) => `    ${JSON.stringify(id)}: ${s[id]}`).join(',\n')}\n  }\n}\n`
 }
 
+/** the room left, said on every run: over the budget fails, under NEAR warns, else it is only said */
+export function headroom(br: number): { level: 'ok' | 'near' | 'over'; text: string } {
+  const left = BUDGET - br
+  if (left < 0) return { level: 'over', text: `the first screen's script is ${kB(br)} sent, ${kB(-left)} over the ${kB(BUDGET)} budget` }
+  const text = `headroom: ${kB(left)} left of the first screen's ${kB(BUDGET)} budget (${kB(br)} sent)`
+  return left < NEAR ? { level: 'near', text: `${text}, under ${kB(NEAR)}: make room before it runs out (web/src/later.tsx)` } : { level: 'ok', text }
+}
+
+/** on GitHub, a warning or an error also shows on the pull request's checks (a workflow command), and the headroom in
+ *  the run's summary */
+function onGitHub(h: ReturnType<typeof headroom>) {
+  if (process.env.GITHUB_ACTIONS !== 'true') return
+  if (h.level !== 'ok') console.log(`::${h.level === 'over' ? 'error' : 'warning'} title=First screen::${h.text}`)
+  const summary = process.env.GITHUB_STEP_SUMMARY
+  if (summary) try { writeFileSync(summary, `${h.level === 'ok' ? '' : '⚠️ '}${h.text}\n`, { flag: 'a' }) } catch { /* only a summary */ }
+}
+
 if (import.meta.main) {
   const args = process.argv.slice(2)
   const save = args.includes('--save')
@@ -159,11 +177,14 @@ if (import.meta.main) {
     writeFileSync(basePath, baseText(r, map))
     console.log(`saved ${basePath === BASE ? "web/first-screen.base.json" : basePath}`)
   }
-  if (r.br > BUDGET) {
-    console.error(`the first screen's script is ${kB(r.br)} sent, ${kB(r.br - BUDGET)} over the ${kB(BUDGET)} budget: move what it doesn't need into a part that comes later (web/src/later.tsx)`)
+  const h = headroom(r.br)
+  onGitHub(h)
+  if (h.level === 'over') {
+    console.error(`${h.text}: move what it doesn't need into a part that comes later (web/src/later.tsx)`)
     for (const l of explain(r, map, readBase(basePath))) console.error(l)
     process.exit(1)
   }
-  // close to it: said early, with what grew, before it stops someone's change
-  if (BUDGET - r.br < NEAR) for (const l of [`under ${kB(NEAR)} left of the budget`, ...explain(r, map, readBase(basePath), 3)]) console.log(l)
+  console.log(h.text)
+  // close to it: a warning, with what grew, in the pull request that ate the room, before it stops someone's change
+  if (h.level === 'near') for (const l of explain(r, map, readBase(basePath), 3)) console.log(l)
 }

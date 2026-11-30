@@ -223,13 +223,14 @@ const FAILED_SEND = "That agent isn't running."
  *  elsewhere (another device, an agent), and pushes it to them; a reload starts the day over. One of:
  *    { "tasks" | "places" | "artifacts" | "cards" | "needs": "<its id>", "set": { …fields } }   (cards: Triage's yes cards)
  *    { "tasks" | …: "<its id>", "remove": true }
- *    { "say": "<chat key>", "text": "…", "who"?: "agent" | "you" }                   (a message in that chat)
+ *    { "say": "<chat key>", "text": "…", "who"?: "agent" | "you", "app"?: { id, server, tool } }   (a message in that
+ *      chat; with app, an MCP app's card under it)
  *  -> { ok, days } (how many days had it), or the words why not (a 400: nothing by that id, a wrong shape) */
 const ROWS = ['tasks', 'places', 'artifacts', 'cards', 'needs', 'machines'] as const
 function change(b: Record<string, any> | null): { ok: true; days: number } | string {
   if (typeof b?.say === 'string') {
     if (typeof b.text !== 'string' || !b.text) return 'say needs its "text"'
-    say(b.say, { who: b.who === 'you' ? 'you' : 'agent', text: b.text })
+    say(b.say, { who: b.who === 'you' ? 'you' : 'agent', text: b.text, ...(b.app && typeof b.app === 'object' ? { app: b.app } : {}) })
     return { ok: true, days: 1 }
   }
   const row = ROWS.find((k) => typeof b?.[k] === 'string')

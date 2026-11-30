@@ -520,18 +520,23 @@ with a phone profile (4× slower CPU, 1.6 Mbps and 150 ms) unless they say other
   grew, by each one's own code as brotli (so one that got harder to compress counts too), with its chunk and the
   imports that bring it in, against `web/first-screen.base.json` (the check's save option writes it after making
   room, and never over the budget). It says when a part that comes later shares that file: the bundle brings a shared
-  file in whole, so what only the later part says goes in a file of its own. Under 5 kB left, a passing check says
-  the same.
+  file in whole, so what only the later part says goes in a file of its own. Every run says the room left; under
+  3 kB left, a passing check warns with the same (on GitHub, a warning on the pull request's checks), so the change
+  that ate the room is told, not the next one. The first screen's script is built as one file (`web/vite.config.ts`,
+  the `$initial` group): code it shares with a later part isn't cut into small files, each compressed on its own.
 - **Nothing waits in line at the start:** `api/me` and the live link go out at once, and the plugins come in side by
   side (`web/src/boot.ts`).
 - **Features you open** load when opened: the terminal and xterm with its stylesheet, Settings, the agent, machine
-  and space pickers, the Screen view, what a call reads of the page, and the Feedback page. Each plugin still
+  and space pickers, the Screen view, what a call reads of the page, the Feedback page, a task's vision reader, What's
+  new, an MCP app's view in the chat, and New space's folder field. Each plugin still
   registers its buttons, keys, routes and switch at the start; only the code behind them comes later
   (`web/src/later.tsx`: `later()` for a module, `laterView()` for a view, which draws nothing until it is here and
-  closes what it was opened in if it can't come). A second after the first screen is up, the parts of the plugins
+  closes what it was opened in if it can't come, and `openLater()` for an action that opens one, so a second tap while it
+  comes opens no second copy). A second after the first screen is up, the parts of the plugins
   that are on are fetched in turn while the page is idle, so a first open is usually instant; one that can't be
-  fetched says so with Reload beside it, and is tried again on its next use. A new heavy feature does the same, and
-  is not imported where the first screen starts.
+  fetched says so with Reload beside it, and is tried again on its next use (a view already in place, such as an MCP
+  app's card, says so where it stands, with Reload: a browser may keep a failed fetch of the same file). A new
+  heavy feature does the same, and is not imported where the first screen starts.
 - **What a tap must start stays in the first script:** the microphone's and a call's audio are made inside the tap
   (a phone keeps audio made after an await silent), so dictation and the call are never parts that come later.
 - **A long chat opens on its newest messages:** the first paint draws the newest 40, and the older ones come in 50 at
