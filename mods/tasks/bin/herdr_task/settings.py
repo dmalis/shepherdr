@@ -668,6 +668,17 @@ CLI_NAMES = {"claude": "Claude Code", "codex": "Codex"}
 LOGIN = {"claude": "claude auth login", "codex": "codex login"}
 
 
+def not_applied(want, chosen, ran, why):
+    """dmalis/shepherdr#601: a Reviewer switch that didn't take effect, in one line the task page, What applies here and
+    the hand-in show as they are: the switch, what was asked, what runs instead (None: nothing can) and why. Only what
+    the sign-in check and the CLI lookup already said: nothing more is read or run for it."""
+    name = CLI_NAMES.get(want, want)
+    asked = name if chosen else f"the other CLI ({name})"
+    if ran is None:
+        return f"Reviewer: asked for {asked}, but its review can't start, because {why}."
+    return f"Reviewer: asked for {asked}, runs on {CLI_NAMES.get(ran, ran)} instead, because {why}."
+
+
 def check_automatic_agent(argv):
     if agent_key(argv) not in CLI_NAMES:
         raise Fail("Automatic starts are available for Claude Code and Codex. Start other agents in their own terminal.")
@@ -904,7 +915,7 @@ def task_settings(s, t, space=None, argv=None, live=False):
             rv["compact"] = compact_own(t["reviewer_compact"])
         other = {"claude": "codex", "codex": "claude"}.get(agent)
         want = rv.get("agent") or (other if other and shutil.which(other) else agent)
-        who, said = want, ""
+        who, said, chosen = want, "", bool(rv.get("agent"))
         if want == "codex" and want != agent and live:
             # #947: the periodic check can't read every answer (an unreadable auth file says an error, not "Not logged
             # in"), so a brief asks Codex now; anything but signed in would leave the reviewer on its sign-in screen
@@ -917,7 +928,7 @@ def task_settings(s, t, space=None, argv=None, live=False):
         old = codex_too_old() if who == "codex" and agent != "codex" else None
         notice = ""
         if old:
-            notice = f"Review uses {CLI_NAMES.get(agent, agent)} because Codex needs an update."
+            notice = not_applied(want, chosen, agent, "the Codex here is too old for Shepherdr and needs an update")
             who, rv = agent, {}
         speed = next((k for k, v in SPEEDS.items() if v == rv.get("fast")), None)
         text = who + (f", model {rv['model']}" if rv.get("model") else "") + (f", effort {rv['effort']}" if rv.get("effort") else "")
@@ -925,11 +936,17 @@ def task_settings(s, t, space=None, argv=None, live=False):
             text += (f" (your own CLI: Codex here is too old for Shepherdr, {old} has no --no-daemon; the person updates "
                      f"it ({UPDATE_CODEX}), then asks for the review again)")
         elif who != want:
-            notice = (f"Review uses {CLI_NAMES.get(who, who)} because Shepherdr couldn't confirm "
-                      f"{CLI_NAMES.get(want, want)} sign-in.")
             reason = f"{CLI_NAMES.get(want, want)} sign-in could not be confirmed" if said else f"{CLI_NAMES.get(want, want)} isn't signed in here"
+            notice = not_applied(want, chosen, who, f"Shepherdr couldn't confirm {CLI_NAMES.get(want, want)} sign-in here"
+                                 if said else reason)
             text += (f" (your own CLI: {reason}"
                      + f"; the person runs `{LOGIN.get(want, want + ' login')}` on this machine, then asks for the review again)")
+        elif chosen and who != agent and who in CLI_NAMES and not cli_path(who):
+            # dmalis/shepherdr#601: the chosen reviewer CLI isn't installed here (as the sign-in check's "missing", looked
+            # up now): no other CLI takes over, its review can't start, and the task says so before it tries
+            notice = not_applied(want, chosen, None, f"{CLI_NAMES[who]} isn't installed here")
+            text += (f" (not installed here: {CLI_NAMES[who]} can't start until the person installs it on this machine, "
+                     "then asks for the review again)")
         elif not rv.get("agent"):
             text += " (the other CLI)" if who != agent else " (your own CLI: no other is installed)"
         folder = t.get("worktree") or getattr(s, "loc", {}).get("folder")

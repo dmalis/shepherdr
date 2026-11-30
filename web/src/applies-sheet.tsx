@@ -70,6 +70,8 @@ function AppliesItem({ r, task }: { r: AppliesRow; task: boolean }) {
         <span className="ap-from" data-from={r.from}>{FROM_WORDS[r.from]}</span>
         <span className="ap-when">{when}</span>
       </dd>
+      {/* dmalis/shepherdr#601: it didn't take effect, said first, as a warning */}
+      {r.notApplied && <dd className="ap-hold"><I n="warn" />{r.notApplied}</dd>}
       {r.usual && <dd className="ap-x">This project now: {r.usual}</dd>}
       {r.note && <dd className="ap-x">{r.note}</dd>}
       {r.pending && <dd className="ap-x ap-pend">{r.pending}</dd>}

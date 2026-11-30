@@ -188,7 +188,7 @@ const decidesWords = (v: string) => DECIDES.find(([x]) => x === v)?.[1] ?? v
 /** The task page's rows: its project's (its own space's, for an older settings file), with what the task set itself,
  *  what its brief, its launch, its wait or its ready kept (beside what the project gives now), and what holds it. What
  *  its record doesn't say stays not recorded. */
-export function taskApplies(project: AppliesRow[], f: TaskSettingFacts, t: Pick<Task, 'status' | 'checksWait' | 'waitsWhy' | 'mergeFailed' | 'wait'>, owner?: WaitOwner | null, now = Date.now()): AppliesRow[] {
+export function taskApplies(project: AppliesRow[], f: TaskSettingFacts, t: Pick<Task, 'status' | 'checksWait' | 'waitsWhy' | 'mergeFailed' | 'wait' | 'reviewerNotice'>, owner?: WaitOwner | null, now = Date.now()): AppliesRow[] {
   const rows = f.applies ?? project
   const at = (id: AppliesRow['id']) => rows.find((r) => r.id === id)
   const set = f.set ?? {}
@@ -247,9 +247,11 @@ export function taskApplies(project: AppliesRow[], f: TaskSettingFacts, t: Pick<
     const ownPick = resolved ? (resolved.agent ? pickWords(resolved) : `The other CLI · ${pickWords(resolved)}`) : undefined
     const kept = f.reviewerKept ? pickWords(f.reviewerKept) : undefined
     const sameCli = !!kept && (at('reviewer')?.value ?? '').startsWith(kept)
+    // dmalis/shepherdr#601: a Reviewer its brief couldn't apply (signed out, too old, not installed), in its own words
+    const miss = t.reviewerNotice ? { notApplied: t.reviewerNotice } : null
     push('reviewer', kept ? { value: kept, from: 'unknown', kept: true, note: undefined, ...(sameCli ? { usual: undefined } : {}),
-      ...(ownPick && ownPick !== kept ? { pending: `Its own pick, from its next brief: ${ownPick}` } : {}) }
-      : ownPick ? { value: ownPick, from: 'task', note: undefined } : null)
+      ...(ownPick && ownPick !== kept ? { pending: `Its own pick, from its next brief: ${ownPick}` } : {}), ...miss }
+      : ownPick ? { value: ownPick, from: 'task', note: undefined, ...miss } : miss)
   }
   // Merge: set when it said ready (or was accepted) and kept since; before that its own, else the project's. What holds
   // it now beside it.

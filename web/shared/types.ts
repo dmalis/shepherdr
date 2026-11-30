@@ -555,6 +555,8 @@ export interface Task {
   /** its last recorded review round: passed (or the agent's own round on its final commit), or changes asked; none: no
    *  round (Review off) */
   review?: 'passed' | 'changes'
+  /** dmalis/shepherdr#601: its Reviewer switch didn't take effect when its brief was written (signed out, too old, not
+   *  installed): the switch, what was asked, what runs instead and why, in one line (herdr-task's brief_reviewer_fallback) */
   reviewerNotice?: string
   /** its worker's own helper agents (SHEP-54: a reviewer it started), newest last */
   subagents?: { chat: string; title: string; status: 'working' | 'needs' | 'done'; at: number; ended?: number }[]
@@ -2092,6 +2094,8 @@ export interface AppliesRow {
   pending?: string
   /** a task's: what holds it now, beside the chosen value ("Waiting for proof") */
   hold?: string
+  /** dmalis/shepherdr#601, a task's: the switch didn't take effect, in one line: what was asked, what runs instead, why */
+  notApplied?: string
   /** the task agent's pick, for a task's next start: CLI, model, effort and speed only, never a launch command */
   pick?: Partial<AgentPick>
   /** the task agent's: an older setting's start command as its CLI, model and effort, which a task's own model or effort

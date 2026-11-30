@@ -193,7 +193,11 @@ export const tasks: Task[] = [
   task('SHOP-22', 'Share the review checklist', P.shop, 'work', { started: NOW - 3 * min, repo: 'branch', work: work('/Users/sam/dev/team-handbook', 'team-handbook'), taskFolder: '/Users/sam/dev/team-handbook', report: { msg: 'Writing the checklist page', progress: 30 } }),
   // a repo no space works in: its tag still shows its tasks (SHEP-325)
   task('EV-13', 'New level select', EV, 'need', { needsAt: NOW - 20 * min, repo: 'branch', work: work('/Users/sam/dev/tor-gameboy', 'tor-gameboy'), report: { msg: 'Should locked levels show?' } }),
-  task('SHOP-16', 'Dependency check', P.shop, 'work', { started: NOW - 10 * min, schedule: 'Dependency check', report: { msg: 'Updating 3 packages', progress: 85, eta: 2 } }),
+  // dmalis/shepherdr#601: its Reviewer (Codex, from Everywhere) couldn't apply when its brief was written: Codex is
+  // signed out on this machine, so Claude Code reviews, said on its page and in What applies here
+  task('SHOP-16', 'Dependency check', P.shop, 'work', { started: NOW - 10 * min, schedule: 'Dependency check', report: { msg: 'Updating 3 packages', progress: 85, eta: 2 },
+    reviewerNotice: "Reviewer: asked for Codex, runs on Claude Code instead, because Codex isn't signed in here.",
+    settings: { repo: '/Users/sam/dev/shop', mode: 'worktree', base: 'main', brief: { on: true, by: 'repo', rounds: 2, roundsBy: 'repo' }, reviewerKept: { agent: 'claude', model: 'opus', effort: 'high' } } }),
   task('vm:ACME-7', 'Shipping rates by region', P.vmRoot, 'todo', { agent: undefined }),
   // Needs you 1/6 (red counts and taps): docs has one question (a tap on its count opens the card), site has two things
   // (a tap lists them), and / on vm has a task whose checks failed plus a message you haven't read (no red there)

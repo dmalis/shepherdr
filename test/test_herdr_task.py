@@ -4869,10 +4869,10 @@ class ReviewerLine(unittest.TestCase):
             p.start()
             self.addCleanup(p.stop)
 
-    def line(self, codex):
+    def line(self, codex, **own):
         with open(self.checks, "w") as f:
             json.dump({"machines": {"": {"claude": "ready", "codex": codex}}}, f)
-        t = {"id": 1, "title": "x", "mode": "worktree"}
+        t = {"id": 1, "title": "x", "mode": "worktree", **own}
         s = Store([t])
         from herdr_task import task_tmp
         task_tmp.ensure(s, t)  # a start's brief makes its temp folder first (launch.brief(), dmalis/shepherdr#216)
@@ -4886,6 +4886,45 @@ class ReviewerLine(unittest.TestCase):
         self.assertIn("=\"write\"}' -c 'default_permissions=\"shepherdr-reviewer\"' --ask-for-approval never", r["value"]["command"])
         self.assertIn("(the other CLI); start it as `env ${TMPDIR:+", r["text"])
         self.assertIn(" codex --no-daemon -c 'permissions.shepherdr-reviewer.", r["text"])
+
+    def test_a_switch_that_did_not_apply_says_so(self):
+        """dmalis/shepherdr#601: every Reviewer that didn't take effect gives one notice naming the switch, what was
+        asked, what runs instead (or that nothing can) and why; the brief keeps it for the task page and What applies
+        here. Only the sign-in check's word and the CLI lookup are read."""
+        from unittest import mock
+        # signed out: the other CLI by default, or Codex chosen for this task; the task's own CLI reviews
+        self.assertEqual(self.line("signed-out")["notice"], "Reviewer: asked for the other CLI (Codex), runs on Claude Code "
+                         "instead, because Codex isn't signed in here.")
+        self.assertEqual(self.line("signed-out", reviewer="codex")["notice"], "Reviewer: asked for Codex, runs on Claude Code "
+                         "instead, because Codex isn't signed in here.")
+        # too old for Shepherdr
+        with mock.patch.object(self.settings, "codex_too_old", lambda: "codex-cli 0.1 at /usr/bin/codex"):
+            r = self.line("ready", reviewer="codex")
+        self.assertEqual(r["value"]["agent"], "claude")
+        self.assertEqual(r["notice"], "Reviewer: asked for Codex, runs on Claude Code instead, because the Codex here is "
+                         "too old for Shepherdr and needs an update.")
+        # chosen but not installed (the sign-in check's "missing", and not found now): no other CLI takes over, and its
+        # review can't start, said before it tries
+        gone = lambda name: None if name == "codex" else f"/usr/bin/{name}"
+        with mock.patch.object(self.settings.shutil, "which", gone), mock.patch.object(self.settings, "cli_path", gone):
+            r = self.line("missing", reviewer="codex")
+            self.assertEqual(r["value"]["agent"], "codex")
+            self.assertEqual(r["notice"], "Reviewer: asked for Codex, but its review can't start, because Codex isn't "
+                             "installed here.")
+            self.assertIn("(not installed here: Codex can't start until the person installs it", r["text"])
+            # the brief keeps it for the task page (brief_reviewer_fallback, the service's reviewerNotice)
+            t = {"id": 1, "title": "x", "mode": "worktree", "reviewer": "codex"}
+            with mock.patch.object(__import__("herdr_task.sandbox", fromlist=["check"]), "check", return_value=None):
+                self.settings.settings_block(Store([t]), t, argv=["claude"], live=True)
+            self.assertEqual(t["brief_reviewer_fallback"]["notice"], r["notice"])
+            # by default the other CLI, else the task's own: with none other here that is the default as it says, no notice
+            r = self.line("missing")
+            self.assertEqual(r["value"]["agent"], "claude")
+            self.assertNotIn("notice", r)
+            self.assertIn("(your own CLI: no other is installed)", r["text"])
+        # nothing to say when it applies, or the check can't tell
+        self.assertNotIn("notice", self.line("ready"))
+        self.assertNotIn("notice", self.line(None, reviewer="codex"))
 
     def test_signed_out_codex_never_reviews(self):
         r = self.line("signed-out")
@@ -4924,7 +4963,8 @@ class ReviewerLine(unittest.TestCase):
         self.assertIn("Codex sign-in could not be confirmed", block)
         self.assertNotIn(said, block)
         self.assertEqual(shown["value"]["agent"], "claude")
-        self.assertIn("Review uses Claude Code", shown["notice"])
+        self.assertEqual(shown["notice"], "Reviewer: asked for the other CLI (Codex), runs on Claude Code instead, because "
+                         "Shepherdr couldn't confirm Codex sign-in here.")
         self.line("signed-out")
         with mock.patch.object(self.settings, "codex_login_now", lambda: (True, "")):
             r = next(x for x in self.settings.task_settings(Store([t]), t, argv=["claude"], live=True) if x["label"] == "Reviewer")

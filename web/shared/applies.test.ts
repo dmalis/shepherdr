@@ -54,6 +54,19 @@ test('the reviewer its brief kept runs every round; its own later pick waits for
   expect(r.reviewer).toMatchObject({ value: 'Claude Code · opus', from: 'unknown', kept: true, pending: 'Its own pick, from its next brief: Codex' })
 })
 
+test('dmalis/shepherdr#601: a Reviewer its brief couldn’t apply says so in its row, kept, own or the project’s', () => {
+  const project = repoApplies(layers({ tasks: { review_rounds: 1 }, reviewer: { agent: 'codex' } }))
+  const said = 'Reviewer: asked for Codex, runs on Claude Code instead, because Codex isn’t signed in here.'
+  const t = { ...t0, reviewerNotice: said }
+  const kept = byId(taskApplies(project, { repo: '/r', reviewerKept: { agent: 'claude' } }, t))
+  expect(kept.reviewer).toMatchObject({ value: 'Claude Code', kept: true, notApplied: said })
+  expect(byId(taskApplies(project, { repo: '/r', reviewer: { agent: 'codex' } }, t)).reviewer).toMatchObject({ from: 'task', notApplied: said })
+  expect(byId(taskApplies(project, { repo: '/r' }, t)).reviewer).toMatchObject({ value: 'Codex', from: 'project', notApplied: said })
+  // it applied: nothing said; review off: no Reviewer row at all
+  expect(byId(taskApplies(project, { repo: '/r', reviewerKept: { agent: 'codex' } }, t0)).reviewer.notApplied).toBeUndefined()
+  expect(byId(taskApplies(project, { repo: '/r', set: { review: 'off' } }, t)).reviewer).toBeUndefined()
+})
+
 test('Final check: off outside its own worktree or without reviewer records, the choice said beside it; an older stamp', () => {
   const project = repoApplies(layers({ tasks: { review_rounds: 1, final_check: true } }))
   const here = byId(taskApplies(project, { repo: '/r', mode: 'here' }, t0))
