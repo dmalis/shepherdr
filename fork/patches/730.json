@@ -6,6 +6,9 @@
     "mods/tasks/bin/shepherdr_task/review_records.py",
     "mods/tasks/bin/shepherdr_task/review_without.py",
     "mods/tasks/bin/shepherdr_task/reviewers.py",
+    "mods/tasks/bin/shepherdr_task/review_risk.py",
+    "mods/tasks/bin/shepherdr_task/settings.py",
+    "service/model.ts",
     "fork/specs/last-mile.md",
     "test/test_review_records.py",
     "test/test_shepherdr_task.py"
