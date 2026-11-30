@@ -23,7 +23,7 @@ from .agents import (
     status_word, STATUSES, SUMMARY_MAX, summary_length, WORKING_AGAIN,
 )
 from .sessions import refresh_sessions
-from .github import (Unpublished, Unsaid, again_words, unsaid_says, archived as repo_archived, unpublished, unpublished_words, already_merged, checks_missing, collision, collision_reason, collision_words, github_unreachable, pr_for_branch, checks_since, drop_branch, expected_checks, finish, gh, github, landed, merged_here, needs_approval, note_checks, own_work, pr_adopt, pr_open,
+from .github import (Superseded, Unpublished, Unsaid, superseded, again_words, unsaid_says, archived as repo_archived, unpublished, unpublished_words, already_merged, checks_missing, collision, collision_reason, collision_words, github_unreachable, pr_for_branch, checks_since, drop_branch, expected_checks, finish, gh, github, landed, merged_here, needs_approval, note_checks, own_work, pr_adopt, pr_open,
                      merge_checks, merge_method, mid_turn, none_coming_merges, pr_pending, pr_problem, pr_view, queue_refusal, remote_of, update_main, watch_main)
 from .github import CHECKS_RUNNING as PR_CHECKS_RUNNING, PR_TITLE_MAX
 from .launch import (
@@ -977,6 +977,7 @@ def cmd_ready(args):
     handed = vision.handed_in(before, t)   # dmalis/shepherdr#581, #635: as saved before, and what this hand-in wrote
     with open_store(args) as s:
         t = s.find(args.id)
+        superseded(t, handed["wrote"].get("ready_try"))   # dmalis/shepherdr#635: a newer ready saved meanwhile
         # Its review is the agent's own, as its brief's Settings block says (herdr-task starts no
         # reviewers). A worktree branch with nothing beyond its base (none of its own, or only its
         # base caught up with: a research or artifact-only task) still waits in Ready for the
@@ -1689,8 +1690,9 @@ def finalize(s, t):
         # (#1007), and a Ready task without its pull request yet could be accepted (merged here) meanwhile.
         try:
             pr = pr_open(s, t, repo, t.get("summary"))
-        except Unpublished:
-            raise  # dmalis/shepherdr#260: nothing pushed, and never Ready for it (cmd_ready refuses it first, as a rule)
+        except (Unpublished, Superseded):
+            raise  # dmalis/shepherdr#260: nothing pushed, and never Ready for it (cmd_ready refuses it first, as a rule);
+            # dmalis/shepherdr#635: a newer hand-in saved meanwhile: nothing of this one written over it
         except (Unsaid, issue_link.Unlinked) as e:
             if getattr(e, "refused_edit", False):
                 raise  # dmalis/shepherdr#635: an edit GitHub refused: cmd_ready keeps nothing of it, its merge held

@@ -808,10 +808,13 @@ class Ready(Base):
 
     def test_a_refused_edit_takes_the_pull_request_it_was_for_out_of_the_queue(self):
         """#635's review: ready --pr 8 on a task saved with #7, its title edit refused: #7 is the task's again, and #8,
-        the one whose edit was refused, is the one taken out of GitHub's merge queue."""
-        from herdr_task import queue_owed
+        the one whose edit was refused, is the one taken out of GitHub's merge queue. Round 2: its push moved #8's lease,
+        and #7 is still put back."""
+        from herdr_task import github, queue_owed
         saved, first, there = self.second_ready(self.refusing)
         self.patch(self.commands, "take_pr", lambda s, t, n, **k: t.update(pr={"number": int(n), "repo": "o/r"}))
+        self.patch(self.commands, "pr_open", lambda s, t, repo, summary: (   # as pr_push: the lease it pushed over
+            t["pr"].update(lease="b" * 40), github.pr_describe(s, t, summary), t["pr"])[-1])
         asked = []
         self.patch(queue_owed, "out_of_queue", lambda t, n, repo: asked.append((n, repo)) or "")
         with self.assertRaises(vision.Unsaved):
@@ -875,6 +878,87 @@ class Ready(Base):
         with self.assertRaises(issue_link.Unlinked) as e:
             issue_link.ensure(self.task, "o/r", gh)
         self.assertNotIsInstance(e.exception, issue_link.LinkRefused)
+
+    def person_s_pr(self, ok):
+        """A pull request a person wrote, the task naming #581 and #600 (#600 not on it yet), on a fake GitHub that takes
+        (ok) or refuses every edit: (the edits asked, its description)."""
+        from herdr_task import github
+        there, edits = {"body": "Part of #581\n\nTheirs."}, []
+
+        def gh(*a):
+            if a[:2] == ("pr", "view"):
+                return True, json.dumps({"body": there["body"]}), ""
+            if a[:2] != ("pr", "edit"):
+                return True, "", ""
+            edits.append(a)
+            if not ok:
+                return False, "", "HTTP 502"
+            if "--body" in a:
+                there["body"] = a[a.index("--body") + 1]
+            return True, "", ""
+        self.patch(github, "gh", gh)
+        self.task.update(pr={"number": 7, "repo": "o/r"}, issues=[581, 600])
+        return edits, there
+
+    def test_a_new_title_carries_the_issue_lines_in_its_one_edit(self):
+        """#635's review round 2: --pr-title and a new --issue on a person's description: one edit carries the title
+        and the Part of #600 line, so the issue link's own edit never follows a title already taken."""
+        from herdr_task import github, issue_link
+        edits, there = self.person_s_pr(True)
+        self.task.update(pr_title="New title", pr_title_new=True)
+        github.pr_describe(self.store, self.task, "Done")
+        [edit] = edits
+        self.assertIn("--title", edit)
+        self.assertEqual(there["body"], "Part of #600\n\nPart of #581\n\nTheirs.")   # every character of theirs kept
+        self.assertFalse(issue_link.ensure(self.task, "o/r", github.gh))   # read back: nothing more to edit
+        self.assertEqual(len(edits), 1)
+
+    def test_a_refused_title_with_its_issue_lines_is_a_refused_link(self):
+        from herdr_task import github, issue_link
+        edits, there = self.person_s_pr(False)
+        self.task.update(pr_title="New title", pr_title_new=True)
+        with self.assertRaises(issue_link.LinkRefused) as e:
+            github.pr_describe(self.store, self.task, "Done")
+        self.assertIn("Couldn't add Part of #600 to pull request #7", str(e.exception))   # never #581, already there
+        self.assertEqual(there["body"], "Part of #581\n\nTheirs.")
+
+    def test_a_no_review_line_carries_the_issue_lines_in_its_one_edit(self):
+        """#635's review round 2: a person's description gets its no-review line and the Part of #600 line in one edit,
+        never the line published and then the link's edit refused."""
+        from herdr_task import github, review_without
+        self.patch(review_without, "holds", lambda t: True)
+        self.patch(review_without, "note", lambda t: "No review ran on this change.")
+        edits, there = self.person_s_pr(True)
+        github.pr_describe(self.store, self.task, "Done")
+        self.assertEqual(len(edits), 1)
+        self.assertIn("Part of #600", there["body"])
+        self.assertIn("No review ran on this change.", there["body"])
+
+    def test_a_request_limit_on_herdr_s_own_description_is_never_ready(self):
+        """#635's review round 2: Herdr's own description, its edit held for the request limit after it was read: as on
+        main, never a success (VisionUnsaid: nothing of this hand-in kept, its pull request still the earlier one's)."""
+        from herdr_task import ghbudget, github
+        saved, first, there = self.second_ready(None)
+        self.edit_saved(issues=[], pr={"number": 7, "repo": "o/r", "url": "https://github.com/o/r/pull/7"})   # no issue line to read back
+        # its vision part already as this hand-in's (only its summary is new): the description's one edit is the only one
+        plain = vision.with_note
+        self.patch(vision, "with_note", lambda s, t, text, bullet=True: plain(s, t, text, bullet) if bullet else text)
+        there["body"] = github.pr_body(self.store, first, first["summary"], "o/r")
+        before, reads = there["body"], []
+        held = ghbudget.held_err(time.time() * 1000 + 60000)
+
+        def gh(*a):
+            if a[:2] == ("pr", "view") and a[-1] == "body":   # its description: read once, then the limit
+                reads.append(a)
+                return (True, json.dumps({"body": there["body"]}), "") if len(reads) == 1 else (False, "", held)
+            return False, "", held
+        self.patch(github, "gh", gh)
+        with self.assertRaises(vision.Unsaved) as e:   # the same answers, a new summary
+            self.ready_with(vision="Old one.\nOld two.", summary="New summary")
+        self.assertIn("vision answers", str(e.exception))
+        t = saved()
+        self.assertEqual((t["summary"], t["vision_answers"]), (first["summary"], ["Old one.", "Old two."]))
+        self.assertEqual(there["body"], before)
 
     def test_review_off_and_a_changed_file_are_said(self):
         self.put(self.wt, "VISION.md", PLAIN)

@@ -145,7 +145,7 @@ def ensure(task, repo, gh):
         if not ok and not ghbudget.limited(err):
             # dmalis/shepherdr#635: GitHub refused the edit itself (never a request-limit hold, as before): nothing of
             # this hand-in is kept (vision.unsaved)
-            raise unlinked(task, repo, err, LinkRefused)
+            raise unlinked(task, repo, err, LinkRefused, body)
         if ok:
             from .merge_guard import edited  # e84d70ba69: a workflow that runs on `edited` starts again
             edited(task)
@@ -180,12 +180,12 @@ def after_unsaid(task, repo, gh, refused):
     return both, True
 
 
-def unlinked(task, repo, err, kind=None):
+def unlinked(task, repo, err, kind=None, body=""):
     """Ready's failure for a pull request whose lines GitHub doesn't show (or couldn't be asked: a request limit), out of
     GitHub's merge queue first."""
     pr = task.get("pr") or {}
     there = pr.get("repo") or repo
-    missing = lines_for("", issues_of(task, there))
+    missing = lines_for(body, issues_of(task, there)) or lines_for("", issues_of(task, there))   # #635: the ones it lacks
     return (kind or Unlinked)(f"Couldn't add {', '.join(missing)} to pull request #{pr.get('number')}'s description "
                               f"({err or 'gh failed'}), so it isn't Ready: nothing of Herdr's merges or queues it. Run "
                               f"ready again (the same command).{_out_of_queue(task, there)}")

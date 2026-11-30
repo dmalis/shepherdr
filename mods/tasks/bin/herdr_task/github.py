@@ -166,6 +166,18 @@ class VisionRefused(Refused, VisionUnsaid):
     """dmalis/shepherdr#635: the edit that carried this hand-in's vision answers, refused."""
 
 
+class Superseded(Fail):
+    """dmalis/shepherdr#635: another ready saved its own hand-in of this task while this one had the list let go: this
+    one stops, nothing of it saved (no save_store), and the newer one's pin, pull request and state stay its own."""
+
+
+def superseded(task, mine):
+    """Raises Superseded when the task's hand-in mark (cmd_ready's ready_try) is no longer this command's (mine)."""
+    if task.get("ready_try") != mine:
+        raise Superseded("A newer ready of this task was saved while this one pushed: this hand-in wasn't saved, and "
+                         "the newer one stands (its words, its commit and its pull request).")
+
+
 def unsaid_says(task):
     """What its pull request's description must say before it is Ready (dmalis/shepherdr#548: handed in without review;
     #558: a must-fix moved to a follow-up), or None when it needn't say anything of the kind."""
@@ -359,9 +371,11 @@ def pr_push(s, task, repo):
         expected = rebased_push.lease(wt, br, there.split()[0], saved)
     # Older taken PRs may have no saved tip and no tracking ref. Git can still push a fast-forward.
     lease = [f"--force-with-lease={ref}:{expected}"] if to == br or expected else []
+    mine = task.get("ready_try")
     with released(s):
         ok, out, err, again = rebased_push.push(wt, remote, ref, br, tip, [*lease, *(["-u"] if to == br else []), remote,
                                                                        f"refs/heads/{br}:{ref}"])
+    superseded(task, mine)   # dmalis/shepherdr#635: before its pin (pushed) or its pull request is touched
     if not ok:
         raise Fail(f"Couldn't push {br}" + (f" to {to}" if to != br else "") + f": {rebased_push.said(out, err, again, push_error)}")
     task["pushed"] = {"sha": tip, "at": now()}
@@ -530,8 +544,8 @@ def pr_describe(s, task, summary=None):
             title.clear()
             task.pop("pr_title_new", None)
         return ok, out, err
+    from . import vision
     if not _describe(s, task, summary, edit):
-        from . import vision
         err = vision.pr_sync(s, task, body_now, edit)
         if err is not None:
             # dmalis/shepherdr#635: its edit refused, or its description unread (VisionUnsaid alone)
@@ -540,11 +554,18 @@ def pr_describe(s, task, summary=None):
     # else its description read and written in full, vision part and all: read no more (a failed second read would undo
     # a hand-in GitHub already shows)
     if title:
-        ok, _, err = edit("pr", "edit", str(pr["number"]), "--repo", pr["repo"])
+        # its Part of #n lines its description lacks go in this same edit (dmalis/shepherdr#635: never its title taken
+        # and then the edit for its lines refused); unread, its title alone, and issue_link.ensure reads them after
+        read, body, _ = body_now(str(pr["number"]), pr["repo"])
+        linked = vision.linked(task, body) if read else body
+        ok, _, err = edit("pr", "edit", str(pr["number"]), "--repo", pr["repo"],
+                          *(["--body", linked] if read and linked != body else []))
         if ok:
             from .merge_guard import edited  # e84d70ba69: a workflow that runs on `edited` starts again
             edited(task)
         elif not ghbudget.limited(err):   # a request limit: offered again on the next ready, as before
+            if read and linked != body:
+                body_refused(task, pr["repo"], pr["number"], err, body)   # it carried its issue lines: a refused link
             raise Refused(f"GitHub refused this hand-in's title for pull request #{pr['number']} ({err or 'gh failed'}).")
 
 
@@ -610,6 +631,9 @@ def _describe(s, task, summary=None, edit=None):
     if seen != have:
         new = vision.linked(task, seen)   # and its Part of #n lines it lacks, in that one edit (ensure reads them back)
     if new is not None:
+        # dmalis/shepherdr#635: with its Part of #n lines it lacks, in this one edit: never an edit of this hand-in on
+        # GitHub before a second one, for its issue lines, is refused (issue_link.ensure then only reads them back)
+        new = vision.linked(task, new)
         ok, _, err = edit("pr", "edit", n, "--repo", repo, "--body", new)
         refused = not ok and not ghbudget.limited(err)   # a request limit (dmalis/shepherdr#201) keeps its path as before
         if ok:
@@ -625,7 +649,9 @@ def _describe(s, task, summary=None, edit=None):
         elif refused:
             # dmalis/shepherdr#635: Herdr's own description (this hand-in's summary, details, proof, Part of #n lines)
             body_refused(task, repo, n, err, body or "")
-    return True   # dmalis/shepherdr#581: read, and its vision part written in this one edit
+    # dmalis/shepherdr#581: read, and its vision part written in this one edit; a request limit held that edit: on to
+    # pr_sync as before (it reads again, and an unread description is VisionUnsaid)
+    return True if new is None else ok
 
 
 def body_refused(task, repo, n, err, body):
@@ -634,7 +660,7 @@ def body_refused(task, repo, n, err, body):
     (issue_link.LinkRefused: out of GitHub's merge queue first); any other, as Refused."""
     from . import issue_link
     if issue_link.lines_for(body, issue_link.issues_of(task, repo)):
-        raise issue_link.unlinked(task, repo, err, issue_link.LinkRefused)
+        raise issue_link.unlinked(task, repo, err, issue_link.LinkRefused, body)
     raise Refused(f"GitHub refused this hand-in's description for pull request #{n} ({err or 'gh failed'}).")
 
 

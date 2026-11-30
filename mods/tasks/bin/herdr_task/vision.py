@@ -626,8 +626,12 @@ def unsaved(s, t, handed, e):
         # its state, merge and pin its own; nothing of this one is put back over it
         return Unsaved(f"{why} This hand-in wasn't saved: a newer one of {s.name(t)} was saved meanwhile, and stays.")
     pr = dict(t.get("pr") or {})   # the pull request whose edit was refused, before its own pr is put back
+    def same(k, a, b):   # its pull request is the same one by its number and repo, whatever its push's lease says
+        if k == "pr" and isinstance(a, dict) and isinstance(b, dict):
+            return (a.get("number"), a.get("repo")) == (b.get("number"), b.get("repo"))
+        return _plain(a) == b
     for k in set(before) | set(wrote):
-        if _plain(before.get(k)) == wrote.get(k) or _plain(t.get(k)) != wrote.get(k):
+        if _plain(before.get(k)) == wrote.get(k) or not same(k, t.get(k), wrote.get(k)):
             continue   # not this hand-in's change, or saved since by another command
         if k in before:
             t[k] = before[k]

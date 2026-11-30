@@ -12,6 +12,7 @@
   "tests": [
     "test/test_project_vision.py",
     "test/test_issue_link.py",
-    "test/test_queue_owed.py"
+    "test/test_queue_owed.py",
+    "test/test_review_records.py"
   ]
 }
