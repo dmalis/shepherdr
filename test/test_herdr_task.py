@@ -22691,3 +22691,131 @@ class TaskListSaveSeams(unittest.TestCase):
         src = inspect.getsource(store.Store.save) + inspect.getsource(store.Store.commit)
         self.assertIn("durable.replace(self.path", src)
         self.assertNotIn("os.replace", src)
+
+
+class ReviewerPacketCarriesTheProof(unittest.TestCase):
+    """dmalis/shepherdr#678: the reviewer's packet (its prompt, kept as review-<id>.md in the task's temp folder) names
+    every file of the task's proof page by its path on this machine, and its web link when there is one: the reviewer's
+    sandbox reads files, so it can open each picture. On test_review_records' throwaway repo, task and fake hc (its
+    ReviewedStartsAndRecords setUp, reused), with a proof page in a throwaway artifacts store."""
+
+    def setUp(self):
+        from unittest import mock
+        sys.path.insert(0, BIN)
+        import test_review_records as records
+        from herdr_task import base, proof
+        from herdr_task.store import folder_store_path
+        rr = records.ReviewedStartsAndRecords
+        for name in ("git", "commit", "reviewed"):
+            setattr(self, name, types.MethodType(getattr(rr, name), self))
+        rr.setUp(self)
+        self.arts, service = os.path.join(self.root, "artifacts"), os.path.join(self.root, "service")
+        os.makedirs(service)
+        where = base.WHERE.path
+        for obj, name, value in ((proof, "ARTIFACTS", self.arts),
+                                 (base.WHERE, "path", lambda kind: service if kind == "service" else where(kind))):
+            p = mock.patch.object(obj, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+        self.main = self.store.loc["folder"]
+        self.list = folder_store_path(self.main, self.arts)[1]
+        os.makedirs(os.path.dirname(self.list), exist_ok=True)
+        self.page = self.made("fix-the-login-ab12", "Fix the login · Proof", 2,
+                              ["index.html", "before.png", "shots/after-390-dark.png"])
+
+    def made(self, aid, title, version, files, proof=True):
+        """A page as herdr-artifact publish keeps it: its record, and its newest version's files on disk."""
+        for f in files:
+            path = os.path.join(self.arts, "files", aid, f"v{version}", f)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w") as fh:
+                fh.write("x")
+        return {"id": aid, "title": title, "version": version, "folder": self.main, "task": "SHEP-1",
+                "at": int(time.time() * 1000), "proof": proof, "files": files,
+                "versions": [{"v": v} for v in range(1, version + 1)]}
+
+    def publish(self, *pages):
+        with open(self.list, "w") as f:
+            json.dump({"folder": self.main, "artifacts": list(pages)}, f)
+
+    def packet(self):
+        if self.task.get("head") != self.git(self.wt, "rev-parse", "HEAD"):
+            self.commit("fixed")
+        self.reviewed()
+        row = self.task["review_launches"][-1]
+        self.assertEqual(os.path.basename(row["prompt"]), f"review-{row['id']}.md")
+        with open(row["prompt"]) as f:
+            return f.read()
+
+    def named(self, page, packet):
+        """Each of the page's files, by its path on this machine, one line each."""
+        for f in page["files"]:
+            path = os.path.join(self.arts, "files", page["id"], f"v{page['version']}", f)
+            self.assertTrue(os.path.isfile(path))
+            self.assertIn(f"\n- {path}\n", packet + "\n", f"the packet names {f} where its reviewer can read it")
+
+    def test_the_packet_names_every_proof_file_by_its_path(self):
+        self.publish(self.page)
+        with open(os.path.join(self.root, "service", "web.json"), "w") as f:
+            json.dump({"link": "https://box.example.ts.net/shepherdr/"}, f)
+        packet = self.packet()
+        self.named(self.page, packet)
+        self.assertIn("Fix the login · Proof", packet)
+        self.assertIn("https://box.example.ts.net/shepherdr/?artifact=fix-the-login-ab12", packet)
+
+    def test_a_big_proof_page_names_every_file_too(self):
+        page = self.made("big-proof-ef56", "Fix the login · Proof", 1,
+                         ["index.html"] + [f"shots/step-{n:03}.png" for n in range(120)])
+        self.publish(page)
+        self.named(page, self.packet())
+
+    def test_a_linked_machine_gives_its_hosts_link(self):
+        from unittest import mock
+        from herdr_task import review_proof
+        self.publish(self.page)
+        with mock.patch.object(review_proof, "core_link", lambda: "https://host.example.ts.net/shepherdr"):
+            packet = self.packet()
+        self.assertIn("https://host.example.ts.net/shepherdr/?artifact=fix-the-login-ab12", packet)
+
+    def test_the_proof_a_refused_ready_named_is_the_one_reviewed(self):
+        """ready --proof before its round: refused (a round is owed), and its proof is still the one the packet names,
+        not the newest page it published as a proof."""
+        import argparse
+        from unittest import mock
+        import herdr_task.commands as commands
+        older = self.made("older-proof-cd34", "An older page", 1, ["index.html", "older.png"], proof=False)
+        self.publish(self.page, older)
+        self.commit("fixed")
+        args = argparse.Namespace(id="SHEP-1", json=True, folder=None, summary="Done.", details=None,
+                                  proof="older-proof-cd34", agents_md=None, pr=None, nothing=False, told=None)
+        with mock.patch.object(commands, "own_core_check", lambda: None), \
+                mock.patch.object(commands, "collision", lambda *a, **k: None), \
+                mock.patch.object(commands, "github", lambda s: None), \
+                mock.patch.object(commands, "live_agents", lambda *a: []):
+            with self.assertRaises(commands.Fail) as refused:
+                commands.cmd_ready(args)
+        self.assertIn("review", str(refused.exception).lower())
+        self.assertNotIn("proof", self.task, "a refused ready keeps no proof for its card")
+        packet = self.packet()
+        self.named(older, packet)
+        self.assertNotIn("fix-the-login-ab12", packet)
+        self.assertNotIn("?artifact=", packet, "no web link known on this machine: only the files")
+
+    def test_no_proof_yet_says_so_in_one_line_while_proof_is_on(self):
+        from unittest import mock
+        from herdr_task import review_proof
+        self.publish()
+        with mock.patch.object(review_proof, "asked", lambda s, t: True):
+            packet = self.packet()
+        [line] = [x for x in packet.split("\n") if "proof" in x.lower() and "No proof yet" in x]
+        self.assertTrue(line.startswith("No proof yet: "), line)
+        self.assertNotIn("The task's proof", packet)
+
+    def test_with_proof_off_no_proof_adds_nothing(self):
+        from unittest import mock
+        from herdr_task import review_proof
+        self.publish()
+        with mock.patch.object(review_proof, "asked", lambda s, t: False):
+            packet = self.packet()
+        self.assertNotIn("No proof yet", packet)
+        self.assertNotIn("The task's proof", packet)

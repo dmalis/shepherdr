@@ -1,0 +1,15 @@
+{
+  "issue": 678,
+  "name": "A reviewer's packet carries the task's proof",
+  "files": [
+    "mods/tasks/bin/herdr_task/review_proof.py",
+    "mods/tasks/bin/herdr_task/review_records.py",
+    "mods/tasks/bin/herdr_task/commands.py",
+    "test/test_herdr_task.py",
+    "test/test_review_records.py"
+  ],
+  "tests": [
+    "test/test_herdr_task.py::ReviewerPacketCarriesTheProof",
+    "test/test_review_records.py"
+  ]
+}

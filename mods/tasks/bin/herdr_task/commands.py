@@ -922,6 +922,8 @@ def cmd_ready(args):
         # dmalis/shepherdr#388: its worktree gone with work of its own: kept as it is, as when refused (below: merged
         # already, else said that the worktree is gone), never its attention, fix asked for and progress cleared
         gone_tree = bool(wt) and not os.path.isdir(wt) and not (t.get("start") and in_base(s, t))
+        from .review_proof import remember   # dmalis/shepherdr#678: its --proof, for its reviewer's packet, refused too
+        remember(s, t, getattr(args, "proof", None))
         if refused or gone_tree:
             # Kept (the task's line says why it waits); refused after the store is saved.
             if undo_issues:

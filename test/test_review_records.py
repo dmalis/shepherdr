@@ -382,6 +382,22 @@ class ReviewedStartsAndRecords(unittest.TestCase):
         self.assertIn("`ht show SHEP-1 --folder /f` prints it exactly, on its Settings line Reviewer",
                       review_records.lost_words(self.store, self.task, "ht", "/f"))
 
+    def test_the_brief_asks_for_the_proof_before_the_round_while_proof_is_on(self):
+        """dmalis/shepherdr#678: the proof is published before `reviewed`, so the reviewer's packet lists it; with Proof
+        off the step is as before."""
+        from herdr_task import review_proof
+        with mock.patch.object(review_records, "setting_on", lambda s, t: True), \
+                mock.patch.object(review_proof, "asked", lambda s, t: True):
+            words = review_records.brief_words(self.store, self.task, "ht", "/f")
+        proof = words.index("publish your proof page (Proof is on: `herdr-artifact publish")
+        self.assertLess(words.index("Commit, run your checks that need a unix socket"), proof)
+        self.assertLess(proof, words.index("then run `ht reviewed SHEP-1 --folder /f`"), "the proof first, then the round")
+        with mock.patch.object(review_records, "setting_on", lambda s, t: True), \
+                mock.patch.object(review_proof, "asked", lambda s, t: False):
+            words = review_records.brief_words(self.store, self.task, "ht", "/f")
+        self.assertIn("Commit, run your checks that need a unix socket, then run `ht reviewed SHEP-1 --folder /f`", words)
+        self.assertNotIn("proof page", words)
+
     # ---- review round 1's findings (each failed before its fix) ----------------------------------------------------
 
     def refused(self):
