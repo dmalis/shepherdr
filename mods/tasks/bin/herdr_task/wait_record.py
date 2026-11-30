@@ -34,6 +34,7 @@ task (`task["wait"]`), written by news_pass inside the tick lock and the task li
 import re
 import secrets
 
+from . import ask_closed
 from .base import now
 
 ASK_AFTER_MIN = 5          # "Ask me after"'s default (its row: Settings › Notifications, and a repo's Tasks page)
@@ -323,7 +324,7 @@ def _track(t, v, live, settings, began, wrote, asked):
                 # wrote since the ask ended it; else the ask's wait is back under its id, first and deadline. Words
                 # written while another wait hid it were about that wait (feedback 5e26511521): it comes back.
                 if not a.get("hidden") and wrote(shown_since(a)):
-                    a["outcome"] = {"how": "moved-on", "at": at}
+                    ask_closed.moved_on(a, at)  # dmalis/shepherdr#639: told, never silent
                 elif w and w.get("id") == a["id"]:
                     w.pop("outcome", None)
                     unhide(a, at)
@@ -344,7 +345,10 @@ def _track(t, v, live, settings, began, wrote, asked):
         if a and a["id"] == w["id"] and how in ("gone", "moved-on"):
             # Stalls 2d: its wait is over (ready, a message to its agent, the task ended): its ask too. A prompt of the
             # agent's own or the person's Stop only pauses it: the same wait comes back under its id.
-            a["outcome"] = {"how": how, "at": at}
+            if how == "moved-on" and t.get("state") == "running":
+                ask_closed.moved_on(a, at)  # dmalis/shepherdr#639: a message closed it (holds_typed): told, never silent
+            else:
+                a["outcome"] = {"how": how, "at": at}
         elif a and (gone or t.get("state") != "running"):
             # Stalls 2d: paused under another wait (failing checks) when the task left Working: it never comes back
             a["outcome"] = {"how": "gone", "at": at}
@@ -356,7 +360,7 @@ def _track(t, v, live, settings, began, wrote, asked):
         # Stalls 2d: someone wrote to its agent after it asked (a plain answer, the person), and it rests again before
         # this pass: its ask is over as a message closes any wait; what it waits on now is a new wait, inferred. Not
         # while another wait hides it: what was written then was about that wait (feedback 5e26511521)
-        a["outcome"] = {"how": "moved-on", "at": at}
+        ask_closed.moved_on(a, at)  # dmalis/shepherdr#639: told, never silent
         if open_wait(t) and w["id"] == a["id"]:
             w["outcome"] = {"how": "moved-on", "at": at}
             closed = True

@@ -169,7 +169,7 @@ def untold(t):
 
 
 # Lines that stand apart: neither replaced by a newer word on the same task nor dropped when it moved on.
-APART = {"accept-failed", "told", "queue-entry"}
+APART = {"accept-failed", "told", "queue-entry", "ask-closed"}  # ask-closed: dmalis/shepherdr#639
 
 
 def accept_failed(t):
@@ -417,6 +417,12 @@ def news_pass(report, folder=None):
                     typed = True
                 if ask and typed:
                     mine[str(t["id"])]["ask"] = ask["id"]
+                # dmalis/shepherdr#639: an ask a message closed unanswered is never silent: its worker hears why, its
+                # Assistant gets the question (ask_closed.py)
+                from . import ask_closed
+                closed = ask_closed.tell(s, t, live) if s.write else None
+                if closed:
+                    lines.append((ask_closed.EVENT, closed))
                 for ev, text in lines:
                     # A newer word on the same task replaces one not sent yet.
                     # A failed command's line stands apart: it neither replaces nor is replaced.

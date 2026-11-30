@@ -1,0 +1,15 @@
+{
+  "issue": 639,
+  "name": "A worker's question stays open until it's answered",
+  "files": [
+    "mods/tasks/bin/herdr_task/ask_closed.py",
+    "mods/tasks/bin/herdr_task/agents.py",
+    "mods/tasks/bin/herdr_task/wait_record.py",
+    "mods/tasks/bin/herdr_task/news.py"
+  ],
+  "tests": [
+    "test/test_herdr_task.py::AskStaysOpenUntilAnswered",
+    "test/test_herdr_task.py::TypedAsks",
+    "test/test_herdr_task.py::TypedAskOutlivesOtherWaits"
+  ]
+}
