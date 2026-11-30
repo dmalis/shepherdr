@@ -1,0 +1,11 @@
+{
+  "issue": 734,
+  "name": "The rename update keeps a task save made while it runs",
+  "files": [
+    "mods/tasks/bin/shepherdr_task/rename.py",
+    "test/test_rename.py"
+  ],
+  "tests": [
+    "test/test_rename.py"
+  ]
+}

@@ -64,7 +64,9 @@ From `tried` on, the state already holds the selection: run `select` only where 
 
 1. `fork/bin/sync baseline`. The first run of all is refused with "no baseline is recorded yet": run `baseline
    --capture` once. A `held` here means the install folder moved since the last install (someone installed by hand):
-   [Before a release is selected](#before-a-release-is-selected).
+   [Before a release is selected](#before-a-release-is-selected). When the person installed it themselves (ask the
+   Assistant), `baseline --adopt <the SHA the held line names>` takes their install as the baseline: it must be on
+   origin/main, whole and clean, and its shepherdr-task must answer.
 2. `fork/bin/sync select`. It reads upstream's newest stable release from the `upstream` remote, pinned by SHA, and
    picks the `path`:
 
@@ -267,8 +269,7 @@ your own.
    - `trial`, `gate` and the rest, once a sync PR is open: turn it to a draft and add the same three.
    - `hooks`: the line says the update would change an agent's hook file, so the person reads what the new hook
      does and runs `shepherdr update` once themselves. A yes in the chat isn't enough: the run never writes an
-     agent's config. Gate `rename` is the same for the one update that crosses upstream's 3.2.27 rename: it rewrites
-     the task lists and registers the agents' MCP servers again, so the person runs it.
+     agent's config.
 2. Open or update the `sync-blocked` issue in plain words: which patch or gate, what broke, what you tried. Add
    `--issue <n>` to the hold the first time.
 3. `git reset --hard <start>`, then step 7.

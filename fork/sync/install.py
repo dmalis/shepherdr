@@ -24,7 +24,7 @@ import sys
 import tempfile
 import time
 
-from . import gate, names, patches, state
+from . import gate, names, patches, release, state
 from .release import git, is_ancestor, rev, tree
 from .state import Refused
 
@@ -402,18 +402,6 @@ def hook_shas(s):
     return out
 
 
-def crosses_rename(repo, base, sha):
-    """Whether installing sha over base moves the machine across upstream's 3.2.27 rename (base's task CLI package is
-    the older one, sha's the new): the update's move (shepherdr_task/rename.py) rewrites the task lists and registers
-    the agents' MCP servers again through their own CLIs, so the person runs it, as a hook change. Unknown: True."""
-    pkg = "mods/tasks/bin/"
-    if not base:
-        return True
-    old = git(repo, "cat-file", "-e", f"{base}:{pkg}{names.OLD}_task")[0]
-    new = git(repo, "cat-file", "-e", f"{sha}:{pkg}{names.NEW}_task")[0]
-    return old and new
-
-
 def hooks_would_change(s, repo, sha):
     """The candidate's own rule, run on copies: [the files its update would write]. Raises Refused when it can't
     be told (the safe side)."""
@@ -781,7 +769,11 @@ def read_baseline(s):
     return seen
 
 
-def baseline(p, run_key, folder, capture=False, live=True, hostname=None):
+def baseline(p, run_key, folder, capture=False, live=True, hostname=None, adopt=None):
+    """What is installed, proven to be the recorded baseline (the first run captures it). `adopt`: the person
+    installed by hand and said so; the SHA they installed (as the held line showed it) becomes the baseline when it is
+    what the install folder has, whole and clean, on origin/main (something this fork built), and the installed
+    shepherdr-task answers."""
     s = site(p, live, hostname)
     with state.locked(p) as st:
         state.owns_lease(st, run_key, folder)
@@ -799,11 +791,36 @@ def baseline(p, run_key, folder, capture=False, live=True, hostname=None):
                 raise Refused("a baseline was recorded meanwhile", outcome="stop")
             st["baseline"] = dict(seen, captured=state.stamp())
         return {"baseline": seen, "captured": True}
+    if adopt:
+        return adopt_baseline(p, s, run_key, folder, have, seen, adopt)
     if have.get("sha") != seen["sha"] or have.get("version") != seen["version"]:
         raise Refused(f"the install folder is at {seen['sha'][:12]} ({seen['version']}), not the baseline "
                       f"{str(have.get('sha'))[:12]} ({have.get('version')}): someone installed by hand",
                       outcome="held", kind="pipeline", gate="baseline", seen=seen)
     return {"baseline": seen, "captured": False}
+
+
+def adopt_baseline(p, s, run_key, folder, have, seen, sha):
+    if not have:
+        raise Refused("no baseline is recorded yet: the first run captures it (baseline --capture)", outcome="stop")
+    if seen["sha"] != sha:
+        raise Refused(f"the install folder is at {seen['sha']}, not {sha}: nothing adopted", outcome="stop")
+    if have.get("sha") == sha:
+        return {"baseline": seen, "captured": False}
+    main = release.fetch_main(s.folder)   # the install folder: a fetch moves no checkout
+    if not (main and is_ancestor(s.folder, sha, main)):
+        raise Refused(f"{sha[:12]} isn't on origin/main: only something this fork built becomes the baseline",
+                      outcome="held", kind="pipeline", gate="baseline", seen=seen)
+    why = tasks_answer(s)
+    if why:
+        raise Refused(f"the hand install's shepherdr-task doesn't answer: {why}", outcome="held", kind="pipeline",
+                      gate="baseline", seen=seen)
+    with state.locked(p) as st:
+        state.owns_lease(st, run_key, folder)
+        if (st.get("baseline") or {}).get("sha") != have.get("sha"):
+            raise Refused("the baseline changed meanwhile", outcome="stop")
+        st["baseline"] = dict(seen, adopted=state.stamp(), replaced=have.get("sha"))
+    return {"baseline": seen, "captured": False, "adopted": True}
 
 
 # --- install ---
@@ -867,10 +884,6 @@ def before_checks(s, st, repo, sha, run_key, folder, env=None, ours=False):
         raise Refused("the update would write " + " and ".join(HOOK_NAMES[f] for f in changed) +
                       ": the person runs that update themselves", outcome="held", kind="hooks", gate="hooks",
                       files=changed)
-    if s.live and crosses_rename(repo, base, sha):                          # 6b: upstream's 3.2.27 rename, once
-        raise Refused("the update moves Shepherdr to its new names (upstream's rename): it rewrites the task lists and "
-                      "registers agents' MCP servers again: the person runs that update themselves", outcome="held",
-                      kind="hooks", gate="rename")
     _, why = patch_list_at(repo, sha)                                                                   # 7
     if why:
         raise Refused(f"{sha[:12]} doesn't carry the hold patch: {why}", outcome="held", kind="install",

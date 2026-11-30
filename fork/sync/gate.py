@@ -18,6 +18,7 @@ import os
 import re
 import shlex
 import subprocess
+import sys
 import time
 
 from . import names, public, release, state
@@ -455,11 +456,26 @@ def review_round(run, folder):
     return (v.get("review_rounds") or {}).get("last") or {}
 
 
-def must_fix(text):
-    """Whether a recorded round ends in must fix: its last Verdict line (the reviewer's own, which Herdr records word
-    for word). A round with none (recorded with --report) says nothing here."""
-    said = re.findall(r"^\W*Verdict\W*:\s*(.+?)\s*$", str(text or ""), re.M | re.I)
-    return bool(said) and said[-1].lower().startswith("must fix")
+TASKS_BIN = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "mods", "tasks",
+                         "bin")
+
+
+def review_log():
+    """Herdr's own reader of a reviewer's answer (shepherdr_task/review_log.py), from this checkout's task CLI."""
+    import importlib
+    if TASKS_BIN not in sys.path:
+        sys.path.insert(0, TASKS_BIN)
+    return importlib.import_module(names.package(TASKS_BIN) + ".review_log")
+
+
+def review_words(text):
+    """(verdict, risk) of a recorded round by Herdr's rules: verdict "must_fix", "clear" or None (no verdict line last:
+    a round recorded with --report); risk "yes[: why]", "no", or "no risk line" (none just above the verdict)."""
+    rl = review_log()
+    verdict, r = rl.verdict(text), rl.risk(text)
+    if r is None:
+        return verdict, "no risk line"
+    return verdict, ("yes" + (f": {r['why']}" if r.get("why") else "")) if r.get("risky") else "no"
 
 
 def held(why, gate):
@@ -527,7 +543,9 @@ def merge(p, run, folder, repo, pr, now=time.time, sleep=time.sleep):
         if not mc:
             raise Refused("the phase is merged but no merge commit is recorded", outcome="stop")
     result, got = main_checks(p, repo, mc, sync.get("main_before"), known_passed=(head,), now=now, sleep=sleep)
-    out = {"merged": True, "candidate": mc, "checks": got}
+    with state.locked(p) as st:
+        risk = (st.get("sync") or {}).get("risk")
+    out = {"merged": True, "candidate": mc, "checks": got, **({"risk": risk} if risk else {})}
     if result == "wait":
         out["wait"] = f"main's checks on {mc[:12]} are still running ({checks_words(got)}): call merge again"
     return out
@@ -542,7 +560,8 @@ def gates(p, reviewer, repo, pr, v, branch, head, rel, now=time.time, sleep=time
     if last != head:
         raise held(f"the last review round is on {str(last)[:12] if last else 'no commit'}, not the head {head[:12]}",
                    "review")
-    if must_fix(round_.get("text")):
+    verdict, risk = review_words(round_.get("text"))
+    if verdict == "must_fix":
         raise held(f"the last review round on {head[:12]} ends in must fix", "review")
     main = release.fetch_main(repo)                                             # 3
     if not is_ancestor(repo, main, head):
@@ -561,6 +580,8 @@ def gates(p, reviewer, repo, pr, v, branch, head, rel, now=time.time, sleep=time
     with state.locked(p) as st:                                                 # 6
         if not state.trial_passed(st, head):
             raise held(f"no trial pass is recorded for {head[:12]}", "trial")
+        # the reviewer's risk line, for the run's summary: FORK.md merges a sync once its checks pass, risky or not
+        st["sync"] = dict(st.get("sync") or {}, risk=risk)
     return None
 
 

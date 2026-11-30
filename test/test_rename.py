@@ -8,7 +8,9 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "mods", "tasks", "bin"))
@@ -256,6 +258,82 @@ class Move(unittest.TestCase):
         self.terminals = [k for k in self.terminals if k["address"] != "t1"]
         self.run_it()
         self.assertFalse(rename.pending(home=self.home, state=self.state))
+
+
+class SaveMeanwhile(unittest.TestCase):
+    """dmalis/shepherdr#734: a task saved while the store step runs stays in its list. The save is made the store's
+    way (its lock, read, change, write) at the step's first or second read of the list: the first lands before the
+    step takes the lock and is read again under it; the second waits for the lock and adds to the renamed list."""
+    setUp, cli, run_it = Move.setUp, Move.cli, Move.run_it
+
+    def test_the_lock_is_the_stores(self):
+        from shepherdr_task import store
+        path = os.path.join(self.store, "dev-x.json")
+        self.assertEqual(rename._list_lock(path), store.lock_path(path))
+
+    def save_meanwhile(self, at):
+        from shepherdr_task import store
+        path = os.path.join(self.store, "dev-x.json")
+        real, reads, savers = rename._read, [], []
+
+        def save():
+            with open(store.lock_path(path), "a") as lock:
+                import fcntl
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                with open(path) as f:
+                    d = json.load(f)
+                d["tasks"].append({"id": 2, "title": "saved meanwhile"})
+                store.write_list(path, d)
+
+        def read(x):
+            text = real(x)
+            if x == path:
+                reads.append(x)
+                if len(reads) == at:
+                    t = threading.Thread(target=save)
+                    t.start()
+                    t.join(0.5)      # it lands now, or waits for the step's lock
+                    savers.append(t)
+            return text
+
+        with mock.patch.object(rename, "_read", read):
+            self.run_it()
+        for t in savers:
+            t.join(5)
+        self.assertTrue(savers, "the save ran")
+        with open(path) as f:
+            tasks = json.load(f)["tasks"]
+        self.assertEqual([t["id"] for t in tasks], [1, 2], "the save made meanwhile is kept")
+        self.assertEqual(tasks[0]["progress"]["by"], "shepherdr", "and the step's own change too")
+
+    def test_a_save_before_the_lock_is_read_again(self):
+        self.save_meanwhile(1)
+
+    def test_a_save_under_the_lock_waits(self):
+        self.save_meanwhile(2)
+
+
+class RegistrationsKept(unittest.TestCase):
+    """dmalis/shepherdr#734: the MCP registrations the move changes are kept aside first, each with the agent CLI's
+    own command that puts it back; the ones it leaves alone aren't listed."""
+    setUp, cli, run_it = Move.setUp, Move.cli, Move.run_it
+
+    def test_each_changed_registration_is_kept_with_its_way_back(self):
+        self.run_it()
+        backups = os.path.join(self.state, "rename-backup")
+        (stamp,) = os.listdir(backups)
+        with open(os.path.join(backups, stamp, "mcp-registrations.json")) as f:
+            rows = json.load(f)
+        got = {(r["agent"], r.get("scope"), r["name"]): r["put_back"] for r in rows}
+        self.assertEqual(set(got), {("claude", "user", "fb"), ("claude", "local", "loc"), ("codex", None, "fb")})
+        self.assertEqual(got[("claude", "user", "fb")][:4], ["claude", "mcp", "add-json", "fb"])
+        self.assertEqual(json.loads(got[("claude", "user", "fb")][4])["command"], "herdr-mcp")
+        self.assertEqual(got[("codex", None, "fb")], ["codex", "mcp", "add", "fb", "--env", "PATH=/bin", "--", "herdr-mcp",
+                                                      "fb", "--", "npx", "fb"])
+
+    def test_a_dry_run_keeps_nothing(self):
+        self.run_it(dry=True)
+        self.assertFalse(os.path.exists(os.path.join(self.state, "rename-backup")))
 
 
 class NeverTheLiveCore(unittest.TestCase):

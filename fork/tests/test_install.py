@@ -87,6 +87,39 @@ class Baseline(World):
         self.assertIn("by hand", e.exception.why)
         self.assertEqual(self.st()["baseline"]["sha"], self.B)
 
+    def test_the_persons_own_install_is_adopted_on_their_yes(self):
+        """After a hold the person ran the update themselves: `baseline --adopt <sha>` takes their install as the
+        baseline, when it is the SHA named, on origin/main, whole and clean, and its shepherdr-task answers."""
+        self.baseline(capture=True)
+        git(self.folder, "checkout", "-q", "--detach", self.C)
+        __import__("installworld").fake_update(self.load_cfg())
+        adopt = lambda sha: install.baseline(self.p, self.RUN, self.space, live=True, adopt=sha)
+        with self.assertRaises(Refused) as e:
+            adopt(self.B)
+        self.assertEqual(e.exception.fields["outcome"], "stop", "not the SHA it has: nothing adopted")
+        with mock.patch.object(install, "tasks_answer", return_value="it exited 1"):
+            with self.assertRaises(Refused) as e:
+                adopt(self.C)
+        self.assertEqual((e.exception.fields["outcome"], e.exception.fields["gate"]), ("held", "baseline"))
+        self.assertEqual(self.st()["baseline"]["sha"], self.B)
+        out = adopt(self.C)
+        self.assertTrue(out["adopted"])
+        st = self.st()["baseline"]
+        self.assertEqual((st["sha"], st["replaced"]), (self.C, self.B))
+        self.assertEqual(self.baseline()["baseline"]["sha"], self.C, "the next run reads it as the baseline")
+
+    def test_only_what_this_fork_built_is_adopted(self):
+        self.baseline(capture=True)
+        git(self.folder, "checkout", "-q", "--detach", self.C)
+        git(self.folder, "-c", "user.email=t@example.invalid", "-c", "user.name=t", "commit", "-q", "--allow-empty",
+            "-m", "local")
+        off = git(self.folder, "rev-parse", "HEAD")
+        __import__("installworld").fake_update(self.load_cfg())
+        with self.assertRaises(Refused) as e:
+            install.baseline(self.p, self.RUN, self.space, live=True, adopt=off)
+        self.assertIn("isn't on origin/main", e.exception.why)
+        self.assertEqual(self.st()["baseline"]["sha"], self.B)
+
     def test_not_while_the_folder_may_have_moved(self):
         self.edit_phase("installing")
         with self.assertRaises(Refused) as e:
@@ -247,45 +280,6 @@ class BeforeAnythingMoves(World):
         self.assertEqual((e.fields["outcome"], e.fields["kind"]), ("held", "hooks"))
         self.assertEqual(sorted(e.fields["files"]), sorted(install.HOOK_FILES))
         self.assertNotIn("~/", e.why)
-
-    def test_crossing_the_rename_is_the_persons(self):
-        """Upstream's 3.2.27 rename rewrites the task lists and registers agents' MCP servers again: the person runs
-        that one update, held like a hook change."""
-        with mock.patch.object(install, "crosses_rename", return_value=True) as cr:
-            e = self.refused()
-        self.assertEqual((e.fields["outcome"], e.fields["kind"], e.fields["gate"]), ("held", "hooks", "rename"))
-        self.assertEqual(cr.call_args[0][1:], (self.B, self.C))
-        self.assertEqual(self.asks(), [], "nothing asked of the update")
-
-    def test_a_scratch_root_installs_across_the_rename(self):
-        """The rehearsal's scratch root: no person's agents there, so the move is rehearsed like any update."""
-        self.set(plan=["ok"])
-        with mock.patch.object(install, "crosses_rename", return_value=True):
-            self.assertEqual(self.install(live=False)["update"], "ok")
-
-    def test_which_installs_cross_the_rename(self):
-        repo = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, repo, ignore_errors=True)
-        git(repo, "init", "-q")
-        git(repo, "config", "user.email", "t@example.invalid")
-        git(repo, "config", "user.name", "t")
-
-        def commit(pkg):
-            for old in ("shepherdr_task", install.names.OLD + "_task"):
-                shutil.rmtree(os.path.join(repo, "mods", "tasks", "bin", old), ignore_errors=True)
-            d = os.path.join(repo, "mods", "tasks", "bin", pkg)
-            os.makedirs(d)
-            with open(os.path.join(d, "__init__.py"), "w") as f:
-                f.write(pkg + "\n")
-            git(repo, "add", "-A")
-            git(repo, "commit", "-q", "-m", pkg)
-            return git(repo, "rev-parse", "HEAD")
-        before = commit(install.names.OLD + "_task")
-        after = commit("shepherdr_task")
-        self.assertTrue(install.crosses_rename(repo, before, after))
-        self.assertFalse(install.crosses_rename(repo, after, after), "both new: as any install")
-        self.assertFalse(install.crosses_rename(repo, before, before), "both old: as any install")
-        self.assertTrue(install.crosses_rename(repo, None, after), "no baseline: the safe side")
 
     def test_the_installed_task_cli_is_its_builds(self):
         """A rollback across the rename leaves the newer name's files beside the older ones in use: the installed

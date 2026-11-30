@@ -32,6 +32,7 @@ Standalone on purpose (like layout.py): the installer imports it from the source
 in core/legacy-names.js (reading old session logs) and in the changelog only: test/test_repo.py checks that."""
 
 import datetime
+import fcntl
 import glob
 import json
 import os
@@ -40,6 +41,7 @@ import shutil
 import subprocess
 import sys
 import time
+from contextlib import contextmanager
 
 TOOLS = ("task", "artifact", "secret", "browser", "desktop", "mcp")
 OLD = "herdr"                 # the old prefix: herdr-<tool>, herdr.<label>, <herdr-<tag>>, HERDR_<VAR>
@@ -204,16 +206,43 @@ def _write(path, text):
     os.replace(tmp, path)
 
 
-def _rewrite(c, path, what):
-    """The old names in one text file in today's words (backed up first). -> whether it changed."""
+@contextmanager
+def _held(path, lock):
+    """dmalis/shepherdr#734: `path` under the lock its writers take (`lock`), so a save confirmed meanwhile is read
+    again here, never written over: they wait while this reads, changes and writes it."""
+    with open(lock, "a") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(f, fcntl.LOCK_UN)
+
+
+def _list_lock(path):
+    """The task store's own lock for one of its lists (store.lock_path)."""
+    return os.path.join(os.path.dirname(path), "." + os.path.basename(path) + ".lock")
+
+
+def _rewrite(c, path, what, lock=None):
+    """The old names in one text file in today's words (backed up first). -> whether it changed. `lock`: the lock
+    its writers take, held from the read to the write (#734)."""
     text = _read(path)
     if text is None or not old_in(text):
         return False
     if not c.dry:
-        c.backup(path)
-        _write(path, modern(text))
+        with _held(path, lock) if lock else _nothing():
+            text = _read(path)   # again, under the lock
+            if text is None or not old_in(text):
+                return False
+            c.backup(path)
+            _write(path, modern(text))
     c.did(f"{what}: old names rewritten in {_short(c, path)}")
     return True
+
+
+@contextmanager
+def _nothing():
+    yield
 
 
 def _short(c, path):
@@ -373,7 +402,7 @@ def step_store(c):
     outbox = os.path.join(c.store, "outbox")
     for path in [os.path.join(c.store, n) for n in STORE_MESSAGES] + sorted(glob.glob(os.path.join(outbox, "*.json"))):
         if os.path.isfile(path):
-            _rewrite(c, path, "task store")
+            _rewrite(c, path, "task store", lock=path + ".lock" if path.endswith(".held.json") else None)
     for name in sorted(os.listdir(c.store)):
         path = os.path.join(c.store, name)
         if not os.path.isfile(path) or not name.endswith(".json") or name.startswith("."):
@@ -381,24 +410,35 @@ def step_store(c):
         text = _read(path)
         if text is None or OLD not in text:
             continue
-        try:
-            d = json.loads(text)
-        except ValueError:
+        if c.dry:
+            _store_marks(c, name, text)
             continue
-        changed = False
-        for t in (d.get("tasks") or []) if isinstance(d, dict) else []:
-            if not isinstance(t, dict):
-                continue
-            if isinstance(t.get("progress"), dict) and t["progress"].get("by") == OLD:
-                t["progress"]["by"], changed = NEW, True
-            for a in t.get("agents") or []:
-                if isinstance(a, dict) and isinstance(a.get("argv"), list) and any(old_in(str(x)) for x in a["argv"]):
-                    a["argv"], changed = [modern(x) if isinstance(x, str) else x for x in a["argv"]], True
-        if changed:
-            if not c.dry:
-                c.backup(path)
-                _write(path, json.dumps(d, indent=2, ensure_ascii=False) + "\n")
-            c.did(f"task store: Shepherdr's own marks in {name} renamed")
+        with _held(path, _list_lock(path)):   # #734: read again and written under the list's own lock
+            _store_marks(c, name, _read(path), path)
+
+
+def _store_marks(c, name, text, path=None):
+    """One task list's own marks (a progress line's "by", an agent record's argv) renamed; written when `path`."""
+    if text is None or OLD not in text:
+        return
+    try:
+        d = json.loads(text)
+    except ValueError:
+        return
+    changed = False
+    for t in (d.get("tasks") or []) if isinstance(d, dict) else []:
+        if not isinstance(t, dict):
+            continue
+        if isinstance(t.get("progress"), dict) and t["progress"].get("by") == OLD:
+            t["progress"]["by"], changed = NEW, True
+        for a in t.get("agents") or []:
+            if isinstance(a, dict) and isinstance(a.get("argv"), list) and any(old_in(str(x)) for x in a["argv"]):
+                a["argv"], changed = [modern(x) if isinstance(x, str) else x for x in a["argv"]], True
+    if changed:
+        if path and not c.dry:
+            c.backup(path)
+            _write(path, json.dumps(d, indent=2, ensure_ascii=False) + "\n")
+        c.did(f"task store: Shepherdr's own marks in {name} renamed")
 
 
 def step_labels(c, terminals):
@@ -466,6 +506,9 @@ def step_mcp(c, folders=()):
     for proj, pd in (claude.get("projects") or {}).items():
         if isinstance(pd, dict):
             found += [("local", proj, n, s) for n, s in (pd.get("mcpServers") or {}).items()]
+    _keep_registrations(c, [{"agent": "claude", "scope": scope, "project": proj, "name": name, "server": s,
+                             "put_back": ["claude", "mcp", "add-json", name, json.dumps(s), "-s", scope]}
+                            for scope, proj, name, s in found if isinstance(s, dict) and _mcp_old(s.get("command"))])
     for scope, proj, name, s in found:
         if not isinstance(s, dict) or not _mcp_old(s.get("command")):
             continue
@@ -489,6 +532,12 @@ def step_mcp(c, folders=()):
         servers = json.loads(out) if code == 0 and out.strip() else []
     except ValueError:
         servers = []
+    _keep_registrations(c, [{"agent": "codex", "name": s.get("name"), "server": s,
+                             "put_back": ["codex", "mcp", "add", str(s.get("name")),
+                                          *[x for k, v in (s["transport"].get("env") or {}).items() for x in ("--env", f"{k}={v}")],
+                                          "--", s["transport"]["command"], *(s["transport"].get("args") or [])]}
+                            for s in (servers if isinstance(servers, list) else [])
+                            if isinstance(s, dict) and isinstance(s.get("transport"), dict) and _mcp_old(s["transport"].get("command"))])
     for s in servers if isinstance(servers, list) else []:
         tr = (s or {}).get("transport") or {}
         if not _mcp_old(tr.get("command")):
@@ -521,6 +570,22 @@ def step_mcp(c, folders=()):
                     c.backup(path)
                     _write(path, re.sub(r"([\"'/])" + OLD + r"-mcp([\"'])", r"\1" + NEW + r"-mcp\2", text))
                 c.did(f"{_short(c, path)}: its MCP servers now go behind {NEW}-mcp (commit that change in that repo)")
+
+
+def _keep_registrations(c, rows):
+    """dmalis/shepherdr#734: the MCP registrations about to change, each with the agent CLI's own command that puts
+    it back, in this run's backup folder (mcp-registrations.json, added to), before its CLI changes any of them. A
+    project's .mcp.json and .codex/config.toml are backed up as files (c.backup)."""
+    if c.dry or not rows:
+        return
+    path = os.path.join(c.state, "rename-backup", c.stamp, "mcp-registrations.json")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    try:
+        with open(path, encoding="utf-8") as f:
+            had = json.load(f)
+    except (OSError, ValueError):
+        had = []
+    _write(path, json.dumps((had if isinstance(had, list) else []) + rows, indent=2) + "\n")
 
 
 def space_folders(c):

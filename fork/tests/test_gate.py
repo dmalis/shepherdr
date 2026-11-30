@@ -88,16 +88,28 @@ class Merge(World):
         self.held_at("review")
 
     def test_a_round_that_ends_in_must_fix_holds(self):
-        """The round on the head is the reviewer's own words, its Verdict line last: must fix there holds the merge;
-        nothing to fix, or a round recorded without a verdict (--report), merges as before."""
+        """The round on the head is the reviewer's own words, read by Herdr's rules (review_log): must fix on its last
+        line holds the merge, bold or not; nothing to fix, or a round recorded without a verdict (--report), merges."""
+        for line in ("Verdict: must fix", "Verdict: **must fix**", "**Verdict:** Must-fix"):
+            with self.subTest(line):
+                self.set_ht({self.RUN: {"state": "running", "review_rounds": {"used": 1, "of": 2, "last": {
+                    "head": self.head, "text": "## Must fix\n\n- **Major**: x\n\nRisky change: no\n" + line}}}})
+                out = self.held_at("review")
+                self.assertIn("must fix", out["why"])
+        self.assertEqual(gate.review_words("Verdict: must fix\n\nVerdict: nothing to fix")[0], "clear",
+                         "its last line counts")
+        self.assertEqual(gate.review_words("No findings."), (None, "no risk line"))
+        self.assertEqual(gate.review_words(None), (None, "no risk line"))
+
+    def test_the_risk_line_is_read_and_doesnt_hold(self):
+        """FORK.md: a sync merges once its checks pass. The reviewer's risk line, by Herdr's rule, goes into merge's
+        output for the run's summary."""
         self.set_ht({self.RUN: {"state": "running", "review_rounds": {"used": 1, "of": 2, "last": {
-            "head": self.head, "text": "## Must fix\n\n- **Major**: x\n\nRisky change: no\nVerdict: must fix"}}}})
-        out = self.held_at("review")
-        self.assertIn("must fix", out["why"])
-        self.assertTrue(gate.must_fix("Verdict: Must fix"))
-        self.assertFalse(gate.must_fix("Verdict: must fix\n\nVerdict: nothing to fix"), "its last verdict counts")
-        self.assertFalse(gate.must_fix("No findings."))
-        self.assertFalse(gate.must_fix(None))
+            "head": self.head, "text": "Nothing.\n\nRisky change: yes, migrates saved task data\nVerdict: nothing to fix"}}}})
+        code, out = self.sync("merge", "7")
+        self.assertEqual((code, out["risk"]), (0, "yes: migrates saved task data"), out)
+        self.assertEqual(gate.review_words("x\nRisky change: no\nVerdict: nothing to fix"), ("clear", "no"))
+        self.assertEqual(gate.review_words("x\nVerdict: nothing to fix"), ("clear", "no risk line"))
 
     def test_main_moved_on_is_not_up_to_date(self):
         moved = self.our_merge()
