@@ -1,0 +1,13 @@
+{
+  "issue": 676,
+  "name": "Installer tests pass whatever the folder is called",
+  "files": [
+    "test/test_install.py"
+  ],
+  "tests": [
+    "test/test_install.py::Install",
+    "test/test_install.py::SwitchFromTheWindow",
+    "test/test_install.py::WindowNotices",
+    "test/test_install.py::AgentBrowser"
+  ]
+}

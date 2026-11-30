@@ -42,6 +42,15 @@ def run(*args, ok=True, build=False):
     return p
 
 
+def own_words(out, *roots):
+    """#676: `out` with the paths it prints (this checkout, the scratch roots) taken out, so a word a test looks for
+    matches only Shepherdr's own words, never a folder's name (a task's worktree is named after its title)."""
+    paths = {q for p in (ROOT, *roots) for q in (p, os.path.realpath(p))}
+    for p in sorted(paths, key=len, reverse=True):
+        out = out.replace(p, "<path>")
+    return out
+
+
 def tree(top):
     out = {}
     for d, dirs, files in os.walk(top):
@@ -169,7 +178,7 @@ class Install(unittest.TestCase):
         self.assertFalse(os.path.exists(self.p(".herdr/sync-hold")))
         self.assertIs(rec["whole"], True)
         d = run("doctor", "--root", self.root)
-        self.assertIn("whole", d.stdout)
+        self.assertIn("whole", own_words(d.stdout, self.root))
 
         # Again: nothing changes, no hold, no second hook.
         again = run("install", "--root", self.root, "--yes").stdout
@@ -228,13 +237,13 @@ class Install(unittest.TestCase):
             os.makedirs(os.path.join(root, APP, "data", "chat-asks"))
             out = run("install", "--root", root, "--yes").stdout
             self.assertEqual(os.listdir(os.path.join(root, APP)), ["data"])
-            self.assertNotIn("Ctrl+Shift+O", out)
+            self.assertNotIn("Ctrl+Shift+O", own_words(out, root))
             rec = json.load(open(os.path.join(root, RECORD)))
             self.assertFalse(rec["button"])
             self.assertFalse(rec.get("keys"))
             self.assertTrue(os.path.isfile(os.path.join(root, SHARE, "herdr/open-shepherdr/main.js")), "kept in the source for a machine that has Herdr")
             self.assertTrue(os.path.islink(os.path.join(root, ".local/bin/shepherdr")))
-            self.assertIn("whole", run("doctor", "--root", root).stdout)
+            self.assertIn("whole", own_words(run("doctor", "--root", root).stdout, root))
             run("uninstall", "--root", root)
             self.assertFalse(os.path.exists(os.path.join(root, SHARE, "service")))
             self.assertFalse(os.path.lexists(os.path.join(root, ".local/bin/herdr-task")))
@@ -263,7 +272,7 @@ class Install(unittest.TestCase):
         self.assertIn("mods/open-shepherdr isn't Shepherdr's: left alone", out)
         self.assertEqual(open(self.p(APP, "mods/open-shepherdr/main.js")).read(), "// someone's own\n")
         self.assertEqual(json.load(open(self.p(APP, "keys.json"))), {})
-        self.assertIn("whole", run("doctor", "--root", self.root).stdout)
+        self.assertIn("whole", own_words(run("doctor", "--root", self.root).stdout, self.root))
         run("install", "--root", self.root, "--yes", "--adopt")
         self.assertIn("Open Shepherdr", open(self.p(APP, "mods/open-shepherdr/main.js")).read())
         self.assertEqual(json.load(open(self.p(APP, "keys.json")))["global"]["ctrl-shift-o"], "mod.open:open-shepherdr")
@@ -275,15 +284,26 @@ class Install(unittest.TestCase):
         out = run("install", "--root", self.root, "--yes", "--no-hooks").stdout
         self.assertEqual(json.load(open(self.p(".claude/settings.json"))), {"model": "x"})
         self.assertEqual(json.load(open(self.p(RECORD)))["hooks"], [])
-        self.assertNotIn("hook", run("doctor", "--root", self.root).stdout)
-        self.assertIn("done.", out)
+        self.assertNotIn("hook", own_words(run("doctor", "--root", self.root).stdout, self.root), "doctor says nothing about hooks")
+        self.assertIn("done.", own_words(out, self.root))
+
+    def test_a_missing_hook_still_shows_through_own_words(self):
+        """#676: own_words takes out only the paths, so test_no_hooks still sees a hook line doctor prints."""
+        run("install", "--root", self.root, "--yes")
+        with open(self.p(".claude/settings.json"), "w") as f:
+            json.dump({"model": "x"}, f)
+        words = own_words(run("doctor", "--root", self.root).stdout, self.root)
+        self.assertIn("hook missing in .claude/settings.json (SessionStart)", words)
+        self.assertIn(" under <path> (from <path>, ", words)
+        self.assertNotIn(self.root, words)
+        self.assertNotIn(ROOT, words)
 
     def test_web_flag_is_the_same_install(self):
         """`--web` (3.1's web-only install) is still accepted: every install is that one now."""
         out = run("install", "--web", "--root", self.root, "--yes").stdout
-        self.assertNotIn("web-only", out)
+        self.assertNotIn("web-only", own_words(out, self.root))
         self.assertTrue(os.path.isfile(self.p(APP, "mods/open-shepherdr/mod.json")))
-        self.assertIn("whole", run("doctor", "--root", self.root).stdout)
+        self.assertIn("whole", own_words(run("doctor", "--root", self.root).stdout, self.root))
         self.assertRegex(run("update", "--web", "--root", self.root, "--yes", "--source", ROOT).stdout, r"files: \d+ same\n")
 
     def test_install_moves_the_data_into_shepherdrs_own_folders(self):
@@ -347,7 +367,7 @@ class Install(unittest.TestCase):
                     self.assertTrue(os.path.isfile(os.path.normpath(os.path.join(d, m.group(1)))), f"{os.path.relpath(os.path.join(d, f), share)} imports {m.group(1)}, not installed")
         text = open(self.p(UNIT)).read()
         self.assertIn(self.p(".local/share/shepherdr/service/main.ts"), text)
-        self.assertNotIn("funnel", text)
+        self.assertNotIn("funnel", own_words(text, self.root))
         run("uninstall", "--root", self.root)
         self.assertFalse(os.path.exists(self.p(UNIT)))
         self.assertFalse(os.path.exists(self.p(".local/share/shepherdr/service/main.ts")))
@@ -378,7 +398,7 @@ class Install(unittest.TestCase):
         run("update", "--root", self.root, "--yes", "--source", ROOT)
         self.assertIn("7795", open(unit).read(), "an update keeps the port")
         run("install", "--root", self.root, "--yes", "--port", "7788")
-        self.assertNotIn("SHEPHERDR_PORT", open(unit).read())
+        self.assertNotIn("SHEPHERDR_PORT", own_words(open(unit).read(), self.root))
         p = run("install", "--root", self.root, "--yes", "--port", "80", ok=False)
         self.assertNotEqual(p.returncode, 0)
         self.assertIn("1024", p.stdout + p.stderr)
@@ -438,7 +458,7 @@ class Install(unittest.TestCase):
             rec = json.load(open(self.p(RECORD)))
             self.assertFalse([k for k in rec["files"] if "retired" in k or k.endswith(("old-tool", "gone.sh"))], "the record forgets them")
             d = run("doctor", "--root", self.root).stdout
-            self.assertNotIn("✗", d)
+            self.assertNotIn("✗", own_words(d, self.root))
             self.assertNotIn("changed since install", d)
         finally:
             shutil.rmtree(src, ignore_errors=True)
@@ -481,7 +501,7 @@ class Install(unittest.TestCase):
             # the fixed release goes in over it, and doctor passes
             up = run("update", "--root", self.root, "--yes", "--source", ROOT).stdout
             self.assertIn("  done. Next:", up)
-            self.assertNotIn("✗", run("doctor", "--root", self.root).stdout)
+            self.assertNotIn("✗", own_words(run("doctor", "--root", self.root).stdout, self.root))
         finally:
             shutil.rmtree(src, ignore_errors=True)
 
@@ -813,7 +833,7 @@ class Install(unittest.TestCase):
                             with contextlib.redirect_stdout(output):
                                 result = sh.cmd_doctor(types.SimpleNamespace(root=self.root))
                             self.assertEqual(result, 0, output.getvalue())
-                            self.assertNotIn("✗", output.getvalue())
+                            self.assertNotIn("✗", own_words(output.getvalue(), self.root))
                             sign_in_note = "the service is up, but Doctor couldn't sign in"
                             if token == "test-token":
                                 self.assertNotIn(sign_in_note, output.getvalue())
@@ -935,14 +955,14 @@ class Install(unittest.TestCase):
             with mock.patch.object(sh.sys, "platform", platform):
                 rel, text = sh.unit_text(self.root, "/usr/bin/bun")
                 self.assertIn(want, text, platform)
-                self.assertNotIn("SHEPHERDR_SESSION", text, "Shepherdr's own session needs no name of its own")
+                self.assertNotIn("SHEPHERDR_SESSION", own_words(text, self.root), "Shepherdr's own session needs no name of its own")
         # the real home with another session named (a throwaway core): that one, both ways
         with mock.patch.object(sh, "real_home", lambda: self.root), mock.patch.dict(os.environ, {"SHEPHERDR_SESSION": "try"}):
             self.assertEqual(sh.session_env(self.root), {"HC_SESSION": "try", "SHEPHERDR_SESSION": "try"})
         run("install", "--root", self.root, "--yes")
         unit = self.p(UNIT)
         self.assertIn("HC_SESSION", open(unit).read())
-        self.assertNotIn("HC_SESSION=shepherdr", run("doctor", "--root", self.root, ok=False).stdout)
+        self.assertNotIn("HC_SESSION=shepherdr", own_words(run("doctor", "--root", self.root, ok=False).stdout, self.root))
         # a unit an older install wrote: doctor says it, and the update writes it again
         with open(unit) as f:
             old = "".join(line for line in f if "HC_SESSION" not in line).replace("<key>HC_SESSION</key><string>shepherdr</string>", "")
@@ -953,7 +973,7 @@ class Install(unittest.TestCase):
         self.assertIn("✗ the Shepherdr service's unit doesn't set HC_SESSION=shepherdr", d.stdout)
         run("update", "--root", self.root)
         self.assertIn("HC_SESSION", open(unit).read())
-        self.assertNotIn("HC_SESSION=shepherdr", run("doctor", "--root", self.root, ok=False).stdout)
+        self.assertNotIn("HC_SESSION=shepherdr", own_words(run("doctor", "--root", self.root, ok=False).stdout, self.root))
 
     def install_in_place(self, platform="linux", fail_at=None, no_bun=False):
         """cmd_install as on the real home (this scratch root stands in for it), with fake systemctl/launchctl and
@@ -1077,7 +1097,9 @@ class Install(unittest.TestCase):
             self.assertTrue(os.path.isfile(self.p(SHARE, "service/main.ts")))
             doc = run("doctor", "--root", self.root).stdout
             self.assertIn("to update:", doc)
-            self.assertIn("shepherdr update", doc)
+            # #676: to doctor, a checkout named shepherdr-src is a copy another machine sent (update_hint)
+            sent = os.path.basename(os.path.realpath(ROOT)) == "shepherdr-src"
+            self.assertIn("shepherdr web install-on" if sent else "shepherdr update", own_words(doc, self.root))
             # installed from a copy that's gone since: no update from the installed folder itself
             tarfile.open(fileobj=io.BytesIO(sh.pack(ROOT))).extractall(src)
             run("install", "--root", self.root, "--source", src, "--yes")
@@ -1393,8 +1415,8 @@ class SwitchFromTheWindow(unittest.TestCase):
         self.assertEqual(p.returncode, 1)
         self.assertIn("1 task is still working on the old version", p.stderr)
         self.assertIn("SHOP-3 Fix the cart", p.stderr)
-        self.assertNotIn("SHOP-4", p.stderr, "an archived task isn't working")
-        self.assertNotIn("SHOP-5", p.stderr, "nor one that waits for the person")
+        self.assertNotIn("SHOP-4", own_words(p.stderr, self.root), "an archived task isn't working")
+        self.assertNotIn("SHOP-5", own_words(p.stderr, self.root), "nor one that waits for the person")
         self.assertIn("--force", p.stderr)
         self.assertEqual(tree(self.root), before, "nothing was changed")
         dry = run("update", "--root", self.root, "--yes", "--source", ROOT, "--dry-run").stdout
@@ -1467,11 +1489,11 @@ class SwitchFromTheWindow(unittest.TestCase):
         # (d) old artifacts are converted once, by the new herdr-artifact's own command when it has one
         if b'"convert"' in open(self.p(SHARE, "mods/artifacts/bin/herdr-artifact"), "rb").read():
             self.assertRegex(out, r"  artifacts: |the old artifacts weren't turned into pages")
-        self.assertIn("whole", run("doctor", "--root", self.root).stdout)
+        self.assertIn("whole", own_words(run("doctor", "--root", self.root).stdout, self.root))
         # again: a plain update, no second switch
         again = run("update", "--root", self.root, "--yes", "--source", ROOT).stdout
         self.assertNotIn("switching from", again)
-        self.assertNotIn("artifacts:", again)
+        self.assertNotIn("artifacts:", own_words(again, self.root))
         self.assertRegex(again, r"files: \d+ same\n")
 
         # uninstall: the helper 3.1 had set aside is back, the Herdr app as before Shepherdr
@@ -1635,7 +1657,7 @@ class WindowNotices(unittest.TestCase):
         self.assertEqual(open(self.p(APP, "shared.json")).read(), '{"layout": "shepherdr"}')
         doctor = run("doctor", "--root", self.root).stdout
         self.assertIn("30 of Shepherdr 3.1's old views show a notice that Shepherdr lives in the web app", doctor)
-        self.assertIn("whole", doctor)
+        self.assertIn("whole", own_words(doctor, self.root))
         # again: said once, nothing rewritten
         before = tree(self.p(APP))
         again = run("update", "--root", self.root, "--yes", "--source", ROOT).stdout
@@ -1747,7 +1769,7 @@ class AgentBrowser(unittest.TestCase):
         self.assertEqual((st["ok"], st["from"], st["version"]), (True, "shepherdr", "0.41.1"))
         # next time: no install
         p = self.hbr("--task", "a#1", "snapshot")
-        self.assertNotIn("installing", p.stderr)
+        self.assertNotIn("installing", own_words(p.stderr, self.tmp))
 
     def test_help_answers_at_once_without_installing(self):
         # GitHub #1173: --help with an off-pin agent-browser waited on a download, saying nothing
@@ -1757,7 +1779,7 @@ class AgentBrowser(unittest.TestCase):
             self.assertEqual(p.returncode, 0, (args, p.stderr))
             self.assertIn("your own tab in your space's browser", p.stdout)
             self.assertIn("this machine has 0.31.1", p.stdout)
-            self.assertNotIn("installing", p.stderr)
+            self.assertNotIn("installing", own_words(p.stderr, self.tmp))
             self.assertFalse(os.path.exists(self.mine), args)
         # with a usable one, agent-browser's own help follows
         p = self.hbr("--help", path=self.on_path("0.41.1"))
@@ -1802,7 +1824,7 @@ class AgentBrowser(unittest.TestCase):
         p = self.hbr("--task", "a#1", "open", "x", path=newer)
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn("path --session herdr-a-1", p.stdout)
-        self.assertNotIn("installing", p.stderr)
+        self.assertNotIn("installing", own_words(p.stderr, self.tmp))
         self.assertFalse(os.path.exists(self.mine))
         self.assertEqual(self.hbr("--bin", path=newer).stdout.strip(), os.path.join(newer, "agent-browser"))
 
@@ -1815,7 +1837,7 @@ class AgentBrowser(unittest.TestCase):
         # not tried again for a while: the same message at once
         p = self.hbr("--task", "a#1", "open", "x")
         self.assertEqual(p.returncode, 127)
-        self.assertNotIn("installing", p.stderr)
+        self.assertNotIn("installing", own_words(p.stderr, self.tmp))
         self.assertIn("couldn't download it", p.stderr)
         self.assertIn("couldn't download it", self.status()["failed"])
         # a download that isn't the pinned release is never kept
