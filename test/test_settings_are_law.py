@@ -186,18 +186,79 @@ class ExtraRounds(unittest.TestCase):
         self.assertEqual(t["wait"]["id"], WAIT, "no fresh wait")
         # the last final check's finding: an open wait the person settled otherwise (Final check off on its card), as
         # both commands reach it, at no allowance and with room
-        self.open_review_wait("c" * 16)
-        for n in (0, 1):
+        for n, wid, run in ((0, "c" * 16, lambda: self.refused(self.commands.cmd_review_more, wait="c" * 16)),
+                            (1, "d" * 16, lambda: self.refused(self.asks.cmd_answer, text="x", wait="d" * 16,
+                                                               review_more=True))):
             self.n = n
+            self.open_review_wait(wid)
             with mock.patch.object(self.overrides, "still_blocks", lambda s, t: False):
-                self.assertIn("no longer holds ready", self.refused(self.commands.cmd_review_more))
-                self.assertIn("no longer holds ready", self.refused(self.asks.cmd_answer, text="x", wait="c" * 16,
-                                                                    review_more=True))
+                self.assertIn("no longer holds ready", run())
             w = self.stored()["wait"]
-            self.assertFalse(w.get("up"), "nothing on the person's card")
+            self.assertEqual(w["id"], wid)
+            self.assertTrue(w["up"].get("settled"), "nothing on the person's card")
+            self.assertEqual(w["answer"]["how"], "settled", "its wait closed as settled")
             self.assertFalse(self.stored().get("round_grants"))
         self.assertTrue((t["wait"].get("up") or {}).get("settled"), "no card: its answer's settled hand-up only")
         self.assertFalse(t.get("round_grants"))
+
+    def test_final_check_off_on_its_card_settles_the_open_decision(self):
+        """The last final check's repro, through ready's real review check: the last final check blocked ready, the
+        worker committed its fix, the person confirmed Final check Off on the task's card. Ready then takes the commit,
+        yet the old review wait stayed open, and both commands handed it to the person (no allowance) or added a round
+        (one allowed). Now each closes it as settled and adds nothing. A real throwaway git worktree."""
+        import subprocess
+        from herdr_task import launch, wait_record
+        from herdr_task.overrides import Asked, Stale
+        wt = tempfile.mkdtemp()
+        env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com", "GIT_COMMITTER_NAME": "t",
+               "GIT_COMMITTER_EMAIL": "t@example.com"}
+
+        def commit(words):
+            with open(os.path.join(wt, "parser.txt"), "a") as f:
+                f.write(words + "\n")
+            for argv in (["add", "-A"], ["commit", "-q", "-m", words]):
+                subprocess.run(["git", "-C", wt, *argv], check=True, env=env)
+            return subprocess.run(["git", "-C", wt, "rev-parse", "HEAD"], capture_output=True, text=True,
+                                  check=True).stdout.strip()
+        subprocess.run(["git", "-C", wt, "init", "-q"], check=True, env=env)
+        first, reviewed = commit("one"), commit("two")
+        self.edit(mode="worktree", worktree=wt, head=reviewed, review_gate=True, set={"final_check": "on"},
+                  review_records=[{"head": first, "launch": "l1", "final": True, "verdict": "must_fix"},
+                                  {"head": reviewed, "launch": "l2", "final": True, "verdict": "must_fix"}])
+        commit("the fix")                                   # its worker's fix, ready not run again
+        with self.store_mod.Store(self.store_mod.locate(self.folder), write=False) as s:
+            self.assertTrue(self.overrides.still_blocks(s, s.find(self.ref)), "the last final check holds ready")
+        # its Assistant asks for Final check off; the person says yes on its card
+        with mock.patch.object(launch, "caller_labels", lambda *a, **k: self.me), \
+                mock.patch("herdr_task.feedback_page.in_agent_terminal", lambda: True):
+            with self.assertRaises(Asked):
+                self.run_cmd(self.commands.cmd_edit, id=self.ref, title=None, prompt=None, prompt_file=None,
+                             set=["final_check=off"], why="the fix is small")
+        [ask] = self.stored()["override_asks"]
+        with mock.patch.object(launch, "caller_labels", lambda *a, **k: PERSON), \
+                mock.patch("herdr_task.feedback_page.in_agent_terminal", lambda: False):
+            self.say(self.overrides.cmd_override, request=ask["id"], yes=True, no=False)
+        self.assertEqual(self.stored()["set"]["final_check"], "off")
+        with self.store_mod.Store(self.store_mod.locate(self.folder), write=False) as s:
+            self.assertFalse(self.overrides.still_blocks(s, s.find(self.ref)), "ready takes the fix now")
+        # both commands, with one round allowed and with none
+        for n, wid, run in ((1, WAIT, lambda: self.say(self.asks.cmd_answer, text="Add one", wait=WAIT, review_more=True)),
+                            (0, "c" * 16, lambda: self.say(self.commands.cmd_review_more, wait="c" * 16))):
+            with self.subTest(n=n):
+                self.n = n
+                if wid != WAIT:
+                    self.open_review_wait(wid)
+                with self.assertRaises(Stale) as e:
+                    run()
+                self.assertIn("closed as settled", str(e.exception))
+                t = self.stored()
+                self.assertEqual(t["wait"]["id"], wid)
+                self.assertEqual(wait_record.answered(t["wait"])["how"], "settled")
+                self.assertTrue(t["wait"]["up"].get("settled"), "nothing on the person's card")
+                self.assertFalse(t["wait"]["up"].get("acts"))
+                self.assertFalse(t.get("round_grants"))
+                self.assertFalse(t.get("review_rounds_added"))
+                self.assertEqual(self.w.got, [], "nothing reaches its worker")
 
     def test_the_persons_final_check_answer_keeps_their_words(self):
         """Round 2's finding: the person's own words in answer --final-check never reached its override record."""

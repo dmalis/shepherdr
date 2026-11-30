@@ -484,6 +484,23 @@ def still_blocks(s, t):
     return bool(review_records.refusal(s, t2, t.get("worktree"), c.review_refusal, c.carried_over))
 
 
+def settle_stale(t, wid):
+    """A review wait whose hold is gone, closed as settled by Herdr: answered "settled" (wait_record.settle_answered),
+    its hand-up taken back so no card shows it, its ask's outcome kept, the task out of Needs you' review list. A
+    review that holds again later opens a new wait (review_decide.wait: this one is answered)."""
+    from . import wait_record
+    at = now()
+    w = wait_record.open_wait(t)
+    if w and w.get("id") == wid and not wait_record.answered(w):
+        wait_record.settle_answered(w, "settled", at)
+        if isinstance(w.get("up"), dict) and not w["up"].get("settled"):
+            w["up"]["settled"] = at
+    a = t.get("ask") if isinstance(t.get("ask"), dict) else None
+    if a and a.get("id") == wid and not a.get("outcome"):
+        a["outcome"] = {"how": "settled", "at": at, "by": "herdr"}
+    t.pop("review_out", None)
+
+
 def plan(s, t, labels, wait=None, recommend=None):
     """review-more / answer --review-more, once its own checks passed (all rounds used): who may add this round and
     what it spends. -> the grant to keep. Fail when it may not; Capped (saved: its hand-up) at the allowance."""
@@ -501,9 +518,11 @@ def plan(s, t, labels, wait=None, recommend=None):
                    "worker has it checked (reviewed) before anything is decided. Nothing was added.")
     if not still_blocks(s, t):
         # its decision settled since the wait opened (a follow-up issue taken, Final check turned off, a fix that
-        # passed): ready takes its commit, so there is nothing to add a round for or to ask
-        raise Fail(f"{s.name(t)}'s review no longer holds ready (wait {wid} is from before that): nothing to add a round "
-                   "for, and nothing went to the person. Nothing was added.")
+        # passed): ready takes its commit, so there is nothing to add a round for or to ask; its wait is closed
+        settle_stale(t, wid)
+        s.dirty = True
+        raise Stale(f"{s.name(t)}'s review no longer holds ready, so its review decision (wait {wid}) is closed as "
+                    "settled: nothing to add a round for, and nothing went to the person. Nothing was added.")
     if any(g.get("for") == wid for g in grants(t)):
         raise Fail(f"{s.name(t)} already has a round added for this decision (wait {wid}): nothing more was added.")
     from .review_decide import route
