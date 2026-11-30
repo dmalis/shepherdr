@@ -11,7 +11,7 @@ import subprocess
 import sys
 import time
 
-from . import after_merge, brief_rounds, cutoff, ghbudget, issue_link, merge_guard, proof_hold, review_rebase, sandbox, stack, triage_fix, urgent
+from . import after_merge, brief_rounds, cutoff, ghbudget, issue_link, merge_guard, pr_body_file, proof_hold, review_rebase, sandbox, stack, triage_fix, urgent
 from .base import Fail, git, guard, now, own_core_check, run, STORE, stop_note, VERSION
 from .settings import (
     agent_argv, agent_key, bare, check_automatic_agent, merge_policy, review_limits, set_opts, set_task, settings_block, settings_for, space_base,
@@ -822,6 +822,7 @@ def quiet_ready(args):
 
 def cmd_ready(args):
     own_core_check()
+    pr_body_file.take(args)   # dmalis/shepherdr#692: --pr-body-file read; a path given as --pr-body refused
     if getattr(args, "nothing", False) or getattr(args, "told", None) is not None:
         return quiet_ready(args)
     said, details = ready_words(args)
@@ -1279,6 +1280,7 @@ def cmd_reviewed(args):
     it started as its hc child, as its brief says). Uses one of its Review rounds; `ready` then accepts that
     commit. Out of rounds it is refused: ready then takes the fix unreviewed (#1557); only the person adds a round."""
     own_core_check()
+    pr_body_file.take(args)   # dmalis/shepherdr#692: --pr-body-file read; a path given as --pr-body refused
     from .review_records import cmd_reviewed as from_reviewer
     if from_reviewer(args):
         return  # dmalis/shepherdr#4: Herdr starts the reviewer and records its own answer (review_records.py)
