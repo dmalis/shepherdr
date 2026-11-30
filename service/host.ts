@@ -10,6 +10,7 @@ import type { Hub } from "./hub.ts";
 import { HOME, where } from "./paths.ts";
 import { buildId } from "./build.ts";
 import { SETTINGS_GUARD } from "./settings-keeper.ts";
+import { closeRun } from "./schedule-tool.ts"; // dmalis/shepherdr#563
 
 const BUILD = buildId();
 import * as HC from "../core/host.js";
@@ -19,7 +20,9 @@ const { HOST_DOC, NODE_DOC, WEB_DOC, newestHost, nodeAlive, renamer } = HC as an
 export type Node = { id: string; name: string; os: string; version: string; build?: string; link: string | null; serving: boolean; links: Record<string, string>; remotes: string[]; at: number;
   // dmalis/shepherdr#539: this Shepherdr guards the settings file (service/settings-keeper.ts). A peer without it is too
   // old to keep settings in step with: its sync wrote the host's file unchecked
-  settingsGuard?: number };
+  settingsGuard?: number;
+  // dmalis/shepherdr#563: this service process (schedule-tool.ts closeRun), so a close one opened can be proven over
+  run?: string };
 export type MachineRow = { name: string; id: string | null; state: string; here?: boolean };
 
 export class Host {
@@ -74,7 +77,7 @@ export class Host {
     const links: Record<string, string> = {};
     for (const [name, m] of this.machines) if (m.id) links[name] = m.id;
     return { id: this.me?.id ?? "", name: this.me?.name ?? "", os: process.platform, version: this.version, build: BUILD, link: this.link, serving: this.serving(), links,
-      remotes: this.remotes().map((n) => links[n]).filter(Boolean), settingsGuard: SETTINGS_GUARD, at: Date.now() };
+      remotes: this.remotes().map((n) => links[n]).filter(Boolean), settingsGuard: SETTINGS_GUARD, run: closeRun, at: Date.now() };
   }
 
   /** The machines this one's herdr-task has run tasks on (~/.local/share/shepherdr/tasks/.remote/<name>). */

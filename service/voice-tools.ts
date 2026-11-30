@@ -1012,5 +1012,7 @@ async function act(snap: Snapshot, where: Where, io: VoiceIO, p: any, id: string
   if (asks && !confirmed) return done(`Nothing changed yet. Ask the person: "${ask}" Only after a clear yes, call act again with confirmed true.`);
   const r = await io.action(body!);
   if (r && typeof r === "object" && r.ok === false) return fail(cut(String(r.error ?? "It didn't go through."), 300));
+  // dmalis/shepherdr#563: an answer with its own words (a schedule's Resume) is said as it is
+  if (typeof r?.said === "string" && r.said) return done(cut(r.said, 300));
   return done(r?.why ? `${did} ${cut(String(r.why), 200)}` : did);
 }

@@ -1,5 +1,6 @@
 """Automations (a saved task added again by a time or an event), and the scheduler's loop."""
 
+import contextlib
 import datetime
 import fcntl
 import fnmatch
@@ -517,7 +518,33 @@ def space_pause(args, stop):
     """auto pause|resume --space <id> --all (3.2: an archived space's schedules stop, and run again once it is
     back): every schedule of that space on this machine, in whichever folder. Kept apart from each one's own
     pause (space_paused), so resuming the space leaves a schedule the person paused by hand paused."""
-    space, out = bare(args.space), []
+    space = bare(args.space)
+    # dmalis/shepherdr#563: the close (or reopen) is recorded before any list is touched (space_close)
+    from . import space_close
+    close = getattr(args, "close", None)
+    if getattr(args, "saved", False):
+        if not (stop and close):
+            raise Fail("Which close is saved? auto pause --space <space id> --all --close <its id> --saved.")
+        space_close.saved(space, now(), close)
+        return say(args, [], f"The close of space {space} is saved.")
+    if stop:
+        space_close.closing(space, now(), close) if close else space_close.stopped(space, now())
+        return _space_set(args, space, True)
+    # Unarchive: its reopen and the resume under the close lock, so a close is either counted before (its schedules
+    # stay stopped: it may still archive the space) or pauses them after
+    busy, issued = getattr(args, "busy", None), getattr(args, "issued", None)
+    with space_close.held():
+        from . import space_check
+        space_close.reopened(space, now(), None if busy is None or not issued else [x for x in busy.split(",") if x], issued,
+                             locked=True, replaced=lambda core, run: space_check.replaced(core, run, now()))
+        if space_close.of(space)["open"]:
+            return say(args, [], f"Space {space} is being archived or removed again, so its schedules stay stopped: resume "
+                                 "each once that is done.")
+        return _space_set(args, space, False)
+
+
+def _space_set(args, space, stop):
+    out = []
     for p in store_files():
         d = read_list(p)
         if not d or not os.path.isdir(d.get("folder") or "") or not any(bare(a.get("space") or "") == space for a in d.get("automations") or []):
@@ -526,11 +553,17 @@ def space_pause(args, stop):
             for a in s.data.get("automations") or []:
                 if bare(a.get("space") or "") != space:
                     continue
+                if stop:  # dmalis/shepherdr#563: a new mark each stop, so a resume checked meanwhile sees it, and when
+                    from .space_resume import mark
+                    a["space_pause_mark"], a["space_pause_at"] = mark(), now()
+                    s.dirty = True
                 if bool(a.get("space_paused")) != stop:
                     if stop:
                         a["space_paused"] = True
                     else:
                         a.pop("space_paused", None)
+                        a.pop("space_pause_mark", None)
+                        a.pop("space_pause_at", None)
                         a["next_run"] = next_run(a.get("every"), now())
                     s.dirty = True
                 out.append(auto_view(s, a))
@@ -539,30 +572,35 @@ def space_pause(args, stop):
     say(args, out, f"{len(out)} schedule{'' if len(out) == 1 else 's'} of space {space} " + ("stopped." if stop else "running again."))
 
 
-def resume_one(s, a):
-    """auto resume <id>: lets it fire again after its own pause. One stopped with its space (archived or removed) only
-    comes back with that space, so it is refused plainly instead of answering ok and staying stopped (#559)."""
-    if a.get("space_paused"):
-        raise Fail(f"{quoted(a['title'])} stopped with its space {a.get('space') or ''} (archived or removed), so resume can't "
-                   "bring it back. Nothing was changed: unarchive that space, or add the schedule again in a live space.")
-    a["paused"] = False
-    a["next_run"] = next_run(a.get("every"), now())
-    return f"{quoted(a['title'])} resumed: {trigger_words(a)}."
-
-
 def cmd_auto(args):
     sub = args.auto
     if sub == "list":
         return auto_list(args)
-    if sub in ("pause", "resume") and (getattr(args, "all", False) or not getattr(args, "id", None)):
+    # dmalis/shepherdr#563: one schedule with a space never moves it, --all or not (before the bulk resume below)
+    resume_into = sub == "resume" and getattr(args, "id", None) and getattr(args, "space", None)
+    if sub in ("pause", "resume") and not resume_into and (getattr(args, "all", False) or not getattr(args, "id", None)):
         if not (getattr(args, "all", False) and getattr(args, "space", None)):
             raise Fail(f"Which one? herdr-task auto {sub} <id>, or every schedule of a space: auto {sub} --space <space id> --all.")
         return space_pause(args, sub == "pause")
+    if sub == "resume":
+        # dmalis/shepherdr#563: its space checked against the machine that serves Shepherdr first (space_resume)
+        if resume_into:
+            raise Fail(f"Resume runs a schedule in the space it has. Nothing was changed: to move it, run `{own_path()} auto edit "
+                       f"{args.id} --space {shlex.quote(args.space)}"
+                       + (f" --folder {shlex.quote(args.folder)}" if getattr(args, "folder", None) else "") + "`, then resume it.")
+        from .space_resume import resume
+        return resume(args)
+    move = None
+    if sub == "edit" and getattr(args, "space", None):
+        # dmalis/shepherdr#563: a space of this machine only; one stopped with its space moves only to a live one
+        from .space_resume import Move, own_space
+        args.space, alias = own_space(args.space)
+        move = Move(args, alias)
     if sub == "feed":
         # Another machine's automation asks (fetch_feed): this folder's tasks now. Reads only.
         print(json.dumps(feed(args.folder)))
         return
-    with open_store(args) as s:
+    with (move.hold() if move else contextlib.nullcontext()), open_store(args) as s:  # dmalis/shepherdr#563
         autos = s.data.setdefault("automations", [])
         msg, heads = "", ""
         if sub == "add":
@@ -584,9 +622,11 @@ def cmd_auto(args):
         else:
             a = find_auto(s, args.id)
             if sub == "edit":
+                if move:
+                    move.check(a)
                 set_auto_fields(s, a, args)
                 heads = auto_brief_words(a) if args.prompt is not None or args.prompt_file or args.here or args.worktree else ""
-                msg = f"{quoted(a['title'])} saved: {trigger_words(a)}."
+                msg = f"{quoted(a['title'])} saved: {trigger_words(a)}." + (move.done(s, a, args) if move else "")
                 if a.get("warning"):
                     msg += f"\nWarning: {a['warning']}"
                 if heads:
@@ -594,8 +634,6 @@ def cmd_auto(args):
             elif sub == "pause":
                 a["paused"] = True
                 msg = f"{quoted(a['title'])} paused."
-            elif sub == "resume":
-                msg = resume_one(s, a)
             elif sub == "rm":
                 autos.remove(a)
                 msg = f"{quoted(a['title'])} removed."

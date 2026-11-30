@@ -532,12 +532,17 @@ function action(a: Record<string, any>): unknown {
     return { ok: true }
   }
   if (a.type === 'automation') {
+    // dmalis/shepherdr#563: Resume answers in herdr-task's words, one schedule per outcome: the broken link check's
+    // space can't be checked now (refused, nothing changes), the dependency check stays paused by hand, the rest resume
+    if (a.op === 'resume' && a.id === 'BLOG-S1') return { ok: false, error: "Can't check the space: mac-mini, the machine that serves Shepherdr, can't be reached now. \"Broken link check\" stays stopped and nothing was changed; try again once that machine answers." }
+    if (a.op === 'resume' && a.id === 'SHOP-S1') return { ok: true, still: true, said: '"Dependency check" is back in the space "shop", but it is still paused by hand: resume it again to run it.' }
+    const said = a.op === 'resume' ? { said: `"${String(a.name ?? 'It')}" resumed in the space "${String(a.place ?? '').split(':').pop()}".` } : {}
     each((snap) => { for (const k of Object.keys(snap.automations)) snap.automations[k] = snap.automations[k]!.map((x) => (x.id === a.id ? { ...x, ...(a.op === 'pause' ? { on: false } : a.op === 'resume' ? { on: true } : a.op === 'edit' ? { when: a.when ?? x.when, what: a.what ?? x.what, place: a.place ?? x.place } : {}) } : x)) })
     if (a.op === 'run') {
       const x = Object.values(state.normal.automations).flat().find((y) => y.id === a.id)
       if (x) { const id = `RUN-${++n}`; each((snap) => { snap.tasks = [...snap.tasks, { id, name: x.name, place: x.place!, status: 'work', state: 'work', on: 'mac-mini', created: '', age: '', started: Date.now(), schedule: x.name, report: { msg: 'Started by its schedule' }, agent: { chat: `${id}/worker`, role: 'worker', cli: 'claude', status: 'work', running: true, age: '', note: '' } }] }); say(`${id}/worker`, { text: `Started by the schedule “${x.name}”. ${x.what}` }) }
     }
-    return { ok: true }
+    return { ok: true, ...said }
   }
   if (a.type === 'artifact-delete') return each((snap) => { snap.artifacts = snap.artifacts.filter((x) => x.id !== a.artifact) }), { ok: true }
   if (a.type === 'artifact-pin') return each((snap) => { snap.artifacts = snap.artifacts.map((x) => (x.id === a.artifact ? { ...x, pinned: a.on } : x)) }), { ok: true }

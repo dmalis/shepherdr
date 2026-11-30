@@ -362,6 +362,11 @@ test("act: what deletes or stops asks first; the rest runs at once, each as the 
   // a refusal comes back in its words
   const no = await voiceTool("act", { action: "delete", id: "this", confirmed: true }, web, io({ action: async () => ({ ok: false, error: "It holds work." }) }));
   expect(no).toEqual({ result: "It holds work.", error: true });
+  // dmalis/shepherdr#563: a schedule's Resume is said in the CLI's own words, a refusal too
+  const said = 'The space is back for "Weekly report", but it is still paused by hand: resume it again to run it.';
+  expect(await voiceTool("act", { action: "resume_schedule", id: "weekly report" }, web, io({ action: async () => ({ ok: true, said, still: true }) }))).toEqual({ result: said });
+  const refused = "Can't check the space: mini, the machine that serves Shepherdr, can't be reached now.";
+  expect(await voiceTool("act", { action: "resume_schedule", id: "weekly report" }, web, io({ action: async () => ({ ok: false, error: refused }) }))).toEqual({ result: refused, error: true });
 });
 
 test("act answer: a question's choice, a command allowed once or declined, as the card's buttons", async () => {

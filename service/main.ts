@@ -10,6 +10,7 @@
 // reads and writes it there, keeps their settings in step (service/sync.ts) and doesn't share /shepherdr.
 import { useSession } from "./session.ts";
 import { spawn } from "./spawn.ts";
+import { busyCloses, closeDone, openClose, scheduleOp, scheduleTool } from "./schedule-tool.ts";
 useSession();
 import { existsSync, readFileSync, writeFileSync, mkdirSync, statSync, rmSync, watchFile } from "node:fs";
 import { join } from "node:path";
@@ -923,20 +924,16 @@ async function doAction(body: any): Promise<Response> {
   if (body?.type === "automation" && typeof body.id === "string") {
     const at = scheduleOf(body.id);
     if (!at) return json({ ok: false, error: "That schedule isn't here any more." });
-    const tool = async (args: string[]) => {
-      const p = spawn(["herdr-task", ...(at.machine ? ["--on", at.machine] : []), "auto", ...args, "--folder", at.folder, "--json"], { stdout: "pipe", stderr: "pipe", stdin: "ignore" });
-      const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
-      let j: any = null;
-      try { j = JSON.parse(out); } catch {}
-      if ((await p.exited) !== 0 || j?.error) throw new Error(j?.error ?? (err.trim().split("\n").pop()?.replace(/^herdr-task: /, "") || "The schedule didn't change."));
-    };
+    const tool = (args: string[]) => scheduleTool(at, args);
     try {
-      if (body.op === "run") await tool(["run-now", at.id]);
-      else if (body.op === "pause") await tool(["pause", at.id]);
-      else if (body.op === "resume") await tool(["resume", at.id]);
-      // Settings › Triage shows the same Pause: read its view again (the snapshot keeps it, fork #235)
-      if (body.op === "pause" || body.op === "resume") void triageView.read();
-      else if (body.op === "edit") {
+      // dmalis/shepherdr#563: Run now, Pause and Resume as scheduleOp answers them (Resume's own words, or why not)
+      if (body.op === "run" || body.op === "pause" || body.op === "resume") {
+        const r = await scheduleOp(at, body.op);
+        // Settings › Triage shows the same Pause: read its view again (the snapshot keeps it, fork #235)
+        if (r.ok && body.op !== "run") void triageView.read();
+        if (r.ok) void model.refresh();
+        return json(r);
+      } else if (body.op === "edit") {
         const agentArgs = body.agent ? scheduleAgentArgs(body.agent) : [];
         if (agentArgs.length && !body.when && !body.what && !body.to) {
           await tool(["edit", at.id, ...agentArgs]);
@@ -953,8 +950,6 @@ async function doAction(body: any): Promise<Response> {
         const text = `Change the schedule “${word(body.name)}” (herdr-task auto id ${at.id}, in ${at.folder}):\n${lines.join("\n")}\nSet it with herdr-task auto edit. If you can't make sense of the words, say so here and leave the schedule as it is.`;
         return json(await act(hub, { type: "send", chat: placeKey(sp.id), text, human: true, cid: `sched-${Date.now().toString(36)}` }, compat));
       } else return json({ ok: false, error: "A schedule can't do that." });
-      void model.refresh();
-      return json({ ok: true });
     } catch (err) { return json({ ok: false, error: (err as Error).message }); }
   }
   // Everything is never removed or archived (SHEP-296): refused before any of its tasks is stopped
@@ -962,6 +957,7 @@ async function doAction(body: any): Promise<Response> {
     return json({ ok: false, error: SPm.EVERYTHING_STAYS });
   }
   // archive a space (out of the list, its schedules stopped, nothing deleted) or bring it back
+  let closing: (() => Promise<unknown>) | null = null;
   if ((body?.type === "space-archive" || (body?.type === "space-remove" && body.stop)) && typeof body.place === "string") {
     // the working tasks there are stopped first (the confirmation named them)
     const sp = (model.spaces as any[]).find((x) => x.id === body.place);
@@ -976,17 +972,20 @@ async function doAction(body: any): Promise<Response> {
       const stoppedWords = stopped.length ? ` ${stopped.map((t) => `“${t}”`).join(", ")} ${stopped.length === 1 ? "was" : "were"} stopped.` : "";
       if (failed.length) return json({ ok: false, error: `Couldn't stop ${failed.map((t) => `“${t}”`).join(", ")}. Nothing was ${body.type === "space-remove" ? "removed" : "archived"}.${stoppedWords} Try again.` });
       // an archived or removed space's schedules stop
-      const paused = await spawn(["herdr-task", ...(sp.machine ? ["--on", sp.machine] : []), "auto", "pause", "--space", bare, "--all", "--folder", sp.folder, "--json"], { stdout: "ignore", stderr: "ignore", stdin: "ignore" }).exited.catch(() => 1);
+      const close = openClose(host.me?.id); // dmalis/shepherdr#563: this close, saved once its state is written (a Resume waits for that)
+      const paused = await spawn(["herdr-task", ...(sp.machine ? ["--on", sp.machine] : []), "auto", "pause", "--space", bare, "--all", "--close", close, "--folder", sp.folder, "--json"], { stdout: "ignore", stderr: "ignore", stdin: "ignore" }).exited.catch(() => 1);
+      closing = () => spawn(["herdr-task", ...(sp.machine ? ["--on", sp.machine] : []), "auto", "pause", "--space", bare, "--all", "--close", close, "--saved", "--folder", sp.folder, "--json"], { stdout: "ignore", stderr: "ignore", stdin: "ignore" }).exited.catch(() => null).finally(() => closeDone(close));
+      if (paused !== 0) await closing();
       if (paused !== 0) return json({ ok: false, error: `Couldn't stop its schedules. Nothing was ${body.type === "space-remove" ? "removed" : "archived"}.${stoppedWords} Try again.` });
     } else if (sp && body.type === "space-archive") {
-      await spawn(["herdr-task", ...(sp.machine ? ["--on", sp.machine] : []), "auto", "resume", "--space", String(sp.id).split("/").pop()!, "--all", "--folder", sp.folder, "--json"], { stdout: "ignore", stderr: "ignore", stdin: "ignore" }).exited.catch(() => null);
+      await spawn(["herdr-task", ...(sp.machine ? ["--on", sp.machine] : []), "auto", "resume", "--space", String(sp.id).split("/").pop()!, "--all", ...busyCloses(), "--folder", sp.folder, "--json"], { stdout: "ignore", stderr: "ignore", stdin: "ignore" }).exited.catch(() => null);
     }
   }
   if (body?.type === "space-archive" && typeof body.place === "string") {
     const bar = { ...((model.value("spaces-chat") as any) ?? {}) };
     const was: string[] = Array.isArray(bar.archived) ? bar.archived : [];
     bar.archived = body.on === false ? was.filter((x) => x !== body.place) : [...new Set([...was, body.place])];
-    await store.set("spaces-chat", bar);
+    try { await store.set("spaces-chat", bar); } finally { await closing?.(); }
     model.rebuild();
     return json({ ok: true });
   }
@@ -1075,7 +1074,7 @@ async function doAction(body: any): Promise<Response> {
     // a task acted on: where its list is, to read it again once it is done (below)
     const ref = typeof body?.task === "string" ? body.task : typeof body?.chat === "string" ? body.chat.split("/")[0] : null;
     const onTask = TASK_ACTS.has(body?.type) && ref ? compat.taskOf(ref) : null;
-    const r = await act(hub, body, compat);
+    const r = await act(hub, body, compat).finally(() => closing?.());
     // fork Needs you 4/6: the person answered there (a card, a message, an accept, keys in its terminal): an action of
     // that chat or task that closes now was answered, not moved on by itself (a late tap on its alert says so)
     // An answer names its card: only that card was answered.

@@ -664,6 +664,11 @@ def main():
             c.add_argument("id", nargs="?", help="automation id (HAT-A1, A1 or 1); or --space <id> --all")
             c.add_argument("--space", help="with --all: every schedule of this space on this machine")
             c.add_argument("--all", action="store_true", help="with --space: all of that space's schedules (an archived space's stop)")
+            c.add_argument("--close", help="pause --space --all: the service's id for this Archive or Remove (<run>:<n>)")
+            c.add_argument("--saved", action="store_true", help="pause --space --all --close <id> --saved: that Archive or Remove is saved (or gave up)")
+            c.add_argument("--busy", help="resume --space --all: the service's closes still under way, comma-separated (with --issued)")
+            c.add_argument("--issued", help="resume --space --all --busy: the newest close id the service had opened then (<run>:<n>): "
+                                            "a close of an earlier run, or of this one up to it and not busy, is over")
         elif id:
             c.add_argument("id", help="automation id (HAT-A1, A1 or 1)")
         c.add_argument("--folder")
