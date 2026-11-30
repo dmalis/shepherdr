@@ -129,6 +129,15 @@ class Env(Base):
         self.assertTrue(tasks["worktrees"])
         self.assertEqual((tasks["review_rounds"], tasks["merge"]), (3, "ask"))
 
+    def test_the_task_records_its_own_rounds(self):
+        """The review gate's stand-in reviewer is no agent Herdr could start and read (#532's default), so the trial's
+        task records its rounds itself, as `reviewed --commit` and `--report` need."""
+        t = self.make()
+        s = self.scratch(t)
+        t.write_settings()
+        with open(os.path.join(s, "settings.json")) as f:
+            self.assertIs(json.load(f)["everywhere"]["tasks"]["review_records"], False)
+
 
 class Made(Base):
     def test_cleanup_removes_what_made_json_lists_and_nothing_else(self):

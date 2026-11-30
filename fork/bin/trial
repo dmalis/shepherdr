@@ -456,7 +456,10 @@ class Trial:
     def write_settings(self):
         settings = {"everywhere": {
             "tasks": {"worktrees": True, "worktree_root": os.path.join(self.scratch, "worktrees"),
-                      "review_rounds": ROUNDS, "merge": "ask", "proof": False},
+                      "review_rounds": ROUNDS, "merge": "ask", "proof": False,
+                      # the review gate's stand-in reviewer is no agent Herdr could start and read (#532's default
+                      # since): the task records its own rounds, as `reviewed --commit` and `--report` need
+                      "review_records": False},
             # no browser for the stand-in: its sign-ins are the space's, and a trial shares nothing
             "plugins_off": ["screens"]}}
         with open(os.path.join(self.scratch, "settings.json"), "w") as f:
