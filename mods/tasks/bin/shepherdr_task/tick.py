@@ -27,6 +27,7 @@ from .queues import machine_hold, refresh_ext, set_hold, waiting_ext, waiting_fo
 from .archive import archive_pass
 from . import task_tmp
 from . import after_merge
+from . import queue_stall  # dmalis/shepherdr#706
 from . import checkwait
 from . import cutoff, issue_link, merge_guard, ready_again, wait_record
 from .browsers import browser_pass
@@ -549,6 +550,10 @@ def tick_store(s, report):
         report.setdefault("github_error", []).append(f"vision base: {e}")
     with answered(found):
         tick_turn(s, report)
+    try:
+        queue_stall.prefetch_ext(s)  # dmalis/shepherdr#706: other machines asked after the starts, the lock let go
+    except Exception as e:  # never stops the tick: those tasks keep their last answer
+        report.setdefault("github_error", []).append(f"other machines: {e}")
 
 
 def tick_turn(s, report):
@@ -615,12 +620,14 @@ def tick_turn(s, report):
         if t.get("automation") in provider_paused or t.get("archived"):  # dmalis/shepherdr#54: archived, it waits
             continue
         waits = bool(waiting_for(s, t))
-        if not waits:
-            refresh_ext(s, t, budget=budget)
-            waits = bool(waiting_ext(t))
+        # dmalis/shepherdr#706: another folder's read while one here waits too, so one there that can't start is
+        # seen; another machine's is asked after the starts, the lock let go (queue_stall.prefetch_ext, tick_store)
+        refresh_ext(s, t, budget=budget, machines=False)
+        waits = waits or bool(waiting_ext(t))
         if waits:
             if t.pop("held", None):  # waits for something else now
                 s.dirty = True
+            queue_stall.note(s, t, queue_stall.held_up(s, t))  # dmalis/shepherdr#706: after one that can't start
             continue
         # Its machine too busy (HERD-40): it, and every one after it, waits with why.
         held = machine_hold()
@@ -630,7 +637,9 @@ def tick_turn(s, report):
                 t.pop("held")
             s.dirty = True
         if held:
+            queue_stall.note(s, t, queue_stall.held_up(s, t, held))  # dmalis/shepherdr#706: Needs you after a while
             continue
+        before = queue_stall.before_start(t)  # dmalis/shepherdr#706
         q = t.get("queue") or {}
         try:
             sp = q.get("space") or t.get("space") or default_space()
@@ -638,9 +647,11 @@ def tick_turn(s, report):
             check_automatic_agent(argv)
             a = begin(s, t, argv, sp, q.get("parent"))
         except Fail as e:
-            t["attention"] = f"Couldn't start: {e}"
+            # "Couldn't start: <e>", and still queued with its plan (begin() marks it Working before its launch)
+            queue_stall.couldnt_start(t, before, e)
             s.dirty = True
             continue
+        t.pop("start_stall", None)
         report["started"].append({"folder": s.loc["folder"], "id": t["id"], "ref": s.ref(t), "terminal": a["address"]})
     if s.data.get("systemic"):
         try:

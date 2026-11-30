@@ -603,6 +603,8 @@ export function enrich(snap: Snapshot, f: Facts): Snapshot {
         by: typeof x.vision.by === "string" ? x.vision.by.slice(0, 20) : null } } : {}),
       // dmalis/shepherdr#576: an earlier merge queue entry may still be active (its own card, beside any problem)
       ...(x.queue_unsure ? { queueUnsure: true } : {}),
+      // dmalis/shepherdr#706: why a queued task can't start by itself (archived, held up), for its row
+      ...(x.queue_held ? { queueHeld: String(x.queue_held).slice(0, 300) } : {}),
       // nothing to merge, closed by its Merge setting at ready, or why a Ready one waits for the person (shepherdr_task/waits.py)
       ...(x.nothing_to_merge ? { nothingToMerge: true, ...(Array.isArray(x.left_files) && x.left_files.length ? { leftFiles: x.left_files.slice(0, 20).map(String) } : {}) } : {}),
       ...(x.closed_alone && t.status === "done" ? { closedAlone: true } : {}),

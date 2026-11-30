@@ -97,9 +97,13 @@ function ChecksMark({ st, t }: { st: PrState | null; t: Task }) {
   return null
 }
 
+/** never started, no agent: it opens its Start dialog. A queued one that can't start is in Needs you, still never
+ *  started (dmalis/shepherdr#706) */
+const unstarted = (t: Task) => (tstate(t) === 'next' || tstate(t) === 'ask') && !t.agent && !t.started
+
 /** open a task at its branch and pull request strip (a row's repo line): the chat scrolls there and marks it a moment */
 export function openAtStrip(t: Task) {
-  if (tstate(t) === 'next' && !t.agent && !t.started) return startDialog(t)
+  if (unstarted(t)) return startDialog(t)
   openTask(t.id)
   setUI({ jump: `strip:${t.id}` })
 }
@@ -188,7 +192,7 @@ export function GitStrip({ t }: { t: Task }) {
 /** open a task: one not started yet opens its Start dialog instead of its thread; one whose agent is starting opens
  *  its thread (its brief, and that it is starting: SHEP-330) */
 export function open(t: Task) {
-  if (tstate(t) === 'next' && !t.agent && !t.started) return startDialog(t)
+  if (unstarted(t)) return startDialog(t)
   openTask(t.id)
 }
 
@@ -287,12 +291,14 @@ function startDialog(t: Task) {
       const initial = t.plannedAgent ?? pickFor(snap, every ? 'all' : t.place, 'Tasks')
       const [pick, setPick] = useState<Pick>(initial)
       const [busy, setBusy] = useState(false)
+      // queued (dmalis/shepherdr#54), or in Needs you because it can't start (#706): the person's Start is their go
+      const now = t.status === 'queued' || !!t.queueHeld
       const start = async () => {
         if (busy) return
         setBusy(true)
         // Start task starts it and opens its thread
         // a queued one (added --after, dmalis/shepherdr#54): the person's Start is their go, as the dialog says
-        if (await tryAct({ type: 'task-start', chat: taskChat(t), ...(t.status === 'queued' ? { now: true } : {}), ...(pick === initial ? {} : { agent: pick }) })) {
+        if (await tryAct({ type: 'task-start', chat: taskChat(t), ...(now ? { now: true } : {}), ...(pick === initial ? {} : { agent: pick }) })) {
           close()
           openTask(t.id)
         } else setBusy(false)
@@ -303,7 +309,7 @@ function startDialog(t: Task) {
             <h2 style={{ flex: 1, minWidth: 0 }}>{t.name}</h2>
             <IB icon="x" label="Close" onClick={close} />
           </div>
-          <p>{t.desc ? `${t.desc.replace(/\s+$/, '')}${/[.!?]$/.test(t.desc.trim()) ? '' : '.'} ` : ''}{t.afterTitle ? `It waits for ${t.afterTitle}${t.afterMore ? ` and ${t.afterMore} more` : ''}; nothing starts before that unless you say go.` : t.status === 'queued' ? 'It is queued and starts by itself when it can, or now if you say go.' : 'Nothing starts until you say go.'}</p>
+          <p>{t.desc ? `${t.desc.replace(/\s+$/, '')}${/[.!?]$/.test(t.desc.trim()) ? '' : '.'} ` : ''}{t.queueHeld ? `${t.queueHeld}. It starts now if you say go.` /* dmalis/shepherdr#706 */ : t.afterTitle ? `It waits for ${t.afterTitle}${t.afterMore ? ` and ${t.afterMore} more` : ''}; nothing starts before that unless you say go.` : t.status === 'queued' ? 'It is queued and starts by itself when it can, or now if you say go.' : 'Nothing starts until you say go.'}</p>
           <div className="fld">
             <span>Space</span>
             <span className="fake">
@@ -314,7 +320,7 @@ function startDialog(t: Task) {
             </span>
           </div>
           <AgentField title="This task runs on" machine={machine} pick={pick} onChange={setPick} />
-          <Btn kind="pri" className={busy ? 'busy' : undefined} style={{ width: '100%' }} aria-busy={busy || undefined} onClick={() => void start()}>{busy ? <><I n="working" c="s16" />Starting…</> : t.status === 'queued' ? 'Start now' : 'Start task'}</Btn>
+          <Btn kind="pri" className={busy ? 'busy' : undefined} style={{ width: '100%' }} aria-busy={busy || undefined} onClick={() => void start()}>{busy ? <><I n="working" c="s16" />Starting…</> : now ? 'Start now' : 'Start task'}</Btn>
         </>
       )
     },

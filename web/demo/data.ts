@@ -220,6 +220,12 @@ export const tasks: Task[] = [
   task('BLOG-15', 'Tag pages', P.blog, 'need', { needsAt: NOW - 30 * min, stopped: { by: 'you' }, report: { msg: 'Listing the tags', progress: 30, paused: true } }),
   task('SHOP-19', 'Product page reviews', P.shop, 'work', { started: NOW - min, repo: 'branch', worktree: true, branch: 'task/product-page-reviews', base: 'main' }),
   task('BLOG-9', 'Dark mode for code blocks', P.blog, 'queued', { afterTitle: 'Fix typo on the About page', desc: 'Adds a dark theme to the code blocks on the blog', agent: undefined }),
+  // dmalis/shepherdr#706: queued after one archived before it started: its row says it can't start, and why
+  task('BLOG-16', 'Search suggestions', P.blog, 'queued', { afterTitle: 'Search page', desc: 'Suggests posts as you type in search', agent: undefined,
+    queueHeld: 'Can’t start: “Search page” is archived' }),
+  // ...and one held up past 20 minutes: in Needs you, still saying why; tapping it opens its Start dialog
+  task('BLOG-17', 'Search result snippets', P.blog, 'need', { afterTitle: 'Search page', desc: 'Shows a snippet under each search result', agent: undefined,
+    needsAt: NOW - 26 * min, queueHeld: 'Can’t start: “Search page” is archived' }),
   task('SHOP-13', 'Gift cards at checkout', P.shop, 'todo', { desc: 'Lets shoppers pay with a gift card at checkout', agent: undefined }),
   task('NOTES-5', "Sort last year's notes", P.notes, 'todo', { desc: "Sorts last year's notes into folders by topic", agent: undefined }),
   task('SHOP-10', 'Look for stuck work', P.shop, 'done', { doneAt: NOW - 18 * min, quiet: 'nothing', schedule: 'Look for stuck work' }),
@@ -239,6 +245,9 @@ export const tasks: Task[] = [
   task('BLOG-7', 'Faster image loading', P.blog, 'done', { doneAt: NOW - 7 * day, merged: true }),
   // #1560: an archived task, found in the search box once something is typed
   task('BLOG-5', 'Old comment widget', P.blog, 'done', { doneAt: NOW - 30 * day, archived: NOW - 20 * day }),
+  // dmalis/shepherdr#706: archived while queued: it says it waits until it's back, never "Done"
+  task('BLOG-14', 'Search page', P.blog, 'queued', { archived: NOW - 2 * day, afterTitle: 'Fix typo on the About page', agent: undefined,
+    queueHeld: 'Archived: it won’t start until it’s back' }),
   // SHEP-331: more machines, spaces and states for the Tasks filter: a stopped one, a scheduled one, two on vm's shop and root
   task('vm:ACME-3', 'Sync stock from the warehouse', P.vmShop, 'need', { on: 'vm', stopped: { by: 'error', why: 'Its agent is no longer running.' }, needsAt: NOW - 25 * min, repo: 'branch' }),
   task('vm:ACME-4', 'Nightly price export', P.vmShop, 'scheduled', { on: 'vm', desc: 'Exports prices for the shop feed at 02:00', agent: undefined }),

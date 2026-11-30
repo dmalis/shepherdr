@@ -66,6 +66,17 @@ test('a row\'s second line: nothing for a plain task not started yet', () => {
   expect(taskLine(task({ status: 'work', schedule: 'Morning brief' }))).toBe('Started by its schedule')
 })
 
+test('a queued row says why it can\'t start: archived, held up, its machine too busy (dmalis/shepherdr#706)', () => {
+  const archived = 'Archived: it won’t start until it’s back'
+  // was "Done" (an archived row) and "Starts after A1" (what it came after was done long ago)
+  expect(taskLine(task({ status: 'queued', archived: 1, queueHeld: archived, afterTitle: 'A1' }))).toBe(archived)
+  expect(taskLine(task({ status: 'queued', afterTitle: 'A2', queueHeld: 'Can’t start: “A2” is archived' }))).toBe('Can’t start: “A2” is archived')
+  expect(taskLine(task({ status: 'queued', queueHeld: 'Waits: memory 92% full' }))).toBe('Waits: memory 92% full')  // was ''
+  expect(taskLine(task({ status: 'done', archived: 1 }))).not.toContain('start')  // a finished one archived: as before
+  // in Needs you (round 2): still why, never "Waits for your reply"
+  expect(taskLine(task({ status: 'need', queueHeld: 'Can’t start: “A2” is archived' }))).toBe('Can’t start: “A2” is archived')
+})
+
 test('the time left is the agent\'s own, short under the icon: 59m, 1h, 2h, nothing when unknown', () => {
   expect(leftShort(59)).toBe('59m')
   expect(leftShort(13)).toBe('13m')

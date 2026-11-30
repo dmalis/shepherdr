@@ -154,6 +154,8 @@ export function place(list, task, { live = [], helpers = [], loaded = true, now 
   const states = [...live.map((a) => a.status), ...(busy ? ["working"] : [])];
   let section = ["todo", "queued", "scheduled", "done"].includes(st) ? st : null, needs = null, why = null, settles = 0;
   const need = (kind, text) => { section = "needs"; needs = kind; why = text; };
+  // dmalis/shepherdr#706: a queued task that can't start (shepherdr-task's queue_stall.py), as its task_status()
+  if (st === "queued" && task.attention && !task.archived) need("attention", task.attention);
   if (section) return { list, task, live, status, section, needs, why };
   // Cut off by its model's provider (shepherdr-task tick): Working while Herdr waits to tell it to
   // carry on ("Provider overloaded · Retry in 2m"); Needs you once the tries are used up.
@@ -226,6 +228,8 @@ export function holdingItems(items, truth) {
 // Why a queued task waits: the tasks it comes after that aren't done, else its machine is too busy. Nothing waits
 // for room (3.2: no limit on how many tasks run at once).
 export function queueReason(list, task) {
+  // dmalis/shepherdr#706: archived, it waits until it's back (shepherdr-task's queue_stall.ARCHIVED)
+  if (task.archived) return "Archived: it won't start until it's back in its list";
   const byId = new Map(list.tasks.map((x) => [x.id, x]));
   const wait = (task.after ?? []).filter((i) => byId.has(i) && byId.get(i).state !== "done");
   // Another folder's or machine's task (shepherdr-task --after WEB-2, vm-b:HAT-12): its state as
@@ -233,10 +237,25 @@ export function queueReason(list, task) {
   // SHEP-322: by title, never by key.
   const ext = (task.after_ext ?? []).filter((x) => !["done", "gone"].includes(x.state))
     .map((x) => (x.title ? `"${x.title}"` : x.machine ? `a task on ${x.machine}` : "a task in another folder"));
-  if (wait.length || ext.length) return `after ${[...wait.map((i) => `"${byId.get(i).title ?? ""}"`), ...ext].join(", ")}`;
+  // dmalis/shepherdr#706: one archived before it started won't start until it's back: it says so
+  const named = (x) => `"${x.title ?? ""}"` + (x.archived && ["todo", "queued", "scheduled"].includes(x.state) ? " (archived)" : "");
+  if (wait.length || ext.length) return `after ${[...wait.map((i) => named(byId.get(i))), ...ext].join(", ")}`;
   // In plain words, as shepherdr-task's queue_reason: its machine too busy (shepherdr-task tick's "held": "vm-a's memory is
   // 92% full", HERD-40).
   return task.held ? `Waits: ${task.held}` : "Starts soon";
+}
+
+// dmalis/shepherdr#706: why a queued task can't start by itself, short for its row (web/shared/view.ts), as shepherdr-task
+// keeps it: archived, the task that holds it up and what about it (queue_stall.py's start_stall), or its machine too
+// busy. The app's own words: quotes curly (docs/design.md, Words). Null while it only waits.
+export function queueHeld(task) {
+  if (task.state !== "queued") return null;
+  if (task.archived) return "Archived: it won’t start until it’s back";
+  const st = task.start_stall;
+  if (st?.who && st.what) return `Can’t start: “${st.who}” ${String(st.what).replace(/'/g, "’")}`;
+  if (task.held) return `Waits: ${task.held}`;
+  // its own start failed (queue_stall.couldnt_start: "Couldn't start: <why>"), or held up past its limit
+  return task.attention ? String(task.attention).replace(/'/g, "’") : null;
 }
 
 // Minutes left show from the agent's very first estimate on: a rough guess beats none (DECISIONS.md,

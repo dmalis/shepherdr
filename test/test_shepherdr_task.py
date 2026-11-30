@@ -20037,7 +20037,9 @@ class StartAfter(unittest.TestCase):
             self.assertEqual(self.tick_at(t0 + 70000), [])  # unreachable: it keeps waiting
             self.assertEqual(self.task(1)["after_ext"][0]["error"], "vm-b didn't answer.")
             answers[0] = None  # removed there: it holds nothing up
-            self.assertEqual(self.tick_at(t0 + 140000), ["APP-1"])
+            # dmalis/shepherdr#706: asked after the pass's starts, never on their path: it starts the pass after
+            self.assertEqual(self.tick_at(t0 + 140000), [])
+            self.assertEqual(self.tick_at(t0 + 141000), ["APP-1"])
 
     # ---- the wake ----
 
@@ -20107,6 +20109,484 @@ class StartAfter(unittest.TestCase):
         self.assertIn('t["state"] == "queued"', turn)
         self.assertIn("begin(s, t, argv, sp, q.get(\"parent\"))", turn)
         self.assertIn("def begin(s, t, argv, space, parent=None):", self.source("commands.py"))
+
+
+class QueueStall(unittest.TestCase):
+    """dmalis/shepherdr#706: a queued task that can't start says why. 24 tasks sat in Queued for days after the task they
+    came after was done: each was archived by hand, which holds a queued task until it is back (#54, kept), and nothing
+    said so. Its row says why, one held up for good goes to Needs you after a while, a start brings it back, and Triage
+    counts it as being fixed only while it can still start. StartAfter's real task list on disk."""
+    run_cmd, tick_at, task, add = Scheduled.run_cmd, Scheduled.tick_at, Scheduled.task, Schedules32.add
+    running, done_by_hand, now_ms, change, started_refs = (StartAfter.running, StartAfter.done_by_hand, StartAfter.now_ms,
+                                                           StartAfter.change, StartAfter.started_refs)
+    other_folder = StartAfter.other_folder
+
+    def setUp(self):
+        sys.path.insert(0, BIN)
+        import shepherdr_task.commands as commands
+        self.real_begin = commands.begin  # before Scheduled's fake replaces it
+        StartAfter.setUp(self)
+        from unittest import mock
+        import types
+        import shepherdr_task.agents as agents
+        try:
+            import shepherdr_task.queue_stall as qs
+        except ImportError:  # a before-check on main, which has none
+            qs = types.SimpleNamespace(STALL_MS=20 * 60000)
+        self.qs, self.agents = qs, agents
+        p = mock.patch.object(qs, "now", lambda: self.clock if self.clock is not None else self.now_ms(), create=True)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def show(self, n):
+        return self.run_cmd(self.commands.cmd_show, id=str(n))
+
+    def needs(self, n):
+        """(status, needs, why) as shepherdr-task list and Needs you place it."""
+        return self.agents.task_status(self.task(n), [])
+
+    # ---- the repro: archived after it was queued, what it comes after done ----
+
+    def test_archived_queued_after_a_done_task_says_why_and_never_needs_you(self):
+        first = self.running("Stalls 1: the flow check")
+        self.add("Stalls 2a: reviewer wording", after=first)
+        self.run_cmd(self.commands.cmd_archive, id="2")
+        self.done_by_hand(first)
+        t0 = self.now_ms()
+        self.assertEqual(self.tick_at(t0), [])  # archived: it waits (#54), as the person chose
+        self.assertEqual(self.show(2)["reason"], "Archived: it won't start until it's back in its list")
+        self.assertEqual(self.tick_at(t0 + self.qs.STALL_MS + 1), [])
+        self.assertEqual(self.needs(2), ("queued", None, None))  # set aside by the person: never Needs you
+        self.run_cmd(self.commands.cmd_unarchive, id="2")
+        self.assertEqual(self.tick_at(t0 + self.qs.STALL_MS + 2), ["APP-2"])
+
+    def test_archive_on_a_queued_task_says_it_wont_start(self):
+        first = self.running("First")
+        self.add("Second", after=first)
+        self.add("Third", after="APP-2")
+        out = self.io.StringIO()
+        with self.redirect(out):
+            self.commands.cmd_archive(self.argparse.Namespace(folder=self.folder, json=False, id="2"))
+        self.assertIn("It won't start until it's back, and neither will the tasks after it.", out.getvalue())
+        out = self.io.StringIO()
+        with self.redirect(out):
+            self.commands.cmd_archive(self.argparse.Namespace(folder=self.folder, json=False, id="1"))
+        self.assertNotIn("won't start", out.getvalue())  # a Working one isn't held by it
+
+    def test_a_start_brings_it_back(self):
+        first = self.running("First")
+        self.add("Second", after=first)
+        self.run_cmd(self.commands.cmd_archive, id="2")
+        self.done_by_hand(first)
+        self.run_cmd(self.commands.cmd_start, id="2")
+        self.assertEqual((self.started_refs(), self.task(2).get("archived")), (["APP-2"], None))
+
+    # ---- after one that can't start: says so, Needs you after a while ----
+
+    def test_after_an_archived_one_says_so_and_needs_you_after_a_while(self):
+        first = self.running("A1")
+        self.add("A2", after=first)
+        self.add("A3", after="APP-2")
+        self.add("A4", after="APP-3")
+        self.run_cmd(self.commands.cmd_archive, id="2")
+        self.done_by_hand(first)
+        self.assertEqual(self.show(3)["reason"], 'after "A2", which is archived and won\'t start until it\'s back')
+        self.assertEqual(self.show(4)["reason"], 'after "A3", which can\'t start: "A2" is archived')
+        t0 = self.now_ms()
+        self.assertEqual(self.tick_at(t0), [])
+        self.assertEqual(self.needs(3)[0], "queued")  # not at once
+        self.assertEqual(self.tick_at(t0 + self.qs.STALL_MS - 1), [])
+        self.assertEqual(self.needs(3)[0], "queued")
+        self.assertEqual(self.tick_at(t0 + self.qs.STALL_MS), [])
+        self.assertEqual(self.needs(3), ("needs", "attention",
+                                         'Can\'t start: after "A2", which is archived and won\'t start until it\'s back'))
+        self.assertEqual(self.needs(4)[1], "attention")
+        # the app's short row line names the task at the root (core/tasks.js queueHeld)
+        self.assertEqual([(self.task(n)["start_stall"]["who"], self.task(n)["start_stall"]["what"]) for n in (3, 4)],
+                         [("A2", "is archived")] * 2)
+        # brought back: A2 starts, and A3 waits for it again, out of Needs you
+        self.run_cmd(self.commands.cmd_unarchive, id="2")
+        self.assertEqual(self.tick_at(t0 + self.qs.STALL_MS + 1), ["APP-2"])
+        self.assertEqual((self.needs(3), self.needs(4)), (("queued", None, None),) * 2)
+        self.assertEqual((self.task(3).get("start_stall"), self.task(3).get("attention")), (None, None))
+        self.assertEqual(self.show(3)["reason"], 'after "A2"')
+
+    def test_after_one_whose_start_failed(self):
+        from unittest import mock
+        first = self.running("First")
+        self.add("Second", after=first)
+        self.add("Third", after="APP-2")
+
+        def refuse(*a, **k):
+            raise self.Fail("no such agent")
+        self.done_by_hand(first)
+        with mock.patch.object(self.tick, "begin", refuse):
+            self.assertEqual(self.tick_at(self.now_ms()), [])
+        self.assertEqual(self.needs(2), ("needs", "attention", "Couldn't start: no such agent"))  # was hidden in Queued
+        self.assertEqual(self.show(3)["reason"], 'after "Second", which couldn\'t start')
+        self.assertEqual(self.tick_at(self.now_ms()), ["APP-2"])  # fixed: the next round starts it
+
+    def test_a_launch_refused_by_the_real_begin_stays_queued_with_its_plan(self):
+        """Review round 1: begin() marks it Working and drops its queue plan before its agent is launched; a launch
+        refused (no agent was started) left it Working, with no agent and no plan, and what came after it waiting."""
+        from unittest import mock
+        first = self.running("First")
+        self.add("Second", after=first)
+        self.add("Third", after="APP-2")
+        self.change(2, queue={"space": "sp9", "argv": ["claude", "--model", "opus"]}, queued_at=5)
+        self.done_by_hand(first)
+        c = self.commands
+
+        def refuse(*a, **k):
+            raise self.Fail("hc run failed: no such space")
+        t0 = self.now_ms()
+        with mock.patch.object(self.tick, "begin", self.real_begin), mock.patch.object(c, "launch", refuse), \
+                mock.patch.object(c, "brief", lambda *a, **k: "brief"), mock.patch.object(c, "reviewer_pick", lambda *a: None), \
+                mock.patch.object(c, "parent_for", lambda p, sp: p), mock.patch.object(c, "setup_for", lambda *a: None), \
+                mock.patch.object(c, "worktrees_on", lambda s, sp: True):
+            self.assertEqual(self.tick_at(t0), [])
+            t = self.task(2)
+            self.assertEqual((t["state"], t["queue"], t["queued_at"], t.get("started"), t.get("review_gate")),
+                             ("queued", {"space": "sp9", "argv": ["claude", "--model", "opus"]}, 5, None, None))
+            self.assertEqual((self.needs(2), t["attention_at"]),
+                             (("needs", "attention", "Couldn't start: hc run failed: no such space"), t0))
+            self.assertEqual(self.show(3)["reason"], 'after "Second", which couldn\'t start')
+            self.assertEqual(self.tick_at(t0 + 60000), [])  # tried again; refused again, its age kept
+            self.assertEqual(self.task(2)["attention_at"], t0)
+        self.assertEqual(self.tick_at(t0 + 120000), ["APP-2"])  # its plan is still there for the start that works
+        self.assertEqual(self.started[-1][1:3], (["claude", "--model", "opus"], "sp9"))
+
+    def test_a_held_up_one_before_it_holds_it_up(self):
+        """Review round 1: one before it held up past its limit (its machine too busy) holds it up too."""
+        from unittest import mock
+        first = self.running("First")
+        self.add("Second", after=first)
+        self.add("Third", after="APP-2")
+        self.done_by_hand(first)
+        t0 = self.now_ms()
+        with mock.patch.object(self.tick, "machine_hold", lambda: "memory 92% full"):
+            self.tick_at(t0)
+            self.assertEqual(self.show(3)["reason"], 'after "Second"')  # not yet: it may start any minute
+            self.tick_at(t0 + self.qs.STALL_MS)
+            self.assertEqual(self.show(3)["reason"], 'after "Second", which is held up: its machine is too busy (memory 92% full)')
+            self.tick_at(t0 + 2 * self.qs.STALL_MS)
+            self.assertEqual(self.needs(3)[1], "attention")
+            self.assertFalse(self.qs.can_start(self.list_tasks(), self.task(3)))
+
+    def list_tasks(self):
+        with self.store_mod.Store(self.store_mod.locate(self.folder), write=False) as s:
+            return s.data["tasks"]
+
+    def test_after_an_archived_one_in_another_folder(self):
+        """Review round 1: what it comes after in another folder can't start either (archived there): it says so, and
+        Triage counts it as not being fixed."""
+        other, _ = self.other_folder()
+        with self.store_mod.Store(self.store_mod.locate(other)) as s:
+            t = s.new("Their schema", "", "here")
+            t.update(state="queued", after=[1], archived=1, archived_by="you")
+            s.dirty = True
+            ref = s.ref(t)
+        self.add("Use their schema", after=ref)
+        t0 = self.now_ms()
+        self.tick_at(t0)
+        self.assertEqual(self.show(1)["reason"], 'after "Their schema", which is archived and won\'t start until it\'s back')
+        self.assertFalse(self.qs.can_start(self.list_tasks(), self.task(1)))
+        self.tick_at(t0 + self.qs.STALL_MS + 1)
+        self.assertEqual(self.needs(1)[1], "attention")
+        with self.store_mod.Store(self.store_mod.locate(other)) as s:  # brought back there: it only waits again
+            s.find(2).pop("archived")
+            s.dirty = True
+        self.tick_at(t0 + self.qs.STALL_MS + 61000)  # another folder's task is asked once a minute
+        self.assertEqual((self.show(1)["reason"], self.needs(1)), ('after "Their schema"', ("queued", None, None)))
+
+    def test_another_machines_task_that_cant_start(self):
+        """Review round 1: another machine's task, by its show --json: archived before it started, or in Needs you."""
+        self.assertEqual(self.qs.stuck_view({"state": "queued", "archived": 1}), "is archived")
+        self.assertEqual(self.qs.stuck_view({"state": "queued", "status": "needs"}), "can't start")
+        self.assertIsNone(self.qs.stuck_view({"state": "running", "status": "needs"}))  # Working: can still be done
+        self.assertIsNone(self.qs.stuck_view({"state": "queued", "status": "queued"}))
+        # round 2: its own words when that machine has this patch: the cause, before it is in Needs you there
+        self.assertEqual(self.qs.stuck_view({"state": "queued", "stuck": 'can\'t start: "A2" is archived'}),
+                         'can\'t start: "A2" is archived')
+        self.assertIsNone(self.qs.stuck_view({"state": "queued", "archived": 1, "stuck": None}))  # it says: nothing
+        first = self.running("A1")
+        self.add("A2", after=first)
+        self.add("A3", after="APP-2")
+        self.run_cmd(self.commands.cmd_archive, id="2")
+        self.assertEqual((self.show(2)["stuck"], self.show(3)["stuck"], self.show(1)["stuck"]),
+                         ("is archived", 'can\'t start: "A2" is archived', None))
+
+    def test_one_elsewhere_that_cant_start_is_seen_while_one_here_still_works(self):
+        """Review round 2: after one here still at work and one in another folder archived there: the tick asked
+        elsewhere only once nothing here held it, so it never said so, and Triage counted it as being fixed."""
+        import shepherdr_task.filing_gate as gate
+        other, _ = self.other_folder()
+        with self.store_mod.Store(self.store_mod.locate(other)) as s:
+            t = s.new("Their schema", "", "here")
+            t.update(state="queued", after=[1])
+            s.dirty = True
+            ref = s.ref(t)
+        here = self.running("Ours")
+        self.add("Fix the schema loop", after=[here, ref])
+        t0 = self.now_ms()
+        self.tick_at(t0)
+        with self.store_mod.Store(self.store_mod.locate(other)) as s:  # archived there after it was added here
+            s.find(2).update(archived=1, archived_by="you")
+            s.dirty = True
+        self.tick_at(t0 + 1000)
+        self.assertEqual(self.task(2)["start_stall"]["why"], 'after "Their schema", which is archived and won\'t start until it\'s back')
+        self.assertEqual(self.task(2)["after_ext"][0]["stuck"], "is archived")
+        self.tick_at(t0 + 1000 + self.qs.STALL_MS)
+        self.assertEqual(self.needs(2)[1], "attention")
+        keys = {t["title"] for t in gate.tasks_of([{"folder": self.folder, "tasks": self.list_tasks()}], "o/r")
+                if t["state"] in gate.ACTIVE}
+        self.assertEqual(keys, {"Ours"})
+
+    def test_another_machine_is_asked_with_the_lock_let_go(self):
+        """Final checks 1 and 2: another machine asked under the list's lock let a slow one (a minute a call) hold every
+        other shepherdr-task here; asked only once nothing here held it, one archived there went unseen. Now it is asked
+        with the lock let go, while one here still works too, and a title with quotes in it stays whole."""
+        import fcntl
+        from unittest import mock
+        asked, free = [], []
+        with self.store_mod.Store(self.store_mod.locate(self.folder), write=False) as s:
+            lock = self.store_mod.lock_path(s.path)
+
+        def ext_state(x):
+            asked.append(x["ref"])
+            with open(lock, "a") as f:  # another shepherdr-task here takes the lock meanwhile
+                try:
+                    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    fcntl.flock(f, fcntl.LOCK_UN)
+                    free.append(True)
+                except OSError:
+                    free.append(False)
+            x["title"] = 'Build "public API" adapter'
+            if state[0] == "archived":
+                x["stuck"] = 'can\'t start: "Publish the schema" is archived'
+                x["root"] = {"who": "Publish the schema", "what": "is archived"}
+            return "queued"
+        state = ["queued"]
+        later = lambda: self.clock if self.clock is not None else self.now_ms()
+        here = self.running("Ours")
+        with mock.patch.object(self.queues, "ext_state", ext_state), mock.patch.object(self.queues, "now", later):
+            self.add("Use the API", after=[here, "vm-b:HAT-12"])
+            n = len(asked)  # asked once when it was added (the person's own command)
+            t0 = self.now_ms()
+            state[0] = "archived"  # archived there after it was added here
+            self.tick_at(t0 + 70000)
+            self.assertEqual((len(asked), free[n:]), (n + 1, [True]))  # the tick asked, with the lock let go
+            self.tick_at(t0 + 71000)  # review round 3: asked after the starts, the answer counts the pass after
+            st = self.task(2)["start_stall"]
+            self.assertEqual((st["who"], st["what"]), ("Publish the schema", "is archived"))  # quotes in a title: whole
+            self.assertEqual(st["why"], 'after "Build "public API" adapter", which can\'t start: "Publish the schema" is archived')
+            self.tick_at(t0 + 71000 + self.qs.STALL_MS)
+            self.assertEqual(self.needs(2)[1], "attention")  # while "Ours" still works
+            self.assertFalse(self.qs.can_start(self.list_tasks(), self.task(2)))
+            m = len(asked)
+            self.tick_at(t0 + 71000 + self.qs.STALL_MS + 1000)
+            self.assertEqual(len(asked), m)  # at most once a minute, as before
+
+    def test_another_machine_never_delays_a_start_or_keeps_another_unasked(self):
+        """Review round 3: the tick asked up to three other machines, one by one, before it started anything, so one
+        that doesn't answer (a minute a call) held up a start that waited on nothing there, and four tasks on it took
+        every call, round after round, so one on another machine went unasked. Now the pass starts first, then asks
+        one machine, the longest unasked first."""
+        from unittest import mock
+        asked, seen = [], []
+        ticking = [False]
+
+        def ext_state(x):
+            if not ticking[0]:  # the person's own add: there, nothing done yet
+                return "queued"
+            asked.append(x["ref"])
+            seen.append(self.task(2)["state"])  # what the list on disk says during the call
+            if x["machine"] == "vm-off":
+                raise self.Fail("vm-off didn't answer.")
+            x["title"] = "Theirs"
+            return "done"
+        later = lambda: self.clock if self.clock is not None else self.now_ms()
+        first = self.running("First")
+        self.add("Second", after=first)  # 2: waits on nothing elsewhere
+        here = self.running("Ours")
+        with mock.patch.object(self.queues, "ext_state", ext_state), mock.patch.object(self.queues, "now", later):
+            self.add("Use the off ones", after=[here, "vm-off:A-1", "vm-off:A-2", "vm-off:A-3", "vm-off:A-4"])
+            self.change(4, after_ext=[{**x, "checked": 0} for x in self.task(4)["after_ext"]])  # the longest unasked
+            self.add("Use vm-b's", after="vm-b:HAT-12")  # 5
+            self.done_by_hand(first)
+            ticking[0] = True
+            t0 = self.now_ms() + 70000
+            self.assertEqual(self.tick_at(t0), ["APP-2"])  # started this pass, before any machine was asked
+            self.assertEqual((asked, seen), (["vm-off:A-1"], ["running"]))  # one call, after the start
+            for i in range(1, 4):  # one a pass: the other off ones, then vm-b's, the longest unasked
+                self.tick_at(t0 + i * 1000)
+            self.assertEqual(asked, ["vm-off:A-1", "vm-off:A-2", "vm-off:A-3", "vm-off:A-4"])
+            self.assertEqual(self.tick_at(t0 + 4000), [])
+            self.assertEqual(asked[-1], "vm-b:HAT-12")  # never kept unasked by vm-off's four
+            self.assertEqual(self.tick_at(t0 + 5000), ["APP-5"])  # vm-b's was done: it starts the pass after
+            self.assertEqual(len(asked), 5)  # vm-off's are asked again only a minute after each was
+
+    def test_an_answer_is_kept_only_where_it_still_holds(self):
+        """Final check 2: the list read again after the lock comes back; an answer for a task that started, or no
+        longer comes after that task, meanwhile, is dropped."""
+        from unittest import mock
+        later = lambda: self.clock if self.clock is not None else self.now_ms()
+        here = self.running("Ours")
+        calls = []
+
+        def ext_state(x):
+            calls.append(x["ref"])
+            if len(calls) > 1:  # meanwhile, another shepherdr-task here takes it off what it waits for
+                self.change(2, after_ext=[])
+            x["title"] = "Theirs"
+            return "running"
+        with mock.patch.object(self.queues, "ext_state", ext_state), mock.patch.object(self.queues, "now", later):
+            self.add("Use theirs", after=[here, "vm-b:HAT-12"])
+            self.tick_at(self.now_ms() + 70000)
+        self.assertEqual(self.task(2)["after_ext"], [])
+
+    def test_the_root_kept_as_fields(self):
+        """Final check 2: the root of a chain elsewhere kept as fields, never read back out of its words."""
+        tasks = [{"id": 1, "state": "queued", "title": 'Publish "the" schema', "archived": 1},
+                 {"id": 2, "state": "queued", "title": 'Build "public API" adapter', "after": [1]}]
+        self.assertEqual(self.qs.stuck(tasks, tasks[1]), 'can\'t start: "Publish "the" schema" is archived')
+        self.assertEqual(self.qs.root_of(tasks, tasks[1]), {"who": 'Publish "the" schema', "what": "is archived"})
+        self.assertEqual(self.qs.root_of(tasks, tasks[0]), {"who": 'Publish "the" schema', "what": "is archived"})
+        x = {"ref": "vm-b:HAT-1", "machine": "vm-b", "state": "queued", "title": "Theirs", "stuck": "can't start"}
+        import types
+        cause = self.qs.held_up(types.SimpleNamespace(data={"tasks": []}), {"id": 9, "state": "queued", "after_ext": [x]})
+        self.assertEqual((cause["who"], cause["what"]), ("Theirs", "can't start"))  # an older machine: its words, whole
+
+    def test_a_refused_start_keeps_the_setup_its_new_worktree_is_owed(self):
+        """Review round 2: the start that made its worktree was refused before its setup (Before the agent starts) ran;
+        the retry found the worktree there and skipped the setup."""
+        from unittest import mock
+        import shepherdr_task.launch as launch
+        wt = os.path.join(self.tmp, "wt")
+        t = {"id": 1, "state": "queued", "mode": "worktree", "queue": {"space": "sp1"}}
+        before = self.qs.before_start(t)
+        os.makedirs(wt)  # begin() made it, then the launch was refused
+        t.update(state="running", started=5, worktree=wt)
+        t.pop("queue")
+        self.qs.couldnt_start(t, before, self.Fail("no such space"))
+        self.assertEqual((t["state"], t["queue"], t["worktree"]), ("queued", {"space": "sp1"}, wt))
+        with mock.patch.object(launch, "settings_for", lambda s, sp: {"tasks": {"setup": "bun install"}}):
+            self.assertEqual(launch.setup_for(None, t, "sp1", True), "bun install")  # had: True, as the retry finds it
+            self.assertIsNone(launch.setup_for(None, t, "sp1", True))  # once only
+        # one whose worktree was there before this start owes nothing new; a setup that had failed is owed again
+        t = {"id": 2, "state": "queued", "mode": "worktree", "worktree": wt, "setup_failed": {"code": 1}}
+        before = self.qs.before_start(t)
+        t.pop("setup_failed")  # setup_for() took it, then the launch was refused
+        self.qs.couldnt_start(t, before, self.Fail("x"))
+        self.assertEqual(t["setup_failed"], {"code": 1})
+        t = {"id": 3, "state": "queued", "mode": "worktree", "worktree": wt}
+        self.qs.couldnt_start(t, self.qs.before_start(t), self.Fail("x"))
+        self.assertNotIn("setup_failed", t)
+
+    def test_needs_you_keeps_a_wait_record_with_its_age(self):
+        """Review round 1: a list that keeps wait records showed it Working, then as a reply wait with no age. It gets
+        an attention wait, from when it was held up, and keeps it until it can start."""
+        from unittest import mock
+        import shepherdr_task.news as news
+        import shepherdr_task.wait_record as wr
+        first = self.running("First")
+        self.add("Second", after=first)
+        self.run_cmd(self.commands.cmd_archive, id="2")
+        self.add("Third", after="APP-2")
+        self.done_by_hand(first)
+        t0 = self.now_ms()
+        self.tick_at(t0)
+        self.tick_at(t0 + self.qs.STALL_MS)
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            t = s.find(3)
+            v, event, _ = news.news_state(s, t, [])
+            self.assertEqual((v["status"], v["needs"], event), ("needs", "attention", "waiting"))
+            with mock.patch.object(wr, "now", lambda: t0 + self.qs.STALL_MS + 5 * 60000):
+                changed, _ = wr.track(t, v, [])
+            w = wr.open_wait(t)
+            self.assertTrue(changed)
+            self.assertEqual((w["kind"], w["mark"]), ("attention", f"attention:{t0}"))
+            self.assertEqual(w["first"], t0)  # round 2: its age from when it was first held up, never from zero
+            s.dirty = True
+        self.run_cmd(self.commands.cmd_unarchive, id="2")
+        self.tick_at(t0 + self.qs.STALL_MS + 1)
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            t = s.find(3)
+            v, _, _ = news.news_state(s, t, [])
+            wr.track(t, v, [])
+            self.assertIsNone(wr.open_wait(t))  # it can start again: the wait ended
+
+    def test_a_busy_machine_needs_you_after_a_while_and_clears(self):
+        from unittest import mock
+        first = self.running("First")
+        self.add("Second", after=first)
+        self.done_by_hand(first)
+        t0 = self.now_ms()
+        with mock.patch.object(self.tick, "machine_hold", lambda: "vm-a's memory is 92% full"):
+            self.assertEqual(self.tick_at(t0), [])
+            self.assertEqual(self.needs(2)[0], "queued")
+            self.assertEqual(self.tick_at(t0 + self.qs.STALL_MS), [])
+            self.assertEqual(self.needs(2), ("needs", "attention", "Can't start: its machine is too busy (vm-a's memory is 92% full)"))
+        self.assertEqual(self.tick_at(t0 + self.qs.STALL_MS + 1), ["APP-2"])
+        self.assertIsNone(self.task(2).get("start_stall"))
+
+    def test_waiting_on_one_still_at_work_is_no_stall(self):
+        first = self.running("First")
+        self.add("Second", after=first)
+        self.change(1, archived=1, archived_by="you")  # archived while Working: it can still be done
+        t0 = self.now_ms()
+        self.assertEqual(self.tick_at(t0 + 10 * self.qs.STALL_MS), [])
+        self.assertEqual(self.needs(2), ("queued", None, None))
+        self.assertEqual(self.show(2)["reason"], 'after "First"')
+
+    # ---- Triage: being fixed only while it can still start ----
+
+    def test_triage_counts_a_queued_task_only_while_it_can_start(self):
+        import shepherdr_task.filing_gate as gate
+        first = self.running("First")
+        self.add("Fix the login loop", after=first)          # 2: can start
+        self.add("Fix the logout loop", after=first)         # 3: archived
+        self.add("Fix the signup loop", after="APP-3")       # 4: after an archived one
+        self.add("Fix the reset loop")                       # 5: To do, the person's Start
+        self.run_cmd(self.commands.cmd_archive, id="3")
+        with self.store_mod.Store(self.store_mod.locate(self.folder), write=False) as s:
+            d = s.data
+        keys = {t["title"] for t in gate.tasks_of([d], "o/r") if t["state"] in gate.ACTIVE}
+        self.assertEqual(keys, {"First", "Fix the login loop", "Fix the reset loop"})
+
+    def test_seams(self):
+        """The upstream lines this rests on (dmalis/shepherdr#706)."""
+        import inspect
+        turn = inspect.getsource(self.tick.tick_turn)
+        self.assertIn("or t.get(\"archived\"):  # dmalis/shepherdr#54", turn)
+        self.assertIn("queue_stall.note(s, t, queue_stall.held_up(s, t))", turn)
+        self.assertIn("queue_stall.note(s, t, queue_stall.held_up(s, t, held))", turn)
+        self.assertIn("queue_stall.couldnt_start(t, before, e)", turn)
+        begin = inspect.getsource(self.real_begin)  # what couldnt_start() puts back: what begin() changes before launch
+        for k in ("queue", "queued_at", "attention", "held", "scheduled_for", "review_gate", "started"):
+            self.assertIn(f'"{k}"', begin)
+            self.assertIn(k, self.qs.START_FIELDS)
+        self.assertIn("_stuck(x, queue_stall.stuck_view(d), d.get(\"stuck_root\"))", inspect.getsource(self.queues.ext_state))
+        import shepherdr_task.wait_record as wr
+        self.assertIn('t.get("state") == "queued" and t.get("attention")', inspect.getsource(wr._track))
+        self.assertIn("stuck = reason(s, task)", inspect.getsource(self.queues.queue_reason))
+        self.assertIn('if st == "queued" and task.get("attention")', inspect.getsource(self.agents.task_status))
+        self.assertIn("unarchive(s, t)  # dmalis/shepherdr#706", inspect.getsource(self.commands.cmd_start))
+        import shepherdr_task.filing_gate as gate
+        self.assertIn("can_start(d[\"tasks\"], t)", inspect.getsource(gate.tasks_of))
+        with open(os.path.join(ROOT, "core", "tasks.js")) as f:
+            js = f.read()
+        self.assertIn("export function queueReason(list, task) {\n  // dmalis/shepherdr#706", js)
+        self.assertIn('if (st === "queued" && task.attention && !task.archived) need("attention", task.attention);', js)
+        self.assertIn("queue_stall.prefetch_ext(s)", inspect.getsource(self.tick.tick_store))
+        self.assertIn("refresh_ext(s, t, budget=budget, machines=False)", turn)
+        with open(os.path.join(ROOT, "web", "plugins", "tasks", "client.tsx")) as f:
+            tsx = f.read()  # round 2: Start in Needs you is still the person's go past what it comes after
+        self.assertIn("const now = t.status === 'queued' || !!t.queueHeld", tsx)
+        self.assertIn("...(now ? { now: true } : {}),", tsx)
+        self.assertIn("now ? 'Start now' : 'Start task'", tsx)  # final check 1: the label says what Start does
+        import shepherdr_task.launch as launch
+        self.assertIn('failed = task.pop("setup_failed", None)', inspect.getsource(launch.setup_for))
 
 
 class CommandLineWords(unittest.TestCase):

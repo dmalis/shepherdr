@@ -20,7 +20,7 @@ const sansLeft = (w: unknown) => (typeof w === "string" ? w.replace(/ · (about 
 import { FIND } from "../core/chat-log.js";
 import { isHelper, subagentsOf } from "../core/chat-view.js";
 // The core is plain JavaScript; its defaults read as narrow types to TypeScript.
-const { place, refOf, taskKey, autoPrefix, reportOf, ownReport, secondLine, leftOf, queueReason, machineOf, inSpace, starting, STARTING_MS } = T as any;
+const { place, refOf, taskKey, autoPrefix, reportOf, ownReport, secondLine, leftOf, queueReason, queueHeld, machineOf, inSpace, starting, STARTING_MS } = T as any;
 import * as S from "../core/spaces.js";
 const { sidebarOf, lastAssistantOf, isUnread, inOrder, byMachineOrder, machineOrderOf } = S as any;
 
@@ -409,6 +409,8 @@ export class Model {
         // x.startup_wait: the agent its startup wait names, as this hub names it (#560): a Send waits while it has no status
         x: { startup_wait: asked.trust_ask ?? null, mode: task.mode ?? null, merged: !!task.merged, quiet: task.quiet ?? null, told: task.told ?? null, automation: task.automation ?? null, stopped_by: task.stopped_by ?? null, stopped_why: task.stopped_why ?? null,
           merge_failed: task.merge_failed ?? null, attention_at: task.attention_at ?? null, after: task.after ?? null,
+          // dmalis/shepherdr#706: why a queued task can't start by itself (core queueHeld), for its row
+          queue_held: queueHeld(task),
           // dmalis/shepherdr#576: an older record's earlier merge queue entry, never acted on (shepherdr_task/queue_owed.py)
           queue_unsure: task.queue_unsure ? true : null,
           // fork "Needs you 6a": its inferred wait as shepherdr-task keeps it (service/wait-record.ts)

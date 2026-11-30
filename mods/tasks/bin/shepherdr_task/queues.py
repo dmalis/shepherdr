@@ -8,6 +8,7 @@ import sys
 
 from .base import beside_store, ENTRY, Fail, guard, HOME, now, STORE
 from .store import parse_ref, prefixes_in_use, quoted, read_list, store_path
+from . import queue_stall  # dmalis/shepherdr#706
 
 
 # ---- queues ---------------------------------------------------------------------------------
@@ -82,6 +83,8 @@ def ext_state(x):
             return ext_state(x)
         if t and t.get("title"):
             x["title"] = t["title"]  # SHEP-322: what a reason says instead of its key
+        what = t and queue_stall.stuck(d.get("tasks") or [], t)
+        _stuck(x, what, what and queue_stall.root_of(d.get("tasks") or [], t))
         return t.get("state") if t else None
     args = [sys.executable, ENTRY, "--on", x["machine"], "show", ref, "--json"]
     guard(["hc"])
@@ -96,6 +99,7 @@ def ext_state(x):
     if isinstance(d, dict) and d.get("state"):
         if d.get("title"):
             x["title"] = d["title"]
+        _stuck(x, queue_stall.stuck_view(d), d.get("stuck_root"))
         return d["state"]
     err = (d or {}).get("error") if isinstance(d, dict) else None
     if err and ("No task" in err or "isn't a task" in err):
@@ -104,11 +108,26 @@ def ext_state(x):
     raise Fail(err or re.sub(r"^[\w.]*Fail: ", "", last))
 
 
-def refresh_ext(s, task, force=False, budget=None):
+def _stuck(x, what, root=None):
+    """dmalis/shepherdr#706: that task can't start by itself in its own list (queue_stall.stuck), and the task at the
+    root of it ({who, what}, queue_stall.root_of): kept with its state."""
+    if what:
+        x["stuck"] = what
+    else:
+        x.pop("stuck", None)
+    if what and isinstance(root, dict) and root.get("who") is not None and root.get("what"):
+        x["root"] = {"who": str(root["who"])[:200], "what": str(root["what"])[:300]}
+    else:
+        x.pop("root", None)
+
+
+def refresh_ext(s, task, force=False, budget=None, machines=True):
     """Asks again about the other tasks it waits for: another folder's at once, another machine's
-    at most every EXT_EVERY (budget: how many machine calls are left this pass, a [n] list)."""
+    at most every EXT_EVERY (budget: how many machine calls are left this pass, a [n] list).
+    machines=False: another folder's only, a read of its list (dmalis/shepherdr#706: never a call that waits under
+    the lock while what it comes after here still holds it)."""
     for x in task.get("after_ext") or []:
-        if x.get("state") == "done":
+        if x.get("state") == "done" or (x.get("machine") and not machines):
             continue
         if x.get("machine") and not force:
             if now() - (x.get("checked") or 0) < EXT_EVERY or (budget is not None and budget[0] <= 0):
@@ -188,6 +207,10 @@ def queue_reason(s, task, hold=True):
     ("vm-a's memory is 92% full", HERD-40); None when it can go. Never a count: any number of tasks
     run at once (3.2). hold=False: only what it comes after (a queued task started again)."""
     refresh_ext(s, task)
+    from .queue_stall import reason  # dmalis/shepherdr#706: archived, or after one that can't start: it says so
+    stuck = reason(s, task)
+    if stuck:
+        return stuck
     known = {t["id"]: t for t in s.data["tasks"]}
     # SHEP-322: by title, never by key
     wait = [quoted(known[i].get("title")) for i in waiting_for(s, task)] + [

@@ -156,7 +156,8 @@ test("in the list: the space's count, Everything's and a folded machine's are re
   expect(html).not.toMatch(/class="row[^"]*"[^>]*>(?:(?!<\/button>).)*class="cnt/)
   expect(row('p:vm:root')).not.toContain('cnt')
   // fork Needs you 5/6: two tasks stopped on an error and one waiting for a reply are their Shepherdr's first, not counted
-  expect(html).toContain('aria-label="Everything: 13 need you"')
+  // dmalis/shepherdr#706: and BLOG-17, a queued task that can't start, in Needs you
+  expect(html).toContain('aria-label="Everything: 14 need you"')
   setUI({ shut: { 'm:studio': true } })
   expect(renderToStaticMarkup(<List snap={demo()} />)).toContain('aria-label="studio: 2 need you"')
 })

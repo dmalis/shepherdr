@@ -108,6 +108,23 @@ test("Up next: it waits for the tasks not done yet, the first by title and the r
   expect(by("APP-11").afterMore).toBeUndefined();
 });
 
+test("Up next: a queued task that can't start carries why, for its row (dmalis/shepherdr#706)", async () => {
+  const { enrich } = await import("./next.ts");
+  const { readFileSync } = await import("node:fs");
+  const spaces = [{ id: "sp1", folder: "/srv/app", machine: null }];
+  const row = (id: number, title: string, section: string, x: any = {}) => ({ ref: `APP-${id}`, id, title, folder: "/srv/app", machine: null, section, x });
+  const snapTask = (id: number) => ({ id: `APP-${id}`, name: "", place: "sp1", status: "queued", state: "queued", on: "mini", created: "", age: "" });
+  const rows = [row(1, "Old one", "done"), row(2, "Set aside", "queued", { after: [1], queue_held: "Archived: it won’t start until it’s back" }),
+    row(3, "Waits", "queued", { after: [1] })];
+  const snap: any = { places: [{ id: "sp1", chat: "p:sp1", name: "app", machine: "mini" }], tasks: [2, 3].map(snapTask), machines: [] };
+  const out: any = enrich(snap, { spaces, rows, archived: [], asked: () => null, reportOf: () => null, config: { plans: [], all: { agents: { Tasks: {} } } } } as any);
+  const by = (id: string) => out.tasks.find((t: any) => t.id === id);
+  expect(by("APP-2").queueHeld).toBe("Archived: it won’t start until it’s back");
+  expect(by("APP-3").queueHeld).toBeUndefined();
+  // the seam: the service's facts take it from core's queueHeld
+  expect(readFileSync(new URL("./model.ts", import.meta.url), "utf8")).toContain("queue_held: queueHeld(task),");
+});
+
 test("Up next: another folder's or machine's task it waits for is named too (dmalis/shepherdr#54: its Start dialog says so)", async () => {
   const { enrich } = await import("./next.ts");
   const spaces = [{ id: "sp1", folder: "/srv/app", machine: null }];
