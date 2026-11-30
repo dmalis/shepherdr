@@ -1,7 +1,7 @@
 // dmalis/shepherdr#599: the service's own records that hold the person's words or choices (their answers, the asks
 // that ended, messages held for an agent, sent records, settings and instructions, the alerts' read marks, model
 // pins, Triage's yeses, notification choices, apps allowed without asking, hand-over answers) are saved the way
-// herdr-task saves a task list (mods/tasks/bin/herdr_task/durable.py): written whole to a temp file that is synced,
+// shepherdr-task saves a task list (mods/tasks/bin/shepherdr_task/durable.py): written whole to a temp file that is synced,
 // renamed over the record, then the folders that lead to it are synced. Only then is a save "saved".
 // - "not saved": it failed before the rename, the record on disk is as it was;
 // - "not confirmed": the new record is in place, readers see it, but a crash could still lose it.

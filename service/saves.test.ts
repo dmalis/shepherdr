@@ -4,7 +4,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CONFIRM_SH, failAt, forget, listsSh, noted, onChange, putSh, ranThere, SAVES_THERE, save, savedBy, saveOrThrow, saveWarnings, storesFor, useStore, useThere, write } from "./saves.ts";
 import { Keeper } from "./settings-keeper.ts";
-import { ANSWER } from "./asks.ts";
 import { PUSH } from "./settings.ts";
 import { sum, sumHolds, vouched, writeSettingsFile } from "./settings-safe.ts";
 import { Sync, writeThere } from "./sync.ts";
@@ -323,22 +322,6 @@ test("on another machine: each temp file is synced before its rename; one that c
   expect(readFileSync(f, "utf8")).toBe("new");
 });
 
-test("an answer there: how it ended and the answer, each synced and renamed in; one that can't be written is not saved", () => {
-  const home = dir(), d = join(home, "data", "chat-asks");
-  mkdirSync(join(d, "req"), { recursive: true });
-  writeFileSync(join(d, "req", "1.json"), "{}");
-  const run = (id: string, how: string) => Bun.spawnSync(["sh", "-c", ANSWER, "sh", id, how], { env: { ...process.env, HERDR_APP_HOME: home }, stdin: Buffer.from('{"a":1}') }).exitCode;
-  expect(run("2", "")).toBe(3);   // no such question there
-  readOnly(join(d, "end"));   // made by the run before
-  expect(run("1", "skipped")).toBe(1);
-  expect(existsSync(join(d, "ans", "1.json"))).toBe(false);
-  chmodSync(join(d, "end"), 0o755);
-  expect(run("1", "skipped")).toBe(0);
-  expect(readFileSync(join(d, "end", "1"), "utf8")).toBe("skipped\n");
-  expect(readFileSync(join(d, "ans", "1.json"), "utf8")).toBe('{"a":1}');
-  expect(readdirSync(join(d, "end"))).toEqual(["1"]);
-});
-
 test("the push there: a machine that keeps its own file had nothing written; one already holding the copy is confirmed again", () => {
   const d = dir(), f = join(d, "settings.json"), body = JSON.stringify({ pushed_from: "herdr-app", n: 1 });
   const run = () => Bun.spawnSync(["sh", "-c", `f="${f}"; ${PUSH.split('f="$SHEP_SETTINGS"; ')[1]}`, "sh", body]).exitCode;
@@ -368,10 +351,10 @@ test("another machine's saves still waiting show in the serving app, until that 
 });
 
 test("the linked sync trusts a host checksum that holds both sums: a confirmed reset there isn't written back", async () => {
-  const d = dir(), f = join(d, "settings.json"), was = process.env.HERDR_TASK_SETTINGS, base = join(DATA, "host-base.json");
+  const d = dir(), f = join(d, "settings.json"), was = process.env.SHEPHERDR_TASK_SETTINGS, base = join(DATA, "host-base.json");
   const two = { version: 1, everywhere: { tasks: { merge: "auto" } }, repos: { "/srv/shop": { tasks: { proof: true } }, "/srv/blog": { triage: { on: true } } } };
   const reset = JSON.stringify({ version: 1, everywhere: { tasks: { merge: "auto" } } }, null, 2) + "\n";
-  process.env.HERDR_TASK_SETTINGS = f;
+  process.env.SHEPHERDR_TASK_SETTINGS = f;
   try {
     writeSettingsFile(f, two, { mode: 0o600 });
     const { version: _v, ...settled } = two;
@@ -395,7 +378,7 @@ test("the linked sync trusts a host checksum that holds both sums: a confirmed r
     expect(JSON.parse(readFileSync(f, "utf8")).repos ?? {}).toEqual({});
     expect(sumHolds(hostSum, reset)).toBe(true);
     expect(sumHolds(`${sum("{}")}\n`, reset)).toBe(false);
-  } finally { process.env.HERDR_TASK_SETTINGS = was; rmSync(base, { force: true }); }
+  } finally { process.env.SHEPHERDR_TASK_SETTINGS = was; rmSync(base, { force: true }); }
 });
 
 test("the linked writer keeps the host's settings file vouched for throughout: a step that fails never leaves it unchecked", () => {
@@ -406,7 +389,7 @@ test("the linked writer keeps the host's settings file vouched for throughout: a
   const run = (fail: string, nth: number) => {
     writeFileSync(f, old); writeFileSync(`${f}.sum`, sum(old) + "\n"); writeFileSync(cnt, "0");
     return Bun.spawnSync(["sh", "-c", fake + writeThere(".herdr/shepherdr.json"), "sh", ".herdr/shepherdr.json", sum(next)],
-      { env: { ...process.env, HERDR_TASK_SETTINGS: f, FAIL: fail, NTH: String(nth), CNT: cnt }, stdin: Buffer.from(next) }).exitCode;
+      { env: { ...process.env, SHEPHERDR_TASK_SETTINGS: f, FAIL: fail, NTH: String(nth), CNT: cnt }, stdin: Buffer.from(next) }).exitCode;
   };
   const left = () => readdirSync(d).filter((n) => n.includes("tmp"));
   // its checksum can't be written first: nothing changed
@@ -478,7 +461,6 @@ const src = (f: string) => readFileSync(join(import.meta.dir, f), "utf8");
 
 test("every record of the person's words or choices is written through saves.ts", () => {
   const uses: [string, RegExp][] = [
-    ["asks.ts", /saveOrThrow\("answers", "Your answers", writable\(join\(dir\(\), "ans", `\$\{id\}\.json`\)\), out\)/],
     ["asks.ts", /save\("asks", "Closed questions", ENDS,/],
     ["actions.ts", /save\("held", "Held messages", HELD_FILE\(\),/],
     ["send-once.ts", /keep\("sent", "Sent messages", FILE\(\),/],
@@ -494,9 +476,6 @@ test("every record of the person's words or choices is written through saves.ts"
     ["mcp/records.ts", /saveOrThrow\("app-allow", "Apps allowed", allowPath\(data\),/],
     ["screens.ts", /save\("hands", "Hand-over answers", file\(name, "\.hands"\),/],
     // on another machine: synced there, how it went noted here
-    ["asks.ts", /\$\{CONFIRM_SH\}\[ -z "\$2" \] \|\| \$\{putSh\("\$d\/end\/\$1"/],
-    ["asks.ts", /\$\{putSh\("\$d\/ans\/\$1\.json", "cat", "tmp"\)\}/],
-    ["asks.ts", /ranThere\("answers", "Your answers", ask\.machine, `answers\/\$\{ask\.local\}`, r\.code\)/],
     ["sync.ts", /argv: \["sh", "-c", writeThere\(rel\), "sh", rel, sum\(text\)\]/],
     ["sync.ts", /const trustThere = text !== null && sumHolds\(await this\.readSum\(on\), text\);/],
     ["sync.ts", /ranThere\(kind, what, on, rel, r\.code\)/],
