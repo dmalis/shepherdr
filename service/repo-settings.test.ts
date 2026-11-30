@@ -120,8 +120,8 @@ test("#602: an older setting's start command shows as its CLI, model and effort 
     expect(shop.agent.cmd).toEqual({ agent: "codex", model: "gpt-5", effort: "high" });
     expect(JSON.stringify(c)).not.toContain("tok123");
     expect(JSON.stringify(c)).not.toContain("/opt/bin");
-    // Final check set to On where reviewer records are off: it never runs, said beside the choice
-    expect([shop.final_check.value, shop.final_check.from, shop.final_check.note]).toEqual(["Off", "project", "Set to On. It needs reviewer records, which are off here"]);
+    // dmalis/shepherdr#730: a retired Final check is no project row: only a task started before it shows its own
+    expect(shop.final_check).toBeUndefined();
   });
 });
 

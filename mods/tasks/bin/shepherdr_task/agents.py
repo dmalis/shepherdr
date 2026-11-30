@@ -336,6 +336,10 @@ def ready_wait(task, live):
         return MERGING
     if task.get("merge_queued") and task.get("pr"):
         return IN_QUEUE_LINE
+    from .landing import on_hold_line  # dmalis/shepherdr#730: On hold leaves Ready, its why on its row
+    held = on_hold_line(task)
+    if held:
+        return held
     from .checkwait import line  # dmalis/shepherdr#42: its checks still run: never "Merging" yet
     checks = line(task)
     if checks:

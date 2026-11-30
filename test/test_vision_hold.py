@@ -859,7 +859,10 @@ class Guidance(unittest.TestCase):
         """dmalis/shepherdr#616 pins: the one merge guard calls it, ready's policy and Accept do too."""
         import inspect
         self.assertIn("vision_hold", inspect.getsource(merge_guard.pr_merge))
-        self.assertIn("vision_hold.policy", inspect.getsource(commands.finalize))
+        # dmalis/shepherdr#730: ready's policy is landing.py's, which asks the vision hold for old and new tasks alike
+        from shepherdr_task import landing
+        self.assertIn("landing.policy", inspect.getsource(commands.finalize))
+        self.assertEqual(inspect.getsource(landing.policy).count("vision_hold.policy"), 2)
         self.assertIn("vision_hold.asked", inspect.getsource(commands._merge_now))
         self.assertIn("vision_hold.settle", inspect.getsource(commands._merge_now))
         self.assertTrue(commands.merge_waits(vision_hold.HELD))

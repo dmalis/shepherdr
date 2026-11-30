@@ -99,7 +99,7 @@ by an agent).
    until slice 2 replaces what they enforce. Seams: `review_records.py`, `commands.py` rounds, `reviewers.py`,
    `review_without.py`, `settings.py` review keys. Absorbs #725 (a finished reviewer wakes its worker) and the
    records part of #673.
-2. **The decision at the merge:** one policy module called where ready, accept, the scheduler's queue and the merge
+2. **Built (below, "Slice 2 as built").** **The decision at the merge:** one policy module called where ready, accept, the scheduler's queue and the merge
    guard decide today (`commands.py`, `merge_guard.py`, `tick.py`, `review_risk.py`, `review_decide.py`,
    `github.py`); the three "isn't fully green" paths; Ask me first for; the landing record; follow-ups through the
    existing issue gate and Triage's start; Final check and Rounds the Assistant may add removed; the generic
@@ -184,3 +184,50 @@ reviewer takes exactly the path it took before (its own tests unchanged).
 
 Not built here: everything from slice 2 on. Today's switches (Final check, Rounds the Assistant may add, the risky
 hold) stay as they are.
+
+
+## Slice 2 as built
+
+`shepherdr_task/landing.py`: the one policy. `commands.py` (ready and Accept), `merge_guard.py` (every merge, the
+queue's too) and `tick.py` (a queue entry put in from outside) ask it; it answers land, one targeted fix, or a visible
+wait. `who_decides.py` stays: it says who gets a question, landing.py says what the question is.
+
+- **New tasks only.** A task's first brief stamps it (`landing_v`, `settings.keep_review`); a task briefed before keeps
+  Final check, Rounds the Assistant may add and the risky hold until it finishes (`landing.covers`). Its brief keeps
+  the two switches (`brief_landing`), as it keeps Review.
+- **When review isn't fully green** (`tasks.review_not_green`: `decides`, the default; `ask`; `merge`). "Not green":
+  the rounds are used and the last round still says must fix, or the final commit has no verdict of its own (the last
+  fix after the rounds). Passed, or review off, lands by Merge.
+  - `decides`: at ready, one decision request to the task's Assistant through the task's wait (`wait_record`), bound to
+    the commit and the pull request's base, with the brief, the diff since the last reviewed commit, its findings and
+    its checks. Its answers (`answer --land`): merge; merge and a follow-up; one targeted fix (once per task: the
+    fixed commit gets a new decision, with no review round, and "Put it on hold" in place of another fix); hold. A
+    new push or a new base asks again. An Assistant that can't decide holds it: On hold.
+  - `ask`: the person's card, as before, with Review again and Merge anyway (`land_merge`).
+  - `merge`: waives the review result only.
+- **Ask me first for** (`tasks.ask_first_for`: up to 12 phrases of up to 120 characters, none by default; ban risk is
+  always on it, `landing.BUILT_IN`). Each reviewer's prompt lists them and asks for an `Ask me first:` line before its
+  verdict (`landing.prompt_words`, `parse`). A match from any reviewer (a union), a verdict with no such line, or no
+  verdict for the commit at all waits for the person's Accept. The line replaces the risk line for new tasks.
+- **The person's, whatever the switches** (`landing.person_hold`): ban risk and Ask me first; a reviewer refused by
+  its provider (`review_slots.held`; never retried); the vision file (`vision_hold`, its own seam, unchanged); missing
+  proof (`proof_hold`); Merge = When I mark it as done. An agent's Accept is refused on each of them
+  (`landing.refused`, before any merge path); the person's own Accept merges.
+- **On hold** (`t["on_hold"]`: why, commit, next step): it leaves Ready and Needs you, its row says "On hold: <why>"
+  (`core/tasks.js` `onHoldLine`, the same words as `landing.on_hold_line`), and it keeps its branch and pull request.
+  The person's Accept still merges it, or they close it. A queue entry put in from outside comes out again with the
+  same words.
+- **The landing record.** One per merge, written before it: on the task (`landings`, one per commit) and in the pull request's
+  description, between `<!-- shepherdr:landing -->` markers, the rest of the description untouched. It says the
+  review state (passed; off; its last fix wasn't re-reviewed and Shepherdr checked it; merged
+  anyway), what was deferred ("#n", "#n, started", or "filing pending") and who merged. A record that can't be written
+  is a wait, never a merge without one. A merge in the folder records on the task only.
+- **Follow-ups.** The intent is saved on the task first (`follow_ups`, state `intent`), then filed through Feedback's
+  Found rows, the existing issue gate (`found`), then `filed` with its "#n" only once its post is confirmed, then
+  `started` once Triage's task for it exists (`triage_fix.linked`). Each tick advances them (`follow_ups_pass`); a
+  failure stays "filing pending" and is tried again.
+- **Removed for new tasks.** Final check (`tasks.final_check`) and Rounds the Assistant may add
+  (`tasks.assistant_rounds`): never read for a new task, gone from the settings UI and What applies here, and a tasks
+  write at a level drops both keys there. An old task's What applies here keeps its Final check row.
+
+Not built here: main-red work (slice 3) and the settings regrouping (slice 4).

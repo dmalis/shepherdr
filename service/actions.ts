@@ -953,11 +953,13 @@ export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
     case "task-decide": {
       const { ref, folder, machine } = taskOf(b);
       const wait = str(b.wait, 80);
-      if (!/^[0-9a-f]{6,32}$/.test(wait) || (b.act !== "review_more" && b.act !== "final_check_off")) throw new Error("Not a choice this card offers.");
+      if (!/^[0-9a-f]{6,32}$/.test(wait) || !["review_more", "final_check_off", "land_merge"].includes(b.act)) throw new Error("Not a choice this card offers.");
       // the answer's words are the choice's own (review_decide.CHOICES: no leading dash), placed before the --folder
-      // and --json task() adds: an answer after "--" would swallow them
-      const words = b.act === "review_more" ? "Add a review round" : "Turn Final check off for it";
-      const r = await task(["answer", ref, "--wait", wait, ...(b.act === "review_more" ? ["--review-more"] : ["--final-check", "off"]), words], folder, machine);
+      // and --json task() adds: an answer after "--" would swallow them. dmalis/shepherdr#730: Merge anyway (the
+      // `ask` card of When review isn't fully green) is the person's landing answer, --land merge
+      const words = b.act === "review_more" ? "Add a review round" : b.act === "land_merge" ? "Merge anyway" : "Turn Final check off for it";
+      const flag = b.act === "review_more" ? ["--review-more"] : b.act === "land_merge" ? ["--land", "merge"] : ["--final-check", "off"];
+      const r = await task(["answer", ref, "--wait", wait, ...flag, words], folder, machine);
       let out: any = null;
       try { out = JSON.parse(r.stdout); } catch {}
       if (r.code !== 0 || out?.error) return { ok: false, error: out?.error || r.stderr.trim().split("\n").pop() || "It didn't go through." };

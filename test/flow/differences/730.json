@@ -1,0 +1,4 @@
+{
+  "accept.github.0.body": "A handed-in task lands by the repo's switches (#730): every merge writes its landing record (review state, what was deferred, who merged) into the pull request's description first, between shepherdr:landing markers",
+  "start.sends.0.argv.33": "A handed-in task lands by the repo's switches (#730): the worker's Settings block lists When review isn't fully green and Ask me first for beside Review rounds, Merge and Who decides, and drops Final check for a new task"
+}

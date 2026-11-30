@@ -30,7 +30,8 @@ FIELD_OF = {"Review": "review", "Review rounds": "review_rounds", "Final check":
 NAMES = {"review": "Review", "review_rounds": "Review rounds", "final_check": "Final check", "merge": "Merge",
          "decides": "Who decides"}
 WORDS_MAX = 300
-ACTS = {"Add a review round": "review_more", "Turn Final check off for it": "final_check_off"}
+ACTS = {"Add a review round": "review_more", "Turn Final check off for it": "final_check_off",
+        "Merge anyway": "land_merge"}   # dmalis/shepherdr#730: the `ask` card's (answer --land merge)
 
 
 class Capped(Fail):
@@ -57,7 +58,11 @@ def count(v):
 
 def allowance(s, t):
     """(N, by): the rounds the Assistant may add to task t, its project's effective setting now (a project's own 0
-    wins over Everywhere's), and who set it (None: Herdr's default)."""
+    wins over Everywhere's), and who set it (None: Herdr's default). dmalis/shepherdr#730: retired for a task started
+    since (landing.py decides what isn't green), so none: only a task started before reads it."""
+    from . import landing
+    if landing.new(t):
+        return 0, None
     from .settings import by_layer, settings_for
     space = t.get("space")
     n = count((settings_for(s, space).get("tasks") or {}).get(KEY))

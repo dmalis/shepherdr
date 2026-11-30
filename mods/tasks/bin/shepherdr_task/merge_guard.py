@@ -151,8 +151,10 @@ def pr_merge(t, head, method="--squash", v=None, s=None, call=None, accept=False
     held = queue_hold(t, head)
     if held:
         return False, held, True  # before any read: a paused Triage asks GitHub nothing
-    from .review_risk import merge_hold as risk_hold
-    held = risk_hold(t, head, accept)  # dmalis/shepherdr#266: on its own only at the commit its risk line was read for
+    from . import landing
+    # dmalis/shepherdr#730: what is the person's (Ask me first, a refused or skipped reviewer, On hold) and the commit it
+    # was decided for; older tasks: their risk line (#266)
+    held = landing.merge_hold(s, t, head, accept)
     if held:
         return False, held, True
     from .vision_hold import merge_hold as vision_hold
@@ -179,6 +181,11 @@ def pr_merge(t, head, method="--squash", v=None, s=None, call=None, accept=False
     why = owed_hold(t, s)  # dmalis/shepherdr#576: an old queue entry owed out (by any task) out first, as GitHub confirms
     if why:
         return False, why, True
+    if s is not None:
+        # dmalis/shepherdr#730: its landing record, on the task and in its description, before GitHub merges it
+        why = landing.write(s, t, head, accept, call or github.gh)
+        if why:
+            return False, why, True
     pr = t["pr"]
     ok, _, err = (call or github.gh)("pr", "merge", str(pr["number"]), "--repo", pr["repo"], method, "--match-head-commit", head or "")
     return ok, err, False

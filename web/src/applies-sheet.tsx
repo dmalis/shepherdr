@@ -15,8 +15,8 @@ import { I } from './ui.tsx'
 import './applies-sheet.css'
 
 const GROUPS: [string, AppliesRow['id'][]][] = [
-  ['Review', ['review', 'rounds', 'must_fix', 'final_check', 'reviewer']],
-  ['Finishing', ['merge', 'proof', 'vision', 'vision_changes']],
+  ['Review', ['review', 'rounds', 'must_fix', 'final_check', 'not_green', 'reviewer']],
+  ['Finishing', ['ask_first', 'merge', 'proof', 'vision', 'vision_changes']],
   ['Questions', ['decides', 'ask_after']],
   ['Agent and checkout', ['agent', 'checkout', 'base']],
 ]

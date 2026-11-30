@@ -1,0 +1,8 @@
+/* "Ask me first for" on Settings › Tasks (dmalis/shepherdr#730): the row with its phrases field under it, as Project
+   vision's path field (vision-row.css), in the body font: these are the person's own words, not a path. */
+.af-row{display:grid;gap:8px}
+/* past settings-look.css's .win .pg .kset padding, so the field keeps its room above the next row's divider */
+.win .pg .af-row{padding-bottom:12px}
+.af-fld{display:grid;gap:4px;min-width:0}
+.af-err{display:flex;align-items:flex-start;gap:6px;margin:0;color:var(--red);font-size:var(--sec);line-height:var(--secl)}
+.af-err .i{flex:none;margin-top:2px}

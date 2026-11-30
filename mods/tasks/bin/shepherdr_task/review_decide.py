@@ -50,10 +50,12 @@ def nth(n):
 
 # ---- the one wait -----------------------------------------------------------------------------------------------
 
-def wait(s, t, what, findings=None):
+def wait(s, t, what, findings=None, choices=None, person=False):
     """Review is used up and still holds ready: the task's wait, opened once per newest record (a second refusal of
     the same thing never opens another). what: why, in a few words ("the last final check found a must-fix on
-    abc1234"). -> the ask (its id is the wait's)."""
+    abc1234"). dmalis/shepherdr#730 (landing.py, When review isn't fully green: Ask me): choices (Merge anyway in
+    place of Final check) and person (handed up to the person whoever decides). -> the ask (its id is the wait's)."""
+    choices = tuple(choices or CHOICES)
     from .review_records import records
     from . import wait_record
     recs = records(t)
@@ -70,12 +72,16 @@ def wait(s, t, what, findings=None):
     if len(text) > FINDINGS_MAX:
         text = text[:FINDINGS_MAX] + " (cut; all of them: shepherdr-task show " + s.ref(t) + ")"
     wid = secrets.token_hex(8)
-    q = (f"Review is used up ({rounds_used(t)} of {rounds} rounds and {finals_used(t)} of {FINAL_MAX} final checks) and "
+    last = (f"merge it anyway (answer --wait {wid} --land merge)" if "Merge anyway" in choices else
+            f"turn Final check off for it (answer --wait {wid} --final-check off \"<what to fix>\")")
+    used = (f"{rounds_used(t)} of {rounds} rounds" if "Merge anyway" in choices else
+            f"{rounds_used(t)} of {rounds} rounds and {finals_used(t)} of {FINAL_MAX} final checks")
+    q = (f"Review is used up ({used}) and "
          f"{what}. Add a review round (answer --wait {wid} --review-more \"<what to fix>\"), move it to a follow-up issue "
-         f"(answer --wait {wid} --follow-up <issue>), or turn Final check off for it (answer --wait {wid} --final-check off "
-         "\"<what to fix>\")? One answer command each: the worker gets your words first, with the change." +
+         f"(answer --wait {wid} --follow-up <issue>), or {last}? One answer command each: the worker gets your words "
+         "first, with the change." +
          (f" Its findings: {text}" if text else ""))
-    ask = {"id": wid, "q": q, "choices": list(CHOICES), "at": now(), "by": "herdr", "review": key}
+    ask = {"id": wid, "q": q, "choices": list(choices), "at": now(), "by": "herdr", "review": key}
     had = wait_record.open_ask(t)
     if had:
         had["outcome"] = {"how": "replaced", "at": ask["at"], "by": ask["id"]}
@@ -87,9 +93,9 @@ def wait(s, t, what, findings=None):
     wait_record.open_typed(t, ask, settings=settings)
     # who decides (#551): the person has it handed up at once, its card the findings and the three choices; the
     # Assistant has it as its typed wait (its settings note: answer it, hand up what it can't settle)
-    if route(s, t) == "person":
+    if person or route(s, t) == "person":
         from . import hand_up
-        hand_up.mark([t], secrets.token_hex(4), f"Review is used up: {what}"[:120], why=text, choices=CHOICES,
+        hand_up.mark([t], secrets.token_hex(4), f"Review is used up: {what}"[:120], why=text, choices=choices,
                      wait=ask["id"])
         from .overrides import bind_acts   # dmalis/shepherdr#617: its card's choices act on this wait
         bind_acts(t, ask["id"])

@@ -21,22 +21,19 @@ const read = () => JSON.parse(readFileSync(file, "utf8"));
 const config = () => configOf({ defaults: { Chats: pick, Tasks: pick, Reviews: pick } as any, spaces: [], secrets: [], plans: [], repos: [repo] });
 const byId = (rows: { id: string }[]) => Object.fromEntries(rows.map((r) => [r.id, r])) as any;
 
-test("#617: none by default; Everything's, a repo's own 0 over it, and Reset back to Everything's", () => {
-  writeFileSync(file, JSON.stringify({ everywhere: { tasks: { merge: "checks" } } }));
-  expect(config().all).toMatchObject({ assistantRounds: 0 });
-  setConfig("all", "assistant_rounds", 2);
-  expect(read().everywhere.tasks).toEqual({ merge: "checks", assistant_rounds: 2 });
-  expect(config().repos![0]).toMatchObject({ assistantRounds: 2, own: [] });
-  // a repo's explicit 0 is its own: kept, and it wins over Everything's 2
-  setConfig("repo:/r/shop", "assistant_rounds", 0);
+test("#730: Shepherdr may add is retired: its key is no longer set here, and a tasks write drops it with Final check", () => {
+  writeFileSync(file, JSON.stringify({ everywhere: { tasks: { merge: "checks", assistant_rounds: 2, final_check: true } }, repos: { "/r/shop": { tasks: { assistant_rounds: 0 } } } }));
+  // read once by shepherdr-task for a task started before (landing.covers), never shown as a setting
+  expect(config().all).not.toHaveProperty("assistantRounds");
+  expect(config().all).not.toHaveProperty("finalCheck");
+  for (const v of [2, 0, null]) expect(() => setConfig("all", "assistant_rounds", v)).toThrow();
+  expect(() => setConfig("all", "final_check", true)).toThrow();
+  // the next tasks write at a layer drops both there, and only there
+  setConfig("all", "review_not_green", "ask");
+  expect(read().everywhere.tasks).toEqual({ merge: "checks", review_not_green: "ask" });
   expect(read().repos["/r/shop"].tasks).toEqual({ assistant_rounds: 0 });
-  expect(config().repos![0]).toMatchObject({ assistantRounds: 0, own: ["assistant_rounds"] });
-  setConfig("repo:/r/shop", "assistant_rounds", null);
-  expect(read().repos?.["/r/shop"]?.tasks).toBeUndefined();
-  expect(config().repos![0]).toMatchObject({ assistantRounds: 2, own: [] });
-  // only the row's choices
-  for (const bad of [4, -1, "2", true, 1.5]) expect(() => setConfig("all", "assistant_rounds", bad)).toThrow();
-  expect(read().everywhere.tasks.assistant_rounds).toBe(2);
+  setConfig("repo:/r/shop", "must_fix", "minor");
+  expect(read().repos["/r/shop"].tasks).toEqual({ must_fix: "minor" });
 });
 
 test("#640: the editor and What applies here resolve a repo through the same layers, the older machine one too", () => {
@@ -118,11 +115,8 @@ test("#617: shepherdr-task's reading, the same as the app's: 0 to 3, anything el
   expect(py).toContain("isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= MAX");
 });
 
-test("#617: What applies here: the project's row, who added a task's rounds and who set its own values", () => {
+test("#617: What applies here: who added a task's rounds and who set its own values", () => {
   const l = (project: object, everywhere: object = {}) => ({ everywhere, legacy: {}, project });
-  expect(byId(repoApplies(l({}))).extra_rounds).toMatchObject({ value: "None: it asks you", from: "default" });
-  expect(byId(repoApplies(l({}, { tasks: { assistant_rounds: 2 } })))).toMatchObject({ extra_rounds: { value: "Up to 2 more rounds", from: "everywhere" } });
-  expect(byId(repoApplies(l({ tasks: { assistant_rounds: 0 } }, { tasks: { assistant_rounds: 2 } }))).extra_rounds).toMatchObject({ value: "None: it asks you", from: "project" });
   const project = repoApplies(l({ tasks: { review_rounds: 2, assistant_rounds: 2 } }));
   const f = taskFacts({ review_rounds_added: 2, round_grants: [{ by: "assistant", n: 1, of: 2, for: "a" }, { by: "person", how: "direct" }],
     set: { merge: "auto" }, overrides: { merge: { by: "person", how: "confirmed", asked_by: "the Assistant", words: "private words" } },

@@ -90,6 +90,9 @@ def final_check(s, t, space=None):
     covered = t.get("review_records") if "review_records" in t else setting_on(s, t)
     if not (ENABLED and t.get("mode") == "worktree" and covered):
         return False, None
+    from .landing import covers
+    if covers(t):
+        return False, None   # dmalis/shepherdr#730: gone for tasks started since; landing.py decides what isn't green
     sets = t.get("set") or {}
     if "final_check" in sets:
         return sets["final_check"] == "on", "task"
@@ -125,7 +128,10 @@ def brief_words(s, t, ht, folder):
     from . import review_slots
     review_slots.stamp(s, t)   # #730: several reviewers, one slot each, fixed with the brief
     t["review_records"] = True
-    if "final_check" not in (t.get("brief_review") if isinstance(t.get("brief_review"), dict) else {}) and "brief_final_check" not in t:
+    from . import landing
+    if landing.covers(t):
+        landing.stamp(t, fresh=True)   # dmalis/shepherdr#730: a handoff with no brief before it lands by the new policy
+    elif "final_check" not in (t.get("brief_review") if isinstance(t.get("brief_review"), dict) else {}) and "brief_final_check" not in t:
         # #5: a handoff (no keep_review) keeps what its words promise, as a brief does (keep_review)
         on, by = final_check(s, t)
         t["brief_final_check"] = {"on": on, **({"by": by} if on else {})}
@@ -155,9 +161,12 @@ def brief_words(s, t, ht, folder):
             f"your brief asks for one): write the design in a file and run `{cmd} --design <the file>`; Herdr starts your "
             f"reviewer on it the same way, as a design round that uses none of your review rounds; wait for it, then run "
             f"the same command again to record its verdict."
-            # #266: the risk line its reviewer ends with
-            " Your reviewer also says whether your change is risky to merge unseen (its Risky change line): a yes, or "
-            "none, keeps it from merging on its own, and the person merges it from its card."
+            # #266: the risk line its reviewer ends with; dmalis/shepherdr#730: the person's Ask me first list instead
+            + (" Your reviewer also says which items of the person's Ask me first list your change touches (its Ask me "
+               "first line): one named, or no line, keeps it from merging on its own, and the person merges it from its "
+               "card." if landing.covers(t) else
+               " Your reviewer also says whether your change is risky to merge unseen (its Risky change line): a yes, or "
+               "none, keeps it from merging on its own, and the person merges it from its card.")
             # #5: one more round of the last fix, which replaces "say ready without another round" above
             + (f" Final check is on: this replaces \"once all rounds are used, say ready without another round\" above. "
                f"Once they are used, commit your last fix and run `{cmd}` once more: Herdr has it reviewed one final time "
@@ -333,6 +342,15 @@ def prompt_for(s, t, wt, sha, launch, round_no, rounds, context=None, note=None,
     seen = reviewer_part(s, t)
     if seen:
         parts.append(seen)
+    from . import landing
+    if landing.covers(t):
+        # dmalis/shepherdr#730: the person's Ask me first list (ban risk built in) replaces the risk line
+        parts.append("Your findings are your last message: must-fix apart from follow-up, each with its proof and its "
+                     "level. " + landing.prompt_words(s, t) + " Herdr reads it: an item named, or no such line, waits "
+                     "for the person before an automatic merge. Then, last, the verdict line: the word Verdict and a "
+                     "colon, then must fix when any finding is at or above the Must fix level, else nothing to fix. "
+                     "Herdr records that message as this round, word for word.")
+        return "\n\n".join(parts)
     parts.append("Your findings are your last message: must-fix apart from follow-up, each with its proof and its level. End "
                  "that message with two lines of their own, in this order. First the risk line: the words Risky change and a "
                  "colon, then yes and a few words on why when merging the task's whole change (against its base, not only what this round reads) with no person looking could lose or "
@@ -436,7 +454,7 @@ def start(s, t, wt, sha, round_no, rounds, context=None, note=None, final=False,
            "state": "running", "command": rv["command"], "argv": argv, "prompt": keep, "cwd": wt,
            "hc": hc_argv[:-1],   # #255: the whole launch but its prompt (that is its file)
            **({"design": True, "design_file": design[0], "design_hash": design[2]} if design else
-              {"risk_line": True}),    # #266: its prompt asks for the risk line, so its record must carry one
+              line_asked(t)),    # #266: its prompt asks for the risk line (#730: Ask me first), so its record carries one
            **({"final": True} if final else {}),
            **({"vision": True} if not design and vision_in(s, t) else {}),   # dmalis/shepherdr#581: for its hand-in
            **({"vision_seen": seen_answers} if seen_answers and not design and vision_in(s, t) else {}),   # #623
@@ -623,7 +641,9 @@ def collect(s, t, row, note=None):
            # dmalis/shepherdr#623: the vision answers it was given, kept with the round (its launch row may be dropped)
            **({"vision_seen": row["vision_seen"]} if row.get("vision_seen") else {}),
            # #266: the risk line, required where its prompt asked for it (None: none given, which holds as a yes)
-           **({"risk": review_log.risk(words)} if row.get("risk_line") else {})}
+           **({"risk": review_log.risk(words)} if row.get("risk_line") else {}),
+           # dmalis/shepherdr#730: its Ask me first line ([] for none; None: no line, which holds for the person)
+           **({"ask_first": landing_parse(words)} if row.get("ask_first_line") else {})}
     row["state"] = "recorded"
     s.dirty = True
     return rec, None, k
@@ -938,7 +958,7 @@ def refusal(s, t, wt, base_refusal, carried):
     used = c.rounds_used(t)
     # #5: Final check on, all rounds used: the last fix gets one more round before ready takes it
     fc = final_check(s, t)[0] and used >= rounds
-    from . import review_decide
+    from . import landing, review_decide
     more = review_decide.final_left(t)   # #558: a final check may still run (at most FINAL_MAX)
     if review_decide.covers(s, t, wt, head, carried):
         return None   # #558: the deciding side moved its must-fix to a follow-up on this commit
@@ -952,6 +972,8 @@ def refusal(s, t, wt, base_refusal, carried):
                     asked = review_decide.wait(s, t, f"the final check on {r['head'][:7]} gave no verdict line")
                     return FINAL_NO_VERDICT.strip() + review_decide.asked_words(asked)
                 if r.get("verdict") == "must_fix":
+                    if landing.new(t) and used >= rounds:
+                        break   # dmalis/shepherdr#730: the rounds are used: Shepherdr decides its landing (below)
                     if fc and not more:
                         t["review_out"] = now()   # #5, #558: Needs you, never ready, its findings in the one wait
                         asked = review_decide.wait(s, t, (f"the last final check found a must-fix on {r['head'][:7]}"
@@ -977,6 +999,11 @@ def refusal(s, t, wt, base_refusal, carried):
     if waived_on(s, t, wt, head, carried):
         return None   # dmalis/shepherdr#730: the person said to go on without one reviewer: their word, its merge theirs
     why = base_refusal(s, t, wt)
+    if not why and landing.new(t):
+        if (t.get("start") and c.in_base(s, t)) or used < rounds:
+            return None
+        # dmalis/shepherdr#730: the rounds are used and review isn't fully green: by When review isn't fully green
+        return landing.at_ready(s, t, head, carried)
     if not why:
         if not (fc and t.get("review_gate") and head and wt and os.path.isdir(wt)) or (t.get("start") and c.in_base(s, t)):
             return None
@@ -1036,8 +1063,27 @@ FINAL_SPENT = ("All {rounds} review rounds of {name} and its final checks (the l
                "final check\" and end your turn.")
 
 
+def line_asked(t):
+    """The line a code round's prompt asks for, kept on its launch row: Ask me first (dmalis/shepherdr#730), or an
+    older task's risk line (#266)."""
+    from .landing import covers
+    return {"ask_first_line": True} if covers(t) else {"risk_line": True}
+
+
+def landing_parse(words):
+    from .landing import parse
+    return parse(words)
+
+
 def risk_words(rec):
-    """#266: what reviewed says of a record's risk line."""
+    """#266: what reviewed says of a record's risk line (#730: its Ask me first line)."""
+    if "ask_first" in rec:
+        a = rec["ask_first"]
+        if a is None:
+            return (" It gave no Ask me first line (right above its verdict), which counts as touching what the person "
+                    "asked to see first: an automatic merge waits for the person.")
+        return (" Ask me first: " + "; ".join(a) + ": an automatic merge waits for the person.") if a else \
+            " Ask me first: none."
     if "risk" not in rec:
         return ""
     r = rec["risk"]

@@ -39,6 +39,11 @@ import secrets
 
 from .base import Fail, now
 
+
+def rr_line_asked(t):
+    from .review_records import line_asked   # #266 / dmalis/shepherdr#730: the line its prompt asks for
+    return line_asked(t)
+
 CLI = {"codex": "Codex", "claude": "Claude Code"}
 WORDS_MAX = 500
 SLOT_MAX = 40000   # a slot's own words, kept whole up to this (its log has the rest): a record stays readable
@@ -359,8 +364,8 @@ def launch(s, t, wt, rnd, rounds, which, answer=None, go_ahead=None):
         last = judged_last(t, wt, rnd["sha"], sl.get("agent"))
         lid = "rv-" + secrets.token_hex(6)
         name = f"{s.ref(t).lower()}-review" + (f"-{sl['slot']}" if sl["slot"] > 1 else "")
-        for k in ("why", "text", "verdict", "risk", "log", "by", "judged_at", "waived", "was", "blocked", "cut", "unsure",
-                  "quiet_since"):
+        for k in ("why", "text", "verdict", "risk", "ask_first", "log", "by", "judged_at", "waived", "was", "blocked",
+                  "cut", "unsure", "quiet_since"):
             sl.pop(k, None)
         sl.update(state="starting", launch=lid, name=name, at=now(), tries=int(sl.get("tries") or 0) + 1,
                   tried=(sl.get("tried") or [])[-4:] + [lid], covered=covered_words(t, wt, rnd["sha"], last))
@@ -400,7 +405,7 @@ def pending(s, t, rnd, sl):
     row = {"id": sl["launch"], "sha": rnd["sha"], "round": rnd["round"], "agent": sl.get("agent"), "name": sl.get("name"),
            "address": (k or {}).get("address"), "at": sl.get("at") or now(), "state": "running",
            "command": sl.get("command"), "prompt": prompt if prompt and os.path.isfile(prompt) else None,
-           "cwd": t.get("worktree"), "risk_line": True, "slot": sl["slot"], "round_id": rnd["id"], "adopted": True,
+           "cwd": t.get("worktree"), **rr_line_asked(t), "slot": sl["slot"], "round_id": rnd["id"], "adopted": True,
            **({"final": True} if rnd.get("final") else {})}
     if not k:
         from .review_records import answer_of
@@ -468,6 +473,7 @@ def step(s, t, rnd, note=None):
             sl.update(state={"clear": "passed", "must_fix": "must_fix"}.get(v, "failed"), text=text, verdict=v,
                       log=rec.get("log"), by=rec.get("by"), judged_at=now(), **({"cut": True} if cut else {}),
                       **({"risk": rec["risk"]} if "risk" in rec else {}),
+                      **({"ask_first": rec["ask_first"]} if "ask_first" in rec else {}),
                       **({"vision_seen": rec["vision_seen"]} if rec.get("vision_seen") else {}))
             if v is None:
                 sl["why"] = "it gave no Verdict line"
@@ -529,6 +535,11 @@ def record(t, rnd):
         rec["vision_seen"] = seen
     if waived or any("risk" in x for x in judged):
         rec["risk"] = risk
+    if any("ask_first" in x for x in judged):
+        # dmalis/shepherdr#730: every item any reviewer named; one that gave no line (or none asked) holds as a yes
+        named = [x.get("ask_first") for x in judged]
+        rec["ask_first"] = None if not all(isinstance(a, list) for a in named) else \
+            list(dict.fromkeys(i for a in named for i in a))
     rnd["state"] = "recorded"
     rnd.pop("context", None)
     return rec
@@ -541,7 +552,9 @@ def slot_record(x, rnd):
                               "outcome": x.get("state"), "verdict": x.get("verdict"), "findings": x.get("text"),
                               "cut": x.get("cut"), "launch": x.get("launch"), "why": x.get("why"), "was": x.get("was"),
                               "waived": x.get("waived"), "log": x.get("log"),
-                              **({"risk": x["risk"]} if "risk" in x else {})}.items() if v is not None or k == "verdict"}
+                              **({"risk": x["risk"]} if "risk" in x else {}),
+                              **({"ask_first": x["ask_first"]} if "ask_first" in x else {})}.items()
+            if v is not None or k == "verdict" or k == "ask_first"}
 
 
 def advance(s, t, wt, rnd, args, rounds, again, ht, head, out):

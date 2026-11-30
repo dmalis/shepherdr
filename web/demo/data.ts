@@ -297,7 +297,7 @@ export const config: Config = {
     [P.notes]: { agents: { Chats: cc('sonnet', 'medium'), Tasks: ccf('opus', 'high'), Reviews: { agent: 'codex', model: 'gpt-6.2-sol', effort: 'high', fast: false, perm: null } }, review: false, reviewBoth: false, merge: 'done', proof: true, alerts: 'Muted', own: ['alerts'] } },
   // SHEP-335: task settings are the repo's a task works in; root on vm sits on /, its tasks work in the acme shop
   repos: [
-    { key: '/Users/sam/dev/shop', folder: '/Users/sam/dev/shop', machine: null, name: 'shop', spaces: [P.shop], tasks: 6, agents: { Chats: cc('sonnet', 'medium'), Tasks: cc('opus', 'xhigh'), Reviews: { agent: 'codex', model: 'gpt-6.2-sol', effort: 'high', fast: false, perm: null } }, review: true, reviewBoth: true, merge: 'checks', proof: true, rounds: 2, mustFix: 'blocker', finalCheck: true, own: ['agents.Tasks', 'review', 'merge', 'must_fix', 'final_check'] },
+    { key: '/Users/sam/dev/shop', folder: '/Users/sam/dev/shop', machine: null, name: 'shop', spaces: [P.shop], tasks: 6, agents: { Chats: cc('sonnet', 'medium'), Tasks: cc('opus', 'xhigh'), Reviews: { agent: 'codex', model: 'gpt-6.2-sol', effort: 'high', fast: false, perm: null } }, review: true, reviewBoth: true, merge: 'checks', proof: true, rounds: 2, mustFix: 'blocker', reviewNotGreen: 'ask', askFirstFor: ['billing', 'public API'], own: ['agents.Tasks', 'review', 'merge', 'must_fix', 'review_not_green', 'ask_first_for'] },
     { key: 'vm:/home/sam/clients/acme/shop', folder: '/home/sam/clients/acme/shop', machine: 'vm', name: 'shop', spaces: [P.vmShop], tasks: 1, agents: { Chats: cc('sonnet', 'medium'), Tasks: ccf('opus', 'high'), Reviews: { agent: 'codex', model: 'gpt-6.2-sol', effort: 'high', fast: false, perm: null } }, review: false, reviewBoth: false, merge: 'now', proof: true, own: ['merge'] },
     { key: 'vm:/home/sam/dev/garden-app', folder: '/home/sam/dev/garden-app', machine: 'vm', name: 'garden-app', spaces: [P.garden], tasks: 2, agents: { Chats: cc('sonnet', 'medium'), Tasks: ccf('opus', 'high'), Reviews: { agent: 'codex', model: 'gpt-6.2-sol', effort: 'high', fast: false, perm: null } }, review: false, reviewBoth: false, merge: 'done', proof: true, own: [] },
     { key: '/Users/sam/dev/blog', folder: '/Users/sam/dev/blog', machine: null, name: 'blog', spaces: [P.blog], tasks: 1, agents: { Chats: cc('sonnet', 'medium'), Tasks: ccf('opus', 'high'), Reviews: { agent: 'codex', model: 'gpt-6.2-sol', effort: 'high', fast: false, perm: null } }, review: false, reviewBoth: false, merge: 'done', proof: true, visionChanges: 'merge', own: ['vision_changes'] },
@@ -319,7 +319,7 @@ export const config: Config = {
 // dmalis/shepherdr#602, What applies here: each repo's rows from a fictional settings file's layers, as the service works
 // them out (shop sets its own rounds, Must fix, Final check, Merge and its Tasks agent's effort)
 const EVERYWHERE = { worker: { agent: 'claude', model: 'opus', effort: 'high', fast: true }, reviewer: { agent: 'codex', model: 'gpt-6.2-sol', effort: 'high' }, tasks: { merge: 'ask', proof: true } }
-const OWN: Record<string, object> = { '/Users/sam/dev/shop': { worker: { effort: 'xhigh', fast: false }, tasks: { review_rounds: 2, must_fix: 'blocker', final_check: true, merge: 'checks' } } }
+const OWN: Record<string, object> = { '/Users/sam/dev/shop': { worker: { effort: 'xhigh', fast: false }, tasks: { review_rounds: 2, must_fix: 'blocker', review_not_green: 'ask', ask_first_for: ['billing', 'public API'], merge: 'checks' } } }
 for (const r of config.repos!) r.applies = repoApplies({ everywhere: EVERYWHERE, legacy: {}, project: OWN[r.key] ?? {} })
 
 // what machine.py sends for each agent CLI it finds: where to see its plan usage, never a read
@@ -409,8 +409,8 @@ const lawDay = (s: Snapshot): Snapshot => {
   const everywhere = { ...EVERYWHERE, tasks: { ...EVERYWHERE.tasks, assistant_rounds: 2 } }
   return {
     ...s,
-    config: { ...c, all: { ...c.all, review: true, rounds: 2, assistantRounds: 2 },
-      repos: c.repos!.map((r) => ({ ...r, assistantRounds: r.key === shop ? 0 : 2, own: r.key === shop ? [...(r.own ?? []), 'assistant_rounds'] : r.own,
+    config: { ...c, all: { ...c.all, review: true, rounds: 2 },
+      repos: c.repos!.map((r) => ({ ...r,
         applies: repoApplies({ everywhere, legacy: {}, project: own[r.key] ?? {} }) })) },
     needs: [...(s.needs ?? []), { id: 'attention', chat: 'SHOP-21/worker', place: P.shop, task: 'SHOP-21', at: NOW - 3 * min, text: 'Review is used up', assistantFirst: true as const }],
     tasks: s.tasks.map((t) => t.id === 'SHOP-21' ? {
@@ -541,6 +541,15 @@ export const radarAt = (now: number): Snapshot => radarDayOf(snapshot('normal'),
 /** the task whose question `?case=radar` shows answered */
 export const RADAR_PAID = 'SHOP-14'
 
+// dmalis/shepherdr#730: ?case=more has a task On hold: handed in, its last fix not reviewed again, and its Assistant
+// couldn't decide its landing. Working, its row says why; its card stays for the person's Accept or close
+const HELD_WHY = 'On hold: its last fix changes the refund rules, and the review didn’t check it'
+const ON_HOLD: Task = task('SHOP-26', 'Partial refunds', P.shop, 'work', { started: NOW - 70 * min, repo: 'branch', worktree: true,
+  branch: 'task/partial-refunds', base: 'main', pr: { number: 219, url: 'https://github.com/example/shop/pull/219', checks: 'passed' },
+  summary: 'Refunds can now cover part of an order: one item, or an amount you type.', agentIdle: true,
+  report: { msg: HELD_WHY, progress: 100 },
+  settings: { repo: '/Users/sam/dev/shop', mode: 'worktree', base: 'main', onHold: HELD_WHY } })
+
 const HANDUP: Record<string, Partial<Task>> = {
   'EV-13': { wait: { id: 'w-ev13', gen: 1, kind: 'reply', first: NOW - 20 * min, deadline: NOW - 15 * min, up: LEVELS_UP } },
   'EV-14': { status: 'need', state: 'need', needsAt: NOW - 6 * min, agent: { chat: 'EV-14/worker', role: 'worker', cli: 'claude', status: 'need', running: true, age: '', note: '' }, report: { msg: 'Should locked levels count in the cart?' },
@@ -627,7 +636,7 @@ export function snapshot(mode: 'normal' | 'empty' | 'down' | 'more' | 'long' | '
       // a wait whose Ask me after time passed (SHOP-21)
       if (mode === 'handup' && HANDUP[t.id]) t = { ...t, ...HANDUP[t.id] }
       return t.agent && settings ? { ...t, agent: { ...t.agent, settings } } : t
-    }),
+    }).concat(mode === 'more' ? [ON_HOLD] : []),
     automations: empty ? {} : automations,
     artifacts: empty ? [] : artifacts,
     asks: {},
@@ -787,6 +796,8 @@ export const chats: Record<string, Chat> = Object.fromEntries(
     ], sonnet),
     chat(P.garden, [a('GARDEN-3 is in progress, about 20 minutes left.'), { id: `m${++n}`, who: 'agent', news: { task: 'vm:GARDEN-4', ref: 'GARDEN-4', event: 'needs-you', needs: 'asks', mark: 'needs', what: 'needs the person', text: 'I need an image library to resize the photos.' } }, ask('q-pil', 'Run a command', byPhoto, ['Allow once', 'Decline'], { command: 'pip install pillow' })], gpt),
     chat('SHOP-14/worker', [a('I compared both for the shop. Stripe is already used for your invoices. Adyen gets cheaper above 50k a month but needs two weeks of paperwork.'), ...payQ().map((x, i) => (i ? x : { ...x, suggests: ['Go with Stripe', 'Compare the fees again'] }))], opus),
+    // dmalis/shepherdr#730: ?case=more's On hold task, after its hand-in
+    chat('SHOP-26/worker', [a('Partial refunds are in: one item, or an amount you type. The reviewer passed round 1; my fix for its note about rounding wasn’t reviewed again.', { at: NOW - 12 * min })], opus),
     // said after it handed in (#1475): its Ready card still comes last
     // dmalis/shepherdr#42: its hand-in, read as the service reads it, and its two reviewers that finished
     chat('SHOP-21/worker', [a('Starting on the thumbnails.', { at: NOW - 50 * min }), ((h) => a(h?.text ?? SHOP21_HANDIN, { at: NOW - 10 * min, ...(h ? { suggests: h.suggests } : {}) }))(plainSuggests(SHOP21_HANDIN))], opus, {

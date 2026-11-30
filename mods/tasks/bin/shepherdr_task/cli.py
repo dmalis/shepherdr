@@ -561,6 +561,10 @@ def main():
                         "round's notice right after it, in one message")
     c.add_argument("--final-check", dest="final_check", choices=("on", "off"),
                    help="turns the task's Final check on or off (as edit --set final_check=…) with this answer, which says so")
+    c.add_argument("--land", choices=("merge", "follow-up", "fix", "hold"),
+                   help="decides a handed-in task's landing when review isn't fully green (its decision wait): merge it; "
+                        "merge it and file a follow-up (the words: the finding); one targeted fix (the words: the fix); "
+                        "or put it on hold for the person (the words: why)")
     c = cmd("feedback", cmd_feedback, "a problem in Shepherdr itself (not the project's): feedback \"<one line>\" --details \"goal, what "
             "was tried, what went wrong, expected, suggested fix\" returns at once and your Assistant offers the person to file it "
             "on GitHub; an Assistant gets whether to offer, and files it only on the person's yes (--file)", id=False)

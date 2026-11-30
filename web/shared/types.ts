@@ -384,8 +384,8 @@ export interface HandUp {
   /** taken back (ms): Shepherdr has the answer, or the person picked a choice. Its deadline no longer hands it up */
   settled?: number
   /** dmalis/shepherdr#617: choices Herdr does itself on this wait, run as the person (review_more: one more review
-   *  round; final_check_off: Final check off for it), not sent as chat words */
-  acts?: Partial<Record<string, 'review_more' | 'final_check_off'>>
+   *  round; final_check_off: Final check off for it; #730 land_merge: Merge anyway), not sent as chat words */
+  acts?: Partial<Record<string, 'review_more' | 'final_check_off' | 'land_merge'>>
 }
 
 /** dmalis/shepherdr#617: a change of a task's own Review, Review rounds, Final check, Merge or Who decides an agent
@@ -2058,8 +2058,6 @@ export interface LevelConfig {
   /** fork #11: how many rounds a review has (tasks.review_rounds; 0: no review), and what it must get fixed (tasks.must_fix) */
   rounds?: number
   mustFix?: 'blocker' | 'major' | 'minor'
-  /** fork #5: Final check (tasks.final_check): one more round of the last fix once all rounds are used */
-  finalCheck?: boolean
   /** fork Needs you 3/6: Space alerts (a space's own "alerts" in the settings file): Muted lets only what needs you
    *  reach a device from it */
   alerts?: 'On' | 'Muted'
@@ -2070,8 +2068,10 @@ export interface LevelConfig {
   decides?: 'person' | 'assistant'
   /** fork #581: the project's vision file (tasks.vision), a path inside the project; VISION.md unless set; false: off for this project */
   vision?: string | false
-  /** dmalis/shepherdr#617: the review rounds Shepherdr may add to a task on its own (tasks.assistant_rounds; 0) */
-  assistantRounds?: number
+  /** fork #730: When review isn't fully green (tasks.review_not_green): Shepherdr decides (the default), Ask me or Merge anyway */
+  reviewNotGreen?: 'decides' | 'ask' | 'merge'
+  /** fork #730: Ask me first for (tasks.ask_first_for): the person's phrases; a change a reviewer says touches one waits for them */
+  askFirstFor?: string[]
   /** fork #616: Changes to the vision file (tasks.vision_changes): wait for your Accept (the default) or merge as Merge says */
   visionChanges?: 'accept' | 'merge'
   /** fork #616: set by hand at this level, its default value too */
@@ -2087,7 +2087,7 @@ export type AppliesFrom = 'everywhere' | 'project' | 'task' | 'default' | 'legac
 export type AppliesWhen = 'added' | 'brief' | 'round' | 'ready' | 'brief-ready' | 'wait' | 'launch' | 'queued' | 'worktree' | 'moved' | 'unrecorded'
 /** one row of What applies here */
 export interface AppliesRow {
-  id: 'review' | 'rounds' | 'must_fix' | 'final_check' | 'extra_rounds' | 'reviewer' | 'merge' | 'proof' | 'decides' | 'vision' | 'vision_changes' | 'ask_after' | 'agent' | 'checkout' | 'base'
+  id: 'review' | 'rounds' | 'must_fix' | 'final_check' | 'extra_rounds' | 'not_green' | 'ask_first' | 'reviewer' | 'merge' | 'proof' | 'decides' | 'vision' | 'vision_changes' | 'ask_after' | 'agent' | 'checkout' | 'base'
   label: string
   value: string
   from: AppliesFrom
@@ -2126,6 +2126,8 @@ export interface TaskSettingFacts {
   brief?: { on: boolean; by?: string | null; rounds?: number; roundsBy?: string | null; finalCheck?: boolean; finalCheckBy?: string | null }
   /** what its brief said of Who decides */
   decidesKept?: { value: string; by?: string | null }
+  /** fork #730: its brief's landing switches (shepherdr-task landing.keep): When review isn't fully green and Ask me first for */
+  landingKept?: { notGreen: 'decides' | 'ask' | 'merge'; notGreenBy?: string | null; askFirst: string[]; askFirstBy?: string | null }
   /** dmalis/shepherdr#643: the vision file it started with (shepherdr-task vision.take): its path, who set that path then
    *  (null: Herdr's default) and the file's state then. None: started before the setting, or with it off */
   visionKept?: { path: string; by: string | null; state: string }
@@ -2160,6 +2162,8 @@ export interface TaskSettingFacts {
   autoMerge?: 'auto' | 'checks'
   /** what its merge waits on while it is ready, as its row says (core/tasks.js readyWait) */
   mergeWait?: string
+  /** fork #730: On hold (its Assistant held its landing): out of Ready, its card kept for Accept or close */
+  onHold?: string
   /** its project's rows where its own space's older settings differ from the folder's first (settings.py repo_own) */
   applies?: AppliesRow[]
   /** its checkout when added; its base, set for it or its project's then */
