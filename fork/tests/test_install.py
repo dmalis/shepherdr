@@ -257,6 +257,12 @@ class BeforeAnythingMoves(World):
         self.assertEqual(cr.call_args[0][1:], (self.B, self.C))
         self.assertEqual(self.asks(), [], "nothing asked of the update")
 
+    def test_a_scratch_root_installs_across_the_rename(self):
+        """The rehearsal's scratch root: no person's agents there, so the move is rehearsed like any update."""
+        self.set(plan=["ok"])
+        with mock.patch.object(install, "crosses_rename", return_value=True):
+            self.assertEqual(self.install(live=False)["update"], "ok")
+
     def test_which_installs_cross_the_rename(self):
         repo = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, repo, ignore_errors=True)

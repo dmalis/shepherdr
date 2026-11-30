@@ -850,7 +850,7 @@ def before_checks(s, st, repo, sha, run_key, folder, env=None, ours=False):
         raise Refused("the update would write " + " and ".join(HOOK_NAMES[f] for f in changed) +
                       ": the person runs that update themselves", outcome="held", kind="hooks", gate="hooks",
                       files=changed)
-    if crosses_rename(repo, base, sha):                                     # 6b: upstream's 3.2.27 rename, once
+    if s.live and crosses_rename(repo, base, sha):                          # 6b: upstream's 3.2.27 rename, once
         raise Refused("the update moves Shepherdr to its new names (upstream's rename): it rewrites the task lists and "
                       "registers agents' MCP servers again: the person runs that update themselves", outcome="held",
                       kind="hooks", gate="rename")
