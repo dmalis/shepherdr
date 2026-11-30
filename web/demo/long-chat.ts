@@ -27,7 +27,7 @@ const quote: Message = { id: 'quote', who: 'you', text: 'About that one', reply:
 
 /** what a check uses in the page: a row's top from the scroller's top edge, the row at that edge, a wait for the
  *  whole chat to be drawn, a wait for frames, and the chat's distance from its foot as its next frame is painted */
-type Helpers = { rowAt: (row: Element) => number; topRow: () => Element; whole: () => Promise<void>; frames: (n: number) => Promise<void>; painted: () => Promise<number> }
+type Helpers = { rowAt: (row: Element) => number; topRow: () => Element; whole: () => Promise<void>; frames: (n: number) => Promise<void>; painted: (why: string) => Promise<number> }
 /** run in the page at the long chat's first paint (its newest message drawn, before any step after it) */
 type AtFirst = (sc: HTMLElement, h: Helpers) => unknown
 type Place = { id: string; before: number; after: number }
@@ -59,9 +59,14 @@ function install(ev: string, check: AtFirst, mark: string) {
         // read in a ResizeObserver's first call, after the chat's own in that frame's layout and before its paint: a
         // frame's start, or a moment between frames, can show the gap of a card that has just grown (its evidence came,
         // dmalis/shepherdr#636) before the chat keeps its end in view
-        painted: () => new Promise<number>((res) => {
+        painted: (why) => new Promise<number>((res, fail) => {
+          const timer = setTimeout(() => {
+            ro.disconnect()
+            fail(new Error(`${why}: no frame was painted within 3 s, so where the chat stands was not seen`))
+          }, 3000)
           const ro = new ResizeObserver(() => {
             ro.disconnect()
+            clearTimeout(timer)
             res(sc.scrollHeight - sc.clientHeight - sc.scrollTop)
           })
           ro.observe(sc)
@@ -179,7 +184,7 @@ export async function longChat(browser: Browser, base: string, name: string) {
     const { out, close } = await open<number>(all, async (sc, h) => {
       await new Promise<void>((res) => { const f = () => (sc.querySelector('[data-msg="h0"]') ? res() : requestAnimationFrame(f)); f() })
       await h.frames(10)
-      return h.painted()
+      return h.painted('on a phone the long chat ends at its newest message')
     }, undefined, true, BLOG)
     assert.ok(Math.abs(out) <= 2, `${name}: on a phone the long chat ends at its newest message (${out}px above it)`)
     await close()
