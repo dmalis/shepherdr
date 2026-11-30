@@ -77,8 +77,13 @@ def keep(found, read, unknown, waits=None):
         # from every wait kept, so one past the app's bound keeps its first sighting too
         every = merge_waits(every_old if every_at else old_waits, waits, read, unknown, now())
         if every != every_old or not every_at or now() - every_at >= FRESH_MS:
-            write(WAITS, json.dumps({"version": VERSION, "at": now(), "waits": every}))
-        kept = bounded(every, PER)
+            # the full list never holds up the app's (a full disk, a quota): the old one stays, and the pass says so
+            try:
+                write(WAITS, json.dumps({"version": VERSION, "at": now(), "waits": every}))
+            except (OSError, TypeError, ValueError) as e:
+                said = f"every overdue wait wasn't saved ({type(e).__name__}: {e}); herdr-task overdue shows the last list"
+                waits.error = "; ".join(x for x in (getattr(waits, "error", None), said) if x)
+        kept = bounded(every, PER, now())
     else:
         kept = old_waits
     if stalls == old and kept == old_waits and at and now() - at < FRESH_MS:
@@ -91,7 +96,7 @@ def keep(found, read, unknown, waits=None):
     per = PER
     while len(out) > BYTES and kept:
         per = per * 3 // 4
-        kept = bounded(kept, per) if per else {}
+        kept = bounded(kept, per, now()) if per else {}
         out = text()
     write(STALLS, out)
     return True

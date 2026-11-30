@@ -792,6 +792,50 @@ class Overdue(unittest.TestCase):
         self.assertIn("cause unknown", text)
         self.assertNotIn("Not due", text)
 
+    def test_the_count_past_the_bound_is_only_of_waits_already_overdue(self):
+        """50 held messages 6 minutes old and one 1 minute old: the page counts none past its 50 (the command lists 50);
+        once the newest is 5 minutes old too, the next pass counts it, and the command lists it."""
+        path = os.path.join(self.tmp, ".stall-view", "stalls.json")
+        waits = os.path.join(self.tmp, ".stall-view", "waits.json")
+        at = 10 ** 12
+        f = self.o.Found(full=True)
+        f.add([self.o.row(f"held:t{i}:1:0", "held", at - 6 * 60000 - i, f"Message {i}", None, None, "shop", "f") for i in range(50)])
+        f.add([self.o.row("held:t99:1:0", "held", at - 60000, "The newest", None, None, "shop", "f")])
+        clock = [at]
+        with mock.patch.object(stalls, "STALLS", path), mock.patch.object(stalls, "WAITS", waits), \
+                mock.patch.object(stalls, "now", lambda: clock[0]):
+            stalls.keep({}, {"f"}, set(), f)
+            counted = sum(v.get("more") or 0 for v in stalls.load(waits=True)[2].values())
+            self.assertEqual((counted, len(json.loads(self.overdue_cmd(at, json_out=True))["waits"])), (0, 50))
+            clock[0] = at + 4 * 60000
+            self.assertTrue(stalls.keep({}, {"f"}, set(), f), "a wait crossing its limit past the bound is a change")
+            counted = sum(v.get("more") or 0 for v in stalls.load(waits=True)[2].values())
+            listed = json.loads(self.overdue_cmd(clock[0], json_out=True))["waits"]
+        self.assertEqual((counted, len(listed), listed[-1]["what"]), (1, 51, "The newest"))
+
+    def test_a_failed_full_list_never_holds_up_the_apps(self):
+        """waits.json can't be written (a full disk, a quota): stalls.json is still saved, with its stalls and its
+        bounded waits, the old full list stays as it was, and the pass says what failed."""
+        path = os.path.join(self.tmp, ".stall-view", "stalls.json")
+        waits = os.path.join(self.tmp, ".stall-view", "waits.json")
+        stalls.write(waits, json.dumps({"version": 1, "at": 5, "waits": {"old": {"id": "old", "kind": "held", "since": 1}}}))
+        f = self.o.Found(full=True)
+        f.add([self.o.row("held:t1:1:0", "held", 10 ** 12 - 600000, "A message", None, None, "shop", "f")])
+        real = stalls.write
+
+        def full_disk(p, text):
+            if p == waits:
+                raise OSError(122, "Disk quota exceeded")
+            real(p, text)
+
+        with mock.patch.object(stalls, "STALLS", path), mock.patch.object(stalls, "WAITS", waits), \
+                mock.patch.object(stalls, "now", lambda: 10 ** 12), mock.patch.object(stalls, "write", full_disk):
+            self.assertTrue(stalls.keep({"shop#3": ("quiet:1", "went quiet")}, {"f"}, set(), f))
+            got = stalls.load(waits=True)
+            self.assertEqual((list(got[0]), got[1], list(got[2])), (["shop#3"], 10 ** 12, ["held:t1:1:0"]))
+            self.assertEqual(stalls.load_all(), ({"old": {"id": "old", "kind": "held", "since": 1}}, 5))
+        self.assertIn("Disk quota exceeded", f.error)
+
     def test_herdr_task_overdue_says_when_it_is_off_stale_or_empty(self):
         waits = os.path.join(self.tmp, ".stall-view", "waits.json")
         with mock.patch.object(stalls, "WAITS", waits):

@@ -303,9 +303,11 @@ def merge(old, found, read, unknown, at):
     return out
 
 
-def bounded(rows, per):
+def bounded(rows, per, at=None):
     """rows {id: row} oldest first, at most `per` of each kind in each space (else list): the newest past it give way,
-    counted on the last row kept of that kind and space (`more`, with what earlier bounds counted)."""
+    counted on the last row kept of that kind and space (`more`, with what earlier bounds counted). With `at`, only
+    those past their kind's limit then are counted: the count is what `herdr-task overdue` lists beyond the page's
+    (the rows kept are older, so the last one kept shows whenever any of these would)."""
     out, scopes = {}, {}  # scopes: {(space, kind): [rows kept, the last one's id, how many more]}
     for k, v in sorted(rows.items(), key=lambda kv: kv[1].get("since") or 0):
         sc = scopes.setdefault((v.get("space") or v.get("list") or "", v.get("kind")), [0, None, 0])
@@ -313,7 +315,7 @@ def bounded(rows, per):
         if sc[0] < per:
             sc[0], sc[1] = sc[0] + 1, k
             out[k] = {x: y for x, y in v.items() if x != "more"}
-        else:
+        elif at is None or late(v, at):
             sc[2] += 1
     for _, last, more in scopes.values():
         if more and last:
@@ -321,11 +323,15 @@ def bounded(rows, per):
     return out
 
 
+def late(v, at):
+    """Whether row `v` is past its kind's limit at `at` (LIMITS, the service's own)."""
+    return (isinstance(v, dict) and v.get("kind") in LIMITS and isinstance(v.get("since"), (int, float))
+            and at - v["since"] >= LIMITS[v["kind"]] * 60000)
+
+
 def overdue(rows, at):
     """The rows past their kind's limit at `at`, oldest first."""
-    out = [v for v in (rows or {}).values() if isinstance(v, dict) and v.get("kind") in LIMITS
-           and isinstance(v.get("since"), (int, float)) and at - v["since"] >= LIMITS[v["kind"]] * 60000]
-    return sorted(out, key=lambda v: v["since"])
+    return sorted((v for v in (rows or {}).values() if late(v, at)), key=lambda v: v["since"])
 
 
 def cmd_overdue(args):
