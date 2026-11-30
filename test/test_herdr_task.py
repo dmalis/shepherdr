@@ -16760,11 +16760,12 @@ class SpaceResume(unittest.TestCase):
         self.T0 = int(datetime.datetime(2026, 11, 30, 8, 5).timestamp() * 1000)
         self.clock = self.T0
 
-    def stop_space(self, space, ago=6 * 60_000, saved=True):
-        """Archive or Remove's pause of `space` with a close of its own (`--close <id>`), `ago` ms back, and (saved) the
-        service's word once it wrote the space's new state (`--saved`). Its close id."""
-        self.closes = getattr(self, "closes", 0) + 1
-        close = f"run1:{self.closes}"
+    def stop_space(self, space, ago=6 * 60_000, saved=True, close=None):
+        """Archive or Remove's pause of `space` with a close of its own (`--close <id>`, the service's next unless
+        given), `ago` ms back, and (saved) the service's word once it wrote the space's new state (`--saved`). Its id."""
+        if close is None:
+            self.closes = getattr(self, "closes", 0) + 1
+            close = f"run1:{self.closes}"
         now, self.clock = self.clock, self.clock - ago
         try:
             with self.mock.patch.object(self.au, "store_files", lambda folder=None: self.store_mod.store_files(folder)):
@@ -16775,9 +16776,13 @@ class SpaceResume(unittest.TestCase):
             self.clock = now
         return close
 
-    def unarchive(self, space, busy=None):
+    def unarchive(self, space, busy=None, issued=None):
+        """The service's Unarchive: busy, its closes under way, and issued, the newest it had opened then (by default
+        the newest so far). By hand: neither."""
+        if busy is not None and issued is None:
+            issued = f"run1:{getattr(self, 'closes', 0)}"
         with self.mock.patch.object(self.au, "store_files", lambda folder=None: self.store_mod.store_files(folder)):
-            self.auto("resume", space=space, all=True, busy=busy)
+            self.auto("resume", space=space, all=True, busy=busy, issued=issued)
 
     def cli(self, *argv, folder=None):
         """herdr-task auto <argv> --folder <it> --json, through cli.main as a person or the web app runs it."""
@@ -16991,6 +16996,24 @@ class SpaceResume(unittest.TestCase):
         self.assertEqual(self.cli("resume", "1")[0], 0)
         self.assertNotIn("space_paused", self.saved()[0])
 
+    def test_an_unarchive_late_to_its_lock_leaves_a_close_opened_since(self):
+        """The service lists its closes under way before herdr-task takes the lock: an Archive opened meanwhile isn't in
+        that list, but its id is newer than the newest the service had then (--issued), so it stays. A close of an earlier
+        run of the service (it restarted: that one never finishes) is over."""
+        import herdr_task.space_close as sc
+        SpaceCores(self)
+        self.seed()  # run1:1, saved
+        old = self.stop_space("sp1", ago=0, saved=False, close="run0:4")
+        snapshot = ("", f"run1:{self.closes}")  # nothing under way, run1:1 the newest
+        new = self.stop_space("sp1", ago=0, saved=False)  # run1:2: opened after the snapshot
+        self.unarchive("sp1", busy=snapshot[0], issued=snapshot[1])
+        self.assertEqual(sc.of("sp1")["ids"], [new], old)
+        self.assertTrue(self.saved()[0]["space_paused"], "Unarchive leaves what that Archive stopped stopped")
+        self.refused("resume", "1", words="can't resume yet: the space sp1 is being archived or removed")
+        self.unarchive("sp1", busy="")  # its snapshot now has run1:2, not under way: over
+        self.assertEqual(sc.of("sp1")["open"], 0)
+        self.unarchive("sp1", busy=None)  # (and by hand nothing is cleared, as before)
+
     def test_a_close_of_the_space_while_it_is_checked_refuses_the_save(self):
         """A close that starts after the space was read and is saved before the resume's save still moves the count."""
         cores = SpaceCores(self)
@@ -17062,6 +17085,26 @@ class SpaceResume(unittest.TestCase):
         self.stop_space("sp9")  # 8:09, after the gap
         self.assertEqual(self.cli("resume", "1")[0], 0)
 
+    def test_a_space_missing_from_a_list_with_a_gap_isnt_called_removed(self):
+        """The list may lack what changed before its gap: a space it doesn't hold may never have reached it, so a stop
+        before then can't be checked (a stop after it: removed)."""
+        cores = SpaceCores(self)
+        self.seed()  # 7:59
+        cores.doc["spaces"] = []
+        for docs in cores.cores.values():
+            docs["shepherdr.host"] = {"id": "C-mini", "at": self.T0, "by": "C-mini", "unproven": self.T0 - 60_000}
+        self.refused("resume", "1", words=r"^Can't check the space: Shepherdr moved .*move it to a space added since then")
+        self.stop_space("sp1", ago=0)  # 8:05, after the gap
+        self.refused("resume", "1", words=r"^\"Sweep\" can't resume: the space sp1 was removed")
+
+    def test_a_gap_on_any_record_of_the_serving_machine_counts(self):
+        """Records of the same host may differ (a move reached some machines only): the latest gap any of them names
+        counts, not this machine's alone."""
+        cores = SpaceCores(self).link("vm", "C-vm")
+        self.seed()
+        cores.cores["C-vm"]["shepherdr.host"] = {"id": "C-mini", "at": 1000, "by": "C-mini", "unproven": self.T0 - 60_000}
+        self.refused("resume", "1", words=r"^Can't check the space: Shepherdr moved")
+
     def test_a_host_record_with_no_gap_is_trusted(self):
         cores = SpaceCores(self)
         self.seed()
@@ -17130,6 +17173,24 @@ class SpaceResume(unittest.TestCase):
         cores.cores["C-mini"]["shepherdr.host"]["at"] = 1000
         self.refused("resume", "1", words=words)
 
+    def test_a_newer_host_on_another_linked_machine_before_the_save_refuses_it(self):
+        """Serve from reached only a third machine linked from here between the check and the save: here and the
+        serving machine's own records are unchanged, but that one says another machine serves now."""
+        cores = SpaceCores(self).link("vm", "C-vm")
+        cores.doc["spaces"].append({"id": "sp9", "name": "Notes", "folder": "/n", "machine": None})
+        self.seed()
+        nodes = []
+
+        def serve_from_elsewhere(m, q):
+            if m == "doc.get" and q.get("name") == "shepherdr.node":
+                nodes.append(1)
+                if len(nodes) == 2:
+                    cores.cores["C-vm"]["shepherdr.host"] = {"id": "C-vm", "at": 5000, "by": "C-vm", "unproven": None}
+        cores.hooks.append(serve_from_elsewhere)
+        before = self.saved()
+        self.refused("edit", "1", "--space", "sp9", words=r"^Shepherdr's serving machine changed, or couldn't be read again")
+        self.assertEqual(self.saved(), before)
+
     def test_resume_with_a_space_gives_the_edit_command(self):
         SpaceCores(self)
         self.seed()
@@ -17159,6 +17220,11 @@ class SpaceResume(unittest.TestCase):
         self.assertEqual(kept, set(sr.HELD))
         serve_from = __import__("pathlib").Path(ROOT, "service", "serve-from.ts").read_text()
         self.assertIn("const next = { id: toId, at: now, by: me.id, unproven: same || ran ? before : now };", serve_from)
+        self.assertIn("const before = latestCut(seen);", serve_from)  # the latest of every record read (host-cut.test.ts)
+        # the copied list's own machine's record, read before the new one is written, and every linked one
+        self.assertIn("if (was !== null) seen.push((await getDoc(HOST_DOC, was)", serve_from)
+        self.assertIn("for (const m of new Set([...connected, ...(to ? [to] : [])])) if (m !== was) seen.push(", serve_from)
+        self.assertLess(serve_from.index("const before = latestCut(seen);"), serve_from.index("await setDoc(HOST_DOC, next, null);"))
         self.assertIn("await setDoc(HOST_DOC, next, null);", serve_from)
         self.assertIn('"back": a.get("space_back")', gate)
         self.assertIn('if j.get("back") != a.get("space_back"):', gate)
@@ -17168,7 +17234,9 @@ class SpaceResume(unittest.TestCase):
         # the close is saved once its state is written: Archive's write, and Remove's act
         self.assertIn('"auto", "pause", "--space", bare, "--all", "--close", close, "--folder"', main)
         self.assertIn('"auto", "pause", "--space", bare, "--all", "--close", close, "--saved"', main)
-        self.assertIn('"--all", busyCloses(), "--folder"', main)
+        self.assertIn('"--all", ...busyCloses(), "--folder"', main)
+        tool = __import__("pathlib").Path(ROOT, "service", "schedule-tool.ts").read_text()
+        self.assertIn('[`--busy=${[...busy].join(",")}`, `--issued=${closeRun}:${closes}`]', tool)
         self.assertIn('try { await store.set("spaces-chat", bar); } finally { await closing?.(); }', main)
         self.assertIn("const r = await act(hub, body, compat).finally(() => closing?.());", main)
 

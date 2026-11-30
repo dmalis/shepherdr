@@ -16,6 +16,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import * as HC from "../core/host.js";
 import { buildId } from "./build.ts";
+import { latestCut } from "./host-cut.ts"; // dmalis/shepherdr#563
 import { throwaway, underTest } from "./paths.ts";
 import { BACKUP_SH, sum } from "./settings-safe.ts";
 import { SH, TEMPLATES_SH } from "../core/paths.js";
@@ -164,9 +165,16 @@ if ((record?.id ?? me.id) !== toId && (was === null || connected.includes(was)))
 // dmalis/shepherdr#563: unproven: the time before which the shared list may lack a space's archive or removal (a move
 // while the host before was offline kept the new host's own, older list). Every later move carries it on, since copying
 // that list again doesn't bring back what it lacks; a record from before this has none, so its own time stands.
+// The cut carried is the latest of every host record read (host-cut.ts): here, the machine the list was copied from
+// (it must answer) and every one linked from here, since a record may not have reached them all alike.
 const now = Date.now(), same = (record?.id ?? me.id) === toId;
 const ran = !same && (was === null || connected.includes(was));
-const before = record ? ("unproven" in record ? (Number.isFinite(record.unproven) ? record.unproven : null) : record.at) : null;
+const seen: unknown[] = [record];
+if (same || ran) {
+  if (was !== null) seen.push((await getDoc(HOST_DOC, was).catch(() => fail(`couldn't read the host record on ${was}`))).value);
+  for (const m of new Set([...connected, ...(to ? [to] : [])])) if (m !== was) seen.push((await getDoc(HOST_DOC, m).catch(() => null))?.value);
+}
+const before = latestCut(seen);
 const next = { id: toId, at: now, by: me.id, unproven: same || ran ? before : now };
 await setDoc(HOST_DOC, next, null);
 for (const m of connected) await setDoc(HOST_DOC, next, m).catch(() => {});

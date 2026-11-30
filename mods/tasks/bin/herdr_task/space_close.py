@@ -8,9 +8,9 @@ there wait. Every close and reopen also counts up `n`: a resume checked meanwhil
 nothing.
 
 A close is the service's, by its own id (`<run>:<n>`), and only its own `--saved` retires it. The service knows which
-of its closes are still under way: Unarchive (`auto resume --space <id> --all --busy <those ids>`) clears every other
-close of that space, one that stopped part way (the service restarted, or its save couldn't reach this machine), and
-leaves those still under way as they are.
+of its closes are still under way: Unarchive (`auto resume --space <id> --all --busy <those ids> --issued <its newest
+id then>`) clears each close of that space the snapshot proves over, one that stopped part way (the service restarted,
+or its save couldn't reach this machine), and leaves the rest: those under way, and any opened after the snapshot.
 
 Resume and a move save under this file's lock (held), and a close is counted under it, before the close's schedules
 are looked for in any list: so either the save sees the close and changes nothing, or the close's pause sees the saved
@@ -54,8 +54,8 @@ def held():
         yield
 
 
-def _change(space, at, fn):
-    with held():
+def _change(space, at, fn, locked=False):
+    with (contextlib.nullcontext() if locked else held()):
         d = read_list(path())
         d = d if isinstance(d, dict) else {}
         r = d.get(space) if isinstance(d.get(space), dict) else {}
@@ -81,15 +81,28 @@ def saved(space, at, close):
     _change(space, at, fn)
 
 
-def reopened(space, at, busy=None):
-    """Unarchive brings the space back. busy: the service's closes still under way (a list, maybe empty): every other
-    close of this space never finished and is over. None (by hand): every close stays."""
+def _over(k, busy, issued):
+    """A close the service's snapshot proves over: of an earlier run of the service (that process is gone), or of this
+    run, opened by then (its n up to issued's) and not under way. One opened after the snapshot, or an id of another
+    shape, isn't."""
+    run, _, n = str(issued).rpartition(":")
+    krun, _, kn = str(k).rpartition(":")
+    if not (run and n.isdigit() and krun and kn.isdigit()):
+        return False
+    return krun != run or (int(kn) <= int(n) and k not in busy)
+
+
+def reopened(space, at, busy=None, issued=None, locked=False):
+    """Unarchive brings the space back. busy and issued: the service's closes still under way (a list, maybe empty) and
+    the newest close id it had opened when it listed them (`<run>:<n>`): a close they prove over (_over) never finished
+    and is cleared. The snapshot is taken before this lock: a close opened since has a higher n and stays. None (by
+    hand): every close stays. locked: the caller holds this file's lock (held)."""
     def fn(n, opened):
-        if busy is not None:
-            for k in [k for k in opened if k not in busy]:
+        if busy is not None and issued:
+            for k in [k for k in opened if _over(k, busy, issued)]:
                 del opened[k]
         return n + 1
-    _change(space, at, fn)
+    _change(space, at, fn, locked)
 
 
 def stopped(space, at):

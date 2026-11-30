@@ -14,9 +14,10 @@ another space). Its answer is one of:
   reached; its service isn't running or doesn't serve now; the link answered for another core part way through; the
   list isn't there, names this space for a machine the serving one can't name, or this machine's spaces were never
   carried into it; or an archived id with the same id names another machine (an older host's words after Serve from
-  moved the data: archived ids are never translated); or a live space the list may have lost the archive or removal of:
-  the host record's `unproven` (Serve from: a move while the host before was offline, carried on by every move after)
-  is later than the schedule's stop and than the space's own making.
+  moved the data: archived ids are never translated); or a list that may lack what changed after the schedule's stop:
+  the host record's `unproven` (Serve from: a move while the host before was offline, carried on by every move after;
+  the latest of every record of that host read here) is later than the stop, and the space is missing from the list or
+  live in it but made before then.
 
 Nothing here writes. Reads go through herdr-core's API in Shepherdr's session (carry_over.rpc, guarded like every hc
 call), each step a call of its own, so the before and after reads of the link and of the serving machine's own node
@@ -159,16 +160,27 @@ def _check(space, now_ms, stopped_at=None, alias=None):
         if not (bound == me or (bound is None and alias == my_name)):
             raise Unknown(f"the serving machine doesn't name this machine {alias} now")
     out = _decide(space, doc.get("value"), n2, me, host, on)
-    src = theirs or rec
-    if out["state"] == "live" and src and stopped_at is not None:
-        lost = src.get("unproven") if "unproven" in src else src["at"]  # a record from before: its own time
+    # the list may lack what changed before `lost`: a live space it shows, or one it doesn't have, says nothing about a
+    # stop before then (only an archive it does show stands). The most cautious of every record of this host read here
+    lost = max((c for c in (_cutoff(r) for r in [rec, theirs, *map(_record, others)] if r and r["id"] == host)
+                if c is not None), default=None)
+    if out["state"] in ("live", "removed") and stopped_at is not None and lost is not None and stopped_at < lost:
         made = out.get("made")
-        if isinstance(lost, (int, float)) and stopped_at < lost and not (isinstance(made, (int, float)) and made >= lost):
+        if not (out["state"] == "live" and isinstance(made, (int, float)) and made >= lost):
             raise Unknown("Shepherdr moved to the machine that serves it while the machine before may have been offline, "
                           "and its list of spaces may not hold what changed there, this space's archive or removal "
                           "included", hint="newer")
-    out["seen"] = {"on": on, "recs": [_seen(rec)] + ([_seen(theirs)] if on else [])}
+    out["seen"] = {"on": on, "host": host, "at": rec["at"] if rec else None,
+                   "recs": [_seen(rec)] + ([_seen(theirs)] if on else [])}
     return out
+
+
+def _cutoff(r):
+    """A host record's `unproven` (None: no gap), or for a record from before it was kept, its own time."""
+    if "unproven" not in r:
+        return r["at"]
+    u = r["unproven"]
+    return u if isinstance(u, (int, float)) and not isinstance(u, bool) else None
 
 
 def _seen(r):
@@ -177,10 +189,20 @@ def _seen(r):
 
 def still(seen):
     """Inside the list's lock, before a save: the record of which machine serves Shepherdr is still the one checked (a
-    Serve from meanwhile may have brought a list without that space), here and on the serving machine. Else Fail."""
+    Serve from meanwhile may have brought a list without that space), here and on the serving machine, the link to it
+    names the same core, and no machine linked from here says another one serves since. Else Fail."""
     reqs = [("doc.get", {"name": HOST_DOC})] + ([("doc.get", {"name": HOST_DOC, "on": seen["on"]})] if seen["on"] else [])
-    got = rpc(reqs)
-    if any(failed(x) for x in got) or [_seen(_record(x)) for x in got] != seen["recs"]:
+    got = rpc(reqs + [("machine.list", {})])
+    ml, got = got[-1], got[:-1]
+    bad = any(failed(x) for x in got) or [_seen(_record(x)) for x in got] != seen["recs"] or failed(ml)
+    if not bad:
+        links = _links(ml)
+        bad = bool(seen["on"]) and (links.get(seen["on"]) or {}).get("id") != seen["host"]
+        connected = [n for n, m in links.items() if m.get("state") == "connected" and n != seen["on"]]
+        others = rpc([("doc.get", {"name": HOST_DOC, "on": n}) for n in connected]) if connected and not bad else []
+        bad = bad or any(r and r["id"] != seen["host"] and (seen["at"] is None or r["at"] > seen["at"])
+                         for r in map(_record, others))
+    if bad:
         raise Fail("Shepherdr's serving machine changed, or couldn't be read again, while the space was checked, so nothing "
                    "was changed: try again")
 

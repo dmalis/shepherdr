@@ -15,6 +15,7 @@
     "web/plugins/schedules/client.tsx",
     "web/demo/serve.ts",
     "service/serve-from.ts",
+    "service/host-cut.ts",
     "docs/agents-and-terms.md"
   ],
   "tests": [
@@ -23,6 +24,7 @@
     "test/test_herdr_task.py::ScheduleCheck",
     "test/test_schedule_action.py",
     "service/schedule-tool.test.ts",
-    "service/voice-tools.test.ts"
+    "service/voice-tools.test.ts",
+    "service/host-cut.test.ts"
   ]
 }

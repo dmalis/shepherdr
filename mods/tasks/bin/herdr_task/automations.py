@@ -518,7 +518,7 @@ def space_pause(args, stop):
     """auto pause|resume --space <id> --all (3.2: an archived space's schedules stop, and run again once it is
     back): every schedule of that space on this machine, in whichever folder. Kept apart from each one's own
     pause (space_paused), so resuming the space leaves a schedule the person paused by hand paused."""
-    space, out = bare(args.space), []
+    space = bare(args.space)
     # dmalis/shepherdr#563: the close (or reopen) is recorded before any list is touched (space_close)
     from . import space_close
     close = getattr(args, "close", None)
@@ -529,9 +529,21 @@ def space_pause(args, stop):
         return say(args, [], f"The close of space {space} is saved.")
     if stop:
         space_close.closing(space, now(), close) if close else space_close.stopped(space, now())
-    else:
-        busy = getattr(args, "busy", None)
-        space_close.reopened(space, now(), None if busy is None else [x for x in busy.split(",") if x])
+        return _space_set(args, space, True)
+    # Unarchive: its reopen and the resume under the close lock, so a close is either counted before (its schedules
+    # stay stopped: it may still archive the space) or pauses them after
+    busy, issued = getattr(args, "busy", None), getattr(args, "issued", None)
+    with space_close.held():
+        space_close.reopened(space, now(), None if busy is None or not issued else [x for x in busy.split(",") if x], issued,
+                             locked=True)
+        if space_close.of(space)["open"]:
+            return say(args, [], f"Space {space} is being archived or removed again, so its schedules stay stopped: resume "
+                                 "each once that is done.")
+        return _space_set(args, space, False)
+
+
+def _space_set(args, space, stop):
+    out = []
     for p in store_files():
         d = read_list(p)
         if not d or not os.path.isdir(d.get("folder") or "") or not any(bare(a.get("space") or "") == space for a in d.get("automations") or []):

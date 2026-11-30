@@ -14,7 +14,8 @@ const busy = new Set<string>();
 let closes = 0;
 export function openClose(): string { const id = `${closeRun}:${++closes}`; busy.add(id); return id; }
 export function closeDone(id: string) { busy.delete(id); }
-export const busyCloses = () => `--busy=${[...busy].join(",")}`;
+// what Unarchive hands herdr-task: the closes under way, and the newest it had opened then (one opened after is kept)
+export const busyCloses = () => [`--busy=${[...busy].join(",")}`, `--issued=${closeRun}:${closes}`];
 
 /** The CLI's JSON answer, or its refusal as an Error in its own words. */
 export async function scheduleTool(at: At, args: string[]): Promise<any> {
