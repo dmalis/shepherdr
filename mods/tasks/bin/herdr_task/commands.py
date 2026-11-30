@@ -1379,7 +1379,10 @@ def add_round(s, t, labels, wait=None, why=None, grant=None):
     if used < rounds:
         raise Fail(f"{s.name(t)} has used {used} of {rounds} review rounds; add one only when they are all used.")
     from . import overrides
-    overrides.keep_grant(t, grant or overrides.plan(s, t, labels, wait, why))
+    if grant:   # dmalis/shepherdr#673: worked out already (a Ready card's Review again)
+        overrides.keep_grant(t, grant)
+    else:
+        overrides.keep_grant(t, overrides.plan(s, t, labels, wait, why))
     t["review_rounds_added"] = int(t.get("review_rounds_added") or 0) + 1
     t.pop("review_out", None)
     s.dirty = True

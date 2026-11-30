@@ -241,7 +241,7 @@ test('pinned: the kernel and the tasks plugin still offer what the launches use'
   expect(read('web/plugins/tasks/client.tsx')).toMatch(/id: 'tasks\.new', title: 'New task'/)
   // the Needs you shortcut: Tasks on Now, its group by that name, opened through ui.open; a call through voiceWake
   const tasks = read('web/plugins/tasks/client.tsx')
-  expect(tasks).toContain("const o = ui.open[g.name] ?? !['Done', 'Archived'].includes(g.name)")
+  expect(tasks).toContain("const o = ui.open[g.name] ?? !['Done', 'Archived', 'Put off'].includes(g.name)")
   expect(tasks).toContain("g.name === 'Needs you'")
   expect(kernel).toContain("tab: 'Now' | 'Scheduled'")
   expect(kernel).toMatch(/voiceWake: \(\(\) => void\) \| null/)
