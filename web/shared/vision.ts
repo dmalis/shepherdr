@@ -36,6 +36,9 @@ export interface VisionLook {
   assistant?: 'instructions' | 'note' | 'command'
   /** this project's spaces by how their Assistants get it, when they differ (their own Assistant settings) */
   assistantBySpace?: { way: 'instructions' | 'note' | 'command'; spaces: string[] }[]
+  /** not used now, but this project's Assistants were given one in their instructions (#620): their resumes rebuild
+   *  their instructions, so an earlier vision isn't used */
+  rebuilds?: true
   /** on Read only */
   text?: string
 }
@@ -72,7 +75,7 @@ export const visionTone = (l: VisionLook): VisionTone =>
 /** how the space's Assistant gets a used vision, said in one line, never hidden: in its instructions from its start
  *  (Claude Code, dmalis/shepherdr#620), in its session note, or by command when it is too long for that note (#581) */
 export function visionAssistantLine(l: VisionLook): string | null {
-  if (l.state !== 'used') return null
+  if (l.state !== 'used') return l.rebuilds ? 'This project’s Assistants rebuild their instructions each time they resume, so a vision they had before isn’t used.' : null
   const main = l.assistant === 'instructions' ? 'The Assistant gets it in its instructions each time it starts.'
     : l.assistant === 'note' ? 'The Assistant gets it in its session note.'
     : l.assistant === 'command'

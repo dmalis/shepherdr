@@ -214,6 +214,40 @@ class Resume(Base):
         self.assertEqual(self.start(revive.resume_argv(kind, base, "abc"))[1:3], [vision_start.SNAPSHOT, "off"])
         self.assertEqual(self.start(["claude", "--resume", "abc"]), ["claude", "--resume", "abc"])
 
+    def test_a_cli_put_back_without_the_switch_drops_only_ours(self):
+        first = self.start(["claude", "--model", "opus"])
+        ours = self.start(revive.resume_argv(*revive.base_argv([*first, "--resume", "abc"]), "abc"))
+        self.off()
+        lead = self.start(revive.resume_argv(*revive.base_argv(ours), "abc"))
+        self.assertEqual(lead[1:3], [vision_start.SNAPSHOT, "off"])
+        self.help = HELP.replace(vision_start.SNAPSHOT, "--other")   # a Claude Code before 2.1.257
+        self.assertEqual(self.start(revive.resume_argv(*revive.base_argv(lead), "abc")), ["claude", "--model", "opus", "--resume", "abc"])
+        self.use({})
+        argv = self.start(ours)   # ours right after our flag's value
+        self.assertNotIn(vision_start.SNAPSHOT, argv)
+        self.assertEqual(argv[1], vision_start.FLAG)
+        # the person's own, not where Shepherdr puts one, stays
+        own = ["claude", "--model", "opus", vision_start.SNAPSHOT, "off", "--resume", "abc"]
+        self.assertEqual(self.start(own)[3:], own[1:])
+
+    def test_settings_says_the_project_s_assistants_rebuild(self):
+        import argparse
+        import contextlib
+        import io
+
+        def look():
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                vision.cmd_vision(argparse.Namespace(id=None, folder=self.main, json=True, text=False, space=None))
+            return json.loads(out.getvalue())
+        os.remove(os.path.join(self.main, "VISION.md"))
+        self.assertNotIn("rebuilds", look())   # never given one: nothing to say
+        self.put(self.main, "VISION.md", TEXT)
+        self.start(["claude"])
+        self.assertNotIn("rebuilds", look())   # used: the line says how it gets it
+        self.off()
+        self.assertIs(look()["rebuilds"], True)
+
     def test_a_copy_that_cannot_be_written_on_a_resume_still_rebuilds(self):
         first = self.start(["claude"])
         self.patch(vision_start, "copy_for", lambda *a: (_ for _ in ()).throw(OSError("read-only")))
@@ -318,22 +352,34 @@ class Settings(Base):
 
     def test_a_pick_in_the_space_s_chat_comes_first(self):
         # the service starts the agent picked in a space's chat before its first message (service/main.ts
-        # assistantPick, core/agents.js CHOICE_KEY), from herdr-core's shared document
+        # assistantPick, core/agents.js CHOICE_KEY), kept in its own "shepherdr" document (service/store.ts DOC)
         from herdr_task import base
         state = tempfile.mkdtemp(prefix="vision-state-")
         self.addCleanup(shutil.rmtree, state, True)
         p = mock.patch.dict(os.environ, {"XDG_STATE_HOME": state})
         p.start()
         self.addCleanup(p.stop)
+        os.environ.pop(vision_start.PICKS_ENV, None)
         d = os.path.join(state, "herdr-core", base.SESSION)
         os.makedirs(d)
+        picks = {"sp1": {"agent": "codex", "model": "x"}, "sp2": {"agent": "other"}}
         with open(os.path.join(d, "docs.json"), "w") as f:
-            json.dump({"herdr-app": {"value": {"coordinator.choice": {"sp1": {"agent": "codex", "model": "x"},
-                                                                       "sp2": {"agent": "other"}}}}}, f)
+            json.dump({"shepherdr": {"version": 3, "value": {"coordinator.choice": picks}},
+                       "herdr-app": {"value": {"coordinator.choice": {"sp2": {"agent": "codex"}}}}}, f)
         self.assertEqual(vision_start.chat_pick("sp1"), "codex")
         self.assertEqual(vision.assistant_gets(self.main, "VISION.md", TEXT, "sp1"), "command")
-        self.assertIsNone(vision_start.chat_pick("sp2"))
+        self.assertIsNone(vision_start.chat_pick("sp2"))   # another document's key is not the service's
         self.assertEqual(vision.assistant_gets(self.main, "VISION.md", TEXT, "sp2"), "instructions")
+        # the service's look passes its own picks (another machine may serve): those, not the file's
+        os.environ[vision_start.PICKS_ENV] = json.dumps({"sp2": "codex"})
+        self.assertEqual(vision.assistant_gets(self.main, "VISION.md", TEXT, "sp2"), "command")
+        self.assertEqual(vision.assistant_gets(self.main, "VISION.md", TEXT, "sp1"), "instructions")
+        with open(os.path.join(ROOT, "service", "store.ts")) as f:
+            self.assertIn('export const DOC = "shepherdr";', f.read())
+        with open(os.path.join(ROOT, "service", "main.ts")) as f:
+            src = f.read()
+        self.assertIn("compat.assistantPick = (space) => choiceOf(model.value(CHOICE_KEY), space) ?? settings.role(space, \"coordinator\");", src)
+        self.assertIn("picks: chatPicks(model.value(CHOICE_KEY))", src)
         with open(os.path.join(ROOT, "core", "agents.js")) as f:
             self.assertIn(f'export const CHOICE_KEY = "{vision_start.CHOICE_KEY}";', f.read())
 

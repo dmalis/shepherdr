@@ -2,7 +2,7 @@
 // service's reading of herdr-task's answer (mods/tasks/bin/herdr_task/vision.py, `vision --json`).
 import { expect, test } from "bun:test";
 import { kb, visionAssistantLine, visionLine, visionPathProblem, visionTone } from "../web/shared/vision.ts";
-import { lookOf, visionLook } from "./vision.ts";
+import { chatPicks, lookOf, visionLook } from "./vision.ts";
 
 test("the field refuses a path out of the project, and takes one that doesn't exist yet", () => {
   for (const out of ["/etc/passwd", "~/VISION.md", "../VISION.md", "docs/../../x", "C:\\x.md"]) expect(visionPathProblem(out)).toMatch(/leaves the project folder/);
@@ -38,6 +38,14 @@ test("every state says what it is in words, never by colour alone", () => {
   const by = [{ way: "command", spaces: ["shop", 3] }, { way: "elsewhere", spaces: ["x"] }, { way: "note", spaces: ["blog"] }];
   expect(lookOf({ state: "used", path: "VISION.md", assistant: "note", assistant_by_space: by })?.assistantBySpace)
     .toEqual([{ way: "command", spaces: ["shop"] }, { way: "note", spaces: ["blog"] }]);
+  // not used now, but its Assistants had it: their resumes rebuild, said in words
+  expect(lookOf({ state: "off", path: "VISION.md", rebuilds: true })?.rebuilds).toBe(true);
+  expect(lookOf({ state: "used", path: "VISION.md", rebuilds: true })).not.toHaveProperty("rebuilds");
+  expect(visionAssistantLine({ state: "missing", path: "VISION.md", rebuilds: true }))
+    .toBe("This project’s Assistants rebuild their instructions each time they resume, so a vision they had before isn’t used.");
+  expect(visionAssistantLine({ state: "off", path: "VISION.md" })).toBeNull();
+  expect(chatPicks({ sp1: { agent: "codex", model: "x" }, sp2: { agent: "other" }, sp3: null })).toEqual({ sp1: "codex" });
+  expect(chatPicks(undefined)).toEqual({});
   // one way left: nothing to tell apart
   expect(lookOf({ state: "used", path: "VISION.md", assistant: "note", assistant_by_space: by.slice(0, 2) })).not.toHaveProperty("assistantBySpace");
 });

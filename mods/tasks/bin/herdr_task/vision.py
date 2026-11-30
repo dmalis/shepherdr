@@ -674,6 +674,7 @@ def cmd_vision(args):
     from types import SimpleNamespace
     from .store import locate
     loc = locate(args.folder)
+    from .vision_start import given_mark
     s = SimpleNamespace(loc=loc)
     rel, by = path_of(s, None, getattr(args, "space", None))
     got = look(loc["folder"], rel)
@@ -686,6 +687,8 @@ def cmd_vision(args):
         data["assistant"], by_space = assistant_ways(loc["folder"], rel, got["text"])
         if by_space:
             data["assistant_by_space"] = by_space
+    elif os.path.exists(given_mark(loc["folder"])):
+        data["rebuilds"] = True   # #620: its Assistants were given one; their resumes rebuild their instructions
     if got.get("state") == "too_big":
         data["cap"] = CAP
     if getattr(args, "json", False):

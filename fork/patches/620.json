@@ -10,6 +10,7 @@
     "core/vision-start.js",
     "core/agents.js",
     "service/spaces.ts",
+    "service/main.ts",
     "service/restart.sh",
     "service/vision.ts",
     "web/shared/vision.ts",

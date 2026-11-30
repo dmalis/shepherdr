@@ -158,6 +158,40 @@ def given_mark(folder):
     return os.path.join(FILES, f"{key_of(folder)}.given")
 
 
+def touch(p):
+    try:
+        os.makedirs(FILES, mode=0o700, exist_ok=True)
+        with open(p, "a"):
+            pass
+    except OSError:
+        pass
+
+
+def snap_mark(folder):
+    """The file that says Shepherdr put a snapshot switch in an Assistant's argv on folder (where with_vision puts one:
+    right after the agent's word, or right after our flag's value): one there is dropped only for a CLI without it."""
+    return os.path.join(FILES, f"{key_of(folder)}.snap")
+
+
+def without_our_switch(argv, at, folder):
+    """argv without the snapshot switch Shepherdr put in it (snap_mark, at its place), for a CLI that lacks the switch
+    and would refuse to start with it; the person's own elsewhere is left."""
+    if not os.path.exists(snap_mark(folder)):
+        return argv
+    spots = [at + 1]
+    for i, a in enumerate(argv):
+        if a == FLAG and i + 1 < len(argv) and is_ours(argv[i + 1]):
+            spots.append(i + 2)
+        elif a.startswith(FLAG + "=") and is_ours(a[len(FLAG) + 1:]):
+            spots.append(i + 1)
+    for i in spots:
+        if argv[i:i + 2] == [SNAPSHOT, "off"]:
+            return [*argv[:i], *argv[i + 2:]]
+        if argv[i:i + 1] == [f"{SNAPSHOT}=off"]:
+            return [*argv[:i], *argv[i + 1:]]
+    return argv
+
+
 def snapshot_of(args):
     """The snapshot switch these agent arguments set (the last one wins), or None."""
     v = None
@@ -259,23 +293,28 @@ def with_vision(argv, cwd, space=None):
         if at < 0 or os.path.basename(argv[at]) != "claude":
             return argv
         folder = folder_of(cwd)
+        snap_ok = supports(argv[at])[1]
+        if not snap_ok:
+            argv = without_our_switch(argv, at, folder)   # a CLI without it (one put back to before 2.1.257) would refuse
         was = ours_in(argv)
         out = without_ours(argv)
         rest = out[at + 1:]
         resuming = any(a in RESUMES or a.startswith("--resume=") for a in rest)
-        keep_off = resuming and snapshot_of(rest) is None and supports(out[at])[1]   # this resume rebuilds its prompt
+        keep_off = resuming and snapshot_of(rest) is None and snap_ok   # this resume rebuilds its prompt
         want = wanted(folder, space) if eligible(out, at) else None
         p = None
         if want:
             try:
                 p = copy_for(folder, want[1], want[2])
-                with open(given_mark(folder), "w"):
-                    pass
+                touch(given_mark(folder))
             except OSError:
                 p = None
         if p:
+            if keep_off:
+                touch(snap_mark(folder))
             return [*out[:at + 1], FLAG, p, *([SNAPSHOT, "off"] if keep_off else []), *rest]
         if keep_off and (was or os.path.exists(given_mark(folder))):
+            touch(snap_mark(folder))
             return [*out[:at + 1], SNAPSHOT, "off", *rest]
         return out
     except Exception:  # noqa: BLE001: the vision never stops an Assistant's start
@@ -332,20 +371,25 @@ def stock_start(name, cwd):
     return one, done
 
 
-CHOICE_KEY = "coordinator.choice"   # core/agents.js CHOICE_KEY: a space's chat pick in herdr-core's "herdr-app" document
+CHOICE_KEY = "coordinator.choice"   # core/agents.js CHOICE_KEY: a space's chat pick in the service's own document
+PICKS_ENV = "SHEPHERDR_CHAT_PICKS"   # the service's look passes them ({space: agent}, service/vision.ts)
 
 
 def chat_pick(space):
-    """The agent ("claude" or "codex") picked in space's chat before its first message (core/agents.js choiceOf), read
-    from the same shared document as launch.core_spaces; None: none."""
+    """The agent ("claude" or "codex") picked in space's chat before its first message (core/agents.js choiceOf): as
+    the service passes them to its look (PICKS_ENV), else from its "shepherdr" document in herdr-core (service/store.ts
+    DOC; here when this machine serves the web app); None: none."""
     if not space:
         return None
-    from .base import SESSION
-    path = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.join(os.path.expanduser("~"), ".local", "state"),
-                        "herdr-core", SESSION, "docs.json")
     try:
-        with open(path, encoding="utf-8") as f:
-            c = ((((json.load(f).get("herdr-app") or {}).get("value") or {}).get(CHOICE_KEY)) or {}).get(str(space)) or {}
+        if PICKS_ENV in os.environ:
+            c = {"agent": (json.loads(os.environ[PICKS_ENV]) or {}).get(str(space))}
+        else:
+            from .base import SESSION
+            path = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.join(os.path.expanduser("~"), ".local", "state"),
+                                "herdr-core", SESSION, "docs.json")
+            with open(path, encoding="utf-8") as f:
+                c = ((((json.load(f).get("shepherdr") or {}).get("value") or {}).get(CHOICE_KEY)) or {}).get(str(space)) or {}
     except (OSError, ValueError, AttributeError):
         return None
     return c.get("agent") if isinstance(c, dict) and c.get("agent") in ("claude", "codex") else None
