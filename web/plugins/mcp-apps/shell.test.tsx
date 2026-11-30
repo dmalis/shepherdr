@@ -4,11 +4,11 @@ import { expect, test } from 'bun:test'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { AppShell } from './client.tsx'
 
-test('while the view comes: its header and "Loading the view…" at the view’s first height', () => {
+test('while the view comes: its header and the view’s loading lines at its first height', () => {
   const html = renderToStaticMarkup(<AppShell name="figma · board" failed={false} reload={() => undefined} />)
   expect(html).toContain('figma · board')
   expect(html).toContain('style="height:180px"')
-  expect(html).toContain('Loading the view…')
+  expect(html).toContain('<div class="mcpv-sk" role="status" aria-label="Loading the view"><i></i><i></i><i></i></div>')
   expect(html).not.toContain('Reload')
 })
 
@@ -18,5 +18,5 @@ test('when its code could not be fetched: why, with Reload, in the same place', 
   expect(html).toContain('role="alert"')
   expect(html).toContain("The view couldn&#x27;t load. Check the connection, then reload.")
   expect(html).toContain('>Reload</button>')
-  expect(html).not.toContain('Loading the view…')
+  expect(html).not.toContain('mcpv-sk')
 })

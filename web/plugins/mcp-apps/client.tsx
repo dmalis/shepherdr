@@ -51,7 +51,12 @@ export function AppShell(p: { name: string; failed: boolean; reload: () => void 
             <Btn small onClick={p.reload}>Reload</Btn>
           </div>
         ) : (
-          <div className="mcpv-l">Loading the view…</div>
+          // the same soft lines view.tsx shows until the view has started
+          <div className="mcpv-sk" role="status" aria-label="Loading the view">
+            <i />
+            <i />
+            <i />
+          </div>
         )}
       </div>
     </div>
