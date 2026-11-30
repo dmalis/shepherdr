@@ -12,11 +12,15 @@ import { useId, useLayoutEffect, useRef, useState } from 'react'
 import { openTask, useSnap, type Thread } from '@client/kernel.ts'
 import { focusBox } from '@client/commands.ts'
 import { I } from '@client/ui.tsx'
-import { handUpOf, HandUpCard } from '@plugins/alerts/hand-up.tsx'
 import { assistantDown, openQuestions, type OpenQuestion, type TrayScope } from '@shared/open-questions.ts'
 import type { Snapshot } from '@shared/types.ts'
-import { QuestionCard } from './cards.tsx'
+import type { QuestionCard } from './cards.tsx'
+import type { handUpOf, HandUpCard } from '@plugins/alerts/hand-up.tsx'
 import './tray.css'
+
+/** the cards a row opens, handed in by the chat plugin: both are on the first screen already, and importing them in
+ *  this part that comes later would split them out of it into chunks of their own (web/first-screen.ts) */
+export interface TrayParts { QuestionCard: typeof QuestionCard; HandUpCard: typeof HandUpCard; handUpOf: typeof handUpOf }
 
 /** the tray's scope in this thread: a task's own chat, or its space's Assistant chat; none elsewhere (a helper's chat) */
 export function trayScope(snap: Pick<Snapshot, 'places'>, thread: Pick<Thread, 'chat' | 'place' | 'task'>): TrayScope | null {
@@ -38,7 +42,7 @@ export function whoOf(snap: Pick<Snapshot, 'tasks'>, q: Pick<OpenQuestion, 'task
 /** the list folded away in a chat, kept while the page is open (opening another chat and back keeps it) */
 const folded = new Set<string>()
 
-export function QuestionTray({ thread }: { thread: Thread }) {
+export function QuestionTray({ thread, parts }: { thread: Thread; parts: TrayParts }) {
   const snap = useSnap()
   // the open row and the fold are this chat's: the tray of another chat (React keeps the component) starts as its own
   const [opened, setOpened] = useState<{ chat: string; id: string | null }>({ chat: thread.chat, id: null })
@@ -113,7 +117,7 @@ export function QuestionTray({ thread }: { thread: Thread }) {
             }}
           >
             <Row snap={snap} q={q} named={!!scope.place} open={open === q.id} toggle={() => setOpen(open === q.id ? null : q.id)} />
-            {open === q.id && <Answer snap={snap} q={q} thread={thread} />}
+            {open === q.id && <Answer snap={snap} q={q} thread={thread} parts={parts} />}
           </li>
         ))}
       </ul>
@@ -137,7 +141,8 @@ function Row({ snap, q, named, open, toggle }: { snap: Snapshot; q: OpenQuestion
 }
 
 /** the opened question's way to answer it, under its whole words (the row's) */
-function Answer({ snap, q, thread }: { snap: Snapshot; q: OpenQuestion; thread: Thread }) {
+function Answer({ snap, q, thread, parts }: { snap: Snapshot; q: OpenQuestion; thread: Thread; parts: TrayParts }) {
+  const { QuestionCard } = parts
   const c = q.question
   // scrolled into the tray's view when it opens (its row kept in view), so its answers are in reach in a short tray;
   // only the tray's own list scrolls, never the chat or the page
@@ -153,14 +158,14 @@ function Answer({ snap, q, thread }: { snap: Snapshot; q: OpenQuestion; thread: 
       {/* its machine out of reach: the question stays, its answers wait for the link (nothing would get there) */}
       {q.stale ? <p className="qtray-s">{`Can’t reach ${q.stale} now. Answer here once it’s back.`}</p>
         : q.kind === 'card' && c ? <QuestionCard q={c} chat={q.chat ?? ''} place={q.place} />
-        : q.kind === 'handup' ? <HandUpAnswer snap={snap} q={q} />
+        : q.kind === 'handup' ? <HandUpAnswer snap={snap} q={q} parts={parts} />
         : <TypedAnswer snap={snap} q={q} thread={thread} />}
     </div>
   )
 }
 
 /** a hand-up: its own card, the one in the task where it came up (web/plugins/alerts/hand-up.tsx), sent as it sends */
-function HandUpAnswer({ snap, q }: { snap: Snapshot; q: OpenQuestion }) {
+function HandUpAnswer({ snap, q, parts: { HandUpCard, handUpOf } }: { snap: Snapshot; q: OpenQuestion; parts: TrayParts }) {
   const t = q.tasks.map((id) => snap.tasks.find((x) => x.id === id)).find((x) => x && handUpOf(snap, x)?.handUp.lead === q.handUp?.lead)
   if (t) return <HandUpCard snap={snap} t={t} />
   // its card shows on none of its tasks now (something else of yours leads there): answered in its task
