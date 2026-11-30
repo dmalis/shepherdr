@@ -7,6 +7,7 @@
     "mods/tasks/bin/herdr_task/merge_guard.py",
     "mods/tasks/bin/herdr_task/commands.py",
     "mods/tasks/bin/herdr_task/news.py",
+    "mods/tasks/bin/herdr_task/home.py",
     "mods/tasks/bin/herdr_task/cli.py",
     "mods/tasks/bin/herdr_task/link.py",
     "service/model.ts",

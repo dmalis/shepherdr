@@ -512,6 +512,7 @@ def home_pass(report, force=False, only=None, to=None):
                 outbox.append({"to": over_to, "line": tagged("herdr-overview", f"Machine {m}: {words}", machine=m, event="health"), "at": now()})
     over_addr = to or main_rep.get("assistant")
     if main_on:
+        from .news import APART
         names_by_id = {s["id"]: s.get("name") for s in spaces}
         for m in names:
             if not mine(m):
@@ -528,8 +529,10 @@ def home_pass(report, force=False, only=None, to=None):
                     task, event, text = mt.groups() if mt else (None, None, re.sub(r"<[^>]+>", "", line))
                     text = text.split(" · For AGENTS.md:")[0]  # the space's own Assistant decides that
                     # dmalis/shepherdr "Needs you 6a": a newer line about the same task replaces a queued line about
-                    # its wait (a new question, or the wait over), so a replaced wait never reaches the overview
-                    if task:
+                    # its wait (a new question, or the wait over), so a replaced wait never reaches the overview. A line
+                    # that stands apart (news.APART: an earlier merge queue entry, dmalis/shepherdr#576) says nothing of
+                    # its wait: it never removes one
+                    if task and event not in APART:
                         outbox[:] = [y for y in outbox if not (y.get("wait") and y.get("of") == [m or "", task])]
                     if x.get("to") and event not in OVERVIEW_OWN_EVENTS:
                         continue  # #1126: its space's own Assistant had it and acts on it

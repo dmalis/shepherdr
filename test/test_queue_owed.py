@@ -425,5 +425,27 @@ class Seam(unittest.TestCase):
         self.assertIn("<small>{nothingWords(lv.merge)} {QUEUE_OUT_WORDS}</small>", src)
 
 
+import test_herdr_task as H  # noqa: E402  (the home Assistant's overview fixture)
+
+
+class QueueEntryOverview(unittest.TestCase):
+    """The home Assistant's overview (home.py): a queue-entry line, told to its project's own Assistant, never removes
+    a wait still queued for Everything about the same task. Only a newer line about its wait does (test_wait_record
+    OverviewWaits)."""
+    setUp, round, overview = H.HomeLead.setUp, H.HomeLead.round, H.HomeLead.overview
+    CFG = H.HomeLead.CFG
+
+    def test_a_queue_entry_line_keeps_everything_s_queued_wait(self):
+        world, t = {"mini": dict(H.home_world()["mini"], links=[], linked_by=0)}, 10 ** 12
+        with open(os.path.join(self.store, ".home-mini.json"), "w") as f:
+            json.dump({"at": 0, "outbox": [{"to": "home:local", "line": '<herdr-overview task="SHOP-7" event="waiting" wait="w1">~/shop: Which colour?</herdr-overview>',
+                                            "at": t - 60000, "wait": "w1", "of": ["", "SHOP-7"]}]}, f)
+        world["mini"]["news"] = [{"to": "t9", "space": "sp-shop", "folder": "~/shop", "lines": [
+            '<herdr-news task="SHOP-7" event="queue-entry">"Login" may have an earlier merge queue entry still active: '
+            'Look on GitHub.</herdr-news>']}]
+        lines = [l for _, l in self.overview(self.round(world, "mini", at=t))]
+        self.assertEqual([l.split(">", 1)[1].split("<")[0] for l in lines], ["~/shop: Which colour?"])
+
+
 if __name__ == "__main__":
     unittest.main()
