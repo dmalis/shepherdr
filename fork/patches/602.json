@@ -21,6 +21,7 @@
     "service/review-rows.test.ts",
     "core/tasklists.test.js",
     "web/shared/applies.test.ts",
-    "test/test_herdr_task.py"
+    "test/test_herdr_task.py::TaskFlow.test_rounds_inherited_overridden_and_kept_from_the_brief",
+    "test/test_herdr_task.py::RepoSettings.test_a_value_set_by_hand_keeps_its_source_though_it_is_the_default"
   ]
 }
