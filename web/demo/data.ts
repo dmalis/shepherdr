@@ -571,6 +571,8 @@ export function snapshot(mode: 'normal' | 'empty' | 'down' | 'more' | 'long' | '
       const settings = t.agent && chats[t.agent.chat]?.agent
       // dmalis/shepherdr#132 slice 10: ?case=more has a second task in #shop waiting at a prompt, so the two fold into one banner
       if (mode === 'more' && t.id === 'SHOP-21') t = { ...t, blocked: 'prompt' }
+      // dmalis/shepherdr#616: ?case=more has SHOP-12 held for a change to the vision file, its card showing the pair
+      if (mode === 'more' && t.id === 'SHOP-12') t = { ...t, waitsWhy: 'Waits for your Accept: it changes the project’s vision file.', visionHeld: { head: '3f9c2a17d84b6e05c1a9f2d7b3e8064c5a1d9e72', base: 'b71e04d9c3a6f2580e4d1b9a7c3f6e2d08a5b417' } }
       // fork Needs you 6b: ?case=handup has Shepherdr's hand-up (EV-13, with choices, one question holding EV-14 too) and
       // a wait whose Ask me after time passed (SHOP-21)
       if (mode === 'handup' && HANDUP[t.id]) t = { ...t, ...HANDUP[t.id] }
