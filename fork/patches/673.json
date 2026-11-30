@@ -1,0 +1,37 @@
+{
+  "issue": 673,
+  "name": "A Ready card its review didn't clear says so and offers Review again; Not now puts a Needs you item off",
+  "files": [
+    "mods/tasks/bin/herdr_task/ready_card.py",
+    "mods/tasks/bin/herdr_task/review_risk.py",
+    "mods/tasks/bin/herdr_task/review_without.py",
+    "mods/tasks/bin/herdr_task/cli.py",
+    "mods/tasks/bin/herdr_task/overrides.py",
+    "mods/tasks/bin/herdr_task/link.py",
+    "service/snooze.ts",
+    "service/actions.ts",
+    "service/attention.ts",
+    "service/main.ts",
+    "service/model.ts",
+    "service/next.ts",
+    "service/voice-data.ts",
+    "web/shared/snooze.ts",
+    "web/shared/attention.ts",
+    "web/shared/ready-words.ts",
+    "web/shared/types.ts",
+    "web/shared/view.ts",
+    "web/src/snooze.tsx",
+    "web/src/snooze.css",
+    "web/src/settings.tsx",
+    "web/plugins/tasks/client.tsx",
+    "web/demo/data.ts",
+    "web/demo/serve.ts"
+  ],
+  "tests": [
+    "test/test_ready_card.py",
+    "test/test_review_records.py",
+    "service/snooze.test.ts",
+    "web/shared/snooze.test.ts",
+    "web/plugins/tasks/ready-words.test.tsx"
+  ]
+}
