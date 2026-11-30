@@ -272,8 +272,10 @@ def own_argv(argv, folder=None, tmp=None):
 def codex_full_trust(argv, folder):
     """SHEP-569: a Codex in Full access (the person said run without asking) never stops on its "Trust this folder?"
     or "Hooks need review" screen in a task's folder: the folder (and its repo's main folder, for a worktree) trusted
-    for this run with -c projects (Codex's documented config key, never written to ~/.codex), and hooks run with
-    Codex's own --dangerously-bypass-hook-trust. Other modes keep both screens for the person. -> extra args."""
+    for this run with -c projects (Codex's documented config key, never written to ~/.codex). dmalis/shepherdr#736:
+    never --dangerously-bypass-hook-trust (Codex's docs keep it for automation that vets hook sources, and this
+    vets nothing): "Hooks need review" stays for the person, as in every mode. Other modes keep both screens for
+    the person. -> extra args."""
     from .settings import argv_perm
     if argv_perm(argv) != "full" or not folder:
         return []
@@ -287,10 +289,7 @@ def codex_full_trust(argv, folder):
     if main and os.path.realpath(main) not in roots:
         roots.append(os.path.realpath(main))
     table = ",".join(f"{json.dumps(r)}={{trust_level=\"trusted\"}}" for r in roots)
-    extra = ["-c", f"projects={{{table}}}"]
-    if "--dangerously-bypass-hook-trust" not in argv:
-        extra.append("--dangerously-bypass-hook-trust")
-    return extra
+    return ["-c", f"projects={{{table}}}"]
 
 
 # One plain word: no expansion, redirect, separator or line break outside quotes, nor $ or ` inside.

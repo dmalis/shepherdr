@@ -9124,8 +9124,8 @@ class CodexAsksOnTheCard(unittest.TestCase):
         wt = os.path.join(os.path.realpath(tempfile.mkdtemp(prefix="trust-wt-")), "task-a")
         subprocess.run(["git", "-C", repo, "worktree", "add", "-q", wt], check=True)
         full = launch.own_argv(settings.argv_for({"agent": "codex", "perm": "full"}), wt)
-        self.assertIn("--dangerously-bypass-hook-trust", full)
-        trust = full[full.index("--dangerously-bypass-hook-trust") - 1]
+        self.assertNotIn("--dangerously-bypass-hook-trust", full)   # dmalis/shepherdr#736: hook trust stays the person's
+        trust = next(a for a in full if a.startswith("projects="))
         self.assertEqual(trust, "projects={" + json.dumps(wt) + '={trust_level="trusted"},' + json.dumps(repo)
                          + '={trust_level="trusted"}}')
         self.assertEqual(full[0], "codex")

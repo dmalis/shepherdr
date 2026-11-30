@@ -1,0 +1,13 @@
+{
+  "issue": 736,
+  "name": "Full access Codex keeps Codex's own hook trust screen",
+  "files": [
+    "mods/tasks/bin/shepherdr_task/launch.py",
+    "test/test_shepherdr_task.py",
+    "test/test_codex_hook_trust.py",
+    "docs/agents-and-terms.md"
+  ],
+  "tests": [
+    "test/test_codex_hook_trust.py"
+  ]
+}
