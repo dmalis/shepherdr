@@ -228,7 +228,9 @@ test('#602 seam: the built-in timings are herdr-task’s own', () => {
   // close before its answer is told to both
   expect(BUILT_IN.find((b) => b.label === 'Open questions')?.issue).toBe(639)
   const ac = read('mods/tasks/bin/herdr_task/ask_closed.py')
-  expect(ac).toContain('OPENERS = ("Heads-up from Herdr: ", "Herdr: ")')
+  expect(ac).toContain('r"Heads-up from Herdr: ",')
+  expect(ac).toContain('TOLD = "ask_closed_told"')
+  expect(ac).toContain('return x.get("event") != EVENT or front(k) != "shell"')
   expect(ac).toContain('ASSISTANT_WHY = {"moved-on": "a message reached its worker after it asked", "replaced": "its worker asked a newer question"}')
   // what main's outbox does with one (#598): a reload keeps it however old (prune keeps unsure past KEEP_OUT, the 24
   // hours other sends get), and only its own answer, on the page that sent it, confirms it

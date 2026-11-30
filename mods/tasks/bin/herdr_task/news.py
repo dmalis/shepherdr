@@ -231,6 +231,7 @@ def news_pass(report, folder=None):
         # (a wait still open on a task gone since is closed too: wait_record.track)
         active = any(t.get("state") in ("running", "ready") or accept_failed(t) or untold(t) or queue_owed.untold(t)
                      or wait_record.open_wait(t)
+                     or t.get("ask_closed")  # dmalis/shepherdr#639: a closed question still to tell
                      for t in d.get("tasks") or [])
         with Store(locate(d["folder"]), write=active) as s:
             mine = seen.setdefault(s.slug, {})
@@ -370,7 +371,7 @@ def news_pass(report, folder=None):
                 # Stalls 2d: a typed ask is news even on a first look (its ask command opened it: never old news)
                 # (feedback 5e26511521: also one another wait hides: it is told on its own below)
                 asked = first and bool(ask)
-                if (first and not failed and not told and not asked and not unnamed) or t.get("archived") or not t.get("space"):
+                if (first and not failed and not told and not asked and not unnamed and not t.get("ask_closed")) or t.get("archived") or not t.get("space"):
                     continue
                 lines = [("told", news_line(s, t, v, "told", t["told"]))] if told else []
                 if failed:
@@ -420,7 +421,7 @@ def news_pass(report, folder=None):
                 # dmalis/shepherdr#639: an ask a message closed unanswered is never silent: its worker hears why, its
                 # Assistant gets the question (ask_closed.py)
                 from . import ask_closed
-                lines += [(ask_closed.EVENT, x) for x in (ask_closed.tell(s, t, live) if s.write else [])]
+                lines += [(ask_closed.EVENT, x) for x in (ask_closed.tell(s, t, live, key, outbox, state) if s.write else [])]
                 for ev, text in lines:
                     # A newer word on the same task replaces one not sent yet.
                     # A failed command's line stands apart: it neither replaces nor is replaced.
@@ -453,8 +454,8 @@ def news_pass(report, folder=None):
             return False
         return bool(c) and (c["stall"] == x["stall"] if x["event"] == "stalled" else c["status"] == x["status"])
     # (a typed ask's line keeps while its ask is open: holds() drops it once it is over, feedback 5e26511521)
-    from .ask_closed import kept  # dmalis/shepherdr#639: a closed question's line waits for its Assistant
-    outbox[:] = [x for x in outbox if holds(x) and (ask_of(x) or kept(x, now(), NEWS_KEEP_MS))]
+    from . import ask_closed  # dmalis/shepherdr#639: a closed question's line waits for its Assistant
+    outbox[:] = [x for x in outbox if holds(x) and (ask_of(x) or ask_closed.kept(x, now(), NEWS_KEEP_MS))]
     for space in dict.fromkeys(x["space"] for x in outbox):
         batch = [x for x in outbox if x["space"] == space and x["key"] not in unknown
                  and not (ask_of(x) and x["key"] not in current)]  # (an ask's line: only once a pass read its task)
@@ -464,6 +465,9 @@ def news_pass(report, folder=None):
             continue
         to = coordinator_in(space)
         k = hc_json("get", to) if to else None
+        batch = [x for x in batch if ask_closed.can_send(x, k)]  # dmalis/shepherdr#639: never into the held queue
+        if not batch:
+            continue
         # dmalis/shepherdr#119: urgent tasks' lines first, each marked as its task is now, led by what urgent means
         # for a running chat not told yet
         batch = urgent.first(batch, marks, k)
@@ -471,6 +475,7 @@ def news_pass(report, folder=None):
         if to and news_send(to, "\n".join(([lead[0]] if lead else []) + [x["text"] for x in batch])):
             urgent.told(to, lead)
             outbox[:] = [x for x in outbox if x not in batch]
+            ask_closed.sent(state, batch, now())  # dmalis/shepherdr#639: its notices leave their tasks next pass
             report["news"].append({"to": to, "lines": [x["text"] for x in batch]})
             # Kept for the main machine's home Assistant, which keeps every machine's overview.
             try:

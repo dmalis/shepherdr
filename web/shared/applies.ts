@@ -363,7 +363,7 @@ export const BUILT_IN: { label: string; words: string; issue?: number }[] = [
   { label: 'Risky changes', words: 'When its reviewer marks a change risky, or gives no risk line, a merge that would happen on its own waits for you.' },
   { label: 'Nothing to merge', words: 'A task in its own worktree that changed nothing and left no new files closes by itself, unless its merge waits for you.' },
   { label: 'Open questions', issue: 639,
-    words: 'A task’s question to its Assistant stays open until it’s answered or settled. Herdr’s own notices to the task never close it. If a message to the task, or a newer question, closes it first, the task and its Assistant are both told.' },
+    words: 'A task’s question to its Assistant stays open until it’s answered or settled. Herdr’s own notices to the task never close it. If a message to the task, or a newer question, closes it first, the task and its Assistant are both told: the task at its next rest, its Assistant once one is running to take it, however long that takes.' },
   { label: 'Unconfirmed sends', issue: 598,
     words: 'When the page can’t confirm that a message you sent arrived, it stays in its chat as Not yet confirmed, with Remove. Shepherdr never sends it again by itself. Its own late answer still confirms it while the page stays open; after a reload it stays, however old, until you remove it or its chat is gone.' },
 ]
