@@ -295,14 +295,14 @@ def settings_note(s, t, before):
 
 # ---- answer --review-more / --final-check -----------------------------------------------------------------------
 
-def decide(s, t, more, final, me, wait=None):
+def decide(s, t, more, final, me, wait=None, why=None):
     """`answer --review-more` / `--final-check on|off`: the decision recorded on the task before its answer settles the
     wait (in the same lock: a refusal records nothing). -> (words for the answer itself, the notice that goes right after
     it or None, what to read back: (rounds wanted or None, final check wanted or None))."""
     words, notice, rounds, fc = [], None, None, None
     if more:
         from .commands import add_round
-        rounds, notice = add_round(s, t, me, wait)
+        rounds, notice = add_round(s, t, me, wait, why)   # why: the answer, its recommendation at the cap
         words.append(f"one review round added, {rounds} in all")
     if final is not None:
         from . import review_records

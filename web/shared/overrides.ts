@@ -1,6 +1,6 @@
 // dmalis/shepherdr#617 ("Switches are law"; fork/specs/settings-are-law.md).
 // - tasks.assistant_rounds: the review rounds Shepherdr may add to a task on its own once its rounds are used and a
-//   review decision is left (herdr_task/overrides.py reads it the same way: 0 to 10, anything else 0). Past them it
+//   review decision is left (herdr_task/overrides.py reads it the same way: 0 to 3, the row's choices, anything else 0). Past them it
 //   asks the person, with its recommendation. Settings › Tasks, under Review.
 // - What a task keeps of who changed its own Review, Review rounds, Final check, Merge and Who decides, and the changes
 //   an agent asked for, which wait for the person's yes on its card. Never an agent's words: those stay in
@@ -8,7 +8,7 @@
 import type { OverrideAsk, TaskSettingFacts } from './types.ts'
 
 export const KEY = 'assistant_rounds'
-export const MAX = 10
+export const MAX = 3
 export const DEFAULT = 0
 
 /** the row's choices, as the settings file keeps them */
@@ -60,13 +60,14 @@ export function overrideFacts(task: unknown): Pick<TaskSettingFacts, 'roundGrant
   return out
 }
 
-/** "1 added by Shepherdr (1 of 2), 1 added by you": who added a task's extra rounds (older ones aren't kept) */
+/** "1 added by Shepherdr (1 of 2), 1 added by you": who added a task's extra rounds (ones added before Shepherdr kept
+ * that: by whom isn't known) */
 export function addedWords(added: number, grants: TaskSettingFacts['roundGrants']): string | undefined {
   if (!added) return undefined
   const gs = (grants ?? []).slice(-added)
   const parts = gs.map((g) => (g.by === 'assistant' ? `1 added by Shepherdr (${g.n ?? '?'} of ${g.of ?? '?'})` : '1 added by you'))
   const older = added - gs.length
-  if (older > 0) parts.unshift(`${older} added by Shepherdr`)
+  if (older > 0) parts.unshift(`${older} added before Shepherdr kept who added ${older === 1 ? 'it' : 'them'}`)
   return parts.join(', ')
 }
 

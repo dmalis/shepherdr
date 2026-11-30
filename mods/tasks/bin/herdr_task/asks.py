@@ -221,7 +221,7 @@ def cmd_answer(args):
             # checked and kept before the wait is answered: a refusal leaves it open and answerable
             if more or final is not None:
                 from .answer_first import decide
-                said, notice, want = decide(s, t, more, final, me, args.wait)
+                said, notice, want = decide(s, t, more, final, me, args.wait, text)
                 text = f"{text} {said}".strip()
             if on_hidden:
                 # feedback 5e26511521: its worker's typed ask, open while another wait (a conflict, failing checks)

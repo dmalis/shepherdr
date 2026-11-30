@@ -125,6 +125,67 @@ class ExtraRounds(unittest.TestCase):
         self.assertIn("can't add review rounds", self.refused(self.commands.cmd_review_more))
         self.assertFalse(self.stored().get("review_rounds_added"))
 
+    def test_an_ordinary_question_or_a_final_check_still_due_spends_nothing(self):
+        """Round 1's finding 3: answer --review-more on a worker's ordinary question, or review-more while its Final
+        check still has a check to run, saved a grant."""
+        from herdr_task import review_records, wait_record
+        self.n = 3
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            t = s.find(self.ref)
+            t["ask"] = {"id": "d" * 16, "q": "Which colour for the cover?", "at": 1, "by": "worker"}
+            wait_record.open_typed(t, t["ask"])
+            s.dirty = True
+        msg = self.refused(self.asks.cmd_answer, text="Blue", wait="d" * 16, review_more=True)
+        self.assertIn("isn't its used-up review's decision", msg)
+        self.assertFalse(self.stored().get("round_grants"))
+        self.assertFalse(wait_record.answered(self.stored()["wait"]), "the question stays open")
+        # no review wait, its Final check on with a check left: its worker runs it first
+        with mock.patch.object(review_records, "on", lambda t: True), \
+                mock.patch.object(review_records, "final_check", lambda s, t, space=None: (True, "repo")):
+            msg = self.refused(self.commands.cmd_review_more)
+        self.assertIn("Final check is still due", msg)
+        self.assertFalse(self.stored().get("round_grants"))
+
+    def test_the_answers_words_are_the_recommendation_at_the_cap(self):
+        """Round 1's finding 4: at the cap, answer --review-more's words reached nobody."""
+        self.n = 0
+        self.refused(self.asks.cmd_answer, text="The parser changed, so review the latest fix", review_more=True)
+        up = self.stored()["wait"]["up"]
+        self.assertIn("Shepherdr recommends: add a review round: The parser changed, so review the latest fix", up["why"])
+        self.assertFalse(up.get("settled"))
+
+    def test_a_hand_up_taken_back_before_is_the_persons_again(self):
+        """Round 1's finding 4: the person's earlier choice had settled the wait's hand-up, so the cap's said it went
+        to them while no card showed it."""
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            t = s.find(self.ref)
+            t["wait"]["up"] = {"at": 1, "what": "Review is used up", "lead": WAIT, "alert": "a1", "settled": 2}
+            s.dirty = True
+        self.refused(self.commands.cmd_review_more, why="one more look")
+        up = self.stored()["wait"]["up"]
+        self.assertFalse(up.get("settled"))
+        self.assertNotEqual(up["alert"], "a1", "a new question, a new alert")
+        self.assertIn("one more look", up["why"])
+        self.assertIn("Add a review round", up["acts"])
+
+    def test_the_cards_own_command_line_parses(self):
+        """Round 1's finding 2: the app's task-decide ran `answer … -- <words> --folder … --json`, which herdr-task
+        refused. The same argv as service/actions.ts builds it, through herdr-task's own parser, as the person."""
+        from herdr_task import cli
+        self.refused(self.commands.cmd_review_more)       # capped: on the person's card
+        self.me = PERSON
+        argv = ["herdr-task", "answer", self.ref, "--wait", WAIT, "--review-more", "Add a review round",
+                "--folder", self.folder, "--json"]
+        out = io.StringIO()
+        with mock.patch.object(sys, "argv", argv), contextlib.redirect_stdout(out), \
+                mock.patch("herdr_task.feedback_page.in_agent_terminal", lambda: False):
+            code = cli.main()
+        self.assertIn(code, (0, None), out.getvalue())
+        self.assertEqual(self.stored()["review_rounds_added"], 1)
+        actions = open(os.path.join(ROOT, "service", "actions.ts")).read()
+        decide = actions[actions.index('case "task-decide"'):actions.index('case "task-override"')]
+        self.assertNotIn('"--", ', decide)
+
 
 class Overrides(unittest.TestCase):
     """A task's Review, Review rounds, Final check, Merge and Who decides: the person's to change. An agent's edit of
@@ -257,8 +318,72 @@ class Overrides(unittest.TestCase):
         self.assertTrue(r(["--on", "mini", "answer", "X-1", "--wait", "a", "--review-more"]))
         self.assertIsNone(r(["--on", "mini", "edit", "X-1", "--title", "New"]))
         self.assertIsNone(r(["edit", "X-1", "--set", "merge=auto"]))   # here: cmd_edit itself decides
+        # round 1's finding 1: argparse takes any prefix of an option there
+        for argv in (["--se", "merge=auto"], ["--se=merge=auto"], ["--s", "review.rounds=4"], ["--review-m"], ["--fin=off"]):
+            with self.subTest(argv):
+                self.assertTrue(r(["--on", "mini", "edit" if argv[0].startswith("--s") else "answer", "X-1"] + argv))
+        self.assertIsNone(r(["--on", "mini", "edit", "X-1", "--se", "proof=off"]))
         self.terminal = False
         self.assertIsNone(r(["--on", "mini", "edit", "X-1", "--set", "merge=auto"]))   # the person's own shell
+
+    def confirmed(self, pairs, why=None):
+        """An agent asks for pairs; the person says yes to each on its card."""
+        self.me, self.terminal = ASSISTANT, True
+        self.asked(set=pairs, why=why)
+        ids = [r["id"] for r in self.stored()["override_asks"]]
+        self.me, self.terminal = PERSON, False
+        for i in ids:
+            self.say(self.overrides.cmd_override, request=i, yes=True, no=False)
+        return ids
+
+    def test_who_decides_routes_shows_and_resets_as_one(self):
+        """Round 1's finding 5: a confirmed Who decides routed the next review to Shepherdr while its Settings line
+        said the person; a confirmed Reset left the brief's value routing."""
+        from herdr_task import launch
+        from herdr_task.who_decides import decides
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            launch.closing_line(s, s.find(self.ref))   # its brief is written: the person decides
+        self.confirmed(["decides=assistant"])
+
+        def now():
+            with self.store_mod.Store(self.store_mod.locate(self.folder), write=False) as s:
+                t = s.find(self.ref)
+                return self.overrides.routes(s, t), decides(s, t)   # review_decide.route: faked by its setUp
+        self.assertEqual(now(), ("assistant", ("assistant", "task")))
+        self.assertEqual(self.stored()["brief_decides"]["was"], "person")
+        self.confirmed(["decides="])                      # Reset: its settings' (the default) again
+        self.assertEqual(now(), ("person", ("person", None)))
+
+    def test_a_merge_confirmed_after_ready_is_dropped_not_shown(self):
+        """Round 1's finding 6: confirmed once the task said ready, Merge read Ask me first while the saved automatic
+        merge still merged it."""
+        from herdr_task.overrides import Stale
+        self.me = ASSISTANT
+        self.asked(set=["merge=ask"])
+        rid = self.stored()["override_asks"][0]["id"]
+        self.edit(state="ready", auto_merge="auto")
+        self.me, self.terminal = PERSON, False
+        with self.assertRaises(Stale) as e:
+            self.say(self.overrides.cmd_override, request=rid, yes=True, no=False)
+        self.assertIn("already said ready", str(e.exception))
+        t = self.stored()
+        self.assertNotIn("merge", t.get("set") or {})
+        self.assertFalse(t.get("override_asks"), "the stale request is dropped")
+
+    def test_show_says_who_allowed_it_and_who_added_each_round(self):
+        """Round 1's finding 7: show named only a generic confirmation, and every added round the Assistant's."""
+        [rid] = self.confirmed(["final_check=off"], why="the person said the parser is out of scope")
+        self.edit(review_rounds_added=3, round_grants=[{"by": "assistant", "n": 1, "of": 2, "for": "e" * 16},
+                                                       {"by": "person", "for": WAIT}])
+        with self.store_mod.Store(self.store_mod.locate(self.folder), write=False) as s:
+            t = s.find(self.ref)
+            lines = self.overrides.show_lines(t)
+            words = self.overrides.rounds_words(t)
+        self.assertTrue(any(x.startswith("Final check: set for this task by the person, confirmed on its card (asked by "
+                                         "the Assistant: \"the person said the parser is out of scope\", request "
+                                         f"{rid})") for x in lines), lines)
+        self.assertEqual(words, " (1 added before Shepherdr kept who added it; added by the Assistant (1 of 2); added by "
+                                "the person)")
 
 
 class Allowance(unittest.TestCase):

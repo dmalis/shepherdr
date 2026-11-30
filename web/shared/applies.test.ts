@@ -31,7 +31,7 @@ test('rounds: a cap its brief set, one set by hand, one kept from the project, a
   expect(byHand.rounds).toMatchObject({ value: '7 rounds', from: 'task', when: 'round', usual: '2 rounds' })
   expect(byHand.rounds.kept).toBeUndefined()
   const added = byId(taskApplies(project, { repo: '/r', brief: { on: true, by: 'repo', rounds: 2, roundsBy: 'repo' }, roundsAdded: 1 }, t0))
-  expect(added.rounds).toMatchObject({ value: '3 rounds', from: 'project', kept: true, note: '1 added by Shepherdr' })
+  expect(added.rounds).toMatchObject({ value: '3 rounds', from: 'project', kept: true, note: '1 added before Shepherdr kept who added it' })
 })
 
 test('the task agent: a restart reuses its launch unless its pick was edited after it; a queued one keeps its choice', () => {

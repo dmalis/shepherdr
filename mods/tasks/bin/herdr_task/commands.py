@@ -507,13 +507,16 @@ def cmd_show(args):
         text.append("comes after: " + ", ".join(after_names))
     if v.get("review_rounds"):
         r = v["review_rounds"]
-        text.append(f"review rounds: {r['used']} of {r['of']} used" + (f" ({r['added']} added by the assistant)" if r["added"] else "")
+        from .overrides import rounds_words  # dmalis/shepherdr#617: who added each
+        text.append(f"review rounds: {r['used']} of {r['of']} used" + (rounds_words(t) if r["added"] else "")
                     + (" (ready refused: out of rounds)" if v.get("review_out") else ""))
         last = r.get("last")
         if last and v.get("review_out"):
             text.append(f"last round ({(last.get('head') or '')[:7] or 'no commit'}): {last.get('text') or 'no findings given'}")
         from .review_records import show_lines  # dmalis/shepherdr#4, #255: its reviewer's launch and own record
         text += show_lines(t)
+    from .overrides import show_lines as override_lines  # dmalis/shepherdr#617: who set its own settings
+    text += override_lines(t)
     if v.get("agents_md"):
         text.append(f"for AGENTS.md: {v['agents_md']}")
     if v.get("pr"):
@@ -2012,7 +2015,7 @@ def cmd_edit(args):
         review_was = answer_first.review_settings(s, t, getattr(args, "set", None))
         was = dict(t.get("set") or {})
         set_opts(t, args, s)
-        overrides.after_set(was, t, args, auth)
+        overrides.after_set(was, t, args, auth, s)
         if args.prompt is not None or args.prompt_file:
             brief_rounds.apply(t, t.get("prompt"))  # dmalis/shepherdr#215: its new brief's rounds
         if [t.get(k) for k in ("agent", "model", "effort", "flags", "speed", "perm", "compact")] != pick:

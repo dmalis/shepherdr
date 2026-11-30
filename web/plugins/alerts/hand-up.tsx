@@ -34,7 +34,7 @@ export function HandUpCard({ snap, t }: { snap: Snapshot; t: Task }) {
     // after a lost reply is refused (one answer per wait) and only takes it back
     const does = u.acts?.[choice]
     if (does) {
-      const no = await attempt({ type: 'task-decide', chat: `${t.id}/worker`, wait: u.lead, act: does, text: answerText(u.what, choice) })
+      const no = await attempt({ type: 'task-decide', chat: `${t.id}/worker`, wait: u.lead, act: does })
       if (no && !/answered already/i.test(no)) return no
       return attempt({ type: 'task-handup-settled', chat: `${t.id}/worker`, wait: u.lead })
     }

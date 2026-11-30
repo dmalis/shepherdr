@@ -39,12 +39,12 @@ test("#617: none by default; Everything's, a repo's own 0 over it, and Reset bac
   expect(read().everywhere.tasks.assistant_rounds).toBe(2);
 });
 
-test("#617: herdr-task's reading, the same as the app's: 0 to 10, anything else 0", () => {
-  expect([extraRoundsOf(undefined), extraRoundsOf(0), extraRoundsOf(3), extraRoundsOf(10)]).toEqual([null, 0, 3, 10]);
-  for (const bad of [11, -1, "3", true, 1.5]) expect(extraRoundsOf(bad)).toBe(0);
+test("#617: herdr-task's reading, the same as the app's: 0 to 3, anything else 0", () => {
+  expect([extraRoundsOf(undefined), extraRoundsOf(0), extraRoundsOf(2), extraRoundsOf(3)]).toEqual([null, 0, 2, 3]);
+  for (const bad of [4, 11, -1, "3", true, 1.5]) expect(extraRoundsOf(bad)).toBe(0);
   const py = readFileSync(join(import.meta.dir, "../mods/tasks/bin/herdr_task/overrides.py"), "utf8");
   expect(py).toContain('KEY = "assistant_rounds"');
-  expect(py).toContain("MAX = 10");
+  expect(py).toContain("MAX = 3");
   expect(py).toContain("isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= MAX");
 });
 
@@ -59,7 +59,7 @@ test("#617: What applies here: the project's row, who added a task's rounds and 
     override_asks: [{ id: "abcdef123456", field: "final_check", value: "off", by: "its worker", at: 5, words: "private too" }] });
   expect(JSON.stringify(f)).not.toContain("private");
   expect(addedWords(2, f.roundGrants)).toBe("1 added by Shepherdr (1 of 2), 1 added by you");
-  expect(addedWords(3, f.roundGrants)).toBe("1 added by Shepherdr, 1 added by Shepherdr (1 of 2), 1 added by you");
+  expect(addedWords(3, f.roundGrants)).toBe("1 added before Shepherdr kept who added it, 1 added by Shepherdr (1 of 2), 1 added by you");
   const rows = byId(taskApplies(project, { repo: "/r/shop", ...f }, { status: "work" }));
   expect(rows.rounds.note).toContain("1 added by Shepherdr (1 of 2), 1 added by you");
   expect(rows.merge.note).toContain("Set by you, on its card");

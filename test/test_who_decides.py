@@ -178,8 +178,9 @@ class KeptFromItsBrief(unittest.TestCase):
 
     def test_its_own_set_after_the_brief_and_show_keep_to_the_brief(self):
         """Round 2's findings: `edit --set decides=person` after an Assistant-decides brief made a Ready ask fail, and
-        `show` said today's setting while the worker's brief, label and GitHub news said its Assistant. All keep what
-        its brief said; its next brief or handoff says the new one."""
+        `show` said today's setting while the worker's brief, label and GitHub news said its Assistant. dmalis/shepherdr#617
+        changed the rule: the person's own change applies from the task's next decision, with no new brief, so
+        routing, show and its card read one value; a Ready ask still works."""
         from herdr_task import commands, launch
         self.settings_file({"repos": {self.folder: {"tasks": {"decides": "assistant"}}}})
         with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
@@ -191,8 +192,7 @@ class KeptFromItsBrief(unittest.TestCase):
             v = self.run_cmd(commands.cmd_show, id=self.ref)
             return next(x for x in v["settings"] if x["label"] == "Who decides")
         row = shown()
-        self.assertEqual((row["value"], row["by"]), ("assistant", "repo"))
-        self.assertTrue(row["text"].startswith("your Assistant: ask it every decision"))
+        self.assertEqual((row["value"], row["by"]), ("person", "task"))
         self.edit(state="ready", ready_at=1)
         self.ask()
         with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:

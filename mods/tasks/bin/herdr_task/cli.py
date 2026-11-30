@@ -226,7 +226,10 @@ def main():
         else:
             verb = a
             break
-    if verb in ("ask", "answer") and lead:
+    # dmalis/shepherdr#617: the person's own answer (no herdr-core terminal: Shepherdr's app, their shell) may go there,
+    # where it is theirs too: a task card's Add a review round on another machine's task
+    from .feedback_page import in_agent_terminal
+    if verb in ("ask", "answer") and lead and (verb == "ask" or in_agent_terminal()):
         print(f"herdr-task: {verb} runs on the machine that has the task, from its own agent's terminal: nothing sent.",
               file=sys.stderr)
         return 1

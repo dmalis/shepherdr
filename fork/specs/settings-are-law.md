@@ -10,7 +10,7 @@ The app calls the Assistant "Shepherdr" (docs/develop.md: the app never says Ass
 
 ## 1. The setting: Shepherdr may add up to N more rounds
 
-- `tasks.assistant_rounds` in the settings file, 0 to 10, default 0. Everywhere's and each project's, as every other
+- `tasks.assistant_rounds` in the settings file, 0 to 3 (the row's choices), default 0. Everywhere's and each project's, as every other
   Review row: a project's explicit 0 wins over Everywhere's 3; Reset removes the project's key, so it follows
   Everywhere's again (VS Code's scoped settings and Reset). Settings › Tasks shows it under Review rounds while review
   is on.
@@ -39,7 +39,8 @@ developer's **confirmation**: herdr-task keeps one exact request on the task and
   - a review decision blocks the task: its open review wait (review_decide.wait: opened once the final checks are
     used, or a final check gave no verdict), or, with none open, ready's own review check refuses its recorded head
     (review_records.refusal, e.g. a disputed must-fix with Final check off), in which case that wait is opened now. A
-    normal last-fix hand-in (ready takes it) is no decision;
+    normal last-fix hand-in (ready takes it) is no decision, nor is a final check still due (Final check on, a check
+    left: its worker runs it first), nor a wait that isn't that review decision (a worker's ordinary question);
   - the project's allowance has room: the Assistant added fewer than N rounds to this task.
   Each is kept as a grant `{"by": "assistant", "n": k, "of": N, "for": <the wait id>}` and shown "added by the
   Assistant (k of N)".
@@ -48,11 +49,14 @@ developer's **confirmation**: herdr-task keeps one exact request on the task and
 - **At the limit** (N used, N 0, or the decision is the person's): refused; the wait stays open and answerable; the
   same decision is handed up to the developer at once (hand_up.mark on the open wait) with the Assistant's
   recommendation first in its words ("The Assistant recommends: add a review round: <its words>") and the findings.
-  The refusal saves only the hand-up.
+  The refusal saves only the hand-up. `answer --review-more`'s words are that recommendation. A hand-up of that wait the
+  developer took back before (a choice that went to the chat) is raised again as a new question; when nothing could
+  be handed up (the wait closed), the refusal says so and saves nothing.
 - **The card acts, bound to its wait.** The hand-up keeps which choices Herdr can do itself (`acts`: Add a review
   round → `review_more`, Turn Final check off for it → `final_check_off`). Tapping one runs, through the service as the
-  developer, `herdr-task answer <task> --wait <its wait> --review-more` (or `--final-check off`) for the task the card
-  is on, and the card settles only once that succeeded. Move it to a follow-up needs an issue: it opens Shepherdr's
+  developer, `herdr-task answer <task> --wait <its wait> --review-more "<the choice>"` (or `--final-check off`) for the
+  task the card is on, on another machine's task too (an `answer --on` from no agent's terminal is the developer's),
+  and the card settles only once that succeeded. Move it to a follow-up needs an issue: it opens Shepherdr's
   chat about the task, as today. With Who decides the person, review_decide.wait marks its hand-up the same way.
 - In `answer`, the decision (the grant, or the cap's hand-up) is made before the wait is marked answered, under the
   same lock; a successful answer then goes down the existing staged path, answer first.
@@ -71,7 +75,9 @@ writing the value it has now (a pin), through `add --set`, `edit --set`, `answer
   the agent says the person asked, "at"}` (one per field, a newer one replaces it) and the task's card asks the
   developer: "Change Merge to Ask me first?" with Change it / Keep it. Change it runs `herdr-task
   override <task> --request <id> --yes` through the service as the developer and applies exactly that value, kept as
-  `{"by": "person", "how": "confirmed", "asked_by"}`; Keep removes the request. A running task's worker is told
+  `{"by": "person", "how": "confirmed", "asked_by", "request", "asked_at"}`; Keep removes the request. A Merge request
+  confirmed once the task said ready (its merge already decided, `auto_merge`) is dropped and refused, not shown as
+  applied; A running task's worker is told
   (settings_note), behind its open wait;
 - from an agent, on `add`: the task is added without them, each kept as a request as on `edit`; on `schedule --set`:
   refused whole, nothing changed;
@@ -84,8 +90,10 @@ rounds that way keeps them, shown "its brief's words, before settings decided". 
 is shown "set for this task before Shepherdr asked you". The Settings block's head says that for these five settings
 its lines win over the brief's words.
 
-**Who decides takes effect at once.** A Who decides the developer set for the task (directly or confirmed) is what
-routing reads at its next decision (overrides.routes), without a new brief; what its brief said is left as it was.
+**Who decides takes effect at once.** A Who decides the developer set or Reset for the task (directly or confirmed)
+becomes its kept value (`brief_decides`, what its brief said kept as `was`): routing at its next decision, the
+Settings block, `show` and its card read that one value, without a new brief. A Ready task's worker asking its
+Assistant as its brief told it still takes it back to work (who_decides.ask_from_ready reads `was` too).
 
 **Schedules.** A guarded `--set` on a schedule needs the developer, kept as the schedule's `set_by`; each run carries
 it as `{"by": "schedule", "title", "then"}`. A schedule's guarded value set before this change still applies, shown
@@ -93,9 +101,12 @@ as set before Shepherdr asked; Triage's scoring schedule's as its rule.
 
 ## 5. What shows, and where words stay
 
+- `--on` and `--detach` from an agent's terminal: a guarded option by any prefix argparse takes there (`--se`,
+  `--review-m`, `--fin=off`) is refused before it leaves.
 - Settings block and `show`: Review rounds "at most 4 (1 added by the Assistant (1 of 2); 1 added by you)"; a
   guarded line set for the task says by whom ("set for this task by you, confirmed on its card"). The agent's quoted
-  words stay only in the private `show` text, never on the confirmation card, in a brief's block, a pull request or
+  words, with the request and when the developer said yes, stay only in the private `show` text (and rounds added
+  before Shepherdr kept who added them say so, never "by the Assistant"), never on the confirmation card, in a brief's block, a pull request or
   the snapshot's shared facts.
 - The Assistant's settings note: the allowance, that it supersedes "add a round only when asked" for those rounds,
   and that any other override goes through the developer's confirmation.

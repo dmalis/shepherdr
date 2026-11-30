@@ -128,7 +128,10 @@ def ask_words(s, t):
 def ask_from_ready(s, t):
     """asks: a Ready task's worker asking its Assistant (GitHub news woke it) takes the task back to work first, when its
     Assistant decides; True when it did."""
-    if t.get("state") != "ready" or decides(s, t)[0] != "assistant":
+    # dmalis/shepherdr#617: the person's change since its brief (brief_decides.was: what that brief said) routes its
+    # next decision, while its worker still asks as its brief told it
+    was = (t.get("brief_decides") or {}).get("was") if isinstance(t.get("brief_decides"), dict) else None
+    if t.get("state") != "ready" or "assistant" not in (decides(s, t)[0], was):
         return False
     from .commands import back_to_work
     return back_to_work(s, t, "its agent asked its Assistant")
