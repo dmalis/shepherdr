@@ -66,7 +66,8 @@ Ask me after, the task agent, checkout and base branch). Each row says:
 
 - **Where it comes from:** Everywhere, This project, This task, Default (Herdr's own, nothing set), This machine (an
   older machine setting herdr-task still reads) or Not recorded (the task kept the value, and its record doesn't say
-  which level gave it). A value set by hand keeps its source even when it equals the default; an empty value (null)
+  which level gave it). A value set by hand keeps its source here even when it equals the default (a task's brief
+  and `herdr-task show` still call it Herdr's default); an empty value (null)
   follows the level above; Off and 0 are values. An older setting's start command shows as its CLI, model and effort
   only.
 - **When it reaches a task:** when it is added (checkout, a base branch set here), from its brief when it starts
@@ -94,7 +95,8 @@ Ask me after, the task agent, checkout and base branch). Each row says:
   A task's checkout, and a base set for it, say when they were set isn't recorded (added, edited or started since);
   a base moved since says so. An older settings file's task settings on a space follow herdr-task: the task's own space
   on that exact folder, else the first space there in the file's order, for the project's rows and its editor alike;
-  a project's first change or Reset moves that space's settings into it.
+  a project's first change or Reset moves that space's settings into the project, or, when the spaces there keep
+  different task settings, goes into each of them, so it changes that one setting and nothing else.
 
 Its "Built in" part lists what Shepherdr does with no setting: a wait is yours after 5 minutes unless Ask me after says
 otherwise; a GitHub check is slow at twice its usual time or 10 minutes past it, whichever is later, or after 30

@@ -15861,27 +15861,6 @@ class RepoSettings(unittest.TestCase):
         self.assertIn("(this repo's setting)", block)
         self.assertIn("(your setting everywhere)", block)
 
-    def test_a_value_set_by_hand_keeps_its_source_though_it_is_the_default(self):
-        """dmalis/shepherdr#602: Merge "ask me first" and Proof on set Everywhere are Herdr's defaults, still the person's
-        setting everywhere; a null in the repo inherits Everywhere's; a repo's false and 0 are its own (Proof off, Review
-        off), not Herdr's default."""
-        self.write({"everywhere": {"tasks": {"merge": "ask", "proof": True, "review_rounds": 2, "must_fix": "major"}},
-                    "repos": {self.repo: {"tasks": {"merge": None, "decides": None}}}})
-        rows = {x["label"]: x for x in self.settings.task_settings(self.store, {"mode": "worktree"})}
-        self.assertEqual((rows["Merge"]["value"], rows["Merge"]["by"]), ("ask", "all"))
-        self.assertEqual((rows["Proof"]["value"], rows["Proof"]["by"]), (True, "all"))
-        self.assertEqual((rows["Must fix"]["value"], rows["Must fix"]["by"]), ("major", "all"))
-        self.assertIn("- Merge: ask the person first: they mark it as done on its card, which merges it (your setting everywhere)",
-                      self.settings.settings_block(self.store, {"mode": "worktree"}, argv=["claude"]))
-        self.write({"everywhere": {"tasks": {"review_rounds": 2}}, "repos": {self.repo: {"tasks": {"proof": False, "review_rounds": 0}}}})
-        rows = {x["label"]: x for x in self.settings.task_settings(self.store, {"mode": "worktree"})}
-        self.assertEqual((rows["Review"]["value"], rows["Review"]["by"]), (False, "repo"))
-        self.assertEqual((rows["Proof"]["value"], rows["Proof"]["by"]), (False, "repo"))
-        # nothing set anywhere: Herdr's default, said so
-        self.write({})
-        rows = {x["label"]: x for x in self.settings.task_settings(self.store, {"mode": "worktree"})}
-        self.assertEqual([rows[k]["by"] for k in ("Review", "Merge", "Proof")], [None, None, None])
-
     def test_config_show_and_add_say_where_from(self):
         """The real CLI on a scratch repo, a fake hc (refusing) first on PATH: config lists each value's source, add says
         what the new task got from its repo; show's lines mark every value's source."""

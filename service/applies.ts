@@ -32,8 +32,38 @@ export function repoOwnAt(f: any, key: string, folder: string, machine: string |
 /** the older file's space repoOwnAt reads (its id in the file), when the repo has no entry yet: a repo's own change
  *  moves that one's settings into its entry (next.ts setConfig), the same space the page showed */
 export function repoOwnSpace(f: any, folder: string, machine: string | null, space: unknown): string | undefined {
-  const there = Object.entries(obj(f?.spaces)).filter(([id, v]) => (machine ? id.startsWith(`${machine}/`) : !id.includes("/")) && obj(v).folder === folder);
-  return ((typeof space === "string" && there.find(([id]) => id === space)) || there[0])?.[0];
+  const there = spacesOn(f, folder, machine);
+  return (typeof space === "string" && there.includes(space) ? space : there[0]);
+}
+
+/** an older file's spaces on that exact folder of that machine, in the file's order (the ones repo_own picks from) */
+export function spacesOn(f: any, folder: string, machine: string | null): string[] {
+  return Object.entries(obj(f?.spaces)).filter(([id, v]) => (machine ? id.startsWith(`${machine}/`) : !id.includes("/")) && obj(v).folder === folder).map(([id]) => id);
+}
+
+/** A repo's change on an older file whose spaces on its folder keep different task settings: written into each of
+ *  them instead of a repo entry, which would replace what the others' tasks get. `before`/`after`: the first space's
+ *  sections around the change; a task setting changes field by field, an agent pick whole. Returns the spaces written. */
+export function spreadChange(f: any, ids: string[], before: any, after: any, sections: readonly string[]): string[] {
+  const spaces = obj(f?.spaces);
+  for (const id of ids) {
+    const sp = spaces[id];
+    if (!sp || typeof sp !== "object") continue;
+    for (const sec of sections) {
+      const b = obj(before)[sec], a = obj(after)[sec];
+      if (JSON.stringify(b) === JSON.stringify(a)) continue;
+      if (sec === "tasks") {
+        const t = { ...obj(sp.tasks) };
+        for (const k of new Set([...Object.keys(obj(b)), ...Object.keys(obj(a))])) {
+          if (JSON.stringify(obj(b)[k]) === JSON.stringify(obj(a)[k])) continue;
+          if (k in obj(a)) t[k] = obj(a)[k]; else delete t[k];
+        }
+        if (Object.keys(t).length) sp.tasks = t; else delete sp.tasks;
+      } else if (a === undefined) delete sp[sec];
+      else sp[sec] = structuredClone(a);
+    }
+  }
+  return ids.filter((id) => spaces[id]);
 }
 
 /** A task's own project rows where an older settings file keeps them on its own space (repoOwnAt with its space) and

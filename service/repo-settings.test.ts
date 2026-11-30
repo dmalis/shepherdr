@@ -169,22 +169,39 @@ test("#602: an older file's two spaces on one folder: a task gets its own space'
   });
 });
 
-test("#602: a repo's first change, and its Reset, move an older file's settings from the space the page showed", () => {
+test("#602: a project's change on an older file changes that one setting for every task, never another", () => {
   const scope = { id: "vm/b", name: "b", machine: "vm", folder: "/r", repo: "vm:/r" };
-  // the first space on the folder has none: a change takes nothing from the later one (herdr-task never read it)
+  const read = (path: string) => JSON.parse(readFileSync(path, "utf8"));
+  // what a task in each space gets (herdr-task's repo_own with its own space)
+  const gets = (f: any, space: string) => repoOwnAt(f, "vm:/r", "/r", "vm", space, REPO_SECTIONS).tasks ?? {};
+  // its spaces differ (a task in vm/b starts with Proof off): Merge goes into each, vm/b's Proof stays off, no repo entry
   withFile({ spaces: { "vm/a": { folder: "/r" }, "vm/b": { folder: "/r", tasks: { merge: "auto", proof: false } } } }, (path) => {
-    setConfig("repo:vm:/r", "merge", "now", scope);
-    const f = JSON.parse(readFileSync(path, "utf8"));
-    expect(f.repos["vm:/r"]).toEqual({ tasks: { merge: "auto" } });
-    expect(f.spaces["vm/b"]).toEqual({ folder: "/r", tasks: { merge: "auto", proof: false } });
+    setConfig("repo:vm:/r", "merge", "checks", scope);
+    const f = read(path);
+    expect(f.repos?.["vm:/r"]).toBeUndefined();
+    expect(gets(f, "vm/a")).toEqual({ merge: "checks" });
+    expect(gets(f, "vm/b")).toEqual({ merge: "checks", proof: false });
+    // the editor and the sheet still read the first space
+    expect(repoOwnAt(f, "vm:/r", "/r", "vm", null, REPO_SECTIONS)).toEqual({ tasks: { merge: "checks" } });
   });
-  // the first space has some: Reset moves them into the repo and takes off only its own row
-  withFile({ spaces: { "vm/a": { folder: "/r", tasks: { merge: "checks", proof: false } }, "vm/b": { folder: "/r", tasks: { merge: "auto" } } } }, (path) => {
+  // Reset: that row goes back to Everywhere's in each, the rest as it was
+  withFile({ spaces: { "vm/a": { folder: "/r", tasks: { merge: "checks", proof: false } }, "vm/b": { folder: "/r", tasks: { merge: "auto", must_fix: "minor" } } } }, (path) => {
     setConfig("repo:vm:/r", "merge", null, scope);
-    const f = JSON.parse(readFileSync(path, "utf8"));
-    expect(f.repos["vm:/r"]).toEqual({ tasks: { proof: false } });
-    expect(f.spaces["vm/a"]).toEqual({ folder: "/r" });
-    expect(f.spaces["vm/b"]).toEqual({ folder: "/r", tasks: { merge: "auto" } });
+    const f = read(path);
+    expect(f.repos?.["vm:/r"]).toBeUndefined();
+    expect(gets(f, "vm/a")).toEqual({ proof: false });
+    expect(gets(f, "vm/b")).toEqual({ must_fix: "minor" });
+  });
+  // an agent pick goes in whole; the task settings stay each space's
+  withFile({ spaces: { "vm/a": { folder: "/r" }, "vm/b": { folder: "/r", tasks: { proof: false } } } }, (path) => {
+    setConfig("repo:vm:/r", "agents.Tasks", codex, scope);
+    const f = read(path);
+    expect([f.spaces["vm/a"].worker?.agent, f.spaces["vm/b"].worker?.agent, gets(f, "vm/b")]).toEqual(["codex", "codex", { proof: false }]);
+  });
+  // they agree: the settings move into a repo entry, as before (settings.ts repoLayer)
+  withFile({ spaces: { "vm/a": { folder: "/r", tasks: { proof: false } }, "vm/b": { folder: "/r", tasks: { proof: false } } } }, (path) => {
+    setConfig("repo:vm:/r", "merge", "checks", scope);
+    expect(read(path).repos["vm:/r"]).toEqual({ tasks: { proof: false, merge: "checks" } });
   });
 });
 

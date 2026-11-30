@@ -628,17 +628,14 @@ def set_opts(t, args, s=None, space=None):
         set_task(t, k, v, cli() if SET_KEYS.get(k.strip().lower()) == "flags" else None)
 
 
-def by_layer(s, space, section, key, value=None, default=None):
-    """Who set a setting: "repo" (or "space" for a space's own), "machine", "all", or None (Herdr's default). The most
-    specific layer holding a value for it, one equal to Herdr's default too (dmalis/shepherdr#602: a value set by hand
-    keeps its source); null inherits, false and 0 are values. key None: any value in the section (an agent pick, whose
-    fields merge). value and default are no longer read (callers from before #602 pass them)."""
+def by_layer(s, space, section, key, value, default):
+    """Who set a setting that differs from Herdr's default: "repo" (or "space" for a space's own), "machine", "all",
+    or None."""
+    if value == default:
+        return None
     everywhere, machine, mine = settings_layers(s, space)
     for by, layer in (("repo" if section in REPO_SECTIONS else "space", mine), ("machine", machine), ("all", everywhere)):
-        part = layer.get(section) if isinstance(layer, dict) else None
-        if not isinstance(part, dict):
-            continue
-        if (part.get(key) is not None) if key else any(v is not None for v in part.values()):
+        if key in ((layer.get(section) or {}) if key else {}) or (not key and layer.get(section)):
             return by
     return None
 
@@ -945,8 +942,7 @@ def task_settings(s, t, space=None, argv=None, live=False):
         more = int(t.get("review_rounds_added") or 0)
         add("Review rounds", f"at most {rounds + more}" + (f" ({more} added by the assistant)" if more else ""), rounds + more,
             "task" if "review_rounds" in sets else kept_rounds.get("rounds_by") if kept_rounds else
-            # #602: Herdr's 3 when the settings give no count (a 0 there is Review off, never this number's source)
-            by_layer(s, space, "tasks", "review_rounds") if rounds_cfg > 0 else None)
+            by_layer(s, space, "tasks", "review_rounds", rounds, 3))
         if kept_rounds:
             lines[-1]["kept"] = True   # #527: show says the number is its brief's
         if "review_rounds" in sets or kept_rounds:

@@ -16,7 +16,7 @@ import { ASK_AFTER_DEFAULT, askAfterOf, isAskAfter } from "../web/shared/ask-aft
 import { DECIDES, DECIDES_DEFAULT, decidesOf } from "../web/shared/decides.ts";
 import { waitOf } from "./wait-record.ts";
 import { setTriage, triageConfig } from "./triage-keys.ts";
-import { layersFor, repoOwnAt, repoOwnSpace, spaceApplies } from "./applies.ts";
+import { layersFor, repoOwnAt, repoOwnSpace, spaceApplies, spacesOn, spreadChange } from "./applies.ts";
 import { repoApplies } from "../web/shared/applies.ts";
 
 /** the plugins: Tasks, Artifacts, Search and Alerts are always on; the rest each have a switch */
@@ -254,7 +254,14 @@ export function setConfig(place: string, key: string, value: unknown, scope?: { 
   // dmalis/shepherdr#602: a repo's own change moves an older file's space settings from the space its page showed
   // (repoOwnSpace, herdr-task's repo_own), not just any space on it
   const at = repoPlace?.match(/^([\w.-]+):(\/.*)$/);
-  const from = repoPlace && !next.repos?.[repoPlace] ? repoOwnSpace(next, at ? at[2]! : repoPlace, at ? at[1]! : null, null) ?? null : scope?.id ?? null;
+  const created = !!repoPlace && !next.repos?.[repoPlace];
+  const from = created ? repoOwnSpace(next, at ? at[2]! : repoPlace!, at ? at[1]! : null, null) ?? null : scope?.id ?? null;
+  // ... and when the spaces there keep different task settings, a repo entry would change what the others' tasks get:
+  // the change goes into each of them instead (spreadChange), nothing else changed
+  const there = created ? spacesOn(next, at ? at[2]! : repoPlace!, at ? at[1]! : null) : [];
+  const own = (id: string) => JSON.stringify(Object.fromEntries(REPO_SECTIONS.map((k) => [k, next.spaces?.[id]?.[k] ?? null])));
+  const split = there.length > 1 && there.some((id) => own(id) !== own(there[0]!));
+  const before = split ? structuredClone(Object.fromEntries(REPO_SECTIONS.filter((k) => k in (next.spaces?.[from!] ?? {})).map((k) => [k, next.spaces[from!][k]]))) : null;
   const layer = all ? (next.everywhere ??= {}) : repo ? repoLayer(next, repo, from) : ((next.spaces ??= {})[place] ??= {});
   if (!all && !repo) {
     if (scope!.folder) layer.folder = scope!.folder;
@@ -301,6 +308,15 @@ export function setConfig(place: string, key: string, value: unknown, scope?: { 
     if (value !== null && value !== "On" && value !== "Muted") throw new Error("Not one of its choices.");
     if (value === null) delete layer.alerts; else layer.alerts = value === "Muted" ? "muted" : "on";
   } else throw new Error("That setting can't be changed here.");
+  if (split) {
+    // dmalis/shepherdr#602: into each space on the folder, the first one's moved settings put back; no repo entry
+    const after = structuredClone(next.repos[repoPlace!]);
+    delete next.repos[repoPlace!];
+    if (!Object.keys(next.repos).length) delete next.repos;
+    Object.assign(next.spaces[from!], before);
+    const wrote = spreadChange(next, there, before, after, REPO_SECTIONS);
+    return writeSettings(next, { allow: wrote.map((id) => `spaces/${id}`) });
+  }
   // the one place this change is in (settings-safe.ts wiped): that entry may go with its last row, nothing else
   const entry = all ? `everywhere/${m ? ROLE[m[1] as keyof typeof ROLE] : key === "alerts" ? "alerts" : "tasks"}`
     : repo ? `repos/${repo}` : `spaces/${place}`;

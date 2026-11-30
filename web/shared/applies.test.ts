@@ -169,6 +169,11 @@ test('final check: the source a saved line names, its own speed, and timings the
   expect([slower.value, slower.pending]).toEqual(['Claude Code · opus · Fast', 'Next start: Claude Code · opus · Standard'])
   expect(argvPick(['codex', '-c', 'service_tier="priority"'])?.fast).toBe(true)
   expect(argvPick(['codex', '-c', 'service_tier="default"'])?.fast).toBe(false)
+  // the --flag=value form too, as argv_speed splits it
+  expect(argvPick(['claude', '--settings={"fastMode":true}'])?.fast).toBe(true)
+  expect(argvPick(['claude', '--settings={"fastMode":false}'])?.fast).toBe(false)
+  expect(argvPick(['codex', '--config=service_tier=ultrafast'])?.fast).toBe('ultrafast')
+  expect(argvPick(['claude', '--model', 'opus'])?.fast).toBeUndefined()
   // an older start command and a configured Fast, set aside by its own Regular (worker_argv, SPEEDS): no command note
   const old = repoApplies(layers({}, { worker: { argv: ['codex', '-m', 'gpt-5'], fast: true } }))
   const regular = byId(taskApplies(old, { repo: '/r', ownAgent: { speed: 'regular', speedOrPerm: true } }, t0)).agent

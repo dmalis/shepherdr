@@ -61,11 +61,18 @@ export function argvPick(argv: unknown): { agent: string; model: string | null; 
     if (a[i] === '--model' || a[i] === '-m') model = nxt
     else if (a[i] === '--effort') effort = nxt
     else if ((a[i] === '-c' || a[i] === '--config') && nxt.startsWith('model_reasoning_effort=')) effort = nxt.split('=', 2)[1]!.replace(/["']/g, '')
-    else if (agent === 'codex' && (a[i] === '-c' || a[i] === '--config') && nxt.startsWith('service_tier=')) {
-      const tier = nxt.split('=', 2)[1]!.replace(/["']/g, '')
-      fast = tier === 'priority' || tier === 'fast' ? true : tier === 'ultrafast' ? 'ultrafast' : false
-    } else if (agent === 'claude' && a[i] === '--settings' && nxt.startsWith('{')) {
-      try { const v = JSON.parse(nxt)?.fastMode; if (typeof v === 'boolean') fast = v } catch { /* not JSON: no tier */ }
+  }
+  // its tier, as argv_speed reads it: `--flag value` or `--flag=value`, the last one said
+  for (let i = 0; i < a.length; i++) {
+    const eq = a[i]!.indexOf('=')
+    const [flag, value] = eq > 0 ? [a[i]!.slice(0, eq), a[i]!.slice(eq + 1)] : [a[i]!, a[i + 1] ?? '']
+    if (agent === 'codex' && (flag === '-c' || flag === '--config') && value.startsWith('service_tier=')) {
+      const tier = value.split('=', 2)[1]!.replace(/["']/g, '')
+      // SPEED_VALUES' words; Codex's own priority is Fast
+      const w = tier
+      fast = w === 'priority' || w === 'fast' || w === 'on' ? true : ['ultrafast', 'ultra-fast', 'ultra fast'].includes(w) ? 'ultrafast' : false
+    } else if (agent === 'claude' && flag === '--settings' && value.startsWith('{')) {
+      try { const v = JSON.parse(value)?.fastMode; if (typeof v === 'boolean') fast = v } catch { /* not JSON: no tier */ }
     }
   }
   return { agent, model: name(model) ?? null, effort: name(effort, 20) ?? null, ...(fast !== undefined ? { fast } : {}) }
