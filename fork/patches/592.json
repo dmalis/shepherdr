@@ -1,0 +1,29 @@
+{
+  "issue": 592,
+  "name": "Open questions stay pinned until answered",
+  "files": [
+    "web/shared/open-questions.ts",
+    "web/shared/attention.ts",
+    "web/shared/types.ts",
+    "web/plugins/chat/tray.tsx",
+    "web/plugins/chat/tray.css",
+    "web/plugins/chat/client.tsx",
+    "web/plugins/tasks/client.tsx",
+    "web/src/kernel.ts",
+    "web/src/App.tsx",
+    "service/typed-ask.ts",
+    "service/typed-kept.ts",
+    "service/next.ts",
+    "service/model.ts",
+    "service/main.ts",
+    "web/demo/data.ts",
+    "web/demo/serve.ts"
+  ],
+  "tests": [
+    "web/shared/open-questions.test.ts",
+    "service/typed-kept.test.ts",
+    "test/test_tray_news.py",
+    "web/demo/pins.test.ts",
+    "service/hand-up.test.ts"
+  ]
+}

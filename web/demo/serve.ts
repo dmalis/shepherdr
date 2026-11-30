@@ -21,6 +21,8 @@
 // one overdue wait of each kind under them (dmalis/shepherdr#597, data.ts STALL_WAITS).
 // `?case=law` (dmalis/shepherdr#617): Shepherdr may add 2 rounds everywhere and none in shop; SHOP-21's review decision at
 // that cap is yours, with Shepherdr's recommendation, and SHOP-25's agent asks to turn its Final check off.
+// `?case=pins` has four questions waiting on you in #shop at once, one of each kind; `?case=pinstop` the same with #shop's
+// Shepherdr stopped (dmalis/shepherdr#592: the question tray over the box).
 // `?case=slowfiles` makes Files answer after 4 s (loading); #notes' folder is empty and #blog's can't be read (UI 18).
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -28,11 +30,14 @@ import type { Chat, Message, Snapshot, Task } from '../shared/types.ts'
 import { withLinks } from '../../service/artifact-links.ts'
 import { commandList } from '../../core/slash.js'
 import { reachable } from '../../core/mentions.js'
-import { artifacts, catalog, chats as seed, config, EV, foldersOf, MENU_ASK, newSpaceInfo, NOTES_ASK, NOTES_CHAT, snapshot } from './data.ts'
+import { artifacts, catalog, chats as seed, config, EV, foldersOf, MENU_ASK, newSpaceInfo, NOTES_ASK, NOTES_CHAT, PIN_OWN, PIN_OWN_MSG, PIN_PLACE, snapshot } from './data.ts'
 import { demoBuild, demoBuilds } from './builds.ts'
 import { caseCookie, caseOf, keepCase } from './keep-case.ts'
 // fork Needs you 5/6: what needs the person, worked out as the service does (service/attention.ts)
 import { withAttention } from '../shared/attention.ts'
+import { keepTyped } from '../../service/typed-kept.ts'
+/** a snapshot as the service sends it: Needs you, then the typed asks that were the person's at the last read (#592) */
+const served = (s: Snapshot) => { const out = withAttention(s); keepTyped(out); return out }
 
 // the built app (DEMO_DIST: another folder, as a test's own start page)
 const dist = process.env.DEMO_DIST || join(fileURLToPath(new URL('../', import.meta.url)), 'dist')
@@ -42,7 +47,7 @@ let CASE = caseCookie(port), BUILD = `demo-build-${port}`
 const cookieOf = (req: Request, name: string) => new RegExp(`(?:^|;\\s*)${name}=(\\w+)`).exec(req.headers.get('cookie') ?? '')?.[1]
 /** the days a page can be opened on (?case=…, each its own snapshot in data.ts); any other case (fail, nopics,
  *  slowfiles) shows the normal day and changes only how the demo answers */
-const MODES = ['normal', 'empty', 'down', 'more', 'long', 'one', 'five', 'post', 'ship', 'machines', 'handup', 'triage', 'drafts', 'cards', 'radar', 'asks', 'stalls', 'gate', 'law'] as const
+const MODES = ['normal', 'empty', 'down', 'more', 'long', 'one', 'five', 'post', 'ship', 'machines', 'handup', 'triage', 'drafts', 'cards', 'radar', 'asks', 'stalls', 'gate', 'law', 'pins', 'pinstop'] as const
 type Mode = (typeof MODES)[number]
 const modeOf = (c: string | undefined): Mode => ((MODES as readonly string[]).includes(c ?? '') ? (c as Mode) : 'normal')
 type Sock = { send(s: string): void; data: { mode: Mode; watch: string[]; app?: string; build?: string } }
@@ -63,6 +68,8 @@ const removedDevices = new Set<string>()
 // GARDEN-4's permission card back until a message is sent there, as when the card and a send cross.
 const BEFORE = process.env.DEMO_BEFORE === '1', RACE = 'vm:GARDEN-4/worker'
 const raced = new Map<string, Message>()
+/** ?case=pins: #shop's Shepherdr's own question, as it stands (answered: sent) */
+let pinOwn: Message = structuredClone(PIN_OWN_MSG)
 const coming = new Set<string>()
 const holdRace = () => {
   if (process.env.DEMO_RACE !== '1') return
@@ -95,6 +102,7 @@ function resetDemo() {
   Object.assign(chats, structuredClone(seed))
   longChat()
   n = 1000
+  pinOwn = structuredClone(PIN_OWN_MSG)
   removedDevices.clear()
   for (const [cid, h] of held) if (h.answer) held.delete(cid)
   holdRace()
@@ -102,7 +110,7 @@ function resetDemo() {
 holdRace()
 longChat()
 
-const push = () => socks.forEach((s) => s.send(JSON.stringify({ type: 'snapshot', snapshot: withAttention(state[s.data.mode]) })))
+const push = () => socks.forEach((s) => s.send(JSON.stringify({ type: 'snapshot', snapshot: served(state[s.data.mode]) })))
 /** your reaction toggles, as the real service's: the agent's own stays (the same emoji from both: 'both') */
 function toggled(list: NonNullable<Message['reactions']>, emoji: string): NonNullable<Message['reactions']> {
   const out = list.flatMap((r) => (r.emoji !== emoji ? [r] : r.by === 'both' ? [{ ...r, by: 'them' as const }] : r.by === 'me' ? [] : [r]))
@@ -123,6 +131,9 @@ const chatFor = (s: Sock, key: string): Chat => {
   }
   // ?case=stalls: SHOP-15's reviewer waits on its own menu (data.ts MENU_ASK): its card in the task's chat
   if (s.data.mode === 'stalls' && key === 'SHOP-15/worker') chat = { ...chat, messages: [...chat.messages, MENU_ASK] }
+  // dmalis/shepherdr#592: ?case=pins: #shop's Shepherdr asked its own question, before anything said there since
+  if ((s.data.mode === 'pins' || s.data.mode === 'pinstop') && key === PIN_PLACE)
+    chat = { ...chat, messages: [...chat.messages.filter((m) => !m.id.startsWith('n')), pinOwn, ...chat.messages.filter((m) => m.id.startsWith('n'))] }
   if (s.data.mode === 'radar') chat = { ...chat, messages: chat.messages.map((m) => (m.question?.id === 'q-pay' && m.question.sent === undefined ? { ...m, question: { ...m.question, sent: 0, said: m.question.choices[0]?.label } } : m)) }
   return s.data.mode === 'down' ? { ...chat, messages: chat.messages.map(({ suggest, suggests, ...m }) => m) } : chat
 }
@@ -210,11 +221,11 @@ const FAILED_SEND = "That agent isn't running."
 
 /** dmalis/shepherdr#383: POST /demo/change changes a named row on every day while pages are open, as if it changed
  *  elsewhere (another device, an agent), and pushes it to them; a reload starts the day over. One of:
- *    { "tasks" | "places" | "artifacts" | "cards": "<its id>", "set": { …fields } }   (cards: Triage's yes cards)
+ *    { "tasks" | "places" | "artifacts" | "cards" | "needs": "<its id>", "set": { …fields } }   (cards: Triage's yes cards)
  *    { "tasks" | …: "<its id>", "remove": true }
  *    { "say": "<chat key>", "text": "…", "who"?: "agent" | "you" }                   (a message in that chat)
  *  -> { ok, days } (how many days had it), or the words why not (a 400: nothing by that id, a wrong shape) */
-const ROWS = ['tasks', 'places', 'artifacts', 'cards'] as const
+const ROWS = ['tasks', 'places', 'artifacts', 'cards', 'needs', 'machines'] as const
 function change(b: Record<string, any> | null): { ok: true; days: number } | string {
   if (typeof b?.say === 'string') {
     if (typeof b.text !== 'string' || !b.text) return 'say needs its "text"'
@@ -373,7 +384,11 @@ function action(a: Record<string, any>): unknown {
     return { ok: true, at: Date.now() }
   }
   if (a.type === 'answer') {
-    for (const c of Object.values(chats)) for (const m of c.messages) if (m.question?.id === a.question) { m.question = a.talk ? { ...m.question, closed: 'Left to talk over in the chat' } : { ...m.question, sent: a.other ? -1 : a.choice ?? 0, said: a.other || m.question.choices[a.choice ?? 0]?.label, ...(a.byVoice ? { via: 'voice' as const } : {}) }; pushChat(c.key) }
+    const answered = (q: NonNullable<Message['question']>) => (a.talk ? { ...q, closed: 'Left to talk over in the chat' } : { ...q, sent: a.other ? -1 : a.choice ?? 0, said: a.other || q.choices[a.choice ?? 0]?.label, ...(a.byVoice ? { via: 'voice' as const } : {}) })
+    for (const c of Object.values(chats)) for (const m of c.messages) if (m.question?.id === a.question) { m.question = answered(m.question); pushChat(c.key) }
+    // dmalis/shepherdr#592: an answered card is no longer open, as the service drops its need
+    each((snap) => { snap.needs = snap.needs.filter((x) => x.id !== a.question) })
+    if (a.question === PIN_OWN) { pinOwn = { ...pinOwn, question: answered(pinOwn.question!) }; pushChat(PIN_PLACE); return { ok: true } }
     const t = a.question === 'q-pay' ? 'SHOP-14' : 'vm:GARDEN-4'
     patchTask(t, { status: 'work', blocked: undefined, report: { msg: 'Carrying on' } })
     // what waited for this answer goes now
@@ -395,6 +410,11 @@ function action(a: Record<string, any>): unknown {
   }
   const t = a.chat ? taskOf(a.chat) : undefined
   if (a.type === 'close' && t) return patchTask(t.id, { status: 'done', doneAt: Date.now() }), { ok: true }
+  // fork Needs you 6b: a hand-up taken back once its answer reached Shepherdr: the wait is Shepherdr's again, quiet
+  if (a.type === 'task-handup-settled' && t) {
+    each((snap) => { snap.tasks = snap.tasks.map((x) => (x.id === t.id && x.wait?.up?.lead === a.wait ? { ...x, wait: { ...x.wait, up: { ...x.wait.up, settled: true } } } : x)) })
+    return { ok: true }
+  }
   // dmalis/shepherdr#48: a merged task's commits after its merge, carried by a new Working task
   if (a.type === 'follow-up' && t?.afterMerge && !t.afterMerge.onMain && !t.afterMerge.followUp) {
     const id = t.id.replace(/\d+$/, (d) => String(Number(d) + 100))
@@ -704,7 +724,7 @@ const listening = Bun.serve<Sock['data'], never>({
         return
       }
       socks.add(ws as unknown as Sock)
-      ws.send(JSON.stringify({ type: 'snapshot', snapshot: withAttention(state[ws.data.mode]) }))
+      ws.send(JSON.stringify({ type: 'snapshot', snapshot: served(state[ws.data.mode]) }))
       const build = demoBuild(ws.data.build)
       if (build) ws.send(demoBuilds(build, await Bun.file(join(dist, 'index.html')).text()).served)
     },

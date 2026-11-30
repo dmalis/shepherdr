@@ -620,7 +620,7 @@ function TaskPane({ t }: { t: Task }) {
           {registry.aboveBox.filter((a) => a.inPane).map((a, i) => <a.View key={i} thread={thread} />)}
           <Box thread={thread} placeholder={placeholderOf(snap, thread)} />
         </>
-      ) : undefined}
+      ) : down ? registry.aboveBox.filter((a) => a.inPane && a.whenDown).map((a, i) => <a.View key={i} thread={thread} />) : undefined}
       drawer={drawer && (
         <>
           <div className="rzh" {...edge('term')} />

@@ -155,8 +155,9 @@ export interface Registry {
   chatTail: { order: number; View: FC<{ chat: Chat | undefined; thread: Thread }> }[]
   /** takes a chat's place (the agent's own terminal) */
   chatBody: { when: (ui: UI, thread: Thread) => boolean; View: FC<{ thread: Thread }> }[]
-  /** above the message box, in the middle by default */
-  aboveBox: { order: number; inPane?: boolean; View: FC<{ thread: Thread }> }[]
+  /** above the message box, in the middle by default. whenDown: shown too while its space's machine can't be reached
+   *  (no box then): what it shows stays true without the link (dmalis/shepherdr#592: the open questions) */
+  aboveBox: { order: number; inPane?: boolean; whenDown?: boolean; View: FC<{ thread: Thread }> }[]
   /** in the message box's bar, before its right end (none today: the voice plugin fills views.boxEnd) */
   boxButtons: { order: number; View: FC<{ thread: Thread; setText: SetText }> }[]
   /** under a column, below its message box (your own terminal) */

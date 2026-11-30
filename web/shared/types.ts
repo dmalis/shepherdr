@@ -352,6 +352,23 @@ export interface WaitRecord {
   up?: HandUp
 }
 
+/** dmalis/shepherdr#592: a worker's typed ask (herdr-task ask) still waiting on its answer, as herdr-task keeps it on
+ *  its task (`ask`): `herdr-task answer <task> --wait <id>` answers it */
+export interface TypedAsk {
+  /** the ask's id, which is also its reply wait's */
+  id: string
+  /** the question, one line */
+  q: string
+  choices?: string[]
+  /** when its wait opened, and when it is the person's if still open (first + Ask me after), ms */
+  first: number
+  deadline: number
+  /** a later wait (a conflict, failing checks, a stop) holds the task's wait record meanwhile */
+  hidden?: true
+  /** dmalis/shepherdr#592: the person's at its machine's last read (service/typed-kept.ts), kept while it can't be read */
+  yours?: true
+}
+
 /** fork "Needs you 6b": a hand-up, as herdr-task keeps it on the wait it is about */
 export interface HandUp {
   /** when it was handed up (ms) */
@@ -432,6 +449,9 @@ export interface Task {
   action?: TaskAction
   /** fork "Needs you 6a": its open inferred wait as herdr-task keeps it (service/wait-record.ts) */
   wait?: WaitRecord
+  /** dmalis/shepherdr#592: its worker's typed ask (herdr-task ask) while it waits on its answer, also while a later
+   *  wait holds the task's wait record (hidden); service/typed-ask.ts */
+  typedAsk?: TypedAsk
   /** its source keeps wait records and this wait's hasn't landed yet: it stays Shepherdr's, quiet, until it does */
   waitPending?: true | number
   /** 3.2, facts the status is worked out from (web/shared/view.ts), never guessed from a screen: */

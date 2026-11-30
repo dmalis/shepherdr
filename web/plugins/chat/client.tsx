@@ -25,6 +25,7 @@ import type { Chat, Message, Relay, Snapshot, Task, TaskBrief, TurnActivity } fr
 import { isEverything, placeOf, spaceLabel, statusWord, taskChat, taskOf } from '@shared/view.ts'
 import { StatusIcon } from '@plugins/tasks/icon.tsx'
 import { DoneRow, QuestionCard, SecretCard } from './cards.tsx'
+import { QuestionTray } from './tray.tsx'
 import { briefFrom, deliveryWord, looksLong, startWords } from './brief.ts'
 import { relayLabel, relayState, relayWhy } from './relay.ts'
 import { quickFit, type QuickFit } from './press.ts'
@@ -1617,6 +1618,8 @@ export default definePlugin({
     reg.views.box = Box
     reg.chatTail.push({ order: 15, View: StoppedChat }, { order: 95, View: WorkingSign }, { order: 96, View: BackgroundNote })
     reg.aboveBox.push({ order: 5, inPane: true, View: ToEnd })
+    // dmalis/shepherdr#592: the open questions, pinned over the box until answered (tray.tsx)
+    reg.aboveBox.push({ order: 12, inPane: true, whenDown: true, View: QuestionTray })
     // Update <agent> (update.tsx): a row in the space's header menu and in a task's ⋯, while a newer version is out
     reg.spaceMenu.push({ order: 7, rows: (p, head) => (head ? updateRows(p.chat) : []) })
     reg.taskMenu.push({ order: 7, rows: (t, where) => (where === 'thread' ? updateRows(taskChat(t)) : []) })

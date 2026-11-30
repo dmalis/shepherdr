@@ -110,7 +110,7 @@ function ChatColumn({ snap }: { snap: Snapshot }) {
         </div>
       </div>
       <div className="foot">
-        {!down && registry.aboveBox.map((a, i) => <a.View key={i} thread={thread} />)}
+        {registry.aboveBox.filter((a) => !down || a.whenDown).map((a, i) => <a.View key={i} thread={thread} />)}
         {!down && !Body && Box && <Box thread={thread} placeholder={placeholderOf(snap, thread)} />}
       </div>
       {drawer && (
