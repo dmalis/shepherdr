@@ -10,7 +10,9 @@
 /* until the view has started: its frame loads out of sight, and a few soft lines stand in for it */
 .mcpv-b iframe.mcpv-wait{position:absolute;inset:0;opacity:0}
 .mcpv-sk{display:grid;align-content:start;gap:10px;height:100%;padding:14px 12px;box-sizing:border-box;overflow:hidden}
-.mcpv-sk i{display:block;height:12px;border-radius:6px;background:var(--line);animation:mcpv-pulse 1.2s ease-in-out infinite}
+/* dmalis/shepherdr#150: a pulse while waiting stops after (docs/design.md, Do and don't): ten beats, about 12 s, then
+   the lines stay still until the view draws */
+.mcpv-sk i{display:block;height:12px;border-radius:6px;background:var(--line);animation:mcpv-pulse 1.2s ease-in-out 10}
 .mcpv-sk i:nth-child(1){width:42%;height:16px}
 .mcpv-sk i:nth-child(2){width:88%}
 .mcpv-sk i:nth-child(3){width:64%}
