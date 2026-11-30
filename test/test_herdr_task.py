@@ -4926,6 +4926,48 @@ class ReviewerLine(unittest.TestCase):
         self.assertNotIn("notice", self.line("ready"))
         self.assertNotIn("notice", self.line(None, reviewer="codex"))
 
+    def test_the_reviewer_kept_and_its_notice_agree(self):
+        """dmalis/shepherdr#601: the brief keeps the reviewer every round starts (review_records.brief_words, from the
+        last periodic check) just before its live Settings block: the live answer sets both, so they name one CLI."""
+        from unittest import mock
+        box = mock.patch.object(__import__("herdr_task.sandbox", fromlist=["check"]), "check", return_value=None)
+        self.line("ready")   # the periodic check: Codex ready
+        t = {"id": 1, "title": "x", "mode": "worktree", "review_reviewer": {"agent": "codex", "command": "codex --no-daemon"}}
+        with mock.patch.object(self.settings, "codex_login_now", lambda: (False, "")), box:
+            self.settings.settings_block(Store([t]), t, argv=["claude"], live=True)
+        self.assertEqual(t["review_reviewer"]["agent"], "claude")
+        self.assertIn("claude --permission-mode dontAsk", t["review_reviewer"]["command"])
+        self.assertIn("runs on Claude Code instead", t["brief_reviewer_fallback"]["notice"])
+        self.line("signed-out")   # the other way: the periodic check says signed out, Codex says signed in now
+        t = {"id": 1, "title": "x", "mode": "worktree", "review_reviewer": {"agent": "claude", "command": "claude"},
+             "brief_reviewer_fallback": {"label": "Reviewer", "notice": "old"}}
+        with mock.patch.object(self.settings, "codex_login_now", lambda: (True, "")), box:
+            self.settings.settings_block(Store([t]), t, argv=["claude"], live=True)
+        self.assertEqual(t["review_reviewer"]["agent"], "codex")
+        self.assertNotIn("brief_reviewer_fallback", t)
+
+    def test_a_cant_start_notice_ends_once_that_reviewer_ran(self):
+        """dmalis/shepherdr#601: "its review can't start" is dropped once that CLI records a round (installed since);
+        a notice that another CLI reviews instead stays: that is what ran."""
+        from unittest import mock
+        gone = lambda name: None if name == "codex" else f"/usr/bin/{name}"
+        t = {"id": 1, "title": "x", "mode": "worktree", "reviewer": "codex"}
+        with mock.patch.object(self.settings.shutil, "which", gone), mock.patch.object(self.settings, "cli_path", gone), \
+                mock.patch.object(__import__("herdr_task.sandbox", fromlist=["check"]), "check", return_value=None):
+            self.line("missing")
+            self.settings.settings_block(Store([t]), t, argv=["claude"], live=True)
+        self.assertTrue(t["brief_reviewer_fallback"]["cant_start"])
+        self.settings.reviewer_ran(t, "claude")
+        self.assertIn("brief_reviewer_fallback", t)
+        self.settings.reviewer_ran(t, "codex")
+        self.assertNotIn("brief_reviewer_fallback", t)
+        fell = {"brief_reviewer_fallback": {"value": {"agent": "claude"}, "notice": "Reviewer: asked for Codex, runs on Claude Code instead"}}
+        self.settings.reviewer_ran(fell, "claude")
+        self.assertIn("brief_reviewer_fallback", fell)
+        # the seam: Herdr's own round record calls it with the reviewer it started
+        with open(os.path.join(BIN, "herdr_task", "review_records.py")) as f:
+            self.assertIn('reviewer_ran(t, row.get("agent"))', f.read())
+
     def test_signed_out_codex_never_reviews(self):
         r = self.line("signed-out")
         self.assertEqual(r["value"]["agent"], "claude")

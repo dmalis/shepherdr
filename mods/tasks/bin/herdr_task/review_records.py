@@ -649,6 +649,8 @@ def cmd_reviewed(args):
             if rec:
                 rec["round"] = used + 1
                 t.setdefault("reviews", []).append(rec)
+                from .settings import reviewer_ran   # dmalis/shepherdr#601: its reviewer did start
+                reviewer_ran(t, row.get("agent"))
                 t.pop("review_out", None)
                 tip = git(where, "rev-parse", branch)[1]
                 from . import review_decide

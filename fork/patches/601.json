@@ -3,6 +3,7 @@
   "name": "A switch that failed to apply is shown",
   "files": [
     "mods/tasks/bin/herdr_task/settings.py",
+    "mods/tasks/bin/herdr_task/review_records.py",
     "web/shared/applies.ts",
     "web/shared/types.ts",
     "web/src/applies-sheet.tsx",

@@ -679,6 +679,14 @@ def not_applied(want, chosen, ran, why):
     return f"Reviewer: asked for {asked}, runs on {CLI_NAMES.get(ran, ran)} instead, because {why}."
 
 
+def reviewer_ran(t, agent):
+    """dmalis/shepherdr#601: a round its reviewer recorded. A "can't start" notice its brief kept (no other CLI took
+    over) is no longer true once that CLI reviewed: dropped, so the task page and What applies here stop saying it."""
+    kept = t.get("brief_reviewer_fallback")
+    if isinstance(kept, dict) and kept.get("cant_start") and (kept.get("value") or {}).get("agent") == agent:
+        t.pop("brief_reviewer_fallback")
+
+
 def check_automatic_agent(argv):
     if agent_key(argv) not in CLI_NAMES:
         raise Fail("Automatic starts are available for Claude Code and Codex. Start other agents in their own terminal.")
@@ -968,6 +976,8 @@ def task_settings(s, t, space=None, argv=None, live=False):
                               **({"compact": compact_of(rv.get("compact"))} if compact_of(rv.get("compact")) and who in ("claude", "codex") else {})}, rv_by)
         if notice:
             lines[-1]["notice"] = notice
+            if who == want:
+                lines[-1]["cant_start"] = True   # #601: no other CLI took over: reviewer_ran drops it once this one ran
         if not live and t.get("brief_reviewer_fallback"):
             lines[-1] = t["brief_reviewer_fallback"]
         must = sets.get("must_fix") or (k.get("must_fix") if k.get("must_fix") in LEVELS else "major")
@@ -1043,6 +1053,12 @@ def settings_block(s, t, space=None, argv=None, live=False, sources=False):
             t["brief_reviewer_fallback"] = reviewer
         else:
             t.pop("brief_reviewer_fallback", None)
+        # dmalis/shepherdr#601: the reviewer every round starts (review_records.brief_words kept it a moment ago, from the
+        # last periodic check) is this brief's, checked now, so it and the notice name the same CLI
+        row = next((x for x in lines if x["label"] == "Reviewer"), None)
+        value = (row or {}).get("value") or {}
+        if isinstance(t.get("review_reviewer"), dict) and value.get("command"):
+            t["review_reviewer"] = {"agent": value.get("agent"), "command": value["command"]}
     from .overrides import describe, FIELD_OF
 
     def by(x):
