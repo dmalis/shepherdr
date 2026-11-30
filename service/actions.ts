@@ -21,7 +21,8 @@ import { iconValue } from "../core/space-icon.js";
 import { withGroupSlots } from "../core/group-slots.js";
 const { READ, assistantOf, withMove, withSection, withoutSection, withSectionName, withIcon, withMachineLook, withOrder, withMachineOrder, DELETED, deletedSection, withRestoredSection } = SP as any;
 import { type Compat } from "./compat.ts";
-import { failedFor, noteFailed, noteWent, once, wentIn } from "./send-once.ts";
+import { answeredWith, failedFor, goingNow, noteFailed, noteWent, once, saidOf, wentIn } from "./send-once.ts";
+import { saidKey } from "../web/shared/said.ts";
 import { execTemplate, ownId, withoutSpace } from "./spaces.ts";
 import * as MA from "../core/machine-add.js";
 import { exec } from "./model.ts";
@@ -62,8 +63,13 @@ export const asking = (hub: Hub, compat: Compat, addr: string) => carded(compat,
 /** dmalis/shepherdr#560: its task's startup wait names it and it has reported no status yet: its CLI's start screen
  *  (a trust or imports Yes/No) or its shell's prompt holds it, and a message typed now would answer that (hc send's
  *  Enter picks the highlighted choice), so it waits until the person answers there and the agent begins. */
-export const heldAtStart = (hub: Hub, compat: Compat, addr: string) =>
-  !!(compat as any).startupWaitOn?.(addr) && !(hub.terminals.get(addr) as any)?.status?.state;
+export const heldAtStart = (hub: Hub, compat: Compat, addr: string) => {
+  const t: any = hub.terminals.get(addr);
+  if (t?.status?.state) return false;
+  // dmalis/shepherdr#657: a space's Assistant that hasn't reported a status yet is on its CLI's start screen (a trust
+  // Yes/No) the same way: a message (a question card's answer, its Retry) waits there, never typed into that screen
+  return !!(compat as any).startupWaitOn?.(addr) || (t?.state === "live" && t?.labels?.["herdr.role"] === "coordinator");
+};
 /** never-stalls 4a: its agent waits on its own menu (Codex's rate-limit switch), its open card says: a message typed
  *  now would answer it (hc send's Enter), so it waits for the person's answer in the terminal */
 export const onOwnMenu = (compat: Compat, addr: string) => {
@@ -102,10 +108,12 @@ async function sendNow(hub: Hub, b: any, compat: Compat, again = false) {
   // held on purpose (Ctrl+Enter, a long press): it goes once the agent stops working
   const st = (hub.terminals.get(a) as any)?.status?.state;
   const cid = typeof b.cid === "string" ? b.cid.slice(0, 80) : undefined;
+  // its words' fingerprint, kept with it while it waits (dmalis/shepherdr#657)
+  const said = cid ? saidKey(text) : undefined;
   // once it goes: the chat knows it again by its words (its id and files), so the page sees it went in
   const note = () => { if (cid) compat.noteSend?.(a, { cid, text, files: sent, at: Date.now() }); };
   if (b.hold && (st === "working" || st === "blocked")) {
-    held.push({ addr: a, kind: kindOf(t) ?? "", body, hub, cid, note, asks, card: () => carded(compat, a) });
+    held.push({ addr: a, kind: kindOf(t) ?? "", body, hub, cid, said, note, asks, card: () => carded(compat, a) });
     drain();
     return { ok: true, waiting: true, waitsFor: "turn" };
   }
@@ -113,7 +121,7 @@ async function sendNow(hub: Hub, b: any, compat: Compat, again = false) {
   // closes it, so the message waits until it is answered and then goes by itself, never refused. One sent after
   // another that waits so goes after it, never before
   const afterAnswer = () => {
-    held.push({ addr: a, kind: kindOf(t) ?? "", body, hub, cid, note, asks, card: () => carded(compat, a), answer: true, text, files: sent, at: Date.now(), ...(heldAtStart(hub, compat, a) || held.some((h) => h.addr === a && h.atStart) ? { atStart: true } : {}) });
+    held.push({ addr: a, kind: kindOf(t) ?? "", body, hub, cid, said, note, asks, card: () => carded(compat, a), answer: true, text, files: sent, at: Date.now(), ...(heldAtStart(hub, compat, a) || held.some((h) => h.addr === a && h.atStart) ? { atStart: true } : {}) });
     saveHeld();
     drain();
     return { ok: true, waiting: true, waitsFor: WAITS_ANSWER };
@@ -153,7 +161,7 @@ const said = (v: string) => v.replace(/\s+/g, " ").trim();
 // asks: its agent asks something now (dmalis/shepherdr#59): none goes then, Send now or not, as it would be typed into
 // its question. answer: one sent while it asked: it waits only while that is so, then goes at once (a working agent
 // takes it mid-turn, as any message; an answer that ended its turn gets it as the next message)
-type Held = { addr: string; kind: string; body: string; hub: Hub; cid?: string; now?: boolean; note?: () => void; asks: () => boolean; card: () => boolean; answer?: boolean; text?: string; files?: string[]; at?: number; atStart?: boolean };
+type Held = { addr: string; kind: string; body: string; hub: Hub; cid?: string; said?: string; now?: boolean; note?: () => void; asks: () => boolean; card: () => boolean; answer?: boolean; text?: string; files?: string[]; at?: number; atStart?: boolean };
 const held: Held[] = [];
 /** agents whose question went at the last look: what waited for its answer may go now (dmalis/shepherdr#59) */
 const cleared = new Set<string>();
@@ -165,7 +173,7 @@ const HELD_FILE = () => join(process.env.SHEPHERDR_DATA || DATA, "held.json");
 const KEEP_HELD = 24 * 60 * 60_000;
 function saveHeld() {
   try {
-    const list = held.filter((h) => h.answer && h.cid).map(({ addr, kind, body, cid, text, files, at, atStart }) => ({ addr, kind, body, cid, text, files, at, ...(atStart ? { atStart } : {}) }));
+    const list = held.filter((h) => h.answer && h.cid).map(({ addr, kind, body, cid, said, text, files, at, atStart }) => ({ addr, kind, body, cid, ...(said ? { said } : {}), text, files, at, ...(atStart ? { atStart } : {}) }));
     const tmp = `${HELD_FILE()}.tmp`;
     writeFileSync(tmp, JSON.stringify(list), { mode: 0o600 });
     renameSync(tmp, HELD_FILE());
@@ -196,16 +204,24 @@ export function forgetHeld(wipe = false) {
 /** a page asking about its send by its id (dmalis/shepherdr#59): waiting here, on its way in now (sending), went in,
  *  failed, or unknown (a restart that lost it). Never sends anything itself, so no Enter goes for a stuck one. */
 function sendState(cid: string) {
+  // dmalis/shepherdr#657: which words went by this id (a question's card shows which of its answers it was)
+  const s = saidOf(cid) ?? held.find((x) => x.cid === cid)?.said;
+  const said = s ? { said: s } : {};
   const h = held.find((x) => x.cid === cid);
-  if (h) return { ok: true, state: "waiting", waitsFor: h.answer ? WAITS_ANSWER : "turn" };
+  if (h) return { ok: true, state: "waiting", waitsFor: h.answer ? WAITS_ANSWER : "turn", ...said };
+  // dmalis/shepherdr#657: a fresh Assistant's first message that waits for it to get past its start screen
+  if (firsts.has(cid)) return { ok: true, state: "waiting", waitsFor: WAITS_ANSWER, ...said };
   // dmalis/shepherdr#671: out of the held line, not yet noted as went in: it is going in now
-  if (onItsWay.has(cid)) return { ok: true, state: "sending" };
+  if (onItsWay.has(cid) || goingNow(cid)) return { ok: true, state: "sending", ...said };
   const went = wentIn(cid);
-  if (went !== null) return { ok: true, state: "went", at: went };
+  if (went !== null) return { ok: true, state: "went", at: went, ...said };
   const failed = failedFor(cid);
-  if (failed) return { ok: true, state: "failed", error: failed };
+  if (failed) return { ok: true, state: "failed", error: failed, ...said };
   return { ok: true, state: "unknown" };
 }
+/** dmalis/shepherdr#657: first messages (by their page's id) of a fresh Assistant hc couldn't hand them to yet (its
+ *  CLI's start screen): they go once it is idle past it (firstWhenIdle), then count as went in, or fail */
+const firsts = new Set<string>();
 /** agents a held message is going to right now: a new send waits behind it (dmalis/shepherdr#59) */
 const inFlight = new Set<string>();
 /** the ids of held messages going in right now (dmalis/shepherdr#671): asked about meanwhile, they say so */
@@ -247,7 +263,7 @@ function drain() {
         if (r.code !== 0 && r.asking) { held.splice(Math.min(i, held.length), 0, { ...m, now: false }); cleared.delete(m.addr); behind.add(m.addr); continue; }
         if (r.code !== 0 && m.cid) noteFailed(m.addr, m.cid, refusal(r).message, !!r.stuck);
         // it went: asked again with its id (a page that lost its answer, or checking on it), it says so, across a restart
-        if (r.code === 0 && m.cid) noteWent(m.cid, at);
+        if (r.code === 0 && m.cid) noteWent(m.cid, at, m.said);
       }
     } finally {
       busy = false;
@@ -279,12 +295,17 @@ function startWhenBack() {
 // alone doesn't say so: Codex counts one for coming up, before any message, so past its own screens ("Update
 // available", "Hooks need review") its first message was dropped and it sat idle without its instructions (SHEP-263).
 // A turn counts only once its session log is there (core/chat-log.js FIND: a conversation was written).
-export function firstWhenIdle(hub: Hub, addr: string, text: string, every = 2000) {
+/** how often a fresh Assistant past its start screen is looked at for its first message (ms; tests: less) */
+export const FIRST_WAIT = { every: 2000 };
+// dmalis/shepherdr#657: `ended` hears how it ended: went in (when), or not, with why (`turn`: it began without it).
+export function firstWhenIdle(hub: Hub, addr: string, text: string, every = 2000, ended?: (r: { went: boolean; at?: number; why?: string; turn?: boolean }) => void) {
   const until = Date.now() + 15 * 60_000;
   let busy = false;
+  const stop = (r: { went: boolean; at?: number; why?: string; turn?: boolean }) => { clearInterval(timer); ended?.(r); };
   const timer = setInterval(async () => {
     const t: any = hub.terminals.get(addr);
-    if (!t || t.state !== "live" || Date.now() > until) return clearInterval(timer);
+    if (!t || t.state !== "live") return stop({ went: false, why: "The Assistant ended before your message reached it." });
+    if (Date.now() > until) return stop({ went: false, why: "The Assistant didn't get past its start screen. Answer it in its terminal, then retry." });
     if (t.status?.state !== "idle" || busy) return;
     busy = true;
     try {
@@ -294,10 +315,12 @@ export function firstWhenIdle(hub: Hub, addr: string, text: string, every = 2000
         // (its log couldn't be looked for now: asked again at the next look)
         if (kind && pid && !f) return;
         const path = String(f?.stdout ?? "").trim().split("\n").pop() ?? "";
-        if (path && path !== "pending") return clearInterval(timer);
+        if (path && path !== "pending") return stop({ went: false, turn: true, why: "The Assistant began without your message." });
       }
       clearInterval(timer);
-      await hub.send(addr, text);
+      const at = Date.now();
+      const r: any = await hub.send(addr, text).catch((e: Error) => ({ code: 1, stderr: e.message }));
+      ended?.(r?.code === 0 ? { went: true, at } : { went: false, why: refusal(r).message });
     } finally { busy = false; }
   }, every);
   return timer;
@@ -380,14 +403,28 @@ async function startFresh(hub: Hub, b: any, compat: Compat): Promise<any> {
   // what the person asked, for its chat to show apart from the template (data/chat-first)
   const first = join(appHome(), "data", "chat-first");
   const addr = sp.machine && !String(out.address).includes("/") ? `${sp.machine}/${out.address}` : String(out.address);
-  if (out.first_message?.sent === false && tpl.words) firstWhenIdle(hub, addr, `${tpl.words}\n\n${task}`);
+  const cid = typeof b.cid === "string" && b.cid ? b.cid.slice(0, 80) : null;
+  // dmalis/shepherdr#657: hc couldn't hand it its first message (its CLI's start screen, a trust Yes/No that only the
+  // person answers): it waits, and counts as went in only once it really goes; never "started" as if it went
+  const waits = out.first_message?.sent === false;
+  if (waits) {
+    if (cid) firsts.add(cid);
+    firstWhenIdle(hub, addr, tpl.words ? `${tpl.words}\n\n${task}` : task, FIRST_WAIT.every, (r) => {
+      if (!cid) return;
+      firsts.delete(cid);
+      // it began without it: in only when its log has the person's words after all (hc got it in late)
+      const seen = r.turn && (compat.reader?.(addr)?.conv?.items ?? []).some((x: any) => x.kind === "user" && said(String(x.text ?? "")).includes(said(text)));
+      if (r.went || seen) noteWent(cid, r.at ?? Date.now(), saidKey(text));
+      else noteFailed(addr, cid, r.why ?? "It didn't reach the Assistant.");
+    });
+  }
   try { mkdirSync(first, { recursive: true }); writeFileSync(writable(join(first, `${String(addr).replace(/[^\w.-]/g, "_")}.txt`)), text); } catch {}
   // it started on the choice made in its chat (assistantPick): that choice is spent, the next start is Settings' again
   if (compat.shared && choiceOf(compat.shared.value(CHOICE_KEY), sp.id)) void compat.shared.set(CHOICE_KEY, withChoice(compat.shared.value(CHOICE_KEY), sp.id, null)).catch(() => null);
   // the page's own id for it (SHEP-263): the chat gives its message back with that id, so the page's pending copy
   // goes once the log has it (it stayed under the reply, said twice, until it gave up on it two minutes later)
   if (typeof b.cid === "string") compat.noteSend?.(addr, { cid: b.cid.slice(0, 80), text, files, at });
-  return { ok: true, started: true, at, addr };
+  return { ok: true, started: true, at, addr, ...(waits ? { waiting: true, waitsFor: WAITS_ANSWER } : {}) };
 }
 
 // A space's Assistant that ended, started again for its next message (SHEP-297): one start per space at a time, so
@@ -745,7 +782,12 @@ export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
     const res = await hc(["keys", chat(b.chat), ...b.keys]);
     return { ok: res.code === 0 };
   }
-  if (b?.type === "send" && typeof b.chat === "string" && b.chat.startsWith("p:") && !compat.addrOf(b.chat)) return startFresh(hub, b, compat);
+  // dmalis/shepherdr#657: a fresh start once per id too: the same send asked again before its new Assistant shows here
+  // (a reload, a second tab, a lost answer) gets the first's answer, never a second Assistant
+  if (b?.type === "send" && typeof b.chat === "string" && b.chat.startsWith("p:") && !compat.addrOf(b.chat)) {
+    const cid = typeof b.cid === "string" && b.cid ? b.cid.slice(0, 80) : null;
+    return cid ? once(cid, () => startFresh(hub, b, compat), saidKey(String(b.text ?? "").trim())) : startFresh(hub, b, compat);
+  }
   if (b?.type === "send" && typeof b.chat === "string" && b.chat.startsWith("p:")) {
     // a space's Assistant that ended (killed, crashed, exited: SHEP-297): the message starts it again and goes to it,
     // once (the same id asked again gets the same answer: send-once.ts), never to the finished terminal
@@ -754,7 +796,7 @@ export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
     // would run there as a shell command
     if (!old.startsWith("log:") && (hub.terminals.get(old)?.state !== "live" || (await hub.front?.(old)) === "shell")) {
       const cid = typeof b.cid === "string" && b.cid ? b.cid.slice(0, 80) : null;
-      return cid ? once(cid, () => sendToEnded(hub, b, compat, old)) : sendToEnded(hub, b, compat, old);
+      return cid ? once(cid, () => sendToEnded(hub, b, compat, old), saidKey(String(b.text ?? "").trim())) : sendToEnded(hub, b, compat, old);
     }
   }
   if (b?.type === "send" && typeof b.chat === "string" && b.chat.endsWith("/worker")) {
@@ -837,8 +879,11 @@ export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
       if (!cid) return sendNow(hub, b, compat);
       // still waiting here (its first answer long gone): the same one, never a second
       const w = held.find((x) => x.cid === cid);
+      // dmalis/shepherdr#657: one id, one message: other words under it are refused, and told what went
+      const words = saidKey(String(b.text ?? "").trim());
+      if (w?.said && w.said !== words) return answeredWith(w.said);
       if (w) return { ok: true, waiting: true, waitsFor: w.answer ? WAITS_ANSWER : "turn" };
-      return once(cid, async (again) => (typeof b.was === "string" && arrived(b, compat)) || sendNow(hub, b, compat, again));
+      return once(cid, async (again) => (typeof b.was === "string" && arrived(b, compat)) || sendNow(hub, b, compat, again), words);
     }
     case "stop": {
       const r = await hc(["interrupt", addr(b.addr)]);

@@ -9,8 +9,16 @@ import { DATA } from "./paths.ts";
 const KEEP = 60 * 60_000;
 const FILE = () => join(process.env.SHEPHERDR_DATA || DATA, "sent.json");
 
-type Done = { at: number; result: unknown };
+// dmalis/shepherdr#657: an id names one message, its words with it (Stripe's idempotency keys): asked again with other
+// words (a question's card that picked another answer in a second tab, or while the first waited for the link), it is
+// refused and says what went, never sent as a second answer. Kept as a short fingerprint (web/shared/said.ts)
+type Done = { at: number; result: unknown; said?: string };
 let done: Map<string, Done> | null = null;
+/** the fingerprint of the words each send on its way, or still in Claude Code's box, carries */
+const saids = new Map<string, string>();
+/** what a send with an id that carried other words answers */
+export const ANSWERED = "That question was answered already.";
+export const answeredWith = (said: string) => ({ ok: false, error: ANSWERED, answered: true, said });
 
 function load(): Map<string, Done> {
   if (done) return done;
@@ -35,30 +43,45 @@ const going = new Map<string, Promise<unknown>>();
 const stuck = new Set<string>();
 
 /** go() once per cid: asked again while on its way, the same answer; once it went in, its answer again (kept across
- *  a restart); one that failed may go again. go(again): its last try stayed in the box */
-export function once(cid: string, go: (again: boolean) => Promise<unknown>): Promise<unknown> {
+ *  a restart); one that failed may go again. go(again): its last try stayed in the box. `said`: its words'
+ *  fingerprint; asked again with other words while it goes, waits, stayed in the box or went, it is refused (answeredWith) */
+export function once(cid: string, go: (again: boolean) => Promise<unknown>, said?: string): Promise<unknown> {
   const d = load();
   for (const [k, v] of d) if (Date.now() - v.at > KEEP) d.delete(k);
   const was = d.get(cid);
+  const first = was ? was.said : saids.get(cid);
+  if (said && first && first !== said) return Promise.resolve(answeredWith(first));
   if (was) return Promise.resolve(was.result);
   const on = going.get(cid);
   if (on) return on;
+  if (said) saids.set(cid, said);
   const p = go(stuck.has(cid));
   going.set(cid, p);
   p.then(
     (result) => {
       going.delete(cid);
       stuck.delete(cid);
-      d.set(cid, { at: Date.now(), result });
+      saids.delete(cid);
+      d.set(cid, { at: Date.now(), result, ...(said ? { said } : {}) });
       // one held for the agent's turn is held in memory only: after a restart it is gone, so its Retry must go again
       if (!(result as { waiting?: boolean })?.waiting) save();
     },
     (e) => {
       going.delete(cid);
       if ((e as { stuck?: boolean })?.stuck) stuck.add(cid);
+      // it never went: another answer may go in its place; one still in the box keeps its words
+      else saids.delete(cid);
     },
   );
   return p;
+}
+
+/** a send by this id is on its way in now (dmalis/shepherdr#657: a second page asking says so) */
+export const goingNow = (cid: string) => going.has(cid);
+
+/** the fingerprint of the words a send by this id carried (dmalis/shepherdr#657), while it is known here */
+export function saidOf(cid: string): string | null {
+  return load().get(cid)?.said ?? saids.get(cid) ?? null;
 }
 
 /** when a send went in (by its page's id), from its kept answer: null when it didn't, or isn't known here */
@@ -71,9 +94,10 @@ export function wentIn(cid: string): number | null {
 
 /** a held message went in after its first answer said waiting (dmalis/shepherdr#59): asked again with its id, the
  *  answer is now that it went in (kept on disk, so a restart never sends it twice) */
-export function noteWent(cid: string, at: number) {
+export function noteWent(cid: string, at: number, said?: string) {
   const d = load();
-  d.set(cid, { at: Date.now(), result: { ok: true, at } });
+  const was = d.get(cid)?.said ?? said;
+  d.set(cid, { at: Date.now(), result: { ok: true, at }, ...(was ? { said: was } : {}) });
   save();
 }
 
@@ -82,6 +106,10 @@ const heldFailed = new Map<string, { cid: string; error: string; at: number }[]>
 export function noteFailed(addr: string, cid: string, error: string, stayed = false) {
   // it stayed in Claude Code's box: its Retry presses Enter only
   if (stayed) stuck.add(cid);
+  // still in the box, its words stay its own: another answer under its id is refused (dmalis/shepherdr#657)
+  const was = load().get(cid)?.said;
+  if (stayed && was) saids.set(cid, was);
+  else if (!stayed) saids.delete(cid);
   // its Retry goes again (its answer was "held", not "in")
   if (load().delete(cid)) save();
   const list = (heldFailed.get(addr) ?? []).filter((f) => f.cid !== cid && Date.now() - f.at < KEEP);
@@ -102,5 +130,6 @@ export function forgetAll() {
   done = null;
   going.clear();
   stuck.clear();
+  saids.clear();
   heldFailed.clear();
 }

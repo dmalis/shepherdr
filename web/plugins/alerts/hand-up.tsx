@@ -2,10 +2,14 @@
 // person (herdr-task alert --task, optional --choice). In the task, where it came up: "Needs you · <the ask>", a line
 // more, the other tasks the same question holds, and its choices as buttons. A choice goes to Shepherdr's chat as the
 // person's own message about this task (as a row's Reply in chat), then the hand-up is taken back on each task it holds
-// (the wait is Shepherdr's again, quiet). An answer queued behind what Shepherdr asks now is not taken back here:
-// Shepherdr takes it back once the answer reaches it (templates/assistant.md). With no choices, Answer in chat opens Shepherdr's chat about the task. The
+// (the wait is Shepherdr's again, quiet). dmalis/shepherdr#657: the answer goes by the question's one send id
+// (answer-once.ts), at most once, and the hand-up is taken back only once it went in: an answer that waits its turn
+// says so, and the card that sees it go in takes it back (Shepherdr too, once the answer reaches it:
+// templates/assistant.md); a failed or unknown one says why, with Retry. With no choices, Answer in chat opens Shepherdr's chat about the task. The
 // pattern of Slack's and Linear's actionable notifications: the question, then one button per answer.
-import { act, attempt, go } from '@client/kernel.ts'
+import { useEffect } from 'react'
+import { attempt, go } from '@client/kernel.ts'
+import { answerKey, pickedOf, sendAnswer, useAnswer, type AnswerState } from './answer-once.ts'
 import { replyToTask } from '@plugins/chat/slide.tsx'
 import { ActBtn, ActError, useCardActs } from '@client/ui.tsx'
 import { attentionOf, leadOf, type Action } from '@shared/attention.ts'
@@ -21,13 +25,37 @@ export function handUpOf(snap: Snapshot, t: Pick<Task, 'id'>): (Action & { handU
 /** what a choice says to Shepherdr: the question and the answer, so its chat reads on its own */
 export const answerText = (what: string, choice: string) => `“${what}”: ${choice}`
 
+/** a hand-up taken back on every task it holds, and only while it is this question (lead): a newer one stays up */
+async function settle(tasks: string[], lead: string): Promise<string | null> {
+  for (const id of tasks) {
+    const no = await attempt({ type: 'task-handup-settled', chat: `${id}/worker`, wait: lead })
+    if (no) return no
+  }
+  return null
+}
+/** questions this page took back on seeing their answer went in (once each; a failure is the picked chip's to retry) */
+const settling = new Set<string>()
+
 export function HandUpCard({ snap, t }: { snap: Snapshot; t: Task }) {
   const a = handUpOf(snap, t)
   const acts = useCardActs(`handup:${a?.handUp.lead ?? t.id}`, `${a?.id ?? ''}|${a?.handUp.at ?? ''}`)
+  // dmalis/shepherdr#657: the question's one send id, and what the service says became of its answer
+  const key = a ? answerKey(a.handUp.lead, a.handUp.at) : null
+  const sent = useAnswer(key)
+  const held = a ? (a.tasks?.length ? a.tasks : [t.id]) : []
+  // it went in (seen here, from another tab, or once Shepherdr's turn came): taken back, so the card goes
+  useEffect(() => {
+    if (!a || !key || sent.state !== 'went' || settling.has(key)) return
+    settling.add(key)
+    void settle(held, a.handUp.lead)
+  }, [key, sent.state])
   if (!a) return null
   const u = a.handUp
   const chat = snap.places.find((p) => p.id === a.place)?.chat
   const others = (a.tasks ?? []).filter((id) => id !== t.id).map((id) => snap.tasks.find((x) => x.id === id)?.name).filter(Boolean)
+  const texts = (u.choices ?? []).map((c) => answerText(u.what, c))
+  const picked = pickedOf(sent, texts)
+  const going = sent.state === 'sending' || sent.state === 'waiting' || sent.state === 'went'
   const answer = (i: number, choice: string) => async () => {
     // dmalis/shepherdr#617: a choice Herdr does itself (one more review round, Final check off), as the person's
     // answer to this wait, then the hand-up taken back (as a chat choice's below), so the card goes. A second tap
@@ -38,26 +66,14 @@ export function HandUpCard({ snap, t }: { snap: Snapshot; t: Task }) {
       if (no && !/answered already/i.test(no)) return no
       return attempt({ type: 'task-handup-settled', chat: `${t.id}/worker`, wait: u.lead })
     }
-    if (!chat) return 'Shepherdr’s chat for this space isn’t here any more. Reply in the task instead.'
-    // one id for this answer to this question: a second tap (its first answer lost on the way back) finds the first
-    // send and never sends again
-    const cid = `hu-${u.lead}-${u.at}-${i}`.slice(0, 80)
-    const was = await act<{ state?: string }>({ type: 'send-state', cid }).catch(() => null)
-    let queued = was?.state === 'waiting'
-    if (was?.state !== 'went' && !queued) {
-      const r = await act<{ ok?: boolean; error?: string; waiting?: boolean }>({ type: 'send', chat, text: answerText(u.what, choice), replyTask: t.id, human: true, cid })
-        .catch((e: unknown) => ({ ok: false, error: e instanceof Error ? e.message : '', waiting: false }))
-      if (r.ok === false) return r.error || 'That did not work.'
-      queued = !!r.waiting
-    }
-    // it waits its turn: the card stays (Sending…) until Shepherdr has it and takes the hand-up back
-    if (queued) return null
-    // every task this question holds, and only while it is this question (lead): a newer one stays handed up
-    for (const id of a.tasks?.length ? a.tasks : [t.id]) {
-      const no = await attempt({ type: 'task-handup-settled', chat: `${id}/worker`, wait: u.lead })
-      if (no) return no
-    }
-    return null
+    if (!chat || !key) return 'Shepherdr’s chat for this space isn’t here any more. Reply in the task instead.'
+    // dmalis/shepherdr#657: it went in already (this tab's earlier tap, whose take-back failed): only taken back again
+    if (sent.state === 'went' && picked === i) return settle(held, u.lead)
+    // one id for the question, whichever answer: the service sends it once, and refuses a second answer under it
+    const s = await sendAnswer(key, { chat, text: answerText(u.what, choice), replyTask: t.id })
+    // in: taken back on every task it holds. Waiting its turn: the card says so until Shepherdr has it. Failed or
+    // unknown: the card says why, with Retry (the same id)
+    return s.state === 'went' ? settle(held, u.lead) : null
   }
   // as a question's card (web/plugins/chat/cards.tsx): its answers as chips, then a way to say more in chat
   return (
@@ -67,10 +83,27 @@ export function HandUpCard({ snap, t }: { snap: Snapshot; t: Task }) {
       {others.length > 0 && <span className="s">{`Also holds ${others.join(', ')}`}</span>}
       <div className="chips">
         {u.choices?.map((c, i) => (
-          <ActBtn key={c} acts={acts} id={`c${i}`} chip busy="Sending…" run={answer(i, c)}>
+          <ActBtn
+            key={c}
+            acts={acts}
+            id={`c${i}`}
+            chip
+            busy="Sending…"
+            hold={false}
+            run={answer(i, c)}
+            // the answer on its way or in: marked; the others wait (a second answer would be refused)
+            className={picked === i && going ? 'going' : undefined}
+            aria-pressed={picked === i && going ? true : undefined}
+            disabled={going && !(sent.state === 'went' && picked === i)}
+          >
             {c}
           </ActBtn>
         ))}
+        {(sent.state === 'failed' || sent.state === 'lost') && picked >= 0 && (
+          <ActBtn acts={acts} id="retry" chip busy="Sending…" hold={false} run={answer(picked, u.choices![picked])}>
+            Retry
+          </ActBtn>
+        )}
         {chat && (
           <button
             type="button"
@@ -85,9 +118,17 @@ export function HandUpCard({ snap, t }: { snap: Snapshot; t: Task }) {
           </button>
         )}
       </div>
+      {picked >= 0 && <AnswerLine s={sent} choice={u.choices![picked]} />}
       <ActError acts={acts} />
     </div>
   )
+}
+
+/** what became of the answer, in a line under the chips: on its way, waiting for Shepherdr, in, or why not */
+function AnswerLine({ s, choice }: { s: AnswerState; choice: string }) {
+  if (s.state === 'failed' || s.state === 'lost') return <span className="s c-red acterr" role="alert">{`“${choice}” wasn’t sent: ${s.error ?? ''}`.trim()}</span>
+  const words = s.state === 'waiting' ? `“${choice}” waits until Shepherdr can take it.` : s.state === 'went' ? `“${choice}” reached Shepherdr.` : s.state === 'sending' ? `Sending “${choice}”…` : null
+  return words ? <span className="s" role="status">{words}</span> : null
 }
 
 /** the task thread's card list entry (web/plugins/tasks/client.tsx taskCards): where the hand-up came up */

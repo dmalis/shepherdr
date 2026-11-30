@@ -160,7 +160,7 @@ test("once it went, asked again with its id it says so, across a restart: never 
 test("asked about by its id: waiting, then went; asking never sends anything", async () => {
   const w = world(true);
   await act(w.hub, { type: "send", chat: "p:sp1", text: "x", cid: "asking-s1" }, w.compat);
-  expect(await act(w.hub, { type: "send-state", cid: "asking-s1" }, w.compat)).toEqual({ ok: true, state: "waiting", waitsFor: WAITS_ANSWER });
+  expect(await act(w.hub, { type: "send-state", cid: "asking-s1" }, w.compat)).toMatchObject({ ok: true, state: "waiting", waitsFor: WAITS_ANSWER });
   expect(await act(w.hub, { type: "send-state", cid: "asking-nope" }, w.compat)).toEqual({ ok: true, state: "unknown" });
   expect(w.sent).toEqual([]);
   w.answer();

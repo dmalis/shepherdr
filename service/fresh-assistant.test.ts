@@ -109,11 +109,11 @@ test("the first message starts it on the choice (Codex, its model, service_tier 
   // the window's chat (or the web's menu) chose Sol on Ultrafast for this space before the first message
   doc[CHOICE_KEY] = { sp1: { ...SOL, at: 5 } };
   const began = Date.now();
-  const sent: any = await act(hub, { type: "send", chat: "p:sp1", text: "hello", cid: "c1" }, compat);
+  const sent: any = await act(hub, { type: "send", chat: "p:sp1", text: "hello", cid: "fresh-c1" }, compat);
   expect(sent).toMatchObject({ ok: true, started: true });
   // the page's own id for its message is kept for the chat to give back, with when it began to go in
   expect(sent.at).toBeGreaterThanOrEqual(began);
-  expect(compat.sends.get("t9")).toMatchObject([{ cid: "c1", text: "hello" }]);
+  expect(compat.sends.get("t9")).toMatchObject([{ cid: "fresh-c1", text: "hello" }]);
   const { args, template } = JSON.parse(readFileSync(ran, "utf8"));
   expect(args.slice(0, 2)).toEqual(["run", "--bg"]);
   expect(args).toContain("herdr.role=coordinator");
@@ -238,7 +238,7 @@ test("past a start screen the first message still goes in: Codex's turn for comi
 
 test("dmalis/shepherdr#94: Post it that starts the Assistant carries its hidden feedback line; the chat keeps the words alone", async () => {
   const { compat } = world();
-  await act(hub, { type: "send", chat: "p:sp1", text: "Post the feedback about a sample", cid: "c9", human: true, feedback: { id: "a1b2", rev: 3 } }, compat);
+  await act(hub, { type: "send", chat: "p:sp1", text: "Post the feedback about a sample", cid: "fresh-c9", human: true, feedback: { id: "a1b2", rev: 3 } }, compat);
   expect(JSON.parse(readFileSync(ran, "utf8")).args.at(-1)).toBe('<hc feedback id="a1b2" rev="3"/>\nPost the feedback about a sample');
-  expect(compat.sends.get("t9")).toMatchObject([{ cid: "c9", text: "Post the feedback about a sample" }]);
+  expect(compat.sends.get("t9")).toMatchObject([{ cid: "fresh-c9", text: "Post the feedback about a sample" }]);
 });
