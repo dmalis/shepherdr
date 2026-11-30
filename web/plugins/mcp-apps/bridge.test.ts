@@ -129,3 +129,36 @@ test('a view whose frame loaded again (Safari on an iPad reloads frames) gets it
   expect(sent.map((m) => m.method ?? 'answer')).toEqual(once)
   expect(sent.at(-1)!.params.structuredContent).toEqual({ n: 1 })
 })
+
+test('a view whose own frame loaded again (only the inner one: Safari) asks initialize again and gets its input and result again', async () => {
+  const { b, sent } = setup()
+  await b.receive({ jsonrpc: '2.0', method: 'ui/notifications/sandbox-proxy-ready', params: {} })
+  await b.receive(init)
+  await b.receive({ jsonrpc: '2.0', method: 'ui/notifications/initialized', params: {} })
+  const once = sent.slice(1).map((m) => m.method ?? 'answer')
+  expect(once).toEqual(['answer', 'ui/notifications/tool-input', 'ui/notifications/tool-result'])
+  // no sandbox-proxy-ready this time: the proxy stayed, the view inside it started afresh
+  sent.length = 0
+  await b.receive({ ...init, id: 1 })
+  b.contextChanged({ theme: 'light' })
+  expect(sent.map((m) => m.method ?? 'answer')).toEqual(['answer'])
+  await b.receive({ jsonrpc: '2.0', method: 'ui/notifications/initialized', params: {} })
+  expect(sent.map((m) => m.method ?? 'answer')).toEqual(once)
+  expect(sent.at(-1)!.params.structuredContent).toEqual({ n: 1 })
+})
+
+test('the host hears when the view is up (its card stops showing a skeleton)', async () => {
+  let up = 0
+  const { b } = setup({}, { ready: () => void up++ })
+  await b.receive(init)
+  expect(up).toBe(0)
+  await b.receive({ jsonrpc: '2.0', method: 'ui/notifications/initialized', params: {} })
+  expect(up).toBe(1)
+})
+
+test('the HTML sent before the sandbox said ready, and again when it does: the sandbox takes the first it gets', async () => {
+  const { b, sent } = setup()
+  b.sendResource()
+  await b.receive({ jsonrpc: '2.0', method: 'ui/notifications/sandbox-proxy-ready', params: {} })
+  expect(sent.map((m) => m.method)).toEqual(['ui/notifications/sandbox-resource-ready', 'ui/notifications/sandbox-resource-ready'])
+})
