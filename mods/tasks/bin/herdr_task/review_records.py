@@ -304,6 +304,10 @@ def prompt_for(s, t, wt, sha, launch, round_no, rounds, context=None, note=None,
                      + cut(context, CONTEXT_MAX))
     if issues:
         parts.append(issues)   # dmalis/shepherdr#543: the task's issues and planned description, read for it
+    from .review_proof import words as proof_words   # dmalis/shepherdr#678: its proof's files, for its sandbox to read
+    shown = proof_words(s, t)
+    if shown:
+        parts.append(shown)
     from .vision import reviewer_part   # dmalis/shepherdr#581: the copy its worker got, checked in this round
     seen = reviewer_part(s, t)
     if seen:

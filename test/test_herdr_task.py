@@ -22609,3 +22609,78 @@ class TaskListSaveSeams(unittest.TestCase):
         src = inspect.getsource(store.Store.save) + inspect.getsource(store.Store.commit)
         self.assertIn("durable.replace(self.path", src)
         self.assertNotIn("os.replace", src)
+
+
+class ReviewerPacketCarriesTheProof(unittest.TestCase):
+    """dmalis/shepherdr#678: the reviewer's packet (its prompt, kept as review-<id>.md in the task's temp folder) names
+    every file of the task's proof page by its path on this machine, and its web link when there is one: the reviewer's
+    sandbox reads files, so it can open each picture. On test_review_records' throwaway repo, task and fake hc (its
+    ReviewedStartsAndRecords setUp, reused), with a proof page in a throwaway artifacts store."""
+
+    def setUp(self):
+        from unittest import mock
+        sys.path.insert(0, BIN)
+        import test_review_records as records
+        from herdr_task import base, proof
+        from herdr_task.store import folder_store_path
+        rr = records.ReviewedStartsAndRecords
+        for name in ("git", "commit", "reviewed"):
+            setattr(self, name, types.MethodType(getattr(rr, name), self))
+        rr.setUp(self)
+        arts, service = os.path.join(self.root, "artifacts"), os.path.join(self.root, "service")
+        os.makedirs(service)
+        where = base.WHERE.path
+        for obj, name, value in ((proof, "ARTIFACTS", arts),
+                                 (base.WHERE, "path", lambda kind: service if kind == "service" else where(kind))):
+            p = mock.patch.object(obj, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+        self.files = ["index.html", "before.png", "shots/after-390-dark.png"]
+        self.dir = os.path.join(arts, "files", "fix-the-login-ab12", "v2")
+        for f in self.files:
+            os.makedirs(os.path.dirname(os.path.join(self.dir, f)), exist_ok=True)
+            with open(os.path.join(self.dir, f), "w") as fh:
+                fh.write("x")
+        self.main = self.store.loc["folder"]
+        self.list = folder_store_path(self.main, arts)[1]
+        os.makedirs(os.path.dirname(self.list), exist_ok=True)
+        self.page = {"id": "fix-the-login-ab12", "title": "Fix the login · Proof", "version": 2, "folder": self.main,
+                     "task": "SHEP-1", "at": int(time.time() * 1000), "proof": True, "files": self.files,
+                     "versions": [{"v": 1}, {"v": 2}]}
+
+    def publish(self, *pages):
+        with open(self.list, "w") as f:
+            json.dump({"folder": self.main, "artifacts": list(pages)}, f)
+
+    def packet(self):
+        self.commit("fixed")
+        self.reviewed()
+        row = self.task["review_launches"][-1]
+        self.assertEqual(os.path.basename(row["prompt"]), f"review-{row['id']}.md")
+        with open(row["prompt"]) as f:
+            return f.read()
+
+    def test_the_packet_names_every_proof_file_by_its_path(self):
+        self.publish(self.page)
+        with open(os.path.join(self.root, "service", "web.json"), "w") as f:
+            json.dump({"link": "https://box.example.ts.net/shepherdr/"}, f)
+        packet = self.packet()
+        for f in self.files:
+            path = os.path.join(self.dir, f)
+            self.assertTrue(os.path.isfile(path))
+            self.assertIn(f"- {path}\n", packet + "\n", f"the packet names {f} where its reviewer can read it")
+        self.assertIn("Fix the login · Proof", packet)
+        self.assertIn("https://box.example.ts.net/shepherdr/?artifact=fix-the-login-ab12", packet)
+
+    def test_the_proof_ready_named_wins_and_no_link_is_made_up(self):
+        other = dict(self.page, id="older-proof-cd34", title="An older page", files=["index.html"], version=1)
+        self.publish(dict(self.page, proof=False, title="Fix the login notes"), other)
+        self.task["proof"] = {"id": "older-proof-cd34", "title": "An older page"}
+        packet = self.packet()
+        self.assertIn(os.path.join(self.root, "artifacts", "files", "older-proof-cd34", "v1", "index.html"), packet)
+        self.assertNotIn("fix-the-login-ab12", packet)
+        self.assertNotIn("?artifact=", packet, "no web link known on this machine: only the files")
+
+    def test_no_proof_published_adds_nothing(self):
+        self.publish()
+        self.assertNotIn("The task's proof", self.packet())
