@@ -972,7 +972,7 @@ def cmd_ready(args):
             s.dirty = True
     if refused:
         raise Fail(refused)
-    handed = vision.handed_in(before, t)   # dmalis/shepherdr#581: what this hand-in changed, put back if GitHub refuses
+    handed = vision.handed_in(before, t)   # dmalis/shepherdr#581, #635: as saved before, and what this hand-in wrote
     with open_store(args) as s:
         t = s.find(args.id)
         # Its review is the agent's own, as its brief's Settings block says (herdr-task starts no
@@ -1026,8 +1026,8 @@ def cmd_ready(args):
             return
         try:
             msg = finalize(s, t)
-        except Unsaid as e:
-            raise vision.unsaved(s, t, handed, e) or e   # dmalis/shepherdr#581: nothing of this hand-in kept
+        except (Unsaid, issue_link.Unlinked) as e:
+            raise vision.unsaved(s, t, handed, e) or e   # dmalis/shepherdr#581, #635: nothing of this hand-in kept
         # Its own background work still running (SHEP-148): the task shows Working until it ends.
         # #1093: named, and Codex's only while something of its own really runs (ended ones never listed)
         mine = next((k for k in live_agents(s.key(t)) if k.get("address") == me), None) if me else None
@@ -1689,7 +1689,12 @@ def finalize(s, t):
             pr = pr_open(s, t, repo, t.get("summary"))
         except Unpublished:
             raise  # dmalis/shepherdr#260: nothing pushed, and never Ready for it (cmd_ready refuses it first, as a rule)
-        except Unsaid as e:
+        except (Unsaid, issue_link.Unlinked) as e:
+            if getattr(e, "refused_edit", False):
+                raise  # dmalis/shepherdr#635: an edit GitHub refused: cmd_ready keeps nothing of it, its merge held
+            if isinstance(e, issue_link.Unlinked):
+                link_failed(s, t)
+                raise
             # #548: a pull request handed in without review that doesn't say so yet is never Ready (nor Accepted) either;
             # dmalis/shepherdr#576: its issue lines missing or unconfirmed too, it goes the way a failed link goes
             from . import github as live  # the module's gh as it is now, as pr_open's own reads use it
@@ -1697,9 +1702,6 @@ def finalize(s, t):
             if unlinked:
                 link_failed(s, t)
             raise raised
-        except issue_link.Unlinked:
-            link_failed(s, t)
-            raise
         except Fail as e:
             failed = str(e)
             if ghbudget.limited(failed) and (t.get("pr") or {}).get("number") and issue_link.issues_of(t, repo):

@@ -2598,9 +2598,9 @@ class QueueAfterAFailure(unittest.TestCase):
 
     def test_a_refused_follow_up_edit_takes_it_out_of_the_queue(self):
         """Queued at ready, a must-fix moved to a follow-up, then ready --issue 7 at the same commit while GitHub refuses
-        that description edit alone: ready fails on that refusal, its missing Part of #7 (read, never added by an edit of
-        its own) takes it out of GitHub's queue as a failed link does, and nothing asks for a merge; ready again writes
-        both lines first."""
+        that description edit alone: ready fails on that refusal and keeps nothing of that hand-in (dmalis/shepherdr#635:
+        still Ready with the one before, never Working), out of GitHub's queue, and nothing asks for a merge; ready again
+        writes both lines first."""
         self.run_case("follow-up-refused", FOLLOW_UP_REFUSED)
         q = self.queue("look-queue-queued")
         self.assertEqual(([p["queued"] for p in q["prs"]], q["merge_queued"], q["calls"]), ([True], True, ["merge"]), self.trail)
@@ -2609,11 +2609,12 @@ class QueueAfterAFailure(unittest.TestCase):
         q = self.queue("look-queue-refused")
         self.assertEqual(q["calls"], ["merge", "body", "dequeue"], q)  # the GitHub path reached: the edit refused
         self.assertNotIn("Part of #7", q["prs"][0]["body"], q)
-        # its Part of #7 missing too: out of GitHub's queue (nothing owed: GitHub took it out), Working, no merge asked
+        # out of GitHub's queue (nothing owed: GitHub took it out), no merge asked; dmalis/shepherdr#635: nothing of that
+        # hand-in kept, so still Ready with the hand-in before it, which is what its description says
         self.assertEqual(([(p["number"], p["queued"]) for p in q["prs"]], q["owed"]), ([(1, False)], None), q)
-        self.assertEqual((q["state"], q["merge_queued"], q["auto_merge"]), ("running", False, None), q)
+        self.assertEqual((q["state"], q["merge_queued"], q["auto_merge"]), ("ready", False, None), q)
         self.assertEqual(q["calls"].count("merge"), 1, q)  # no merge asked on that failed hand-in
-        self.assertIn("Couldn't add Part of #7 to pull request #1's description", e["err"], self.trail)
+        self.assertIn("This hand-in wasn't saved", e["err"], self.trail)
         e = self.ran("ready-issue-again")
         self.assertIn("is ready: pull request #1", e["out"], self.trail)
         q = self.queue("look-queue-again")

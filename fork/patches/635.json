@@ -1,0 +1,16 @@
+{
+  "issue": 635,
+  "name": "A refused pull request edit keeps nothing of its hand-in, its merge held",
+  "files": [
+    "mods/tasks/bin/herdr_task/github.py",
+    "mods/tasks/bin/herdr_task/issue_link.py",
+    "mods/tasks/bin/herdr_task/vision.py",
+    "mods/tasks/bin/herdr_task/commands.py",
+    "test/test_flow.py"
+  ],
+  "tests": [
+    "test/test_project_vision.py",
+    "test/test_issue_link.py",
+    "test/test_queue_owed.py"
+  ]
+}

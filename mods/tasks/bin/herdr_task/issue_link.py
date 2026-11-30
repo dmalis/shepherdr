@@ -104,6 +104,13 @@ class Unlinked(Fail):
     save_store = True
 
 
+class LinkRefused(Unlinked):
+    """dmalis/shepherdr#635: GitHub refused the edit that adds its `Part of #n` lines (out of GitHub's merge queue first,
+    as any Unlinked): ready keeps nothing of this hand-in (vision.unsaved), so its saved issues are the ones its pull
+    request names, and its task stays as it was saved, its merge held."""
+    refused_edit = True
+
+
 def _out_of_queue(task, there):
     """A pull request already in GitHub's merge queue (or set to merge by itself) merges there without Herdr: out of it,
     with nothing recorded that puts it back. When GitHub couldn't say or take it out (its request limit), the dequeue is
@@ -134,6 +141,9 @@ def ensure(task, repo, gh):
     added = False
     if ok and lines_for(body, issues):
         ok, _, err = gh("pr", "edit", n, "--repo", there, "--body", with_part_of(body, issues))
+        if not ok:
+            # dmalis/shepherdr#635: the edit itself refused: nothing of this hand-in is kept (vision.unsaved)
+            raise unlinked(task, repo, err, LinkRefused)
         if ok:
             from .merge_guard import edited  # e84d70ba69: a workflow that runs on `edited` starts again
             edited(task)
@@ -168,15 +178,15 @@ def after_unsaid(task, repo, gh, refused):
     return both, True
 
 
-def unlinked(task, repo, err):
+def unlinked(task, repo, err, kind=None):
     """Ready's failure for a pull request whose lines GitHub doesn't show (or couldn't be asked: a request limit), out of
     GitHub's merge queue first."""
     pr = task.get("pr") or {}
     there = pr.get("repo") or repo
     missing = lines_for("", issues_of(task, there))
-    return Unlinked(f"Couldn't add {', '.join(missing)} to pull request #{pr.get('number')}'s description "
-                    f"({err or 'gh failed'}), so it isn't Ready: nothing of Herdr's merges or queues it. Run ready again "
-                    f"(the same command).{_out_of_queue(task, there)}")
+    return (kind or Unlinked)(f"Couldn't add {', '.join(missing)} to pull request #{pr.get('number')}'s description "
+                              f"({err or 'gh failed'}), so it isn't Ready: nothing of Herdr's merges or queues it. Run "
+                              f"ready again (the same command).{_out_of_queue(task, there)}")
 
 
 LINK_WAIT = "Pull request #{n} doesn't name {lines} on GitHub: it merges once its description does (ready adds them)."

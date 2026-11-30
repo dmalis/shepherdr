@@ -596,28 +596,57 @@ class Unsaved(Fail):
     save_store = True
 
 
+def _plain(v):
+    return json.loads(json.dumps(v))
+
+
 def handed_in(before, t):
-    """What this hand-in changed on the task, as it was before it: {key: earlier value, or None when it had none}."""
-    now_ = json.loads(json.dumps(t))
-    return {k: before.get(k) for k in set(before) | set(now_) if before.get(k) != now_.get(k)}
+    """The task as saved before this hand-in, and as this hand-in wrote it (before GitHub is asked anything)."""
+    return {"before": before, "wrote": _plain(t)}
 
 
 def unsaved(s, t, handed, e):
-    """GitHub didn't take its pull request's description (a refused edit or read, github.Unsaid): for a task that uses a
-    vision, nothing of this hand-in is kept (its answers, details, summary, proof), so what its card says still matches
-    what the pull request says, and it stays in the state it had. The refusal to raise, or None to leave it as it is."""
-    if not handed or (kept(t) or {}).get("state") != "used":
+    """GitHub refused one of this hand-in's edits of its pull request (dmalis/shepherdr#635: its title, description, a line
+    or its vision part; e.refused_edit), or, for a task that uses a vision, didn't give its description (github.Unsaid):
+    nothing of this hand-in is kept (its summary, details, answers, proof, issues, the commit its merge is pinned to), so
+    what its card says still matches what the pull request says, and it stays in the state it had. A key is put back only
+    while it still holds what this hand-in wrote: another command's save meanwhile (ready lets the list go for its push)
+    is never written over. A refused edit also holds its merge: out of GitHub's merge queue (or owed), and nothing of
+    Herdr's merges it on its own until a ready goes through. The refusal to raise, or None to leave it as it is."""
+    from .github import Unsaid, again_words
+    refused = getattr(e, "refused_edit", False)
+    if not refused and not (isinstance(e, Unsaid) and (kept(t) or {}).get("state") == "used"):
         return None
-    for k, v in handed.items():
-        if v is None:
-            t.pop(k, None)
+    before, wrote = handed["before"], handed["wrote"]
+    for k in set(before) | set(wrote):
+        if _plain(before.get(k)) == wrote.get(k) or _plain(t.get(k)) != wrote.get(k):
+            continue   # not this hand-in's change, or saved since by another command
+        if k in before:
+            t[k] = before[k]
         else:
-            t[k] = v
+            t.pop(k, None)
+    # its push moved the commit its merge is pinned to (merge_wait.pinned): back to the one its saved hand-in had, so the
+    # new commit never merges under the earlier hand-in's words (GitHub showing another commit holds every merge)
+    had = (before.get("pushed") or {}).get("sha")
+    if (t.get("pushed") or {}).get("sha") not in (None, had) and t["pushed"]["sha"] == wrote.get("head"):
+        if before.get("pushed"):
+            t["pushed"] = before["pushed"]
+        else:
+            t.pop("pushed")
+    words = ""
+    if refused:
+        pr = t.get("pr") or {}
+        if isinstance(e, Unsaid):   # a refused Part of #n edit (issue_link.LinkRefused) took it out already
+            from .queue_owed import out_of_queue
+            words = out_of_queue(t, pr.get("number"), pr.get("repo"))
+        for k in ("auto_merge", "merge_queued"):
+            t.pop(k, None)
     s.dirty = True
-    from .github import again_words
     why = " ".join(str(e).split())
-    return Unsaved(f"{why} This hand-in wasn't saved: {s.name(t)} keeps its earlier answers and state, which match its "
-                   f"pull request; {again_words(why)}")
+    held = ", and Herdr doesn't merge it on its own until a ready goes through" if refused else ""
+    again = again_words(why).replace("run ready again", "run the same ready command again")   # its words aren't kept
+    return Unsaved(" ".join(f"{why}{words} This hand-in wasn't saved: {s.name(t)} keeps what it had saved before, which "
+                            f"matches its pull request's description{held}; {again}".split()))
 
 
 def keep_answers(t, given):
@@ -771,6 +800,11 @@ def linked(t, body):
     return issue_link.with_part_of(body, issue_link.issues_of(t, (t.get("pr") or {}).get("repo")))
 
 
+class EditRefused(str):
+    """pr_sync()'s answer when GitHub refused its edit (dmalis/shepherdr#635), as against an unread description."""
+    refused = True
+
+
 def pr_sync(s, t, body_now, gh):
     """The task's open pull request, whoever wrote its description (Shepherdr, its agent's --pr-body, a person, an
     adopted branch): its vision part brought up to this hand-in's (new answers, who checked them), every other
@@ -788,7 +822,7 @@ def pr_sync(s, t, body_now, gh):
     new = linked(t, new)   # its Part of #n lines it lacks, in this one edit (issue_link.ensure reads them back)
     ok, _, err = gh("pr", "edit", n, "--repo", repo, "--body", new)
     if not ok:
-        return err or "GitHub refused the edit"
+        return EditRefused(err or "GitHub refused the edit")   # dmalis/shepherdr#635: refused, not unread
     from .merge_guard import edited
     edited(t)
     return None
