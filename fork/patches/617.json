@@ -26,7 +26,8 @@
     "web/plugins/alerts/override-ask.tsx",
     "web/plugins/tasks/client.tsx",
     "web/demo/data.ts",
-    "web/demo/serve.ts"
+    "web/demo/serve.ts",
+    "test/flow/differences/617.json"
   ],
   "tests": [
     "test/test_settings_are_law.py",
