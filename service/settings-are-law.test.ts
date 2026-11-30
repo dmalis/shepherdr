@@ -21,23 +21,23 @@ const read = () => JSON.parse(readFileSync(file, "utf8"));
 const config = () => configOf({ defaults: { Chats: pick, Tasks: pick, Reviews: pick } as any, spaces: [], secrets: [], plans: [], repos: [repo] });
 const byId = (rows: { id: string }[]) => Object.fromEntries(rows.map((r) => [r.id, r])) as any;
 
-test("#730: Shepherdr may add is retired: its key is no longer set here, and a tasks write drops it with Final check", () => {
+test("#730: Shepherdr may add is retired: its key is no longer set here, and a tasks write keeps it and Final check for tasks started before", () => {
   writeFileSync(file, JSON.stringify({ everywhere: { tasks: { merge: "checks", assistant_rounds: 2, final_check: true } }, repos: { "/r/shop": { tasks: { assistant_rounds: 0 } } } }));
-  // read once by shepherdr-task for a task started before (landing.covers), never shown as a setting
+  // read live by shepherdr-task for a task started before (landing.covers), never shown as a setting
   expect(config().all).not.toHaveProperty("assistantRounds");
   expect(config().all).not.toHaveProperty("finalCheck");
   for (const v of [2, 0, null]) expect(() => setConfig("all", "assistant_rounds", v)).toThrow();
   expect(() => setConfig("all", "final_check", true)).toThrow();
-  // the next tasks write at a layer drops both there, and only there
+  // a tasks write at a layer keeps both, so a task started before keeps its allowance (review finding)
   setConfig("all", "review_not_green", "ask");
-  expect(read().everywhere.tasks).toEqual({ merge: "checks", review_not_green: "ask" });
+  expect(read().everywhere.tasks).toEqual({ merge: "checks", assistant_rounds: 2, final_check: true, review_not_green: "ask" });
   expect(read().repos["/r/shop"].tasks).toEqual({ assistant_rounds: 0 });
   setConfig("repo:/r/shop", "must_fix", "minor");
-  expect(read().repos["/r/shop"].tasks).toEqual({ must_fix: "minor" });
+  expect(read().repos["/r/shop"].tasks).toEqual({ assistant_rounds: 0, must_fix: "minor" });
 });
 
 test("#640: the editor and What applies here resolve a repo through the same layers, the older machine one too", () => {
-  const MERGE: Record<string, string> = { done: "When I mark it as done", checks: "When all checks pass", now: "Right away" };
+  const MERGE: Record<string, string> = { done: "When I mark it as done", checks: "When all checks pass", now: "On its own" };
   const same = () => {
     const r = config().repos![0]!;
     expect(MERGE[r.merge]).toBe(byId(r.applies!).merge.value);

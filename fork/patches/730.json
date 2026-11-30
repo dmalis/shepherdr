@@ -3,6 +3,14 @@
   "name": "Each reviewer of a round is recorded on its own, and a missing one never passes",
   "files": [
     "mods/tasks/bin/shepherdr_task/review_slots.py",
+    "mods/tasks/bin/shepherdr_task/landing.py",
+    "mods/tasks/bin/shepherdr_task/merge_guard.py",
+    "mods/tasks/bin/shepherdr_task/commands.py",
+    "mods/tasks/bin/shepherdr_task/overrides.py",
+    "mods/tasks/bin/shepherdr_task/review_decide.py",
+    "web/shared/landing.ts",
+    "service/landing-hold.test.ts",
+    "test/test_landing.py",
     "mods/tasks/bin/shepherdr_task/review_records.py",
     "mods/tasks/bin/shepherdr_task/review_without.py",
     "mods/tasks/bin/shepherdr_task/reviewers.py",
@@ -20,6 +28,7 @@
   ],
   "tests": [
     "test/test_review_records.py",
+    "test/test_landing.py",
     "test/test_shepherdr_task.py::ReviewerThatNeverAnswers"
   ]
 }

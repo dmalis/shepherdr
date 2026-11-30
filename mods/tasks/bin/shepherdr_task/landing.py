@@ -238,6 +238,18 @@ MOVED = "Waits for your Accept: its pull request is at another commit than the o
 TOLD = " It won't merge on its own: the person reads it and merges it from its card."
 
 
+def named_this_run(t):
+    """Every Ask me first item a reviewer named in this run, on any commit: a later fix (reviewed or not) never clears
+    one; only the person's Accept does (the run ends with it)."""
+    from .commands import rounds_this_run
+    named = []
+    for r in rounds_this_run(t):
+        for x in r.get("ask_first") or []:
+            if x not in named:
+                named.append(x)
+    return named
+
+
 def person_hold(s, t, head, carried=None):
     """Why a merge of head is the person's (holds 1 and 2 above), or None. Vision, proof and Merge are asked apart."""
     from .review_without import holds as without
@@ -251,10 +263,10 @@ def person_hold(s, t, head, carried=None):
     gone = skipped(t)
     if gone:
         return f"{SKIPPED} ({' and '.join(cli(a) for a in gone)})."
-    if review_on(s, t) and rec and "ask_first" in rec:
-        named = rec["ask_first"]
-        if named is None:
+    if review_on(s, t):
+        if rec and "ask_first" in rec and rec["ask_first"] is None:
             return NO_LINE + "."
+        named = named_this_run(t)   # an item named on an earlier commit holds until the person's Accept
         if named:
             return f"{ASKED}: {'; '.join(named)}."
     if ask_first(s, t)[0] and not (rec and rec.get("verdict") in ("clear", "minor", "must_fix") and "ask_first" in rec):
@@ -346,16 +358,14 @@ def request(s, t, head, state):
     findings = " ".join(str(last.get("text") or "").split())
     if len(findings) > FINDINGS_MAX:
         findings = findings[:FINDINGS_MAX] + f" (cut; all of them: shepherdr-task show {s.ref(t)})"
-    wt = t.get("worktree")
-    stat = ""
-    if wt and os.path.isdir(wt) and last.get("head"):
-        ok, out, _ = git(wt, "diff", "--shortstat", f"{last['head']}..{head}")
-        stat = " ".join(out.split()) if ok else ""
-    checks = (t.get("pr") or {}).get("checks_words") or "its checks run once it is handed in"
+    diff = diff_words(s, t, head, last.get("head"))
+    checks = checks_words(t, head)
     one_fix = not fixes(t)
     choices = ["merge", "follow_up", "fix" if one_fix else "hold"]
     wid = secrets.token_hex(8)
-    brief = " ".join(str(t.get("prompt") or t.get("title") or "").split())[:300]
+    brief = " ".join(str(t.get("prompt") or t.get("title") or "").split())
+    if len(brief) > BRIEF_MAX:
+        brief = brief[:BRIEF_MAX] + f" (cut; all of it: shepherdr-task show {s.ref(t)})"
     q = (f"{s.name(t)}: review isn't fully green on {head[:7]} "
          f"({'a must-fix is left after the last round' if state == 'must_fix' else 'its last fix after the rounds was never reviewed'}). "
          f"Decide its landing: --land merge (merges as it is), --land follow-up \"<the finding to file>\" (merges, and "
@@ -363,8 +373,7 @@ def request(s, t, head, state):
          ("--land fix \"<the one fix>\" (its worker fixes it; fresh checks and a new decision, no review round)" if one_fix
           else "--land hold \"<why>\" (On hold for the person: it already had its one fix)") +
          f": shepherdr-task answer {s.ref(t)} --wait {wid} --land <it>. Can't decide? --land hold \"<why>\". "
-         f"Brief: {brief}. Diff: git diff {str(last.get('head') or '')[:12]}..{head[:12]}"
-         + (f" ({stat})" if stat else "") + f". Fixes since: {len(fixes(t))} of 1. Checks: {checks}."
+         f"Brief: {brief}. {diff}. Fixes since: {len(fixes(t))} of 1. Checks: {checks}."
          + (f" Findings: {findings}" if findings else ""))
     ask = {"id": wid, "q": q, "choices": [ANSWERS[c] for c in choices], "at": now(), "by": "herdr", "landing": head,
            "review": "landing"}
@@ -382,6 +391,47 @@ def request(s, t, head, state):
     return ask
 
 
+BRIEF_MAX = 1500
+
+
+def diff_words(s, t, head, reviewed):
+    """The request's diff lines: the whole change against its base (what merges), and, when its last review was at
+    another commit, what changed since that review."""
+    wt = t.get("worktree")
+    here = bool(wt) and os.path.isdir(wt)
+    base = base_of(t) or "main"
+    from .github import remote_of
+    ref = base
+    if here:
+        remote = remote_of(s.loc["folder"]) if getattr(s, "loc", None) else None
+        if remote and git(wt, "rev-parse", "--verify", "--quiet", f"refs/remotes/{remote}/{base}")[0]:
+            ref = f"{remote}/{base}"
+
+    def stat(spec):
+        if not here:
+            return ""
+        ok, out, _ = git(wt, "diff", "--shortstat", spec)
+        return f" ({' '.join(out.split())})" if ok and out.strip() else ""
+    whole = f"{ref}...{head[:12]}"
+    out = f"The change: git diff {whole}{stat(f'{ref}...{head}')}"
+    if reviewed and reviewed != head:
+        out += f"; since its last review: git diff {reviewed[:12]}..{head[:12]}{stat(f'{reviewed}..{head}')}"
+    return out
+
+
+def checks_words(t, head):
+    """GitHub's checks as Shepherdr last read them, said for the commit they ran on, never assumed green."""
+    pr = t.get("pr") or {}
+    word = pr.get("checks")
+    at = (pr.get("checks_at") or {}).get("head") or (t.get("pushed") or {}).get("sha")
+    if not pr or not word:
+        return ("none read yet for this commit: they run once it is handed in, and the base branch's required checks "
+                "still hold its merge")
+    if at and at != head:
+        return f"{word} on an earlier commit ({at[:7]}); none read yet for {head[:7]}"
+    return f"{word} on {head[:7]}"
+
+
 def answer(s, t, wid, how, words, by):
     """`answer --wait <id> --land <how>`: the decision, kept on the task bound to its commit and base. -> the words for
     its worker. Fail (nothing answered) when the wait isn't the decision request, or the answer isn't offered."""
@@ -392,6 +442,9 @@ def answer(s, t, wid, how, words, by):
     if not a or a.get("id") != wid or not (a.get("landing") or a.get("review")):
         raise Fail(f"Wait {wid} on {s.name(t)} isn't a decision about its landing: answer it without --land. Nothing "
                    "was answered.")
+    if a.get("person") and by != "person":
+        raise Fail(f"Wait {wid} on {s.name(t)} is the person's to decide (When review isn't fully green: Ask me, or Who "
+                   "decides: the person): only their own answer from its card lands it. Nothing was answered.")
     head = a.get("landing")
     if not head:   # the person's card (`ask`): the commit its worktree is at now
         wt = t.get("worktree")
@@ -494,8 +547,11 @@ def merge_hold(s, t, head, accept=False):
     if not new(t):
         from .review_risk import merge_hold as risk_hold
         return risk_hold(t, head, accept)
-    if accept:
-        t["landing_checked"] = head or t.get("head")
+    head = head or t.get("head")
+    if accept or (head and t.get("landing_accepted") == head):
+        # the person's Accept of this commit (kept by commands.cmd_accept as landing_accepted, so a merge that first
+        # waits on its checks, the tick's retry, still merges what they accepted, and nothing else)
+        t["landing_checked"] = head
         for k in ("landing_held", "on_hold"):
             t.pop(k, None)
         return None
@@ -510,7 +566,28 @@ def merge_hold(s, t, head, accept=False):
             t.pop("auto_merge", None)
             t["waits_why"] = MOVED + "."
             return HELD
+    if s is not None and head and undecided(s, t, head):
+        t.pop("auto_merge", None)
+        t["waits_why"] = UNBOUND + "."
+        return HELD
     return None
+
+
+UNBOUND = ("Waits for your Accept: review isn't fully green on this commit, and no landing decision speaks for it and "
+           "its base")
+
+
+def undecided(s, t, head):
+    """At the merge itself, for a task ready took on a landing decision: review isn't fully green on head, yet that
+    decision doesn't speak for head and the base it merges into now (a push, or its pull request moved to another base,
+    since), or it wasn't to merge."""
+    d = t.get("landing_decision")
+    if not isinstance(d, dict) or (d.get("at") or 0) < (t.get("started") or 0):
+        return False   # ready took it on its own rules (rounds left, the person's word): nothing decided to recheck
+    if not_green(s, t)[0] == "merge" or result(s, t, head) in ("off", "passed"):
+        return False
+    d = decision(s, t, head)
+    return not (d and d.get("answer") in ("merge", "follow_up"))
 
 
 # ---- #274: an agent can't merge around a hold that is the person's ----------------------------------------------
@@ -592,23 +669,37 @@ def deferred_words(d):
     return f"{d.get('finding') or 'a finding'} ({where})"
 
 
+BY_WORDS = {"person": "the person", "agent": "an agent's Merge (nothing in it was the person's to decide)",
+            "shepherdr": "Shepherdr"}
+
+
 def text(rec):
     lines = ["## Landing", "", f"- Review: {REVIEW_WORDS.get(rec['review'], rec['review'])}"]
     if rec.get("deferred"):
         lines.append("- Deferred: " + "; ".join(deferred_words(d) for d in rec["deferred"]))
     else:
         lines.append("- Deferred: nothing")
-    lines.append("- Merged by: " + ("the person" if rec.get("by") == "person" else "Shepherdr"))
+    lines.append("- Merged by: " + BY_WORDS.get(rec.get("by"), "Shepherdr"))
     return "\n".join([REC_START, *lines, REC_END])
 
 
+def merged_by(t, accept=False):
+    """Who merges: "person" (their own Accept or Merge, as commands.cmd_accept/cmd_merge told the caller apart:
+    merge_by), "agent" (an agent's Merge or Accept where nothing was the person's), else "shepherdr" (on its own)."""
+    who = t.get("merge_by")
+    if who in ("person", "agent"):
+        return who
+    return "person" if accept else "shepherdr"
+
+
 def record(s, t, head, accept=False):
-    """The landing record for a merge of head (who merged: the person's Accept, else Shepherdr), kept on the task
-    (`landings`, one per commit: a retry rewrites it) and returned."""
+    """The landing record for a merge of head (merged_by), kept on the task (`landings`, one per commit: a retry
+    rewrites it) and returned."""
     if not new(t):
         return None
-    rec = {"head": head, "base": base_of(t), "review": review_kind(s, t, head, accept), "deferred": deferred(t),
-           "by": "person" if accept or t.get("merge_asked") else "shepherdr", "at": now()}
+    by = merged_by(t, accept)
+    rec = {"head": head, "base": base_of(t), "review": review_kind(s, t, head, by == "person"), "deferred": deferred(t),
+           "by": by, "at": now()}
     t["landings"] = [r for r in t.get("landings") or [] if isinstance(r, dict) and r.get("head") != head] + [rec]
     s.dirty = True
     return rec
@@ -622,24 +713,32 @@ def write(s, t, head, accept=False, run=None):
     pr = t.get("pr") or {}
     if not rec or not pr.get("number"):
         return None
+    why, changed = _put(rec, pr, run)
+    if changed:
+        from .merge_guard import edited
+        edited(t)
+    return why
+
+
+def _put(rec, pr, run=None):
+    """The record into pull request pr's description, its marked part only. -> (None, or the wait's words; whether
+    the description changed)."""
     from . import github
     from .github import appended, body_now
     run = run or github.gh
     n, repo = str(pr["number"]), pr["repo"]
     ok, body, err = body_now(n, repo, run)
     if not ok:
-        return f"{RECORD_WAITS} to pull request #{n} ({' '.join(str(err or 'gh failed').split())}); tried again."
+        return f"{RECORD_WAITS} to pull request #{n} ({' '.join(str(err or 'gh failed').split())}); tried again.", False
     want = text(rec)
     a, b = body.find(REC_START), body.find(REC_END)
     new_body = body[:a] + want + body[b + len(REC_END):] if a >= 0 and b > a else appended(body, [want])
     if new_body == body:
-        return None
+        return None, False
     ok, _, err = run("pr", "edit", n, "--repo", repo, "--body", new_body)
     if not ok:
-        return f"{RECORD_WAITS} to pull request #{n} ({' '.join(str(err or 'gh failed').split())}); tried again."
-    from .merge_guard import edited
-    edited(t)
-    return None
+        return f"{RECORD_WAITS} to pull request #{n} ({' '.join(str(err or 'gh failed').split())}); tried again.", False
+    return None, True
 
 
 def local_record(s, t, accept=False):
@@ -648,6 +747,21 @@ def local_record(s, t, accept=False):
     if new(t):
         record(s, t, t.get("head"), accept=accept)
         s.dirty = True
+        why = saved_first(s, t)
+        if why:
+            raise Fail(f"{s.name(t)} isn't merged. {why}")
+
+
+def saved_first(s, t):
+    """The task list, with its landing record, saved and confirmed on disk before the merge itself. -> None, or the
+    wait's words (nothing merged; tried again)."""
+    if not new(t) or not callable(getattr(s, "save", None)):
+        return None
+    try:
+        s.save()
+    except Exception as e:  # noqa: BLE001: durable.NotSaved/NotConfirmed, an OSError: the merge waits
+        return f"{RECORD_WAITS} to the task list ({' '.join(str(e).split())[:200]}); tried again."
+    return None
 
 
 # ---- follow-ups: intent, filed, started --------------------------------------------------------------------------
@@ -658,19 +772,23 @@ def follow_ups_pass(s, t, report=None):
     GitHub) -> started (once a task for that issue exists). A step that fails stays where it was, said "filing
     pending", and is tried again on the next tick."""
     ups = [f for f in t.get("follow_ups") or [] if isinstance(f, dict) and f.get("state") in ("intent", "found", "filed")]
-    if not ups:
+    if not ups and not t.get("landing_stale"):
         return
-    changed = False
+    moved = False
     for f in ups:
         try:
-            changed |= _advance(s, t, f)
+            moved |= _advance(s, t, f)
         except Exception as e:  # noqa: BLE001: kept as it was, tried again; said, never lost
             f["err"] = " ".join(str(e).split())[:200]
-            changed = True
+            s.dirty = True
             if report is not None:
                 report.setdefault("follow_up_pending", []).append(s.ref(t))
-    if changed:
+    if moved or t.get("landing_stale"):   # its record (and description) only once a follow-up moved on
         s.dirty = True
+        try:
+            refresh(s, t)
+        except Exception:  # noqa: BLE001: landing_stale kept, tried again on the next tick
+            t["landing_stale"] = True
 
 
 def _advance(s, t, f):
@@ -695,13 +813,45 @@ def _advance(s, t, f):
         n = str(url or "").rstrip("/").rsplit("/", 1)[-1]
         if not n.isdigit():
             return False
-        f.update(state="filed", issue=int(n), url=url)
+        f.update(state="filed", issue=int(n), url=url, repo=repo_of_url(url))
         return True
     if f["state"] == "filed":
         from .triage_fix import linked
         for other in s.data.get("tasks") or []:
-            x = linked(other)
-            if x and other is not t and x["issue"] == f.get("issue"):
+            # started: Triage's task for that very issue (its repo too) is launched, not only queued or waiting
+            x = linked(other, f.get("repo") or None)
+            if (x and other is not t and x["issue"] == f.get("issue") and other.get("state") in LAUNCHED
+                    and other.get("started")):
                 f.update(state="started", task=s.ref(other))
                 return True
     return False
+
+
+LAUNCHED = ("running", "ready", "done")
+
+
+def repo_of_url(url):
+    """owner/name from an issue's GitHub link, or ""."""
+    parts = str(url or "").split("://", 1)[-1].split("/")
+    return f"{parts[1]}/{parts[2]}" if len(parts) >= 5 and parts[3] == "issues" else ""
+
+
+def refresh(s, t):
+    """A follow-up moved on: the task's last landing record says so, and so does its pull request's description (the
+    marked part only), tried again on the next tick while GitHub doesn't take it."""
+    recs = [r for r in t.get("landings") or [] if isinstance(r, dict)]
+    if not recs:
+        t.pop("landing_stale", None)
+        return
+    recs[-1]["deferred"] = deferred(t)
+    s.dirty = True
+    pr = t.get("pr") or {}
+    if not pr.get("number"):
+        t.pop("landing_stale", None)
+        return
+    t["landing_stale"] = True
+    from . import ghbudget
+    if ghbudget.held(["pr", "edit"]):
+        return
+    if _put(recs[-1], pr)[0] is None:
+        t.pop("landing_stale", None)

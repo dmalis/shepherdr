@@ -119,10 +119,10 @@ test('what history doesn’t say stays not recorded: Who decides, checkout, a ba
 
 test('Merge: its choice kept from ready beside what holds it; the chosen value beside proof; a cause not recorded', () => {
   const project = repoApplies(layers({ tasks: { merge: 'auto' } }))
-  expect(byId(taskApplies(project, { repo: '/r', mode: 'worktree', holds: { proof: true } }, t0)).merge).toMatchObject({ value: 'Right away', from: 'project', hold: 'Waiting for proof' })
+  expect(byId(taskApplies(project, { repo: '/r', mode: 'worktree', holds: { proof: true } }, t0)).merge).toMatchObject({ value: 'On its own', from: 'project', hold: 'Waiting for proof' })
   const ready = byId(taskApplies(project, { repo: '/r', mode: 'worktree', autoMerge: 'checks', mergeWait: 'In GitHub’s merge queue' }, t0))
   // its saved source isn't recorded, so today's is named (dmalis/shepherdr#640)
-  expect(ready.merge).toMatchObject({ value: 'When all checks pass', from: 'unknown', kept: true, usual: 'Right away, from This project', hold: 'In GitHub’s merge queue' })
+  expect(ready.merge).toMatchObject({ value: 'When all checks pass', from: 'unknown', kept: true, usual: 'On its own, from This project', hold: 'In GitHub’s merge queue' })
   expect(mergeHold({ repo: '/r', holds: { risk: true } }, t0)).toContain('risky')
   expect(mergeHold({ repo: '/r' }, { ...t0, checksWait: { line: 'Waiting for GitHub’s checks' } as any })).toBe('Waiting for GitHub’s checks')
   // merging by itself with nothing recorded about why it still waits (an issue line GitHub doesn't show yet, say)
@@ -167,7 +167,7 @@ test('review round 2: what shepherdr-task resolves, where the sheet once guessed
   // ready and the person's: its saved line, not today's setting
   const now = repoApplies(layers({ tasks: { merge: 'auto' } }))
   const ask = byId(taskApplies(now, { repo: '/r', mode: 'worktree', handedIn: true }, { status: 'ready', waitsWhy: 'Waits for you to merge it: in this repo, tasks merge only when you say so.' })).merge
-  expect(ask).toMatchObject({ value: 'When I mark it as done', from: 'project', kept: true, usual: 'Right away' })
+  expect(ask).toMatchObject({ value: 'When I mark it as done', from: 'project', kept: true, usual: 'On its own' })
   const proof = byId(taskApplies(now, { repo: '/r', mode: 'worktree', handedIn: true, holds: { proof: true } }, { status: 'ready', waitsWhy: 'x' })).merge
   expect(proof).toMatchObject({ value: 'On its own', from: 'unknown', hold: 'Waiting for proof' })
   const local = byId(taskApplies(now, { repo: '/r', mode: 'worktree', handedIn: true }, { status: 'ready', waitsWhy: 'Waits for you to close it.' })).merge
@@ -187,7 +187,7 @@ test('final check: the source a saved line names, its own speed, and timings the
   const ready = { status: 'ready' as const }
   const said = (line: string, project = repoApplies(layers({ tasks: { merge: 'auto' } }))) =>
     byId(taskApplies(project, { repo: '/r', mode: 'worktree', handedIn: true }, { ...ready, waitsWhy: line })).merge
-  expect(said('Waits for you to merge it: in every space, tasks merge only when you say so.')).toMatchObject({ value: 'When I mark it as done', from: 'everywhere', usual: 'Right away, from This project' })
+  expect(said('Waits for you to merge it: in every space, tasks merge only when you say so.')).toMatchObject({ value: 'When I mark it as done', from: 'everywhere', usual: 'On its own, from This project' })
   expect(said('Waits for you to merge it: on this machine, tasks merge only when you say so.').from).toBe('legacy')
   expect(said('Waits for you to merge it: this task was set to merge only when you say so.').from).toBe('task')
   expect(said('Waits for you to close it: it has nothing to merge, and by default tasks finish only when you say so.').from).toBe('default')

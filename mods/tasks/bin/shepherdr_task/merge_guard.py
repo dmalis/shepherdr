@@ -186,6 +186,9 @@ def pr_merge(t, head, method="--squash", v=None, s=None, call=None, accept=False
         why = landing.write(s, t, head, accept, call or github.gh)
         if why:
             return False, why, True
+        why = landing.saved_first(s, t)   # on disk before GitHub merges: a failed save after it can't lose the record
+        if why:
+            return False, why, True
     pr = t["pr"]
     ok, _, err = (call or github.gh)("pr", "merge", str(pr["number"]), "--repo", pr["repo"], method, "--match-head-commit", head or "")
     return ok, err, False

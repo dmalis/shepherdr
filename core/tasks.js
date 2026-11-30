@@ -119,6 +119,9 @@ export function retryLine(r, now = Date.now()) {
 
 // dmalis/shepherdr#730: "On hold: <why>" while a handed-in task is On hold at its commit (its Assistant held its
 // landing), as shepherdr-task's landing.on_hold_line(); null otherwise. The person still merges it or closes it.
+// Its next step, as the card says it (landing.ON_HOLD_NEXT in the agents' words)
+export const ON_HOLD_NEXT = "Next: read why, then Accept merges it as it is, or close it.";
+
 export function onHoldLine(task) {
   const h = task.on_hold;
   if (!h || typeof h !== "object" || (h.head && task.head && h.head !== task.head)) return null;

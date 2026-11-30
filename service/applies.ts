@@ -3,7 +3,7 @@
 // the rows out). Read only: no probe, nothing kept, never a launch command or a value the view doesn't show.
 import type { TaskSettingFacts } from "../web/shared/types.ts";
 import { argvPick, repoApplies, type Layers } from "../web/shared/applies.ts";
-import { onHoldLine, readyWait } from "../core/tasks.js";
+import { ON_HOLD_NEXT, onHoldLine, readyWait } from "../core/tasks.js";
 import { overrideFacts } from "../web/shared/overrides.ts";
 import { itemsOf, notGreenOf } from "../web/shared/landing.ts";
 import { VISION_HOLD_WORDS } from "../web/shared/vision-changes.ts";
@@ -165,6 +165,6 @@ export function taskFacts(task: any): Omit<TaskSettingFacts, "repo"> {
   if (wait) out.mergeWait = wait;
   // dmalis/shepherdr#730: On hold, out of Ready: its card stays, for the person's Accept or close
   const held = t.state === "ready" && !t.merged ? word(onHoldLine(t), 200) : undefined;
-  if (held) out.onHold = held;
+  if (held) { out.onHold = held; out.onHoldNext = ON_HOLD_NEXT; }
   return out;
 }

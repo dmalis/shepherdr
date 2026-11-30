@@ -23,12 +23,12 @@ from .base import Fail, now
 KEY = "assistant_rounds"
 MAX = 3   # the row's choices, None to 3 (web/shared/overrides.ts)
 LABEL = "Rounds the Assistant may add"
-GUARDED = ("review", "review_rounds", "final_check", "merge", "decides")
+GUARDED = ("review", "review_rounds", "final_check", "merge", "decides", "review_not_green")   # #730: the last one too
 # the Settings block's label of each (settings.task_settings)
 FIELD_OF = {"Review": "review", "Review rounds": "review_rounds", "Final check": "final_check", "Merge": "merge",
-            "Who decides": "decides"}
+            "Who decides": "decides", "When review isn't fully green": "review_not_green"}
 NAMES = {"review": "Review", "review_rounds": "Review rounds", "final_check": "Final check", "merge": "Merge",
-         "decides": "Who decides"}
+         "decides": "Who decides", "review_not_green": "When review isn't fully green"}
 WORDS_MAX = 300
 ACTS = {"Add a review round": "review_more", "Turn Final check off for it": "final_check_off",
         "Merge anyway": "land_merge"}   # dmalis/shepherdr#730: the `ask` card's (answer --land merge)
@@ -119,7 +119,8 @@ def refusal(argv):
             other = True
     guarded = any(SET_KEYS.get(p.split("=", 1)[0].strip().lower()) in GUARDED for p in sets)
     if guarded or other or rest[:1] in (["review-more"], ["override"]):
-        return ("A task's Review, Review rounds, Final check, Merge or Who decides, and its extra rounds, are changed on "
+        return ("A task's Review, Review rounds, Final check, Merge, Who decides or When review isn't fully green, and its "
+                "extra rounds, are changed on "
                 "the machine that has the task, from your own terminal there (another machine can't tell who asked). "
                 "Nothing was sent.")
     return None
@@ -233,6 +234,8 @@ def value_words(field, v):
         return "its setting's again"
     if field == "merge":
         return {"ask": "Ask me first", "checks": "After checks", "auto": "On its own"}.get(v, str(v))
+    if field == "review_not_green":
+        return {"decides": "Shepherdr decides", "ask": "Ask me", "merge": "Merge anyway"}.get(v, str(v))
     if field == "decides":
         return {"person": "you", "assistant": "Shepherdr"}.get(v, str(v))
     if field == "review_rounds":

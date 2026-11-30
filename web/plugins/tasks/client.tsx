@@ -414,6 +414,8 @@ export function ReviewCard({ t, ctx }: { t: Task; ctx: 'chat' | 'thread' }) {
       {/* the decision first, then why it waits for you (dmalis/shepherdr#29); what its agent said follows as evidence */}
       <span className={ctx === 'chat' ? undefined : 't'}>{rw.ask}</span>
       {t.waitsWhy && <span className="s">{t.waitsWhy}</span>}
+      {/* fork #730: On hold is Working, so no waitsWhy: its why and next step from its facts */}
+      {!t.waitsWhy && t.settings?.onHold && <span className="s">{t.settings.onHold.replace(/[.\s]+$/, '')}. {t.settings.onHoldNext}</span>}
       {/* dmalis/shepherdr#616: the exact pair a vision hold is for; its Accept below sends it */}
       {t.visionHeld && <span className="s">{visionPairWords(t.visionHeld)}</span>}
       <span className="s">{ctx === 'chat' && t.work && <><WorkTag snap={snap} t={t} /> · </>}{where}</span>

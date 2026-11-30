@@ -18,9 +18,6 @@ import { ASK_AFTER_DEFAULT, askAfterOf, isAskAfter } from "../web/shared/ask-aft
 import { DECIDES, DECIDES_DEFAULT, decidesOf } from "../web/shared/decides.ts";
 import { VISION_DEFAULT, visionPathProblem } from "../web/shared/vision.ts";
 import { ASK_FIRST_KEY, ITEMS_MAX, itemsOf, NOT_GREEN_DEFAULT, NOT_GREEN_KEY, notGreenOf } from "../web/shared/landing.ts";  // fork #730
-/** fork #730: the switches the landing policy replaced (Final check, fork #5; Shepherdr may add, fork #617): tasks
- *  started before kept their values in their brief, so a write here drops them from the layer it changes */
-const RETIRED = ["final_check", "assistant_rounds"];
 import { VISION_CHANGES, VISION_CHANGES_DEFAULT, visionChangesOf, visionPairOf } from "../web/shared/vision-changes.ts";
 import { waitOf } from "./wait-record.ts";
 import { typedAskOf } from "./typed-ask.ts";
@@ -335,7 +332,6 @@ export function setConfig(place: string, key: string, value: unknown, scope?: { 
   const task = (field: string, v: unknown) => {
     const t = { ...(layer.tasks ?? {}) };
     if (v === null) delete t[field]; else t[field] = v;
-    for (const k of RETIRED) delete t[k];
     if (Object.keys(t).length) layer.tasks = t; else delete layer.tasks;
   };
   const m = /^agents\.(Chats|Tasks|Reviews)$/.exec(key);

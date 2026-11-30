@@ -123,7 +123,7 @@ test("#602: a task's own seven rounds, its brief's kept rounds and Merge right a
       brief_review: { on: true, by: "all", rounds: 3, rounds_by: "all", final_check: true, final_check_by: "task" },
       // dmalis/shepherdr#643: the vision it started with (vision.take), its path set by the repo then
       vision: { state: "used", path: "docs/v.md", at: 5, by: "repo", copy: "/store/.vision/x.md", sha: "abc" } },
-    // said ready under "checks", the project's Right away since; waits for GitHub's approval
+    // said ready under "checks", the project's On its own since; waits for GitHub's approval
     { id: 3, title: "Approval", state: "ready", mode: "worktree", worktree: "/wt3", base: "main", auto_merge: "checks",
       pr: { number: 5, url: "u", needs_approval: true }, review_records: false, set: { final_check: "on" },
       brief_review: { on: true, by: "repo", rounds: 2, rounds_by: "repo" },
@@ -153,13 +153,13 @@ test("#602: a task's own seven rounds, its brief's kept rounds and Merge right a
   expect(a.rounds).toMatchObject({ value: "7 rounds", from: "task", when: "round", usual: "2 rounds" });
   // Proof held it at ready: it was set to merge on its own (proof_hold.policy), which way isn't kept
   // its source isn't kept either, so today's is named (dmalis/shepherdr#640)
-  expect(a.merge).toMatchObject({ value: "On its own", from: "unknown", kept: true, usual: "Right away, from This project", hold: "Waiting for proof" });
+  expect(a.merge).toMatchObject({ value: "On its own", from: "unknown", kept: true, usual: "On its own, from This project", hold: "Waiting for proof" });
   // a restart starts its last command again: no next start promised
   expect(a.agent).toMatchObject({ value: "Codex · gpt-5 · high", from: "unknown", note: "A restart starts it the same way" });
   expect(a.agent.pending).toBeUndefined();
   expect(a.reviewer).toMatchObject({ value: "Claude Code", kept: true });
   // its merge as set when it said ready, beside what it waits on now; Final check off without reviewer records
-  expect(c3.merge).toMatchObject({ value: "When all checks pass", from: "unknown", kept: true, usual: "Right away, from This project", hold: "Merges once it's approved" });
+  expect(c3.merge).toMatchObject({ value: "When all checks pass", from: "unknown", kept: true, usual: "On its own, from This project", hold: "Merges once it's approved" });
   expect(c3.final_check).toMatchObject({ value: "Off", from: "task", note: "Set to On. It needs reviewer records, which are off for it" });
   expect(c3.agent).toMatchObject({ value: "Claude Code · opus", pending: "Next start: Claude Code · low" });
   expect(d.agent).toMatchObject({ value: "Codex · gpt-5", from: "unknown", kept: true, when: "queued" });

@@ -1799,7 +1799,8 @@ def finalize(s, t):
         t.pop("proof_held", None)  # the person's own Accept put it there: theirs to merge, proof or not
         return msg + (" It was in GitHub's merge queue: Herdr took it out to push, and it goes back in once its "
                       "checks pass.")
-    if policy not in ("auto", "checks") and t.get("merge_asked") and t.get("pr") and not person_held:
+    if policy not in ("auto", "checks") and t.get("merge_asked") and t.get("pr") and not person_held \
+            and not (landing.new(t) and t.get("merge_by") == "agent"):   # #730: an agent's ask is no Accept of theirs
         # SHEP-320: the person already asked to merge it (Mark as done, merge) and the try failed (a conflict, a
         # check): its agent's fix merges once its checks pass, never asked for again.
         t["auto_merge"] = "checks"
@@ -1905,7 +1906,7 @@ def cmd_state(args, state):
             if t["state"] == "done" and t.get("merged"):
                 t["kept_open"] = True
                 t["was_merged"] = True  # SHEP-423: its merge stays a fact (done again: merged, not "not merged")
-            for k in ("reviews", "review", "auto_merge", "merged", "nothing_to_merge", "accepted_at", "merge_asked", "merge_queued", "closed_unmerged", "kept_why",
+            for k in ("reviews", "review", "auto_merge", "merged", "nothing_to_merge", "accepted_at", "merge_asked", "merge_by", "landing_accepted", "merge_queued", "closed_unmerged", "kept_why",
                       "quiet", "told", "told_sent", "waits_why", "closed_alone", "left_files"):
                 t.pop(k, None)
         if state == "done" and (t.get("was_merged") or (t.get("worktree") and (merged_here(s, t) or landed(s, t)))):
@@ -2464,7 +2465,7 @@ def cmd_reply(args):
             s.dirty = True
         elif was == "done":
             # as reopen: Working again (not merged: closed without it, or nothing to merge)
-            for k in ("reviews", "review", "auto_merge", "merged", "nothing_to_merge", "accepted_at", "merge_asked", "merge_queued", "closed_unmerged", "kept_why",
+            for k in ("reviews", "review", "auto_merge", "merged", "nothing_to_merge", "accepted_at", "merge_asked", "merge_by", "landing_accepted", "merge_queued", "closed_unmerged", "kept_why",
                       "quiet", "told", "told_sent", "waits_why", "closed_alone", "left_files", "attention"):
                 t.pop(k, None)
             t["state"], t["reopened_at"] = "running", now()
@@ -2743,6 +2744,13 @@ def cmd_merge(args):
         if t.get("mode") != "worktree" or not t.get("worktree"):
             raise Fail(f"{s.name(t)} works in the folder itself; there is nothing to merge.")
         sent, started, how = None, False, "agent"
+        from . import landing
+        from .vision_hold import by_person
+        # dmalis/shepherdr#730 (#274): an agent's Merge of a task that waits for the person is refused, as its Accept is
+        no = landing.refused(s, t, args)
+        if no:
+            raise Fail(f"{s.name(t)} isn't merged. {no}")
+        t["merge_by"] = "person" if by_person(args) else "agent"   # its landing record's Merged by
         if t.get("pr") or own_open_pr(s, t):
             # On GitHub: Shepherdr merges the pull request itself (squash), then tidies up here.
             how = "github"
@@ -2766,7 +2774,7 @@ def cmd_merge(args):
             if merge_guard.local(t):
                 raise Fail(merge_guard.local(t))  # dmalis/shepherdr#411: the one guard for a merge here (#235)
             from .landing import local_record
-            local_record(s, t, accept=True)  # dmalis/shepherdr#730: the person asked: its landing record, first
+            local_record(s, t, accept=by_person(args))  # dmalis/shepherdr#730: its landing record, first
             t["merge_requested"] = now()
             s.dirty = True
             sent, started = tell(s, t, local_merge_msg(s, t), args)
@@ -2852,6 +2860,11 @@ def cmd_accept(args):
         wt = t.get("worktree") if t.get("mode") == "worktree" else None
         t["accepted_at"] = now()
         s.dirty = True
+        # dmalis/shepherdr#730: who accepted (its landing record says), and the commit the person accepted: kept, so a
+        # merge that first waits on its checks still merges it (landing.merge_hold), never another commit
+        t["merge_by"] = "person" if vision_hold.by_person(args) else "agent"
+        if t["merge_by"] == "person" and (getattr(args, "head", None) or t.get("head")):
+            t["landing_accepted"] = getattr(args, "head", None) or t.get("head")
         if not wt:
             # Worked in the folder itself: nothing to merge.
             finish(s, t)
@@ -2892,7 +2905,7 @@ def cmd_accept(args):
             if not t["merged"]:
                 t["nothing_to_merge"] = True
             finish(s, t, even_if_busy=True)
-        elif landing.local_record(s, t, accept=True) or ff_merge(s, t):
+        elif landing.local_record(s, t, accept=t["merge_by"] == "person") or ff_merge(s, t):
             # dmalis/shepherdr#730: its landing record (None) first, kept for its agent's merge below too
             how = "merged"
             t["merged"] = True

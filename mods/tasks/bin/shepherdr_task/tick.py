@@ -587,7 +587,7 @@ def tick_turn(s, report):
                 heads_up(s, t, report)
             except Exception as e:  # never stops the tick
                 report.setdefault("github_error", []).append(f"{s.ref(t)}: {e}")
-        if t.get("follow_ups"):
+        if t.get("follow_ups") or t.get("landing_stale"):
             from .landing import follow_ups_pass
             follow_ups_pass(s, t, report)   # dmalis/shepherdr#730: each follow-up only as far as is confirmed (never raises)
         if t.get("dequeue_owed"):

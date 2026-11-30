@@ -117,7 +117,7 @@ function mixedNote(fields: Record<string, AppliesFrom>, from: AppliesFrom): stri
 }
 const pickNote = (p: ReturnType<typeof pickOf>) => (p.command ? 'From an older setting’s start command' : mixedNote(p.fields, p.from))
 
-export const MERGE_WORDS: Record<string, string> = { ask: 'When I mark it as done', checks: 'When all checks pass', auto: 'Right away' }
+export const MERGE_WORDS: Record<string, string> = { ask: 'When I mark it as done', checks: 'When all checks pass', auto: 'On its own' }
 const MUST: Record<string, string> = { blocker: 'Blockers', major: 'Major and up', minor: 'Everything' }
 const onOff = (v: boolean) => (v ? 'On' : 'Off')
 const rounds = (n: number) => `${n} ${n === 1 ? 'round' : 'rounds'}`
@@ -301,7 +301,7 @@ export function taskApplies(project: AppliesRow[], f: TaskSettingFacts, t: Pick<
     const ask = /only when you say so/.test(ww)
     const from = ask ? mergeWhere(ww) : 'unknown'
     push('merge', ask ? { value: MERGE_WORDS.ask!, from, kept: true, when: 'ready', ...today(MERGE_WORDS.ask!, from), ...(hold ? { hold } : {}) }
-      : f.holds?.proof ? { value: 'On its own', from, kept: true, when: 'ready', note: 'Right away or when all checks pass; which one isn’t recorded', ...today('', from), ...(hold ? { hold } : {}) }
+      : f.holds?.proof ? { value: 'On its own', from, kept: true, when: 'ready', note: 'On its own or when all checks pass; which one isn’t recorded', ...today('', from), ...(hold ? { hold } : {}) }
         : { value: 'Waits for you', from, kept: true, when: 'ready', note: 'What it was set to when it said ready isn’t recorded', ...today('', from), ...(hold ? { hold } : {}) })
   }
   else push('merge', { ...(set.merge ? { value: MERGE_WORDS[set.merge] ?? set.merge, from: 'task' as const } : {}), ...(hold ? { hold } : {}) })

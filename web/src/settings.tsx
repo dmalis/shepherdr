@@ -133,7 +133,7 @@ function CodexPerm({ value }: { value: string }) {
   )
 }
 
-const MERGE: [LevelConfig['merge'], string][] = [['done', 'When I mark it as done'], ['checks', 'When all checks pass'], ['now', 'Right away']]
+const MERGE: [LevelConfig['merge'], string][] = [['done', 'When I mark it as done'], ['checks', 'When all checks pass'], ['now', 'On its own']]
 /** under Merge: what happens to a task that changed nothing (dmalis/shepherdr#29, shepherdr_task/waits.py) */
 export const nothingWords = (merge: LevelConfig['merge']) =>
   merge === 'done' ? 'A task that changed nothing waits for you to close it.' : 'A task that changed nothing closes by itself: what it found stays in the chat.'

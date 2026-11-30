@@ -81,7 +81,9 @@ def wait(s, t, what, findings=None, choices=None, person=False):
          f"(answer --wait {wid} --follow-up <issue>), or {last}? One answer command each: the worker gets your words "
          "first, with the change." +
          (f" Its findings: {text}" if text else ""))
-    ask = {"id": wid, "q": q, "choices": list(choices), "at": now(), "by": "herdr", "review": key}
+    theirs = person or route(s, t) == "person"
+    ask = {"id": wid, "q": q, "choices": list(choices), "at": now(), "by": "herdr", "review": key,
+           **({"person": True} if theirs else {})}   # dmalis/shepherdr#730: only the person's own answer lands it
     had = wait_record.open_ask(t)
     if had:
         had["outcome"] = {"how": "replaced", "at": ask["at"], "by": ask["id"]}
@@ -93,7 +95,7 @@ def wait(s, t, what, findings=None, choices=None, person=False):
     wait_record.open_typed(t, ask, settings=settings)
     # who decides (#551): the person has it handed up at once, its card the findings and the three choices; the
     # Assistant has it as its typed wait (its settings note: answer it, hand up what it can't settle)
-    if person or route(s, t) == "person":
+    if theirs:
         from . import hand_up
         hand_up.mark([t], secrets.token_hex(4), f"Review is used up: {what}"[:120], why=text, choices=choices,
                      wait=ask["id"])

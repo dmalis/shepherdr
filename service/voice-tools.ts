@@ -542,7 +542,7 @@ function lookSchedules(snap: Snapshot, where: Where, id: unknown) {
   return done(rows.length ? list(rows, 12, "schedules") : `No schedules${all ? "" : ` in ${label(snap, p!.id)}`}.`);
 }
 
-const MERGE_WORDS: Record<string, string> = { done: "When I mark it as done", checks: "When all checks pass", now: "Right away" };
+const MERGE_WORDS: Record<string, string> = { done: "When I mark it as done", checks: "When all checks pass", now: "On its own" };
 const pickSaid = (p: AgentPick | undefined) => (p ? [p.agent, p.model, p.effort, p.fast === "ultrafast" ? "ultrafast" : p.fast ? "fast" : ""].filter(Boolean).join(", ") : "its own default");
 const onOff = (v: unknown) => (v ? "on" : "off");
 
@@ -974,7 +974,7 @@ async function act(snap: Snapshot, where: Where, io: VoiceIO, p: any, id: string
     const toggle = () => (YES.test(v) || v === "enable" || v === "enabled" ? true : NO.test(v) || v === "disable" || v === "disabled" ? false : null);
     const plugin = c.plugins.find((x) => norm(x.name) === k || norm(x.id) === k || k === `plugin${norm(x.id)}` || k === `${norm(x.name)}plugin`);
     if (/^merge/.test(k) || k === "whentomerge") {
-      const m = reset ? null : /check/.test(v) ? "checks" : /now|rightaway|atonce|immediately|auto/.test(v) ? "now" : /done|mark|ask|review|manual/.test(v) ? "done" : undefined;
+      const m = reset ? null : /check/.test(v) ? "checks" : /now|rightaway|atonce|immediately|auto|onitsown|itsown/.test(v) ? "now" : /done|mark|ask|review|manual/.test(v) ? "done" : undefined;
       if (m === undefined) return fail(`Merge can be: ${Object.values(MERGE_WORDS).join(", ")}.`);
       body = { type: "config", place, key: "merge", value: m }; did = `Merge is ${m ? `"${MERGE_WORDS[m]}"` : "as everywhere"} ${forTasks}.`;
     } else if (/^(review|proof)/.test(k) || /secondagent/.test(k)) {

@@ -231,8 +231,10 @@ def cmd_answer(args):
                 # dmalis/shepherdr#730: kept bound to its commit and base before the wait is answered (a refusal
                 # leaves it open and answerable)
                 from .landing import answer as land_answer
+                from .vision_hold import by_person   # the person: their card or shell, never an agent's terminal
                 text = land_answer(s, t, args.wait, land, text,
-                                   "assistant" if me.get("shepherdr.role") == "coordinator" else "person")
+                                   "assistant" if me.get("shepherdr.role") == "coordinator" else
+                                   "person" if by_person(args) else "agent")
             if on_hidden:
                 # feedback 5e26511521: its worker's typed ask, open while another wait (a conflict, failing checks)
                 # holds the task's wait record: answered by its own id, that other wait left as it is

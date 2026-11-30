@@ -226,12 +226,12 @@ def main():
         else:
             verb = a
             break
-    # dmalis/shepherdr#617: only a task card's own choice (answer --review-more or --final-check, exactly as the app sends
+    # dmalis/shepherdr#617: only a task card's own choice (answer --review-more, --final-check or #730's --land, as the app sends
     # them), from no herdr-core terminal (Shepherdr's app, the person's shell), may go there: a used-up review's
     # decision on another machine's task. Any other answer stays where it is, as before
     from .feedback_page import in_agent_terminal
     rest = argv[argv.index(verb) + 1:] if verb in argv else []
-    card = any(a in ("--review-more", "--final-check") or a.startswith("--final-check=") for a in rest)
+    card = any(a in ("--review-more", "--final-check", "--land") or a.startswith(("--final-check=", "--land=")) for a in rest)
     if verb in ("ask", "answer") and lead and (verb == "ask" or not card or in_agent_terminal()):
         print(f"shepherdr-task: {verb} runs on the machine that has the task, from its own agent's terminal: nothing sent.",
               file=sys.stderr)

@@ -9,6 +9,7 @@ import home_guard  # noqa: F401  (first: a throwaway HOME)
 
 import argparse
 import contextlib
+import io
 import json
 import os
 import re
@@ -163,10 +164,19 @@ class ShepherdrDecides(Base):
             landing.follow_ups_pass(self.store, self.task)
             self.assertEqual([f["state"], f["issue"]], ["filed", 41])
             self.assertIn("(#41)", landing.text(landing.record(self.store, self.task, a)))
-            self.store.data["tasks"].append({"id": 2, "title": "Say fixed", "state": "queued"})
-            with mock.patch("shepherdr_task.triage_fix.linked", lambda t: {"issue": 41} if t.get("id") == 2 else None):
+            self.assertEqual(f["repo"], "o/r", "the repo its issue is in, from the post's link")
+            # Triage's task for #41 in another repo, then one for this repo only queued: neither is "started"
+            other = {"id": 3, "title": "Elsewhere", "state": "running", "started": 1,
+                     "triage_fix": {"repo": "x/y", "issue": 41, "kind": "bug"}}
+            mine = {"id": 2, "title": "Say fixed", "state": "queued", "triage_fix": {"repo": "O/R", "issue": 41, "kind": "bug"}}
+            self.store.data["tasks"] += [other, mine]
+            landing.follow_ups_pass(self.store, self.task)
+            self.assertEqual(f["state"], "filed", "another repo's #41, or a queued task, isn't its start")
+            mine.update(state="running", started=1)
+            with mock.patch.object(landing, "refresh", wraps=landing.refresh) as refresh:
                 landing.follow_ups_pass(self.store, self.task)
             self.assertEqual(f["state"], "started")
+            refresh.assert_called_once()   # the move rewrites its pull request's record
             self.assertIn("(#41, started)", landing.text(landing.record(self.store, self.task, a)))
 
     def test_filing_that_fails_stays_filing_pending_and_is_tried_again(self):
@@ -389,6 +399,118 @@ class TheSwitches(unittest.TestCase):
         self.assertIn("return `On hold: ${h.why || \"" + landing.UNDECIDED + "\"}`;", js)
         self.assertIsNone(landing.on_hold_line({"on_hold": {"why": "x", "head": "a"}, "head": "b"}), "another commit")
         self.assertEqual(landing.on_hold_line({"on_hold": {}}), "On hold: " + landing.UNDECIDED)
+
+
+class ReviewRoundOne(Base):
+    """The review's round 1 findings, each kept fixed."""
+
+    def test_a_named_item_holds_for_the_run_though_a_later_round_says_none(self):
+        self.use("decides", ["billing"])
+        self.rounds = 2
+        self.round(BILLING)
+        self.round(NONE, "again")
+        self.assertEqual(landing.named_this_run(self.task), ["billing"])
+        self.assertEqual(self.policy("auto"), "ask")
+        self.assertIn("billing", self.task["landing_held"]["why"])
+
+    def test_the_persons_decision_wait_takes_only_their_answer(self):
+        self.use("ask")
+        self.round(MUST)
+        self.ready()
+        ask = self.task["ask"]
+        with self.assertRaises(Fail):
+            landing.answer(self.store, self.task, ask["id"], "merge", "", "assistant")
+        self.assertNotIn("landing_decision", self.task)
+
+    def test_the_persons_accept_holds_across_a_wait_for_checks_at_that_commit_only(self):
+        self.use("decides", ["billing"])
+        a = self.round(BILLING)
+        self.assertEqual(self.policy("auto"), "ask")
+        self.assertEqual(landing.merge_hold(self.store, self.task, a), landing.HELD, "the tick's merge: held")
+        self.task["landing_accepted"] = a   # cmd_accept by the person, then a wait on checks
+        self.assertIsNone(landing.merge_hold(self.store, self.task, a), "the tick's retry merges what they accepted")
+        self.task["landing_held"] = {"why": "x"}
+        self.assertEqual(landing.merge_hold(self.store, self.task, "e" * 40), landing.HELD, "another commit: not theirs")
+
+    def test_a_decision_that_no_longer_speaks_for_the_base_holds_the_merge(self):
+        self.use("decides")
+        a = self.round(MUST)
+        self.ready()
+        self.decide("merge")
+        self.policy("auto")
+        self.assertIsNone(landing.merge_hold(self.store, self.task, a))
+        self.task["pr"]["base"] = "release"   # its pull request moved to another base after the decision
+        self.assertEqual(landing.merge_hold(self.store, self.task, a), landing.HELD)
+        self.assertIn(landing.UNBOUND, self.task["waits_why"])
+
+    def test_merged_by_says_who(self):
+        self.assertEqual(landing.merged_by({}), "shepherdr")
+        self.assertEqual(landing.merged_by({}, accept=True), "person")
+        self.assertEqual(landing.merged_by({"merge_by": "agent"}, accept=True), "agent")
+        self.assertEqual(landing.merged_by({"merge_by": "person"}), "person")
+        rec = {"review": "passed", "deferred": [], "by": "agent"}
+        self.assertIn("- Merged by: an agent's Merge (nothing in it was the person's to decide)", landing.text(rec))
+
+    def test_an_agents_merge_is_refused_on_a_hold_that_is_the_persons(self):
+        self.use("decides", ["billing"])
+        self.round(BILLING)
+        self.policy("auto")
+        with self.assertRaises(Fail) as e:
+            commands.cmd_merge(argparse.Namespace(id=1, by_agent=True, json=False))
+        self.assertIn(landing.AGENT, str(e.exception))
+        self.assertNotIn("merge_by", self.task, "nothing changed")
+
+    def test_no_merge_without_its_record_on_disk(self):
+        from shepherdr_task import issue_link, merge_guard, queue_owed, triage_fix
+        a = self.round(NONE)
+        self.policy("auto")
+
+        def boom():
+            raise OSError("disk full")
+        self.store.save = boom
+        why = landing.saved_first(self.store, self.task)
+        self.assertTrue(why.startswith(landing.RECORD_WAITS) and "disk full" in why, why)
+        calls = []
+
+        def gh(*args):
+            calls.append(args)
+            return True, "", ""
+        quiet = [(merge_guard, "hold"), (issue_link, "merge_hold"), (queue_owed, "hold"), (triage_fix, "queue_hold"),
+                 (vision_hold, "merge_hold"), (landing, "write")]
+        with contextlib.ExitStack() as stack:
+            for obj, name in quiet:
+                stack.enter_context(mock.patch.object(obj, name, lambda *x, **k: None))
+            ok, err, held = merge_guard.pr_merge(self.task, a, v={}, s=self.store, call=gh)
+        self.assertEqual((ok, held), (False, True))
+        self.assertTrue(err.startswith(landing.RECORD_WAITS))
+        self.assertFalse([c for c in calls if c[:2] == ("pr", "merge")], "GitHub never asked to merge")
+        del self.task["landing_v"]
+        self.assertIsNone(landing.saved_first(self.store, self.task), "a task briefed before: as before")
+
+    def test_the_request_says_the_diff_and_the_checks_as_read(self):
+        a = self.round(MUST)
+        words = landing.diff_words(self.store, self.task, a, a)
+        self.assertTrue(words.startswith(f"The change: git diff main...{a[:12]}"), words)
+        self.assertNotIn("since its last review", words)
+        b = self.commit("after review")
+        self.assertIn(f"since its last review: git diff {a[:12]}..{b[:12]}", landing.diff_words(self.store, self.task, b, a))
+        self.assertIn("none read yet", landing.checks_words(self.task, b))
+        self.task["pr"]["checks"] = "passing"
+        self.task["pr"]["checks_at"] = {"head": a}
+        self.assertEqual(landing.checks_words(self.task, b), f"passing on an earlier commit ({a[:7]}); none read yet for {b[:7]}")
+        self.assertEqual(landing.checks_words(self.task, a), f"passing on {a[:7]}")
+
+    def test_from_another_machine_an_agent_neither_lands_nor_changes_the_switch(self):
+        from shepherdr_task import cli, feedback_page
+        with mock.patch.object(feedback_page, "in_agent_terminal", lambda: True):
+            for land in (["--land", "merge"], ["--land=merge"]):
+                with self.subTest(land), mock.patch.object(sys, "argv", ["shepherdr-task", "--on", "mini", "answer", "X-1",
+                                                                         "--wait", "a"] + land):
+                    with contextlib.redirect_stderr(io.StringIO()):
+                        self.assertEqual(cli.main(), 1)
+            for pair in ("review_not_green=merge", "tasks.review_not_green=ask"):
+                with self.subTest(pair):
+                    self.assertTrue(overrides.refusal(["--on", "mini", "edit", "X-1", "--set", pair]))
 
 
 if __name__ == "__main__":

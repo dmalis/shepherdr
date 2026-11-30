@@ -5,6 +5,7 @@ import type { Automation, Catalog, Chat, Config, MachineLimits, Message, Place, 
 import { demoFacts, outOfFileSlots } from './machine-facts.ts'
 import { RADAR_SHEPHERDR, radarDay, radarTriage } from './radar.ts'
 import * as CW from '../../core/checks-wait.js'
+import { ON_HOLD_NEXT } from '../../core/tasks.js'
 import { repoApplies } from '../shared/applies.ts'
 import { plainSuggests } from '../../core/plain-suggests.js'
 
@@ -548,7 +549,7 @@ const ON_HOLD: Task = task('SHOP-26', 'Partial refunds', P.shop, 'work', { start
   branch: 'task/partial-refunds', base: 'main', pr: { number: 219, url: 'https://github.com/example/shop/pull/219', checks: 'passed' },
   summary: 'Refunds can now cover part of an order: one item, or an amount you type.', agentIdle: true,
   report: { msg: HELD_WHY, progress: 100 },
-  settings: { repo: '/Users/sam/dev/shop', mode: 'worktree', base: 'main', onHold: HELD_WHY } })
+  settings: { repo: '/Users/sam/dev/shop', mode: 'worktree', base: 'main', onHold: HELD_WHY, onHoldNext: ON_HOLD_NEXT } })
 
 const HANDUP: Record<string, Partial<Task>> = {
   'EV-13': { wait: { id: 'w-ev13', gen: 1, kind: 'reply', first: NOW - 20 * min, deadline: NOW - 15 * min, up: LEVELS_UP } },

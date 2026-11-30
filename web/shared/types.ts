@@ -2164,6 +2164,8 @@ export interface TaskSettingFacts {
   mergeWait?: string
   /** fork #730: On hold (its Assistant held its landing): out of Ready, its card kept for Accept or close */
   onHold?: string
+  /** fork #730: its next step, said under onHold on its card */
+  onHoldNext?: string
   /** its project's rows where its own space's older settings differ from the folder's first (settings.py repo_own) */
   applies?: AppliesRow[]
   /** its checkout when added; its base, set for it or its project's then */
