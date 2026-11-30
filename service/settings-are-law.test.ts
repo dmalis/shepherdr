@@ -62,7 +62,10 @@ test("#617: What applies here: the project's row, who added a task's rounds and 
   expect(addedWords(3, f.roundGrants)).toBe("1 added before Shepherdr kept who added it, 1 added by Shepherdr (1 of 2), 1 added by you");
   const rows = byId(taskApplies(project, { repo: "/r/shop", ...f }, { status: "work" }));
   expect(rows.rounds.note).toContain("1 added by Shepherdr (1 of 2), 1 added by you");
-  expect(rows.merge.note).toContain("Set by you, on its card");
+  expect(rows.merge.note).toContain("Set by you, on its card, when Shepherdr asked");
+  // the person's own words in an answer --final-check are theirs to see; an agent's never are
+  const own = taskFacts({ set: { final_check: "off" }, overrides: { final_check: { by: "person", how: "direct", words: "Ship it, the parser is out of scope" } } });
+  expect(byId(taskApplies(project, { repo: "/r/shop", ...own }, { status: "work" })).final_check.note).toContain("Set by you: “Ship it, the parser is out of scope”");
   expect(askWords(f.overrideAsks![0]!)).toBe("Final check to Off");
   expect(whoSet({ repo: "", overrides: { merge: { by: "triage", rule: "an outside issue's fix asks you first" } } }, "merge")).toBe("Set by Triage: an outside issue's fix asks you first");
   expect(BUILT_IN.filter((b) => b.issue === 617).map((b) => b.label)).toEqual(["Extra review rounds", "Changes to a task", "Triage’s fixes"]);

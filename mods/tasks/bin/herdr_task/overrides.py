@@ -442,16 +442,46 @@ def review_wait(t, wid):
     return bool(a.get("review") and a.get("id") == wid and w and w.get("id") == wid)
 
 
+def head_now(t):
+    """Task t's newest commit now: its worktree's HEAD (a worker commits without running ready again), else the one
+    ready recorded."""
+    import os
+    from .base import git
+    wt = t.get("worktree")
+    if wt and os.path.isdir(wt):
+        ok, head, _ = git(wt, "rev-parse", "HEAD")
+        if ok and head:
+            return head
+    return t.get("head")
+
+
 def final_due(s, t):
     """Whether a final check is still due on task t: Final check on, one left (review_decide.final_left), and its
-    recorded head newer than its last review record (a commit after a decision's wait: ready asks for that check)."""
+    newest commit now newer than its last review record (a commit after a decision's wait: ready asks for that
+    check)."""
     from . import review_records
     from .review_decide import final_left
     if not (review_records.on(t) and review_records.final_check(s, t)[0] and final_left(t)):
         return False
     recs = review_records.records(t)
-    head, last = t.get("head"), (recs[-1].get("head") if recs else None)
+    head, last = head_now(t), (recs[-1].get("head") if recs else None)
     return bool(head and last and head != last)
+
+
+def still_blocks(s, t):
+    """Whether review still holds task t's newest commit, as ready's own check reads it now (review_records.refusal),
+    run on a copy: a wait it would open or a mark it would make is not kept. A task whose reviews Herdr doesn't record:
+    True (nothing to read it by)."""
+    import copy
+    from . import review_records
+    from . import commands as c
+    if not review_records.on(t):
+        return True
+    t2 = copy.deepcopy(t)
+    t2["head"] = head_now(t)
+    if not t2["head"]:
+        return False
+    return bool(review_records.refusal(s, t2, t.get("worktree"), c.review_refusal, c.carried_over))
 
 
 def plan(s, t, labels, wait=None, recommend=None):
@@ -466,6 +496,12 @@ def plan(s, t, labels, wait=None, recommend=None):
     if not wid:
         raise Fail(f"Nothing about {s.name(t)}'s review waits for a decision: its rounds are used and ready takes its "
                    "last commit (its details say it wasn't reviewed again). Nothing was added.")
+    from . import wait_record
+    w = wait_record.open_wait(t)
+    if w and w.get("id") == wid and wait_record.answered(w) and not still_blocks(s, t):
+        # its decision was answered and settled (a follow-up issue taken, a fix that passed): nothing to add or ask
+        raise Fail(f"{s.name(t)}'s review decision (wait {wid}) was answered, and its review no longer holds ready: "
+                   "nothing to add a round for, and nothing went to the person. Nothing was added.")
     if final_due(s, t):
         raise Fail(f"{s.name(t)}'s Final check is still due: its last commit is newer than its last review, and its "
                    "worker has it checked (reviewed) before anything is decided. Nothing was added.")

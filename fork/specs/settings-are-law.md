@@ -41,7 +41,7 @@ developer's **confirmation**: herdr-task keeps one exact request on the task and
     (review_records.refusal, e.g. a disputed must-fix with Final check off), in which case that wait is opened now. A
     normal last-fix hand-in (ready takes it) is no decision, nor is a final check still due (Final check on, a check
     left: its worker runs it first), nor a wait that isn't that review decision (a worker's ordinary question). Checked again for a wait
-    already open: a commit newer than the last review record, with Final check on and a check left, is a final
+    already open: a commit newer than the last review record (its worktree's HEAD now, not only what ready saved), with Final check on and a check left, is a final
     check due (overrides.final_due);
   - the project's allowance has room: the Assistant added fewer than N rounds to this task.
   Each is kept as a grant `{"by": "assistant", "n": k, "of": N, "for": <the wait id>}` and shown "added by the
@@ -54,7 +54,8 @@ developer's **confirmation**: herdr-task keeps one exact request on the task and
   The refusal saves only the hand-up. `answer --review-more`'s words are that recommendation. A hand-up of that wait the
   developer took back before (a choice that went to the chat) is raised again as a new question; when nothing could
   be handed up (the wait closed), the refusal says so and saves nothing. A wait answered already, whose review still
-  holds ready, can take no card answer: the decision gets a fresh review wait, and that one goes up.
+  holds ready (ready's own check, read on a copy), can take no card answer: the decision gets a fresh review wait, and
+  that one goes up. One whose review no longer holds ready (a follow-up taken) is refused: no card, no round.
 - **The card acts, bound to its wait.** The hand-up keeps which choices Herdr can do itself (`acts`: Add a review
   round → `review_more`, Turn Final check off for it → `final_check_off`). Tapping one runs, through the service as the
   developer, `herdr-task answer <task> --wait <its wait> --review-more "<the choice>"` (or `--final-check off`) for the

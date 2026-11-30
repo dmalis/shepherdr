@@ -151,8 +151,10 @@ class ExtraRounds(unittest.TestCase):
         check 2 of 2, yet both commands spent a grant on the old wait."""
         from herdr_task import review_records
         self.n = 3
-        self.edit(head="b" * 40, review_records=[{"head": "a" * 40, "launch": "l1", "final": True}])
-        with mock.patch.object(review_records, "on", lambda t: True), \
+        # the final check's final check: its saved head is the reviewed one; the worker committed since, without ready
+        self.edit(head="a" * 40, review_records=[{"head": "a" * 40, "launch": "l1", "final": True}])
+        with mock.patch.object(self.overrides, "head_now", lambda t: "b" * 40), \
+                mock.patch.object(review_records, "on", lambda t: True), \
                 mock.patch.object(review_records, "final_check", lambda s, t, space=None: (True, "repo")), \
                 mock.patch.object(review_records, "records", lambda t: t.get("review_records") or []):
             self.assertIn("Final check is still due", self.refused(self.commands.cmd_review_more))
@@ -172,6 +174,18 @@ class ExtraRounds(unittest.TestCase):
         self.assertIn(t["wait"]["id"], msg)
         self.assertIn("Add a review round", t["wait"]["up"]["acts"])
         self.assertIn("one more look", t["wait"]["up"]["why"])
+
+    def test_a_decision_settled_since_opens_no_new_card(self):
+        """The final check's finding: after an accepted follow-up (ready takes the commit), the cap opened a fresh card
+        for the answered wait."""
+        self.answer("Moved to a follow-up issue")
+        with mock.patch.object(self.overrides, "still_blocks", lambda s, t: False):
+            msg = self.refused(self.commands.cmd_review_more)
+        self.assertIn("no longer holds ready", msg)
+        t = self.stored()
+        self.assertEqual(t["wait"]["id"], WAIT, "no fresh wait")
+        self.assertTrue((t["wait"].get("up") or {}).get("settled"), "no card: its answer's settled hand-up only")
+        self.assertFalse(t.get("round_grants"))
 
     def test_the_persons_final_check_answer_keeps_their_words(self):
         """Round 2's finding: the person's own words in answer --final-check never reached its override record."""
@@ -432,6 +446,23 @@ class Overrides(unittest.TestCase):
                                          f"the parser is out of scope\", request {rid})") for x in lines), lines)
         self.assertEqual(words, " (1 added before Shepherdr kept who added it; added by the Assistant (1 of 2); added by "
                                 "the person)")
+
+
+class HeadNow(unittest.TestCase):
+    """The final check's finding: a worker's commit after ready leaves the saved head behind; a final check due is read
+    from its worktree's HEAD now. A real throwaway git repo."""
+
+    def test_its_worktrees_head_not_the_saved_one(self):
+        import subprocess
+        from herdr_task import overrides
+        wt = tempfile.mkdtemp()
+        env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com", "GIT_COMMITTER_NAME": "t",
+               "GIT_COMMITTER_EMAIL": "t@example.com"}
+        for argv in (["init", "-q"], ["commit", "-q", "--allow-empty", "-m", "one"], ["commit", "-q", "--allow-empty", "-m", "two"]):
+            subprocess.run(["git", "-C", wt, *argv], check=True, env=env)
+        head = subprocess.run(["git", "-C", wt, "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+        self.assertEqual(overrides.head_now({"worktree": wt, "head": "a" * 40}), head)
+        self.assertEqual(overrides.head_now({"worktree": os.path.join(wt, "gone"), "head": "a" * 40}), "a" * 40)
 
 
 class Allowance(unittest.TestCase):
