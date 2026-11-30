@@ -17154,7 +17154,9 @@ class SpaceResume(unittest.TestCase):
         self.assertEqual(sc.NODE_STALE_MS, 3 * 60_000)
         self.assertEqual(list(inspect.signature(co.rpc).parameters)[:3], ["session", "calls", "timeout"])
         gate = __import__("pathlib").Path(ROOT, "mods", "tasks", "bin", "herdr_task", "schedule_gate.py").read_text()
-        self.assertEqual(set(re.findall(r'a\.pop\("(\w+)"\)\["whys"\]', gate)), set(sr.HELD))
+        # the reasons the gate keeps (each a record with its "whys"): Resume drops every one
+        kept = {"".join(m) for m in re.findall(r'a(?:\.setdefault\("(\w+)", |\["(\w+)"\] = |\.get\("(\w+)"\) or )\{[^\n]*?"whys"', gate)}
+        self.assertEqual(kept, set(sr.HELD))
         serve_from = __import__("pathlib").Path(ROOT, "service", "serve-from.ts").read_text()
         self.assertIn("const next = { id: toId, at: now, by: me.id, unproven: same || ran ? before : now };", serve_from)
         self.assertIn("await setDoc(HOST_DOC, next, null);", serve_from)
@@ -21236,6 +21238,7 @@ class ScheduleCheck(unittest.TestCase):
         import herdr_task.schedule_gate as gate
         self.gate = gate
         self.addCleanup(gate._running.clear)
+        SpaceCores(self)  # dmalis/shepherdr#563: Resume checks the schedule's space (sp1, live on this machine)
 
     def add(self, title, **kw):
         return Scheduled.add(self, title, **{"here": True, **kw})
