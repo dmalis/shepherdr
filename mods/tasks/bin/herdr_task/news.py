@@ -509,11 +509,11 @@ def news_pass(report, folder=None):
     except Exception as e:  # never stops the news
         report["reactions_error"] = str(e)
     news_read(quiet)
+    # dmalis/shepherdr#653: what was sent (an Assistant restarted with its ask-closed line, TOLD) is saved before the
+    # held queue's own work, which may fail: never sent again from the outbox
+    _save_news(state)
     held_pass(report)
-    tmp = f"{NEWS}.{os.getpid()}.tmp"
-    with open(tmp, "w") as f:
-        json.dump(state, f)
-    os.replace(tmp, NEWS)
+    _save_news(state)
     # dmalis/shepherdr#488: the stalls found this pass, for the app's quiet stall view (stalls.py). Last, once the news
     # and its outbox are saved: slow or failing, it never holds up or undoes what was sent
     try:
@@ -833,6 +833,13 @@ def suggested(k):
 _held_open = []  # the HELD this process has open under its lock: a hold() from inside held_pass uses it (no deadlock)
 
 
+def _save_news(state):
+    tmp = f"{NEWS}.{os.getpid()}.tmp"
+    with open(tmp, "w") as f:
+        json.dump(state, f)
+    os.replace(tmp, NEWS)
+
+
 @contextmanager
 def held_messages():
     """HELD under its lock (the scheduler and an agent's herdr-task may both write it)."""
@@ -849,13 +856,11 @@ def held_messages():
             held = {}
         from .ask_closed import upgrade, upgraded
         # dmalis/shepherdr#639: Herdr's notices held before they were marked get their mark, once. #653: saved, and
-        # only then done, before anyone here takes from it: a failed save leaves it to do at the next open
+        # only then done, before anyone here takes from it: a save that fails raises here, so nothing is delivered
+        # from a queue whose marks aren't on disk, and it is left to do at the next open
         if upgrade(held):
-            try:
-                _save_held(held)
-                upgraded()
-            except OSError:
-                pass
+            _save_held(held)
+            upgraded()
         _held_open.append(held)
         try:
             yield held
