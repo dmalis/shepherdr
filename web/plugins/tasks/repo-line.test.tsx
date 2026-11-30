@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test'
+import { afterAll, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { ReactElement } from 'react'
@@ -13,6 +13,9 @@ import { mockModule } from '@client/mock-module.ts'
 // the formatted words need a browser (DOMPurify): here they are drawn as they are
 await mockModule(import.meta, '@plugins/chat/markdown.tsx', () => ({ Markdown: ({ text }: { text: string }) => <div className="md">{text}</div>, toHtml: (t: string) => t, linked: (t: string) => t, withLinks: (t: string) => [t] }))
 const { getState, setUI } = await import('@client/kernel.ts')
+// the task a test opens is its own: the next file gets the UI as it was
+const ui0 = { ...getState().ui }
+afterAll(() => setUI({ ...ui0 }))
 const { GitStrip, HeadPr, RepoLine, openAtStrip, prState } = await import('./client.tsx')
 const { IC } = await import('@client/icons.ts')
 

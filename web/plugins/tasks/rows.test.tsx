@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test'
+import { afterAll, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { Snapshot, Task } from '@shared/types.ts'
@@ -20,8 +20,11 @@ const { getState } = await import('@client/kernel.ts')
 
 // the demo's day with what needs the person worked out, as the service sends it (web/demo/serve.ts)
 const snap: Snapshot = withAttention(snapshot())
+// the day is this file's: the next file gets the store as it was
+const snap0 = getState().snap
+afterAll(() => void Object.assign(getState(), { snap: snap0 }))
 Object.assign(getState(), { snap })
-const task = (id: string) => snap.tasks.find((t) => t.id === id)!
+const task =(id: string) => snap.tasks.find((t) => t.id === id)!
 const text = (html: string) => html.replace(/<[^>]+>/g, '')
 const row = (t: Task, tag = true) => renderToStaticMarkup(<TaskRow snap={snap} t={t} tag={tag} />)
 // the row's button, what a screen reader reads as its name: everything inside it, with an image's label for its text

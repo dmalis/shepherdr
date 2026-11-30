@@ -1,10 +1,10 @@
-import { afterEach, expect, test } from 'bun:test'
+import { afterAll, afterEach, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { Snapshot, Task } from '@shared/types.ts'
 import { snapshot } from '../../demo/data.ts'
 import { withAttention } from '@shared/attention.ts'
-import { mockModule } from '@client/mock-module.ts'
+import { mockModule, putBack } from '@client/mock-module.ts'
 
 // fork #185 (Tasks: swipe actions on a phone, a pilot): a slide to the left on a task's row shows one or two of its
 // menu's safe actions, each tapped to act, Archive at the edge the only one a full slide does, because it has Undo.
@@ -16,6 +16,10 @@ const { getState, registry } = await import('@client/kernel.ts')
 const { toasts, dismiss, lasts, toast } = await import('@client/toasts.ts')
 const { tstate } = await import('@shared/view.ts')
 
+// the day and the Changes row below are this file's: the next file gets the store as it was
+const snap0 = getState().snap
+afterAll(() => void Object.assign(getState(), { snap: snap0 }))
+putBack(registry)
 const snap: Snapshot = withAttention(snapshot())
 Object.assign(getState(), { snap })
 // the diff plugin's row on a task with a folder (web/plugins/diff/client.tsx), as it registers it

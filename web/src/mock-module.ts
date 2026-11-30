@@ -20,7 +20,8 @@ export async function mockModule<T extends Exports = Exports>(from: ImportMeta, 
 }
 
 /** `obj`'s own fields as they are now, put back when this test file ends: a shared store a test fills, as the kernel's
- * registry when a test sets up a plugin on it (another file's list then draws that plugin's parts) */
+ * registry when a test sets up a plugin on it (another file's list then draws that plugin's parts). Only for an object
+ * kept in place: the kernel's getState() is a new object after each change, so a file puts its snap and UI back itself */
 export function putBack(obj: object): void {
   const o = obj as Exports
   const saved = Object.entries(o).map(([k, v]) => ({ k, v, copy: Array.isArray(v) ? [...v] : v && typeof v === 'object' ? { ...v } : v }))
