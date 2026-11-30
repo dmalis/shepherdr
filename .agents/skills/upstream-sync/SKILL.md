@@ -245,7 +245,11 @@ space's Assistant once when it goes red, with the failing check, to open a fix t
 `select` read main's runs once (no waiting) for the installs without a verdict: a pass moves the recovery point
 (the last install CI passed), and a red one or one that never ran is told once in that run's `--told` words
 (Shepherdr's notice may have told a red one first: nothing here can see that it did). Never roll back on red CI. Go back to the recovery point only
-when the person asks. Post the words `finish` gives as they are: never add commit hashes, waits or verdicts of
+when the person asks, with `fork/bin/sync recover --run <key> --folder <space>` from an open run's own terminal
+(after its finish too; a free lease is taken and let go): it checks first and moves nothing on a refusal (a done
+run is refused: the schedule's next run recovers), holds the sync, asks the update from the run's terminal and runs
+health on the recovery point; `rolled-back` makes it the baseline and quarantines the install it left,
+`broken` is as for rollback. Post the words `finish` gives as they are: never add commit hashes, waits or verdicts of
 your own.
 
 ## Held

@@ -491,9 +491,12 @@ def ci_glance(p, repo, now=time.time, runs_of=None):
 
 def recovery(st):
     """The newest install whose CI on main passed: a release sync's (its checks passed before it installed) or one of
-    ours that CI has since passed. The person can ask to go back to it."""
+    ours that CI has since passed, never a quarantined one (the install `recover` left). The person can ask to go
+    back to it (`fork/bin/sync recover`)."""
     ci = st.get("ci") or {}
     for i in reversed(st.get("installs") or []):
+        if state.quarantined(st, i.get("sha")):
+            continue
         if i.get("path") != PATH or (ci.get(i.get("sha")) or {}).get("verdict") == "green":
             return {k: i.get(k) for k in ("sha", "version", "tag", "at")}
     return st.get("recovery")
