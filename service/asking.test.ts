@@ -18,6 +18,8 @@ setDefaultTimeout(30_000);
 function world(card: boolean, status = "blocked", refuses = true) {
   const sent: string[] = [], calls: string[] = [];
   let asks = true, refuseNext = 0;
+  /** a send that takes this long to go in (hc typing a long message, a busy machine) */
+  let slow = 0;
   const t: any = { address: "t1", state: "live", argv: ["codex"], foreground: { name: "codex" }, status: { state: status }, labels: { ...SPACE } };
   const hub: any = {
     terminals: new Map<string, any>([["t1", t]]),
@@ -27,6 +29,7 @@ function world(card: boolean, status = "blocked", refuses = true) {
     keys: async () => { calls.push("keys"); return { code: 0, stdout: "", stderr: "" }; },
     send: async (_addr: string, text: string) => {
       if ((asks && refuses) || (refuseNext > 0 && refuseNext--)) return { code: 1, stdout: "", stderr: JSON.stringify({ error: { kind: "blocked", message: "terminal is blocked" } }) };
+      if (slow) await Bun.sleep(slow);
       sent.push(text);
       return { code: 0, stdout: "{}", stderr: "" };
     },
@@ -41,7 +44,7 @@ function world(card: boolean, status = "blocked", refuses = true) {
   compat.noteSend = (_a: string, s: { cid: string }) => noted.push(s.cid);
   /** answered: its turn goes on (working), or the answer ended it (idle) */
   const answer = (then = "working") => { asks = false; open = []; t.status = { state: then }; };
-  return { hub, compat, sent, calls, noted, answer, t, refuse: (n: number) => { refuseNext = n; } };
+  return { hub, compat, sent, calls, noted, answer, t, refuse: (n: number) => { refuseNext = n; }, slowly: (ms: number) => { slow = ms; } };
 }
 
 beforeEach(() => { forgetAll(); forgetHeld(true); });
@@ -163,6 +166,24 @@ test("asked about by its id: waiting, then went; asking never sends anything", a
   w.answer();
   await tick();
   expect(await act(w.hub, { type: "send-state", cid: "asking-s1" }, w.compat)).toMatchObject({ state: "went", at: expect.any(Number) });
+  expect(w.sent).toEqual(["x"]);
+});
+
+test("dmalis/shepherdr#671: asked about while it goes in, it says sending, never unknown, then went", async () => {
+  const w = world(true);
+  w.slowly(1500);
+  await act(w.hub, { type: "send", chat: "p:sp1", text: "x", cid: "asking-g1" }, w.compat);
+  w.answer();
+  // the page asks now and then: catch it on its way in (out of the held line, not yet noted as went)
+  let state = "waiting";
+  for (let n = 0; n < 100 && state === "waiting"; n++) {
+    await Bun.sleep(50);
+    state = ((await act(w.hub, { type: "send-state", cid: "asking-g1" }, w.compat)) as any).state;
+  }
+  expect(state).toBe("sending");
+  expect(w.sent).toEqual([]);
+  await Bun.sleep(1800);
+  expect(await act(w.hub, { type: "send-state", cid: "asking-g1" }, w.compat)).toMatchObject({ state: "went", at: expect.any(Number) });
   expect(w.sent).toEqual(["x"]);
 });
 

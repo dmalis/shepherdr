@@ -189,14 +189,17 @@ function restoreHeld(hub: Hub, compat: Compat) {
 export function forgetHeld(wipe = false) {
   held.length = 0;
   cleared.clear();
+  onItsWay.clear();
   restored = false;
   if (wipe) saveHeld();
 }
-/** a page asking about its send by its id (dmalis/shepherdr#59): waiting here, went in, failed, or unknown (a restart
- *  that lost it: the page sends it again). Never sends anything itself, so no Enter goes for a stuck one. */
+/** a page asking about its send by its id (dmalis/shepherdr#59): waiting here, on its way in now (sending), went in,
+ *  failed, or unknown (a restart that lost it). Never sends anything itself, so no Enter goes for a stuck one. */
 function sendState(cid: string) {
   const h = held.find((x) => x.cid === cid);
   if (h) return { ok: true, state: "waiting", waitsFor: h.answer ? WAITS_ANSWER : "turn" };
+  // dmalis/shepherdr#671: out of the held line, not yet noted as went in: it is going in now
+  if (onItsWay.has(cid)) return { ok: true, state: "sending" };
   const went = wentIn(cid);
   if (went !== null) return { ok: true, state: "went", at: went };
   const failed = failedFor(cid);
@@ -205,6 +208,8 @@ function sendState(cid: string) {
 }
 /** agents a held message is going to right now: a new send waits behind it (dmalis/shepherdr#59) */
 const inFlight = new Set<string>();
+/** the ids of held messages going in right now (dmalis/shepherdr#671): asked about meanwhile, they say so */
+const onItsWay = new Set<string>();
 let draining: ReturnType<typeof setInterval> | null = null, busy = false;
 function drain() {
   draining ??= setInterval(async () => {
@@ -231,10 +236,13 @@ function drain() {
         // one that can't go now is told to its page (Chat.failed: Not sent, with Retry), never dropped quietly
         if (alive) m.note?.();
         if (alive && m.answer) inFlight.add(m.addr);
+        if (m.cid) onItsWay.add(m.cid);
         const at = Date.now();
         const r: any = alive
           ? await sendFromChat({ hc: asPerson(m.hub), sleep: (ms: number) => Bun.sleep(ms), status: () => (m.hub.terminals.get(m.addr) as any)?.status?.state ?? null, card: m.card, asking: m.asks }, m.addr, m.kind, m.body).catch((e: Error) => ({ code: 1, stderr: e.message })).finally(() => { if (m.answer) inFlight.delete(m.addr); })
           : { code: 1, stderr: "That agent isn't running." };
+        // (what follows is noted before anything else runs: back in the held line, failed, or went in)
+        if (m.cid) onItsWay.delete(m.cid);
         // it asks again (a next question right after the answer): back in its place, waiting for that answer too
         if (r.code !== 0 && r.asking) { held.splice(Math.min(i, held.length), 0, { ...m, now: false }); cleared.delete(m.addr); behind.add(m.addr); continue; }
         if (r.code !== 0 && m.cid) noteFailed(m.addr, m.cid, refusal(r).message, !!r.stuck);

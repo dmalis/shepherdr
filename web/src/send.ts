@@ -354,19 +354,24 @@ if (typeof window !== 'undefined')
 
 /** dmalis/shepherdr#59: ones waiting for their agent's answer are asked about now and then, by their id: still waiting,
  *  or went in (it then shows in the chat like any sent message, timed from now). Failed, unknown to the server (a
- *  restart lost it, or it was on its way in) or the server's own no: not yet confirmed, and never sent again
- *  (dmalis/shepherdr#598). Asking never sends anything itself. A failed ask changes nothing; the next one tries again. */
+ *  restart lost it) or the server's own no: not yet confirmed, and never sent again (dmalis/shepherdr#598). Going in
+ *  right now (sending) is still waiting. One not yet confirmed only because the server didn't know it is asked about
+ *  again for an hour (what went in is kept there that long), and is sent once the server says it went in
+ *  (dmalis/shepherdr#671). Asking never sends anything itself. A failed ask changes nothing; the next one tries again. */
 export async function recheckWaiting() {
+  const now = Date.now()
   for (const o of getState().outbox) {
-    if (o.state !== 'sent' || !o.waiting || o.waitsFor !== 'answer' || gates.has(o.cid)) continue
-    const mine = (x: Outgoing) => x.cid === o.cid && x.state === 'sent' && x.waitsFor === 'answer'
+    const waits = o.state === 'sent' && o.waiting && o.waitsFor === 'answer'
+    const doubted = o.state === 'unsure' && !!o.askAgain && now - o.askAgain < ASK_AGAIN
+    if (!(waits || doubted) || gates.has(o.cid)) continue
+    const mine = (x: Outgoing) => x.cid === o.cid && (waits ? x.state === 'sent' && x.waitsFor === 'answer' : x.state === 'unsure' && !!x.askAgain)
     const set = (p: Partial<Outgoing>) => setOutbox((all) => all.map((x) => (mine(x) ? { ...x, ...p } : x)))
     const doubt = (why: string) => setOutbox((all) => all.map((x) => (mine(x) ? unsure(x, why) : x)))
     try {
       const s = await act<{ state?: string; at?: number; error?: string }>({ type: 'send-state', cid: o.cid }, AbortSignal.timeout(SEND_TIMEOUT))
-      if (s?.state === 'went') set({ waiting: undefined, waitsFor: undefined, wentAt: Date.now(), serverAt: typeof s.at === 'number' ? s.at : o.serverAt })
+      if (s?.state === 'went') set({ state: 'sent', error: undefined, askAgain: undefined, waiting: undefined, waitsFor: undefined, wentAt: Date.now(), serverAt: typeof s.at === 'number' ? s.at : o.serverAt })
       else if (s?.state === 'failed') doubt(wordsOf(s.error) || "Shepherdr said it didn't go in.")
-      else if (s?.state === 'unknown') doubt('Shepherdr lost track of it while it waited.')
+      else if (s?.state === 'unknown' && waits) setOutbox((all) => all.map((x) => (mine(x) ? { ...unsure(x, 'Shepherdr lost track of it while it waited.'), askAgain: Date.now() } : x)))
     } catch (e) {
       // the server's own no (its agent is gone): not yet confirmed; out of reach: asked again next time
       if (e instanceof HttpError && e.status >= 400 && e.status < 500) doubt(reasonOf(e))
@@ -374,4 +379,6 @@ export async function recheckWaiting() {
   }
 }
 export const RECHECK = 30_000
+/** how long one Shepherdr didn't know is asked about again: the service keeps what went in an hour */
+const ASK_AGAIN = 60 * 60_000
 if (typeof window !== 'undefined') setInterval(() => void recheckWaiting(), RECHECK)
