@@ -21,6 +21,7 @@
     "service/task-answer.test.ts",
     "service/wait-record.test.ts",
     "service/fresh-assistant.test.ts",
-    "service/asking.test.ts"
+    "service/asking.test.ts",
+    "core/send.test.js"
   ]
 }

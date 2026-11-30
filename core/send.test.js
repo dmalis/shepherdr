@@ -235,6 +235,21 @@ test("a stuck one taken in late is not typed again by its Retry", async () => {
   expect(calls).not.toContain("send");
 });
 
+// dmalis/shepherdr#657: a paste marker hides whose paste it is: Retry never presses Enter on it, nor types it again
+test("Retry never presses Enter on a box that holds only a paste marker, nor types the message a second time", async () => {
+  const { holds, sendTyped, STUCK_UNCLEAR } = await import("./send.js");
+  const LONG = "Ship it now\nline two\nline three\nline four";
+  expect(holds("❯ [Pasted text #1 +3 lines]", LONG, true)).toBe(false);
+  expect(holds("❯ [Image #1]", "/var/files/t1/a.png", true)).toBe(false);
+  for (const screen of ["────\n❯ [Pasted text #1 +3 lines]\n────", "────\n❯ Ship it now, and other words of the person's\n────"]) {
+    const calls = [];
+    const io = { sleep: async () => {}, hc: async (args) => { calls.push(args[0]); return args[0] === "read" ? { code: 0, stdout: screen } : { code: 0, stdout: "" }; } };
+    const r = await sendTyped(io, "t1", "claude", LONG, QUICK, true);
+    expect(r).toMatchObject({ code: 1, stuck: true, stderr: STUCK_UNCLEAR });
+    expect(calls.filter((c) => c !== "read")).toEqual([]);
+  }
+});
+
 test("a file alone (no words, not a picture) still in the box is not taken as sent", async () => {
   const { holds } = await import("./send.js");
   expect(holds("❯ /var/files/t1/report.txt", "/var/files/t1/report.txt")).toBe(true);

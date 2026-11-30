@@ -8,7 +8,7 @@
 // The review's: a replay while an answer kept across a restart goes in; a start kept for an offline machine; a first
 // message left in Claude Code's box; a failure that keeps which answer it was.
 // Fake hub and a stand-in hc, no real agent.
-import { afterAll, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
+import { afterAll, beforeEach, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import { mkdtempSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -29,8 +29,8 @@ const Q = "“Ship it now or wait for the release?”";
 const YES = `${Q}: Ship it now`, NO = `${Q}: Wait for the release`;
 
 // hc for a fresh start: records each run, answers as herdr-core does; `first` says whether it handed over the message
-const dir = mkdtempSync(join(tmpdir(), "shep-answer-once-")), ran = join(dir, "ran.txt"), first = join(dir, "first"), hcFile = join(dir, "hc"), machines = join(dir, "machines"), screen = join(dir, "screen"), slowRun = join(dir, "slow-run");
-writeFileSync(hcFile, `#!/bin/sh\nprintf '%s\\n' "$*" >> "${ran}"\n[ "$1" = machine ] && cat "${machines}"\n[ "$1" = read ] && cat "${screen}"\n[ "$1" = run ] && [ -f "${slowRun}" ] && sleep 1\n[ "$1" = run ] && echo "{\\"address\\":\\"t7\\",\\"first_message\\":{\\"sent\\":$(cat "${first}")}}"\nexit 0\n`, { mode: 0o755 });
+const dir = mkdtempSync(join(tmpdir(), "shep-answer-once-")), ran = join(dir, "ran.txt"), first = join(dir, "first"), hcFile = join(dir, "hc"), machines = join(dir, "machines"), screen = join(dir, "screen"), slowRun = join(dir, "slow-run"), hangRun = join(dir, "hang-run");
+writeFileSync(hcFile, `#!/bin/sh\nprintf '%s\\n' "$*" >> "${ran}"\n[ "$1" = machine ] && cat "${machines}"\n[ "$1" = read ] && cat "${screen}"\n[ "$1" = run ] && [ -f "${slowRun}" ] && sleep 1\n[ "$1" = run ] && while [ -f "${hangRun}" ]; do sleep 0.05; done\n[ "$1" = run ] && echo "{\\"address\\":\\"t7\\",\\"first_message\\":{\\"sent\\":$(cat "${first}")}}"\nexit 0\n`, { mode: 0o755 });
 const hcWas = process.env.SHEPHERDR_HC;
 process.env.SHEPHERDR_HC = hcFile;
 afterAll(() => { if (hcWas === undefined) delete process.env.SHEPHERDR_HC; else process.env.SHEPHERDR_HC = hcWas; });
@@ -39,7 +39,7 @@ const runs = () => readFileSync(ran, "utf8").split("\n").filter((l) => l.startsW
 /** a space whose Assistant t1 runs (idle), or none yet (`fresh`); what reached each agent is kept */
 function world(fresh = false) {
   const sent: { addr: string; text: string }[] = [];
-  let slow = 0;
+  let slow = 0, gate: Promise<void> | null = null, open = () => {};
   const hub: any = {
     terminals: new Map<string, any>(fresh ? [] : [["t1", { address: "t1", state: "live", argv: ["codex"], foreground: { name: "codex" }, status: { state: "idle" }, labels: { ...SPACE } }]]),
     on: () => () => {},
@@ -50,6 +50,9 @@ function world(fresh = false) {
       if (hub.terminals.get(addr)?.state !== "live") return { code: 1, stdout: "", stderr: "That agent isn't running." };
       if (slow) await Bun.sleep(slow);
       sent.push({ addr, text });
+      // (in the agent, and hc's word held here until the test lets it go: a service that stopped meanwhile never noted
+      // how it ended)
+      if (gate) await gate;
       return { code: 0, stdout: "{}", stderr: "" };
     },
   };
@@ -63,12 +66,12 @@ function world(fresh = false) {
   compat.noteSend = () => {};
   // its chat log, as the agent got it: what reached each agent
   compat.reader = (a: string) => ({ conv: { items: sent.filter((s) => s.addr === a).map((s) => ({ kind: "user", text: s.text, at: Date.now() })) } });
-  return { hub, compat, sent, slowly: (ms: number) => { slow = ms; }, shows: (a: string) => { addr = a; } };
+  return { hub, compat, sent, slowly: (ms: number) => { slow = ms; }, hold: () => { gate = new Promise<void>((r) => (open = r)); }, letGo: () => { gate = null; open(); }, shows: (a: string) => { addr = a; } };
 }
 const answer = (w: { hub: any; compat: any }, key: string, text: string) => act(w.hub, { type: "send", chat: "p:sp1", text, human: true, cid: key }, w.compat) as Promise<any>;
 const state = (w: { hub: any; compat: any }, key: string) => act(w.hub, { type: "send-state", cid: key }, w.compat) as Promise<any>;
 
-beforeEach(() => { forgetAll(); forgetHeld(true); writeFileSync(ran, ""); writeFileSync(first, "true"); writeFileSync(machines, JSON.stringify({ machines: [] })); writeFileSync(screen, ""); try { unlinkSync(slowRun); } catch {} });
+beforeEach(() => { forgetAll(); forgetHeld(true); writeFileSync(ran, ""); writeFileSync(first, "true"); writeFileSync(machines, JSON.stringify({ machines: [] })); writeFileSync(screen, ""); try { unlinkSync(slowRun); } catch {} try { unlinkSync(hangRun); } catch {} });
 
 test("two tabs: a second answer to the same question is refused and told which went; only the first reaches Shepherdr", async () => {
   const w = world();
@@ -227,35 +230,173 @@ test("a restart while kept answers go in: one already in, or one on its way, is 
   expect(await state(w, "hu-q11-1")).toMatchObject({ state: "went" });
 });
 
-test("the service stops after an answer reached the agent, before it noted so: unsure, and Retry finds it in, never sends again", async () => {
-  const w = world();
+/** an answer that is being typed into its agent when the service stops (the send still lands there) */
+async function stopsWhileTyping(w: ReturnType<typeof world>, key: string) {
   w.slowly(400);
-  const going = answer(w, "hu-q13-1", YES);
-  await until(async () => (await state(w, "hu-q13-1")).state === "sending");
-  // it stops here: what is on disk is all a new one knows (the send still lands in the agent)
+  const going = answer(w, key, YES);
+  await until(async () => (await state(w, key)).state === "sending");
+  // it stops here: what is on disk is all a new one knows
   forgetHeld();
   forgetAll();
   await going.catch(() => null);
+  w.slowly(0);
+}
+
+test("the service stops while an answer is typed: unsure, and Retry sends nothing and never confirms it by its words", async () => {
+  const w = world();
+  // the chat log has the same words already (an earlier message with them, or this one): no proof of this send
+  await stopsWhileTyping(w, "hu-q13-1");
   expect(w.sent.map((s) => s.text)).toEqual([YES]);
-  // (main's restart knew nothing of it: unknown, and Retry by the same id typed it a second time)
   expect(await state(w, "hu-q13-1")).toMatchObject({ state: "unsure", said: saidKey(YES) });
   expect(await answer(w, "hu-q13-1", NO)).toMatchObject({ ok: false, answered: true, said: saidKey(YES) });
-  expect(await answer(w, "hu-q13-1", YES)).toMatchObject({ ok: true, already: true });
+  // (round 2's Retry took the same words in the log as this send's proof: "in")
+  expect(await answer(w, "hu-q13-1", YES)).toMatchObject({ ok: false, unsure: true, error: expect.stringContaining("can't tell") });
   expect(w.sent.map((s) => s.text)).toEqual([YES]);
-  expect(await state(w, "hu-q13-1")).toMatchObject({ state: "went", said: saidKey(YES) });
+  expect(await state(w, "hu-q13-1")).toMatchObject({ state: "unsure", said: saidKey(YES) });
 });
 
-test("the service stops before an answer reached the agent: unsure, and Retry sends it, once", async () => {
+test("Retry on an unsure answer whose chat log isn't followed or still loads: nothing is sent again", async () => {
+  const w = world();
+  await stopsWhileTyping(w, "hu-q15-1");
+  // no page follows that chat now (or its log is still being read)
+  w.compat.reader = () => null;
+  // (round 2's Retry found nothing in the log and typed it a second time)
+  expect(await answer(w, "hu-q15-1", YES)).toMatchObject({ ok: false, unsure: true });
+  expect(w.sent.map((s) => s.text)).toEqual([YES]);
+});
+
+test("Retry on an unsure answer never presses Enter on a paste marker in Claude Code's box", async () => {
+  const w = world();
+  const t = w.hub.terminals.get("t1");
+  Object.assign(t, { foreground: { name: "claude" }, labels: { ...SPACE, "herdr.agent": "claude" } });
+  await stopsWhileTyping(w, "hu-q16-1");
+  // the person's own long paste sits in the box; the log hasn't the answer yet
+  w.compat.reader = () => ({ conv: { items: [] } });
+  writeFileSync(screen, "──────\n❯ [Pasted text #1 +3 lines]\n──────\n");
+  writeFileSync(ran, "");
+  // (round 2's Retry took the marker as its own answer and pressed Enter on that draft)
+  expect(await answer(w, "hu-q16-1", YES)).toMatchObject({ ok: false, unsure: true });
+  expect(readFileSync(ran, "utf8")).not.toContain("keys");
+  expect(w.sent.map((s) => s.text)).toEqual([YES]);
+});
+
+test("the service stops before anything was typed: not sent, and Retry sends it, once", async () => {
   const w = world();
   // it began (kept on disk) and the service stopped before anything was typed
   noteBegun("hu-q14-1", saidKey(YES));
   forgetHeld();
   forgetAll();
-  expect(await state(w, "hu-q14-1")).toMatchObject({ state: "unsure", said: saidKey(YES) });
+  expect(await state(w, "hu-q14-1")).toMatchObject({ state: "failed", error: expect.stringContaining("restarted"), said: saidKey(YES) });
+  expect(await answer(w, "hu-q14-1", NO)).toMatchObject({ ok: false, answered: true, said: saidKey(YES) });
   expect(await answer(w, "hu-q14-1", YES)).toMatchObject({ ok: true });
   expect(await answer(w, "hu-q14-1", YES)).toMatchObject({ ok: true });
   expect(w.sent.map((s) => s.text)).toEqual([YES]);
   expect(await state(w, "hu-q14-1")).toMatchObject({ state: "went" });
+});
+
+test("a fresh Assistant's start that stops while hc hands it the answer: unsure, and Retry starts nothing more", async () => {
+  const w = world(true);
+  writeFileSync(slowRun, "");
+  const going = answer(w, "hu-q17-1", YES);
+  await until(() => runs().length === 1);
+  forgetHeld();
+  forgetAll();
+  await going.catch(() => null);
+  expect(await state(w, "hu-q17-1")).toMatchObject({ state: "unsure", said: saidKey(YES) });
+  // (round 2: the begun record read unsure, but the fresh start's Retry ignored it and started a second Assistant)
+  expect(await answer(w, "hu-q17-1", YES)).toMatchObject({ ok: false, unsure: true });
+  expect(runs().length).toBe(1);
+});
+
+test("a deferred first message across a restart: kept on disk with its answer, sent once by its Retry", async () => {
+  writeFileSync(first, "false");
+  const w = world(true);
+  expect(await answer(w, "hu-q18-1", YES)).toMatchObject({ waiting: true });
+  // the service stops while the Assistant sits on its start screen: nothing typed yet
+  forgetHeld();
+  forgetAll();
+  expect(await state(w, "hu-q18-1")).toMatchObject({ state: "failed", said: saidKey(YES) });
+  // (round 2 kept no record of one that waited: a second tab's other answer went as a second message)
+  expect(await answer(w, "hu-q18-1", NO)).toMatchObject({ ok: false, answered: true, said: saidKey(YES) });
+  // the Assistant got past its screen: Retry sends it there, once
+  w.hub.terminals.set("t7", { address: "t7", state: "live", status: { state: "idle" }, labels: { ...SPACE } });
+  w.shows("t7");
+  expect(await answer(w, "hu-q18-1", YES)).toMatchObject({ ok: true });
+  expect(await answer(w, "hu-q18-1", YES)).toMatchObject({ ok: true });
+  expect(w.sent.map((s) => s.text)).toEqual([YES]);
+});
+
+test("a deferred first message the service stops while typing: unsure, and Retry sends nothing", async () => {
+  writeFileSync(first, "false");
+  const w = world(true);
+  expect(await answer(w, "hu-q19-1", YES)).toMatchObject({ waiting: true });
+  w.hold();
+  w.hub.terminals.set("t7", { address: "t7", state: "live", status: { state: "idle" }, turn: 0, labels: { ...SPACE } });
+  w.shows("t7");
+  // it goes past the start screen and is being typed when the service stops
+  await until(() => w.sent.length > 0);
+  forgetHeld();
+  forgetAll();
+  expect(w.sent.map((s) => s.text)).toEqual([YES]);
+  expect(await state(w, "hu-q19-1")).toMatchObject({ state: "unsure" });
+  // (round 2 kept nothing of it on disk: Retry typed it a second time)
+  expect(await answer(w, "hu-q19-1", YES)).toMatchObject({ ok: false, unsure: true });
+  expect(w.sent.length).toBe(1);
+  w.letGo();
+});
+
+test("an offline machine's start the service stops while hc starts it: unsure, and Retry starts nothing more", async () => {
+  const w = world(true);
+  w.compat.spaceList = [{ id: "m1/sp2", machine: "m1", folder: "/srv/shop", assistant: null }];
+  w.compat.addrOf = () => null;
+  const send = (text: string) => act(w.hub, { type: "send", chat: "p:m1:sp2", text, human: true, cid: "hu-q20-1" }, w.compat) as Promise<any>;
+  expect(await send(YES)).toMatchObject({ waiting: true });
+  writeFileSync(hangRun, "");
+  writeFileSync(machines, JSON.stringify({ machines: [{ name: "m1", state: "connected" }] }));
+  await until(() => runs().length === 1);
+  forgetHeld();
+  forgetAll();
+  expect(await state(w, "hu-q20-1")).toMatchObject({ state: "unsure", said: saidKey(YES) });
+  // (round 2 kept no begun record for it: Retry started a second Assistant)
+  expect(await send(YES)).toMatchObject({ ok: false, unsure: true });
+  expect(runs().length).toBe(1);
+  unlinkSync(hangRun);
+  await Bun.sleep(200);
+});
+
+test("a deferred first message never goes into a prompt that opened after its idle look; it goes once that is answered", async () => {
+  writeFileSync(first, "false");
+  const w = world(true);
+  expect(await answer(w, "hu-q21-1", YES)).toMatchObject({ waiting: true });
+  // idle past its start screen, but a permission question is open now (its card in the chat)
+  const open = new Set(["t7"]);
+  w.compat.asks = { of: (a: string) => (open.has(a) ? [{ id: "q" }] : []), open: new Map() };
+  w.hub.terminals.set("t7", { address: "t7", state: "live", status: { state: "idle" }, turn: 0, labels: { ...SPACE } });
+  await Bun.sleep(300);
+  // (round 2's deferred send skipped these checks and typed the answer into the prompt)
+  expect(w.sent).toEqual([]);
+  expect(await state(w, "hu-q21-1")).toMatchObject({ state: "waiting" });
+  open.clear();
+  await until(() => w.sent.length > 0);
+  expect(w.sent).toEqual([{ addr: "t7", text: YES }]);
+  await until(async () => (await state(w, "hu-q21-1")).state === "went");
+  expect(await state(w, "hu-q21-1")).toMatchObject({ state: "went" });
+});
+
+test("an answer kept for an offline machine stays its question's for as long as it waits, not an hour", async () => {
+  const w = world(true);
+  w.compat.spaceList = [{ id: "m1/sp2", machine: "m1", folder: "/srv/shop", assistant: null }];
+  w.compat.addrOf = () => null;
+  const send = (text: string) => act(w.hub, { type: "send", chat: "p:m1:sp2", text, human: true, cid: "hu-q22-1" }, w.compat) as Promise<any>;
+  expect(await send(YES)).toMatchObject({ waiting: true });
+  const now = Date.now(), clock = spyOn(Date, "now").mockImplementation(() => now + 2 * 60 * 60_000);
+  try {
+    // two hours on, another tab picks the other answer
+    // (round 2's reservation was gone after an hour: the other pick queued under the same id)
+    expect(await send(NO)).toMatchObject({ ok: false, answered: true, said: saidKey(YES) });
+  } finally {
+    clock.mockRestore();
+  }
 });
 
 test("a first message kept for an offline machine starts its Assistant once that is back: waiting until then, then in", async () => {

@@ -20,13 +20,16 @@ export interface AnswerState {
   said?: string
   /** failed or lost: why, in short words */
   error?: string
+  /** lost: Shepherdr was typing it when it restarted, and nothing proves whether it went in: Retry would send nothing
+   *  (dmalis/shepherdr#657), so the card offers none */
+  unsure?: boolean
 }
 
 /** how often a question whose answer is on its way is asked about (ms): the service's held line moves each second */
 export const POLL = 3000
 export const LOST = "Shepherdr's answer didn't come back. Retry never sends it twice."
-/** dmalis/shepherdr#657: it began going in before Shepherdr restarted, and how that ended isn't known */
-export const UNSURE = 'Shepherdr restarted while it went in. Retry looks first and never sends it twice.'
+/** dmalis/shepherdr#657: it was being typed when Shepherdr restarted, and how that ended isn't known */
+export const UNSURE = 'Shepherdr restarted while it went in, so it can’t tell whether it arrived. Look in Shepherdr’s chat before you answer again.'
 
 type Ask = typeof act
 let ask: Ask = act
@@ -43,7 +46,7 @@ const changed = () => {
   for (const l of listeners) l()
 }
 /** what this device last knew of each question's answer, across reloads (a day): an answer the service no longer
- *  knows (a restart, its hour-long record gone) is never offered again as if nothing went */
+ *  knows (a restart, its day-long record gone) is never offered again as if nothing went */
 const KEPT = 'shepherdr.handups'
 type Kept = Record<string, { state: AnswerState['state']; said?: string; at: number }>
 function kept(): Kept {
@@ -95,7 +98,7 @@ export async function checkAnswer(key: string): Promise<AnswerState> {
   const said = typeof s?.said === 'string' ? s.said : was.said
   const next: AnswerState =
     s?.state === 'unsure'
-      ? { state: 'lost', said, error: UNSURE }
+      ? { state: 'lost', said, error: UNSURE, unsure: true }
       : s?.state === 'went' || s?.state === 'waiting' || s?.state === 'sending'
       ? { state: s.state, said }
       : s?.state === 'failed'
@@ -103,7 +106,7 @@ export async function checkAnswer(key: string): Promise<AnswerState> {
         : // unknown to the service: this page's own send on its way (not there yet) or that got no answer back stays
           // so (Retry); one it said was on its way or waiting and then lost (a restart) is not confirmed (Retry, the
           // same id); else nothing went
-          // (one it said went in stays so: asked again, the service refuses any other answer only for an hour)
+          // (one it said went in stays so: asked again, the service refuses any other answer only for a day)
           (was.state === 'sending' && own.has(key)) || was.state === 'lost' || was.state === 'failed' || was.state === 'went'
           ? { ...was, ...(was.state === 'failed' && !was.error ? { error: "It didn't reach Shepherdr." } : {}), ...(was.state === 'lost' && !was.error ? { error: LOST } : {}) }
           : was.state === 'sending' || was.state === 'waiting'
@@ -118,7 +121,7 @@ export async function checkAnswer(key: string): Promise<AnswerState> {
 export async function sendAnswer(key: string, send: { chat: string; text: string; replyTask: string }): Promise<AnswerState> {
   const said = saidKey(send.text)
   set(key, { state: 'sending', said })
-  let r: { ok?: boolean; error?: string; waiting?: boolean; answered?: boolean }
+  let r: { ok?: boolean; error?: string; waiting?: boolean; answered?: boolean; unsure?: boolean }
   own.add(key)
   try {
     r = await ask({ type: 'send', chat: send.chat, text: send.text, replyTask: send.replyTask, human: true, cid: key })
@@ -132,6 +135,12 @@ export async function sendAnswer(key: string, send: { chat: string; text: string
   }
   // another answer went by this id first (another tab, an older pick): that one shows
   if (r?.answered) return checkAnswer(key)
+  // typed before a restart, its end unknown: nothing was sent, nothing is confirmed
+  if (r?.unsure) {
+    const no: AnswerState = { state: 'lost', said, error: UNSURE, unsure: true }
+    set(key, no)
+    return no
+  }
   if (r?.ok !== true) {
     const no: AnswerState = { state: 'failed', said, error: r?.error || 'That did not work.' }
     set(key, no)

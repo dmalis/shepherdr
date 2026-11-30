@@ -155,21 +155,22 @@ const MARKS = /\[(Image|Pasted text) #\d+[^\]]*\]/g;
 
 // Claude Code's box still holds this message, not taken in: its first words in it, or a picture or paste marker (just
 // typed by this send, so the box is its own). exact: only this very message (its words line and markers, nothing
-// else), for one sent again after it stayed in the box.
+// else), for one sent again after it stayed in the box. A box of markers alone is never its own for that: a paste
+// marker hides whose paste it is (the person's own draft may sit there), so no Enter goes on it (dmalis/shepherdr#657).
 export function holds(box, body, exact = false) {
   const rest = String(box ?? "").replace(/^❯\s?/, "").trim();
   if (!rest) return false;
   const words = wordsLine(body);
   if (exact) {
     const bare = rest.replace(MARKS, " ").replace(/\s+/g, " ").trim();
-    return bare === words.replace(/\s+/g, " ") || (!bare && /\[(Image|Pasted text) #\d+/.test(rest));
+    return !!bare && bare === words.replace(/\s+/g, " ");
   }
   if (words && rest.includes(words.slice(0, 24))) return true;
   return /\[(Image|Pasted text) #\d+/.test(rest);
 }
 
 // Claude Code's box: its line (null: no box on screen, a dialog), or undefined when the screen couldn't be read
-export async function boxOf(io, addr) {
+async function boxOf(io, addr) {
   const r = await io.hc(["read", addr, "--lines", "0"]).catch(() => null);
   if (!r || r.code !== 0) return undefined;
   return inputLine(r.stdout);
@@ -217,6 +218,9 @@ export async function sendTyped(io, addr, kind, body, opts = SETTLE, again = fal
     }
     // the box let it go since (Claude Code took it in late): typed again it would go twice
     if (box !== undefined && !holds(box, body)) return { code: 0, stdout: "{}", stderr: "" };
+    // dmalis/shepherdr#657: something there that isn't plainly this message (a paste marker, other words, a screen
+    // that can't be read): no Enter on input Shepherdr can't tell it typed, and never typed a second time
+    return { code: 1, stdout: "", stderr: STUCK_UNCLEAR, stuck: true };
   }
   // Claude Code's box still holds an earlier message of ours (put back by an Esc, or its Enter not taken yet): hc send
   // pastes after it, so the two would go as one, glued ("…thenWhat's…"). A blank line keeps them apart.
@@ -234,6 +238,8 @@ export async function sendTyped(io, addr, kind, body, opts = SETTLE, again = fal
 
 // A message that stays in Claude Code's box: sending it again presses its Enter (never types it twice).
 export const STUCK = "It's still in the agent's message box: its Enter didn't take.";
+/** dmalis/shepherdr#657: Retry found its box holding something it can't tell is this message */
+export const STUCK_UNCLEAR = "Its message box holds something Shepherdr can't tell is this message: press Enter in its terminal if it is.";
 
 // The person's reaction to a message, as the agent reads it (on: added, else removed).
 export const reactionLine = (emoji, text, on = true) => `<hc from="person" ${on ? "reaction" : "reaction-removed"}="${emoji}" to="${excerpt(text)}"/>`;

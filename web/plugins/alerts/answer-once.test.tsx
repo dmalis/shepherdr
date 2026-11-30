@@ -117,7 +117,7 @@ test('an answer that waited and is then unknown (a restart): Not confirmed, with
   expect(html).toContain('>Retry<')
 })
 
-test('one Shepherdr began to send before it restarted (unsure): Not confirmed, never "wasn’t sent", with Retry', async () => {
+test('one Shepherdr was typing when it restarted (unsure): Not confirmed, never "wasn’t sent", and no Retry (it would send nothing)', async () => {
   const snap = snapshot('pins') as Snapshot
   const t = snap.tasks.find((x) => handUpOf(snap, x)?.handUp.choices?.length)!
   const u = handUpOf(snap, t)!.handUp
@@ -127,10 +127,17 @@ test('one Shepherdr began to send before it restarted (unsure): Not confirmed, n
   const html = renderToStaticMarkup(<HandUpCard snap={snap} t={t} />)
   expect(html).toContain(`Not confirmed that “${u.choices![1]}” reached Shepherdr.`)
   expect(html).not.toContain('wasn’t sent')
-  expect(html).toContain('>Retry<')
+  // (round 2 offered Retry, which guessed from the chat log and the box)
+  expect(html).not.toContain('>Retry<')
+  expect(html).toContain('Answer in chat')
+  // a Retry from before (another tab) is told the same, and sends nothing
+  forgetAnswers()
+  useAsk((async (b: { type: string }) => (b.type === 'send' ? { ok: false, unsure: true, error: 'Shepherdr restarted while this went in.' } : { ok: true, state: 'unsure' })) as any)
+  expect(await sendAnswer(key, { chat: 'x', text: answerText(u.what, u.choices![1]), replyTask: t.id })).toMatchObject({ state: 'lost', unsure: true, error: UNSURE })
+  expect(renderToStaticMarkup(<HandUpCard snap={snap} t={t} />)).not.toContain('>Retry<')
 })
 
-test('one that went in stays so after a reload, when the service no longer knows it (its record is an hour)', async () => {
+test('one that went in stays so after a reload, when the service no longer knows it (its record gone)', async () => {
   const key = answerKey('w-q9')
   useAsk((async () => ({ ok: true })) as any)
   await sendAnswer(key, { chat: 'x', text: texts[0], replyTask: 'T-1' })

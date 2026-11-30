@@ -83,7 +83,8 @@ export function HandUpCard({ snap, t }: { snap: Snapshot; t: Task }) {
             {c}
           </ActBtn>
         ))}
-        {(sent.state === 'failed' || sent.state === 'lost') && picked >= 0 && (
+        {/* (unsure: Shepherdr was typing it when it restarted; Retry would send nothing, so none shows) */}
+        {(sent.state === 'failed' || sent.state === 'lost') && !sent.unsure && picked >= 0 && (
           <ActBtn acts={acts} id="retry" chip busy="Sending…" hold={false} run={answer(picked, u.choices![picked])}>
             Retry
           </ActBtn>

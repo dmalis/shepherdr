@@ -237,6 +237,15 @@ function change(b: Record<string, any> | null): { ok: true; days: number } | str
     say(b.say, { who: b.who === 'you' ? 'you' : 'agent', text: b.text, ...(b.app && typeof b.app === 'object' ? { app: b.app } : {}) })
     return { ok: true, days: 1 }
   }
+  // dmalis/shepherdr#657: { "answer": "<task id>", "choice": n, "state": "unsure" }: what the service says became of
+  // that task's question's answer (its choice n), as after a Shepherdr restart mid-send; the card asks when it shows
+  if (typeof b?.answer === 'string') {
+    const t = Object.values(state).flatMap((s) => s.tasks).find((x) => x.id === b.answer && x.wait?.up?.choices?.length)
+    if (!t) return `No task "${b.answer}" with a question's choices on any day.`
+    const up = t.wait!.up!, choice = up.choices![Number(b.choice) || 0]
+    answers.set(answerKey(up.lead), { state: String(b.state ?? 'unsure'), said: saidKey(`“${up.what}”: ${choice}`) })
+    return { ok: true, days: 1 }
+  }
   const row = ROWS.find((k) => typeof b?.[k] === 'string')
   if (!b || !row) return `name a row: { "${ROWS.join('" | "')}": "<its id>", "set": { … } } or "remove": true, or { "say": "<chat key>", "text": "…" }`
   if (!b.remove && (!b.set || typeof b.set !== 'object' || Array.isArray(b.set))) return `${row} "${b[row]}": give "set": { …fields } or "remove": true`

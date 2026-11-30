@@ -1,22 +1,33 @@
 // A page's send, once (SHEP-93): a phone that lost the answer asks again with the same id, and gets the same answer.
-// What went in is kept on disk an hour (a service restart between the send and the page asking again must not send it
+// What went in is kept on disk a day (a service restart between the send and the page asking again must not send it
 // twice); one that stayed in Claude Code's box is remembered so sending it again only presses its Enter; one held for
 // the agent's turn that then couldn't go is told to the page (Chat.failed), never dropped quietly.
 import { existsSync, readFileSync, writeFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
+import { randomUUID } from "node:crypto";
 import { DATA } from "./paths.ts";
 
-const KEEP = 60 * 60_000;
+// dmalis/shepherdr#657: as long as its answer can wait (the held line and an offline machine's start: a day), so a
+// second tab's other answer under the same id is refused all that time
+const KEEP = 24 * 60 * 60_000;
 const FILE = () => join(process.env.SHEPHERDR_DATA || DATA, "sent.json");
 
 // dmalis/shepherdr#657: an id names one message, its words with it (Stripe's idempotency keys): asked again with other
 // words (a question's card that picked another answer in a second tab, or while the first waited for the link), it is
 // refused and says what went, never sent as a second answer. Kept as a short fingerprint (web/shared/said.ts)
-// begun: kept on disk before it goes, with no result yet. Found so after a restart, it may or may not have gone in
-// (the service stopped meanwhile): its Retry looks first (go's `unsure`), never types it blind (Stripe keeps a key
-// "in progress" the same way, and recovers it before running it again)
-type Done = { at: number; result: unknown; said?: string; begun?: true };
+// begun: kept on disk before it goes, with no result yet. typed: kept on disk right before its words (or its Enter)
+// reach the agent (noteTyping). boot: the service run that wrote it. One from an earlier run that was begun or waiting
+// and never typed is free to go again by its id; one typed whose end isn't known is unsure: nothing proves it went in
+// or not, so nothing is sent and it is never confirmed by its words (Stripe keeps a key "in progress" the same way)
+type Done = { at: number; result: unknown; said?: string; begun?: true; typed?: true; boot?: string };
 let done: Map<string, Done> | null = null;
+/** this service run's id: a record of another run's, begun and not ended, outlived a restart */
+let boot = randomUUID();
+const waits = (v: Done | undefined) => !!(v?.result as { waiting?: boolean } | undefined)?.waiting;
+/** begun or waiting in an earlier run of the service, its end never noted */
+const cutOff = (v: Done | undefined) => !!v && v.boot !== boot && (!!v.begun || waits(v));
+/** what Retry answers for an unsure one: nothing is sent, nothing confirmed */
+export const NOT_CONFIRMED = "Shepherdr restarted while this went in, so it can't tell whether it arrived. Look in the chat before you send it again.";
 /** the fingerprint of the words each send on its way, or still in Claude Code's box, carries */
 const saids = new Map<string, string>();
 /** what a send with an id that carried other words answers */
@@ -35,7 +46,8 @@ function load(): Map<string, Done> {
 function save() {
   try {
     const tmp = `${FILE()}.tmp`;
-    writeFileSync(tmp, JSON.stringify(Object.fromEntries([...load()].filter(([, v]) => !(v.result as { waiting?: boolean })?.waiting))), { mode: 0o600 });
+    // (dmalis/shepherdr#657: one that waits is kept too: its id stays its own across a restart)
+    writeFileSync(tmp, JSON.stringify(Object.fromEntries(load())), { mode: 0o600 });
     renameSync(tmp, FILE());
   } catch {}
 }
@@ -48,7 +60,7 @@ const stuck = new Set<string>();
 /** go() once per cid: asked again while on its way, the same answer; once it went in, its answer again (kept across
  *  a restart); one that failed may go again. go(again): its last try stayed in the box. `said`: its words'
  *  fingerprint; asked again with other words while it goes, waits, stayed in the box or went, it is refused (answeredWith) */
-export function once(cid: string, go: (again: boolean, unsure: number | null) => Promise<unknown>, said?: string): Promise<unknown> {
+export function once(cid: string, go: (again: boolean) => Promise<unknown>, said?: string): Promise<unknown> {
   const d = load();
   for (const [k, v] of d) if (Date.now() - v.at > KEEP) d.delete(k);
   const was = d.get(cid);
@@ -56,23 +68,25 @@ export function once(cid: string, go: (again: boolean, unsure: number | null) =>
   if (said && first && first !== said) return Promise.resolve(answeredWith(first));
   const on = going.get(cid);
   if (on) return on;
-  if (was && !was.begun) return Promise.resolve(was.result);
-  // dmalis/shepherdr#657: begun before a restart, with no result: it may be in already (when it began)
-  const unsure = was?.begun ? was.at : null;
+  // dmalis/shepherdr#657: typed before a restart, its end unknown: nothing proves it went in or not, so nothing goes
+  // and nothing is confirmed (its words in the chat may be an earlier message's, its box the person's own draft)
+  if (cutOff(was) && was!.typed) return Promise.resolve({ ok: false, error: NOT_CONFIRMED, unsure: true, ...(was!.said ? { said: was!.said } : {}) });
+  // (begun or waiting before a restart and never typed: it goes now, by its id)
+  if (was && !was.begun && !cutOff(was)) return Promise.resolve(was.result);
   if (said) saids.set(cid, said);
   tried.delete(cid);
-  d.set(cid, { at: Date.now(), result: undefined, begun: true, ...(said ? { said } : {}) });
+  d.set(cid, { at: Date.now(), result: undefined, begun: true, boot, ...(said ? { said } : {}) });
   save();
-  const p = go(stuck.has(cid), unsure);
+  const p = go(stuck.has(cid));
   going.set(cid, p);
   p.then(
     (result) => {
       going.delete(cid);
       stuck.delete(cid);
       saids.delete(cid);
-      d.set(cid, { at: Date.now(), result, ...(said ? { said } : {}) });
       // one held for the agent's turn is held in memory only (and in the held line's own file): after a restart it is
-      // gone, so its Retry must go again (its begun record goes with it)
+      // gone, and never typed, so its Retry goes again (cutOff)
+      d.set(cid, { at: Date.now(), result, boot, ...(said ? { said } : {}) });
       save();
     },
     (e) => {
@@ -105,15 +119,41 @@ export const goingNow = (cid: string) => going.has(cid);
 /** dmalis/shepherdr#657: a held message goes in now: kept on disk as begun first, so a restart meanwhile finds it
  *  unsure (its Retry looks first), never sends it blind a second time */
 export function noteBegun(cid: string, said?: string) {
-  load().set(cid, { at: Date.now(), result: undefined, begun: true, ...(said ? { said } : {}) });
+  load().set(cid, { at: Date.now(), result: undefined, begun: true, boot, ...(said ? { said } : {}) });
   save();
 }
-/** when a send by this id began, if it began before a restart and its end isn't known (it may be in already): null
- *  when it isn't so */
+/** dmalis/shepherdr#657: its words (or its Enter) go to the agent now: kept on disk first, so a restart meanwhile
+ *  leaves it unsure, never sent again blind. Every path that types a page's message calls it right before (actions.ts
+ *  typing) */
+export function noteTyping(cid: string) {
+  const d = load(), was = d.get(cid);
+  d.set(cid, { ...(was ?? { result: undefined, begun: true as const }), at: was?.at ?? Date.now(), typed: true, boot });
+  save();
+}
+/** dmalis/shepherdr#657: how it ended can't be told (a fresh Assistant began without its first message: hc may have
+ *  got it in late): not confirmed, and never sent again, as one typed before a restart */
+export function noteUnsure(cid: string, said?: string) {
+  tried.delete(cid);
+  const was = load().get(cid)?.said ?? said;
+  load().set(cid, { at: Date.now(), result: undefined, begun: true, typed: true, boot: "", ...(was ? { said: was } : {}) });
+  save();
+}
+/** hc said it didn't hand the message over after all (a fresh Assistant's start screen: first_message.sent false) */
+export function noteUntyped(cid: string) {
+  const was = load().get(cid);
+  if (!was?.typed) return;
+  delete was.typed;
+  save();
+}
+/** when a send by this id began, if it was typed before a restart and its end isn't known (it may be in already):
+ *  null when it isn't so */
 export function unsureOf(cid: string): number | null {
   const was = load().get(cid);
-  return was?.begun && !going.has(cid) && !stuck.has(cid) ? was.at : null;
+  return cutOff(was) && was!.typed && !going.has(cid) ? was!.at : null;
 }
+/** dmalis/shepherdr#657: begun or waiting before a restart and never typed: it never reached the agent, and goes
+ *  again by its id */
+export const cutOffUntyped = (cid: string) => { const was = load().get(cid); return cutOff(was) && !was!.typed && !going.has(cid); };
 
 /** the words of sends by an id that failed (dmalis/shepherdr#657): its card still shows which answer, with Retry;
  *  another answer may go in its place, since nothing went */
@@ -138,7 +178,7 @@ export function noteWent(cid: string, at: number, said?: string) {
   tried.delete(cid);
   const d = load();
   const was = d.get(cid)?.said ?? said;
-  d.set(cid, { at: Date.now(), result: { ok: true, at }, ...(was ? { said: was } : {}) });
+  d.set(cid, { at: Date.now(), result: { ok: true, at }, boot, ...(was ? { said: was } : {}) });
   save();
 }
 
@@ -155,7 +195,8 @@ export function noteFailed(addr: string, cid: string, error: string, stayed = fa
   if (was) tried.set(cid, was);
   // its Retry goes again (its answer was "held", not "in"); one in the box stays begun on disk (after a restart its
   // Retry looks in the box first)
-  if (stayed) { load().set(cid, { at: Date.now(), result: undefined, begun: true, ...(was ? { said: was } : {}) }); save(); }
+  // (typed: after a restart its box can't be told from the person's own draft, so it is unsure, never pressed)
+  if (stayed) { load().set(cid, { at: Date.now(), result: undefined, begun: true, typed: true, boot, ...(was ? { said: was } : {}) }); save(); }
   else if (load().delete(cid)) save();
   const list = (heldFailed.get(addr) ?? []).filter((f) => f.cid !== cid && Date.now() - f.at < KEEP);
   heldFailed.set(addr, [...list, { cid, error, at: Date.now() }]);
@@ -173,6 +214,7 @@ export function failedOf(addr: string | null | undefined): { cid: string; error:
 /** tests: a restart (what is on disk is read again) */
 export function forgetAll() {
   done = null;
+  boot = randomUUID();
   going.clear();
   stuck.clear();
   saids.clear();
