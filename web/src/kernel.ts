@@ -653,17 +653,15 @@ export async function attempt(a: { type: string } & Record<string, unknown>, got
 /** an action whose failure is said in a small notice instead of thrown. `doing`: what it does, said in the notice with
  *  a spinner while it takes longer than a moment (a menu's row is gone once tapped: the notice is its answer) */
 // `done` may read the server's answer for its words (dmalis/shepherdr#563: a schedule's Resume says what it did)
-export async function tryAct(a: { type: string } & Record<string, unknown>, done?: string | ((r: Record<string, unknown>) => { text: string; tone?: ToastOpts['tone'] } | null), doing?: string): Promise<boolean> {
+export async function tryAct(a: { type: string } & Record<string, unknown>, done?: string | ((r: Record<string, unknown>) => (ToastOpts & { text: string }) | null), doing?: string): Promise<boolean> {
   let spin = 0
-  let answer: Record<string, unknown> = {}
+  let said: (ToastOpts & { text: string }) | null = done && typeof done === 'string' ? { text: done, tone: 'ok' } : null
   const busy = doing ? setTimeout(() => (spin = notice(doing, { busy: true })), SHOW_AFTER) : null
-  const error = await attempt(a, (r) => (answer = r))
+  const error = await attempt(a, (r) => typeof done === 'function' && (said = done(r)))
   if (busy) clearTimeout(busy)
   if (spin) dismiss(spin)
-  const said = typeof done === 'function' && error === null ? done(answer) : null
   if (error !== null) notice(error, { tone: 'error', act: registry.failAct?.(a) })
-  else if (said) notice(said.text, { tone: said.tone ?? 'ok' })
-  else if (typeof done === 'string' && done) notice(done, { tone: 'ok' })
+  else if (said) notice(said.text, said)
   return error === null
 }
 
