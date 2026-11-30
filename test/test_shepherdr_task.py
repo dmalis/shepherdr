@@ -18811,15 +18811,21 @@ class ReviewerThatNeverAnswers(unittest.TestCase):
                                           "round_id": "rd-1"},
                                          {"id": "rv-b", "address": "t7", "name": "shop-1-review-2", "state": "running",
                                           "round_id": "rd-1"}]}
+        self.task["review_round"]["slots"][0]["launch"] = "rv-a"
+        self.task["review_round"]["slots"][1]["launch"] = "rv-b"
         self.s = types.SimpleNamespace(ref=lambda t: "SHOP-1", key=lambda t: "dev-shop#1", dirty=False)
         self.woken = []
+        self.answers = {"rv-a": "Verdict: nothing to fix", "rv-b": "Verdict: nothing to fix", "rv-c": "Verdict: must fix"}
 
         def send_or_hold(address, text, how="send", for_task=None):
             self.woken.append((address, text, for_task))
             return "sent"
-        p = mock.patch("shepherdr_task.news.send_or_hold", send_or_hold)
-        p.start()
-        self.addCleanup(p.stop)
+        for target, value in (("shepherdr_task.news.send_or_hold", send_or_hold),
+                              ("shepherdr_task.review_records.answer_of",   # its own log: the answer, or none yet
+                               lambda s, t, row, k: (self.answers.get(row["id"]), None, None))):
+            p = mock.patch(target, value)
+            p.start()
+            self.addCleanup(p.stop)
 
     def wake(self):
         report = {}
@@ -18853,15 +18859,35 @@ class ReviewerThatNeverAnswers(unittest.TestCase):
         self.assertEqual(self.task["review_woke"], "rd-1:rv-a,rv-b")
         self.assertTrue(self.s.dirty)
         self.assertEqual(self.wake()[0], None, "once for that set of reviewers")
+        # review round 3: its worker collected one (that row no longer running): the same wait, no second notice
+        self.task["review_launches"][0]["state"] = "recorded"
+        self.assertEqual(self.wake()[0], None)
         self.assertEqual(len(self.woken), 1)
         # one started again for the same round: a new wait, so a new notice once it is done
         self.task["review_launches"][1].update(state="failed")
         self.task["review_launches"].append({"id": "rv-c", "address": "t8", "name": "shop-1-review-2", "state": "running",
                                              "round_id": "rd-1"})
+        self.task["review_round"]["slots"][1]["launch"] = "rv-c"
         self.terms["t8"] = {"address": "t8", "state": "live", "turn": 1, "status": {"state": "error"}}
         self.assertEqual(self.wake()[0], "t1", "an error is settled too: reviewed records it as the person's")
         self.assertEqual(self.task["review_woke"], "rd-1:rv-a,rv-c")
         self.assertEqual(len(self.woken), 2)
+
+    def test_an_idle_reviewer_with_no_answer_wakes_only_once_reviewed_can_act(self):
+        """Review round 3: Codex's answer is in, Claude Code sits at rest with none in its log: reviewed would only say
+        "still reviewing" for collect's moment (LOST_MS), so its worker hears once that has passed, never before."""
+        from shepherdr_task.review_records import LOST_MS
+        self.wake_setup()
+        self.answers["rv-b"] = None
+        self.terms["t1"]["status"] = {"state": "idle"}
+        self.terms["t5"].update(turn=1, status={"state": "idle"})
+        self.terms["t7"].update(turn=1, status={"state": "idle"})
+        self.assertEqual(self.wake()[0], None, "no answer yet: maybe still writing it")
+        self.clock[0] += LOST_MS // 2
+        self.assertEqual(self.wake()[0], None)
+        self.clock[0] += LOST_MS
+        self.assertEqual(self.wake()[0], "t1", "past collect's moment: reviewed starts it again")
+        self.assertEqual(len(self.woken), 1)
 
     def test_no_wake_while_stopped_starting_or_with_its_worker_gone(self):
         self.wake_setup()

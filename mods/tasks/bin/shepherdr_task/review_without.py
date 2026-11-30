@@ -83,6 +83,20 @@ def with_note(text, t, bullet=True):
     return text
 
 
+def refresh(s, t):
+    """Review round 3: a task with several reviewers that already has a hand-in's details (it was ready once, and is
+    back at work) keeps them current as each `reviewed` changes its rounds, so the card (the service shows the details
+    as kept) never says an older round's pass beside a newer round's refusal, or "No review ran" after a round ran."""
+    from .review_slots import several
+    d = t.get("details")
+    if not d or not several(t):
+        return
+    new = with_note(d, t)
+    if new != d:
+        t["details"] = new
+        s.dirty = True
+
+
 def stale_out(text, t):
     """dmalis/shepherdr#730: text without Herdr's own review lines from an earlier hand-in (its "No review ran" line
     once a round was recorded since, an older "Reviewers (round …" line): each hand-in says what holds now."""

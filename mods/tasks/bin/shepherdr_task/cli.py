@@ -463,7 +463,7 @@ def main():
     # dmalis/shepherdr#730: several reviewers: the one the person's --go-ahead or --without is for, never guessed
     c.add_argument("--reviewer", action="append", metavar="CLI",
                    help="with several reviewers: the reviewer (codex or claude) the person's --go-ahead or --without is "
-                        "for; give it once for each they named")
+                        "for: one reviewer a command")
     c.add_argument("--without", metavar="WORDS", help="only after your reviewer ended in an error (maybe its provider "
                                                       "refusing it): the person's own words saying to hand it in without "
                                                       "review; ready then takes it, saying no review ran and why")

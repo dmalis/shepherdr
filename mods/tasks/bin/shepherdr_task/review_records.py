@@ -201,9 +201,10 @@ def passed_for(s, t, wt, head, carried=None):
     from .review_decide import covers
     if covers(s, t, wt, head, carried):
         return True
-    # a final check passes only on its own clear verdict (none given is no pass: the person reads it)
+    # a final check passes only on its own clear verdict (none given is no pass: the person reads it); dmalis/shepherdr#730:
+    # a round with a reviewer skipped on the person's word is no pass either (ready takes it only by their word: refusal)
     heads = {r.get("head") for r in c.rounds_this_run(t) if r.get("head") and r.get("verdict") != "must_fix"
-             and not (r.get("final") and r.get("verdict") != "clear")}
+             and not (r.get("final") and r.get("verdict") != "clear") and not r.get("waived")}
     if not heads or not head:
         return False
     if head in heads or head in c.moved_reviewed(t, heads):
@@ -355,7 +356,9 @@ def start(s, t, wt, sha, round_no, rounds, context=None, note=None, final=False,
                    "each finding what you changed, or why not, in fewer words (your reviewer reads the code itself), "
                    "and run the same command again. Nothing was started.")
     # the Reviewer its brief gave (stamped by brief_words), so a later sign-in check never swaps its CLI
-    rv = reviewer or t.get("review_reviewer") or reviewer_row(s, t)
+    rv = reviewer   # dmalis/shepherdr#730: one slot's own Reviewer line, when a round has several
+    if not rv:
+        rv = t.get("review_reviewer") or reviewer_row(s, t)
     if not rv:
         raise Fail(f"{s.name(t)} has no Reviewer command in its settings, so Herdr can't start its reviewer: ask the person "
                    "with your question tool.")
@@ -468,7 +471,7 @@ def still_running_words(s, t):
             f" --design {shlex.quote(row['design_path'])}`" if design and row.get("design_path") else
             " --design <your design file>`" if design else "`")
         which = "your design round" if design else f"review round {row.get('round')}"
-        k = hc_json("get", row["address"])
+        k = hc_json("get", row["address"]) if row.get("address") else None   # #730: one found by its log alone
         if k and k.get("state") == "live":
             said.append(f"Your reviewer {name} is still at work on {which} (commit {row['sha'][:7]}): Herdr left it running "
                         f"when your agent restarted, and it is yours now. Don't start another: wait for it with "
@@ -554,7 +557,7 @@ def collect(s, t, row, note=None):
     """Reads the launch's reviewer: (record, None, its hc record) once its first turn's answer is in its log, or
     (None, why, k): "waiting" while there is none yet, else why there never will be (the launch failed). Its caller
     saves the round, then ends the reviewer (end)."""
-    k = hc_json("get", row["address"])
+    k = hc_json("get", row["address"]) if row.get("address") else None   # #730: one found by its log alone
     live = bool(k) and k.get("state") == "live"
     error = ((k or {}).get("status") or {}).get("state") == "error"
     if live and not (k.get("turn") or 0) and not error:
@@ -885,6 +888,8 @@ def cmd_reviewed(args):
                             "again: Herdr records its own findings.")
                     out.update(started=row["name"], launch=row["id"], head=head, **({"final": True} if final else {}))
             v = c.view(s, t)
+        from .review_without import refresh
+        refresh(s, t)   # dmalis/shepherdr#730: a card's details say each reviewer's outcome now, an open round's too
     c.say(args, {**v, **out}, text)
     return True
 
@@ -941,6 +946,9 @@ def refusal(s, t, wt, base_refusal, carried):
     from .review_without import holds
     if holds(t):
         return None   # dmalis/shepherdr#548: the person said to hand it in without review, after a refused reviewer
+    from .review_slots import waived_on
+    if waived_on(s, t, wt, head, carried):
+        return None   # dmalis/shepherdr#730: the person said to go on without one reviewer: their word, its merge theirs
     why = base_refusal(s, t, wt)
     if not why:
         if not (fc and t.get("review_gate") and head and wt and os.path.isdir(wt)) or (t.get("start") and c.in_base(s, t)):

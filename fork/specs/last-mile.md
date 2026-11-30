@@ -128,7 +128,9 @@ reviewer takes exactly the path it took before (its own tests unchanged).
   (`<task>-review`, `<task>-review-2`), each as its own launch row with its slot and round id. The open round
   (`review_round`) is saved in the task list with every slot waiting before any reviewer starts, and each slot's
   launch id before its own start: a restart keeps every slot's state, a `reviewed` that died between two starts
-  starts the waiting one next time, and one that died mid-start finds its reviewer again by that id's label.
+  starts the waiting one next time, and one that died mid-start finds its reviewer again by that id's label, live or
+  ended, or by its own log once herdr-core forgot it, and reads how it ended: one that ended in an error stays the
+  person's. Only a launch with neither a terminal nor a log never started, and starts once more.
 - **Each slot on its own.** Agent and model ("default" when Settings names none: its CLI's own), commit, what it
   covered (the whole change, or what changed since the last commit that reviewer itself judged: one skipped earlier
   reads all it missed), its own findings kept whole (up to 40,000 characters, marked when cut), verdict, risk line,
@@ -139,7 +141,9 @@ reviewer takes exactly the path it took before (its own tests unchanged).
   Rounds the Assistant may add and the risky hold read it unchanged. Its verdict is must fix when any slot's is; its
   risk is risky when any slot says so, and unknown when any judged slot gave no risk line. A round with a skipped
   slot is marked `waived` (who): its verdict reads "nothing to fix from the reviewers that judged it; one was
-  skipped", never a plain pass, and the app doesn't show it as passed. Its merge waits for the person
+  skipped", never a plain pass, and the app doesn't show it as passed. It is no pass at any gate (`passed_for`, the
+  Final check's too): ready takes it only by the person's word (`review_slots.waived_on`, as a hand-in without review
+  is taken), and only when the reviewers that judged it found nothing to fix. Its merge waits for the person
   (`review_risk.WAIVED`) until every skipped reviewer has judged the change again, so a later round the others pass
   never vouches for what the skipped one missed.
 - **Missing never passes, never uses a round.** A slot that stopped before its findings, or gave no Verdict line, is
@@ -148,9 +152,11 @@ reviewer takes exactly the path it took before (its own tests unchanged).
   slot still live is ended first, found by its launch ids. After that, and for a refused or missing slot from the
   start, it is the person's, for the rest of the task's run (`review_held`): no later round starts it on its own, and
   no other agent stands in. `reviewed --go-ahead "<their words>" --reviewer <cli>` starts only the reviewer named
-  with `--reviewer` (required with several; refused when it isn't waiting for the person, or when their words name
-  only another), after Settings' live check says its CLI can run here now; `reviewed --without "<their words>"
-  --reviewer <cli>` skips that one, in this round and the later ones. With no slot judged, that is the old hand-in
+  with `--reviewer`: one reviewer a command, required with several, refused when it isn't waiting for the person or
+  when their words name another reviewer at all. It starts after Settings' live check says its CLI can run here now,
+  and the slot records that line's model. `reviewed --without "<their words>" --reviewer <cli>` skips that one, in
+  this round and the later ones; a skip while another reviewer still runs waits for it. "Try both again" is two
+  commands with the same words, each kept on its own reviewer. With no slot judged, that is the old hand-in
   without review, which names the commit, each reviewer's own outcome and a risk an earlier round found; a round
   recorded after it replaces that line.
 - **One visible wait.** `reviewed` names every running slot with its `wait-for` line in one message, and what each
@@ -159,11 +165,15 @@ reviewer takes exactly the path it took before (its own tests unchanged).
   (round 2, commit abc1234): Codex passed; Claude Code stopped with an error (maybe refused by its provider), then
   skipped on your word." plus the person's words and that its merge waits for them. While a newer round is open, the
   line is that round's ("round 3, commit def5678, not finished"), so a refusal in it is never hidden behind the last
-  pass. `show` lists the same, and which reviewers wait for the person.
+  pass. A task back at work after a hand-in keeps its card's details current: each `reviewed` rewrites that line
+  (`review_without.refresh`; the app shows the details as kept), and the app's review badge is never "passed" for a
+  waived round, under a newer open round or after a newer hand-in without review. `show` lists the same, and which
+  reviewers wait for the person.
 - **A finished reviewer wakes its idle worker** (#725). Each tick, for a task at work with reviewers Herdr started:
-  once every one of them is settled (ended, in an error, or at rest after its first turn) and its worker sits idle (a
-  message cut its wait short), the worker is told once, marked as Herdr's own notice, through the news path, to run
-  `reviewed`. Once per set of reviewers (a slot started again is a new wait). A worker at work, a task the person
+  once every one of them is settled as `reviewed` would judge it (ended, in an error, or at rest after its first turn
+  with its answer in its own log, or with none past the moment `reviewed` gives it to write one) and its worker sits
+  idle (a message cut its wait short), the worker is told once, marked as Herdr's own notice, through the news path,
+  to run `reviewed`. Once per round's set of launches: collecting one keeps it; a slot started again is a new wait. A worker at work, a task the person
   stopped (held, and never delivered while it stays stopped) or a round `reviewed` is still starting hears nothing;
   nothing is typed into either agent.
 

@@ -14,6 +14,11 @@ test("a skipped reviewer or a newer open round is no passed review", async () =>
       review_round: { id: "rd-1", state: "open", at: 5, slots: [] } },
     { id: 5, title: "Must fix", state: "running", mode: "worktree", worktree: "/wt5", reviews: [rec(5, { verdict: "must_fix" })],
       review_round: { id: "rd-2", state: "open", at: 9, slots: [] } },
+    // review round 3: both reviewers skipped after an earlier pass: "No review ran" beside a passed badge, never
+    { id: 6, title: "Skipped after", state: "ready", mode: "worktree", worktree: "/wt6", reviews: [rec(5)],
+      review_without: { at: 9, words: "Hand it in" }, details: "- did it\n- No review ran: none of its reviewers gave its findings" },
+    { id: 7, title: "Reviewed after", state: "ready", mode: "worktree", worktree: "/wt7", reviews: [rec(9)],
+      review_without: { at: 5, words: "Hand it in" } },
   ];
   const m = new Model({ terminals: new Map(), on: () => () => {} } as any, { put: () => {} } as any) as any;
   m.lists = new Map([[null, [{ slug: "app", name: "app", prefix: "APP", folder: "/srv/app", machine: null, tasks: stored }]]]);
@@ -29,4 +34,8 @@ test("a skipped reviewer or a newer open round is no passed review", async () =>
   expect(by(3)).toBeNull();
   expect(by(4)).toBe("passed"); // its open round is older than the record: the record speaks
   expect(by(5)).toBe("changes");
+  expect(by(6)).toBeNull();
+  expect(by(7)).toBe("passed"); // a round recorded after the hand-in: it speaks
+  // the card's details are shepherdr-task's own, kept current by reviewed (review_without.refresh): shown as kept
+  expect(rows.find((r: any) => r.id === 6)?.details).toBe("- did it\n- No review ran: none of its reviewers gave its findings");
 });

@@ -129,12 +129,24 @@ def done_words(names, ref):
     return DONE_WORDS.format(who=who, are="is" if len(names) == 1 else "are", again=f"{own_path()} reviewed {ref}")
 
 
-def settled(k):
-    """A reviewer reviewed can go on from: ended (or gone), in an error, or at rest after its first turn. One at work,
-    starting or on its start screen (turn 0) isn't (reviewer_start tells its worker of a start screen)."""
-    if not k or k.get("state") != "live":
+def settled(s, t, row, k):
+    """A reviewer `reviewed` can go on from, as review_records.collect judges it: ended (or gone), in an error, or at
+    rest after its first turn with its answer in its own log, or with none past the moment collect gives it to write
+    one (LOST_MS, then collect fails it and starts it again). One at work, starting or on its start screen (turn 0)
+    isn't (reviewer_start tells its worker of a start screen). Review round 3: never a wake collect would only answer
+    "still reviewing" to."""
+    if not k or k.get("state") != "live" or status_word(k) == "error":
         return True
-    return status_word(k) == "error" or ((k.get("turn") or 0) >= 1 and status_word(k) in ("idle", "done"))
+    if not (k.get("turn") or 0) or status_word(k) not in ("idle", "done"):
+        return False
+    from .review_records import LOST_MS, answer_of
+    if answer_of(s, t, row, k)[0] is not None:
+        return True
+    since = row.get("quiet_since") or row.get("wake_quiet")
+    if not since:
+        row["wake_quiet"] = since = now()
+        s.dirty = True
+    return now() - since >= LOST_MS
 
 
 def task_wake(s, t, report, get=None, worker=None):
@@ -151,12 +163,14 @@ def task_wake(s, t, report, get=None, worker=None):
     rnd = review_slots.current(t)
     if not rows or (rnd and any(x.get("state") in ("waiting", "starting") for x in rnd["slots"])):
         return None   # nothing out, or reviewed is starting one: its own words say what next
-    key = (rnd["id"] + ":" if rnd else "") + ",".join(sorted(str(r.get("id")) for r in rows))
+    # once per wait: a round's own launches (a slot collected keeps the key; one started again is a new wait)
+    ids = [x.get("launch") for x in rnd["slots"] if x.get("launch")] if rnd else [r.get("id") for r in rows]
+    key = (rnd["id"] + ":" if rnd else "") + ",".join(sorted(str(i) for i in ids))
     if t.get("review_woke") == key:
         return None
     get = get or hc_json
-    if not all(settled(get("get", r.get("address")) if r.get("address") else None) for r in rows):
-        return None   # one still at work: its worker's own wait-for sees the end
+    if not all(settled(s, t, r, get("get", r.get("address")) if r.get("address") else None) for r in rows):
+        return None   # one still at work, or not yet past collect's moment: its worker's own wait-for sees the end
     if worker is None:
         from .asks import worker_of
         worker = worker_of(s, t)
