@@ -6,17 +6,30 @@ import json
 import os
 import urllib.parse
 
-from .base import Fail, WHERE
+from .base import Fail, SESSION, WHERE
 from . import proof
 
-# Files named one by one; the rest by their folder (a proof page holds at most herdr-artifact's MAX_FILES)
-SHOWN = 60
+WEB_DOC = "shepherdr.web"   # herdr-artifact's WEB_DOC: the web app's link, on every machine its host linked
+
+
+def remember(s, t, given):
+    """ready's --proof, kept for the reviewer's packet even when ready is refused (a round still owed): the page the
+    hand-in will show. A ready without --proof drops it, so the packet then follows ready's own find."""
+    t.pop("review_proof", None)
+    if not given:
+        return
+    try:
+        got = proof.find_proof(s, t, given)
+    except Fail:
+        return
+    if got:
+        t["review_proof"] = got
 
 
 def artifact(s, t):
-    """The proof artifact's full record ({id, title, version, files, ...}), or None: the one ready named, else the one
-    the task published as its proof (proof.find_proof)."""
-    got = t.get("proof") if isinstance(t.get("proof"), dict) else None
+    """The proof artifact's full record ({id, title, version, files, ...}), or None: the one ready last named, else
+    the one ready kept, else the one the task published as its proof (proof.find_proof)."""
+    got = next((x for x in (t.get("review_proof"), t.get("proof")) if isinstance(x, dict) and x.get("id")), None)
     try:
         got = got or proof.find_proof(s, t)
     except Fail:
@@ -33,16 +46,32 @@ def folder_of(a):
     return os.path.join(proof.ARTIFACTS, "files", a["id"], f"v{a.get('version') or 1}")
 
 
-def link(aid):
-    """Its web app link (herdr-artifact's web_link, from this machine's web.json), or None."""
+def core_link():
+    """The web app's link its host wrote for every machine it linked (herdr-artifact's core_doc), or None."""
+    from .carry_over import rpc
+    try:
+        [got] = rpc(SESSION, [("doc.get", {"name": WEB_DOC})], timeout=10)
+        return ((got or {}).get("value") or {}).get("link")
+    except (Fail, AttributeError, ValueError):
+        return None
+
+
+def web_link():
+    """This machine's own web.json link (the service writes it), or None."""
     try:
         with open(os.path.join(WHERE.path("service"), "web.json")) as f:
-            base = (json.load(f) or {}).get("link")
+            return (json.load(f) or {}).get("link")
     except (OSError, ValueError, AttributeError):
         return None
-    if not isinstance(base, str) or not base.startswith("https://"):
-        return None
-    return (base if base.endswith("/") else base + "/") + "?artifact=" + urllib.parse.quote(aid, safe="")
+
+
+def link(aid):
+    """Its web app link, found as herdr-artifact's web_link finds it (the host's word, then web.json), or None."""
+    for get in (core_link, web_link):
+        base = get()
+        if isinstance(base, str) and base.startswith("https://"):
+            return (base if base.endswith("/") else base + "/") + "?artifact=" + urllib.parse.quote(aid, safe="")
+    return None
 
 
 def words(s, t):
@@ -57,9 +86,5 @@ def words(s, t):
              f"version {a.get('version') or 1})" + (f", {url}" if url else "") + ". Its files are on this machine: "
              "read them (open each picture) to check what the proof shows against the change; a claim the proof makes "
              "that the change doesn't back, or a picture that doesn't show what its caption says, is a finding."]
-    lines += [f"- {os.path.join(where, f)}" for f in files[:SHOWN]]
-    if len(files) > SHOWN:
-        lines.append(f"- and {len(files) - SHOWN} more in {where}")
-    if not files:
-        lines.append(f"- {where}")
+    lines += [f"- {os.path.join(where, f)}" for f in files] or [f"- {where}"]
     return "\n".join(lines)
