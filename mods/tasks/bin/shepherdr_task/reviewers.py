@@ -133,18 +133,19 @@ def settled(s, t, row, k):
     """A reviewer `reviewed` can go on from, as review_records.collect judges it: ended (or gone), in an error, or at
     rest after its first turn with its answer in its own log, or with none past the moment collect gives it to write
     one (LOST_MS, then collect fails it and starts it again). One at work, starting or on its start screen (turn 0)
-    isn't (reviewer_start tells its worker of a start screen). Review round 3: never a wake collect would only answer
-    "still reviewing" to."""
+    isn't (reviewer_start tells its worker of a start screen). Never a wake collect would only answer "still
+    reviewing" to: the moment is collect's own (the row's quiet_since, started here or there, the same one), so the
+    worker's reviewed right after the wake fails it and starts it again (the final check's finding)."""
     if not k or k.get("state") != "live" or status_word(k) == "error":
         return True
-    if not (k.get("turn") or 0) or status_word(k) not in ("idle", "done"):
+    from .review_records import LOST_MS, answer_of, at_rest
+    if not (k.get("turn") or 0) or not at_rest(k):
         return False
-    from .review_records import LOST_MS, answer_of
     if answer_of(s, t, row, k)[0] is not None:
         return True
-    since = row.get("quiet_since") or row.get("wake_quiet")
+    since = row.get("quiet_since")
     if not since:
-        row["wake_quiet"] = since = now()
+        row["quiet_since"] = since = now()
         s.dirty = True
     return now() - since >= LOST_MS
 

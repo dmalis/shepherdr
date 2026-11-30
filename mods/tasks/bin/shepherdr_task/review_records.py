@@ -39,6 +39,12 @@ HC_S = 30  # seconds an hc call may take here, under the task list's lock
 LOST_MS = 2 * 60 * 1000
 
 
+class Unsure(Fail):
+    """`hc run` may have started the reviewer, but didn't say so (a timeout, or no answer to read): with several
+    reviewers its slot stays "starting", so the next reviewed finds it by its launch id and reads how it ended before
+    anything starts again (review_slots.adopt; the final check's blocker: a refused one is never retried)."""
+
+
 def hc_json(*args):
     """base.hc_json bounded (HC_S): under the task list's lock nothing waits on hc for long. None when it fails."""
     try:
@@ -408,7 +414,7 @@ def start(s, t, wt, sha, round_no, rounds, context=None, note=None, final=False,
     try:
         r = run(hc_argv, timeout=HC_S)
     except subprocess.TimeoutExpired:
-        raise Fail(f"hc run didn't answer in {HC_S} s, so Herdr doesn't know whether your reviewer started: run reviewed "
+        raise Unsure(f"hc run didn't answer in {HC_S} s, so Herdr doesn't know whether your reviewer started: run reviewed "
                    f"again (if {name} did start, it says so).")
     try:
         got = json.loads(r.stdout or "")
@@ -420,6 +426,9 @@ def start(s, t, wt, sha, round_no, rounds, context=None, note=None, final=False,
         if SANDBOX_WORDS.search(said):   # a Codex worker's sandbox: shepherdr-task's own commands run escalated (OWN)
             raise Fail("A sandbox keeps reviewed from reaching Herdr, so no reviewer started: run it again outside the "
                        "sandbox (Codex: with sandbox_permissions \"require_escalated\"; it runs without asking).")
+        if r.returncode == 0:   # hc said it ran, but not where: maybe started
+            raise Unsure(f"hc run gave no address for {name}, so Herdr doesn't know whether your reviewer started: run "
+                         "reviewed again (if it did start, it says so).")
         raise Fail(f"Herdr couldn't start your reviewer: {said[:300] or 'hc run failed'}. "
                    "It is no review round. Run reviewed again once; if it fails again, ask the person with your question tool.")
     from .vision import reviewer_gets as vision_in

@@ -372,6 +372,11 @@ def launch(s, t, wt, rnd, rounds, which, answer=None, go_ahead=None):
                            slot=sl["slot"], launch_id=lid, last=last)
         except Fail as e:
             first = first or e
+            if isinstance(e, rr.Unsure):
+                # maybe it started: stays "starting", so the next reviewed reads how it ended first (adopt), and a
+                # refused one is never retried (the final check's blocker)
+                sl["why"] = str(e)[:300]
+                continue
             if BUSY in str(e):
                 sl["tries"] -= 1   # its old reviewer still at rest by that name: no try spent, started next time
             sl.update(state="failed", why=f"it didn't start: {str(e)[:300]}")

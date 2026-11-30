@@ -18888,6 +18888,19 @@ class ReviewerThatNeverAnswers(unittest.TestCase):
         self.clock[0] += LOST_MS
         self.assertEqual(self.wake()[0], "t1", "past collect's moment: reviewed starts it again")
         self.assertEqual(len(self.woken), 1)
+        # the final check's finding: one moment, collect's own, so the worker's reviewed right after the wake acts
+        row = self.task["review_launches"][1]
+        self.assertNotIn("wake_quiet", row)
+        self.assertGreaterEqual(self.clock[0] - row["quiet_since"], LOST_MS)
+        from shepherdr_task import review_records
+        k = dict(self.terms[row["address"]], state="live")
+        with unittest.mock.patch("shepherdr_task.review_records.now", lambda: self.clock[0]), \
+                unittest.mock.patch("shepherdr_task.review_records.end", lambda row, k: "ended"), \
+                unittest.mock.patch("shepherdr_task.review_records.hc_json", lambda *a: k):
+            rec, why, _ = review_records.collect(self.s, self.task, row, None)
+        self.assertIsNone(rec)
+        self.assertNotEqual(why, "waiting", "never \"still reviewing\" right after the wake")
+        self.assertEqual(row["state"], "failed")
 
     def test_no_wake_while_stopped_starting_or_with_its_worker_gone(self):
         self.wake_setup()

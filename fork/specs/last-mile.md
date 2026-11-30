@@ -130,7 +130,8 @@ reviewer takes exactly the path it took before (its own tests unchanged).
   launch id before its own start: a restart keeps every slot's state, a `reviewed` that died between two starts
   starts the waiting one next time, and one that died mid-start finds its reviewer again by that id's label, live or
   ended, or by its own log once herdr-core forgot it, and reads how it ended: one that ended in an error stays the
-  person's. Only a launch with neither a terminal nor a log never started, and starts once more.
+  person's. A start `hc run` never confirmed (a timeout, no address) stays "starting" and is read the same way. Only a
+  launch with neither a terminal nor a log never started, and starts once more.
 - **Each slot on its own.** Agent and model ("default" when Settings names none: its CLI's own), commit, what it
   covered (the whole change, or what changed since the last commit that reviewer itself judged: one skipped earlier
   reads all it missed), its own findings kept whole (up to 40,000 characters, marked when cut), verdict, risk line,
@@ -165,13 +166,13 @@ reviewer takes exactly the path it took before (its own tests unchanged).
   (round 2, commit abc1234): Codex passed; Claude Code stopped with an error (maybe refused by its provider), then
   skipped on your word." plus the person's words and that its merge waits for them. While a newer round is open, the
   line is that round's ("round 3, commit def5678, not finished"), so a refusal in it is never hidden behind the last
-  pass. A task back at work after a hand-in keeps its card's details current: each `reviewed` rewrites that line
+  pass. The card's details stay current, a first review's included: each `reviewed` writes or rewrites that line
   (`review_without.refresh`; the app shows the details as kept), and the app's review badge is never "passed" for a
   waived round, under a newer open round or after a newer hand-in without review. `show` lists the same, and which
   reviewers wait for the person.
 - **A finished reviewer wakes its idle worker** (#725). Each tick, for a task at work with reviewers Herdr started:
   once every one of them is settled as `reviewed` would judge it (ended, in an error, or at rest after its first turn
-  with its answer in its own log, or with none past the moment `reviewed` gives it to write one) and its worker sits
+  with its answer in its own log, or with none past `reviewed`'s own moment to write one, the same timer) and its worker sits
   idle (a message cut its wait short), the worker is told once, marked as Herdr's own notice, through the news path,
   to run `reviewed`. Once per round's set of launches: collecting one keeps it; a slot started again is a new wait. A worker at work, a task the person
   stopped (held, and never delivered while it stays stopped) or a round `reviewed` is still starting hears nothing;

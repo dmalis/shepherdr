@@ -1993,6 +1993,61 @@ class EachReviewerOnItsOwn(unittest.TestCase):
         self.assertEqual(self.task["review_round"]["slots"][1]["state"], "refused")
         self.assertEqual(len(self.starts()), 2)
 
+    def test_a_start_hc_never_confirmed_is_read_before_any_retry(self):
+        """The final check's blocker: `hc run` started Claude Code, which its provider refused, but timed out before
+        saying so. The slot stays "starting": the next reviewed finds it by its launch id and reads how it ended, so
+        it is refused, the person's, never started again on its own."""
+        self.two()
+        real = self.hc.run
+
+        def run(argv, **kw):
+            got = real(argv, **kw)
+            if argv[:3] == ["hc", "run", "--bg"] and argv[argv.index("--") + 1] == "claude":
+                raise subprocess.TimeoutExpired(argv, 30)   # it started; hc's answer never came
+            return got
+        with mock.patch.object(review_records, "run", run):
+            self.reviewed()
+        sl = self.task["review_round"]["slots"][1]
+        self.assertEqual(sl["state"], "starting", "unconfirmed: never failed (that would start it again)")
+        self.assertEqual(len(self.starts()), 2)
+        addr = next(a for a, x in self.hc.terms.items() if x["labels"].get("shepherdr.agent") == "claude")
+        self.hc.terms[addr].update(turn=1, status={"state": "error"})   # its provider refused it
+        self.answer(self.rows()[1], "Risky change: no\nVerdict: nothing to fix")
+        v, text = self.reviewed()
+        self.assertEqual(self.task["review_round"]["slots"][1]["state"], "refused")
+        self.assertEqual(len(self.starts()), 2, "never started again on its own")
+        self.assertIn("is the person's", text)
+        self.hc.terms[addr]["state"] = "finished"
+        self.reviewed()
+        self.assertEqual(len(self.starts()), 2)
+
+    def test_hc_refusing_a_start_still_fails_it(self):
+        """hc said it didn't start (an error exit): that slot is failed as before, started again once."""
+        self.two()
+        real = self.hc.run
+
+        def run(argv, **kw):
+            if argv[:3] == ["hc", "run", "--bg"] and argv[argv.index("--") + 1] == "claude":
+                self.hc.calls.append(list(argv))
+                return types.SimpleNamespace(returncode=1, stdout="", stderr="no such session")
+            return real(argv, **kw)
+        with mock.patch.object(review_records, "run", run):
+            self.reviewed()
+        self.assertEqual(self.task["review_round"]["slots"][1]["state"], "failed")
+
+    def test_a_first_review_puts_each_outcome_on_the_card(self):
+        """The final check's finding: a task with no details yet (never handed in) shows each reviewer's outcome on
+        its card as soon as reviewed records it."""
+        a = self.two()
+        self.assertNotIn("details", self.task)
+        self.reviewed()
+        r = self.rows()
+        self.answer(r[1], "Risky change: no\nVerdict: nothing to fix")
+        self.answer(r[2], None, end="error")
+        self.reviewed()
+        self.assertEqual(self.task["details"], f"- Reviewers (round 1, commit {a[:7]}, not finished): Codex passed; "
+                                               "Claude Code stopped with an error (maybe refused by its provider).")
+
     def test_a_retry_records_the_model_that_ran(self):
         """Review round 3: Settings' Reviewer line moved to another model before the person's go-ahead: the slot
         records the model of the command that ran."""
