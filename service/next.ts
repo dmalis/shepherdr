@@ -137,6 +137,8 @@ function levelOf(layer: any, base: LevelConfig): { lv: LevelConfig; own: string[
       vision: vision ?? base.vision ?? VISION_DEFAULT,
       assistantRounds: extra ?? base.assistantRounds ?? EXTRA_DEFAULT,
       visionChanges: visionChanges ?? base.visionChanges ?? VISION_CHANGES_DEFAULT,
+      // fork #616: set by hand at this level (Everything shows Reset for it, its default value too)
+      ...(visionChanges ? { visionChangesSet: true } : {}),
     },
   };
 }

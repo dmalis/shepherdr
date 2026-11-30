@@ -26,7 +26,7 @@ function Source({ place, own, other }: { place: string; own: boolean; other: boo
 export function VisionChangesRow({ place, lv, own }: { place: string; lv: LevelConfig; own: (k: string) => boolean }) {
   const now = VISION_CHANGES.find(([v]) => v === (lv.visionChanges ?? VISION_CHANGES_DEFAULT)) ?? VISION_CHANGES[0]!
   return (
-    <SRow label={<>{VISION_CHANGES_LABEL}<Source place={place} own={own(VISION_CHANGES_KEY)} other={now[0] !== VISION_CHANGES_DEFAULT} /><small>{visionChangesAbout(now[0])}</small></>} wrap>
+    <SRow label={<>{VISION_CHANGES_LABEL}<Source place={place} own={own(VISION_CHANGES_KEY)} other={!!lv.visionChangesSet} /><small>{visionChangesAbout(now[0])}</small></>} wrap>
       <Seg label={VISION_CHANGES_LABEL} values={VISION_CHANGES.map((w) => w[1])} value={now[1]}
         onChange={(v) => void tryAct({ type: 'config', place, key: VISION_CHANGES_KEY, value: VISION_CHANGES.find((w) => w[1] === v)![0] })} />
     </SRow>

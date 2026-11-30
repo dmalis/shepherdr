@@ -26,10 +26,10 @@ test('a task’s own override shows as This task, beside the project’s, who se
   const own = byId(taskApplies(project, { repo: '/r', set: { vision_changes: 'merge' } }, t0)).vision_changes
   expect(own).toMatchObject({ value: 'Like any other change', from: 'task', usual: 'Wait for my Accept' })
   expect(own.note).toContain('who set it isn’t recorded')
-  const held = byId(taskApplies(project, { repo: '/r', mode: 'worktree', holds: { vision: true } }, { status: 'ready' as const }))
+  const held = byId(taskApplies(project, { repo: '/r', mode: 'worktree', holds: { vision: VISION_HOLD_WORDS } }, { status: 'ready' as const }))
   expect(held.vision_changes).toMatchObject({ value: 'Wait for my Accept', hold: VISION_HOLD_WORDS })
   expect(held.merge.hold).toBe(VISION_HOLD_WORDS)
-  expect(mergeHold({ repo: '/r', holds: { vision: true } }, { status: 'done' })).toBeUndefined()
+  expect(mergeHold({ repo: '/r', holds: { vision: VISION_HOLD_WORDS } }, { status: 'done' })).toBeUndefined()
   // nothing set or held: the project's row, as it is
   expect(byId(taskApplies(project, { repo: '/r' }, t0)).vision_changes).toMatchObject({ value: 'Wait for my Accept', from: 'project' })
 })

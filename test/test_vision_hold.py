@@ -37,6 +37,10 @@ class Base(unittest.TestCase):
         self.git(self.main, "commit", "-q", "-m", "vision")
         self.git(self.wt, "merge", "-q", "--ff-only", "main")
         self.task["vision"] = {"state": "used", "path": "VISION.md", "at": 1}
+        self.task["pr"] = {"number": 7, "repo": "o/r", "url": "u7"}
+        # its pull request's base on GitHub, as the merge guard reads it (pr_base: its own test below)
+        self.pr_base = "main"
+        self.patch(vision_hold, "pr_base", lambda t, call=None: self.pr_base)
         self.use({})
 
     def use(self, d):
@@ -68,6 +72,10 @@ class TheSetting(Base):
         self.assertEqual(vision_hold.mode(s, t), ("merge", "all"))
         self.use({"repos": {self.main: {"tasks": {"vision_changes": "merge"}}}})
         self.assertEqual(vision_hold.mode(s, t), ("merge", "repo"))
+        # review round 1: a value set by hand that equals the default keeps its source
+        self.use({"everywhere": {"tasks": {"vision_changes": "accept"}}})
+        self.assertEqual(vision_hold.mode(s, t), ("accept", "all"))
+        self.use({"repos": {self.main: {"tasks": {"vision_changes": "merge"}}}})
         self.settings_mod.set_task(t, "vision_changes", "wait for my accept")
         self.assertEqual(vision_hold.mode(s, t), ("accept", "task"))
         self.settings_mod.set_task(t, "vision_changes", "")
@@ -84,8 +92,11 @@ class TheSetting(Base):
                       "on its own, whatever Merge says (Herdr's default)", block)
         self.settings_mod.set_task(self.task, "vision_changes", "merge")
         block = self.settings_mod.settings_block(self.store, self.task, sources=True)
-        self.assertIn("- Vision changes: like any other change: a change to VISION.md merges as Merge says (set by the "
-                      "assistant for this task)", block)
+        # review round 1: nothing records who set a task's own, so show never says the assistant did
+        self.assertIn("- Vision changes: like any other change: a change to VISION.md merges as Merge says (set for this "
+                      "task; who set it isn't recorded)", block)
+        self.assertEqual(self.settings_mod.SET_BY["task"], "set by the assistant for this task",
+                         "upstream's words for its own task overrides stay as they are")
         # nothing watched: no line
         self.use({"everywhere": {"plugins_off": ["vision"]}})
         self.assertNotIn("Vision changes", self.settings_mod.settings_block(self.store, self.task, sources=True))
@@ -150,6 +161,21 @@ class TheHold(Base):
         self.use({})
         self.assertEqual(self.policy("auto"), "ask")
 
+    def test_the_vision_turned_off_after_the_task_started_holds_nothing(self):
+        """review round 1: a task that kept its file at start, then its project's vision switched off"""
+        self.change()
+        self.use({"repos": {self.main: {"tasks": {"vision": False}}}})
+        self.assertEqual(self.policy("auto"), "auto")
+        self.assertIsNone(vision_hold.merge_hold(self.store, self.task, self.task["head"]))
+        self.assertIsNone(vision_hold.line(self.store, self.task))
+
+    def test_a_merge_here_without_a_pull_request_follows_merge(self):
+        """review round 1: the setting is about pull requests; a local merge (no pull request) is as before"""
+        self.task.pop("pr")
+        self.change()
+        self.assertEqual(self.policy("auto"), "auto")
+        self.assertNotIn("vision_held", self.task)
+
     def test_a_commit_it_can_t_read_holds(self):
         self.change()
         self.task["head"] = "f" * 40
@@ -166,7 +192,6 @@ class AtTheMerge(Base):
         def gh(*a):
             calls.append(a)
             return True, "", ""
-        self.task["pr"] = {"number": 7, "repo": "o/r", "url": "u7"}
         v = {"headRefOid": head, "statusCheckRollup": []}
         ok, err, held = merge_guard.pr_merge(self.task, head, "--squash", v, self.store, call=gh, accept=accept)
         return held, err, [c for c in calls if c[:2] == ("pr", "merge")]
@@ -211,6 +236,62 @@ class AtTheMerge(Base):
         self.assertEqual(merged, [])
         self.assertEqual(self.task["vision_held"]["head"], b)
 
+    def test_a_retargeted_pull_request_is_judged_against_its_base_on_github(self):
+        """review round 1 (blocker): retargeted from main to release, its change there includes VISION.md"""
+        self.git(self.main, "branch", "release", "main~1")   # before the vision file came to main
+        a = self.commit(self.wt, "other work", "a.txt")
+        self.head()
+        self.assertFalse(self.pr_merge(a)[0], "against main it leaves the file alone")
+        self.task.pop("vision_held", None)
+        self.pr_base = "release"
+        held, err, merged = self.pr_merge(a)
+        self.assertTrue(held)
+        self.assertEqual(err, vision_hold.HELD)
+        self.assertEqual(merged, [])
+
+    def test_github_not_saying_its_base_tries_again_later_and_parks_nothing(self):
+        a = self.change()
+        self.task["auto_merge"] = "checks"
+        self.pr_base = None
+        held, err, merged = self.pr_merge(a)
+        self.assertTrue(held)
+        self.assertTrue(merge_guard.checks_wait(err), err)
+        self.assertEqual(merged, [])
+        self.assertEqual(self.task["auto_merge"], "checks")
+        self.assertNotIn("vision_held", self.task)
+
+    def test_its_base_is_read_from_github_by_the_merge_s_own_gh(self):
+        calls = []
+
+        def gh(*a):
+            calls.append(a)
+            return True, '{"baseRefName": "release"}', ""
+        self.assertEqual(self._pr_base(self.task, gh), "release")
+        self.assertEqual(calls, [("pr", "view", "7", "--repo", "o/r", "--json", "baseRefName")])
+        self.assertIsNone(self._pr_base(self.task, lambda *a: (False, "", "boom")))
+        self.assertIsNone(self._pr_base(self.task, lambda *a: (True, "not json", "")))
+
+    _pr_base = staticmethod(vision_hold.pr_base)
+
+    def test_a_push_github_shows_after_ready_parks_for_the_person_never_its_worker(self):
+        """review round 1: the head GitHub shows isn't the one pushed (commands._merge_now's catch-up path)"""
+        from unittest import mock
+        a = self.commit(self.wt, "other work", "a.txt")
+        self.assertEqual(self.policy("auto"), "auto")
+        b = self.change()
+        self.task.update(pushed={"sha": a, "at": 0}, auto_merge="auto")
+        v = {"state": "OPEN", "headRefOid": b}
+        with mock.patch.object(commands, "pr_view", lambda t: v), mock.patch.object(commands, "note_checks", lambda *x: None), \
+                mock.patch.object(commands.merge_guard, "read", lambda s, t, v: v), \
+                mock.patch.object(commands.merge_guard, "note", lambda t, v: None), \
+                mock.patch.object(commands.ghbudget, "held", lambda *x: None):
+            err = commands._merge_now(self.store, self.task)
+        self.assertEqual(err, vision_hold.HELD)
+        self.assertTrue(commands.merge_waits(err), "a wait: the tick never sends it to its worker")
+        self.assertEqual(self.task["vision_held"]["head"], b)
+        self.assertNotIn("auto_merge", self.task)
+        self.assertNotIn("attention", self.task)
+
     def test_herdr_s_own_restack_of_the_accepted_commit_merges(self):
         a = self.change()
         vision_hold.accepted(self.task, a)
@@ -232,6 +313,7 @@ class Ready(Base):
         self.patch(commands, "merge_policy", lambda s, t: merge)
         self.patch(commands, "merge_now", lambda s, t, accept=False: merged.append(accept))
         self.task["proof"] = "a1"   # Proof is on by default: its own hold (proof_hold.py) stays out of the way
+        self.task.pop("pr")   # ready opens it (pr_open above)
         self.head()
         return commands.finalize(self.store, self.task), merged
 

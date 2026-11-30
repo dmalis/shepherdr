@@ -33,6 +33,13 @@ test("#616: set and Reset for Everything and a repo, its source in What applies 
   expect(row()).toMatchObject({ value: "Wait for my Accept", from: "project" });
   setConfig("repo:/r/shop", "vision_changes", null);
   expect(read().repos?.["/r/shop"]?.tasks).toBeUndefined();
+  // review round 1: Everything set by hand to the default's value keeps its source, and its row its Reset
+  setConfig("all", "vision_changes", "accept");
+  expect(config().all).toMatchObject({ visionChanges: "accept", visionChangesSet: true });
+  expect(config().repos![0].visionChangesSet).toBeUndefined();
+  expect(row()).toMatchObject({ value: "Wait for my Accept", from: "everywhere" });
+  setConfig("all", "vision_changes", null);
+  expect(config().all.visionChangesSet).toBeUndefined();
   expect(() => setConfig("all", "vision_changes", "sometimes")).toThrow("Not one of its choices.");
 });
 
@@ -42,6 +49,14 @@ test("#616: with the vision off, What applies here says nothing is held, and the
   writeFileSync(file, JSON.stringify({ everywhere: { plugins_off: ["vision"] } }));
   expect(row().note).toBe("Project vision is off here, so nothing is held");
   expect(() => setConfig("all", "vision_changes", "merge")).toThrow("switched off");
+});
+
+test("#616: a held task's own words reach What applies here, an unreadable change's too", async () => {
+  const { taskFacts } = await import("./applies.ts");
+  const facts = (why: unknown) => taskFacts({ id: "x", vision_held: { head: "a", why } }).holds;
+  expect(facts("Waits for your Accept: Herdr couldn't read whether it changes the project's vision file."))
+    .toEqual({ vision: "Waits for your Accept: Herdr couldn't read whether it changes the project's vision file" });
+  expect(facts(undefined)).toEqual({ vision: "Waits for your Accept: it changes the project’s vision file" });
 });
 
 test("#616 seam: the key, values and words herdr-task uses", () => {

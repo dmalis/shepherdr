@@ -5,9 +5,12 @@ import type { TaskSettingFacts } from "../web/shared/types.ts";
 import { argvPick, repoApplies, type Layers } from "../web/shared/applies.ts";
 import { readyWait } from "../core/tasks.js";
 import { overrideFacts } from "../web/shared/overrides.ts";
+import { VISION_HOLD_WORDS } from "../web/shared/vision-changes.ts";
 
 const obj = (v: unknown): any => (v && typeof v === "object" && !Array.isArray(v) ? v : {});
 const word = (v: unknown, n = 80) => (typeof v === "string" && v.trim() ? v.trim().slice(0, n) : undefined);
+// fork #616: a vision hold's own words (vision_hold.WHY or UNREAD), its full stop dropped; the confirmed words else
+const visionWhy = (h: unknown) => word((h as { why?: unknown })?.why, 160)?.replace(/\.$/, "") ?? VISION_HOLD_WORDS;
 const by = (v: unknown) => (v === null ? null : word(v, 20));
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : undefined);
 
@@ -133,7 +136,7 @@ export function taskFacts(task: any): Omit<TaskSettingFacts, "repo"> {
   if (t.base_set) out.baseSet = true;
   if (word(t.base_by, 20)) out.baseBy = word(t.base_by, 20)!;
   if (t.base_was && typeof t.base_was === "object") out.baseMoved = true;
-  const holds = { ...(t.proof_held ? { proof: true } : {}), ...(t.risk_held ? { risk: true } : {}), ...(t.vision_held ? { vision: true } : {}) };
+  const holds = { ...(t.proof_held ? { proof: true } : {}), ...(t.risk_held ? { risk: true } : {}), ...(t.vision_held ? { vision: visionWhy(t.vision_held) } : {}) };
   if (Object.keys(holds).length) out.holds = holds;
   if (t.auto_merge === "auto" || t.auto_merge === "checks") out.autoMerge = t.auto_merge;
   // ready with no merge of its own: the person's (commands.py finalize pops auto_merge and keeps waits_why)

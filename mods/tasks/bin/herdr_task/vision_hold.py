@@ -8,7 +8,8 @@ Everywhere's or a repo's, and a task's own `--set vision_changes=<it>`.
 - "merge" ("Like any other change"): the vision file follows Merge, as any other file does.
 
 Which file: the task's vision file as it was resolved at its start (vision.kept), else its project's now
-(vision.path_of). The plugin off (Settings › Plugins), or the vision off for the project or the task: nothing is held.
+(vision.path_of). The plugin off (Settings › Plugins), or the vision off for the project or the task now: nothing is
+held. A pull request's merge only: a merge here in the folder, with no pull request, follows Merge as before.
 
 Bound to the exact head, as the risk hold is: judged on the commit being merged, at ready (policy) and again at the
 one merge guard (merge_guard.pr_merge: merge_hold), from its merge base with its base branch, so a later push that adds a
@@ -18,6 +19,7 @@ commands.moved_reviewed), never a later one. A commit whose change can't be read
 herdr-task can't tell the person's Accept from an agent's: the hold makes the change visible and waits for an Accept.
 Merge "ask me first" tasks wait for the person anyway; their card stays as it was."""
 
+import json
 import os
 import posixpath
 
@@ -52,8 +54,9 @@ def mode(s, t=None, space=None):
     try:
         from .settings import by_layer, settings_for
         space = space or (t or {}).get("space")
-        v = value_of((settings_for(s, space).get("tasks") or {}).get(KEY)) or DEFAULT
-        return v, by_layer(s, space, "tasks", KEY, v, DEFAULT)
+        set_here = value_of((settings_for(s, space).get("tasks") or {}).get(KEY))
+        # the layer that set it, a value set by hand that equals the default too (Settings keeps its source as well)
+        return set_here or DEFAULT, by_layer(s, space, "tasks", KEY, set_here, object()) if set_here else None
     except Exception:  # noqa: BLE001: a settings file that can't be read keeps the default
         return DEFAULT, None
 
@@ -64,10 +67,13 @@ def watched(s, t):
     from . import vision
     if not vision.on():
         return None
+    now = vision.path_of(s, t)[0]
+    if not now:
+        return None   # the vision off for its project (or for it) now: nothing is held, as Settings says
     v = vision.kept(t)
     if v:
         return None if v.get("state") == "off" else v.get("path")
-    return vision.path_of(s, t)[0]
+    return now
 
 
 def line(s, t, space=None):
@@ -96,13 +102,14 @@ def _newest_base(folder, refs, head):
     return best
 
 
-def changes(s, t, head, rel):
+def changes(s, t, head, rel, base=None):
     """Whether head's change against its base branch (GitHub's files changed: from their merge base) adds, changes,
-    renames or removes rel. None: it couldn't be read here (the commit, or its base, isn't here)."""
+    renames or removes rel. base: its pull request's base on GitHub (a retargeted one's), else the task's. None: it
+    couldn't be read here (the commit, or its base, isn't here)."""
     folder = (getattr(s, "loc", None) or {}).get("folder")
     if not folder or not os.path.isdir(folder) or not head:
         return None
-    base = t.get("base") or "main"
+    base = base or t.get("base") or "main"
     mb = _newest_base(folder, (f"origin/{base}", base), head)
     if not mb:
         return None
@@ -122,12 +129,35 @@ def accepted_heads(t):
     return {a} | moved_reviewed(t, {a})
 
 
-def judge(s, t, head):
-    """Why a merge on its own of head waits for the person's Accept, or None."""
+def watching(s, t, head):
+    """The vision file a merge on its own of head is judged for, or None: nothing watched, Like any other change, or
+    a head the person's Accept covers."""
     rel = watched(s, t)
     if not rel or not head or mode(s, t)[0] != "accept" or head in accepted_heads(t):
         return None
-    got = changes(s, t, head, rel)
+    return rel
+
+
+def pr_base(t, call=None):
+    """Its pull request's base branch on GitHub now (a retargeted one's), or None when GitHub couldn't say."""
+    from . import github
+    pr = t.get("pr") or {}
+    if not pr.get("number") or not pr.get("repo"):
+        return None
+    ok, out, _ = (call or github.gh)("pr", "view", str(pr["number"]), "--repo", pr["repo"], "--json", "baseRefName")
+    try:
+        b = json.loads(out).get("baseRefName") if ok else None
+    except (ValueError, TypeError, AttributeError):
+        return None
+    return b if isinstance(b, str) and b.strip() else None
+
+
+def judge(s, t, head, base=None):
+    """Why a merge on its own of head waits for the person's Accept, or None. base: its pull request's on GitHub."""
+    rel = watching(s, t, head)
+    if not rel:
+        return None
+    got = changes(s, t, head, rel, base)
     if got is False:
         return None
     return (WHY if got else UNREAD) + "."
@@ -140,7 +170,8 @@ def policy(s, t, merge):
     the vision file; else Merge's own. A merge the person already asked for (merge_asked, dequeued: an earlier Accept)
     is held too at a head their Accept didn't cover. Keeps t["vision_held"] ({head, why}) while it holds."""
     would = merge in ("auto", "checks") or t.get("merge_asked") or t.get("dequeued")
-    why = judge(s, t, t.get("head")) if would else None
+    # a pull request's only: a merge here in the folder, with no pull request, follows Merge as before
+    why = judge(s, t, t.get("head")) if would and t.get("pr") else None
     if not why:
         t.pop("vision_held", None)
         return merge
@@ -148,14 +179,24 @@ def policy(s, t, merge):
     return "ask" if merge in ("auto", "checks") else merge
 
 
-def merge_hold(s, t, head, accept=False):
-    """At GitHub's merge call itself (merge_guard.pr_merge): a merge Herdr makes on its own of a head whose change
-    touches the vision file waits for the person, judged at that very head (s: its settings now; None: ready's word).
-    The person's own Accept merges what they accepted. -> the wait's words, or None."""
+def merge_hold(s, t, head, accept=False, call=None):
+    """At GitHub's merge call itself (merge_guard.pr_merge), and on a head pushed after ready (commands._merge_now): a
+    merge Herdr makes on its own of a head whose change touches the vision file waits for the person, judged at that
+    very head against its pull request's base on GitHub now (s: its settings now; None: ready's word). GitHub not
+    saying that base: try again later (merge_guard.checks_wait), nothing parked. The person's own Accept merges what
+    they accepted. -> the wait's words, or None."""
     if accept:
         accepted(t, head)
         return None
-    why = judge(s, t, head) if s is not None else (t.get("vision_held") or {}).get("why")
+    if s is None:
+        why = (t.get("vision_held") or {}).get("why")
+    elif not watching(s, t, head):
+        why = None
+    else:
+        base = pr_base(t, call)
+        if not base:
+            return f"Couldn't reach pull request #{(t.get('pr') or {}).get('number')} on GitHub."
+        why = judge(s, t, head, base)
     if not why:
         t.pop("vision_held", None)
         return None

@@ -2042,6 +2042,8 @@ export interface LevelConfig {
   assistantRounds?: number
   /** fork #616: Changes to the vision file (tasks.vision_changes): wait for your Accept (the default) or merge as Merge says */
   visionChanges?: 'accept' | 'merge'
+  /** fork #616: set by hand at this level, its default value too */
+  visionChangesSet?: boolean
 }
 
 /** dmalis/shepherdr#602 (web/shared/applies.ts): where a value that shapes tasks comes from. legacy: a machine's own
@@ -2129,7 +2131,7 @@ export interface TaskSettingFacts {
   /** its base was moved after it was added (stack.py move: base_was) */
   baseMoved?: boolean
   /** what herdr-task holds its merge on now */
-  holds?: { proof?: boolean; risk?: boolean; vision?: boolean }
+  holds?: { proof?: boolean; risk?: boolean; /** fork #616: the hold's own words (an unreadable change says so) */ vision?: string }
   /** said ready and waits for the person's merge or close (no auto_merge): its waits_why says why */
   handedIn?: boolean
   /** GitHub requires an approval its pull request doesn't have yet */

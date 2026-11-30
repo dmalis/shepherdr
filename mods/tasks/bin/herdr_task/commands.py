@@ -2561,6 +2561,11 @@ def _merge_now(s, t, accept=False):
                 held = review_risk.merge_hold(t, v.get("headRefOid"))
                 if held:
                     return held
+                # dmalis/shepherdr#616: a commit pushed after ready that changes the vision file parks for the person too
+                from . import vision_hold
+                held = vision_hold.merge_hold(s, t, v.get("headRefOid"))
+                if held and not merge_guard.checks_wait(held):
+                    return held
             if said != GITHUB_CATCHING_UP:
                 said = t["attention"] = f"{MERGE_FAILED}: {said}"
                 t["attention_at"] = now()

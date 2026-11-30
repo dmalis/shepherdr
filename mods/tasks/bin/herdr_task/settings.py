@@ -991,6 +991,8 @@ def task_settings(s, t, space=None, argv=None, live=False):
         changes = changes_line(s, t, space)
         if changes:
             add(*changes)
+            if changes[3] == "task":   # nothing records who set a task's own, so show doesn't guess
+                lines[-1]["said"] = "set for this task; who set it isn't recorded"
     model, effort = argv_model(argv)
     speed = argv_speed(agent, argv)
     # The launch command always spells out Standard. Say it in the brief when it was chosen in the task or Settings.
@@ -1027,8 +1029,8 @@ def settings_block(s, t, space=None, argv=None, live=False, sources=False):
     from .overrides import describe, FIELD_OF
 
     def by(x):
-        said = SET_BY[x["by"]] if x["by"] else "Herdr's default"
-        if x["by"] == "task" and x["label"] in FIELD_OF:
+        said = x.get("said") or (SET_BY[x["by"]] if x["by"] else "Herdr's default")
+        if not x.get("said") and x["by"] == "task" and x["label"] in FIELD_OF:
             # dmalis/shepherdr#617: who set it for this task, the person, Triage's rule or a legacy value (no words)
             field = FIELD_OF[x["label"]]
             if field == "review" and "review" not in (t.get("set") or {}):
