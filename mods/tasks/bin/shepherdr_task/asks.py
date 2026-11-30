@@ -207,7 +207,7 @@ def cmd_answer(args):
             w = wait_record.open_wait(t)
             a = t.get("ask") if isinstance(t.get("ask"), dict) else None
             from .landing import answer_refused
-            no = answer_refused(s, t, a, args, decided and land is None)   # dmalis/shepherdr#730: whose, and how
+            no = answer_refused(s, t, a, args, land is None)   # dmalis/shepherdr#730: whose, and how
             if no:
                 raise Fail(no)
             at = now()

@@ -49,6 +49,9 @@ class Base(unittest.TestCase):
             p = mock.patch.object(mod, "policy", lambda s, t, merge, _m=mod: "ask" if self.held(_m) else merge)
             p.start()
             self.addCleanup(p.stop)
+        p = mock.patch.object(proof_hold, "asked", lambda s, t: bool(self.proof))   # landing.current() reads it live
+        p.start()
+        self.addCleanup(p.stop)
     del _r
 
     def held(self, mod):
@@ -220,7 +223,7 @@ class ShepherdrDecides(Base):
         self.task["auto_merge"] = "auto"
         self.assertEqual(landing.merge_hold(self.store, self.task, a), landing.HELD)
         self.assertNotIn("auto_merge", self.task)
-        self.assertEqual(landing.queued_out(self.task), "On hold: the fix changes what the login page promises")
+        self.assertEqual(landing.queued_out(self.store, self.task), "On hold: the fix changes what the login page promises")
         # the person's own Accept still merges it
         self.assertIsNone(landing.merge_hold(self.store, self.task, a, accept=True))
 
@@ -587,7 +590,8 @@ class ReviewRoundTwo(Base):
         self.assertIn(landing.BASE_MOVED, self.task["waits_why"])
         self.assertNotIn("landing_accepted", self.task)
         self.assertNotIn("auto_merge", self.task)
-        self.assertIsNone(landing.view_hold(self.task, {"baseRefName": "release"}, accept=True), "their own Accept")
+        self.assertEqual(landing.view_hold(self.task, {"baseRefName": "release"}, accept=True), landing.HELD,
+                         "their own Accept was given for the base their card showed")
 
     def test_a_decision_made_before_its_checks_waits_for_all_of_them(self):
         from shepherdr_task import merge_guard
@@ -671,6 +675,61 @@ class LocalMergeIsTheCheckedTip(Base):
         self.git(self.main, "merge", "-q", "--ff-only", "task/1")
         landing.landed(self.store, self.task)
         self.assertIn(f"; landed as {self.a[:7]}", landing.text(rec))
+
+    def test_what_landed_is_its_own_commit_never_a_later_one_on_the_base(self):
+        landing.local_record(self.store, self.task)
+        landing.rebasing(self.store, self.task)
+        rec = self.task["landings"][-1]
+        self.git(self.main, "merge", "-q", "--ff-only", "task/1")
+        self.git(self.main, "commit", "-q", "--allow-empty", "-m", "another task's")
+        self.assertNotEqual(self.git(self.main, "rev-parse", "main"), self.a)
+        landing.landed(self.store, self.task)
+        self.assertEqual(rec["landed"], self.a)
+
+
+class FinalCheckTwo(Base):
+    """The last final check's findings: the person's holds are read live wherever a merge can start."""
+    must_fix_used = ShepherdrDecides.must_fix_used   # its tests run once, in ShepherdrDecides
+
+    def test_an_agents_merge_before_ready_meets_the_proof_hold(self):
+        a = self.round(NONE)
+        self.head()
+        agent = argparse.Namespace(by_agent=True)
+        with mock.patch.object(commands, "merge_policy", lambda s, t: "auto"):
+            with mock.patch.object(proof_hold, "asked", lambda s, t: False):
+                self.assertIsNone(landing.refused(self.store, self.task, agent))
+            with mock.patch.object(proof_hold, "asked", lambda s, t: True):
+                self.assertIn(proof_hold.WHY.rstrip("."), landing.refused(self.store, self.task, agent))
+                self.task["proof"] = "a-proof-1"
+                self.assertIsNone(landing.refused(self.store, self.task, agent))
+        self.assertTrue(a)
+
+    def test_a_queue_entry_from_outside_meets_the_holds_read_now(self):
+        self.use("decides", ["billing"])
+        a = self.round(BILLING)
+        self.head()
+        self.task["state"] = "ready"
+        self.assertNotIn("landing_held", self.task)
+        self.assertIn("billing", landing.queued_out(self.store, self.task, {"headRefOid": a}))
+        self.task["landing_accepted"] = {"head": a, "base": "main"}
+        self.assertIsNone(landing.queued_out(self.store, self.task, {"headRefOid": a}), "the person's own Accept")
+
+    def test_a_blind_decision_waits_for_the_optional_checks_merge_checks_leaves_out(self):
+        from shepherdr_task import github, merge_guard
+        a = self.must_fix_used()
+        self.decide("merge")
+        lint = {"name": "lint", "status": "IN_PROGRESS", "conclusion": ""}
+        test = {"name": "test", "status": "COMPLETED", "conclusion": "SUCCESS"}
+        v = {"baseRefName": "main", "headRefOid": a, "mergeStateStatus": "CLEAN", "statusCheckRollup": [lint, test]}
+        with mock.patch.object(github, "required_checks", lambda t: ["test"]), \
+                mock.patch.object(merge_guard, "known_red", lambda t, v: []):
+            seen = github.merge_checks(self.task, v, now_=True)
+        self.assertEqual(seen["statusCheckRollup"], [test], "the merge settings leave the optional one out")
+        self.assertEqual(landing.view_hold(self.task, seen), merge_guard.RUNNING)
+
+    def test_the_schedulers_batched_view_says_the_base(self):
+        from shepherdr_task import ghbatch
+        self.assertIn("baseRefName", ghbatch.PR)
 
 
 if __name__ == "__main__":

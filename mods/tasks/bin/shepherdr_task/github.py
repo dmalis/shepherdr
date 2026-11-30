@@ -1062,7 +1062,8 @@ def merge_checks(task, v, now_=False):
     keep = [c for c in rows if c in req or id(c) in red]
     if len(keep) == len(rows):
         return v
-    out = {**v, "statusCheckRollup": keep, "optional_checks": [c.get("name") or c.get("context") for c in rows if c not in keep]}
+    out = {**v, "statusCheckRollup": keep, "optional_checks": [c.get("name") or c.get("context") for c in rows if c not in keep],
+           "all_checks": rows}   # dmalis/shepherdr#730: landing.view_hold() waits on all of them for a blind decision
     # dmalis/shepherdr#74: a running one, never a red one (that block is merge_wait's to bound, or to say)
     if v.get("mergeStateStatus") == "BLOCKED" and not needs_approval(v) and any(
             pr_pending({"statusCheckRollup": [c]}) for c in rows if c not in keep):

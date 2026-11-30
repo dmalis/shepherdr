@@ -646,24 +646,24 @@ BASE_MOVED = ("Waits for your Accept: its pull request on GitHub merges into ano
 def view_hold(t, v, accept=False):
     """merge_guard.pr_merge, with the view it merges on (read now): a pull request GitHub shows into another base
     than the one its landing was decided (or the person's Accept given) for is held. -> the wait's words, or None."""
-    if not new(t) or accept or not isinstance(v, dict):
+    if not new(t) or not isinstance(v, dict):
         return None
+    into = v.get("baseRefName")
+    if into and into != base_of(t):   # the person's Accept too: it was given for the base its card showed
+        t.pop("auto_merge", None)
+        t.pop("landing_accepted", None)
+        t["waits_why"] = f"{BASE_MOVED} ({base_of(t) or 'main'}, now {into})."
+        return HELD
     d = t.get("landing_decision")
-    if (isinstance(d, dict) and d.get("checks_seen") is False and d.get("answer") in ("merge", "follow_up")
-            and not accepted(t, v.get("headRefOid"))):
+    if (not accept and isinstance(d, dict) and d.get("checks_seen") is False
+            and d.get("answer") in ("merge", "follow_up") and not accepted(t, v.get("headRefOid"))):
         # decided before its checks were read: its merge waits for every check at its commit to finish (a red one
-        # holds it: merge_guard.hold), never only the ones its base requires
+        # holds it: merge_guard.hold), the optional ones github.merge_checks() leaves out included
         from .github import pr_pending
-        if pr_pending(v):
+        if pr_pending({**v, "statusCheckRollup": v.get("all_checks") or v.get("statusCheckRollup") or []}):
             from .merge_guard import RUNNING
             return RUNNING
-    into = v.get("baseRefName")
-    if not into or into == base_of(t):
-        return None
-    t.pop("auto_merge", None)
-    t.pop("landing_accepted", None)
-    t["waits_why"] = f"{BASE_MOVED} ({base_of(t) or 'main'}, now {into})."
-    return HELD
+    return None
 
 
 UNBOUND = ("Waits for your Accept: review isn't fully green on this commit, and no landing decision speaks for it and "
@@ -711,12 +711,20 @@ def live(s, t):
     from .commands import branch_tip, merge_policy
     if t.get("mode") == "worktree" and merge_policy(s, t) == "ask":
         return MERGE_ASK
-    head = branch_tip(s, t) if getattr(s, "loc", None) else t.get("head")
+    return current(s, t, branch_tip(s, t) if getattr(s, "loc", None) else t.get("head"))
+
+
+def current(s, t, head):
+    """The holds on head that are the person's, read now (live(), queued_out()): Ask me first and its reviewers, proof
+    asked for and none yet, review not fully green with no decision for head and its base. -> the words, or None."""
     if not head:
         return None
     why = person_hold(s, t, head)
     if why:
         return why
+    from . import proof_hold
+    if not t.get("proof") and proof_hold.asked(s, t):
+        return proof_hold.WHY
     if not_green(s, t)[0] != "merge" and result(s, t, head) not in ("off", "passed"):
         d = decision(s, t, head)
         if not (d and d.get("answer") in ("merge", "follow_up")):
@@ -734,12 +742,19 @@ def refused(s, t, args):
     return f"{why.rstrip('.')}. {AGENT}" if why else None
 
 
-def queued_out(t):
+def queued_out(s, t, v=None):
     """tick.refuse_queue: why a merge-queue entry put in from outside (an agent's gh pr merge, GitHub's button) comes
-    out again, or None."""
+    out again, or None: ready's hold, On hold, or a hold that is the person's on the commit queued, read now (not
+    after the person's own Accept of it)."""
     if not new(t):
         return None
-    return (t.get("landing_held") or {}).get("why") or on_hold_line(t)
+    why = (t.get("landing_held") or {}).get("why") or on_hold_line(t)
+    if why:
+        return why
+    head = (v or {}).get("headRefOid") or t.get("head")
+    if t.get("state") != "ready" or not head or accepted(t, head):
+        return None
+    return current(s, t, head)
 
 
 # ---- the landing record -----------------------------------------------------------------------------------------
@@ -891,9 +906,11 @@ def landed(s, t):
     rec = _local(t)
     if not rec or not rec.get("rebase") or not getattr(s, "loc", None):
         return
-    ok, out, _ = git(s.loc["folder"], "rev-parse", "--verify", "--quiet", f"refs/heads/{rec.get('base') or 'main'}")
-    if ok and out.strip():
-        rec["landed"] = out.strip()
+    from .commands import branch_tip
+    tip = branch_tip(s, t)   # its own commit as merged, never a later one on the base (another task's)
+    base = f"refs/heads/{rec.get('base') or 'main'}"
+    if tip and git(s.loc["folder"], "merge-base", "--is-ancestor", tip, base)[0]:
+        rec["landed"] = tip
         s.dirty = True
 
 

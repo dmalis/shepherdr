@@ -153,7 +153,7 @@ def refuse_queue(s, t, v, report):
     is the person's call); a conflict always (the queue can't merge it). True when it took it out."""
     from .landing import queued_out
     # dmalis/shepherdr#327: a check red at its head; #730: a hold that is the person's (Ask me first, On hold)
-    why = queue_refusal(t, v) or merge_guard.red_now(t, v) or queued_out(t)
+    why = queue_refusal(t, v) or merge_guard.red_now(t, v) or queued_out(s, t, v)
     head = v.get("headRefOid")
     if not why or (v.get("mergeable") != "CONFLICTING" and t.get("queue_refused") == head):
         return False

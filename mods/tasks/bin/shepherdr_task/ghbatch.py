@@ -19,7 +19,7 @@ _METHODS = {}       # repo: (at, "--squash" | "--merge" | "--rebase" | None)
 CHECK = """... on CheckRun { name status conclusion startedAt completedAt detailsUrl
         checkSuite { workflowRun { workflow { name } } } isRequired(pullRequestNumber: %(n)d) }
       ... on StatusContext { context state targetUrl createdAt isRequired(pullRequestNumber: %(n)d) }"""
-PR = """p_%(n)d: pullRequest(number: %(n)d) { number state mergeable headRefOid mergeCommit { oid } reviewDecision
+PR = """p_%(n)d: pullRequest(number: %(n)d) { number state mergeable headRefOid baseRefName mergeCommit { oid } reviewDecision
     mergeStateStatus updatedAt commits(last: 1) { nodes { commit {
       checkSuites(first: 50) { nodes { status workflowRun { databaseId } } }
       statusCheckRollup { contexts(first: 100) { pageInfo { hasNextPage } nodes { __typename
@@ -82,6 +82,7 @@ def _view(p):
         return None  # more checks than one page: pr_view reads them all
     raw = [c for c in contexts.get("nodes") or [] if isinstance(c, dict)]
     v = {"state": p.get("state"), "mergeable": p.get("mergeable"), "headRefOid": p.get("headRefOid"),
+         "baseRefName": p.get("baseRefName"),
          "mergeCommit": p.get("mergeCommit"), "reviewDecision": p.get("reviewDecision") or "",
          "mergeStateStatus": p.get("mergeStateStatus"), "updatedAt": p.get("updatedAt"),
          "statusCheckRollup": [_row(c) for c in raw]}
