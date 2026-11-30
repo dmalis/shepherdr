@@ -1,0 +1,8 @@
+/* A switch that didn't take effect (switch-notice.tsx, dmalis/shepherdr#601): a warning, so amber with its icon (docs/design.md,
+   Colour: never the colour alone), a second line's size, under the status line and lined up with it. Its words wrap,
+   whole, on a phone. A touch screen's pad comes from ds.css's button rule. No transition. */
+.swn{display:flex;align-items:flex-start;gap:4px;margin:-4px 8px 8px;font-size:var(--sec);line-height:var(--secl);font-weight:500;color:var(--amber);text-align:start;overflow-wrap:anywhere}
+.swn>.i{flex:none;width:var(--ic-sm);height:var(--ic-sm);margin-top:calc((var(--secl) - var(--ic-sm)) / 2)}
+.swn:focus-visible{border-radius:4px}
+/* with a mouse, its words underline on hover, as a link does: it opens What applies here */
+@media(hover:hover){.swn:hover>span{text-decoration:underline;text-underline-offset:2px}}

@@ -14,6 +14,7 @@ import { waiting } from '@client/pending.ts'
 import { filterCountWords, LAST_KNOWN, lastKnownSaid, withoutLeft } from '@client/states.ts'
 import { copyText } from '@client/copy.ts'
 import { appliesMenuRow } from '@client/applies-open.tsx'
+import { SwitchNotice } from './switch-notice.tsx'
 import { alertWhat, taskAlerts, type Alert } from '@shared/needs-you.ts'
 import { askInChat, focusBox, focusChat, focusTask } from '@client/commands.ts'
 import { SpaceIcon } from '@client/space-icon.tsx'
@@ -584,6 +585,7 @@ function TaskTop({ task: t }: { task: Task }) {
   const left = past ? '' : leftWords(etaOf(t))
   const strong = !past && (w.tone === 'ask' || w.tone === 'ready' || w.tone === 'warn')
   return (
+    <>
     <div className="status">
       {past && <span>{LAST_KNOWN} ·</span>}
       {/* UI 11: red only for what waits on you, a failed check amber (docs/design.md, Colour) */}
@@ -594,6 +596,9 @@ function TaskTop({ task: t }: { task: Task }) {
       {t.stall && tstate(t) === 'working' && <span className="stall-w">· {tierLabel('shepherdr', t.stall.words)}</span>}
       {left && <span>· {left}</span>}
     </div>
+    {/* dmalis/shepherdr#601: a switch that didn't take effect, under it while it works and after */}
+    <SwitchNotice t={t} />
+    </>
   )
 }
 
