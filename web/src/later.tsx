@@ -44,6 +44,23 @@ export function laterFailed(e?: unknown) {
   notice("This part of Shepherdr couldn't load. Check the connection, then reload.", { tone: 'error', sticky: true, act: { label: 'Reload', run: updateNow } })
 }
 
+/** an action that opens something from a part that comes later: at once when the part is here; while it is coming,
+ *  a second ask joins the first, so a double tap on a slow connection opens one copy, not two, with the last ask's
+ *  choice (New space on another machine opens on that machine) (dmalis/shepherdr#724) */
+export function openLater<T, A extends unknown[]>(part: Later<T>, open: (m: T, ...a: A) => void): (...a: A) => Promise<void> {
+  let waiting: Promise<void> | null = null
+  let last: A
+  return (...a) => {
+    const m = part()
+    if (m) return Promise.resolve(open(m, ...a))
+    last = a
+    return (waiting ??= part
+      .load()
+      .then((m) => open(m, ...last), laterFailed)
+      .finally(() => (waiting = null)))
+  }
+}
+
 /** a view whose code comes later: nothing in its place until it is here, then the view itself. `failed` closes
  *  whatever it was opened in, when its code can't be fetched (so no empty layer is left over the app); it gets the
  *  view's props, so it can close the one place that opened it */

@@ -38,7 +38,9 @@ export default defineConfig({
   css: { postcss: { plugins: [zoomCss()] } },
   resolve: { alias: { '@shared': at('./shared'), '@client': at('./src'), '@plugins': at('./plugins'), '@core': at('../core') } },
   // the changelog's chunk named by what every checkout of a commit shares, so a shallow clone builds the same bytes
-  // (web/first-screen-map.ts)
-  build: { outDir: at('./dist'), emptyOutDir: true, chunkSizeWarningLimit: 900, rolldownOptions: { output: { chunkFileNames: steadyNames(VERSION, STAMP?.commit ?? '', readFileSync(at('../CHANGELOG.md'), 'utf8')) } } },
+  // (web/first-screen-map.ts). The first screen's script is one file (dmalis/shepherdr#724): every module the page
+  // imports statically ($initial), so the code it shares with a later part isn't cut into many small files, each
+  // compressed on its own. Later parts import from it; what comes later stays in chunks of its own.
+  build: { outDir: at('./dist'), emptyOutDir: true, chunkSizeWarningLimit: 900, rolldownOptions: { output: { codeSplitting: { groups: [{ name: 'first', tags: ['$initial'] }] }, chunkFileNames: steadyNames(VERSION, STAMP?.commit ?? '', readFileSync(at('../CHANGELOG.md'), 'utf8')) } } },
   server: { host: '127.0.0.1', allowedHosts: ['.ts.net'], proxy: { '/api': { target: process.env.SHEPHERDR_API_URL || `http://127.0.0.1:${process.env.SHEPHERDR_PORT || 7788}`, ws: true } } },
 })

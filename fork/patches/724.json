@@ -1,0 +1,24 @@
+{
+  "issue": 724,
+  "name": "the first screen keeps room under its budget",
+  "files": [
+    "web/vite.config.ts",
+    "web/first-screen.ts",
+    "web/first-screen.base.json",
+    "web/plugins/mcp-apps/client.tsx",
+    "web/plugins/mcp-apps/mcp-apps.css",
+    "web/plugins/mcp-apps/view.tsx",
+    "web/plugins/vision/client.tsx",
+    "web/plugins/whatsnew/client.tsx",
+    "web/demo/serve.ts",
+    "web/src/later.tsx",
+    "web/src/list.tsx",
+    "docs/design.md"
+  ],
+  "tests": [
+    "web/first-screen.test.ts",
+    "web/plugins/mcp-apps/shell.test.tsx",
+    "web/src/boot.test.ts",
+    "web/src/list.test.tsx"
+  ]
+}

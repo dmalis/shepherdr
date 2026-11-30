@@ -3,7 +3,7 @@
 import { expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { boot } from './boot.ts'
-import { later, warmLater } from './later.tsx'
+import { later, openLater, warmLater } from './later.tsx'
 import type { ClientPlugin } from './kernel.ts'
 
 const plugin = (name: string): ClientPlugin => ({ name, setup: () => undefined }) as ClientPlugin
@@ -92,9 +92,13 @@ test('the idle warm-up fetches the app’s parts and those of plugins that are o
   later(() => (asked.push('voice'), Promise.resolve(1)), 'voice')
   later(() => (asked.push('screens'), Promise.resolve(1)), 'screens')
   warmLater(['screens'], 0)
-  await new Promise((r) => setTimeout(r, 400))
+  // in a run of every test file, the warm-up first fetches the real parts other files' imports registered, one at a
+  // time: wait for it to get here, not a fixed time
+  for (let t = Date.now(); !asked.includes('voice') && Date.now() - t < 20_000; ) await new Promise((r) => setTimeout(r, 25))
+  // and a moment more, in which a switched-off plugin's part would be asked next
+  await new Promise((r) => setTimeout(r, 200))
   expect(asked).toEqual(['app', 'voice'])
-})
+}, 30_000)
 
 test('a later part is fetched once, kept, and fetched again after a failure', async () => {
   let asked = 0
@@ -109,6 +113,27 @@ test('a later part is fetched once, kept, and fetched again after a failure', as
   expect(b).toBe(a)
   expect(part()).toBe(a)
   expect(asked).toBe(2)
+})
+
+// dmalis/shepherdr#724: a double tap on New space or Read while its code comes opens one dialog, not two
+test('an open from a later part: asks while it comes join the first with the last one’s choice, once here it opens at once, a failure tries again', async () => {
+  let fail = true
+  let arrive: () => void = () => undefined
+  const part = later(() => (fail ? Promise.reject(new Error('offline')) : new Promise<{ n: number }>((ok) => (arrive = () => ok({ n: 1 })))))
+  const opened: string[] = []
+  const open = openLater(part, (m, what: string) => void opened.push(`${what} ${m.n}`))
+  // offline: nothing opens, the app says so, and the next tap asks again
+  await open('first')
+  expect(opened).toEqual([])
+  fail = false
+  const taps = [open('a'), open('b'), open('c')]
+  expect(opened).toEqual([])
+  arrive()
+  await Promise.all(taps)
+  expect(opened).toEqual(['c 1'])
+  // here now: each tap opens at once, in the same turn
+  void open('d')
+  expect(opened).toEqual(['c 1', 'd 1'])
 })
 
 // the seams: start() goes through boot, and each heavy view is reached only through import()
