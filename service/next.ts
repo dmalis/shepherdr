@@ -88,14 +88,21 @@ const MERGE_BACK: Record<LevelConfig["merge"], string> = { done: "ask", checks: 
 const pickOf = (v: any): AgentPick | null => (v && typeof v === "object" && typeof v.agent === "string" ? { agent: v.agent, model: v.model ?? null, effort: v.effort ?? null, fast: v.fast === "ultrafast" ? "ultrafast" : !!v.fast, perm: v.perm ?? null,
   ...(compactOf(v.compact) ? { compact: compactOf(v.compact) } : {}) } : null);
 
+const PICK_FIELDS = ["agent", "model", "effort", "fast", "perm", "compact"];
+
 /** What an unset role runs: the first installed agent's own defaults; reviews, the other agent where there is one. */
 export type Defaults = { Chats: AgentPick; Tasks: AgentPick; Reviews: AgentPick };
 
-function levelOf(layer: any, base: LevelConfig): { lv: LevelConfig; own: string[] } {
+/** fieldwise: a role's pick merged field by field over base's, as herdr-task's settings_for merges a file's layers
+ *  (dmalis/shepherdr#640: a repo, or the older machine layer, may set only a model or an effort) */
+function levelOf(layer: any, base: LevelConfig, fieldwise = false): { lv: LevelConfig; own: string[] } {
   const own: string[] = [];
   const agents = { ...base.agents };
   for (const [name, key] of Object.entries(ROLE) as [keyof typeof ROLE, string][]) {
-    const p = pickOf(layer?.[key]);
+    const raw = layer?.[key];
+    const set = fieldwise && raw && typeof raw === "object" && !Array.isArray(raw)
+      ? Object.fromEntries(Object.entries(raw).filter(([k, v]) => PICK_FIELDS.includes(k) && v !== null && v !== undefined)) : null;
+    const p = set ? (Object.keys(set).length ? pickOf({ ...base.agents[name], ...set }) : null) : pickOf(raw);
     if (p) { agents[name] = p; own.push(`agents.${name}`); }
   }
   const t = layer?.tasks ?? {};
@@ -189,10 +196,12 @@ export function reposOf(spaces: { id: string; folder?: string; machine?: string 
 /** dmalis/shepherdr#640: a repo's level for the editor, through What applies here's layers in herdr-task's order
  *  (settings.py settings_for): Everywhere's (all), then the older machine layer's task sections, then the repo's own.
  *  own: only what the repo itself sets (its Reset). */
-export function repoLevel(l: Layers, all: LevelConfig): LevelConfig & { own: string[] } {
-  const older = levelOf(only(l.legacy, (k) => REPO_SECTIONS.includes(k)), all).lv;
-  const { lv, own } = levelOf(l.project, older);
-  return { ...lv, own };
+export function repoLevel(l: Layers, all: LevelConfig): LevelConfig & { own: string[]; older?: string[] } {
+  const older = levelOf(only(l.legacy, (k) => REPO_SECTIONS.includes(k)), all, true);
+  const { lv, own } = levelOf(l.project, older.lv, true);
+  // what the older layer sets: an editor row the repo doesn't set itself says so instead of Same as Everything, and a
+  // Reset there goes back to it, not to Everything's
+  return { ...lv, own, ...(older.own.length ? { older: older.own } : {}) };
 }
 
 export function configOf(input: { defaults: Defaults; spaces: string[]; secrets: { name: string; space: string | null }[]; plans: Config["plans"]; addMachine?: string; desktops?: string[]; repos?: RepoInfo[] }): Config {

@@ -9,10 +9,12 @@
     "web/shared/vision.ts",
     "web/src/applies-sheet.tsx",
     "web/demo/data.ts",
-    "docs/settings.md"
+    "docs/settings.md",
+    "service/model.ts"
   ],
   "tests": [
     "service/settings-are-law.test.ts",
-    "web/shared/applies.test.ts"
+    "web/shared/applies.test.ts",
+    "service/review-rows.test.ts"
   ]
 }

@@ -307,6 +307,8 @@ test('dmalis/shepherdr#643: a task’s Project vision: the copy it kept, its own
   const none = byId(taskApplies(project, { repo: '/r', launched }, t0)).vision
   expect(none).toMatchObject({ value: 'None kept', from: 'unknown', kept: true, usual: 'docs/vision.md, from This project', note: 'It started before this setting, or with Project vision off' })
   expect(none.path).toBeUndefined()
+  // an older record with a start time and no launch command kept: still started, never today's path as its own
+  expect(byId(taskApplies(project, { repo: '/r' }, { ...t0, started: 5 })).vision).toMatchObject({ value: 'None kept', from: 'unknown', usual: 'docs/vision.md, from This project' })
   // not started: its own --set over the project's (false or an off word: Off); the project's with none
   expect(byId(taskApplies(project, { repo: '/r', set: { vision: 'part/VISION.md' } }, t0)).vision).toMatchObject({ value: 'part/VISION.md', from: 'task', usual: 'docs/vision.md' })
   expect(byId(taskApplies(project, { repo: '/r', set: { vision: false } }, t0)).vision).toMatchObject({ value: 'Off', from: 'task' })

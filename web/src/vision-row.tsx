@@ -156,7 +156,9 @@ export function VisionRow({ snap, place, lv, own }: { snap: Snapshot; place: str
     <div className="kset vis-row">
       <SRow label={<>{LABEL}{all ? <EverythingSource set={path !== VISION_DEFAULT} /> : <Own place={place} own={own(VISION_KEY)} k={VISION_KEY} />}
         <small>{all ? (pluginOn ? 'The file in each project that says what it’s for. Every new task’s agents get it; your words still win.' : 'Project vision is off.') : 'A path inside this project. A monorepo points it at its part’s file.'}</small></>} wrap>
-        {repo && pluginOn && <Tgl label={`${LABEL} for ${repo.name}`} on={!offHere} onChange={(on) => void tryAct({ type: 'config', place, key: VISION_KEY, value: on ? null : false })} />}
+        {/* on: back to Everything's, unless an older machine setting would keep it off (dmalis/shepherdr#640): then
+            the path as this repo's own */}
+        {repo && pluginOn && <Tgl label={`${LABEL} for ${repo.name}`} on={!offHere} onChange={(on) => void tryAct({ type: 'config', place, key: VISION_KEY, value: !on ? false : own(VISION_KEY) && !repo.older?.includes(VISION_KEY) ? null : path })} />}
         {all && !pluginOn && <Btn small onClick={() => openSettings('all', 'Plugins')}>Open Plugins</Btn>}
       </SRow>
       <PathField place={place} value={path} off={!pluginOn || offHere} />

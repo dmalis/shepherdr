@@ -59,9 +59,43 @@ test("#640: the editor and What applies here resolve a repo through the same lay
   expect(r.agents.Chats.agent).toBe("claude");
   // Everywhere's still shows Everywhere's own
   expect(config().all.merge).toBe("done");
+  // the editor's small print names the older layer for what it sets (Own reads `older`)
+  expect(r.older).toEqual(["merge"]);
   // a pushed file names its machine with "here"
   writeFileSync(file, JSON.stringify({ here: "mini", everywhere: { tasks: { merge: "auto" } }, machines: { mini: { tasks: { merge: "checks" } }, local: { tasks: { merge: "auto" } } } }));
   expect(same()).toMatchObject({ merge: "checks" });
+});
+
+test("#640: a pick merged field by field, as herdr-task's settings_for does, in the editor and the sheet alike", () => {
+  // Everywhere's Tasks agent and reviewer; the older machine layer sets only an effort, the repo only a model
+  writeFileSync(file, JSON.stringify({ everywhere: { worker: { agent: "claude", model: "opus" }, reviewer: { agent: "codex", model: "gpt-5" } },
+    machines: { local: { worker: { effort: "high" } } }, repos: { "/r/shop": { reviewer: { effort: "low", model: null } } } }));
+  const r = config().repos![0]!;
+  const rows = byId(r.applies!);
+  expect(r.agents.Tasks).toMatchObject({ agent: "claude", model: "opus", effort: "high" });
+  expect(rows.agent.value).toBe("Claude Code · opus · high");
+  // null inherits, as herdr-task's update skips None
+  expect(r.agents.Reviews).toMatchObject({ agent: "codex", model: "gpt-5", effort: "low" });
+  expect(rows.reviewer.value).toBe("Codex · gpt-5 · low");
+  expect(r.own).toEqual(["agents.Reviews"]);
+  expect(r.older).toEqual(["agents.Tasks"]);
+  // Everywhere's own level is unchanged: a whole pick
+  expect(config().all.agents.Tasks).toMatchObject({ agent: "claude", model: "opus", effort: null });
+});
+
+test("#640: a repo that inherits Project vision Off from the older machine layer can turn it on with a path of its own", () => {
+  writeFileSync(file, JSON.stringify({ everywhere: {}, machines: { local: { tasks: { vision: false } } } }));
+  let r = config().repos![0]!;
+  expect([r.vision, byId(r.applies!).vision.value, byId(r.applies!).vision.from, r.older]).toEqual([false, "Off", "legacy", ["vision"]]);
+  // what the toggle sends then (vision-row.tsx): the path, not null, which would leave the older Off in place
+  setConfig("repo:/r/shop", "vision", "VISION.md");
+  r = config().repos![0]!;
+  expect([r.vision, byId(r.applies!).vision.value, byId(r.applies!).vision.from]).toEqual(["VISION.md", "VISION.md", "project"]);
+  const row = readFileSync(join(import.meta.dir, "../web/src/vision-row.tsx"), "utf8");
+  expect(row).toContain("value: !on ? false : own(VISION_KEY) && !repo.older?.includes(VISION_KEY) ? null : path");
+  const own = readFileSync(join(import.meta.dir, "../web/src/settings-rows.tsx"), "utf8");
+  expect(own).toContain("?.older?.includes(k === 'review_rounds' ? 'review' : k)");
+  expect(own).toContain("'From this machine’s older setting'");
 });
 
 test("#643: the vision a task kept, and its own path, as taskFacts passes them on", () => {

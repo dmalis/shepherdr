@@ -2178,6 +2178,8 @@ export interface WaitOwner { owner: 'you' | 'shepherdr'; up?: string; deadline?:
 export interface RepoConfig extends LevelConfig {
   /** dmalis/shepherdr#602: What applies here, the values its tasks get, with their sources and timings */
   applies?: AppliesRow[]
+  /** dmalis/shepherdr#640: the rows (`own`'s ids) the older machine layer sets: their value when not set here */
+  older?: string[]
   /** its key in the settings file's repos: its folder here, "<machine>:<folder>" on another machine */
   key: string
   folder: string

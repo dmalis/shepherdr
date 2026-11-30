@@ -112,7 +112,9 @@ test("#602: a task's own seven rounds, its brief's kept rounds and Merge right a
       brief_review: { on: true, by: "repo", rounds: 2, rounds_by: "repo", final_check: false }, proof_held: true,
       agents: [{ argv, agent: "codex" }], review_reviewer: { agent: "claude", command: "env claude --permission-mode dontAsk" } },
     { id: 2, title: "Kept", state: "running", mode: "worktree", worktree: "/wt2", base: "main",
-      brief_review: { on: true, by: "all", rounds: 3, rounds_by: "all", final_check: true, final_check_by: "task" } },
+      brief_review: { on: true, by: "all", rounds: 3, rounds_by: "all", final_check: true, final_check_by: "task" },
+      // dmalis/shepherdr#643: the vision it started with (vision.take), its path set by the repo then
+      vision: { state: "used", path: "docs/v.md", at: 5, by: "repo", copy: "/store/.vision/x.md", sha: "abc" } },
     // said ready under "checks", the project's Right away since; waits for GitHub's approval
     { id: 3, title: "Approval", state: "ready", mode: "worktree", worktree: "/wt3", base: "main", auto_merge: "checks",
       pr: { number: 5, url: "u", needs_approval: true }, review_records: false, set: { final_check: "on" },
@@ -157,4 +159,9 @@ test("#602: a task's own seven rounds, its brief's kept rounds and Merge right a
   expect(b.rounds).toMatchObject({ value: "3 rounds", from: "everywhere", kept: true, usual: "2 rounds" });
   expect(b.final_check).toMatchObject({ value: "On", from: "task", kept: true });
   expect(b.merge.hold).toBeUndefined();
+  // dmalis/shepherdr#643: who set its vision's path reaches the task and its sheet's facts alike; its copy's place never
+  expect(two.vision).toEqual({ path: "docs/v.md", at: 5, by: "repo" });
+  expect(two.settings.visionKept).toEqual({ path: "docs/v.md", by: "repo", state: "used" });
+  expect(b.vision).toMatchObject({ value: "docs/v.md", from: "project", kept: true, usual: "VISION.md, from Default" });
+  expect(JSON.stringify(out.tasks)).not.toContain("/store/.vision");
 });

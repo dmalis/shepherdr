@@ -5,7 +5,10 @@
     "service/next.ts",
     "service/applies.ts",
     "web/shared/applies.ts",
-    "docs/settings.md"
+    "docs/settings.md",
+    "web/shared/types.ts",
+    "web/src/settings-rows.tsx",
+    "web/src/vision-row.tsx"
   ],
   "tests": [
     "service/settings-are-law.test.ts",

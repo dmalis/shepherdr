@@ -207,7 +207,7 @@ const decidesWords = (v: string) => DECIDES.find(([x]) => x === v)?.[1] ?? v
 /** The task page's rows: its project's (its own space's, for an older settings file), with what the task set itself,
  *  what its brief, its launch, its wait or its ready kept (beside what the project gives now), and what holds it. What
  *  its record doesn't say stays not recorded. */
-export function taskApplies(project: AppliesRow[], f: TaskSettingFacts, t: Pick<Task, 'status' | 'checksWait' | 'waitsWhy' | 'mergeFailed' | 'wait' | 'reviewerNotice'>, owner?: WaitOwner | null, now = Date.now()): AppliesRow[] {
+export function taskApplies(project: AppliesRow[], f: TaskSettingFacts, t: Pick<Task, 'status' | 'checksWait' | 'waitsWhy' | 'mergeFailed' | 'wait' | 'reviewerNotice' | 'started'>, owner?: WaitOwner | null, now = Date.now()): AppliesRow[] {
   const rows = f.applies ?? project
   const at = (id: AppliesRow['id']) => rows.find((r) => r.id === id)
   const set = f.set ?? {}
@@ -309,7 +309,8 @@ export function taskApplies(project: AppliesRow[], f: TaskSettingFacts, t: Pick<
     const from = fromBy(vk.by)
     const state = VISION_STATE[vk.state]
     push('vision', { value: vk.path, path: true, from, kept: true, when: 'brief', note: notes(state && `The file was ${state} when it started`, pluginNote), ...beside(pv, vk.path, from) })
-  } else if (started) {
+  } else if (started || !!t.started) {
+    // its first agent's start time counts too: an older record may keep no launch command
     push('vision', { value: 'None kept', path: undefined, from: 'unknown', kept: true, when: 'brief', note: notes('It started before this setting, or with Project vision off', pluginNote), ...beside(pv, 'None kept', 'unknown') })
   } else if (set.vision !== undefined && !pluginNote) push('vision', { value: visionIsOff(set.vision) ? 'Off' : String(set.vision), path: visionIsOff(set.vision) ? undefined : true, from: 'task', note: undefined })
   else push('vision', null)
