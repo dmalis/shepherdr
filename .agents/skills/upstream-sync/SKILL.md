@@ -92,6 +92,10 @@ on from their records ([Held](#held)).
    patch-list`), never the open issue list. For each one:
    - read what upstream changed in its files (`git log -p <old release>..<release sha> -- <its files>`) and adapt it
      as the fork-patch skill's step 4 says;
+   - where upstream's change meets a screen one of our patches redesigned: keep every function of both sides first
+     (their new buttons and info show in our design). Hold the sync only for a missing or broken function, never for
+     looks. Attach demo shots of that screen (`bun web/demo/shots.ts`, 390 px and desktop) as a record, and list what
+     only looks off in the PR as left for later (the person, 2026-11-30);
    - upstream now does the same thing: take theirs. Drop the patch and its file, comment on its issue (open or
      closed) and label it `fixed-upstream`; step 7 says so on it after the install without it is healthy. Keep ours
      only where it is clearly better for the person, cut down to a small addition on top of theirs, with why on its
