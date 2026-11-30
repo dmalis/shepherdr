@@ -33,7 +33,8 @@ export const PLUGINS: { id: string; name: string; always?: boolean; offByDefault
   { id: "feedback", name: "Feedback" },
   { id: "triage", name: "Triage" },
   // dmalis/shepherdr#488: the quiet stall view, on by default (quiet only: never counted, never pushed)
-  { id: "stalls", name: "Stalls" },
+  // dmalis/shepherdr#597: its overdue list's built-in display limits (service/stalls.ts LIMITS), said under its switch (about)
+  { id: "stalls", name: "Stalls", about: "Lists what holds work up. A stop shows at once; a waiting task, reviewer, held message or blocked schedule run after 5 minutes; a wait on another project’s task after 20. A working task shows after 20 minutes with nothing happening, or once it runs past its own estimate by as much again (at least 20 minutes). A space lists up to 50 waits of each kind, fewer if a machine’s list would pass 128 KB, and counts the overdue rest: herdr-task overdue lists every one. Quiet or late working tasks aren’t capped. Only the list: retries and alerts keep their own times." },
   // dmalis/shepherdr#581: a project's vision file, read once as a task starts and given to its agents (herdr-task vision.py)
   { id: "vision", name: "Project vision", about: "Gives your agents the project’s vision file, when it has one." },
   { id: "radar", name: "Radar (prototype)", offByDefault: true, demo: true },
@@ -526,6 +527,8 @@ export function enrich(snap: Snapshot, f: Facts): Snapshot {
       ...(x.merge_failed ? { mergeFailed: String(x.merge_failed).slice(0, 200) } : {}),
       // dmalis/shepherdr#581: the vision it started with, only when one was used and the plugin is on
       ...(x.vision?.state === "used" && typeof x.vision.path === "string" && pluginOn("vision") ? { vision: { path: x.vision.path.slice(0, 300), ...(typeof x.vision.at === "number" ? { at: x.vision.at } : {}) } } : {}),
+      // dmalis/shepherdr#576: an earlier merge queue entry may still be active (its own card, beside any problem)
+      ...(x.queue_unsure ? { queueUnsure: true } : {}),
       // nothing to merge, closed by its Merge setting at ready, or why a Ready one waits for the person (herdr_task/waits.py)
       ...(x.nothing_to_merge ? { nothingToMerge: true, ...(Array.isArray(x.left_files) && x.left_files.length ? { leftFiles: x.left_files.slice(0, 20).map(String) } : {}) } : {}),
       ...(x.closed_alone && t.status === "done" ? { closedAlone: true } : {}),

@@ -3622,7 +3622,17 @@ class WorkAfterTheMerge(unittest.TestCase):
         tip = self.merged()
         self.task.update(state="done", merged=True, merged_head=tip, merged_head_by="github")
         later = self.change(self.task["worktree"], "one more rule")
-        self.git(self.main, "merge", "--quiet", "-s", "ours", "--no-edit", later)  # main holds it as an ancestor
+        # dmalis/shepherdr#630: main holds it as an ancestor but not its change (a merge that kept main's side): not
+        # proven to be on main, so it's offered and kept
+        self.git(self.main, "branch", "before-ours")
+        self.git(self.main, "merge", "--quiet", "-s", "ours", "--no-edit", later)
+        got = self.after_merge.record(self.store, self.task, force=True)
+        self.assertFalse(got["on_main"])
+        self.assertEqual([c["s"] for c in got["commits"]], ["one more rule"])
+        self.assertTrue(self.after_merge.unsaved(self.store, self.task))
+        # a merge that took its change: already on main
+        self.git(self.main, "reset", "--quiet", "--hard", "before-ours")
+        self.git(self.main, "merge", "--quiet", "--no-ff", "-X", "theirs", "--no-edit", later)
         got = self.after_merge.record(self.store, self.task, force=True)
         self.assertTrue(got["on_main"])
         self.assertFalse(self.after_merge.unsaved(self.store, self.task))
@@ -3668,6 +3678,163 @@ class WorkAfterTheMerge(unittest.TestCase):
         carried = self.task["after_merge"]["follow_up"]["tip"]
         self.assertEqual(self.task["after_merge_carried"], carried)
         self.assertEqual(carried, self.git(self.main, "rev-parse", f"refs/heads/{self.task['branch']}"))
+
+    def put(self, name, text, subject):
+        with open(os.path.join(self.task["worktree"], name), "w") as f:
+            f.write(text)
+        self.git(self.task["worktree"], "add", name)
+        return self.commit(self.task["worktree"], subject)
+
+    def test_a_change_only_spaces_tell_from_the_carried_one_is_still_offered(self):
+        """dmalis/shepherdr#630 review: after its follow-up, the branch reset and the same lines committed again with an
+        indent moved (git cherry's patch-ids ignore whitespace): that is new work, offered and its worktree kept."""
+        tip = self.merged()
+        self.task.update(state="done", merged=True, merged_head=tip, merged_head_by="github", space="sp1")
+        self.put("rule.py", "if on:\n    run()\n    log()\n", "Log each run")
+        self.follow_up()
+        self.git(self.task["worktree"], "reset", "-q", "--hard", tip)
+        self.put("rule.py", "if on:\n    run()\nlog()\n", "Log every time")
+        got = self.after_merge.record(self.store, self.task, force=True)
+        self.assertEqual([c["s"] for c in got["commits"]], ["Log every time"])
+        self.assertFalse(got["on_main"])
+        self.assertTrue(self.after_merge.unsaved(self.store, self.task))
+        # the very same change committed again is exactly what its follow-up's branch has: nothing left to offer
+        self.git(self.task["worktree"], "reset", "-q", "--hard", tip)
+        self.put("rule.py", "if on:\n    run()\n    log()\n", "Log each run, again")
+        self.assertIsNone(self.after_merge.record(self.store, self.task, force=True))
+        carried = self.task["after_merge_carries"][-1]
+        self.assertEqual(self.git(self.main, "show", f"{carried}:rule.py"), "if on:\n    run()\n    log()")
+
+    def test_a_patch_reverted_on_main_beside_a_new_one_is_offered_too(self):
+        """dmalis/shepherdr#630 review: two commits after the merge; the first cherry-picked onto main and reverted
+        there, the second new: both are offered (git cherry's "-" is checked, not trusted)."""
+        tip = self.merged()
+        self.task.update(state="done", merged=True, merged_head=tip, merged_head_by="github")
+        first = self.put("retry.txt", "retry\n", "Retry")
+        self.put("timeout.txt", "timeout\n", "Time out")
+        self.git(self.main, "cherry-pick", first)
+        self.git(self.main, "revert", "--no-edit", "HEAD")
+        got = self.after_merge.record(self.store, self.task, force=True)
+        self.assertEqual([c["s"] for c in got["commits"]], ["Retry", "Time out"])
+        self.assertFalse(got["on_main"])
+
+    def test_a_follow_up_branch_reset_away_keeps_the_work_and_offers_it(self):
+        """#630 review 2: its follow-up carried the later commit, then that follow-up's branch was reset to main: the
+        commit is on no branch but its own, so it's offered again and its worktree kept, never "carried"."""
+        tip = self.merged()
+        self.task.update(state="done", merged=True, merged_head=tip, merged_head_by="github", space="sp1")
+        self.put("retry.txt", "retry\n", "Retry")
+        self.follow_up()
+        got = self.after_merge.record(self.store, self.task, force=True)
+        self.assertTrue(got.get("follow_up"))
+        self.assertFalse(self.after_merge.unsaved(self.store, self.task), "carried: proven on its follow-up's branch")
+        self.git(self.main, "branch", "-f", self.task["after_merge_carries"][-1], "main")
+        got = self.after_merge.record(self.store, self.task)  # review 3: read again on its own, the follow-up moved
+        self.assertEqual([c["s"] for c in got["commits"]], ["Retry"])
+        self.assertFalse(got.get("follow_up"))
+        self.assertTrue(self.after_merge.unsaved(self.store, self.task))
+
+    def test_a_follow_up_that_reverted_what_it_carried_keeps_the_work(self):
+        """#630 review 3: its follow-up's branch has the carried commit, then a revert of it: the change is on no tip, so
+        it's offered again and its worktree kept (each commit is checked against the follow-up's branch as it is now)."""
+        tip = self.merged()
+        self.task.update(state="done", merged=True, merged_head=tip, merged_head_by="github", space="sp1")
+        self.put("retry.txt", "retry\n", "Retry")
+        self.follow_up()
+        self.assertTrue(self.after_merge.record(self.store, self.task).get("follow_up"))
+        br = f"refs/heads/{self.task['after_merge_carries'][-1]}"
+        back = self.git(self.main, "commit-tree", self.git(self.main, "rev-parse", f"{br}~1^{{tree}}"), "-p", br,
+                        "-m", "Revert Retry")
+        self.git(self.main, "update-ref", br, back)
+        got = self.after_merge.record(self.store, self.task)
+        self.assertEqual([c["s"] for c in got["commits"]], ["Retry"])
+        self.assertTrue(self.after_merge.unsaved(self.store, self.task))
+
+    def rebase_onto_main(self):
+        """Its branch rebased onto main after the merge (its merged head no longer under it): its tip."""
+        self.git(self.task["worktree"], "rebase", "-q", "main")
+        return self.git(self.task["worktree"], "rev-parse", "HEAD")
+
+    def revert_on(self, branch, sha):
+        """A revert of sha's change on branch, made without a checkout of it."""
+        ref = f"refs/heads/{branch}"
+        work = os.path.join(self.root, "revert-" + branch.replace("/", "-"))
+        self.git(self.main, "worktree", "add", "-q", "--detach", work, ref)
+        self.git(work, "revert", "--no-edit", sha)
+        self.git(self.main, "update-ref", ref, self.git(work, "rev-parse", "HEAD"))
+        self.git(self.main, "worktree", "remove", "--force", work)
+
+    def test_a_rebased_branch_main_fast_forwarded_to_and_reverted_is_kept(self):
+        """#630 review 4: rebased after the merge, main fast-forwarded to it and then reverted its commit: nothing is
+        left to name, yet its change is on no other tip, so cleanup keeps it (can't tell), never "nothing came after"."""
+        tip = self.merged()
+        self.task.update(state="done", merged=True, merged_head=tip, merged_head_by="github")
+        self.put("retry.txt", "retry\n", "Retry")
+        mine = self.rebase_onto_main()
+        self.git(self.main, "merge", "-q", "--ff-only", mine)
+        self.git(self.main, "revert", "--no-edit", mine)
+        self.assertTrue(self.after_merge.unsaved(self.store, self.task))
+        words = self.after_merge.ready_words(self.store, self.task, self.after_merge.record(self.store, self.task))
+        self.assertTrue("can't tell" in words or "still changes" in words, words)  # never "nothing" while kept
+        self.assertIn("retry.txt", words)
+        self.assertNotIn("End your turn", words)
+
+    def test_a_carried_change_reverted_on_main_and_its_follow_up_is_kept(self):
+        """#630 review 4: rebased; a follow-up carries Retry; main fast-forwards to Retry and reverts it, and so does the
+        follow-up; a second follow-up carries Time out. Each commit left to name is on a follow-up's branch, yet Retry's
+        change is on no tip but its own: kept (can't tell), never tidied away."""
+        tip = self.merged()
+        self.task.update(state="done", merged=True, merged_head=tip, merged_head_by="github", space="sp1")
+        self.put("retry.txt", "retry\n", "Retry")
+        mine = self.rebase_onto_main()
+        self.follow_up()
+        self.git(self.main, "merge", "-q", "--ff-only", mine)
+        self.git(self.main, "revert", "--no-edit", mine)
+        self.revert_on(self.task["after_merge_carries"][-1], f"refs/heads/{self.task['after_merge_carries'][-1]}")
+        self.put("timeout.txt", "timeout\n", "Time out")
+        self.follow_up()
+        self.assertTrue(self.after_merge.unsaved(self.store, self.task))
+        words = self.after_merge.ready_words(self.store, self.task, self.after_merge.record(self.store, self.task))
+        self.assertTrue("can't tell" in words or "still changes" in words, words)  # never "nothing" while kept
+        self.assertIn("retry.txt", words)
+        self.assertNotIn("End your turn", words)
+
+    def test_two_follow_ups_never_make_a_third(self):
+        """#630 review 3: one follow-up carried Retry, a second Time out: each commit is on one of their branches, so
+        nothing is left and a third follow-up is refused, never one that carries Retry again."""
+        from herdr_task.base import Fail
+        tip = self.merged()
+        self.task.update(state="done", merged=True, merged_head=tip, merged_head_by="github", space="sp1")
+        self.put("retry.txt", "retry\n", "Retry")
+        self.follow_up()
+        self.put("timeout.txt", "timeout\n", "Time out")
+        self.assertEqual([c["s"] for c in self.after_merge.record(self.store, self.task)["commits"]], ["Time out"])
+        self.follow_up()
+        self.assertEqual(len(self.task["after_merge_carries"]), 2)
+        self.assertIsNone(self.after_merge.left_after(self.store, self.task))
+        self.assertFalse(self.after_merge.unsaved(self.store, self.task))
+        with self.assertRaises(Fail):
+            self.follow_up()
+
+    def test_a_commit_merged_into_main_then_reverted_beside_a_new_one_is_offered_too(self):
+        """#630 review 2: the very commit merged into main (git cherry leaves it out: main holds it by history), that
+        merge reverted, and a newer commit on top: both are offered."""
+        tip = self.merged()
+        self.task.update(state="done", merged=True, merged_head=tip, merged_head_by="github")
+        first = self.put("retry.txt", "retry\n", "Retry")
+        self.git(self.main, "merge", "-q", "--no-ff", "-m", "Merge retry", first)
+        self.git(self.main, "revert", "--no-edit", "-m", "1", "HEAD")
+        self.put("timeout.txt", "timeout\n", "Time out")
+        got = self.after_merge.record(self.store, self.task, force=True)
+        self.assertEqual([c["s"] for c in got["commits"]], ["Retry", "Time out"])
+        self.assertTrue(self.after_merge.unsaved(self.store, self.task))
+
+    def test_the_files_left_are_named_as_they_are(self):
+        """#630 review: a file name git would C-quote (not ASCII) is named as it is, so the diff command finds it."""
+        tip = self.merged()
+        later = self.put("café.txt", "menu\n", "Menu")
+        sure, files = self.after_merge.landed(self.main, "main", tip, later)
+        self.assertEqual((sure, files), (False, ["café.txt"]))
 
 
 class WorkOnARenamedBranch(unittest.TestCase):
@@ -3754,14 +3921,14 @@ class WorkOnARenamedBranch(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         return int(r.stdout.strip().rsplit("/", 1)[1])
 
-    def renamed_with_a_second_pr(self, more=True):
-        """More work after the merge, the branch renamed, pushed and opened as pull request #2 (by hand, as the agent
-        did)."""
+    def renamed_with_a_second_pr(self, more=True, base="main"):
+        """More work after the merge, the branch renamed, pushed and opened as pull request #2 into base (by hand, as
+        the agent did)."""
         if more:
             self.more_work()
         self.git(self.wt, "branch", "-m", self.branch, "login-part-2")
         self.git(self.wt, "push", "-q", "origin", "login-part-2")
-        self.assertEqual(self.open_pr("login-part-2", "Retry keeps the login"), 2)
+        self.assertEqual(self.open_pr("login-part-2", "Retry keeps the login", base=base), 2)
         return self.git(self.wt, "rev-parse", "HEAD")
 
     def set_task(self, **fields):
@@ -4054,28 +4221,32 @@ class WorkOnARenamedBranch(unittest.TestCase):
     def test_a_rebased_checkout_never_says_nothing_to_land(self):
         """The Assistant's answer (1): renamed and rebased after the squash merge, its one commit's patch put on main
         and then reverted there: by patch it's "already on main", yet main lacks it. Its merged head isn't under it
-        any more, so ready compares it with main: it names the file and the command to look, never "nothing"."""
+        any more; #630: its change isn't on main now, so it's offered as work left, and the follow-up it names, run as
+        said, carries it; never "nothing"."""
         self.done_after(self.more_work)
         self.git(self.wt, "branch", "-m", self.branch, "login-part-2")
         self.git(self.wt, "fetch", "-q", "origin", "main")
         self.git(self.wt, "rebase", "-q", "FETCH_HEAD")
-        self.to_main(self.git(self.wt, "rev-parse", "HEAD"), "-x")  # a copy on main, not this very commit
+        tip = self.git(self.wt, "rev-parse", "HEAD")
+        self.to_main(tip, "-x")  # a copy on main, not this very commit
         self.git(self.repo, "revert", "--no-edit", "HEAD")
         self.git(self.repo, "push", "-q", "origin", "HEAD:main")
         self.git(self.repo, "fetch", "-q", "origin")
         words = self.said()
         self.assertNotIn("Nothing on", words)
         self.assertNotIn("nothing to carry", words)
-        self.assertIn(f"This checkout (login-part-2; its branch {self.branch} is gone here) was rewritten after it "
-                      "merged", words)
-        self.assertIn("so its history can't tell what's left to land, and it changes 1 file since it left origin/main "
-                      "(retry.txt). Look with `git -C ", words)
-        look = shlex.split(next(c for c in re.findall(r"`([^`]*)`", words) if " diff " in c))
-        self.assertEqual(look[3:], ["diff", "origin/main...HEAD"])
-        self.assertIn("retry.txt", self.git(self.wt, *look[3:], "--stat"))
+        self.assertIn(f"This checkout (login-part-2; its branch {self.branch} is gone here) has 1 change since that main "
+                      "doesn't have (\"Retry keeps the login\")", words)
         # nothing differs: nothing to land, said plainly
         self.git(self.wt, "reset", "-q", "--hard", "origin/main")
         self.assertIn("Nothing on this checkout", self.said())
+        # the name given back and the follow-up run as said: its branch carries the reverted change
+        self.git(self.wt, "reset", "-q", "--hard", tip)
+        cmds = re.findall(r"`([^`]*)`", words)
+        self.git(self.wt, *shlex.split(next(c for c in cmds if " branch -m " in c))[3:])
+        self.ok(*next(c for c in self.commands(words) if c[1] == "follow-up")[1:])
+        n = self.task(self.task()["after_merge"]["follow_up"]["ref"])
+        self.assertEqual(self.git(self.repo, "show", f"{n['branch']}:retry.txt"), "retry keeps the login")
 
     def test_a_commit_already_on_the_base_is_not_carried(self):
         """The Assistant's answer (3): ready --pr 2 names a commit only this checkout has; once its change is
@@ -4150,9 +4321,9 @@ class WorkOnARenamedBranch(unittest.TestCase):
     def test_an_untracked_base_gets_the_command_that_tracks_it(self):
         """The Assistant's answer (2): add --pr only where add's own base lookup would find the base. A single-branch
         clone's fetch doesn't track release, so ready says so, gives the one command that tracks it, then add --pr;
-        run as said, add takes #2."""
-        self.renamed_with_a_second_pr()
+        run as said, add takes #2 (#630: which targets release itself, so add's own base is that one too)."""
         self.git(self.repo, "--git-dir", self.th.gh_remote, "branch", "release", "main")
+        self.renamed_with_a_second_pr(base="release")
         self.th.write_settings({"tasks": {"base": "release"}})
         self.git(self.repo, "config", "remote.origin.fetch", "+refs/heads/main:refs/remotes/origin/main")
         before = self.refs()
@@ -4172,7 +4343,8 @@ class WorkOnARenamedBranch(unittest.TestCase):
         out = self.ok(*add[1:])
         new = re.search(r"its key, for commands only: ([A-Z]+-\d+)", out).group(1)
         n = self.task(new)
-        self.assertEqual((n["pr"]["number"], n["pr"]["taken"]), (2, True))
+        self.assertEqual((n["pr"]["number"], n["pr"]["taken"], n.get("base")), (2, True, "release"))
+        self.assertEqual(sum(1 for c in re.findall(r"`([^`]*)`", words) if c.startswith("git ")), 1, words)
 
     def test_the_pull_request_is_checked_as_its_new_task_will_take_it(self):
         """Review round 1: the first task's base is release; #2 is from main into release. The new task's add --pr
@@ -4214,6 +4386,266 @@ class WorkOnARenamedBranch(unittest.TestCase):
         self.assertNotIn("Assistant for", words)
         self.assertIn(f"{self.branch} is gone here, so there is nothing to switch back to", words)
         self.assertIn(f"ready {self.key} --folder {self.repo} --pr <its number>`", words)
+
+    # ---- dmalis/shepherdr#630: ready says "nothing to land" only when it has proven it -------------------------------
+
+    def rebased(self):
+        """More work after the merge, the branch renamed and rebased onto main (its merged head no longer under it):
+        its tip."""
+        self.done_after(self.more_work)
+        self.git(self.wt, "branch", "-m", self.branch, "login-part-2")
+        self.git(self.wt, "fetch", "-q", "origin", "main")
+        self.git(self.wt, "rebase", "-q", "FETCH_HEAD")
+        return self.git(self.wt, "rev-parse", "HEAD")
+
+    def looked(self, words, verb):
+        """Runs the git command ready said to look with (in its checkout, or this repo for its branch): its output."""
+        look = shlex.split(next(c for c in re.findall(r"`([^`]*)`", words) if c.startswith("git ") and f" {verb} " in c))
+        self.assertEqual(look[:2], ["git", "-C"])
+        self.assertIn(look[2], (self.wt, self.repo))
+        return self.git(look[2], *look[3:])
+
+    def test_a_fast_forward_then_a_revert_on_main_is_work_left(self):
+        """main fast-forwarded to the rebased checkout, then its commit reverted there: the checkout is under main, yet
+        main lacks its change. Never "nothing"; the command it gives shows the change."""
+        tip = self.rebased()
+        self.git(self.wt, "push", "-q", "origin", "HEAD:main")
+        self.git(self.repo, "fetch", "-q", "origin")
+        self.git(self.repo, "merge", "-q", "--ff-only", "origin/main")
+        self.git(self.repo, "revert", "--no-edit", tip)
+        self.git(self.repo, "push", "-q", "origin", "HEAD:main")
+        self.git(self.repo, "fetch", "-q", "origin")
+        words = self.said()
+        self.assertNotIn("Nothing on", words)
+        self.assertNotIn("End your turn", words)
+        self.assertIn("(retry.txt)", words)
+        self.assertIn("run ready again with --pr <its number>", words)
+        self.assertIn("retry keeps the login", self.looked(words, "diff"))
+
+    def test_the_same_tree_after_a_cherry_pick_on_main_is_nothing_to_land(self):
+        """The rebased checkout's commit cherry-picked onto main (a copy): their trees are the same, so nothing is
+        left, and ready says so instead of a recovery."""
+        tip = self.rebased()
+        self.to_main(tip, "-x")
+        words = self.said()
+        self.assertNotIn("rewritten", words)
+        self.assertNotIn("--pr <its number>", words)
+        self.assertIn("already on main: nothing to carry. End your turn.", words)
+
+    def test_a_base_gone_here_gives_cant_tell_never_end_your_turn(self):
+        """The task's saved base deleted locally and from the remote-tracking refs: ready can't compare, so it says so
+        with the command that shows its later commit, never "End your turn"."""
+        self.git(self.repo, "push", "-q", "origin", "origin/main:refs/heads/release")
+        self.git(self.repo, "fetch", "-q", "origin")
+        self.done_after(self.more_work)
+        self.set_task(base="release", base_set=True)
+        self.git(self.repo, "update-ref", "-d", "refs/remotes/origin/release")
+        self.assertEqual(self.git(self.repo, "for-each-ref", "refs/heads/release", "refs/remotes/origin/release"), "")
+        words = self.said()
+        self.assertNotIn("End your turn", words)
+        self.assertNotIn("Nothing on", words)
+        self.assertIn("can't tell", words)
+        self.assertIn("Retry keeps the login", self.looked(words, "log"))
+
+    def tracks_only_main(self):
+        self.git(self.repo, "config", "remote.origin.fetch", "+refs/heads/main:refs/remotes/origin/main")
+
+    def test_a_pull_request_into_release_in_a_main_only_clone(self):
+        """#2 targets release, and this clone's fetch tracks main only: add --pr would be refused, so ready gives the one
+        command that tracks release first; run as said, add takes #2 onto release."""
+        self.git(self.repo, "--git-dir", self.th.gh_remote, "branch", "release", "main")
+        self.tracks_only_main()
+        self.renamed_with_a_second_pr(base="release")
+        before = self.refs()
+        words = self.said("--pr", "2")
+        self.assertEqual(self.refs(), before, "ready fetched or made nothing")
+        self.assertIn("(#2 merges into release, which isn't tracked here, and add needs it: that makes it tracked), "
+                      "then `", words)
+        track = shlex.split(next(c for c in re.findall(r"`([^`]*)`", words) if c.startswith("git ")))
+        self.assertEqual(track, ["git", "-C", self.repo, "config", "--add", "remote.origin.fetch",
+                                 "+refs/heads/release:refs/remotes/origin/release"])
+        add = next(c for c in self.commands(words) if c[1] == "add")
+        r = self.ht(*add[1:])
+        self.assertNotEqual(r["code"], 0)
+        self.assertIn("There is no branch release here or on origin.", r["err"] + r["out"])
+        self.git(self.repo, *track[3:])
+        out = self.ok(*add[1:])
+        n = self.task(re.search(r"its key, for commands only: ([A-Z]+-\d+)", out).group(1))
+        self.assertEqual((n["pr"]["number"], n["pr"]["taken"], n.get("base")), (2, True, "release"))
+
+    def test_patch_equivalence_is_read_against_the_pull_requests_target(self):
+        """#2 targets release: a commit only this checkout has is still named once its copy is on main, and no longer
+        once its copy is on release."""
+        self.git(self.repo, "--git-dir", self.th.gh_remote, "branch", "release", "main")
+        self.git(self.repo, "fetch", "-q", "origin")
+        self.renamed_with_a_second_pr(base="release")
+        only = self.commit("twice.txt", "retry twice\n", "Retry twice")
+        named = "This checkout has 1 commit #2 doesn't (\"Retry twice\")"
+        self.assertIn(named, self.said("--pr", "2"))
+        self.to_main(only)
+        self.assertIn(named, self.said("--pr", "2"), "main isn't where #2 goes")
+        self.git(self.repo, "switch", "-q", "-c", "rel", "origin/release")
+        self.git(self.repo, "cherry-pick", only)
+        self.git(self.repo, "push", "-q", "origin", "HEAD:release")
+        self.git(self.repo, "switch", "-q", "main")
+        self.git(self.repo, "fetch", "-q", "origin")
+        self.assertNotIn("This checkout has", self.said("--pr", "2"))
+
+    def test_a_commit_a_follow_up_carried_is_not_offered_again_after_a_reset(self):
+        """Its follow-up carries the later commit; the checkout reset back, the same change committed again and the
+        branch renamed: that change isn't offered a second time."""
+        self.done_after(self.more_work)
+        self.ok("follow-up", self.key)
+        self.git(self.wt, "reset", "-q", "--hard", "HEAD~1")
+        self.commit("retry.txt", "retry keeps the login\n", "Retry keeps the login, redone")
+        self.set_task(after_merge_looked=0)
+        self.ok("tick")
+        self.git(self.wt, "branch", "-m", self.branch, "login-part-2")
+        words = self.said()
+        self.assertNotIn("redone", words)
+        self.assertNotIn(f"follow-up {self.key}", words)
+        self.assertIn("Its follow-up task Retry keeps the login carries its later commits. End your turn.", words)
+        self.assertEqual(sum(1 for t in self.th.tasks() if t.get("title", "").startswith("Retry keeps the login")), 1)
+
+    def on_github(self, branch, *steps):
+        """Each step (git args) run on GitHub's branch in this repo, then pushed there and this repo told."""
+        self.git(self.repo, "fetch", "-q", "origin")
+        self.git(self.repo, "switch", "-q", "-C", "scratch", f"origin/{branch}")
+        for step in steps:
+            self.git(self.repo, *step)
+        self.git(self.repo, "push", "-q", "origin", f"HEAD:{branch}")
+        self.git(self.repo, "switch", "-q", "main")
+        self.git(self.repo, "fetch", "-q", "origin")
+        return self.git(self.repo, "rev-parse", f"origin/{branch}")
+
+    def test_a_rebase_that_took_a_commit_main_reverted_since_gives_cant_tell(self):
+        """#630 review: main gains an unrelated file, the checkout rebases onto it, then main takes the checkout's change
+        and reverts the unrelated one. Its own work is on main, yet its tree has a file main dropped, and nothing tells
+        that file's commit from its own: can't tell, with the command to look; never offered again, never "End your
+        turn"."""
+        self.done_after(self.more_work)
+        with open(os.path.join(self.repo, "other.txt"), "w") as f:
+            f.write("main's own\n")
+        other = self.on_github("main", ("add", "--", os.path.join(self.repo, "other.txt")),
+                               ("commit", "-q", "-m", "Main's own file"))
+        self.git(self.wt, "branch", "-m", self.branch, "login-part-2")
+        self.git(self.wt, "fetch", "-q", "origin", "main")
+        self.git(self.wt, "rebase", "-q", "FETCH_HEAD")
+        tip = self.git(self.wt, "rev-parse", "HEAD")
+        self.on_github("main", ("cherry-pick", "-x", tip), ("revert", "--no-edit", other))
+        words = self.said()
+        self.assertNotIn("End your turn", words)
+        self.assertNotIn("has 1 change since", words)
+        self.assertIn("can't tell", words)
+        self.assertIn("other.txt", words)
+        self.assertNotIn("refs/", words)
+        self.assertIn("Retry keeps the login", self.looked(words, "log"))
+
+    def test_a_commit_main_holds_but_the_pull_requests_target_lacks_is_named(self):
+        """#630 review: #2 targets release; a commit only this checkout has is merged into main's history (the task's old
+        base), never into #2 or release: still named. Cherry-picked onto release and reverted there, it's named too."""
+        self.git(self.repo, "--git-dir", self.th.gh_remote, "branch", "release", "main")
+        self.git(self.repo, "fetch", "-q", "origin")
+        self.renamed_with_a_second_pr(base="release")
+        only = self.commit("twice.txt", "retry twice\n", "Retry twice")
+        named = "This checkout has 1 commit #2 doesn't (\"Retry twice\")"
+        self.on_github("main", ("merge", "-q", "--no-ff", "--no-edit", only))
+        self.assertIn(named, self.said("--pr", "2"), "main's history isn't where #2 goes")
+        self.on_github("release", ("cherry-pick", only), ("revert", "--no-edit", "HEAD"))
+        self.assertIn(named, self.said("--pr", "2"), "reverted on release: not there now")
+        # #630 review 2: the very commit merged into release (held there by history), then that merge reverted
+        self.on_github("release", ("merge", "-q", "--no-ff", "--no-edit", only), ("revert", "--no-edit", "-m", "1", "HEAD"))
+        words = self.said("--pr", "2")
+        self.assertIn("can't tell whether 1 commit (\"Retry twice\") is this checkout's own", words,
+                      "merged into release and reverted: named, never dropped")
+        self.assertNotIn("git cherry-pick", words)
+        self.on_github("release", ("cherry-pick", only))
+        self.assertNotIn("This checkout has", self.said("--pr", "2"))
+
+    def test_a_follow_up_reset_after_a_rename_offers_the_work_again(self):
+        """#630 review 3: its follow-up carries Retry; the checkout renamed, then the follow-up's branch reset to main:
+        ready offers Retry again, never "carries its later commits"."""
+        self.done_after(self.more_work)
+        self.ok("follow-up", self.key)
+        self.assertIn("carries its later commits", self.said())
+        self.git(self.wt, "branch", "-m", self.branch, "login-part-2")
+        follow = self.task(self.task()["after_merge"]["follow_up"]["ref"])
+        self.git(follow["worktree"], "reset", "-q", "--hard", "origin/main")
+        words = self.said()
+        self.assertNotIn("carries its later commits", words)
+        self.assertNotIn("End your turn", words)
+        self.assertIn("(\"Retry keeps the login\")", words)
+
+    def test_a_commit_the_pull_request_reverted_is_named_never_dropped(self):
+        """#630 review 3 and 4: #2's branch has Retry and then a revert of it; the checkout has Retry and Time out. Time
+        out is carried; Retry is in #2's history, its change gone there: history can't tell whose it is, so it is
+        named with the command to look, never carried or dropped unsaid."""
+        self.renamed_with_a_second_pr()
+        self.on_github("login-part-2", ("revert", "--no-edit", "HEAD"))
+        self.commit("timeout.txt", "time out\n", "Time out")
+        words = self.said("--pr", "2")
+        self.assertIn("This checkout has 1 commit #2 doesn't (\"Time out\")", words)
+        pick = shlex.split(next(c for c in re.findall(r"`([^`]*)`", words) if c.startswith("git cherry-pick")))
+        self.assertEqual([self.git(self.wt, "log", "-1", "--format=%s", c) for c in pick[2:]], ["Time out"])
+        self.assertIn("can't tell whether 1 commit (\"Retry keeps the login\") is this checkout's own", words)
+        self.assertIn("Retry keeps the login", self.looked(words, "log"))
+
+    def test_what_a_rebase_onto_the_target_took_is_never_carried(self):
+        """#630 review 3: #2 into release, opened before release gained legacy.txt; the checkout rebased onto release
+        (taking legacy.txt), then committed more; release reverted legacy.txt: only the checkout's own commit is
+        carried, never the one it took from release."""
+        self.git(self.repo, "--git-dir", self.th.gh_remote, "branch", "release", "main")
+        self.git(self.repo, "fetch", "-q", "origin")
+        self.renamed_with_a_second_pr(more=False, base="release")
+        with open(os.path.join(self.repo, "legacy.txt"), "w") as f:
+            f.write("legacy\n")
+        legacy = self.on_github("release", ("add", "--", os.path.join(self.repo, "legacy.txt")),
+                                ("commit", "-q", "-m", "Legacy setting"))
+        self.git(self.wt, "fetch", "-q", "origin")
+        self.git(self.wt, "rebase", "-q", "origin/release")
+        self.commit("twice.txt", "retry twice\n", "Retry twice")
+        self.on_github("release", ("revert", "--no-edit", legacy))
+        words = self.said("--pr", "2")
+        self.assertIn("This checkout has 1 commit #2 doesn't (\"Retry twice\")", words)
+        pick = shlex.split(next(c for c in re.findall(r"`([^`]*)`", words) if c.startswith("git cherry-pick")))
+        self.assertEqual([self.git(self.wt, "log", "-1", "--format=%s", c) for c in pick[2:]], ["Retry twice"])
+        # review 4: the reverted one it took from release is named, never carried
+        self.assertIn("can't tell whether 1 commit (\"Legacy setting\")", words)
+
+    def test_a_rewritten_checkout_without_its_merged_head_here_gives_cant_tell(self):
+        """#630 review 2: rebased with two commits; main fast-forwarded to the first, took a copy of the second, then
+        reverted the first. Its merged head is gone here (pruned): its own newest commit is on main, yet nothing bounds
+        which earlier ones are its own, and its tree differs: can't tell, never "already on main"."""
+        self.done_after(self.more_work)
+        self.commit("timeout.txt", "time out\n", "Time out")
+        self.git(self.wt, "branch", "-m", self.branch, "login-part-2")
+        self.git(self.wt, "fetch", "-q", "origin", "main")
+        self.git(self.wt, "rebase", "-q", "FETCH_HEAD")
+        tip = self.git(self.wt, "rev-parse", "HEAD")
+        self.git(self.wt, "push", "-q", "origin", "HEAD~1:main")
+        self.on_github("main", ("cherry-pick", "-x", tip), ("revert", "--no-edit", f"{tip}~1"))
+        self.set_task(merged_head="1" * 40, merged_head_by="github")
+        words = self.said()
+        self.assertNotIn("End your turn", words)
+        self.assertNotIn("already on main", words)
+        self.assertIn("can't tell", words)
+        self.assertIn("Retry keeps the login", self.looked(words, "log"))
+
+    def test_a_target_fetched_by_hand_still_gets_the_command_that_tracks_it(self):
+        """#630 review: origin/release exists from a one-off fetch, but no refspec maps it: git branch --track would
+        refuse, so the track command is still given first; run as said, add takes #2 onto release."""
+        self.git(self.repo, "--git-dir", self.th.gh_remote, "branch", "release", "main")
+        self.tracks_only_main()
+        self.git(self.repo, "fetch", "-q", "origin", "release:refs/remotes/origin/release")
+        self.renamed_with_a_second_pr(base="release")
+        words = self.said("--pr", "2")
+        self.assertIn("(#2 merges into release, which isn't tracked here, and add needs it: that makes it tracked)", words)
+        track = shlex.split(next(c for c in re.findall(r"`([^`]*)`", words) if c.startswith("git ")))
+        self.git(self.repo, *track[3:])
+        add = next(c for c in self.commands(words) if c[1] == "add")
+        n = self.task(re.search(r"its key, for commands only: ([A-Z]+-\d+)", self.ok(*add[1:])).group(1))
+        self.assertEqual((n["pr"]["number"], n.get("base")), (2, "release"))
+
 
 class TimeLeft(unittest.TestCase):
     """Every status gives the time left, a rough guess beats none (SHEP-13): the minutes show from
@@ -5436,6 +5868,89 @@ class ReadyAfterARebase(PrLooks):
         with open(os.path.join(self.dir, "branch.json"), "w") as f:
             json.dump({"protection": {"required_status_checks": {"enforcement_level": "off", "contexts": ["ci"]}}}, f)
         self.assertEqual(self.merge_wait.required_names("o/r", "main"), set())
+
+
+class QueueEntryNotice(PrLooks):
+    """dmalis/shepherdr#576: an older `dequeue_owed: true` names no pull request. Through the scheduler's whole pass
+    (tick_turn(): the owed pass, its look, its merge on its own) it is the task's own notice, `queue_unsure`: a failing
+    check or a conflict handed back to its agent never replaces or clears it, and it holds no merge of the pull request
+    the task has now (#624); a task saved by this change's earlier build ("?" in dequeue_owed, its words on the attention
+    line) gets the same on its first pass. ReadyAfterARebase's fake GitHub, whose merge merges. Its news: news.py's pass
+    (test_queue_owed QueueEntryNews)."""
+
+    OLD, NEW, BUILD = ReadyAfterARebase.OLD, ReadyAfterARebase.NEW, ReadyAfterARebase.BUILD
+    gh_script, github_says, branch_at = ReadyAfterARebase.gh_script, ReadyAfterARebase.github_says, ReadyAfterARebase.branch_at
+    merges, tick_after, check = ReadyAfterARebase.merges, ReadyAfterARebase.tick_after, staticmethod(ReadyAfterARebase.check)
+
+    def setUp(self):
+        PrLooks.setUp(self)
+        self.told = []
+        for mod, name, value in ((self.commands, "watch_main", lambda *a, **k: None),
+                                 (self.commands, "update_main", lambda *a, **k: None),
+                                 (self.commands, "drop_branch", lambda s, t: None),
+                                 (self.commands, "finish", lambda s, t, even_if_busy=False, quiet=False: t.update(state="done")),
+                                 (self.commands, "tell", lambda s, t, msg, args=None: (self.told.append(msg), ("t1", False))[1]),
+                                 (self.tick, "finish", lambda s, t, even_if_busy=False, quiet=False: t.update(state="done")),
+                                 (self.tick, "due_pass", lambda s, report: None)):
+            p = unittest.mock.patch.object(mod, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+        with open(os.path.join(self.dir, "rules.json"), "w") as f:
+            json.dump([{"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": self.BUILD}]}}], f)
+
+    def handed_in(self, owed=True):
+        """Ready at NEW, set to merge on its own, carrying an older record's `dequeue_owed` (`true` by default)."""
+        t = {"id": 9, "title": "Login", "state": "ready", "space": "sp1", "agents": [], "mode": "worktree", "worktree": self.dir,
+             "branch": "b", "base": "main", "set": {"merge": "auto", "proof": "off"}, "auto_merge": "auto", "head": self.NEW,
+             "ready_at": self.clock[0], "ready_turns": {"t1": 6}, "pushed": {"sha": self.NEW, "at": self.clock[0]},
+             "pr": {"number": 41, "url": "https://github.com/o/r/pull/41", "repo": "o/r", "head_sha": self.NEW, "head_at": 1},
+             "dequeue_owed": owed}
+        self.store.data["tasks"] = [t]
+        self.branch_at(self.NEW)
+        return t
+
+    def notice_kept(self, t):
+        import herdr_task.queue_owed as queue_owed
+        self.assertIn(queue_owed.NOTICE, t)
+        self.assertNotEqual(t.get("attention"), queue_owed.UNSURE_WORDS)
+        self.assertNotIn("dequeue_owed", t)
+
+    def test_a_failing_check_then_green_merges_and_the_notice_stays(self):
+        t = self.handed_in()
+        self.github_says(self.NEW, [self.check(self.BUILD, conclusion="FAILURE")])
+        self.tick_after(t, 60_000)
+        self.assertTrue((t.get("attention") or "").startswith("Checks failing"), t.get("attention"))
+        self.notice_kept(t)
+        self.github_says(self.NEW, [self.check(self.BUILD)])
+        self.tick_after(t, 60_000)  # green: the same pass merges it, nothing of the old entry's holds it (#624)
+        self.assertEqual((t["state"], self.merges()), ("done", [self.NEW]))
+        self.notice_kept(t)
+        self.tick_after(t, 60_000)
+        self.notice_kept(t)  # Done, its card still says it: only "I checked GitHub" clears it
+
+    def test_a_task_saved_by_the_earlier_build_merges_green_and_gets_the_notice(self):
+        import herdr_task.queue_owed as queue_owed
+        t = self.handed_in({"?": self.clock[0], "?shown": self.clock[0]})
+        t.update(attention=queue_owed.UNSURE_WORDS, attention_at=self.clock[0])
+        self.github_says(self.NEW, [self.check(self.BUILD)])
+        self.tick_after(t, 60_000)  # its first pass moves it, before its merge on its own: nothing holds it (#624)
+        self.assertEqual((t["state"], self.merges()), ("done", [self.NEW]))
+        self.notice_kept(t)
+        self.assertNotIn("attention", t)
+
+    def test_a_conflict_handed_back_to_its_agent_never_clears_the_notice(self):
+        t = self.handed_in()
+        self.github_says(self.NEW, [self.check(self.BUILD)], "DIRTY")
+        with open(os.path.join(self.dir, "view.json")) as f:
+            v = json.load(f)
+        with open(os.path.join(self.dir, "view.json"), "w") as f:
+            json.dump(dict(v, mergeable="CONFLICTING"), f)
+        with unittest.mock.patch.object(self.tick, "collision", lambda *a, **k: None):
+            for _ in range(3):
+                self.tick_after(t, 60_000)
+                self.notice_kept(t)
+        self.assertEqual((t["state"], self.merges()), ("running", []))  # handed back to its resting agent
+        self.assertIn("conflicts", t["back"]["why"])  # its attention, the conflict's, is upstream's to keep or clear
 
 
 class Store:
@@ -11338,6 +11853,427 @@ class TypedAskOutlivesOtherWaits(unittest.TestCase):
         self.assertEqual(len(self.asked(lines)), 1, "kept, though older than any other line")
         plain = {"wait": "f" * 16, "text": '<herdr-news task="SHEP-4" event="waiting" needs="reply" wait="ffff">It says ask="typed"</herdr-news>'}
         self.assertIsNone(self.news.ask_of(plain), "only its opening tag marks a typed line, never its words")
+
+
+class AskStaysOpenUntilAnswered(unittest.TestCase):
+    """dmalis/shepherdr#639: a worker asked its Assistant typed (herdr-task ask); Herdr's heads-up that its base moved
+    and now conflicts reached it 15 s later, as plain words, and the ask closed as moved-on: no waiting line reached the
+    Assistant, and the worker waited 20+ minutes on an answer that never came. The news pass here is the real one, and
+    so is what counts as someone writing (agents.written_since over a real Claude Code session log); hc is never run,
+    and held lines for the worker are caught."""
+    setUp = AcceptCommandNews.setUp
+    Q = "Rename the flag or keep it?"
+
+    def begin(self, ago_ms=60_000):
+        from herdr_task.base import now
+        import herdr_task.wait_record as wr
+        self.wr, self.now, self.held = wr, now, []
+        self.log = os.path.join(self.tmp, "session.jsonl")
+        open(self.log, "w").close()
+        self.news.news_pass({})  # a first look
+        self.task.update(state="running", merged=False, agents=[{"address": "t1", "at": 1, "log": self.log}])
+        self.task["ask"] = {"id": "d" * 16, "q": self.Q, "at": now() - ago_ms}
+        wr.open_typed(self.task, self.task["ask"])
+
+    def write(self, text, ago_ms):
+        """One line someone or something pasted into its agent, as Claude Code logs it."""
+        import datetime
+        import json
+        at = datetime.datetime.fromtimestamp((self.now() - ago_ms) / 1000, datetime.timezone.utc)
+        with open(self.log, "a") as f:
+            f.write(json.dumps({"type": "user", "timestamp": at.isoformat().replace("+00:00", "Z"), "origin": {"kind": "human"},
+                                "message": {"role": "user", "content": text}}) + "\n")
+
+    def tick(self, **view):
+        v = {"status": "working", "needs": None, "why": None, **view}
+        k = {"address": "t1", "foreground": {"name": "claude"}, "labels": {}}
+        with self.mock.patch.object(self.news, "live_agents", return_value=[]), \
+                self.mock.patch.object(self.news, "task_agents", return_value=([k], [])), \
+                self.mock.patch.object(self.news, "view", lambda s, t, live=None, helpers=(): dict(v)), \
+                self.mock.patch.object(self.news, "stall_of", lambda *a: None), \
+                self.mock.patch.object(self.news, "turn_began", lambda t: None), \
+                self.mock.patch.object(self.news, "last_question", lambda t: None), \
+                self.mock.patch.object(self.news, "prompt_answered", lambda *a: None), \
+                self.mock.patch.object(self.news, "held_pass", lambda *a, **kw: None), \
+                self.mock.patch.object(self.news, "hold", lambda addr, text, how="send", task=None, **kw:
+                                       self.held.append((addr, text, how, task))):
+            self.sent.clear()
+            self.news.news_pass({})
+        return [x for _, text in self.sent for x in text.split("\n")]
+
+    def resting(self):
+        return self.tick(status="needs", needs="reply", why=self.Q)
+
+    def heads_ups(self):
+        """Herdr's own heads-ups, in their real words: its base moved and now conflicts (heads_up.py), a stacked task's
+        base moved (stack.py)."""
+        import herdr_task.heads_up as heads_up
+        import herdr_task.stack as stack
+        c = {"base": "main", "newest": "abc1234", "sha": "abc1234" + "0" * 33, "by": ["Fix login"], "files": ["a.py"],
+             "commits": [("abc1234", "Fix login")], "ref": "origin/main"}
+        s = types.SimpleNamespace(name=lambda t: '"Sticker book"')
+        t = {"branch": "task/sticker-book", "worktree": "/w"}
+        return [heads_up.words(None, t, c),
+                stack.words(s, t, {"from": "task/base", "to": "main", "conflict": ["a.py"], "command": "git rebase main"}, "squash"),
+                stack.words(s, t, {"from": "task/base", "to": "main", "rebased": True, "command": "git rebase main"})]
+
+    def typed(self, lines):
+        return [x for x in lines if f'wait="{"d" * 16}" ask="typed"' in x]
+
+    def closed(self, lines):
+        return [x for x in lines if 'event="ask-closed"' in x]
+
+    def test_herdr_s_heads_ups_never_close_an_ask(self):
+        self.begin(ago_ms=15_000)  # as SD-474's: the heads-up came seconds after it asked, before it was told
+        for i, words in enumerate(self.heads_ups()):
+            self.assertTrue(words.startswith("Heads-up from Herdr: "), words)
+            self.write(words, 10_000 - i * 1000)  # after it asked
+        lines = self.tick() + self.resting()  # its worker read them (a turn), then rests on its question
+        t = self.task
+        self.assertEqual((t["ask"].get("outcome"), t["wait"]["id"], t["wait"].get("outcome")), (None, "d" * 16, None),
+                         "the ask stays open")
+        self.assertEqual(len(self.typed(lines)), 1, "its Assistant still gets the question")
+        self.assertEqual((self.closed(lines), self.held), ([], []))
+        # and herdr-task answer still takes it
+        self.wr.settle_answered(t["wait"], "answered", self.now())
+        self.assertEqual(self.wr.answered(t["wait"])["how"], "answered")
+
+    def test_a_heads_up_beside_someone_s_words_is_still_someone_writing(self):
+        from herdr_task.agents import someone_wrote
+        up = self.heads_ups()[0]
+        self.assertFalse(someone_wrote(up, "d" * 16))
+        self.assertFalse(someone_wrote(f'<herdr-news task="A-1" event="done">x</herdr-news>\n{up}', "d" * 16), "a held batch")
+        self.assertTrue(someone_wrote(f"{up}\nKeep the old name, says the person", "d" * 16))
+        self.assertTrue(someone_wrote(f"Look at this: {up}", "d" * 16), "only a line that starts with it is Herdr's")
+        # a restack an Assistant's command made: hc send wraps it as from that terminal
+        self.assertFalse(someone_wrote(f'<hc from="t13 herdr-handoff-40867">{self.heads_ups()[1]}</hc>', "d" * 16))
+        self.assertTrue(someone_wrote('<hc from="t13 herdr-handoff-40867">Keep the old name.</hc>', "d" * 16))
+        # Herdr's notices about its reviewer or helper
+        import herdr_task.reviewer_start as reviewer_start
+        self.assertFalse(someone_wrote(reviewer_start.moved_on("sd-1-review"), "d" * 16))
+
+    def notices(self):
+        """Every plain notice Herdr sends an agent, in its sender's real words."""
+        import herdr_task.agent_menu as agent_menu
+        import herdr_task.reviewer_start as reviewer_start
+        import herdr_task.reviewers as reviewers
+        k = {"address": "t7", "name": "sd-1-review", "labels": {"herdr.agent": "claude"}, "cwd": "/w"}
+        menu = {"id": "m", "cli": "Claude Code", "what": "its permission menu"}
+        with self.mock.patch.object(reviewers.shutil, "which", lambda *a: None):
+            return (self.heads_ups() + [reviewers.message(k, why, "boom", False) for why in ("error", "blank", "screen", "frozen")]
+                    + [reviewer_start.message(k, why, "Trust this folder?") for why in ("startup", "screen")]
+                    + [reviewer_start.moved_on("sd-1-review"), agent_menu.note("sd-1-review", menu),
+                       agent_menu.note("SD-1's helper", menu, findings=False)])
+
+    def test_herdr_s_plain_notices_start_with_its_opener(self):
+        """Every builder of a plain notice to an agent is marked at its sender (@ask_closed.notice), so someone_wrote()
+        knows exactly the lines it built as Herdr's own: a new plain notice needs the same mark, or it closes an open ask."""
+        import herdr_task.agent_menu as agent_menu
+        import herdr_task.heads_up as heads_up
+        import herdr_task.reviewer_start as reviewer_start
+        import herdr_task.reviewers as reviewers
+        import herdr_task.stack as stack
+        from herdr_task.agents import someone_wrote
+        for fn in (heads_up.words, stack.words, reviewers.message, reviewer_start.message, reviewer_start.moved_on, agent_menu.note):
+            self.assertTrue(hasattr(fn, "__wrapped__"), fn.__name__)
+        words = self.notices()
+        self.assertEqual(len(words), 12)
+        import herdr_task.ask_closed as ask_closed
+        for w in words:
+            self.assertFalse(someone_wrote(w, "d" * 16), w)
+            self.assertFalse(someone_wrote(f'<hc from="t13 herdr-handoff-40867">{w}</hc>', "d" * 16), w)
+            # one held unmarked at the upgrade is marked by its first words
+            self.assertTrue(ask_closed.LEGACY.match(ask_closed.MARKED.match(w).group(1)), w)
+
+    def test_a_reply_that_starts_like_herdr_is_someone_writing(self):
+        """Only Herdr's own notices, by their senders' first words: someone's reply that starts "Herdr: " (or names
+        Herdr's heads-up mid-line) still closes the ask."""
+        from herdr_task.agents import someone_wrote
+        up, begun = self.heads_ups()[0], self.notices()[9]  # (built: marked as Herdr's own)
+        self.assertTrue(begun.startswith("Herdr: your reviewer sd-1-review has begun now"), begun)
+        for w in ("Herdr: use the existing held-news path.", "Herdr: your call, keep the old name.",
+                  "Herdr: your reviewer is fine, go on.", "Herdr waits on you: keep it.", "About the Heads-up from Herdr: ignore it.",
+                  "Herdr: your reviewer sd-1-review has begun now, so keep the old name and continue.",  # the review's case
+                  up.split(". ")[0] + ". Keep the old name.", begun + " Keep the old name."):
+            self.assertTrue(someone_wrote(w, "d" * 16), w)
+            self.assertTrue(someone_wrote(f'<hc from="t9 assistant">{w}</hc>', "d" * 16), w)
+        self.begin()
+        self.write('<hc from="t9 assistant">Herdr: use the existing held-news path.</hc>', 30_000)
+        lines = self.tick() + self.tick()
+        self.assertEqual(self.task["ask"]["outcome"]["how"], "moved-on")
+        self.assertEqual(len(self.closed(lines)), 1)
+
+    def test_an_assistant_reply_closes_it_and_both_are_told(self):
+        self.begin()
+        self.write('<hc from="t9 assistant">Keep the old name.</hc>', 30_000)  # a plain reply, not herdr-task answer
+        lines = self.tick() + self.tick()
+        t = self.task
+        self.assertEqual(t["ask"]["outcome"]["how"], "moved-on")
+        self.assertEqual(self.typed(lines), [])
+        [line] = self.closed(lines)
+        self.assertIn(f'task="SHEP-4" event="ask-closed" wait="{"d" * 16}"', line)
+        self.assertIn(f"question closed without an answer (a message reached its worker after it asked): {self.Q}", line)
+        [(addr, text, how, task)] = self.held
+        self.assertEqual((addr, how), ("t1", "news"), "held for its next rest, never into a turn")
+        self.assertIn("Your question to your Assistant closed without an answer: a message reached you after you asked", text)
+        self.assertIn(self.Q, text)
+        self.assertTrue(text.startswith('<herdr-news task="SHEP-4" event="ask-closed"'), "tagged: no one writing")
+
+    def test_an_ask_closed_another_way_is_told_once(self):
+        """Something else that counts as someone writing (here, a line from another terminal) closes it unanswered:
+        its worker hears why and its Assistant gets the question, once; nothing else is said."""
+        self.begin()
+        self.tick()
+        self.tick()
+        self.assertEqual(self.task["ask"].get("outcome"), None)
+        self.write("Can you also look at the login page?", 20_000)
+        lines = self.tick() + self.tick() + self.tick()
+        self.assertEqual(len(self.closed(lines)), 1)
+        self.assertEqual(len(self.held), 1)
+        self.assertNotIn("ask_closed", self.task, "told: nothing left to tell")
+
+    def test_a_newer_question_tells_the_assistant_of_the_one_it_replaced(self):
+        """asks.cmd_ask replaces an open ask (TypedAsks.test_a_second_ask_says_it_replaced_the_first runs it): its
+        Assistant hears the old question closed; its worker heard it from its own ask, so nothing is held for it."""
+        import herdr_task.ask_closed as ask_closed
+        self.begin(ago_ms=5_000)
+        self.tick()
+        old = self.task["ask"]
+        ask_closed.closed(self.task, old, "replaced", self.now(), by="e" * 16)
+        self.task["ask"] = {"id": "e" * 16, "q": "Keep it?", "at": self.now()}
+        self.wr.open_typed(self.task, self.task["ask"])
+        lines = self.tick() + self.tick(status="needs", needs="reply", why="Keep it?")
+        [line] = self.closed(lines)
+        self.assertIn(f'wait="{"d" * 16}"', line)
+        self.assertIn(f"question closed without an answer (its worker asked a newer question): {self.Q}", line)
+        self.assertTrue([x for x in lines if f'wait="{"e" * 16}" ask="typed"' in x], "the new one as its own line")
+        self.assertEqual(self.held, [])
+
+    def outbox(self):
+        import json
+        with open(self.news.NEWS) as f:
+            return [x for x in json.load(f).get("outbox") or [] if x["event"] == "ask-closed"]
+
+    def test_its_assistant_s_line_waits_until_an_assistant_takes_it(self):
+        """The notice stays on its task until an Assistant took its line: an outbox line lost or too old is made again,
+        and a news state whose save failed only means it is told again."""
+        import json
+        self.begin()
+        self.write("Can you also look at the login page?", 20_000)
+        self.news.NEWS_SETTLE_MS = 60_000  # no Assistant takes news for a while
+        self.tick()
+        self.tick()
+        self.assertEqual(len(self.task["ask_closed"]), 1, "kept on its task until told")
+        self.assertEqual(len(self.outbox()), 1, "one line, never one per pass")
+        with open(self.news.NEWS) as f:
+            state = json.load(f)
+        for x in state["outbox"]:
+            x["at"] = 0  # too old: an outbox line goes after ask_closed.KEEP_MS
+        with open(self.news.NEWS, "w") as f:
+            json.dump(state, f)
+        self.tick()
+        self.assertEqual(self.outbox(), [], "the old line went")
+        self.tick()
+        self.assertEqual(len(self.outbox()), 1, "made again from its task")
+        state["outbox"] = []  # its news state lost the line (a failed save)
+        with open(self.news.NEWS, "w") as f:
+            json.dump(state, f)
+        self.tick()
+        self.assertEqual(len(self.outbox()), 1, "made again from its task")
+        with open(self.news.NEWS) as f:
+            before = f.read()
+        self.news.NEWS_SETTLE_MS = -1
+        self.assertEqual(len(self.closed(self.tick())), 1, "told once an Assistant takes news")
+        with open(self.news.NEWS, "w") as f:
+            f.write(before)  # the save after that send failed
+        self.assertEqual(len(self.closed(self.tick())), 1, "told again: a duplicate is cheap, a lost question isn't")
+        self.assertEqual(self.closed(self.tick()), [])
+        self.assertNotIn("ask_closed", self.task, "an Assistant took it: the notice is done")
+        self.assertEqual(self.closed(self.tick()), [])
+        self.assertEqual(len(self.held), 1, "its worker told once")
+        with open(self.news.NEWS) as f:
+            self.assertEqual(json.load(f).get("ask_closed_told"), {}, "its told mark goes with it")
+
+    def test_an_assistant_that_exited_gets_it_once_it_is_back(self):
+        """An Assistant whose agent exited (a plain shell in front): its other news is held as before, but the closed
+        question waits in the outbox for an agent, never in the six-hour held queue."""
+        self.begin()
+        self.write("Can you also look at the login page?", 20_000)
+        shell = {"state": "live", "foreground": {"name": "zsh"}}
+        agent = {"state": "live", "foreground": {"name": "claude"}, "labels": {"herdr.agent": "claude"}}
+        with self.mock.patch.object(self.news, "hc_json", lambda *a: shell if a[:1] == ("get",) else {}):
+            self.assertEqual(self.closed(self.tick() + self.tick()), [])
+        self.assertEqual(len(self.outbox()), 1)
+        self.assertIn("ask_closed", self.task)
+        with self.mock.patch.object(self.news, "hc_json", lambda *a: agent if a[:1] == ("get",) else {}):
+            self.assertEqual(len(self.closed(self.tick())), 1)
+            self.tick()
+        self.assertNotIn("ask_closed", self.task)
+
+    def test_a_replaced_question_survives_a_failed_news_save(self):
+        """The review's case: a newer ask closed the first, and the news state's save failed after the task list's."""
+        import herdr_task.ask_closed as ask_closed
+        self.begin(ago_ms=5_000)
+        self.tick()
+        with open(self.news.NEWS) as f:
+            before = f.read()
+        ask_closed.closed(self.task, self.task["ask"], "replaced", self.now(), by="e" * 16)
+        self.task["ask"] = {"id": "e" * 16, "q": "Keep it?", "at": self.now()}
+        self.wr.open_typed(self.task, self.task["ask"])
+        self.news.NEWS_SETTLE_MS = 60_000
+        self.tick()
+        with open(self.news.NEWS, "w") as f:
+            f.write(before)
+        self.news.NEWS_SETTLE_MS = -1
+        lines = self.tick() + self.tick()
+        self.assertEqual(len([x for x in self.closed(lines) if f'wait="{"d" * 16}"' in x]), 1)
+
+    def test_a_question_closed_as_its_task_ends_is_still_told(self):
+        """A notice left on a task that ended since (its list read, not written, otherwise) is told all the same."""
+        import herdr_task.ask_closed as ask_closed
+        self.begin()
+        self.tick()
+        ask_closed.closed(self.task, self.task["ask"], "moved-on", self.now())
+        self.task.update(state="done", merged=True)
+        self.wr.settle_answered(self.task["wait"], "gone", self.now())
+        self.assertEqual(len(self.closed(self.tick() + self.tick())), 1)
+
+    def test_an_archived_task_s_question_is_still_told(self):
+        """The review's case: archived before an Assistant took the line, and that line then too old for the outbox."""
+        import json
+        import herdr_task.ask_closed as ask_closed
+        self.begin()
+        self.tick()
+        ask_closed.closed(self.task, self.task["ask"], "moved-on", self.now())
+        self.task.update(state="done", merged=True, archived=True)
+        self.wr.settle_answered(self.task["wait"], "gone", self.now())
+        self.news.NEWS_SETTLE_MS = 60_000
+        self.tick()
+        with open(self.news.NEWS) as f:
+            state = json.load(f)
+        for x in state["outbox"]:
+            x["at"] = 0
+        with open(self.news.NEWS, "w") as f:
+            json.dump(state, f)
+        self.tick()
+        self.news.NEWS_SETTLE_MS = -1
+        self.assertEqual(len(self.closed(self.tick() + self.tick())), 1)
+        self.tick()
+        self.assertNotIn("ask_closed", self.task)
+
+    def test_a_send_that_was_only_held_is_no_delivery(self):
+        """The review's case: hc get saw the Assistant's agent, news_send's own look a shell, so it went to the held
+        queue ("held"): the notice stays on its task, and its line goes again once delivered."""
+        self.begin()
+        self.write("Can you also look at the login page?", 20_000)
+        got = ["held"]
+        with self.mock.patch.object(self.news, "news_send", lambda to, text, **k: self.sent.append((to, text)) or got[0]):
+            self.assertEqual(len(self.closed(self.tick())), 1)
+            self.assertIn("ask_closed", self.task, "held, not delivered")
+            self.tick()
+            got[0] = True
+            self.assertEqual(len(self.closed(self.tick())), 1, "told again, now delivered")
+            self.tick()
+        self.assertNotIn("ask_closed", self.task)
+
+    def test_notices_built_at_once_never_close_an_ask(self):
+        """The review's case: a reviewer notice and a restack notice built at the same time (in two processes, in
+        life), then delivered: each carries its own mark, so there is nothing shared for one to undo. The ask stays open
+        and its Assistant gets it by its wait id."""
+        import threading
+        import herdr_task.reviewer_start as reviewer_start
+        import herdr_task.stack as stack
+        s = types.SimpleNamespace(name=lambda t: '"Base"')
+        made = {}
+
+        def build(i):
+            made[i] = (reviewer_start.moved_on("sd-1-review") if i % 2 else
+                       stack.words(s, {"branch": f"task/b{i}"}, {"from": "task/base", "to": "main", "rebased": True, "command": "x"}))
+        threads = [threading.Thread(target=build, args=(i,)) for i in range(2)]
+        for th in threads:
+            th.start()
+        for th in threads:
+            th.join()
+        self.begin(ago_ms=15_000)
+        self.write(made[1], 10_000)  # the reviewer notice
+        self.write(f'<hc from="t13 herdr-handoff-40867">{made[0]}</hc>', 9_000)  # the restack, from an Assistant's command
+        lines = self.tick() + self.resting()
+        self.assertEqual((self.task["ask"].get("outcome"), self.task["wait"]["id"]), (None, "d" * 16), "the ask stays open")
+        self.assertEqual(len(self.typed(lines)), 1, "its Assistant gets the question by its wait id")
+        self.assertEqual(self.closed(lines), [])
+
+    def test_a_notice_held_before_the_upgrade_never_closes_an_ask(self):
+        """The review's case: a restack notice built before #639 marked them, still in the held queue at the upgrade,
+        is delivered after: the first open of the held queue marks it by its first words, so the ask stays open and its
+        Assistant gets it by its wait id. A line someone else had held then, or one held since, is not marked."""
+        from herdr_task.agents import someone_wrote
+        from herdr_task.base import STORE, now
+        old = ('Heads-up from Herdr: "Base" merged (squash). Herdr rebased your branch task/old-held onto main (only your '
+               "own commits). Pull before you push again.")
+        mine = "Herdr: use the held-news path for this one."
+        flag = os.path.join(STORE, ".herdr-notices-marked")
+        if os.path.exists(flag):
+            os.remove(flag)  # as before the upgrade
+        os.makedirs(STORE, exist_ok=True)
+        with open(self.news.HELD, "w") as f:
+            json.dump({"t1": [{"text": old, "how": "send", "at": now()}, {"text": mine, "how": "send", "at": now()}]}, f)
+        with self.news.held_messages() as held:  # the first open after the upgrade (held_pass, before it sends)
+            delivered = held["t1"][0]["text"]
+            self.assertEqual(held["t1"][1]["text"], mine)
+        self.assertTrue(delivered.startswith(old), delivered)
+        self.assertTrue(someone_wrote(mine, "d" * 16))
+        self.begin(ago_ms=15_000)
+        self.write(delivered, 10_000)  # then held_pass delivers it as held
+        lines = self.tick() + self.resting()
+        self.assertEqual((self.task["ask"].get("outcome"), self.task["wait"]["id"]), (None, "d" * 16), "the ask stays open")
+        self.assertEqual(len(self.typed(lines)), 1, "its Assistant gets the question by its wait id")
+        self.assertEqual(self.closed(lines), [])
+        later = old.replace("task/old-held", "task/held-later")  # held after the upgrade, never built by a marked builder
+        with self.news.held_messages() as held:
+            held.setdefault("t1", []).append({"text": later, "how": "send", "at": now()})
+        with self.news.held_messages() as held:
+            self.assertEqual(held["t1"][-1]["text"], later, "once only: never a line held since")
+        self.assertTrue(someone_wrote(later, "d" * 16))
+
+    def test_an_urgent_mark_never_queues_it_twice(self):
+        """urgent.first() rewrites a queued line's tag in place: the outbox keeps one line per closed question."""
+        import json
+        import herdr_task.urgent as urgent
+        self.begin()
+        self.write("Can you also look at the login page?", 20_000)
+        self.news.NEWS_SETTLE_MS = 60_000
+        self.tick()
+        with open(self.news.NEWS) as f:
+            state = json.load(f)
+        for x in state["outbox"]:
+            x["text"] = urgent.tagged(x["text"], True)
+        with open(self.news.NEWS, "w") as f:
+            json.dump(state, f)
+        for _ in range(4):
+            self.tick()
+        self.assertEqual(len(self.outbox()), 1)
+        self.assertIn('urgent="yes"', self.outbox()[0]["text"])
+
+    def test_an_ask_closed_before_this_is_never_told(self):
+        self.begin()
+        self.task["ask"]["outcome"] = {"how": "moved-on", "at": self.now() - 1000}  # a record from before #639
+        self.task["wait"]["outcome"] = {"how": "moved-on", "at": self.now() - 1000}
+        self.assertEqual(self.closed(self.tick() + self.tick()), [])
+        self.assertEqual(self.held, [])
+
+    def test_a_task_that_ends_or_is_answered_says_nothing_more(self):
+        self.begin()
+        self.wr.settle_answered(self.task["wait"], "answered", self.now() - 10_000)
+        self.task["ask"]["outcome"] = {"how": "answered", "at": self.now() - 10_000}
+        self.write(f'<herdr-answer task="SHEP-4" wait="{"d" * 16}">Keep it.</herdr-answer>', 5_000)
+        self.tick()
+        self.assertEqual(self.closed(self.tick()), [])
+        self.setUp()
+        self.begin()
+        self.task["state"] = "ready"
+        self.assertEqual(self.closed(self.tick(status="ready") + self.tick(status="ready")), [])
+        self.assertNotIn("ask_closed", self.task, "ready ends it with nothing more said")
+        self.assertEqual(self.held, [])
 
 
 class TildeNewsGoesToEverything(AcceptCommandNews):
@@ -19667,6 +20603,26 @@ class TypedAsks(unittest.TestCase):
         again = self.ask("Keep the old name?")
         t = self.task(self.ref)
         self.assertEqual((t["wait"]["id"], t["wait"]["prev"]["id"]), (again["wait"], out["wait"]))
+
+    def test_a_second_ask_says_it_replaced_the_first(self):
+        """dmalis/shepherdr#639: a newer ask closes the open one unanswered: its worker hears it from the command, and
+        the old question waits on the task for the news pass to tell its Assistant (AskStaysOpenUntilAnswered)."""
+        first = self.ask()["wait"]
+        out = self.io.StringIO()
+        self.asking = True
+        try:
+            with self.redirect(out):
+                self.asks.cmd_ask(self.argparse.Namespace(id=self.ref, question="Keep the old name?", choice=None,
+                                                          folder=self.folder, json=False))
+        finally:
+            self.asking = False
+        self.assertIn(f"It replaces your open question (wait {first}), which closed without an answer.", out.getvalue())
+        t = self.task(self.ref)
+        self.assertEqual(t["ask_closed"], [{"id": first, "q": "Rename the flag or keep it?", "how": "replaced",
+                                            "at": t["ask"]["at"]}])
+        third = self.ask("Or drop it?")
+        self.assertEqual(third["replaced"], t["ask"]["id"])
+        self.assertEqual([n["id"] for n in self.task(self.ref)["ask_closed"]], [first, t["ask"]["id"]], "each one kept")
 
     def test_an_ask_is_the_worker_s_own(self):
         self.refused(self.ask, "Say the question", q="  ")

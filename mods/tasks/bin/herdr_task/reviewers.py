@@ -7,6 +7,7 @@ import platform
 import re
 import shutil
 
+from .ask_closed import notice
 from .base import hc_json, now, run, STORE
 from .agents import error_words, owner_of, status_word
 from . import refusals, reviewer_start
@@ -110,6 +111,7 @@ def refused_why(k, why, words, screen):
     return refusals.stated(screen, prompt) or (refusals.refusal(words) if why == "error" else None)
 
 
+@notice  # dmalis/shepherdr#639: Herdr's own words, never someone writing to an open ask
 def message(k, why, words, ended, screen=None):
     """What its worker hears: why, that it is no round, and what to do next. screen: its screen, when read."""
     name = k.get("name") or k["address"]
@@ -192,6 +194,10 @@ def reviewer_pass(report, read=screen_text):
         if why in reviewer_start.WAITS:
             # #212: left running for the person; its worker hears once of each
             if seen.get("asked") != why:
+                # dmalis/shepherdr#597: since when, for which task and why it waits, for the overdue list (never its
+                # screen: only a start screen's own reason)
+                seen.update(asked_at=at, task=(k.get("labels") or {}).get("herdr.task"),
+                            asked_why=words if why == "startup" else None)
                 parent = owner_of(k, hc_json)  # #544: its new worker once its own ended
                 if parent:
                     from .news import send_or_hold

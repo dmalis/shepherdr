@@ -27,6 +27,7 @@ from .assistant_settings import cmd_session_note
 from .feedback import KINDS as FEEDBACK_KINDS, cmd_feedback
 from .sandbox import cmd_sandbox
 from .after_merge import cmd_follow_up
+from .queue_owed import cmd_queue_checked
 from .asks import cmd_answer, cmd_ask
 
 # SHEP-370: a title a phone's task row shows uncut (only asked, never refused)
@@ -446,6 +447,10 @@ def main():
     c.add_argument("--without", metavar="WORDS", help="only after your reviewer ended in an error (maybe its provider "
                                                       "refusing it): the person's own words saying to hand it in without "
                                                       "review; ready then takes it, saying no review ran and why")
+    # dmalis/shepherdr#623: a round the worker records itself names the vision answers its reviewer checked
+    c.add_argument("--vision", help="a round you record yourself (--report): the project vision answers your reviewer "
+                                    "checked, one line each, so the hand-in can say they were checked; where Herdr starts "
+                                    "the reviewer it reads them from your planned description itself")
     # dmalis/shepherdr#543: the pull request description its reviewer checks (as ready's --pr-body)
     c.add_argument("--pr-body", dest="pr_body", help="where Herdr starts the reviewer: the pull request description you "
                                                      "plan (kept, as ready's --pr-body), for your reviewer to check")
@@ -589,6 +594,9 @@ def main():
     # dmalis/shepherdr#48: a merged task's commits after its merge, as a task of their own
     cmd("follow-up", cmd_follow_up, "a merged task's commits after its merge (ready refuses a second pull request): adds and "
                                   "starts a follow-up task from its base with them cherry-picked on top, titled from them")
+    # dmalis/shepherdr#576: an older record's earlier merge queue entry (it names no pull request), checked by the person
+    cmd("queue-checked", cmd_queue_checked, "the person checked GitHub for the earlier merge queue entry an older record "
+                                          "couldn't name: its task's notice is cleared")
     cmd("unarchive", cmd_unarchive, "bring an archived task back into its list (only when the person asks; writing to it does too)")
     c = cmd("edit", cmd_edit, "change a task")
     c.add_argument("--title", help=TITLE_HELP)
@@ -694,6 +702,12 @@ def main():
     c.add_argument("--since", default="7d", help="how far back: 7d (default), 24h, 90m, 2w")
     c.add_argument("--json", action="store_true")
     c.set_defaults(fn=lambda a: __import__("herdr_task.stall_history", fromlist=["cmd_stalls"]).cmd_stalls(a))
+    # dmalis/shepherdr#597: every overdue wait, past the app's bounded list (overdue.py), read only
+    c = sub.add_parser("overdue", help="every wait on this machine past its limit, oldest first, with since when and its cause "
+                                       "(the app's list shows the oldest and counts the rest)")
+    c.add_argument("--space", help="only this space's")
+    c.add_argument("--json", action="store_true")
+    c.set_defaults(fn=lambda a: __import__("herdr_task.overdue", fromlist=["cmd_overdue"]).cmd_overdue(a))
     auto_cmd("rm", "remove it")
     auto_cmd("run-now", "add and start its task now")
     from .triage import add_parser as triage_parser

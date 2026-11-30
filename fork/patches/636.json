@@ -1,0 +1,11 @@
+{
+  "issue": 636,
+  "name": "the scroll check reads a chat's place as it is painted",
+  "files": [
+    "web/demo/scroll-check.ts",
+    "web/demo/long-chat.ts"
+  ],
+  "tests": [
+    "web/demo/scroll-check.ts"
+  ]
+}

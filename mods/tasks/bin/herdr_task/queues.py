@@ -164,6 +164,10 @@ def set_after(s, task, ids, ext=()):
         if st is None:
             raise Fail(f"There is no task {x['ref']}" + (f" on {x['machine']}." if x.get("machine") else " on this machine."))
         x.update(state=st, checked=now())
+        # dmalis/shepherdr#597: since when it waits on that task (the overdue list), kept when set again
+        was = [y for y in task.get("after_ext") or [] if isinstance(y, dict)
+               and (y.get("ref"), y.get("machine"), y.get("folder")) == (x.get("ref"), x.get("machine"), x.get("folder"))]
+        x["since"] = (was[0].get("since") if was else None) or now()
         checked.append(x)
     task["after"] = ids
     if checked:

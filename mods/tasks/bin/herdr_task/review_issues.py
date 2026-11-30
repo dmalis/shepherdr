@@ -109,6 +109,13 @@ def planned_description(s, t):
                   "(`reviewed --pr-body` or `ready --pr-body`)")
 
 
+def given(s, t):
+    """The copy of the planned description a round's file holds, exactly as its reviewer reads it (cut at
+    DESCRIPTION_MAX), or None while there is none (dmalis/shepherdr#623: the vision answers it saw are read from it)."""
+    body = planned_description(s, t)[0]
+    return cut(body, DESCRIPTION_MAX) if body else None
+
+
 def write(s, t, wt, launch, clock=time.monotonic):
     """Writes the round's file into the task's temp folder. -> (path, words for the prompt), or (None, None) when
     there's no temp folder or no repo on GitHub (nothing to hand over)."""
@@ -118,13 +125,14 @@ def write(s, t, wt, launch, clock=time.monotonic):
     from .store import remote_repo
     repo = (t.get("pr") or {}).get("repo") or remote_repo(wt or s.loc.get("folder"))
     body, whose = planned_description(s, t)
+    copy = cut(body, DESCRIPTION_MAX) if body else None   # given(): the same copy, read for its vision answers
     wanted = numbers(t.get("prompt") or t.get("title") or "", body or "")
     parts = [f"# What your reviewer can't fetch itself, as GitHub had it when round {launch} started",
              "Your sandbox can't reach GitHub, so Herdr read these for you. Check the change against them: what each "
              "Part of issue asks for (its body and its comments), and that the planned description says what the change "
              "does and names its issues."]
     parts.append("## The planned pull request description\n\n"
-                 + (f"{whose[0].upper()}{whose[1:]}.\n\n{cut(body, DESCRIPTION_MAX)}" if body else f"There is {whose}."))
+                 + (f"{whose[0].upper()}{whose[1:]}.\n\n{copy}" if body else f"There is {whose}."))
     if not repo:
         parts.append("## Issues\n\nThis repo has no GitHub remote, so Herdr read no issues.")
     elif not wanted:

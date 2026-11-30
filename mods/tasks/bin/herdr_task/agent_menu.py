@@ -13,6 +13,7 @@ agentMenuOf; both read test/agent-menu-screens.json.
 
 import re
 
+from .ask_closed import notice
 from .wait_words import wait_line  # #584: the one wait, in the same words everywhere
 
 MENUS = (
@@ -46,6 +47,7 @@ def menu_of(text):
     return None
 
 
+@notice  # dmalis/shepherdr#639: Herdr's own words, never someone writing to an open ask
 def note(name, menu, findings=True):
     """What a worker hears when its reviewer or helper waits on its own menu: whose it is, and what to do next.
     findings: its turn ended (it may have given them), else it stopped mid-turn on the menu."""

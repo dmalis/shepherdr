@@ -171,6 +171,10 @@ def pr_merge(t, head, method="--squash", v=None, s=None, call=None, accept=False
     why = merge_hold(t, call or github.gh, s is not None and required(s, t))
     if why:
         return False, why, True
+    from .queue_owed import hold as owed_hold
+    why = owed_hold(t, s)  # dmalis/shepherdr#576: an old queue entry owed out (by any task) out first, as GitHub confirms
+    if why:
+        return False, why, True
     pr = t["pr"]
     ok, _, err = (call or github.gh)("pr", "merge", str(pr["number"]), "--repo", pr["repo"], method, "--match-head-commit", head or "")
     return ok, err, False

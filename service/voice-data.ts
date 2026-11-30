@@ -68,6 +68,8 @@ export const WRITES = [
   "accept", "close", "delete", "archive", "reopen", "task-start", "task-resume", "follow-up", "task-rename", "task-urgent", "task-move", "schedule", "pause", "pin",
   // fork Needs you 6b: a hand-up's choice sent, its hand-up taken back
   "task-handup-settled",
+  // dmalis/shepherdr#576: I checked GitHub, on an earlier merge queue entry's card
+  "task-queue-checked",
   // schedules: Run now, Pause, Resume, Edit
   "automation",
   // Triage (fork #235): a yes card's Yes or No, Make its schedule

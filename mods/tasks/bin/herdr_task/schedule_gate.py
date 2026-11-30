@@ -135,6 +135,12 @@ def last_check_words(v):
     return f"{datetime.datetime.fromtimestamp(c['at'] / 1000):%a %b %d %H:%M}: {CHECKED_WORDS.get(c.get('result'), c.get('result'))}{said}"
 
 
+def earliest(*at):
+    """The earliest of these times, None for none (dmalis/shepherdr#597)."""
+    at = [x for x in at if isinstance(x, (int, float)) and x > 0]
+    return min(at) if at else None
+
+
 def run_open(s, a):
     """Whether this schedule's last run that added a task is still open."""
     from .automations import run_ended
@@ -147,6 +153,7 @@ def gate(s, a, whys, report):
     now; keeps the rest on the schedule. Without --check or --fold it fires each, as before."""
     from .automations import auto_ref, fire
     whys = [tuple(w) for w in whys]
+    first = None  # dmalis/shepherdr#597: when its reasons first waited (a retry's, a fold's), carried to its next check
     if a.get("retry"):
         # a failed check's reasons (b0a66147cb): a new reason waits with them for their time (an outage checks once a
         # wait, however often merges come), then all go through the check; with the check taken away, at once
@@ -155,7 +162,9 @@ def gate(s, a, whys, report):
                 kept(a["retry"], whys)
                 s.dirty = True
             return
-        whys = [tuple(w) for w in a.pop("retry")["whys"]] + whys
+        r = a.pop("retry")
+        first = r.get("first")
+        whys = [tuple(w) for w in r["whys"]] + whys
         s.dirty = True
     if a.get("checking") and not a.get("check"):
         # its check was taken away while reasons waited on it: they go on as if it never had one
@@ -168,35 +177,43 @@ def gate(s, a, whys, report):
         job(s, a, report)  # a check this scheduler doesn't run (it re-exec'd), or reasons it didn't see: asked again
         return
     if a.get("folded") and not a.get("fold"):
-        whys = [tuple(w) for w in a.pop("folded")["whys"]] + whys  # --no-fold: what was folded goes on now
+        f = a.pop("folded")
+        first = earliest(first, f.get("since"))
+        whys = [tuple(w) for w in f["whys"]] + whys  # --no-fold: what was folded goes on now
         s.dirty = True
     if a.get("fold"):
         if run_open(s, a):
             if whys:
-                f = a.setdefault("folded", {"since": now(), "whys": []})
+                f = a.setdefault("folded", {"since": first or now(), "whys": []})
                 f["whys"] = f["whys"] + [list(w) for w in whys]
                 s.dirty = True
             return
         if a.get("folded"):
-            whys = [tuple(w) for w in a.pop("folded")["whys"]] + whys
+            f = a.pop("folded")
+            first = earliest(first, f.get("since"))
+            whys = [tuple(w) for w in f["whys"]] + whys
             s.dirty = True
     if a.get("spaced") and not a.get("gap"):
-        whys = [tuple(w) for w in a.pop("spaced")["whys"]] + whys  # --gap 0: what waited goes on now
+        f = a.pop("spaced")
+        first = earliest(first, f.get("since"))
+        whys = [tuple(w) for w in f["whys"]] + whys  # --gap 0: what waited goes on now
         s.dirty = True
     if a.get("gap") and (whys or a.get("spaced")):
         if in_gap(a):
             if whys:
-                f = a.setdefault("spaced", {"since": now(), "whys": []})
+                f = a.setdefault("spaced", {"since": first or now(), "whys": []})
                 f["whys"] = f["whys"] + [list(w) for w in whys]
                 s.dirty = True
             return
         if a.get("spaced"):
-            whys = [tuple(w) for w in a.pop("spaced")["whys"]] + whys
+            f = a.pop("spaced")
+            first = earliest(first, f.get("since"))
+            whys = [tuple(w) for w in f["whys"]] + whys
             s.dirty = True
     if not whys:
         return
     if a.get("check"):
-        a["checking"] = {"since": now(), "whys": [list(w) for w in whys]}
+        a["checking"] = {"since": now(), "whys": [list(w) for w in whys], **({"first": first} if first else {})}
         s.dirty = True
         job(s, a, report)
         return
@@ -232,13 +249,14 @@ def kept(r, whys):
     r["whys"] = list(by.values())
 
 
-def keep_for_retry(a, whys):
+def keep_for_retry(a, whys, first=None):
     """A failed check in a row: what it was asked about waits on the schedule, checked again after a wait that doubles
-    with each failure in a row (check_failing's tries), never dropped."""
+    with each failure in a row (check_failing's tries), never dropped. first: when these reasons began to wait (kept
+    on the retry while it is retried, for the overdue list, dmalis/shepherdr#597)."""
     from . import automations
     f = a["check_failing"]
     f["tries"] = int(f.get("tries") or 0) + 1
-    r = a.get("retry") or {"whys": []}
+    r = a.get("retry") or {"whys": [], **({"first": first} if first else {})}
     kept(r, whys)
     r["at"] = automations.now() + int(min(RETRY_FIRST_S * 2 ** (f["tries"] - 1), RETRY_MAX_S) * 1000)
     a["retry"] = r
@@ -367,6 +385,7 @@ def settle(j, kind, said, report):
             return
         # only the reasons this check saw: one that came while it ran is checked again in the next round (gate, job)
         held = a["checking"]["whys"]
+        first = a["checking"].get("first") or a["checking"].get("since")  # dmalis/shepherdr#597: when they began to wait
         seen, rest = held[:len(j["why"])], held[len(j["why"]):]
         if kind != "nothing":
             # a run starts, and covers every reason that waits; or the check failed: they all wait for its retry
@@ -402,7 +421,7 @@ def settle(j, kind, said, report):
                 since = a["check_failing"]["since"]
                 a["last_error"] = {"at": now(), "kind": "check", "message":
                                    f"Its check failed since {datetime.datetime.fromtimestamp(since / 1000):%H:%M}: {said}"}
-                keep_for_retry(a, whys)
+                keep_for_retry(a, whys, first)
                 # this outage's record, even with a Run now after it
                 last = next((x for x in reversed(a.get("runs") or []) if int(x.get("at") or 0) < since or x.get("check_failed")), None)
                 if last and last.get("check_failed") and int(last.get("at") or 0) >= since:

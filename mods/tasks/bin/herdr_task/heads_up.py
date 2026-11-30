@@ -13,6 +13,7 @@ Words only, pasted at a turn end like every other news to an agent: nothing here
 """
 import re
 
+from .ask_closed import notice
 from .base import git, now
 from .github import collision, collision_words
 from .ghnews import resting
@@ -36,6 +37,7 @@ def told(s, t, c):
         git(s.loc["folder"], "merge-base", "--is-ancestor", sha, old.group(1))[0] for sha, _ in c["commits"])
 
 
+@notice  # dmalis/shepherdr#639: Herdr's own words, never someone writing to an open ask
 def words(s, t, c):
     newest = c.get("newest") or c["sha"][:7]
     return (f"Heads-up from Herdr: {c['base']} moved on to {newest}, and now conflicts with your branch {t.get('branch')}"

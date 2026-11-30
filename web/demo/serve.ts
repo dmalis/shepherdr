@@ -17,7 +17,8 @@
 // `change` step): `curl -d '{"tasks":"SHOP-12","set":{"status":"done"}}' 127.0.0.1:7799/demo/change`.
 // `?case=radar` is Radar's clickable prototype: its row, page and fixtures, and its one card in #shop and Needs you (radar.ts).
 // `?case=asks` has #notes' Shepherdr asking in plain words, nothing running there, and the portal space idle with a task up next.
-// `?case=stalls` is the quiet stall view (dmalis/shepherdr#488): an install held over Tasks, a task in #shop gone quiet.
+// `?case=stalls` is the quiet stall view (dmalis/shepherdr#488): an install held over Tasks, a task in #shop gone quiet, and
+// one overdue wait of each kind under them (dmalis/shepherdr#597, data.ts STALL_WAITS).
 // `?case=slowfiles` makes Files answer after 4 s (loading); #notes' folder is empty and #blog's can't be read (UI 18).
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'

@@ -65,12 +65,11 @@ def hold_behind(s, t, address, text):
     wid = pending(t)
     if not wid and not answer_held(address):
         return None
-    from .news import held_messages
+    from .news import held_item, held_messages
     with held_messages() as held:
         if wid:
             answerable(t)
-            held.setdefault(address, []).append({"text": text, "how": "news", "at": now(), "task": s.key(t),
-                                                 "after": wid})
+            held.setdefault(address, []).append(held_item(text, "news", task=s.key(t), after=wid))
             return wid
         # behind an answer still held for it: inside that answer's own entry, so it goes, or waits, with it
         x = next((x for x in held.get(address) or [] if is_answer(x)), None)
@@ -80,7 +79,7 @@ def hold_behind(s, t, address, text):
         if x.get("gate"):
             # dmalis/shepherdr#591: kept as its own entry too (it waits out the person's Stop, as settings_note's), so an
             # answer whose save never came gives it back (prune), and a rerun of it carries it (stage)
-            x.setdefault("notices", []).append({"text": text, "how": "news", "at": now(), "task": s.key(t), "stop": True})
+            x.setdefault("notices", []).append(held_item(text, "news", task=s.key(t), stop=True))
     return "answer"
 
 
@@ -288,9 +287,9 @@ def settings_note(s, t, before):
                 else " Its worker is told right after your answer."), None
     # never typed at once: held as news, so held_pass's guards hold it (its turn, a question or permission card, the
     # person typing to it, their Stop: `waiting`), and kept for the task's next agent when none runs
-    from .news import held_messages
+    from .news import held_item, held_messages
     with held_messages() as held:
-        held.setdefault(address, []).append({"text": note, "how": "news", "at": now(), "task": s.key(t), "stop": True})
+        held.setdefault(address, []).append(held_item(note, "news", task=s.key(t), stop=True))
     return (" Its worker is told once it rests." if live else " Its next agent is told."), address if live else None
 
 

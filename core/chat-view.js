@@ -357,6 +357,9 @@ export function newsWords(e, x) {
   return { mark, what, text };
 }
 
+// The news lines that stand apart from their task's status (news.py APART)
+const NEWS_APART = new Set(["accept-failed", "told", "queue-entry"]);
+
 // The lines a space's tasks make in its Assistant's chat, in time order, each { id, at, ref, event, text, made }:
 // Herdr's news in the conversation (items of kind "news") as said, and a start, ready or done it never said here
 // (before this log's first page, or not sent) from the task's own started / ready_at / done_at. tasks: Map ref -> task.
@@ -373,7 +376,9 @@ export function newsTimeline(items, tasks, { start = null } = {}) {
   }
   all.sort((a, b) => a.at - b.at);
   const last = new Map(), lastReady = new Map();
-  for (const e of all) { last.set(e.ref, e); if (e.event === "ready") lastReady.set(e.ref, e); }
+  // A line that stands apart (news.py APART: a failed accept command, a schedule's words, an earlier merge queue entry,
+  // dmalis/shepherdr#576) says nothing of the task's status: it never ends the wait a line before it keeps live.
+  for (const e of all) { if (!NEWS_APART.has(e.event)) last.set(e.ref, e); if (e.event === "ready") lastReady.set(e.ref, e); }
   return all.map((e) => {
     const x = tasks.get(e.ref);
     return { ...e, ...newsWords(e, x), live: last.get(e.ref) === e && ["needs-you", "waiting", "failed"].includes(e.event) && x?.status === "needs",

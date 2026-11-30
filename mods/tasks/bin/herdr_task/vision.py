@@ -328,9 +328,12 @@ def brief_part(s, t, ht, folder):
         head(v, "your checkout"), fenced(text),
         f"{ask} A clash with it is no reason to stop: do the task as asked and name the clash in your answer. Put the "
         f"answers in the pull request description you plan (`{ht} reviewed {ref} --folder {folder} --pr-body \"<it>\"`, so "
-        f"your reviewer checks them) and give them to ready, one line each: `--vision \"<answers>\"`. Ready refuses a "
-        f"hand-in without them. A reviewer you start yourself gets this vision and your answers in its prompt. After a "
-        f"compaction, `{ht} vision {ref} --folder {folder}` prints this copy again."])
+        f"your reviewer checks them), one numbered line each between a line `{PR_START}` and a line `{PR_END}`: the "
+        f"hand-in says \"checked\" only for the answers a review round saw there. Give the same answers to ready, one line "
+        f"each: `--vision \"<answers>\"`. Ready refuses a hand-in without them. A reviewer you start yourself gets this "
+        f"vision and your answers in its prompt; a round you record yourself (`reviewed --report`) names the answers it "
+        f"checked with `--vision \"<them>\"`, else the hand-in says it ran without the vision. After a compaction, "
+        f"`{ht} vision {ref} --folder {folder}` prints this copy again."])
 
 
 def fmt_kb(n):
@@ -382,6 +385,130 @@ def reviewer_gets(s, t):
 def answers_of(text):
     lines = [ln.strip() for ln in str(text or "").replace("\r", "").split("\n")]
     return [ln for ln in lines if ln]
+
+
+# ---- which answers a round saw (dmalis/shepherdr#623) ------------------------------------------------------------
+
+SEEN = "vision_seen"   # on a launch row and its round: {hash, answers} of the answers that round was given
+# a --vision line's own list mark: a bullet, or its place's number ("2." or "2)" on the second line), never another
+LIST_MARK = re.compile(r"^(?:(\d{1,2})[.)]|[-*+])[ \t]+")
+# a code fence's line, however it is indented or quoted (a fence in a list item or a quote is code too)
+FENCE = re.compile(r"^[ \t>]*(`{3,}|~{3,})")
+
+
+def part_span(raw):
+    """(start, end) of a pull request description's vision part, or None: a line that is only PR_START from its very
+    first character, then the first such line that is only PR_END, neither inside a code fence (one opened at any
+    indent counts). Indented, quoted or inline marks are never the part, so a description that quotes them, as an
+    example or in a sentence, keeps that text as it is; the part Herdr writes starts its lines at their first
+    character. The nearest PR_START before that PR_END, so a stray one above never takes the text between. One finder
+    for reading the part (marked_answers) and replacing it (with_note): a description it can't find a part in gets one
+    added after its text, never a rewrite."""
+    fence, lead, start, at = None, None, None, 0
+    for ln in raw.split("\n"):
+        m = FENCE.match(ln)
+        if fence:
+            # closed only by a fence of its character, at least its length, nothing after it, with the very lead its
+            # opening line had (the same container and indent, so within CommonMark's 3 spaces): every close this takes
+            # is one CommonMark takes, so a fence-like line indented inside it ("    ```") stays its text. A close
+            # CommonMark allows at another indent keeps it open here: the part goes unfound and one is added after
+            # the text, never a rewrite
+            if (m and ln[:m.start(1)] == lead and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence)
+                    and not ln[m.end():].strip()):
+                fence = None
+        elif m:
+            fence, lead = m.group(1), ln[:m.start(1)]
+        elif ln.rstrip() == PR_START:
+            start = at
+        elif ln.rstrip() == PR_END and start is not None:
+            return start, at + len(PR_END)
+        at += len(ln) + 1
+    return None
+
+
+def own_text(a, place):
+    """A --vision line without the one list mark it may start with: a bullet, or the number of its own place (so "1.
+    7. X" and "- 7. X" are "7. X", as the part's "1. 7. X" is); any other number is the answer's own words ("7. X" on
+    the first line keeps its 7). Only one: "1. 1. X" is "1. X"."""
+    m = LIST_MARK.match(a)
+    return a[m.end():] if m and (m.group(1) is None or int(m.group(1)) == place) else a
+
+
+def same_form(answers, part=False):
+    """Answers as compared, at most 20 (as ready keeps them), each with its runs of whitespace as one space, so neither
+    style nor spacing reads as a change, and a change to the words does: --vision lines as ready keeps them
+    (answers_of) without their own list mark (own_text); a part's answers (part: marked_answers, which took each line's
+    list mark already) as they are."""
+    text = "\n".join(answers) if isinstance(answers, (list, tuple)) else answers
+    out = []
+    for place, a in enumerate(answers_of(text), 1):
+        a = " ".join((a if part else own_text(a, place)).split())
+        if a:
+            out.append(a)
+    return out[:20]
+
+
+def evidence(answers, part=False):
+    """{hash, answers}: the answers a round saw, their text bounded (ANSWERS_MAX characters in all), their hash of the
+    whole lines; None without any."""
+    lines = same_form(answers, part)
+    if not lines:
+        return None
+    text, room = [], ANSWERS_MAX
+    for a in lines:
+        if room <= 0:
+            break
+        text.append(a[:room])
+        room -= len(a)
+    return {"hash": sha("\n".join(lines)), "answers": text}
+
+
+def marked_answers(description):
+    """The answers in a pull request description's vision part (between PR_START and PR_END): its numbered or bulleted
+    lines, an indented line after one joined to it. None when the part is missing, unclosed (a copy cut short) or holds
+    none."""
+    raw = str(description or "").replace("\r", "")
+    span = part_span(raw)
+    if not span:
+        return None
+    out = []
+    for ln in raw[span[0] + len(PR_START):span[1] - len(PR_END)].split("\n"):
+        hit = ITEM.match(ln)
+        if hit:
+            out.append(hit.group(1).strip())
+        elif out and ln.strip() and ln.startswith((" ", "\t")):
+            out[-1] += " " + ln.strip()   # an answer's wrapped line
+    return out or None
+
+
+def answers_used(t):
+    """The task's vision asks for answers: the copy its start kept is used, with the plugin on."""
+    return bool(on() and (kept(t) or {}).get("state") == "used")
+
+
+def seen_by_reviewer(t, copy):
+    """What a round Herdr starts was given of its worker's answers: the evidence of the vision part in the copy of the
+    planned description its reviewer gets (review_issues.given), or None (no answers asked, no copy, no whole part)."""
+    if not answers_used(t) or copy is None:
+        return None
+    got = marked_answers(copy)
+    return evidence(got, part=True) if got else None
+
+
+def seen_by_worker(t, given):
+    """`reviewed --report --vision "<answers>"`: the answers a round its worker records itself checked, as evidence;
+    None without --vision. Refused when there are none to give, or too many."""
+    if given is None:
+        return None
+    if not answers_used(t):
+        raise Fail("This task's brief has no vision answers to check, so --vision isn't needed: run reviewed without it.")
+    if len(str(given)) > ANSWERS_MAX:
+        raise Fail(f"Your --vision is {len(str(given)):,} characters: give the answers your reviewer checked in "
+                   f"{ANSWERS_MAX:,} at most, one line each. Nothing was recorded.")
+    got = evidence(given)
+    if not got:
+        raise Fail("Your --vision is empty: give the answers your reviewer checked, one line each. Nothing was recorded.")
+    return got
 
 
 def ready_refusal(s, t, given, ht, folder):
@@ -446,25 +573,67 @@ def keep_answers(t, given):
         t.pop("vision_answers", None)
 
 
+def round_name(r):
+    return "the final check" if r.get("final") else f"round {r['round']}" if r.get("round") else "a round"
+
+
 def check_words(s, t):
     """Whether a reviewer checked the change against the vision, in a plain line: "checked" only for a round given the
     vision on the commit handed in (or one whose review carries over to it, as ready's own rule: commands.carried_over);
-    a round on an earlier commit says the last change wasn't checked again. A round the worker recorded itself
-    (`reviewed --report`) wasn't given the vision by Shepherdr."""
+    a round on an earlier commit says the last change wasn't checked again. #623: with answers handed in, "checked" only
+    when such a round saw these same answers (same_form): a round Herdr started by the vision part of the description
+    its reviewer got, a round its worker recorded (`reviewed --report`) by its own --vision, said as its own. One that
+    saw other answers is named; one with no record of them is never "checked"."""
     from .review_records import launches
-    from .commands import carried_over, rounds_this_run
-    with_vision = {x.get("id") for x in launches(t) if x.get(KEY)}
+    from .commands import carried_over, moved_reviewed, rounds_this_run
+    rows = {x.get("id"): x for x in launches(t)}
+
+    def seen(r):
+        e = r.get(SEEN) or (rows.get(r.get("launch")) or {}).get(SEEN)
+        return e if isinstance(e, dict) and e.get("hash") else None
+
     rounds = rounds_this_run(t)
-    heads = {r.get("head") for r in rounds if r.get("launch") in with_vision and r.get("head")}
-    if heads:
+    with_vision = [r for r in rounds if r.get("head")
+                   and ((r.get("launch") and (rows.get(r["launch"]) or {}).get(KEY)) or seen(r))]
+    if with_vision:
         where = checkout(s, t)
         head = git(where, "rev-parse", "HEAD")[1].strip() if os.path.isdir(where) else ""
-        try:
-            held = bool(head) and (head in heads or carried_over(s, t, where, heads, head))
-        except Exception:  # noqa: BLE001: unknown is said as not checked again, never as checked
-            held = False
-        return ("Its reviewer checked this change against the vision" if held else
-                "Its reviewer checked an earlier commit against the vision; the last change wasn't checked again")
+        holds = {}
+
+        def held(r):
+            h = r["head"]
+            if h not in holds:
+                try:
+                    # as ready's own rule: the commit, Herdr's own restack of it (stack.move), or one it carries over to
+                    holds[h] = bool(head) and (h == head or head in moved_reviewed(t, {h})
+                                               or bool(carried_over(s, t, where, {h}, head)))
+                except Exception:  # noqa: BLE001: unknown is said as not checked again, never as checked
+                    holds[h] = False
+            return holds[h]
+        on_head = [r for r in with_vision if held(r)]
+        if not on_head:
+            return "Its reviewer checked an earlier commit against the vision; the last change wasn't checked again"
+        answers = t.get("vision_answers") or []
+        if not answers_used(t) or not answers:
+            return "Its reviewer checked this change against the vision"   # too big, or none handed in: none to compare
+        want = sha("\n".join(same_form(answers)))
+        same = [r for r in on_head if (seen(r) or {}).get("hash") == want]
+        if any(r.get("launch") for r in same):
+            return "Its reviewer checked this change against the vision"
+        if same:
+            return f"Its worker's own review round checked this change against the vision ({round_name(same[-1])})"
+        other = [i for i, r in enumerate(on_head) if seen(r)]
+        if other:
+            # the newest round that saw other answers is named, also when a later one kept no record of its own
+            d = on_head[other[-1]]
+            who = "Its reviewer" if d.get("launch") else "Its worker's own review round"
+            later = on_head[other[-1] + 1:]
+            if later:
+                return (f"{who} checked earlier answers ({round_name(d)}), and no record shows {round_name(later[-1])} saw "
+                        "these answers")
+            return f"{who} checked earlier answers ({round_name(d)}); these weren't checked"
+        return (f"Its reviewer was given the vision for this change ({round_name(on_head[-1])}), but no record shows it "
+                "saw these answers")
     if rounds:
         return "Not checked: its review ran without the vision"
     if (t.get("brief_review") or {}).get("on") is False:
@@ -497,7 +666,9 @@ def note(s, t):
     answers = t.get("vision_answers") or []
     if answers:
         out.append((f"{MARK} ({v['path']}), Before ready:", 0))
-        out += [(f"{i}. {a}", 1) for i, a in enumerate(answers, 1)]
+        # #623: its own list mark dropped (own_text), so a numbered --vision line is never numbered twice, and reads back
+        # from the part as the same answer
+        out += [(f"{i}. {own_text(a, i)}", 1) for i, a in enumerate(answers, 1)]
     out.append((f"{check_words(s, t)}.", 0))
     d = drift(s, t)
     if d:
@@ -525,10 +696,10 @@ def with_note(s, t, text, bullet=True):
         add = "\n".join(("   " if ind else "- ") + ln for ln, ind in lines)
         t["vision_note"] = add
         return f"{text}\n{add}" if text else add
-    a, b = raw.find(PR_START), raw.find(PR_END)
+    span = part_span(raw)   # #623: the same part marked_answers reads, never a quoted mark
     part = (PR_START + "\n" + "\n".join(("   " if ind else "") + ln for ln, ind in lines) + "\n" + PR_END) if lines else ""
-    if a >= 0 and b > a:
-        return raw[:a] + part + raw[b + len(PR_END):]   # every other character as it was
+    if span:
+        return raw[:span[0]] + part + raw[span[1]:]   # every other character as it was
     if not lines:
         return raw
     if not raw.strip():
