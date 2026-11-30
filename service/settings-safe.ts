@@ -100,8 +100,10 @@ export function writeSettingsFile(path: string, next: unknown, { reset = false, 
   // can't be written leaves both: the file is still vouched for). `tmp` named the temp file once: saves.ts names its
   // own.
   void tmp;
+  // the file's sum as it is, only when it is vouched for: an unchecked file (a wipe the keeper hasn't put back) is
+  // never vouched for by a write that then fails
   let was = "";
-  try { was = sum(readFileSync(path, "utf8")); } catch {}
+  try { if (vouched(path)) was = sum(readFileSync(path, "utf8")); } catch {}
   saveOrThrow("settings", "Settings", `${path}.sum`, [was, sum(text)].filter(Boolean).join("\n") + "\n", 0o600);
   saveOrThrow("settings", "Settings", path, text, mode);
   const r = write(`${path}.sum`, sum(text) + "\n", 0o600);

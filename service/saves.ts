@@ -192,9 +192,19 @@ function newest(texts: (string | null)[]): { list: List | null; unread: boolean 
  *  is confirmed first, when the file still holds what it wrote (it clears); one whose bytes were lost then shows as
  *  not saved. A copy that can't be read shows that earlier warnings may be lost. [] in memory only (tests). */
 export function useStore(files: string[], now = Date.now) {
-  stores = files;
-  const { list, unread } = newest(files.map((f) => { try { return readFileSync(f, "utf8"); } catch { return null; } }));
-  if (unread) unreadSince = now();
+  stores = [...files];
+  // a copy that isn't there is none; one there that can't be read (no permission, cut short) may hold the only
+  // record of a warning: it is kept aside, never written over, and the line says what it held may be lost
+  const texts = files.map((f) => { try { return readFileSync(f, "utf8"); } catch (e: any) { return e?.code === "ENOENT" ? null : "\0"; } });
+  const { list, unread } = newest(texts);
+  if (unread) {
+    unreadSince = now();
+    texts.forEach((t, i) => {
+      if (t === null || newest([t]).list) return;
+      const f = files[i]!;
+      try { renameSync(f, `${f}.unreadable-${now()}`); } catch { stores = stores.filter((x) => x !== f); }
+    });
+  }
   version = Math.max(version, list?.at ?? 0);
   let moved = false;
   for (const [key, r] of Object.entries(list?.recs ?? {})) {
@@ -210,15 +220,22 @@ export function useStore(files: string[], now = Date.now) {
   changed();
 }
 
+let retry: ReturnType<typeof setTimeout> | null = null;
+/** how long until a list no copy of which could be written is tried again */
+export const keepRetry = { ms: 30_000 };
 function keep() {
   const out: Record<string, Rec> = {};
   for (const [key, r] of recs) if (r.failed) out[key] = r;
   version = Math.max(Date.now(), version + 1);
   const text = JSON.stringify({ at: version, recs: out });
+  let kept = !stores.length;
   for (const f of stores) {
     const r = write(f, text, 0o600);
     if (r.saved !== "saved") console.error(`saves: the list of saves still waiting ${r.saved} (${f}): ${r.error?.message ?? ""}`);
+    else kept = true;
   }
+  // no copy could be written: tried again until one is, so a restart doesn't lose what waits
+  if (!kept && !retry) { retry = setTimeout(() => { retry = null; keep(); }, keepRetry.ms); retry.unref?.(); }
 }
 
 /** The service's lists of saves still waiting: in its data folder, and a spare one off that disk (the user's runtime
@@ -230,20 +247,20 @@ const COPY_END = "--saves-copy--";
  *  wherever storesFor() may have put it there, each followed by a line of its own. */
 export const listsSh = (data: string) => `h=$(printf %s ${data} | { sha256sum 2>/dev/null || shasum -a 256; } | cut -c1-12)
 for f in ${data}/saves.json "\${XDG_RUNTIME_DIR:-/nonexistent}/shepherdr-saves-$h.json" "/run/user/$(id -u)/shepherdr-saves-$h.json" "\${TMPDIR:-/tmp}/shepherdr-saves-$h.json" "/tmp/shepherdr-saves-$h.json"; do
-  [ -f "$f" ] && { cat "$f"; printf '\\n%s\\n' '${COPY_END}'; }
+  [ -e "$f" ] || continue; cat "$f" 2>/dev/null || printf '\\n%s' unreadable; printf '\\n%s\\n' '${COPY_END}'
 done; exit 0`;
 /** Shell, run on another machine: its service's lists of saves still waiting. */
 export const SAVES_THERE = `${SH}${listsSh('"$SHEP_SERVICE"')}`;
 
 /** Another machine's records still waiting, from its copies of the list (SAVES_THERE's output; read over herdr-core
  *  by the serving one: a save its settings sync couldn't make here shows in the app it serves). The newest copy
- *  counts; none: nothing waits there. Copies none of which can be read keep what was known before. */
+ *  counts; none: nothing waits there. While a copy there can't be read, nothing known before is cleared. */
 export function useThere(machine: string, out: string) {
   const texts = out.split(COPY_END).map((t) => t.trim()).filter(Boolean);
   const { list, unread } = newest(texts);
   if (!list && unread) return;
   const before = JSON.stringify(there.get(machine) ?? {});
-  const now: Record<string, Rec> = {};
+  const now: Record<string, Rec> = unread ? { ...there.get(machine) } : {};
   for (const [k, r] of Object.entries(list?.recs ?? {})) if (r?.failed && typeof r.kind === "string" && typeof r.what === "string") now[k] = r;
   if (Object.keys(now).length) there.set(machine, now); else there.delete(machine);
   if (JSON.stringify(now) !== before) changed();
@@ -279,6 +296,22 @@ export function ranThere(kind: string, what: string, on: string, rel: string, co
   const saved = savedBy(code);
   if (saved) noted(kind, what, `${kind}:${on}:${rel}`, { saved, error: new Error(`exit ${code} on ${on}`) }, now);
   return saved;
+}
+
+/** A hand-off file its caller puts in place itself, so as never to replace one there (an answer, linked in; how it
+ *  ended, made only when none is): `bytes` syncs the file before it is placed (throws: not saved). `placed` syncs its
+ *  folder after and keeps how it went, or how it failed. Hand-offs are taken and gone: one record per kind and
+ *  folder, so the next one confirmed clears it. */
+export function bytes(path: string) {
+  step("file-sync", path);
+  const fd = openSync(path, "r");
+  try { fsyncSync(fd); } finally { closeSync(fd); }
+}
+export function placed(kind: string, what: string, path: string, failed?: { how: Saved; error: Error }, now = Date.now): Saved {
+  const d = dirname(resolve(path));
+  let r: { saved: Saved; error?: Error } = failed ? { saved: failed.how, error: failed.error } : { saved: "saved" };
+  if (!failed) try { dirs(d); } catch (e) { r = { saved: "not confirmed", error: e as Error }; }
+  return noted(kind, what, `${kind}:${basename(d)}/`, r, now);
 }
 
 /** A save that failed before it was written: not saved, flagged as any other. */
@@ -333,4 +366,4 @@ export function saveWarnings(now = Date.now()): { id: string; kind: "save"; text
 }
 
 /** Tests: forget every record's last save. */
-export const forget = () => { recs.clear(); there.clear(); confirmed.clear(); stores = []; version = 0; unreadSince = null; };
+export const forget = () => { recs.clear(); there.clear(); confirmed.clear(); stores = []; version = 0; unreadSince = null; if (retry) clearTimeout(retry); retry = null; };

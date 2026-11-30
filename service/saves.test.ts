@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { CONFIRM_SH, failAt, forget, listsSh, noted, onChange, putSh, ranThere, SAVES_THERE, save, savedBy, saveOrThrow, saveWarnings, storesFor, useStore, useThere, write } from "./saves.ts";
+import { CONFIRM_SH, failAt, forget, keepRetry, listsSh, noted, onChange, putSh, ranThere, SAVES_THERE, save, savedBy, saveOrThrow, saveWarnings, storesFor, useStore, useThere, write } from "./saves.ts";
 import { Keeper } from "./settings-keeper.ts";
 import { PUSH } from "./settings.ts";
 import { sum, sumHolds, vouched, writeSettingsFile } from "./settings-safe.ts";
@@ -454,6 +454,75 @@ test("another machine's list is read from either copy there: one its data disk c
   expect(saveWarnings().map((w) => w.id)).toEqual(["save:settings:4000"]);
   useThere("laptop", "");
   expect(saveWarnings()).toEqual([]);
+});
+
+test("a repair over a wipe the keeper hasn't put back, failing, never vouches for the wipe: here or on the serving machine", () => {
+  const d = dir(), f = join(d, "settings.json");
+  const full = JSON.stringify({ version: 1, repos: { a: {}, b: {} } }) + "\n", wiped = JSON.stringify({ version: 1 }) + "\n";
+  // the file lost its repos; its checksum is still the full one's (unchecked)
+  const start = () => { writeFileSync(f, wiped); writeFileSync(`${f}.sum`, sum(full) + "\n"); expect(vouched(f)).toBe(false); };
+  // on the serving machine, the linked service's repair: the file's rename fails
+  start();
+  const fake = `mv() { case "$3" in *settings.json) return 1;; esac; command mv "$@"; }; `;
+  const code = Bun.spawnSync(["sh", "-c", fake + writeThere(".herdr/shepherdr.json"), "sh", ".herdr/shepherdr.json", sum(full)],
+    { env: { ...process.env, SHEPHERDR_TASK_SETTINGS: f }, stdin: Buffer.from(full) }).exitCode;
+  expect(code).toBe(1);
+  expect(readFileSync(f, "utf8")).toBe(wiped);
+  expect(vouched(f)).toBe(false);   // a linked sync still doesn't trust it
+  expect(sumHolds(readFileSync(`${f}.sum`, "utf8"), wiped)).toBe(false);
+  // here, the same
+  start();
+  failAt((s, p) => { if (s === "replace" && p === f) throw new Error("ENOSPC"); });
+  expect(() => writeSettingsFile(f, JSON.parse(full), { mode: 0o600 })).toThrow(/Settings: not saved/);
+  failAt(null);
+  expect(readFileSync(f, "utf8")).toBe(wiped);
+  expect(vouched(f)).toBe(false);
+});
+
+test("a newer copy of the list a restart can't read is kept aside, never written over by an older one", () => {
+  const d = dir(), files = [join(d, "saves.json"), join(d, "spare.json")];
+  const held = JSON.stringify({ at: 9, recs: { "sent:sent.json": { kind: "sent", what: "Sent messages", failed: { since: 1, how: "not saved" } } } });
+  writeFileSync(files[0]!, JSON.stringify({ at: 1, recs: {} }));
+  writeFileSync(files[1]!, held);
+  chmodSync(files[1]!, 0o000);
+  useStore(files, () => 7_000);
+  expect(saveWarnings().map((w) => w.text)).toEqual(["Earlier save warnings: unreadable after a restart"]);
+  const aside = readdirSync(d).filter((n) => n.startsWith("spare.json.unreadable-"));
+  expect(aside).toHaveLength(1);
+  chmodSync(join(d, aside[0]!), 0o600);
+  expect(readFileSync(join(d, aside[0]!), "utf8")).toBe(held);   // what it held, for recovery
+  expect(JSON.parse(readFileSync(files[1]!, "utf8")).at).toBeGreaterThan(9);   // a fresh copy in its place
+});
+
+test("a list no copy of which could be written is tried again, so a restart still finds it", async () => {
+  const d = dir(), files = [join(d, "saves.json"), join(d, "spare.json")], rec = join(d, "sent.json");
+  useStore(files);
+  keepRetry.ms = 20;
+  try {
+    failAt((s, p) => { if (s === "replace") throw new Error("ENOSPC"); });
+    expect(save("sent", "Sent messages", rec, "[1]", undefined, () => 3_000)).toBe("not saved");
+    expect(JSON.parse(readFileSync(files[0]!, "utf8")).recs).toEqual({});
+    failAt(null);
+    await Bun.sleep(80);
+    forget(); useStore(files);
+    expect(saveWarnings().map((w) => w.id)).toEqual(["save:sent:3000"]);
+  } finally { keepRetry.ms = 30_000; }
+});
+
+test("another machine's copy that can't be read there keeps what the serving app knew, not an older copy's nothing", () => {
+  const d = dir(), data = join(d, "data"), run = join(d, "run");
+  mkdirSync(data); mkdirSync(run);
+  const files = storesFor(data, { XDG_RUNTIME_DIR: run });
+  writeFileSync(files[0]!, JSON.stringify({ at: 1, recs: {} }));
+  writeFileSync(files[1]!, JSON.stringify({ at: 5, recs: { "settings:settings.json": { kind: "settings", what: "Settings", failed: { since: 4_000, how: "not saved" } } } }));
+  const read = () => Bun.spawnSync(["sh", "-c", listsSh('"$1"'), "sh", data], { env: { ...process.env, XDG_RUNTIME_DIR: run } });
+  useThere("laptop", read().stdout.toString());
+  expect(saveWarnings().map((w) => w.id)).toEqual(["save:settings:4000"]);
+  chmodSync(files[1]!, 0o000); shut.push(files[1]!);
+  const r = read();
+  expect(r.exitCode).toBe(0);
+  useThere("laptop", r.stdout.toString());
+  expect(saveWarnings().map((w) => w.id)).toEqual(["save:settings:4000"]);
 });
 
 // ---- the seams the slice hangs on in upstream's service: a sync that moves one shows here at once --------------------

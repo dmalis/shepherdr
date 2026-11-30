@@ -35,7 +35,8 @@
     "web/demo/data.ts",
     "web/demo/serve.ts",
     "service/mcp/records.ts",
-    "service/screens.ts"
+    "service/screens.ts",
+    "service/saves-answers.test.ts"
   ],
   "tests": [
     "test/test_shepherdr_task.py::ConfirmedSaves",
@@ -46,6 +47,7 @@
     "test/test_shepherdr_task.py::ReadOnlyStore",
     "test/test_flow.py",
     "test/test_answer_first.py::AnAnswerReachesTheWorkerFirst",
-    "service/saves.test.ts"
+    "service/saves.test.ts",
+    "service/saves-answers.test.ts"
   ]
 }

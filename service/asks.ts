@@ -7,7 +7,7 @@
 import { watch, readdirSync, readFileSync, writeFileSync, renameSync, existsSync, statSync, mkdirSync, unlinkSync, linkSync } from "node:fs";
 import { join } from "node:path";
 import { DATA, appHome, writable } from "./paths.ts";
-import { save } from "./saves.ts";
+import { bytes, CONFIRM_SH, placed, ranThere, save } from "./saves.ts";
 import * as A from "../core/asks.js";
 import type { Hub } from "./hub.ts";
 import { SEEN, MACHINE, parseList, connected, run } from "./asks-there.ts";
@@ -31,11 +31,13 @@ for n in "$@"; do [ -f "$d/end/$n" ] && printf 'end\\t%s\\t%s\\n' "$n" "$(head -
 // it), never when it stopped first: then the answer is taken back. Its how is for every other copy of the card, never
 // over the hook's own (noclobber), and taken back with the answer when this pick wrote it. Exit 3: it isn't waiting any
 // more; 4: it didn't take it in time (taken back, still waiting).
-const ANSWER = `${THERE}; mkdir -p "$d/ans" "$d/end"; r="$d/req/$1.json" a="$d/ans/$1.json" e="$d/end/$1" h="$2" w=0; s="$a.sent"; [ -f "$r" ] || exit 3
-t="$a.$$"; cat > "$t" || { rm -f "$t"; exit 1; }
+export const ANSWER = `${THERE}; mkdir -p "$d/ans" "$d/end"; r="$d/req/$1.json" a="$d/ans/$1.json" e="$d/end/$1" h="$2" w=0; s="$a.sent"; [ -f "$r" ] || exit 3
+${CONFIRM_SH}t="$a.$$"; { cat > "$t" && synced "$t"; } || { rm -f "$t"; exit 1; }
 if ! ln "$t" "$a" 2>/dev/null; then rm -f "$t"; [ -f "$r" ] || exit 3; exit 5; fi
+synced "$d/ans" || echo unconfirmed
 x=$(cat "$t"); rm -f "$t"
-if [ -n "$h" ] && (set -C; printf '%s\\n' "$h" > "$e") 2>/dev/null; then w=1; fi
+if [ -n "$h" ] && (set -C; printf '%s\\n' "$h" > "$e") 2>/dev/null; then w=1; synced "$e" "$d/end" || echo unconfirmed
+elif [ -n "$h" ] && [ ! -e "$e" ]; then echo unsaved; fi
 back() { [ "$w" = 1 ] && [ "$(cat "$e" 2>/dev/null)" = "$h" ] && rm -f "$e"; }
 i=0; while [ "$i" -lt 100 ]; do
   if [ -f "$s" ]; then y=$(cat "$s"); rm -f "$s"; [ "$y" = "$x" ] && exit 0; back; exit 3; fi
@@ -254,10 +256,14 @@ export class Asks {
     // As the window's answerAsk(): first how it went (end/<id>, for every other copy of the card), then the answer.
     const how = howAnswered(ask, out, "on the web");
     if (ask.machine) {
-      const r = await this.hub?.call<{ code: number }>("machine.exec", { on: ask.machine, argv: ["sh", "-c", ANSWER, "sh", ask.local!, how ?? ""], input: Buffer.from(out).toString("base64"), timeout: 15 }, 20_000).catch(() => null);
+      const r = await this.hub?.call<{ code: number; stdout?: string }>("machine.exec", { on: ask.machine, argv: ["sh", "-c", ANSWER, "sh", ask.local!, how ?? ""], input: Buffer.from(out).toString("base64"), timeout: 15 }, 20_000).catch(() => null);
       if (r?.code === 5) throw new Error(ONE_AT_A_TIME);
       if (r?.code === 3) { this.open.delete(id); this.ended(ask); for (const fn of this.listeners) fn(); throw new Error("That question was answered already."); }
+      // dmalis/shepherdr#599: how the answer's hand-off and how it ended were kept there (exit 1: not written)
+      if (r?.code === 1) ranThere("answers", "Your answers", ask.machine, "answers", 1);
       if (r?.code !== 0) throw new Error(`It didn't reach ${ask.machine}: try again.`);
+      const said = Buffer.from(r.stdout ?? "", "base64").toString("utf8");
+      ranThere("answers", "Your answers", ask.machine, "answers", /unsaved/.test(said) ? 1 : /unconfirmed/.test(said) ? 5 : 0);
       this.open.delete(id);
       this.ended(ask, how || undefined);
       for (const fn of this.listeners) fn();
@@ -272,12 +278,22 @@ export class Asks {
     // one answer at a time: a hard link never replaces one already there (the window's, or another pick's)
     const file = writable(join(dir(), "ans", `${id}.json`));
     const tmp = `${file}.${process.pid}.${++this.picks}`;
-    writeFileSync(tmp, out);
+    // dmalis/shepherdr#599: its bytes synced before it is linked in, its folder after (saves.ts placed())
+    try { writeFileSync(tmp, out); bytes(tmp); } catch (e) {
+      try { unlinkSync(tmp); } catch {}
+      placed("answers", "Your answers", file, { how: "not saved", error: e as Error });
+      throw new Error("Your answers: not saved, try again.");
+    }
     try { linkSync(tmp, file); } catch { throw new Error(ONE_AT_A_TIME); } finally { try { unlinkSync(tmp); } catch {} }
+    placed("answers", "Your answers", file);
     // its how, for every other copy of the card, never over the hook's own (an end it wrote as it stopped)
     const end = writable(join(dir(), "end", id));
     let wrote = false;
-    if (how) try { writeFileSync(end, `${how}\n`, { flag: "wx" }); wrote = true; } catch {}
+    if (how) try { writeFileSync(end, `${how}\n`, { flag: "wx" }); wrote = true; } catch (e: any) {
+      // the hook's own is there: as it should be. One that can't be written: flagged (dmalis/shepherdr#599)
+      if (e?.code !== "EEXIST") placed("answers", "Your answers", end, { how: "not saved", error: e });
+    }
+    if (wrote) try { bytes(end); placed("answers", "Your answers", end); } catch (e) { placed("answers", "Your answers", end, { how: "not confirmed", error: e as Error }); }
     this.open.delete(id);
     for (const fn of this.listeners) fn();
     const got = await this.taken(id, file, out, wrote ? how : null);

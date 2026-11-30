@@ -34,6 +34,8 @@ export const writeThere = (rel: string) => {
   const file = putSh("$f", "cat", tmp);
   // one line after SH: the settings keeper's test runs it on its own against a fenced file
   const body = rel !== REL ? file : `was=$({ sha256sum "$f" 2>/dev/null || shasum -a 256 "$f" 2>/dev/null; } | cut -c1-64); `
+    // only a file vouched for keeps its sum: an unchecked one (a wipe a repair is writing over) never gains one
+    + `{ [ -n "$was" ] && grep -qx "$was" "$f.sum" 2>/dev/null; } || was=; `
     + `${putSh("$f.sum", "printf '%s\\n' $was \"$2\"", "host-tmp")}; ${file}; `
     + `{ printf '%s\\n' "$2" > "$f.sum.host-tmp" && synced "$f.sum.host-tmp" && mv -f "$f.sum.host-tmp" "$f.sum"; } || rm -f "$f.sum.host-tmp"`;
   return `${to}${CONFIRM_SH}mkdir -p "$(dirname "$f")" || exit 1; umask 077; ${body}; confirm "$(dirname "$f")"`;
