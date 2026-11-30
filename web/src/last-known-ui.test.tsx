@@ -44,12 +44,18 @@ test('the top line: since the first failure, plain, no button', () => {
   const line = html(<OfflineLine />)
   expect(line).toMatch(/^<div class="tline"><span><span class="tl-lead">Can&#x27;t reach Shepherdr since [^<]*(2:02|14:02)[^<]*<\/span>/)
   // its last words label everything under it, in every view: shortened on a phone, never dropped (last-known.css)
-  expect(line).toContain('<span class="tl-lk"> · <span class="tl-long">Showing last known</span><span class="tl-short">Last known</span></span>')
+  expect(line).toContain('</span> <span class="tl-lk">· <span class="tl-long">Showing last known</span><span class="tl-short">Last known</span></span>')
   expect(line).toMatch(/<span class="tl-tiny">Disconnected since [^<]*(2:02|14:02)[^<]*<\/span>/)
   expect(line).not.toContain('<button')
   const css = readFileSync(new URL('./last-known.css', import.meta.url), 'utf8')
   expect(css).toContain('@media (max-width:480px){.tline .tl-long{display:none}.tline .tl-short{display:inline}}')
   expect(css).toContain('@media (max-width:374px){.tline .tl-lead{display:none}.tline .tl-tiny{display:inline}}')
+  // the phone's Spaces drawer covers that line, so it carries its own over its counts, always the short words
+  expect(html(<OfflineLine inDrawer />)).toMatch(/^<div class="tline tl-in">/)
+  expect(css).toContain('.tline.tl-in .tl-lead,.tline.tl-in .tl-long{display:none}')
+  expect(css).toContain('.tline.tl-in .tl-tiny,.tline.tl-in .tl-short{display:inline}')
+  const app = readFileSync(new URL('./App.tsx', import.meta.url), 'utf8')
+  expect(app).toMatch(/<SideDrawer>\s*(\{\/\*[^]*?\*\/\}\s*)?<OfflineLine inDrawer \/>\s*<List snap=\{snap\} \/>/)
 })
 
 test('a task working: its mark dims and stands still, said as Last known, with no time left', () => {

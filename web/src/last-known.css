@@ -9,6 +9,12 @@
 .tline .tl-short,.tline .tl-tiny{display:none}
 @media (max-width:480px){.tline .tl-long{display:none}.tline .tl-short{display:inline}}
 @media (max-width:374px){.tline .tl-lead{display:none}.tline .tl-tiny{display:inline}}
+/* the same line at the top of the phone's Spaces drawer, over its counts (the drawer covers the page's line): short
+   words always, a rounded band within the drawer's padding (which already keeps clear of the notch) */
+.tline.tl-in .tl-lead,.tline.tl-in .tl-long{display:none}
+.tline.tl-in .tl-tiny,.tline.tl-in .tl-short{display:inline}
+.tline.tl-in .tl-tiny{white-space:nowrap}
+.app .drawer>.tline.tl-in:first-child{margin:0 0 8px;padding:4px 8px;border-radius:8px}
 
 /* a first load that can't reach Shepherdr: the line at the top, Loading… in the middle of what is left */
 .device.boot>.tline{margin-bottom:auto;padding-top:calc(4px + env(safe-area-inset-top))}

@@ -9,17 +9,20 @@ import { useStore, useUI } from './kernel.ts'
 import { LAST_KNOWN, offlineShortWords, offlineWords, SHOWING_LAST_KNOWN } from './states.ts'
 import './last-known.css'
 
-export function OfflineLine() {
+/** inDrawer: the same line at the top of the phone's Spaces drawer, which covers the page's own: its counts are last
+ *  known too, so they keep the word beside them (always its short form there, the drawer being narrower) */
+export function OfflineLine({ inDrawer = false }: { inDrawer?: boolean }) {
   const offline = useUI((u) => u.offline)
   const restarting = useStore((s) => s.update?.state === 'restarting')
   if (offline === null) return null
   return (
-    <div className="tline">
+    <div className={inDrawer ? 'tline tl-in' : 'tline'}>
       <span>
         <span className="tl-lead">{offlineWords(offline, restarting)}</span>
         <span className="tl-tiny">{offlineShortWords(offline, restarting)}</span>
+        {' '}
         <span className="tl-lk">
-          {' · '}
+          {'· '}
           <span className="tl-long">{SHOWING_LAST_KNOWN}</span>
           <span className="tl-short">{LAST_KNOWN}</span>
         </span>

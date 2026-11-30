@@ -300,6 +300,8 @@ export function App() {
           {/* fork #117: on a tablet too, while the list is hidden: a swipe from the left floats it over (it peeks while the finger is down) */}
           {(ui.drawer || peek) && hidden && (
             <SideDrawer>
+              {/* fork #596: it covers the page's offline line, so it carries its own over the counts */}
+              <OfflineLine inDrawer />
               <List snap={snap} />
             </SideDrawer>
           )}

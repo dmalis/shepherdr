@@ -133,11 +133,26 @@ check(/ · Showing last known$/.test(line), `at desktop width it ends "· Showin
 for (const width of [390, 360, 320]) {
   await page.setViewportSize({ width, height: 800 })
   await page.waitForTimeout(100)
-  const small = (await page.locator('.tline').innerText()).replace(/\s+/g, ' ').trim()
-  const rows = await page.locator('.tline').evaluate((el) => Math.round((el.getBoundingClientRect().height - 8) / 18))
-  const over = await page.locator('.tline').evaluate((el) => el.scrollWidth > el.clientWidth)
+  const small = (await page.locator('.tline:not(.tl-in)').innerText()).replace(/\s+/g, ' ').trim()
+  const rows = await page.locator('.tline:not(.tl-in)').evaluate((el) => Math.round((el.getBoundingClientRect().height - 8) / 18))
+  const over = await page.locator('.tline:not(.tl-in)').evaluate((el) => el.scrollWidth > el.clientWidth)
   const lead = width < 375 ? /^Disconnected since / : /^Can't reach Shepherdr since /
   check(lead.test(small) && / · Last known$/.test(small) && rows === 1 && !over, `${width}px: the line ends "· Last known" on one line (${small}; ${rows} rows)`)
+  // the Spaces drawer covers the page's line: its counts keep the word over them, in the drawer, seen (nothing on top)
+  await page.getByRole('button', { name: 'Spaces', exact: true }).click()
+  const inDrawer = page.locator('nav.drawer > .tline.tl-in')
+  await inDrawer.waitFor({ timeout: 3000 }).catch(() => {})
+  await page.waitForTimeout(600)
+  const said = (await inDrawer.innerText().catch(() => '')).replace(/\s+/g, ' ').trim()
+  const seen = await inDrawer.evaluate((el) => {
+    const r = el.getBoundingClientRect()
+    const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
+    return { rows: Math.round((r.height - 8) / 18), over: el.scrollWidth > el.clientWidth, onTop: !!top && el.contains(top) }
+  }).catch(() => ({ rows: 0, over: true, onTop: false }))
+  const counts = await page.locator('nav.drawer .cnt').count()
+  check(/^Disconnected since \S.* · Last known$/.test(said) && seen.rows >= 1 && seen.rows <= (width < 375 ? 2 : 1) && !seen.over && seen.onTop && counts > 0, `${width}px, Spaces open: its counts sit under its own "Last known" line, seen (${said}; ${JSON.stringify(seen)}; ${counts} counts)`)
+  await page.keyboard.press('Escape')
+  await page.locator('nav.drawer').waitFor({ state: 'detached', timeout: 3000 }).catch(() => page.locator('.scrim').first().click({ position: { x: width - 10, y: 400 } }))
 }
 await page.setViewportSize({ width: 1280, height: 800 })
 await page.waitForTimeout(100)
