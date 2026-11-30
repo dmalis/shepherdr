@@ -15,6 +15,7 @@ import { confirm, openDialog, openForm } from './overlay.tsx'
 import { openPicker, pickFor, useCatalog, type Role } from './picker.tsx'
 import { Appearance } from './appearance.tsx'
 import { Choice as Seg } from './choice.tsx'
+import { PRESETS as SNOOZES, SNOOZE_KEY, snoozeFor, presetLabel } from '@shared/snooze.ts'
 import { setChatSide, type Layout, type Side } from './sides.ts'
 import { ReviewRows } from './review-rows.tsx'
 import { DecidesRow } from './decides-row.tsx'
@@ -403,6 +404,18 @@ function Plugins({ snap }: { snap: Snapshot }) {
   )
 }
 
+/** dmalis/shepherdr#673: how long Not now puts a Needs you item off (it comes back sooner when something new about it
+ *  comes up), for every machine; Another time on the card picks any other */
+function SnoozeRow({ snap }: { snap: Snapshot }) {
+  const labels = SNOOZES.map((p) => p.label)
+  const now = presetLabel(snoozeFor(snap.config?.snoozeFor))
+  return (
+    <SRow label={<>Not now puts it off for<small>It comes back sooner when something new about it comes up.</small></>}>
+      <Seg label="Not now puts it off for" values={labels} value={now} onChange={(v) => void set('all', SNOOZE_KEY, SNOOZES.find((p) => p.label === v)?.ms ?? null)} />
+    </SRow>
+  )
+}
+
 /** a space's icon (Everything's too): its own button, as in Rename (web/src/space-icon.tsx) */
 function IconRow({ snap, id }: { snap: Snapshot; id: string }) {
   const p = placeOf(snap, id)
@@ -419,7 +432,7 @@ function Section({ snap, place, sec }: { snap: Snapshot; place: string; sec: str
   if (extra) return <extra.View place={place} />
   if (sec === 'About') return <About />
   if (!snap.config) return null
-  if (sec === 'General') return <><Appearance /><h3>Everything</h3><IconRow snap={snap} id={everything(snap)?.id ?? ''} /></>
+  if (sec === 'General') return <><Appearance /><h3>Needs you</h3><SnoozeRow snap={snap} /><h3>Everything</h3><IconRow snap={snap} id={everything(snap)?.id ?? ''} /></>
   if (sec === 'Notifications') return <Notifications />
   // fork Needs you 3/6: Space alerts under the icon
   if (sec === 'Space') return <><IconRow snap={snap} id={place} /><SpaceAlertsRow snap={snap} place={place} /></>

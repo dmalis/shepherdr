@@ -948,6 +948,15 @@ export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
     // more review round, or Final check off for it. herdr-task runs with no terminal here, so it is the person's
     case "task-decide": {
       const { ref, folder, machine } = taskOf(b);
+      // dmalis/shepherdr#673: Review again on a Ready card its review didn't clear (no wait: its hand-in is the ask).
+      // herdr-task's review-again adds the round as #617's does, the person's alone (no terminal here)
+      if (b.act === "review_again") {
+        const r = await task(["review-again", ref], folder, machine);
+        let out: any = null;
+        try { out = JSON.parse(r.stdout); } catch {}
+        if (r.code !== 0 || out?.error) return { ok: false, error: out?.error || r.stderr.trim().split("\n").pop() || "It didn't go through." };
+        return { ok: true };
+      }
       const wait = str(b.wait, 80);
       if (!/^[0-9a-f]{6,32}$/.test(wait) || (b.act !== "review_more" && b.act !== "final_check_off")) throw new Error("Not a choice this card offers.");
       // the answer's words are the choice's own (review_decide.CHOICES: no leading dash), placed before the --folder

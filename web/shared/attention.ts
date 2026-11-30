@@ -17,6 +17,7 @@ import type { HandUp, Need, Snapshot, Task, TriageCard } from './types.ts'
 import { urgentWaitsFirst } from './urgent.ts'
 import { GROUP_OVER } from './card-group.ts'
 import { asksYou } from './plain-ask.ts'
+import { applySnoozes, type Snooze } from './snooze.ts'
 
 export type Alert = NonNullable<Snapshot['alerts']>[number]
 
@@ -84,7 +85,13 @@ export interface Attention {
   /** every open action, oldest first (ties by id), each once; Shepherdr's own waits on urgent tasks ahead of the rest
    *  (inOrder) */
   actions: Action[]
+  /** dmalis/shepherdr#673: the person's items a snooze holds now (Not now), each with its snooze: out of every count
+   *  and list until they wake (web/shared/snooze.ts) */
+  snoozed?: (Action & { snooze: Snooze })[]
 }
+
+/** a Ready task's action: its hand-in (Ready again is a new one, so a snooze of the last one never holds it) */
+export const reviewActionId = (t: Pick<Task, 'id' | 'needsAt'>) => `review:${t.id}:${t.needsAt ?? 0}`
 
 /** an agent's own alert is a moment, as in the app (a toast, once): Needs you lists it this long, then lets it go;
  *  longer while its task still waits on you (#1561: a guard's approval code it is stuck on) */
@@ -92,7 +99,7 @@ export const ALERT_FRESH_MS = 15 * 60_000
 /** a memory guard's alert is over once its machine's memory is back under this (herdr-task tick GUARD_BACK_UNDER) */
 export const MEMORY_BACK_UNDER = 75
 
-type AttentionSnap = Pick<Snapshot, 'places' | 'tasks' | 'needs'> & Partial<Pick<Snapshot, 'alerts' | 'machines' | 'attention' | 'everything' | 'host' | 'screens' | 'triage' | 'last'>>
+type AttentionSnap = Pick<Snapshot, 'places' | 'tasks' | 'needs'> & Partial<Pick<Snapshot, 'alerts' | 'machines' | 'attention' | 'everything' | 'host' | 'screens' | 'triage' | 'last' | 'snoozes'>>
 
 /** the task a chat belongs to (a task's chats are <task id>/<agent>) */
 const taskOfChat = (snap: Pick<Snapshot, 'tasks'>, chat?: string) =>
@@ -242,7 +249,7 @@ export function projectAttention(snap: AttentionSnap, now = Date.now()): Attenti
     const stale = staleOf(snap, t.on)
     // Ready for your review: its merge waits on your yes (one its Merge setting merges by itself shows Working)
     if (t.status === 'ready' && !t.accepting) {
-      add({ id: `review:${t.id}:${t.needsAt ?? 0}`, owner: 'you', kind: 'review', what: 'Ready for review', since: t.needsAt ?? t.at ?? 0, place: t.place, task: t.id, chat: t.agent?.chat ?? `${t.id}/worker`, card: `review:${t.id}`, ...(stale ? { stale } : {}) })
+      add({ id: reviewActionId(t), owner: 'you', kind: 'review', what: 'Ready for review', since: t.needsAt ?? t.at ?? 0, place: t.place, task: t.id, chat: t.agent?.chat ?? `${t.id}/worker`, card: `review:${t.id}`, ...(stale ? { stale } : {}) })
       theirs.add(t.id)
     }
   }
@@ -309,7 +316,9 @@ export function projectAttention(snap: AttentionSnap, now = Date.now()): Attenti
       add({ id: `${TRIAGE_DRAFTS}:${p.id}`, owner: 'you', kind: 'triage', what: triageDraftsWords(n), since: Math.min(...drafts.map((c) => c.at)), place: p.id, chat: p.chat, card: TRIAGE_DRAFTS, drafts: n, ...(batch ? { batch } : {}) })
     for (const c of single) add({ id: `triage:${c.id}:${c.hash.slice(0, 12)}`, owner: 'you', kind: 'triage', what: triageAsk(c), since: c.at, place: p.id, chat: p.chat, card: `triage:${c.id}`, triage: c })
   }
-  return { at: now, actions: inOrder([...out.values()], snap.tasks) }
+  // dmalis/shepherdr#673: what the person put off (Not now) stays out until it wakes
+  const { shown, snoozed } = applySnoozes([...out.values()], snap.snoozes, snap, now)
+  return { at: now, actions: inOrder(shown, snap.tasks), ...(snoozed.length ? { snoozed } : {}) }
 }
 
 /** more held drafts than this in one space show as one card that opens their list, as GitHub and Slack group a run of
@@ -390,7 +399,10 @@ export function withAttention<S extends AttentionSnap>(snap: S, now = Date.now()
 export function withActions<S extends AttentionSnap>(snap: S, attention: Attention): S & { attention: Attention } {
   const tasks = snap.tasks.map((t) => {
     const a = leadOf(attention, t.id)
-    const { action: _old, ...rest } = t
+    const { action: _old, snoozed: _was, ...rest } = t
+    // dmalis/shepherdr#673: put off, and nothing else of it open: its row waits under Put off
+    const off = a ? undefined : attention.snoozed?.find((x) => x.task === t.id)
+    if (off) return { ...rest, snoozed: { until: off.snooze.until } } as Task
     if (!a) return rest as Task
     const action: TaskAction = { id: a.id, owner: a.owner, kind: a.kind, what: a.what, since: a.since, ...(a.up ? { up: a.up } : {}), ...(a.stale ? { stale: a.stale } : {}) }
     return { ...rest, action } as Task

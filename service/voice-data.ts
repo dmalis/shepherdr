@@ -72,6 +72,8 @@ export const WRITES = [
   "task-queue-checked",
   // fork #617: a used-up review's card choice (Add a review round, Turn Final check off), an agent's requested change confirmed or kept
   "task-decide", "task-override",
+  // dmalis/shepherdr#673: Not now puts a Needs you item off (a snooze), Wake now and Undo bring it back
+  "snooze", "wake",
   // schedules: Run now, Pause, Resume, Edit
   "automation",
   // Triage (fork #235): a yes card's Yes or No, Make its schedule

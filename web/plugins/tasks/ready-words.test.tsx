@@ -4,7 +4,8 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import type { Snapshot, Task } from '@shared/types.ts'
 import { doneWords } from '@shared/view.ts'
 import { snapshot } from '../../demo/data.ts'
-import { LATER, readyWords } from '@shared/ready-words.ts'
+import { LATER, readyWords, REVIEW_AGAIN, snoozedLine } from '@shared/ready-words.ts'
+import { reviewActionId } from '@shared/attention.ts'
 import { mockModule } from '@client/mock-module.ts'
 
 // dmalis/shepherdr#29: a card that waits for the person starts with the decision in plain words and says why it waits;
@@ -89,4 +90,48 @@ test('its buttons: Not now first, the primary last, in a card that can share its
   expect(css).toContain('.app.phone .card.rvcard>.acts>.btn{flex:1 1 0;min-width:fit-content')
   expect(css).toContain('@container rvcard (max-width:420px)')
   expect(readFileSync(new URL('./client.tsx', import.meta.url), 'utf8')).toContain("import './review-card.css'")
+})
+
+// dmalis/shepherdr#673: a hand-in its review didn't clear says so in herdr-task's words (ready_card.py), and offers Review
+// again between Not now and the merge, which stays as it was. Not now puts the card off; put off, it says until when.
+test('unreviewed or a must-fix still open: its line, then Review again before the merge', () => {
+  const cases = [
+    ['unreviewed', 'Not reviewed: its reviewer stopped with an error on 3f9c2a1. An earlier review flagged a risk: the token refresh races the logout.'],
+    ['must_fix', 'Reviewed twice, 1 must-fix still open: the login still says broken on retry.'],
+  ] as const
+  for (const [again, why] of cases) {
+    const s = text({ repo: 'branch', base: 'main', summary: 'Faster login.', waitsWhy: why, reviewAgain: again })
+    expect(s).toContain(why)
+    expect(s.indexOf('Merge its changes into main?')).toBeLessThan(s.indexOf(why))
+    const html = renderToStaticMarkup(<ReviewCard t={{ ...ready, repo: 'branch', base: 'main', summary: 'x', waitsWhy: why, reviewAgain: again }} ctx="thread" />)
+    const acts = html.slice(html.indexOf('class="acts"'))
+    expect(acts.indexOf(LATER)).toBeLessThan(acts.indexOf(REVIEW_AGAIN))
+    expect(acts.indexOf(REVIEW_AGAIN)).toBeLessThan(acts.indexOf('Merge into main'))
+    // the merge keeps its place and its look
+    expect(acts).toMatch(/class="btn pri"[^>]*>Merge into main/)
+  }
+  // a card its review cleared, or one with nothing to merge, has no Review again
+  expect(text({ repo: 'branch', base: 'main', summary: 'x' })).not.toContain(REVIEW_AGAIN)
+  expect(readyWords({ ...ready, repo: 'branch', nothingToMerge: true, reviewAgain: 'unreviewed' }).again).toBeUndefined()
+  expect(readyWords({ ...ready, repo: 'branch', reviewAgain: 'must_fix' }).again).toBe(REVIEW_AGAIN)
+  expect(LATER).toBe('Not now')
+})
+
+test('put off with Not now: the card says until when, with Wake now and Another time, and no Not now', () => {
+  const t = { ...ready, repo: 'branch', base: 'main', summary: 'x', needsAt: 5 } as Task
+  const key = reviewActionId(t)
+  const was = snap.attention
+  snap.attention = { at: 0, actions: [], snoozed: [{ id: key, owner: 'you', kind: 'review', what: 'x', since: 5, task: t.id, snooze: { key, at: 10, until: null, task: t.id } } as any] }
+  try {
+    const html = renderToStaticMarkup(<ReviewCard t={t} ctx="thread" />)
+    const s = html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')
+    expect(s).toContain('Put off until you wake it.')
+    expect(s).toContain('Wake now')
+    expect(s).toContain('Another time')
+    expect(html.slice(html.indexOf('class="acts"'))).not.toContain(`>${LATER}<`)
+    expect(s).toContain('Merge into main')
+  } finally {
+    snap.attention = was
+  }
+  expect(snoozedLine('tomorrow at 14:05')).toBe('Back under Needs you tomorrow at 14:05, or sooner if something new comes up.')
 })

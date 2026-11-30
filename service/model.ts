@@ -420,6 +420,8 @@ export class Model {
           closed_unmerged: !!task.closed_unmerged,
           // nothing to merge: what its card says and why it waits (dmalis/shepherdr#29)
           nothing_to_merge: !!task.nothing_to_merge, left_files: task.left_files ?? null, closed_alone: task.closed_alone ?? null, waits_why: task.waits_why ?? null,
+          // dmalis/shepherdr#673: the case its merge hold keeps, when its review didn't clear it (Review again)
+          review_again: task.risk_held && typeof task.risk_held === "object" ? task.risk_held.again ?? null : null,
           // dmalis/shepherdr#616: the pair (head, base) a vision hold is for, as its card shows it and its Accept sends it
           vision_held: task.vision_held && typeof task.vision_held === "object" ? { head: task.vision_held.head ?? null, base: task.vision_held.base ?? null } : null,
           // dmalis/shepherdr#48: commits on its branch after its merge (herdr_task/after_merge.py), and Working with no

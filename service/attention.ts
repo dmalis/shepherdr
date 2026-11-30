@@ -68,7 +68,7 @@ export function stampPending(tasks: Snapshot["tasks"], now: number, memo = pendi
 export function attend<S extends Snapshot>(snap: S, now = Date.now(), memo = held): S {
   stampPending(snap.tasks, now);
   const att = projectAttention({ ...snap, attention: undefined }, now);
-  const withIt = withActions(snap, { at: att.at, actions: keepLast(snap, att.actions, memo) });
+  const withIt = withActions(snap, { at: att.at, actions: keepLast(snap, att.actions, memo), ...(att.snoozed ? { snoozed: att.snoozed } : {}) });
   // in place: the service's snapshot is one object its later steps (push, glance, the inbox) read from
   snap.tasks = withIt.tasks;
   snap.attention = withIt.attention;

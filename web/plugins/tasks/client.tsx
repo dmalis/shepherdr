@@ -38,10 +38,12 @@ import { shortcutOf, shortcutRow, ShortcutBtn } from './shortcut.tsx'
 import { afterMergeNote, offersAfterMerge } from '@shared/after-merge.ts'
 import { ChecksCard } from './checks-card.tsx'
 import { QueueEntryCard } from './queue-entry.tsx'
+import { notNowUntil, snooze, snoozeOf, SnoozedLine, type Item as SnoozeItem } from '@client/snooze.tsx'
+import { reviewActionId } from '@shared/attention.ts'
 import { UrgentMark, UrgentTag, UrgentWord, urgentRows } from './urgent.tsx'
 import { explainAt, explainHeld, HeadRing } from './marks.tsx'
 import { urgentFirst } from '@shared/urgent.ts'
-import { readyWords } from '@shared/ready-words.ts'
+import { readyWords, REVIEW_AGAIN_BUSY } from '@shared/ready-words.ts'
 import { needsCount } from '@shared/view.ts'
 import { moreActions, needsWords } from '@shared/needs-open.ts'
 import { cantCheck, tierLabel } from '@shared/needs-words.ts'
@@ -333,7 +335,6 @@ interface Evidence {
   git?: { repo?: boolean; branch?: string; base?: string } | null
 }
 const evidence = new Map<string, Evidence | 'loading'>()
-const later = new Set<string>()
 
 function useEvidence(t: Task): Evidence | undefined {
   const [, tick] = useState(0)
@@ -352,13 +353,14 @@ function useEvidence(t: Task): Evidence | undefined {
 
 /** One review card wherever it comes up (Everything's chat, the space's chat and the task), answerable from any of
  *  them. It starts with the decision and why it waits for you; its buttons say what they do (ready-words.ts).
- *  "Not now" leaves it under Needs you; what you type next in that task goes to its agent. */
+ *  "Not now" puts it off (a snooze, dmalis/shepherdr#673): it leaves Needs you and comes back after Settings › General's
+ *  length, or sooner when something new about it comes up. Review again, when its review didn't clear it, asks for one
+ *  more round, the person's own (#617's path). */
 export function ReviewCard({ t, ctx }: { t: Task; ctx: 'chat' | 'thread' }) {
   const snap = useSnap()
   const ev = useEvidence(t)
   const [fold, setFold] = useState(false)
   const [more, setMore] = useState(false)
-  const [, bump] = useState(0)
   const Tile = registry.views.tile
   // its buttons answer at once and wait together (pending.ts): Mark as done holds until the server's state moves on
   const acts = useCardActs(`review:${t.id}`, `${tstate(t)}|${t.status ?? ''}|${t.mergeFailed ?? ''}|${t.visionHeld?.head ?? ''}${t.visionHeld?.base ?? ''}`)
@@ -394,6 +396,9 @@ export function ReviewCard({ t, ctx }: { t: Task; ctx: 'chat' | 'thread' }) {
   const merging = t.status === 'merging' || !!t.accepting
   const where = branch ? 'On its own branch' : t.repo === 'folder' ? 'Changed in the folder, no branch' : 'Not a repo'
   const rw = readyWords(t)
+  // dmalis/shepherdr#673: its Needs you item, and its snooze while it is put off
+  const item: SnoozeItem = { key: reviewActionId(t), task: t.id, chat: taskChat(t), what: t.name }
+  const snoozed = snoozeOf(snap, item.key)
   const files = ev?.diff?.list ?? []
   // what its checks say, in their own words where they have some ("site builds")
   const checks = ev?.checks && ev.checks.state !== 'none' && ev.checks.state !== 'unknown' ? (ev.checks.state === 'passed' ? ev.checks.text || 'checks passed' : ev.checks.state === 'failed' ? 'checks failed' : 'checks running') : ''
@@ -438,13 +443,22 @@ export function ReviewCard({ t, ctx }: { t: Task; ctx: 'chat' | 'thread' }) {
         </div>
       )}
       {t.mergeFailed && <span className="s c-red">{t.mergeFailed}</span>}
-      {later.has(t.id) && <span className="s">It stays under Needs you until you answer. Say what to change in the box below.</span>}
+      {snoozed && <SnoozedLine item={item} s={snoozed} />}
       {down ? (
         <span className="s">Can't reach {down.name}: this waits until the link is back</span>
       ) : (
         <>
           <div className="acts">
-            <Btn disabled={waiting(acts.now) || merging} onClick={() => { later.add(t.id); bump((n) => n + 1) }}>{rw.later}</Btn>
+            {!snoozed && (
+              <ActBtn acts={acts} id="later" hold={false} busy="Putting it off…" disabled={merging} run={() => snooze(item, notNowUntil(snap))}>
+                {rw.later}
+              </ActBtn>
+            )}
+            {rw.again && !merging && (
+              <ActBtn acts={acts} id="again" busy={REVIEW_AGAIN_BUSY} run={() => attempt({ type: 'task-decide', chat: `${t.id}/worker`, act: 'review_again' })}>
+                {rw.again}
+              </ActBtn>
+            )}
             {merging && past ? (
               <Btn kind={ctx === 'chat' ? 'str' : 'pri'} aria-disabled data-past="">{LAST_KNOWN} · Merging</Btn>
             ) : merging ? (
@@ -770,7 +784,7 @@ function Now({ snap, place }: { snap: Snapshot; place: string }) {
       {top}
       {groups.map((g) => {
         // Done and Archived start folded; the others open
-        const o = ui.open[g.name] ?? !['Done', 'Archived'].includes(g.name)
+        const o = ui.open[g.name] ?? !['Done', 'Archived', 'Put off'].includes(g.name)
         // fork UI 13: a view's groups start open, and fold apart from the list's own (Done today is a Done)
         const key = f.view ? `${f.view}:${g.name}` : g.name
         const isOpen = f.view ? (ui.open[key] ?? true) : o
@@ -1010,11 +1024,11 @@ function taskCommands(): Command[] {
       const t = ready()
       if (t) void tryAct({ type: 'accept', task: t.id, ...acceptPair(t) }, undefined, onBranch(t) ? 'Merging…' : 'Marking as done…')
     } },
-    { id: 'tasks.later', title: 'Not now', area: 'Tasks', icon: 'clock', keys: ['H'], words: 'later skip review', when: () => !!ready() && !later.has(ready()!.id), run: () => {
+    { id: 'tasks.later', title: 'Not now', area: 'Tasks', icon: 'clock', keys: ['H'], words: 'later skip review snooze put off', when: () => { const t = ready(); return !!t && !snoozeOf(getState().snap, reviewActionId(t)) }, run: () => {
+      // dmalis/shepherdr#673: puts it off for Settings › General's length, with Undo
       const t = ready()
       if (!t) return
-      later.add(t.id)
-      notice('Not now: it stays under Needs you')
+      void snooze({ key: reviewActionId(t), task: t.id, chat: taskChat(t), what: t.name }, notNowUntil(getState().snap)).then((no) => no && notice(no, { tone: 'error' }))
     } },
     { id: 'tasks.stop', title: 'Stop the agent', area: 'Tasks', icon: 'stop', keys: ['Mod+.'], words: 'stop pause cancel interrupt', when: () => { const c = focusChat(); const { snap } = getState(); const t = focusTask(); return !!c && !!snap && (t ? tstate(t) === 'working' : !!snap.places.find((p) => p.id === getState().ui.at)) }, run: () => {
       const c = focusChat()

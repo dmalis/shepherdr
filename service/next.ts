@@ -22,6 +22,7 @@ import { typedAskOf } from "./typed-ask.ts";
 import { setTriage, triageConfig } from "./triage-keys.ts";
 import { layersFor, repoOwnAt, repoOwnSpace, spaceApplies, spacesOn, spreadChange } from "./applies.ts";
 import { repoApplies, type Layers } from "../web/shared/applies.ts";
+import { PRESETS as SNOOZE_PRESETS, SNOOZE_KEY, snoozeFor } from "../web/shared/snooze.ts";  // dmalis/shepherdr#673
 
 /** the plugins: Tasks, Artifacts, Search and Alerts are always on; the rest each have a switch */
 /** offByDefault: off until switched on in Settings › Plugins (kept in everywhere.plugins_on). demo: only the demo
@@ -234,6 +235,8 @@ export function configOf(input: { defaults: Defaults; spaces: string[]; secrets:
     plugins: PLUGINS.filter((p) => !p.demo).map((p) => ({ id: p.id, name: p.name, on: !off.includes(p.id), ...(p.always ? { always: true } : {}), ...(p.about ? { about: p.about } : {}) })),
     plans: input.plans,
     shortcuts: shortcutsOf(f),
+    // dmalis/shepherdr#673: how long Not now puts an item off (Settings › General), for every machine
+    snoozeFor: snoozeFor(f?.everywhere?.snooze_for),
     // Settings › Triage (fork #235): its keys, Everywhere's and each of this machine's repos'
     ...(off.includes("triage") ? {} : { triage: triageConfig(f, repos) }),
     ...(input.addMachine ? { addMachine: input.addMachine } : {}),
@@ -263,6 +266,13 @@ export function setConfig(place: string, key: string, value: unknown, scope?: { 
   if (key.startsWith("shortcut.") || key === "shortcuts.reset" || key === "shortcuts.letters") {
     setShortcut(next, key, value);
     return writeSettings(next, { allow: ["everywhere/shortcuts", "everywhere/shortcut_letters_off"] });
+  }
+  if (key === SNOOZE_KEY) {
+    // dmalis/shepherdr#673: Settings › General, Not now's length: one of the presets; null: back to a day
+    if (value !== null && !SNOOZE_PRESETS.some((p) => p.ms === value)) throw new Error("Not one of its choices.");
+    const e = (next.everywhere ??= {});
+    if (value === null) delete e.snooze_for; else e.snooze_for = value;
+    return writeSettings(next, { allow: ["everywhere/snooze_for"] });
   }
   if (key === "analytics.on" || key === "analytics.noted") {
     // Settings › Personal analytics (SHEP-453): its switch, and its first-time note seen; for every machine
@@ -577,6 +587,8 @@ export function enrich(snap: Snapshot, f: Facts): Snapshot {
       ...(x.nothing_to_merge ? { nothingToMerge: true, ...(Array.isArray(x.left_files) && x.left_files.length ? { leftFiles: x.left_files.slice(0, 20).map(String) } : {}) } : {}),
       ...(x.closed_alone && t.status === "done" ? { closedAlone: true } : {}),
       ...(x.waits_why && t.status === "ready" ? { waitsWhy: String(x.waits_why).slice(0, 200) } : {}),
+      // dmalis/shepherdr#673: its review didn't clear it (herdr-task's ready_card.py): its card offers Review again
+      ...((x.review_again === "unreviewed" || x.review_again === "must_fix") && t.status === "ready" && x.waits_why ? { reviewAgain: x.review_again } : {}),
       // dmalis/shepherdr#616: the pair a vision hold is for, shown on its card and sent with its Accept
       ...((p) => (p && t.status === "ready" && x.waits_why ? { visionHeld: p } : {}))(visionPairOf(x.vision_held)),
       // dmalis/shepherdr#48: what came after its merge, offered as a follow-up; Working with its agent idle

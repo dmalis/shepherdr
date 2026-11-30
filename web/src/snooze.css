@@ -1,0 +1,11 @@
+/* Not now, as a snooze (dmalis/shepherdr#673, snooze.tsx): a card put off says until when, with Wake now and Another
+   time as quiet links after it (Linear's and Gmail's snoozed line); a time picked opens in place, the browser's own
+   date and time field, its Put off beside it. Nothing moves: it appears as the card's other lines do. */
+.snz{display:flex;flex-wrap:wrap;align-items:baseline;column-gap:12px;row-gap:4px;color:var(--muted);font-size:var(--sec);line-height:var(--secl)}
+.snz>.s{min-width:0;overflow-wrap:anywhere}
+.snz-acts{display:inline-flex;gap:12px}
+.snz .lk{padding:0;border:0;background:none;font:inherit}
+.app.tap .snz .lk{min-height:var(--row)}
+.snz-pick{display:flex;flex-wrap:wrap;align-items:end;gap:8px;flex-basis:100%}
+.snz-pick>.fld{flex:1 1 200px;min-width:0}
+.snz-pick .inp{width:100%}

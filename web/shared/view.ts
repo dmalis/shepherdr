@@ -431,14 +431,17 @@ export const askedWords = (snap: Snapshot, t: Task) => (t.asked && snap.places.s
 /** Tasks › Now, grouped by what each task needs. Done newest first. fork Needs you 5/6: Needs you holds the tasks with
  *  an open action of yours (task.action, web/shared/attention.ts); alerting, as before, also puts a task whose agent's
  *  alert stands there (a snapshot without the projection) */
-export function nowGroups(tasks: Task[], alerting?: { has(id: string): boolean }): { name: 'Needs you' | 'Working' | 'Up next' | 'Done' | 'Archived'; tasks: Task[] }[] {
+export function nowGroups(tasks: Task[], alerting?: { has(id: string): boolean }): { name: 'Needs you' | 'Working' | 'Up next' | 'Put off' | 'Done' | 'Archived'; tasks: Task[] }[] {
   const st = (t: Task): TaskState => { const s = taskGroup(t); return alerting?.has(t.id) && (s === 'working' || s === 'next') ? 'ask' : s }
   const by = (s: TaskState[]) => tasks.filter((t) => s.includes(st(t)))
   const newest = (a: Task, b: Task) => (b.doneAt ?? b.at ?? 0) - (a.doneAt ?? a.at ?? 0)
   return [
-    { name: 'Needs you' as const, tasks: by(['ask', 'ready']) },
+    { name: 'Needs you' as const, tasks: by(['ask', 'ready']).filter((t) => !t.snoozed) },
     { name: 'Working' as const, tasks: by(['working']) },
     { name: 'Up next' as const, tasks: by(['next']) },
+    // dmalis/shepherdr#673: what the person put off with Not now, until it wakes (t3code's Snoozed group), folded;
+    // only when there is some (it isn't one of the list's own groups)
+    ...((off) => (off.length ? [{ name: 'Put off' as const, tasks: off }] : []))(by(['ask', 'ready']).filter((t) => t.snoozed)),
     { name: 'Done' as const, tasks: by(['done']).sort(newest) },
     { name: 'Archived' as const, tasks: by(['archived']).sort(newest) },
   ]

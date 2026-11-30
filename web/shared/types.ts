@@ -5,6 +5,7 @@ import type { ChatPatch, SnapPatch } from './patch.ts'
 import type { Stamp } from './build-stamp.ts'
 import type { Attention, TaskAction } from './attention.ts'
 import type { PlainAsk } from './plain-ask.ts'
+import type { Snooze } from './snooze.ts'
 
 /** fork Needs you 4/6: an alert sent (service/alert-ledger.ts): its key, the action it is about, its words and link */
 export type AlertEvent = { key: string; action?: string; at: number; title: string; body: string; topic: string; url?: string; place?: string; task?: string; sticky?: true }
@@ -476,6 +477,11 @@ export interface Task {
   closedAlone?: boolean
   /** Ready and waiting for the person: why, in one line, naming where that setting comes from */
   waitsWhy?: string
+  /** dmalis/shepherdr#673: Ready, and its review didn't clear it (herdr-task's ready_card.py): handed in unreviewed, or
+   *  its rounds used up with a must-fix still open. Its card offers Review again; waitsWhy says which, in its words */
+  reviewAgain?: 'unreviewed' | 'must_fix'
+  /** dmalis/shepherdr#673: put off with Not now and nothing else of it needs the person: until when (null: until woken) */
+  snoozed?: { until: number | null }
   /** Ready and held for a change to the vision file: the pair its Accept is for (dmalis/shepherdr#616) */
   visionHeld?: { head: string; base: string }
   /** done and merged, its branch has commits after what merged (dmalis/shepherdr#48): offered as a follow-up task */
@@ -1658,6 +1664,9 @@ export interface Snapshot {
   alerts?: { id: string; at: number; title: string; /** its own words, without who sent it (#1561) */ what?: string; body: string; chat?: string; /** the task it is about (SHEP-255): its row shows it; none: no task's, not in Tasks */ task?: string; place?: string; notify: boolean; ended?: true; machine?: string | null; memory?: true; /** #1545: Restart all (the restart-all action) */ restart?: true; /** fork Needs you 3/6: a machine's warning (memory, a restart, a provider cutting off): opt-in on a device */ ops?: true; /** fork Needs you 6b: a hand-up of these waits (herdr-task alert --task): the waits' own action says it, so the alert itself stays out of the lists and the bell */ waits?: string[] }[]
   /** the alerts list (the bell, web/plugins/inbox, fork #37): every push alert of the last 7 days, newest first */
   inbox?: InboxItem[]
+  /** dmalis/shepherdr#673: the Needs you items the person put off (Not now), the same on every device
+   *  (service/snooze.ts; the rule: web/shared/snooze.ts) */
+  snoozes?: Snooze[]
   /** the sidebar's sections, as Slack's, each with its spaces in the human's order: the top ones first (Pinned, id
    *  'pinned', among them), then each machine's, its machine in order (shared/order.ts) */
   sections?: Section[]
@@ -2216,6 +2225,8 @@ export interface Config {
   /** Settings › Shortcuts: the shortcuts the person changed (a command's id to its keys; empty: none), and whether
    *  single-letter keys work; the same on every device */
   shortcuts?: { keys: Record<string, string[]>; letters: boolean }
+  /** dmalis/shepherdr#673: how long Not now puts an item off (ms; Settings › General), one of snooze.ts PRESETS */
+  snoozeFor?: number
   /** Settings › Triage (fork #235): Everywhere's keys, and each of this machine's repos' with the ones it sets itself;
    *  none while the plugin is off */
   triage?: { all: TriageKeys; repos: Record<string, TriageKeys & { own: string[] }> }
