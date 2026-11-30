@@ -206,6 +206,25 @@ test("a restart, then a replay while the kept answer goes in: refused, or the sa
   expect(await answer(w, "hu-q8-1", NO)).toMatchObject({ ok: false, answered: true, said: saidKey(YES) });
 });
 
+test("a restart while kept answers go in: one already in, or one on its way, is never typed again", async () => {
+  const w = world();
+  const t = w.hub.terminals.get("t1");
+  t.status = { state: "blocked" };
+  expect(await answer(w, "hu-q11-1", YES)).toMatchObject({ waiting: true });
+  expect(await answer(w, "hu-q11-2", NO)).toMatchObject({ waiting: true });
+  w.slowly(800);
+  t.status = { state: "idle" };
+  // the first is in, the second on its way: the service stops here and starts again
+  await until(async () => (await state(w, "hu-q11-1")).state === "went" && (await state(w, "hu-q11-2")).state === "sending");
+  forgetHeld();
+  forgetAll();
+  await until(async () => (await state(w, "hu-q11-2")).state !== "sending" && (await state(w, "hu-q11-2")).state !== "waiting");
+  await Bun.sleep(2500);
+  // (the held line on disk kept both until its pass ended: the restart typed them again)
+  expect(w.sent.map((s) => s.text)).toEqual([YES, NO]);
+  expect(await state(w, "hu-q11-1")).toMatchObject({ state: "went" });
+});
+
 test("a first message kept for an offline machine starts its Assistant once that is back: waiting until then, then in", async () => {
   const w = world(true);
   w.compat.spaceList = [{ id: "m1/sp2", machine: "m1", folder: "/srv/shop", assistant: null }];

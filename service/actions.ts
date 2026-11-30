@@ -187,6 +187,8 @@ function restoreHeld(hub: Hub, compat: Compat) {
     if (!existsSync(HELD_FILE())) return;
     for (const h of JSON.parse(readFileSync(HELD_FILE(), "utf8")) as Held[]) {
       if (!h.cid || held.some((x) => x.cid === h.cid) || Date.now() - (h.at ?? 0) > KEEP_HELD) continue;
+      // dmalis/shepherdr#657: one that went in or failed before the restart is never typed again
+      if (wentIn(h.cid) !== null || failedFor(h.cid)) continue;
       const { addr: a, cid, text = "", files = [] } = h;
       held.push({ ...h, hub, answer: true, asks: () => asking(hub, compat, a), card: () => carded(compat, a), note: () => compat.noteSend?.(a, { cid, text, files, at: Date.now() }) });
     }
@@ -251,6 +253,9 @@ function drain() {
         const i = held.indexOf(m);
         if (i < 0) continue;
         held.splice(i, 1);
+        // dmalis/shepherdr#657: off the disk before it goes, so a restart while it goes in never types it again (at most
+        // once: one lost that way shows Not confirmed, with Retry by its id)
+        if (m.cid) saveHeld();
         // one that can't go now is told to its page (Chat.failed: Not sent, with Retry), never dropped quietly
         if (alive) m.note?.();
         if (alive && m.answer) inFlight.add(m.addr);
