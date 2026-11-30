@@ -256,6 +256,11 @@ test('#602 seam: the facts herdr-task keeps and the rules it starts by, and the 
   expect(read('core/tasklists.js')).toContain('export const CHANGES_DROP = ["agents_md", "pr_note"];')
   expect(read('web/src/settings.tsx')).toContain('{repo && <AppliesRowButton repo={repo} />}')
   expect(read('web/plugins/tasks/client.tsx')).toContain('...(th && t.settings ? [appliesMenuRow(t)] : []),')
+  // the sheet comes when opened, not with the first screen (web/first-screen.ts's budget): only applies-open.tsx
+  // reaches it, by import()
+  expect(read('web/src/applies-open.tsx')).toContain("later(() => import('./applies-sheet.tsx'))")
+  for (const f of ['web/src/settings.tsx', 'web/plugins/tasks/client.tsx'])
+    expect(read(f)).not.toMatch(/from '(\.\/|@client\/)applies-sheet\.tsx'/)
   expect(read('service/model.ts')).toContain('settings: taskFacts(task) },')
   expect(read('service/next.ts')).toContain('const mine = repoOwnAt(f, r.key, r.folder, r.machine, null, REPO_SECTIONS), { lv, own } = levelOf(mine, all);')
   expect(read('service/next.ts')).toContain('applies: repoApplies(layersFor(f, r.machine, mine), { plain }) }')
