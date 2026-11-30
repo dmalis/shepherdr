@@ -1526,10 +1526,10 @@ CASES.update({
     # merges nothing; nothing puts it back
     "issue-queued-edit": (REVIEWED + ("queue-on", "ready", "edit-down", "ready-issue", "queue-merges", "edit-up", "tick-again",
                                       "look-task"), {"merge": "auto"}),
-    # round 2: ready --issue 7 failed, then the repo requires an issue and ready --issue "" is refused: #7 is kept, so the
-    # next ready (no --issue) adds it
+    # round 2: ready --issue 7 failed (dmalis/shepherdr#635: nothing of it kept), then the repo requires an issue and ready
+    # --issue "" is refused; the same ready --issue 7 again adds it
     "issue-unlink-refused": (REVIEWED + ("ready", "edit-down", "ready-issue", "require-on", "ready-unlink", "accept", "edit-up",
-                                         "checks", "ready-again"), None),
+                                         "checks", "ready-issue-again"), None),
     # round 3: queued on GitHub by hand (Herdr not told) after ready --issue 7 failed: Herdr's tick and Accept never merge
     # or queue it (a merge made outside Herdr is outside it, as for any Working task)
     "issue-queued-by-hand": (REVIEWED + ("ready", "edit-down", "ready-issue", "queue-by-hand", "accept", "tick-again", "edit-up",
@@ -2311,14 +2311,15 @@ class FlowCheck(unittest.TestCase):
     @unittest.skipIf(REAL_CORE, "the A4 cases run on the fakes only")
     def test_a_refused_ready_never_drops_the_issue(self):
         """Review round 2 (A4): #7 not on its pull request yet, the repo then requires an issue, and ready --issue "" was
-        refused but kept no issues: Accept then merged it unlinked. Now a refused ready keeps nothing: #7 stays the
-        task's, and the next ready (no --issue) adds it."""
+        refused but kept no issues: Accept then merged it unlinked. Now a refused ready keeps nothing (dmalis/shepherdr#635:
+        not even the --issue 7 whose edit GitHub refused): Accept stays refused, nothing merges, and the same ready
+        --issue 7 again adds it."""
         self.unlinked("issue-unlink-refused")
         e = self.ran("issue-unlink-refused", "ready-unlink", 1)
         self.assertIn("this task names none", e["out"] + e["err"])
         self.ran("issue-unlink-refused", "accept", 1)
         self.open_unlinked(self.ran("issue-unlink-refused", "checks"), "issue-unlink-refused")
-        e = self.ran("issue-unlink-refused", "ready-again")
+        e = self.ran("issue-unlink-refused", "ready-issue-again")
         self.assertIn("Part of #7\n", e["github"][0]["body"], self.steps_of("issue-unlink-refused"))
         self.assertEqual([(p["number"], p["state"]) for p in e["github"]], [(1, "OPEN")])
 
@@ -2598,9 +2599,9 @@ class QueueAfterAFailure(unittest.TestCase):
 
     def test_a_refused_follow_up_edit_takes_it_out_of_the_queue(self):
         """Queued at ready, a must-fix moved to a follow-up, then ready --issue 7 at the same commit while GitHub refuses
-        that description edit alone: ready fails on that refusal, its missing Part of #7 (read, never added by an edit of
-        its own) takes it out of GitHub's queue as a failed link does, and nothing asks for a merge; ready again writes
-        both lines first."""
+        that description edit alone: ready fails on that refusal and keeps nothing of that hand-in (dmalis/shepherdr#635:
+        Working until a ready goes through), out of GitHub's queue, and nothing asks for a merge; ready again writes both
+        lines first."""
         self.run_case("follow-up-refused", FOLLOW_UP_REFUSED)
         q = self.queue("look-queue-queued")
         self.assertEqual(([p["queued"] for p in q["prs"]], q["merge_queued"], q["calls"]), ([True], True, ["merge"]), self.trail)
@@ -2609,11 +2610,12 @@ class QueueAfterAFailure(unittest.TestCase):
         q = self.queue("look-queue-refused")
         self.assertEqual(q["calls"], ["merge", "body", "dequeue"], q)  # the GitHub path reached: the edit refused
         self.assertNotIn("Part of #7", q["prs"][0]["body"], q)
-        # its Part of #7 missing too: out of GitHub's queue (nothing owed: GitHub took it out), Working, no merge asked
+        # out of GitHub's queue (nothing owed: GitHub took it out), no merge asked; dmalis/shepherdr#635: nothing of that
+        # hand-in kept (its card says what its description says), and Working until a ready goes through
         self.assertEqual(([(p["number"], p["queued"]) for p in q["prs"]], q["owed"]), ([(1, False)], None), q)
         self.assertEqual((q["state"], q["merge_queued"], q["auto_merge"]), ("running", False, None), q)
         self.assertEqual(q["calls"].count("merge"), 1, q)  # no merge asked on that failed hand-in
-        self.assertIn("Couldn't add Part of #7 to pull request #1's description", e["err"], self.trail)
+        self.assertIn("This hand-in wasn't saved", e["err"], self.trail)
         e = self.ran("ready-issue-again")
         self.assertIn("is ready: pull request #1", e["out"], self.trail)
         q = self.queue("look-queue-again")

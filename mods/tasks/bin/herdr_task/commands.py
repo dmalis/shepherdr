@@ -23,7 +23,7 @@ from .agents import (
     status_word, STATUSES, SUMMARY_MAX, summary_length, WORKING_AGAIN,
 )
 from .sessions import refresh_sessions
-from .github import (Unpublished, Unsaid, again_words, unsaid_says, archived as repo_archived, unpublished, unpublished_words, already_merged, checks_missing, collision, collision_reason, collision_words, github_unreachable, pr_for_branch, checks_since, drop_branch, expected_checks, finish, gh, github, landed, merged_here, needs_approval, note_checks, own_work, pr_adopt, pr_open,
+from .github import (Superseded, Unpublished, Unsaid, superseded, again_words, unsaid_says, archived as repo_archived, unpublished, unpublished_words, already_merged, checks_missing, collision, collision_reason, collision_words, github_unreachable, pr_for_branch, checks_since, drop_branch, expected_checks, finish, gh, github, landed, merged_here, needs_approval, note_checks, own_work, pr_adopt, pr_open,
                      merge_checks, merge_method, mid_turn, none_coming_merges, pr_pending, pr_problem, pr_view, queue_refusal, remote_of, update_main, watch_main)
 from .github import CHECKS_RUNNING as PR_CHECKS_RUNNING, PR_TITLE_MAX
 from .launch import (
@@ -969,12 +969,17 @@ def cmd_ready(args):
             clear_stopped(t)
             # Its agents' turns now: a later turn of theirs takes it back to work (busy_again()).
             t["ready_turns"] = ready_turns(live_agents(s.key(t)))
+            # dmalis/shepherdr#635: this hand-in's own mark, so a refused one never rolls back a newer one saved meanwhile
+            t["ready_try"] = os.urandom(6).hex()
             s.dirty = True
+        # dmalis/shepherdr#581, #635: as saved before, and what this hand-in wrote; saved with what the last hand-in that
+        # went through said (its ready_base), for a refusal to put back
+        handed = vision.handed_in(before, t, mark=not (refused or gone_tree))
     if refused:
         raise Fail(refused)
-    handed = vision.handed_in(before, t)   # dmalis/shepherdr#581: what this hand-in changed, put back if GitHub refuses
     with open_store(args) as s:
         t = s.find(args.id)
+        superseded(t, handed["wrote"].get("ready_try"))   # dmalis/shepherdr#635: a newer ready saved meanwhile
         # Its review is the agent's own, as its brief's Settings block says (herdr-task starts no
         # reviewers). A worktree branch with nothing beyond its base (none of its own, or only its
         # base caught up with: a research or artifact-only task) still waits in Ready for the
@@ -990,6 +995,7 @@ def cmd_ready(args):
         if gone is None and wt and t.get("start") and not t.get("nothing_to_merge"):
             gone = already_merged(s, t)
         if gone is not None:
+            t.pop("ready_base", None)   # dmalis/shepherdr#635: merged, nothing to roll back to
             t["merged"] = True
             if gone:
                 watch_main(s, t, (gone.get("mergeCommit") or {}).get("oid"))
@@ -1015,6 +1021,7 @@ def cmd_ready(args):
         else:
             t.pop("left_files", None)
         if closes_alone(t, policy):
+            t.pop("ready_base", None)
             # Nothing to merge, and Merge says no one needs to look (waits.py): done now, no card and no alert; its
             # Assistant hears what it found (news.py's done line).
             t["ready_at"], t["closed_alone"] = now(), policy
@@ -1026,8 +1033,9 @@ def cmd_ready(args):
             return
         try:
             msg = finalize(s, t)
-        except Unsaid as e:
-            raise vision.unsaved(s, t, handed, e) or e   # dmalis/shepherdr#581: nothing of this hand-in kept
+        except (Unsaid, issue_link.Unlinked) as e:
+            raise vision.unsaved(s, t, handed, e) or e   # dmalis/shepherdr#581, #635: nothing of this hand-in kept
+        t.pop("ready_base", None)   # dmalis/shepherdr#635: this hand-in went through: the one a later refusal goes back to
         # Its own background work still running (SHEP-148): the task shows Working until it ends.
         # #1093: named, and Codex's only while something of its own really runs (ended ones never listed)
         mine = next((k for k in live_agents(s.key(t)) if k.get("address") == me), None) if me else None
@@ -1687,9 +1695,15 @@ def finalize(s, t):
         # (#1007), and a Ready task without its pull request yet could be accepted (merged here) meanwhile.
         try:
             pr = pr_open(s, t, repo, t.get("summary"))
-        except Unpublished:
-            raise  # dmalis/shepherdr#260: nothing pushed, and never Ready for it (cmd_ready refuses it first, as a rule)
-        except Unsaid as e:
+        except (Unpublished, Superseded):
+            raise  # dmalis/shepherdr#260: nothing pushed, and never Ready for it (cmd_ready refuses it first, as a rule);
+            # dmalis/shepherdr#635: a newer hand-in saved meanwhile: nothing of this one written over it
+        except (Unsaid, issue_link.Unlinked) as e:
+            if getattr(e, "refused_edit", False):
+                raise  # dmalis/shepherdr#635: an edit GitHub refused: cmd_ready keeps nothing of it, its merge held
+            if isinstance(e, issue_link.Unlinked):
+                link_failed(s, t)
+                raise
             # #548: a pull request handed in without review that doesn't say so yet is never Ready (nor Accepted) either;
             # dmalis/shepherdr#576: its issue lines missing or unconfirmed too, it goes the way a failed link goes
             from . import github as live  # the module's gh as it is now, as pr_open's own reads use it
@@ -1697,9 +1711,6 @@ def finalize(s, t):
             if unlinked:
                 link_failed(s, t)
             raise raised
-        except issue_link.Unlinked:
-            link_failed(s, t)
-            raise
         except Fail as e:
             failed = str(e)
             if ghbudget.limited(failed) and (t.get("pr") or {}).get("number") and issue_link.issues_of(t, repo):

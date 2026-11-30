@@ -14,6 +14,7 @@ a76d11cd87). Ready never opens an issue itself: its agent checks for one already
 import re
 
 from .base import Fail
+from . import ghbudget
 
 BRIEF_LINE = re.compile(r"^[ \t]*(?:[-*][ \t]+)?(?:\*\*)?issues?(?:\*\*)?[ \t]*:(?:\*\*)?(.*)$", re.I | re.M)
 
@@ -104,6 +105,13 @@ class Unlinked(Fail):
     save_store = True
 
 
+class LinkRefused(Unlinked):
+    """dmalis/shepherdr#635: GitHub refused the edit that adds its `Part of #n` lines (out of GitHub's merge queue first,
+    as any Unlinked): ready keeps nothing of this hand-in (vision.unsaved), so its saved issues are the ones its pull
+    request names, and its task stays as it was saved, its merge held."""
+    refused_edit = True
+
+
 def _out_of_queue(task, there):
     """A pull request already in GitHub's merge queue (or set to merge by itself) merges there without Herdr: out of it,
     with nothing recorded that puts it back. When GitHub couldn't say or take it out (its request limit), the dequeue is
@@ -131,21 +139,27 @@ def ensure(task, repo, gh):
     from .github import body_now   # dmalis/shepherdr#581: read as written (gh's -q output loses leading spaces)
     view = lambda: body_now(n, there, gh)
     ok, body, err = view()
+    seen = body if ok else ""   # the description as GitHub last showed it
     added = False
     if ok and lines_for(body, issues):
         ok, _, err = gh("pr", "edit", n, "--repo", there, "--body", with_part_of(body, issues))
+        if not ok and not ghbudget.limited(err):
+            # dmalis/shepherdr#635: GitHub refused the edit itself (never a request-limit hold, as before): nothing of
+            # this hand-in is kept (vision.unsaved)
+            raise unlinked(task, repo, err, LinkRefused, body)
         if ok:
             from .merge_guard import edited  # e84d70ba69: a workflow that runs on `edited` starts again
             edited(task)
             added = True
             ok, body, err = view()  # read back: what GitHub shows decides
+            seen = body if ok else seen
             if ok and lines_for(body, issues):
                 ok, err = False, "GitHub's description still lacks them after the edit"
     if ok:
         # linked; a dequeue a failed ready owed is still owed (#576): what the description says is no word on the queue,
         # and the merge guard settles it before ready queues or merges it (queue_owed.hold)
         return added
-    raise unlinked(task, repo, err)
+    raise unlinked(task, repo, err, body=seen)   # dmalis/shepherdr#635: naming only the lines GitHub last showed missing
 
 
 def after_unsaid(task, repo, gh, refused):
@@ -168,15 +182,15 @@ def after_unsaid(task, repo, gh, refused):
     return both, True
 
 
-def unlinked(task, repo, err):
+def unlinked(task, repo, err, kind=None, body=""):
     """Ready's failure for a pull request whose lines GitHub doesn't show (or couldn't be asked: a request limit), out of
     GitHub's merge queue first."""
     pr = task.get("pr") or {}
     there = pr.get("repo") or repo
-    missing = lines_for("", issues_of(task, there))
-    return Unlinked(f"Couldn't add {', '.join(missing)} to pull request #{pr.get('number')}'s description "
-                    f"({err or 'gh failed'}), so it isn't Ready: nothing of Herdr's merges or queues it. Run ready again "
-                    f"(the same command).{_out_of_queue(task, there)}")
+    missing = lines_for(body, issues_of(task, there)) or lines_for("", issues_of(task, there))   # #635: the ones it lacks
+    return (kind or Unlinked)(f"Couldn't add {', '.join(missing)} to pull request #{pr.get('number')}'s description "
+                              f"({err or 'gh failed'}), so it isn't Ready: nothing of Herdr's merges or queues it. Run "
+                              f"ready again (the same command).{_out_of_queue(task, there)}")
 
 
 LINK_WAIT = "Pull request #{n} doesn't name {lines} on GitHub: it merges once its description does (ready adds them)."

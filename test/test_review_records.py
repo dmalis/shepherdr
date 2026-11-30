@@ -787,7 +787,8 @@ class IssuesRestartsRefusalsAndDesign(unittest.TestCase):
             shown["body"] = "My own words, edited on GitHub."   # a body on file, no new one given
             github.pr_describe(self.store, self.task, "Says fixed")
             self.assertEqual(len(sent), 1)
-            self.assertTrue(sent[0].startswith("My own words, edited on GitHub.\n\nNo review ran"))
+            # dmalis/shepherdr#635: its Part of #7 line, gone from GitHub, comes back in that same one edit
+            self.assertTrue(sent[0].startswith("Part of #7\n\nMy own words, edited on GitHub.\n\nNo review ran"), sent[0])
             github.pr_describe(self.store, self.task, "Says fixed")
             self.assertEqual(len(sent), 1, "once")
             # final check: an adopted one (its description only on GitHub, a person's) and another branch's it continues

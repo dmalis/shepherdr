@@ -15258,8 +15258,8 @@ class ReadyAndPrFlow(unittest.TestCase):
         github, asked = self.gh_with(["Short body."])
         github.pr_open(self.store, self.task, "o/r", "Done")
         edits = [a for a in asked if a[:2] == ("pr", "edit")]
-        self.assertIn(("pr", "edit", "9", "--repo", "o/r", "--title", "fix(api): retry"), edits)
-        self.assertIn(("pr", "edit", "9", "--repo", "o/r", "--body", "Shorter."), edits)
+        # dmalis/shepherdr#635: in one edit, never the title taken alone and the description refused
+        self.assertEqual(edits, [("pr", "edit", "9", "--repo", "o/r", "--body", "Shorter.", "--title", "fix(api): retry")])
         github, asked = self.gh_with(["Shorter."])
         github.pr_open(self.store, self.task, "o/r", "Done again")
         self.assertEqual([a for a in asked if a[:2] == ("pr", "edit")], [])  # its own words stay
@@ -15408,6 +15408,31 @@ class ReadyAndPrFlow(unittest.TestCase):
             with self.subTest(argv=argv):
                 code, said, _ = self.cli_run("--on", "box", *argv)
                 self.assertEqual((code, sent[-1]), (0, ("box", argv)))   # as typed
+
+    def test_a_newer_ready_saved_during_the_push_keeps_its_merge_pin(self):
+        """dmalis/shepherdr#635 (review round 2): another ready saved its own hand-in (its own ready_try, its commit
+        pinned) while this one pushed with the list let go: this one stops there, never pinning its own commit over the
+        newer one's nor touching its pull request."""
+        import herdr_task.github as github
+        from herdr_task import rebased_push
+        self.remote()
+        self.commit(self.task["worktree"], "work", "a.txt")
+        github, asked = self.gh_with([""])
+        github.pr_open(self.store, self.task, "o/r", "First")
+        self.task["ready_try"] = "mine"
+        self.commit(self.task["worktree"], "more", "b.txt")
+        real = rebased_push.push
+
+        def push(*a, **k):
+            got = real(*a, **k)
+            self.task.update(ready_try="newer", pushed={"sha": "c" * 40, "at": 9})   # saved meanwhile, read again
+            return got
+        self.patch(rebased_push, "push", push)
+        github, asked = self.gh_with([""])
+        with self.assertRaises(github.Superseded):
+            github.pr_open(self.store, self.task, "o/r", "Second")
+        self.assertEqual(self.task["pushed"]["sha"], "c" * 40)
+        self.assertEqual([a for a in asked if a[:2] == ("pr", "edit")], [])
 
     def test_accept_takes_a_draft_out_of_draft_before_merging(self):
         self.task.update(state="ready", pr={"number": 9, "url": "u", "repo": "o/r"}, pr_draft=True)

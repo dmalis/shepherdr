@@ -30,6 +30,7 @@ import shlex
 import stat
 
 from .base import Fail, git, now, plugin_off, STORE
+from . import ghbudget
 
 PLUGIN, KEY, LABEL = "vision", "vision", "Vision"
 DEFAULT = "VISION.md"
@@ -596,28 +597,99 @@ class Unsaved(Fail):
     save_store = True
 
 
-def handed_in(before, t):
-    """What this hand-in changed on the task, as it was before it: {key: earlier value, or None when it had none}."""
-    now_ = json.loads(json.dumps(t))
-    return {k: before.get(k) for k in set(before) | set(now_) if before.get(k) != now_.get(k)}
+def _plain(v):
+    return json.loads(json.dumps(v))
+
+
+# dmalis/shepherdr#635: not the hand-in's own words, never put back by a refusal: its rollback record, and its agents'
+# current sessions (ready records them first: sessions.refresh_sessions)
+NOT_HANDED = ("ready_base", "agents")
+
+
+def handed_in(before, t, mark=True):
+    """The task as saved before this hand-in, and as this hand-in wrote it (before GitHub is asked anything). Its
+    `ready_base` (dmalis/shepherdr#635, review round 3): what each key it changed held at the last hand-in that went
+    through, carried over an earlier ready's save that never did (one stopped by this newer one, or one that failed), so a
+    refusal puts back what the pull request last said, never an unconfirmed hand-in's words. Cleared once a ready goes
+    through (commands.cmd_ready) or is rolled back (unsaved). mark: write it (false when ready refused it at once)."""
+    if not mark:
+        return {"before": before, "wrote": _plain(t)}
+    base = _plain(before.get("ready_base")) or {"had": {}, "new": []}
+    for k in set(before) | set(t):
+        if k in NOT_HANDED or k in base["had"] or k in base["new"] or _plain(before.get(k)) == _plain(t.get(k)):
+            continue
+        if k in before:
+            base["had"][k] = _plain(before[k])
+        else:
+            base["new"].append(k)
+    t["ready_base"] = base
+    return {"before": before, "wrote": _plain(t)}
 
 
 def unsaved(s, t, handed, e):
-    """GitHub didn't take its pull request's description (a refused edit or read, github.Unsaid): for a task that uses a
-    vision, nothing of this hand-in is kept (its answers, details, summary, proof), so what its card says still matches
-    what the pull request says, and it stays in the state it had. The refusal to raise, or None to leave it as it is."""
-    if not handed or (kept(t) or {}).get("state") != "used":
+    """GitHub refused one of this hand-in's edits of its pull request (dmalis/shepherdr#635: its title, description, a line
+    or its vision part; e.refused_edit), or, for a task that uses a vision, didn't give its description (github.Unsaid):
+    nothing of this hand-in is kept (its summary, details, answers, proof, issues, the commit its merge is pinned to), so
+    what its card says still matches what the pull request says (an Unsaid alone keeps the state it had). A key is put back only
+    while it still holds what this hand-in wrote: another command's save meanwhile (ready lets the list go for its push)
+    is never written over. A refused edit also holds its merge: out of GitHub's merge queue (or owed), and Working until
+    a ready goes through. The refusal to raise, or None to leave it as it is."""
+    from .github import Unsaid, again_words
+    from .issue_link import Unlinked
+    refused = getattr(e, "refused_edit", False)
+    if not refused and not (isinstance(e, Unsaid) and (kept(t) or {}).get("state") == "used"):
         return None
-    for k, v in handed.items():
-        if v is None:
-            t.pop(k, None)
-        else:
-            t[k] = v
-    s.dirty = True
-    from .github import again_words
+    before, wrote = handed["before"], handed["wrote"]
     why = " ".join(str(e).split())
-    return Unsaved(f"{why} This hand-in wasn't saved: {s.name(t)} keeps its earlier answers and state, which match its "
-                   f"pull request; {again_words(why)}")
+    if t.get("ready_try") != wrote.get("ready_try"):
+        # another ready saved its own hand-in while this one let the list go for its push: that one is the task's now,
+        # its state, merge and pin its own; nothing of this one is put back over it
+        return Unsaved(f"{why} This hand-in wasn't saved: a newer one of {s.name(t)} was saved meanwhile, and stays.")
+    pr = dict(t.get("pr") or {})   # the pull request whose edit was refused, before its own pr is put back
+    def same(k, a, b):   # its pull request is the same one by its number and repo, whatever its push's lease says
+        if k == "pr" and isinstance(a, dict) and isinstance(b, dict):
+            return (a.get("number"), a.get("repo")) == (b.get("number"), b.get("repo"))
+        return _plain(a) == b
+    # review round 3: back to the last hand-in that went through, over any earlier ready's save that never did
+    base = wrote.get("ready_base") or {}
+    had, new = base.get("had") or {}, set(base.get("new") or ())
+    for k in (set(before) | set(wrote) | set(had) | new) - set(NOT_HANDED):
+        if not (k in had or k in new or _plain(before.get(k)) != wrote.get(k)) or not same(k, t.get(k), wrote.get(k)):
+            continue   # no unconfirmed hand-in's change, or saved since by another command
+        if k in had:
+            t[k] = had[k]
+        elif k in before and k not in new:
+            t[k] = before[k]
+        else:
+            t.pop(k, None)
+    t.pop("ready_base", None)
+    # its push moved the commit its merge is pinned to (merge_wait.pinned): back to the one its saved hand-in had, so the
+    # new commit never merges under the earlier hand-in's words (GitHub showing another commit holds every merge)
+    had = (before.get("pushed") or {}).get("sha")
+    if (t.get("pushed") or {}).get("sha") not in (None, had) and t["pushed"]["sha"] == wrote.get("head"):
+        if before.get("pushed"):
+            t["pushed"] = before["pushed"]
+        else:
+            t.pop("pushed")
+    words = ""
+    if refused:
+        # Working until a ready goes through (the person's call on #635): Accept is refused and nothing of Herdr's merges
+        # or queues it, as after a failed link (commands.link_failed), and the stall check watches it meanwhile
+        if isinstance(e, Unsaid):   # a refused Part of #n edit (issue_link.LinkRefused) took it out already
+            from .queue_owed import out_of_queue
+            words = out_of_queue(t, pr.get("number"), pr.get("repo"))
+        from .commands import back_to_work
+        back_to_work(s, t, "GitHub refused an edit of its pull request", "Fixing: a refused pull request edit")
+        for k in ("auto_merge", "merge_queued", "dequeued"):
+            t.pop(k, None)
+    s.dirty = True
+    kept_words =(f"This hand-in wasn't saved: {s.name(t)} keeps what it had saved before, which matches its pull "
+                  f"request's description")
+    if isinstance(e, Unlinked):   # its own words say it isn't Ready and to run the same command again
+        return Unsaved(f"{why}{words} {kept_words}.")
+    again = again_words(why).replace("run ready again", "run the same ready command again")   # its words aren't kept
+    held = "; it is Working until a ready goes through, and nothing merges it till then" if refused else ""
+    return Unsaved(" ".join(f"{why}{words} {kept_words}{held}: {again}".split()))
 
 
 def keep_answers(t, given):
@@ -771,6 +843,11 @@ def linked(t, body):
     return issue_link.with_part_of(body, issue_link.issues_of(t, (t.get("pr") or {}).get("repo")))
 
 
+class EditRefused(str):
+    """pr_sync()'s answer when GitHub refused its edit (dmalis/shepherdr#635), as against an unread description."""
+    refused = True
+
+
 def pr_sync(s, t, body_now, gh):
     """The task's open pull request, whoever wrote its description (Shepherdr, its agent's --pr-body, a person, an
     adopted branch): its vision part brought up to this hand-in's (new answers, who checked them), every other
@@ -788,7 +865,9 @@ def pr_sync(s, t, body_now, gh):
     new = linked(t, new)   # its Part of #n lines it lacks, in this one edit (issue_link.ensure reads them back)
     ok, _, err = gh("pr", "edit", n, "--repo", repo, "--body", new)
     if not ok:
-        return err or "GitHub refused the edit"
+        if ghbudget.limited(err):
+            return err   # a request limit, as before (dmalis/shepherdr#201)
+        return EditRefused(err or "GitHub refused the edit")   # dmalis/shepherdr#635: refused, not unread
     from .merge_guard import edited
     edited(t)
     return None
