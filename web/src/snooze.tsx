@@ -79,7 +79,7 @@ export function TimePick({ item, done }: { item: Item; done: () => void }) {
         <span>Back on</span>
         <input className="inp" type="datetime-local" value={v} min={local(now)} max={local(now + SNOOZE_MAX_MS)} onChange={(e) => setV(e.target.value)} />
       </label>
-      <button type="submit" className="btn pri s" disabled={!ok}>Put off</button>
+      <button type="submit" className="btn pri" disabled={!ok}>Put off</button>
       <button type="button" className="lk" onClick={done}>Cancel</button>
     </form>
   )

@@ -78,7 +78,7 @@ export const nextWake = (snoozes: Snooze[] | undefined) =>
 export function untilWords(until: number | null, now = Date.now()): string {
   if (until === null) return 'until you wake it'
   const d = new Date(until), n = new Date(now)
-  const time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+  const time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
   const day = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime()
   const diff = Math.round((day(d) - day(n)) / DAY)
   if (diff === 0) return `today at ${time}`

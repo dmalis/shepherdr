@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 import { projectAttention, reviewActionId, withActions } from './attention.ts'
 import { DAY, applySnoozes, nextWake, settled, snoozeFor, snoozeOf, untilWords, woken, type Snooze } from './snooze.ts'
-import { nowGroups } from './view.ts'
+import { nowGroups, taskLine } from './view.ts'
 import type { Snapshot, Task } from './types.ts'
 
 // dmalis/shepherdr#673: Not now puts a Needs you item off (a snooze): out of Needs you until its time, back sooner when
@@ -21,6 +21,10 @@ test('a Ready card put off leaves Needs you until its time, then comes back', ()
   const tasks = withActions(snapOf([ready()], [put()]), off).tasks
   expect(tasks[0]!.snoozed).toEqual({ until: T0 + DAY })
   expect(nowGroups(tasks).filter((g) => g.tasks.length).map((g) => g.name)).toEqual(['Put off'])
+  expect(taskLine(tasks[0]!)).toStartWith('Ready for review · back ')
+  expect(taskLine({ ...tasks[0]!, snoozed: { until: null } })).toBe('Ready for review · put off until you wake it')
+  // nothing put off: the list's groups are as they were
+  expect(nowGroups([ready()]).map((g) => g.name)).toEqual(['Needs you', 'Working', 'Up next', 'Done', 'Archived'])
   // its time came
   expect(projectAttention(snapOf([ready()], [put()]), T0 + DAY).actions.map((a) => a.id)).toEqual([reviewActionId(ready())])
   // until you wake it: still off a year on

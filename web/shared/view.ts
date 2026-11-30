@@ -8,6 +8,7 @@ import { afterMergeNote } from './after-merge.ts'
 import { inSlots, type Slotted } from './group-slots.ts'
 import { answeredWords } from './answered.ts'
 import { checksLine } from './checks-wait.ts'
+import { untilWords } from './snooze.ts'
 
 export type Space = Place
 
@@ -242,6 +243,8 @@ function rowLine(t: Task): string {
   const s = tstate(t)
   if (s === 'done' || s === 'archived') return doneWords(t)
   if (t.status === 'merging' || t.accepting) return 'Merging…'
+  // dmalis/shepherdr#673: put off with Not now: when it comes back
+  if (s === 'ready' && t.snoozed) return `Ready for review · ${t.snoozed.until === null ? 'put off until you wake it' : `back ${untilWords(t.snoozed.until)}`}`
   if (s === 'ready') return 'Ready for review'
   if (paused(t)) return NEUTRAL_WORDS.paused
   if (s === 'ask' && withShepherdr(t)) return tierLabel('shepherdr', t.action!.what)
