@@ -392,41 +392,48 @@ def answers_of(text, need=0):
     return lines
 
 
-# a number and its mark ("2." or "2)") then a space, at a line's start or after a space: a place in a one-line list
-NUMBERED = re.compile(r"(?:^|(?<=\s))(\d{1,2})([.)])[ \t]+")
+# a number and its mark ("2." or "2)") then a space or the line's end, at a line's start or after a space: a place in
+# a one-line list (one at the end is an empty answer: another way to read the line, never taken)
+NUMBERED = re.compile(r"(?:^|(?<=\s))(\d{1,2})([.)])(?:[ \t]+|$)")
 
 
 def on_one_line(line, need):
     """A line of need numbered answers ("1. a 2. b", or "1) a 2) b") as its answers, each kept with its own number as a
     line of its own would be ("1. a", "2. b"), or None. Only when exactly one run of numbers 1..need, in order, with one
     mark, starts at the line's start, gives each answer words, and isn't followed by a need+1 (a longer list): other
-    numbers in an answer's words ("Serves promise 4.") stay its words. Anything else (a number missing or out of place,
-    one more run that fits, with either mark, as in "1. Retries 2. times 2. …" or "… 2. times 2) …") is one answer, as
-    written, and ready asks for the rest."""
+    numbers in an answer's words ("Serves promise 4.") stay its words, as does a number right after the line's own "1."
+    ("1. 2. No message is lost unseen.", as own_text reads "1. 7. X"). Anything else (a number missing or out of place,
+    an answer with no words, one more run that fits, with either mark, as in "1. Retries 2. times 2. …", "… 2. times
+    2) …" or "… 2. times. 2. 3. …") is one answer, as written, and ready asks for the rest."""
     hits = [(int(m.group(1)), m) for m in NUMBERED.finditer(line)]
     if not hits or hits[0][0] != 1 or hits[0][1].start() != 0:
         return None
-
-    def words(i, j):   # hit i's answer has words before hit j (None: the line's end)
-        return bool(line[hits[i][1].end():hits[j][1].start() if j is not None else len(line)].strip())
-
-    # ways[i]: how many runs go on from hit i to need with words in each answer, either mark (one with the other mark is
-    # still a second way to read the line), counted up to 2: more than one is enough to refuse
+    # only the line's first mark is surely a list mark: a number right after it is answer 1's own words
+    words_at = 1
+    while words_at < len(hits) and not line[hits[words_at - 1][1].end():hits[words_at][1].start()].strip():
+        words_at += 1
+    hits = hits[:1] + hits[words_at:]
+    # ways[i]: how many runs go on from hit i to need, either mark (one with the other mark is still a second way to read
+    # the line) and an answer with no words too (a mark that may be one), counted up to 2: more than one is enough to
+    # refuse
     ways = [0] * len(hits)
     for i in range(len(hits) - 1, -1, -1):
         n = hits[i][0]
-        ways[i] = (int(words(i, None)) if n == need else
-                   min(2, sum(ways[j] for j in range(i + 1, len(hits)) if hits[j][0] == n + 1 and words(i, j))))
+        ways[i] = 1 if n == need else min(2, sum(ways[j] for j in range(i + 1, len(hits)) if hits[j][0] == n + 1))
     if ways[0] != 1:
         return None
     picked = [0]
     while hits[picked[-1]][0] < need:
         i = picked[-1]
-        picked.append(next(j for j in range(i + 1, len(hits)) if hits[j][0] == hits[i][0] + 1 and ways[j] and words(i, j)))
-    if len({hits[i][1].group(2) for i in picked}) != 1 or any(n == need + 1 for n, _ in hits[picked[-1] + 1:]):
+        picked.append(next(j for j in range(i + 1, len(hits)) if hits[j][0] == hits[i][0] + 1 and ways[j]))
+    # a need+1 with words after it goes on the list; one ending the line is the last answer's words ("see promise 4.")
+    if (len({hits[i][1].group(2) for i in picked}) != 1
+            or any(n == need + 1 and line[m.end():].strip() for n, m in hits[picked[-1] + 1:])):
         return None
     starts = [hits[i][1] for i in picked]
     ends = [m.start() for m in starts[1:]] + [len(line)]
+    if any(not line[m.end():end].strip() for m, end in zip(starts, ends)):
+        return None
     return [line[m.start():end].strip() for m, end in zip(starts, ends)]
 
 

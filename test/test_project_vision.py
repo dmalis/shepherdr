@@ -453,7 +453,8 @@ class Ready(Base):
         self.task["state"] = "running"
         self.commit(self.wt, "work", "a.txt")
         for given in ("1. Retries 2. times, then stops. 2. Hides nothing.", "2. Hides nothing. 1. Serves it.",
-                      "1. Serves it 2) Hides nothing.", "1. Retries 2. times. 2) Hides nothing."):
+                      "1. Serves it 2) Hides nothing.", "1. Retries 2. times. 2) Hides nothing.",
+                      "1. Retries 2. times. 2."):   # an empty last answer is another reading, never a split
             with self.assertRaises(Fail) as e:
                 self.ready(given)
             self.assertIn("(you gave 1)", str(e.exception), given)
@@ -733,6 +734,8 @@ class NumberedOnOneLine(unittest.TestCase):
                 # an answer that starts with a promise's number: the run that leaves it empty is no reading at all
                 ("1. 2. No message is lost unseen. 2. Hides nothing. 3. Nothing unlisted.",
                  ["1. 2. No message is lost unseen.", "2. Hides nothing.", "3. Nothing unlisted."]),
+                # a need+1 that ends the line is the last answer's words, not a longer list
+                ("1. a 2. b 3. Nothing unlisted, see promise 4.", ["1. a", "2. b", "3. Nothing unlisted, see promise 4."]),
                 ("  1.  a   2.\tb 3. c  ", ["1.  a", "2.\tb", "3. c"])):
             self.assertEqual(vision.answers_of(given, 3), want, given)
 
@@ -740,6 +743,8 @@ class NumberedOnOneLine(unittest.TestCase):
         for given in (
                 "1. Retries 2. times 2. Hides nothing. 3. None.",   # two runs of 1..3 fit: which 2. is unknown
                 "1. Retries 2. times. 2) Hides nothing. 3. None.",  # the same with the other mark
+                "1. Retries 2. times. 2. 3. Nothing unlisted.",      # the standalone 2. has no words: never moved
+                "1. Retries 2. times. 2.",                           # to the 2. inside answer 1
                 "1) Retries 2) times. 2. Hides nothing. 3) None.",
                 "1. a 2. b 3. c 3. d",                               # two 3.s
                 "1. a 2. b 3. Fits promise 4. Nothing more.",        # a 4. after the 3.: a longer list
