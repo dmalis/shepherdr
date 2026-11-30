@@ -796,6 +796,9 @@ class WhichAnswers(Base):
                   "- An item:\n\n    ```\n  " + vision.PR_START + "\n  1. Sample answer.\n  " + vision.PR_END + "\n    ```\n\n"
                   "- Another:\n\n  ~~~~\n" + vision.PR_START + "\n1. Sample answer.\n" + vision.PR_END + "\n  ~~~~\n\n"
                   "> " + vision.PR_START + "\n> 1. Quoted.\n> " + vision.PR_END + "\n\n"
+                  # final check 2: a fence-like line indented inside a fence is its text, never its end
+                  "```markdown\nA description:\n    ```\n" + vision.PR_START + "\n1. Sample answer.\n" + vision.PR_END
+                  + "\n    ```\n```\n\n"
                   + vision.PR_START + "\nA stray opening mark, and this paragraph is the author's.\n\n")
         body = quoted + real + "\n\nAfter, kept.\n"
         self.assertEqual(vision.marked_answers(body), ["Serves the calm promise.", "Hides nothing."])

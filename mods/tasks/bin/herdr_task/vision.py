@@ -404,14 +404,18 @@ def part_span(raw):
     character. The nearest PR_START before that PR_END, so a stray one above never takes the text between. One finder
     for reading the part (marked_answers) and replacing it (with_note): a description it can't find a part in gets one
     added after its text, never a rewrite."""
-    fence, start, at = None, None, 0
+    fence, lead, start, at = None, None, None, 0
     for ln in raw.split("\n"):
         m = FENCE.match(ln)
         if fence:
-            if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence) and not ln[m.end():].strip():
+            # closed only by a fence of its kind with the very lead its opening line had (its indent, its quote): a
+            # fence-like line indented inside it is its text. A close Markdown allows at another indent keeps it open
+            # here, so the part goes unfound and one is added after the text: never a rewrite
+            if (m and ln[:m.start(1)] == lead and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence)
+                    and not ln[m.end():].strip()):
                 fence = None
         elif m:
-            fence = m.group(1)
+            fence, lead = m.group(1), ln[:m.start(1)]
         elif ln.rstrip() == PR_START:
             start = at
         elif ln.rstrip() == PR_END and start is not None:
