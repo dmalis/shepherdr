@@ -2074,6 +2074,42 @@ class EachReviewerOnItsOwn(unittest.TestCase):
         self.assertEqual(self.task["review_round"]["slots"][1]["state"], "refused")
         self.assertEqual(len(self.starts()), 2, "never started again on its own")
 
+    def test_a_recovered_errored_reviewer_whose_ls_status_is_a_word_is_refused_first(self):
+        """The Assistant's last check: a crash mid-start, `hc get` fails, there is no log, and `hc ls` gives `status`
+        as a bare word ("error"): collection never crashes on it, and the refusal is on the row before the log is read
+        (so a failure there can't lose it). It is refused and never started again on its own."""
+        self.two()
+        self.reviewed()
+        r = self.rows()
+        self.answer(r[1], "Risky change: no\nVerdict: nothing to fix")
+        self.task["review_launches"].remove(r[2])
+        self.task["review_round"]["slots"][1]["state"] = "starting"
+        self.hc.terms[r[2]["address"]].update(state="finished", turn=1, status={"state": "error"})
+        real = self.hc.get
+
+        def get(*args):
+            if args[:1] == ("get",) and args[1] == r[2]["address"]:
+                return None   # hc get fails
+            got = real(*args)
+            if args[:2] == ("ls", "--label") and isinstance(got, dict):
+                got = {**got, "terminals": [{**x, "status": "error"} for x in got.get("terminals") or []]}
+            return got
+        seen = []
+
+        def logs(s, t, row, k):
+            seen.append((row.get("state"), row.get("why")))
+            raise OSError("its log can't be read")
+        with mock.patch.object(review_records, "hc_json", get), \
+                mock.patch("shepherdr_task.review_records.logs_of", lambda *a: iter([])):
+            self.reviewed()   # found again by ls
+            with mock.patch.object(review_records, "logs_of", logs), self.assertRaises(OSError):
+                review_records.collect(self.store, self.task, next(x for x in self.task["review_launches"]
+                                                                   if x.get("slot") == 2))
+            self.assertEqual(seen, [("failed", "an error")], "the refusal is on the row before its log is read")
+            v, text = self.reviewed()   # a bare-word status never crashes collection
+        self.assertEqual(self.task["review_round"]["slots"][1]["state"], "refused")
+        self.assertEqual(len(self.starts()), 2, "never started again on its own")
+
     def test_hc_refusing_a_start_still_fails_it(self):
         """hc said it didn't start (an error exit): that slot is failed, the person's."""
         self.two()

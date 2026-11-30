@@ -491,7 +491,7 @@ def still_running_words(s, t):
             said.append(f"Your reviewer {name} gave its answer on {which} (commit {row['sha'][:7]}) before your agent "
                         f"restarted: run {cmd} and Herdr records it.")
             continue
-        if why == "an error" or ((k or {}).get("status") or {}).get("state") == "error":
+        if why == "an error" or status_state(k) == "error":
             # review round 1: an error (its log's, or hc's own status with no log) may be its provider's refusal: it stays
             # one across the restart, never started again without the person (docs/agents-and-terms.md)
             row["state"], row["why"], row["refused"] = "failed", "an error", True
@@ -542,9 +542,15 @@ def answer_of(s, t, row, k):
     return None, why, None
 
 
+def status_state(k):
+    """hc's agent status word: `status` is a dict with a state, or (as `hc ls` may give it) the bare word."""
+    st = (k or {}).get("status") if isinstance(k, dict) else None
+    return st.get("state") if isinstance(st, dict) else st if isinstance(st, str) else None
+
+
 def at_rest(k):
     """A live reviewer between turns (its answer given, nothing typed to it since): safe to end."""
-    return bool(k) and k.get("state") == "live" and (k.get("status") or {}).get("state") in ("idle", "done")
+    return bool(k) and k.get("state") == "live" and status_state(k) in ("idle", "done")
 
 
 def end(row, k):
@@ -574,8 +580,13 @@ def collect(s, t, row, note=None):
         if not isinstance(got, dict):
             return None, "waiting", None
         k = next(iter(got.get("terminals") or []), None)
+        if status_state(k) == "error" and row.get("state") != "failed":
+            # #730, the Assistant's check: found by its label after `hc get` failed, ended in an error: the refusal is
+            # recorded first, before anything below can fail; its log, if any, may still give findings
+            row["state"], row["why"] = "failed", "an error"
+            s.dirty = True
     live = bool(k) and k.get("state") == "live"
-    error = ((k or {}).get("status") or {}).get("state") == "error"
+    error = status_state(k) == "error"
     if live and not (k.get("turn") or 0) and not error:
         return None, "waiting", k   # before the end of its first turn: starting, a start screen, or at work
     words, why, log = answer_of(s, t, row, k)
