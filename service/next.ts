@@ -252,7 +252,7 @@ export function setConfig(place: string, key: string, value: unknown, scope?: { 
   }
   const all = place === "all";
   const repoPlace = place.startsWith("repo:") ? place.slice(5) : null;
-  const forTasks = /^agents\.(Tasks|Reviews)$/.test(key) || ["review", "merge", "proof", "review_rounds", "must_fix", "final_check", "ask_after", "decides", "vision"].includes(key);
+  const forTasks = /^agents\.(Tasks|Reviews)$/.test(key) || ["review", "merge", "proof", "review_rounds", "must_fix", "final_check", "ask_after", "vision", "decides"].includes(key);
   const repo = repoPlace ?? (forTasks && !all ? scope?.repo ?? null : null);
   if (repo !== null && !/^(\/|[\w.-]+:\/)/.test(repo)) throw new Error("That repo isn't here any more.");
   if (repoPlace && !forTasks) throw new Error("That is set per space.");

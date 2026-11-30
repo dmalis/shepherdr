@@ -266,7 +266,8 @@ def session_note(terminal):
         seen = assistant_part(space_folder(space_of(k)), space_of(k), room=note_room(rs, on))
     except Exception:  # noqa: BLE001: its vision never stops a session's start
         seen = ""
-    return block(rs) + "\n" + ASSISTANT_NOTE + "\n" + (seen + "\n" if seen else "") + (reactions.GUIDE if on else reactions.OFF)
+    # its vision before the brief words: upstream's tests read those, then the Reactions words, last
+    return block(rs) + "\n" + (seen + "\n" if seen else "") + ASSISTANT_NOTE + "\n" + (reactions.GUIDE if on else reactions.OFF)
 
 
 NOTE_MAX = 10000   # dmalis/shepherdr#581: what Claude Code keeps whole of a hook's additionalContext
