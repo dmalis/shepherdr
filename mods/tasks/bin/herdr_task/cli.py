@@ -9,7 +9,7 @@ import subprocess
 import sys
 import time
 
-from . import analytics, durable, link, overrides, urgent
+from . import analytics, durable, link, overrides, ready_card, urgent
 from .base import bundle, ENTRY, Fail, guard, run, STORE, sync_held, VERSION
 from .agents import LINE_MAX, ROW_MAX, SUMMARY_MAX
 from .launch import cmd_allow, name_tabs
@@ -506,7 +506,10 @@ def main():
     c = cmd("review-more", cmd_review_more, "the Assistant gives a task one more review round, once all are used (never its own agent)")
     # dmalis/shepherdr#617: past the Assistant's allowance the decision goes to the person, this first in its words
     c.add_argument("--why", help="your recommendation in a line: the person reads it if the settings allow you no more rounds")
-    c = cmd("override", overrides.cmd_override, "the person's answer, on a task's card, to an agent's request to change "
+    # dmalis/shepherdr#673: the person's Review again on a Ready card its review didn't clear
+    cmd("review-again", ready_card.cmd_review_again, "the person's Review again on a Ready task handed in unreviewed or "
+        "with a must-fix still open (never from an agent's terminal)")
+    c = cmd("override", overrides.cmd_override,"the person's answer, on a task's card, to an agent's request to change "
             "its Review, Review rounds, Final check, Merge or Who decides (never from an agent's terminal)")
     c.add_argument("--request", required=True, help="the request's id, as its card has it")
     c.add_argument("--yes", action="store_true", help="apply exactly that change")

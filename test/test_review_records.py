@@ -991,7 +991,7 @@ class IssuesRestartsRefusalsAndDesign(unittest.TestCase):
         self.task["head"] = a
         with mock.patch.object(commands, "review_limits", lambda *x: (True, 2)):
             self.assertEqual(review_risk.policy(self.store, self.task, "auto"), "ask")
-            self.assertIn("no review ran", self.task["risk_held"]["why"])
+            self.assertIn("Not reviewed: its reviewer stopped with an error", self.task["risk_held"]["why"])
             self.assertEqual(review_risk.policy(self.store, self.task, "ask"), "ask")
 
     # ---- feedback c9ffcc8272: a design round before building --------------------------------------------------------

@@ -75,11 +75,13 @@ def policy(s, t, merge):
         return merge
     head = t["head"]
     rec = for_head(s, t, t.get("worktree"), head)
-    from .review_without import RISK, holds
-    if holds(t) and not (rec and rec.get("head") == head):
-        # dmalis/shepherdr#548: handed in without review: no reviewer judged its risk, so the person merges it
+    from . import ready_card
+    held = ready_card.hold(s, t, head, rec)
+    if held:
+        # dmalis/shepherdr#548: handed in without review, or dmalis/shepherdr#673: its rounds used up with a must-fix
+        # still open: no reviewer passed it, so the person merges it, its card saying which (ready_card.py)
         t["risk_checked"] = head
-        t["risk_held"] = {"head": head, "why": RISK + "."}
+        t["risk_held"] = {"head": head, **held}
         return "ask" if merge in ("auto", "checks") else merge
     from . import review_decide
     unread = review_decide.unread(t, head) if review_decide.covers(s, t, t.get("worktree"), head) else None

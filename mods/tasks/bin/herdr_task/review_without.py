@@ -18,7 +18,7 @@ from .base import Fail, now
 
 WORDS_MAX = 500
 MARK = "No review ran"
-RISK = "Waits for you to merge it: no review ran (its reviewer was refused), so no reviewer judged its risk"
+# dmalis/shepherdr#673: its card's line and merge hold are ready_card.py's, shared with an open must-fix
 
 
 def refused(t):

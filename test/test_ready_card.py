@@ -1,0 +1,205 @@
+"""A hand-in its review didn't clear says so on its Ready card and offers Review again (dmalis/shepherdr#673).
+
+On test_review_records' real git worktree and reviewer fakes (its setUp and helpers, reused as class attributes so its
+own tests don't run twice here): the card's line from the task's own record, the merge it holds, and the person's
+Review again through #617's person-only path."""
+import home_guard  # noqa: F401  (first: a throwaway HOME)
+
+import argparse
+import os
+import sys
+import unittest
+from unittest import mock
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "mods", "tasks", "bin"))
+sys.path.insert(0, os.path.join(ROOT, "test"))
+
+import test_review_records as trr  # noqa: E402  (its classes are read, never imported by name: they'd run here too)
+from herdr_task import commands, ready_card, review_risk  # noqa: E402
+from herdr_task.base import Fail  # noqa: E402
+
+_R = trr.ReviewedStartsAndRecords
+FINDINGS = ("Must fix:\n1. major: the login still says broken on retry, after the second try.\n"
+            "2. major: the error page keeps the old words.\nFollow-up:\n- minor: a typo.\nRisky change: no\nVerdict: must fix")
+
+
+class TheCardsLine(unittest.TestCase):
+    setUp, git, commit, reviewed, answer = _R.setUp, _R.git, _R.commit, _R.reviewed, _R.answer
+
+    def refuse(self):
+        a = self.commit("fixed")
+        self.reviewed()
+        self.answer(self.task["review_launches"][-1], None, end="error")
+        self.reviewed()
+        return a
+
+    def test_an_unreviewed_hand_in_names_the_commit_and_holds_its_merge(self):
+        a = self.refuse()
+        self.reviewed(without="Ready without review")
+        self.task["head"] = a
+        self.assertEqual(review_risk.policy(self.store, self.task, "auto"), "ask")
+        self.assertEqual(self.task["risk_held"], {"head": a, "why": f"Not reviewed: its reviewer stopped with an error on {a[:7]}.",
+                                                  "again": "unreviewed"})
+        self.assertEqual(review_risk.card_words(self.task), f"Not reviewed: its reviewer stopped with an error on {a[:7]}.")
+
+    def test_an_earlier_verdicts_risk_comes_along_in_one_line(self):
+        a = self.commit("first")
+        self.reviewed()
+        self.answer(self.task["review_launches"][-1], "Must fix:\n1. major: x.\nRisky change: yes, it rewrites the **login** "
+                                                      "store\nVerdict: must fix")
+        self.reviewed()
+        b = self.commit("fixed")
+        self.reviewed()
+        self.answer(self.task["review_launches"][-1], None, end="error")
+        self.reviewed()
+        self.reviewed(without="Ready without review")
+        self.task["head"] = b
+        review_risk.policy(self.store, self.task, "auto")
+        self.assertEqual(self.task["risk_held"]["why"], f"Not reviewed: its reviewer stopped with an error on {b[:7]}. An "
+                                                        "earlier review flagged a risk: it rewrites the login store.")
+        self.assertNotEqual(a, b)
+
+    def test_rounds_used_with_a_must_fix_open_says_so_and_waits_for_the_person(self):
+        a = self.commit("first")
+        self.reviewed()
+        self.answer(self.task["review_launches"][-1], FINDINGS)
+        self.reviewed()
+        self.rounds = 1   # all used: ready takes the fix no reviewer read
+        b = self.commit("fixed")
+        self.task["head"] = b
+        self.assertEqual(review_risk.policy(self.store, self.task, "auto"), "ask", "never merged as if it were reviewed")
+        self.assertEqual(self.task["risk_held"]["again"], "must_fix")
+        self.assertEqual(self.task["risk_held"]["why"], "Reviewed once, 2 must-fixes still open: major: the login still "
+                                                        "says broken on retry, after the second try.")
+        self.assertLessEqual(len(self.task["risk_held"]["why"]), 200, "the service keeps a line's first 200 characters")
+        # on the very commit it found it on, ready refuses it already: nothing for the card
+        self.task["head"] = a
+        self.assertNotIn("again", self.task.get("risk_held") or {} if review_risk.policy(self.store, self.task, "auto") else {})
+
+    def test_a_clear_last_round_holds_nothing(self):
+        self.commit("first")
+        self.reviewed()
+        self.answer(self.task["review_launches"][-1], "Must fix: none.\nRisky change: no\nVerdict: nothing to fix")
+        self.reviewed()
+        self.task["head"] = self.commit("more")
+        self.assertEqual(review_risk.policy(self.store, self.task, "auto"), "auto")
+        self.assertNotIn("risk_held", self.task)
+
+
+class TheFindingsList(unittest.TestCase):
+    def test_must_fix_items_as_reviewer_md_asks_for_them(self):
+        self.assertEqual(ready_card.must_fix(FINDINGS), ["major: the login still says broken on retry, after the second try.",
+                                                         "major: the error page keeps the old words."])
+        self.assertEqual(ready_card.must_fix("**Must fix:** major: one thing\nFollow-up: none\nVerdict: must fix"),
+                         ["major: one thing"])
+        self.assertEqual(ready_card.must_fix("Must fix: none\nVerdict: must fix"), [])
+        self.assertEqual(ready_card.must_fix("Verdict: must fix"), [], "the verdict line is no list")
+        self.assertEqual(ready_card.one_line("**a** `b`   c", 80), "a b c")
+        self.assertEqual(len(ready_card.one_line("x" * 300, 110)), 110)
+
+
+class ReviewAgain(unittest.TestCase):
+    """The person's Review again: one round through #617's person-only path, back to work, its worker told; never an
+    agent's."""
+    setUp_, git, commit, reviewed, answer = _R.setUp, _R.git, _R.commit, _R.reviewed, _R.answer
+    refuse = TheCardsLine.refuse
+
+    def setUp(self):
+        self.setUp_()
+        self.labels, self.sent, self.out = {}, [], []
+        self.live = [{"address": "w1"}]
+        from herdr_task import feedback_page, launch, news, output, store
+        for obj, name, value in ((launch, "caller_labels", lambda: self.labels), (store, "open_store", lambda args, **kw: self.store),
+                                 (output, "say", lambda args, v, text=None: self.out.append((v, text))),
+                                 (output, "view", lambda s, t, **kw: {}), (commands, "workers", lambda s, t: self.live),
+                                 (news, "send_or_hold", lambda address, text, how="send": self.sent.append((address, text)) or "sent"),
+                                 (feedback_page, "in_agent_terminal", lambda: False)):
+            p = mock.patch.object(obj, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def press(self):
+        ready_card.cmd_review_again(argparse.Namespace(id="SHEP-1", json=False, folder=None))
+        return self.out[-1]
+
+    def hand_in_unreviewed(self, rounds):
+        a = self.refuse()
+        self.reviewed(without="Ready without review")
+        self.task["head"], self.task["state"] = a, "ready"
+        self.rounds = rounds
+        with mock.patch.object(commands, "rounds_used", lambda t: 1 + int(t.get("review_rounds_added") or 0)):
+            review_risk.policy(self.store, self.task, "auto")
+        return a
+
+    def test_only_the_person_presses_it(self):
+        self.hand_in_unreviewed(rounds=2)
+        for labels in ({"herdr.role": "coordinator"}, {"herdr.role": "worker", "herdr.task": "f#1"}, {"herdr.role": "reviewer"}):
+            self.labels = labels
+            with self.assertRaises(Fail) as e:
+                self.press()
+            self.assertIn("Only the person", str(e.exception))
+        self.assertEqual(self.task["state"], "ready", "nothing moved")
+        self.assertIn("review_without", self.task)
+
+    def test_unreviewed_with_rounds_left_starts_the_same_reviewer_again(self):
+        self.hand_in_unreviewed(rounds=2)
+        v, text = self.press()
+        self.assertEqual((v["again"], v["added"]), ("unreviewed", False), "the refused start used no round")
+        self.assertEqual(self.task["state"], "running")
+        for k in ("review_without", "risk_held", "risk_checked", "waits_why"):
+            self.assertNotIn(k, self.task)
+        [(to, note)] = self.sent
+        self.assertEqual(to, "w1")
+        self.assertIn('--go-ahead "Review again"', note)
+        self.assertIn("never the other CLI", note)
+        # the worker's reviewed with those words starts it again
+        self.reviewed(go_ahead="Review again")
+        self.assertEqual(self.task["review_launches"][-1]["state"], "running")
+
+    def test_rounds_used_adds_one_through_the_persons_path(self):
+        with mock.patch.object(commands, "rounds_used", lambda t: 1 + int(t.get("review_rounds_added") or 0)):
+            self.hand_in_unreviewed(rounds=1)
+            v, text = self.press()
+        self.assertTrue(v["added"])
+        self.assertEqual(self.task["review_rounds_added"], 1)
+        self.assertEqual(self.task["round_grants"][-1]["by"], "person")
+        self.assertIn("2 rounds now", text)
+
+    def test_nothing_to_review_again_on_an_ordinary_ready_card(self):
+        self.task["state"] = "ready"
+        with self.assertRaises(Fail) as e:
+            self.press()
+        self.assertIn("nothing to review again", str(e.exception))
+
+    def test_no_agent_running_keeps_the_message(self):
+        from herdr_task import news
+        self.hand_in_unreviewed(rounds=2)
+        kept = []
+        with mock.patch.object(news, "send_or_hold", lambda *a, **k: news.NO_AGENT), \
+                mock.patch.object(news, "hold", lambda address, text, how, task=None: kept.append(address)):
+            v, text = self.press()
+        self.assertEqual(kept, ["w1"])
+        self.assertIn("once it is restarted", text)
+
+    def test_the_seams_it_relies_on(self):
+        """#673 pins: #617's add_round and its person-only plan, back_to_work, review_without's record, the CLI's verb."""
+        import inspect
+        from herdr_task import cli, link, overrides, review_without
+        self.assertEqual(list(inspect.signature(commands.add_round).parameters), ["s", "t", "labels", "wait", "why"])
+        self.assertIn("ready_card.hold(s, t, head, rec)", inspect.getsource(review_risk.policy))
+        self.assertTrue(callable(commands.back_to_work) and callable(review_without.holds) and callable(overrides.kind))
+        self.assertIn("review-again", link.ACTIONS)
+        self.assertIn('"review-again", ready_card.cmd_review_again', inspect.getsource(cli))
+        # to another machine, from an agent's terminal: refused before anything is sent (its labels can't go along)
+        from herdr_task import feedback_page
+        with mock.patch.object(feedback_page, "in_agent_terminal", lambda: True):
+            self.assertIn("Nothing was sent", overrides.refusal(["--on", "mini", "review-again", "1"]))
+        self.assertIsNone(overrides.refusal(["--on", "mini", "review-again", "1"]), "the person's app: it goes")
+
+
+del _R  # its tests run in test_review_records only
+
+
+if __name__ == "__main__":
+    unittest.main()

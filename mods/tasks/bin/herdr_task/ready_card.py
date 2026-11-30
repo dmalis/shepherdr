@@ -1,0 +1,168 @@
+"""A hand-in its review didn't clear, said plainly on its Ready card, with Review again (dmalis/shepherdr#673).
+
+Two cases, one path:
+- **Not reviewed:** its reviewer ended in an error before its findings (which can be its provider refusing it) and the
+  person said to hand it in without review (review_without.py, #548).
+- **A must-fix still open:** its rounds (and final checks) are used up, and its reviewer's newest verdict is must fix
+  on a commit before the one it hands in: no reviewer read the fix.
+
+Either way it never merges on its own, whatever Merge says (the person's call: with Review on they expect the reviews
+to pass, and a hand-in they didn't pass is theirs to merge). Ready keeps it as the merge hold review_risk.policy writes
+(`risk_held`: its why, the line the card shows, and `again`: which case), so the card's words come from the task's own
+record, never guessed in the page.
+
+**Review again** is the person's alone (`review-again`, from Shepherdr's app or their own shell, never an agent's
+terminal): it adds one round through #617's person-only path (commands.add_round) when the rounds are used up, takes
+the task back to work and tells its worker to have it reviewed, with the task's own reviewer setting. Never another
+CLI after a refusal (AGENTS.md "Nothing that risks a ban"): the worker's `reviewed --go-ahead` starts the same reviewer.
+Nothing here starts, types into or reads an agent itself."""
+
+import re
+import shlex
+
+from .base import Fail
+
+FINDING_MAX = 110   # the card's line stays under the service's 200 characters (service/next.ts waitsWhy)
+RISK_MAX = 70
+UNREVIEWED, MUST_FIX = "unreviewed", "must_fix"
+WORDS = "Review again"   # the card's button: the person's words, as review_decide.CHOICES are
+# "Must fix:" as reviewer.md asks for it (a heading, a bold label), never the verdict line ("Verdict: must fix")
+MUST = re.compile(r"^[\s*_`>#-]*must[\s-]*fix\s*[*_`]*\s*:?\s*[*_`]*\s*(.*)$", re.I)
+END = re.compile(r"^[\s*_`>#-]*(follow[\s-]*ups?|verdict|risky[\s-]+change)\b", re.I)
+ITEM = re.compile(r"^\s*(?:[-*•]|\d+[.)])\s+(.*\S)")
+NONE = re.compile(r"^(none|nothing|no findings?)\b", re.I)
+
+
+def one_line(text, n):
+    """Plain words in one line, markdown marks dropped, at most n characters."""
+    text = re.sub(r"[*_`]+", "", " ".join(str(text or "").split())).strip(" -:.")
+    return text if len(text) <= n else text[:n - 1].rstrip(" ,;:") + "…"
+
+
+def must_fix(text):
+    """The reviewer's "Must fix:" list: its items, in order (none found: [])."""
+    out, inside = [], False
+    for line in str(text or "").splitlines():
+        m = MUST.match(line)
+        if not inside and m and not re.match(r"^[\s*_`>#-]*verdict", line, re.I):
+            inside = True
+            rest = m.group(1).strip()
+            if rest and not NONE.match(one_line(rest, 40)):
+                out.append(rest)
+            continue
+        if not inside:
+            continue
+        if END.match(line):
+            break
+        i = ITEM.match(line)
+        if i and not NONE.match(one_line(i.group(1), 40)):
+            out.append(i.group(1))
+    return out
+
+
+def this_run(t):
+    from .review_records import records
+    since = t.get("started") or 0
+    return [r for r in records(t) if (r.get("at") or 0) >= since]
+
+
+def flagged(recs):
+    """The newest risk a record of this run flagged, in one line, or None."""
+    for r in reversed(recs):
+        risk = r.get("risk")
+        if isinstance(risk, dict) and risk.get("risky"):
+            return one_line(risk.get("why") or "a risky change", RISK_MAX)
+    return None
+
+
+def hold(s, t, head, rec):
+    """At ready (review_risk.policy): {"why": the card's line, "again": which case} when head is handed in unreviewed or
+    with a must-fix still open, else None. rec: the record that speaks for head (review_risk.for_head)."""
+    from . import review_without
+    recs = this_run(t)
+    risk = flagged(recs)
+    tail = f" An earlier review flagged a risk: {risk}." if risk else ""
+    w = review_without.holds(t)
+    if w and not (rec and rec.get("head") == head):
+        sha = str(w.get("sha") or head or "")[:7]
+        return {"why": f"Not reviewed: its reviewer stopped with an error on {sha}.{tail}", "again": UNREVIEWED}
+    last = recs[-1] if recs else None
+    if not last or last.get("verdict") != "must_fix" or not head or last.get("head") == head:
+        return None
+    from . import review_decide
+    if review_decide.covers(s, t, t.get("worktree"), head):
+        return None   # #558: moved to a follow-up, said by its own line
+    found = must_fix(last.get("text"))
+    n = len(recs)
+    times = "once" if n == 1 else "twice" if n == 2 else f"{n} times"
+    open_ = (f"{len(found)} must-fix{'es' if len(found) > 1 else ''} still open: {one_line(found[0], FINDING_MAX)}"
+             if found else "its last review's must-fix still open")
+    return {"why": f"Reviewed {times}, {open_}.{tail}", "again": MUST_FIX}
+
+
+def again_of(t):
+    """Which case the task's Ready card offers Review again for, or None."""
+    h = t.get("risk_held")
+    return h.get("again") if t.get("state") == "ready" and isinstance(h, dict) and h.get("again") in (UNREVIEWED, MUST_FIX) else None
+
+
+def worker_note(s, t, case, added, rounds):
+    from .launch import own_path
+    cmd = f"{own_path()} reviewed {s.ref(t)} --folder {shlex.quote(s.loc['folder'])}"
+    more = f" It added one review round: {rounds + 1} in all." if added else ""
+    if case == UNREVIEWED:
+        return (f"The person pressed Review again on {s.name(t)}'s card: they want it reviewed after all.{more} Run "
+                f"`{cmd} --go-ahead \"{WORDS}\"`: Herdr starts your reviewer once more, the same one (never the other "
+                "CLI), on your final commit. Wait for it, run reviewed again to record its findings, then run ready again. "
+                "If it ends in an error again, ask the person with your question tool, saying what failed.")
+    return (f"The person pressed Review again on {s.name(t)}'s card: its last review's must-fix is still open, and no "
+            f"reviewer read your fix.{more} Run `{cmd}`: Herdr starts your reviewer on your final commit (what changed "
+            "since the last reviewed commit, with that round's findings); wait for it, run reviewed again to record its "
+            "findings, fix what it finds, then run ready again.")
+
+
+def cmd_review_again(args):
+    """The person's Review again, on a Ready card that holds an unreviewed hand-in or an open must-fix."""
+    from .commands import add_round, back_to_work, review_limits, rounds_used, workers
+    from .launch import caller_labels
+    from .output import say, view
+    from .overrides import kind
+    from .store import open_store
+    labels = caller_labels()
+    if kind(labels) != "person":
+        raise Fail("Only the person asks for another review, with Review again on the task's card: say why in your chat "
+                   "and end your turn.")
+    with open_store(args) as s:
+        t = s.find(args.id)
+        case = again_of(t)
+        if not case:
+            raise Fail(f"{s.name(t)} isn't waiting for you with an unreviewed hand-in or an open must-fix, so there is "
+                       "nothing to review again. Nothing was changed.")
+        on, rounds = review_limits(s, t)
+        added = False
+        if rounds_used(t) >= rounds:
+            # #617's person-only path: labels say it is the person, so the round is theirs (overrides.plan "direct")
+            add_round(s, t, labels, why=WORDS)
+            added = True
+        if case == UNREVIEWED:
+            t.pop("review_without", None)   # the person's hand-in without review is taken back by this
+        for k in ("risk_held", "risk_checked"):
+            t.pop(k, None)
+        back_to_work(s, t, "the person asked for another review", "Review again")
+        note = worker_note(s, t, case, added, rounds)
+        live = workers(s, t)
+        told, kept = None, False
+        if live:
+            from .news import hold, NO_AGENT, send_or_hold
+            r = send_or_hold(live[-1]["address"], note)
+            if r == NO_AGENT:
+                hold(live[-1]["address"], note, "send", task=s.key(t))
+                kept = True
+            else:
+                told = live[-1]["address"] if r else None
+        s.dirty = True
+        v = view(s, t)
+    end = (f"; told {told}." if told else "; its agent had stopped: the message goes to it once it is restarted." if kept
+           else "; no agent is running to tell: restart it from its card.")
+    say(args, {**v, "again": case, "added": added, "told": told},
+        f"{s.name(t)} goes back for another review" + (f" ({rounds + 1} rounds now)" if added else "") + end)

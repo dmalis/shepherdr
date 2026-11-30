@@ -113,7 +113,7 @@ def refusal(argv):
         elif "--review-more".startswith(name) or "--final-check".startswith(name):
             other = True
     guarded = any(SET_KEYS.get(p.split("=", 1)[0].strip().lower()) in GUARDED for p in sets)
-    if guarded or other or rest[:1] in (["review-more"], ["override"]):
+    if guarded or other or rest[:1] in (["review-more"], ["review-again"], ["override"]):
         return ("A task's Review, Review rounds, Final check, Merge or Who decides, and its extra rounds, are changed on "
                 "the machine that has the task, from your own terminal there (another machine can't tell who asked). "
                 "Nothing was sent.")
