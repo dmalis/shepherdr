@@ -102,17 +102,21 @@ test("a named file that is gone shows from the log; history above the chat is re
   done();
 });
 
+// (#681: the cut below is what makes the line too big to read whole. The big picture only has to be bigger than any line
+// the log reader sends whole, 256 KB: a few MB more cost seconds on a slow runner and prove nothing more.)
+const BIG = 300_000;
 test("one picture is picked out of a line too big to read whole", async () => {
-  const big = { type: "image", source: { type: "base64", media_type: "image/jpeg", data: Buffer.alloc(3_000_000, 7).toString("base64") } };
+  const big = { type: "image", source: { type: "base64", media_type: "image/jpeg", data: Buffer.alloc(BIG, 7).toString("base64") } };
   const line = { ...takenMidTurn("q1", "two", 0) } as any;
   line.attachment = { ...line.attachment, prompt: [{ type: "text", text: "[Image #1][Image #2]two" }, big, image] };
+  expect(JSON.stringify(line).length).toBeGreaterThan(262144);
   const { chat, reader, done } = await chatOf([line]);
   const pics = chat.messages.filter((m: any) => m.file).map((m: any) => m.file.path as string);
   // a whole-line read fails (as herdr-core cuts a reply over its limit): each picture still comes alone
   const cut = { ...reader, run: (s: string, a: string[]) => a[0] === "line" ? Promise.resolve({ code: 0, stdout: "{cut" }) : reader.run(s, a) };
   const second = await readLogImage([cut], pics[1]!);
   expect(Buffer.from(second!.bytes).toString("base64")).toBe(PNG);
-  expect((await readLogImage([cut], pics[0]!))?.bytes.length).toBe(3_000_000);
+  expect((await readLogImage([cut], pics[0]!))?.bytes.length).toBe(BIG);
   done();
 });
 

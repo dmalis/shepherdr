@@ -1,0 +1,10 @@
+{
+  "issue": 681,
+  "name": "The sent-images test gives the same result on a slow runner",
+  "files": [
+    "service/sent-images.test.ts"
+  ],
+  "tests": [
+    "service/sent-images.test.ts"
+  ]
+}
