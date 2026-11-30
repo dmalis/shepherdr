@@ -85,7 +85,8 @@ export function offersOn(d: any, space?: string | null): boolean {
 export function sectionOf(p: any, now: number): FeedbackRow["section"] {
   // Works, a day ago or more (slice 6): folded under Fixed, as history; one that came back is under Found again
   if (!p.back && p.tried?.result === "works" && Number(p.tried.at) > 0 && now - p.tried.at >= DAY) return "fixed";
-  if (p.state === "filed" || p.state === "filing" || p.url || p.decision === "following") return "filed";
+  // tied to the issue or task that fixes it (#370): out of Found, under Filed with what fixes it
+  if (p.state === "filed" || p.state === "filing" || p.url || p.decision === "following" || tieOf(p)) return "filed";
   if (p.state === "declined" || p.decision === "declined") return "declined";
   // the person's yes to a draft (slice 4): under Filed, each step of its post said there
   if (p.decision === "approved" || postOf(p, now)) return "filed";
@@ -203,6 +204,25 @@ export function gateOf(p: any): FeedbackRow["gate"] | undefined {
   return { go: g.go, why: gateText(g.why, 240), ...(issue ? { issue } : {}), ...(task ? { task } : {}), ...(commit ? { commit } : {}) };
 }
 
+const TIED = new Set(["fixing", "open", "done"]);
+
+/** the issue or task that fixes it (#370, shepherdr-task's feedback_tie), as the row shows it: its state as shepherdr-task's
+ *  list worked it out (a task deleted, or archived before it was done, holds nothing), the task's title, the issue's
+ *  link, and its title and close once GitHub was read. Never a task key */
+export function tieOf(p: any): FeedbackRow["tie"] | undefined {
+  const f = p?.fixed_by;
+  if (!f || typeof f !== "object" || !TIED.has(f.state)) return undefined;
+  const title = gateText(f.task?.title, 160);
+  const url = githubUrl(f.issue?.url);
+  const o = p.outcome && typeof p.outcome === "object" && githubUrl(p.outcome.url) === url ? p.outcome : null;
+  const closed = o?.state === "closed" ? (o.reason === "completed" || o.reason === "not_planned" ? o.reason : "other") : undefined;
+  const issue = url && /\/issues\/\d+\/?$/.test(url) && Number.isInteger(f.issue.number)
+    ? { number: f.issue.number, url, ...(gateText(o?.title, 160) ? { title: gateText(o.title, 160) } : {}), ...(closed ? { closed } : {}) }
+    : undefined;
+  if (!title && !issue) return undefined;
+  return { state: f.state, ...(title ? { task: { title } } : {}), ...(issue ? { issue } : {}) };
+}
+
 /** the person's Works or Still broken, when it was for the build installed now (a newer build is tried again) */
 export function triedOf(p: any): FeedbackRow["tried"] | undefined {
   const t = p?.tried;
@@ -224,8 +244,9 @@ export function backOf(p: any): FeedbackRow["back"] | undefined {
  *  offers on, not yet said to work */
 export function followed(p: any, settings: any): boolean {
   if (!p || typeof p !== "object") return false;
-  if (!ISSUE_URL.test(String(p.outcome?.url ?? "")) && !ISSUE_URL.test(String(p.url ?? ""))) return false;
-  const filed = p.state === "filed" || p.decision === "following" || p.post?.state === "posted";
+  const tied = ISSUE_URL.test(String(p.fixed_by?.issue?.url ?? ""));  // tied to the issue that fixes it (#370)
+  if (!tied && !ISSUE_URL.test(String(p.outcome?.url ?? "")) && !ISSUE_URL.test(String(p.url ?? ""))) return false;
+  const filed = p.state === "filed" || p.decision === "following" || p.post?.state === "posted" || tied;
   return filed && p.decision !== "declined" && p.tried?.result !== "works" && offersOn(settings, p.space);
 }
 
@@ -264,6 +285,7 @@ export function rowsOf(list: unknown, settings: any, now = Date.now()): Feedback
       ...((x) => (x ? { tried: x } : {}))(triedOf(p)),
       ...((x) => (x ? { back: x } : {}))(backOf(p)),
       ...((x) => (x && section === "found" ? { gate: x } : {}))(gateOf(p)),
+      ...((x) => (x && section === "filed" ? { tie: x } : {}))(tieOf(p)),
     });
   }
   rows.sort((a, b) => b.at - a.at);

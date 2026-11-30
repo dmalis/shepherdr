@@ -94,6 +94,13 @@ export const feedbackGate: FeedbackList = {
       draft: draftOf(1, 'wait-for on a reviewer returned before it answered'),
       gate: { go: 'maybe', why: 'maybe a duplicate of #257 (3 telling words of its title)', issue: gh(257, 'wait-for returned at turn 0 while the reviewer was still working') } },
     ...feedback.rows.slice(0, 1),
+    // #370: rows tied to the work that fixes them, under Filed: a task on it with its issue, an issue not read yet, and done
+    { id: 't1a2b3', line: 'Screenshots in a proof page open blank on a phone', fix: 'Serve proof images with their own type', kind: 'bug', section: 'filed', state: 'found', space: 'mac-mini/shop', from: { task: 'Sticker book' }, count: 2, at: NOW - 25 * min,
+      tie: { state: 'fixing', task: { title: 'Proof images open on a phone' }, issue: { number: 402, url: 'https://github.com/example/shepherdr/issues/402', title: 'Proof screenshots are blank on phones' } } },
+    { id: 't2b3c4', line: 'The rate limit notice names no time to wait', kind: 'confusing', section: 'filed', state: 'found', space: 'vm/garden-app', from: { agent: true }, count: 1, at: NOW - 90 * min,
+      tie: { state: 'open', issue: { number: 410, url: 'https://github.com/example/shepherdr/issues/410' } } },
+    { id: 't3c4d5', line: 'The install step asks twice for the same yes', fix: 'Keep the first yes for the whole install', kind: 'workaround', section: 'filed', state: 'found', space: 'mac-mini/blog', from: { chat: true }, count: 3, at: NOW - 5 * hour,
+      tie: { state: 'done', task: { title: 'One yes per install' } } },
   ],
 }
 

@@ -165,6 +165,7 @@ def rows(space, d=None, folder=None):
         from .feedback import feedback_repo
         from .feedback_check import SETTINGS_WORDS as FEEDBACK_SHAPE  # record, keep on the page, shape (#94)
         from .feedback_post import SETTINGS_WORDS as FEEDBACK_POST  # the card shows the draft; a yes posts it once (#94)
+        from .feedback_tie import SETTINGS_WORDS as FEEDBACK_TIE  # dmalis/shepherdr#370: tie a row to the work that fixes it
         repo = feedback_repo(d)
         return [
             ("review", "Review", review, "on" if rounds > 0 else "off",
@@ -188,7 +189,7 @@ def rows(space, d=None, folder=None):
              else "off (never react to the person's messages)", "on" if reacting else "off", [("agents", "reactions")]),
             ("suggestions", "Suggested replies", SETTINGS_ON  # dmalis/shepherdr#499: the brief's line, reply_note.WHEN
              if suggesting else "off (no suggested replies)", "on" if suggesting else "off", [("agents", "suggestions")]),
-            ("feedback", "Feedback offers", f"on (offer once to file a Shepherdr problem as an issue on {repo}, only on the person's yes. {FEEDBACK_SHAPE}. {FEEDBACK_POST})"
+            ("feedback", "Feedback offers", f"on (offer once to file a Shepherdr problem as an issue on {repo}, only on the person's yes. {FEEDBACK_SHAPE}. {FEEDBACK_POST}. {FEEDBACK_TIE})"
              if offering else "off (never offer feedback for Shepherdr; file nothing)", "on" if offering else "off",
              [("agents", "feedback"), ("agents", "feedback_repo")]),
             urgent.row(),  # dmalis/shepherdr#119: what urgent means (no setting sets it)

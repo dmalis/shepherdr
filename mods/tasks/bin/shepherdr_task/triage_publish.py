@@ -100,6 +100,9 @@ def eligible(p):
         return False
     if p.get("decision") in DONE_DECISIONS or snoozed(p):
         return False
+    from .feedback_tie import holds
+    if holds(p):  # tied to the issue or task that fixes it (#370): not Found, never posted; a report after its fix unties it
+        return False
     if p.get("state") == "filing" and now() - (p.get("at") or 0) < fbm.FILING_MS:
         return False
     return bool(p.get("line")) and (p.get("_copy") or fbm.feedback_on(p.get("space")))
@@ -171,7 +174,8 @@ def copy_in(path):
                 key = f"{machine}:{r.get('id') or r.get('key')}"
                 post = r.get("post") or {}
                 gone = r.get("state") in ("filed", "declined") or post.get("state") in ("posted", "posting", "unsure") \
-                    or r.get("decision") in DONE_DECISIONS
+                    or r.get("decision") in DONE_DECISIONS \
+                    or (r.get("fixed_by") or {}).get("state") in ("fixing", "open", "done")  # tied there (#370)
                 c = cs.get(key) or {}
                 if gone and not c:
                     continue

@@ -1000,6 +1000,11 @@ def cmd_ready(args):
         handed = vision.handed_in(before, t, mark=not (refused or gone_tree))
     if refused:
         raise Fail(refused)
+    try:  # dmalis/shepherdr#370: the Feedback rows its brief names leave Found, tied to it (and its one issue)
+        from .feedback_tie import at_ready
+        at_ready(s, t, github(s))
+    except Exception:  # never in ready's way: the Assistant can still tie them (feedback --fixed-by)
+        pass
     with open_store(args) as s:
         t = s.find(args.id)
         superseded(t, handed["wrote"].get("ready_try"))   # dmalis/shepherdr#635: a newer ready saved meanwhile

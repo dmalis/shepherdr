@@ -248,6 +248,8 @@ def add_report(ps, key, report, fix=None, kind=None):
         p = {k: v for k, v in p.items() if k not in ("decision", "until", "was", "decided")}
     from .feedback_ship import reported_again
     p = reported_again(p)  # after Works, or with its fix on this machine: it came back (#94, slice 6)
+    from . import feedback_tie
+    p = feedback_tie.reported_again(p)  # its tied task done or issue closed: the fix didn't hold (#370)
     ps[key] = p
     return p
 
@@ -549,7 +551,8 @@ def list_all(args):
     """--list --all: every problem kept, in every space and state, read only."""
     from .output import say
     from .feedback_ship import seen_here
-    rows = seen_here([{**p, "id": p.get("id") or key, "key": key} for key, p in problems_read().items()])
+    from .feedback_tie import with_state
+    rows = with_state(seen_here([{**p, "id": p.get("id") or key, "key": key} for key, p in problems_read().items()]))  # #370
     n = lambda r: r.get("count") or len(r.get("reports") or []) or 1
     return say(args, rows, "\n".join(f"{r['id']}  {r.get('state') or 'found'}  {n(r)} report{'' if n(r) == 1 else 's'}  "
                                      f"{r.get('line') or ''}" for r in rows) or "Nothing kept.")
@@ -558,7 +561,7 @@ def list_all(args):
 # Every flag that does something to a problem: an agent's --key with none of them only shows it (show_one), never
 # sends it again.
 ACTIONS = ("file", "no", "list", "later", "shape", "check", "follow", "undo", "approve", "reconcile", "track", "works",
-           "broken", "installed", "rev")
+           "broken", "installed", "rev", "fixed_by")
 
 
 def show_one(args, key):
@@ -606,6 +609,9 @@ def cmd_feedback(args):
     from .feedback_ship import installed_call, tried_call
     if installed_call(args) or tried_call(args):  # --installed, --works, --broken (#94, slice 6)
         return True
+    from .feedback_tie import tie_call
+    if tie_call(args):  # --fixed-by: tied to the issue or task that fixes it (#370)
+        return True
     addr, k = me()
     labels = k.get("labels") or {}
     assistant = bool(k) and is_coordinator(k)
@@ -627,8 +633,10 @@ def cmd_feedback(args):
             raise Fail("A report comes from your own space: leave out --space.")
         space = args.space
     if args.list:
+        from .feedback_tie import holds, tasks_here
+        tasks = tasks_here()
         rows = [{"key": key, **p} for key, p in problems_read().items() if p.get("state") in ("found", "telling", "told", "later")
-                and not snoozed(p) and p.get("decision") not in ("declined", "following") and "/" not in (p.get("space") or "") and (not space or not p.get("space") or bare(p["space"]) == bare(space))]
+                and not snoozed(p) and not holds(p, tasks) and p.get("decision") not in ("declined", "following") and "/" not in (p.get("space") or "") and (not space or not p.get("space") or bare(p["space"]) == bare(space))]
         return say(args, rows, "\n".join(f"{r['key']}  {r['state']}  {r['line']}" for r in rows) or "Nothing waits to be offered.")
     if not line and not args.key:
         raise Fail("Say the problem in one line: shepherdr-task feedback \"Ready refused a reviewed commit\" --details \"…\"")
@@ -719,6 +727,10 @@ def offer_or_tell(args, ps, key, p, line, k, addr, labels, assistant, space):
     if p and p.get("decision") == "following":  # the person follows an issue for it (#94): nothing to offer
         return ({"key": key, "sent": False, "why": "following", "url": (p.get("outcome") or {}).get("url")},
                 "The person follows an issue for this one: nothing to do. Carry on."), None
+    from .feedback_tie import holds
+    if p and holds(p):  # tied to the work that fixes it (#370): kept, nothing to offer while it's on it
+        return ({"key": key, "sent": False, "kept": True, "why": "fixing"},
+                "Kept: a task or issue already fixes this one, so nothing was sent. Carry on."), None
     entry = {**(p or {}), "id": key, "line": line, "at": now(), "space": (p or {}).get("space") or space,
              **({"details": trim(args.details)} if args.details else {}),
              **({"agent": agent_of(k)} if agent_of(k) and not assistant else {})}

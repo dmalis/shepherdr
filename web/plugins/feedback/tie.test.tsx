@@ -1,0 +1,62 @@
+// A Feedback row tied to the work that fixes it (#370): it leaves Found and shows under Filed with the task or issue
+// that fixes it and how far it is (being fixed, fixed), the issue's title linked once GitHub was read, else its number.
+// A task deleted, or archived before it was done, holds nothing: the row waits under Found again. The demo's
+// `?case=gate` day has three tied rows.
+import { expect, test } from 'bun:test'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { snapshot } from '../../demo/data.ts'
+import { followed, rowsOf, sectionOf, tieOf } from '../../../service/feedback.ts'
+
+const { FeedbackPage } = await import('./rows.tsx')
+const W = await import('./words.ts')
+
+const NOW = Date.now()
+const s = snapshot('gate')
+const html = renderToStaticMarkup(<FeedbackPage now={NOW} snap={s} at={s.everything} />)
+const text = (h: string) => h.replace(/<[^>]+>/g, '').replace(/&quot;/g, '"').replace(/&#x27;/g, "'")
+const rowOf = (line: string) => html.split('<li class="fb-row').find((x) => x.includes(line)) ?? ''
+const filed = html.slice(html.indexOf('id="fb-h-filed"'))
+
+test('a tied row shows under Filed with the work that fixes it, never under Found', () => {
+  const found = html.slice(html.indexOf('id="fb-h-found"'), html.indexOf('id="fb-h-filed"'))
+  for (const line of ['Screenshots in a proof page', 'The rate limit notice', 'The install step asks twice']) {
+    expect(filed).toContain(line)
+    expect(found).not.toContain(line)
+  }
+  const fixing = rowOf('Screenshots in a proof page')
+  expect(text(fixing)).toContain('Being fixed by the task “Proof images open on a phone”, on “Proof screenshots are blank on phones”')
+  expect(fixing).toContain('href="https://github.com/example/shepherdr/issues/402" target="_blank" rel="noreferrer"')
+  expect(text(rowOf('The rate limit notice'))).toContain('Being fixed in issue #410')
+  const done = rowOf('The install step asks twice')
+  expect(text(done)).toContain('Fixed by the task “One yes per install”')
+  expect(done).toContain('fb-st fixed')
+  // no "Filed" placeholder and no post buttons: nothing was filed for it
+  expect(text(fixing)).not.toMatch(/\bFiled\b/)
+  expect(fixing).not.toContain(W.W.never)
+})
+
+test('the words: how far it is, and an issue closed there', () => {
+  const issue = { number: 5, url: 'https://github.com/example/shepherdr/issues/5', title: 'Bubble' }
+  expect(W.tieWords({ state: 'open', issue })).toMatchObject({ icon: 'clock', fixed: false, lead: 'Being fixed in ', link: { text: '“Bubble”' } })
+  expect(W.tieWords({ state: 'done', issue: { ...issue, closed: 'completed' } })).toMatchObject({ icon: 'check', fixed: true, lead: 'Fixed in ' })
+  expect(W.tieWords({ state: 'done', issue: { ...issue, closed: 'not_planned' } })).toMatchObject({ icon: 'x', fixed: false, lead: 'Declined there: ' })
+  expect(W.tieWords({ state: 'fixing', task: { title: 'Fix it' } })).toEqual({ icon: 'clock', fixed: false, lead: 'Being fixed by the task “Fix it”' })
+})
+
+test('the service: tied rows are Filed while they hold, a gone task is Found, and only words and GitHub links pass', () => {
+  const url = 'https://github.com/acme/shep/issues/370'
+  const p = { id: 'k1', line: 'x', state: 'found', at: 1, fixed_by: { state: 'fixing', task: { key: 'SHOP-12', title: 'Fix it', folder: '/x' }, issue: { repo: 'acme/shep', number: 370, url } } }
+  expect(sectionOf(p, NOW)).toBe('filed')
+  expect(tieOf(p)).toEqual({ state: 'fixing', task: { title: 'Fix it' }, issue: { number: 370, url } })
+  expect(JSON.stringify(rowsOf([p], {}, NOW).rows[0])).not.toContain('SHOP-12')
+  expect(sectionOf({ ...p, fixed_by: { ...p.fixed_by, state: 'gone' } }, NOW)).toBe('found')
+  expect(tieOf({ ...p, fixed_by: { state: 'open', issue: { number: 1, url: 'javascript:alert(1)' } } })).toBeUndefined()
+  // GitHub's read of its issue gives the title and the close
+  const read = { ...p, outcome: { url, issue: 'acme/shep#370', title: 'Rows stay', state: 'closed', reason: 'completed', checked_at: 2 } }
+  expect(tieOf({ ...read, fixed_by: { ...p.fixed_by, state: 'done' } })?.issue).toEqual({ number: 370, url, title: 'Rows stay', closed: 'completed' })
+  // its issue is followed: the hourly read runs while one is tied
+  expect(followed(p, {})).toBe(true)
+  expect(followed({ ...p, fixed_by: { state: 'fixing', task: p.fixed_by.task } }, {})).toBe(false)
+  // the count of what waits leaves it out
+  expect(rowsOf([p], {}, NOW).found).toBe(0)
+})
