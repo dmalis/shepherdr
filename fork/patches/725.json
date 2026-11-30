@@ -4,6 +4,7 @@
   "files": [
     "mods/tasks/bin/shepherdr_task/review_wake.py",
     "mods/tasks/bin/shepherdr_task/tick.py",
+    "mods/tasks/bin/shepherdr_task/commands.py",
     "docs/agents-and-terms.md",
     "test/test_review_wake.py"
   ],

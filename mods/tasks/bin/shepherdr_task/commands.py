@@ -2424,6 +2424,8 @@ def cmd_stop(args):
                 t["stopped_turns"] = {k["address"]: k["turn"] for k in map(detail, live_agents(s.key(t)))
                                       if k.get("address") and type(k.get("turn")) is int}
                 t.pop("retry", None)
+            from .review_wake import stopped
+            stopped(t, [detail(k) for k in live])   # dmalis/shepherdr#725: no wake for a round still running, Ready too
             s.dirty = True
             s.save()  # on disk before the lock goes (Store's own save on the way out comes after it)
         v = view(s, t, [detail(k) for k in live_agents(s.key(t))])

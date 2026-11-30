@@ -119,12 +119,6 @@ class AFinishedReviewerWakesItsIdleWorker(unittest.TestCase):
         self.tick()
         self.assertEqual(self.sent, [], "the person stopped it: Herdr doesn't carry it on")
         del self.task["stopped_by"]
-        # Review round 2: a Ready task (handed in; a Stop there keeps no stopped_by) is never woken
-        self.task["state"] = "ready"
-        with mock.patch.object(tick, "back_pass", lambda *a: None), mock.patch.object(tick, "waits_now", lambda *a: None):
-            self.tick()
-        self.assertEqual((self.sent, row.get("woke")), ([], None))
-        self.task["state"] = "running"
         worker, self.worker = self.worker, None
         self.tick()
         self.assertEqual((self.sent, row.get("woke")), ([], None))
@@ -132,6 +126,63 @@ class AFinishedReviewerWakesItsIdleWorker(unittest.TestCase):
         self.worker["foreground"] = {"name": "bash"}   # its agent exited: a plain shell in front
         self.tick()
         self.assertEqual((self.sent, row.get("woke")), ([], None))
+
+    def ready_tick(self):
+        with mock.patch.object(tick, "back_pass", lambda *a: None), mock.patch.object(tick, "waits_now", lambda *a: None):
+            return self.tick()
+
+    def stop(self):
+        """The person's Stop through the real cmd_stop: hc interrupt answers, the worker's hc get as it is now."""
+        ok = types.SimpleNamespace(returncode=0, stdout='{"outcome": "interrupted"}', stderr="")
+        with mock.patch.object(commands, "run", lambda argv, **kw: ok), \
+                mock.patch.object(commands, "live_agents", lambda key: [dict(self.worker)]), \
+                mock.patch.object(commands, "detail", lambda k: dict(self.worker)), \
+                mock.patch.object(self.store, "save", lambda: None, create=True):
+            commands.cmd_stop(argparse.Namespace(id="SHEP-1", json=False, folder=None))
+
+    def test_a_ready_tasks_extra_round_wakes_it(self):
+        """Review round 3: a Ready task's extra round (review-more), its worker idle and never stopped, is woken."""
+        row = self.started()
+        self.task["state"] = "ready"
+        self.answer(row, "Verdict: nothing to fix")
+        self.ready_tick()
+        [text] = self.sent
+        self.assertIn("finished review round 1", text)
+
+    def stopped_until_the_next_message(self, state):
+        """Review rounds 2 and 3: the person's Stop holds the wake, on a Ready task too (Stop keeps no stopped_by there),
+        until their next message gives the worker a new turn."""
+        row = self.started()
+        self.task["state"] = state
+        self.stop()
+        self.assertEqual(row["stop_turn"], {"address": "t1", "turn": 3})
+        self.assertEqual(self.task.get("stopped_by"), "you" if state == "running" else None)
+        self.answer(row, "Verdict: nothing to fix")
+        self.ready_tick()
+        self.ready_tick()
+        self.assertEqual((self.sent, row.get("woke")), ([], None), "stopped: Herdr doesn't carry it on")
+        # their next message: a new turn, then at rest again (a Working task's Stop clears as stopped_pass does)
+        self.task.pop("stopped_by", None)
+        self.worker.update(turn=4, status={"state": "idle"})
+        self.ready_tick()
+        self.assertEqual(len(self.sent), 1, "carried on: the wake goes")
+
+    def test_stop_on_a_ready_task_holds_it_back_until_the_next_message(self):
+        self.stopped_until_the_next_message("ready")
+
+    def test_stop_on_a_working_task_holds_it_back_until_the_next_message(self):
+        self.stopped_until_the_next_message("running")
+
+    def test_a_stop_whose_turn_couldnt_be_read_holds_the_round(self):
+        row = self.started()
+        self.worker.pop("turn")
+        self.stop()
+        self.assertEqual(row["stop_turn"], {"address": "t1", "turn": None})
+        self.task.pop("stopped_by", None)
+        self.answer(row, "Verdict: nothing to fix")
+        self.worker.update(turn=9)
+        self.tick()
+        self.assertEqual(self.sent, [])
 
     def test_its_rest_is_timed_while_the_worker_works(self):
         """Review round 1: a reviewer that rested past the limit while its worker worked wakes it the tick it rests."""
