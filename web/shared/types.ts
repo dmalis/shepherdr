@@ -2092,7 +2092,7 @@ export interface TaskSettingFacts {
   roundGrants?: { by: 'assistant' | 'person'; n?: number; of?: number }[]
   /** dmalis/shepherdr#617: who set each of its own Review, Review rounds, Final check, Merge and Who decides
    *  (herdr-task's overrides; never an agent's words) */
-  overrides?: Partial<Record<'review' | 'review_rounds' | 'final_check' | 'merge' | 'decides', { by: 'person' | 'triage' | 'schedule'; how?: 'direct' | 'confirmed'; rule?: string; title?: string }>>
+  overrides?: Partial<Record<'review' | 'review_rounds' | 'final_check' | 'merge' | 'decides', { by: 'person' | 'triage' | 'schedule'; how?: 'direct' | 'confirmed'; asked?: 'shepherdr' | 'agent'; rule?: string; title?: string }>>
   /** dmalis/shepherdr#617: changes an agent asked for, waiting for the person's yes on its card */
   overrideAsks?: OverrideAsk[]
   /** the Review rounds its brief's own words set (herdr-task brief_rounds): set.review_rounds equal to it is that cap */

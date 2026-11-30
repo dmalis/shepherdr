@@ -404,7 +404,7 @@ const lawDay = (s: Snapshot): Snapshot => {
       settings: { ...t.settings!, applies: own[shop] ? repoApplies({ everywhere, legacy: {}, project: own[shop] }) : undefined, set: { review_rounds: 2, merge: 'ask' }, holds: undefined,
         brief: { on: true, by: 'repo', rounds: 2, roundsBy: 'repo', finalCheck: true, finalCheckBy: 'repo' },
         roundsAdded: 2, roundGrants: [{ by: 'assistant', n: 1, of: 2 }, { by: 'person' }],
-        overrides: { review_rounds: { by: 'person', how: 'direct' }, merge: { by: 'person', how: 'confirmed' } } },
+        overrides: { review_rounds: { by: 'person', how: 'direct' }, merge: { by: 'person', how: 'confirmed', asked: 'shepherdr' } } },
       wait: { id: LAW_WAIT, gen: 1, kind: 'reply', first: NOW - 3 * min, deadline: NOW + 2 * min,
         up: { at: NOW - 3 * min, lead: LAW_WAIT, what: 'Review is used up and Shepherdr may add no more rounds here: add one?',
           why: 'Shepherdr recommends: add a review round: the last fix changed how thumbnails are cached, and no reviewer read it.',

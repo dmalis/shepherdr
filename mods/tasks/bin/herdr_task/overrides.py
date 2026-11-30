@@ -284,7 +284,7 @@ def confirm(s, t, rid, yes):
     from .settings import set_task
     v = r.get("value")
     set_task(t, r["field"], "" if v is None else str(v))
-    keep(t, [r["field"]], {"by": "person", "how": "confirmed", "asked_by": r.get("by"), "request": r["id"],
+    keep(t, [r["field"]], {"by": "person", "how": "confirmed", "asked_by": r.get("by"), "request": r["id"], "approved": v,
                            "asked_at": r.get("at"), **({"words": r["words"]} if r.get("words") else {}), "at": now()})
     if r["field"] == "decides":
         decides_now(s, t)
@@ -304,7 +304,9 @@ def decides_now(s, t):
     it, so routing, its Settings block and its card read one value; what the brief said stays as `was`."""
     kept = t.get("brief_decides")
     if not isinstance(kept, dict):
-        return   # no brief yet: its brief takes it when written
+        if not t.get("agents"):
+            return   # no brief yet: its brief takes it when written
+        kept = {"was": "unknown"}   # started before Who decides was kept: what its brief said isn't known
     from .who_decides import decides
     v, by = decides(s, t, fresh=True)
     if kept.get("value") == v and kept.get("by") == by:
@@ -329,7 +331,7 @@ def describe(t, field):
     return auth_words(r)
 
 
-def auth_words(r, private=False):
+def auth_words(r, private=False, field=None):
     if r.get("by") == "triage":
         return f"set for this task by Triage: {r.get('rule')}"
     if r.get("by") == "schedule":
@@ -338,8 +340,12 @@ def auth_words(r, private=False):
     if r.get("how") == "confirmed":
         said = f": \"{r['words']}\"" if private and r.get("words") else ""
         req = f", request {r['request']}" if private and r.get("request") else ""
-        return (f"set for this task by the person, confirmed on its card (asked by {r.get('asked_by') or 'an agent'}"
-                f"{said}{req})")
+        yes = (f": they said yes to {NAMES[field]} to {value_words(field, r.get('approved'))}"
+               if private and field in NAMES and "approved" in r else "")
+        return (f"set for this task by the person, confirmed on its card{yes} (asked by "
+                f"{r.get('asked_by') or 'an agent'}{said}{req})")
+    if private and r.get("words"):
+        return f"set for this task by the person, in their answer: \"{r['words']}\""
     return "set for this task by the person"
 
 
@@ -436,6 +442,18 @@ def review_wait(t, wid):
     return bool(a.get("review") and a.get("id") == wid and w and w.get("id") == wid)
 
 
+def final_due(s, t):
+    """Whether a final check is still due on task t: Final check on, one left (review_decide.final_left), and its
+    recorded head newer than its last review record (a commit after a decision's wait: ready asks for that check)."""
+    from . import review_records
+    from .review_decide import final_left
+    if not (review_records.on(t) and review_records.final_check(s, t)[0] and final_left(t)):
+        return False
+    recs = review_records.records(t)
+    head, last = t.get("head"), (recs[-1].get("head") if recs else None)
+    return bool(head and last and head != last)
+
+
 def plan(s, t, labels, wait=None, recommend=None):
     """review-more / answer --review-more, once its own checks passed (all rounds used): who may add this round and
     what it spends. -> the grant to keep. Fail when it may not; Capped (saved: its hand-up) at the allowance."""
@@ -448,6 +466,9 @@ def plan(s, t, labels, wait=None, recommend=None):
     if not wid:
         raise Fail(f"Nothing about {s.name(t)}'s review waits for a decision: its rounds are used and ready takes its "
                    "last commit (its details say it wasn't reviewed again). Nothing was added.")
+    if final_due(s, t):
+        raise Fail(f"{s.name(t)}'s Final check is still due: its last commit is newer than its last review, and its "
+                   "worker has it checked (reviewed) before anything is decided. Nothing was added.")
     if any(g.get("for") == wid for g in grants(t)):
         raise Fail(f"{s.name(t)} already has a round added for this decision (wait {wid}): nothing more was added.")
     from .review_decide import route
@@ -458,13 +479,15 @@ def plan(s, t, labels, wait=None, recommend=None):
     gone = Fail(f"{s.name(t)}'s review decision (wait {wid}) is no longer open, so nothing could go to the person and "
                 "nothing was added: herdr-task show says what it waits on now.")
     if route(s, t) == "person":
-        if not escalate(s, t, wid, n, recommend):
+        wid = escalate(s, t, wid, n, recommend)
+        if not wid:
             raise gone
         raise Capped(f"{s.name(t)}'s questions are the person's (its Who decides), so you add no round to it: the "
                      f"decision is on their card with your recommendation (wait {wid}, still open). Nothing was added."
                      + tap)
     if used >= n:
-        if not escalate(s, t, wid, n, recommend):
+        wid = escalate(s, t, wid, n, recommend)
+        if not wid:
             raise gone
         raise Capped(f"{s.name(t)}: the settings let you add {'no' if n == 0 else f'at most {n}'} review "
                      f"round{'' if n == 1 else 's'} to a task ({used} added), so no round was added. The decision went "
@@ -479,11 +502,17 @@ def keep_grant(t, grant):
 
 def escalate(s, t, wid, n, recommend=None):
     """The same decision handed up to the developer at once, the Assistant's recommendation first (hand_up.mark on
-    its open wait, its choices bound to it). -> whether it is on the person's card now. An earlier hand-up of that
-    wait they took back (a choice that went to Shepherdr's chat) is a new question again: this one is theirs."""
+    its open wait, its choices bound to it). -> the wait on the person's card now, or None. An earlier hand-up of that
+    wait they took back (a choice that went to Shepherdr's chat) is a new question again: this one is theirs. A wait
+    answered already (its answer didn't settle the review, which still holds ready) can take no card answer: the
+    decision gets a fresh wait (review_decide.wait), and that one goes up."""
     from . import hand_up, wait_record
     from .review_decide import CHOICES
     w = wait_record.open_wait(t)
+    if w and w.get("id") == wid and wait_record.answered(w):
+        from .review_decide import wait as review_wait_
+        wid = review_wait_(s, t, "its review still holds ready after its answer")["id"]
+        w = wait_record.open_wait(t)
     if w and w.get("id") == wid and isinstance(w.get("up"), dict) and w["up"].get("settled"):
         w.pop("up")
     rec = " ".join(str(recommend or "").split())[:200]
@@ -496,10 +525,10 @@ def escalate(s, t, wid, n, recommend=None):
             if n else "Review is used up: add a review round?")
     handed, _ = hand_up.mark([t], secrets.token_hex(4), what[:120], why=why[:300], choices=CHOICES, wait=wid)
     if not handed:
-        return False
+        return None
     bind_acts(t, wid)
     s.dirty = True
-    return True
+    return wid
 
 
 def bind_acts(t, wid):
@@ -523,7 +552,7 @@ def show_lines(t):
         r = (t.get("overrides") or {}).get(f)
         if isinstance(r, dict) and f in (t.get("set") or {}):
             at = when(r.get("at"))
-            out.append(f"{NAMES[f]}: {auth_words(r, private=True)}" + (f", {at}" if at else ""))
+            out.append(f"{NAMES[f]}: {auth_words(r, private=True, field=f)}" + (f", {at}" if at else ""))
     for r in asks_of(t):
         said = f": \"{r['words']}\"" if r.get("words") else ""
         out.append(f"asks the person: {NAMES[r['field']]} to {value_words(r['field'], r.get('value'))} (request "

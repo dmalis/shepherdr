@@ -146,6 +146,44 @@ class ExtraRounds(unittest.TestCase):
         self.assertIn("Final check is still due", msg)
         self.assertFalse(self.stored().get("round_grants"))
 
+    def test_a_commit_after_the_decision_needs_its_final_check_first(self):
+        """Round 2's finding: a final check with no verdict opened the wait; a commit after it made ready ask for final
+        check 2 of 2, yet both commands spent a grant on the old wait."""
+        from herdr_task import review_records
+        self.n = 3
+        self.edit(head="b" * 40, review_records=[{"head": "a" * 40, "launch": "l1", "final": True}])
+        with mock.patch.object(review_records, "on", lambda t: True), \
+                mock.patch.object(review_records, "final_check", lambda s, t, space=None: (True, "repo")), \
+                mock.patch.object(review_records, "records", lambda t: t.get("review_records") or []):
+            self.assertIn("Final check is still due", self.refused(self.commands.cmd_review_more))
+            self.assertIn("Final check is still due", self.refused(self.asks.cmd_answer, text="x", review_more=True))
+        self.assertFalse(self.stored().get("round_grants"))
+
+    def test_an_answered_wait_gets_a_fresh_one_on_the_card(self):
+        """Round 2's finding: after a plain answer the review still held ready; the cap raised that answered wait,
+        whose card buttons then said "answered already"."""
+        from herdr_task import wait_record
+        self.answer("Look at the parser again")      # a plain answer: the wait is answered, the review still holds
+        self.assertTrue(wait_record.answered(self.stored()["wait"]))
+        msg = self.refused(self.commands.cmd_review_more, why="one more look")
+        t = self.stored()
+        self.assertNotEqual(t["wait"]["id"], WAIT, "a fresh wait for the same decision")
+        self.assertFalse(wait_record.answered(t["wait"]))
+        self.assertIn(t["wait"]["id"], msg)
+        self.assertIn("Add a review round", t["wait"]["up"]["acts"])
+        self.assertIn("one more look", t["wait"]["up"]["why"])
+
+    def test_the_persons_final_check_answer_keeps_their_words(self):
+        """Round 2's finding: the person's own words in answer --final-check never reached its override record."""
+        from herdr_task import review_records
+        self.me = PERSON
+        with mock.patch.object(review_records, "on", lambda t: True):
+            self.answer("Ship it, the parser is out of scope", final_check="off")
+        r = self.stored()["overrides"]["final_check"]
+        self.assertEqual((r["by"], r["how"], r["words"]), ("person", "direct", "Ship it, the parser is out of scope"))
+        with self.store_mod.Store(self.store_mod.locate(self.folder), write=False) as s:
+            self.assertIn('in their answer: "Ship it', " ".join(self.overrides.show_lines(s.find(self.ref))))
+
     def test_the_answers_words_are_the_recommendation_at_the_cap(self):
         """Round 1's finding 4: at the cap, answer --review-more's words reached nobody."""
         self.n = 0
@@ -354,6 +392,16 @@ class Overrides(unittest.TestCase):
         self.confirmed(["decides="])                      # Reset: its settings' (the default) again
         self.assertEqual(now(), ("person", ("person", None)))
 
+    def test_a_task_started_before_who_decides_was_kept_follows_the_persons_yes(self):
+        """Round 2's finding: a started task with no brief_decides kept routing to the person after their yes."""
+        from herdr_task.who_decides import decides
+        self.edit(agents=[{"address": "t1"}])
+        self.confirmed(["decides=assistant"])
+        with self.store_mod.Store(self.store_mod.locate(self.folder), write=False) as s:
+            t = s.find(self.ref)
+            self.assertEqual((self.overrides.routes(s, t), decides(s, t)), ("assistant", ("assistant", "task")))
+            self.assertEqual(t["brief_decides"]["was"], "unknown")
+
     def test_a_merge_confirmed_after_ready_is_dropped_not_shown(self):
         """Round 1's finding 6: confirmed once the task said ready, Merge read Ask me first while the saved automatic
         merge still merged it."""
@@ -379,9 +427,9 @@ class Overrides(unittest.TestCase):
             t = s.find(self.ref)
             lines = self.overrides.show_lines(t)
             words = self.overrides.rounds_words(t)
-        self.assertTrue(any(x.startswith("Final check: set for this task by the person, confirmed on its card (asked by "
-                                         "the Assistant: \"the person said the parser is out of scope\", request "
-                                         f"{rid})") for x in lines), lines)
+        self.assertTrue(any(x.startswith("Final check: set for this task by the person, confirmed on its card: they "
+                                         "said yes to Final check to off (asked by the Assistant: \"the person said "
+                                         f"the parser is out of scope\", request {rid})") for x in lines), lines)
         self.assertEqual(words, " (1 added before Shepherdr kept who added it; added by the Assistant (1 of 2); added by "
                                 "the person)")
 

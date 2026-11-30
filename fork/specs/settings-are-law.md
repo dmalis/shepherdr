@@ -40,7 +40,9 @@ developer's **confirmation**: herdr-task keeps one exact request on the task and
     used, or a final check gave no verdict), or, with none open, ready's own review check refuses its recorded head
     (review_records.refusal, e.g. a disputed must-fix with Final check off), in which case that wait is opened now. A
     normal last-fix hand-in (ready takes it) is no decision, nor is a final check still due (Final check on, a check
-    left: its worker runs it first), nor a wait that isn't that review decision (a worker's ordinary question);
+    left: its worker runs it first), nor a wait that isn't that review decision (a worker's ordinary question). Checked again for a wait
+    already open: a commit newer than the last review record, with Final check on and a check left, is a final
+    check due (overrides.final_due);
   - the project's allowance has room: the Assistant added fewer than N rounds to this task.
   Each is kept as a grant `{"by": "assistant", "n": k, "of": N, "for": <the wait id>}` and shown "added by the
   Assistant (k of N)".
@@ -51,7 +53,8 @@ developer's **confirmation**: herdr-task keeps one exact request on the task and
   recommendation first in its words ("The Assistant recommends: add a review round: <its words>") and the findings.
   The refusal saves only the hand-up. `answer --review-more`'s words are that recommendation. A hand-up of that wait the
   developer took back before (a choice that went to the chat) is raised again as a new question; when nothing could
-  be handed up (the wait closed), the refusal says so and saves nothing.
+  be handed up (the wait closed), the refusal says so and saves nothing. A wait answered already, whose review still
+  holds ready, can take no card answer: the decision gets a fresh review wait, and that one goes up.
 - **The card acts, bound to its wait.** The hand-up keeps which choices Herdr can do itself (`acts`: Add a review
   round → `review_more`, Turn Final check off for it → `final_check_off`). Tapping one runs, through the service as the
   developer, `herdr-task answer <task> --wait <its wait> --review-more "<the choice>"` (or `--final-check off`) for the
@@ -92,7 +95,8 @@ its lines win over the brief's words.
 
 **Who decides takes effect at once.** A Who decides the developer set or Reset for the task (directly or confirmed)
 becomes its kept value (`brief_decides`, what its brief said kept as `was`): routing at its next decision, the
-Settings block, `show` and its card read that one value, without a new brief. A Ready task's worker asking its
+Settings block, `show` and its card read that one value, without a new brief. A task started before Who decides
+was kept gets it too, its brief's value kept as unknown. A Ready task's worker asking its
 Assistant as its brief told it still takes it back to work (who_decides.ask_from_ready reads `was` too).
 
 **Schedules.** A guarded `--set` on a schedule needs the developer, kept as the schedule's `set_by`; each run carries
@@ -105,7 +109,8 @@ as set before Shepherdr asked; Triage's scoring schedule's as its rule.
   `--review-m`, `--fin=off`) is refused before it leaves.
 - Settings block and `show`: Review rounds "at most 4 (1 added by the Assistant (1 of 2); 1 added by you)"; a
   guarded line set for the task says by whom ("set for this task by you, confirmed on its card"). The agent's quoted
-  words, with the request and when the developer said yes, stay only in the private `show` text (and rounds added
+  words, with the request, the exact change the developer said yes to and when, and their own words in an `answer
+  --final-check`, stay only in the private `show` text (and rounds added
   before Shepherdr kept who added them say so, never "by the Assistant"), never on the confirmation card, in a brief's block, a pull request or
   the snapshot's shared facts.
 - The Assistant's settings note: the allowance, that it supersedes "add a round only when asked" for those rounds,

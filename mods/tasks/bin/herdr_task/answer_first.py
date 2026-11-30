@@ -316,7 +316,8 @@ def decide(s, t, more, final, me, wait=None, why=None):
                                 "follow-up issue, or hand it up to them.")
         fc = final == "on"
         set_task(t, "final_check", final)
-        overrides.keep(t, ["final_check"], overrides.authority(me, ""))
+        said = " ".join(str(why or "").split())[:overrides.WORDS_MAX]   # the person's own words, as they answered
+        overrides.keep(t, ["final_check"], {**overrides.authority(me, ""), **({"words": said} if said else {})})
         t.pop("review_out", None)
         s.dirty = True
         words.append("Final check is " + ("on" if fc else "off: once your rounds are used, ready takes your last commit "

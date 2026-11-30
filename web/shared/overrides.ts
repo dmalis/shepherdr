@@ -48,6 +48,8 @@ export function overrideFacts(task: unknown): Pick<TaskSettingFacts, 'roundGrant
     const r = obj(obj(t.overrides)[f])
     if (r.by !== 'person' && r.by !== 'triage' && r.by !== 'schedule') continue
     own[f] = { by: r.by, ...(r.how === 'direct' || r.how === 'confirmed' ? { how: r.how } : {}),
+      // who asked for the change the person said yes to: Shepherdr, or a task's agent (never its words)
+      ...(r.how === 'confirmed' ? { asked: r.asked_by === 'the Assistant' ? 'shepherdr' as const : 'agent' as const } : {}),
       ...(short(r.rule) ? { rule: short(r.rule) } : {}), ...(short(r.title) ? { title: short(r.title) } : {}) }
   }
   if (Object.keys(own).length) out.overrides = own
@@ -77,7 +79,8 @@ export function whoSet(f: TaskSettingFacts, field: Field): string | undefined {
   if (!r) return undefined
   if (r.by === 'triage') return `Set by Triage: ${r.rule ?? 'its rule'}`
   if (r.by === 'schedule') return `From its schedule${r.title ? ` ${r.title}` : ''}`
-  return r.how === 'confirmed' ? 'Set by you, on its card' : 'Set by you'
+  if (r.how !== 'confirmed') return 'Set by you'
+  return `Set by you, on its card, when ${r.asked === 'shepherdr' ? 'Shepherdr' : 'its task agent'} asked`
 }
 
 const MERGE: Record<string, string> = { ask: 'Ask me first', checks: 'After checks', auto: 'On its own' }
