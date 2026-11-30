@@ -9,13 +9,16 @@ the flag with its value (revive.py here, core/agents.js in core/vision-start.tes
 
 import home_guard  # noqa: F401  (first: a throwaway HOME)
 
+import json
 import os
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "mods", "tasks", "bin"))
@@ -138,9 +141,10 @@ class Resume(Base):
         thrice = self.start(revive.resume_argv(*revive.base_argv(twice), "abc"))
         self.assertEqual((thrice.count(vision_start.FLAG), thrice.count(vision_start.SNAPSHOT)), (1, 1))
         self.assertEqual(self.ours(thrice), p)
-        # a fresh conversation records the copy it starts with: no switch
+        # a fresh conversation gets none of its own; the one already in its argv stays (none is ever taken out)
+        self.assertEqual(self.start(["claude"]).count(vision_start.SNAPSHOT), 0)
         fresh = self.start(revive.base_argv(thrice)[1])
-        self.assertEqual((fresh.count(vision_start.FLAG), fresh.count(vision_start.SNAPSHOT)), (1, 0))
+        self.assertEqual((fresh.count(vision_start.FLAG), fresh.count(vision_start.SNAPSHOT)), (1, 1))
 
     def test_a_record_that_lost_the_switch_still_gets_it(self):
         # the web's restart records the launch's argv from before the sh line ran: no flag of ours, no switch
@@ -190,11 +194,30 @@ class Resume(Base):
         back = self.start(revive.resume_argv(kind, base, "abc"))
         self.assertEqual(back[1], vision_start.FLAG)
         self.assertEqual((back.count(vision_start.SNAPSHOT), back[3:5]), (1, [vision_start.SNAPSHOT, "off"]))
-        # off again, then a fresh conversation: nothing of ours at all
+        # off again, then a fresh conversation: no flag, no copy; the switch it had stays
         self.off()
         kind, base = revive.base_argv(self.start(revive.resume_argv(*revive.base_argv(back), "abc")))
-        self.assertEqual(self.start(base), ["claude", "--model", "opus"])
-        self.assertFalse(os.path.exists(vision_start.lead_mark(self.main)))
+        self.assertEqual(self.start(base), ["claude", vision_start.SNAPSHOT, "off", "--model", "opus"])
+
+    def test_switch_off_holds_after_its_copy_expired_or_went(self):
+        first = self.start(["claude", "--model", "opus"])
+        old = time.time() - 31 * 86400
+        os.utime(self.ours(first), (old, old))
+        self.put(self.main, "VISION.md", TEXT + "B\n")
+        self.start(["claude"])   # the next copy's housekeeping removes the expired one
+        self.assertFalse(os.path.exists(self.ours(first)))
+        self.off()
+        kind, base = revive.base_argv([*first, "--resume", "abc"])
+        self.assertEqual(self.start(revive.resume_argv(kind, base, "abc"))[1:3], [vision_start.SNAPSHOT, "off"])
+        # the copies all gone too: the folder's record, or the argv naming one of ours, still says it may be there
+        shutil.rmtree(vision_start.FILES)
+        self.assertEqual(self.start(revive.resume_argv(kind, base, "abc"))[1:3], [vision_start.SNAPSHOT, "off"])
+        self.assertEqual(self.start(["claude", "--resume", "abc"]), ["claude", "--resume", "abc"])
+
+    def test_a_copy_that_cannot_be_written_on_a_resume_still_rebuilds(self):
+        first = self.start(["claude"])
+        self.patch(vision_start, "copy_for", lambda *a: (_ for _ in ()).throw(OSError("read-only")))
+        self.assertEqual(self.start([*first, "--resume", "abc"]), ["claude", vision_start.SNAPSHOT, "off", "--resume", "abc"])
 
     def test_no_switch_where_no_copy_was_given(self):
         os.remove(os.path.join(self.main, "VISION.md"))
@@ -211,6 +234,14 @@ class Resume(Base):
         argv = self.start(own)
         self.assertEqual(argv[1:3], [vision_start.FLAG, self.ours(argv)])
         self.assertEqual(argv[3:], own[1:])
+        # our flag right before it: its next restarts keep it, and none is added beside it
+        again = self.start([*revive.base_argv(argv)[1], "--resume", "abc"])
+        self.assertEqual(again.count(vision_start.SNAPSHOT), 1)
+        self.assertEqual(revive.base_argv(again)[1][3:], own[1:])
+        # a switch of ours on this folder's resumes never costs another command its own
+        self.off()
+        self.start(["claude", "--resume", "abc"])
+        self.assertEqual(self.start(own), own)
 
     def test_revive_keeps_a_file_flag_and_its_value_together(self):
         kind, out = revive.base_argv(["claude", "--append-system-prompt-file", "/x/y.md", "--system-prompt-snapshot",
@@ -284,6 +315,27 @@ class Settings(Base):
         self.help = ""
         self.assertEqual(vision.assistant_gets(self.main, "VISION.md", TEXT), "command")
         self.assertEqual(vision.assistant_gets(self.main, "VISION.md", test_project_vision.PLAIN), "note")
+
+    def test_a_pick_in_the_space_s_chat_comes_first(self):
+        # the service starts the agent picked in a space's chat before its first message (service/main.ts
+        # assistantPick, core/agents.js CHOICE_KEY), from herdr-core's shared document
+        from herdr_task import base
+        state = tempfile.mkdtemp(prefix="vision-state-")
+        self.addCleanup(shutil.rmtree, state, True)
+        p = mock.patch.dict(os.environ, {"XDG_STATE_HOME": state})
+        p.start()
+        self.addCleanup(p.stop)
+        d = os.path.join(state, "herdr-core", base.SESSION)
+        os.makedirs(d)
+        with open(os.path.join(d, "docs.json"), "w") as f:
+            json.dump({"herdr-app": {"value": {"coordinator.choice": {"sp1": {"agent": "codex", "model": "x"},
+                                                                       "sp2": {"agent": "other"}}}}}, f)
+        self.assertEqual(vision_start.chat_pick("sp1"), "codex")
+        self.assertEqual(vision.assistant_gets(self.main, "VISION.md", TEXT, "sp1"), "command")
+        self.assertIsNone(vision_start.chat_pick("sp2"))
+        self.assertEqual(vision.assistant_gets(self.main, "VISION.md", TEXT, "sp2"), "instructions")
+        with open(os.path.join(ROOT, "core", "agents.js")) as f:
+            self.assertIn(f'export const CHOICE_KEY = "{vision_start.CHOICE_KEY}";', f.read())
 
     def test_each_space_is_said_by_its_name_when_they_differ(self):
         from herdr_task import launch

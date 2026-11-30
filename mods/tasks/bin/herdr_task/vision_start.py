@@ -28,6 +28,7 @@ Assistant is never restarted for this (AGENTS.md, "Nothing that risks a ban").""
 
 import glob
 import hashlib
+import json
 import os
 import re
 import shlex
@@ -147,55 +148,41 @@ def sha_of(path):
     return m.group(1) if m else None
 
 
-def lead_snapshot(argv, at):
-    """Whether a snapshot switch sits right after the agent's word (where with_vision puts its own once our flag goes:
-    a plugin switched off, a vision removed; lead_mark says whether it is ours)."""
-    return argv[at + 1:at + 3] == [SNAPSHOT, "off"] or argv[at + 1:at + 2] == [f"{SNAPSHOT}=off"]
-
-
 def key_of(folder):
     return hashlib.sha256(os.path.realpath(folder).encode("utf-8")).hexdigest()[:12]
 
 
-def lead_mark(folder):
-    """The file that says an Assistant on folder carries our snapshot switch right after its agent's word: a switch
-    there without it is the person's own, never touched."""
-    return os.path.join(FILES, f"{key_of(folder)}.lead")
+def given_mark(folder):
+    """The file that says an Assistant on folder was ever given a copy of its vision: kept for good (copy_for's
+    housekeeping never removes it), so a conversation that may have recorded one is known after its copy is gone."""
+    return os.path.join(FILES, f"{key_of(folder)}.given")
 
 
-def given_before(folder):
-    """Whether an Assistant on folder got a copy of its vision lately (a copy written within KEEP_S): a conversation
-    resumed now may have recorded it."""
-    try:
-        return any(time.time() - os.path.getmtime(p) < KEEP_S for p in glob.glob(os.path.join(FILES, f"{key_of(folder)}-*.md")))
-    except OSError:
-        return False
+def snapshot_of(args):
+    """The snapshot switch these agent arguments set (the last one wins), or None."""
+    v = None
+    for i, a in enumerate(args):
+        if a == SNAPSHOT:
+            v = args[i + 1] if i + 1 < len(args) else None
+        elif a.startswith(SNAPSHOT + "="):
+            v = a[len(SNAPSHOT) + 1:]
+    return v
 
 
-def without_ours(argv, lead=False):
-    """argv without our flag and its value, and the snapshot switch we put right after it (or, lead: the one right
-    after the agent's word)."""
+def without_ours(argv):
+    """argv without our flag and its value. A snapshot switch is never taken out, whoever set it: once off, an
+    Assistant's restarts keep it so (its prompt always built from the copy it gets then)."""
     out, i = [], 0
     argv = [str(a) for a in argv]
-    at = agent_at(argv)
-    if lead and at >= 0 and lead_snapshot(argv, at):
-        argv = [*argv[:at + 1], *argv[at + (3 if argv[at + 1] == SNAPSHOT else 2):]]
     while i < len(argv):
         a = argv[i]
-        n = 0
         if a == FLAG and i + 1 < len(argv) and is_ours(argv[i + 1]):
-            n = 2
+            i += 2
         elif a.startswith(FLAG + "=") and is_ours(a[len(FLAG) + 1:]):
-            n = 1
-        if n:
-            i += n
-            if i + 1 < len(argv) and argv[i] == SNAPSHOT and argv[i + 1] == "off":
-                i += 2
-            elif i < len(argv) and argv[i] == f"{SNAPSHOT}=off":
-                i += 1
-            continue
-        out.append(a)
-        i += 1
+            i += 1
+        else:
+            out.append(a)
+            i += 1
     return out
 
 
@@ -259,11 +246,12 @@ def with_vision(argv, cwd, space=None):
     anything else: as it was. Never raises.
 
     A resumed conversation reuses the system prompt recorded on its first request until it is compacted, and which copy
-    that was isn't known for sure (a restart's record may keep an earlier argv), so every resume that gets our flag
-    passes `--system-prompt-snapshot off` right after it: the copy given now is the one used. A resume with nothing to
-    give, on a folder whose Assistants got a copy lately (given_before), passes it right after the agent's word, so a
-    switched-off or removed vision isn't brought back; lead_mark keeps that one ours. The person's own snapshot switch
-    always wins."""
+    that was isn't known for sure (a restart's record may keep an earlier argv), so a resume that gets our flag passes
+    `--system-prompt-snapshot off` right after it: the copy given now is the one used. A resume with nothing to give,
+    whose argv still names a copy of ours or whose folder's Assistants were ever given one (given_mark), passes it right
+    after the agent's word, so a switched-off or removed vision isn't brought back. A snapshot switch already in the
+    argv (the person's own, or ours from an earlier start) is left as it is and none is added: without_ours never takes
+    one out, so ours stays at that Assistant's later restarts."""
     argv = [str(a) for a in argv or []]
     out = argv
     try:
@@ -271,44 +259,27 @@ def with_vision(argv, cwd, space=None):
         if at < 0 or os.path.basename(argv[at]) != "claude":
             return argv
         folder = folder_of(cwd)
-        lead = lead_snapshot(argv, at) and os.path.exists(lead_mark(folder))
-        out = without_ours(argv, lead)
+        was = ours_in(argv)
+        out = without_ours(argv)
         rest = out[at + 1:]
         resuming = any(a in RESUMES or a.startswith("--resume=") for a in rest)
-        own_snap = any(a == SNAPSHOT or a.startswith(SNAPSHOT + "=") for a in rest)
-        keep_off = resuming and not own_snap and supports(out[at])[1]   # this resume rebuilds its prompt
+        keep_off = resuming and snapshot_of(rest) is None and supports(out[at])[1]   # this resume rebuilds its prompt
         want = wanted(folder, space) if eligible(out, at) else None
         p = None
         if want:
             try:
                 p = copy_for(folder, want[1], want[2])
+                with open(given_mark(folder), "w"):
+                    pass
             except OSError:
                 p = None
         if p:
-            if lead:
-                mark(folder, False)
             return [*out[:at + 1], FLAG, p, *([SNAPSHOT, "off"] if keep_off else []), *rest]
-        if keep_off and given_before(folder):
-            mark(folder, True)
+        if keep_off and (was or os.path.exists(given_mark(folder))):
             return [*out[:at + 1], SNAPSHOT, "off", *rest]
-        if lead:
-            mark(folder, False)
         return out
     except Exception:  # noqa: BLE001: the vision never stops an Assistant's start
         return out
-
-
-def mark(folder, on):
-    """lead_mark set (on) or gone."""
-    try:
-        if on:
-            os.makedirs(FILES, mode=0o700, exist_ok=True)
-            with open(lead_mark(folder), "w"):
-                pass
-        else:
-            os.remove(lead_mark(folder))
-    except OSError:
-        pass
 
 
 # The service's start line around an agent's command (core/clean-env.js AGENT_PATH and MCP_WRAP, wrappedCommand;
@@ -361,13 +332,34 @@ def stock_start(name, cwd):
     return one, done
 
 
+CHOICE_KEY = "coordinator.choice"   # core/agents.js CHOICE_KEY: a space's chat pick in herdr-core's "herdr-app" document
+
+
+def chat_pick(space):
+    """The agent ("claude" or "codex") picked in space's chat before its first message (core/agents.js choiceOf), read
+    from the same shared document as launch.core_spaces; None: none."""
+    if not space:
+        return None
+    from .base import SESSION
+    path = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.join(os.path.expanduser("~"), ".local", "state"),
+                        "herdr-core", SESSION, "docs.json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            c = ((((json.load(f).get("herdr-app") or {}).get("value") or {}).get(CHOICE_KEY)) or {}).get(str(space)) or {}
+    except (OSError, ValueError, AttributeError):
+        return None
+    return c.get("agent") if isinstance(c, dict) and c.get("agent") in ("claude", "codex") else None
+
+
 def start_argv(folder, space=None):
     """The argv a new Assistant on folder (in space) starts with, as the service's start picks it (service/spaces.ts
-    execTemplate): Settings › Agents' pick for the Assistant when its agent is installed, else the assistant
+    execTemplate, with service/main.ts assistantPick): the agent picked in the space's chat before its first message
+    (chat_pick), else Settings › Agents' pick for the Assistant, when its agent is installed; else the assistant
     template's own command."""
     from .assistant_settings import layers, resolve
     from .settings import read_settings
-    pick = resolve(layers(read_settings(), space, folder)).get("coordinator") or {}
+    chat = chat_pick(space)
+    pick = {"agent": chat} if chat else resolve(layers(read_settings(), space, folder)).get("coordinator") or {}
     if pick.get("argv"):
         return [str(a) for a in pick["argv"]]
     if pick.get("agent") in ("claude", "codex") and installed(pick["agent"]):
@@ -392,17 +384,17 @@ def in_instructions(folder, space=None):
 
 def started_with(k):
     """(the copy a running Assistant's session started with, by its terminal's hc get, or None; whether that copy is
-    surely the one its prompt uses: a fresh conversation, or a resume with our snapshot switch after it). The agent's
-    own argv (foreground) when hc has it: the terminal's launch line still has the words before ASSISTANT_SH changed
+    surely the one its prompt uses: a fresh conversation, or a resume with the snapshot switch off). The agent's own
+    argv (foreground) when hc has it: the terminal's launch line still has the words before ASSISTANT_SH changed
     them."""
     fg = ((k or {}).get("foreground") or {}).get("argv")
     argv = [str(a) for a in (fg if fg else (k or {}).get("argv")) or []]
     p = ours_in(argv)
     if not p:
         return None, False
-    i = argv.index(p)
-    resumed = any(a in RESUMES or a.startswith("--resume=") for a in argv[agent_at(argv) + 1:])
-    return p, not resumed or argv[i + 1:i + 3] == [SNAPSHOT, "off"]
+    args = argv[agent_at(argv) + 1:]
+    resumed = any(a in RESUMES or a.startswith("--resume=") for a in args)
+    return p, not resumed or snapshot_of(args) == "off"
 
 
 # The note's how-to when this space's project vision is already in the Assistant's instructions: vision.HOW without
