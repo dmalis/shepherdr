@@ -37,10 +37,32 @@ export function answerAsks(asks: Ask[], ok: 'once' | 'always' | null): Ask[] {
 
 const INLINE_MAX = 640
 
-async function getJson(url: string) {
-  const r = await fetch(url, { headers: { 'x-shepherdr': '1' }, cache: 'no-store' })
-  if (!r.ok) throw new Error((await r.json().catch(() => null))?.error ?? `${r.status}`)
-  return r.json()
+/** a link to a server on the agent's own machine (service/local-pages.ts loopbackLink) */
+export const loopback = (url: string) => {
+  try {
+    const u = new URL(url)
+    return u.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(u.hostname)
+  } catch {
+    return false
+  }
+}
+
+/** a view's call or HTML. The machine it is on not reachable for a moment (503, or no answer at all: many views
+ *  opening at once, a dropped link) is asked again a few times, a little later each time, before it is said
+ *  (herdr-core runs 16 commands on a machine at once: opening the app asks more than that), over about 40 s */
+export async function getView(url: string, text = false, tries = 8, wait = (n: number) => new Promise((r) => setTimeout(r, 1500 * n))) {
+  for (let n = 1; ; n++) {
+    const again = n < tries
+    try {
+      const r = await fetch(url, { headers: { 'x-shepherdr': '1' }, cache: 'no-store' })
+      if (r.ok) return text ? r.text() : r.json()
+      const j = await r.json().catch(() => null)
+      if (r.status !== 503 || !again) throw Object.assign(new Error(j?.error ?? `${r.status}`), { final: true })
+    } catch (e) {
+      if ((e as { final?: boolean }).final || !again) throw e
+    }
+    await wait(n)
+  }
 }
 
 const dark = () => {
@@ -71,6 +93,7 @@ export function AppView({ msg, chat }: { msg: Message; chat: Chat }) {
   const ask = asks[0] ?? null
   const answer = (ok: 'once' | 'always' | null) => setAsks((l) => answerAsks(l, ok))
   const [link, setLink] = useState<string | null>(null)
+  const [gone, setGone] = useState<string | null>(null)
   const box = useRef<HTMLDivElement>(null)
   const frame = useRef<HTMLIFrameElement>(null)
   const bridge = useRef<Bridge | null>(null)
@@ -93,7 +116,7 @@ export function AppView({ msg, chat }: { msg: Message; chat: Chat }) {
     let t: ReturnType<typeof setTimeout>
     const read = async () => {
       try {
-        const c: Call = await getJson(base)
+        const c: Call = await getView(base)
         if (stop) return
         setCall(c)
         if (c.state === 'running' || !c.view?.sha) t = setTimeout(read, 2000)
@@ -112,8 +135,7 @@ export function AppView({ msg, chat }: { msg: Message; chat: Chat }) {
   useEffect(() => {
     if (!id || !sha) return
     let stop = false
-    fetch(`${base}/html`, { headers: { 'x-shepherdr': '1' } })
-      .then((r) => (r.ok ? r.text() : Promise.reject(new Error("The view couldn't be read."))))
+    getView(`${base}/html`, true)
       .then((h) => !stop && setHtml(h))
       .catch((e) => !stop && setFail(e.message))
     return () => {
@@ -161,6 +183,15 @@ export function AppView({ msg, chat }: { msg: Message; chat: Chat }) {
           }
         },
         async openLink(url) {
+          // a page on the agent's own machine: opened through Shepherdr, privately, as 127.0.0.1 is no use elsewhere
+          if (loopback(url)) {
+            setGone(null)
+            const r = await fetch(`${base}/page`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-shepherdr': '1' }, body: JSON.stringify({ url }) })
+              .then((x) => x.json())
+              .catch(() => ({ error: "Shepherdr couldn't be reached to open that page." }))
+            if (typeof r?.url !== 'string') return setGone(String(r?.error ?? "That page couldn't be opened."))
+            url = r.url
+          }
           if (!window.open(url, '_blank', 'noopener,noreferrer')) setLink(url)
         },
         async message(text) {
@@ -233,7 +264,7 @@ export function AppView({ msg, chat }: { msg: Message; chat: Chat }) {
   const name = `${msg.app.server} · ${msg.app.tool}`
   const err = fail ?? call?.view?.error ?? null
   const full = mode === 'fullscreen'
-  const empty = folded && !full && !err && height === 0 && !asks.length && !link
+  const empty = folded && !full && !err && height === 0 && !asks.length && !link && !gone
   const toggle = () => {
     const m: DisplayMode = full ? 'inline' : 'fullscreen'
     setMode(m)
@@ -268,6 +299,14 @@ export function AppView({ msg, chat }: { msg: Message; chat: Chat }) {
             <Btn small onClick={() => answer(null)}>No</Btn>
             <Btn small onClick={() => answer('always')}>Always</Btn>
             <Btn small kind="pri" onClick={() => answer('once')}>Allow once</Btn>
+          </div>
+        </div>
+      )}
+      {gone && (
+        <div className="mcpv-ask" role="status">
+          <div className="mcpv-q">{gone}</div>
+          <div className="acts">
+            <Btn small onClick={() => setGone(null)}>OK</Btn>
           </div>
         </div>
       )}

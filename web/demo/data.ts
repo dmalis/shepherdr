@@ -690,6 +690,8 @@ const relay = (dir: 'to' | 'from', name: string, text: string, at: number, x: Pa
 const LONG_NOTE = 'The supplier quotes are in. Short version: the second supplier is cheapest per unit but ships in six weeks; the first ships in one.\n\n' +
   'Before the checkout change merges, can you check whether the bigger button still fits the order summary on the smallest phones? The last change pushed the total below the fold on a 360 px screen, and people missed it.\n\n' +
   'Nothing else needs you today. I will tell you here when the quotes task is ready.'
+/** an MCP Apps view in a task's chat: its call (web/demo/serve.ts serves it) */
+export const VIEW_ID = 'abcdef0123456789abcd'
 const chat = (key: string, messages: Message[], agent: Chat['agent'], x: Partial<Chat> = {}): Chat => ({ key, messages, cli: agent?.kind ?? 'claude', top: true, agent, ...x })
 const sonnet = { kind: 'claude', model: 'sonnet', modelLabel: 'Sonnet 5.5', effort: 'medium' }
 const opus = { kind: 'claude', model: 'opus', modelLabel: 'Opus 5.5', effort: 'high', speed: 'fast' }
@@ -782,7 +784,7 @@ export const chats: Record<string, Chat> = Object.fromEntries(
         { id: 'c:shop-21-review', kind: 'child', title: 'Reviewer · Codex', at: NOW - 30 * min, ended: NOW - 22 * min, status: 'done', role: 'reviewer', cli: 'codex' },
         { id: 'c:shop-21-review-2', kind: 'child', title: 'Reviewer · Codex', at: NOW - 18 * min, ended: NOW - 12 * min, status: 'done', role: 'reviewer', cli: 'codex' },
       ] }),
-    chat('SHOP-12/worker', [a('Search is done. I added an index and cached the top queries.', { at: NOW - 8 * hour - min }), me('Does it still find misspelled names?', { at: NOW - hour }), a('Yes: the fuzzy match runs before the cache. I added a test for it.', { at: NOW - hour + 2 * min, suggests: ['Looks good, merge it', 'Show me the diff', 'status?'] })], opus),
+    chat('SHOP-12/worker', [a('Search is done. I added an index and cached the top queries.', { at: NOW - 8 * hour - min }), { id: `m${++n}`, who: 'agent', at: NOW - 8 * hour, app: { id: VIEW_ID, server: process.env.SHEPHERDR_DEMO_VIEW_SERVER ?? 'workbench', tool: 'show' } }, me('Does it still find misspelled names?', { at: NOW - hour }), a('Yes: the fuzzy match runs before the cache. I added a test for it.', { at: NOW - hour + 2 * min, suggests: ['Looks good, merge it', 'Show me the diff', 'status?'] })], opus),
     // never-stalls 2(b): its reviewer, the worker's child, asks: the card names it by the reviewer's own labels and
     // opens the reviewer's terminal
     chat('BLOG-12/worker', [ask('scr-t43-1', 'A reviewer of Add an RSS feed asks to trust this folder', undefined, ['Yes, I trust this folder', 'No, exit'], { press: true, noNote: true, terminalChat: 't:t43',
