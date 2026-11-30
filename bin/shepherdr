@@ -1401,7 +1401,8 @@ def set_hooks(r, rec, add):
             if not any(isinstance(h, dict) and h.get("command") == cmd for g in lst if isinstance(g, dict) for h in g.get("hooks") or []):
                 lst.append(entry)
                 changed = added = True
-            elif raise_timeout(lst, cmd, entry["hooks"][0].get("timeout")):
+            # Claude Code's only: Codex trusts a hook by its exact entry, timeout too, so a changed one asks again
+            elif f.startswith(".claude") and raise_timeout(lst, cmd, entry["hooks"][0].get("timeout")):
                 changed = True
             done.append([f, event, cmd])
         if not hooks:

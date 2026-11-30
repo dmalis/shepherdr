@@ -8704,6 +8704,11 @@ class CodexAsksOnTheCard(unittest.TestCase):
         st2 = json.loads(again[again.index("--settings") + 1])
         self.assertEqual(len(st2["hooks"]["PermissionRequest"]), 1)
         self.assertEqual(st2["permissions"]["allow"], st["permissions"]["allow"])
+        # dmalis/shepherdr#670: resumed with an older launch's 30 minutes, it waits a day too
+        st["hooks"]["PermissionRequest"][0]["hooks"][0]["timeout"] = 1800
+        old = launch.own_argv(argv[:argv.index("--settings") + 1] + [json.dumps(st)] + argv[argv.index("--settings") + 2:])
+        [entry] = json.loads(old[old.index("--settings") + 1])["hooks"]["PermissionRequest"]
+        self.assertEqual(entry["hooks"][0]["timeout"], 86400)
         # no --settings of its own: one is added
         plain = launch.own_argv(["claude", "go"])
         self.assertIn("PermissionRequest", json.loads(plain[2])["hooks"])

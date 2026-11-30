@@ -28,8 +28,12 @@ export function screenWhy(card, { trust = false, menu = false, ends = [] } = {})
   const cli = String(card?.cli || "The agent");
   if (!card?.dialog) return ONLY_TERMINAL.start(cli);
   const opened = Number(card.opened) || Date.now();
+  const flat = (s) => String(s ?? "").replace(/\s+/g, " ").trim();
+  const screen = flat(`${card.words ?? ""} ${card.all ?? ""}`);
+  // only the ask this screen shows: its title's start is on it (an unrelated prompt keeps the plain line)
+  const shown = (e) => { const t = flat(e?.title).replace(/^Run: /, "").slice(0, 40); return !!t && screen.includes(t); };
   const ran = [...ends]
-    .filter((e) => RAN_OUT.test(String(e?.how ?? "")))
+    .filter((e) => RAN_OUT.test(String(e?.how ?? "")) && shown(e))
     .map((e) => ({ span: RAN_OUT.exec(String(e.how))[1], done: Number(e.done ?? e.at) || 0 }))
     .filter((e) => e.done <= opened + 5000 && opened - e.done <= RAN_OUT_NEAR)
     .sort((a, b) => b.done - a.done)[0];

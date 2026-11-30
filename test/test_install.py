@@ -2146,6 +2146,15 @@ class AskHookTimeout(unittest.TestCase):
         self.set_hooks()
         self.assertEqual(self.hooks(".claude/settings.json")[self.ours], 172800)
 
+    def test_an_update_never_changes_codexs_hook(self):
+        # Codex trusts a hook by its exact entry, timeout too: a changed one would ask the person to trust it again
+        before = {"hooks": {"PermissionRequest": [{"hooks": [{"type": "command", "command": self.ours, "timeout": 900}]}]}}
+        with open(os.path.join(self.root, ".codex/hooks.json"), "w") as f:
+            json.dump(before, f)
+        self.set_hooks()
+        with open(os.path.join(self.root, ".codex/hooks.json")) as f:
+            self.assertEqual(json.load(f)["hooks"]["PermissionRequest"], before["hooks"]["PermissionRequest"])
+
     def test_the_hook_waits_as_long_as_its_timeouts(self):
         # ask-hook.sh's own limit for Claude is the timeout the installer and a worker's launch give it
         with open(os.path.join(ROOT, "hooks", "ask-hook.sh")) as f:

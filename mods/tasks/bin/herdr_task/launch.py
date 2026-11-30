@@ -198,9 +198,19 @@ def own_argv(argv, folder=None, tmp=None):
         cur, i = _settings_in(out)
         merged = _allowing(cur, rules)
         hooks = dict(cur.get("hooks") or {}) if isinstance(cur.get("hooks"), dict) else {}
-        asks = list(hooks.get("PermissionRequest") or [])
-        if not any(" _allow --command " in str(h.get("command", "")) for e in asks if isinstance(e, dict)
-                   for h in e.get("hooks") or [] if isinstance(h, dict)):
+        asks, ours = [], False
+        for e in hooks.get("PermissionRequest") or []:
+            if isinstance(e, dict) and isinstance(e.get("hooks"), list):
+                hs = []
+                for h in e["hooks"]:
+                    if isinstance(h, dict) and " _allow --command " in str(h.get("command", "")):
+                        # dmalis/shepherdr#670: a worker resumed with its old launch's 30 minutes waits a day too
+                        ours, h = True, {**h, "timeout": max(CLAUDE_ASK_TIMEOUT, h.get("timeout") or 0)
+                                         if isinstance(h.get("timeout"), (int, float)) else CLAUDE_ASK_TIMEOUT}
+                    hs.append(h)
+                e = {**e, "hooks": hs}
+            asks.append(e)
+        if not ours:
             asks.append(hook)
         hooks["PermissionRequest"] = asks
         merged["hooks"] = hooks
@@ -389,8 +399,10 @@ def ask_card(raw):
     try:
         # Codex's request has its turn_id (ask-hook.sh tells them apart the same way)
         wait = ASK_TIMEOUT if b'"turn_id"' in raw else CLAUDE_ASK_TIMEOUT
+        # dmalis/shepherdr#670: the hook ends its own wait 30 s before this one, so it closes its request and
+        # records how it ended (a kill at the deadline left a live request and no end)
         r = subprocess.run(["sh", hook], input=raw, capture_output=True, timeout=wait - 10,
-                           env={**os.environ, "HERDR_ASK_CHAINED": "1"})
+                           env={**os.environ, "HERDR_ASK_CHAINED": "1", "HERDR_ASK_LIMIT": str(wait - 40)})
     except (OSError, subprocess.SubprocessError):
         return ""
     out = r.stdout.decode("utf-8", "replace").strip()

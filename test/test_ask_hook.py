@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -263,6 +264,23 @@ class AskHook(unittest.TestCase):
         self.later(30 * 60)
         self.assertEqual(self.out(p), b"")
         self.assertEqual(self.ended(ask), "No answer in the app in 30 minutes, so it waits in its terminal")
+
+    def test_a_workers_hook_ends_its_own_wait_before_the_launch_gives_up(self):
+        # a worker runs the hook under its launch's own timeout (launch.ask_card): killed at that deadline, it left its
+        # request open (a card nothing could answer any more) and no end. It now ends its wait first and says so.
+        from unittest import mock
+        sys.path.insert(0, os.path.join(ROOT, "mods", "tasks", "bin"))
+        from herdr_task import launch
+        e = {"PATH": f"{self.bin}:{os.environ['PATH']}", "HOME": self.tmp, "HERDR_APP_HOME": self.app,
+             "HC_TERMINAL_ID": "t9", "FAKE_HC_STATE": self.state}
+        with mock.patch.object(launch, "CLAUDE_ASK_TIMEOUT", 43), mock.patch.object(launch, "ask_hook", return_value=HOOK), \
+                mock.patch.dict(os.environ, e):
+            began = time.time()
+            self.assertEqual(launch.ask_card(json.dumps(REQ).encode()), "", "no decision: Claude asks in its terminal")
+        self.assertLess(time.time() - began, 20, "it ended its own wait, long before the launch's")
+        self.assertEqual(os.listdir(os.path.join(self.asks, "req")), [], "no request is left open")
+        [ask] = os.listdir(os.path.join(self.asks, "end"))
+        self.assertEqual(self.ended(ask), "No answer in the app in 3 seconds, so it waits in its terminal")
 
 
 if __name__ == "__main__":
