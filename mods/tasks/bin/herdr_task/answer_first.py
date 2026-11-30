@@ -233,6 +233,8 @@ def rehome(held, tasks):
             if to and to != addr:
                 items.remove(x)
                 held.setdefault(to, []).append(x)
+                from .ask_closed import sent_to
+                sent_to(x.get("text"), to, via=addr)  # dmalis/shepherdr#653: its notices are for the new worker too
         if not items:
             held.pop(addr, None)
 

@@ -229,6 +229,10 @@ test('#602 seam: the built-in timings are herdr-task’s own', () => {
   expect(BUILT_IN.find((b) => b.label === 'Open questions')?.issue).toBe(639)
   const ac = read('mods/tasks/bin/herdr_task/ask_closed.py')
   expect(ac).toContain('def notice(build):')
+  // #653: a mark counts by Herdr's record of where it delivered each notice; without one, the question stays open
+  expect(ac).toContain('return True  # dropped, or its write failed: unknown, so the ask stays open')
+  expect(ac).toContain('return _for(e, agents) and ("log" not in e or [e["log"], e["ms"]] == [log, ms])')
+  expect(BUILT_IN.find((b) => b.label === 'Open questions')?.words).toContain('except where Herdr can’t tell it from that delivery')
   expect(ac).toContain('TOLD = "ask_closed_told"')
   expect(ac).toContain('return x.get("event") != EVENT or front(k) != "shell"')
   expect(ac).toContain('ASSISTANT_WHY = {"moved-on": "a message reached its worker after it asked", "replaced": "its worker asked a newer question"}')

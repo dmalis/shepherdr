@@ -27,6 +27,7 @@ import subprocess
 
 from .base import Fail, git, now, rest_record, run
 from . import review_log
+from .ask_closed import notice
 from .wait_words import wait_line  # #584: the one wait, in the same words everywhere
 
 ENABLED = True
@@ -424,6 +425,7 @@ def shown_command(row):
 
 # ---- a worker restart (dmalis/shepherdr#544) ---------------------------------------------------------------------
 
+@notice  # dmalis/shepherdr#653: Herdr's own words in a restarted worker's first message, never someone writing to an ask
 def still_running_words(s, t):
     """What a worker that takes over (switch, resume, a restart with a message) hears of a review round still running:
     its reviewer outlived the worker it replaces (start: --outlive-parent), so it waits for it and records it; "" when

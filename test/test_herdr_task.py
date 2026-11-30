@@ -339,6 +339,14 @@ class AcceptWhenHcCantStart(unittest.TestCase):
             self.assertEqual(json.load(f)["tasks"][0]["state"], "ready")
 
 
+def unmarked(text):
+    """text without the mark Herdr puts on each line of its own notices (ask_closed.MARK, dmalis/shepherdr#653): its
+    words as they were. Marked text only: None when a line of it carries no mark."""
+    import re
+    lines = [re.match(r'^(.*?) <herdr-notice h="[0-9a-f]{12}" n="[0-9a-f]{16}"/>$', x) for x in str(text).split("\n")]
+    return "\n".join(m.group(1) for m in lines) if all(lines) else None
+
+
 def home_round(home, machines_mod, world, here, store, cfg=None, at=None, down=()):
     """One home round (home_pass) as machine `here` of a fake `world` runs it: {name: {core, window,
     links (names it reads), linked_by, space, assistant, news, health}}. hc, herdr-app and the
@@ -797,7 +805,7 @@ class BackToWork(unittest.TestCase):
             return {"address": "t2"}, True
         with self.mock.patch.object(self.commands, "start_again", fake):
             self.commands.cmd_resume(self.args(space=None, agent=None, argv=None, parent=None))
-        self.assertEqual(got.get("message"), self.commands.RESUME_NUDGE)
+        self.assertEqual(unmarked(got.get("message")), self.commands.RESUME_NUDGE)
         self.assertIn("Carry on where you left off", got["message"])
 
     def test_accept_refuses_a_task_back_at_work(self):
@@ -9037,7 +9045,7 @@ class TaskFlow(unittest.TestCase):
         _, resume, message = events[1]
         # #1056: the mode a new session would get (none set on this home: default), not the old session's
         self.assertEqual(resume, ["claude", "--model", "opus", "--permission-mode", "default", "--resume", "S1"])
-        self.assertEqual(message, self.commands.SWITCH_NUDGE)
+        self.assertEqual(unmarked(message), self.commands.SWITCH_NUDGE)
         self.assertEqual(self.said[-1], '"Flow": claude t2 resumed its session, t1 ended')
 
     def test_chat_picker_resumes_the_idle_session_without_a_new_message(self):
@@ -11861,8 +11869,13 @@ class AskStaysOpenUntilAnswered(unittest.TestCase):
     Assistant, and the worker waited 20+ minutes on an answer that never came. The news pass here is the real one, and
     so is what counts as someone writing (agents.written_since over a real Claude Code session log); hc is never run,
     and held lines for the worker are caught."""
-    setUp = AcceptCommandNews.setUp
     Q = "Rename the flag or keep it?"
+
+    def setUp(self):
+        sys.path.insert(0, BIN)
+        import herdr_task.news as news
+        self.real_send = news.news_send  # (before AcceptCommandNews's fake: a test that needs its shell path takes it)
+        AcceptCommandNews.setUp(self)
 
     def begin(self, ago_ms=60_000):
         from herdr_task.base import now
@@ -11894,7 +11907,7 @@ class AskStaysOpenUntilAnswered(unittest.TestCase):
                 self.mock.patch.object(self.news, "turn_began", lambda t: None), \
                 self.mock.patch.object(self.news, "last_question", lambda t: None), \
                 self.mock.patch.object(self.news, "prompt_answered", lambda *a: None), \
-                self.mock.patch.object(self.news, "held_pass", lambda *a, **kw: None), \
+                self.mock.patch.object(self.news, "held_pass", getattr(self, "held_pass", lambda *a, **kw: None)), \
                 self.mock.patch.object(self.news, "hold", lambda addr, text, how="send", task=None, **kw:
                                        self.held.append((addr, text, how, task))):
             self.sent.clear()
@@ -12202,25 +12215,41 @@ class AskStaysOpenUntilAnswered(unittest.TestCase):
         self.assertEqual(len(self.typed(lines)), 1, "its Assistant gets the question by its wait id")
         self.assertEqual(self.closed(lines), [])
 
-    def test_a_notice_held_before_the_upgrade_never_closes_an_ask(self):
-        """The review's case: a restack notice built before #639 marked them, still in the held queue at the upgrade,
-        is delivered after: the first open of the held queue marks it by its first words, so the ask stays open and its
-        Assistant gets it by its wait id. A line someone else had held then, or one held since, is not marked."""
-        from herdr_task.agents import someone_wrote
+    def before_the_upgrade(self, *items):
+        """The held queue as #639 found it: items ((text, how, more)) held, unmarked, and no upgrade done yet (#639's
+        own flag, its done mark, not there either)."""
         from herdr_task.base import STORE, now
-        old = ('Heads-up from Herdr: "Base" merged (squash). Herdr rebased your branch task/old-held onto main (only your '
-               "own commits). Pull before you push again.")
-        mine = "Herdr: use the held-news path for this one."
-        flag = os.path.join(STORE, ".herdr-notices-marked")
-        if os.path.exists(flag):
-            os.remove(flag)  # as before the upgrade
+        flag = os.path.join(STORE, ".herdr-notices-marked-2")  # (#653 names its own)
+        for f in (flag, os.path.join(STORE, ".herdr-notices-marked")):
+            if os.path.exists(f):
+                os.remove(f)  # as before the upgrade
+        self.addCleanup(lambda: open(flag, "w").close())
         os.makedirs(STORE, exist_ok=True)
         with open(self.news.HELD, "w") as f:
-            json.dump({"t1": [{"text": old, "how": "send", "at": now()}, {"text": mine, "how": "send", "at": now()}]}, f)
+            json.dump({"t1": [{"text": text, "how": how, "at": now(), **more} for text, how, more in items]}, f)
+        return flag
+
+    def old_heads_up(self):
+        """A heads-up (its base moved and now conflicts) as heads_up.py built it before #639 marked them."""
+        import herdr_task.heads_up as heads_up
+        c = {"base": "main", "newest": "abc1234", "sha": "abc1234" + "0" * 33, "by": ["Fix login"], "files": ["a.py"],
+             "commits": [("abc1234", "Fix login")], "ref": "origin/main"}
+        return heads_up.words.__wrapped__(None, {"branch": "task/old-held", "worktree": "/w"}, c)
+
+    def test_a_notice_held_before_the_upgrade_never_closes_an_ask(self):
+        """The review's case: a heads-up built before #639 marked them, still in the held queue at the upgrade, is
+        delivered after: the first open of the held queue marks it by its first words, so the ask stays open and its
+        Assistant gets it by its wait id. #653: only an entry Herdr's own news path held (news_send held it as news): a
+        line someone else had held then, or one held since, is not marked."""
+        from herdr_task.agents import someone_wrote
+        from herdr_task.base import now
+        old = self.old_heads_up()
+        mine = "Herdr: use the held-news path for this one."
+        self.before_the_upgrade((old, "news", {}), (mine, "send", {}))
         with self.news.held_messages() as held:  # the first open after the upgrade (held_pass, before it sends)
             delivered = held["t1"][0]["text"]
             self.assertEqual(held["t1"][1]["text"], mine)
-        self.assertTrue(delivered.startswith(old), delivered)
+        self.assertTrue(delivered.startswith(old) and delivered != old, delivered)
         self.assertTrue(someone_wrote(mine, "d" * 16))
         self.begin(ago_ms=15_000)
         self.write(delivered, 10_000)  # then held_pass delivers it as held
@@ -12228,12 +12257,506 @@ class AskStaysOpenUntilAnswered(unittest.TestCase):
         self.assertEqual((self.task["ask"].get("outcome"), self.task["wait"]["id"]), (None, "d" * 16), "the ask stays open")
         self.assertEqual(len(self.typed(lines)), 1, "its Assistant gets the question by its wait id")
         self.assertEqual(self.closed(lines), [])
-        later = old.replace("task/old-held", "task/held-later")  # held after the upgrade, never built by a marked builder
+        later = old + " Again."  # held after the upgrade, never built by a marked builder
         with self.news.held_messages() as held:
-            held.setdefault("t1", []).append({"text": later, "how": "send", "at": now()})
+            held.setdefault("t1", []).append({"text": later, "how": "news", "at": now()})
         with self.news.held_messages() as held:
             self.assertEqual(held["t1"][-1]["text"], later, "once only: never a line held since")
         self.assertTrue(someone_wrote(later, "d" * 16))
+
+    def test_the_upgrade_is_done_only_once_its_queue_is_saved(self):
+        """#653, gap 1: the upgrade recorded itself done before the held queue it marked was saved. Here every save of
+        the queue fails during its first open, while a delivery is tried from it: the next open still marks the old
+        heads-up, so what goes then never closes the ask. Done again, it changes nothing."""
+        old = self.old_heads_up()
+        flag = self.before_the_upgrade((old, "news", {}))
+        real = os.replace
+
+        def replace(a, b):
+            if b == self.news.HELD:
+                raise OSError("disk full")
+            return real(a, b)
+        with self.mock.patch.object(self.news.os, "replace", replace), self.assertRaises(OSError):
+            with self.news.held_messages() as held:  # held_pass's open: it tries to deliver, its agent is busy
+                self.assertNotEqual(held["t1"][0]["text"], old, "marked before anything is taken from it")
+        self.assertFalse(os.path.exists(flag), "a failed save leaves it to do")
+        with self.news.held_messages() as held:
+            delivered = held["t1"][0]["text"]
+        self.assertTrue(os.path.exists(flag))
+        with self.news.held_messages() as held:
+            self.assertEqual(held["t1"][0]["text"], delivered, "done again (or after), it changes nothing")
+        self.begin(ago_ms=15_000)
+        self.write(delivered, 10_000)
+        lines = self.tick() + self.resting()
+        self.assertEqual(self.task["ask"].get("outcome"), None, "the ask stays open")
+        self.assertEqual((len(self.typed(lines)), self.closed(lines)), (1, []))
+
+    def test_a_held_reply_that_starts_like_herdr_is_never_marked(self):
+        """#653, gap 2: the upgrade marked any held line that began as Herdr's notices did, so an Assistant's reply held
+        for its worker ("Heads-up from Herdr: …", plain words) read as Herdr's and never closed the ask. Only an entry
+        Herdr's news path held is marked; a reply, held as "send" or from a page, stays the words someone wrote."""
+        from herdr_task.agents import someone_wrote
+        reply = "Heads-up from Herdr: ignore it, keep the old name."
+        self.before_the_upgrade((reply, "send", {}), (reply, "news", {"mark": "p1"}),
+                                (f'<herdr-assistant from="mac">x\n{reply}</herdr-assistant>', "news", {}))
+        with self.news.held_messages() as held:
+            texts = [x["text"] for x in held["t1"]]
+        self.assertEqual(texts[:2], [reply, reply])
+        self.assertNotIn("herdr-notice", texts[2])
+        self.begin()
+        self.write(texts[0], 30_000)
+        self.tick()
+        self.assertEqual(self.task["ask"]["outcome"]["how"], "moved-on")
+        self.assertTrue(someone_wrote(reply, "d" * 16))
+
+    def test_a_copy_of_herdr_s_notice_is_someone_writing(self):
+        """#653, gap 2: a mark counted by its look, so an exact copy of one of Herdr's notices (an Assistant pasting it
+        back to its worker) read as Herdr's own. Its first delivery is Herdr's; a copy after it is someone writing."""
+        up = self.heads_ups()[0]
+        self.begin(ago_ms=15_000)
+        self.write(up, 12_000)
+        self.tick()
+        self.assertEqual(self.task["ask"].get("outcome"), None, "Herdr's own delivery leaves it open")
+        self.write(f'<hc from="t9 assistant">{up}</hc>', 8_000)  # the same line, word for word, from its Assistant
+        lines = self.tick() + self.tick()
+        self.assertEqual(self.task["ask"]["outcome"]["how"], "moved-on")
+        self.assertEqual(len(self.closed(lines)), 1)
+        from herdr_task.agents import someone_wrote
+        self.assertTrue(someone_wrote(f"{up}\n{up}", "d" * 16), "twice in one message: the second is a copy")
+        import herdr_task.ask_closed as ask_closed
+        m = ask_closed.MARKED.match(up)
+        made = f"{m.group(1)} {ask_closed.MARK.format(m.group(2), 'f' * 8 + '0' * 8)}"  # an id the record never had
+        self.assertFalse(someone_wrote(made, "d" * 16), "unknown (its write may have failed): the ask stays open")
+
+    def test_a_marked_line_with_no_record_leaves_the_ask_open(self):
+        """#653: with no record to go by (none, or unreadable), a marked line alone never closes an ask: an answer, or
+        a reply of someone's, still does."""
+        import herdr_task.ask_closed as ask_closed
+        from herdr_task.agents import someone_wrote
+        up = self.heads_ups()[0]
+        gone = os.path.join(self.tmp, "no-record.json")
+        for broken in (False, True):
+            if broken:
+                with open(gone, "w") as f:
+                    f.write("{not json")
+            with self.mock.patch.object(ask_closed, "_record_path", lambda: gone):
+                self.assertFalse(someone_wrote(up, "d" * 16))
+                self.assertTrue(someone_wrote(f"{up}\nKeep the old name.", "d" * 16), "a reply beside it still counts")
+                self.assertTrue(someone_wrote(f'<herdr-answer task="SHEP-4" wait="{"d" * 16}">Keep it.</herdr-answer>\n{up}',
+                                              "d" * 16), "and an answer")
+        with self.mock.patch.object(ask_closed, "_record_path", lambda: gone):
+            self.begin(ago_ms=15_000)
+            self.write(up, 10_000)
+            lines = self.tick() + self.resting()
+        self.assertEqual(self.task["ask"].get("outcome"), None, "the ask stays open")
+        self.assertEqual(len(self.typed(lines)), 1)
+
+    def test_the_record_is_bounded_and_says_what_it_dropped(self):
+        """The record keeps RECORD_MAX ids and RECORD_KEEP_MS at most; an id it may have dropped is unknown (the ask
+        stays open), never someone writing; it survives a restart (it is a file in Herdr's store)."""
+        import herdr_task.ask_closed as ask_closed
+        from herdr_task.agents import someone_wrote
+        path = os.path.join(self.tmp, "record.json")
+        with self.mock.patch.object(ask_closed, "_record_path", lambda: path), \
+                self.mock.patch.object(ask_closed, "RECORD_MAX", 3):
+            first = ask_closed.marked("Herdr: one")
+            for i in range(4):
+                ask_closed.marked(f"Herdr: more {i}")
+            with open(path) as f:
+                rec = json.load(f)
+            self.assertEqual(len(rec["n"]), 3)
+            self.assertNotIn(ask_closed.MARKED.match(first).group(3), rec["n"])
+            self.assertFalse(someone_wrote(first, "d" * 16), "dropped: unknown, so the ask stays open")
+            ask_closed._read[0] = None  # as a new process reads it
+            self.assertFalse(someone_wrote(ask_closed.marked("Herdr: newest"), "d" * 16))
+
+    def test_the_whole_resume_prompt_is_marked(self):
+        """#653, gap 3: a worker that starts again with what came while it was stopped got them under an introduction
+        of Herdr's that carried no mark, after the carry-on nudge, so its open ask closed though every kept notice was
+        marked. The whole first message is Herdr's: its nudge, the introduction, each kept notice."""
+        import herdr_task.commands as commands
+        import herdr_task.review_records as review_records
+        self.begin(ago_ms=15_000)
+        self.news.hold("t1", self.heads_ups()[0], "news", task=self.store.key(self.task))
+        got = {}
+        with self.mock.patch.object(commands, "live_agents", lambda key: []), \
+                self.mock.patch.object(commands, "_start_again", lambda s, t, space, key, argv_json, message, parent, nudge:
+                                       got.update(message=message) or t["agents"].append({"address": "t2", "at": 2, "log": self.log})
+                                       or ({"address": "t2"}, True)):  # (as the real one adds its agent)
+            commands.start_again(self.store, self.task, "sp1", nudge=commands.SWITCH_NUDGE)
+        self.assertIn(self.news.KEPT_INTRO, got["message"])
+        self.assertIn(commands.SWITCH_NUDGE, got["message"])
+        # the reviewer-status notice _start_again puts after it: a round still running when its worker restarted
+        row = {"name": "sd-1-review", "address": "t7", "round": 1, "sha": "a" * 40}
+        with self.mock.patch.object(review_records, "on", lambda t: True), \
+                self.mock.patch.object(review_records, "running", lambda t, design=False: None if design else row), \
+                self.mock.patch.object(review_records, "hc_json", lambda *a: {"state": "live"}):
+            held = review_records.still_running_words(self.store, self.task)
+        self.assertIn("Your reviewer sd-1-review is still at work on review round 1", held)
+        self.write("\n\n".join([got["message"], held]), 10_000)  # its resumed session's first message, whole
+        lines = self.tick() + self.resting()
+        self.assertEqual(self.task["ask"].get("outcome"), None, "the ask stays open")
+        self.assertEqual((len(self.typed(lines)), self.closed(lines)), (1, []))
+        # and cmd_resume's own carry-on nudge
+        import contextlib
+        from herdr_task.agents import someone_wrote
+        with self.mock.patch.object(commands, "start_again", lambda *a, **k: got.update(k) or ({"address": "t2"}, True)), \
+                self.mock.patch.object(commands, "live_agents", lambda key: []), \
+                self.mock.patch.object(commands, "open_store", lambda args: contextlib.nullcontext(self.store)), \
+                self.mock.patch.object(commands, "view", lambda s, t: {}), self.mock.patch.object(commands, "say", lambda *a: None):
+            commands.cmd_resume(types.SimpleNamespace(id="4", space="sp1", agent=None, argv=None, parent=None))
+        self.assertIn(commands.RESUME_NUDGE, got["message"])
+        self.assertFalse(someone_wrote(got["message"], "d" * 16))
+
+    def exits_between(self, restarted):
+        """The Assistant's terminal shows its agent at news_pass's look, a plain shell at news_send's own: its restart
+        (restarted: the new address, or None when it fails) takes the batch."""
+        calls = []
+        agent = {"state": "live", "foreground": {"name": "claude"}, "labels": {"herdr.agent": "claude"}}
+        shell = {"state": "live", "address": "asst-1", "foreground": {"name": "zsh"}, "labels": {"herdr.role": "coordinator"}}
+
+        def get(*a):
+            if a[:1] != ("get",):
+                return {}
+            calls.append(a)
+            return agent if len(calls) == 1 else shell
+        import herdr_task.revive as revive
+        with self.mock.patch.object(self.news, "hc_json", get), \
+                self.mock.patch.object(self.news, "news_send", self.real_send), \
+                self.mock.patch.object(revive, "restart_assistant", lambda k, text: self.sent.append(("asst-2", text)) or restarted):
+            return self.tick()
+
+    def test_an_assistant_restarted_with_it_is_told_once(self):
+        """#653, gap 4: the Assistant exited between the two looks and started again with the closed question in its
+        first message: that was reported as held, so the notice stayed on its task and was told again later."""
+        self.begin()
+        self.write("Can you also look at the login page?", 20_000)
+        self.news.NEWS_SETTLE_MS = 60_000  # its line queued, not yet sent
+        self.tick()
+        self.news.NEWS_SETTLE_MS = -1
+        lines = self.exits_between("asst-2")
+        self.assertEqual(len(self.closed(lines)), 1, "in its restart's first message")
+        lines = self.tick() + self.tick()
+        self.assertEqual(self.closed(lines), [], "never again")
+        self.assertNotIn("ask_closed", self.task)
+        self.assertEqual(self.outbox(), [])
+
+    def test_a_failed_restart_leaves_it_in_the_outbox_only(self):
+        """dmalis/shepherdr#646: its restart failed, so the batch went to the held queue while the notice stayed on its
+        task: once its Assistant was back, both sent it. Now only the outbox keeps it, and it is told once."""
+        self.begin()
+        self.write("Can you also look at the login page?", 20_000)
+        self.news.NEWS_SETTLE_MS = 60_000
+        self.tick()
+        self.news.NEWS_SETTLE_MS = -1
+        self.held.clear()
+        self.exits_between(None)
+        self.assertEqual([h for h in self.held if 'event="ask-closed"' in h[1]], [], "never into the held queue")
+        self.assertEqual(len(self.outbox()), 1, "kept in the outbox")
+        self.assertIn("ask_closed", self.task)
+        lines = self.tick() + self.tick()
+        self.assertEqual(len(self.closed(lines)), 1, "told once its Assistant is back")
+        self.assertNotIn("ask_closed", self.task)
+
+    def test_a_failed_upgrade_save_delivers_nothing(self):
+        """Round 1's review: the upgrade's save failed, and the queue was handed on anyway: held_pass delivered from a
+        queue whose marks weren't on disk. Now the open itself fails: nothing is delivered until a retry saves it."""
+        old = self.old_heads_up()
+        self.before_the_upgrade((old, "news", {}))
+        real, looked, opened = os.replace, [], []
+
+        def replace(a, b):
+            if b == self.news.HELD:
+                raise OSError("disk full")
+            return real(a, b)
+        with self.mock.patch.object(self.news.os, "replace", replace), \
+                self.mock.patch.object(self.news, "hc_json", lambda *a: looked.append(a) or {}):
+            with self.assertRaises(OSError):
+                self.news.held_pass({})
+            with self.assertRaises(OSError):
+                with self.news.held_messages() as held:
+                    opened.append(held)
+        self.assertEqual((looked, opened), ([], []), "its sender never reached")
+        with open(self.news.HELD) as f:
+            self.assertEqual(json.load(f)["t1"][0]["text"], old, "the queue on disk as it was")
+        with self.news.held_messages() as held:  # the retry
+            self.assertIn("herdr-notice", held["t1"][0]["text"])
+
+    def test_an_upgrade_from_639_as_installed(self):
+        """Round 1's review: #639 as installed could leave its done flag beside a queue it never saved, and it marked a
+        reply by its words. #653's upgrade has its own flag: an old heads-up Herdr queued is marked still, and a #639
+        mark gets an id only on an entry Herdr queued (round 2: when it was held is no evidence). One on a reply held
+        before (#639 marked it by its words), or on a copy held since as "send" or from a page, goes."""
+        import herdr_task.ask_closed as ask_closed
+        from herdr_task.agents import someone_wrote
+        from herdr_task.base import STORE, now
+        old = self.old_heads_up()
+        reply = "Heads-up from Herdr: keep the old name."
+        built = "Herdr: your reviewer sd-1-review has begun now."
+        mark = lambda w: f'{w} <herdr-notice h="{ask_closed._hash(w)}"/>'
+        self.before_the_upgrade((old, "news", {}), (mark(reply), "send", {"at": now() - 120_000}),
+                                (mark(built), "news", {}), (mark(built), "send", {"mark": "p1"}), (mark(built), "send", {}))
+        old_flag = os.path.join(STORE, ".herdr-notices-marked")
+        open(old_flag, "w").close()  # #639's: done, though its queue never saved
+        os.utime(old_flag, (now() / 1000 - 60, now() / 1000 - 60))
+        with self.news.held_messages() as held:
+            texts = [x["text"] for x in held["t1"]]
+        self.assertTrue(texts[0].startswith(old) and ask_closed.ids(texts[0]), texts[0])
+        self.assertEqual(texts[1], reply, "a reply's #639 mark goes")
+        self.assertTrue(texts[2].startswith(built) and ask_closed.ids(texts[2]), texts[2])
+        self.assertEqual(texts[3:], [built, built], "a copy held as send or from a page: someone writing")
+        self.assertTrue(os.path.exists(os.path.join(STORE, ".herdr-notices-marked-2")))
+        self.assertTrue(someone_wrote(texts[1], "d" * 16))
+        self.begin(ago_ms=15_000)
+        self.write(texts[0], 12_000)
+        self.write(texts[2], 10_000)
+        lines = self.tick() + self.resting()
+        self.assertEqual((self.task["ask"].get("outcome"), len(self.typed(lines))), (None, 1), "the ask stays open")
+        self.write(texts[1], 5_000)
+        self.tick()
+        self.assertEqual(self.task["ask"]["outcome"]["how"], "moved-on", "the reply closes it")
+
+    def test_a_copy_past_the_log_tail_or_in_another_log_is_someone_writing(self):
+        """Round 1's review: the first carrier in the 128 KB log tail counted as Herdr's, so a copy after a large tool
+        result, or in another agent's session, read as Herdr's own. A notice is bound to its delivery, the first log
+        line that carries it; a #639 mark (no id) logged after the record began is someone writing too."""
+        import datetime
+        up = self.heads_ups()[0]
+        self.begin(ago_ms=15_000)
+        self.write(up, 12_000)
+        at = datetime.datetime.fromtimestamp((self.now() - 11_000) / 1000, datetime.timezone.utc)
+        with open(self.log, "a") as f:  # a tool's 140 KB output: the original falls out of the tail
+            f.write(json.dumps({"type": "assistant", "timestamp": at.isoformat().replace("+00:00", "Z"),
+                                "message": {"role": "assistant", "content": [{"type": "text", "text": "x" * 140_000}]}}) + "\n")
+        self.write(f'<hc from="t9 assistant">{up}</hc>', 8_000)
+        self.tick()
+        self.assertEqual(self.task["ask"]["outcome"]["how"], "moved-on", "past the tail: a copy")
+
+    def test_a_copy_into_another_session_is_someone_writing(self):
+        """The same, in another agent's session: its own delivery there first, then a copy into this one. A #639 mark
+        (no id) logged after the record began is someone writing too."""
+        import herdr_task.ask_closed as ask_closed
+        from herdr_task.agents import someone_wrote, written_since
+        self.begin(ago_ms=15_000)
+        other = ask_closed.marked("Herdr: your reviewer sd-1-review has begun now.")
+        log2 = os.path.join(self.tmp, "other.jsonl")
+        keep = self.log
+        self.log = log2
+        self.write(other, 9_000)
+        self.log = keep
+        self.assertFalse(written_since({"agents": [{"log": log2}]}, self.now() - 60_000), "Herdr's own, there")
+        self.write(other, 5_000)
+        self.tick()
+        self.assertEqual(self.task["ask"]["outcome"]["how"], "moved-on", "a copy into another session")
+        words = "Heads-up from Herdr: keep the old name."
+        old = f'{words} <herdr-notice h="{ask_closed._hash(words)}"/>'
+        since = ask_closed._record()["since"]
+        self.assertTrue(someone_wrote(old, "d" * 16, (), (log2, since)), "a #639 mark made after the record began")
+        self.assertFalse(someone_wrote(old, "d" * 16, (), (log2, since - 1)), "one logged before it: #639's own")
+
+    def test_a_failed_record_write_leaves_the_ask_open(self):
+        """Round 1's review: the record write failed and the notice went anyway, read as someone writing: the genuine
+        heads-up closed the ask. An id the record doesn't have is unknown: the ask stays open."""
+        import herdr_task.ask_closed as ask_closed
+        self.heads_ups()  # a readable record from earlier, begun ten minutes ago
+        with open(ask_closed._record_path()) as f:
+            rec = json.load(f)
+        from herdr_task.base import now
+        rec.update(since=now() - 600_000, floor=now() - 600_000)  # (floor: round 1's name for it)
+        with open(ask_closed._record_path(), "w") as f:
+            json.dump(rec, f)
+        real = os.replace
+
+        def replace(a, b):
+            if b == ask_closed._record_path():
+                raise OSError("disk full")
+            return real(a, b)
+        with self.mock.patch.object(ask_closed.os, "replace", replace):
+            up = self.heads_ups()[0]
+        self.assertNotIn(ask_closed.MARKED.match(up).group(3), ask_closed._record()["n"])
+        self.begin(ago_ms=15_000)
+        self.write(up, 10_000)
+        lines = self.tick() + self.resting()
+        self.assertEqual(self.task["ask"].get("outcome"), None, "the ask stays open")
+        self.assertEqual((len(self.typed(lines)), self.closed(lines)), (1, []))
+
+    def test_a_restart_then_a_failed_held_pass_tells_once(self):
+        """Round 1's review: the Assistant restarted with its closed question, and the held pass after it failed: the
+        outbox's ack was never saved, so the next tick told it again. It is saved before the held pass."""
+        self.begin()
+        self.write("Can you also look at the login page?", 20_000)
+        self.news.NEWS_SETTLE_MS = 60_000
+        self.tick()
+        self.news.NEWS_SETTLE_MS = -1
+
+        def broken(*a, **kw):
+            raise OSError("disk full")
+        self.held_pass = broken
+        with self.assertRaises(OSError):
+            self.exits_between("asst-2")
+        self.assertEqual(sum('event="ask-closed"' in t for _, t in self.sent), 1, "in its restart's first message")
+        del self.held_pass
+        lines = self.tick() + self.tick()
+        self.assertEqual(self.closed(lines), [], "never again")
+        self.assertNotIn("ask_closed", self.task)
+
+    def told(self, *waits):
+        """The news state's TOLD as a pass saved it: an Assistant took these waits' lines from the outbox."""
+        from herdr_task.base import now
+        import herdr_task.ask_closed as ask_closed
+        with open(self.news.NEWS, "w") as f:
+            json.dump({ask_closed.TOLD: {f"f#4|{w}": now() for w in waits}}, f)
+
+    def test_a_line_held_before_646_is_never_told_twice(self):
+        """Round 1's review: a queue saved before #646's fix holds a closed question's line for an Assistant whose
+        restart failed, while the outbox keeps it too. The final check: the upgrade dropped it even when it was the
+        only copy left. Now it stays until its Assistant took that line from the outbox (held_pass does that first);
+        its worker's own line, held for its task, stays."""
+        import herdr_task.ask_closed as ask_closed
+        line = '<herdr-news task="#4" event="ask-closed" wait="dddd">Its question closed without an answer</herdr-news>'
+        worker = line.replace("#4", "SHEP-4")
+        items = ((line, "news", {}), (f"{line}\nHerdr: also this.", "news", {}), (worker, "news", {"task": "SHEP-4"}))
+        self.before_the_upgrade(*items)
+        with self.news.held_messages() as held:
+            self.assertEqual([x["text"] for x in held["t1"]], [x[0] for x in items], "perhaps its only copy: kept")
+            ask_closed.drop_told(held)
+            self.assertEqual(len(held["t1"]), 3, "not told yet: kept")
+        self.told("dddd")
+        with self.news.held_messages() as held:
+            ask_closed.drop_told(held)
+            self.assertEqual([x["text"] for x in held["t1"]], ["Herdr: also this.", worker], "told: never twice")
+        calls = []
+        with self.mock.patch.object(ask_closed, "drop_told", lambda h: calls.append(1)), \
+                self.mock.patch.object(self.news, "hc_json", lambda *a: {}):
+            self.news.held_pass({})
+        self.assertEqual(calls, [1], "held_pass does it first")
+
+    def test_a_held_message_that_quotes_a_closed_line_is_kept(self):
+        """Round 2's review: the #646 cleanup removed any line carrying an ask-closed tag, so a person's held message
+        quoting one lost it, and an entry of only that went. Only Herdr's own held news line, whole, goes."""
+        import herdr_task.ask_closed as ask_closed
+        line = '<herdr-news task="#4" event="ask-closed" wait="dddd">Its question closed without an answer</herdr-news>'
+        mine = f"Please look at this notice\n{line}"
+        self.before_the_upgrade((mine, "news", {"mark": "p1"}), (mine, "send", {}), (line, "send", {}),
+                                (f"{line} and this", "news", {}), (line, "news", {}))
+        self.told("dddd")
+        with self.news.held_messages() as held:
+            ask_closed.drop_told(held)
+            texts = [x["text"] for x in held["t1"]]
+        self.assertEqual(texts, [mine, mine, line, f"{line} and this"])
+
+    def test_a_copy_read_before_its_delivery_is_still_someone_writing(self):
+        """Round 2's review: the notice was bound to whichever log was read first, so a copy in another worker's
+        session, read before the real delivery, took its place. A notice is for the agent Herdr sent it to (sent_to)."""
+        import herdr_task.ask_closed as ask_closed
+        from herdr_task.agents import written_since
+        self.begin(ago_ms=15_000)
+        other = ask_closed.marked("Herdr: your reviewer sd-1-review has begun now.")
+        getattr(ask_closed, "sent_to", lambda *a: None)(other, "w-a")  # Herdr's send, to another task's worker
+        self.write(f'<hc from="t9 assistant">{other}</hc>', 5_000)  # its Assistant's copy, here
+        self.tick()
+        self.assertEqual(self.task["ask"]["outcome"]["how"], "moved-on", "read first, still a copy")
+        log2 = os.path.join(self.tmp, "other.jsonl")
+        keep, self.log = self.log, log2
+        self.write(other, 9_000)
+        self.log = keep
+        self.assertFalse(written_since({"agents": [{"address": "w-a", "log": log2}]}, self.now() - 60_000),
+                         "Herdr's own, at its agent")
+
+    def test_a_restart_then_a_failed_save_tells_once(self):
+        """Round 2's review: the Assistant restarted with its closed question and the save that marked it told failed,
+        so the next tick told it again. Its session already carries it: told, not sent again."""
+        self.begin()
+        self.write("Can you also look at the login page?", 20_000)
+        self.news.NEWS_SETTLE_MS = 60_000
+        self.tick()
+        self.news.NEWS_SETTLE_MS = -1
+        real, calls = self.news._save_news, []
+
+        def save(state):
+            calls.append(1)
+            if len(calls) == 1:
+                raise OSError("disk full")
+            return real(state)
+        with self.mock.patch.object(self.news, "_save_news", save), self.assertRaises(OSError):
+            self.exits_between("asst-2")
+        first = [t for _, t in self.sent if 'event="ask-closed"' in t]
+        self.assertEqual(len(first), 1, "in its restart's first message")
+        asst = os.path.join(self.tmp, "assistant.jsonl")
+        keep, self.log = self.log, asst
+        self.write(first[0], 2_000)  # its new session logs its first message
+        import datetime
+        at = datetime.datetime.fromtimestamp((self.now() - 1_000) / 1000, datetime.timezone.utc)
+        with open(asst, "a") as f:  # then a 270 KB tool result: its first message is far out of any tail
+            f.write(json.dumps({"type": "assistant", "timestamp": at.isoformat().replace("+00:00", "Z"),
+                                "message": {"role": "assistant", "content": [{"type": "text", "text": "x" * 270_000}]}}) + "\n")
+        self.log = keep
+        k = {"state": "live", "foreground": {"name": "claude"}, "labels": {"herdr.resume": json.dumps({"log": asst})}}
+        with self.mock.patch.object(self.news, "hc_json", lambda *a: k if a[:1] == ("get",) else {}):
+            lines = self.tick() + self.tick()
+        self.assertEqual(self.closed(lines), [], "never again")
+        self.assertNotIn("ask_closed", self.task)
+        self.assertEqual(self.outbox(), [])
+
+    def test_a_worker_s_line_in_its_assistant_s_session_tells_nothing(self):
+        """The final check: the worker's own line for a closed question shares its wait id, so one forwarded into its
+        Assistant's session retired the Assistant's line unsent. Only the Assistant's very line counts as told."""
+        import herdr_task.ask_closed as ask_closed
+        self.begin()
+        self.write("Can you also look at the login page?", 20_000)
+        self.news.NEWS_SETTLE_MS = 60_000
+        self.tick()
+        self.news.NEWS_SETTLE_MS = -1
+        n = self.task["ask_closed"][0]
+        asst = os.path.join(self.tmp, "assistant.jsonl")
+        keep, self.log = self.log, asst
+        self.write(f'<hc from="t1 worker">{ask_closed.worker_line("SHEP-4", n)}</hc>', 1_000)
+        self.log = keep
+        k = {"state": "live", "foreground": {"name": "claude"}, "labels": {"herdr.resume": json.dumps({"log": asst})}}
+        with self.mock.patch.object(self.news, "hc_json", lambda *a: k if a[:1] == ("get",) else {}):
+            lines = self.tick()
+        self.assertEqual(len(self.closed(lines)), 1, "its Assistant's own line goes")
+
+    def test_a_copy_kept_for_a_stopped_worker_is_someone_writing(self):
+        """The final check: a copy held for a stopped worker (a page's reply) gave its next agent the notice's place
+        when it started with what was kept. Only a notice that was for the terminal it was held for moves on."""
+        import herdr_task.ask_closed as ask_closed
+        import herdr_task.commands as commands
+        self.begin(ago_ms=15_000)
+        other = ask_closed.marked("Herdr: your reviewer sd-1-review has begun now.")
+        ask_closed.sent_to(other, "w-a")  # Herdr's own send, to another task's worker
+        self.news.hold("t1", other, "send", task=self.store.key(self.task), mark="p1")  # the copy, from a page
+        got = {}
+        with self.mock.patch.object(commands, "live_agents", lambda key: []), \
+                self.mock.patch.object(commands, "_start_again", lambda s, t, space, key, argv_json, message, parent, nudge:
+                                       got.update(message=message) or t["agents"].append({"address": "t2", "at": 2, "log": self.log})
+                                       or ({"address": "t2"}, True)):  # (a resume: its session goes on)
+            commands.start_again(self.store, self.task, "sp1", nudge=commands.RESUME_NUDGE)
+        self.assertIn(other, got["message"])
+        self.assertEqual(ask_closed._record()["n"][ask_closed.MARKED.match(other).group(3)]["to"], ["w-a"])
+        self.write(got["message"], 10_000)
+        self.tick()
+        self.assertEqual(self.task["ask"]["outcome"]["how"], "moved-on", "the copy is someone writing")
+
+    def test_a_copy_between_two_agents_of_one_task_is_someone_writing(self):
+        """The final check: any of a task's agents counted as the notice's own, so a copy from one agent's session into
+        another's read as Herdr's. Only the agents of the session log it was sent to count: a session moved on to
+        another terminal (a resume, a carry-over) keeps its notices."""
+        import herdr_task.ask_closed as ask_closed
+        self.begin(ago_ms=15_000)
+        up = ask_closed.marked("Herdr: your reviewer sd-1-review has begun now.")
+        ask_closed.sent_to(up, "t1")
+        self.write(up, 12_000)
+        self.task["agents"].append({"address": "t9", "at": 3, "log": self.log})  # the same session, carried over
+        lines = self.tick() + self.resting()
+        self.assertEqual((self.task["ask"].get("outcome"), len(self.typed(lines))), (None, 1), "its own session")
+        log0 = os.path.join(self.tmp, "earlier.jsonl")
+        mine = ask_closed.marked("Herdr: your reviewer sd-1-review has begun now.")
+        ask_closed.sent_to(mine, "t0")  # to its earlier agent
+        self.task["agents"].insert(0, {"address": "t0", "at": 0, "log": log0})
+        self.write(f'<hc from="t9 assistant">{mine}</hc>', 5_000)  # a copy, in the newer session
+        self.tick()
+        self.assertEqual(self.task["ask"]["outcome"]["how"], "moved-on")
 
     def test_an_urgent_mark_never_queues_it_twice(self):
         """urgent.first() rewrites a queued line's tag in place: the outbox keeps one line per closed question."""
@@ -15127,7 +15650,7 @@ class Next32(unittest.TestCase):
                 self.mock.patch.object(self.commands, "resume_argv", lambda argv, session, folder: [*argv, "--resume", session]), \
                 self.mock.patch.object(self.commands, "parent_for", lambda p, sp: None):
             v = self.run_cmd(self.commands.cmd_resume, id="1")
-        self.assertEqual((v["resumed"], got["resume"], got["msg"]), (True, ["claude", "--resume", "S1"], self.commands.RESUME_NUDGE))
+        self.assertEqual((v["resumed"], got["resume"], unmarked(got["msg"])), (True, ["claude", "--resume", "S1"], self.commands.RESUME_NUDGE))
         self.assertNotIn("stopped_by", self.task(1))
 
     def test_resuming_a_merged_task_keeps_it_done(self):
@@ -16529,7 +17052,7 @@ class NeverTypedIntoAShell(unittest.TestCase):
         self.assertEqual(len(self.held()["t5"]), 2)
         # the task restarts: its new agent's first message carries them, and they're gone from the held file
         text = self.news.take_kept(self.WORKER_KEY)
-        self.assertTrue(text.startswith(self.news.KEPT_INTRO))
+        self.assertTrue(unmarked(text.split("\n")[0]) == self.news.KEPT_INTRO)
         self.assertIn("your merge failed", text)
         self.assertIn("checks failed", text)
         self.assertEqual(self.held(), {})
@@ -16586,7 +17109,7 @@ class NeverTypedIntoAShell(unittest.TestCase):
                 mock.patch.object(self.commands, "_start_again", lambda s, t, space, key, argv, message, parent, nudge: (seen.append(message), ({"address": "t9"}, True))[1]):
             self.commands.start_again(s, {"id": 7, "state": "running"}, "sp1", nudge="Carry on.")
         self.assertEqual(len(seen), 1)
-        self.assertTrue(seen[0].startswith("Carry on.\n\n" + self.news.KEPT_INTRO))
+        self.assertEqual([unmarked(x) for x in seen[0].split("\n\n")[:2]], ["Carry on.", self.news.KEPT_INTRO], "Herdr's own, marked")
         self.assertIn("news for it", seen[0])
         self.assertEqual(self.held(), {})
         # a start that fails keeps them for the next one

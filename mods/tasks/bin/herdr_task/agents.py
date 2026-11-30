@@ -749,34 +749,54 @@ SHEPHERDR_LINES = re.compile(r"<(herdr-news|herdr-github|herdr-setting|herdr-ans
 PASTED = re.compile(r"</?pasted_content\b[^>]*>")
 
 
-def someone_wrote(words, wait=None):
+def someone_wrote(words, wait=None, earlier=(), where=None):
     """Stalls 2d: whether a message to an agent is someone writing, line by line (a held batch joins several): Herdr's
     own lines (<herdr-news>, <herdr-github>, <herdr-setting>) are not; a <herdr-answer> is, for the wait it names
-    (wait None: any); anything else left is."""
+    (wait None: any); anything else left is. earlier: the ids of Herdr's notices its log carried before it, where: (its
+    log, when it was logged) (written_since): a notice anywhere but its own delivery is a copy (dmalis/shepherdr#653)."""
     text = PASTED.sub("", str(words or ""))  # Claude Code's own wrapper round a pasted (sent) message
     from .ask_closed import herdr_own
-    text = herdr_own(text)  # dmalis/shepherdr#639: Herdr's heads-ups (plain words, no tag) are its own lines too
+    text = herdr_own(text, earlier, where)  # dmalis/shepherdr#639: Herdr's heads-ups (plain words, no tag) are its own
     for m in SHEPHERDR_LINES.finditer(text):
         if m.group(1) == "herdr-answer" and (wait is None or f'wait="{wait}"' in m.group(2)):
             return True
     return bool(SHEPHERDR_LINES.sub("", text).strip())
 
 
+def _logged_ms(d):
+    try:
+        return int(datetime.datetime.fromisoformat(str(d.get("timestamp")).replace("Z", "+00:00")).timestamp() * 1000)
+    except (AttributeError, ValueError):
+        return None
+
+
 def written_since(task, at, address=None, wait=None):
     """Stalls 2d: whether someone wrote to its agent after at (ms): the person, its Assistant, another terminal. Herdr's
     own lines and background job notices are no one writing (a typed ask outlives them); an answer counts only for
-    `wait` (someone_wrote()); a log that can't be read says no."""
-    for d in reversed(log_tail(agent_log(task, address), 131072)):
+    `wait` (someone_wrote()); a log that can't be read says no. dmalis/shepherdr#653: a notice of Herdr's is its own
+    only in its delivery: in the session log of the agent it was sent to (ask_closed.sent_to()), the first line that
+    carries it (ask_closed.bind()). A verbatim copy, in that log or another agent's, is someone writing."""
+    from .ask_closed import bind, first_logged, ids
+    log = agent_log(task, address)
+    # the agents of this session log: one agent, or its session moved on to another terminal (a resume, a carry-over)
+    agents = [a.get("address") for a in task.get("agents") or [] if a.get("address") and log and a.get("log") == log]
+    lines, before, seen = log_tail(log, 131072), [], set()
+    for d in lines:
+        before.append(frozenset(seen))
+        seen |= ids(from_person(d))
+    if seen and log:
+        bind(log, first_logged(log, lines, _logged_ms), agents)
+    for i in range(len(lines) - 1, -1, -1):
+        d = lines[i]
         words = from_person(d)
         if words is None:
             continue
-        try:
-            when = int(datetime.datetime.fromisoformat(str(d.get("timestamp")).replace("Z", "+00:00")).timestamp() * 1000)
-        except ValueError:
+        when = _logged_ms(d)
+        if when is None:
             return False
         if when <= at:
             return False
-        if someone_wrote(words, wait):
+        if someone_wrote(words, wait, before[i], (log, when, agents)):
             return True
     return False
 

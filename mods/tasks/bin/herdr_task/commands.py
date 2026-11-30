@@ -2154,6 +2154,9 @@ def start_again(s, t, space, key=None, argv_json=None, message=None, parent=None
     from .held_marks import delivered
     taken = []
     kept = take_kept(s.key(t), [k["address"] for k in live_agents(s.key(t))], taken, t)
+    if nudge:
+        from .ask_closed import marked
+        nudge = marked(nudge)  # dmalis/shepherdr#653: Herdr's own words, never someone writing to an open ask
     try:
         first = message or (nudge if kept else None)
         out = _start_again(s, t, space, key, argv_json, "\n\n".join(x for x in (first, kept) if x) or None, parent, nudge)
@@ -2161,6 +2164,13 @@ def start_again(s, t, space, key=None, argv_json=None, message=None, parent=None
         put_back(s.key(t), taken)  # kept again, as they were, for the next start
         raise
     delivered([x for _, x in taken])  # dmalis/shepherdr#535: only once its agent started with them
+    from .ask_closed import sent_to
+    # dmalis/shepherdr#653: Herdr's own words it started with are for this agent; what was kept, only a notice that was
+    # for the terminal it was held for (never a copy held there)
+    new = ((out or (None,))[0] or {}).get("address")
+    sent_to("\n\n".join(x for x in (first, kept, nudge) if x), new)
+    for addr, x in taken:
+        sent_to(x.get("text"), new, via=addr)
     return out
 
 
@@ -2224,7 +2234,8 @@ def cmd_resume(args):
             t["state"] = "running"
         gone = [k["address"] for k in live_agents(s.key(t))]  # its agents' terminals, none running an agent
         back_to_work(s, t, "resumed")
-        a, resumed = start_again(s, t, space, args.agent, args.argv, parent=args.parent, message=RESUME_NUDGE)
+        from .ask_closed import marked  # dmalis/shepherdr#653: Herdr's own words, never someone writing to an open ask
+        a, resumed = start_again(s, t, space, args.agent, args.argv, parent=args.parent, message=marked(RESUME_NUDGE))
         # #1022: the old agent's terminal, its plain shell left (with the status it last reported when
         # it died mid-turn), kept counting as the task's agent: it goes, as switch ends the one it replaces.
         for address in gone:
