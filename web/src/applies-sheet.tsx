@@ -2,15 +2,16 @@
 // with where it comes from (as VS Code's settings say User, Workspace or Default beside a value) and when it reaches a
 // task, and for a task what holds it now beside the chosen value (as GitHub's merge box lists the requirements still
 // open under the merge button). The rows come from web/shared/applies.ts; nothing here sets anything: each value is
-// changed where it lives (Settings › Tasks, a task's own Edit).
-import type { AppliesRow, RepoConfig, Snapshot, Task } from '@shared/types.ts'
+// changed where it lives (Settings › Tasks, a task's own Edit). Its rows that open it are applies-open.tsx: this file
+// comes when the sheet is first opened (later.tsx).
+import type { AppliesRow, Snapshot } from '@shared/types.ts'
 import { BUILT_IN, FROM_WORDS, KEPT_WORDS, WHEN_WORDS, taskApplies } from '@shared/applies.ts'
 import { attentionOf, holds } from '@shared/attention.ts'
 import { useStore } from './kernel.ts'
 import { openDialog } from './overlay.tsx'
 import { PickerHead } from './picker.tsx'
 import { tilde } from './applies-to.tsx'
-import { I, Row } from './ui.tsx'
+import { I } from './ui.tsx'
 import './applies-sheet.css'
 
 const GROUPS: [string, AppliesRow['id'][]][] = [
@@ -93,11 +94,3 @@ function BuiltIn() {
     </section>
   )
 }
-
-/** the Tasks settings page's row for a repo, as a space's page lists its repos: one row that opens the sheet */
-export function AppliesRowButton({ repo }: { repo: RepoConfig }) {
-  return <Row icon="layers" label="What applies here" sub="Where each value comes from, and when" end={<I n="right" c="s16" />} onClick={() => openApplies({ repo: repo.key })} />
-}
-
-/** the task menu's row */
-export const appliesMenuRow = (t: Task) => ({ icon: 'layers' as const, label: 'What applies here', run: () => openApplies({ task: t.id }) })

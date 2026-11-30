@@ -13,7 +13,7 @@ import { ActBtn, ActError, Btn, Cnt, cx, Empty, Hd, useSayOnChange, I, IB, MenuG
 import { waiting } from '@client/pending.ts'
 import { filterCountWords, LAST_KNOWN, lastKnownSaid, withoutLeft } from '@client/states.ts'
 import { copyText } from '@client/copy.ts'
-import { appliesMenuRow } from '@client/applies-sheet.tsx'
+import { appliesMenuRow } from '@client/applies-open.tsx'
 import { alertWhat, taskAlerts, type Alert } from '@shared/needs-you.ts'
 import { askInChat, focusBox, focusChat, focusTask } from '@client/commands.ts'
 import { SpaceIcon } from '@client/space-icon.tsx'
