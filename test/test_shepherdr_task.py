@@ -20384,6 +20384,82 @@ class QueueStall(unittest.TestCase):
             self.tick_at(t0 + 70000 + self.qs.STALL_MS + 1000)
             self.assertEqual(len(asked), m)  # at most once a minute, as before
 
+    def test_another_machine_never_delays_a_start_or_keeps_another_unasked(self):
+        """Review round 3: the tick asked other machines, one by one, before it started anything, so a machine that
+        doesn't answer (a minute a call) held up a start that waited on nothing there, and four tasks on it took every
+        call, round after round, so one on another machine was never asked. They are asked side by side, the longest
+        unasked first, and the starts wait GRACE_S for them, no more."""
+        import threading
+        import time
+        from unittest import mock
+        asked, seen = [], []
+        side_by_side, slow = [None], [False]  # in the tick: three calls at once, or none gets past it
+
+        def ext_state(x):
+            if not side_by_side[0]:  # the person's own add: there, nothing done yet
+                return "queued"
+            asked.append(x["ref"])
+            side_by_side[0].wait()
+            if x["machine"] == "vm-off":
+                end = time.monotonic() + 5
+                while slow[0] and self.task(2)["state"] != "running" and time.monotonic() < end:
+                    time.sleep(0.05)  # it doesn't answer: does the start wait for it?
+                seen.append(self.task(2)["state"])
+                raise self.Fail("vm-off didn't answer.")
+            x["title"] = "Theirs"
+            return "done"
+        later = lambda: self.clock if self.clock is not None else self.now_ms()
+        first = self.running("First")
+        self.add("Second", after=first)  # 2: waits on nothing elsewhere
+        here = self.running("Ours")
+        with mock.patch.object(self.queues, "ext_state", ext_state), mock.patch.object(self.queues, "now", later), \
+                mock.patch.object(self.qs, "GRACE_S", 0.2, create=True):
+            self.add("Use the off ones", after=[here, "vm-off:A-1", "vm-off:A-2", "vm-off:A-3", "vm-off:A-4"])
+            self.change(4, after_ext=[{**x, "checked": 0} for x in self.task(4)["after_ext"]])  # the longest unasked
+            self.add("Use vm-b's", after="vm-b:HAT-12")  # 5
+            self.done_by_hand(first)
+            t0 = self.now_ms() + 70000
+            side_by_side[0], slow[0] = threading.Barrier(3, timeout=5), True
+            self.assertEqual(self.tick_at(t0), ["APP-2"])
+            self.assertEqual((sorted(asked), seen), (["vm-off:A-1", "vm-off:A-2", "vm-off:A-3"], ["running"] * 3))
+            self.assertEqual({x.get("error") for x in self.task(4)["after_ext"][:3]}, {"vm-off didn't answer."})
+            slow[0] = False
+            # the longest unasked now: the fourth off one, vm-b's, then the first; vm-b answers in time: it starts now
+            self.assertEqual(self.tick_at(t0 + 61000), ["APP-5"])
+            self.assertEqual(set(asked[3:]), {"vm-off:A-4", "vm-b:HAT-12", "vm-off:A-1"})
+
+    def test_an_answer_now_is_what_the_row_says(self):
+        """Review round 3: an older machine's words were cut to "can't start" when a machine passed them on; a better
+        answer for the same cause (a machine there now sends its root) left the old one on the row; a machine that
+        didn't answer still showed what it had said before."""
+        import types
+        s = types.SimpleNamespace(data={"tasks": []}, dirty=False)
+        old = {"ref": "vm-a:HAT-1", "machine": "vm-a", "state": "queued", "title": "Theirs",
+               "stuck": 'can\'t start: "Publish the schema" is archived'}  # an older machine: words only
+        mine = {"id": 9, "state": "queued", "title": "Mine", "after_ext": [old]}
+        self.assertEqual(self.qs.root_of([mine], mine), {"who": "Theirs", "what": old["stuck"]})  # passed on whole
+        t0 = self.now_ms()
+        self.clock = t0
+        self.qs.note(s, mine, self.qs.held_up(types.SimpleNamespace(data={"tasks": [mine]}), mine))
+        self.clock = t0 + self.qs.STALL_MS
+        self.qs.note(s, mine, self.qs.held_up(types.SimpleNamespace(data={"tasks": [mine]}), mine))
+        at = mine["attention_at"]
+        old["root"] = {"who": "Publish the schema", "what": "is archived"}  # that machine updated: the same words
+        self.clock = t0 + self.qs.STALL_MS + 60000
+        self.qs.note(s, mine, self.qs.held_up(types.SimpleNamespace(data={"tasks": [mine]}), mine))
+        st = mine["start_stall"]
+        self.assertEqual((st["who"], st["what"], st["since"], mine["attention_at"]), ("Publish the schema", "is archived", t0, at))
+        self.assertTrue(st["flagged"])
+        x = dict(old)  # now it doesn't answer: the error is what's true, never its older answer
+        from unittest import mock
+        with mock.patch.object(self.queues, "ext_state", mock.Mock(side_effect=self.Fail("vm-a didn't answer."))):
+            self.qs._ask(x)
+        self.assertEqual((x["error"], "stuck" in x, "root" in x), ("vm-a didn't answer.", False, False))
+        old.update(error="vm-a didn't answer.")  # refresh_ext's error, an older answer left beside it
+        cause = self.qs.held_up(types.SimpleNamespace(data={"tasks": [mine]}), mine)
+        self.assertEqual((cause["who"], cause["what"]), ("Theirs", "couldn't be checked"))
+        self.assertIn("couldn't be checked: vm-a didn't answer.", cause["why"])
+
     def test_an_answer_is_kept_only_where_it_still_holds(self):
         """Final check 2: the list read again after the lock comes back; an answer for a task that started, or no
         longer comes after that task, meanwhile, is dropped."""

@@ -549,11 +549,16 @@ def tick_store(s, report):
     except Exception as e:  # never stops the tick: that merge parks as unread in time
         report.setdefault("github_error", []).append(f"vision base: {e}")
     try:
-        queue_stall.prefetch_ext(s)  # dmalis/shepherdr#706: other machines asked with the lock let go
+        asking = queue_stall.prefetch_ext(s)  # dmalis/shepherdr#706: other machines asked with the lock let go
     except Exception as e:  # never stops the tick: those tasks keep their last answer
         report.setdefault("github_error", []).append(f"other machines: {e}")
+        asking = []
     with answered(found):
         tick_turn(s, report)
+    try:
+        queue_stall.late(s, asking)  # a slow machine's answer, after the starts
+    except Exception as e:
+        report.setdefault("github_error", []).append(f"other machines: {e}")
 
 
 def tick_turn(s, report):

@@ -116,6 +116,19 @@ def _short(what):
     return what.split(":")[0]
 
 
+def _root(found):
+    """blocked()'s root as {who, what}: a task elsewhere that couldn't be checked now says so (its last answer is
+    stale); one elsewhere that said its own root (queues.ext_state) keeps it; an older machine says only words: what
+    about it is all of them, nothing cut (forwarded whole, hop after hop); else the root and what about it, short."""
+    r = found[1]
+    who = r.get("title") or r.get("ref") or ""
+    if r.get("error"):
+        return {"who": who, "what": "couldn't be checked"}
+    if r.get("root"):
+        return {"who": r["root"].get("who") or "", "what": r["root"].get("what") or ""}
+    return {"who": who, "what": found[2] if r.get("stuck") else _short(found[2])}
+
+
 def root_of(tasks, t):
     """For stuck() (a task that can't start): {who, what} of the task at the very root of it, its title (or ref) and
     what about it, short, for the app's row (core/tasks.js queueHeld). Kept as fields, never read back out of words: a
@@ -125,7 +138,7 @@ def root_of(tasks, t):
         return {"who": t.get("title") or "", "what": what}
     found = blocked(tasks, t) if t.get("state") == "queued" else None
     if found:
-        return found[1].get("root") or {"who": found[1].get("title") or found[1].get("ref") or "", "what": _short(found[2])}
+        return _root(found)
     return {"who": t.get("title") or "", "what": "is held up"}
 
 
@@ -164,21 +177,40 @@ def held_up(s, t, held=None):
     {why} for its machine too busy (held: its row says that already). None when nothing does."""
     found = blocked(s.data["tasks"], t)
     if found:
-        # the root's own {who, what} when it is a task elsewhere that said it (queues.ext_state), else it and what
-        # about it; an older machine says only words: what about it is all of them, nothing cut
-        r = found[1].get("root") or {"who": found[1].get("title") or found[1].get("ref") or "",
-                                     "what": found[2] if found[1].get("stuck") else _short(found[2])}
-        return {"why": words(found), "who": r.get("who") or "", "what": r.get("what") or ""}
+        return {"why": words(found), **_root(found)}
     return {"why": f"its machine is too busy ({held})"} if held else None
+
+
+def _ask(x):
+    """One machine's answer about task x (a copy), for prefetch_ext. A failed one keeps no older stuck or root: the
+    error is what's true now."""
+    from . import queues
+    from .base import Fail
+    try:
+        st = queues.ext_state(x)
+        x.pop("error", None)
+        x["state"] = st or "gone"
+    except Fail as e:
+        x["error"] = str(e)
+        x.pop("stuck", None)
+        x.pop("root", None)
+    x["checked"] = queues.now()
+
+
+GRACE_S = 3  # how long the pass's starts wait for other machines' answers (prefetch_ext); the rest come after them
 
 
 def prefetch_ext(s, budget=None):
     """The tick's questions to other machines about what queued tasks come after (queues.ext_state, at most EXT_EVERY
-    each, budget [n] calls this pass), asked with the list's lock let go, as its GitHub prefetch: a slow machine (a
-    minute a call) never holds every other shepherdr-task here. The answers are kept only for a task still queued and
-    still waiting for that task; the tick then asks another folder's lists only (refresh_ext(machines=False))."""
+    each, budget [n] calls this pass), with the list's lock let go, as its GitHub prefetch: a slow machine (a minute a
+    call) never holds another shepherdr-task here. The longest unasked go first, all at once, side by side, so one
+    that doesn't answer never keeps the others unasked. The pass's starts wait GRACE_S for them, no more: what a
+    machine answers by then starts in this pass (as before); a slower answer comes after the starts (late(), the next
+    pass starts what it lets start). An answer is kept only for a task still queued and still waiting for that task.
+    Under the lock the tick reads another folder's lists only (refresh_ext(machines=False)). Returns what is still
+    being asked, for late()."""
+    from concurrent.futures import ThreadPoolExecutor, wait
     from . import queues
-    from .base import Fail
     from .github import released
     budget = budget if budget is not None else [3]
     due = []
@@ -186,24 +218,36 @@ def prefetch_ext(s, budget=None):
         if t.get("state") != "queued" or t.get("archived"):
             continue
         for x in t.get("after_ext") or []:
-            if not x.get("machine") or x.get("state") == "done" or queues.now() - (x.get("checked") or 0) < queues.EXT_EVERY:
-                continue
-            if budget[0] <= 0:
-                break
-            budget[0] -= 1
-            due.append((t["id"], x.get("ref"), x.get("machine"), dict(x)))
+            if x.get("machine") and x.get("state") != "done" and queues.now() - (x.get("checked") or 0) >= queues.EXT_EVERY:
+                due.append((t["id"], x.get("ref"), x.get("machine"), dict(x)))
+    due.sort(key=lambda d: d[3].get("checked") or 0)  # the longest unasked first (stable: list order among equals)
+    due = due[:max(budget[0], 0)]
+    budget[0] -= len(due)
     if not due:
+        return []
+    pool = ThreadPoolExecutor(max_workers=len(due))
+    with released(s):  # asked only once the lock is let go: a slow answer comes after the starts, without it
+        asked = [(d, pool.submit(_ask, d[3])) for d in due]
+        pool.shutdown(wait=False)
+        wait([f for _, f in asked], timeout=GRACE_S)
+    _keep(s, [d for d, f in asked if f.done()])
+    return [(d, f) for d, f in asked if not f.done()]
+
+
+def late(s, asking):
+    """After the pass's starts: the answers prefetch_ext() didn't have in time, waited for with the lock let go."""
+    from concurrent.futures import wait
+    from .github import released
+    if not asking:
         return
     with released(s):
-        for _, _, _, x in due:
-            try:
-                st = queues.ext_state(x)
-                x.pop("error", None)
-                x["state"] = st or "gone"
-            except Fail as e:
-                x["error"] = str(e)
-            x["checked"] = queues.now()
-    for tid, ref, machine, x in due:  # the list read again: only where it still holds
+        wait([f for _, f in asking])
+    _keep(s, [d for d, _ in asking])
+
+
+def _keep(s, due):
+    """The answers, kept where they still hold: the list was read again after the lock came back."""
+    for tid, ref, machine, x in due:
         t = next((t for t in s.data["tasks"] if t.get("id") == tid), None)
         if not t or t.get("state") != "queued":
             continue
@@ -233,9 +277,11 @@ def note(s, t, cause):
             t.pop("start_stall", None)
             s.dirty = True
         return
-    if st.get("why") != why:
-        # another cause: held up since the first one all the same; its words, and Needs you's, are the new one's
-        st = {**{k: v for k, v in cause.items() if v}, "since": st.get("since") or now()}
+    fresh = {k: v for k, v in cause.items() if v}
+    if any(st.get(k) != fresh.get(k) for k in ("why", "who", "what")):
+        # another cause, or the same one said better (a machine there now sends its root): held up since the first
+        # one all the same; its words, the row's and Needs you's, are the new ones
+        st = {**fresh, "since": st.get("since") or now()}
     if now() - st["since"] >= STALL_MS:
         text = f"Can't start: {why}"
         if t.get("attention") != text:
