@@ -15372,27 +15372,35 @@ class ReadyAndPrFlow(unittest.TestCase):
                 self.assertEqual(args.pr_body, self.BODY)
 
     def test_a_hand_in_on_another_machine_is_checked_here_and_sent_as_typed(self):
-        """Review rounds 1 and 2: `--on <machine> ready` goes there as typed, where the caller's file isn't: its path
-        was taken as the description. A path here is refused here, and so is --pr-body-file (its file is here);
-        everything else goes unchanged, so --draft, -- and the rest mean there what they mean here."""
+        """Review rounds 1, 2 and the final check: `--on <machine> ready` goes there as typed, where the caller's file
+        isn't: its path was taken as the description. A --pr-body that is a file's path here is refused here; nothing
+        is rewritten, so --pr-body-file is read there (as --context and --design are), and --draft, -- and the rest
+        mean there what they mean here."""
         from herdr_task import cli
         sent = []
         self.patch(cli, "remote", lambda machine, argv: sent.append((machine, argv)) or 0)
         path = self.body_file(self.BODY)
+        dash = self.body_file(self.BODY, name="-1")
+        here = os.getcwd()
+        self.addCleanup(os.chdir, here)
+        os.chdir(self.root)
         for argv in (["ready", "SHEP-1", "--pr-body", path], ["reviewed", "SHEP-1", f"--pr-body={path}"],
                      ["--detach", "ready", "SHEP-1", "--pr-body", path],
-                     ["ready", "SHEP-1", "--pr-body-file", path], ["reviewed", "SHEP-1", f"--pr-body-file={path}"],
-                     ["ready", "SHEP-1", "--pr-body-f", path]):
+                     ["ready", "SHEP-1", "--pr-body", "-1"],                      # a value to argparse, as here
+                     ["ready", "SHEP-1", "--pr-body", "Words.", "--pr-body", path]):   # the last one counts
             with self.subTest(argv=argv):
                 code, said, _ = self.cli_run("--on", "box", *argv)
                 self.assertEqual((code, sent), (1, []))   # nothing sent
-                self.assertIn("box", said)
-        for given in (["--pr-body-file", path], [f"--pr-body-file={path}"], ["--pr-body", path]):
-            code, said, _ = self.cli_run("--on", "box", "ready", "SHEP-1", *given)
-            self.assertIn(f'--pr-body "$(cat {path})" instead', said)
+                self.assertIn("on this machine", said)
+                self.assertIn("runs on box", said)
+                self.assertNotIn("$(cat", said)
+        self.assertTrue(os.path.isfile(dash))
         for argv in (["ready", "SHEP-1", "--summary", "Done.", "--pr-body", "Words.", "--draft"],
+                     ["ready", "SHEP-1", "--pr-body", path, "--pr-body", "Words."],   # the last one counts
                      ["ready", "SHEP-1", "--pr-body", "--draft"],          # a missing value there, as here
                      ["ready", "SHEP-1", "--pr-body", "- first\n- second"],
+                     ["ready", "SHEP-1", "--pr-body-file", "notes/pr.md"],  # a file there, read there
+                     ["reviewed", "SHEP-1", f"--pr-body-file={path}"],
                      ["ready", "SHEP-1", "--", "--pr-body", path],          # after --, not an option
                      ["show", "SHEP-1", "--pr-body", path]):
             with self.subTest(argv=argv):

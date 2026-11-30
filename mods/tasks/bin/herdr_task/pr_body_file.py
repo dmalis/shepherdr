@@ -5,6 +5,7 @@ as the whole description. Like gh's `--body-file`, `--pr-body-file <path>` reads
 a `--pr-body` whose whole value is an existing file's path is refused, naming `--pr-body-file`."""
 
 import os
+import re
 import shlex
 
 from .base import Fail
@@ -31,35 +32,34 @@ def take(args):
 
 
 def forward(machine, argv):
-    """`herdr-task --on <machine> ready|reviewed …` goes there as typed, where the caller's files aren't: a
-    --pr-body-file is refused here (its file is on this machine), and so is a --pr-body that is a file's path here.
-    Nothing is rewritten, so every other option means there what it means here."""
+    """`herdr-task --on <machine> ready|reviewed …` goes there as typed, and is read there: its --pr-body-file is a file
+    on that machine, as its other file options are (--context, --design). A --pr-body that is a file's path here is
+    refused here, before it is sent: there, where that file isn't, it would go out as the description."""
     i = 1 if argv[:1] == ["--detach"] else 0
     if argv[i:i + 1] not in (["ready"], ["reviewed"]):
         return
+    body = None
     for k, a in enumerate(argv):
         if a == "--":
-            return
+            break
         flag, eq, val = a.partition("=")
-        if flag.startswith("--pr-body-") and "--pr-body-file".startswith(flag):   # argparse takes its abbreviations
-            val = val if eq else (argv[k + 1] if k + 1 < len(argv) else "")
-            raise Fail(f"--pr-body-file reads a file on this machine, and {argv[i]} runs on {machine}: give its text as "
-                       f"--pr-body \"$(cat {shlex.quote(val.strip() or 'FILE')})\" instead, or run it on {machine}.")
         if flag == "--pr-body":
             if not eq:
-                val = argv[k + 1] if k + 1 < len(argv) else ""
-                if val.startswith("-") and " " not in val:
+                val = argv[k + 1] if k + 1 < len(argv) else None
+                if val is None or (val.startswith("-") and " " not in val and not NUMBER.match(val)):
                     continue   # argparse there refuses it as a missing value, as here
-            if is_path(val):
-                raise Fail(path_given(val, remote=machine))
+            body = val   # the last one given is the one argparse keeps
+    if body is not None and is_path(body):
+        raise Fail(f"--pr-body takes the description's text, and {body.strip()!r} is the path of a file on this machine. "
+                   f"{argv[i].capitalize()} runs on {machine}, where it isn't: copy the file there and give "
+                   f"--pr-body-file=<its path there>, or run {argv[i]} on {machine}.")
 
 
-def path_given(body, remote=None):
+NUMBER = re.compile(r"^-\d+$|^-\d*\.\d+$")   # argparse's own test: a negative number is a value, not an option
+
+
+def path_given(body):
     v = body.strip()
-    if remote:   # its file is here, and --pr-body-file would read it on the other machine
-        return (f"--pr-body takes the description's text, and {v!r} is the path of a file on this machine, which "
-                f"isn't the one it runs on ({remote}). To send that file's text, give --pr-body \"$(cat "
-                f"{shlex.quote(v)})\" instead.")
     return (f"--pr-body takes the description's text, and {v!r} is the path of a file. To use that file's text, give "
             f"--pr-body-file={shlex.quote(v)} instead.")
 

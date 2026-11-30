@@ -305,7 +305,7 @@ def main():
                   "Shepherdr there. Nothing sent.", file=sys.stderr)
             return 1
         try:
-            from .pr_body_file import forward   # dmalis/shepherdr#692: a file here is refused before it goes there
+            from .pr_body_file import forward   # dmalis/shepherdr#692: a path here as --pr-body, refused before it goes
             forward(argv[1], argv[2:])
             return remote(argv[1], argv[2:])
         except Fail as e:
