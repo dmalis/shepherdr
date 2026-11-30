@@ -29,6 +29,7 @@ import { FIND } from "../core/chat-log.js";
 import { spawn } from "./spawn.ts";
 import { askRecap } from "./recap.ts";
 import { tipCopied } from "./trust-tip.ts";
+import type { Caller } from "./caller.ts";
 import { visionPairArgs } from "../web/shared/vision-changes.ts";
 import { feedback } from "./feedback.ts";
 
@@ -343,6 +344,10 @@ function addr(v: unknown) {
   if (!ADDR.test(a)) throw new Error("bad terminal");
   return a;
 }
+/** dmalis/shepherdr#274: herdr-task accept's words for who asked: an agent's call (its process descends from herdr-core),
+ *  the app's (the receipt's way), or nothing (the person's own terminal; an action the service makes itself) */
+export const acceptBy = (c: Caller | undefined): string[] => (!c ? [] : c.agent ? ["--by-agent"] : c.via === "app" ? ["--via", "app"] : []);
+
 function taskOf(b: any) {
   const ref = str(b.ref, 40), folder = str(b.folder, 4096), machine = b.machine == null ? null : str(b.machine, 80);
   if (!REF.test(ref) || !folder.startsWith("/") || (machine && !MACHINE.test(machine))) throw new Error("bad task");
@@ -471,7 +476,8 @@ async function sendToEnded(hub: Hub, b: any, compat: Compat, old: string): Promi
   return sendNow(hub, { ...b, addr: got.addr, quote, tags, quoteTask, hold: true }, compat);
 }
 
-export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
+// who: who made the request (caller.ts), for the calls that are the person's own (Accept: dmalis/shepherdr#274)
+export async function act(hub: Hub, b: any, compat: Compat, who?: () => Caller): Promise<unknown> {
   // what waited for an answer before a restart goes on waiting (dmalis/shepherdr#59)
   restoreHeld(hub, compat);
   if (b?.type === "send-state" && typeof b.cid === "string") return sendState(b.cid.slice(0, 80));
@@ -858,8 +864,9 @@ export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
     }
     case "accept": {
       const { ref, folder, machine } = taskOf(b);
-      // dmalis/shepherdr#616: the pair its card showed held for a vision change, merged only while GitHub shows it
-      const r = await task(["accept", ref, ...visionPairArgs(b)], folder, machine);
+      // dmalis/shepherdr#616: the pair its card showed held for a vision change, merged only while GitHub shows it;
+      // #274: who asked, as herdr-task tells an agent's accept from the person's
+      const r = await task(["accept", ref, ...visionPairArgs(b), ...acceptBy(who?.())], folder, machine);
       let out: any = null;
       try { out = JSON.parse(r.stdout); } catch {}
       if (r.code !== 0 || out?.error) throw new Error(out?.error || r.stderr.trim() || "herdr-task accept failed");

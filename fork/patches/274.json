@@ -1,0 +1,31 @@
+{
+  "issue": 274,
+  "name": "Agents can't merge your tasks",
+  "files": [
+    "fork/specs/app-yes-gap.md",
+    "mods/tasks/bin/herdr_task/caller.py",
+    "mods/tasks/bin/herdr_task/merge_ask.py",
+    "mods/tasks/bin/herdr_task/asks.py",
+    "mods/tasks/bin/herdr_task/cli.py",
+    "mods/tasks/bin/herdr_task/commands.py",
+    "mods/tasks/bin/herdr_task/feedback_page.py",
+    "mods/tasks/bin/herdr_task/github.py",
+    "mods/tasks/bin/herdr_task/overrides.py",
+    "service/caller.ts",
+    "service/actions.ts",
+    "service/main.ts",
+    "service/model.ts",
+    "service/next.ts",
+    "test/home_guard.py",
+    "web/shared/merge-ask.ts",
+    "web/shared/types.ts",
+    "web/plugins/alerts/merge-ask.tsx",
+    "web/plugins/tasks/client.tsx",
+    "web/demo/data.ts",
+    "web/demo/serve.ts"
+  ],
+  "tests": [
+    "test/test_merge_ask.py",
+    "service/merge-ask.test.ts"
+  ]
+}

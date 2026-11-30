@@ -277,3 +277,9 @@ for k, v in (("GIT_AUTHOR_NAME", "Test"), ("GIT_AUTHOR_EMAIL", "test@example.inv
              ("GIT_COMMITTER_NAME", "Test"), ("GIT_COMMITTER_EMAIL", "test@example.invalid")):
     os.environ.setdefault(k, v)
 sys.addaudithook(_audit)
+# dmalis/shepherdr#274: a run started from an agent's terminal descends from herdr-core, which herdr-task reads as an
+# agent's call whatever the environment says (herdr_task/caller.py). In this process the tests' calls are the person's
+# unless a test says otherwise (its own stand-in family, or a patched from_agent); a program a test starts still looks.
+sys.path.insert(0, os.path.join(ROOT, "mods", "tasks", "bin"))
+from herdr_task import caller as _caller  # noqa: E402
+_caller.LOOK = False

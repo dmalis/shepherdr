@@ -90,6 +90,10 @@ def caller():
     from .base import hc_json
     me = os.environ.get("HC_TERMINAL_ID")
     if not me:
+        from .caller import from_agent  # dmalis/shepherdr#274: a herdr-core terminal's process without its id
+        if from_agent():
+            raise Fail("This runs in a herdr-core terminal without its HC_TERMINAL_ID, so nothing was done: run it with "
+                       "the terminal's own environment.")
         return {}
     k = hc_json("get", me)
     if not k:

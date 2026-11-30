@@ -517,6 +517,12 @@ def cmd_show(args):
         text += show_lines(t)
     from .overrides import show_lines as override_lines  # dmalis/shepherdr#617: who set its own settings
     text += override_lines(t)
+    from . import merge_ask  # dmalis/shepherdr#274: who merged it, and a merge an agent asked the person for
+    if t.get("receipt"):
+        r = t["receipt"]
+        text.append(f"{merge_ask.words(r)}, {time.strftime('%Y-%m-%d %H:%M', time.localtime((r.get('at') or 0) / 1000))}")
+    if isinstance(t.get("merge_ask"), dict):
+        text.append(f"merge asked of the person by {t['merge_ask'].get('by') or 'an agent'} (request {t['merge_ask'].get('id')})")
     if v.get("agents_md"):
         text.append(f"for AGENTS.md: {v['agents_md']}")
     if v.get("pr"):
@@ -2713,6 +2719,11 @@ def cmd_merge(args):
         t = s.find(args.id)
         if t.get("mode") != "worktree" or not t.get("worktree"):
             raise Fail(f"{s.name(t)} works in the folder itself; there is nothing to merge.")
+        from . import merge_ask  # dmalis/shepherdr#274: an agent's merge of a task that waits for the person: its card asks
+        asked = merge_ask.guard(s, t, args, "merge")
+        if asked:
+            raise asked
+        merge_ask.asked_by(t, args)
         sent, started, how = None, False, "agent"
         if t.get("pr") or own_open_pr(s, t):
             # On GitHub: Herdr merges the pull request itself (squash), then tidies up here.
@@ -2797,6 +2808,10 @@ def cmd_accept(args):
         no = vision_hold.refused(s, t, args)
         if no:
             raise Fail(f"{s.name(t)} isn't accepted. {no}")
+        from . import merge_ask  # dmalis/shepherdr#274: an agent's accept of a task that waits for the person: its card asks
+        asked = merge_ask.guard(s, t, args, "accept")
+        if asked:
+            raise asked
         # Its agent at work again since it said ready: never accepted half done. Working again
         # (saved), and refused after the store is.
         if busy_again(t, [detail(k) for k in live_agents(s.key(t))]):
@@ -2819,6 +2834,7 @@ def cmd_accept(args):
         t.pop("attention", None)
         wt = t.get("worktree") if t.get("mode") == "worktree" else None
         t["accepted_at"] = now()
+        merge_ask.asked_by(t, args)  # dmalis/shepherdr#274: who, for the receipt once it merges
         s.dirty = True
         if not wt:
             # Worked in the folder itself: nothing to merge.

@@ -236,9 +236,10 @@ def main():
         print(f"herdr-task: {verb} runs on the machine that has the task, from its own agent's terminal: nothing sent.",
               file=sys.stderr)
         return 1
-    if verb == "accept" and lead and in_agent_terminal() and "--by-agent" not in rest:
+    if verb in ("accept", "merge") and lead and in_agent_terminal() and "--by-agent" not in rest:
         # dmalis/shepherdr#616: an agent's accept sent to another machine or run as a job says so there, where its
-        # terminal can't be read: a vision hold is the person's own Accept (vision_hold.refused)
+        # terminal can't be read: a vision hold is the person's own Accept (vision_hold.refused); #274: and a task that
+        # waits for the person becomes its card's request (merge_ask.guard), for merge too
         argv.insert(argv.index(verb) + 1, "--by-agent")
     if argv[:1] == ["--detach"]:
         # #1211: the window's way to run an action that may outlast its 30 s (an Accept waiting on GitHub's merge)
@@ -618,6 +619,8 @@ def main():
     c.add_argument("--head", help="the head commit its card showed held (with --base): merged only while GitHub shows that pair")
     c.add_argument("--base", help="the base commit its card showed held (with --head)")
     c.add_argument("--by-agent", action="store_true", help=argparse.SUPPRESS)  # from an agent's terminal (main)
+    # dmalis/shepherdr#274: Shepherdr's service says the app asked (the receipt's way), believed only from the person
+    c.add_argument("--via", choices=["app"], help=argparse.SUPPRESS)
     agent_opts(c)
     c.add_argument("--space")
     cmd("reopen", lambda a: cmd_state(a, "reopen"), "undo done or ready; a queued or scheduled task goes back to to do")
@@ -814,6 +817,9 @@ def main():
     c.add_argument("--withdraw", action="store_true", help="take back a fix request that no longer applies (its agent stood "
                    "down, or it was fixed elsewhere): the task goes back to Ready and that problem isn't raised again at the same commit")
     c = cmd("merge", cmd_merge, "ask the task's agent to merge it (the Merge button)")
+    # dmalis/shepherdr#274: as accept's (an agent's call; the app's, for the receipt)
+    c.add_argument("--by-agent", action="store_true", help=argparse.SUPPRESS)
+    c.add_argument("--via", choices=["app"], help=argparse.SUPPRESS)
     agent_opts(c)
     c.add_argument("--space")
     c = cmd("resume", cmd_resume, "continue a stopped task")

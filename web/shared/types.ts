@@ -478,6 +478,10 @@ export interface Task {
   waitsWhy?: string
   /** Ready and held for a change to the vision file: the pair its Accept is for (dmalis/shepherdr#616) */
   visionHeld?: { head: string; base: string }
+  /** dmalis/shepherdr#274: a merge an agent asked you for (its card in the task's thread), while it is Ready */
+  mergeAsk?: import('./merge-ask.ts').MergeAsk
+  /** dmalis/shepherdr#274: who merged it, by which way, when and which commit, once it is Done */
+  receipt?: import('./merge-ask.ts').Receipt
   /** done and merged, its branch has commits after what merged (dmalis/shepherdr#48): offered as a follow-up task */
   afterMerge?: AfterMerge
   /** Working, and none of its agents busy (their live state): a still mark, never the turning ring (dmalis/shepherdr#48) */

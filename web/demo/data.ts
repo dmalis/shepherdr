@@ -391,6 +391,16 @@ const stallsDay = (s: Snapshot): Snapshot => ({
 // its own None. SHOP-21 used the round Shepherdr added (1 of 2) and one you added; at its next decision Shepherdr may add
 // no more there, so the decision is yours, with its recommendation, and Add a review round runs on the card itself.
 // SHOP-25's task agent asked to turn its Final check off: nothing changes until you say yes on its card.
+// dmalis/shepherdr#274: ?case=merge has Shepherdr asking to merge SHOP-12, which waits for you (Merge "ask me first"):
+// nothing merged until you say yes on its card. Merged tasks say who merged them, how, when and which commit.
+const mergeDay = (s: Snapshot): Snapshot => ({
+  ...s,
+  tasks: s.tasks.map((t) => t.id === 'SHOP-12' ? { ...t, mergeAsk: { id: 'a1b2c3d4e5f6', by: 'the Assistant', how: 'accept' as const, at: NOW - 2 * min } }
+    : t.id === 'SHOP-20' ? { ...t, receipt: { by: 'person' as const, via: 'app' as const, at: NOW - 25 * min, commit: '9e4c1a07b2d35f6e8a1c0b9d7e2f4a6c3b5d8e01' } }
+    : t.id === 'BLOG-14' ? { ...t, receipt: { by: 'setting' as const, via: 'setting' as const, at: NOW - 3 * hour, commit: '4d7a2e91c0b3f58e6a2d1c7b9e0f3a5d8c4b6e12' } }
+    : t),
+})
+
 const LAW_WAIT = 'w-shop21-law'
 const lawDay = (s: Snapshot): Snapshot => {
   const c = s.config!
@@ -560,7 +570,8 @@ const pinsDay = (s: Snapshot, stopped: boolean): Snapshot => ({
     ...['SHOP-21', 'SHOP-25', 'SHOP-24'].map((id) => ({ id: 'attention', chat: `${id}/worker`, place: P.shop, task: id, at: NOW - 6 * min, text: PINS[id]!.report!.msg, assistantFirst: true as const }))],
 })
 
-export function snapshot(mode: 'normal' | 'empty' | 'down' | 'more' | 'long' | 'one' | 'five' | 'post' | 'ship' | 'machines' | 'handup' | 'triage' | 'drafts' | 'cards' | 'radar' | 'asks' | 'stalls' | 'gate' | 'law' | 'pins' | 'pinstop' = 'normal'): Snapshot {
+export function snapshot(mode: 'normal' | 'empty' | 'down' | 'more' | 'long' | 'one' | 'five' | 'post' | 'ship' | 'machines' | 'handup' | 'triage' | 'drafts' | 'cards' | 'radar' | 'asks' | 'stalls' | 'gate' | 'law' | 'pins' | 'pinstop' | 'merge' = 'normal'): Snapshot {
+  if (mode === 'merge') return mergeDay(snapshot('normal'))   // dmalis/shepherdr#274
   if (mode === 'pins' || mode === 'pinstop') return pinsDay(snapshot('normal'), mode === 'pinstop')
   if (mode === 'asks') return asksDay(snapshot('normal'))
   if (mode === 'stalls') return stallsDay(snapshot('normal'))

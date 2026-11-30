@@ -660,6 +660,13 @@ def cmd_override(args):
     if bool(args.yes) == bool(args.no):
         raise Fail("override takes --request <id> and --yes or --no.")
     from .answer_first import review_settings, settings_note
+    from .merge_ask import answer  # dmalis/shepherdr#274: a merge request's Not now, on the same card action
+    with open_store(args) as s:
+        t = s.find(args.id)
+        merge_said = answer(s, t, args.request, bool(args.yes))
+        out = view(s, t) if merge_said is not None else None
+    if merge_said is not None:
+        return say(args, {**out, "applied": False}, merge_said)
     with open_store(args) as s:
         t = s.find(args.id)
         before = review_settings(s, t, [f"{f}=" for f in GUARDED]) if t.get("state") == "running" else None

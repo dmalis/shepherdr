@@ -31,6 +31,8 @@ import { StatusIcon } from './icon.tsx'
 import { AfterMergeCard } from './after-merge.tsx'
 import { handUpCards } from '@plugins/alerts/hand-up.tsx'
 import { overrideCards } from '@plugins/alerts/override-ask.tsx'   // fork #617
+import { mergeAskCards } from '@plugins/alerts/merge-ask.tsx'   // fork #274
+import { receiptWords } from '@shared/merge-ask.ts'   // fork #274
 import { withGroups } from '@client/card-group.tsx'
 import { TASK_KINDS } from './groups.ts'
 import { fromSpace, rowWhere, TaskWhere } from './where.tsx'
@@ -374,7 +376,9 @@ export function ReviewCard({ t, ctx }: { t: Task; ctx: 'chat' | 'thread' }) {
     // its state's first word stays with its name; the rest ("nothing to merge"), what it found and what came after are
     // one line of words after it, wrapping as words do inside the chat's column (kind.css .kline), never cut
     const [word, ...tail] = statusWord(t).word.split(' · ')
-    const said = [...tail, t.closedAlone && t.summary ? t.summary : '', am].filter(Boolean).join(' · ')
+    // fork #274: who merged it, by which way, when and which commit, right after "Done and merged"
+    const got = t.receipt && t.merged ? receiptWords(t.receipt, Date.now(), undefined, false) : ''
+    const said = [got, ...tail, t.closedAlone && t.summary ? t.summary : '', am].filter(Boolean).join(' · ')
     return (
       <DoneRow>
         <span className="kline">
@@ -508,7 +512,7 @@ function taskCards(snap: Snapshot, thread: Thread): { key: string; at?: number; 
     const alert = taskAlerts(snap).get(t.id)
     // each where it came up among the messages, never held at the end (SHEP-419)
     // a Ready card still waiting goes below what was said after it (#1475)
-    return [...(reviewing(t) ? [{ key: `review:${t.id}`, at: t.needsAt ?? t.needsAtWas, past: tstate(t) === 'done', after: () => true, node: <ReviewCard t={t} ctx="thread" /> }] : []), ...(t.checksWait ? [{ key: `checks:${t.id}`, at: t.at, after: () => true, node: <ChecksCard t={t} /> }] : []), ...(t.queueUnsure ? [{ key: `queue-entry:${t.id}`, at: t.needsAt ?? t.at, after: () => true, node: <QueueEntryCard t={t} /> }] : []), ...(halted(t) ? [{ key: `stopped:${t.id}`, at: t.needsAt, node: <StoppedCard t={t} /> }] : []), ...(offersAfterMerge(t) ? [{ key: `after-merge:${t.id}`, at: t.doneAt, after: () => true, node: <AfterMergeCard t={t} /> }] : []), ...(alert ? [{ key: `alert:${alert.id}`, at: alert.at, after: () => true, node: <AlertCard a={alert} /> }] : []), ...handUpCards(snap, t), ...overrideCards(t)]
+    return [...(reviewing(t) ? [{ key: `review:${t.id}`, at: t.needsAt ?? t.needsAtWas, past: tstate(t) === 'done', after: () => true, node: <ReviewCard t={t} ctx="thread" /> }] : []), ...(t.checksWait ? [{ key: `checks:${t.id}`, at: t.at, after: () => true, node: <ChecksCard t={t} /> }] : []), ...(t.queueUnsure ? [{ key: `queue-entry:${t.id}`, at: t.needsAt ?? t.at, after: () => true, node: <QueueEntryCard t={t} /> }] : []), ...(halted(t) ? [{ key: `stopped:${t.id}`, at: t.needsAt, node: <StoppedCard t={t} /> }] : []), ...(offersAfterMerge(t) ? [{ key: `after-merge:${t.id}`, at: t.doneAt, after: () => true, node: <AfterMergeCard t={t} /> }] : []), ...(alert ? [{ key: `alert:${alert.id}`, at: alert.at, after: () => true, node: <AlertCard a={alert} /> }] : []), ...mergeAskCards(t), ...handUpCards(snap, t), ...overrideCards(t)]
   }
   // cards stay in the chat that asked (SHEP-325): a space's Tasks also holds what works in its folder, its chat does not
   const mine = tasksIn(snap, thread.place).filter((t) => isEverything(snap, thread.place) || t.place === thread.place)

@@ -20,6 +20,7 @@ import { DATA, SOCK, OTHER_SOCKS, TOKEN, PORT, HOME, ensureData, settingsFile, w
 import { holdLock } from "./lock.ts";
 import { gate, localCaller, type Gate } from "./auth.ts";
 import { refusedWhy, trustedPeer } from "./peer.ts";
+import { APP, callerOf, type Caller } from "./caller.ts";
 import { whoami, share, served, unshare, restoreShare, httpsPort, webLink, webOrigin, deviceOf, forwardedFrom, HTTPS_PORT_FILE, type Me } from "./tailscale.ts";
 import { qrFile } from "./qr.ts";
 import { webFile } from "./static.ts";
@@ -735,7 +736,8 @@ const voiceIO: VoiceIO = {
   async send(key, text) { await act(hub, { type: "send", chat: key, text, human: true }, compat); note("message.sent", { chat: key, how: "talk" }); },
   async action(body) {
     const answeredAt = Date.now();
-    const r = await doAction(body);
+    // the voice session's actions are the app's (the person speaking in it)
+    const r = await doAction(body, () => APP);
     const text = await r.text();
     if (!r.ok) throw new Error(text.trim() || "That didn't go through.");
     let result: any;
@@ -817,7 +819,9 @@ const ANSWERS = new Set(["answer", "send", "accept", "close", "task-resume", "ke
 const TASK_ACTS = new Set(["accept", "close", "delete", "archive", "reopen", "task-resume", "task-start", "task-move", "task-rename", "task-urgent", "task-handup-settled", "task-queue-checked", "schedule"]);
 
 /** One of the web app's actions (an Action, POST /api/action), as the page sends it: a voice call's acts go here too. */
-async function doAction(body: any): Promise<Response> {
+// who: who made the request (caller.ts), looked up only by an action that needs it (Accept, dmalis/shepherdr#274);
+// none: an action the service makes itself
+async function doAction(body: any, who?: () => Caller): Promise<Response> {
   // an artifact's own actions: delete, rename, pin, restore a version, keep a proof, a note with its spot, an answer
   if (typeof body?.type === "string" && body.type.startsWith("artifact-")) {
     const done = await artifactAction(body).catch((e) => ({ ok: false, error: (e as Error).message }));
@@ -1074,7 +1078,7 @@ async function doAction(body: any): Promise<Response> {
     // a task acted on: where its list is, to read it again once it is done (below)
     const ref = typeof body?.task === "string" ? body.task : typeof body?.chat === "string" ? body.chat.split("/")[0] : null;
     const onTask = TASK_ACTS.has(body?.type) && ref ? compat.taskOf(ref) : null;
-    const r = await act(hub, body, compat).finally(() => closing?.());
+    const r = await act(hub, body, compat, who).finally(() => closing?.());
     // fork Needs you 4/6: the person answered there (a card, a message, an accept, keys in its terminal): an action of
     // that chat or task that closes now was answered, not moved on by itself (a late tap on its alert says so)
     // An answer names its card: only that card was answered.
@@ -1368,7 +1372,11 @@ const server = Bun.serve<{ who: string }>({
       }
       return json(await activity(r, id));
     }
-    if (path === "/api/action" && req.method === "POST") return doAction(await req.json().catch(() => null));
+    if (path === "/api/action" && req.method === "POST") {
+      // dmalis/shepherdr#274: who opened the connection (an agent, by its process family), read while it is still open
+      const port = srv.requestIP(req)?.port, via = pass.via;
+      return doAction(await req.json().catch(() => null), () => callerOf(via, port, PORT));
+    }
     if (path === "/api/glance" && req.method === "GET") {
       // the phone's and watch's small live feed (SHEP-246, docs/glance.md): the doc, or its stream (one frame per change)
       if (url.searchParams.get("stream") !== "1") {

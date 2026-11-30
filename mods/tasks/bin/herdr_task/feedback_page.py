@@ -24,10 +24,15 @@ ACTION = re.compile(r"[A-Z][a-z]*(?: [a-z-]+){0,4}")
 
 def in_agent_terminal(env=None):
     """An agent's terminal (any herdr-core terminal has HC_TERMINAL_ID): the person's calls are refused there. Agents
-    run as the same user, so this stops mistakes, not a determined agent; their instructions forbid it too."""
+    run as the same user, so this stops mistakes, not a determined agent; their instructions forbid it too.
+    dmalis/shepherdr#274: this process's own call (no env given) is also an agent's when it descends from herdr-core,
+    whatever its environment says (caller.py): an agent can unset HC_TERMINAL_ID, not its parents."""
     if env is None:
         from . import base  # base drops another core session's terminal id (FOREIGN_TERMINAL): still an agent's
         env = os.environ if not getattr(base, "FOREIGN_TERMINAL", False) else {"HC_TERMINAL_ID": "another session's"}
+        if not (env.get("HC_TERMINAL_ID") or env.get("HC_TERMINAL_SOCKET")):
+            from .caller import from_agent
+            return from_agent()
     return bool(env.get("HC_TERMINAL_ID") or env.get("HC_TERMINAL_SOCKET"))
 
 

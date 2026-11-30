@@ -1472,6 +1472,12 @@ def finish(s, task, even_if_busy=False, quiet=False):
         task.pop(k, None)
     s.dirty = True
     later = False
+    from . import merge_ask  # dmalis/shepherdr#274: who merged it, by which way, when and which commit
+    if task.get("merged"):
+        merge_ask.record(task)
+    else:
+        task.pop("merge_by", None)
+        task.pop("merge_ask", None)
     if task.get("merged"):
         base_moved(s, task)
         from .after_merge import note_merged, record, unsaved

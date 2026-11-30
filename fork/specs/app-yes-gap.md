@@ -1,7 +1,8 @@
 # The app's yes can't be told from an agent's (dmalis/shepherdr#274): what was found
 
-Findings only. A passkey (WebAuthn) design was drafted and dropped on the person's word: no passkey and no extra
-sign-in step. A different approach comes as a new direction. Upstream checked: v3.2.25, main 19bf20a5; related: none.
+A passkey (WebAuthn) design was drafted and dropped on the person's word: no passkey and no extra sign-in step. The
+first slice built instead is below ("Slice 1: agents can't merge your tasks"). Upstream checked: v3.2.25, main
+19bf20a5; related: none.
 
 ## The gap
 
@@ -34,3 +35,32 @@ sign-in step. A different approach comes as a new direction. Upstream checked: v
 - What herdr-task trusts: triage.py `yeses()` (also read by triage_fix.py for a start's yes), and cli.py's
   `--by-agent` mark for accept.
 - A "No" never needs guarding: refusing is never the risky step.
+
+## Slice 1: agents can't merge your tasks
+
+No new step for the person. Three parts:
+
+- **Who's asking, from the process family.** Every agent runs in a herdr-core terminal, so its processes descend from
+  herdr-core (`herdr-core hold`, the terminal holder, or `herdr-core serve`). herdr-task (`herdr_task/caller.py`) walks
+  its own parent chain, and its session leader's, through /proc on Linux or one `ps` listing on macOS: a call from that
+  family is an agent's whatever HC_TERMINAL_ID says. The env check stays. Shepherdr's service (`service/caller.ts`)
+  finds the process behind a loopback request (Linux: the socket's inode in /proc/net/tcp, then /proc/<pid>/fd; macOS:
+  netstat or lsof, as peer.ts) and checks the same family, only when an Accept arrives. A request that came through
+  tailscaled is the app's.
+- **The guard.** `herdr-task accept` and `merge` from an agent, on a task that waits for the person (it has something
+  to merge and won't merge by its own Merge setting: "ask me first", or held for risk, vision or proof), merge
+  nothing. The task's thread gets a card instead: "Merge <task>? Shepherdr asked. Nothing merges until you say yes."
+  with Merge (the person's own Accept) and Not now (`herdr-task override --request <id> --no`). Merges by the task's
+  Merge setting, and an agent marking done a task with nothing to merge, are unchanged. A vision change keeps its own
+  refusal (#616).
+- **The receipt.** A merged task keeps who merged it, by which way (the app, the person's terminal, the Assistant,
+  an agent, its Merge setting, GitHub), when, and which commit: one line on its card ("Done and merged · by you in
+  the app · 14:02 · a1b2c3d") and in `herdr-task show`.
+
+What it doesn't cover:
+
+- A process that leaves the family on purpose (setsid and a double fork, `systemd-run`, launchd), and an agent's curl
+  to the machine's own Tailscale link (tailscaled opens that connection, so its sender can't be seen). Shepherdr's
+  line stays "stops mistakes, not a determined agent".
+- `gh pr merge` with the person's own gh sign-in, and editing Shepherdr's files.
+- Triage's Yes, Post it and settings confirmations: later slices, on the same caller check.
