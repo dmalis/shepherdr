@@ -426,7 +426,9 @@ export class Model {
           // agent of its own busy (its live state): a still mark, never the turning ring
           after_merge: task.after_merge ?? null,
           // dmalis/shepherdr#581: the vision it kept from its start (its path and state only, never its text)
-          vision: task.vision && typeof task.vision === "object" ? { state: task.vision.state ?? null, path: task.vision.path ?? null, at: task.vision.at ?? null } : null,
+          vision: task.vision && typeof task.vision === "object" ? { state: task.vision.state ?? null, path: task.vision.path ?? null, at: task.vision.at ?? null,
+            // dmalis/shepherdr#643: who set its path then (take writes none for Herdr's default)
+            by: typeof task.vision.by === "string" ? task.vision.by : null } : null,
           // still unless an agent or helper of its own says it's working: an unknown state is still, and only an agent
           // being launched (or one just handed a problem) turns it before it reports
           idle: p.section === "working" && !(live.length ? Date.now() - (task.handed_at ?? 0) < STARTING_MS || (starting(task) && live.some((a) => !a.status)) : starting(task))

@@ -61,8 +61,9 @@ Reset.
 ### What applies here
 
 A repo's Tasks page, and a task's menu on its page, open **What applies here** (dmalis/shepherdr#602): a read-only
-list of the values that shape its tasks (review, rounds, Must fix, Final check, reviewer, Merge, Proof, Who decides,
-Ask me after, the task agent, checkout and base branch). Each row says:
+list of the values that shape its tasks (review, rounds, Must fix, Final check, reviewer, Merge, Proof, Project vision,
+Who decides, Ask me after, the task agent, checkout and base branch). Its values are the editor's: both read the same
+layers, the older machine setting too (dmalis/shepherdr#640). Each row says:
 
 - **Where it comes from:** Everywhere, This project, This task, Default (Herdr's own, nothing set), This machine (an
   older machine setting herdr-task still reads) or Not recorded (the task kept the value, and its record doesn't say
@@ -71,13 +72,17 @@ Ask me after, the task agent, checkout and base branch). Each row says:
   follows the level above; Off and 0 are values. An older setting's start command shows as its CLI, model and effort
   only.
 - **When it reaches a task:** when it is added (checkout, a base branch set here), from its brief when it starts
-  (review, rounds, Final check, reviewer, Who decides), at each review round (Must fix, rounds set by hand), when it
+  (review, rounds, Final check, reviewer, Who decides, Project vision), at each review round (Must fix, rounds set by hand), when it
   says ready (Merge), from its brief and again at ready (Proof), when a wait opens (Ask me after), at its agent's next
   start (the task agent), or when its worktree is made (a base no one set: the folder's branch then). A folder its
   task list says has no git shows In the folder itself, with no base.
 - **On a task:** what herdr-task will actually use. A value kept from its brief, its start, its queue entry, its wait or
   its ready shows as kept, with "This project now: …" when the project gives new tasks something else, so a task's own
-  seven rounds sit beside the project's two (a cap its brief's words set says so). Final check says Off where it can't
+  seven rounds sit beside the project's two (a cap its brief's words set says so). Merge and Project vision name
+  today's source too when it differs from the kept one, or the kept one isn't recorded ("When all checks pass, from
+  Everywhere"). Project vision shows the file path a task's brief kept as it started and who set it then (None kept:
+  it started before the setting, or with the vision off), and a project's shows its path or Off (the project's own
+  false, or the plugin switched off). Final check says Off where it can't
   run (not in its own worktree, or reviewer records off), with the choice beside it. The reviewer its brief kept runs
   every round; its own later pick shows as waiting for its next brief. A restart starts its agent's last command
   again, so "Next start: …" shows only when its pick was edited after that start. Merge shows the value it said ready

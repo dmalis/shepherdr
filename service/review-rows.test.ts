@@ -112,7 +112,9 @@ test("#602: a task's own seven rounds, its brief's kept rounds and Merge right a
       brief_review: { on: true, by: "repo", rounds: 2, rounds_by: "repo", final_check: false }, proof_held: true,
       agents: [{ argv, agent: "codex" }], review_reviewer: { agent: "claude", command: "env claude --permission-mode dontAsk" } },
     { id: 2, title: "Kept", state: "running", mode: "worktree", worktree: "/wt2", base: "main",
-      brief_review: { on: true, by: "all", rounds: 3, rounds_by: "all", final_check: true, final_check_by: "task" } },
+      brief_review: { on: true, by: "all", rounds: 3, rounds_by: "all", final_check: true, final_check_by: "task" },
+      // dmalis/shepherdr#643: the vision it started with (vision.take), its path set by the repo then
+      vision: { state: "used", path: "docs/v.md", at: 5, by: "repo", copy: "/store/.vision/x.md", sha: "abc" } },
     // said ready under "checks", the project's Right away since; waits for GitHub's approval
     { id: 3, title: "Approval", state: "ready", mode: "worktree", worktree: "/wt3", base: "main", auto_merge: "checks",
       pr: { number: 5, url: "u", needs_approval: true }, review_records: false, set: { final_check: "on" },
@@ -142,13 +144,14 @@ test("#602: a task's own seven rounds, its brief's kept rounds and Merge right a
   const a = rows(one), b = rows(two), c3 = rows(out.tasks[2]), d = rows(out.tasks[3]);
   expect(a.rounds).toMatchObject({ value: "7 rounds", from: "task", when: "round", usual: "2 rounds" });
   // Proof held it at ready: it was set to merge on its own (proof_hold.policy), which way isn't kept
-  expect(a.merge).toMatchObject({ value: "On its own", from: "unknown", kept: true, usual: "Right away", hold: "Waiting for proof" });
+  // its source isn't kept either, so today's is named (dmalis/shepherdr#640)
+  expect(a.merge).toMatchObject({ value: "On its own", from: "unknown", kept: true, usual: "Right away, from This project", hold: "Waiting for proof" });
   // a restart starts its last command again: no next start promised
   expect(a.agent).toMatchObject({ value: "Codex · gpt-5 · high", from: "unknown", note: "A restart starts it the same way" });
   expect(a.agent.pending).toBeUndefined();
   expect(a.reviewer).toMatchObject({ value: "Claude Code", kept: true });
   // its merge as set when it said ready, beside what it waits on now; Final check off without reviewer records
-  expect(c3.merge).toMatchObject({ value: "When all checks pass", from: "unknown", kept: true, usual: "Right away", hold: "Merges once it's approved" });
+  expect(c3.merge).toMatchObject({ value: "When all checks pass", from: "unknown", kept: true, usual: "Right away, from This project", hold: "Merges once it's approved" });
   expect(c3.final_check).toMatchObject({ value: "Off", from: "task", note: "Set to On. It needs reviewer records, which are off for it" });
   expect(c3.agent).toMatchObject({ value: "Claude Code · opus", pending: "Next start: Claude Code · low" });
   expect(d.agent).toMatchObject({ value: "Codex · gpt-5", from: "unknown", kept: true, when: "queued" });
@@ -156,4 +159,9 @@ test("#602: a task's own seven rounds, its brief's kept rounds and Merge right a
   expect(b.rounds).toMatchObject({ value: "3 rounds", from: "everywhere", kept: true, usual: "2 rounds" });
   expect(b.final_check).toMatchObject({ value: "On", from: "task", kept: true });
   expect(b.merge.hold).toBeUndefined();
+  // dmalis/shepherdr#643: who set its vision's path reaches the task and its sheet's facts alike; its copy's place never
+  expect(two.vision).toEqual({ path: "docs/v.md", at: 5, by: "repo" });
+  expect(two.settings.visionKept).toEqual({ path: "docs/v.md", by: "repo", state: "used" });
+  expect(b.vision).toMatchObject({ value: "docs/v.md", from: "project", kept: true, usual: "VISION.md, from Default" });
+  expect(JSON.stringify(out.tasks)).not.toContain("/store/.vision");
 });

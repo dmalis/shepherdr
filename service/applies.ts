@@ -12,7 +12,9 @@ const word = (v: unknown, n = 80) => (typeof v === "string" && v.trim() ? v.trim
 // fork #616: a vision hold's own words (vision_hold.WHY or UNREAD), its full stop dropped; the confirmed words else
 const visionWhy = (h: unknown) => word((h as { why?: unknown })?.why, 160)?.replace(/\.$/, "") ?? VISION_HOLD_WORDS;
 const by = (v: unknown) => (v === null ? null : word(v, 20));
-const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : undefined);
+// vision.py STATES but off: a kept copy is never off (take keeps none then)
+const VISION_STATES = ["used", "missing", "unreadable", "too_big", "outside"];
+const num = (v: unknown) =>(typeof v === "number" && Number.isFinite(v) && v > 0 ? v : undefined);
 
 /** A repo's layers (herdr_task/settings.py settings_layers): Everywhere's; the older machine layer of its machine (the
  *  serving machine's is "local", or the name a pushed file's "here" gives it); its own (`own`: next.ts repoOwn). */
@@ -92,6 +94,9 @@ export function taskFacts(task: any): Omit<TaskSettingFacts, "repo"> {
     const v = obj(t.set)[k];
     if (k === "review_rounds" ? Number.isInteger(v) && v >= 0 && v <= 10 : typeof v === "string" && v.length <= 20) set[k] = v;
   }
+  // dmalis/shepherdr#643: its own vision path, or false for off (vision.py set_value; "" is the settings' again)
+  const ov = obj(t.set).vision;
+  if (ov === false || (typeof ov === "string" && ov.trim() && ov.length <= 300)) set.vision = ov;
   if (Object.keys(set).length) out.set = set as TaskSettingFacts["set"];
   if (Number.isInteger(t.brief_rounds) && t.brief_rounds > 0 && t.brief_rounds <= 10) out.briefRounds = t.brief_rounds;
   const b = t.brief_review;
@@ -105,6 +110,10 @@ export function taskFacts(task: any): Omit<TaskSettingFacts, "repo"> {
   if (fk && typeof fk === "object" && typeof fk.on === "boolean") out.finalKept = { on: fk.on, ...("by" in fk ? { by: by(fk.by) } : {}) };
   const d = t.brief_decides;
   if (d && typeof d === "object" && word(d.value, 20)) out.decidesKept = { value: word(d.value, 20)!, ...("by" in d ? { by: by(d.by) } : {}) };
+  // dmalis/shepherdr#643: the vision it started with (vision.py take): its path, who set it then and the file's state;
+  // take writes no "by" for Herdr's default (path_of's None), so none is the default, never unknown
+  const vk = obj(t.vision);
+  if (typeof vk.path === "string" && vk.path.trim() && VISION_STATES.includes(vk.state)) out.visionKept = { path: vk.path.trim().slice(0, 300), by: by(vk.by) ?? null, state: vk.state };
   if (Number.isInteger(t.review_rounds_added) && t.review_rounds_added > 0) out.roundsAdded = t.review_rounds_added;
   Object.assign(out, overrideFacts(t));   // dmalis/shepherdr#617
   const rv = { agent: word(t.reviewer, 40), model: word(t.reviewer_model), effort: word(t.reviewer_effort, 20) };

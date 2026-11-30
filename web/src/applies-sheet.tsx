@@ -16,7 +16,7 @@ import './applies-sheet.css'
 
 const GROUPS: [string, AppliesRow['id'][]][] = [
   ['Review', ['review', 'rounds', 'must_fix', 'final_check', 'reviewer']],
-  ['Finishing', ['merge', 'proof', 'vision_changes']],
+  ['Finishing', ['merge', 'proof', 'vision', 'vision_changes']],
   ['Questions', ['decides', 'ask_after']],
   ['Agent and checkout', ['agent', 'checkout', 'base']],
 ]
@@ -65,7 +65,7 @@ function AppliesItem({ r, task }: { r: AppliesRow; task: boolean }) {
   return (
     <div className="ap-row">
       <dt>{r.label}</dt>
-      <dd className="ap-v">{r.value}</dd>
+      <dd className="ap-v" translate={r.path ? 'no' : undefined}>{r.value}</dd>
       <dd className="ap-m">
         <span className="ap-from" data-from={r.from}>{FROM_WORDS[r.from]}</span>
         <span className="ap-when">{when}</span>

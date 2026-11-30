@@ -498,8 +498,9 @@ export interface Task {
   needsAtWas?: number
   /** the last merge failed: why, in one line */
   mergeFailed?: string
-  /** dmalis/shepherdr#581: the project vision it started with (its path, kept then), only when one was used */
-  vision?: { path: string; at?: number }
+  /** dmalis/shepherdr#581: the project vision it started with (its path, kept then), only when one was used; by: who set
+   *  its path then (herdr-task's word, null: Herdr's default; dmalis/shepherdr#643) */
+  vision?: { path: string; at?: number; by?: string | null }
   /** dmalis/shepherdr#576: an older record's earlier merge queue entry may still be active, until someone checked GitHub */
   queueUnsure?: boolean
   /** it is in a git repository, on its own branch or worktree ("branch"), or changed the folder itself ("folder") */
@@ -2079,7 +2080,7 @@ export type AppliesFrom = 'everywhere' | 'project' | 'task' | 'default' | 'legac
 export type AppliesWhen = 'added' | 'brief' | 'round' | 'ready' | 'brief-ready' | 'wait' | 'launch' | 'queued' | 'worktree' | 'moved' | 'unrecorded'
 /** one row of What applies here */
 export interface AppliesRow {
-  id: 'review' | 'rounds' | 'must_fix' | 'final_check' | 'extra_rounds' | 'reviewer' | 'merge' | 'proof' | 'decides' | 'vision_changes' | 'ask_after' | 'agent' | 'checkout' | 'base'
+  id: 'review' | 'rounds' | 'must_fix' | 'final_check' | 'extra_rounds' | 'reviewer' | 'merge' | 'proof' | 'decides' | 'vision' | 'vision_changes' | 'ask_after' | 'agent' | 'checkout' | 'base'
   label: string
   value: string
   from: AppliesFrom
@@ -2103,6 +2104,8 @@ export interface AppliesRow {
   cmd?: Partial<AgentPick>
   /** Final check: whether reviewer records cover it here (tasks.review_records; without them it never runs) */
   covered?: boolean
+  /** dmalis/shepherdr#643: the value is a file path, never translated */
+  path?: boolean
 }
 
 /** dmalis/shepherdr#602: what herdr-task keeps on a task that explains its settings, only what What applies here shows
@@ -2111,11 +2114,14 @@ export interface TaskSettingFacts {
   /** its project's key in Config.repos: the folder it works in, on its machine */
   repo: string
   /** its own --set */
-  set?: { review?: 'on' | 'off'; review_rounds?: number; must_fix?: string; merge?: string; proof?: 'on' | 'off'; final_check?: 'on' | 'off'; decides?: string; vision_changes?: string }
+  set?: { review?: 'on' | 'off'; review_rounds?: number; must_fix?: string; merge?: string; proof?: 'on' | 'off'; final_check?: 'on' | 'off'; decides?: string; vision?: string | false; vision_changes?: string }
   /** what its brief said of review (herdr-task keep_review), with who set each part then */
   brief?: { on: boolean; by?: string | null; rounds?: number; roundsBy?: string | null; finalCheck?: boolean; finalCheckBy?: string | null }
   /** what its brief said of Who decides */
   decidesKept?: { value: string; by?: string | null }
+  /** dmalis/shepherdr#643: the vision file it started with (herdr-task vision.take): its path, who set that path then
+   *  (null: Herdr's default) and the file's state then. None: started before the setting, or with it off */
+  visionKept?: { path: string; by: string | null; state: string }
   /** rounds Shepherdr added (review-more) */
   roundsAdded?: number
   /** dmalis/shepherdr#617: who added each round (herdr-task's round_grants): Shepherdr's own as "k of N" */
@@ -2172,6 +2178,8 @@ export interface WaitOwner { owner: 'you' | 'shepherdr'; up?: string; deadline?:
 export interface RepoConfig extends LevelConfig {
   /** dmalis/shepherdr#602: What applies here, the values its tasks get, with their sources and timings */
   applies?: AppliesRow[]
+  /** dmalis/shepherdr#640: the rows (`own`'s ids) the older machine layer sets: their value when not set here */
+  older?: string[]
   /** its key in the settings file's repos: its folder here, "<machine>:<folder>" on another machine */
   key: string
   folder: string
