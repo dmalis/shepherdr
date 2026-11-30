@@ -58,6 +58,9 @@ export interface Outgoing {
   up?: number
   /** still sending: the network is gone or cut it off, and it goes again by itself */
   offline?: boolean
+  /** not yet confirmed only because Shepherdr didn't know it when asked, at this time (dmalis/shepherdr#671): it is
+   *  asked about again now and then, and becomes sent once Shepherdr says it went in. Never sent again by itself */
+  askAgain?: number
 }
 
 /** how long one try of Send waits for the server to answer: one with many pictures for another machine takes a while
@@ -133,7 +136,7 @@ const SLACK = 5000
 const sameFile = (a: string | undefined, b: string) => a === b || (!!a && a.split('/').pop() === b.split('/').pop())
 
 /** not yet confirmed: what it says and why; it stays until you remove it (dmalis/shepherdr#598) */
-export const unsure = (o: Outgoing, why: string): Outgoing => ({ ...o, state: 'unsure', error: why, waiting: undefined, waitsFor: undefined, queued: undefined, offline: undefined, pastAt: undefined })
+export const unsure = (o: Outgoing, why: string): Outgoing => ({ ...o, state: 'unsure', error: why, waiting: undefined, waitsFor: undefined, queued: undefined, offline: undefined, pastAt: undefined, askAgain: undefined })
 
 /** what this chat now shows of the pending ones Shepherdr said it sent. One that came back from the agent's log goes:
  *  by its id, or (from a machine on an older Shepherdr, or after its restart) by the very same message of yours: its

@@ -196,6 +196,61 @@ test('held for an answer, then unknown to Shepherdr: Not yet confirmed, and no m
   expect(row('w1')).toMatchObject({ state: 'unsure', cid: 'w1' })
 })
 
+test('dmalis/shepherdr#671: unknown while it went in, then went: it is sent after all, never a second POST', async () => {
+  storage()
+  let state = 'unknown'
+  serve(() => Response.json({ ok: true }), (b) => Response.json(b.type === 'send-state' ? { ok: true, state, ...(state === 'went' ? { at: 1234 } : {}) } : { ok: true }))
+  setOutbox(() => [{ cid: 'w2', chat: K, text: 'and the tests', files: [], at: Date.now(), state: 'sent', dispatch: 'maybe', waiting: true, waitsFor: 'answer' } as Outgoing])
+  await recheckWaiting()
+  expect(row('w2')).toMatchObject({ state: 'unsure' })
+  // still unknown, or going in right now: it stays as it is, and is asked about again
+  for (const s of ['unknown', 'sending']) {
+    state = s
+    await recheckWaiting()
+    expect(row('w2')).toMatchObject({ state: 'unsure' })
+  }
+  state = 'went'
+  await recheckWaiting()
+  await windows()
+  expect(row('w2')).toMatchObject({ state: 'sent', serverAt: 1234 })
+  expect(row('w2')?.error).toBeUndefined()
+  expect(showsAs(row('w2')!)).toEqual({ mark: 'sent' })
+  expect(others.filter((b) => b.type === 'send-state').length).toBe(4)
+  expect(posts.length).toBe(0)
+})
+
+test('dmalis/shepherdr#671: one an older page doubted as lost, kept on the device: asked again after a reload, and sent on went', async () => {
+  const st = storage()
+  serve(() => Response.json({ ok: true }), (b) => Response.json(b.type === 'send-state' ? { ok: true, state: 'went', at: 77 } : { ok: true }))
+  // as the page before this fix saved it: not yet confirmed for the lost reason, without askAgain
+  const old = { cid: 'o1', chat: K, text: 'the old one', files: [], at: Date.now() - 60_000, state: 'unsure', dispatch: 'maybe', error: 'Shepherdr lost track of it while it waited.' }
+  st.map.set(STORE, JSON.stringify([old]))
+  await reload()
+  expect(row('o1')).toMatchObject({ state: 'unsure' })
+  await recheckWaiting()
+  expect(others.filter((b) => b.type === 'send-state' && b.cid === 'o1').length).toBe(1)
+  expect(row('o1')).toMatchObject({ state: 'sent', serverAt: 77 })
+  expect(posts.length).toBe(0)
+})
+
+test('dmalis/shepherdr#671: asked again, a doubt that is final stays: failed, or Shepherdr says no', async () => {
+  storage()
+  let answer: () => Response = () => Response.json({ ok: true, state: 'unknown' })
+  serve(() => Response.json({ ok: true }), (b) => (b.type === 'send-state' ? answer() : Response.json({ ok: true })))
+  setOutbox(() => [
+    { cid: 'f1', chat: K, text: 'a', files: [], at: Date.now(), state: 'sent', dispatch: 'maybe', waiting: true, waitsFor: 'answer' } as Outgoing,
+    { cid: 'f2', chat: K, text: 'b', files: [], at: Date.now(), state: 'sent', dispatch: 'maybe', waiting: true, waitsFor: 'answer' } as Outgoing,
+  ])
+  await recheckWaiting()
+  answer = () => Response.json({ ok: true, state: 'failed', error: 'That agent isn’t running.' })
+  await recheckWaiting()
+  answer = () => Response.json({ ok: true, state: 'went', at: 1 })
+  await recheckWaiting()
+  expect(row('f1')).toMatchObject({ state: 'unsure', error: 'That agent isn’t running.' })
+  expect(row('f2')).toMatchObject({ state: 'unsure', error: 'That agent isn’t running.' })
+  expect(posts.length).toBe(0)
+})
+
 test('a generic HTTP error or an answer that cannot be read: one POST each, never Send again', async () => {
   storage()
   for (const answer of [() => new Response('Internal Server Error', { status: 500 }), () => new Response('not json', { status: 200 })]) {

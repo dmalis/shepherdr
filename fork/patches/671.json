@@ -1,0 +1,14 @@
+{
+  "issue": 671,
+  "name": "a held message asked about while it goes in says sending, and a doubt for unknown is asked again",
+  "files": [
+    "service/actions.ts",
+    "web/src/send.ts",
+    "web/src/outbox.ts"
+  ],
+  "tests": [
+    "service/asking.test.ts",
+    "web/src/send-unsure.test.ts"
+  ],
+  "umbrella": 598
+}
