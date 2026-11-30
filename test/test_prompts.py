@@ -128,7 +128,9 @@ class CatchUpBeforeReview(Words):
         self.assertIn("if rounds_used(t) >= rounds:\n        return None", inspect.getsource(commands.review_refusal))
         with open(os.path.join(H.ROOT, "fork", "sync", "gate.py")) as f:
             gate = f.read()
-        self.assertIn('return ((v.get("review_rounds") or {}).get("last") or {}).get("head")', gate)
+        # the last round, whole (its exact head, and its words for the must-fix gate: #734's review)
+        self.assertIn('return (v.get("review_rounds") or {}).get("last") or {}', gate)
+        self.assertIn('last = round_.get("head")\n    if last != head:', gate)
 
 
 class WaitFor(Words):
