@@ -25,9 +25,15 @@ export function repoOwnAt(f: any, key: string, folder: string, machine: string |
   const only = (v: unknown) => Object.fromEntries(Object.entries(obj(v)).filter(([k]) => sections.includes(k)));
   const r = obj(f?.repos)[key];
   if (r && typeof r === "object" && !Array.isArray(r)) return only(r);
+  const id = repoOwnSpace(f, folder, machine, space);
+  return only(id ? obj(f?.spaces)[id] : undefined);
+}
+
+/** the older file's space repoOwnAt reads (its id in the file), when the repo has no entry yet: a repo's own change
+ *  moves that one's settings into its entry (next.ts setConfig), the same space the page showed */
+export function repoOwnSpace(f: any, folder: string, machine: string | null, space: unknown): string | undefined {
   const there = Object.entries(obj(f?.spaces)).filter(([id, v]) => (machine ? id.startsWith(`${machine}/`) : !id.includes("/")) && obj(v).folder === folder);
-  const hit = (typeof space === "string" && there.find(([id]) => id === space)) || there[0];
-  return only(hit?.[1]);
+  return ((typeof space === "string" && there.find(([id]) => id === space)) || there[0])?.[0];
 }
 
 /** A task's own project rows where an older settings file keeps them on its own space (repoOwnAt with its space) and

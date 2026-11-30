@@ -16,7 +16,7 @@ import { ASK_AFTER_DEFAULT, askAfterOf, isAskAfter } from "../web/shared/ask-aft
 import { DECIDES, DECIDES_DEFAULT, decidesOf } from "../web/shared/decides.ts";
 import { waitOf } from "./wait-record.ts";
 import { setTriage, triageConfig } from "./triage-keys.ts";
-import { layersFor, repoOwnAt, spaceApplies } from "./applies.ts";
+import { layersFor, repoOwnAt, repoOwnSpace, spaceApplies } from "./applies.ts";
 import { repoApplies } from "../web/shared/applies.ts";
 
 /** the plugins: Tasks, Artifacts, Search and Alerts are always on; the rest each have a switch */
@@ -251,7 +251,11 @@ export function setConfig(place: string, key: string, value: unknown, scope?: { 
   if (!all && !repoPlace && !scope) throw new Error("That space isn't here any more.");
   if (!all && !repoPlace && forTasks && !repo) throw new Error("This space isn't in a repo or folder tasks can use.");
   if (!all && ["__proto__", "constructor", "prototype"].includes(place)) throw new Error("That space isn't here any more.");
-  const layer = all ? (next.everywhere ??= {}) : repo ? repoLayer(next, repo, scope?.id ?? null) : ((next.spaces ??= {})[place] ??= {});
+  // dmalis/shepherdr#602: a repo's own change moves an older file's space settings from the space its page showed
+  // (repoOwnSpace, herdr-task's repo_own), not just any space on it
+  const at = repoPlace?.match(/^([\w.-]+):(\/.*)$/);
+  const from = repoPlace && !next.repos?.[repoPlace] ? repoOwnSpace(next, at ? at[2]! : repoPlace, at ? at[1]! : null, null) ?? null : scope?.id ?? null;
+  const layer = all ? (next.everywhere ??= {}) : repo ? repoLayer(next, repo, from) : ((next.spaces ??= {})[place] ??= {});
   if (!all && !repo) {
     if (scope!.folder) layer.folder = scope!.folder;
     layer.name = scope!.name;
@@ -300,7 +304,7 @@ export function setConfig(place: string, key: string, value: unknown, scope?: { 
   // the one place this change is in (settings-safe.ts wiped): that entry may go with its last row, nothing else
   const entry = all ? `everywhere/${m ? ROLE[m[1] as keyof typeof ROLE] : key === "alerts" ? "alerts" : "tasks"}`
     : repo ? `repos/${repo}` : `spaces/${place}`;
-  writeSettings(next, { allow: [entry, ...(repo && scope?.id ? [`spaces/${scope.id}`] : [])] });
+  writeSettings(next, { allow: [entry, ...(repo && from ? [`spaces/${from}`] : [])] });
 }
 
 /* ---------- the picker's lists ---------- */

@@ -345,7 +345,7 @@ export function mergeHold(f: TaskSettingFacts, t: Pick<Task, 'status' | 'checksW
 
 /** Built in: what Herdr does on its own, with its timings, so nothing that decides how work goes is hidden
  *  (wait_record.py ASK_AFTER_MIN, checkwait.py SLOW_OVER and SLOW_NONE, settings.py's 3 rounds and Must fix major,
- *  proof_hold.py, review_risk.py, waits.py closes_alone; a web send's, web/src/outbox.ts, dmalis/shepherdr#598) */
+ *  proof_hold.py, review_risk.py, waits.py closes_alone; a web send's, web/src/outbox.ts prune and send.ts, dmalis/shepherdr#598) */
 export const SLOW_OVER_MIN = 10
 export const SLOW_NONE_MIN = 30
 export const BUILT_IN: { label: string; words: string; issue?: number }[] = [

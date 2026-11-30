@@ -93,7 +93,8 @@ Ask me after, the task agent, checkout and base branch). Each row says:
   reviewer model keeps the project's reviewer CLI.
   A task's checkout, and a base set for it, say when they were set isn't recorded (added, edited or started since);
   a base moved since says so. An older settings file's task settings on a space follow herdr-task: the task's own space
-  on that exact folder, else the first space there in the file's order, for the project's rows and its editor alike.
+  on that exact folder, else the first space there in the file's order, for the project's rows and its editor alike;
+  a project's first change or Reset moves that space's settings into it.
 
 Its "Built in" part lists what Shepherdr does with no setting: a wait is yours after 5 minutes unless Ask me after says
 otherwise; a GitHub check is slow at twice its usual time or 10 minutes past it, whichever is later, or after 30

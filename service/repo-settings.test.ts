@@ -169,6 +169,25 @@ test("#602: an older file's two spaces on one folder: a task gets its own space'
   });
 });
 
+test("#602: a repo's first change, and its Reset, move an older file's settings from the space the page showed", () => {
+  const scope = { id: "vm/b", name: "b", machine: "vm", folder: "/r", repo: "vm:/r" };
+  // the first space on the folder has none: a change takes nothing from the later one (herdr-task never read it)
+  withFile({ spaces: { "vm/a": { folder: "/r" }, "vm/b": { folder: "/r", tasks: { merge: "auto", proof: false } } } }, (path) => {
+    setConfig("repo:vm:/r", "merge", "now", scope);
+    const f = JSON.parse(readFileSync(path, "utf8"));
+    expect(f.repos["vm:/r"]).toEqual({ tasks: { merge: "auto" } });
+    expect(f.spaces["vm/b"]).toEqual({ folder: "/r", tasks: { merge: "auto", proof: false } });
+  });
+  // the first space has some: Reset moves them into the repo and takes off only its own row
+  withFile({ spaces: { "vm/a": { folder: "/r", tasks: { merge: "checks", proof: false } }, "vm/b": { folder: "/r", tasks: { merge: "auto" } } } }, (path) => {
+    setConfig("repo:vm:/r", "merge", null, scope);
+    const f = JSON.parse(readFileSync(path, "utf8"));
+    expect(f.repos["vm:/r"]).toEqual({ tasks: { proof: false } });
+    expect(f.spaces["vm/a"]).toEqual({ folder: "/r" });
+    expect(f.spaces["vm/b"]).toEqual({ folder: "/r", tasks: { merge: "auto" } });
+  });
+});
+
 test("#602: the facts a task's record gives for its merge, its own speed, and a moved base", () => {
   const ready = taskFacts({ state: "ready", pr: { number: 3, needs_approval: true }, speed: "fast", base: "main", base_was: { base: "feat", at: 1 } });
   expect(ready).toMatchObject({ handedIn: true, needsApproval: true, ownAgent: { speedOrPerm: true }, baseMoved: true });

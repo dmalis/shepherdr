@@ -159,6 +159,9 @@ test('final check: the source a saved line names, its own speed, and timings the
   expect([toDefault.value, toDefault.usual]).toEqual(['When I mark it as done', 'When I mark it as done, from Default'])
   const checks = byId(taskApplies(repoApplies(layers()), { repo: '/r', mode: 'worktree', autoMerge: 'checks' }, t0)).merge
   expect([checks.value, checks.usual]).toEqual(['When all checks pass', 'When I mark it as done'])
+  // handed in under When all checks pass (Proof held it), then the project Reset: today's default beside it
+  const heldThenReset = byId(taskApplies(repoApplies(layers()), { repo: '/r', mode: 'worktree', handedIn: true, holds: { proof: true } }, ready)).merge
+  expect([heldThenReset.value, heldThenReset.usual]).toEqual(['On its own', 'When I mark it as done'])
   // a Fast launch whose own speed went back to Standard after it: its restart starts Standard (argv_speed)
   const fastLaunch = { repo: '/r', launched: argvPick(['claude', '--model', 'opus', '--settings', '{"fastMode": true}'])!, launchedAt: 1, pickAt: 2 }
   expect(fastLaunch.launched.fast).toBe(true)
@@ -216,6 +219,12 @@ test('#602 seam: the built-in timings are herdr-task’s own', () => {
   expect(read('mods/tasks/bin/herdr_task/waits.py')).toContain('return (bool(t.get("nothing_to_merge")) and t.get("mode") == "worktree" and not t.get("left_files")')
   expect(BUILT_IN.map((b) => b.label)).toEqual(['Ask me after', 'Slow checks', 'Review rounds', 'Proof', 'Risky changes', 'Nothing to merge', 'Unconfirmed sends'])
   expect(BUILT_IN.find((b) => b.label === 'Unconfirmed sends')?.issue).toBe(598)
+  // what main's outbox does with one (#598): a reload keeps it however old (prune keeps unsure past KEEP_OUT, the 24
+  // hours other sends get), and only its own answer, on the page that sent it, confirms it
+  const ob = read('web/src/outbox.ts')
+  expect(ob).toContain("const next = out.filter((o) => (now - o.at < KEEP_OUT || o.state === 'failed' || o.state === 'unsure' || !!o.waiting) && (!exists || exists(o.chat)))")
+  expect(read('web/src/send.ts')).toContain("const mineNow = (x: Outgoing) => x.cid === cid && (x.state === 'sending' || x.state === 'unsure') && x.dispatch === 'maybe'")
+  expect(BUILT_IN.find((b) => b.label === 'Unconfirmed sends')?.words).toContain('after a reload it stays, however old, until you remove it or its chat is gone')
 })
 
 test('#602 seam: the facts herdr-task keeps and the rules it starts by, and the two places the sheet opens from', () => {
