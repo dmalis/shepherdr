@@ -178,7 +178,9 @@ def fake_update(cfg):
     files[f"{SHARE}/web/dist/index.html"] = "x"
     files[".config/herdr-core/templates/worker.md"] = "x"
     rec = {"version": head_version(folder), "source": folder, "at": time.strftime("%Y%m%d-%H%M%S"), "root": root,
-           "whole": not cfg.get("not_whole"), "files": files, "hooks": [], "links": {}}
+           "whole": not cfg.get("not_whole"), "files": files, "hooks": [], "links": {},
+           "build": subprocess.run(["git", "-C", folder, "rev-parse", "HEAD"], capture_output=True,
+                                   text=True).stdout.strip()}
     with open(os.path.join(share, "installed.json"), "w") as f:
         json.dump(rec, f)
     if not cfg.get("stale_scheduler"):

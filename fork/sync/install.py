@@ -17,6 +17,7 @@ read only there. A scratch root (the rehearsal, tests) has none of them."""
 import hashlib
 import json
 import os
+import calendar
 import re
 import shutil
 import subprocess
@@ -402,6 +403,57 @@ def hook_shas(s):
     return out
 
 
+def crossed_rename(repo, base, sha):
+    """Whether sha is past upstream's 3.2.27 rename and base before it (its task CLI package is the older one)."""
+    pkg = "mods/tasks/bin/"
+    return bool(base and sha and git(repo, "cat-file", "-e", f"{base}:{pkg}{names.OLD}_task")[0]
+                and git(repo, "cat-file", "-e", f"{sha}:{pkg}{names.NEW}_task")[0])
+
+
+def kept_registrations(s, since):
+    """The MCP registrations the rename's move changed since `since` (epoch seconds), as it kept them (dmalis/shepherdr
+    #734: rename-backup/<run>/mcp-registrations.json under Shepherdr's state folder), oldest first: [row]."""
+    import importlib
+    if gate.TASKS_BIN not in sys.path:
+        sys.path.insert(0, gate.TASKS_BIN)
+    layout = importlib.import_module(names.package(gate.TASKS_BIN) + ".layout")
+    root = os.path.join(layout.Where(s.home, None if s.live else {}).roots["state"], "rename-backup")
+    rows = []
+    for run in sorted(os.listdir(root)) if os.path.isdir(root) else []:
+        path = os.path.join(root, run, "mcp-registrations.json")
+        try:
+            if os.path.getmtime(path) < since:
+                continue
+            with open(path, encoding="utf-8") as f:
+                got = json.load(f)
+        except (OSError, ValueError):
+            continue
+        rows += [r for r in got if isinstance(r, dict) and r.get("agent") in ("claude", "codex")
+                 and isinstance(r.get("put_back"), list) and r["put_back"][:1] == [r["agent"]]]
+    return rows
+
+
+def restore_registrations(s, rows):
+    """Each kept registration put back as it was before the move, with its agent's own documented commands (`claude
+    mcp remove` + `add-json`, `codex mcp remove` + `add`), as the move changed it. -> (ok, why)."""
+    seen, bad = set(), []
+    for r in rows:
+        key = (r["agent"], r.get("scope"), r.get("project"), r.get("name"))
+        if key in seen:
+            continue                     # the oldest row is the registration from before the move
+        seen.add(key)
+        cwd = r.get("project") if r.get("project") and os.path.isdir(r["project"]) else s.home
+        remove = ["claude", "mcp", "remove", str(r.get("name")), "-s", str(r.get("scope"))] \
+            if r["agent"] == "claude" else ["codex", "mcp", "remove", str(r.get("name"))]
+        run(remove, cwd=cwd, timeout=60)  # gone already is fine: the add says whether it came back
+        code, _, _ = run([str(x) for x in r["put_back"]], cwd=cwd, timeout=60)
+        if code != 0:
+            bad.append(f"{r['agent']}'s {r.get('name')}")
+    if bad:
+        return False, "couldn't be registered again as before the update: " + ", ".join(bad)
+    return True, None
+
+
 def hooks_would_change(s, repo, sha):
     """The candidate's own rule, run on copies: [the files its update would write]. Raises Refused when it can't
     be told (the safe side)."""
@@ -772,8 +824,8 @@ def read_baseline(s):
 def baseline(p, run_key, folder, capture=False, live=True, hostname=None, adopt=None):
     """What is installed, proven to be the recorded baseline (the first run captures it). `adopt`: the person
     installed by hand and said so; the SHA they installed (as the held line showed it) becomes the baseline when it is
-    what the install folder has, whole and clean, on origin/main (something this fork built), and the installed
-    shepherdr-task answers."""
+    what the install folder has and what installed.json says was built, whole and clean, on the fork's main (something
+    this fork built), and the installed shepherdr-task answers."""
     s = site(p, live, hostname)
     with state.locked(p) as st:
         state.owns_lease(st, run_key, folder)
@@ -807,10 +859,18 @@ def adopt_baseline(p, s, run_key, folder, have, seen, sha):
         raise Refused(f"the install folder is at {seen['sha']}, not {sha}: nothing adopted", outcome="stop")
     if have.get("sha") == sha:
         return {"baseline": seen, "captured": False}
-    main = release.fetch_main(s.folder)   # the install folder: a fetch moves no checkout
-    if not (main and is_ancestor(s.folder, sha, main)):
-        raise Refused(f"{sha[:12]} isn't on origin/main: only something this fork built becomes the baseline",
+    try:
+        fetch_candidate(s, sha)          # the fork's main, by the install folder's remote `fork`: moves no checkout
+    except Refused as e:
+        raise Refused(f"{e.why}: nothing adopted", outcome="held", kind="pipeline", gate="baseline", seen=seen)
+    if not is_ancestor(s.folder, sha, "FETCH_HEAD"):
+        raise Refused(f"{sha[:12]} isn't on the fork's main: only something this fork built becomes the baseline",
                       outcome="held", kind="pipeline", gate="baseline", seen=seen)
+    build = (record(s) or {}).get("build")
+    if build != sha:
+        raise Refused(f"installed.json says the installed build is {str(build or 'unknown')[:12]}, not {sha[:12]}: "
+                      "the checkout moved without its install", outcome="held", kind="pipeline", gate="baseline",
+                      seen=seen)
     why = tasks_answer(s)
     if why:
         raise Refused(f"the hand install's shepherdr-task doesn't answer: {why}", outcome="held", kind="pipeline",
@@ -1315,6 +1375,13 @@ def rollback(p, run_key, folder, live=True, hostname=None, env=None, now=time.ti
         raise Refused(f"the rollback's update {'failed' if got == 'failed' else 'has no outcome'}", outcome="broken",
                       update=seen)
     lines = health_lines(s, s.folder, base_sha, ins, seen, candidate=False, sleep=sleep)
+    if s.live and crossed_rename(s.folder, base_sha, cand):
+        # back before upstream's rename: the agents' MCP servers the move registered behind the new tool, as they were
+        try:
+            since = calendar.timegm(time.strptime(str(ins.get("at")), "%Y-%m-%dT%H:%M:%SZ")) - 1
+        except ValueError:
+            since = 0
+        lines = list(lines) + [("mcp", *restore_registrations(s, kept_registrations(s, since)))]
     failed = next(((n, w) for n, ok, w in lines if not ok), None)
     words = [{"line": n, "ok": ok, **({"why": w} if w else {})} for n, ok, w in lines]
     if failed:

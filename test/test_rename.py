@@ -312,6 +312,35 @@ class SaveMeanwhile(unittest.TestCase):
     def test_a_save_under_the_lock_waits(self):
         self.save_meanwhile(2)
 
+    def test_the_list_is_saved_the_stores_confirmed_way(self):
+        """A new revision and operation id (the store's save receipt), written through durable.replace; a write it
+        can't confirm is left for `rename` to try again, never told as done."""
+        from shepherdr_task import durable
+        path = os.path.join(self.store, "dev-x.json")
+        with open(path) as f:
+            d = json.load(f)
+        with open(path, "w") as f:
+            json.dump(dict(d, revision=4, operation_id="old"), f)
+        calls = []
+        real = durable.replace
+        with mock.patch.object(durable, "replace", lambda *a: (calls.append(a[0]), real(*a))):
+            self.run_it()
+        with open(path) as f:
+            d = json.load(f)
+        self.assertEqual(d["revision"], 5)
+        self.assertNotEqual(d["operation_id"], "old")
+        self.assertIn(path, calls)
+
+    def test_a_write_not_confirmed_is_left(self):
+        from shepherdr_task import durable
+
+        def fails(path, text, top=None):
+            raise durable.Failed(OSError(5, "I/O error"), True)
+        with mock.patch.object(durable, "replace", fails):
+            res = self.run_it()
+        self.assertTrue(any("dev-x.json was written but not confirmed" in x for x in res["left"]), res["left"])
+        self.assertFalse(any("dev-x.json renamed" in x for x in res["changed"]), res["changed"])
+
 
 class RegistrationsKept(unittest.TestCase):
     """dmalis/shepherdr#734: the MCP registrations the move changes are kept aside first, each with the agent CLI's
@@ -330,6 +359,18 @@ class RegistrationsKept(unittest.TestCase):
         self.assertEqual(json.loads(got[("claude", "user", "fb")][4])["command"], "herdr-mcp")
         self.assertEqual(got[("codex", None, "fb")], ["codex", "mcp", "add", "fb", "--env", "PATH=/bin", "--", "herdr-mcp",
                                                       "fb", "--", "npx", "fb"])
+
+    def test_only_the_owner_reads_it(self):
+        """A server's env can hold a key: the file is 0600 and its run's folder 0700, whatever the umask."""
+        old = os.umask(0o022)
+        try:
+            self.run_it()
+        finally:
+            os.umask(old)
+        backups = os.path.join(self.state, "rename-backup")
+        (stamp,) = os.listdir(backups)
+        self.assertEqual(os.stat(os.path.join(backups, stamp)).st_mode & 0o777, 0o700)
+        self.assertEqual(os.stat(os.path.join(backups, stamp, "mcp-registrations.json")).st_mode & 0o777, 0o600)
 
     def test_a_dry_run_keeps_nothing(self):
         self.run_it(dry=True)

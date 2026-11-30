@@ -437,8 +437,28 @@ def _store_marks(c, name, text, path=None):
     if changed:
         if path and not c.dry:
             c.backup(path)
-            _write(path, json.dumps(d, indent=2, ensure_ascii=False) + "\n")
+            if not _save_list(c, name, path, d):
+                return
         c.did(f"task store: Shepherdr's own marks in {name} renamed")
+
+
+def _save_list(c, name, path, d):
+    """#734: a task list saved the store's way (store.Open.commit): the next revision and a new operation id, written
+    through a synced temp file and confirmed on disk (durable.replace). -> whether it was confirmed."""
+    import uuid
+    from . import durable
+    rev = d.get("revision")
+    d["revision"] = (rev if type(rev) is int and rev > 0 else 0) + 1
+    d["operation_id"] = uuid.uuid4().hex
+    home = os.path.realpath(c.home)
+    try:
+        durable.replace(path, json.dumps(d, indent=2, ensure_ascii=False) + "\n",
+                        home if os.path.realpath(path).startswith(home + os.sep) else None)
+    except durable.Failed as e:
+        c.left.append(f"task store: {name} was {'written but not confirmed on disk' if e.replaced else 'not written'} "
+                      f"({e.err}): `{NEW}-task rename` tries again")
+        return False
+    return True
 
 
 def step_labels(c, terminals):
@@ -578,14 +598,22 @@ def _keep_registrations(c, rows):
     project's .mcp.json and .codex/config.toml are backed up as files (c.backup)."""
     if c.dry or not rows:
         return
-    path = os.path.join(c.state, "rename-backup", c.stamp, "mcp-registrations.json")
-    os.makedirs(os.path.dirname(path), exist_ok=True)
+    folder = os.path.join(c.state, "rename-backup", c.stamp)
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    os.chmod(folder, 0o700)     # a server's env can hold a key: only the owner reads this run's backup
+    path = os.path.join(folder, "mcp-registrations.json")
     try:
         with open(path, encoding="utf-8") as f:
             had = json.load(f)
     except (OSError, ValueError):
         had = []
-    _write(path, json.dumps((had if isinstance(had, list) else []) + rows, indent=2) + "\n")
+    tmp = f"{path}.{os.getpid()}.tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)   # owner-only from its first byte
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(json.dumps((had if isinstance(had, list) else []) + rows, indent=2) + "\n")
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
 
 
 def space_folders(c):

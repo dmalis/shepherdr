@@ -66,7 +66,7 @@ From `tried` on, the state already holds the selection: run `select` only where 
    --capture` once. A `held` here means the install folder moved since the last install (someone installed by hand):
    [Before a release is selected](#before-a-release-is-selected). When the person installed it themselves (ask the
    Assistant), `baseline --adopt <the SHA the held line names>` takes their install as the baseline: it must be on
-   origin/main, whole and clean, and its shepherdr-task must answer.
+   the fork's main and the build installed.json names, whole and clean, and its shepherdr-task must answer.
 2. `fork/bin/sync select`. It reads upstream's newest stable release from the `upstream` remote, pinned by SHA, and
    picks the `path`:
 

@@ -78,7 +78,7 @@ Each step names its `fork/bin/sync` call. A step that fails ends the run in the 
 2. **Baseline** (`baseline`). Reads the live install and proves it matches the state's baseline
    ([Install and rollback](#install-and-rollback)). The first run captures it. A mismatch is **held** (pipeline):
    someone installed by hand, and the person decides. On their yes, `baseline --adopt <sha>` records that install
-   as the baseline (on origin/main, whole, clean, its shepherdr-task answers).
+   as the baseline (on the fork's main, the build installed.json names, whole, clean, its shepherdr-task answers).
 3. **Select** (`select`): the newest release, the decision.
 
    | Release already in origin/main? | origin/main beyond the baseline? | Path |

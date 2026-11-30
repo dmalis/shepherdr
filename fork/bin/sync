@@ -335,7 +335,7 @@ def baseline_args(c):
     preflight_args(c)
     c.add_argument("--capture", action="store_true", help="the first run: record what is installed as the baseline")
     c.add_argument("--adopt", metavar="SHA", help="the person installed this commit by hand and said so: it becomes the "
-                                                  "baseline (on origin/main, whole, clean, its shepherdr-task answers)")
+                                                  "baseline (on the fork's main, the installed build, whole, clean, its shepherdr-task answers)")
 
 
 def install_step(a, p):

@@ -102,6 +102,16 @@ class Baseline(World):
                 adopt(self.C)
         self.assertEqual((e.exception.fields["outcome"], e.exception.fields["gate"]), ("held", "baseline"))
         self.assertEqual(self.st()["baseline"]["sha"], self.B)
+        rec = os.path.join(self.root, install.RECORD)
+        with open(rec) as f:
+            good = f.read()
+        with open(rec, "w") as f:
+            json.dump(dict(json.loads(good), build=self.B), f)   # the checkout moved, its install didn't
+        with self.assertRaises(Refused) as e:
+            adopt(self.C)
+        self.assertIn("installed build", e.exception.why)
+        with open(rec, "w") as f:
+            f.write(good)
         out = adopt(self.C)
         self.assertTrue(out["adopted"])
         st = self.st()["baseline"]
@@ -117,7 +127,7 @@ class Baseline(World):
         __import__("installworld").fake_update(self.load_cfg())
         with self.assertRaises(Refused) as e:
             install.baseline(self.p, self.RUN, self.space, live=True, adopt=off)
-        self.assertIn("isn't on origin/main", e.exception.why)
+        self.assertIn("isn't on the fork's main", e.exception.why)
         self.assertEqual(self.st()["baseline"]["sha"], self.B)
 
     def test_not_while_the_folder_may_have_moved(self):
@@ -543,6 +553,84 @@ class Outcomes(World):
         self.assertEqual(fin["outcome"], "rolled-back")
         self.assertIn("failed at the update", fin["told"])
         self.assertIsNone(self.st()["lease"])
+
+    def test_a_rollback_across_the_rename_puts_mcp_registrations_back(self):
+        """dmalis/shepherdr#734: the move kept what it changed; back on a build from before the rename, each kept
+        registration (the oldest per server) is put back with its agent's own commands, and health says so."""
+        self.set(plan=["failed", "ok"])
+        with self.assertRaises(Refused):
+            self.install()
+        with self.assertRaises(Refused):
+            self.health()
+        old = install.names.OLD + "-mcp"
+        rows = [{"agent": "claude", "scope": "user", "project": None, "name": "fb",
+                 "put_back": ["claude", "mcp", "add-json", "fb", json.dumps({"command": old}), "-s", "user"]},
+                {"agent": "codex", "name": "fb", "put_back": ["codex", "mcp", "add", "fb", "--", old, "fb"]},
+                {"agent": "codex", "name": "fb", "put_back": ["codex", "mcp", "add", "fb", "--", "shepherdr-mcp"]}]
+        ran = []
+        real = install.run
+
+        def run(argv, **kw):
+            if argv[0] in ("claude", "codex"):
+                ran.append(argv)
+                return (1 if argv == self.fail else 0), "", ""
+            return real(argv, **kw)
+        self.fail = None
+        with mock.patch.object(install, "crossed_rename", return_value=True), \
+                mock.patch.object(install, "kept_registrations", return_value=rows) as kept, \
+                mock.patch.object(install, "run", run):
+            out = self.rollback()
+        self.assertEqual(out["outcome"], "rolled-back")
+        self.assertEqual(out["lines"][-1], {"line": "mcp", "ok": True})
+        self.assertEqual(ran, [["claude", "mcp", "remove", "fb", "-s", "user"], rows[0]["put_back"],
+                               ["codex", "mcp", "remove", "fb"], rows[1]["put_back"]])
+        self.assertGreater(kept.call_args[0][1], 0, "only what this install's move kept")
+
+    def test_registrations_not_put_back_leave_the_rollback_broken(self):
+        s = mock.Mock(home=self.root)
+        with mock.patch.object(install, "run", lambda argv, **kw: (1 if "add" in argv else 0, "", "")):
+            ok, why = install.restore_registrations(s, [{"agent": "codex", "name": "fb", "put_back": ["codex", "mcp", "add", "fb"]}])
+        self.assertEqual((ok, why), (False, "couldn't be registered again as before the update: codex's fb"))
+
+    def test_which_rollbacks_cross_the_rename(self):
+        repo = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, repo, ignore_errors=True)
+        git(repo, "init", "-q")
+        git(repo, "config", "user.email", "t@example.invalid")
+        git(repo, "config", "user.name", "t")
+        shas = {}
+        for pkg in (install.names.OLD, install.names.NEW):
+            for m in (install.names.OLD, install.names.NEW):
+                shutil.rmtree(os.path.join(repo, "mods", "tasks", "bin", f"{m}_task"), ignore_errors=True)
+            os.makedirs(os.path.join(repo, "mods", "tasks", "bin", f"{pkg}_task"))
+            with open(os.path.join(repo, "mods", "tasks", "bin", f"{pkg}_task", "__init__.py"), "w") as f:
+                f.write("\n")
+            git(repo, "add", "-A")
+            git(repo, "commit", "-q", "-m", pkg)
+            shas[pkg] = git(repo, "rev-parse", "HEAD")
+        old, new = shas[install.names.OLD], shas[install.names.NEW]
+        self.assertTrue(install.crossed_rename(repo, old, new))
+        self.assertFalse(install.crossed_rename(repo, new, new))
+        self.assertFalse(install.crossed_rename(repo, old, old))
+        self.assertFalse(install.crossed_rename(repo, None, new))
+
+    def test_kept_registrations_are_this_installs(self):
+        """Read from the state folder's rename-backup runs; a run older than the install, or a row that isn't an
+        agent's own command, is left out."""
+        s = mock.Mock(home=self.root, live=False)
+        import importlib
+        sys.path.insert(0, install.gate.TASKS_BIN)
+        where = importlib.import_module("shepherdr_task.layout").Where(self.root, {})
+        root = os.path.join(where.roots["state"], "rename-backup")
+        for run, rows, age in (("1-old", [{"agent": "codex", "name": "a", "put_back": ["codex", "mcp", "add", "a"]}], 100),
+                               ("2-new", [{"agent": "codex", "name": "b", "put_back": ["codex", "mcp", "add", "b"]},
+                                          {"agent": "codex", "name": "c", "put_back": ["sh", "-c", "x"]}], 0)):
+            os.makedirs(os.path.join(root, run))
+            path = os.path.join(root, run, "mcp-registrations.json")
+            with open(path, "w") as f:
+                json.dump(rows, f)
+            os.utime(path, (time.time() - age, time.time() - age))
+        self.assertEqual([r["name"] for r in install.kept_registrations(s, time.time() - 10)], ["b"])
 
     def test_a_half_landed_update_still_rolls_back(self):
         # the update said failed, but every health line holds: never the new baseline
