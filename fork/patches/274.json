@@ -23,6 +23,9 @@
     "web/shared/types.ts",
     "web/plugins/alerts/merge-ask.tsx",
     "web/plugins/tasks/client.tsx",
+    "web/src/vision-text.tsx",
+    "web/src/vision-row.tsx",
+    "web/plugins/vision/client.tsx",
     "web/demo/data.ts",
     "web/demo/serve.ts"
   ],

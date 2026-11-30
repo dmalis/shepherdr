@@ -102,12 +102,14 @@ test("#274: a merge request and a receipt, as the app gets them and says them", 
   expect(askerWords("the Assistant")).toBe("Shepherdr");
   expect(askerWords("its worker")).toBe("Its task agent");
   expect(askerWords("an agent")).toBe("An agent");
-  const now = new Date(2026, 10, 30, 15, 0).getTime(), at = new Date(2026, 10, 30, 14, 2).getTime();
-  expect(receiptWords({ by: "person", via: "app", at, commit: "a1b2c3d4e5" }, now, "en-GB")).toBe("Merged by you in the app · 14:02 · a1b2c3d");
-  expect(receiptWords({ by: "assistant", via: "chat", at: at - 86_400_000 * 3 }, now, "en-GB", false)).toBe("by Shepherdr · Fri 14:02");
-  expect(receiptWords({ by: "assistant", via: "chat", at: at - 86_400_000 * 9 }, now, "en-GB", false)).toBe("by Shepherdr · 21 Nov");
-  expect(receiptWords({ by: "setting", via: "setting" }, now)).toBe("Merged by its Merge setting");
-  expect(receiptWords({ by: "github", via: "github" }, now)).toBe("Merged on GitHub");
+  // the time as the app writes one (web/src/states.ts timeWords, passed in): here a stand-in
+  const at = 1_700_000_000_000, time = (x: number) => (x === at ? "14:02" : "21 Nov");
+  expect(receiptWords({ by: "person", via: "app", at, commit: "a1b2c3d4e5" }, time)).toBe("Merged by you in the app · 14:02 · a1b2c3d");
+  expect(receiptWords({ by: "person", via: "terminal", at: at - 1 }, time, false)).toBe("by you from your terminal · 21 Nov");
+  expect(receiptWords({ by: "assistant", via: "chat", at }, time, false)).toBe("by Shepherdr · 14:02");
+  expect(receiptWords({ by: "agent", via: "agent" }, time)).toBe("Merged by an agent");
+  expect(receiptWords({ by: "setting", via: "setting" }, time)).toBe("Merged by its Merge setting");
+  expect(receiptWords({ by: "github", via: "github" }, time)).toBe("Merged on GitHub");
 });
 
 test("#274: the seams it relies on", () => {

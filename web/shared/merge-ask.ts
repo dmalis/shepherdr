@@ -32,26 +32,12 @@ export function receiptOf(v: unknown): Receipt | null {
 export const askerWords = (by: string) => (by === 'the Assistant' || by === 'assistant' ? 'Shepherdr' : by === 'its worker' ? 'Its task agent' : 'An agent')
 
 /** who merged it and how: "by you in the app", "on GitHub" */
-export function receiptHow(r: Receipt): string {
-  if (r.by === 'person') return r.via === 'app' ? 'by you in the app' : 'by you from your terminal'
-  if (r.by === 'assistant') return 'by Shepherdr'
-  if (r.by === 'agent') return 'by an agent'
-  if (r.by === 'setting') return 'by its Merge setting'
-  return 'on GitHub'
-}
+export const receiptHow = (r: Receipt): string =>
+  r.by === 'person' ? `by you ${r.via === 'app' ? 'in the app' : 'from your terminal'}`
+    : ({ assistant: 'by Shepherdr', agent: 'by an agent', setting: 'by its Merge setting' } as Record<string, string>)[r.by] ?? 'on GitHub'
 
-/** the receipt's one line: who and how, when, which commit ("Merged by you in the app · 14:02 · a1b2c3d"); lead
- *  false leaves out "Merged" where the line already says it ("Done and merged · by you in the app · …") */
-export function receiptWords(r: Receipt, now = Date.now(), locale?: string, lead = true): string {
-  const how = receiptHow(r)
-  const parts = [lead ? `Merged ${how}` : how]
-  if (r.at) {
-    // as the app writes a time (web/src/states.ts timeWords): "14:02" today, "Mon 14:02" this week, else the date
-    const d = new Date(r.at), hm = d.toLocaleTimeString(locale, { hour: 'numeric', minute: '2-digit' })
-    parts.push(d.toDateString() === new Date(now).toDateString() ? hm
-      : now - r.at < 6 * 86400_000 ? `${d.toLocaleDateString(locale, { weekday: 'short' })} ${hm}`
-      : d.toLocaleDateString(locale, { day: 'numeric', month: 'short' }))
-  }
-  if (r.commit) parts.push(r.commit.slice(0, 7))
-  return parts.join(' · ')
-}
+/** the receipt's one line: who and how, when (time: the app's own way to write one, web/src/states.ts timeWords),
+ *  which commit ("Merged by you in the app · 14:02 · a1b2c3d"); lead false leaves out "Merged" where the line already
+ *  says it ("Done and merged · by you in the app · …") */
+export const receiptWords = (r: Receipt, time: (at: number) => string, lead = true): string =>
+  [(lead ? 'Merged ' : '') + receiptHow(r), r.at && time(r.at), r.commit?.slice(0, 7)].filter(Boolean).join(' · ')

@@ -11,7 +11,7 @@ import { AgentField, pickFor, PickSummary, reportedPick, useCatalog, type Pick }
 import { edge } from '@client/resize.ts'
 import { ActBtn, ActError, Btn, Cnt, cx, Empty, Hd, useSayOnChange, I, IB, MenuGroup, Row, useCardActs } from '@client/ui.tsx'
 import { waiting } from '@client/pending.ts'
-import { filterCountWords, LAST_KNOWN, lastKnownSaid, withoutLeft } from '@client/states.ts'
+import { filterCountWords, LAST_KNOWN, lastKnownSaid, timeWords, withoutLeft } from '@client/states.ts'
 import { copyText } from '@client/copy.ts'
 import { appliesMenuRow } from '@client/applies-open.tsx'
 import { SwitchNotice } from './switch-notice.tsx'
@@ -377,7 +377,7 @@ export function ReviewCard({ t, ctx }: { t: Task; ctx: 'chat' | 'thread' }) {
     // one line of words after it, wrapping as words do inside the chat's column (kind.css .kline), never cut
     const [word, ...tail] = statusWord(t).word.split(' · ')
     // fork #274: who merged it, by which way, when and which commit, right after "Done and merged"
-    const got = t.receipt && t.merged ? receiptWords(t.receipt, Date.now(), undefined, false) : ''
+    const got = t.receipt && t.merged ? receiptWords(t.receipt, timeWords, false) : ''
     const said = [got, ...tail, t.closedAlone && t.summary ? t.summary : '', am].filter(Boolean).join(' · ')
     return (
       <DoneRow>

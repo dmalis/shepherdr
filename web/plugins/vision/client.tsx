@@ -6,7 +6,7 @@
 // only when the task used one (as GitHub's quiet timeline events sit among a pull request's comments). Switched off in
 // Settings › Plugins, the service sends no vision on a task, so the line is gone too.
 import { definePlugin, type Thread } from '@client/kernel.ts'
-import { openVision } from '@client/vision-row.tsx'
+import { openVision } from '@client/vision-text.tsx'
 import { Btn, I } from '@client/ui.tsx'
 import type { Snapshot, Task } from '@shared/types.ts'
 import './vision.css'
