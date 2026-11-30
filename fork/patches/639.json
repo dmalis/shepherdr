@@ -5,11 +5,14 @@
     "mods/tasks/bin/herdr_task/ask_closed.py",
     "mods/tasks/bin/herdr_task/agents.py",
     "mods/tasks/bin/herdr_task/wait_record.py",
-    "mods/tasks/bin/herdr_task/news.py"
+    "mods/tasks/bin/herdr_task/news.py",
+    "mods/tasks/bin/herdr_task/asks.py",
+    "web/shared/applies.ts"
   ],
   "tests": [
     "test/test_herdr_task.py::AskStaysOpenUntilAnswered",
     "test/test_herdr_task.py::TypedAsks",
-    "test/test_herdr_task.py::TypedAskOutlivesOtherWaits"
+    "test/test_herdr_task.py::TypedAskOutlivesOtherWaits",
+    "web/shared/applies.test.ts"
   ]
 }

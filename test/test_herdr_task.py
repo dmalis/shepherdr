@@ -11513,6 +11513,24 @@ class AskStaysOpenUntilAnswered(unittest.TestCase):
         self.assertFalse(someone_wrote(f'<herdr-news task="A-1" event="done">x</herdr-news>\n{up}', "d" * 16), "a held batch")
         self.assertTrue(someone_wrote(f"{up}\nKeep the old name, says the person", "d" * 16))
         self.assertTrue(someone_wrote(f"Look at this: {up}", "d" * 16), "only a line that starts with it is Herdr's")
+        # a restack an Assistant's command made: hc send wraps it as from that terminal
+        self.assertFalse(someone_wrote(f'<hc from="t13 herdr-handoff-40867">{self.heads_ups()[1]}</hc>', "d" * 16))
+        self.assertTrue(someone_wrote('<hc from="t13 herdr-handoff-40867">Keep the old name.</hc>', "d" * 16))
+        # Herdr's notices about its reviewer or helper
+        import herdr_task.reviewer_start as reviewer_start
+        self.assertFalse(someone_wrote(reviewer_start.moved_on("sd-1-review"), "d" * 16))
+
+    def test_herdr_s_plain_notices_start_with_its_opener(self):
+        """The senders someone_wrote() knows as Herdr's own by their first words (ask_closed.OPENERS): a new plain
+        notice to an agent starts the same way, or it would close an open ask."""
+        import re as _re
+        import herdr_task.ask_closed as ask_closed
+        self.assertEqual(ask_closed.OPENERS, ("Heads-up from Herdr: ", "Herdr: "))
+        for words in self.heads_ups():
+            self.assertTrue(words.startswith(ask_closed.OPENERS[0]), words)
+        for mod, n in (("reviewers.py", 4), ("reviewer_start.py", 3), ("agent_menu.py", 1)):
+            src = open(os.path.join(BIN, "herdr_task", mod)).read()
+            self.assertGreaterEqual(len(_re.findall(r"""(?:head = |return )\(?f["']Herdr: """, src)), n, mod)
 
     def test_an_assistant_reply_closes_it_and_both_are_told(self):
         self.begin()
@@ -11541,14 +11559,39 @@ class AskStaysOpenUntilAnswered(unittest.TestCase):
         lines = self.tick() + self.tick() + self.tick()
         self.assertEqual(len(self.closed(lines)), 1)
         self.assertEqual(len(self.held), 1)
-        self.assertTrue(self.task["ask"]["outcome"]["told"])
-        # a newer ask replaces it as before: nothing said of the old one
-        self.held.clear()
+        self.assertNotIn("ask_closed", self.task, "told: nothing left to tell")
+
+    def test_a_newer_question_tells_the_assistant_of_the_one_it_replaced(self):
+        """asks.cmd_ask replaces an open ask (TypedAsks.test_a_second_ask_says_it_replaced_the_first runs it): its
+        Assistant hears the old question closed; its worker heard it from its own ask, so nothing is held for it."""
+        import herdr_task.ask_closed as ask_closed
+        self.begin(ago_ms=5_000)
+        self.tick()
+        old = self.task["ask"]
+        ask_closed.closed(self.task, old, "replaced", self.now(), by="e" * 16)
         self.task["ask"] = {"id": "e" * 16, "q": "Keep it?", "at": self.now()}
         self.wr.open_typed(self.task, self.task["ask"])
-        self.task["ask"]["prev"] = {"id": "d" * 16}
-        self.assertEqual(self.closed(self.tick() + self.tick()), [])
+        lines = self.tick() + self.tick(status="needs", needs="reply", why="Keep it?")
+        [line] = self.closed(lines)
+        self.assertIn(f'wait="{"d" * 16}"', line)
+        self.assertIn(f"question closed without an answer (its worker asked a newer question): {self.Q}", line)
+        self.assertTrue([x for x in lines if f'wait="{"e" * 16}" ask="typed"' in x], "the new one as its own line")
         self.assertEqual(self.held, [])
+
+    def test_its_assistant_s_line_waits_until_an_assistant_takes_it(self):
+        self.begin()
+        self.write("Can you also look at the login page?", 20_000)
+        self.news.NEWS_SETTLE_MS = 60_000  # no Assistant takes news for hours
+        self.tick()
+        self.tick()
+        self.assertNotIn("ask_closed", self.task, "moved to the outbox")
+        with self.mock.patch.object(self.news, "NEWS_KEEP_MS", -1):  # every other line would be too old by now
+            self.tick()
+        self.news.NEWS_SETTLE_MS = -1
+        self.assertEqual(len(self.closed(self.tick())), 1, "still kept: told once an Assistant takes news")
+        self.assertEqual(self.closed(self.tick()), [])
+        import herdr_task.ask_closed as ask_closed
+        self.assertFalse(ask_closed.kept({"event": "ask-closed", "at": 0}, ask_closed.KEEP_MS + 1, 1), "not for ever")
 
     def test_an_ask_closed_before_this_is_never_told(self):
         self.begin()
@@ -11568,7 +11611,7 @@ class AskStaysOpenUntilAnswered(unittest.TestCase):
         self.begin()
         self.task["state"] = "ready"
         self.assertEqual(self.closed(self.tick(status="ready") + self.tick(status="ready")), [])
-        self.assertNotIn("untold", self.task["ask"].get("outcome") or {}, "ready ends it with nothing more said")
+        self.assertNotIn("ask_closed", self.task, "ready ends it with nothing more said")
         self.assertEqual(self.held, [])
 
 
@@ -19899,6 +19942,26 @@ class TypedAsks(unittest.TestCase):
         again = self.ask("Keep the old name?")
         t = self.task(self.ref)
         self.assertEqual((t["wait"]["id"], t["wait"]["prev"]["id"]), (again["wait"], out["wait"]))
+
+    def test_a_second_ask_says_it_replaced_the_first(self):
+        """dmalis/shepherdr#639: a newer ask closes the open one unanswered: its worker hears it from the command, and
+        the old question waits on the task for the news pass to tell its Assistant (AskStaysOpenUntilAnswered)."""
+        first = self.ask()["wait"]
+        out = self.io.StringIO()
+        self.asking = True
+        try:
+            with self.redirect(out):
+                self.asks.cmd_ask(self.argparse.Namespace(id=self.ref, question="Keep the old name?", choice=None,
+                                                          folder=self.folder, json=False))
+        finally:
+            self.asking = False
+        self.assertIn(f"It replaces your open question (wait {first}), which closed without an answer.", out.getvalue())
+        t = self.task(self.ref)
+        self.assertEqual(t["ask_closed"], [{"id": first, "q": "Rename the flag or keep it?", "how": "replaced",
+                                            "at": t["ask"]["at"]}])
+        third = self.ask("Or drop it?")
+        self.assertEqual(third["replaced"], t["ask"]["id"])
+        self.assertEqual([n["id"] for n in self.task(self.ref)["ask_closed"]], [first, t["ask"]["id"]], "each one kept")
 
     def test_an_ask_is_the_worker_s_own(self):
         self.refused(self.ask, "Say the question", q="  ")

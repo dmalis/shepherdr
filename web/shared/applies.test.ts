@@ -222,8 +222,14 @@ test('#602 seam: the built-in timings are herdr-task’s own', () => {
   expect(cw).toContain(`SLOW_NONE = ${SLOW_NONE_MIN} * MIN`)
   expect(read('mods/tasks/bin/herdr_task/settings.py')).toMatch(/"review_rounds": 0, "must_fix": "major"/)
   expect(read('mods/tasks/bin/herdr_task/waits.py')).toContain('return (bool(t.get("nothing_to_merge")) and t.get("mode") == "worktree" and not t.get("left_files")')
-  expect(BUILT_IN.map((b) => b.label)).toEqual(['Ask me after', 'Slow checks', 'Review rounds', 'Proof', 'Risky changes', 'Nothing to merge', 'Unconfirmed sends'])
+  expect(BUILT_IN.map((b) => b.label)).toEqual(['Ask me after', 'Slow checks', 'Review rounds', 'Proof', 'Risky changes', 'Nothing to merge', 'Open questions', 'Unconfirmed sends'])
   expect(BUILT_IN.find((b) => b.label === 'Unconfirmed sends')?.issue).toBe(598)
+  // #639: what herdr-task does with a worker's open question (ask_closed.py): Herdr's notices never close it, and a
+  // close before its answer is told to both
+  expect(BUILT_IN.find((b) => b.label === 'Open questions')?.issue).toBe(639)
+  const ac = read('mods/tasks/bin/herdr_task/ask_closed.py')
+  expect(ac).toContain('OPENERS = ("Heads-up from Herdr: ", "Herdr: ")')
+  expect(ac).toContain('ASSISTANT_WHY = {"moved-on": "a message reached its worker after it asked", "replaced": "its worker asked a newer question"}')
   // what main's outbox does with one (#598): a reload keeps it however old (prune keeps unsure past KEEP_OUT, the 24
   // hours other sends get), and only its own answer, on the page that sent it, confirms it
   const ob = read('web/src/outbox.ts')

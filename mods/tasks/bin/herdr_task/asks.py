@@ -151,14 +151,17 @@ def cmd_ask(args):
                 raise Fail(f"{name} isn't being worked on now ({t['state']}): nothing was asked.")
             had = wait_record.open_ask(t)
             if had:
-                had["outcome"] = {"how": "replaced", "at": ask["at"], "by": ask["id"]}
+                from . import ask_closed  # dmalis/shepherdr#639: its Assistant hears the old question closed
+                ask_closed.closed(t, had, "replaced", ask["at"], by=ask["id"])
             wait_record.new_ask(t, ask)
             wait_record.open_typed(t, ask, settings=lambda: settings_for(s, t.get("space")))
             s.dirty = True
     except Busy:
         raise Fail("Not saved: busy, try again. The task list was busy, so nothing was asked. Run the same command again.")
-    say(args, {"ask": ask, "wait": ask["id"], "task": ref},
-        f'{name}: asked your Assistant (wait {ask["id"]}). End your turn now: its answer comes as a '
+    # dmalis/shepherdr#639: the question it replaces closed unanswered: its worker hears it here, at once
+    replaced = f' It replaces your open question (wait {had["id"]}), which closed without an answer.' if had else ""
+    say(args, {"ask": ask, "wait": ask["id"], "task": ref, **({"replaced": had["id"]} if had else {})},
+        f'{name}: asked your Assistant (wait {ask["id"]}).{replaced} End your turn now: its answer comes as a '
         f'<herdr-answer wait="{ask["id"]}"> message.')
 
 

@@ -420,9 +420,7 @@ def news_pass(report, folder=None):
                 # dmalis/shepherdr#639: an ask a message closed unanswered is never silent: its worker hears why, its
                 # Assistant gets the question (ask_closed.py)
                 from . import ask_closed
-                closed = ask_closed.tell(s, t, live) if s.write else None
-                if closed:
-                    lines.append((ask_closed.EVENT, closed))
+                lines += [(ask_closed.EVENT, x) for x in (ask_closed.tell(s, t, live) if s.write else [])]
                 for ev, text in lines:
                     # A newer word on the same task replaces one not sent yet.
                     # A failed command's line stands apart: it neither replaces nor is replaced.
@@ -455,7 +453,8 @@ def news_pass(report, folder=None):
             return False
         return bool(c) and (c["stall"] == x["stall"] if x["event"] == "stalled" else c["status"] == x["status"])
     # (a typed ask's line keeps while its ask is open: holds() drops it once it is over, feedback 5e26511521)
-    outbox[:] = [x for x in outbox if holds(x) and (ask_of(x) or now() - x["at"] < NEWS_KEEP_MS)]
+    from .ask_closed import kept  # dmalis/shepherdr#639: a closed question's line waits for its Assistant
+    outbox[:] = [x for x in outbox if holds(x) and (ask_of(x) or kept(x, now(), NEWS_KEEP_MS))]
     for space in dict.fromkeys(x["space"] for x in outbox):
         batch = [x for x in outbox if x["space"] == space and x["key"] not in unknown
                  and not (ask_of(x) and x["key"] not in current)]  # (an ask's line: only once a pass read its task)

@@ -70,13 +70,16 @@ that replaces an announced wait between two ticks is told again under its own id
   the wait stays open under its id.
 - **It ends** with its `ready`, a newer ask, the task leaving Working, or **someone writing to its agent after the
   ask** (`agents.written_since`: the person, or an Assistant that still answers in plain chat). Herdr's own
-  `<herdr-news>`/`<herdr-github>` lines, its heads-ups (plain lines that start "Heads-up from Herdr: ", heads_up.py and
-  stack.py; dmalis/shepherdr#639) and job notices don't count. That last rule keeps old prose working: a plain
+  `<herdr-news>`/`<herdr-github>` lines, its plain notices (lines that start "Heads-up from Herdr: " or "Herdr: ",
+  alone or in hc send's `<hc from="…">` wrapper: heads_up.py, stack.py, reviewers.py, reviewer_start.py, agent_menu.py;
+  dmalis/shepherdr#639) and job notices don't count. That last rule keeps old prose working: a plain
   answer closes a typed wait the way it closes an inferred one today, also when its worker read it and rests again
   before the next pass (what it waits on then is a new, inferred wait, and the ask's queued line goes unsaid).
-- **A close by someone writing is never silent** (dmalis/shepherdr#639, ask_closed.py): the next news pass holds one
-  `<herdr-news event="ask-closed">` line for its worker's next rest (its question closed, and why) and tells its
-  Assistant the question the same way, even when it was told before. Nothing else that ends an ask says more.
+- **A close before its answer is never silent** (dmalis/shepherdr#639, ask_closed.py): someone writing to its agent,
+  or a newer ask, leaves a notice on the task (`ask_closed`). The next news pass tells its Assistant the question in a
+  `<herdr-news event="ask-closed">` line, even when it was told before, kept in the outbox until an Assistant takes it
+  (14 days at most); its worker gets one such line at its next rest (held news), or, for a newer ask, hears it from
+  that `ask` at once. An answer, `--settled`, the person's Stop or the task ending say nothing more.
 - **It pauses** on a prompt of its agent's own (the person's) or the person's Stop, and comes back under the same id,
   first time and deadline. So it does after another wait in between (failing checks): the ask keeps its first time
   and deadline for that, as soon as its worker works on (an answered prompt, a fixed check), so it can be answered
