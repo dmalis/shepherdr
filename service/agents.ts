@@ -1,5 +1,6 @@
 // The chat picker applies choices with the CLI’s documented session launch flags.
-import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
+import { saveOrThrow } from "./saves.ts";
 import { dirname, join } from "node:path";
 import { createHash } from "node:crypto";
 import type { Hub } from "./hub.ts";
@@ -116,7 +117,7 @@ export class Agents {
   }
   private savePicks(p: unknown) {
     mkdirSync(dirname(writable(this.picksPath)), { recursive: true });
-    writeFileSync(this.picksPath, JSON.stringify(p, null, 2));
+    saveOrThrow("model-picks", "Pinned models", this.picksPath, JSON.stringify(p, null, 2)); // dmalis/shepherdr#599
   }
   /** the star on a model's row: pinned to the top of its agent's list, or not any more */
   pin(agent: string, model: string) {

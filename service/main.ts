@@ -28,6 +28,7 @@ import { Store } from "./store.ts";
 import { Host } from "./host.ts";
 import { Sync } from "./sync.ts";
 import { Keeper, oldPeers, useHost, useKeeper } from "./settings-keeper.ts";
+import { onChange as onSaveChange } from "./saves.ts";
 import { Live } from "./live.ts";
 import { webBuild } from "./webbuild.ts";
 import { Model } from "./model.ts";
@@ -188,6 +189,8 @@ live.onVisible = (v) => { push.visible = v; push.saw(v); };
 // fork #37: every alert made, for the bell's list (service/inbox.ts); read on one device, read on all
 const inbox = new Inbox();
 inbox.onChange = () => model.rebuild();
+// dmalis/shepherdr#599: a record not saved or not confirmed shows in the warnings line, and goes on its next save
+onSaveChange(() => model.rebuild());
 // the glance feed for the phone's and watch's own app (SHEP-246): while its native stream is open (and 2 minutes after),
 // that device gets no web push, never two notifications of one alert
 const glance = new GlanceFeed();

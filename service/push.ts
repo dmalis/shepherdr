@@ -5,6 +5,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DATA, where } from "./paths.ts";
+import { save as keep, saveOrThrow } from "./saves.ts";
 import * as T from "../core/toasts.js";
 import { alertUrl, ACCEPT, RESTART_ALL, choiceButtons, DEFAULT_TOPICS, notifies, notifyOf, pushTopics, REPLY, taskWho, WATCH_BODY, WATCH_TITLE, watchTitle, type PushAction, type PushTopic } from "../web/shared/alerts.ts";
 import { readyWords } from "../web/shared/ready-words.ts";
@@ -352,7 +353,8 @@ export class Push {
     try { this.levels = JSON.parse(readFileSync(this.levelsFile, "utf8")) ?? {}; } catch {}
   }
 
-  private save() { writeFileSync(this.file, JSON.stringify(this.subs), { mode: 0o600 }); }
+  // dmalis/shepherdr#599: what each device chose, confirmed on disk (saves.ts)
+  private save() { saveOrThrow("notifications", "Notification settings", this.file, JSON.stringify(this.subs), 0o600); }
 
   async key() {
     if (this.vapid) return this.vapid.publicKey;
@@ -416,7 +418,7 @@ export class Push {
     if (!node || !REACH.includes(level as Reach) || this.levels[node] === level) return;
     const next = Object.entries({ ...this.levels, [node]: level as Reach }).slice(-50);
     this.levels = Object.fromEntries(next);
-    try { writeFileSync(this.levelsFile, JSON.stringify(this.levels), { mode: 0o600 }); } catch {}
+    keep("notifications", "Notification settings", this.levelsFile, JSON.stringify(this.levels), 0o600);
   }
   /** fork Needs you 3/6: the page's Off: this subscription goes, and its device is kept as off */
   turnOff(endpoint: string) {
@@ -435,7 +437,7 @@ export class Push {
   private keepRemoved(next: string[]) {
     if (next.length === this.removed.length && next.every((h, i) => h === this.removed[i])) return;
     this.removed = next;
-    try { writeFileSync(this.removedFile, JSON.stringify(next), { mode: 0o600 }); } catch {}
+    keep("notifications", "Notification settings", this.removedFile, JSON.stringify(next), 0o600);
   }
 
   /** what the server keeps for a device: whether it is on, what it hears about, and how many devices are on; removed

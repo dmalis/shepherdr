@@ -1624,8 +1624,9 @@ export interface Snapshot {
   config?: Config
   /** 3.2: the root space's id: one agent in a home folder on the serving machine */
   everything?: string
-  /** 3.2: warnings for the line above Everything's message box: a plan over 75%, a machine running low or out of reach */
-  warnings?: { id: string; kind: 'usage' | 'machine'; text: string }[]
+  /** 3.2: warnings for the line above Everything's message box: a plan over 75%, a machine running low or out of reach;
+   *  save (dmalis/shepherdr#599): a record of the person's the service couldn't save or confirm on disk */
+  warnings?: { id: string; kind: 'usage' | 'machine' | 'save'; text: string }[]
   terminalTransport?: 'core'
   name: string
   /** Main machine's stable key; its human-facing name is in machines. */

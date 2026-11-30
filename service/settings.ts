@@ -7,7 +7,8 @@
 // Gone with 3.2 and ignored where a file still has them: Autopilot ("autopilot"), "Tasks at once"
 // (tasks.max_running), the add-ons' "off" and Notify; with SHEP-319, Instructions ("instructions", everywhere and per
 // space: the update keeps the words in a plain file beside this one).
-import { existsSync, readFileSync, renameSync, statSync, watch, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync, watch } from "node:fs";
+import { saveOrThrow } from "./saves.ts";
 import { basename, dirname, join } from "node:path";
 import { HOME, settingsFile, throwaway, where, writableSettings } from "./paths.ts";
 import { BACKUP_SH, pushRefused, writeSettingsFile } from "./settings-safe.ts";
@@ -416,8 +417,7 @@ export class Settings {
     if (!r) throw new Error("Not a role.");
     const file = join(TEMPLATES, r.file);
     if (text === undefined) { try { return readFileSync(file, "utf8"); } catch { return ""; } }
-    writeFileSync(`${file}.web-tmp`, text);
-    renameSync(`${file}.web-tmp`, file);
+    saveOrThrow("templates", "Instructions", file, text); // dmalis/shepherdr#599: confirmed on disk
     return text;
   }
 

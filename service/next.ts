@@ -8,6 +8,7 @@ import { HOME } from "./paths.ts";
 import { moreWarnings } from "../web/shared/machine-facts.ts";
 import { settingsWarnings } from "./settings-keeper.ts";
 import { oldNamesLeft } from "./old-names.ts";
+import { saveWarnings } from "./saves.ts";
 import { everythingOf, sameFolder } from "../core/spaces.js";
 import { readSettings, repoLayer, REPO_SECTIONS, writeSettings } from "./settings.ts";
 import { repoKey, repoOf } from "../core/host.js";
@@ -470,6 +471,7 @@ export function warningsOf(snap: Snapshot, plans: Config["plans"]): NonNullable<
   }
   out.push(...moreWarnings(snap.machines)); // dmalis/shepherdr#107: a restart waiting, an older version
   out.push(...settingsWarnings()); // dmalis/shepherdr#539: a machine too old to keep settings in step with
+  out.push(...saveWarnings()); // dmalis/shepherdr#599: a record not saved or not confirmed on disk
   return out;
 }
 

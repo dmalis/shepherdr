@@ -11,7 +11,8 @@
 // - a copy for another machine that holds no setting is never sent (pushRefused; service/sync.ts and the window's
 //   push). shepherdr-task's twin: mods/tasks/bin/shepherdr_task/settings_safe.py, the same rules.
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { refused, save, saveOrThrow } from "./saves.ts";
 
 export const BACKUPS = 5;
 export class SettingsEmptied extends Error {}
@@ -85,12 +86,14 @@ export function writeSettingsFile(path: string, next: unknown, { reset = false, 
       throw new SettingsEmptied(`Not written: that would drop ${gone.length ? gone.join(", ") : "every setting"} from the settings file (${path}). A reset is the person's own action.`);
     }
   }
-  backUp(path);
+  // dmalis/shepherdr#599: a copy that can't be kept stops the write: not saved, and flagged so
+  try { backUp(path); } catch (e) { refused("settings", "Settings", path, e as Error); throw e; }
   const text = JSON.stringify(next, null, 2) + "\n";
-  writeFileSync(`${path}.${tmp}`, text, mode === undefined ? undefined : { mode });
-  renameSync(`${path}.${tmp}`, path);
-  writeFileSync(`${path}.sum.${tmp}`, sum(text) + "\n", { mode: 0o600 });
-  renameSync(`${path}.sum.${tmp}`, `${path}.sum`);
+  // dmalis/shepherdr#599: each confirmed on disk (saves.ts); a file not saved throws as before, one not confirmed is
+  // in place and shows in the warnings line. `tmp` named the temp file once: saves.ts names its own now.
+  void tmp;
+  saveOrThrow("settings", "Settings", path, text, mode);
+  save("settings", "Settings", `${path}.sum`, sum(text) + "\n", 0o600);
 }
 
 /** A shell step for a write on another machine (`f` set to its settings file): its file before kept as .1 to .5. A

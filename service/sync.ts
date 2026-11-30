@@ -11,6 +11,7 @@ import type { Host } from "./host.ts";
 import { DATA, HOME, settingsFile, throwaway, underTest, where, writableSettings } from "./paths.ts";
 import { BACKUP_SH, entries, holds, lost, sum, vouched, wiped, writeSettingsFile } from "./settings-safe.ts";
 import { putBack, SYNC_TMP } from "./settings-keeper.ts";
+import { saveOrThrow } from "./saves.ts";
 import * as HC from "../core/host.js";
 import { SH, TEMPLATES_SH } from "../core/paths.js";
 
@@ -25,10 +26,12 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 function readJson(path: string): any {
   try { return JSON.parse(readFileSync(path, "utf8")); } catch (e: any) { return e?.code === "ENOENT" ? null : undefined; }
 }
-function writeAtomic(path: string, text: string) {
+function writeAtomic(path: string, text: string, instructions = false) {
   // a test writes only throwaway files, never the person's home (their templates, their settings)
   if (underTest() && resolve(path).startsWith(`${resolve(HOME)}/`)) throw new Error("A test may not write the real home folder.");
   mkdirSync(dirname(path), { recursive: true });
+  // dmalis/shepherdr#599: the role instructions are the person's words: confirmed on disk (saves.ts)
+  if (instructions) { saveOrThrow("templates", "Instructions", path, text, 0o600); return; }
   writeFileSync(`${path}.host-tmp`, text, { mode: 0o600 });
   renameSync(`${path}.host-tmp`, path);
 }
@@ -149,7 +152,7 @@ export class Sync {
         let next = theirsT;
         if (mineT !== b && theirsT === b) next = mineT;
         if (next === null) { base.templates[f] = null; continue; }
-        if (next !== mineT) writeAtomic(path, next);
+        if (next !== mineT) writeAtomic(path, next, true);
         if (next !== theirsT) await this.write(on, `${TPL_REL}/${f}`, next);
         base.templates[f] = next;
       }

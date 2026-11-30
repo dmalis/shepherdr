@@ -7,6 +7,7 @@
 import { watch, readdirSync, readFileSync, writeFileSync, renameSync, existsSync, statSync, mkdirSync, unlinkSync, linkSync } from "node:fs";
 import { join } from "node:path";
 import { DATA, appHome, writable } from "./paths.ts";
+import { save } from "./saves.ts";
 import * as A from "../core/asks.js";
 import type { Hub } from "./hub.ts";
 import { SEEN, MACHINE, parseList, connected, run } from "./asks-there.ts";
@@ -89,7 +90,7 @@ export class Asks {
     let how = known ?? "";
     if (!a.machine) try { how = readFileSync(join(dir(), "end", a.id), "utf8").trim(); } catch {}
     this.ends = [...this.ends, { id: a.id, terminal: a.terminal, title: a.words?.title ?? "", how: how || "No longer waiting", at: askAt(a.id), kind: a.words?.kind ?? "", done: Date.now() }].slice(-200);
-    try { writeFileSync(`${ENDS}.tmp`, JSON.stringify(this.ends)); renameSync(`${ENDS}.tmp`, ENDS); } catch {}
+    save("asks", "Closed questions", ENDS, JSON.stringify(this.ends)); // dmalis/shepherdr#599
   }
 
   on(fn: () => void) { this.listeners.add(fn); return () => this.listeners.delete(fn); }
