@@ -1,6 +1,8 @@
 // A task's status icon (SHEP-321): one component for every place a task's status stands (the Tasks list, search, a
 // chat's line naming a task, a review card). Its own file so the chat can use it without the whole Tasks plugin.
 import { I, cx } from '@client/ui.tsx'
+import { useLastKnown } from '@client/kernel.ts'
+import { lastKnownSaid } from '@client/states.ts'
 import type { Task } from '@shared/types.ts'
 import { etaOf, leftShort, leftWords, ringOf, type Ring } from '@shared/view.ts'
 
@@ -41,12 +43,14 @@ function ringSvg(r: Ring): string {
  * under the icon (a row with a second line) or beside it (a one-line row); `dim`: its machine can't be reached.
  */
 export function StatusIcon({ t, dim, time = 'under' }: { t: Task; dim?: boolean; time?: 'under' | 'side' | 'none' }) {
+  // fork #596: Shepherdr can't be reached: the status is last known, said so, its mark dimmed and still, no time left
+  const past = useLastKnown()
   const r = ringOf(t)
-  const left = time === 'none' ? '' : leftShort(etaOf(t))
-  const spoken = `${r.label}${left ? `, ${leftWords(etaOf(t))}` : ''}`
-  const alive = r.kind === 'ring' && r.tone === 'working' && r.pct === null && !dim
+  const left = time === 'none' || past ? '' : leftShort(etaOf(t))
+  const spoken = `${past ? lastKnownSaid(r.label) : r.label}${left ? `, ${leftWords(etaOf(t))}` : ''}`
+  const alive = r.kind === 'ring' && r.tone === 'working' && r.pct === null && !dim && !past
   return (
-    <span className={cx('tring', `t-${dim ? 'mute' : r.tone}`, time === 'side' && 'tside')} role="img" aria-label={spoken} data-pct={r.pct ?? undefined}>
+    <span className={cx('tring', `t-${dim ? 'mute' : r.tone}`, time === 'side' && 'tside', past && 'past')} role="img" aria-label={spoken} data-pct={r.pct ?? undefined}>
       {/* c-own: its colour is the ring's own, never a row's grey icon colour (ds.css .row .i) */}
       {alive ? <I n="working" c="c-own" /> : <svg className="i c-own" viewBox="0 0 20 20" aria-hidden="true" dangerouslySetInnerHTML={{ __html: ringSvg(r) }} />}
       {left && <span className="tl" aria-hidden="true">{left}</span>}

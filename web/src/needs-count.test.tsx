@@ -163,14 +163,16 @@ test("in the list: the space's count, Everything's and a folded machine's are re
 
 test('the Tasks button and the bar: red with what needs you here, a tap lists it; else the quiet count', () => {
   const t = src('../plugins/tasks/client.tsx')
-  expect(t).toContain("label={red ? `Tasks, ${needsWords(red)}` : 'Tasks'}")
+  // fork #596: while Shepherdr can't be reached the count is last known, said so, and not red
+  expect(t).toContain("label={red ? `Tasks, ${past ? lastKnownSaid(needsWords(red)) : needsWords(red)}` : 'Tasks'}")
+  expect(t).toContain("<span className={cx('cnt', !past && 'needs')}>{red}</span>")
   expect(t).toContain("onClick={() => (red && listNeeds([at])) || togglePane('tasks')}")
   expect(t).toContain('needs: needsCount, openNeeds: (_, place) => listNeeds([place]) })')
   expect(t).toContain('{isOpen && chats.map((i) => <AskRow')
   const app = src('./App.tsx')
   expect(app).toContain("const red = b.needs?.(snap, at) ?? 0")
   expect(app).toContain('onClick={() => (red && b.openNeeds?.(snap, at)) || setUI(')
-  expect(app).toContain("<span className={cx('cnt', red > 0 && 'needs')}>{n}</span>")
+  expect(app).toContain("<span className={cx('cnt', red > 0 && !past && 'needs')}>{n}</span>")
   // the list's drags and a machine heading's hold leave the count's button alone
   const list = src('./list.tsx')
   expect(list.match(/closest\??\.?\('\.ib,\.ncnt'\)/g)?.length).toBe(2)

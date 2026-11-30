@@ -3,7 +3,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ButtonHTMLAttributes, type ReactNode, type RefObject } from 'react'
 import { IC, type IconName } from './icons.ts'
 import { fitBox } from './grow.ts'
-import { onSaid, saidLines, say } from './live.ts'
+import { onSaid, regionLines, regionUp, saidLines, say } from './live.ts'
 import { LOADING, staleWords, TRY_AGAIN } from './states.ts'
 import { onPresses, press, pressOf, pressVersion, waiting, type Press as CardPress } from './pending.ts'
 
@@ -231,7 +231,10 @@ export function useSayOnChange(key: string, words: string) {
 
 /** the app's one polite live region (live.ts): mounted once, it speaks each line said into it once */
 export function LiveRegion() {
-  const lines = useSyncExternalStore(onSaid, saidLines, saidLines)
+  // fork #596: empty as it first goes in, then what was said before (the link lost while the page started), as lines
+  // added to it, so a screen reader speaks them; a server render shows them all
+  const lines = useSyncExternalStore(onSaid, regionLines, saidLines)
+  useEffect(regionUp, [])
   return (
     <div className="vh" aria-live="polite" aria-atomic="false" aria-relevant="additions">
       {lines.map((l) => <p key={l.id}>{l.text}</p>)}

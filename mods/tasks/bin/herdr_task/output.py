@@ -126,10 +126,15 @@ def minutes(n):
 
 
 def say(args, data, text):
+    from . import durable  # dmalis/shepherdr#599: said once the lists it changed are confirmed on disk
     if getattr(args, "json", False):
-        print(json.dumps(data, indent=None))
+        line = json.dumps(data, indent=None)
     elif text:
-        print(text)
+        line = text
+    else:
+        return
+    if not durable.held(line):
+        print(line)
 
 
 def line(v):

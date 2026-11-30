@@ -24,7 +24,8 @@ export interface Boot {
 export async function boot({ plugins, enabled, user, me, connect, install = installPlugins, live = () => getState().snap?.off, woke = takeEarlyWake }: Boot): Promise<string[]> {
   const off = me()
     .then(async (r) => ((await r.json()) as { off?: string[] }).off ?? [])
-    // the link is down: every plugin, until the first snapshot says otherwise
+    // the link is down: every plugin, until the first snapshot says otherwise. fork #596: this alone says nothing on
+    // screen; only the link (kernel.ts) says Shepherdr can't be reached
     .catch(() => [] as string[])
   connect()
   const loaded = await Promise.all(

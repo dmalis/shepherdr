@@ -15,6 +15,7 @@ import time
 
 from . import analytics
 from .base import core_listening, core_socket, ENTRY, Fail, git, guard, hc_json, layout, now, plugin_off, STORE, WHERE
+from .durable import SaveError  # dmalis/shepherdr#599: a list that can't be saved ends its own turn, never the round
 from .when import parse_at
 from .settings import bare, check_automatic_agent, set_task, settings_for, SET_KEYS, worker_argv, worktrees_on
 from .agents import agent_running, live_agents, starting, status_of, task_status
@@ -1042,50 +1043,50 @@ def one_pass(report):
                     seen = seen_all.setdefault(s.slug, {})
                     automations_pass(s, seen, report, feeds)
                     tick_store(s, report)
-            except Exception as e:  # SHEP-423: one folder's error never stops the rest's schedules. Nothing of it is
+            except (Exception, SaveError) as e:  # SHEP-423: one folder's error never stops the rest's schedules. Nothing of it is
                 # saved, and its record goes back as it was: its events stay news for the next round.
                 if slug:
                     seen_all[slug] = json.loads(kept)
                 print(f"{time.strftime('%H:%M:%S')} {d.get('folder')}: {e}", flush=True)
         try:
             stopped_pass(report)
-        except Exception as e:  # never stops the scheduler
+        except (Exception, SaveError) as e:  # never stops the scheduler
             print(f"{time.strftime('%H:%M:%S')} stopped: {e}", flush=True)
         try:
             archive_pass(report)
-        except Exception as e:  # never stops the scheduler
+        except (Exception, SaveError) as e:  # never stops the scheduler
             print(f"{time.strftime('%H:%M:%S')} archive: {e}", flush=True)
         try:
             news_pass(report)
-        except Exception as e:  # never stops the scheduler
+        except (Exception, SaveError) as e:  # never stops the scheduler
             print(f"{time.strftime('%H:%M:%S')} news: {e}", flush=True)
         try:
             end_done_pass(report)
             memory_guard(report)
-        except Exception as e:  # never stops the scheduler
+        except (Exception, SaveError) as e:  # never stops the scheduler
             print(f"{time.strftime('%H:%M:%S')} ending done agents: {e}", flush=True)
         try:
             # dmalis/shepherdr#216: task temp folders nothing needs now, a crashed one's too (first round, then every 10 min)
             from .task_tmp import sweep
             sweep(report)
-        except Exception as e:  # never stops the scheduler
+        except (Exception, SaveError) as e:  # never stops the scheduler
             print(f"{time.strftime('%H:%M:%S')} task temp folders: {e}", flush=True)
         try:
             lost_logs_pass(report)
-        except Exception as e:  # never stops the scheduler
+        except (Exception, SaveError) as e:  # never stops the scheduler
             print(f"{time.strftime('%H:%M:%S')} lost logs: {e}", flush=True)
         try:
             cli_check_pass(report)
-        except Exception as e:  # never stops the scheduler
+        except (Exception, SaveError) as e:  # never stops the scheduler
             print(f"{time.strftime('%H:%M:%S')} cli check: {e}", flush=True)
         try:
             machines_pass(report)
-        except Exception as e:  # never stops the scheduler
+        except (Exception, SaveError) as e:  # never stops the scheduler
             print(f"{time.strftime('%H:%M:%S')} machines: {e}", flush=True)
         try:
             from .home import home_pass
             home_pass(report)
-        except Exception as e:  # never stops the scheduler
+        except (Exception, SaveError) as e:  # never stops the scheduler
             print(f"{time.strftime('%H:%M:%S')} home: {e}", flush=True)
         tmp = f"{SEEN}.{os.getpid()}.tmp"
         with open(tmp, "w") as f:
@@ -1130,12 +1131,12 @@ def cmd_scheduler(args):
                 for k in layout.heal(WHERE):  # an older writer's file at an old path: taken in
                     print(f"{time.strftime('%H:%M:%S')} took in {k} written at its old path", flush=True)
             one_pass(report)
-        except Exception as e:  # one bad list never stops the rest
+        except (Exception, SaveError) as e:  # one bad list never stops the rest
             print(f"{time.strftime('%H:%M:%S')} error: {e}", flush=True)
         try:
             # dmalis/shepherdr#229: schedules' checks run after the round, each in a thread, outside every lock
             schedule_gate.start_checks(report, wait=args.once)
-        except Exception as e:  # never stops the scheduler
+        except (Exception, SaveError) as e:  # never stops the scheduler
             print(f"{time.strftime('%H:%M:%S')} checks: {e}", flush=True)
         for f in report["fired"]:
             print(f"{time.strftime('%H:%M:%S')} {f['automation']} -> {f['task']} ({f['why']})", flush=True)

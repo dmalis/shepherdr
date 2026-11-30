@@ -64,7 +64,8 @@ test('the line: quiet, announced, never a refusal', () => {
 // the seams in upstream's message box this relies on
 test('the box: Send stays, the line describes the words, a held row waiting for an answer has no Send now', () => {
   const src = readFileSync(new URL('./client.tsx', import.meta.url), 'utf8')
-  expect(src).toContain('const after = boxLine(chat, filled)')
+  // fork #596: no such line while the chat is last known
+  expect(src).toContain('const after = past ? null : boxLine(chat, filled)')
   expect(src).toContain('{after && <AskLine id={`ask-${key}`} words={after} />}')
   expect(src).toContain('aria-describedby={after ? `ask-${key}` : undefined}')
   expect(src).toContain("{o.waitsFor === 'answer' ? afterOf(chat) : 'Queued'}")
