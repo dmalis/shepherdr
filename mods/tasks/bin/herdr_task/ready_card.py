@@ -167,6 +167,16 @@ def assistant_grant(s, t, labels):
     return {"by": "assistant", "n": mine + 1, "of": n, "for": held, "at": now()}
 
 
+def for_task(address, text, key):
+    """The message send_or_hold just held for address, now held for task key too (news.hold's task=): it outlives its
+    terminal and goes to the agent that restarts the task. Already sent (held_pass got there first): nothing to do."""
+    from .news import held_messages
+    with held_messages() as held:
+        for x in held.get(address, []):
+            if x.get("text") == text and not x.get("task"):
+                x["task"] = key
+
+
 def assistant_may(s, t, case):
     """Fail when the Assistant may not take this card's Review again at all: an unreviewed hand-in's reviewer ended in an
     error (maybe its provider refusing it), and starting it again is the person's alone (docs/agents-and-terms.md,
@@ -233,11 +243,12 @@ def again(args, labels, by="person"):
         told, kept, held = None, False, False
         from .news import hold, NO_AGENT, send_or_hold
         # never lost: held by the task's key (it outlives its terminal), and kept the same way when it can't go now
-        r = send_or_hold(live[-1]["address"], note, task=s.key(t)) if live else NO_AGENT
+        r = send_or_hold(live[-1]["address"], note) if live else NO_AGENT
         if r == "sent":
             told = live[-1]["address"]
         elif r == "held":
             held = True
+            for_task(live[-1]["address"], note, s.key(t))
         else:
             # its agent stopped, or hc refused the send: kept for its agent, or the one that restarts the task
             # (news.take_kept), as ask_closed keeps one

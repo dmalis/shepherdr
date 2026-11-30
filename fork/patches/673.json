@@ -30,7 +30,6 @@
     "web/plugins/tasks/client.tsx",
     "web/demo/data.ts",
     "web/demo/serve.ts",
-    "mods/tasks/bin/herdr_task/news.py",
     "docs/agents-and-terms.md"
   ],
   "tests": [

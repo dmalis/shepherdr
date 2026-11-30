@@ -6,6 +6,8 @@ Review again through #617's person-only path."""
 import home_guard  # noqa: F401  (first: a throwaway HOME)
 
 import argparse
+import contextlib
+import inspect
 import os
 import sys
 import unittest
@@ -19,7 +21,7 @@ import test_review_records as trr  # noqa: E402  (its classes are read, never im
 from herdr_task import commands, ready_card, review_risk  # noqa: E402
 # imported here, never first inside a test: a module imported while a test fakes news.send_or_hold or commands.workers
 # keeps the fake for good (`from .news import send_or_hold`), and later test files' sends go nowhere
-from herdr_task import cli, link, overrides, review_without  # noqa: E402,F401
+from herdr_task import cli, link, news, overrides, review_without  # noqa: E402,F401
 from herdr_task.base import Fail  # noqa: E402
 
 _R = trr.ReviewedStartsAndRecords
@@ -116,7 +118,7 @@ class ReviewAgain(unittest.TestCase):
         for obj, name, value in ((launch, "caller_labels", lambda: self.labels), (store, "open_store", lambda args, **kw: self.store),
                                  (output, "say", lambda args, v, text=None: self.out.append((v, text))),
                                  (output, "view", lambda s, t, **kw: {}), (commands, "workers", lambda s, t: self.live),
-                                 (news, "send_or_hold", lambda address, text, how="send", task=None: self.sent.append((address, text)) or "sent"),
+                                 (news, "send_or_hold", lambda address, text, how="send": self.sent.append((address, text)) or "sent"),
                                  (feedback_page, "in_agent_terminal", lambda: False)):
             p = mock.patch.object(obj, name, value)
             p.start()
@@ -267,15 +269,27 @@ class ReviewAgain(unittest.TestCase):
         self.assertIn("review_without", self.task, "the person's hand-in without review stands")
 
     def test_a_held_message_is_kept_by_the_tasks_key(self):
-        """Round 2: a live worker whose input holds unsent words: held by the task's key, so it outlives the terminal"""
+        """Round 2: a live worker whose input holds unsent words: held by the task's key too, so it outlives the
+        terminal (news.held_pass keeps a task's held messages when its terminal is gone)"""
         from herdr_task import news
         self.hand_in_unreviewed(rounds=2)
-        got = []
-        with mock.patch.object(news, "send_or_hold", lambda address, text, how="send", task=None: got.append((address, task)) or "held"):
+        held = {"w1": [{"text": "someone else's", "how": "send"}]}
+
+        @contextlib.contextmanager
+        def store():
+            yield held
+
+        def hold(address, text, how="send"):
+            held.setdefault(address, []).append({"text": text, "how": how})
+            return "held"
+        with mock.patch.object(news, "send_or_hold", hold), mock.patch.object(news, "held_messages", store):
             v, text = self.press()
-        self.assertEqual(got, [("w1", self.store.key(self.task))])
+        self.assertEqual([x.get("task") for x in held["w1"]], [None, self.store.key(self.task)], "only its own")
         self.assertEqual(v["delivered"], "queued")
         self.assertIn("waits", text)
+        self.assertEqual(list(inspect.signature(news.send_or_hold).parameters), ["address", "text", "how"],
+                         "as fork/tests/test_held_there.py pins it")
+        self.assertIn('held.setdefault(address, []).append(held_item(text, how', inspect.getsource(news.hold))
 
     def test_a_refused_send_is_kept_not_lost(self):
         from herdr_task import news
