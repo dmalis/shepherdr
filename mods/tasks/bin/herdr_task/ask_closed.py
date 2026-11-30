@@ -111,7 +111,7 @@ def _keep(made):
             if len(ids) < len(rec["n"]):
                 floor = at  # an entry it can't read: what it was is unknown
             ids.update({n: [h, at] for n, h in made.items()})
-            keep = sorted((v[1], n) for n, v in ids.items())
+            keep = sorted(((v[1], n) for n, v in ids.items()), key=lambda x: x[0])  # (stable: made in the same ms, in order)
             for when, n in keep[:max(0, len(keep) - RECORD_MAX)] + [x for x in keep if x[0] < at - RECORD_KEEP_MS]:
                 ids.pop(n, None)
                 floor = max(floor, when)
