@@ -69,6 +69,13 @@ class Seams(unittest.TestCase):
         for name in waits.MERGE_NAMES.values():
             self.assertIn(f"'{name}'", read("web", "src", "settings.tsx"))
 
+    def test_a_card_saved_under_the_old_name_keeps_its_rule(self):
+        # dmalis/shepherdr#730: Merge's "auto" was named Right away; a card saved then is still read as auto
+        old = {"waits_why": "Waits for you: Merge in this repo is Right away."}
+        from unittest import mock
+        with mock.patch.object(waits, "waits_why", lambda s, t, policy, by=None: (policy, by)):
+            self.assertEqual(waits.renewed(None, old), ("auto", "repo"))
+
     def test_it_never_closes_over_new_files_and_old_cards_say_why(self):
         from shepherdr_task import tick
         self.assertIn("left_files(wt)", inspect.getsource(commands.cmd_ready))
