@@ -1,5 +1,5 @@
 // Friction loop, slice 6 (#94): on this machine. The page gets each fix's release and whether this machine has it
-// (herdr-task lists `shipped` only for the build installed now), the person's Works and Still broken for that build, a
+// (shepherdr-task lists `shipped` only for the build installed now), the person's Works and Still broken for that build, a
 // row that came back, and the Fixed history. The count adds fixes here not tried yet. Made-up names only.
 import { expect, test } from "bun:test";
 import { argsOf, backOf, Feedback, rowsOf, sectionOf, shipOf, triedOf, type Runner } from "./feedback.ts";
@@ -62,7 +62,7 @@ test("the count adds fixes on this machine not tried yet; no more once tried", (
   expect(rowsOf(rows, {}, NOW).found).toBe(2);
 });
 
-test("Works and Still broken run herdr-task's person-only calls; a refusal says why", async () => {
+test("Works and Still broken run shepherdr-task's person-only calls; a refusal says why", async () => {
   expect(argsOf({ do: "works", key: "a1" })).toEqual(["--key", "a1", "--works", "--json"]);
   expect(argsOf({ do: "broken", key: "a1" })).toEqual(["--key", "a1", "--broken", "--json"]);
   expect(() => argsOf({ do: "works", key: "../x" })).toThrow();

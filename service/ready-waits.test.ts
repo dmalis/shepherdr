@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { alertsOf } from "./push.ts";
 
-// dmalis/shepherdr#29: herdr-task's nothing_to_merge, closed_alone and waits_why reach the app's task, each only in the
+// dmalis/shepherdr#29: shepherdr-task's nothing_to_merge, closed_alone and waits_why reach the app's task, each only in the
 // state it is about (a why line on a Ready task, closed by its setting on a Done one).
 test("nothing to merge, closed by its setting and why it waits reach the task", async () => {
   const { enrich } = await import("./next.ts");
@@ -21,7 +21,7 @@ test("nothing to merge, closed by its setting and why it waits reach the task", 
   expect(by("APP-3").waitsWhy).toBeUndefined(); // back at work: it waits for no one
 });
 
-// the whole path, as found in review: the stored task (herdr-task's JSON) through the model's row and enrich to the card
+// the whole path, as found in review: the stored task (shepherdr-task's JSON) through the model's row and enrich to the card
 // and the phone's alert
 test("the stored task's fields reach the card and the alert through the model", async () => {
   const { Model } = await import("./model.ts");

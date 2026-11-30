@@ -33,8 +33,8 @@ const snapOf = (terms: any[], cards: any[], rows: any[] = [row()]) => {
   const spaces = [{ id: "sp1", name: "shop", folder: "/home/me/dev/shop", machine: null, assistant: null }];
   return compatOf(terms, cards).snapshot({ host: "mini", user: "me", machines: [], spaces, sections: [], rows });
 };
-const worker = { address: "t7", name: "shop-1", labels: { "herdr.task": "dev-shop#1" }, state: "live" };
-const reviewer = { address: "t9", name: "shop-1-review", parent: "t7", labels: { "herdr.task": "dev-shop#1", "herdr.role": "reviewer", "herdr.agent": "codex" }, state: "live" };
+const worker = { address: "t7", name: "shop-1", labels: { "shepherdr.task": "dev-shop#1" }, state: "live" };
+const reviewer = { address: "t9", name: "shop-1-review", parent: "t7", labels: { "shepherdr.task": "dev-shop#1", "shepherdr.role": "reviewer", "shepherdr.agent": "codex" }, state: "live" };
 
 test("a reviewer on its menu: red, named by its own labels, what it waits on and its terminal, the menu's choices as text", () => {
   const snap = snapOf([worker, reviewer], [card("t9")]);
@@ -87,7 +87,7 @@ test("nothing answers it: its card's answer is refused, and a message to its age
 // line), which reads the screen last thing, so even one sent before the watch's two reads make the card types nothing.
 const MENU = screens.find((s: any) => s.menu === "rate-limit")!.text.join("\n");
 const QUOTED = screens.find((s: any) => s.menu === null)!.text.join("\n");
-const CODEX_T = { address: "t7", state: "live", agent: "codex", labels: { "herdr.agent": "codex", "herdr.task": "dev-shop#1" },
+const CODEX_T = { address: "t7", state: "live", agent: "codex", labels: { "shepherdr.agent": "codex", "shepherdr.task": "dev-shop#1" },
   status: { state: "idle", app: "codex" }, foreground: { name: "codex", argv: ["codex"], pid: 10 } };
 const linkedOn = (screen: string) => {
   const hub = new Hub("hc"), calls: string[] = [];

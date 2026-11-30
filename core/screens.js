@@ -219,7 +219,7 @@ export const TRUST = {
 // (0.172 seen live: footer "enter select · esc back"). Only while it is open: its heading line, then its numbered
 // choices with the selection cursor on one, then its footer among the screen's last lines with no input prompt after
 // the choices, so an agent's own words about the menu (quoted findings, an echoed prompt) or a menu already answered
-// are never it. Python's twin, for wait-for and news: mods/tasks/bin/herdr_task/agent_menu.py; both read
+// are never it. Python's twin, for wait-for and news: mods/tasks/bin/shepherdr_task/agent_menu.py; both read
 // test/agent-menu-screens.json.
 const AGENT_MENUS = [
   { id: "rate-limit", cli: "Codex", what: "its rate-limit menu",

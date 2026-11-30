@@ -2,8 +2,8 @@
   "issue": 350,
   "name": "Schedules: a check's last result on its row",
   "files": [
-    "mods/tasks/bin/herdr_task/schedule_gate.py",
-    "mods/tasks/bin/herdr_task/automations.py",
+    "mods/tasks/bin/shepherdr_task/schedule_gate.py",
+    "mods/tasks/bin/shepherdr_task/automations.py",
     "service/next.ts",
     "web/shared/types.ts",
     "web/shared/view.ts",
@@ -13,7 +13,7 @@
     "docs/settings.md"
   ],
   "tests": [
-    "test/test_herdr_task.py::ScheduleCheck",
+    "test/test_shepherdr_task.py::ScheduleCheck",
     "service/schedule-check.test.ts",
     "web/shared/view.test.ts"
   ]

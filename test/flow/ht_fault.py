@@ -1,13 +1,13 @@
-"""herdr-task from one tree, like ht.py, with one task-list save made to fail (dmalis/shepherdr#599's tests):
+"""shepherdr-task from one tree, like ht.py, with one task-list save made to fail (dmalis/shepherdr#599's tests):
 python3 ht_fault.py <tree> <args...>.
 
-The fault is herdr_task.durable.step's hook, set from the environment:
+The fault is shepherdr_task.durable.step's hook, set from the environment:
   FAULT_STEP   the step that fails: temp-write, file-sync, replace, dir-open, dir-sync, file-confirm, retire-claim
   FAULT_TEXT   only a save whose new list holds this text (the temp file, read at the step), else every one
   FAULT_STACK  only a save made inside this function (released, say)
   FAULT_EXIT   the process ends there at once with this code (a crash: nothing after runs), instead of an OSError
   FAULT_LOG    a file each step is appended to, as "<step> <path>", the fault's as "FAULT <step> <path>"
-Nothing else changes: the command is herdr-task's own, its output and exit code its own."""
+Nothing else changes: the command is shepherdr-task's own, its output and exit code its own."""
 import errno
 import os
 import runpy
@@ -16,8 +16,8 @@ import sys
 sys.dont_write_bytecode = True
 tree = sys.argv[1]
 sys.path.insert(0, f"{tree}/mods/tasks/bin")
-import herdr_task.base as base  # noqa: E402
-import herdr_task.durable as durable  # noqa: E402
+import shepherdr_task.base as base  # noqa: E402
+import shepherdr_task.durable as durable  # noqa: E402
 
 if not hasattr(base, "THROWAWAY"):
     base.not_real = lambda: None
@@ -63,5 +63,5 @@ def step(name, path):
 
 
 durable.step = step
-sys.argv = [f"{tree}/mods/tasks/bin/herdr-task", *sys.argv[2:]]
+sys.argv = [f"{tree}/mods/tasks/bin/shepherdr-task", *sys.argv[2:]]
 runpy.run_path(sys.argv[0], run_name="__main__")

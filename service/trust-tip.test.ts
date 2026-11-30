@@ -44,7 +44,7 @@ const snapOf = (o: { rows?: any[]; cards?: any[]; terms?: any[]; shared?: Record
   const spaces = [{ id: "sp1", name: "shop", folder: "/home/me/dev/shop", machine: null, assistant: null }];
   return { c, store, snap: c.snapshot({ host: "mini", user: "me", machines: o.machines ?? [], spaces, sections: [], rows: o.rows ?? [row] }) };
 };
-const reviewer = { address: "t9", parent: "t7", labels: { "herdr.role": "reviewer" }, state: "live" };
+const reviewer = { address: "t9", parent: "t7", labels: { "shepherdr.role": "reviewer" }, state: "live" };
 const tipOn = (card: any, terms: any[] = []) => snapOf({ terms, cards: [card] }).snap.needs[0]?.question;
 
 test("Claude Code in a task worktree: trust the repo's main checkout, on this machine", () => {
@@ -96,7 +96,7 @@ test("the --add-dir screen wrapped, a folder with spaces, a folder of the person
   expect(trustOf(wrapped)).toMatchObject({ yes: 1, no: 0 });
   expect(tipOn(wrapped, [reviewer]).trust.tip.folder).toBe(TPL);
   // the folder wrapped where the terminal ended: a space at the wrap can't be told apart, so no command at all
-  expect(addDirFolder(ADD_DIR(["/home/me/.config/herdr-co", "re/templates"]))).toBeNull();
+  expect(addDirFolder(ADD_DIR(["/home/me/.config/shepherdr-co", "re/templates"]))).toBeNull();
   const atSpace = fromScreen(ADD_DIR(["/home/me/custom role", "templates"]), "Claude Code", "scr-t9-1", "t9");
   expect(tipOn(atSpace, [reviewer]).trust.tip).toBeUndefined();
   // a folder with spaces in it: the tip quotes it; the card itself can't read a folder with spaces (trustOf's folder)
@@ -168,13 +168,13 @@ test("its Codex reviewer's screen is its task's repo too", () => {
 // Pins: what the tip relies on in upstream's code. If one fails, upstream changed it: adapt service/trust-tip.ts.
 test("pins: the trust screen's folder, the reviewer's --add-dir and the worktree layout", () => {
   expect(trustOf(fromScreen(CLAUDE(WT), "Claude Code"))).toMatchObject({ folder: WT });
-  const settings = readFileSync(join(ROOT, "mods/tasks/bin/herdr_task/settings.py"), "utf8");
+  const settings = readFileSync(join(ROOT, "mods/tasks/bin/shepherdr_task/settings.py"), "utf8");
   // dmalis/shepherdr#212: a reviewer now reads its templates by a read rule with no trust screen; the --add-dir screen
   // is left only to reviewers started from an older brief, still the templates folder (launch.py accepts both)
   expect(settings).toContain(`REVIEW_TEMPLATES_READ = "--allowedTools=Read(/" + TEMPLATES`);
-  expect(readFileSync(join(ROOT, "mods/tasks/bin/herdr_task/launch.py"), "utf8")).toContain(`"--add-dir=": re.compile(re.escape(TEMPLATES))`);
+  expect(readFileSync(join(ROOT, "mods/tasks/bin/shepherdr_task/launch.py"), "utf8")).toContain(`"--add-dir=": re.compile(re.escape(TEMPLATES))`);
   // a task's worktree is a git worktree of its list's folder (the main checkout), under the worktree root
-  const launch = readFileSync(join(ROOT, "mods/tasks/bin/herdr_task/launch.py"), "utf8");
+  const launch = readFileSync(join(ROOT, "mods/tasks/bin/shepherdr_task/launch.py"), "utf8");
   expect(launch).toContain("path = os.path.join(root, os.path.basename(main), ");
   const compat = readFileSync(join(ROOT, "service/compat.ts"), "utf8");
   expect(compat).toContain("allows: TRUST.allows, ...this.trustTipOf(c, trust.folder) }");

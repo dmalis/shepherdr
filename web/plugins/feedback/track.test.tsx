@@ -1,6 +1,6 @@
 // The Feedback page's filed rows follow their issue (friction loop, slice 5, #94): each says what GitHub said last
 // (Open on GitHub, Closed as fixed, Declined there, Closed as a duplicate of the issue it points to), only from what
-// herdr-task read; while a post is under way its step shows instead; GitHub out of reach since says so. The demo's
+// shepherdr-task read; while a post is under way its step shows instead; GitHub out of reach since says so. The demo's
 // normal day is the snapshot. Made-up names only.
 import { expect, test } from 'bun:test'
 import { renderToStaticMarkup } from 'react-dom/server'

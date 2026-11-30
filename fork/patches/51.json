@@ -10,8 +10,8 @@
     "service/actions.ts",
     "templates/assistant.md",
     "templates/worker.md",
-    "mods/tasks/bin/herdr_task/settings.py",
-    "mods/tasks/bin/herdr_task/assistant_settings.py",
+    "mods/tasks/bin/shepherdr_task/settings.py",
+    "mods/tasks/bin/shepherdr_task/assistant_settings.py",
     "web/demo/data.ts",
     "web/demo/serve.ts",
     "web/plugins/voice/box.test.tsx"

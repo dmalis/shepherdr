@@ -2,8 +2,8 @@
   "issue": 601,
   "name": "A switch that failed to apply is shown",
   "files": [
-    "mods/tasks/bin/herdr_task/settings.py",
-    "mods/tasks/bin/herdr_task/review_records.py",
+    "mods/tasks/bin/shepherdr_task/settings.py",
+    "mods/tasks/bin/shepherdr_task/review_records.py",
     "web/shared/applies.ts",
     "web/shared/types.ts",
     "web/src/applies-sheet.tsx",
@@ -13,7 +13,7 @@
     "web/demo/data.ts"
   ],
   "tests": [
-    "test/test_herdr_task.py::ReviewerLine",
+    "test/test_shepherdr_task.py::ReviewerLine",
     "web/shared/applies.test.ts",
     "service/switch-notice.test.ts",
     "web/plugins/tasks/switch-notice.test.tsx"

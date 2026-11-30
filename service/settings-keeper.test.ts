@@ -27,11 +27,11 @@ let dir = "", file = "", was: string | undefined;
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "shep-keeper-"));
   file = join(dir, "settings.json");
-  was = process.env.HERDR_TASK_SETTINGS;
-  process.env.HERDR_TASK_SETTINGS = file;
+  was = process.env.SHEPHERDR_TASK_SETTINGS;
+  process.env.SHEPHERDR_TASK_SETTINGS = file;
 });
 afterEach(() => {
-  process.env.HERDR_TASK_SETTINGS = was;
+  process.env.SHEPHERDR_TASK_SETTINGS = was;
   rmSync(dir, { recursive: true, force: true });
   rmSync(BASE, { force: true });
   useHost(null); useKeeper(null);
@@ -121,7 +121,7 @@ test("a checked writer's checksum that lands just after its file is waited for, 
   writeSettingsFile(file, HOST);
   const k = keeper(80);
   k.check(true);
-  // herdr-task (another process) renames the file in, then its checksum
+  // shepherdr-task (another process) renames the file in, then its checksum
   const next = text({ ...HOST, repos: { "/home/p/shop": HOST.repos["/home/p/shop"] } });
   writeFileSync(file, next);
   expect(k.check()).toBeNull();
@@ -258,7 +258,7 @@ test("the settings file is written through .sync-tmp, never the fence's .host-tm
   const env = { ...process.env };
   try {
     delete process.env.SHEPHERDR_TEST; process.env.NODE_ENV = "production";
-    delete process.env.SHEPHERDR_DATA; delete process.env.HERDR_TASK_STORE; delete process.env.HERDR_TASK_THROWAWAY;
+    delete process.env.SHEPHERDR_DATA; delete process.env.SHEPHERDR_TASK_STORE; delete process.env.SHEPHERDR_TASK_THROWAWAY;
     await s.write("mini", ".herdr/shepherdr.json", text(HOST));
   } finally {
     for (const k of Object.keys(process.env)) if (!(k in env)) delete process.env[k];

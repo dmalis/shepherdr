@@ -1,4 +1,4 @@
-"""A task's issues carried into its pull request (dmalis/shepherdr#298, #347; herdr_task/issue_link.py), and a repo
+"""A task's issues carried into its pull request (dmalis/shepherdr#298, #347; shepherdr_task/issue_link.py), and a repo
 that requires one refusing a pull request that names none (feedback a76d11cd87). gh is faked; nothing real runs."""
 import home_guard  # noqa: F401  (first: a throwaway HOME)
 
@@ -14,8 +14,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "mods", "tasks", "bin"))
 sys.path.insert(0, os.path.join(ROOT, "fork"))
 
-from herdr_task import github, issue_link  # noqa: E402
-from herdr_task.base import Fail  # noqa: E402
+from shepherdr_task import github, issue_link  # noqa: E402
+from shepherdr_task.base import Fail  # noqa: E402
 from sync import issues as install  # noqa: E402  (the install's own reader, fork/sync/issues.py)
 
 REPO = "dmalis/shepherdr"
@@ -118,7 +118,7 @@ class OpenPullRequest(unittest.TestCase):
             took.append(q["id"])
             q["in" if "dequeuePullRequest" in query else "auto"] = False
             return True, "{}", ""
-        return took, (mock.patch("herdr_task.github.gh", gh), contextlib.nullcontext())
+        return took, (mock.patch("shepherdr_task.github.gh", gh), contextlib.nullcontext())
 
     def test_a_person_s_description_gets_the_missing_line_once_and_is_read_back(self):
         gh = FakeGh("Written by hand.")
@@ -206,7 +206,7 @@ class OpenPullRequest(unittest.TestCase):
         and the commit with it. head_only_here() keeps it mid rebase, or while a commit only its HEAD holds."""
         import subprocess
         import tempfile
-        from herdr_task.keep_work import head_only_here
+        from shepherdr_task.keep_work import head_only_here
         wt = tempfile.mkdtemp()
         env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid", "GIT_COMMITTER_NAME": "t",
                "GIT_COMMITTER_EMAIL": "t@example.invalid", "GIT_SEQUENCE_EDITOR": "sed -i 1s/^pick/edit/"}
@@ -227,7 +227,7 @@ class OpenPullRequest(unittest.TestCase):
         self.assertFalse(head_only_here(wt))
 
     def test_a_required_repo_s_merge_waits_while_github_names_no_issue(self):
-        """Round 5 and the final check: the merge gate itself reads tasks.issue_required at every merge (Accept, `herdr-task
+        """Round 5 and the final check: the merge gate itself reads tasks.issue_required at every merge (Accept, `shepherdr-task
         merge` adopting a pull request, the tick and its queue retry: each passes the store), never a flag a ready set,
         and waits while GitHub's description names no issue."""
         t = {"prompt": "Fix it.", "pr": {"number": 7, "repo": REPO}}
@@ -238,7 +238,7 @@ class OpenPullRequest(unittest.TestCase):
         self.assertTrue(issue_link.waits(issue_link.merge_hold(t, lambda *a: (False, "", "HTTP 502"), True)))
         self.assertIsNone(issue_link.merge_hold(t, FakeGh("Part of #12\n\nBy hand."), True))
         self.assertIsNone(issue_link.merge_hold(t, FakeGh("No link.")))  # not required: nothing read
-        from herdr_task import merge_guard
+        from shepherdr_task import merge_guard
         for on, merges in ((True, False), (False, True)):
             gh = FakeGh("No link.")
             with mock.patch.object(merge_guard, "hold", lambda t, head, v: None), \
@@ -252,7 +252,7 @@ class OpenPullRequest(unittest.TestCase):
     def test_herdr_s_own_merge_reads_the_lines_and_waits_without_them(self):
         """Every merge of Herdr's goes through merge_guard.pr_merge: after the risk verdict and the checks, it reads the
         description; a line missing (or a read that fails) holds it as a wait, and nothing is edited there."""
-        from herdr_task import merge_guard
+        from shepherdr_task import merge_guard
         t = {"prompt": "Issues: #298", "pr": {"number": 7, "repo": REPO}}
         gh = FakeGh("No link.")
         with mock.patch.object(merge_guard, "hold", lambda t, head, v: None):
@@ -267,7 +267,7 @@ class OpenPullRequest(unittest.TestCase):
         self.assertTrue(issue_link.waits(down) and down.startswith("Couldn't reach"), down)
         self.assertIsNone(issue_link.merge_hold(t, FakeGh("Part of #298\n\nBy hand.")))
         self.assertFalse(issue_link.waits("Checks are still running."))
-        with mock.patch("herdr_task.review_risk.merge_hold", lambda t, head, accept: "Risky: waits for the person."):
+        with mock.patch("shepherdr_task.review_risk.merge_hold", lambda t, head, accept: "Risky: waits for the person."):
             self.assertEqual(merge_guard.pr_merge(t, "abc", call=gh)[1], "Risky: waits for the person.")  # the risk first
         self.assertEqual(len(gh.calls), 1)
 
@@ -294,15 +294,15 @@ class Required(unittest.TestCase):
 
     def test_off_by_default_nothing_changes(self):
         self.assertIsNone(self.refusal({"prompt": "Fix it."}, on=False))
-        with mock.patch("herdr_task.settings.settings_for", lambda s, space=None: {"tasks": {}}):
+        with mock.patch("shepherdr_task.settings.settings_for", lambda s, space=None: {"tasks": {}}):
             self.assertFalse(issue_link.required(S(), {}))
-        with mock.patch("herdr_task.settings.settings_for", lambda s, space=None: {"tasks": {"issue_required": True}}):
+        with mock.patch("shepherdr_task.settings.settings_for", lambda s, space=None: {"tasks": {"issue_required": True}}):
             self.assertTrue(issue_link.required(S(), {}))
 
     def test_a_task_naming_none_is_refused_with_how(self):
         said = self.refusal({"prompt": "Fix it."})
         self.assertIn("ready again with --issue <its number>", said)
-        self.assertIn("herdr-task triage gate --folder /repo", said)
+        self.assertIn("shepherdr-task triage gate --folder /repo", said)
         self.assertIn("Nothing was pushed.", said)
 
     def test_any_named_issue_passes(self):
@@ -327,7 +327,7 @@ class Required(unittest.TestCase):
         hierarchy every task setting uses), read as ready reads it; another repo stays off."""
         import json
         import tempfile
-        from herdr_task import settings
+        from shepherdr_task import settings
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, "settings.json")
             with open(path, "w") as f:

@@ -2,13 +2,13 @@
   "issue": 74,
   "name": "ready after a rebase waits for checks",
   "files": [
-    "mods/tasks/bin/herdr_task/merge_wait.py",
-    "mods/tasks/bin/herdr_task/commands.py",
-    "mods/tasks/bin/herdr_task/github.py",
-    "mods/tasks/bin/herdr_task/tick.py"
+    "mods/tasks/bin/shepherdr_task/merge_wait.py",
+    "mods/tasks/bin/shepherdr_task/commands.py",
+    "mods/tasks/bin/shepherdr_task/github.py",
+    "mods/tasks/bin/shepherdr_task/tick.py"
   ],
   "tests": [
-    "test/test_herdr_task.py::ReadyAfterARebase",
-    "test/test_herdr_task.py::PushedForItsMerge"
+    "test/test_shepherdr_task.py::ReadyAfterARebase",
+    "test/test_shepherdr_task.py::PushedForItsMerge"
   ]
 }

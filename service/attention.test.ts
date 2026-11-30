@@ -92,7 +92,7 @@ test("an inferred wait is Shepherdr's: never red, never counted or pushed, until
   expect(statusWord(t)).toEqual({ word: "With Shepherdr", tone: "mute" });
   expect(taskLine(t)).toBe("With Shepherdr · Asked which colour");
   expect(nowGroups(x.snap.tasks).find((g) => g.name === "Working")!.tasks.map((y) => y.id)).toEqual(["SHOP-4"]);
-  // Shepherdr hands it up (herdr-task alert --task): now the person's, once
+  // Shepherdr hands it up (shepherdr-task alert --task): now the person's, once
   const up = surfaces({ ...s, alerts: [{ id: "up1", task: "SHOP-4", chat: "p:box:shop", at: NOW - min, title: "Task SHOP-4 · Pick a colour", what: "Pick a colour", body: "Red or blue?", notify: true, place: "p:box:shop" }] });
   expect([up.count, up.items, up.badge, up.glance, up.rows]).toEqual([1, 1, 1, 1, 1]);
   expect(up.snap.tasks[0].action).toMatchObject({ owner: "you", kind: "alert" });

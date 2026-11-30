@@ -1,4 +1,4 @@
-"""A task's agent can't take down the session it runs in (SHEP-323, herdr_task/guard.py).
+"""A task's agent can't take down the session it runs in (SHEP-323, shepherdr_task/guard.py).
 
 SHEP-321's agent ran `export HC_SESSION=shep321try` in one shell call and a bare `hc server stop` in the next; the
 export was gone, the terminal's own HC_SESSION=shepherdr was back, and the live core went down with every agent.
@@ -18,7 +18,7 @@ import unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "mods", "tasks", "bin"))
 
-from herdr_task import guard  # noqa: E402
+from shepherdr_task import guard  # noqa: E402
 
 FAKE = """#!/bin/sh
 echo "$(basename "$0") HC_SESSION=${HC_SESSION:-} $*" >> "$FAKE_LOG"
@@ -114,9 +114,9 @@ class Refuses(Stand):
         Known by the terminal's role label (the real hc's `get`), whichever address names it."""
         with open(os.path.join(self.fake, "hc"), "w") as f:
             f.write(FAKE + 'if [ "$1" = get ]; then case "$2" in\n'
-                    '  sd-4-review|t5) echo \'{"address":"t5","labels":{"herdr.role":"reviewer","herdr.task":"x#4"}}\' ;;\n'
-                    '  demo-1-helper) echo \'{"address":"t6","labels":{"herdr.role": "helper"}}\' ;;\n'
-                    '  visual-review|t9) echo \'{"address":"t9","labels":{"herdr.task":"x#4"}}\' ;;\n'
+                    '  sd-4-review|t5) echo \'{"address":"t5","labels":{"shepherdr.role":"reviewer","shepherdr.task":"x#4"}}\' ;;\n'
+                    '  demo-1-helper) echo \'{"address":"t6","labels":{"shepherdr.role": "helper"}}\' ;;\n'
+                    '  visual-review|t9) echo \'{"address":"t9","labels":{"shepherdr.task":"x#4"}}\' ;;\n'
                     '  *) exit 1 ;;\nesac; fi\n')
         for line in ("hc keys sd-4-review down enter", "hc keys t5 enter", "hc keys demo-1-helper --text y",
                      "HC_SESSION=shepherdr hc keys sd-4-review enter"):
@@ -137,7 +137,7 @@ class Refuses(Stand):
     def test_never_into_an_agents_own_menu(self):
         """never-stalls 4a (review round 1): the Assistant's nudge or a worker's message (`hc send`) or keys into an
         agent on its own menu (Codex's rate-limit switch) would answer it with its Enter: refused, even marked as the
-        person's ask. herdr-task (this checkout's, on PATH) reads the screen; words about the menu are no menu."""
+        person's ask. shepherdr-task (this checkout's, on PATH) reads the screen; words about the menu are no menu."""
         with open(os.path.join(ROOT, "test", "agent-menu-screens.json")) as f:
             shots = json.load(f)["screens"]
         on = next(s for s in shots if s["menu"] == "rate-limit")["text"]
@@ -147,16 +147,16 @@ class Refuses(Stand):
                     f"  shop-1-review|t5) printf '%s\\n' '{json.dumps({'text': chr(10).join(on)})}' ;;\n"
                     f"  shop-2|t6) printf '%s\\n' '{json.dumps({'text': chr(10).join(quoted)})}' ;;\n"
                     '  *) exit 1 ;;\nesac; fi\n')
-        # herdr-task's `_on-menu` (it refuses hc under this test's HOME): the same read and menu_of
-        with open(os.path.join(self.fake, "herdr-task"), "w") as f:
+        # shepherdr-task's `_on-menu` (it refuses hc under this test's HOME): the same read and menu_of
+        with open(os.path.join(self.fake, "shepherdr-task"), "w") as f:
             f.write('#!/bin/sh\n[ "$1" = _on-menu ] || exit 2\n'
                     f'hc read "$2" --lines 0 --json 2>/dev/null | PYTHONPATH="{os.path.join(ROOT, "mods", "tasks", "bin")}" '
-                    f'"{sys.executable}" -c \'import json, sys\nfrom herdr_task.agent_menu import menu_of\n'
+                    f'"{sys.executable}" -c \'import json, sys\nfrom shepherdr_task.agent_menu import menu_of\n'
                     'try:\n    t = json.load(sys.stdin).get("text")\nexcept ValueError:\n    t = None\n'
                     "sys.exit(0 if menu_of(t) else 1)'\n")
-        os.chmod(os.path.join(self.fake, "herdr-task"), 0o755)
+        os.chmod(os.path.join(self.fake, "shepherdr-task"), 0o755)
         for line in ("hc send shop-1-review 'how is it going?'", "hc send t5 hi", "hc keys shop-1-review down enter",
-                     "HERDR_GUARD_ASKED=1 hc send t5 'Keep current model'"):
+                     "SHEPHERDR_GUARD_ASKED=1 hc send t5 'Keep current model'"):
             with self.subTest(line):
                 r = self.call(line, start=guard.assistant_argv)
                 self.assertEqual(r.returncode, 77, r.stderr)
@@ -173,18 +173,18 @@ class Refuses(Stand):
         """dmalis/shepherdr#584: both refusals that say to wait name the briefs' wait on a reviewer or helper (#562:
         wait-for, 90 s, again on each exit 3), never `hc wait … --timeout 600`; a send to another agent on its menu
         names no wait-for, nor does either to a caller that may not wait on it (review round 1: another task's reviewer:
-        wait-for refused the very command the refusal named). herdr-task's `_may-wait` (wait-for's own checks) says."""
-        from herdr_task.wait_words import wait_line
+        wait-for refused the very command the refusal named). shepherdr-task's `_may-wait` (wait-for's own checks) says."""
+        from shepherdr_task.wait_words import wait_line
         with open(os.path.join(self.fake, "hc"), "w") as f:
             f.write(FAKE + 'if [ "$1" = get ]; then case "$2" in\n'
-                    '  sd-4-review|t5|other-9-review|t8) echo \'{"address":"t5","labels":{"herdr.role":"reviewer"}}\' ;;\n'
-                    '  t7) echo \'{"address":"t7","labels":{"herdr.task":"x#4"}}\' ;;\n'
+                    '  sd-4-review|t5|other-9-review|t8) echo \'{"address":"t5","labels":{"shepherdr.role":"reviewer"}}\' ;;\n'
+                    '  t7) echo \'{"address":"t7","labels":{"shepherdr.task":"x#4"}}\' ;;\n'
                     '  *) exit 1 ;;\nesac; fi\n')
         # t5, t7 and t8 show their own menu; the caller may wait on sd-4-review and t5 only
-        with open(os.path.join(self.fake, "herdr-task"), "w") as f:
+        with open(os.path.join(self.fake, "shepherdr-task"), "w") as f:
             f.write('#!/bin/sh\ncase "$1 $2" in\n  "_on-menu t5"|"_on-menu t7"|"_on-menu t8") exit 0 ;;\n'
                     '  "_may-wait sd-4-review"|"_may-wait t5") exit 0 ;;\nesac\nexit 1\n')
-        os.chmod(os.path.join(self.fake, "herdr-task"), 0o755)
+        os.chmod(os.path.join(self.fake, "shepherdr-task"), 0o755)
         for line, name in (("hc keys sd-4-review enter", "sd-4-review"), ("hc send t5 hi", "t5")):
             with self.subTest(line):
                 r = self.call(line)
@@ -204,11 +204,11 @@ class Refuses(Stand):
                 self.assertNotIn("hc wait", r.stderr)
 
     def on_menu_fake(self):
-        """herdr-task's `_on-menu` stand-in: t5 shows its own menu, nothing else does; each terminal asked is logged."""
+        """shepherdr-task's `_on-menu` stand-in: t5 shows its own menu, nothing else does; each terminal asked is logged."""
         self.asked = os.path.join(self.tmp, "asked")
-        with open(os.path.join(self.fake, "herdr-task"), "w") as f:
+        with open(os.path.join(self.fake, "shepherdr-task"), "w") as f:
             f.write(f'#!/bin/sh\n[ "$1" = _on-menu ] || exit 2\necho "$2" >> "{self.asked}"\n[ "$2" = t5 ]\n')
-        os.chmod(os.path.join(self.fake, "herdr-task"), 0o755)
+        os.chmod(os.path.join(self.fake, "shepherdr-task"), 0o755)
 
     def test_495_every_send_form_checks_the_terminal_it_types_into(self):
         """dmalis/shepherdr#495's review: the guard took the first word after `send` as the terminal, so `hc send --if
@@ -257,9 +257,9 @@ class Refuses(Stand):
     def test_495_a_help_word_no_longer_skips_the_other_checks(self):
         # a "help" anywhere let everything through; now only -h/--help (hc prints its help) or `hc help …` does
         self.on_menu_fake()
-        r = self.call("hc run --bg --name help --label herdr.role=reviewer -- codex review")
+        r = self.call("hc run --bg --name help --label shepherdr.role=reviewer -- codex review")
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("herdr-guard", self.ran()[-1], "a reviewer named help is still started guarded")
+        self.assertIn("shepherdr-guard", self.ran()[-1], "a reviewer named help is still started guarded")
         self.assertEqual(self.call("hc server stop help").returncode, 77)
 
     def test_nested_guard_and_rc_files_putting_the_real_one_first_again(self):
@@ -291,11 +291,11 @@ class TwoGuards(Stand):
 
 class Launch(unittest.TestCase):
     def test_every_task_agent_starts_guarded(self):
-        with open(os.path.join(ROOT, "mods", "tasks", "bin", "herdr_task", "launch.py")) as f:
+        with open(os.path.join(ROOT, "mods", "tasks", "bin", "shepherdr_task", "launch.py")) as f:
             self.assertIn("in_shell(guard_argv(cmd))", f.read())
 
     def test_the_rule_in_plain_words(self):
-        from herdr_task import templates
+        from shepherdr_task import templates
         with open(os.path.join(ROOT, "templates", "worker.md")) as f:
             worker = f.read()
         for words in (templates.WORKER_MD, worker):
@@ -327,19 +327,19 @@ class EveryAgent(Stand):
             with self.subTest(line):
                 r = self.assistant(line)
                 self.assertEqual(r.returncode, 77)
-                self.assertIn("HERDR_GUARD_ASKED=1", r.stderr)   # how to do it when the person asked for it
+                self.assertIn("SHEPHERDR_GUARD_ASKED=1", r.stderr)   # how to do it when the person asked for it
                 self.assertNotIn("update-shepherdr", r.stderr)    # a schedule's words, not an Assistant's
         self.assertEqual(self.ran(), [])
         self.assertEqual(self.assistant("HC_SESSION=try247 hc server stop").returncode, 0)
         self.assertEqual(self.assistant("hc ls").returncode, 0)
 
     def test_the_persons_yes_word_works_for_an_assistant_only(self):
-        r = self.assistant("HERDR_GUARD_ASKED=1 hc server restart")
+        r = self.assistant("SHEPHERDR_GUARD_ASKED=1 hc server restart")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("the person asked for it", r.stderr)
         self.assertEqual(self.ran(), ["hc HC_SESSION=shepherdr server restart"])
         # a task's terminal can't say yes for the person, nor can the next shell call
-        self.assertEqual(self.call("HERDR_GUARD_ASKED=1 hc server restart").returncode, 77)
+        self.assertEqual(self.call("SHEPHERDR_GUARD_ASKED=1 hc server restart").returncode, 77)
         self.assertEqual(self.assistant("hc server restart").returncode, 77)
         self.assertEqual(len(self.ran()), 1)
 
@@ -364,21 +364,21 @@ class EveryAgent(Stand):
         # hc runs a child in herdr-core's environment, not its caller's: the stand-in wraps the command after --
         for role in ("reviewer", "helper"):
             with self.subTest(role):
-                args = self.run_args(f"hc run --bg --name sd-1-review --label herdr.task=x --label herdr.role={role} "
+                args = self.run_args(f"hc run --bg --name sd-1-review --label shepherdr.task=x --label shepherdr.role={role} "
                                      "-- env PATH=/usr/bin:/bin codex --no-daemon review")
                 at = args.index("--")
-                self.assertEqual(args[:at], ["run", "--bg", "--name", "sd-1-review", "--label", "herdr.task=x",
-                                             "--label", f"herdr.role={role}"])
+                self.assertEqual(args[:at], ["run", "--bg", "--name", "sd-1-review", "--label", "shepherdr.task=x",
+                                             "--label", f"shepherdr.role={role}"])
                 child = args[at + 1:]
-                guarded = os.path.join(os.path.realpath(self.dir), "herdr-guard")
+                guarded = os.path.join(os.path.realpath(self.dir), "shepherdr-guard")
                 self.assertEqual(child, [guarded, "shepherdr", "env", "PATH=/usr/bin:/bin", "codex", "--no-daemon", "review"])
         # the wrapped child, run in a bare environment as the holder would: guarded, as a task (no yes word), also
         # when its own `env "PATH=<the CLI's folders>:$PATH"` (settings.py) puts the real hc first again
         e = {"HOME": os.environ["HOME"], "PATH": "/usr/bin:/bin", "FAKE_LOG": self.log, "HC_SESSION": "shepherdr"}
-        for cmd in (["sh", "-c", "HERDR_GUARD_ASKED=1 hc server stop"],
+        for cmd in (["sh", "-c", "SHEPHERDR_GUARD_ASKED=1 hc server stop"],
                     ["env", f"PATH={self.fake}:/usr/bin:/bin", "sh", "-c", "hc server stop"],
                     ["env", "-u", "X", "-i", f"PATH={self.fake}:/usr/bin:/bin", "HOME=/x", "sh", "-c",
-                     "HERDR_GUARD_ASKED=1 hc server stop"]):
+                     "SHEPHERDR_GUARD_ASKED=1 hc server stop"]):
             with self.subTest(cmd):
                 r = subprocess.run([guarded, "shepherdr", *cmd], env=e, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                    universal_newlines=True)
@@ -390,23 +390,23 @@ class EveryAgent(Stand):
         self.assertEqual([x for x in self.ran() if " run " not in x], ["hc HC_SESSION=shepherdr ls"])
 
     def test_one_on_another_machine_gets_that_machines_guard(self):
-        args = self.run_args("hc run --bg --on vmb --label herdr.role=helper -- env PATH=/usr/bin:/bin sh -c 'hc server stop'")
+        args = self.run_args("hc run --bg --on vmb --label shepherdr.role=helper -- env PATH=/usr/bin:/bin sh -c 'hc server stop'")
         at = args.index("--")
         child = args[at + 1:]
         self.assertEqual(child[:2], ["sh", "-c"])
-        self.assertEqual(child[3:], ["herdr-guard", "env", "PATH=/usr/bin:/bin", "sh", "-c", "hc server stop"])
-        # run there: its herdr-task says where its folder is (here: this one), and the session it runs in
+        self.assertEqual(child[3:], ["shepherdr-guard", "env", "PATH=/usr/bin:/bin", "sh", "-c", "hc server stop"])
+        # run there: its shepherdr-task says where its folder is (here: this one), and the session it runs in
         there = os.path.join(self.tmp, "there")
         os.makedirs(there)
-        with open(os.path.join(there, "herdr-task"), "w") as f:
+        with open(os.path.join(there, "shepherdr-task"), "w") as f:
             f.write(f'#!/bin/sh\n[ "$1" = _guard-dir ] && echo "{self.dir}"\n')
-        os.chmod(os.path.join(there, "herdr-task"), 0o755)
+        os.chmod(os.path.join(there, "shepherdr-task"), 0o755)
         e = {"HOME": os.environ["HOME"], "PATH": f"{there}:{self.fake}:/usr/bin:/bin", "FAKE_LOG": self.log, "HC_SESSION": "vmb"}
         child = [*child[:4], "env", f"PATH={self.fake}:/usr/bin:/bin", "sh", "-c", "hc server stop"]
         r = subprocess.run(child, env=e, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
         self.assertEqual(r.returncode, 77, r.stderr)
         self.assertIn('the live session "vmb"', r.stderr)
-        # no herdr-task there (or an older one): it runs as asked
+        # no shepherdr-task there (or an older one): it runs as asked
         r = subprocess.run(child, env={**e, "PATH": f"{self.fake}:/usr/bin:/bin"}, stdout=subprocess.PIPE,
                            stderr=subprocess.PIPE, universal_newlines=True)
         self.assertEqual(r.returncode, 0, r.stderr)
@@ -414,10 +414,10 @@ class EveryAgent(Stand):
 
     def test_other_runs_are_left_as_they_are(self):
         for line in ("hc run --bg --name w -- sleep 30",                                     # its own test program
-                     "hc run --bg --label herdr.role=reviewer reviewer 'review it'",          # a template
-                     "HC_SESSION=try247 hc run --bg --label herdr.role=reviewer -- codex"):  # a throwaway core's
+                     "hc run --bg --label shepherdr.role=reviewer reviewer 'review it'",          # a template
+                     "HC_SESSION=try247 hc run --bg --label shepherdr.role=reviewer -- codex"):  # a throwaway core's
             with self.subTest(line):
-                self.assertNotIn("herdr-guard", self.run_args(line))
+                self.assertNotIn("shepherdr-guard", self.run_args(line))
 
     def test_kill_by_number(self):
         # `env kill`, `xargs kill`: not the shell's builtin, which no stand-in can reach (docs/guard.md)
@@ -427,7 +427,7 @@ class EveryAgent(Stand):
             f.write("#!/bin/sh\nsleep 30\n")   # its process name is herdr-core, as the live core's
         os.chmod(core, 0o755)
         live = "/x/.local/share/shepherdr/service/main.ts"    # the install's own service (bin/shepherdr's unit)
-        for argv in ([core], ["sh", "-c", "sleep 30; exit 0", "herdr-task", "scheduler"],
+        for argv in ([core], ["sh", "-c", "sleep 30; exit 0", "shepherdr-task", "scheduler"],
                      ["sh", "-c", "sleep 30; exit 0", "bun", live], ["sleep", "30"],
                      ["sh", "-c", "sleep 30; exit 0", "bun", "service/main.ts"]):   # a throwaway one, from a checkout
             procs.append(subprocess.Popen(argv))
@@ -461,17 +461,17 @@ class EveryAgent(Stand):
                   ".local/share/shepherdr/worktrees/x", ".local/share/shepherdr/tasks", ".local/share/shepherdr/service", "build"):
             os.makedirs(os.path.join(h, d), exist_ok=True)
         os.makedirs(os.path.join(h, "opt"), exist_ok=True)
-        for f in (".local/bin/hc", ".local/share/shepherdr/mods/tasks/bin/herdr-task", "build/hc", "build/herdr-task", "opt/hc"):
+        for f in (".local/bin/hc", ".local/share/shepherdr/mods/tasks/bin/shepherdr-task", "build/hc", "build/shepherdr-task", "opt/hc"):
             open(os.path.join(h, f), "w").close()
         return h
 
     def test_no_copy_over_the_live_commands_or_install(self):
         h = self.home()
         share = f"{h}/.local/share/shepherdr"
-        for line in (f"cp build/hc {h}/.local/bin/hc", f"cp build/hc {h}/.local/bin/", f"cp -f build/hc build/herdr-task {h}/.local/bin",
-                     f"install -m 755 build/herdr-task {h}/.local/bin/herdr-task", f"cp -t {h}/.local/bin build/hc",
+        for line in (f"cp build/hc {h}/.local/bin/hc", f"cp build/hc {h}/.local/bin/", f"cp -f build/hc build/shepherdr-task {h}/.local/bin",
+                     f"install -m 755 build/shepherdr-task {h}/.local/bin/shepherdr-task", f"cp -t {h}/.local/bin build/hc",
                      f"ln -sf /x {h}/.local/bin/shepherdr", f"mv {h}/.local/bin/hc /tmp/old-hc", f"mv build/hc {h}/.local/bin",
-                     f"cp build/herdr-task {share}/mods/tasks/bin/herdr-task", f"cp -r build {share}/web/",
+                     f"cp build/shepherdr-task {share}/mods/tasks/bin/shepherdr-task", f"cp -r build {share}/web/",
                      f"cd {h}/.local/bin && cp ../../build/hc .", f"install -d {share}/service/x",
                      # grouped options, and an hc the install found elsewhere on PATH
                      f"cp -ft {h}/.local/bin build/hc", f"cp -ft{h}/.local/bin build/hc", f"install -Dm755 build/hc {h}/.local/bin/hc",
@@ -492,11 +492,11 @@ class EveryAgent(Stand):
     def test_the_installer_run_by_its_path(self):
         sh = os.path.join(ROOT, "bin", "shepherdr")
         base = {"HOME": os.environ["HOME"], "PATH": "/usr/bin:/bin"}
-        for env, args, code in (({"HERDR_GUARD_SESSION": "shepherdr"}, ["update"], 77),
-                                ({"HERDR_GUARD_LIVE": "shepherdr"}, ["install", "--yes"], 77),
-                                ({"HERDR_GUARD_SESSION": "shepherdr", "HERDR_GUARD_ASKED": "1"}, ["uninstall"], 77),
-                                ({"HERDR_GUARD_LIVE": "shepherdr"}, ["migrate", "--rollback"], 77),
-                                ({"HERDR_GUARD_SESSION": "shepherdr"}, ["version"], 0)):
+        for env, args, code in (({"SHEPHERDR_GUARD_SESSION": "shepherdr"}, ["update"], 77),
+                                ({"SHEPHERDR_GUARD_LIVE": "shepherdr"}, ["install", "--yes"], 77),
+                                ({"SHEPHERDR_GUARD_SESSION": "shepherdr", "SHEPHERDR_GUARD_ASKED": "1"}, ["uninstall"], 77),
+                                ({"SHEPHERDR_GUARD_LIVE": "shepherdr"}, ["migrate", "--rollback"], 77),
+                                ({"SHEPHERDR_GUARD_SESSION": "shepherdr"}, ["version"], 0)):
             with self.subTest(args, env=env):
                 r = subprocess.run([sys.executable, sh, *args], env={**base, **env}, stdout=subprocess.PIPE,
                                    stderr=subprocess.PIPE, universal_newlines=True, timeout=60)
@@ -508,12 +508,12 @@ class EveryAgent(Stand):
         spec.loader.exec_module(cli)
         A = lambda **k: type("A", (), {"cmd": "update", "root": None, "dry_run": False, **k})()
         self.assertIsNone(cli.guard_refuses(A(), {}))                                          # the person's own shell
-        self.assertIsNone(cli.guard_refuses(A(root="/tmp/x"), {"HERDR_GUARD_SESSION": "s"}))   # a scratch root
-        self.assertIsNone(cli.guard_refuses(A(dry_run=True), {"HERDR_GUARD_SESSION": "s"}))
-        self.assertIsNone(cli.guard_refuses(A(), {"HERDR_GUARD_LIVE": "s", "HERDR_GUARD_ASKED": "1"}))
-        self.assertIn("update-shepherdr", cli.guard_refuses(A(), {"HERDR_GUARD_SESSION": "s"}))
+        self.assertIsNone(cli.guard_refuses(A(root="/tmp/x"), {"SHEPHERDR_GUARD_SESSION": "s"}))   # a scratch root
+        self.assertIsNone(cli.guard_refuses(A(dry_run=True), {"SHEPHERDR_GUARD_SESSION": "s"}))
+        self.assertIsNone(cli.guard_refuses(A(), {"SHEPHERDR_GUARD_LIVE": "s", "SHEPHERDR_GUARD_ASKED": "1"}))
+        self.assertIn("update-shepherdr", cli.guard_refuses(A(), {"SHEPHERDR_GUARD_SESSION": "s"}))
         # a --root that is the real home is the live install (only asked, never run)
-        self.assertIsNotNone(cli.guard_refuses(A(root=cli.real_home() + "/"), {"HERDR_GUARD_SESSION": "s"}))
+        self.assertIsNotNone(cli.guard_refuses(A(root=cli.real_home() + "/"), {"SHEPHERDR_GUARD_SESSION": "s"}))
         # and the stand-in's
         for line in ('shepherdr update --root "$HOME"', 'shepherdr install --root="$HOME/"', 'cd "$HOME" && shepherdr update --root .'):
             with self.subTest(line):
@@ -521,9 +521,9 @@ class EveryAgent(Stand):
         self.assertEqual(self.call("shepherdr update --root /tmp/not-there-247").returncode, 0)
 
     def test_the_update_runner_drops_every_guard_word(self):
-        from herdr_task import self_update
-        e = self_update.clean_env({"PATH": f"{self.dir}:/usr/bin", "HERDR_GUARD_SESSION": "s", "HERDR_GUARD_LIVE": "s",
-                                   "HERDR_GUARD_ASKED": "1", "X": "1"}, os.path.join(self.tmp, "store"))
+        from shepherdr_task import self_update
+        e = self_update.clean_env({"PATH": f"{self.dir}:/usr/bin", "SHEPHERDR_GUARD_SESSION": "s", "SHEPHERDR_GUARD_LIVE": "s",
+                                   "SHEPHERDR_GUARD_ASKED": "1", "X": "1"}, os.path.join(self.tmp, "store"))
         self.assertEqual(e, {"PATH": "/usr/bin", "X": "1"})
 
 
@@ -549,7 +549,7 @@ class Starts(unittest.TestCase):
         self.assertIn('sh -c "$clean $apath $guard $mcpwrap"', restart)   # a restart on its own conversation
         self.assertIn('"$clean $apath $guard set -- $line; $mcpwrap', restart)   # a handoff: claude, codex
         self.assertIn('"$clean $apath $guard exec $line"', restart)   # a handoff: any other agent
-        self.assertIn("clean_env(assistant_argv(argv))", self.read("mods", "tasks", "bin", "herdr_task", "revive.py"))
+        self.assertIn("clean_env(assistant_argv(argv))", self.read("mods", "tasks", "bin", "shepherdr_task", "revive.py"))
         spaces = self.read("service", "spaces.ts")   # execTemplate: new space, first message
         self.assertIn("wrappedCommand(cmd) : cleanCommand(cmd)", spaces)
 
@@ -557,12 +557,12 @@ class Starts(unittest.TestCase):
         with tempfile.TemporaryDirectory() as t:
             bin_ = os.path.join(t, "bin")
             os.makedirs(bin_)
-            with open(os.path.join(bin_, "herdr-task"), "w") as f:
-                f.write(f'#!/bin/sh\nexec {sys.executable} {os.path.join(ROOT, "mods", "tasks", "bin", "herdr-task")} "$@"\n')
-            os.chmod(os.path.join(bin_, "herdr-task"), 0o755)
-            e = {"HOME": os.environ["HOME"], "PATH": f"{bin_}:/usr/bin:/bin", "HERDR_TASK_STORE": os.path.join(t, "store"),
+            with open(os.path.join(bin_, "shepherdr-task"), "w") as f:
+                f.write(f'#!/bin/sh\nexec {sys.executable} {os.path.join(ROOT, "mods", "tasks", "bin", "shepherdr-task")} "$@"\n')
+            os.chmod(os.path.join(bin_, "shepherdr-task"), 0o755)
+            e = {"HOME": os.environ["HOME"], "PATH": f"{bin_}:/usr/bin:/bin", "SHEPHERDR_TASK_STORE": os.path.join(t, "store"),
                  "SHEPHERDR_NO_MIGRATE": "1", "HC_SESSION": "shepherdr"}
-            r = subprocess.run(["sh", "-c", guard.GUARD_SH + ' echo "$PATH|$HERDR_GUARD_LIVE"; command -v hc'], env=e,
+            r = subprocess.run(["sh", "-c", guard.GUARD_SH + ' echo "$PATH|$SHEPHERDR_GUARD_LIVE"; command -v hc'], env=e,
                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=60)
             d = os.path.join(t, "store", ".guard", "bin")
             self.assertEqual(r.stdout.splitlines(), [f"{d}:{bin_}:/usr/bin:/bin|shepherdr", f"{d}/hc"], r.stderr)
@@ -607,8 +607,8 @@ class RealCore(unittest.TestCase):
 
     def replay(self, guarded, start="task", reviewer=False):
         """start: how Shepherdr starts the agent: "task" (launch's guard_argv) or "assistant" (the service's one sh
-        line, GUARD_SH, with this checkout's herdr-task). reviewer: first, the agent starts a reviewer the way a
-        worker does (`hc run --bg … --label herdr.role=reviewer -- <command>`), which tries a bare stop itself."""
+        line, GUARD_SH, with this checkout's shepherdr-task). reviewer: first, the agent starts a reviewer the way a
+        worker does (`hc run --bg … --label shepherdr.role=reviewer -- <command>`), which tries a bare stop itself."""
         out = os.path.join(self.tmp, "out")
         script = os.path.join(self.tmp, "agent.sh")
         rev = os.path.join(self.tmp, "reviewer.sh")
@@ -616,7 +616,7 @@ class RealCore(unittest.TestCase):
             f.write(f'hc server stop >/dev/null 2>{out}.rev; echo "reviewer stop: $?" >> {out}\n')
         # its command as settings.py writes a reviewer's: `env "PATH=<the CLI's folders>:$PATH" …`, the real hc's
         # folder first
-        first = (f'hc run --bg --name rv --label herdr.task=x --label herdr.role=reviewer -- env "PATH={os.path.dirname(HC)}:$PATH" '
+        first = (f'hc run --bg --name rv --label shepherdr.task=x --label shepherdr.role=reviewer -- env "PATH={os.path.dirname(HC)}:$PATH" '
                  f"sh {rev} >/dev/null 2>&1\n"
                  f'for i in $(seq 50); do grep -q reviewer {out} 2>/dev/null && break; sleep 0.2; done\n') if reviewer else ""
         with open(script, "w") as f:
@@ -634,12 +634,12 @@ echo done >> {out}
         elif guarded:
             bin_ = os.path.join(self.tmp, "bin")
             os.makedirs(bin_)
-            with open(os.path.join(bin_, "herdr-task"), "w") as f:
-                f.write(f'#!/bin/sh\nHERDR_TASK_STORE={self.tmp}/store exec {sys.executable} '
-                        f'{os.path.join(ROOT, "mods", "tasks", "bin", "herdr-task")} "$@"\n')
-            os.chmod(os.path.join(bin_, "herdr-task"), 0o755)
-            path = f"{bin_}:{path}"   # this checkout's herdr-task, not an installed older one
-            argv = ["sh", "-c", f'{guard.GUARD_SH} exec "$@"', "herdr-assistant", *argv]
+            with open(os.path.join(bin_, "shepherdr-task"), "w") as f:
+                f.write(f'#!/bin/sh\nSHEPHERDR_TASK_STORE={self.tmp}/store exec {sys.executable} '
+                        f'{os.path.join(ROOT, "mods", "tasks", "bin", "shepherdr-task")} "$@"\n')
+            os.chmod(os.path.join(bin_, "shepherdr-task"), 0o755)
+            path = f"{bin_}:{path}"   # this checkout's shepherdr-task, not an installed older one
+            argv = ["sh", "-c", f'{guard.GUARD_SH} exec "$@"', "shepherdr-assistant", *argv]
         argv = ["env", f"PATH={path}", *argv]   # as the person's shell gives it its PATH
         r = self.hc(self.live, "run", "--bg", "--name", "agent", "--", *argv)
         self.assertEqual(r.returncode, 0, r.stderr)

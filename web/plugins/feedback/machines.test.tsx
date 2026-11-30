@@ -126,5 +126,5 @@ test("a fix's lines on another machine's row name that machine, and Works goes t
 test('the words name no agent role and no key', () => {
   const words = [W.lockWords('stale', 'studio', NOW - 60_000, NOW), W.lockWords('stale', 'studio', undefined, NOW), W.lockWords('old', 'studio', NOW, NOW),
     ...(['stale', 'old', 'none'] as const).map((state) => W.machineWords({ name: 'studio', state, at: NOW }, 'studio', NOW))]
-  for (const w of words) expect(w).not.toMatch(/Assistant|worker|herdr-task|--/)
+  for (const w of words) expect(w).not.toMatch(/Assistant|worker|shepherdr-task|--/)
 })

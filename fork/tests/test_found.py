@@ -1,9 +1,9 @@
 """`fork/bin/found` (fork/specs/friction-loop.md, "The fork's parts", slice 9; Part of #94): in this fork every yes to
 file becomes work in this repo's space, once, and each install tells the Feedback page what it carries.
 
-The feedback record is real: a problem reported, drafted, approved and posted through herdr-task's own feedback code
+The feedback record is real: a problem reported, drafted, approved and posted through shepherdr-task's own feedback code
 (slice 4's World, its fake gh keeping what it was asked to post), then listed with the real `--list --all --json`. That
-list, the space's Assistants and every tell-assistant go through a fake herdr-task first on PATH, which logs each send
+list, the space's Assistants and every tell-assistant go through a fake shepherdr-task first on PATH, which logs each send
 and can fail it or lose its answer; a fake gh answers issue reads. `found` runs as a subprocess on a scratch root.
 Nothing reaches GitHub, hc or the live session. Made-up names only."""
 import os
@@ -38,7 +38,7 @@ def log(name, v):
 if a[:2] == ["triage", "files"]:  # Triage files the repo: the sweep is off (#235); "triage-unknown": no clear answer
     log("triage.jsonl", a)
     if os.path.exists(os.path.join(d, "triage-unknown")):
-        sys.exit("herdr-task: invalid choice: 'triage'")
+        sys.exit("shepherdr-task: invalid choice: 'triage'")
     print(json.dumps({"repo": a[3], "files": os.path.exists(os.path.join(d, "triage-files"))})); sys.exit(0)
 if a == ["feedback", "--list", "--all", "--json"]:
     print(open(os.path.join(d, "list.json")).read()); sys.exit(0)
@@ -96,7 +96,7 @@ class Found(tfp.World):
             self.addCleanup(shutil.rmtree, d, True)
         bin_ = os.path.join(self.fake, "bin")
         os.makedirs(bin_)
-        for name, text in (("herdr-task", FAKE_HERDR_TASK), ("gh", FAKE_GH)):
+        for name, text in (("shepherdr-task", FAKE_HERDR_TASK), ("gh", FAKE_GH)):
             with open(os.path.join(bin_, name), "w") as f:
                 f.write(text)
             os.chmod(os.path.join(bin_, name), 0o755)
@@ -116,7 +116,7 @@ class Found(tfp.World):
             json.dump(rows, f)
 
     def publish(self, rows=None):
-        """What the fake herdr-task lists: the real record's --list --all --json, or rows given."""
+        """What the fake shepherdr-task lists: the real record's --list --all --json, or rows given."""
         with open(os.path.join(self.fake, "list.json"), "w") as f:
             json.dump(self.listed() if rows is None else rows, f)
 
@@ -397,7 +397,7 @@ class Found(tfp.World):
 
 
 class Installed(unittest.TestCase):
-    """`found installed <build>`: the patch list at that commit, each issue's Device check line, told to herdr-task."""
+    """`found installed <build>`: the patch list at that commit, each issue's Device check line, told to shepherdr-task."""
 
     def setUp(self):
         self.dir = tempfile.mkdtemp(prefix="found-installed-")
@@ -405,7 +405,7 @@ class Installed(unittest.TestCase):
         self.fake, self.repo = os.path.join(self.dir, "fake"), os.path.join(self.dir, "repo")
         bin_ = os.path.join(self.fake, "bin")
         os.makedirs(bin_)
-        for name, text in (("herdr-task", FAKE_HERDR_TASK), ("gh", FAKE_GH)):
+        for name, text in (("shepherdr-task", FAKE_HERDR_TASK), ("gh", FAKE_GH)):
             with open(os.path.join(bin_, name), "w") as f:
                 f.write(text)
             os.chmod(os.path.join(bin_, name), 0o755)
@@ -465,15 +465,15 @@ class Installed(unittest.TestCase):
 
 
 class Seams(unittest.TestCase):
-    """What found relies on in herdr-task (upstream's and slice 6's): if one moves, the next sync sees it here."""
+    """What found relies on in shepherdr-task (upstream's and slice 6's): if one moves, the next sync sees it here."""
 
     def test_herdr_tasks_commands_keep_their_names_and_fields(self):
-        with open(os.path.join(ROOT, "mods", "tasks", "bin", "herdr_task", "cli.py")) as f:
+        with open(os.path.join(ROOT, "mods", "tasks", "bin", "shepherdr_task", "cli.py")) as f:
             cli = f.read()
         for want in ('add_parser("tell-assistant"', 'add_parser("assistants"', 'g.add_argument("--installed"',
                      'c.add_argument("--issues", nargs="*"', 'c.add_argument("--try-it", nargs=2, action="append"'):
             self.assertIn(want, cli)
-        with open(os.path.join(ROOT, "mods", "tasks", "bin", "herdr_task", "machines.py")) as f:
+        with open(os.path.join(ROOT, "mods", "tasks", "bin", "shepherdr_task", "machines.py")) as f:
             machines = f.read()
         for field in ('"target"', '"route"', '"folder"', '"role"'):
             self.assertIn(field, machines)

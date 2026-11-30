@@ -12,14 +12,14 @@ export interface ShellAt {
   /** the folder it starts in, and the machine (null: this one) */
   folder: string;
   machine: string | null;
-  /** a task's own temp folder there (herdr-task's task_tmp.py), its shell's TMPDIR, TMP and TEMP while it exists */
+  /** a task's own temp folder there (shepherdr-task's task_tmp.py), its shell's TMPDIR, TMP and TEMP while it exists */
   tmp?: string | null;
   /** a task's: its id and list folder there, to have its temp folder made when it has none yet (taskTmp()) */
   task?: { id: string; folder: string } | null;
 }
 
 /** task_tmp.py's TAKE, the same words: locks the folder "$1" names on descriptor 9 (shared, never waiting) for what
- *  runs after, which inherits it, so herdr-task never removes the folder while the shell lives. Not held (being
+ *  runs after, which inherits it, so shepherdr-task never removes the folder while the shell lives. Not held (being
  *  removed): TMPDIR, TMP and TEMP are unset again, and the shell uses the machine's own temp folder. */
 export const TAKE = '[ -d "$1" ] && command exec 9<"$1" && { flock -s -n 9 || python3 -c "import fcntl; fcntl.flock(9, fcntl.LOCK_SH | fcntl.LOCK_NB)"; } 2>/dev/null || { command exec 9<&-; unset TMPDIR TMP TEMP; }';
 
@@ -30,16 +30,16 @@ export const TMP_SHELL = `if [ -d "$1" ]; then TMPDIR=$1 TMP=$1 TEMP=$1; export 
 
 /** What hc runs for a shell: nothing (its own shell), or TMP_SHELL with the task's temp folder. */
 export function shellArgv(at: ShellAt): string[] {
-  return at.tmp ? ["--", "sh", "-c", TMP_SHELL, "herdr-shell", at.tmp] : [];
+  return at.tmp ? ["--", "sh", "-c", TMP_SHELL, "shepherdr-shell", at.tmp] : [];
 }
 
-/** A task's temp folder for its terminal, from herdr-task on the task's machine: the one it has, or one made now (its
- *  agent hasn't started, or an older copy's is in its old place). Null when that fails (an older herdr-task there):
+/** A task's temp folder for its terminal, from shepherdr-task on the task's machine: the one it has, or one made now (its
+ *  agent hasn't started, or an older copy's is in its old place). Null when that fails (an older shepherdr-task there):
  *  the shell then uses the one it has, or the machine's own. */
 export async function taskTmp(at: ShellAt): Promise<string | null> {
   if (!at.task) return at.tmp ?? null;
   try {
-    const p = spawn([process.env.SHEPHERDR_HERDR_TASK || "herdr-task", ...(at.machine ? ["--on", at.machine] : []), "_task-tmp", at.task.id, "--folder", at.task.folder], { stdout: "pipe", stderr: "ignore", stdin: "ignore" });
+    const p = spawn([process.env.SHEPHERDR_HERDR_TASK || "shepherdr-task", ...(at.machine ? ["--on", at.machine] : []), "_task-tmp", at.task.id, "--folder", at.task.folder], { stdout: "pipe", stderr: "ignore", stdin: "ignore" });
     const out = await new Response(p.stdout).text();
     if ((await p.exited) !== 0) return at.tmp ?? null;
     const tmp = JSON.parse(out.trim().split("\n").pop() || "null")?.tmp;

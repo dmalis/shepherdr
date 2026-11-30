@@ -1,5 +1,5 @@
-// The Feedback page's service side (friction loop, slice 2, #94): the list read from herdr-task, a failed read keeping
-// the last list, the person's calls as herdr-task's arguments, and none of them running from an agent's terminal.
+// The Feedback page's service side (friction loop, slice 2, #94): the list read from shepherdr-task, a failed read keeping
+// the last list, the person's calls as shepherdr-task's arguments, and none of them running from an agent's terminal.
 import { expect, test } from "bun:test";
 import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -95,7 +95,7 @@ test("a failed action's Report (slice 7): the box's report names the action by i
     expect(() => argsOf({ do: "report", text: "x", space: "sp1", action })).toThrow("That action isn't one the app knows.");
 });
 
-test("the person's calls, as herdr-task's arguments", () => {
+test("the person's calls, as shepherdr-task's arguments", () => {
   expect(argsOf({ do: "later", key: "a1", when: "week" })).toEqual(["--key", "a1", "--later", "week", "--json"]);
   expect(argsOf({ do: "no", key: "a1" })).toEqual(["--key", "a1", "--no", "--person", "--json"]);
   expect(argsOf({ do: "undo", key: "a1" })).toEqual(["--key", "a1", "--undo", "--json"]);
@@ -114,7 +114,7 @@ test("the person's calls, as herdr-task's arguments", () => {
   expect(() => argsOf({ do: "file", key: "a1" })).toThrow();
 });
 
-test("a call reads the list again, and passes herdr-task's own no", async () => {
+test("a call reads the list again, and passes shepherdr-task's own no", async () => {
   const f = fake([{ stdout: JSON.stringify({ key: "a1", changed: true }) }, { stdout: "[]" }, { code: 1, stdout: JSON.stringify({ error: "No problem with that key is kept here." }) }, { stdout: "[]" }, { stdout: JSON.stringify({ key: "z", sent: false, why: "off" }) }, { stdout: "[]" }]);
   const fb = new Feedback(f.run, () => "/nonexistent", () => ({}), () => true);
   expect(await fb.act({ do: "later", key: "a1", when: "tomorrow" })).toEqual({ ok: true, key: "a1", changed: true });
@@ -123,7 +123,7 @@ test("a call reads the list again, and passes herdr-task's own no", async () => 
   const off = await fb.act({ do: "report", text: "x", space: "sp9" });
   expect(off.ok).toBe(false);
   expect(off.off).toBe(true);
-  // refused before herdr-task runs: a bad call, or the plugin switched off
+  // refused before shepherdr-task runs: a bad call, or the plugin switched off
   expect((await fb.act({ do: "file", key: "a1" })).ok).toBe(false);
   const offPlugin = new Feedback(f.run, () => "/nonexistent", () => ({}), () => false);
   const n = f.calls.length;
@@ -173,9 +173,9 @@ test("polling follows the plugin switch: nothing read while it is off, read agai
   expect(changed).toBeGreaterThan(0);
 });
 
-test("herdr-task runs outside any agent's terminal: its terminal id never reaches the person's calls", async () => {
+test("shepherdr-task runs outside any agent's terminal: its terminal id never reaches the person's calls", async () => {
   const dir = mkdtempSync(join(tmpdir(), "fb-"));
-  const bin = join(dir, "herdr-task");
+  const bin = join(dir, "shepherdr-task");
   writeFileSync(bin, `#!/bin/sh\nprintf '%s' "\${HC_TERMINAL_ID:-none}" > "${dir}/seen"\necho '[]'\n`);
   chmodSync(bin, 0o755);
   const was = { id: process.env.HC_TERMINAL_ID, bin: process.env.SHEPHERDR_HERDR_TASK };
@@ -214,7 +214,7 @@ test("a check's findings reach the row: the feedback repo's matches, Shepherdr's
   expect(c.matches.map((m) => [m.repo, m.number, m.state, m.reason, m.makers])).toEqual([
     ["example/fork", 3, "closed", "completed", undefined], ["example/upstream", 3, "closed", "not_planned", true]]);
   expect([c.newest, c.installed, c.failed]).toEqual(["3.2.23", "3.2.22", undefined]);
-  // the search words stay in herdr-task's record: the page draws only what was found
+  // the search words stay in shepherdr-task's record: the page draws only what was found
   expect(JSON.stringify(l)).not.toContain("quoted preview words");
 });
 

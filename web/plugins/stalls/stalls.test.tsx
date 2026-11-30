@@ -108,17 +108,17 @@ test('every overdue wait is a row in Everything, oldest first: what waits, its k
   const few = { ...s, stalls: { held: [], waits: STALL_WAITS.slice(0, WAITS_FIRST) } }
   expect(renderToStaticMarkup(<HeldLines snap={few} place={EV} />)).not.toContain('stall-more')
   // newer waits past a machine's bound (service/stalls.ts WAITS_KEPT): counted in one quiet line, once all listed
-  // show, naming the one command that lists every one there (herdr-task overdue), on each machine that counted some
+  // show, naming the one command that lists every one there (shepherdr-task overdue), on each machine that counted some
   expect(html).not.toContain('stall-over')
   const here = { ...STALL_WAITS[1], id: '|held:t1:1:0', more: 3 }
   const over = { ...s, stalls: { held: [], waits: [STALL_WAITS[0], here] } }
   expect(renderToStaticMarkup(<HeldLines snap={over} place={EV} />)).toContain(
-    '<p class="stall-over">3 newer waits not listed. To see them all, run <code>herdr-task overdue</code>.</p>')
+    '<p class="stall-over">3 newer waits not listed. To see them all, run <code>shepherdr-task overdue</code>.</p>')
   const one = { ...s, stalls: { held: [], waits: [{ ...here, more: 1 }] } }
-  expect(renderToStaticMarkup(<HeldLines snap={one} place={EV} />)).toContain('1 newer wait not listed. To see it, run <code>herdr-task overdue</code>.')
+  expect(renderToStaticMarkup(<HeldLines snap={one} place={EV} />)).toContain('1 newer wait not listed. To see it, run <code>shepherdr-task overdue</code>.')
   const both = [here, { ...here, id: 'vm|held:t2:1:0', more: 2 }, { ...here, id: 'vm|held:t3:1:0', more: 1 }, { ...here, id: 'vm|held:t4:1:0', more: 0 }]
-  expect(overdueCommands(both)).toEqual(['herdr-task overdue', 'herdr-task --on vm overdue'])
-  expect(overdueCommands(both.slice(1))).toEqual(['herdr-task --on vm overdue'])
+  expect(overdueCommands(both)).toEqual(['shepherdr-task overdue', 'shepherdr-task --on vm overdue'])
+  expect(overdueCommands(both.slice(1))).toEqual(['shepherdr-task --on vm overdue'])
   expect(new Set(STALL_WAITS.map((w) => w.kind)).size).toBe(8)
   expect(waitLine(STALL_WAITS.find((w) => w.kind === 'ask')!)).toBe(`${WAIT_LABEL.ask} · ${CAUSE_UNKNOWN}`)
   expect(CAUSE_UNKNOWN).toBe('cause unknown')

@@ -1,8 +1,8 @@
 """dmalis/shepherdr "Reviewer catch-up wording" (#475, part of "Work never stalls unseen", #438): what a task's agent is
 told about its review. The brief tells a worktree task to catch up with its base before its first review round, and what
 ready does when the base moves again (today's rules: commands.review_refusal, carried_over); everywhere a worker waits
-on its own reviewer it names `herdr-task wait-for`, never a bare `hc wait`; and every herdr-task command line these
-texts name parses with herdr-task's real argument parser. A real throwaway git repo (ParallelCollisions'); hc and gh
+on its own reviewer it names `shepherdr-task wait-for`, never a bare `hc wait`; and every shepherdr-task command line these
+texts name parses with shepherdr-task's real argument parser. A real throwaway git repo (ParallelCollisions'); hc and gh
 never run."""
 import home_guard  # noqa: F401  (first: every test on a throwaway home, never the real one)
 import argparse
@@ -17,7 +17,7 @@ import sys
 import unittest
 from unittest import mock
 
-import test_herdr_task as H
+import test_shepherdr_task as H
 
 sys.path.insert(0, H.BIN)
 
@@ -29,19 +29,19 @@ class Parsed(BaseException):
 
 
 def herdr_task_lines(text):
-    """Every backticked command in text that runs herdr-task (by its full path or its bare name)."""
+    """Every backticked command in text that runs shepherdr-task (by its full path or its bare name)."""
     out = []
     for span in re.findall(r"`([^`]+)`", text):
         first = span.split(" ", 1)[0]
-        if os.path.basename(first) == "herdr-task":
+        if os.path.basename(first) == "shepherdr-task":
             out.append(span)
     return out
 
 
 def parse(line):
-    """The line's argv as herdr-task's own parser (cli.main) reads it, or the parser's error. Placeholders such as
+    """The line's argv as shepherdr-task's own parser (cli.main) reads it, or the parser's error. Placeholders such as
     `<its name>` stand for one word, "1" (a number where one is asked for, like --done)."""
-    from herdr_task import cli
+    from shepherdr_task import cli
     argv = shlex.split(PLACEHOLDER.sub("1", line))[1:]
     real = argparse.ArgumentParser.parse_args
 
@@ -50,7 +50,7 @@ def parse(line):
 
     err = io.StringIO()
     old = sys.argv
-    sys.argv = ["herdr-task", *argv]
+    sys.argv = ["shepherdr-task", *argv]
     try:
         with mock.patch.object(argparse.ArgumentParser, "parse_args", spy), contextlib.redirect_stderr(err):
             cli.main()
@@ -72,8 +72,8 @@ class Words(unittest.TestCase):
         return self.launch.closing_line(self.store, t, argv=argv)
 
     def notices(self, name="shop-t5-review"):
-        from herdr_task import reviewer_start
-        k = {"name": name, "address": "t5", "labels": {"herdr.agent": "codex"}}
+        from shepherdr_task import reviewer_start
+        k = {"name": name, "address": "t5", "labels": {"shepherdr.agent": "codex"}}
         return [reviewer_start.message(k, "startup", "Asks to trust this folder"), reviewer_start.message(k, "screen", "")]
 
 
@@ -120,7 +120,7 @@ class CatchUpBeforeReview(Words):
         """Pins the seams the words describe: ready keeps a round over a clean base merge or the same own changes
         (#741, #1178), and takes the final commit once all rounds are used (#1557). The sync's gate reads the last
         round's exact head, unchanged by this slice."""
-        from herdr_task import commands
+        from shepherdr_task import commands
         self.assertEqual(list(inspect.signature(commands.carried_over).parameters), ["s", "t", "wt", "reviewed", "head"])
         src = inspect.getsource(commands.carried_over)
         self.assertIn("base_merges_only(", src)
@@ -138,13 +138,13 @@ class WaitFor(Words):
             self.assertFalse(re.search(r"`hc wait [^`]", text), text)
         for notice in self.notices():
             self.assertIn(" wait-for shop-t5-review --timeout 90`", notice)
-        self.assertIn("`hc run`/`herdr-task wait-for`/`hc read`/", texts[1])
+        self.assertIn("`hc run`/`shepherdr-task wait-for`/`hc read`/", texts[1])
 
 
 class CommandLinesParse(Words):
     def refusal(self):
         """ready's refusal for a worktree task with no round on its HEAD (commands.review_refusal)."""
-        from herdr_task import commands
+        from shepherdr_task import commands
         t = {**self.task(3, "C"), "review_gate": True, "reviews": [], "started": 0}
         t["head"] = self.git(t["worktree"], "rev-parse", "HEAD")
         self.patch(commands, "review_limits", lambda s, task: (True, 2))
@@ -175,8 +175,8 @@ class CommandLinesParse(Words):
         self.assertFalse(self.launch.own_command(self.launch.own_path(), "hc read shepherdr-assistant", True))
 
     def test_a_line_the_parser_refuses_is_caught(self):
-        self.assertNotIsInstance(parse("herdr-task wait-for <its name> --timeout soon"), argparse.Namespace)
-        self.assertNotIsInstance(parse("herdr-task wait-for <its> <name>"), argparse.Namespace)
+        self.assertNotIsInstance(parse("shepherdr-task wait-for <its name> --timeout soon"), argparse.Namespace)
+        self.assertNotIsInstance(parse("shepherdr-task wait-for <its> <name>"), argparse.Namespace)
 
 
 class SettingsBlockParses(unittest.TestCase):
@@ -195,25 +195,25 @@ class SettingsBlockParses(unittest.TestCase):
 
 class BriefCheck(unittest.TestCase):
     """dmalis/shepherdr "Briefs that work as written" (#306, #380, #441, #442; part of #438, L7): brief_check reads the
-    herdr-task lines a brief names with herdr-task's own parser. A hand-in its task can't do is refused; a command or
-    flag this herdr-task doesn't have is a heads-up (a brief for Shepherdr's own work may name one it builds)."""
+    shepherdr-task lines a brief names with shepherdr-task's own parser. A hand-in its task can't do is refused; a command or
+    flag this shepherdr-task doesn't have is a heads-up (a brief for Shepherdr's own work may name one it builds)."""
 
     def setUp(self):
-        from herdr_task import brief_check
+        from shepherdr_task import brief_check
         self.b = brief_check
 
     def test_told_and_nothing_only_in_a_schedules_brief(self):
         # #306: a release task no schedule starts was told to end with ready --told (the real brief's words)
-        brief = 'Done: `herdr-task ready --told "<live sha, tag, catalog version, KNOWN list, reds on the board now>"`.'
+        brief = 'Done: `shepherdr-task ready --told "<live sha, tag, catalog version, KNOWN list, reds on the board now>"`.'
         refused, heads = self.b.check(brief, worktree=True)
         self.assertEqual(len(refused), 1, refused)
         self.assertIn("only for a schedule's run", refused[0])
         self.assertEqual(self.b.check(brief, schedule=True, worktree=True), ([], []))
-        self.assertTrue(self.b.check("End with `/x/herdr-task ready SD-1 --folder /f --nothing`.", own=("SD-1",))[0])
+        self.assertTrue(self.b.check("End with `/x/shepherdr-task ready SD-1 --folder /f --nothing`.", own=("SD-1",))[0])
 
     def test_a_worktree_task_never_opens_its_own_pull_request_by_hand(self):
         # #441: "add --pr <n> if you changed code", then "open the pull request yourself with gh pr create"
-        for brief in ("Then `herdr-task ready --summary \"<s>\" --pr <n>` if you changed code.",
+        for brief in ("Then `shepherdr-task ready --summary \"<s>\" --pr <n>` if you changed code.",
                       "If it had to, push your branch, open the pull request yourself with `gh pr create`, and add --pr."):
             refused, _ = self.b.check(brief, worktree=True)
             self.assertEqual(len(refused), 1, brief)
@@ -222,32 +222,32 @@ class BriefCheck(unittest.TestCase):
             self.assertEqual(self.b.check(brief)[0], [])  # in the folder itself ready opens none
 
     def test_a_command_or_flag_it_lacks_is_a_heads_up_and_a_shorthand_parses(self):
-        refused, heads = self.b.check("Run `herdr-task status <task> \"x\" --pct 5`, then `herdr-task practice <task>`.")
+        refused, heads = self.b.check("Run `shepherdr-task status <task> \"x\" --pct 5`, then `shepherdr-task practice <task>`.")
         self.assertEqual(refused, [])
         self.assertEqual(len(heads), 2, heads)
         self.assertIn("unrecognized arguments: --pct", heads[0])
         self.assertIn("invalid choice: 'practice'", heads[1])
         # what is a brief's shorthand, a mention, a cut or quoted line, or optional parts: nothing
-        for ok in ('`herdr-task ready --summary "<what changed>"`', "`herdr-task status`", "`herdr-task alert --task`",
-                   "`herdr-task auto edit`", '`herdr-task tell-assistant vm/sp1 "…"`', "`herdr-task --on vm show …`",
-                   '`herdr-task alert "<ask>" --task <t> --wait <id> [--choice "…"]`', "```\nherdr-task list --all   # all\n```"):
+        for ok in ('`shepherdr-task ready --summary "<what changed>"`', "`shepherdr-task status`", "`shepherdr-task alert --task`",
+                   "`shepherdr-task auto edit`", '`shepherdr-task tell-assistant vm/sp1 "…"`', "`shepherdr-task --on vm show …`",
+                   '`shepherdr-task alert "<ask>" --task <t> --wait <id> [--choice "…"]`', "```\nshepherdr-task list --all   # all\n```"):
             self.assertEqual(self.b.check(ok), ([], []), ok)
 
     def test_another_tasks_ready_is_its_own(self):
-        line = '`herdr-task ready OPS-17 --told "No changes"`'
+        line = '`shepherdr-task ready OPS-17 --told "No changes"`'
         self.assertEqual(self.b.check("Finish the run: " + line, own=("SHEP-3",)), ([], []))
         self.assertTrue(self.b.check("Finish: " + line, own=("ops-17",))[0])
-        self.assertTrue(self.b.check('`herdr-task ready <task> --told "x"`', own=("SHEP-3",))[0])  # a placeholder: its own
+        self.assertTrue(self.b.check('`shepherdr-task ready <task> --told "x"`', own=("SHEP-3",))[0])  # a placeholder: its own
 
     def test_read_as_the_shell_reads_it(self):
         # a # or … inside quotes is the message's; a tab is a space; --version is answered before the parser
-        for brief in ('`herdr-task ready SHEP-1 --told "See #14"`', '`herdr-task\tready --nothing`',
-                      '`herdr-task ready --told "done … see the log"`', "`herdr-task ready … --nothing`",
-                      "```\nherdr-task ready --nothing   # the end\n```"):
+        for brief in ('`shepherdr-task ready SHEP-1 --told "See #14"`', '`shepherdr-task\tready --nothing`',
+                      '`shepherdr-task ready --told "done … see the log"`', "`shepherdr-task ready … --nothing`",
+                      "```\nshepherdr-task ready --nothing   # the end\n```"):
             self.assertEqual(len(self.b.check(brief, own=("SHEP-1",))[0]), 1, brief)
-        self.assertEqual(self.b.check("`herdr-task --version`"), ([], []))
-        self.assertEqual(self.b.check("`herdr-task`"), ([], []))
-        self.assertEqual(self.b.check('`herdr-task ready --told "unclosed`'), ([], []))  # not a command as written
+        self.assertEqual(self.b.check("`shepherdr-task --version`"), ([], []))
+        self.assertEqual(self.b.check("`shepherdr-task`"), ([], []))
+        self.assertEqual(self.b.check('`shepherdr-task ready --told "unclosed`'), ([], []))  # not a command as written
 
     def test_gh_pr_create_only_where_it_runs(self):
         for prose in ("Run `git status`, then document when gh pr create is appropriate, then `git log`.",
@@ -259,7 +259,7 @@ class BriefCheck(unittest.TestCase):
 
     def test_the_refusal_names_every_line_and_the_way_out(self):
         with self.assertRaises(self.b.Fail) as e:
-            self.b.refuse("`herdr-task ready --told x` and `gh pr create`", "This brief", worktree=True)
+            self.b.refuse("`shepherdr-task ready --told x` and `gh pr create`", "This brief", worktree=True)
         said = str(e.exception)
         self.assertIn("nothing was changed", said)
         self.assertEqual(said.count("\n- "), 2)
@@ -270,16 +270,16 @@ class BriefCheck(unittest.TestCase):
         """A line is never run: parse_args is the only call, and a line with --help prints nothing."""
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            self.assertEqual(self.b.check("`herdr-task ready --help`"), ([], []))
+            self.assertEqual(self.b.check("`shepherdr-task ready --help`"), ([], []))
         self.assertEqual(out.getvalue(), "")
         # cli.main stays upstream's (other patches pin its inline parser): a spy stops it at parse_args, and what main
         # answers before its parser (another machine, a job, a held note) is never passed to it
         from unittest import mock
-        from herdr_task import cli, link
+        from shepherdr_task import cli, link
         self.assertIn("p.parse_args(argv)", inspect.getsource(cli.main))
         with mock.patch.object(cli, "remote", lambda *a: self.fail("sent to another machine")), \
                 mock.patch.object(link, "local_action", lambda *a: self.fail("ran a job")), \
-                mock.patch("herdr_task.news.hold", lambda *a: self.fail("held a note")):
+                mock.patch("shepherdr_task.news.hold", lambda *a: self.fail("held a note")):
             for argv in (["--on", "vm", "ready", "1", "--nothing"], ["--detach", "accept", "1"], ["_hold", "t1"],
                          ["_job", "x"], ["--version"]):
                 self.assertEqual(self.b.parsed(argv), (None, ""), argv)
@@ -300,7 +300,7 @@ class BriefCheckedAtAdd(unittest.TestCase):
 
     def test_add_refuses_ready_told_in_a_task_no_schedule_starts_and_keeps_nothing(self):
         with self.assertRaises(self.Fail) as e:
-            self.add("Release it", prompt='Step 6: `herdr-task ready --told "<live sha>"`.')
+            self.add("Release it", prompt='Step 6: `shepherdr-task ready --told "<live sha>"`.')
         self.assertIn("only for a schedule's run", str(e.exception))
         self.assertEqual(self.tasks(), ([], []))
         v = self.add("Release it", prompt="Step 6: say ready with the release facts.")
@@ -313,14 +313,14 @@ class BriefCheckedAtAdd(unittest.TestCase):
         self.assertEqual(self.add("Fix it", prompt="Then open it with `gh pr create`.")["mode"], "here")
 
     def test_add_gives_a_heads_up_for_a_flag_it_lacks(self):
-        v = self.add("Check", prompt='Say `herdr-task status <task> "x" --pct 5` often.')
+        v = self.add("Check", prompt='Say `shepherdr-task status <task> "x" --pct 5` often.')
         self.assertIn("--pct", v["brief_heads_up"])
         self.assertEqual(len(self.tasks()[0]), 1)
 
     def test_edit_refuses_a_new_brief_and_keeps_the_old(self):
         self.add("Release it", prompt="Go.")
         with self.assertRaises(self.Fail):
-            self.run_cmd(self.commands.cmd_edit, id="1", prompt="End with `herdr-task ready --nothing`.", title=None,
+            self.run_cmd(self.commands.cmd_edit, id="1", prompt="End with `shepherdr-task ready --nothing`.", title=None,
                          base=None, after=None, at=None, in_=None, branch=None, pr=None, move_to=None)
         self.assertEqual(self.task(1)["prompt"], "Go.")
 
@@ -329,20 +329,20 @@ class BriefCheckedAtAdd(unittest.TestCase):
         with self.mock.patch.object(self.commands, "move_task", lambda args: self.fail("moved")), \
                 self.mock.patch.object(self.commands, "set_base", lambda *a, **k: self.fail("restacked")):
             with self.assertRaises(self.Fail) as e:
-                self.run_cmd(self.commands.cmd_edit, id="1", prompt="End with `herdr-task ready --nothing`.", title=None,
+                self.run_cmd(self.commands.cmd_edit, id="1", prompt="End with `shepherdr-task ready --nothing`.", title=None,
                              base="develop", after=None, at=None, in_=None, branch=None, pr=None, move_to="/elsewhere")
         self.assertIn("nothing was changed", str(e.exception))
         self.assertEqual(self.task(1)["prompt"], "Go.")
 
     def test_its_own_key_counts_and_another_tasks_does_not(self):
-        v = self.add("Check", prompt='Then end the schedule run with `herdr-task ready APP-9 --told "<brief>"`.')
+        v = self.add("Check", prompt='Then end the schedule run with `shepherdr-task ready APP-9 --told "<brief>"`.')
         self.assertNotIn("brief_heads_up", v)
         with self.assertRaises(self.Fail):
-            self.run_cmd(self.commands.cmd_edit, id="1", prompt='End `herdr-task ready APP-1 --told "x"`.', title=None,
+            self.run_cmd(self.commands.cmd_edit, id="1", prompt='End `shepherdr-task ready APP-1 --told "x"`.', title=None,
                          base=None, after=None, at=None, in_=None, branch=None, pr=None, move_to=None)
 
     def test_a_schedules_brief_may_say_told_but_its_runs_never_open_a_pr_by_hand(self):
-        self.auto("add", title="Morning", prompt='End with `herdr-task ready --told "<brief>"`.', when="weekdays 8:00",
+        self.auto("add", title="Morning", prompt='End with `shepherdr-task ready --told "<brief>"`.', when="weekdays 8:00",
                   space="sp1")
         with self.assertRaises(self.Fail):
             self.auto("add", title="Sweep", prompt="Fix and `gh pr create`.", when="hourly", space="sp1", here=False,
@@ -353,7 +353,7 @@ class BriefCheckedAtAdd(unittest.TestCase):
         self.assertEqual(self.tasks()[1][0]["mode"], "here")
         # a run's own brief ends with Shepherdr's words, which name --told: never what is checked
         self.auto("run-now", id="1")
-        from herdr_task.brief_check import RUN_RULES_START
+        from shepherdr_task.brief_check import RUN_RULES_START
         self.assertIn(RUN_RULES_START, self.task(1)["prompt"])
 
     def test_a_run_that_changed_things_is_told_the_whole_command_and_where_its_words_go(self):
@@ -372,7 +372,7 @@ class BriefCheckedAtAdd(unittest.TestCase):
         with self.assertRaises(self.Fail) as e:
             H.Schedules32.ready(self, id="1", told="Found two things.")
         said = str(e.exception)
-        self.assertRegex(said, r"`\S*herdr-task\S* ready APP-1 --folder \S+ --summary \"<what the person now sees or can do>\"`")
+        self.assertRegex(said, r"`\S*shepherdr-task\S* ready APP-1 --folder \S+ --summary \"<what the person now sees or can do>\"`")
         self.assertIn("what you would have told in --details", said)
         line = re.search(r"`([^`]+)`", said).group(1)
         self.assertIsInstance(parse(line), argparse.Namespace)
@@ -394,7 +394,7 @@ class ResearchRound(Words):
 
     def setUp(self):
         Words.setUp(self)
-        from herdr_task import commands, proof
+        from shepherdr_task import commands, proof
         self.commands = commands
         self.arts = [{"id": "report-1a2b", "title": "Which search index to use", "version": 3, "task": "SHEP-9", "at": 5,
                       "files": ["index.html"]}]
@@ -473,7 +473,7 @@ class ResearchRound(Words):
     def test_the_brief_says_how_and_its_line_parses(self):
         line = self.brief(self.t)
         self.assertIn("No commit of your own (a research task, its work an artifact): give your reviewer the artifact's "
-                      "files (`herdr-artifact show <its id>` says where they are) in place of a diff", line)
+                      "files (`shepherdr-artifact show <its id>` says where they are) in place of a diff", line)
         got = [ln for ln in herdr_task_lines(line) if " --proof " in ln]
         self.assertEqual(len(got), 1)
         ns = parse(got[0])
@@ -491,7 +491,7 @@ class OneRepliesRule(unittest.TestCase):
 
     def places(self):
         """Each place's words: the shipped templates, the built-in worker words, the session note, the Settings line."""
-        from herdr_task import reply_note, templates
+        from shepherdr_task import reply_note, templates
         out = {"WORKER_MD": templates.WORKER_MD, "FORM": reply_note.FORM, "SETTINGS_ON": reply_note.SETTINGS_ON}
         for name in ("worker.md", "assistant.md"):
             with open(os.path.join(H.ROOT, "templates", name)) as f:
@@ -499,7 +499,7 @@ class OneRepliesRule(unittest.TestCase):
         return out
 
     def test_every_place_says_the_same_rule(self):
-        from herdr_task.reply_note import WHEN
+        from shepherdr_task.reply_note import WHEN
         self.assertIn("only when they save the person a step", WHEN)
         self.assertIn("never on a reply that only reports", WHEN)
         for bare in ('"Sounds good"', '"Ok"', '"Thanks"'):
@@ -511,7 +511,7 @@ class OneRepliesRule(unittest.TestCase):
 
     def test_the_settings_lines_are_one(self):
         """The brief's Settings line (settings.py) and the Assistant's (assistant_settings.py) are the same words."""
-        from herdr_task import assistant_settings, reply_note, settings
+        from shepherdr_task import assistant_settings, reply_note, settings
         for mod in (settings, assistant_settings):
             with open(mod.__file__) as f:
                 src = f.read()
@@ -520,7 +520,7 @@ class OneRepliesRule(unittest.TestCase):
         self.assertTrue(reply_note.SETTINGS_ON.startswith("on (end a reply with one to three replies"))
 
     def test_the_hand_in_and_no_reply_get_none(self):
-        from herdr_task.reply_note import FORM, HANDIN
+        from shepherdr_task.reply_note import FORM, HANDIN
         self.assertIn("None in a hand-in (as above), in a no-reply, or when a question already has its own cards.", FORM)
         self.assertIn("no suggested replies", HANDIN)
         for name in ("worker.md", "assistant.md"):
@@ -531,7 +531,7 @@ class OneRepliesRule(unittest.TestCase):
         """An unedited old built-in gets today's; one the person edited, still saying the old words, gets the new ones
         and keeps the person's own."""
         import tempfile
-        from herdr_task import templates
+        from shepherdr_task import templates
         self.assertIn(templates.WORKER_MD_BEFORE_WHEN, templates.OLD_WORKERS)
         with open(os.path.join(H.ROOT, "templates", "worker.md")) as f:
             shipped = templates.FRONT.sub("", f.read())
@@ -555,12 +555,12 @@ class PlannedDescriptionToTheReviewer(unittest.TestCase):
 
     def test_the_shipped_built_in_and_older_templates_say_it(self):
         import tempfile
-        from herdr_task import templates
+        from shepherdr_task import templates
         with open(os.path.join(H.ROOT, "templates", "worker.md")) as f:
             shipped = templates.FRONT.sub("", f.read())
         for words in (shipped, templates.WORKER_MD):
             self.assertEqual(words.count(templates.PR_BODY_RULE), 1)
-            self.assertIn('herdr-task reviewed --pr-body "<it>"', words)
+            self.assertIn('shepherdr-task reviewed --pr-body "<it>"', words)
         old = shipped.replace(templates.PR_BODY_RULE + " ", "")
         self.assertNotIn("--pr-body \"<it>\"", old)
         with tempfile.TemporaryDirectory() as d, mock.patch.object(templates, "TEMPLATES", d):
@@ -578,7 +578,7 @@ class AssistantNote(unittest.TestCase):
 
     def test_its_new_session_is_told(self):
         from unittest import mock
-        from herdr_task import assistant_settings as a, brief_check
+        from shepherdr_task import assistant_settings as a, brief_check
         rs = [{"key": "reactions", "value": "off", "label": "Reactions", "text": "off", "by": None}]
         with mock.patch.object(a, "hc_json", lambda *x: {"labels": {}}), mock.patch.object(a, "is_coordinator", lambda k: True), \
                 mock.patch.object(a, "rows", lambda *x: rs), mock.patch.object(a, "space_of", lambda k: None), \
@@ -591,11 +591,11 @@ class AssistantNote(unittest.TestCase):
 
 
 class TemplatesParse(unittest.TestCase):
-    """Every herdr-task line written out in full in the Assistant's and the worker's templates parses with the real
-    parser: brief_check finds nothing there (a bare mention, "`herdr-task status`", is no command)."""
+    """Every shepherdr-task line written out in full in the Assistant's and the worker's templates parses with the real
+    parser: brief_check finds nothing there (a bare mention, "`shepherdr-task status`", is no command)."""
 
     def test_no_line_is_refused_or_unknown(self):
-        from herdr_task import brief_check
+        from shepherdr_task import brief_check
         for name in ("assistant.md", "worker.md"):
             with open(os.path.join(H.ROOT, "templates", name)) as f:
                 text = f.read()

@@ -1,5 +1,5 @@
 // dmalis/shepherdr#131: a space made at a symlinked path says its folder's real path, and holds a task working there
-// (herdr-task keeps a task's folder by its real path), so "#space only" lists it. The row's words for it are tested in
+// (shepherdr-task keeps a task's folder by its real path), so "#space only" lists it. The row's words for it are tested in
 // web/plugins/tasks/from-space.test.tsx.
 import { afterAll, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";

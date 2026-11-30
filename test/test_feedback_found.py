@@ -1,4 +1,4 @@
-"""Friction loop, slice 1 (#94): every report of a problem in Shepherdr is kept. herdr-task feedback saves a report
+"""Friction loop, slice 1 (#94): every report of a problem in Shepherdr is kept. shepherdr-task feedback saves a report
 before anyone is told, keeps it with no Assistant running, gives new problems an id that keeps negations and every
 script's words (an old row still takes its own line), records only from a space with Feedback offers on, keeps the
 first report's space as the origin, reads without writing, keeps an unreadable record aside and lets nothing undecided
@@ -24,14 +24,14 @@ BIN = os.path.join(ROOT, "mods", "tasks", "bin")
 sys.path.insert(0, BIN)
 sys.dont_write_bytecode = True
 
-import herdr_task.cli as cli  # noqa: E402
-import herdr_task.feedback as fb  # noqa: E402
-import herdr_task.launch as launch  # noqa: E402
-import herdr_task.news as news  # noqa: E402
-import herdr_task.settings as settings  # noqa: E402
+import shepherdr_task.cli as cli  # noqa: E402
+import shepherdr_task.feedback as fb  # noqa: E402
+import shepherdr_task.launch as launch  # noqa: E402
+import shepherdr_task.news as news  # noqa: E402
+import shepherdr_task.settings as settings  # noqa: E402
 
 DAY = 24 * 3600000
-TASK = {"labels": {"herdr.task": "dev#7", "herdr.task.space": "sp1", "herdr.agent": "codex"}, "name": "shep-7-fix"}
+TASK = {"labels": {"shepherdr.task": "dev#7", "shepherdr.task.space": "sp1", "shepherdr.agent": "codex"}, "name": "shep-7-fix"}
 
 
 class World(unittest.TestCase):
@@ -59,7 +59,7 @@ class World(unittest.TestCase):
                 return subprocess.CompletedProcess(args, 0, "https://github.com/acme/shep/issues/42\n", "")
             return subprocess.CompletedProcess(args, 1, "", "unexpected")
 
-        space = lambda: (self.caller.get("labels") or {}).get("herdr.task.space") or (self.caller.get("labels") or {}).get("herdr.space")
+        space = lambda: (self.caller.get("labels") or {}).get("shepherdr.task.space") or (self.caller.get("labels") or {}).get("shepherdr.space")
         for target, name, value in [
             (settings, "SETTINGS", self.file), (fb, "STATE", self.state), (fb, "STORE", self.dir),
             (fb, "me", lambda: (("t9" if self.caller else None), self.caller)), (fb, "run", run),
@@ -83,7 +83,7 @@ class World(unittest.TestCase):
 
     def say(self, *argv):
         out = io.StringIO()
-        with mock.patch.object(sys, "argv", ["herdr-task", "feedback", *argv]), contextlib.redirect_stdout(out), \
+        with mock.patch.object(sys, "argv", ["shepherdr-task", "feedback", *argv]), contextlib.redirect_stdout(out), \
                 contextlib.redirect_stderr(out):
             code = cli.main()
         return code, out.getvalue()
@@ -104,7 +104,7 @@ class World(unittest.TestCase):
     def post(self, key, *draft):
         """As an Assistant: --file writes the draft (slice 4: nothing posted), the person's yes to it in chat, then
         the post of that revision. -> (code, out) of the post."""
-        self.caller = {"labels": {"herdr.role": "coordinator", "herdr.space": "sp1", "herdr.agent": "claude"}, "name": "assistant"}
+        self.caller = {"labels": {"shepherdr.role": "coordinator", "shepherdr.space": "sp1", "shepherdr.agent": "claude"}, "name": "assistant"}
         code, out = self.say("--key", key, "--file", *draft, "--json")
         self.assertEqual(code, 0, out)
         rev = str(json.loads(out)["draft"]["rev"])
@@ -168,7 +168,7 @@ class Kept(World):
 
     def test_a_declined_one_keeps_counting(self):
         self.say("Status lines vanish after a restart")
-        self.caller = {"labels": {"herdr.role": "coordinator", "herdr.space": "sp1"}, "name": "assistant"}
+        self.caller = {"labels": {"shepherdr.role": "coordinator", "shepherdr.space": "sp1"}, "name": "assistant"}
         self.say("--key", self.listed()[0]["key"], "--no")
         self.caller = TASK
         self.assertIn("said no", self.say("Status lines vanish after a restart")[1])
@@ -242,13 +242,13 @@ class Kept(World):
 
     def test_a_second_spaces_report_keeps_the_first_as_origin(self):
         self.say("Status lines vanish after a restart")
-        self.caller = {"labels": {"herdr.task": "dev#7", "herdr.task.space": "sp2"}, "name": "shep-7-fix"}
+        self.caller = {"labels": {"shepherdr.task": "dev#7", "shepherdr.task.space": "sp2"}, "name": "shep-7-fix"}
         self.say("Status lines vanish after a restart")
         (p,) = self.listed()
         self.assertEqual(p["space"], "sp1")
         self.assertEqual([r["space"] for r in p["reports"]], ["sp1", "sp2"])
         # the person's No said in the second space keeps the origin too
-        self.caller = {"labels": {"herdr.role": "coordinator", "herdr.space": "sp2"}, "name": "assistant"}
+        self.caller = {"labels": {"shepherdr.role": "coordinator", "shepherdr.space": "sp2"}, "name": "assistant"}
         self.say("--key", p["key"], "--no")
         self.assertEqual(self.listed()[0]["space"], "sp1")
 
@@ -339,7 +339,7 @@ class Kept(World):
     def test_a_report_while_filing_is_kept_when_filing_fails(self):
         self.say("Status lines vanish after a restart")
         key = self.listed()[0]["key"]
-        self.caller = {"labels": {"herdr.role": "coordinator", "herdr.space": "sp1"}, "name": "assistant"}
+        self.caller = {"labels": {"shepherdr.role": "coordinator", "shepherdr.space": "sp1"}, "name": "assistant"}
         self.say("--key", key, "--file", "--new")  # the draft (slice 4), then the yes in chat
         self.say("--key", key, "--approve", "1", "--by", "chat")
 
@@ -376,7 +376,7 @@ class KeptToo(World):
         self.assertNotEqual(old, fb.key_of("Can not send a reply"))
         self.seed({old: {"line": "Can't send a reply", "state": "filed", "at": fb.now(), "url": "https://github.com/acme/shep/issues/9"}})
         self.assertIn("Already filed", self.say("Can not send a reply")[1])
-        self.caller = {"labels": {"herdr.role": "coordinator", "herdr.space": "sp1"}, "name": "assistant"}
+        self.caller = {"labels": {"shepherdr.role": "coordinator", "shepherdr.space": "sp1"}, "name": "assistant"}
         self.assertIn("Already filed", self.say("Can not send a reply")[1])
         self.assertEqual(self.gh, [])
         (p,) = self.listed()
@@ -393,7 +393,7 @@ class KeptToo(World):
             a, b = fb.key_of("Can't send reply"), fb.key_of("Can not send reply")
             self.seed({a: {"line": "Can't send reply", "state": decided, "at": fb.now(), "url": "https://github.com/acme/shep/issues/9"},
                        b: {"line": "Can not send reply", "state": "told", "at": fb.now() - 13 * 3600000}})
-            for caller in (TASK, {"labels": {"herdr.role": "coordinator", "herdr.space": "sp1"}, "name": "assistant"}):
+            for caller in (TASK, {"labels": {"shepherdr.role": "coordinator", "shepherdr.space": "sp1"}, "name": "assistant"}):
                 self.caller = caller
                 out = self.say("Can not send reply")[1]
                 self.assertIn("Already filed" if decided == "filed" else "said no", out)
@@ -423,12 +423,12 @@ class KeptToo(World):
         self.assertIn("already has this one", self.say("Status lines vanish after a restart")[1])
 
     def test_the_hold_news_command_marks_it_told(self):
-        """herdr-task _hold-news, what queue_news starts in the background: holds, then marks told."""
+        """shepherdr-task _hold-news, what queue_news starts in the background: holds, then marks told."""
         with mock.patch.object(fb, "queue_news", lambda to, text: self.held.append((to, text))):
             self.say("Status lines vanish after a restart")
         self.assertEqual(self.listed()[0]["state"], "telling")
         (to, text), = self.held
-        with mock.patch.object(sys, "argv", ["herdr-task", "_hold-news", to, text]):
+        with mock.patch.object(sys, "argv", ["shepherdr-task", "_hold-news", to, text]):
             cli.main()
         self.assertEqual((self.queued, self.listed()[0]["state"]), ([(to, text, "news")], "told"))
 
@@ -467,7 +467,7 @@ class Pins(unittest.TestCase):
 
     def test_the_commands_keep_their_flags(self):
         out = io.StringIO()
-        with mock.patch.object(sys, "argv", ["herdr-task", "feedback", "--help"]), contextlib.redirect_stdout(out), \
+        with mock.patch.object(sys, "argv", ["shepherdr-task", "feedback", "--help"]), contextlib.redirect_stdout(out), \
                 self.assertRaises(SystemExit):
             cli.main()
         out = types.SimpleNamespace(stdout=out.getvalue())

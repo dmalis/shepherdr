@@ -5,7 +5,7 @@
 //       [--sizes phone,desktop] [--themes light,dark] [--motion reduced]
 //   bun web/demo/shots.ts --self-check     # the helper's own check: a bad path, a blank page and a crash fail
 //   bun web/demo/shots.ts --crop <picture> <x,y,width,height> --out <file.png>
-//       # any picture you have (a herdr-browser screenshot) cut to a box in its own pixels, with no image library
+//       # any picture you have (a shepherdr-browser screenshot) cut to a box in its own pixels, with no image library
 //
 // The list (JSON, or a .ts file whose default export is the same) is an array of paths, or { case, paths }:
 //
@@ -290,7 +290,7 @@ export function pngSize(b: Uint8Array) {
   return { width: v.getUint32(16), height: v.getUint32(20) }
 }
 
-/** a picture you already have (a herdr-browser screenshot, a tall shot) cut to a box in its own pixels, with this
+/** a picture you already have (a shepherdr-browser screenshot, a tall shot) cut to a box in its own pixels, with this
  *  helper's Chrome: no image library needed (the dev VM's python has no PIL). Writes a PNG */
 export async function cropFile(input: string, box: Box, out: string, browser?: Browser) {
   if (!existsSync(input)) throw new Error(`no picture at ${input}`)

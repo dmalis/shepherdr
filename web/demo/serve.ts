@@ -76,7 +76,7 @@ const holdRace = () => {
   const c = chats[RACE], i = c?.messages.findIndex((m) => m.question) ?? -1
   if (i >= 0) raced.set(RACE, c!.messages.splice(i, 1)[0]!)
 }
-/** the # list's map, as this machine's herdr-task draws it (service/main.ts reachOf): each other machine one herdr-core
+/** the # list's map, as this machine's shepherdr-task draws it (service/main.ts reachOf): each other machine one herdr-core
  *  link away. vm runs an older release that reads mac-mini's spaces from the window's old copy, which holds one stale
  *  blank entry (#374): the list never offers it, and lists vm's spaces from what the service knows. */
 function demoReach(s: Snapshot) {
@@ -121,7 +121,7 @@ const pushChat = (key: string) => socks.forEach((s) => s.data.watch.includes(key
 const chatFor = (s: Sock, key: string): Chat => {
   if (s.data.mode === 'empty') return { key, messages: chats[key]?.messages.filter((m) => m.id.startsWith('n')) ?? [], cli: 'claude', top: true, agent: chats[key]?.agent ?? chats[EV]!.agent }
   let chat = chats[key] ?? { key, messages: [], cli: 'claude' as const, top: true, agent: chats[EV]!.agent }
-  // a link to the app itself (APP/?artifact=…) gets this page's own address, as `herdr-artifact link` prints it (SHEP-339)
+  // a link to the app itself (APP/?artifact=…) gets this page's own address, as `shepherdr-artifact link` prints it (SHEP-339)
   if (s.data.app) chat = { ...chat, messages: chat.messages.map((m) => (m.text?.includes('APP/') ? { ...m, text: m.text.replaceAll('APP/', s.data.app!) } : m)) }
   // ?case=radar: #shop's payment question was answered (data.ts RADAR_PAID), so Radar's card is #shop's one question
   // ?case=asks: #notes' Shepherdr ended its turn on its plain-words ask, before anything you send there
@@ -149,7 +149,7 @@ const say = (key: string, m: Partial<Message>) => { (chats[key] ??= { key, messa
 const analytics = { on: true, noted: false }
 let demoVoiceKey = ''
 
-/** Settings › Tasks' Project vision row (#581), what herdr-task would say of each repo's file: shop has one in use
+/** Settings › Tasks' Project vision row (#581), what shepherdr-task would say of each repo's file: shop has one in use
  *  (Read shows it), blog none, notes one too big, the VM can't be reached. Typed paths show the other states:
  *  docs/vision.docx can't be read, shared/VISION.md is a link out of the project. A task's: the copy it kept. */
 export const DEMO_VISION = `# Shop's vision
@@ -496,7 +496,7 @@ function action(a: Record<string, any>): unknown {
     return { ok: true }
   }
   if (a.type === 'automation') each((snap) => { for (const r of Object.values(snap.triage?.repos ?? {})) if (r.schedule?.id === a.id && (a.op === 'pause' || a.op === 'resume')) r.schedule = { ...r.schedule, paused: a.op === 'pause' } })
-  // Settings › Project vision (dmalis/shepherdr#581): each repo's file as herdr-task would say it, and its path kept per
+  // Settings › Project vision (dmalis/shepherdr#581): each repo's file as shepherdr-task would say it, and its path kept per
   // repo as the service keeps it
   if (a.type === 'vision') return demoVision(a, state.normal.config!)
   if (a.type === 'config' && a.key === 'vision') {
@@ -533,7 +533,7 @@ function action(a: Record<string, any>): unknown {
     return { ok: true }
   }
   if (a.type === 'automation') {
-    // dmalis/shepherdr#563: Resume answers in herdr-task's words, one schedule per outcome: the broken link check's
+    // dmalis/shepherdr#563: Resume answers in shepherdr-task's words, one schedule per outcome: the broken link check's
     // space can't be checked now (refused, nothing changes), the dependency check stays paused by hand, the rest resume
     if (a.op === 'resume' && a.id === 'BLOG-S1') return { ok: false, error: "Can't check the space: mac-mini, the machine that serves Shepherdr, can't be reached now. \"Broken link check\" stays stopped and nothing was changed; try again once that machine answers." }
     if (a.op === 'resume' && a.id === 'SHOP-S1') return { ok: true, still: true, said: '"Dependency check" is back in the space "shop", but it is still paused by hand: resume it again to run it.' }
@@ -676,7 +676,7 @@ const listening = Bun.serve<Sock['data'], never>({
       // work, so its Report can be followed to the page
       if (kase === 'fail' && body.type === 'send') return new Response(FAILED_SEND, { status: 400 })
       if (kase === 'fail' && body.type !== 'feedback') return Response.json({ ok: false, error: FAILED })
-      // a machine that can't be reached answers a vision check only after herdr-task's wait, so "Checking…" shows first
+      // a machine that can't be reached answers a vision check only after shepherdr-task's wait, so "Checking…" shows first
       if (body.type === 'vision' && typeof body.repo === 'string' && body.repo.startsWith('vm:')) await Bun.sleep(2500)
       const out = (action(body) ?? { ok: true }) as Record<string, unknown>
       // a refusal as the service gives it: its words, plain, with its status

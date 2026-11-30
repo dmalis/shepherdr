@@ -1,5 +1,5 @@
-// fork "Needs you 6a: wait lifecycle": an inferred wait is keyed by the record herdr-task keeps where it happens
-// (herdr_task/wait_record.py), not by a guess from the task's status. The acceptance cases of fork/specs/needs-you.md's
+// fork "Needs you 6a: wait lifecycle": an inferred wait is keyed by the record shepherdr-task keeps where it happens
+// (shepherdr_task/wait_record.py), not by a guess from the task's status. The acceptance cases of fork/specs/needs-you.md's
 // part 6a, service side. Made-up data.
 import { expect, test } from "bun:test";
 import { attend } from "./attention.ts";
@@ -23,7 +23,7 @@ const off = (s: any) => ({ ...s, machines: [machines[0], { ...machines[1], statu
 test("only an open record of the kind the service reads now is passed on", () => {
   const raw = { id: "a1b2c3d4e5f60718", gen: 2, kind: "reply", why: "Which colour?", mark: "reply:1", first: NOW - 2 * min, deadline: NOW + 3 * min };
   expect(waitRecordOf(raw, "reply")).toEqual({ id: "a1b2c3d4e5f60718", gen: 2, kind: "reply", first: NOW - 2 * min, deadline: NOW + 3 * min });
-  // closed, of another kind than now (herdr-task's tick hasn't caught up), or not a record: none
+  // closed, of another kind than now (shepherdr-task's tick hasn't caught up), or not a record: none
   expect(waitRecordOf({ ...raw, outcome: { how: "moved-on", at: NOW } }, "reply")).toBeUndefined();
   expect(waitRecordOf(raw, "attention")).toBeUndefined();
   expect(waitRecordOf(raw, "asks")).toBeUndefined();
@@ -41,7 +41,7 @@ test("the wait's action is keyed by its record: its id, first seen and deadline"
 test("a replacement question in the same status is a new action, and alerts once", () => {
   const memo = new Map();
   const p1 = alertsOf(attend(structuredClone(snapOf(rec("w1", 1, NOW - 2 * min))), NOW, memo));
-  // the same wait read again (a restart of the service or herdr-task keeps the record): nothing new
+  // the same wait read again (a restart of the service or shepherdr-task keeps the record): nothing new
   const p2 = alertsOf(attend(structuredClone(snapOf(rec("w1", 1, NOW - 2 * min))), NOW + min, memo));
   expect(pushChanges(p1, p2, 1)).toEqual([]);
   // a new question, the task still Needs you all along: a new id, so it goes out
@@ -64,12 +64,12 @@ test("a machine that can't be reached keeps the old row until it is read again",
   expect(pushChanges(p2, p3, 1)).toEqual([]);
 });
 
-// the whole path: the stored task (herdr-task's JSON) through the model's row and enrich to the task the projection reads
+// the whole path: the stored task (shepherdr-task's JSON) through the model's row and enrich to the task the projection reads
 test("the stored record reaches the task through the model, and only while it is open", async () => {
   const { Model } = await import("./model.ts");
   const { enrich } = await import("./next.ts");
   const wait = { id: "0f1e2d3c4b5a6978", gen: 4, kind: "stopped", why: "Its agent is no longer running.", mark: "stopped:1", first: NOW - 3 * min, deadline: NOW + 2 * min };
-  // running with no agent live: the service reads it as stopped, as herdr-task did
+  // running with no agent live: the service reads it as stopped, as shepherdr-task did
   const stored = [{ id: 1, title: "Sync stock", state: "running", started: Date.now() - 30 * min, wait }, { id: 2, title: "Old wait", state: "running", started: Date.now() - 30 * min, wait: { ...wait, id: "aa", outcome: { how: "moved-on", at: NOW } } }];
   const m = new Model({ terminals: new Map(), on: () => () => {} } as any, { put: () => {} } as any) as any;
   m.lists = new Map([[null, [{ slug: "app", name: "app", prefix: "APP", folder: "/srv/app", machine: null, tasks: stored }]]]);
@@ -89,7 +89,7 @@ test("the stored record reaches the task through the model, and only while it is
 
 test("a wait seen before its record lands stays quiet, then alerts once under the id that lasts", () => {
   const memo = new Map();
-  // the service reads it live a moment before herdr-task's tick writes its record
+  // the service reads it live a moment before shepherdr-task's tick writes its record
   const early = attend(structuredClone(snapOf(null, { tasks: [task("vm:SHOP-3", "p:vm:shop", { on: "vm", waitPending: true })] })), NOW, memo);
   expect(yours(early)).toEqual([]);
   expect(early.tasks[0].action).toMatchObject({ owner: "shepherdr", kind: "wait" });

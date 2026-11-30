@@ -93,7 +93,7 @@ Every agent watches for friction all the time, the Assistant and task agents ali
 - an agent got something wrong, or met a likely bug in Shepherdr.
 
 **Record it at once,** so it lands under Found on the Feedback page, the person's pick list:
-`herdr-task feedback "<the problem in one line>" --kind <bug|confusing|workaround|manual|miss> --details "<goal;
+`shepherdr-task feedback "<the problem in one line>" --kind <bug|confusing|workaround|manual|miss> --details "<goal;
 what happened; what was expected>" --fix "<the fix for every user, in one line>"`. A report keeps `--details`;
 `--goal`, `--happened` and `--expected` count only when filing. Task agents report this way, at the end of every
 brief, every Shepherdr step that confused them or that they did by hand.

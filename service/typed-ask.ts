@@ -1,7 +1,7 @@
-// dmalis/shepherdr#592 (open questions stay pinned until answered): a worker's typed ask (herdr-task ask) as herdr-task
-// keeps it on its task (`ask`: mods/tasks/bin/herdr_task/asks.py cmd_ask, wait_record.open_typed). It is passed on as
+// dmalis/shepherdr#592 (open questions stay pinned until answered): a worker's typed ask (shepherdr-task ask) as shepherdr-task
+// keeps it on its task (`ask`: mods/tasks/bin/shepherdr_task/asks.py cmd_ask, wait_record.open_typed). It is passed on as
 // the task's `typedAsk` while it waits on its answer, also while a later wait holds the task's one wait record (the
-// ask is hidden then, and `herdr-task answer --wait <its id>` still takes it), so the question tray finds it whatever
+// ask is hidden then, and `shepherdr-task answer --wait <its id>` still takes it), so the question tray finds it whatever
 // the task shows now. Herdr's own decisions (a review used up: `by: "herdr"`) are not passed on: their answers are
 // commands (--review-more, --follow-up), which only their hand-up card and the Assistant give.
 import type { TypedAsk } from "../web/shared/types.ts";

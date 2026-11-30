@@ -1,6 +1,6 @@
 // The Feedback page's File it… and Post it (friction loop, slice 4, #94): a row with a draft offers File it…; its sheet
 // shows where it goes, the exact title and body and the settings note; Post it keeps the yes first and only then sends
-// the person's message with its hidden line; each step of the post after the yes, from what herdr-task knows. The demo's
+// the person's message with its hidden line; each step of the post after the yes, from what shepherdr-task knows. The demo's
 // `?case=post` day is the snapshot; the service is a stubbed fetch. Made-up names only.
 import { afterAll, afterEach, expect, test } from 'bun:test'
 import { renderToStaticMarkup } from 'react-dom/server'

@@ -260,7 +260,7 @@ test("a peer out of reach keeps its last read while fresh; an error answer drops
 
 // ---- the overdue waits (dmalis/shepherdr#597) -----------------------------------------------------------------------
 
-/** a stalls file with herdr-task's waits beside its stalls (herdr_task/overdue.py) */
+/** a stalls file with shepherdr-task's waits beside its stalls (shepherdr_task/overdue.py) */
 const withWaits = (waits: Record<string, any>[], stalls: Record<string, unknown> = {}, at = Date.now() - MIN) =>
   JSON.stringify({ version: 1, at, stalls, waits: Object.fromEntries(waits.map((w) => [w.id, w])) });
 const wait = (id: string, kind: string, ago: number, more: Record<string, unknown> = {}) =>
@@ -271,7 +271,7 @@ const waitsShown = async (st: Stalls, now?: number) => {
   return ((st.apply({ ...snapOf(), places: PLACES }, ROWS, now) as any).stalls?.waits ?? []) as any[];
 };
 
-test("a stalls file's waits: herdr-task's rows, then each stall as a quiet or late row; none of a bad or stale file", () => {
+test("a stalls file's waits: shepherdr-task's rows, then each stall as a quiet or late row; none of a bad or stale file", () => {
   const text = withWaits([wait("stopped:shop#22:5", "stopped", 3 * MIN, { what: "x", cause: "Out of allowance", task: "shop#22" }),
     { id: "bad", kind: "nope", since: 1 }, { id: "no-since", kind: "held" }],
   { "shop#23": { mark: "late:7", words: "is far past its time", since: 7 }, "shop#24": { words: " ", since: 1 } });
@@ -349,13 +349,13 @@ test("Settings says the display limits where the Stalls switch is, as LIMITS has
   expect(hint).toContain(`a waiting task, reviewer, held message or blocked schedule run after ${LIMITS.waiting / MIN} minutes`);
   expect(hint).toContain(`task after ${LIMITS.after / MIN}`);
   for (const k of ["reviewer", "held", "ask", "schedule"] as const) expect(LIMITS[k]).toBe(LIMITS.waiting);
-  // a stall keeps its own rules (herdr_task/news.py: QUIET_MS 20 minutes; stall_of's late estimate)
+  // a stall keeps its own rules (shepherdr_task/news.py: QUIET_MS 20 minutes; stall_of's late estimate)
   expect(LIMITS.quiet).toBe(0);
   expect(LIMITS.late).toBe(0);
   expect(hint).toContain("after 20 minutes with nothing happening");
   expect(hint).toContain("runs past its own estimate by as much again (at least 20 minutes)");
-  // the bound each machine keeps (herdr_task/overdue.py PER), and that the rest are counted
-  expect(hint).toContain(`A space lists up to ${WAITS_KEPT} waits of each kind, fewer if a machine’s list would pass ${STALLS_MAX / 1024} KB, and counts the overdue rest: herdr-task overdue lists every one. Quiet or late working tasks aren’t capped.`);
+  // the bound each machine keeps (shepherdr_task/overdue.py PER), and that the rest are counted
+  expect(hint).toContain(`A space lists up to ${WAITS_KEPT} waits of each kind, fewer if a machine’s list would pass ${STALLS_MAX / 1024} KB, and counts the overdue rest: shepherdr-task overdue lists every one. Quiet or late working tasks aren’t capped.`);
 });
 
 test("under its limit no row; crossing it while the page is open is a change, shown on the next read", async () => {
@@ -408,7 +408,7 @@ test("a linked machine's waits are its own: its task's link and its space, and a
   const st = make(s, { v: true }, async () => ({ code: 0, stdout: text, stderr: "" }), () => ["vm"]);
   expect((await waitsShown(st)).map((w) => [w.id, w.task ?? null, w.place ?? null])).toEqual([
     ["vm|wait:x", "vm:SHOP-9", null], ["vm|held:t3:1:0", null, "vm/shop"]]);
-  // a peer with an older herdr-task keeps no waits: its stalls are its rows
+  // a peer with an older shepherdr-task keeps no waits: its stalls are its rows
   text = file({ "shop#9": { mark: "quiet:1", words: "went quiet", since: Date.now() - 25 * MIN } });
   expect((await waitsShown(st)).map((w) => [w.kind, w.task])).toEqual([["quiet", "vm:SHOP-9"]]);
 });

@@ -1,6 +1,6 @@
 """A throwaway world for fork/bin/sync's git and GitHub steps (imported after home_guard by the tests that use it):
 two bare repos standing in for upstream and the fork on GitHub, reached through their real github.com URLs by
-`insteadOf` rules, a space clone with the run's worktree, and fakes for `gh` and `herdr-task` first on PATH.
+`insteadOf` rules, a space clone with the run's worktree, and fakes for `gh` and `shepherdr-task` first on PATH.
 
 The fake gh answers from a JSON file the test writes (pull requests, check runs) and logs every call; `pr merge`
 really merges in the bare fork (a merge commit, or a squash when the test asks), so the verification runs on real
@@ -115,7 +115,7 @@ if a[:1] == ["show"]:
     if t is None:
         sys.exit("No task " + a[1])
     print(json.dumps(t)); sys.exit(0)
-sys.exit("fake herdr-task: no " + " ".join(a))
+sys.exit("fake shepherdr-task: no " + " ".join(a))
 '''
 
 GREEN = [{"name": "check", "status": "completed", "conclusion": "success"},
@@ -183,7 +183,7 @@ class World(unittest.TestCase):
         self.set_gh(prs={}, checks={"*": GREEN})
         self.set_ht({self.RUN: {"state": "running"}})
         self.fake("gh", FAKE_GH)
-        self.fake("herdr-task", FAKE_HERDR_TASK)
+        self.fake("shepherdr-task", FAKE_HERDR_TASK)
         os.makedirs(os.path.dirname(self.p.config), exist_ok=True)
         with open(self.p.config, "w") as f:
             json.dump({"hostname": "box-under-test", "install_folder": "/nowhere", "time_zone": "UTC"}, f)
@@ -266,7 +266,7 @@ class World(unittest.TestCase):
             json.dump(tasks, f)
 
     def env(self, extra=None):
-        e = {k: v for k, v in os.environ.items() if k != "HERDR_GUARD_SESSION"}
+        e = {k: v for k, v in os.environ.items() if k != "SHEPHERDR_GUARD_SESSION"}
         e.update(PATH=self.bin + os.pathsep + e["PATH"], FAKE_GH=self.gh_cfg, FAKE_HT=self.ht,
                  FORK_SYNC_POLL_S="0", FORK_SYNC_CALL_WAIT_S="0", FORK_SYNC_CI_POLL_S="0")
         e.update(extra or {})

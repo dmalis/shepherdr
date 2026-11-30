@@ -2,7 +2,7 @@
 
 An item is the person's only when only they can settle it. Anything Shepherdr or the task can settle itself, it
 settles, quietly. This fits the shared Needs you design (`fork/specs/needs-you.md`): owners you, Shepherdr or none,
-and Ask me after. Each fix below takes one false Needs you away at its source, in herdr-task, so neither Shepherdr's
+and Ask me after. Each fix below takes one false Needs you away at its source, in shepherdr-task, so neither Shepherdr's
 quiet line nor a hand-up at the deadline is ever made for it.
 
 ## The need, in the person's words
@@ -25,7 +25,7 @@ attention (a wait, then a hand-up), while `pr_news()` leaves CANCELLED out, so i
 the person can settle it. And a newer run of the same check that GitHub has queued but not started has no start time
 (`0001-01-01`), so it lost to the older cut-off run: "failing" again while the newer run was on its way.
 
-**Fix** (`mods/tasks/bin/herdr_task/cutoff.py`, called once from `tick.facts()` and `commands.merge_now()`):
+**Fix** (`mods/tasks/bin/shepherdr_task/cutoff.py`, called once from `tick.facts()` and `commands.merge_now()`):
 - `latest_checks()`: two Actions jobs of one check go by job id (a rerun's new job has a higher one), so an older run
   still queued never hides a newer result; otherwise by start time, and a run not started yet is the newest.
 - A check whose newest run ended TIMED_OUT, or CANCELLED with GitHub's annotation that the job "has exceeded the
@@ -51,7 +51,7 @@ back to Working (`back_pass()`). The agent fixes, pushes its branch itself and e
 task stays Working with a quiet agent: a reply wait under Needs you, its agent's last line as the reason, until
 someone tells it to say ready.
 
-**Fix** (`mods/tasks/bin/herdr_task/ready_again.py`, from `tick.facts()`): a Working task that went back to work on
+**Fix** (`mods/tasks/bin/shepherdr_task/ready_again.py`, from `tick.facts()`): a Working task that went back to work on
 its own from Ready (`back.auto`), whose agent rests with no question asked, whose worktree is clean at a new commit
 that is also its pull request's head on GitHub, hears once per commit, as GitHub news: its new commit is on the pull
 request, the task merges only after its ready command runs again, so run it now (ready waits for the checks
@@ -102,7 +102,7 @@ commit, and GitHub saying it can merge (CLEAN, UNSTABLE or HAS_HOOKS), nothing i
 required check GitHub doesn't list yet still blocks it (BLOCKED), as before. When all checks pass keeps waiting and,
 when none ever start, says so once with why (its card), as before: there the person asked for checks.
 
-A merge by hand (`herdr-task merge`, Accept) goes by the same rule whatever Merge says (#357: the Assistant's
+A merge by hand (`shepherdr-task merge`, Accept) goes by the same rule whatever Merge says (#357: the Assistant's
 merge said "Checks are still running" for 11 minutes on a pull request with none coming): the person asked for this
 merge now, and Actions said no run will come. So does the scheduler's merge after it (an Accept in GitHub's first 30
 seconds waits, then merges): `github.none_coming_merges()`, from the task's `merge_asked`. Optional checks still
@@ -127,5 +127,5 @@ answered, no agent settings touched. `docs/agents-and-terms.md` is unchanged: no
 
 ## Tests
 
-`test/test_herdr_task.py::NeedsOnlyYours`, one test per fix and per review finding, with fake gh/hc as the file
+`test/test_shepherdr_task.py::NeedsOnlyYours`, one test per fix and per review finding, with fake gh/hc as the file
 does, and real throwaway git repos for 2, 3 and 4. `BackToWork` and `MergedWhileWaiting` pin the reopened task's rule.

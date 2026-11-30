@@ -1,6 +1,6 @@
 // Your answers from an artifact's page, and your Mark up notes, until their agent has them (dmalis/shepherdr#535,
 // #381). The chat's outbox pattern (web/src/outbox.ts) for what a page sends: each shows under the page while it is on
-// its way, held for its agent (on a question, or stopped: herdr-task keeps it and sends it once the agent is back),
+// its way, held for its agent (on a question, or stopped: shepherdr-task keeps it and sends it once the agent is back),
 // and once it went; one that never lands says Not sent, with Retry and Remove, as a chat's failed send does. Kept in
 // this screen's storage across reloads, as the outbox is, and shared by its tabs (each change is written by its id). A
 // held one carries the mark its send gave, and the page asks after it (artifact-held) on the machine it went to, until
@@ -27,9 +27,9 @@ export interface Answer {
   at: number
   /** the outbox's states (sending, sent, failed), and held: its agent can't take it yet, so it waits for it */
   state: 'sending' | 'sent' | 'held' | 'failed'
-  /** held: why it waits, as herdr-artifact said ("its agent is waiting on a question, and …") */
+  /** held: why it waits, as shepherdr-artifact said ("its agent is waiting on a question, and …") */
   said?: string
-  /** held: what the page asks after it by (none from an older herdr-artifact: it can only say it's held) */
+  /** held: what the page asks after it by (none from an older shepherdr-artifact: it can only say it's held) */
   mark?: string
   /** the machine it went to (none: the service's own), asked there after it even once that machine is out of reach */
   machine?: string
@@ -50,13 +50,13 @@ export const KEEP_SENDING = SEND_TIMEOUT + 30_000
 /** a held one is asked after this often while its page is open */
 export const ASK_EVERY = 20_000
 /** a screen keeps no answer longer than this (one held for a stopped task's next agent may wait longer: still held,
- *  unless this page can't follow it, as from an older herdr-artifact) */
+ *  unless this page can't follow it, as from an older shepherdr-artifact) */
 const KEEP_OUT = 24 * 60 * 60_000
-/** held, in plain words, when herdr-artifact said nothing more */
+/** held, in plain words, when shepherdr-artifact said nothing more */
 export const HELD = "it goes to the agent when it's back."
 export const LOST = 'It never reached the agent.'
 const MAY_NOT = 'It may not have gone through.'
-/** held by an older herdr-artifact: nothing to ask after it by */
+/** held by an older shepherdr-artifact: nothing to ask after it by */
 export const UNFOLLOWED = "Its machine can't say when it goes."
 
 /** the line an answer shows under the page: its state's word, and what follows it */

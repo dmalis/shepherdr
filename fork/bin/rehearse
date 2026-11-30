@@ -4,12 +4,12 @@
 
 The pipeline's own code, this checkout's `fork/bin/sync`, installs Shepherdr at <sha> the live way into a scratch
 root, with one change: the update itself is the scratch install's own `shepherdr update --root <root>` (the installed
-copy, which hands over to the stand-in install folder's installer, as live), because `herdr-task update-shepherdr`
+copy, which hands over to the stand-in install folder's installer, as live), because `shepherdr-task update-shepherdr`
 only runs inside a real schedule's run. It rehearses three runs on that one root, each a first run of the pipeline
 (a fresh sync state there):
 
 1. A forced failure: health is told to fail, so the rollback runs and must bring back the baseline, verified.
-2. A failed update: a commit on top of <sha> that breaks herdr-task's compile; the update's outcome is read, health
+2. A failed update: a commit on top of <sha> that breaks shepherdr-task's compile; the update's outcome is read, health
    fails, the rollback brings back the baseline, verified.
 3. The real install: <sha> installed, the run's sync hold kept through the update, health passed, the hold let go.
 
@@ -44,8 +44,8 @@ PREFIX = "fork-rehearse-"
 RUN = "REHEARSAL-1"                                # the stand-in run's key, in the scratch state only
 # The caller's variables no child gets: its terminal, its session, its agent, the pipeline's own knobs, git's.
 DROP_PREFIXES = ("HC_", "HERDR_", "CLAUDE", "CODEX_", "SHEPHERDR_", "FORK_", "GIT_")
-# A commit on top of the candidate that breaks herdr-task's compile: the update's own check fails it.
-BROKEN_FILE = "mods/tasks/bin/herdr_task/cli.py"
+# A commit on top of the candidate that breaks shepherdr-task's compile: the update's own check fails it.
+BROKEN_FILE = "mods/tasks/bin/shepherdr_task/cli.py"
 BROKEN_LINE = "\n\ndef broken_by_the_rehearsal(:\n"
 FIXED = {"GIT_AUTHOR_NAME": "Fork Rehearsal", "GIT_AUTHOR_EMAIL": "rehearsal@example.invalid",
          "GIT_AUTHOR_DATE": "2026-01-01T00:00:00+0000", "GIT_COMMITTER_NAME": "Fork Rehearsal",
@@ -55,7 +55,7 @@ TAIL_CHARS = 4000
 RELEASE = re.compile(r"^v\d+\.\d+\.\d+$")
 FORK_URL = f"https://github.com/{state.REPO}.git"
 
-# The stand-in for `herdr-task update-shepherdr`: install.py's scratch updater (FORK_SYNC_SCRATCH_UPDATER).
+# The stand-in for `shepherdr-task update-shepherdr`: install.py's scratch updater (FORK_SYNC_SCRATCH_UPDATER).
 UPDATER = """#!/bin/sh
 exec "{python}" "{me}" --updater "{scratch}" "$@"
 """
@@ -142,7 +142,7 @@ def status_path(scratch, task):
 
 
 def updater_main(argv):
-    """What `herdr-task update-shepherdr` does for a schedule's run, on the scratch root: the ask starts the runner
+    """What `shepherdr-task update-shepherdr` does for a schedule's run, on the scratch root: the ask starts the runner
     in its own process session and comes back at once (--no-wait); --status --json prints the task's update state
     ({state, at, done_at, code, version}). The runner keeps the ask's environment (the hold variable)."""
     if len(argv) < 3 or argv[1] != "update-shepherdr":
@@ -213,12 +213,12 @@ def updater_run(scratch, task):
 
 def tool_path(path):
     """The caller's PATH without a task terminal's guard folder (SHEP-323) and without any folder that holds the
-    live herdr-task or shepherdr: nothing the rehearsal runs can reach the live install or session by name."""
+    live shepherdr-task or shepherdr: nothing the rehearsal runs can reach the live install or session by name."""
     keep = []
     for d in (path or "").split(os.pathsep):
         if not d or d in keep:
             continue
-        if any(os.path.exists(os.path.join(d, x)) for x in ("guard.sh", "herdr-task", "shepherdr")):
+        if any(os.path.exists(os.path.join(d, x)) for x in ("guard.sh", "shepherdr-task", "shepherdr")):
             continue
         keep.append(d)
     for d in ("/usr/bin", "/bin"):
@@ -442,7 +442,7 @@ class Rehearsal:
                                                             "bin"))
 
     def broken_commit(self):
-        """<sha> plus one commit whose herdr-task doesn't compile, made in the stand-in folder without touching its
+        """<sha> plus one commit whose shepherdr-task doesn't compile, made in the stand-in folder without touching its
         work tree (a scratch index)."""
         env = self.env(dict(FIXED, GIT_INDEX_FILE=os.path.join(self.scratch, "tmp", "broken.index")))
         ok, text, _ = git(self.folder, "show", f"{self.sha}:{BROKEN_FILE}", env=env)
@@ -458,7 +458,7 @@ class Rehearsal:
             ok, out, err = git(self.folder, *s, env=env)
             if not ok:
                 raise Failed("failed update", f"the broken commit can't be made: {one_line(err)}")
-        ok, sha, err = git(self.folder, "commit-tree", out, "-p", self.sha, "-m", "Rehearsal: herdr-task doesn't compile",
+        ok, sha, err = git(self.folder, "commit-tree", out, "-p", self.sha, "-m", "Rehearsal: shepherdr-task doesn't compile",
                            env=env)
         if not ok:
             raise Failed("failed update", f"the broken commit can't be made: {one_line(err)}")
@@ -568,7 +568,7 @@ class Rehearsal:
             raise Failed(step, f"health didn't fail on the broken install (it ended {h.get('outcome')})")
         failed = next((x for x in h.get("lines") or [] if not x.get("ok")), {})
         self.rollback_(step)
-        self.log(step, f"herdr-task broken: the update read as {read}, health failed at {failed.get('line')}, "
+        self.log(step, f"shepherdr-task broken: the update read as {read}, health failed at {failed.get('line')}, "
                        f"rolled back to {self.base_version} and verified")
 
     def real_install(self):

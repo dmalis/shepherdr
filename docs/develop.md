@@ -7,19 +7,19 @@ web/shared/              what the page and the service share: types.ts, view.ts 
 web/demo/                the demo (serve.ts, data.ts) and live.ts, a go-between for a throwaway service
 service/                 the always-on service (Bun): the app's API, background work, tailnet sharing (docs/web.md)
 core/                    plain JavaScript the service and the page share
-mods/tasks/bin/          herdr-task (entry) and its herdr_task package
-mods/tasks/bin/herdr_task/layout.py   where Shepherdr's data lives (the one source); core/paths.js says the same
-mods/artifacts/          herdr-artifact (bin/) and ARTIFACTS.md, the guide agents read
+mods/tasks/bin/          shepherdr-task (entry) and its shepherdr_task package
+mods/tasks/bin/shepherdr_task/layout.py   where Shepherdr's data lives (the one source); core/paths.js says the same
+mods/artifacts/          shepherdr-artifact (bin/) and ARTIFACTS.md, the guide agents read
 bin/shepherdr            the installer (install, update, uninstall, doctor); ./install.sh runs it
-bin/                     herdr-secret, herdr-browser, herdr-desktop, sync-shared
+bin/                     shepherdr-secret, shepherdr-browser, shepherdr-desktop, sync-shared
 herdr/open-shepherdr/    the one Herdr mod: an "Open Shepherdr" button
 hooks/                   the agents' question and permission hooks
 templates/               assistant.md, worker.md, reviewer.md: the agents' instructions (herdr-core templates)
 lib/addons.json          a marker 3.1's `shepherdr update` looks for; nothing reads it
-test/                    python tests: repo rules, the installer in throwaway roots, herdr-task
+test/                    python tests: repo rules, the installer in throwaway roots, shepherdr-task
 ```
 
-`herdr-task` and `herdr-artifact` keep their 3.1 paths under `mods/`, so machines on 3.1 and 3.2 find each other's
+`shepherdr-task` and `shepherdr-artifact` keep their 3.1 paths under `mods/`, so machines on 3.1 and 3.2 find each other's
 copies.
 
 ## Rules
@@ -38,11 +38,11 @@ copies.
 ## Where data lives
 
 - Shepherdr's data is in its own folders ([Install](install.md)). Never write a `~/.herdr/...` path in new code.
-  Python reads `layout.Where().path(kind)` (herdr-task: `base.WHERE`), the service `where()` from `service/paths.ts`,
-  a one-file helper (herdr-secret, herdr-artifact) its SHEP block, which `bin/sync-shared` writes from `layout.py`.
+  Python reads `layout.Where().path(kind)` (shepherdr-task: `base.WHERE`), the service `where()` from `service/paths.ts`,
+  a one-file helper (shepherdr-secret, shepherdr-artifact) its SHEP block, which `bin/sync-shared` writes from `layout.py`.
 - A new kind of data: add it to `KINDS` in `layout.py` and `core/paths.js` (`test/test_layout.py` checks they agree),
   then run `bin/sync-shared`.
-- Tests never touch the real folders: herdr-task moves nothing when `HERDR_TASK_STORE`, `HERDR_TASK_SETTINGS` or
+- Tests never touch the real folders: shepherdr-task moves nothing when `SHEPHERDR_TASK_STORE`, `SHEPHERDR_TASK_SETTINGS` or
   `SHEPHERDR_NO_MIGRATE` is set. `shepherdr --root <scratch>` ignores `SHEPHERDR_HOME` and `XDG_*`.
 - Each test run has a temp folder of its own (`shep-run-<pid>-*`): `test/preload.ts` for Bun, `test/home_guard.py` for
   Python (its throwaway HOME is in there too). `TMPDIR`, `TMP` and `TEMP` point into it, so `tmpdir()`, `tempfile` and
@@ -64,39 +64,39 @@ Import it after `home_guard`. Its parts:
 
 - `Throwaway()`: a throwaway Shepherdr. Its own task store, settings file (start limits off), data folder, temp and
   runtime folders, a session of its own (`th<pid><letter><n>`, never `shepherdr` or `default`), and a PATH whose `hc`,
-  `gh`, `claude`, `codex` and `herdr-task` are stand-ins: the flow check's fake herdr-core (`test/flow/hc`, which logs
+  `gh`, `claude`, `codex` and `shepherdr-task` are stand-ins: the flow check's fake herdr-core (`test/flow/hc`, which logs
   every call and every message an agent would get), its fake GitHub (`test/flow/gh`), agents that only print a
-  version, and this checkout's herdr-task. `th.ht("add", …)` runs herdr-task's real commands in it, nothing patched:
+  version, and this checkout's shepherdr-task. `th.ht("add", …)` runs shepherdr-task's real commands in it, nothing patched:
   `th.repo()` makes a scratch repo (`github=True`: one whose pushes and pull requests the fake gh takes),
   `th.add_assistant()` a space's Assistant, and `th.sends()`, `th.calls()`, `th.terminals()` and `th.tasks()` show
   what happened. `th.env()` is the environment for anything else you run in it (the service:
   `bun service/main.ts`). `real_core=True` puts a real throwaway herdr-core behind `hc` instead, its session named on
   every call; `close()` (or `with`) stops it and removes every folder.
 - Everything a throwaway starts ends with it (dmalis/shepherdr#530): each process gets its own mark in its
-  environment (`throwaway.MARK`, from `th.env()`), herdr-task's detached ones too, and `close()` ends them, then stops
+  environment (`throwaway.MARK`, from `th.env()`), shepherdr-task's detached ones too, and `close()` ends them, then stops
   a real core while its runtime folder is still there, then ends whatever still carries the mark. `th.marked()` lists
   them. A throwaway a test never closed is closed when the run ends, and SIGTERM ends a run as Ctrl-C does. Why:
-  herdr-task's `_track` asks `hc get` every 5 s; once a test removed its fake `hc`, that call reached the real one,
+  shepherdr-task's `_track` asks `hc get` every 5 s; once a test removed its fake `hc`, that call reached the real one,
   which started a real core for the test's session.
 - `Service()` (`test/throwaway.py`): a throwaway real service. A herdr-core session of its own, the service on its own
   port, data folder, task store and settings file, Shepherdr's folders under its root (`SHEPHERDR_HOME`: a page's
   Delete reaches only its own artifacts), Herdr's app home of its own (`HERDR_APP_HOME`: chat attachments and first
-  messages), its core in a runtime folder of its own, and herdr-task and herdr-artifact
+  messages), its core in a runtime folder of its own, and shepherdr-task and shepherdr-artifact
   wrappers that run this checkout's copies (the service is pointed at them by `SHEPHERDR_HERDR_TASK` and
   `SHEPHERDR_HERDR_ARTIFACT`). `s.get("/api/state")` calls its API with its token; `s.hc(...)` names its session.
   `close()` (or `with`) ends every process it started and removes its folders and the core's state folder, when it
-  made it. The service's background work is off unless `jobs=True` (its scheduler runs the installed herdr-task). A
+  made it. The service's background work is off unless `jobs=True` (its scheduler runs the installed shepherdr-task). A
   herdr-core config that pins one socket for every session makes it refuse to start, and so does a `tree` whose service
-  or herdr-artifact would use the person's folders (a checkout from before SHEPHERDR_HOME alone moved them). `python3 test/throwaway.py
+  or shepherdr-artifact would use the person's folders (a checkout from before SHEPHERDR_HOME alone moved them). `python3 test/throwaway.py
   service` is the same from a shell, with your real HOME.
-- herdr-task's switch for it: `HERDR_TASK_THROWAWAY=1` (which `th.env()` sets) lets herdr-task run `hc` with a
+- shepherdr-task's switch for it: `SHEPHERDR_TASK_THROWAWAY=1` (which `th.env()` sets) lets shepherdr-task run `hc` with a
   throwaway HOME, only while every core hc can reach is a throwaway one: `XDG_RUNTIME_DIR` is a folder of the test's
   own (each session's socket is there, so even another session named from here lands on a throwaway core),
   `HC_SOCKET` and `HC_TERMINAL_SOCKET` are in it, `SHEPHERDR_SESSION` and `HC_SESSION` name the same session that
   isn't `shepherdr` or `default`, herdr-core's config pins no one socket and `HERDR_APP_HOME` is unset. herdr-app
   stays refused. `close()` raises when a real core won't stop.
 - `short_dir()`: a folder short enough for Unix sockets, removed when the run ends.
-- `as_person()`: inside it, none of the marks Shepherdr puts on an agent's terminal (`HERDR_GUARD_*`), for code that
+- `as_person()`: inside it, none of the marks Shepherdr puts on an agent's terminal (`SHEPHERDR_GUARD_*`), for code that
   tells one apart, so a test runs the same in a task's terminal as in CI (the installer's in-place install cases).
 - `unguarded(path)`: a PATH without Shepherdr's guard folders.
 
@@ -131,7 +131,7 @@ bun web/demo/motion-check.ts       # nothing moves with the device's reduced mot
 bun web/demo/swipe-check.ts        # a task row's swipe to the left with real touch: open, close, Archive and Undo (the same)
 bun web/demo/fit-check.ts          # every card, row and bubble in a chat fits its column at 320 and 390 px (the same)
 bun web/demo/shots.ts --self-check # the proof-shots helper fails loudly on a bad path, a blank page or a crash (the same)
-for f in install.sh bin/herdr-browser bin/herdr-desktop hooks/*.sh service/restart.sh; do bash -n "$f"; done
+for f in install.sh bin/shepherdr-browser bin/shepherdr-desktop hooks/*.sh service/restart.sh; do bash -n "$f"; done
 python3 -m unittest discover -s test
 ```
 
@@ -144,7 +144,7 @@ pull request needs.
 
 `test/test_flow.py` runs one task's whole path (add, start, a round, status, a status kept while the task list is
 busy and the next round putting it on, one review round, ready, the checks
-passing, the Assistant told, the person's Accept merging it) through herdr-task and the real service, on main and on
+passing, the Assistant told, the person's Accept merging it) through shepherdr-task and the real service, on main and on
 the branch, and fails where they differ. Each run is a throwaway Shepherdr of the test harness (above): its own
 scratch store, settings file, data folder, git repo and remote, a fake `hc` (`test/flow/hc`, which also answers the
 service's `hc connect` link) and a fake `gh` (`test/flow/gh`); the two runs go side by side, in about 10 s. Per step it compares the command's output and exit
@@ -166,19 +166,19 @@ already has word for word doesn't count, so nothing needs clearing after a merge
 branch counts, whatever its name sorts against main's files. A branch that changes that same fact again gets a
 failure that says the entry is main's and to reword its reason or name it in the branch's own file. Facts compare type-exact (`true` is not `1`, a missing one is not `null`).
 
-The failure it protects: the first two steps also run on a copy of the branch whose herdr-task starts its worker with
-no parent, and must differ at exactly `start.sends.0.parent`. A change to how herdr-task starts a worker updates
+The failure it protects: the first two steps also run on a copy of the branch whose shepherdr-task starts its worker with
+no parent, and must differ at exactly `start.sends.0.parent`. A change to how shepherdr-task starts a worker updates
 `broken()` in the test, which says so when its break no longer applies.
 
 Same result on any machine: each run keeps its own clock (`test/flow/clock.py`). It never passes on its own: it moves
-1 s at the start of each step and stands still through the step and the test's reads of it. herdr-task takes it
+1 s at the start of each step and stands still through the step and the test's reads of it. shepherdr-task takes it
 through `test/flow/ht.py` (`base.now`) and the service through a preload (`bun --preload test/flow/clock.ts`), so
 time-based lines (Herdr's 20 s grace before Needs you, the 90 s an agent counts as starting, "Ready just now") read the
 same however slow the runner. Time a case lets pass is explicit: `Flow.wait(<s>)` (never `time.sleep` in a step), or
 the task's own times moved back (`later()`, `age()`). The test's own times (a status line's age, a log row) come from
 `Flow.now()`, never `time.time()`. To see a slow runner on purpose, `FLOW_SLOW=25` starts every step and every read
 25 s late; the result must not change. A real core keeps the real clock. The fake core listens on its socket, so
-herdr-task's session tracker (its own process, on the real clock) never counts it gone. A step's snapshot is one the
+shepherdr-task's session tracker (its own process, on the real clock) never counts it gone. A step's snapshot is one the
 service built from a read of the task lists that began after the step and came back whole: the fake core logs how
 each read ended, and the look (`snapshot.ts follow`) stays open until then, probes the service (a folder list over
 the same link, answered in order) until it started no new read, and lets its build timer run. A read that
@@ -196,7 +196,7 @@ By hand before ready, when a change touches herdr-core calls: the same path on t
 with script agents. Each run's core gets its own `XDG_STATE_HOME` and `XDG_RUNTIME_DIR`, its session (`flow<pid><letter><n>`)
 is named on every `hc` call, and the run stops that core and removes its folders, the scratch repo and its worktrees
 after. Never in CI. The worker's stand-in leaves a mark when its terminal starts it, so an installed agent CLI never
-runs unnoticed. The Assistant there is a script that never reports an agent status, so herdr-task holds its news
+runs unnoticed. The Assistant there is a script that never reports an agent status, so shepherdr-task holds its news
 (news.py waits_for_news) and that delivery is checked only on the fake core.
 
 ```bash
@@ -230,7 +230,7 @@ bun web/demo/shots.ts my-shots.json --out <scratch>/shots [--only a,b] [--jobs 3
 A path is a `name`, a `url` (`?place=…&page=…`, after the host), a `case`, `steps` (`click`, `type` with `text`,
 `press`, `wait`, `gone`, `scroll`, `spaces`, `goto`, `eval`, `sleep`, and `change` with what `/demo/change` takes;
 a step with `"on": "phone"` runs at that size only) and an optional `crop` (a selector or a box). A picture taken
-some other way (a herdr-browser screenshot) is cut with `bun web/demo/shots.ts --crop <picture> <x,y,width,height>
+some other way (a shepherdr-browser screenshot) is cut with `bun web/demo/shots.ts --crop <picture> <x,y,width,height>
 --out <file.png>`, no image library needed. Selectors are Playwright's: CSS, `text=…`,
 `role=button[name="Pause"]`. It does the demo's chores itself: the one-time notice, the spaces list on a phone when a
 click's target is in it, any Loading waited out (`"loading": true` takes the loading screen instead), fonts,
@@ -249,11 +249,11 @@ and folders (artifacts and settings too), and Ctrl-C (or SIGTERM) ends it all an
 python3 test/throwaway.py service --page 7802      # prints its port, token, data folder and the hc line for its core
 ```
 
-`--jobs` turns on its background work, whose scheduler runs the installed herdr-task rather than this checkout's.
+`--jobs` turns on its background work, whose scheduler runs the installed shepherdr-task rather than this checkout's.
 
-Its herdr-task and herdr-artifact are wrappers that run this checkout's copies with the same variables. A page can't
+Its shepherdr-task and shepherdr-artifact are wrappers that run this checkout's copies with the same variables. A page can't
 use the service on 127.0.0.1 by itself, so `--page` starts `web/demo/live.ts` between them, which adds the token
 (build first: `bun run build`). In a test it is `harness.Service()` ("The test harness").
 
-Never run the service or herdr-task on a changed `HOME`: a scheduler on another home can overwrite every machine's
+Never run the service or shepherdr-task on a changed `HOME`: a scheduler on another home can overwrite every machine's
 spaces.

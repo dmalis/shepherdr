@@ -1,5 +1,5 @@
 // A space's folder by its real path (dmalis/shepherdr#131). A space keeps its folder as it was given, a symlink too,
-// while herdr-task keeps a task's folder by its real path: the web app compares the two to tell whether a task works
+// while shepherdr-task keeps a task's folder by its real path: the web app compares the two to tell whether a task works
 // in its space's own folder. Only this machine's folders can be resolved here; another machine's keep their path.
 import { realpathSync } from "node:fs";
 

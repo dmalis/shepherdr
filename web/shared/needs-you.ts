@@ -35,7 +35,7 @@ export type Waiting = {
 export type NeedsSnap = Pick<Snapshot, 'places' | 'tasks' | 'needs'> & Partial<Pick<Snapshot, 'alerts' | 'last' | 'read' | 'settings' | 'machines' | 'config' | 'attention' | 'everything'>>
 
 /**
- * Who a task's wait is for first, by its kind (herdr-task's needs: attention, reply, stopped, asks): only a prompt on
+ * Who a task's wait is for first, by its kind (shepherdr-task's needs: attention, reply, stopped, asks): only a prompt on
  * its agent's own screen (a question card, a permission, trust or sign-in) is the person's at once; every inferred wait
  * (a question in chat, checks, a conflict, rounds out, an error stop) goes to its space's Assistant first. One rule for
  * the service's needs (assistantFirst, service/compat.ts) and the chat's news rows (dmalis/shepherdr#114).

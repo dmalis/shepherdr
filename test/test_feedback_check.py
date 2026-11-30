@@ -3,7 +3,7 @@ keeps its fix and starts a read-only check on GitHub: the feedback repo's issues
 fixed or declined before), Shepherdr's repo's too when filing to a fork (Follow only), and Shepherdr's newest release.
 Only the `search` words leave the machine, redacted; no check without them; gh failing leaves the row as it was; the
 person's Follow this one posts nothing. Slice 1's throwaway store, settings file and fakes (test_feedback_found.World),
-with a fake gh that answers from made-up issues; one run goes through the real CLI with HERDR_TASK_GH."""
+with a fake gh that answers from made-up issues; one run goes through the real CLI with SHEPHERDR_TASK_GH."""
 import home_guard  # noqa: F401  (first: every test on a throwaway home, never the real one)
 import json
 import os
@@ -15,11 +15,11 @@ import unittest
 from unittest import mock
 
 from test_feedback_found import BIN, ROOT, World, fb  # noqa: E402  (World has no tests of its own: none run twice)
-import herdr_task.assistant_settings as aset  # noqa: E402
-import herdr_task.feedback_check as fc  # noqa: E402
-import herdr_task.feedback_page as page  # noqa: E402
+import shepherdr_task.assistant_settings as aset  # noqa: E402
+import shepherdr_task.feedback_check as fc  # noqa: E402
+import shepherdr_task.feedback_page as page  # noqa: E402
 
-ASSISTANT = {"labels": {"herdr.role": "coordinator", "herdr.space": "sp1"}, "name": "assistant"}
+ASSISTANT = {"labels": {"shepherdr.role": "coordinator", "shepherdr.space": "sp1"}, "name": "assistant"}
 FORK = "acme/shepherdr"
 UP = fb.REPO  # Shepherdr's own repo, upstream's default
 
@@ -272,7 +272,7 @@ class Checked(World):
         self.addCleanup(env.stop)
         os.environ.pop("HC_TERMINAL_ID", None)
         os.environ.pop("HC_TERMINAL_SOCKET", None)
-        with mock.patch("herdr_task.base.FOREIGN_TERMINAL", False, create=True):
+        with mock.patch("shepherdr_task.base.FOREIGN_TERMINAL", False, create=True):
             return self.say(*argv)
 
     def test_follow_posts_nothing_and_undo_puts_it_back(self):
@@ -378,11 +378,11 @@ class Checked(World):
         self.assertIn("Feedback offers", open(aset.__file__).read())
 
 
-TASK_AGAIN = {"labels": {"herdr.task": "dev#7", "herdr.task.space": "sp1", "herdr.agent": "codex"}, "name": "shep-7-fix"}
+TASK_AGAIN = {"labels": {"shepherdr.task": "dev#7", "shepherdr.task.space": "sp1", "shepherdr.agent": "codex"}, "name": "shep-7-fix"}
 
 
 class RealCli(unittest.TestCase):
-    """The real herdr-task, with HERDR_TASK_GH a fake gh script that logs what it was asked: --check from the person's
+    """The real shepherdr-task, with SHEPHERDR_TASK_GH a fake gh script that logs what it was asked: --check from the person's
     side (the service's) on a shaped record, a throwaway store and settings file."""
 
     def test_check_through_herdr_task_gh(self):
@@ -401,9 +401,9 @@ class RealCli(unittest.TestCase):
                                                "space": "sp1", "search": "reply bubble", "at": 1}}}, f)
         with open(os.path.join(d, "settings.json"), "w") as f:
             json.dump({}, f)
-        env = {"HOME": os.environ["HOME"], "PATH": "/usr/bin:/bin", "HERDR_TASK_STORE": d, "HERDR_TASK_GH": gh,
-               "HERDR_TASK_SETTINGS": os.path.join(d, "settings.json"), "SHEPHERDR_NO_MIGRATE": "1"}
-        r = subprocess.run([sys.executable, os.path.join(BIN, "herdr-task"), "feedback", "--key", "abc123", "--check", "--json"],
+        env = {"HOME": os.environ["HOME"], "PATH": "/usr/bin:/bin", "SHEPHERDR_TASK_STORE": d, "SHEPHERDR_TASK_GH": gh,
+               "SHEPHERDR_TASK_SETTINGS": os.path.join(d, "settings.json"), "SHEPHERDR_NO_MIGRATE": "1"}
+        r = subprocess.run([sys.executable, os.path.join(BIN, "shepherdr-task"), "feedback", "--key", "abc123", "--check", "--json"],
                            env=env, capture_output=True, text=True, timeout=60)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         with open(os.path.join(d, ".feedback.json")) as f:

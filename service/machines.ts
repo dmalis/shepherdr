@@ -12,7 +12,7 @@ import { lastSeen, markAway, readSystem, systemDue } from "./machine-system.ts";
 
 const { holdOf, nextRead, healthMeters } = MC as any;
 // Run this version's probe on every machine, including machines with an older install.
-export const MACHINE_PROBE = join(import.meta.dir, "..", "mods", "tasks", "bin", "herdr_task", "machine.py");
+export const MACHINE_PROBE = join(import.meta.dir, "..", "mods", "tasks", "bin", "shepherdr_task", "machine.py");
 
 export class Machines {
   stats = new Map<string | null, any>();
@@ -90,6 +90,8 @@ export class Machines {
         if (line) {
           const d = JSON.parse(line);
           out.health = d.health;
+          // SHEP-565: memory per task, the kept ones and the last stops (shepherdr-task's leftover pass)
+          if (d.tasks) out.tasks = d.tasks; else delete out.tasks;
           delete out.error;
           out.seenAt = Date.now(); // dmalis/shepherdr#107: last seen, once it can't be reached
           if (d.limits) { out.limits = Object.fromEntries(Object.entries(d.limits).map(([k, v]) => [k, nextRead(was.limits?.[k], v)])); out.limitsAt = Date.now(); }

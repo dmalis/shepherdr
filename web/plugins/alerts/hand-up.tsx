@@ -1,5 +1,5 @@
 // A hand-up's card (fork Needs you 6b; the design: fork/specs/needs-you.md): Shepherdr handed a task's wait up to the
-// person (herdr-task alert --task, optional --choice). In the task, where it came up: "Needs you · <the ask>", a line
+// person (shepherdr-task alert --task, optional --choice). In the task, where it came up: "Needs you · <the ask>", a line
 // more, the other tasks the same question holds, and its choices as buttons. A choice goes to Shepherdr's chat as the
 // person's own message about this task (as a row's Reply in chat), then the hand-up is taken back on each task it holds
 // (the wait is Shepherdr's again, quiet). An answer queued behind what Shepherdr asks now is not taken back here:

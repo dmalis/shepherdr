@@ -1,5 +1,5 @@
 // Every linked machine's problems on one Feedback page (friction loop, slice 8, #94): each machine's list read there
-// through herdr-core's machine.exec with herdr-task's own explicit path, rows told apart by machine and id, a call going
+// through herdr-core's machine.exec with shepherdr-task's own explicit path, rows told apart by machine and id, a call going
 // to its row's machine; out of reach, older and without Shepherdr each shown as they are, and nothing installed.
 import { expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
@@ -55,7 +55,7 @@ test("two machines' lists merge, each row named by its machine; one id on both s
   expect(l.rows.find((r) => !r.machine)!.space).toBe("sp1");
   expect(l.machines).toBeUndefined();
   expect(l.rows.some((r) => r.readOnly)).toBe(false);
-  // a temporary machine isn't read; each linked one once, through herdr-task's own path there
+  // a temporary machine isn't read; each linked one once, through shepherdr-task's own path there
   expect(c.calls.map((x) => x.machine).sort()).toEqual(["lab", "studio"]);
   expect(c.calls.every(listing)).toBe(true);
 });
@@ -70,7 +70,7 @@ test("an action goes to its row's machine, and that machine's list is read again
   here.calls.length = 0;
   expect(await fb.act({ do: "later", key: "a1", when: "week", machine: "studio" })).toEqual({ ok: true, key: "a1", changed: true });
   expect(c.calls.map((x) => [x.machine, x.argv.slice(5).join(" ")])).toEqual([["studio", "--key a1 --later week --json"], ["studio", "--list --all --json"]]);
-  expect(c.calls[0].argv.slice(0, 4)).toEqual(["sh", "-c", THERE, "herdr-task"]);
+  expect(c.calls[0].argv.slice(0, 4)).toEqual(["sh", "-c", THERE, "shepherdr-task"]);
   expect(here.calls).toEqual([]);
   c.calls.length = 0;
   expect((await fb.act({ do: "no", key: "a1" })).ok).toBe(true);
@@ -114,15 +114,15 @@ test("an unreachable machine's rows show as of their last read, stale, with thei
 
 test("an older machine's record is read as a file, its rows read only; nothing there runs its own --list", async () => {
   const old = { problems: { k1: { line: "The service skipped a tick", state: "told", at: NOW - H, space: "sp2" } } };
-  const c = core((x) => (listing(x) ? { code: 2, stderr: "usage: herdr-task feedback ...\nherdr-task: error: unrecognized arguments: --all" }
-    : x.argv[2] === READ_OLD ? { stdout: JSON.stringify(old) } : { code: 2, stderr: "herdr-task: error: unrecognized arguments: --later" }));
+  const c = core((x) => (listing(x) ? { code: 2, stderr: "usage: shepherdr-task feedback ...\nshepherdr-task: error: unrecognized arguments: --all" }
+    : x.argv[2] === READ_OLD ? { stdout: JSON.stringify(old) } : { code: 2, stderr: "shepherdr-task: error: unrecognized arguments: --later" }));
   const fb = page(local([]), c.exec, [{ name: "old-mac", state: "connected" }]);
   await fb.read();
   await fb.readThere();
   const l = fb.list(NOW)!;
   expect(l.rows.map((r) => [r.machine, r.id, r.readOnly, r.space, r.section])).toEqual([["old-mac", "k1", "old", "old-mac/sp2", "found"]]);
   expect(l.machines).toEqual([{ name: "old-mac", state: "old", at: expect.any(Number) }]);
-  // only its list (refused) and the file read: an older herdr-task's --list rewrites and prunes its record
+  // only its list (refused) and the file read: an older shepherdr-task's --list rewrites and prunes its record
   expect(c.calls.map((x) => (listing(x) ? "list" : x.argv[2] === READ_OLD ? "cat" : x.argv.join(" ")))).toEqual(["list", "cat"]);
   expect(READ_OLD).toContain('exec cat -- "$SHEP_TASKS/.feedback.json"');
   c.calls.length = 0;
@@ -130,8 +130,8 @@ test("an older machine's record is read as a file, its rows read only; nothing t
   expect(c.calls).toEqual([]);
 });
 
-test("a machine whose herdr-task can't do one call yet says to update it", async () => {
-  const m = new FeedbackMachines(core((x) => (listing(x) ? { stdout: "[]" } : { code: 2, stderr: "herdr-task: error: unrecognized arguments: --follow" })).exec,
+test("a machine whose shepherdr-task can't do one call yet says to update it", async () => {
+  const m = new FeedbackMachines(core((x) => (listing(x) ? { stdout: "[]" } : { code: 2, stderr: "shepherdr-task: error: unrecognized arguments: --follow" })).exec,
     async () => [{ name: "studio", state: "connected" }]);
   await m.read();
   const r = await m.run("studio", ["--key", "a1", "--follow", "https://github.com/example/shepherdr/issues/3", "--json"]);
@@ -139,10 +139,10 @@ test("a machine whose herdr-task can't do one call yet says to update it", async
 });
 
 test("a machine that lists but refused a call stays read only until its own --help knows that call", async () => {
-  let help = "usage: herdr-task feedback [--list] [--all] [--key KEY] [--later WHEN] [--json]";
+  let help = "usage: shepherdr-task feedback [--list] [--all] [--key KEY] [--later WHEN] [--json]";
   const c = core((x) => (listing(x) ? { stdout: JSON.stringify([prob("a1", "x")]) }
     : x.argv.includes("--help") ? { stdout: help }
-    : { code: 2, stderr: "herdr-task: error: unrecognized arguments: --follow" }));
+    : { code: 2, stderr: "shepherdr-task: error: unrecognized arguments: --follow" }));
   const fb = page(local([]), c.exec, [{ name: "studio", state: "connected" }]);
   await fb.read();
   await fb.readThere();
@@ -192,7 +192,7 @@ test("another machine's space keeps its own Feedback offers setting, under its f
   expect(offersOn(settings, "sp1")).toBe(true);
 });
 
-// a real shell, as a core started by launchd or systemd runs a remote command: PATH=/usr/bin:/bin, herdr-task only at
+// a real shell, as a core started by launchd or systemd runs a remote command: PATH=/usr/bin:/bin, shepherdr-task only at
 // ~/.local/bin (a throwaway HOME here, for the child alone)
 const bare = (home: string): Exec => async (_m, argv) => {
   const p = spawn(argv, { env: { PATH: "/usr/bin:/bin", HOME: home }, stdout: "pipe", stderr: "pipe", stdin: "ignore" });
@@ -203,7 +203,7 @@ const bare = (home: string): Exec => async (_m, argv) => {
 test("listing and an action work with the remote command's PATH set to /usr/bin:/bin", async () => {
   const home = mkdtempSync(join(tmpdir(), "fb-there-"));
   mkdirSync(join(home, ".local", "bin"), { recursive: true });
-  const bin = join(home, ".local", "bin", "herdr-task");
+  const bin = join(home, ".local", "bin", "shepherdr-task");
   writeFileSync(bin, `#!/bin/sh
 echo "$*" >> "$HOME/calls"
 case "$*" in
@@ -235,8 +235,8 @@ const tree = (dir: string): string[] => {
   return out.sort();
 };
 
-test("reading a machine on the old layout leaves its data where it is (the real herdr-task, its start-up included)", async () => {
-  const real = join(import.meta.dir, "..", "mods", "tasks", "bin", "herdr-task");
+test("reading a machine on the old layout leaves its data where it is (the real shepherdr-task, its start-up included)", async () => {
+  const real = join(import.meta.dir, "..", "mods", "tasks", "bin", "shepherdr-task");
   const record = JSON.stringify({ problems: { a1: { id: "a1", line: "The reply bubble doesn't show which message it answers",
     space: "sp1", reports: [{ at: NOW - H, space: "sp1", machine: "studio", from: { agent: true }, line: "The reply bubble doesn't show which message it answers" }],
     count: 1, kind: "confusing", state: "found", at: NOW - H } } });
@@ -244,7 +244,7 @@ test("reading a machine on the old layout leaves its data where it is (the real 
     const home = mkdtempSync(join(tmpdir(), "fb-layout-"));
     mkdirSync(join(home, ".local", "bin"), { recursive: true });
     mkdirSync(join(home, ".herdr", "tasks"), { recursive: true });
-    symlinkSync(real, join(home, ".local", "bin", "herdr-task"));
+    symlinkSync(real, join(home, ".local", "bin", "shepherdr-task"));
     writeFileSync(join(home, ".herdr", "tasks", ".feedback.json"), record);
     return home;
   };
@@ -258,11 +258,11 @@ test("reading a machine on the old layout leaves its data where it is (the real 
   expect(tree(home)).toEqual(before);
   // the guard is what keeps it so: the same run without it moves that machine's data to the new layout
   const moved = homeWith();
-  await bare(moved)("studio", ["sh", "-c", RUN, "herdr-task", "feedback", "--list", "--all", "--json"], 30_000);
+  await bare(moved)("studio", ["sh", "-c", RUN, "shepherdr-task", "feedback", "--list", "--all", "--json"], 30_000);
   expect(tree(moved)).not.toEqual(before);
 }, 60_000);
 
-test("a machine without herdr-task installs nothing and says so", async () => {
+test("a machine without shepherdr-task installs nothing and says so", async () => {
   const home = mkdtempSync(join(tmpdir(), "fb-none-"));
   const calls: string[][] = [];
   const real = bare(home);
@@ -278,14 +278,14 @@ test("a machine without herdr-task installs nothing and says so", async () => {
   expect(calls.length).toBe(1);
 });
 
-test("no call uses herdr-task --on (it copies its bundle over), nor hc's own file writes", () => {
+test("no call uses shepherdr-task --on (it copies its bundle over), nor hc's own file writes", () => {
   for (const f of ["feedback-machines.ts", "feedback.ts"]) {
     const src = readFileSync(join(import.meta.dir, f), "utf8");
     expect(src).not.toMatch(/["']--on["']/);
     expect(src).not.toMatch(/file\.write|"file", "write"/);
   }
-  // the explicit path herdr-task's own remote calls use (herdr_task/cli.py remote_run): a bare PATH can't hide it
-  const cli = readFileSync(join(import.meta.dir, "..", "mods", "tasks", "bin", "herdr_task", "cli.py"), "utf8");
+  // the explicit path shepherdr-task's own remote calls use (shepherdr_task/cli.py remote_run): a bare PATH can't hide it
+  const cli = readFileSync(join(import.meta.dir, "..", "mods", "tasks", "bin", "shepherdr_task", "cli.py"), "utf8");
   expect(cli).toContain(`'${RUN}'`);
 });
 

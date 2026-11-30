@@ -128,7 +128,7 @@ export function alertsOf(snap: any, said: (chat: string) => string | undefined =
     now.set(`msg:${p.chat}:${last}`, { title: T.toastTitle(T.assistantWho(p.name), "New message"), body: said(p.chat) || "Tap to read it.", tag: `msg:${p.chat}`, topic: "assistant", place: p.id, url: alertUrl({ place: p.id }), actions: [REPLY], reply: { chat: p.chat },
       ...(quiet ? { muted: true as const } : {}) });
   }
-  // an agent's own alert (herdr-task alert), as its toast: a task's always, an Assistant's by its space's Notify
+  // an agent's own alert (shepherdr-task alert), as its toast: a task's always, an Assistant's by its space's Notify
   // fork Needs you 3/6: a machine's own (memory, a restart, a provider cutting off) is a warning: the bell only
   // (one from a muted space too, kept quiet: its notify is false)
   // fork Needs you 5/6: a hand-up from a machine that can't be read now is quiet (and one kept from its last read stays
@@ -206,7 +206,7 @@ export function schedulesFailed(snap: any): { key: string; title: string; body: 
 }
 
 /**
- * The agents' own alerts (`herdr-task alert "<title>" --body "<why>"`: the core label herdr.alert = { id, at, title,
+ * The agents' own alerts (`shepherdr-task alert "<title>" --body "<why>"`: the core label shepherdr.alert = { id, at, title,
  * body, task?, about? } on the agent's terminal), as the window's toasts say them (lib/inbox.js agentAlerts): "<who> ·
  * <title>" (60 characters at most) over its body (300), the chat it is from, and whether it reaches the person (a
  * task's agent or an alert about a task always; an Assistant's by its space's Notify). chatOf: a terminal's chat key.
@@ -216,29 +216,29 @@ export function agentAlerts(terminals: Iterable<any>, snap: any, chatOf: (addres
   const all = [...terminals];
   for (const k of all) {
     let a: any = null;
-    try { a = JSON.parse(k?.labels?.["herdr.alert"] ?? "null"); } catch {}
+    try { a = JSON.parse(k?.labels?.["shepherdr.alert"] ?? "null"); } catch {}
     if (!a?.id) continue;
     const chat = chatOf(k.address) ?? undefined;
     const task = chat?.includes("/") ? snap.tasks?.find((t: any) => t.id === chat.slice(0, chat.lastIndexOf("/"))) : null;
     const coord = !task && chat ? snap.places?.find((p: any) => p.chat === chat) : null;
-    // its task's key: the one it names (herdr-task alert --task), else its helper's name's ("<key>-review")
-    const key = a.task ?? (task ? null : k.labels?.["herdr.task"] ? (/^([a-z][a-z0-9]*-\d+)/.exec(k.name ?? "")?.[1] ?? "").toUpperCase() : "");
-    // SHEP-255: the task it is about, so Tasks shows it on that task's row: its chat's task, else its herdr.task
+    // its task's key: the one it names (shepherdr-task alert --task), else its helper's name's ("<key>-review")
+    const key = a.task ?? (task ? null : k.labels?.["shepherdr.task"] ? (/^([a-z][a-z0-9]*-\d+)/.exec(k.name ?? "")?.[1] ?? "").toUpperCase() : "");
+    // SHEP-255: the task it is about, so Tasks shows it on that task's row: its chat's task, else its shepherdr.task
     // label's (a task's own helper, by its name "<ref>-…" on its machine: a task here is "<ref>", elsewhere "<machine>:<ref>"); none: no task's, Chat and notifications only
     const machineOf = String(k.address ?? "").includes("/") ? String(k.address).slice(0, String(k.address).indexOf("/")) : null;
     const labelled = key ? snap.tasks?.find((t: any) => t.id === (machineOf ? `${machineOf}:${key}` : key)) : null;
     const of = labelled ?? task;
     // SHEP-322: a task's agent by its task's title, never its key
-    // #1545: the Assistants a restart of a machine left stopped (herdr-task revive.py cut_alert_pass), from that machine
+    // #1545: the Assistants a restart of a machine left stopped (shepherdr-task revive.py cut_alert_pass), from that machine
     const restart = Array.isArray(a.restart) && a.restart.length > 0;
-    const who = (of ? taskWho(snap, of.id) : "") || (restart ? String(a.task || "This computer") : k.labels?.["herdr.role"] === "coordinator" || coord ? T.assistantWho(coord?.name) : k.program?.name ?? "Agent");
+    const who = (of ? taskWho(snap, of.id) : "") || (restart ? String(a.task || "This computer") : k.labels?.["shepherdr.role"] === "coordinator" || coord ? T.assistantWho(coord?.name) : k.program?.name ?? "Agent");
     const place = of?.place ?? coord?.id;
     // fork Needs you 6b: an Assistant's own alert about no task stays in the bell (only a hand-up, --task, pings for
     // it); a task's agent's, one about a task, and any other helper's (a sign-in only the person can do) still reach them
-    const assistant = k.labels?.["herdr.role"] === "coordinator" || !!coord;
-    const notify = Boolean(a.about || task || k.labels?.["herdr.task"] || !assistant);
+    const assistant = k.labels?.["shepherdr.role"] === "coordinator" || !!coord;
+    const notify = Boolean(a.about || task || k.labels?.["shepherdr.task"] || !assistant);
     // SHEP-246: what the glance feed needs to keep only what is still true: its terminal finished, its machine, and a
-    // memory guard's alert (herdr-task tick memory_guard: a machine's state, over once memory is back under)
+    // memory guard's alert (shepherdr-task tick memory_guard: a machine's state, over once memory is back under)
     const ended = k.state !== undefined && k.state !== "live";
     const machine = String(k.address ?? "").includes("/") ? String(k.address).slice(0, String(k.address).indexOf("/")) : null;
     const memory = a.about && /^Memory at \d+%/.test(String(a.title ?? ""));
@@ -249,7 +249,7 @@ export function agentAlerts(terminals: Iterable<any>, snap: any, chatOf: (addres
       // fork Needs you 3/6: a machine's warning (memory, a restart), the bell only
       ...(memory || restart ? { ops: true as const } : {}) });
   }
-  // Assistants here that their model's provider kept cutting off (herdr-task tick's .retries.json), once per cut, as
+  // Assistants here that their model's provider kept cutting off (shepherdr-task tick's .retries.json), once per cut, as
   // the window's (lib/inbox.js readRetries): "<who> · <why>", "Write to it to carry on, or restart it."
   let rows: Record<string, any> = {};
   try { rows = JSON.parse(readFileSync(join(where(home).tasks, ".retries.json"), "utf8")) ?? {}; } catch {}

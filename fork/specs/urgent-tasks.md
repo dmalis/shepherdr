@@ -43,7 +43,7 @@ The app never says Assistant, worker or coordinator (docs/develop.md, Rules). It
   leaving queue jump and queue position out to keep Shepherdr small." The code mostly agrees: `tick.py` (~547–590)
   walks each list's queued tasks by `queued_at`, samples the machine's start limits once for the run, and starts
   every task that waits for nothing. The order still decides one thing: which tasks get the run's three checks of
-  tasks on other machines they come after (`budget`), so a later one may wait a pass longer. A second `herdr-task
+  tasks on other machines they come after (`budget`), so a later one may wait a pass longer. A second `shepherdr-task
   start` of a queued task goes past a busy machine but still after the tasks it comes after (`commands.py` ~593);
   the app's Start on a queued task passes `--now`, which skips both, as its dialog says
   (`web/plugins/tasks/client.tsx` ~251).
@@ -90,8 +90,8 @@ the work must pass, and it never interrupts the person more.
 | Who | How |
 |---|---|
 | **The person, in the app** | A task's menu (its row's More menu, the task header's menu): **Mark as urgent** / **Mark as not urgent** (Gmail's "Mark as important" wording). The command palette lists the same row, as it lists every task menu row. |
-| **Shepherdr, on the person's word** | `herdr-task add … --urgent`, `herdr-task edit <task> --urgent` / `--urgent off`, when the person says so in chat ("this one's urgent"). Never on its own judgement: that is a rule in Shepherdr's words (below), since no flag can prove who asked. |
-| **A task's own agents (worker, reviewer, their helpers)** | Never. `add` and `edit` with `--urgent` are refused before any `--on` or `--detach` dispatch when the caller is a task's agent: `HERDR_BROWSER_TASK` set (the launcher sets it for a task's worker and reviewer and their children, `browsers.py` `browser_env`; Shepherdr's chat has none), or the caller's terminal labelled `herdr.task`. It guards against mistakes, not against an agent that sets out to get round it. The refusal: "Only the person marks a task urgent." |
+| **Shepherdr, on the person's word** | `shepherdr-task add … --urgent`, `shepherdr-task edit <task> --urgent` / `--urgent off`, when the person says so in chat ("this one's urgent"). Never on its own judgement: that is a rule in Shepherdr's words (below), since no flag can prove who asked. |
+| **A task's own agents (worker, reviewer, their helpers)** | Never. `add` and `edit` with `--urgent` are refused before any `--on` or `--detach` dispatch when the caller is a task's agent: `SHEPHERDR_BROWSER_TASK` set (the launcher sets it for a task's worker and reviewer and their children, `browsers.py` `browser_env`; Shepherdr's chat has none), or the caller's terminal labelled `shepherdr.task`. It guards against mistakes, not against an agent that sets out to get round it. The refusal: "Only the person marks a task urgent." |
 
 Only an open task can be marked: a Done or archived one is refused ("Fix checkout is done: only an open task can be
 urgent"). A task on another machine is marked there, through `edit`'s usual remote route; the app says it's marked
@@ -104,24 +104,24 @@ only once that machine confirms.
    the sidebar's counts and the phone feed also follow), so counts, cards and links never disagree; this spec never
    reorders it. Done and Archived keep newest first.
 2. **The mark.** One icon before the title on its row, and "Urgent" in its task header (below).
-3. **Shepherdr takes its task news first.** A task-status news line (`news_pass`'s `<herdr-news>` lines to a space's
-   Shepherdr) about an urgent task carries `urgent="yes"` on its tag (`<herdr-news task="…" event="…"
+3. **Shepherdr takes its task news first.** A task-status news line (`news_pass`'s `<shepherdr-news>` lines to a space's
+   Shepherdr) about an urgent task carries `urgent="yes"` on its tag (`<shepherdr-news task="…" event="…"
    urgent="yes">`). The flag is noted on the outbox entry when the line is queued, and read again from the task's
    record when the message goes for every list that pass has open; an entry from a list the pass didn't read (a
    folder-scoped pass) keeps what was noted. In each message to one Shepherdr, urgent tasks' lines come first. The
    line's text is unchanged, so the chat's news rows read as before (`core/chat-log.js` `newsOf` reads `task` and
    `event` by name from the tag; a test pins that an extra attribute changes nothing). Not covered: Everything's
-   overview of other machines (`home.py`'s `<herdr-overview>`, which rewrites news in its own shape), GitHub news
-   (`<herdr-github>`), and alerts.
+   overview of other machines (`home.py`'s `<shepherdr-overview>`, which rewrites news in its own shape), GitHub news
+   (`<shepherdr-github>`), and alerts.
 4. **Shepherdr knows what it means.** One new row in Shepherdr's settings note (the "Your settings" block every
    Shepherdr chat gets at each start, resume, compaction and handoff, `assistant_settings.py` `rows`): "Urgent
-   tasks: the person marks a task urgent (`urgent: true` in `herdr-task list --json`; `urgent="yes"` on its news).
+   tasks: the person marks a task urgent (`urgent: true` in `shepherdr-task list --json`; `urgent="yes"` on its news).
    Handle its news before other tasks', and hand it to the person as soon as only they can settle it. Mark or unmark
-   one only when the person asks (`herdr-task edit <id> --urgent` / `--urgent off`)." Because it's a row with its
+   one only when the person asks (`shepherdr-task edit <id> --urgent` / `--urgent off`)." Because it's a row with its
    own key, a Shepherdr chat already running when the update lands gets it once as a settings notice, through the
    same `settings_pass` that tells running chats a changed setting (its digest gains the new key). Meaning before
    mark: task news goes before `settings_pass` in a tick (`news.py` ~262), so a message with an urgent line to a
-   chat whose `herdr.settings` label doesn't have the row's key yet starts with the row's settings notice, and the
+   chat whose `shepherdr.settings` label doesn't have the row's key yet starts with the row's settings notice, and the
    label is updated with it; `settings_pass` then has nothing left to say. Either way it goes only to a running
    agent (Ban rules, below). Behaviour stays
    words (docs/develop.md): the code carries the mark; Shepherdr decides what to do.
@@ -147,7 +147,7 @@ That is all: four changes, no setting, and no new kind of message: the only new 
 
 ### When it ends
 
-One rule, the same in herdr-task and the service: **a task is urgent when its `urgent` time is set, it is open, it
+One rule, the same in shepherdr-task and the service: **a task is urgent when its `urgent` time is set, it is open, it
 isn't archived, and it hasn't been done since it was marked** (`urgent > done_at`). So Done by any path (merged,
 closed, Mark as done) ends it, and no path that reopens a task (reopen, resume, switch, a reply to a Done task) can
 bring it back: each would have to mark it again. `urgent.py` `urgent_now(t)` and `web/shared/urgent.ts`
@@ -180,7 +180,7 @@ slice 2 names the skills.
   because their news says urgent and its settings note says what that means.
 - **What slices 1 and 2 ship, and what they don't.** They ship: the meaning, in every Shepherdr chat's settings
   note (running ones get it once); the mark on every task-status news line queued after it; urgent lines first in
-  each message; the mark in `herdr-task list` whenever Shepherdr looks. They don't: marking a task sends nothing, so
+  each message; the mark in `shepherdr-task list` whenever Shepherdr looks. They don't: marking a task sends nothing, so
   a task that already waits With Shepherdr, with no news left to come, is seen as urgent only at its next news or
   when Shepherdr lists its tasks. The settings note's line tells Shepherdr to check `urgent` when it does; the
   person can also say so in chat, as today.
@@ -196,10 +196,10 @@ slice 2 names the skills.
 
 | Where | Field | Notes |
 |---|---|---|
-| herdr-task's task record | `urgent`: when it was marked (ms); removed by `--urgent off` | Old task files have none: not urgent. Kept when a task moves to another folder or machine. |
-| `herdr-task show`, `list --json` | `urgent: true` only when `urgent_now(t)` | `output.py` copies the record, so it drops the raw field and writes this one. `show` adds the line "Urgent: yes". |
+| shepherdr-task's task record | `urgent`: when it was marked (ms); removed by `--urgent off` | Old task files have none: not urgent. Kept when a task moves to another folder or machine. |
+| `shepherdr-task show`, `list --json` | `urgent: true` only when `urgent_now(t)` | `output.py` copies the record, so it drops the raw field and writes this one. `show` adds the line "Urgent: yes". |
 | The service | `Task.urgent?: true` only when `isUrgent(raw)` | `service/model.ts` reads the raw lists and builds each task's row, keeping only the fields it names (~340–380): the row gets `urgent` there, through `isUrgent(task)` on the raw task. `service/compat.ts` (~488) copies it from the row onto the web's `Task`. Old clients ignore it. |
-| The web action | `{type: "task-urgent", chat, on: boolean}` | `service/actions.ts`: the case, `on` checked to be a boolean, and the chat-to-task resolution beside `task-rename` (~773). `service/main.ts`: the type in `TASK_ACTS` (~726), so the task's list is read again at once after the edit, remote ones too (~926). Runs `herdr-task edit <ref> --urgent` or `--urgent off` on the task's own machine, found from the snapshot, never by ref alone. |
+| The web action | `{type: "task-urgent", chat, on: boolean}` | `service/actions.ts`: the case, `on` checked to be a boolean, and the chat-to-task resolution beside `task-rename` (~773). `service/main.ts`: the type in `TASK_ACTS` (~726), so the task's list is read again at once after the edit, remote ones too (~926). Runs `shepherdr-task edit <ref> --urgent` or `--urgent off` on the task's own machine, found from the snapshot, never by ref alone. |
 
 No settings key. Nothing people's state hangs on beyond the task field.
 
@@ -225,7 +225,7 @@ No settings key. Nothing people's state hangs on beyond the task field.
 | A task's own agent runs `add` or `edit` with `--urgent` | Refused before anything is sent anywhere: "Only the person marks a task urgent." |
 | The task's machine can't be reached | The action fails with the usual "Can't reach vm-a"; nothing changes on screen. |
 | The reply is lost after the other machine saved it | The app doesn't claim either result: the next snapshot shows the truth, and the menu row follows it. |
-| The other machine runs a herdr-task without `--urgent` | Its refusal of an unknown flag shows as "vm-a needs Shepherdr's update to mark tasks urgent". |
+| The other machine runs a shepherdr-task without `--urgent` | Its refusal of an unknown flag shows as "vm-a needs Shepherdr's update to mark tasks urgent". |
 | Two machines with the same task key | The action names the machine from the snapshot, so it marks the right one. |
 | Marked twice, or from two devices | The same result; the first time sets the time, a second leaves it. |
 | Marked while its agent works | Nothing is sent to the agent; the row moves; Shepherdr sees it on the task's next news. |
@@ -243,18 +243,18 @@ Each slice is its own task, branch and pull request, `Part of #119`, and checks 
 because they run one after the other, each branching from main only after the slice before it has merged: slice 2
 is added `--after` slice 1, and slice 3 `--after` slice 2 as well as after Needs you parts 5, 6a and 6b.
 
-### 1. Urgent: the mark in herdr-task and Shepherdr's news
+### 1. Urgent: the mark in shepherdr-task and Shepherdr's news
 
 - **What:** the task field and its one rule; `add --urgent`, `edit --urgent [on|off]`; the refusals (done, archived,
   a task's own agents), checked before any remote dispatch and before any move; `show` ("Urgent: yes") and
   `list --json`; the `urgent="yes"` attribute, noted when a line is queued and read again when it goes; urgent lines
   first in each message; the settings note's row.
-- **Files:** a new `mods/tasks/bin/herdr_task/urgent.py` (the field, `urgent_now(t)`, the caller check, the row's
+- **Files:** a new `mods/tasks/bin/shepherdr_task/urgent.py` (the field, `urgent_now(t)`, the caller check, the row's
   words); one call site each in `cli.py` (the flag on `add` and `edit`, and the caller check before `--on` and
   `--detach` dispatch), `commands.py` (`cmd_add`; `cmd_edit`, its checks before `move_task`; `cmd_show`'s line),
   `news.py` (the attribute in `news_line`'s tag, the outbox entry's note, the batch's order), `output.py` (the JSON
   field), `assistant_settings.py` (the row in `rows`, and the notice it leads a message with); a dated line in `docs/agents-and-terms.md`.
-- **Tests:** `test/test_herdr_task.py::Urgent` with a real throwaway store and a faked hc: mark, unmark, the
+- **Tests:** `test/test_shepherdr_task.py::Urgent` with a real throwaway store and a faked hc: mark, unmark, the
   refusals (also from a fake task terminal, before `--on`, and with `--move-to`: nothing moves), done by each path
   ends it, reopen, resume and switch don't bring it back, `show` and `list --json`, the attribute, a line queued and
   then marked or unmarked before a folder-scoped send, the order in a batch, the settings row and its one notice to a
@@ -283,7 +283,7 @@ is added `--after` slice 1, and slice 3 `--after` slice 2 as well as after Needs
   you and Done untouched), `web/plugins/tasks/urgent.test.tsx` (menu rows per state, the action sent, none on Done,
   the row's accessible name, the Needs you count unchanged by a mark), a `service` test for the snapshot field from a
   raw list and for the action's route (two machines with the same key; a remote toggle read again at once; an older
-  herdr-task refusing the flag), `bunx tsc`, `bun run build`.
+  shepherdr-task refusing the flag), `bunx tsc`, `bun run build`.
 - **Proof:** the demo at 390 px and 1280 px, light, dark and night: Tasks with two urgent tasks first in Working, the
   menu, the header.
 

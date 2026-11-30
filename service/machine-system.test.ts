@@ -82,8 +82,8 @@ test("a machine lost at one poll is marked away, and only that one", () => {
 });
 
 test("a machine that restarts within two minutes: its system facts are read again the poll it's back, until one works", async () => {
-  const prev = process.env.HERDR_TASK_SETTINGS;
-  process.env.HERDR_TASK_SETTINGS = join(mkdtempSync(join(tmpdir(), "shep-away-")), "settings.json");
+  const prev = process.env.SHEPHERDR_TASK_SETTINGS;
+  process.env.SHEPHERDR_TASK_SETTINGS = join(mkdtempSync(join(tmpdir(), "shep-away-")), "settings.json");
   try {
     let restart = true, connected = ["vm"], sysFails = false;
     const b64 = (s: string) => Buffer.from(s).toString("base64");
@@ -112,7 +112,7 @@ test("a machine that restarts within two minutes: its system facts are read agai
     expect((m.of("vm") as any).system.restart).toBe(false);
     expect(m.stats.get("vm").away).toBeUndefined();
   } finally {
-    if (prev === undefined) delete process.env.HERDR_TASK_SETTINGS;
-    else process.env.HERDR_TASK_SETTINGS = prev;
+    if (prev === undefined) delete process.env.SHEPHERDR_TASK_SETTINGS;
+    else process.env.SHEPHERDR_TASK_SETTINGS = prev;
   }
 });

@@ -3,9 +3,9 @@
   "name": "Stall history",
   "umbrella": 438,
   "files": [
-    "mods/tasks/bin/herdr_task/news.py",
-    "mods/tasks/bin/herdr_task/stall_history.py",
-    "mods/tasks/bin/herdr_task/cli.py",
+    "mods/tasks/bin/shepherdr_task/news.py",
+    "mods/tasks/bin/shepherdr_task/stall_history.py",
+    "mods/tasks/bin/shepherdr_task/cli.py",
     "docs/plugins.md",
     "fork/REVERT.md",
     "fork/specs/never-stalls.md"

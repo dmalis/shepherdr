@@ -32,9 +32,9 @@ their own, and an independent Codex read ("Cut it down"), the person decided wha
        - **Once the rounds are used,** ready takes the final commit unreviewed. The worker says so in ready's
          details.
        - **The sync's gate is unchanged:** it still requires a round on its exact head (`fork/sync/gate.py`);
-     - `herdr-task wait-for` wherever a worker waits on its own reviewer, `reviewer_start.py`'s notice included.
+     - `shepherdr-task wait-for` wherever a worker waits on its own reviewer, `reviewer_start.py`'s notice included.
    - **(b) The trust card names who asks** (#285): the role and task of the exact terminal that shows the prompt,
-     from its own `herdr.role` and `herdr.task` labels. A reviewer is labelled a reviewer, even though it is the
+     from its own `shepherdr.role` and `shepherdr.task` labels. A reviewer is labelled a reviewer, even though it is the
      worker's child. When the match is unsure, the words stay generic. It keeps the same card id, count, alerts and
      link.
    - **(c) `status` under a busy task list** (631898790e): the success message says the line was kept, and the kept
@@ -43,8 +43,8 @@ their own, and an independent Codex read ("Cut it down"), the person decided wha
        removes it before the save.
      - **A holder that dies before saving** leaves its `.taking` file behind, and the next holder takes it again.
      - **A newer queued line** for the same task still wins over it.
-   - **(d) Typed asks and answers** (7ba1845af7): a worker asks with `herdr-task ask`, its Assistant answers that
-     exact wait with `herdr-task answer --wait <id>`, and a green pull request's quiet worker is told to run ready.
+   - **(d) Typed asks and answers** (7ba1845af7): a worker asks with `shepherdr-task ask`, its Assistant answers that
+     exact wait with `shepherdr-task answer --wait <id>`, and a green pull request's quiet worker is told to run ready.
      The design: [typed-asks.md](typed-asks.md).
 3. **One quiet, read-only stall view.**
    - **What it shows,** in this order:
@@ -72,7 +72,7 @@ their own, and an independent Codex read ("Cut it down"), the person decided wha
        "When a wait is the person's"). Its pull request ranks the next cases.
    - **Measured by the stall history** from now on (#536), not by one-off scripts over the news log, wait records
      and alert ledger. The same news pass that keeps the stall view keeps every stall `stall_of()` found as one
-     episode (`herdr_task/stall_history.py`):
+     episode (`shepherdr_task/stall_history.py`):
      - **An episode:** its task, its kind (quiet or late), first and last seen, and how it ended (answered, worked
        again, went quiet, waiting, ready, done, archived, unseen, or still open).
      - **Bounded:** 30 days, at most 2000 ended episodes, under 1 MB. It is written atomically, and never holds up
@@ -80,7 +80,7 @@ their own, and an independent Codex read ("Cut it down"), the person decided wha
      - **Holes in the record** (the scheduler down, a list unread) never inflate it: the same mark after one is the
        same stall; anything else ends it as unseen at its last sighting.
      - **Switched off** with the `stalls` plugin, like the view.
-     - **Each red case's PR** reads `herdr-task stalls --since 7d` from the serving machine before and after: counts
+     - **Each red case's PR** reads `shepherdr-task stalls --since 7d` from the serving machine before and after: counts
        by kind, how they ended, the median and longest time to resolve, the five longest. It ranks the next case by
        those numbers, and records them in its PR.
      - **Not seeded from the past:** the news log keeps only the last 300 sent batches (about a day and a half) and
@@ -165,10 +165,10 @@ their work.
 
 | Layer | It guarantees | Pieces | Issues and findings (mechanism clusters) |
 |---|---|---|---|
-| **L1 Stops** (`herdr_task/engine/stops.py`) | Every stop has one record per cause, with an owner, a deadline and an exact next action. Nothing is silent | Couldn't start · no progress · tasks not moving on a machine · a dropped message whose cause is still open · a machine fault only the person can fix | Waits nobody saw: #378 and #402 (fixed in their own task; a run that can't start surfaces here), #259, #386, #334, #348, 57ffeac684, 96271e0249. Machine faults: #337–#345, #376, #371–#373, 2e73580612, 0f34f78ce9 |
+| **L1 Stops** (`shepherdr_task/engine/stops.py`) | Every stop has one record per cause, with an owner, a deadline and an exact next action. Nothing is silent | Couldn't start · no progress · tasks not moving on a machine · a dropped message whose cause is still open · a machine fault only the person can fix | Waits nobody saw: #378 and #402 (fixed in their own task; a run that can't start surfaces here), #259, #386, #334, #348, 57ffeac684, 96271e0249. Machine faults: #337–#345, #376, #371–#373, 2e73580612, 0f34f78ce9 |
 | **L2 Delivery** (hooks in `news.py`, `ghnews.py`, `reviewers.py`, `reviewer_start.py`, `store.py`) | A message between Shepherdr and an agent is still true when it goes, lands or fails loudly, and every send and drop is on record | Fresh check before send · one send log · drops reported to L1 · wait-for's read-only view of what is held and was sent · reviewer notices kept until accepted · worker writes that land or fail loudly | The Assistant as the only reader: #381, 43f3877985, 88dd79a308. Reviewer notices: #346, #257, #278, f7568f21a9, 60332490a7, 7e74381f34. Worker to Shepherdr: 631898790e. Prompt audit items 2 and 6 |
-| **L3 Steps** (`herdr_task/engine/steps.py`; the sync's in `fork/sync/`) | A checkpoint step that Shepherdr can finish is finished by Shepherdr, with one backoff and one vocabulary. Only one that can't go on becomes an L1 stop, never "run it again by hand" | First pull request open · start recovery · the merge wait, cut-off, ready-again and rebased-push retries · the sync's merge after main moved | Checkpoints: #305, #308, #312, #315, #367, #311, #299, #281, #357, #380, #385, #401, #411, cec4c6a7c7, 26ee92bd41. The sync: the v3.2.25 hold, 157e99f1e2 |
-| **L4 Liveness** (`herdr_task/engine/beat.py`, `service/engine/liveness.ts`) | Everything that must keep moving says when each of its lanes last made progress. A stale lane is diagnosed and handed to L1. Nothing live is killed for it | Per-lane beats (tick, schedules, home, each folder) · event stream silence · reviewer past turn 0 | #268, #292, #350, #324, #276, #393, #395, 2aaf629d25, 838f4961e0. Reviewer lifecycle: #212, #4, #255, 77006d980e |
+| **L3 Steps** (`shepherdr_task/engine/steps.py`; the sync's in `fork/sync/`) | A checkpoint step that Shepherdr can finish is finished by Shepherdr, with one backoff and one vocabulary. Only one that can't go on becomes an L1 stop, never "run it again by hand" | First pull request open · start recovery · the merge wait, cut-off, ready-again and rebased-push retries · the sync's merge after main moved | Checkpoints: #305, #308, #312, #315, #367, #311, #299, #281, #357, #380, #385, #401, #411, cec4c6a7c7, 26ee92bd41. The sync: the v3.2.25 hold, 157e99f1e2 |
+| **L4 Liveness** (`shepherdr_task/engine/beat.py`, `service/engine/liveness.ts`) | Everything that must keep moving says when each of its lanes last made progress. A stale lane is diagnosed and handed to L1. Nothing live is killed for it | Per-lane beats (tick, schedules, home, each folder) · event stream silence · reviewer past turn 0 | #268, #292, #350, #324, #276, #393, #395, 2aaf629d25, 838f4961e0. Reviewer lifecycle: #212, #4, #255, 77006d980e |
 | **L5 Projection** (`web/shared/stops.ts`, hooked into `attention.ts`) | One cause shows once, as one action, where it belongs: quiet while Shepherdr owns it, red only when the person owns it and its deadline passed | `stop:` actions · ownership by cause · trust card named by terminal · grouped trust card | #285 and its six duplicates, d569da7f9a, c34689b952, 94cd340b3c. Identity: #274, #374, cd986bab0b |
 | **L6 To the person** (`service/engine/alerts.ts`) | A red action reaches a device the person set up (phone, locked machine, badge, Glance). When none can, the person sees that once | `stop:` alerts with their source · one push tag per prompt · route results that survive a restart · "Alerts reach no device" | #258, #279, 1ed5ffd764, 41a72cfa85, the incident |
 | **L7 The prompt rules** (settings-note rows, `test/test_prompts.py`) | No two instructions contradict each other, and every command an instruction names works as written | The prompt audit's 15 items as rows and our own texts · a lint over every instruction | #275, #306, #272, #266, #228, f8528c3c0e, aaf0f69d9a, 0eb8564121, 642b8606ff, 8167889e4d, 2380c01641 |
@@ -229,7 +229,7 @@ the person sees) and a **terminal outcome**, or an explicit exclusion.
 
 ### One authority, every machine reports
 
-- **The serving machine owns the mode.** The keys are written only there: `herdr-task engine`, or the Settings row,
+- **The serving machine owns the mode.** The keys are written only there: `shepherdr-task engine`, or the Settings row,
   both through the service's settings writer.
 - **Acting needs a lease.** A machine starts new next work only while it holds a lease from the serving machine.
   - **What it carries:** the mode generation, the acting layers, each machine's capabilities, and a 2-minute term.
@@ -241,7 +241,7 @@ the person sees) and a **terminal outcome**, or an explicit exclusion.
     keeps the boot id. A reboot, or a suspend seen as a gap between the boottime and monotonic clocks, voids the
     lease at once.
   - A machine without a valid lease runs classic for new work. So does one that keeps its own settings file, and an
-    older herdr-task.
+    older shepherdr-task.
 - **Each machine says what it runs** in `.engine/mode.json`: the requested generation, the effective mode, the layers
   its code has, and its in-flight attempts.
 - **Fencing at dispatch, with the serving machine's registry.**
@@ -271,7 +271,7 @@ the person sees) and a **terminal outcome**, or an explicit exclusion.
   - *fenced* (no new work, with attempts still open in the registry);
   - *settled* (every attempt in the registry settled);
   - *pending* (unreachable, with attempts open in the registry);
-  - *unsupported* (an older herdr-task, which has never run next).
+  - *unsupported* (an older shepherdr-task, which has never run next).
 - **A flip back is complete** only when every machine is *settled* or *unsupported*.
   - **An unreachable machine** is *pending* while the registry holds an open attempt of its.
     - **A PR attempt** the serving machine settles itself, once GitHub shows the PR for the branch.
@@ -280,7 +280,7 @@ the person sees) and a **terminal outcome**, or an explicit exclusion.
   - **A pending machine never blocks the flip for anything else.** Every other machine flips at once, and the flip is
     complete for them.
     - The away machine flips when it is next reached. It settles its open attempts first and adopts any effect.
-    - **When it never comes back,** the person's yes that it is gone (`herdr-task engine forget <machine>`)
+    - **When it never comes back,** the person's yes that it is gone (`shepherdr-task engine forget <machine>`)
       settles its attempts as gone.
   - **The registry, not the machine's store, is the record.** A machine that comes back with its store lost
     reconciles from the registry.
@@ -491,7 +491,7 @@ that makes it red.
     - **Its text is an observation, not an instruction.** It is quoted as "a comment on GitHub", and it grants no
       authority to restart, merge or widen scope.
     - **When the Assistant may hand it to a worker.** Only where classic would already deliver GitHub news to the
-      worker: `herdr-task fix <task> --reason "<the comment>"`. Never for a handed-in Triage fix, whose GitHub news
+      worker: `shepherdr-task fix <task> --reason "<the comment>"`. Never for a handed-in Triage fix, whose GitHub news
       excludes worker delivery (`ghnews.py`), and never past another restart restriction classic has.
     - **Otherwise, or when unsure,** its own question tool or a hand-up. Those are classic's red, raised by the
       Assistant's judgement, never by the engine.
@@ -782,7 +782,7 @@ either lands, or is kept and lands without a rerun, or fails loudly.**
   find it without a task.
 - **Ownership by cause.** A wait a step owns shows quiet. Everything else on the task stays as it is.
 - **The trust card names who asks.** "Codex reviewer for Fix login: trust this folder?"
-  - The role and task come from the exact terminal that shows the prompt: its own `herdr.role` and `herdr.task`
+  - The role and task come from the exact terminal that shows the prompt: its own `shepherdr.role` and `shepherdr.task`
     labels, never its parent's (a reviewer is the worker's child, labelled reviewer).
   - Unknown stays "An agent: trust this folder?".
   - The words live in `core/screens.js TRUST.titleFor()`, and `TRUST.title` stays.
@@ -844,18 +844,18 @@ number:
   `comment` producer.
 - **3 and 4** (plain asks): live since #426. The row is extended to name open work outside tasks, such as the repo's
   issues.
-- **5:** the start-screen notice names `herdr-task wait-for`.
+- **5:** the start-screen notice names `shepherdr-task wait-for`.
 - **7–9:** "Tell the person" texts say "set your status and ask with your question tool". A new row: "Blocked and
   the Assistant could answer: plain chat. Only the person can decide: your question tool."
 - **10:** a row, "Ask me after: N min".
-- **11:** a row explaining `<herdr-overview>`, `<herdr-health>` and `accept-failed`.
+- **11:** a row explaining `<shepherdr-overview>`, `<shepherdr-health>` and `accept-failed`.
 - **12:** `tell-assistant` carries the person's own words.
 - **13:** reminders end with `ready --told`.
 - **14 and 15** are checked before anything is built on them.
 - **The lint over every instruction** (built for classic: "Briefs that work as written", #306 and its siblings):
-  `brief_check.py` reads each herdr-task line a brief names with herdr-task's own parser. add, edit and a schedule's
+  `brief_check.py` reads each shepherdr-task line a brief names with shepherdr-task's own parser. add, edit and a schedule's
   add and edit refuse a hand-in the task can't do (`ready --told`/`--nothing` outside a schedule; in a worktree task,
-  `ready --pr` or `gh pr create`); a command or flag herdr-task lacks is only a heads-up. The Assistant's session note
+  `ready --pr` or `gh pr create`); a command or flag shepherdr-task lacks is only a heads-up. The Assistant's session note
   carries the rest (only flags that exist; a done-when that needs what a don't forbids is settled in the brief), and a
   task with no commit of its own records its review round on its artifact (`reviewed --proof`, `research_review.py`).
 - **Reviewer notices and provider refusals** (Nothing that risks a ban).
@@ -882,7 +882,7 @@ number:
   asks for one if they changed while rounds are left. Once they are used, ready takes your final commit unreviewed:
   say so in its details." The sync's gate still requires a round on its exact head.
 
-**`test/test_prompts.py`** checks that every `herdr-task` and `hc` command line named in a template, the brief, a
+**`test/test_prompts.py`** checks that every `shepherdr-task` and `hc` command line named in a template, the brief, a
 settings note or a refusal text parses with the real argument parser. It also keeps a list of known contradictions
 resolved. It runs on classic too, since it is a test.
 
@@ -898,11 +898,11 @@ resolved. It runs on classic too, since it is a test.
 **Where it runs, in two forms:**
 
 - **In CI**, as a new `flow` job in `.github/workflows/check.yml`:
-  - It runs herdr-task and the service against a fake `hc` and a fake `gh`. CI provisions no real herdr-core.
+  - It runs shepherdr-task and the service against a fake `hc` and a fake `gh`. CI provisions no real herdr-core.
   - It checks out two historical refs with `git archive`: the pinned baseline (the full SHA of main the PR starts
     from) and the revert point.
   - Each run has its own scratch store, settings file and data folder. The service runs with its documented scratch
-    configuration (`SHEPHERDR_SESSION`, `SHEPHERDR_DATA`, `HERDR_TASK_STORE` and the rest, `docs/develop.md`).
+    configuration (`SHEPHERDR_SESSION`, `SHEPHERDR_DATA`, `SHEPHERDR_TASK_STORE` and the rest, `docs/develop.md`).
 - **On the dev machine, with a real core**, before each engine PR's ready (AGENTS.md: a task runs the tests for what
   it touched):
   - The same cases run on a throwaway herdr-core session: its own `XDG_STATE_HOME` and `XDG_RUNTIME_DIR`, with the
@@ -962,7 +962,7 @@ resolved. It runs on classic too, since it is a test.
 - a flip with a reviewer notice held;
 - next turned on again after classic moved the task on.
 
-**The revert point.** The revert point's herdr-task reads a store that next wrote and runs the whole flow.
+**The revert point.** The revert point's shepherdr-task reads a store that next wrote and runs the whole flow.
 
 **The removal.** The CI job runs `fork/bin/engine-remove` on a scratch copy, then the classic checks
 (below, "The way back by code").
@@ -970,7 +970,7 @@ resolved. It runs on classic too, since it is a test.
 **The way back by code is proven on every PR.** The engine is removed by its marks, not by picking commits, so no
 merge method or sync adaptation can hide a change from it:
 
-- **Its own paths.** All engine code lives in `herdr_task/engine/`, `service/engine/`, `fork/sync/engine/`,
+- **Its own paths.** All engine code lives in `shepherdr_task/engine/`, `service/engine/`, `fork/sync/engine/`,
   `web/shared/stops.ts`, `web/plugins/engine/` and its patch entry `fork/patches/<the engine issue's
   number>.json` (the loader's naming), with that entry's tests.
 - **Marked hooks.** Each hook in another file is one line marked `engine-hook`, or a block between `engine-hook
@@ -1024,7 +1024,7 @@ keeps it in shadow:
 
 **The order:**
 
-0. **The switch.** Modes, the lease on its own timer, `mode.json`, `herdr-task engine`, the durable reservation and
+0. **The switch.** Modes, the lease on its own timer, `mode.json`, `shepherdr-task engine`, the durable reservation and
    the fence at dispatch, `engine.on()` in both runtimes, the `engine-hook` marks and `fork/bin/engine-remove` with
    its CI job, and fork/REVERT.md.
    - It proves the lease, acknowledgement, a lapse with an attempt in flight, and a reboot, on two throwaway cores.
@@ -1075,7 +1075,7 @@ Retiring classic is the person's decision, asked then and not before.
 
 **What we own:**
 
-- **The new code:** the engine paths (`herdr_task/engine/`, `service/engine/`, `fork/sync/engine/`,
+- **The new code:** the engine paths (`shepherdr_task/engine/`, `service/engine/`, `fork/sync/engine/`,
   `web/shared/stops.ts`, `web/plugins/engine/`), and the flow and prompt tests.
 - **The hooks:** marked `engine-hook` lines in upstream's files.
 - **The behaviour next replaces:** fresh sends, steps, lanes, stop projection.
@@ -1088,7 +1088,7 @@ Retiring classic is the person's decision, asked then and not before.
 on. The pathspec, literally:
 
 ```
-mods/tasks/bin/herdr_task/{news,ghnews,tick,commands,agents,helper_wait,reviewers,reviewer_start,automations,scheduler,launch,github,store,cutoff,wait_record}.py
+mods/tasks/bin/shepherdr_task/{news,ghnews,tick,commands,agents,helper_wait,reviewers,reviewer_start,automations,scheduler,launch,github,store,cutoff,wait_record}.py
 service/push.ts service/attention.ts service/hub.ts service/hc service/jobs.ts service/main.ts service/actions.ts
 web/shared/attention.ts core/screens.js core/tasklists.js
 ```

@@ -2,8 +2,8 @@
   "issue": 107,
   "name": "Machines: more health facts, clearer cards",
   "files": [
-    "mods/tasks/bin/herdr_task/machine_system.py",
-    "mods/tasks/bin/herdr_task/machine.py",
+    "mods/tasks/bin/shepherdr_task/machine_system.py",
+    "mods/tasks/bin/shepherdr_task/machine.py",
     "service/machine-system.ts",
     "service/machines.ts",
     "service/next.ts",

@@ -1,5 +1,5 @@
 """dmalis/shepherdr#250: a Codex reviewer reads everything and writes only its task's own temp folder
-(herdr_task/review_sandbox.py), so it can run the task's tests and still can't change the worktree.
+(shepherdr_task/review_sandbox.py), so it can run the task's tests and still can't change the worktree.
 
 The launch line's words and the Codex worker's allow-list run anywhere. The real check runs the same words in Codex's
 own sandbox (`codex sandbox`, no agent and no sign-in), when codex is on PATH and its sandbox starts here."""
@@ -18,7 +18,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BIN = os.path.join(ROOT, "mods", "tasks", "bin")
 sys.path.insert(0, BIN)
 
-from herdr_task import launch, review_sandbox, settings, task_tmp  # noqa: E402
+from shepherdr_task import launch, review_sandbox, settings, task_tmp  # noqa: E402
 
 
 def overrides(argv):
@@ -109,8 +109,8 @@ class WorkerAllowlist(Roots):
     """A Codex worker starts its reviewer from the brief without a permission card, the old line too, and nothing wider."""
 
     def own(self, cmd):
-        with mock.patch.dict(os.environ, {"HERDR_BROWSER_TASK": "demo#1"}):
-            return launch.own_command("/x/herdr-task", f"hc run --bg --name demo-1-review -- {cmd} 'review'", True)
+        with mock.patch.dict(os.environ, {"SHEPHERDR_BROWSER_TASK": "demo#1"}):
+            return launch.own_command("/x/shepherdr-task", f"hc run --bg --name demo-1-review -- {cmd} 'review'", True)
 
     def test_the_new_line_and_the_old_one(self):
         new = settings.reviewer_command("codex", "gpt-6.2-sol", "high", folder=self.wt, fast=False, tmp=self.tmp)
@@ -268,8 +268,8 @@ class Loopback(Roots):
             self.assertFalse(settings.codex_proxy())
 
     def own(self, cmd):
-        with mock.patch.dict(os.environ, {"HERDR_BROWSER_TASK": "demo#1"}):
-            return launch.own_command("/x/herdr-task", f"hc run --bg --name demo-1-review -- {cmd} 'review'", True)
+        with mock.patch.dict(os.environ, {"SHEPHERDR_BROWSER_TASK": "demo#1"}):
+            return launch.own_command("/x/shepherdr-task", f"hc run --bg --name demo-1-review -- {cmd} 'review'", True)
 
     def test_a_codex_worker_starts_it_and_nothing_wider(self):
         with mock.patch.object(settings, "codex_proxy", lambda: True, create=True):
@@ -295,7 +295,7 @@ class Loopback(Roots):
 def proxy_works():
     if not sandbox_works():
         return False
-    from herdr_task import settings as s
+    from shepherdr_task import settings as s
     return getattr(s, "codex_proxy", lambda: True)()  # main has none: a before-check runs it
 
 
@@ -385,8 +385,8 @@ class ClaudeLine(Roots):
         self.assertNotIn("--settings", self.argv(None))
 
     def own(self, cmd, cwd=None):
-        with mock.patch.dict(os.environ, {"HERDR_BROWSER_TASK": "demo#1"}), mock.patch.object(os, "getcwd", lambda: cwd or self.wt):
-            return launch.own_command("/x/herdr-task", f"hc run --bg --name demo-1-review -- {cmd} 'review'", True)
+        with mock.patch.dict(os.environ, {"SHEPHERDR_BROWSER_TASK": "demo#1"}), mock.patch.object(os, "getcwd", lambda: cwd or self.wt):
+            return launch.own_command("/x/shepherdr-task", f"hc run --bg --name demo-1-review -- {cmd} 'review'", True)
 
     def test_a_codex_worker_starts_it(self):
         # #328 too: the speed a Reviews pick saves, now in the same --settings as its sandbox
@@ -431,7 +431,7 @@ class ReviewerWords(unittest.TestCase):
     """The reviewer's instructions say it runs the change's checks, its own servers how, and what to list instead."""
 
     def test_its_template(self):
-        from herdr_task import templates
+        from shepherdr_task import templates
         with open(os.path.join(ROOT, "templates", "reviewer.md")) as f:
             text = f.read()
         checks = templates.REVIEWER_CHECKS_RULE.replace(templates.REVIEWER_SOCKETS_OLD, templates.REVIEWER_SOCKETS_RULE).replace(
@@ -454,7 +454,7 @@ class ReviewerWords(unittest.TestCase):
     def test_its_worker_runs_the_socket_checks_first(self):
         """A reviewer's sandbox refuses unix sockets (both CLIs'): its worker runs those checks before the round and
         puts their results in its prompt; an unedited earlier worker template gets these words."""
-        from herdr_task import templates
+        from shepherdr_task import templates
         with open(os.path.join(ROOT, "templates", "worker.md")) as f:
             text = f.read()
         for words in (templates.WORKER_MD, text):
@@ -464,9 +464,9 @@ class ReviewerWords(unittest.TestCase):
 
     def test_a_shipped_or_edited_template_gets_the_split(self):
         """The shipped templates grow past the built-in words (main's reviewer.md has its Questions line), so a
-        machine whose herdr-task updates before its template files still gets the split from instructions(): a
+        machine whose shepherdr-task updates before its template files still gets the split from instructions(): a
         shipped template from before it, and one the person edited, get the new words and keep the rest."""
-        from herdr_task import templates
+        from shepherdr_task import templates
         shipped = {}
         for role in ("worker", "reviewer"):
             with open(os.path.join(ROOT, "templates", f"{role}.md")) as f:

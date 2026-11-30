@@ -1,5 +1,5 @@
 {
-  "_": "Screens for an agent's own menu (core/screens.js agentMenuOf, herdr_task/agent_menu.py menu_of): Codex 0.172's rate-limit model switch (its live footer: 'enter select · esc back'), its words from its own text. Each 'menu' is what both must say: the menu's id, or null. Made-up content.",
+  "_": "Screens for an agent's own menu (core/screens.js agentMenuOf, shepherdr_task/agent_menu.py menu_of): Codex 0.172's rate-limit model switch (its live footer: 'enter select · esc back'), its words from its own text. Each 'menu' is what both must say: the menu's id, or null. Made-up content.",
   "screens": [
     {
       "why": "a reviewer's findings, then the menu with its cursor on the first choice",

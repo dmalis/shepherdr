@@ -1,7 +1,7 @@
 """dmalis/shepherdr#563: the Scheduled menu's Resume, Run now and Pause through the real service's action (POST
 /api/action, type "automation"), as the web app sends them: the answer the app gets back is the CLI's own, a refusal
 as {ok: false, error} without the command the app can't run. The service runs for real on a throwaway Shepherdr
-(harness.Throwaway: stand-ins for hc and gh); herdr-task for the action is a stand-in (SHEPHERDR_HERDR_TASK) that
+(harness.Throwaway: stand-ins for hc and gh); shepherdr-task for the action is a stand-in (SHEPHERDR_HERDR_TASK) that
 answers as the real one does and keeps what it was asked."""
 import home_guard  # noqa: F401  (first: every test on a throwaway home, never the real one)
 import harness
@@ -24,7 +24,7 @@ class ScheduledMenu(unittest.TestCase):
         self.t = harness.Throwaway(name="sched")
         self.addCleanup(self.t.close)
         self.answer, self.asked = os.path.join(self.t.root, "answer.json"), os.path.join(self.t.root, "asked")
-        self.fake = self.t._script("herdr-task-for-actions",
+        self.fake = self.t._script("shepherdr-task-for-actions",
                                    f'printf \'%s\\n\' "$*" >> "{self.asked}"\ncat "{self.answer}"\n'
                                    f'[ -e "{self.answer}.fail" ] && exit 1\nexit 0')
         log = open(os.path.join(self.t.root, "service.log"), "w")
@@ -88,7 +88,7 @@ class ScheduledMenu(unittest.TestCase):
             os.remove(self.answer + ".fail")
 
     def autos(self):
-        """What the action asked of herdr-task (the service asks it other things too: feedback, triage)."""
+        """What the action asked of shepherdr-task (the service asks it other things too: feedback, triage)."""
         with open(self.asked) as f:
             return [x for x in f.read().split("\n") if x.startswith("auto ") or x.startswith("--on ")]
 
@@ -98,7 +98,7 @@ class ScheduledMenu(unittest.TestCase):
 
     def test_a_refused_resume_comes_back_as_the_actions_error_in_the_clis_words(self):
         self.says({"error": "“Sweep” can't resume: the space sp1 was removed. Nothing was changed: move it to a live space "
-                            "(/opt/x/herdr-task auto edit APP-A1 --space <space id> --folder /w/app), then resume it."}, fail=True)
+                            "(/opt/x/shepherdr-task auto edit APP-A1 --space <space id> --folder /w/app), then resume it."}, fail=True)
         self.assertEqual(self.menu("resume"), {"ok": False, "error": "“Sweep” can't resume: the space sp1 was removed. "
                                                                     "Nothing was changed: move it to a live space, then resume it."}, self.log())
         self.assertEqual(self.autos(), [f"auto resume 1 --folder {os.path.join(self.t.root, 'app')} --json"])

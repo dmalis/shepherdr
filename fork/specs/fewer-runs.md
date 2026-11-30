@@ -37,15 +37,15 @@ debounce and skips found nothing; upstream's `automations.py` has neither).
 
 ## 1. Shepherdr: a schedule's check (a patch, for every user)
 
-`herdr-task auto add|edit … --check "<command>"`; `--check ""` takes it away. The command is the person's or the
+`shepherdr-task auto add|edit … --check "<command>"`; `--check ""` takes it away. The command is the person's or the
 Assistant's own: Shepherdr adds none. docs/settings.md says a check must not read an agent's state, usage, sign-in
 or config (AGENTS.md).
 
 **When it runs.** When the schedule is due (its time came, or an event it hears), before a task is added:
 - with `sh -c`, in the folder its runs work in (`here`: that folder; `worktree`: the repo's main folder);
 - for at most 120 seconds;
-- with the scheduler's environment plus `HERDR_TASK_SCHEDULE` (its key), `HERDR_TASK_WHY` (what set it off, one line
-  per reason: `time`, `merged: SD-12`, …) and `HERDR_TASK_LAST_RUN` (when its last run that started a task began, in
+- with the scheduler's environment plus `SHEPHERDR_TASK_SCHEDULE` (its key), `SHEPHERDR_TASK_WHY` (what set it off, one line
+  per reason: `time`, `merged: SD-12`, …) and `SHEPHERDR_TASK_LAST_RUN` (when its last run that started a task began, in
   ms; empty before the first);
 - outside the task list's lock and the tick lock, in a thread of the scheduler: a slow check holds up no other
   schedule, tick or news. While it runs, the schedule is `checking` (kept in the list with its reasons); what sets it
@@ -88,7 +88,7 @@ scheduler runs is checked again with the same reasons: no reason is lost, and on
 
 ## 2. Shepherdr: one run at a time (fold)
 
-`herdr-task auto add|edit … --fold` (`--no-fold` takes it away). While its last run is open (its task queued,
+`shepherdr-task auto add|edit … --fold` (`--no-fold` takes it away). While its last run is open (its task queued,
 scheduled or running, waiting on the person too), what sets the schedule off doesn't start another run: it is kept as
 `folded: {since, whys, briefs}`. When that run ends (ready, done, or its task removed), one run starts with every
 folded reason: its brief's "Set off by" lists each one ("the task "A" was merged … ; the task "B" was merged …").
@@ -100,7 +100,7 @@ A check, if it has one, runs first, as for any run.
   tab's row shows the same words.
 - Kept in the list, so a scheduler restart keeps what is folded.
 
-**Where both live.** A new module `mods/tasks/bin/herdr_task/schedule_gate.py` (the check's run and answer, the fold,
+**Where both live.** A new module `mods/tasks/bin/shepherdr_task/schedule_gate.py` (the check's run and answer, the fold,
 their records and words), called from `automations_pass()` at its one call of `fire()` and from `cmd_scheduler()`
 after `one_pass()` (start the check threads); `--check` and `--fold` in `set_auto_fields()` and the `auto` parser
 (`cli.py`); `run_ended()` and `auto_line()` for the new records; History's words in `web/plugins/schedules/client.tsx`
@@ -118,9 +118,9 @@ and `service/next.ts`'s `ENDED`; docs/settings.md's schedules part. Registered i
 - With `--fold`: three merges while its run is open start one run after it, naming all three; a lone merge starts at
   once.
 
-**Tests** (`test/test_herdr_task.py`, new classes `ScheduleCheck` and `ScheduleFold`, a throwaway store and fake hc,
+**Tests** (`test/test_shepherdr_task.py`, new classes `ScheduleCheck` and `ScheduleFold`, a throwaway store and fake hc,
 reusing Scheduled's helpers as class attributes): each acceptance line, `Run now` skipping the check, the
-`HERDR_TASK_*` variables, and a pin that `automations_pass()` still calls `fire(s, a, why, brief)`.
+`SHEPHERDR_TASK_*` variables, and a pin that `automations_pass()` still calls `fire(s, a, why, brief)`.
 
 ## 3. Our pipeline (fork-only, labelled `pipeline`)
 
@@ -190,7 +190,7 @@ The checks run from the space's folder, the main checkout, so they run main's sc
 
 - The watch's check calls gh's documented commands with the person's own gh sign-in, read-only, and git. No check
   Shepherdr runs reads an agent's state, usage, sign-in or config; Shepherdr adds no check of its own.
-- Nothing drives an agent's interface. The install still goes only through the install step's path (`herdr-task
+- Nothing drives an agent's interface. The install still goes only through the install step's path (`shepherdr-task
   update-shepherdr` from `fork/bin/sync install`), with its health check and rollback as they are.
 - Fewer agents start, and those that do are briefed as before. CI reads go down (no minute-by-minute `ci` loop).
 

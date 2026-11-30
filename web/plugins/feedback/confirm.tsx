@@ -1,7 +1,7 @@
 // File it… (friction loop, slice 4, #94): the exact text an Assistant wrote up for GitHub, and where it goes, before the
 // person's yes. As GitHub's own new-issue page shows its title and body before Submit, and iOS's share sheet names where
 // a thing goes before Send: the place first, then the title and the body as posted, then the one line Settings adds.
-// Post it is the yes for this revision only: the service keeps it (herdr-task feedback --approve), then the person's
+// Post it is the yes for this revision only: the service keeps it (shepherdr-task feedback --approve), then the person's
 // message with its hidden line goes to the chat that posts it. Cancel, Esc or a drag down close it and nothing is kept.
 // Focus starts on the sheet itself (layer-focus.ts), so Enter can't post by accident.
 import { act, go, notice } from '@client/kernel.ts'

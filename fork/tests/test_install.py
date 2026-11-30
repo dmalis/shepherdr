@@ -2,7 +2,7 @@
 `update-shepherdr` and `shepherdr doctor` faked on a throwaway root (installworld.py): the baseline, every check
 before anything moves, every outcome row, resume from each phase, the hooks check, quarantine and the rehearsal
 gate. Pins on what the pipeline reads from upstream: installed.json's keys, update-shepherdr's status JSON, and the
-installed herdr-task's own names."""
+installed shepherdr-task's own names."""
 import os
 import sys
 
@@ -172,7 +172,7 @@ class BeforeAnythingMoves(World):
             self.assertEqual(self.install()["update"], "ok")
 
     def test_the_triage_probe_runs_on_the_installed_herdr_task(self):
-        # the names the probe relies on (triage.schedule_of, paused, plugin_off, PLUGIN), on this checkout's herdr-task
+        # the names the probe relies on (triage.schedule_of, paused, plugin_off, PLUGIN), on this checkout's shepherdr-task
         class S:
             tasks_bin = os.path.join(ROOT, "mods", "tasks", "bin")
         gone = os.path.join(self.tmp, "no-such-repo")
@@ -181,9 +181,9 @@ class BeforeAnythingMoves(World):
         repo = os.path.join(self.tmp, "a-repo")
         os.makedirs(repo)
         git(repo, "init", "-q")
-        env = {"HERDR_TASK_STORE": os.path.join(self.tmp, "probe-store")}
+        env = {"SHEPHERDR_TASK_STORE": os.path.join(self.tmp, "probe-store")}
         with mock.patch.dict(os.environ, env):
-            where = ("import sys; sys.path.insert(0, sys.argv[1]); from herdr_task import store; "
+            where = ("import sys; sys.path.insert(0, sys.argv[1]); from shepherdr_task import store; "
                      "print(store.store_path(store.locate(sys.argv[2])['folder'])[1])")
             p = subprocess.run([sys.executable, "-c", where, S.tasks_bin, repo], capture_output=True, text=True,
                                check=True).stdout.strip()
@@ -321,19 +321,19 @@ class BeforeAnythingMoves(World):
         e = self.refused()
         self.assertEqual((e.fields["outcome"], e.fields["kind"]), ("held", "permission"))
         self.set(autos={"7": {"may_update": True}})
-        with mock.patch.dict(os.environ, {"HERDR_BROWSER_TASK": "OTHER-2"}):
+        with mock.patch.dict(os.environ, {"SHEPHERDR_BROWSER_TASK": "OTHER-2"}):
             self.assertEqual(self.refused().fields["kind"], "permission")
 
     def test_the_terminal_check_uses_the_tasks_store_key(self):
-        # herdr-task puts the store key, `<folder slug>#<id>`, in a task's terminal and `show --json` gives it as `key`
+        # shepherdr-task puts the store key, `<folder slug>#<id>`, in a task's terminal and `show --json` gives it as `key`
         # (self_update.py compares the same two); the short key alone never matches it (issue #24)
         long_key = store_key(self.RUN)
         self.assertEqual(install.task_json(self.RUN, self.space)["key"], long_key)
-        self.assertIsNone(install.may_ask(self.RUN, self.space, {"HERDR_BROWSER_TASK": long_key}))
-        why = install.may_ask(self.RUN, self.space, {"HERDR_BROWSER_TASK": self.RUN})
+        self.assertIsNone(install.may_ask(self.RUN, self.space, {"SHEPHERDR_BROWSER_TASK": long_key}))
+        why = install.may_ask(self.RUN, self.space, {"SHEPHERDR_BROWSER_TASK": self.RUN})
         self.assertIn("own terminal", why)
         self.assertIsNotNone(install.may_ask(self.RUN, self.space, {}))
-        with mock.patch.dict(os.environ, {"HERDR_BROWSER_TASK": self.RUN}):
+        with mock.patch.dict(os.environ, {"SHEPHERDR_BROWSER_TASK": self.RUN}):
             e = self.refused()
         self.assertEqual((e.fields["outcome"], e.fields["gate"]), ("held", "permission"))
         self.assertEqual(self.asks(), [], "a refused terminal asks nothing")
@@ -343,11 +343,11 @@ class BeforeAnythingMoves(World):
         for key in (None, ""):
             with self.subTest(key=key):
                 self.set(tasks={self.RUN: {"state": "running", "automation": 7, "key": key}})
-                why = install.may_ask(self.RUN, self.space, {"HERDR_BROWSER_TASK": store_key(self.RUN)})
+                why = install.may_ask(self.RUN, self.space, {"SHEPHERDR_BROWSER_TASK": store_key(self.RUN)})
                 self.assertIn("key can't be read", why)
                 self.assertEqual(self.refused().fields["gate"], "permission")
         self.set(tasks={})
-        self.assertIn("can't be read", install.may_ask(self.RUN, self.space, {"HERDR_BROWSER_TASK": self.RUN}))
+        self.assertIn("can't be read", install.may_ask(self.RUN, self.space, {"SHEPHERDR_BROWSER_TASK": self.RUN}))
         self.assertEqual(self.asks(), [])
 
     def test_a_scratch_root_never_asks_herdr_task(self):
@@ -356,7 +356,7 @@ class BeforeAnythingMoves(World):
             del os.environ["FORK_SYNC_SCRATCH_UPDATER"]
             e = self.refused(live=False)
         self.assertEqual((e.fields["outcome"], e.fields["gate"]), ("held", "updater"))
-        self.assertEqual(self.calls("herdr-task"), [], "herdr-task isn't called at all")
+        self.assertEqual(self.calls("shepherdr-task"), [], "shepherdr-task isn't called at all")
 
     def test_the_assistants_must_be_readable(self):
         self.set(assistants="not a list")
@@ -590,7 +590,7 @@ class Outcomes(World):
         self.assertEqual((st["phase"], st["lease"]["run"]), ("installing", self.RUN))
         fin = self.finish()
         self.assertEqual((fin["outcome"], fin["keeps_lease"]), ("unknown", True))
-        self.assertTrue(fin["before"][0].startswith("herdr-task alert"))
+        self.assertTrue(fin["before"][0].startswith("shepherdr-task alert"))
         self.assertEqual(self.st()["lease"]["run"], self.RUN, "the lease is kept")
         # rollback won't start while the update may still run
         with self.assertRaises(Refused) as e:
@@ -669,7 +669,7 @@ class Outcomes(World):
         self.set(plan=["failed"])
         with self.assertRaises(Refused):
             self.install()
-        with mock.patch.dict(os.environ, {"HERDR_BROWSER_TASK": "OTHER-2"}):
+        with mock.patch.dict(os.environ, {"SHEPHERDR_BROWSER_TASK": "OTHER-2"}):
             with self.assertRaises(Refused) as e:
                 self.rollback()
         self.assertEqual(e.exception.fields["outcome"], "broken")
@@ -785,7 +785,7 @@ class Recover(World):
         self.assertEqual((self.head(), len(self.asks())), (self.C, 1))
 
     def test_the_run_terminal_and_the_hooks_check(self):
-        with mock.patch.dict(os.environ, {"HERDR_BROWSER_TASK": "OTHER-2"}):
+        with mock.patch.dict(os.environ, {"SHEPHERDR_BROWSER_TASK": "OTHER-2"}):
             with self.assertRaises(Refused) as e:
                 self.recover()
         self.assertEqual(e.exception.fields["gate"], "permission")
@@ -816,11 +816,11 @@ class Recover(World):
     def test_still_recovers_when_every_task_start_fails(self):
         self.set(plan=["ok"], starts_fail=True)
         with mock.patch.dict(os.environ, {"FAKE_HT_STARTS_FAIL": "1"}):
-            self.assertEqual(subprocess.run(["herdr-task", "start", "X-1"], capture_output=True).returncode, 1)
+            self.assertEqual(subprocess.run(["shepherdr-task", "start", "X-1"], capture_output=True).returncode, 1)
             out = self.recover()
         self.assertEqual((out["outcome"], self.head()), ("rolled-back", self.B))
-        started = [c for c in self.calls("herdr-task") if c[1] in ("start", "add", "run") or c[1:3] == ["auto", "run-now"]]
-        self.assertEqual(started, [["herdr-task", "start", "X-1"]], "recover starts no task")
+        started = [c for c in self.calls("shepherdr-task") if c[1] in ("start", "add", "run") or c[1:3] == ["auto", "run-now"]]
+        self.assertEqual(started, [["shepherdr-task", "start", "X-1"]], "recover starts no task")
 
     def test_a_recover_that_died_resumes_through_rollback(self):
         """The walk resumes phase rolling-back with `rollback`: a recover under way goes on as a recover."""
@@ -887,7 +887,7 @@ class Recover(World):
             with self.assertRaises(RuntimeError):
                 self.recover()
         self.assertEqual((self.st()["phase"], self.head(), len(self.asks())), ("rolling-back", self.C, 1))
-        with mock.patch.dict(os.environ, {"HERDR_BROWSER_TASK": "OTHER-2"}):
+        with mock.patch.dict(os.environ, {"SHEPHERDR_BROWSER_TASK": "OTHER-2"}):
             with self.assertRaises(Refused) as e:
                 self.rollback()
         self.assertEqual((e.exception.fields["outcome"], e.exception.fields["gate"]), ("unknown", "resume"))
@@ -952,7 +952,7 @@ class Resume(World):
         with state.locked(self.p) as st:
             state.take_lease(st, "SYNC-2", self.space, owner=lambda *a: "done")
             state.adopt_run(st, "SYNC-2", self.space)
-        with mock.patch.dict(os.environ, {"HERDR_BROWSER_TASK": store_key("SYNC-2")}):
+        with mock.patch.dict(os.environ, {"SHEPHERDR_BROWSER_TASK": store_key("SYNC-2")}):
             out = install.install(self.p, "SYNC-2", self.space, self.wt, self.C)
             self.assertEqual(out["update"], "ok")
             self.assertEqual(len(self.asks()), 1)
@@ -1123,7 +1123,7 @@ class FakeTime:
 
 
 def a_scheduler(test):
-    """A running process that looks like herdr-task's scheduler to `ps` (its words end in `scheduler`)."""
+    """A running process that looks like shepherdr-task's scheduler to `ps` (its words end in `scheduler`)."""
     p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)", "scheduler"])
     test.addCleanup(lambda: (p.kill(), p.wait()))
     return p
@@ -1136,7 +1136,7 @@ def an_ended_process():
 
 
 class BusyScheduler(unittest.TestCase):
-    """health's scheduler line (install.scheduler_line): herdr-task's scheduler re-execs onto new code only between
+    """health's scheduler line (install.scheduler_line): shepherdr-task's scheduler re-execs onto new code only between
     its rounds, so a long round keeps it on the old code well past 30 s. One that is running is waited for up to the
     ceiling (5 minutes); one that isn't fails after the short wait; the words say which it was."""
     OLD, NEW, OTHER = "a" * 40, "b" * 40, "c" * 40
@@ -1177,7 +1177,7 @@ class BusyScheduler(unittest.TestCase):
         p = a_scheduler(self)
         self.write(p.pid, self.OLD)
         why = self.line(since=time.time() + 60)                     # its file is from before the update
-        self.assertEqual(why, "still on the old herdr-task after 5 min, though running: one long round, or stuck")
+        self.assertEqual(why, "still on the old shepherdr-task after 5 min, though running: one long round, or stuck")
         self.assertGreaterEqual(self.time.t, 300)
         self.assertLess(self.time.t, 303)
         self.assertEqual(install.step_words("scheduler", why), "scheduler: still on the old code")
@@ -1187,7 +1187,7 @@ class BusyScheduler(unittest.TestCase):
         self.write(p.pid, self.OLD)
         self.time.at(10, lambda: self.write(p.pid, self.OTHER))
         why = self.line()
-        self.assertTrue(why.startswith("it re-execed, but onto other code than the installed herdr-task"), why)
+        self.assertTrue(why.startswith("it re-execed, but onto other code than the installed shepherdr-task"), why)
         self.assertGreaterEqual(self.time.t, 300, "it may re-exec again after its next round: waited the ceiling")
         self.assertEqual(install.step_words("scheduler", why), "scheduler: re-execed onto other code")
 
@@ -1210,7 +1210,7 @@ class BusyScheduler(unittest.TestCase):
         self.write(p.pid, self.OLD)
         self.time.at(10, lambda: (self.write(p.pid, self.NEW), p.kill(), p.wait()))
         why = self.line()
-        self.assertEqual(why, "it ended after it re-execed onto the installed herdr-task")
+        self.assertEqual(why, "it ended after it re-execed onto the installed shepherdr-task")
         self.assertEqual(install.step_words("scheduler", why), "scheduler: ended after re-execing")
 
     def test_a_long_command_line_on_a_narrow_terminal_is_read_whole(self):
@@ -1224,7 +1224,7 @@ class BusyScheduler(unittest.TestCase):
         p = a_scheduler(self)
         self.write(p.pid, self.OLD)
         self.time.at(298, lambda: (p.kill(), p.wait()))
-        self.assertEqual(self.line(), "it ended instead of re-execing onto the installed herdr-task")
+        self.assertEqual(self.line(), "it ended instead of re-execing onto the installed shepherdr-task")
         self.assertLess(self.time.t, 303)
 
     def test_pid_1_or_a_reused_pid_isnt_a_scheduler(self):
@@ -1242,12 +1242,12 @@ class BusyScheduler(unittest.TestCase):
         self.write(p.pid, self.OLD)
         self.time.at(20, lambda: (p.kill(), p.wait()))
         why = self.line()
-        self.assertEqual(why, "it ended instead of re-execing onto the installed herdr-task")
+        self.assertEqual(why, "it ended instead of re-execing onto the installed shepherdr-task")
         self.assertLess(self.time.t, 20 + 33)
         self.assertEqual(install.step_words("scheduler", why), "scheduler: ended instead of re-execing")
 
     def test_one_that_comes_back_on_the_new_code_passes(self):
-        """Not running at first, then started again (herdr-task's ensure_scheduler): a new pid on the new code."""
+        """Not running at first, then started again (shepherdr-task's ensure_scheduler): a new pid on the new code."""
         self.write(an_ended_process(), self.OLD)
         p = a_scheduler(self)
         self.time.at(12, lambda: self.write(p.pid, self.NEW))
@@ -1256,7 +1256,7 @@ class BusyScheduler(unittest.TestCase):
     def test_the_installed_hash_unread(self):
         with mock.patch.object(install, "probe", return_value=None):
             why = self.line()
-        self.assertEqual(why, "the installed herdr-task can't say its code's hash")
+        self.assertEqual(why, "the installed shepherdr-task can't say its code's hash")
         self.assertLess(self.time.t, 33)
         self.assertEqual(install.step_words("scheduler", why), "scheduler: code hash unread")
 
@@ -1293,7 +1293,7 @@ class BusySchedulerInstall(World):
         self.install()
         with self.assertRaises(Refused) as e:
             self.health(sleep=self.time.sleep)
-        self.assertIn("health failed at scheduler: still on the old herdr-task after 5 min", e.exception.why)
+        self.assertIn("health failed at scheduler: still on the old shepherdr-task after 5 min", e.exception.why)
         self.assertGreaterEqual(self.time.t, 300)
         self.set(stale_scheduler=False)
         self.assertEqual(self.rollback(sleep=self.time.sleep)["outcome"], "rolled-back")
@@ -1348,17 +1348,17 @@ class Pins(unittest.TestCase):
         self.assertIn('rec["hooks"] = set_hooks(r, rec, None if a.no_hooks else True)', text)
 
     def test_doctor_and_the_runner(self):
-        su = self.read("mods/tasks/bin/herdr_task/self_update.py")
+        su = self.read("mods/tasks/bin/shepherdr_task/self_update.py")
         self.assertIn("def clean_env(env, store=None):", su)
         self.assertIn('argv = ["shepherdr", "update"]', su)
         self.assertIn("env=clean_env(os.environ)", su)
         self.assertIn("TIMEOUT_S = 30 * 60", su)
         self.assertLess(30 * 60, install.UNKNOWN_AFTER_S)
         self.assertIn('raise Fail(f"Refused: only {s.name(t)}\'s own terminal can ask for its update.")', su)
-        self.assertIn('os.environ.get("HERDR_BROWSER_TASK") != s.key(t)', su)
-        sched = self.read("mods/tasks/bin/herdr_task/scheduler.py")
+        self.assertIn('os.environ.get("SHEPHERDR_BROWSER_TASK") != s.key(t)', su)
+        sched = self.read("mods/tasks/bin/shepherdr_task/scheduler.py")
         self.assertIn("def script_hash():", sched)
-        auto = self.read("mods/tasks/bin/herdr_task/automations.py")
+        auto = self.read("mods/tasks/bin/shepherdr_task/automations.py")
         self.assertIn('json.dump({"pid": os.getpid(), "hash": started', auto)
         self.assertIn('os.path.join(STORE, ".scheduler.json")', auto)
         # health's scheduler line: the file is written once as it starts, a re-exec keeps the pid (os.execv) and
@@ -1369,23 +1369,23 @@ class Pins(unittest.TestCase):
         self.assertLess(auto.index("nap(15, began)"), auto.index("if script_hash() != started"))
         self.assertIn('"--", sys.executable, ENTRY, "scheduler"]', sched)
         self.assertIn("may_update=bool(a.get(\"may_update\"))", auto)
-        base = self.read("mods/tasks/bin/herdr_task/base.py")
+        base = self.read("mods/tasks/bin/shepherdr_task/base.py")
         self.assertRegex(base, r"(?m)^STORE = ")
-        mach = self.read("mods/tasks/bin/herdr_task/machines.py")
+        mach = self.read("mods/tasks/bin/shepherdr_task/machines.py")
         self.assertIn("print(json.dumps(rows))", mach)
         self.assertIn('a["route"]', mach)
         self.assertIn("a['target']", mach)
 
     def test_update_shepherdr_status_json(self):
-        """The real herdr-task: --status --json prints the task's shepherdr_update with state, at and done_at, and
+        """The real shepherdr-task: --status --json prints the task's shepherdr_update with state, at and done_at, and
         exits 0 whatever it says; `show --json` carries the task's automation."""
         tmp = tempfile.mkdtemp(prefix="fork-pin-")
         self.addCleanup(shutil.rmtree, tmp, True)
         store, folder = os.path.join(tmp, "store"), os.path.join(tmp, "space-pin")
         os.makedirs(folder)
-        env = dict(os.environ, HERDR_TASK_STORE=store, HERDR_TASK_SETTINGS=os.path.join(tmp, "settings.json"),
+        env = dict(os.environ, SHEPHERDR_TASK_STORE=store, SHEPHERDR_TASK_SETTINGS=os.path.join(tmp, "settings.json"),
                    SHEPHERDR_NO_MIGRATE="1", PATH=os.path.join(tmp, "nobin") + os.pathsep + "/usr/bin:/bin")
-        ht = [sys.executable, os.path.join(ROOT, "mods", "tasks", "bin", "herdr-task")]
+        ht = [sys.executable, os.path.join(ROOT, "mods", "tasks", "bin", "shepherdr-task")]
         r = subprocess.run(ht + ["add", "pin", "--folder", folder, "--json"], capture_output=True, text=True,
                            env=env, timeout=60)
         self.assertEqual(r.returncode, 0, r.stderr)
@@ -1411,13 +1411,13 @@ class Pins(unittest.TestCase):
         self.assertEqual((u["state"], u["at"], u["done_at"]), ("failed", 1000, 2000))
         # `show --json` reads live agents through hc (refused under a test's HOME): its view is the task's own
         # fields, the run's automation among them, and a schedule's run records it there
-        self.assertIn("    v = dict(task)\n", self.read("mods/tasks/bin/herdr_task/output.py"))
+        self.assertIn("    v = dict(task)\n", self.read("mods/tasks/bin/shepherdr_task/output.py"))
         self.assertIn('t["automation"], t["automation_title"], t["automation_ref"] = a["id"]',
-                      self.read("mods/tasks/bin/herdr_task/automations.py"))
-        su = self.read("mods/tasks/bin/herdr_task/self_update.py")
+                      self.read("mods/tasks/bin/shepherdr_task/automations.py"))
+        su = self.read("mods/tasks/bin/shepherdr_task/self_update.py")
         self.assertIn('u = t["shepherdr_update"] = {"state": "running", "at": now()}', su)
         self.assertIn('u.update(state="ok" if code == 0 else "failed", done_at=now()', su)
-        self.assertIn("return int(time.time() * 1000)", self.read("mods/tasks/bin/herdr_task/base.py"))
+        self.assertIn("return int(time.time() * 1000)", self.read("mods/tasks/bin/shepherdr_task/base.py"))
 
 
 if __name__ == "__main__":

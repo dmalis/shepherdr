@@ -1,6 +1,6 @@
 """How a sync run ends (fork/specs/sync-pipeline.md, "Finishing the run" and "Completion commands", build task 3):
-`fork/bin/sync finish` prints the exact `herdr-task ready` command for the run's outcome after checking the branch
-is in a state that command accepts; and a pin that runs the completion table's cases against herdr-task's own
+`fork/bin/sync finish` prints the exact `shepherdr-task ready` command for the run's outcome after checking the branch
+is in a state that command accepts; and a pin that runs the completion table's cases against shepherdr-task's own
 `cmd_ready`, `review_refusal`, `quiet_ready` and `tick.facts` (the spec's "What was tried"), with local main stale and
 fast-forwarded, with and without recorded own work. A throwaway git world; hc and GitHub are never reached."""
 import os
@@ -39,7 +39,7 @@ class FinishCommand(World):
         self.assertEqual(self.sync("select")[1]["path"], "nothing")
         code, out = self.finish()
         self.assertEqual((code, out["outcome"]), (0, "nothing"), out)
-        self.assertEqual(self.cmd(out), ["herdr-task", "ready", self.RUN, "--folder", self.space, "--nothing"])
+        self.assertEqual(self.cmd(out), ["shepherdr-task", "ready", self.RUN, "--folder", self.space, "--nothing"])
         self.assertIsNone(self.st()["lease"], "a final phase lets the lease go")
 
     def test_another_runs_lease_is_nothing_and_untouched(self):
@@ -176,14 +176,14 @@ class FinishCommand(World):
         self.edit(phase="installing")
         code, out = self.finish()
         self.assertEqual((code, out["outcome"], out["keeps_lease"]), (0, "unknown", True))
-        self.assertEqual(shlex.split(out["before"][0])[:3], ["herdr-task", "alert", "Update outcome unknown"])
+        self.assertEqual(shlex.split(out["before"][0])[:3], ["shepherdr-task", "alert", "Update outcome unknown"])
         self.assertEqual(self.st()["lease"]["run"], self.RUN)
         self.edit(phase="broken")
         code, out = self.finish()
         self.assertIn("Rollback failed", out["told"])
 
     def test_unknown_after_a_merge_fetches_and_checks_the_branch(self):
-        """The unknown --told goes through herdr-task like any other: the merged branch fetched first, and a worktree
+        """The unknown --told goes through shepherdr-task like any other: the merged branch fetched first, and a worktree
         the command would refuse is refused here (the lease kept either way)."""
         self.merged_run()
         self.edit(phase="installing")
@@ -282,7 +282,7 @@ class ToldWords(unittest.TestCase):
 
 
 class Store:
-    """Enough of herdr_task.store.Store for the commands, in memory (as test/test_herdr_task.py's)."""
+    """Enough of shepherdr_task.store.Store for the commands, in memory (as test/test_shepherdr_task.py's)."""
 
     def __init__(self, tasks, folder):
         self.data, self.loc, self.dirty, self.write = {"tasks": tasks}, {"folder": folder, "kind": "repo",
@@ -309,16 +309,16 @@ class Store:
 
 
 class CompletionPin(unittest.TestCase):
-    """The completion table, run against herdr-task's own code: a bare repo for GitHub, the space, the run's
-    worktree; the task list, agents and GitHub lookups mocked (as test/test_herdr_task.py's MergedOnlyWithOwnWork).
+    """The completion table, run against shepherdr-task's own code: a bare repo for GitHub, the space, the run's
+    worktree; the task list, agents and GitHub lookups mocked (as test/test_shepherdr_task.py's MergedOnlyWithOwnWork).
     When one of these changes, the route `finish` prints may no longer work: fix both."""
 
     def setUp(self):
         sys.path.insert(0, BIN)
-        import herdr_task.commands as commands
-        import herdr_task.github as github
-        import herdr_task.tick as tick
-        from herdr_task.base import Fail
+        import shepherdr_task.commands as commands
+        import shepherdr_task.github as github
+        import shepherdr_task.tick as tick
+        from shepherdr_task.base import Fail
         self.commands, self.tick, self.Fail = commands, tick, Fail
         self.tmp = tempfile.mkdtemp(prefix="fork-pin-")
         self.addCleanup(shutil.rmtree, self.tmp, True)
@@ -372,7 +372,7 @@ class CompletionPin(unittest.TestCase):
         return argparse.Namespace(**base)
 
     def ready(self, **kw):
-        """herdr-task ready: None when accepted, else its refusal's words."""
+        """shepherdr-task ready: None when accepted, else its refusal's words."""
         try:
             self.commands.cmd_ready(self.args(**kw))
         except self.Fail as e:
@@ -402,7 +402,7 @@ class CompletionPin(unittest.TestCase):
         return git(w, "rev-parse", "HEAD")
 
     def fast_forward_local_main(self, mc):
-        """herdr-task's update_main after a merge: the local main moves, origin/main as last fetched doesn't."""
+        """shepherdr-task's update_main after a merge: the local main moves, origin/main as last fetched doesn't."""
         git(self.space, "fetch", "-q", self.origin, "main:refs/pin/m")
         git(self.space, "merge", "-q", "--ff-only", "refs/pin/m")
         self.assertNotEqual(git(self.space, "rev-parse", "refs/remotes/origin/main"), mc)

@@ -22,7 +22,7 @@ class FromAnAction(World):
         self.addCleanup(env.stop)
         os.environ.pop("HC_TERMINAL_ID", None)
         os.environ.pop("HC_TERMINAL_SOCKET", None)
-        foreign = mock.patch("herdr_task.base.FOREIGN_TERMINAL", False, create=True)
+        foreign = mock.patch("shepherdr_task.base.FOREIGN_TERMINAL", False, create=True)
         foreign.start()
         self.addCleanup(foreign.stop)
         self.caller = {}
@@ -66,16 +66,16 @@ class FromAnAction(World):
 
 
 class Pins(unittest.TestCase):
-    """The seams slice 7 relies on (#94): the report's `from` comes from feedback_page.person_from, and herdr-task's
+    """The seams slice 7 relies on (#94): the report's `from` comes from feedback_page.person_from, and shepherdr-task's
     --action is the person's own flag."""
 
     def test_person_from(self):
         from types import SimpleNamespace as NS
-        from herdr_task.feedback_page import person_from
+        from shepherdr_task.feedback_page import person_from
         self.assertEqual(person_from(NS(person=True, action=None)), {"person": True})
         self.assertEqual(person_from(NS(person=True, action="Send")), {"action": "Send"})
         here = os.path.dirname(os.path.abspath(__file__))
-        with open(os.path.join(here, "..", "mods", "tasks", "bin", "herdr_task", "feedback.py"), encoding="utf-8") as f:
+        with open(os.path.join(here, "..", "mods", "tasks", "bin", "shepherdr_task", "feedback.py"), encoding="utf-8") as f:
             self.assertIn('"from": person_from(args) if getattr(args, "person", False) else from_of(', f.read())
 
 

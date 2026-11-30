@@ -1,9 +1,9 @@
 // dmalis/shepherdr#602, What applies here: each value that shapes a project's tasks and each task, where it comes from
 // (Everywhere, This project, This task, Herdr's default, an older machine setting, or not recorded), when it reaches a
 // task, and what holds the task now, beside the chosen value (as GitHub shows a branch's merge requirements beside its
-// merge button). Read only: the settings file's layers as herdr-task merges them (herdr_task/settings.py settings_for:
+// merge button). Read only: the settings file's layers as shepherdr-task merges them (shepherdr_task/settings.py settings_for:
 // Everywhere, then the machine's older layer, then the repo's, field by field, null inherits, false and 0 are values) and
-// the facts herdr-task keeps on a task (its own --set, what its brief kept, its base, its launch). A value a task kept
+// the facts shepherdr-task keeps on a task (its own --set, what its brief kept, its base, its launch). A value a task kept
 // whose level its record doesn't name shows as not recorded, today's value beside it. Nothing here is kept anywhere.
 import type { AgentPick, AppliesFrom, AppliesRow, AppliesWhen, Task, TaskSettingFacts, WaitOwner } from './types.ts'
 import { ASK_AFTER_DEFAULT, askAfterOf, askAfterWords } from './ask-after.ts'
@@ -13,7 +13,7 @@ import { VISION_CHANGES_DEFAULT, VISION_CHANGES_KEY, VISION_CHANGES_LABEL, visio
 import { VISION_DEFAULT, VISION_KEY, VISION_PLUGIN, visionIsOff, visionPathProblem } from './vision.ts'
 
 /** a settings file's three layers for one repo, least specific first: Everywhere's, this machine's older one (set
- *  before machine scope went, SHEP-335: herdr-task still reads it), the repo's own (its "repos" entry, else the space
+ *  before machine scope went, SHEP-335: shepherdr-task still reads it), the repo's own (its "repos" entry, else the space
  *  sitting on it) */
 export interface Layers { everywhere: any; legacy: any; project: any }
 
@@ -32,7 +32,7 @@ export const KEPT_WORDS: Partial<Record<AppliesWhen, string>> = {
   moved: 'Moved onto it after it was added', unrecorded: 'When it was set isn’t recorded',
 }
 
-/** herdr-task's word for who set a value (settings.py FROM_WORDS' keys, brief_review's by) as a source; undefined: its
+/** shepherdr-task's word for who set a value (settings.py FROM_WORDS' keys, brief_review's by) as a source; undefined: its
  *  record says nothing (older history) */
 export function fromBy(by: unknown): AppliesFrom {
   if (by === null) return 'default'
@@ -45,13 +45,13 @@ const ORDER: [keyof Layers, AppliesFrom][] = [['project', 'project'], ['legacy',
 /** a CLI, model or effort as words: a short name, never anything longer a setting or a command may hold */
 const name = (v: unknown, n = 80) => (typeof v === 'string' && /^[\w.:@/[\]-]+$/.test(v.trim()) ? v.trim().slice(0, n) : undefined)
 
-/** one value as herdr-task reads it: the most specific layer holding it (null inherits), else undefined from 'default' */
+/** one value as shepherdr-task reads it: the most specific layer holding it (null inherits), else undefined from 'default' */
 export function valueOf(l: Layers, section: string, key: string): { v: unknown; from: AppliesFrom } {
   for (const [k, from] of ORDER) { const p = part(l[k], section); if (has(p[key])) return { v: p[key], from } }
   return { v: undefined, from: 'default' }
 }
 
-/** (agent, model, effort, speed) a launch command asks for, as herdr-task's argv_for writes them (settings.py
+/** (agent, model, effort, speed) a launch command asks for, as shepherdr-task's argv_for writes them (settings.py
  *  argv_model, argv_speed): its CLI's name, those two words and its tier only, never the command */
 export function argvPick(argv: unknown): { agent: string; model: string | null; effort: string | null; fast?: AgentPick['fast'] } | undefined {
   if (!Array.isArray(argv) || !argv.length) return undefined
@@ -81,7 +81,7 @@ export function argvPick(argv: unknown): { agent: string; model: string | null; 
   return { agent, model: name(model) ?? null, effort: name(effort, 20) ?? null, ...(fast !== undefined ? { fast } : {}) }
 }
 
-/** an agent pick merged field by field, as herdr-task does (settings_for: out[section].update), each field's source. An
+/** an agent pick merged field by field, as shepherdr-task does (settings_for: out[section].update), each field's source. An
  *  older setting's launch command (argv) wins, as worker_argv runs it: only its CLI, model and effort come back */
 export function pickOf(l: Layers, section: 'worker' | 'reviewer'): { pick: Partial<AgentPick>; from: AppliesFrom; fields: Record<string, AppliesFrom>; command?: true; plain?: Partial<AgentPick> } {
   const pick: Record<string, unknown> = {}, fields: Record<string, AppliesFrom> = {}
@@ -314,7 +314,7 @@ export function taskApplies(project: AppliesRow[], f: TaskSettingFacts, t: Pick<
     push('vision', { value: 'None kept', path: undefined, from: 'unknown', kept: true, when: 'brief', note: notes('It started before this setting, or with Project vision off', pluginNote), ...beside(pv, 'None kept', 'unknown') })
   } else if (set.vision !== undefined && !pluginNote) push('vision', { value: visionIsOff(set.vision) ? 'Off' : String(set.vision), path: visionIsOff(set.vision) ? undefined : true, from: 'task', note: undefined })
   else push('vision', null)
-  // Changes to the vision file (fork #616): its own --set, an override; herdr-task doesn't record who set it. What holds
+  // Changes to the vision file (fork #616): its own --set, an override; shepherdr-task doesn't record who set it. What holds
   // its merge for it beside it.
   const vcOwn = visionChangesOf(set.vision_changes)
   const vcHold = f.holds?.vision && t.status !== 'done' ? f.holds.vision : undefined
@@ -390,7 +390,7 @@ const clock = (ms: number) => new Intl.DateTimeFormat(undefined, { hour: 'numeri
 /** core/tasks.js readyWait's words that say only that it merges by itself, not what it waits on */
 const ITSELF = new Set(['Merging', 'Merges once its checks pass'])
 
-/** what holds its merge now, in a few words, from what herdr-task already keeps (proof_hold, review_risk, a failed
+/** what holds its merge now, in a few words, from what shepherdr-task already keeps (proof_hold, review_risk, a failed
  *  merge, its checks' wait, GitHub's approval, queue or limit as its row says them, why a Ready task waits for the
  *  person). Ready to merge by itself with no such cause kept (an issue line GitHub doesn't show yet, say): not recorded */
 export function mergeHold(f: TaskSettingFacts, t: Pick<Task, 'status' | 'checksWait' | 'waitsWhy' | 'mergeFailed'>): string | undefined {

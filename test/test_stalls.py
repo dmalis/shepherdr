@@ -1,4 +1,4 @@
-"""The quiet stall view's one record in herdr-task (dmalis/shepherdr#488): news_pass keeps the stalls stall_of() already
+"""The quiet stall view's one record in shepherdr-task (dmalis/shepherdr#488): news_pass keeps the stalls stall_of() already
 found in `.stall-view/stalls.json`, atomically, bounded, and a failure there never stops the news. Plus the held words' parity:
 the app's (service/stalls.ts heldWords) are the sync's own (fork/sync/gate.py held_words)."""
 import home_guard  # noqa: F401  (first: a throwaway HOME, the agent's own terminal dropped)
@@ -11,13 +11,13 @@ import tempfile
 import unittest
 from unittest import mock
 
-import test_herdr_task as th
+import test_shepherdr_task as th
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, th.BIN)
 sys.path.insert(0, os.path.join(ROOT, "fork"))
 
-from herdr_task import stalls  # noqa: E402
+from shepherdr_task import stalls  # noqa: E402
 
 
 class Keep(unittest.TestCase):
@@ -82,7 +82,7 @@ class Keep(unittest.TestCase):
         settings = os.path.join(self.tmp, "settings.json")
         with open(settings, "w") as f:
             json.dump({"everywhere": {"plugins_off": ["stalls"]}}, f)
-        with mock.patch.dict(os.environ, {"HERDR_TASK_SETTINGS": settings}):
+        with mock.patch.dict(os.environ, {"SHEPHERDR_TASK_SETTINGS": settings}):
             self.assertFalse(stalls.keep({"shop#1": ("quiet:1", "a")}, {"shop"}, set()))
         self.assertFalse(os.path.exists(self.path))
 
@@ -97,7 +97,7 @@ class Keep(unittest.TestCase):
     def test_never_a_task_lists_file(self):
         """A task list is the store's <slug>.json, and a slug never holds a / (store.py slug_of): even the list of a
         folder named .stalls or .stall-view stays apart from this file."""
-        from herdr_task.store import slug_of
+        from shepherdr_task.store import slug_of
         for folder in ("/x/.stalls", "/x/.stall-view", "/.stall-view/stalls"):
             self.assertNotIn("/", slug_of(folder))
         self.assertEqual(os.path.relpath(self.unpatched, stalls.STORE), os.path.join(".stall-view", "stalls.json"))
@@ -159,7 +159,7 @@ class InNews(unittest.TestCase):
 
 
     def history_here(self):
-        from herdr_task import stall_history
+        from shepherdr_task import stall_history
         for name in ("OPEN", "HISTORY"):
             p = mock.patch.object(stall_history, name, os.path.join(self.tmp, ".stall-view", f"{name.lower()}.json"))
             p.start()
@@ -227,7 +227,7 @@ class History(unittest.TestCase):
     files."""
 
     def setUp(self):
-        from herdr_task import stall_history as h
+        from shepherdr_task import stall_history as h
         self.h = h
         self.tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.tmp, True)
@@ -326,7 +326,7 @@ class History(unittest.TestCase):
                 self.tick({}, {"shop#1": ("worked", None)})
 
     def test_archived_while_stalled_ends_it_whatever_its_mark_says(self):
-        """An idle worker with background work can be archived (herdr-task archive) and still read quiet."""
+        """An idle worker with background work can be archived (shepherdr-task archive) and still read quiet."""
         self.tick({"shop#1": "quiet:5"})
         self.tick({"shop#1": "quiet:5"}, {"shop#1": ("archived", None)})
         self.assertEqual([e["end"] for e in self.history()], ["archived"])
@@ -404,7 +404,7 @@ class History(unittest.TestCase):
         settings = os.path.join(self.tmp, "settings.json")
         with open(settings, "w") as f:
             json.dump({"everywhere": {"plugins_off": ["stalls"]}}, f)
-        with mock.patch.dict(os.environ, {"HERDR_TASK_SETTINGS": settings}):
+        with mock.patch.dict(os.environ, {"SHEPHERDR_TASK_SETTINGS": settings}):
             self.assertIsNone(self.tick({"shop#1": "quiet:5"}))
         self.assertFalse(os.path.exists(os.path.dirname(self.h.OPEN)))
 
@@ -421,12 +421,12 @@ class History(unittest.TestCase):
 
 
 class Command(unittest.TestCase):
-    """`herdr-task stalls`: read only, its summary from a fixture."""
+    """`shepherdr-task stalls`: read only, its summary from a fixture."""
 
     NOW = 100 * 24 * 60 * MIN
 
     def setUp(self):
-        from herdr_task import stall_history as h
+        from shepherdr_task import stall_history as h
         self.h = h
         self.tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.tmp, True)
@@ -458,9 +458,9 @@ class Command(unittest.TestCase):
     def run_cli(self, *argv):
         import contextlib
         import io
-        from herdr_task import cli
+        from shepherdr_task import cli
         out = io.StringIO()
-        with mock.patch.object(sys, "argv", ["herdr-task", "stalls", *argv]), contextlib.redirect_stdout(out), \
+        with mock.patch.object(sys, "argv", ["shepherdr-task", "stalls", *argv]), contextlib.redirect_stdout(out), \
                 contextlib.redirect_stderr(out):
             code = cli.main()
         return code, out.getvalue()
@@ -523,17 +523,17 @@ class Command(unittest.TestCase):
         settings = os.path.join(self.tmp, "settings.json")
         with open(settings, "w") as f:
             json.dump({"everywhere": {"plugins_off": ["stalls"]}}, f)
-        with mock.patch.dict(os.environ, {"HERDR_TASK_SETTINGS": settings}):
+        with mock.patch.dict(os.environ, {"SHEPHERDR_TASK_SETTINGS": settings}):
             self.assertEqual(json.loads(self.run_cli("--json")[1]), {"off": True})
             self.assertIn("The stall view is off", self.run_cli()[1])
 
 
 class Overdue(unittest.TestCase):
-    """The overdue waits (dmalis/shepherdr#597, herdr_task/overdue.py): one row per wait, by its source and instance,
+    """The overdue waits (dmalis/shepherdr#597, shepherdr_task/overdue.py): one row per wait, by its source and instance,
     since its own start time, with its recorded cause or none; read only from what Herdr already recorded."""
 
     def setUp(self):
-        from herdr_task import overdue, news, reviewers, automations
+        from shepherdr_task import overdue, news, reviewers, automations
         self.o = overdue
         self.tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.tmp, True)
@@ -559,7 +559,7 @@ class Overdue(unittest.TestCase):
         self.assertEqual(self.rows(t), [{"id": "stopped:f#4:5000", "kind": "stopped", "since": 5000, "what": "Fix login",
                                          "cause": "Out of allowance: its plan's limit", "task": "f#4", "space": "sp1", "list": "f"}])
         # the person's own Stop, and No on its folder trust, are confirmed stops too: it waits for them to carry it on
-        from herdr_task.agents import BY_YOU, NOT_TRUSTED
+        from shepherdr_task.agents import BY_YOU, NOT_TRUSTED
         for why in (BY_YOU, NOT_TRUSTED):
             [r] = self.rows({**t, "stopped_by": "you", "stopped_why": why, "wait": None})
             self.assertEqual((r["kind"], r["since"], r["cause"]), ("stopped", 5000, why))
@@ -623,12 +623,12 @@ class Overdue(unittest.TestCase):
 
     def test_held_messages_are_one_row_each_even_with_the_same_words_and_no_words_in_them(self):
         tasks = {"f#4": ("Fix login", "running", "sp1", False), "f#5": ("Old", "done", "sp1", False)}
-        peer = '<herdr-assistant from="vm/t3" machine="vm" space="shop" can-reply="yes">Please look at the build</herdr-assistant>'
+        peer = '<shepherdr-assistant from="vm/t3" machine="vm" space="shop" can-reply="yes">Please look at the build</shepherdr-assistant>'
         self.write_held({"t1": [{"text": "same", "how": "news", "at": 50}, {"text": "same", "how": "news", "at": 50},
                                 {"text": peer, "how": "news", "at": 60}],
                          "t2": [{"text": "a private note", "how": "send", "at": 70, "task": "f#4"}],
                          "t3": [{"text": "gone", "how": "send", "at": 80, "task": "f#5"}, {"text": "x", "at": 90, "task": "f#77"}]})
-        self.o.saw("t1", {"labels": {"herdr.coordinator.space": "sp1"}}, "typing")
+        self.o.saw("t1", {"labels": {"shepherdr.coordinator.space": "sp1"}}, "typing")
         rows = self.o.of_held(tasks)
         self.assertEqual([(r["kind"], r["what"], r["cause"], r.get("space")) for r in rows], [
             ("held", "A message for an Assistant", "the person is writing to it", "sp1"),
@@ -639,7 +639,7 @@ class Overdue(unittest.TestCase):
         self.assertEqual(len(set(ids)), 4)
         self.assertTrue(all(i.startswith(f"held:{a}:{at}:") for i, (a, at) in zip(ids, (("t1", 50), ("t1", 50), ("t1", 60), ("t2", 70)))))
         text = json.dumps(rows)
-        for words in ("same", "Please look", "a private note", "herdr-assistant"):
+        for words in ("same", "Please look", "a private note", "shepherdr-assistant"):
             self.assertNotIn(words, text)
         # nothing saw what holds them (an older pass, or none): no cause
         self.o._saw.clear()
@@ -649,7 +649,7 @@ class Overdue(unittest.TestCase):
         """Settings › Plugins › Stalls (service/next.ts) says a working task shows after 20 minutes with nothing
         happening, or once past its estimate by as much again, at least 20 minutes: news.py's rules."""
         import inspect
-        from herdr_task import news
+        from shepherdr_task import news
         self.assertEqual(news.QUIET_MS, 20 * 60000)
         self.assertIn("gone > eta + max(eta, 20)", inspect.getsource(news.stall_of))
 
@@ -668,7 +668,7 @@ class Overdue(unittest.TestCase):
 
     def test_an_agent_back_at_its_shell_says_so_and_never_a_restart(self):
         self.write_held({"t1": [{"text": "hi", "how": "news", "at": 50}]})
-        self.o.saw("t1", {"labels": {"herdr.coordinator.space": "sp1"}}, "shell")
+        self.o.saw("t1", {"labels": {"shepherdr.coordinator.space": "sp1"}}, "shell")
         self.assertEqual(self.o.of_held({})[0]["cause"], "its agent exited: nothing is typed into its shell")
         self.assertFalse(any("restart" in w or "starting" in w for w in self.o.HELD_WHY.values()))
 
@@ -679,7 +679,7 @@ class Overdue(unittest.TestCase):
         self.write_held({"t1": [{"text": "hi", "how": "news", "at": 50}]})
         self.s.data.update(automations=[{"id": 1, "checking": {"since": 1}}])
         read = []
-        with mock.patch.dict(os.environ, {"HERDR_TASK_SETTINGS": settings}), \
+        with mock.patch.dict(os.environ, {"SHEPHERDR_TASK_SETTINGS": settings}), \
                 mock.patch.object(self.o, "of_task", lambda *a: read.append("task") or []), \
                 mock.patch.object(self.o, "of_held", lambda *a: read.append("held") or []), \
                 mock.patch.object(self.o, "of_reviewers", lambda *a: read.append("reviewers") or []):
@@ -763,13 +763,13 @@ class Overdue(unittest.TestCase):
         import contextlib
         import io
         out = io.StringIO()
-        with mock.patch.object(self.o, "now", lambda: at), mock.patch("herdr_task.base.plugin_off", lambda p: off), \
+        with mock.patch.object(self.o, "now", lambda: at), mock.patch("shepherdr_task.base.plugin_off", lambda p: off), \
                 contextlib.redirect_stdout(out):
             self.o.cmd_overdue(argparse.Namespace(space=space, json=json_out))
         return out.getvalue()
 
     def test_past_the_apps_bound_every_overdue_wait_is_in_herdr_task_overdue(self):
-        """51 overdue held messages in one space: the app's file keeps the oldest 50 and counts 1, and `herdr-task
+        """51 overdue held messages in one space: the app's file keeps the oldest 50 and counts 1, and `shepherdr-task
         overdue`, the command its overflow line names, lists all 51, the 51st too; a wait not due yet is in neither."""
         path = os.path.join(self.tmp, ".stall-view", "stalls.json")
         waits = os.path.join(self.tmp, ".stall-view", "waits.json")
@@ -846,7 +846,7 @@ class Overdue(unittest.TestCase):
             self.assertIn("Not saved lately", self.overdue_cmd(1000 + 3 * stalls.FRESH_MS + 1))
 
     def test_the_commands_limits_are_the_apps(self):
-        """overdue.LIMITS (herdr-task overdue) is service/stalls.ts LIMITS, in minutes."""
+        """overdue.LIMITS (shepherdr-task overdue) is service/stalls.ts LIMITS, in minutes."""
         import re
         with open(os.path.join(ROOT, "service", "stalls.ts")) as fh:
             ts = fh.read()
@@ -893,7 +893,7 @@ class Overdue(unittest.TestCase):
         self.assertTrue(seen["asked_why"])
 
     def test_a_dependency_keeps_its_since_when_set_again(self):
-        from herdr_task import queues
+        from shepherdr_task import queues
         s = th.Store([{"id": 1, "title": "A"}])
         t = s.data["tasks"][0]
         clock = [1000]
@@ -934,7 +934,7 @@ class OverdueInNews(unittest.TestCase):
 
     def test_a_failure_reading_a_wait_never_stops_the_news_or_the_stalls(self):
         path = self.keep_here()
-        from herdr_task import overdue
+        from shepherdr_task import overdue
         with mock.patch.object(overdue, "of_task", side_effect=ValueError("bad record")):
             report = self.run_pass(stopped_by="error", stopped_at=1)
         self.assertEqual(report.get("waits_error"), "bad record")
@@ -942,7 +942,7 @@ class OverdueInNews(unittest.TestCase):
         self.assertIn("stalls", self.saved(path))
 
     def test_what_holds_a_held_message_is_seen_by_the_held_pass(self):
-        from herdr_task import overdue
+        from shepherdr_task import overdue
         with open(self.news.HELD, "w") as f:
             json.dump({"asst-1": [{"text": "hello", "how": "news", "at": 1}]}, f)
         with mock.patch.object(self.news, "front", lambda k: "agent"), mock.patch.object(self.news, "typing", lambda a, k=None: True), \
@@ -951,10 +951,10 @@ class OverdueInNews(unittest.TestCase):
             self.assertEqual(saw["asst-1"]["why"], "typing")
 
     def test_a_held_message_whose_agent_is_back_at_its_shell_keeps_its_space_and_cause(self):
-        from herdr_task import overdue, revive
+        from shepherdr_task import overdue, revive
         with open(self.news.HELD, "w") as f:
             json.dump({"asst-1": [{"text": "hello", "how": "news", "at": self.news.now()}]}, f)
-        k = {"address": "asst-1", "labels": {"herdr.coordinator.space": "sp1"}}
+        k = {"address": "asst-1", "labels": {"shepherdr.coordinator.space": "sp1"}}
         # what it saw: its shell in front, for an Assistant too (its restart may wait on its cooldown, or fail; one
         # that works takes the messages with it, so no row)
         for assistant, why, restarts in ((True, "shell", 1), (False, "shell", 0)):
@@ -973,7 +973,7 @@ class OverdueInNews(unittest.TestCase):
         # a delivery pass on its own (no news pass read the switch yet): it reads it once, and keeps nothing while off
         asked = []
         with mock.patch.object(overdue, "_saw", {}) as saw, mock.patch.object(overdue, "_off", [None]), \
-                mock.patch("herdr_task.base.plugin_off", lambda p: asked.append(p) or True):
+                mock.patch("shepherdr_task.base.plugin_off", lambda p: asked.append(p) or True):
             overdue.saw("asst-1", k, "typing")
             overdue.saw("asst-2", k, "typing")
             self.assertEqual((saw, asked), ({}, ["stalls"]))
@@ -1007,7 +1007,7 @@ class OverdueSchedule(unittest.TestCase):
     add = th.ScheduleCheck.add
 
     def overdue(self):
-        from herdr_task import overdue
+        from shepherdr_task import overdue
         with self.store_mod.Store(self.store_mod.locate(self.folder), write=False) as s, \
                 mock.patch.object(self.au, "starts_runs", lambda s, a: True):
             return [(r["since"], r["cause"]) for r in overdue.of_schedules(s)]
@@ -1037,7 +1037,7 @@ class OverdueSchedule(unittest.TestCase):
     def test_reasons_folded_behind_an_open_run_keep_their_age_through_its_check(self):
         """One run at a time (--fold) and a check: reasons that waited 40 minutes behind an open run are as old when the
         run closes and their check starts; the next reasons, after a run took these, are a wait of their own."""
-        from herdr_task import overdue
+        from shepherdr_task import overdue
         self.auto("add", title="Install", prompt="Install it.", when="every 30 minutes", fold=True, check="echo go")
         jobs = []
         for p in (mock.patch.object(self.gate, "now", lambda: self.clock), mock.patch.object(self.gate, "job", lambda s, a, r: jobs.append(a["id"]))):
@@ -1070,7 +1070,7 @@ class OverdueSchedule(unittest.TestCase):
         """--fold, --gap 90 and a check: reasons folded at minute 30 stay one wait, as old, when the run closes at
         minute 60 and the gap holds them (listed, its gap the cause), and when the gap ends and their check starts at
         minute 90."""
-        from herdr_task import overdue
+        from shepherdr_task import overdue
         self.auto("add", title="Install", prompt="Install it.", when="every 30 minutes", fold=True, gap="90", check="echo go")
         jobs = []
         for p in (mock.patch.object(self.gate, "now", lambda: self.clock), mock.patch.object(self.au, "now", lambda: self.clock),

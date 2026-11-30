@@ -2,10 +2,10 @@
   "issue": 12,
   "name": "held for the true reason while the Assistant asks something",
   "files": [
-    "mods/tasks/bin/herdr_task/news.py",
-    "mods/tasks/bin/herdr_task/machines.py"
+    "mods/tasks/bin/shepherdr_task/news.py",
+    "mods/tasks/bin/shepherdr_task/machines.py"
   ],
   "tests": [
-    "test/test_herdr_task.py::HeldForTheTrueReason"
+    "test/test_shepherdr_task.py::HeldForTheTrueReason"
   ]
 }

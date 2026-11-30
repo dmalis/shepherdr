@@ -20,9 +20,9 @@ The building tasks follow this spec, one per slice ([Build plan](#build-plan)).
 | Word | Meaning |
 |---|---|
 | **friction** | Anything in Shepherdr that cost the person: a bug, a screen that confused them, a workaround, a step an agent did by hand that should happen on its own, a mistake Shepherdr's own words led an agent into. Never the person's own project's bugs. |
-| **problem** | One friction as Shepherdr records it: one row of herdr-task's feedback record, with a stable id. |
+| **problem** | One friction as Shepherdr records it: one row of shepherdr-task's feedback record, with a stable id. |
 | **report** | One time a problem was noticed: by a task's agent, an Assistant, or the person. A problem keeps every report it got. |
-| **the record** | `<herdr-task store>/.feedback.json`, upstream's file (`feedback.py`'s `STATE`). This spec adds fields to it; nothing new is stored anywhere else. |
+| **the record** | `<shepherdr-task store>/.feedback.json`, upstream's file (`feedback.py`'s `STATE`). This spec adds fields to it; nothing new is stored anywhere else. |
 | **draft** | The exact issue or comment that would be posted: destination, action, title, body, already redacted. Each change makes a new revision. |
 | **approval** | The person's yes to one draft revision, recorded in the record and used once. |
 | **the feedback repo** | Where problems are filed: Settings › Agents › Feedback repo (`agents.feedback_repo`), upstream Shepherdr's by default. |
@@ -33,7 +33,7 @@ The building tasks follow this spec, one per slice ([Build plan](#build-plan)).
 
 | Step | Where it lives today | By hand? | What gets lost |
 |---|---|---|---|
-| **Capture: a task's agent** | `herdr-task feedback "<line>" --details …` (upstream, `feedback.py`); a reviewer's "Shepherdr feedback:" line, passed on by its worker | No: one command, returns at once | It reaches the Assistant as one news row, "Feedback noted from <task>". If the Assistant is busy or the chat moves on, the row scrolls away. The record keeps it as `told`, but nothing shows it to the person. With no Assistant running, the report is not kept at all (`feedback.py`, "no-assistant"). |
+| **Capture: a task's agent** | `shepherdr-task feedback "<line>" --details …` (upstream, `feedback.py`); a reviewer's "Shepherdr feedback:" line, passed on by its worker | No: one command, returns at once | It reaches the Assistant as one news row, "Feedback noted from <task>". If the Assistant is busy or the chat moves on, the row scrolls away. The record keeps it as `told`, but nothing shows it to the person. With no Assistant running, the report is not kept at all (`feedback.py`, "no-assistant"). |
 | **Capture: the Assistant** | Words: upstream's "Feedback for Shepherdr" section (real Shepherdr problems, the person's frustration); our FORK.md "Every friction is a candidate fix" (confusion, workarounds, its own misses), only in this repo's space | Yes: the Assistant has to notice | Upstream's words leave out confusion and workarounds. Ours reach only this space's Assistant, not the spaces where the person does their other work. |
 | **Capture: the person** | The sidebar's Feedback box: sends "File this feedback as an issue…" to Everything's chat | No | The box closes before the send is confirmed. Nothing ties it to the record, so it isn't followed after filing. |
 | **Capture: a failed action** | An error toast in the app | — | Nothing. The toast disappears and nobody is asked. |
@@ -41,7 +41,7 @@ The building tasks follow this spec, one per slice ([Build plan](#build-plan)).
 | **Triage: already fixed?** | Our "check upstream first" rule (#83), words only | Yes | Every user but us may file a problem a newer release already fixes. |
 | **Shape** | The Assistant's own words (`--goal`, `--fix` …); for us, the shaping-a-request skill | Yes | The reporter's suggested fix sits in free text; the person never sees a fix next to the problem unless the Assistant writes one. |
 | **The yes** | A question card, "Leave feedback for Shepherdr about …?" Yes / No / Edit first; for us, "File it and fix it?" in chat | Yes | No "Not now": an unanswered card is gone when the chat moves on. The yes is not tied to the text: Yes runs `--file`, which writes the body when it runs; only Edit first shows it. "Once per problem" is a 12-hour quiet time in the code (`AGAIN_MS`), so the same problem reported a day later is offered again. |
-| **File** | `herdr-task feedback --file` (redacted, `gh issue create`) | No | A post that succeeded but whose answer was lost can be posted again: the state goes back when the answer is missing. |
+| **File** | `shepherdr-task feedback --file` (redacted, `gh issue create`) | No | A post that succeeded but whose answer was lost can be posted again: the state goes back when the answer is missing. |
 | **Build** | For us: an issue and a task, by hand from the Assistant | Yes | A problem filed from another space never reaches this repo's space as work. |
 | **Install** | Our "Install merged" schedule (upstream-sync skill) | No | — |
 | **Confirm on a device** | For us: the device-check rule (#83), words and a label | Yes | Everyone else: nothing. "Merged" was read as "works" for a fix no device had seen. |
@@ -192,7 +192,7 @@ recorded, and the box says so. Test: a box report from a space with offers off i
 
 | Source | How | New |
 |---|---|---|
-| A task's agent, a reviewer (through its worker), a schedule's run | `herdr-task feedback "<line>" --details … [--fix "<one line>"] [--kind …]` | Saved first, then told (with no Assistant running: saved, and shown on the page). `--fix` and `--kind`; the brief's feedback line and `AGENT_NOTE` mention `--fix`. |
+| A task's agent, a reviewer (through its worker), a schedule's run | `shepherdr-task feedback "<line>" --details … [--fix "<one line>"] [--kind …]` | Saved first, then told (with no Assistant running: saved, and shown on the page). `--fix` and `--kind`; the brief's feedback line and `AGENT_NOTE` mention `--fix`. |
 | The Assistant | The same command, for what it notices: the person's frustration (today), **and** the person confused by a screen, working around something, an agent doing by hand what should be automatic, an agent's mistake that Shepherdr's words led to. A confused emoji reaction is a clue to look, never a report by itself. | Words ([Instructions](#instructions)). It records without asking and says so in one line ("Noted for Shepherdr: the reply bubble doesn't show which message it answers."). |
 | The person | The Feedback box, at the top of the Feedback page. What they write is saved as a report (`from: person`) before anything is sent; the box keeps their text if saving fails. Filing it still takes the yes on its draft, like any other. | Saved and followed |
 | A failed action | Report on its error toast opens the box prefilled with the action's name ([Report from a failed action](#report-from-a-failed-action)) | New |
@@ -202,7 +202,7 @@ or data. Redaction is the second pass, not the first.
 
 ### Check before filing
 
-`herdr-task feedback --key K --check`: read-only GitHub calls with the person's own `gh`, run once a problem has
+`shepherdr-task feedback --key K --check`: read-only GitHub calls with the person's own `gh`, run once a problem has
 `search` words (so nothing leaves the machine before an agent wrote public words), and again right before posting:
 
 1. **The feedback repo's issues, open and closed** (today: open only). A closed match shows its reason: completed
@@ -225,7 +225,7 @@ the release and the maintainer's words on each match.
 
 ### Shape
 
-The Assistant shapes a problem when it is free, never before answering the person: `herdr-task feedback --key K
+The Assistant shapes a problem when it is free, never before answering the person: `shepherdr-task feedback --key K
 --shape --fix "<one line>" --search "<public words>"` writes `fix` and `search`, and starts the check. Adding the
 draft's fields (`--title … --goal … --happened … --expected … --repro …`, and `--comment owner/name#n` for a comment)
 writes a new draft revision: redacted, the body `--dry-run` shows today, with its whole target. It posts nothing. A problem nobody shaped still shows with the reporter's words and their suggested fix, or "No fix
@@ -244,7 +244,7 @@ the person didn't see.
   owner/name"), then the title and body exactly as they will be posted, redactions shown as `<name>`, `<host>`. Its
   primary button is **Post it**; Cancel closes it. A line set in Settings (`agents.feedback_note`, empty by default) shows
   above it; ours says "A new issue posted here also starts a fix in this repo's space" ([The fork's parts](#the-forks-parts)). Post it records an approval for that revision and target
-  (the service runs `herdr-task feedback --key K --approve <rev>`, a command refused in any agent's terminal, as
+  (the service runs `shepherdr-task feedback --key K --approve <rev>`, a command refused in any agent's terminal, as
   `fork/bin/sync clear-broken` is), then sends the origin's Assistant the person's message "Post the feedback about
   “<line>”" with a hidden `<hc feedback id="…" rev="N"/>` line, the way a reply carries `<hc reply-to>`
   (`core/send.js`, hidden by `core/chat-log.js`). It is the person's own message, sent by their tap, as a
@@ -259,7 +259,7 @@ the person didn't see.
 - **Upstream's paths still work, through the draft.** `--file` without `--rev` (upstream's card flow, the template's
   "Yes: `--file`", and the old Feedback box's message to Everything) no longer posts: it writes the draft and answers
   with the words to show it and ask again ("Show the person this draft with where it goes, then on their yes:
-  `herdr-task feedback --key K --approve 3 --by chat` and `--file --rev 3`"). The words come from the command's
+  `shepherdr-task feedback --key K --approve 3 --by chat` and `--file --rev 3`"). The words come from the command's
   output, as upstream's `offer_words` do today, so the template doesn't change.
 - **Filing** (`--file --rev N`, only an Assistant, as upstream) refuses unless an approval matches that revision and
   target, the decision isn't Not now or Never, and the origin's Feedback offers is on. It posts the stored draft as it
@@ -371,7 +371,7 @@ show their error under the card, and are left for a later change.
 
 ### Follow it to live
 
-- **The issue's state.** While a problem is filed or followed and not done, `herdr-task feedback --track` reads its
+- **The issue's state.** While a problem is filed or followed and not done, `shepherdr-task feedback --track` reads its
   issue at most once an hour: `gh issue view` for state and reason, and, for a duplicate, the issue's timeline
   (GitHub's GraphQL `MarkedAsDuplicateEvent`, its `canonical` issue) to follow the issue it points to. The service's
   job runner (`service/jobs.ts`) starts it only when something is followed.
@@ -390,7 +390,7 @@ show their error under the card, and are left for a later change.
   (`bin/shepherdr`), pinned by tests. An install without a build is "unknown": no "On this
   machine" from evidence, only the person's Works.
 - **On this machine, only with evidence.** The installed build contains the fix commit (the same compare), or an
-  install says so itself: `herdr-task feedback --installed <build> --issues <url>…` replaces the list of issues that
+  install says so itself: `shepherdr-task feedback --installed <build> --issues <url>…` replaces the list of issues that
   build carries, and is ignored unless `<build>` is the build the installer recorded. An issue not in the newest
   list loses "On this machine" (a rollback, a dropped patch), and so does every issue when the recorded build changes
   to one that wasn't checked. For a fork whose issues stay open while a fix is carried (ours: `Part of`, never
@@ -409,7 +409,7 @@ and always shows the draft, and that the template's "offer once" is done through
 (as `offer_words` today) gives the exact next step at each point. Upstream's template section stays as it is (the
 fork-patch skill: templates are upstream's); if upstream takes this, the words belong in its template instead.
 
-For us, FORK.md's "Every friction is a candidate fix" is brought in line: the Assistant records the friction (`herdr-task
+For us, FORK.md's "Every friction is a candidate fix" is brought in line: the Assistant records the friction (`shepherdr-task
 feedback`), says in the same reply what went wrong and the fix in one or two lines, and the person's yes comes on the
 page or in chat, on the draft.
 
@@ -419,16 +419,16 @@ page or in chat, on the draft.
   also the yes to build it; the confirmation sheet says so before Post it. Built in our skills and one small fork
   script, `fork/bin/found`, not in Shepherdr. Its record (`~/.local/state/shepherdr-fork/found.json`, private) holds
   one handoff per issue, keyed by the issue's whole identity (`owner/name#n`):
-  1. `pending`: every `found` run first sweeps the feedback record (`herdr-task feedback --list --all --json`,
+  1. `pending`: every `found` run first sweeps the feedback record (`shepherdr-task feedback --list --all --json`,
      read-only) and makes a pending handoff for each approved new issue in our repo that is `posted` and has none
      yet, however it got there: a post with an answer, or one found later by reconciling. The filing Assistant runs
      `fork/bin/found` right after it files, and a daily caller runs it too, so a post found by reconciling is
      handed off within a day. That caller was the daily not-filed run, which the closed loop (#133) removed: this
      slice picks another, such as the "Upstream sync" schedule's run. A comment on an existing issue makes no handoff.
-  2. `sent`: `found` sends this repo's space's Assistant the issue's link with `herdr-task tell-assistant`. A send
+  2. `sent`: `found` sends this repo's space's Assistant the issue's link with `shepherdr-task tell-assistant`. A send
      that fails or times out stays `pending`; every `found` run sends each pending one again.
   3. `taken`: the receiving Assistant runs `fork/bin/found took <issue> --task <task>` once the work is in a task, a
-     new one or a running one it replied to (`herdr-task reply` leaves the brief as it was, so the brief can't be
+     new one or a running one it replied to (`shepherdr-task reply` leaves the brief as it was, so the brief can't be
      the record). `found.json` keeps that issue-to-task link, and the receiver asks `found` first (`fork/bin/found
      task <issue>`): an issue already taken is not added again, so a message that arrived twice makes one piece of
      work. A handoff `sent` but not `taken` after a day is sent again.
@@ -438,7 +438,7 @@ page or in chat, on the draft.
 - **The upstream decision** is as the upstream-issue skill has it since the closed loop (#133): a live fix is
   `not-filed` (not offered upstream yet) until an upstream round the person asks for offers it, or they say keep it
   ours or undo it. Nobody asks per fix.
-- **Record everything, ask rarely.** Our agents record every friction at once with `herdr-task feedback`, and the
+- **Record everything, ask rarely.** Our agents record every friction at once with `shepherdr-task feedback`, and the
   Assistant asks "File it and fix it?" only when it hurts now; the rest waits under Found for the person to pick
   (FORK.md: "Record it at once"). The page makes "Works" visible first. An "Offer it to Shepherdr's
   makers" button on a working row is left for later.
@@ -468,14 +468,14 @@ page or in chat, on the draft.
   reads), with the person's own `gh`.
 - **The tap is the person's message.** Post it and Write it up send a message the person chose to send, as a
   suggested-reply bubble does. Nothing types keys, slash commands or menu choices into an agent; no agent prompt is
-  answered for the person. News reaches Assistants the way it does today (herdr-task's held news, sent only while the
+  answered for the person. News reaches Assistants the way it does today (shepherdr-task's held news, sent only while the
   person isn't writing).
 - **No agent internals.** Nothing reads an agent's sign-in, tokens, usage, limits or settings files, or drives its
   interface. The only outside tool is `gh`, GitHub's official CLI, with documented commands and the documented REST
   and GraphQL APIs. No agent account is touched, so docs/agents-and-terms.md needs no new row; each slice's pull
   request says so.
 - **Other machines:** read with `hc exec --on <machine>`, herdr-core's own way to run a command there, never
-  `herdr-task --on` (which copies its bundle over), and never installing or updating anything there.
+  `shepherdr-task --on` (which copies its bundle over), and never installing or updating anything there.
 - **The repo may be public.** Agents write reports and drafts in public-safe words first. Then upstream's `redact()`
   (secrets, tokens, emails, home paths, tailnet names, IP addresses, the machine's and account's names), plus, new:
   a whole home path is removed, not shortened to `~/…` with the rest left; and the names of the person's spaces,
@@ -525,7 +525,7 @@ the evidence. Each slice's demo starts from an ordinary report, not a hand-made 
 
 - **After:** this spec.
 - **What the person gets:** nothing visible yet; no report is ever dropped, and the next slice can show them all.
-- **Files:** `mods/tasks/bin/herdr_task/feedback.py` (save the report before telling; keep it with no Assistant
+- **Files:** `mods/tasks/bin/shepherdr_task/feedback.py` (save the report before telling; keep it with no Assistant
   running; the new identity, matched with upstream's key; `id`, `space`, `reports`, `fix`, `kind`; a report only from
   a space with offers on; `--space <id>` for a report from outside any space (the web app; a caller in a space
   can't name another); `--list --all --json` read-only, no pruning on read; an unreadable record kept aside;
@@ -539,7 +539,7 @@ the evidence. Each slice's demo starts from an ordinary report, not a hand-made 
   the first as origin; `--list --all` changes nothing on disk; a corrupt record is kept aside, not overwritten; an
   undecided problem older than 90 days is still listed; an upstream-shaped record reads unchanged. Pins: `key_of`,
   the record's lock, `redact`, `--list`, `--file` and `--no` keep their names and arguments.
-- **Demo:** a throwaway `HERDR_TASK_STORE`, a fake hc with no Assistant: report twice with `herdr-task feedback`;
+- **Demo:** a throwaway `SHEPHERDR_TASK_STORE`, a fake hc with no Assistant: report twice with `shepherdr-task feedback`;
   `feedback --list --all --json` shows one problem with two reports.
 
 ### Slice 2: the Feedback page, decisions that stay local
@@ -557,7 +557,7 @@ the evidence. Each slice's demo starts from an ordinary report, not a hand-made 
 - **Tests:** `service/feedback.test.ts` (list read, a failed read keeps the last list, actions, refused from a
   terminal); `web/plugins/feedback/feedback.test.tsx` (sections and counts, Not now's menu, Undo, empty and off,
   the plugin off opens the old box, no "Assistant" or keys in any words, the box keeps text when saving fails).
-- **Demo:** report two problems with `herdr-task feedback` on a throwaway service (AGENTS.md: "A throwaway real
+- **Demo:** report two problems with `shepherdr-task feedback` on a throwaway service (AGENTS.md: "A throwaway real
   service"), open the Feedback row: both, Not now one; then the demo's data at 390 and 1280, light and dark.
 
 ### Slice 3: shape and check
@@ -568,7 +568,7 @@ the evidence. Each slice's demo starts from an ordinary report, not a hand-made 
 - **Files:** `feedback.py` (`--shape --fix --search`; `--check` run on shaping and before posting: open and closed,
   Shepherdr's repo when different, the newest release; Follow), `assistant_settings.py` (the Feedback offers line:
   record without asking, shape when free, public `search` words), `web/plugins/feedback/rows.tsx`.
-- **Tests:** with a fake gh (`HERDR_TASK_GH`): shaping writes the fix and starts the check; a closed completed match
+- **Tests:** with a fake gh (`SHEPHERDR_TASK_GH`): shaping writes the fix and starts the check; a closed completed match
   says "Fixed before", a not-planned one "Declined before"; a fork feedback repo also searches Shepherdr's repo, and
   its matches offer Follow only; a newer release is named; no check runs without `search` words; the search sends
   only those words, redacted; gh failing leaves the row as it was; Follow posts nothing; the settings line names the
@@ -619,7 +619,7 @@ the evidence. Each slice's demo starts from an ordinary report, not a hand-made 
   comment's problem follows the issue it commented on, and an older version's filing (a link, no `outcome`) is followed
   too. A duplicate of a duplicate is followed on, three steps at most; a timeline that doesn't answer, at any step, keeps
   the last canonical issue found. The service runs `--track` an hour apart (a minute after it starts, then hourly) only while a row is
-  followed; herdr-task's own hour keeps a restart from reading again. The row's status line takes a duplicate's look
+  followed; shepherdr-task's own hour keeps a restart from reading again. The row's status line takes a duplicate's look
   from the issue it points to ("Closed as a duplicate of “…”, which is closed as fixed"), and a post still under way
   shows its step instead.
 
@@ -679,31 +679,31 @@ the evidence. Each slice's demo starts from an ordinary report, not a hand-made 
 - **What the person gets:** problems recorded on every linked machine, each with its machine named, decided from one
   page.
 - **Files:** `service/feedback.ts` (each linked machine's list through `hc exec --on <machine> -- sh -c 'exec
-  "$HOME/.local/bin/herdr-task" "$@"' herdr-task feedback --list --all --json`: the explicit path herdr-task's own
+  "$HOME/.local/bin/shepherdr-task" "$@"' shepherdr-task feedback --list --all --json`: the explicit path shepherdr-task's own
   remote calls use (`cli.py`), because a core started by launchd or systemd hands remote commands a bare PATH; without
-  their install fallback: a machine with no herdr-task there shows "Shepherdr isn't set up on <machine>" and
+  their install fallback: a machine with no shepherdr-task there shows "Shepherdr isn't set up on <machine>" and
   nothing is installed. Read-only; rows keyed by machine and id; actions routed the same way; a machine whose
-  herdr-task lacks the command shown read-only), `web/plugins/feedback/rows.tsx` (the machine line, stale rows).
+  shepherdr-task lacks the command shown read-only), `web/plugins/feedback/rows.tsx` (the machine line, stale rows).
 - **Tests:** two machines' lists merge, one id on both stays two rows; listing and an action work with the remote
-  command's PATH set to `/usr/bin:/bin`; a machine without herdr-task installs nothing and says so; an unreachable
+  command's PATH set to `/usr/bin:/bin`; a machine without shepherdr-task installs nothing and says so; an unreachable
   machine's rows are stale and their actions off; an older machine's rows are read-only; an action goes to its row's
-  machine; no call uses `herdr-task --on`.
+  machine; no call uses `shepherdr-task --on`.
 - **Demo:** two throwaway cores (AGENTS.md: "Two throwaway cores on one VM"), a report on each, both on the page.
 - **As built:** the reader lives in its own module, `service/feedback-machines.ts`, which `feedback.ts` calls; it runs
   the command through the service's herdr-core link (`machine.exec`, what `hc exec --on` does). Other machines are read
-  every half minute only while a page is open, and again right after a call on one of their rows. An older herdr-task's
-  own `--list` rewrites and prunes its record, so an older machine (its herdr-task refuses `--list --all`) has its record
+  every half minute only while a page is open, and again right after a call on one of their rows. An older shepherdr-task's
+  own `--list` rewrites and prunes its record, so an older machine (its shepherdr-task refuses `--list --all`) has its record
   read as a file (`cat`, by the layout's own path), never through that command. A machine out of reach that was never
   read shows nothing; one with rows says so at the top and on each row. The box's reports stay on this machine. Not
   built here: following another machine's filed issues (`--track` there), which still runs only where the service runs.
   The demo's `?case=machines` shows every machine's state.
 - **From the review:**
-  - Every call there sets `SHEPHERDR_NO_MIGRATE=1`. Without it, herdr-task's start-up would move that machine's data
+  - Every call there sets `SHEPHERDR_NO_MIGRATE=1`. Without it, shepherdr-task's start-up would move that machine's data
     to the new layout on a mere read.
   - Write it up and Post it for another machine's row go to a chat on that machine, since only a chat there reads its
     record: its space there, else its home space there. Never this machine's Everything; with neither open, they wait.
   - A space there keeps its own Feedback offers setting under its full id (`studio/sp1`).
-  - A machine whose herdr-task lists but refused a call stays read only until its own `--help` names that call.
+  - A machine whose shepherdr-task lists but refused a call stays read only until its own `--help` names that call.
   - When herdr-core itself doesn't answer, every machine's last rows go stale.
 
 ### Slice 9 (fork): file it and fix it
@@ -726,10 +726,10 @@ the evidence. Each slice's demo starts from an ordinary report, not a hand-made 
 - **As built:** `fork/bin/found` alone (sweep and send), `found task <issue>`, `found took <issue> --task <key>` and
   `found installed <build>`, each one JSON line; its record is `~/.local/state/shepherdr-fork/found.json`, keyed
   `owner/name#n` with the repo lower-cased. A handoff comes from a `posted` create on our repo, the current round's
-  or an earlier one's (`before`). The Assistant it sends to is this machine's in the space folder (`herdr-task
+  or an earlier one's (`before`). The Assistant it sends to is this machine's in the space folder (`shepherdr-task
   assistants --json`), never Everything's; with none running, it stays pending. A second `took` naming another task
   is refused and names the first. A new task carries the issue's link in its brief, so `found task` finds a task
-  added before a lost `took` (by that link, in the space's `herdr-task list`); a repeated reply lands in the same
+  added before a lost `took` (by that link, in the space's `shepherdr-task list`); a repeated reply lands in the same
   running task. The issue's text stays as approved: the shaping goes in the brief. With no `--folder`, the space is
   the git repo `found` itself is in, so a filing Assistant in another space still hands off here. The daily caller is every run of the upstream-sync skill (its step 7), both
   schedules. `found installed` reads the patch list at that commit and each issue's "Device check:" lines with `gh
@@ -761,7 +761,7 @@ status until the yes survives retries and every status has evidence. What change
 | No way to follow an existing issue without posting | Follow this one; decision, GitHub outcome and this machine's evidence kept apart |
 | Three sets of words about when to ask | One place: the Feedback offers line; FORK.md brought in line |
 | Off per space vs a global page; `--no` needs an agent | Off is the originating space's; person-only commands for Not now and Never, refused in an agent's terminal |
-| The fleet view's `--on` can install on the other machine | Its own slice (8), read through `hc exec --on`, never `herdr-task --on`; stale and older machines read-only |
+| The fleet view's `--on` can install on the other machine | Its own slice (8), read through `hc exec --on`, never `shepherdr-task --on`; stale and older machines read-only |
 | Slices too big; fuzzy merging, emoji and the toast up front | Re-sliced: keep, show, shape and check, approve and post, follow, ship and works; the toast and every machine after; the fork last. Fuzzy merging dropped; an emoji is only a clue |
 
 Where we didn't follow it: it suggested editing upstream's template alongside the settings line. Our fork-patch
@@ -786,7 +786,7 @@ the chat path shows the same Settings line as the sheet; an old row takes a new 
 so an old collision never inherits a Never; the web app's reports carry their space; an install sent to another
 machine carries its build in the pack; the fork's handoff is seeded from the record, so a post found by reconciling
 is handed off too, and the issue-to-task link is kept in the fork's record, not read from briefs; and linked machines
-are read through herdr-task's explicit remote path, with no install. Its minor point: the failed-action demo gets a
+are read through shepherdr-task's explicit remote path, with no install. Its minor point: the failed-action demo gets a
 case whose actions fail.
 
 ## Not in this spec

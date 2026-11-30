@@ -1,5 +1,5 @@
-// dmalis/shepherdr#602, What applies here: the settings file's layers for one repo as herdr-task reads them, and the
-// facts herdr-task keeps on a task that explain its settings, cut to what the view shows (web/shared/applies.ts works
+// dmalis/shepherdr#602, What applies here: the settings file's layers for one repo as shepherdr-task reads them, and the
+// facts shepherdr-task keeps on a task that explain its settings, cut to what the view shows (web/shared/applies.ts works
 // the rows out). Read only: no probe, nothing kept, never a launch command or a value the view doesn't show.
 import type { TaskSettingFacts } from "../web/shared/types.ts";
 import { argvPick, repoApplies, type Layers } from "../web/shared/applies.ts";
@@ -16,14 +16,14 @@ const by = (v: unknown) => (v === null ? null : word(v, 20));
 const VISION_STATES = ["used", "missing", "unreadable", "too_big", "outside"];
 const num = (v: unknown) =>(typeof v === "number" && Number.isFinite(v) && v > 0 ? v : undefined);
 
-/** A repo's layers (herdr_task/settings.py settings_layers): Everywhere's; the older machine layer of its machine (the
+/** A repo's layers (shepherdr_task/settings.py settings_layers): Everywhere's; the older machine layer of its machine (the
  *  serving machine's is "local", or the name a pushed file's "here" gives it); its own (`own`: next.ts repoOwn). */
 export function layersFor(f: any, machine: string | null, own: any): Layers {
   const machines = obj(f?.machines);
   return { everywhere: obj(f?.everywhere), legacy: obj(machines[machine ?? (word(f?.here) ?? "local")]), project: obj(own) };
 }
 
-/** A repo's own task settings as herdr-task's repo_own reads them on its machine: its "repos" entry, else (an older
+/** A repo's own task settings as shepherdr-task's repo_own reads them on its machine: its "repos" entry, else (an older
  *  file) the task's space when it sits on that exact folder, else the first space there that does, in the file's order,
  *  settings or none. The serving file keys another machine's spaces "<machine>/<id>" (the file pushed there: bare ids),
  *  and a task's space comes the same way (model.ts). sections: the repo's task sections. */

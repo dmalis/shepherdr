@@ -14,6 +14,10 @@ import { inFront } from "../core/send.js";
 import { settle } from "../core/pending.js";
 import * as SC from "../core/settings.js";
 import { spawn } from "./spawn.ts";
+import { readSettings } from "./settings.ts";
+
+/** Settings' Codex permission (SHEP-565): what a Codex with no mode picked starts in */
+const codexPerm = (): string => { try { return (SC as any).codexPermOf(readSettings()); } catch { return "auto"; } };
 
 const { DEFAULTS, parseDefaults, current, menuFor, rowFor, argvOf, argvFor, sessionOf, NAMES, line, PICKS_FILE, parsePicks, pickKey, withPin, withRecent, speedOf, speedWordOf } = AG as any;
 /** a chat's speed as kept: false, true (Fast) or "ultrafast" */
@@ -148,7 +152,7 @@ export class Agents {
    *  the first installed CLI's own defaults), as the window's chat reads it before its first message (loadChoice). */
   private async readOffer(machine: string | null) {
     const [claude, codex, have] = await Promise.all([this.defaults("claude", machine), this.defaults("codex", machine), this.have(machine)]);
-    const value = (SC as any).choicesFrom({ claude, codex }, { claude: !have || have.has("claude"), codex: !have || have.has("codex") });
+    const value = (SC as any).choicesFrom({ claude, codex }, { claude: !have || have.has("claude"), codex: !have || have.has("codex") }, codexPerm());
     const k = machine ?? "", was = this.offers.get(k)?.value;
     this.offers.set(k, { at: Date.now(), value });
     if (JSON.stringify(was ?? null) !== JSON.stringify(value)) this.onOffer?.();
@@ -172,7 +176,7 @@ export class Agents {
    *  ({ agent, model, effort, fast, perm }), else null: the CLI's own. sel is that with what the machine offers;
    *  words the button's ("GPT-6.2 Sol · High · Ultrafast"). Until the machine's CLIs were read, the pick as it is. */
   fresh(machine: string | null, pick: any) {
-    const offer = this.offer(machine) ?? (SC as any).choicesFrom({}, { claude: true, codex: true });
+    const offer = this.offer(machine) ?? (SC as any).choicesFrom({}, { claude: true, codex: true }, codexPerm());
     const sel = (SC as any).freshSel(pick, offer);
     const m = offer.menus?.[sel.agent]?.models?.find((x: any) => x.id === sel.model) ?? null;
     return { sel, words: (SC as any).modelLabel(offer.menus, sel) as string, label: (m?.name ?? sel.model ?? null) as string | null, effort: (sel.effort ?? m?.defaultEffort ?? null) as string | null };
@@ -203,7 +207,7 @@ export class Agents {
     const row = rowFor(kind, c);
     const menus = Object.fromEntries(["claude", "codex"].filter((k) => k === kind || !have || have.has(k)).map((k) => [k, menuFor(k, dflts[k], k === kind ? row : null)]));
     return { current: { agent: kind, model: row, effort: c.effort ?? null, fast: fastOf(c.fast), perm: c.perm ?? null }, menus,
-      permDefault: { claude: claude?.mode ?? "manual", codex: "auto" }, picks: this.picks(), offline: machine && !(await this.reachable(machine)) ? machine : null };
+      permDefault: { claude: claude?.mode ?? "manual", codex: codexPerm() }, picks: this.picks(), offline: machine && !(await this.reachable(machine)) ? machine : null };
   }
 
   /** whether another machine answers now (hc machine ls: connected) */
@@ -237,7 +241,7 @@ export class Agents {
       // its permission modes, and the one a new agent gets unless picked (the CLI's own: Claude Code's settings mode)
       const defaultModel = rowFor(k, current(k, [], {}, dflt[k])) ?? m.models[0]?.id;
       return { kind: k, name: NAMES[k], defaultModel, models: m.models.map((x: any) => ({ ...x, label: x.name })),
-        speeds: speedsOf(m.models), perms: m.perms ?? [], permDefault: k === "claude" ? dflt.claude?.mode ?? "manual" : "auto" };
+        speeds: speedsOf(m.models), perms: m.perms ?? [], permDefault: k === "claude" ? dflt.claude?.mode ?? "manual" : codexPerm() };
     });
   }
 
@@ -256,7 +260,7 @@ export class Agents {
         speeds: speedsOf(m.models) };
     });
     const on = { kind, model: rowFor(kind, c) ?? undefined, effort: c.effort ?? undefined, speed: speedWordOf(c.fast) };
-    return { role: t.labels?.["herdr.task"] ? "task" : "coordinator", on, onKnown: true, onWords: line(c), want: on, clis, working: t.status?.state === "working" };
+    return { role: t.labels?.["shepherdr.task"] ? "task" : "coordinator", on, onKnown: true, onWords: line(c), want: on, clis, working: t.status?.state === "working" };
   }
 
   /** Apply a choice to this chat with the CLI's session launch flags. */
@@ -307,11 +311,12 @@ export class Agents {
   }
 
   /** Restarts it on the picked CLI, model, effort and speed; resolves with the new agent's address. */
-  async restart(addr: string, reader: any, pick: SettingsPick, route?: TaskRoute | null, whenIdle = false) {
+  async restart(addr: string, reader: any, pick: SettingsPick, route?: TaskRoute | null, whenIdle = false, fresh = false) {
     const t: any = this.hub.terminals.get(addr);
     if (!t) throw new Error("That agent isn't here any more.");
-    // a restart mid-turn would cut it off: the pick waits until the turn is done (it used to switch in place then)
-    if (t.status?.state === "working") throw new Error("It's busy with a turn. Switch once it's done, or stop it first.");
+    // a restart mid-turn would cut it off: the pick waits until the turn is done (it used to switch in place then).
+    // A reset (fresh) is the person's own way out of a stuck or broken one, mid-turn too: its dialog says so.
+    if (!fresh && t.status?.state === "working") throw new Error("It's busy with a turn. Switch once it's done, or stop it first.");
     // a plain shell in front: its agent exited (SHEP-324), so the shell says nothing of how it ran
     const fg = inFront(t) === "shell" ? null : t.foreground;
     const kind = (fg ? kindOf(t) : null) ?? reader?.kind ?? kindOf(t) ?? "claude";
@@ -321,14 +326,14 @@ export class Agents {
     // fork #219: the size it compacts at stays unless the pick says one (or the CLI's own: null)
     const built = argvFor({ agent: pick.kind, model: pick.model, effort: pick.effort, fast: speedOf(pick.speed), perm: pick.perm ?? was.perm,
       compact: pick.compact !== undefined ? pick.compact : was.compact }, old);
-    const pane = t.labels?.["herdr.chat"] ?? "";
-    const task = t.labels?.["herdr.task"];
+    const pane = t.labels?.["shepherdr.chat"] ?? "";
+    const task = t.labels?.["shepherdr.task"];
     if (task) {
-      const role = t.labels?.["herdr.role"];
+      const role = t.labels?.["shepherdr.role"];
       if (role === "helper" || role === "reviewer") throw new Error("This agent runs with its own launch settings.");
       const owner = route ? route.machine : addr.includes("/") ? addr.split("/")[0] : null;
       const taskRun = async (args: string[]) => {
-        const { code, out, err } = await run(["herdr-task", ...args]);
+        const { code, out, err } = await run(["shepherdr-task", ...args]);
         return { code, stdout: out, stderr: err };
       };
       const r = await settle(taskRun, await taskRun([...(owner ? ["--on", owner] : []), "switch", route?.ref ?? task,
@@ -336,14 +341,14 @@ export class Agents {
         ...(whenIdle ? ["--when-idle"] : [])]));
       let out: any = {};
       try { out = JSON.parse(r.stdout || "{}"); } catch {}
-      if (r.code !== 0 || !out.terminal) throw new Error((r.stderr || r.stdout).trim() || "herdr-task switch failed");
-      if (pane) await run([process.env.SHEPHERDR_HC || "hc", "label", out.terminal, `herdr.chat=${chatLabel(pane)}`, `herdr.chat.origin=${t.labels?.["herdr.chat.origin"] || addr}`]);
+      if (r.code !== 0 || !out.terminal) throw new Error((r.stderr || r.stdout).trim() || "shepherdr-task switch failed");
+      if (pane) await run([process.env.SHEPHERDR_HC || "hc", "label", out.terminal, `shepherdr.chat=${chatLabel(pane)}`, `shepherdr.chat.origin=${t.labels?.["shepherdr.chat.origin"] || addr}`]);
       this.used(pick);
       return out.terminal as string;
     }
     const p = spawn(["bash", RESTART, addr, JSON.stringify(built.argv)], { stdout: "pipe", stderr: "pipe", stdin: "ignore",
-      env: { ...process.env, HERDR_RESTART_CHAT: pane, ...(built.resume ? { HERDR_RESTART_RESUME: "1" } : {}),
-        ...(whenIdle ? { HERDR_RESTART_WHEN_IDLE: "1" } : {}) } });
+      env: { ...process.env, SHEPHERDR_RESTART_CHAT: pane, ...(built.resume ? { SHEPHERDR_RESTART_RESUME: "1" } : {}),
+        ...(whenIdle ? { SHEPHERDR_RESTART_WHEN_IDLE: "1" } : {}), ...(fresh ? { SHEPHERDR_RESTART_FRESH: "1" } : {}) } });
     const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
     const next = out.trim().split("\n").pop();
     if ((await p.exited) !== 0 || !next) throw new Error(err.trim() || "The agent didn't restart.");
@@ -354,22 +359,30 @@ export class Agents {
   /** A space's Assistant that ended (killed, crashed, exited), started again for the person's next message
    *  (SHEP-297), as the Stopped card's Restart does: on the same CLI, model, level, speed and permission mode, resuming
    *  its own conversation when its log is known. A finished terminal has no foreground or status left, so its kind,
-   *  session and flags come from its chat's reader, else its herdr.resume record (herdr-task's revive.py), else its
+   *  session and flags come from its chat's reader, else its shepherdr.resume record (shepherdr-task's revive.py), else its
    *  argv. Resolves with the new agent's address. */
-  async revive(addr: string, reader: any) {
+  async revive(addr: string, reader: any, fresh = false) {
     const t: any = this.hub.terminals.get(addr);
     if (!t) throw new Error("That agent isn't here any more.");
     let rec: any = null;
-    try { rec = JSON.parse(t.labels?.["herdr.resume"] || "null"); } catch {}
+    try { rec = JSON.parse(t.labels?.["shepherdr.resume"] || "null"); } catch {}
     const known = (k: unknown) => (k === "claude" || k === "codex" ? k : null);
     const argv: string[] = Array.isArray(rec?.argv) && rec.argv.length ? rec.argv : t.argv ?? [];
     const named = (t.argv ?? []).join(" ").match(/(?:^|[\s/])(claude|codex)(?=\s|$)/)?.[1];
     const kind = kindOf(t) ?? known(reader?.kind) ?? known(rec?.kind) ?? known(named) ?? "claude";
-    const path = reader?.kind === kind && reader?.path ? reader.path : known(rec?.kind) === kind && typeof rec?.log === "string" && rec.log.startsWith("/") ? rec.log : null;
+    const path = fresh ? null : reader?.kind === kind && reader?.path ? reader.path : known(rec?.kind) === kind && typeof rec?.log === "string" && rec.log.startsWith("/") ? rec.log : null;
     const machine = addr.includes("/") ? addr.split("/")[0] : null;
     const c = current(kind, argv, this.meta(addr, t, reader?.conv?.meta) ?? {}, await this.defaults(kind, machine).catch(() => null));
     const pick = { kind, model: rowFor(kind, c) ?? undefined, effort: c.effort ?? undefined, speed: speedWordOf(c.fast), perm: c.perm ?? undefined };
-    return this.restart(addr, { kind, path, argv }, pick);
+    return this.restart(addr, { kind, path, argv }, pick, null, false, fresh);
+  }
+
+  /** Reset (a space's menu): its Assistant, running or ended, started again fresh on the same CLI, model, level, speed
+   *  and permission mode, with a new conversation and its starting instructions (the assistant template's words, as
+   *  a new space's Assistant gets them), never the old conversation or a handoff from it; even mid-turn. Its tasks keep
+   *  running (restart.sh tells the new one which). Resolves with the new agent's address. */
+  reset(addr: string, reader: any) {
+    return this.revive(addr, reader, true);
   }
 
   /** restarted on a model: first among the recent ones */

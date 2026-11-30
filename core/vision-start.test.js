@@ -1,5 +1,5 @@
 // dmalis/shepherdr#620: an Assistant's vision comes by Claude Code's --append-system-prompt-file; every restart and
-// resume keeps the flag with its value (herdr-task then writes a fresh copy and replaces it: test/test_vision_start.py).
+// resume keeps the flag with its value (shepherdr-task then writes a fresh copy and replaces it: test/test_vision_start.py).
 import { expect, test } from "bun:test";
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -28,12 +28,12 @@ test("a resume, a fresh start and a fork keep it too, and it is no extra flag of
   expect(extraFlags("claude", old)).toEqual([]);
 });
 
-test("the start's sh line hands the argv to herdr-task and starts what it prints, or the argv as it was", () => {
+test("the start's sh line hands the argv to shepherdr-task and starts what it prints, or the argv as it was", () => {
   const dir = mkdtempSync(join(tmpdir(), "vision-start-"));
   try {
-    // a fake herdr-task: the argv with a flag after its claude word, as vision_start.with_vision does
-    writeFileSync(join(dir, "herdr-task"), `#!/bin/sh\n[ "$1" = _assistant-vision ] || exit 2\nshift 2\nw=$1; shift\nprintf "%s --append-system-prompt-file '/s/v 1.md'" "$w"; for a in "$@"; do printf " '%s'" "$a"; done\n`);
-    chmodSync(join(dir, "herdr-task"), 0o755);
+    // a fake shepherdr-task: the argv with a flag after its claude word, as vision_start.with_vision does
+    writeFileSync(join(dir, "shepherdr-task"), `#!/bin/sh\n[ "$1" = _assistant-vision ] || exit 2\nshift 2\nw=$1; shift\nprintf "%s --append-system-prompt-file '/s/v 1.md'" "$w"; for a in "$@"; do printf " '%s'" "$a"; done\n`);
+    chmodSync(join(dir, "shepherdr-task"), 0o755);
     const run = (path) => Bun.spawnSync(["sh", "-c", `set -- claude --model opus 'hi there'; ${VISION_START} printf '%s\\n' "$@"`], { env: { PATH: path } }).stdout.toString().trim().split("\n");
     expect(run(`${dir}:/usr/bin:/bin`)).toEqual(["claude", "--append-system-prompt-file", "/s/v 1.md", "--model", "opus", "hi there"]);
     expect(run("/usr/bin:/bin")).toEqual(["claude", "--model", "opus", "hi there"]);
@@ -51,12 +51,12 @@ test("a fresh Assistant's command runs the line after the MCP wrap, just before 
   expect(withVision(startCommand("my-agent --x"))).toBe(startCommand("my-agent --x"));
 });
 
-test("it runs for real under sh: the agent starts with the argv herdr-task printed", () => {
+test("it runs for real under sh: the agent starts with the argv shepherdr-task printed", () => {
   const dir = mkdtempSync(join(tmpdir(), "vision-start-"));
   try {
-    writeFileSync(join(dir, "herdr-task"), `#!/bin/sh\n[ "$1" = _assistant-vision ] || exit 0\nprintf "claude --append-system-prompt-file /s/v.md --model opus"\n`);
+    writeFileSync(join(dir, "shepherdr-task"), `#!/bin/sh\n[ "$1" = _assistant-vision ] || exit 0\nprintf "claude --append-system-prompt-file /s/v.md --model opus"\n`);
     writeFileSync(join(dir, "claude"), `#!/bin/sh\nprintf '%s\\n' "$@"\n`);
-    for (const f of ["herdr-task", "claude"]) chmodSync(join(dir, f), 0o755);
+    for (const f of ["shepherdr-task", "claude"]) chmodSync(join(dir, f), 0o755);
     const r = Bun.spawnSync(["sh", "-c", withVision(startCommand("claude --model opus"))], { env: { PATH: `${dir}:/usr/bin:/bin`, HOME: dir } });
     expect(r.stdout.toString().trim().split("\n")).toEqual(["--append-system-prompt-file", "/s/v.md", "--model", "opus"]);
   } finally {

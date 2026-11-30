@@ -8,7 +8,7 @@ FORK.md, "Every piece of work is recorded on GitHub"; fork/specs/issue-loop.md, 
     gets `device-check`, the comment says "not seen on a device yet", and `device_checks` hands its words to
     finish's --says.
   - **closed only by its own fix:** an issue closes as completed only when the Triage fix linked to it (Triage's
-    record, `.triage.json` in herdr-task's store) merged and runs at the installed commit. Just before the close, the
+    record, `.triage.json` in shepherdr-task's store) merged and runs at the installed commit. Just before the close, the
     issue is read again: one reopened or edited after that merge, or now labelled `device-check`, is left as it is
     (`left`). `fixing` comes off. Nothing closes because the patch list names it, and the pass doesn't write `live`,
     `not-filed` or `reverted` any more.
@@ -29,7 +29,7 @@ import os
 import re
 import tempfile
 
-from . import patches, release, state
+from . import names, patches, release, state
 from .release import git, is_ancestor
 
 PART_OF = re.compile(r"\bPart of #(\d+)\b", re.I)
@@ -209,7 +209,7 @@ def triage_links(path):
 
 
 def default_links_path():
-    store = os.environ.get("HERDR_TASK_STORE") or os.path.expanduser("~/.local/share/shepherdr/tasks")
+    store = names.env("TASK_STORE") or os.path.expanduser("~/.local/share/shepherdr/tasks")
     return os.path.join(store, TRIAGE_FILE)
 
 

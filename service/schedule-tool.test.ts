@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { forPeople, resumeWords, scheduleOp, scheduleTool } from "./schedule-tool.ts";
 
 // dmalis/shepherdr#563: the web app's Resume runs the CLI and hands back its own words: a refusal as the action's
-// error, a success with what it did. A fake herdr-task (SHEPHERDR_HERDR_TASK) answers as the real one does.
+// error, a success with what it did. A fake shepherdr-task (SHEPHERDR_HERDR_TASK) answers as the real one does.
 const was = process.env.SHEPHERDR_HERDR_TASK;
 let dir = "";
 afterEach(() => {
@@ -16,7 +16,7 @@ afterEach(() => {
 
 function fake(json: unknown, code: number) {
   dir = mkdtempSync(join(tmpdir(), "sched-tool-"));
-  const bin = join(dir, "herdr-task");
+  const bin = join(dir, "shepherdr-task");
   writeFileSync(join(dir, "answer.json"), JSON.stringify(json));
   writeFileSync(bin, `#!/bin/sh\nprintf '%s\\n' "$*" > "${dir}/args"\ncat "${dir}/answer.json"\nexit ${code}\n`);
   chmodSync(bin, 0o755);
@@ -38,15 +38,15 @@ test("Resume done: the CLI's words, and whether it is still paused", async () =>
 });
 
 test("a refusal in the app leaves out the command it names: the person can't run it there", async () => {
-  fake({ error: "“Sweep” can't resume: the space “Shop” is archived. Nothing was changed: unarchive that space, or move it to a live space (/opt/x/mods/tasks/bin/herdr-task auto edit APP-A1 --space <space id> --folder /w/app), then resume it." }, 1);
+  fake({ error: "“Sweep” can't resume: the space “Shop” is archived. Nothing was changed: unarchive that space, or move it to a live space (/opt/x/mods/tasks/bin/shepherdr-task auto edit APP-A1 --space <space id> --folder /w/app), then resume it." }, 1);
   await expect(scheduleTool({ id: 1, folder: "/w/app" }, ["resume", "1"])).rejects.toThrow(
     /^“Sweep” can't resume: the space “Shop” is archived\. Nothing was changed: unarchive that space, or move it to a live space, then resume it\.$/);
-  expect(forPeople("give it a new time (herdr-task auto edit APP-A1 --when 'once <day> <time>' --folder /w/app), then resume it.")).toBe("give it a new time, then resume it.");
+  expect(forPeople("give it a new time (shepherdr-task auto edit APP-A1 --when 'once <day> <time>' --folder /w/app), then resume it.")).toBe("give it a new time, then resume it.");
   expect(forPeople("Can't check the space: mini can't be reached now (no answer).")).toBe("Can't check the space: mini can't be reached now (no answer).");
 });
 
 test("the Scheduled menu's answer: a refusal is {ok: false, error}, a resume its words, Run now and Pause a plain yes", async () => {
-  const args = fake({ error: "“Sweep” can't resume: the space sp1 was removed. Nothing was changed: move it to a live space (herdr-task auto edit APP-A1 --space <space id> --folder /w/app), then resume it." }, 1);
+  const args = fake({ error: "“Sweep” can't resume: the space sp1 was removed. Nothing was changed: move it to a live space (shepherdr-task auto edit APP-A1 --space <space id> --folder /w/app), then resume it." }, 1);
   expect(await scheduleOp({ id: "1", folder: "/w/app" }, "resume")).toEqual({ ok: false, error: "“Sweep” can't resume: the space sp1 was removed. Nothing was changed: move it to a live space, then resume it." });
   expect(args()).toBe("auto resume 1 --folder /w/app --json");
   fake({ id: 1, active: true, said: "“Sweep” resumed in the space “Notes”: Every 30 minutes." }, 0);
@@ -68,7 +68,7 @@ test("the service's automation action answers Run now, Pause and Resume through 
 test("a schedule's Resume answer: its words, and whether it is still paused", () => {
   expect(resumeWords({ id: 1, said: '"Sweep" resumed in the space "Shop": Every 30 minutes.' })).toEqual({ said: '"Sweep" resumed in the space "Shop": Every 30 minutes.' });
   expect(resumeWords({ said: '"Sweep" is back,\n resume it again.', still_paused: "still paused by hand" })).toEqual({ said: '"Sweep" is back, resume it again.', still: true });
-  // an older herdr-task says nothing of its own: the action's plain yes
+  // an older shepherdr-task says nothing of its own: the action's plain yes
   expect(resumeWords({ id: 1, active: true })).toEqual({});
   expect(resumeWords(null)).toEqual({});
   expect(resumeWords({ said: "x".repeat(1000) }).said).toHaveLength(400);

@@ -2,7 +2,7 @@
 // on for a repo and sets how far it goes. The page is Settings › Tasks' shape: Applies to (VS Code's User / Workspace
 // scope, shared with Tasks), then rows with "Same as Everything" or "Set here · Reset" under each value, as GitHub's
 // repo settings override the organisation's. Each save is the app's own config call, checked by the service as
-// herdr-task checks it (service/triage-keys.ts); saving a repo's level makes or pauses its schedule there and then. Its
+// shepherdr-task checks it (service/triage-keys.ts); saving a repo's level makes or pauses its schedule there and then. Its
 // code comes when Settings first shows it (web/src/later.tsx), not in the first screen's script (dmalis/shepherdr#415).
 import { tryAct, useSnap } from '@client/kernel.ts'
 import { AppliesTo, useAppliesTo } from '@client/applies-to.tsx'
@@ -32,7 +32,7 @@ function ScheduleRow({ snap, folder }: { snap: Snapshot; folder: string }) {
   const v = snap.triage?.repos[folder]
   const s = v?.schedule
   if (!s) {
-    // a level saved where no schedule could be made (an older herdr-task, a space added later): make it here
+    // a level saved where no schedule could be made (an older shepherdr-task, a space added later): make it here
     return (
       <SRow label={<>Schedule<small>Triage has no schedule in this repo yet, so it doesn’t run.</small></>} wrap>
         <Btn small onClick={() => void tryAct({ type: 'triage', do: 'schedule', folder }, 'Schedule made', 'Making its schedule…')}>Make it</Btn>

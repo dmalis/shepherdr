@@ -6,12 +6,12 @@ without a conflict. Each holds {"issue": <n>, "name": "<short name>", "files": [
 paths in the repo, and optionally "umbrella": <n>, the issue a slice is part of: a pull request that changes the
 file then says `Part of #<umbrella>` too (fork/sync/issues.py). A test entry is a test file's path, or, for a Python test file, `<path>::<Class>` or
 `<path>::<Class>.<test>`: only those run, for a patch whose tests sit among many others in a big file
-(test/test_herdr_task.py). A tree from before (no `fork/patches/`) has every line in `fork/patches.json`, as
+(test/test_shepherdr_task.py). A tree from before (no `fork/patches/`) has every line in `fork/patches.json`, as
 {"patches": [<lines>]}: `read` takes that too, for old trees and the commits the install gate reads.
 
 `read` is the one loader, for a tree or a commit. `problems` checks every line against a tree (each file and test
 there, each named class or test defined), and `run` runs a line's tests the way this repo runs them: a Python file
-from its own folder (`cd test && python3 -m unittest test_herdr_task.Class`, as AGENTS.md says), anything else with
+from its own folder (`cd test && python3 -m unittest test_shepherdr_task.Class`, as AGENTS.md says), anything else with
 `bun test` from the repo's root (bunfig's preload)."""
 import ast
 import json
@@ -24,7 +24,7 @@ from .release import git
 DIR = "fork/patches"                 # one file per patch: fork/patches/<issue>.json
 LEGACY = "fork/patches.json"         # a tree from before: every line in one file
 NAME = re.compile(r"^([1-9][0-9]*)\.json$")
-TIMEOUT = 900   # one entry's run, in seconds: test_herdr_task's classes take seconds, a whole file minutes
+TIMEOUT = 900   # one entry's run, in seconds: test_shepherdr_task's classes take seconds, a whole file minutes
 TAIL = 20       # a failed entry's last lines of output, in the step's JSON line
 
 

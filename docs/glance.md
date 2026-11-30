@@ -88,7 +88,7 @@ Unchanged from the web push buttons (SHEP-243): `POST /api/action` with
     {
       "key": "need:ELIA-53/worker:q1",   // one thing, stable while it lasts: a new key is a new alert
       "kind": "needs",                   // needs | working | ready | done
-      "type": "need",                    // need | alert (herdr-task alert) | task
+      "type": "need",                    // need | alert (shepherdr-task alert) | task
       "tag": "ELIA-53",                  // one notification per tag: a newer one takes its place
       "task": "ELIA-53",
       "title": "ELIA-53 · Needs you",    // <= 30 characters (a watch line)
@@ -217,8 +217,8 @@ person's open actions, the same ones the app's counts and the app icon count. On
 keeps Ready as a section of its own, where the app lists "Ready for review" under Needs you.
 
 - Needs you lists each of the person's open actions once, oldest first: a task's agent's card or wait (`type:
-  "need"`), a task whose status says Needs you with no card (`type: "task"`), a task's agent's own `herdr-task alert`
-  while it stands (`type: "alert"`; a helper labelled `herdr.task` counts as its task's), and a space's own Shepherdr
+  "need"`), a task whose status says Needs you with no card (`type: "task"`), a task's agent's own `shepherdr-task alert`
+  while it stands (`type: "alert"`; a helper labelled `shepherdr.task` counts as its task's), and a space's own Shepherdr
   asking (`type: "need"`, no `task`: its row names the space).
 - A wait the space's Shepherdr handles first (a task gone quiet waiting for a reply, an error or limit stop) is not in
   it: it shows only on its task, "With Shepherdr · …". Where no Shepherdr chat runs, it is the person's at once.

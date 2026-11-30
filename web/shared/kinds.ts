@@ -16,7 +16,7 @@ const KINDS: Kind[] = ['Schedule run', 'Task']
 /** "Task · Fix login": who an alert's title names, its kind first */
 export const kindWho = (kind: Kind, name: string) => `${kind} · ${name}`
 
-/** the same for herdr-task's own row (its schedule's name is x.automation): "Schedule run · Install merged" */
+/** the same for shepherdr-task's own row (its schedule's name is x.automation): "Schedule run · Install merged" */
 export const rowWho = (r: { title?: string; x?: { automation?: unknown } | null }) => kindWho(r.x?.automation ? 'Schedule run' : 'Task', String(r.title ?? ''))
 
 const cut = (s: string, room: number) => (s.length <= room ? s : `${s.slice(0, room - 1).trimEnd()}…`)

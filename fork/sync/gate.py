@@ -9,7 +9,7 @@
 - `main_checks`: `fork-check` always, `check` when upstream's push trigger would run it, on the exact SHA, and the
   newest finished run on a later commit of main's first-parent line that contains it. A `check` run cancelled on the
   SHA (main's newer push cancels an older one) counts as never run: the newer run decides.
-- `finish`: the exact `herdr-task ready` command for the run's outcome, after checking the branch is in a state that
+- `finish`: the exact `shepherdr-task ready` command for the run's outcome, after checking the branch is in a state that
   command accepts.
 
 A failed ancestry check says only what it found, never a guess at why. Nothing here repairs main by force."""
@@ -20,7 +20,7 @@ import shlex
 import subprocess
 import time
 
-from . import public, release, state
+from . import names, public, release, state
 from .release import git, is_ancestor, rev
 from .state import Refused
 
@@ -443,15 +443,15 @@ def review_inputs(p, run, folder, repo):
 # --- the one merge route ---
 
 def review_round(run, folder):
-    """The head of the run's last recorded review round, from `herdr-task show --json`, or None."""
+    """The head of the run's last recorded review round, from `shepherdr-task show --json`, or None."""
     try:
-        r = subprocess.run(["herdr-task", "show", run, "--folder", folder, "--json"], capture_output=True, text=True,
+        r = subprocess.run([names.task(), "show", run, "--folder", folder, "--json"], capture_output=True, text=True,
                            timeout=60)
         v = json.loads(r.stdout) if r.returncode == 0 else None
     except (OSError, subprocess.TimeoutExpired, ValueError):
         v = None
     if not isinstance(v, dict):
-        raise Refused(f"run {run} can't be read with herdr-task show", outcome="stop")
+        raise Refused(f"run {run} can't be read with shepherdr-task show", outcome="stop")
     return ((v.get("review_rounds") or {}).get("last") or {}).get("head")
 
 
@@ -593,7 +593,7 @@ def branch_problem(repo, start):
 
 
 def ready_cmd(run, folder, told=None):
-    base = ["herdr-task", "ready", run, "--folder", folder]
+    base = [names.task(), "ready", run, "--folder", folder]
     return shlex.join(base + (["--told", told] if told is not None else ["--nothing"]))
 
 
@@ -695,7 +695,7 @@ def finish(p, run, folder, repo, says=None, cfg_hostname=None, wait_ci=False):
         if found:
             raise Refused(f"the --told words carry {public.words(found)}", outcome="stop")
         return {"outcome": "unknown", "told": told, "keeps_lease": True,
-                "before": [shlex.join(["herdr-task", "alert", what, "--body", told])],
+                "before": [shlex.join([names.task(), "alert", what, "--body", told])],
                 "command": ready_cmd(run, folder, told)}
     if phase == "installed":
         raise Refused("the phase is installed: run health first", outcome="stop")

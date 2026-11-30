@@ -14,7 +14,7 @@ const task = (id: string, x: any = {}) => ({ id, name: `Task ${id}`, place: SHOP
 const question = (id: string, title: string, x: any = {}) => ({ id, title, kind: 'Question', choices: [{ label: 'Yes' }, { label: 'No' }], to: '', ...x })
 const card = (id: string, chat: string, at: number, q: any, taskId?: string, where = SHOP) => ({ id, chat, place: where, ...(taskId ? { task: taskId } : {}), at, question: q })
 const inferred = (id: string, where = SHOP) => ({ id: 'attention', chat: `${id}/worker`, place: where, task: id, at: NOW - 10 * min, text: 'Waits', assistantFirst: true })
-/** a worker's typed ask as herdr-task keeps it (asks.py cmd_ask), and the wait it opened under the same id */
+/** a worker's typed ask as shepherdr-task keeps it (asks.py cmd_ask), and the wait it opened under the same id */
 const rawAsk = (id: string, x: any = {}) => ({ id, q: `Ask ${id}?`, choices: ['Keep', 'Drop'], at: NOW - 12 * min, first: NOW - 12 * min, deadline: NOW - 7 * min, ...x })
 const asking = (id: string, ask: any, x: any = {}) => task(id, { status: 'need', state: 'need', needsAt: ask.first, wait: { id: ask.id, gen: 1, kind: 'reply', first: ask.first, deadline: ask.deadline }, typedAsk: typedAskOf(ask, true), ...x })
 const snapOf = (tasks: any[], needs: any[], x: any = {}): any => ({ name: '', host: 'box', user: '', demo: false, everything: ROOT,
@@ -73,7 +73,7 @@ test('withdrawn or cancelled: a closed card, a typed ask answered or replaced, a
   const ask = rawAsk('w5')
   const open = snapOf([asking('SHOP-5', ask)], [inferred('SHOP-5')])
   expect(ids(open, { place: SHOP })).toEqual(['typed:w5'])
-  // the worker took it back or another answered it: herdr-task records its outcome, so the service sends none
+  // the worker took it back or another answered it: shepherdr-task records its outcome, so the service sends none
   expect(typedAskOf({ ...ask, outcome: 'answered' }, true)).toBeUndefined()
   expect(ids(snapOf([asking('SHOP-5', ask, { typedAsk: undefined, wait: undefined, status: 'work' })], []), { place: SHOP })).toEqual([])
   // a new ask in its place: a new row, never the old one's id
@@ -172,7 +172,7 @@ test('only questions: permissions, trust, sign-in, menus and Herdr’s own asks 
 test('rebuilt from what was kept: the same rows after a reload or a restart', () => {
   const ask = rawAsk('w9')
   const kept = { tasks: [{ id: 'SHOP-9', ask }] }
-  // the service reads the task list again (herdr-task's own file) and the page gets a fresh snapshot
+  // the service reads the task list again (shepherdr-task's own file) and the page gets a fresh snapshot
   const again = JSON.parse(JSON.stringify(kept))
   const build = (k: any) => snapOf([asking('SHOP-9', k.tasks[0].ask), task('SHOP-1', { status: 'need' })],
     [inferred('SHOP-9'), card('q1', 'SHOP-1/worker', NOW - 20 * min, question('q1', 'Which provider?'), 'SHOP-1')])

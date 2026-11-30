@@ -7,7 +7,7 @@
     "test/test_flow.py",
     "test/test_install.py",
     "fork/tests/test_trial.py",
-    "mods/tasks/bin/herdr_task/base.py",
+    "mods/tasks/bin/shepherdr_task/base.py",
     "docs/develop.md",
     "docs/agents-and-terms.md"
   ],
@@ -16,6 +16,6 @@
     "test/test_flow.py",
     "test/test_install.py",
     "fork/tests/test_trial.py",
-    "test/test_herdr_task.py::Urgent"
+    "test/test_shepherdr_task.py::Urgent"
   ]
 }

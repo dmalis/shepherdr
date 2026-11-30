@@ -1,5 +1,5 @@
-"""dmalis/shepherdr "Needs you 6b: hand-up": Shepherdr hands a task's wait up to the person (herdr_task/hand_up.py,
-`herdr-task alert --task`). Plain dicts and a faked task list; hc is never run."""
+"""dmalis/shepherdr "Needs you 6b: hand-up": Shepherdr hands a task's wait up to the person (shepherdr_task/hand_up.py,
+`shepherdr-task alert --task`). Plain dicts and a faked task list; hc is never run."""
 import home_guard  # noqa: F401  (first: every test on a throwaway home, never the real one)
 import argparse
 import contextlib
@@ -8,12 +8,12 @@ import sys
 import unittest
 from unittest import mock
 
-import test_herdr_task as H
+import test_shepherdr_task as H
 
 sys.path.insert(0, H.BIN)
 
-from herdr_task import commands, hand_up  # noqa: E402
-from herdr_task.base import Fail  # noqa: E402
+from shepherdr_task import commands, hand_up  # noqa: E402
+from shepherdr_task.base import Fail  # noqa: E402
 
 
 def task(n, wait_id=None, **wait):
@@ -104,7 +104,7 @@ class AlertCommand(unittest.TestCase):
             yield s
 
         self.said = []
-        for name, value in (("open_store", open_store), ("caller_labels", lambda: {"herdr.role": "coordinator"}),
+        for name, value in (("open_store", open_store), ("caller_labels", lambda: {"shepherdr.role": "coordinator"}),
                             ("run", lambda argv, **k: self.labels.append(argv) or mock.Mock(returncode=0, stdout="", stderr="")),
                             ("say", lambda args, data, text: self.said.append((data, text)))):
             p = mock.patch.object(commands, name, value)

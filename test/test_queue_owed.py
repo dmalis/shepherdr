@@ -1,4 +1,4 @@
-"""A failed ready's merge queue entry, owed out (dmalis/shepherdr#576; herdr_task/queue_owed.py): settled only on GitHub's
+"""A failed ready's merge queue entry, owed out (dmalis/shepherdr#576; shepherdr_task/queue_owed.py): settled only on GitHub's
 word, on the pull request it is owed for, before any merge or queue request of Herdr's for it. gh is faked; nothing real
 runs. The whole path: test/test_flow.py QueueAfterAFailure."""
 import home_guard  # noqa: F401  (first: a throwaway HOME)
@@ -12,8 +12,8 @@ from unittest import mock
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "mods", "tasks", "bin"))
 
-from herdr_task import github, issue_link, merge_guard, queue_owed  # noqa: E402
-from herdr_task.github import Unsaid  # noqa: E402
+from shepherdr_task import github, issue_link, merge_guard, queue_owed  # noqa: E402
+from shepherdr_task.github import Unsaid  # noqa: E402
 
 REPO = "dmalis/shepherdr"
 
@@ -117,10 +117,10 @@ class Hold(unittest.TestCase):
         t = {"pr": {"number": 3, "repo": REPO}}
         queue_owed.owe(t, 3, REPO)
         calls = []
-        with mock.patch("herdr_task.triage_fix.queue_hold", lambda *a: None), \
-                mock.patch("herdr_task.review_risk.merge_hold", lambda *a: None), \
+        with mock.patch("shepherdr_task.triage_fix.queue_hold", lambda *a: None), \
+                mock.patch("shepherdr_task.review_risk.merge_hold", lambda *a: None), \
                 mock.patch.object(merge_guard, "hold", lambda *a: None), \
-                mock.patch("herdr_task.issue_link.merge_hold", lambda *a: None), \
+                mock.patch("shepherdr_task.issue_link.merge_hold", lambda *a: None), \
                 mock.patch.object(github, "gh", Queue({})):
             ok, err, held = merge_guard.pr_merge(t, "abc", v={}, call=lambda *a: calls.append(a) or (True, "", ""))
         self.assertEqual((ok, held, calls), (False, True, []))
@@ -247,7 +247,7 @@ class Identity(unittest.TestCase):
         self.assertEqual(("dequeue_owed" in t, list(t[queue_owed.NOTICE])), (False, ["at"]))  # #5 settled
 
     def test_queue_checked_clears_only_the_notice(self):
-        from herdr_task import store
+        from shepherdr_task import store
         import argparse
         t = {"id": 1, "title": "Login", "state": "ready", "attention": "Checks failing", queue_owed.NOTICE: {"at": 1}}
 
@@ -265,8 +265,8 @@ class Identity(unittest.TestCase):
                 return "Login"
         said = []
         with mock.patch.object(store, "open_store", lambda args: Store(t)), \
-                mock.patch("herdr_task.output.view", lambda s, t: dict(t)), \
-                mock.patch("herdr_task.output.say", lambda args, v, text: said.append(text)):
+                mock.patch("shepherdr_task.output.view", lambda s, t: dict(t)), \
+                mock.patch("shepherdr_task.output.say", lambda args, v, text: said.append(text)):
             for _ in range(2):
                 queue_owed.cmd_queue_checked(argparse.Namespace(id="SD-1", json=False))
         self.assertEqual((queue_owed.NOTICE in t, t["attention"]), (False, "Checks failing"))
@@ -275,12 +275,12 @@ class Identity(unittest.TestCase):
         # an earlier saved record no pass has moved yet counts too: its words on the attention line go with it
         t.update({"dequeue_owed": {"?": 1, "?shown": 2}, "attention": queue_owed.UNSURE_WORDS})
         with mock.patch.object(store, "open_store", lambda args: Store(t)), \
-                mock.patch("herdr_task.output.view", lambda s, t: dict(t)), \
-                mock.patch("herdr_task.output.say", lambda args, v, text: said.append(text)):
+                mock.patch("shepherdr_task.output.view", lambda s, t: dict(t)), \
+                mock.patch("shepherdr_task.output.say", lambda args, v, text: said.append(text)):
             queue_owed.cmd_queue_checked(argparse.Namespace(id="SD-1", json=False))
         self.assertEqual((said[-1], [k for k in ("dequeue_owed", "attention", queue_owed.NOTICE) if k in t]),
                          ("Login: noted, the earlier merge queue entry was checked.", []))
-        self.assertIn("queue-checked", __import__("herdr_task.link", fromlist=["ACTIONS"]).ACTIONS)
+        self.assertIn("queue-checked", __import__("shepherdr_task.link", fromlist=["ACTIONS"]).ACTIONS)
 
     def test_the_guard_takes_over_what_another_task_owes_for_its_pull_request(self):
         """A owed #3's old entry out, then moved to #5; B found #3 again by its branch (no take_pr): B's merge of #3
@@ -290,11 +290,11 @@ class Identity(unittest.TestCase):
         b = {"pr": {"number": 3, "repo": REPO}}
         s = self.Store(a, b)
         calls = []
-        with mock.patch("herdr_task.triage_fix.queue_hold", lambda *x: None), \
-                mock.patch("herdr_task.review_risk.merge_hold", lambda *x: None), \
+        with mock.patch("shepherdr_task.triage_fix.queue_hold", lambda *x: None), \
+                mock.patch("shepherdr_task.review_risk.merge_hold", lambda *x: None), \
                 mock.patch.object(merge_guard, "hold", lambda *x: None), \
-                mock.patch("herdr_task.issue_link.merge_hold", lambda *x: None), \
-                mock.patch("herdr_task.issue_link.required", lambda *x: False), \
+                mock.patch("shepherdr_task.issue_link.merge_hold", lambda *x: None), \
+                mock.patch("shepherdr_task.issue_link.required", lambda *x: False), \
                 mock.patch.object(github, "gh", Queue({})):
             ok, err, held = merge_guard.pr_merge(b, "abc", v={}, s=s, call=lambda *x: calls.append(x) or (True, "", ""))
         self.assertEqual((ok, held, calls), (False, True, []))
@@ -316,7 +316,7 @@ class QueueEntryNews(unittest.TestCase):
     def setUp(self):
         import shutil
         import tempfile
-        from herdr_task import assistant_settings, launch, news, reactions
+        from shepherdr_task import assistant_settings, launch, news, reactions
         self.news = news
         self.tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.tmp, True)
@@ -366,7 +366,7 @@ class QueueEntryNews(unittest.TestCase):
         line = self.sent[0][1]
         self.assertIn('event="queue-entry"', line)
         self.assertIn("may have an earlier merge queue entry still active", line)
-        self.assertIn("herdr-task queue-checked SD-1", line)
+        self.assertIn("shepherdr-task queue-checked SD-1", line)
         self.assertIn("told", self.task[queue_owed.NOTICE])
 
 
@@ -374,7 +374,7 @@ class LimitWait(unittest.TestCase):
     """commands.merge_now: GitHub's request limit holds the merge; an old entry still owed out is said beside it."""
 
     def test_the_wait_keeps_the_old_entry_s_words(self):
-        from herdr_task import commands, ghbudget
+        from shepherdr_task import commands, ghbudget
         t = {"pr": {"number": 3, "repo": REPO}}
         queue_owed.owe(t, 3, REPO)
 
@@ -394,7 +394,7 @@ class LimitWait(unittest.TestCase):
 
     def test_the_wait_says_what_another_task_owes_for_it(self):
         """The budget's preflight stops before the guard takes it over: the wait reads the whole store."""
-        from herdr_task import commands, ghbudget
+        from shepherdr_task import commands, ghbudget
         a, b = {"pr": {"number": 5, "repo": REPO}}, {"pr": {"number": 3, "repo": REPO}}
         queue_owed.owe(a, 3, REPO)
 
@@ -425,7 +425,7 @@ class Seam(unittest.TestCase):
         self.assertIn("<small>{nothingWords(lv.merge)} {QUEUE_OUT_WORDS}</small>", src)
 
 
-import test_herdr_task as H  # noqa: E402  (the home Assistant's overview fixture)
+import test_shepherdr_task as H  # noqa: E402  (the home Assistant's overview fixture)
 
 
 class QueueEntryOverview(unittest.TestCase):
@@ -438,11 +438,11 @@ class QueueEntryOverview(unittest.TestCase):
     def test_a_queue_entry_line_keeps_everything_s_queued_wait(self):
         world, t = {"mini": dict(H.home_world()["mini"], links=[], linked_by=0)}, 10 ** 12
         with open(os.path.join(self.store, ".home-mini.json"), "w") as f:
-            json.dump({"at": 0, "outbox": [{"to": "home:local", "line": '<herdr-overview task="SHOP-7" event="waiting" wait="w1">~/shop: Which colour?</herdr-overview>',
+            json.dump({"at": 0, "outbox": [{"to": "home:local", "line": '<shepherdr-overview task="SHOP-7" event="waiting" wait="w1">~/shop: Which colour?</shepherdr-overview>',
                                             "at": t - 60000, "wait": "w1", "of": ["", "SHOP-7"]}]}, f)
         world["mini"]["news"] = [{"to": "t9", "space": "sp-shop", "folder": "~/shop", "lines": [
-            '<herdr-news task="SHOP-7" event="queue-entry">"Login" may have an earlier merge queue entry still active: '
-            'Look on GitHub.</herdr-news>']}]
+            '<shepherdr-news task="SHOP-7" event="queue-entry">"Login" may have an earlier merge queue entry still active: '
+            'Look on GitHub.</shepherdr-news>']}]
         lines = [l for _, l in self.overview(self.round(world, "mini", at=t))]
         self.assertEqual([l.split(">", 1)[1].split("<")[0] for l in lines], ["~/shop: Which colour?"])
 

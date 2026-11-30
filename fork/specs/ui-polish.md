@@ -310,9 +310,9 @@ around it.
     you for this card's own action: a merge, a close with nothing to merge or a close that deletes left files, a
     folder's work to mark done. Its buttons share the card's width on a phone with the primary last. A Ready card
     saved with the old line gets the new one (the tick already fills a missing one, `tick.py`).
-    Files: `mods/tasks/bin/herdr_task/waits.py` (`waits_why()`), `mods/tasks/bin/herdr_task/tick.py`,
+    Files: `mods/tasks/bin/shepherdr_task/waits.py` (`waits_why()`), `mods/tasks/bin/shepherdr_task/tick.py`,
     `web/plugins/tasks/client.tsx` (`ReviewCard`). Tests: `waits_why()`'s line for each merge setting and source and
-    for each action (merge, close, close with left files, folder) in `test/test_herdr_task.py`, and a saved card's line
+    for each action (merge, close, close with left files, folder) in `test/test_shepherdr_task.py`, and a saved card's line
     replaced;
     `web/plugins/tasks/ready-words.test.tsx` updated; screenshots `task-ready-review--*` at 390 px. After: 14.
 16. **Alerts read whole.** An alert's name is the task's name, and its body, place and status are its description

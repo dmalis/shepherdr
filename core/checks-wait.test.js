@@ -1,5 +1,5 @@
-// dmalis/shepherdr#42: what a Ready task waits for while its checks run. The cases are shared with herdr-task's
-// checkwait.py (test/test_herdr_task.py ChecksWait), so both say the same words.
+// dmalis/shepherdr#42: what a Ready task waits for while its checks run. The cases are shared with shepherdr-task's
+// checkwait.py (test/test_shepherdr_task.py ChecksWait), so both say the same words.
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { checksWait, runWords, waitWords } from "./checks-wait.js";

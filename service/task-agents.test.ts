@@ -5,7 +5,7 @@ const { place } = T as any;
 
 // #1022: a worker that died mid-turn leaves its plain shell, and hc keeps "working" on it: the web app's Tasks
 // list counted it as the task's agent, the task Working for good. A shell that runs its agent (fish -ic, #780) stays.
-describe("a task's agents leave out a dead agent's shell (as herdr-task's runs_command)", () => {
+describe("a task's agents leave out a dead agent's shell (as shepherdr-task's runs_command)", () => {
   test("a plain shell runs no command", () => {
     expect(runsCommand(["/bin/bash", "-i"])).toBe(false);
     expect(runsCommand(["zsh"])).toBe(false);
@@ -34,7 +34,7 @@ describe("a task's helpers", () => {
     expect(helperOfTask({ address: "t6", parent: "t1" }, mine, "t5")).toBe(false);
     expect(helperOfTask({ address: "t6", parent: "t1" }, mine, null)).toBe(false);
   });
-  // the web row of a worker its launch shell holds on a startup prompt shows that wait, as herdr-task list does
+  // the web row of a worker its launch shell holds on a startup prompt shows that wait, as shepherdr-task list does
   test("a worker its shell holds before it starts keeps its saved wait on its row", () => {
     const launch = ["/usr/bin/zsh", "-ic", '"$@"; printf "\\n%s\\n" "[the agent exited]"; exec "$0" -i', "/usr/bin/zsh", "claude"];
     const held = { address: "t1", foreground: { name: "zsh", argv: launch } };
@@ -69,7 +69,7 @@ describe("a task's helpers", () => {
     const old = Date.now() - 10 * 60 * 1000;
     const task = { id: 1, title: "Fix it", state: "running", mode: "worktree", started_at: old, handed_at: old, trust_ask: "t1", waits: why };
     const zsh = { name: "zsh", argv: ["/usr/bin/zsh", "-ic", '"$@"; exec "$0" -i', "/usr/bin/zsh", "claude"] };
-    const worker = { address: "t1", state: "live", labels: { "herdr.task": "app#1", "herdr.role": "worker" }, foreground: zsh, created_ms: old };
+    const worker = { address: "t1", state: "live", labels: { "shepherdr.task": "app#1", "shepherdr.role": "worker" }, foreground: zsh, created_ms: old };
     const [row] = rowsOf(null, [task], [worker]);
     expect([row.section, row.needs, row.why]).toEqual(["needs", "asks", why]);
     // review round 4: it is no agent anywhere else: no worker, so no chat whose Send would type into that prompt
@@ -81,8 +81,8 @@ describe("a task's helpers", () => {
     // a linked machine's reviewer, its worker replaced since: its saved "t5" is "dev/t5" here
     const ask = "Its reviewer hasn't started: Allow external CLAUDE.md file imports?";
     const linked = { ...task, trust_ask: "t5", waits: ask };
-    const w2 = { address: "dev/t9", state: "live", labels: { "herdr.task": "app#1", "herdr.role": "worker" }, status: { state: "working" }, foreground: { name: "claude", argv: ["claude"] } };
-    const rev = { address: "dev/t5", state: "live", parent: "dev/t1", labels: { "herdr.task": "app#1", "herdr.role": "reviewer", "herdr.helper": "1" }, foreground: { name: "claude", argv: ["claude"] } };
+    const w2 = { address: "dev/t9", state: "live", labels: { "shepherdr.task": "app#1", "shepherdr.role": "worker" }, status: { state: "working" }, foreground: { name: "claude", argv: ["claude"] } };
+    const rev = { address: "dev/t5", state: "live", parent: "dev/t1", labels: { "shepherdr.task": "app#1", "shepherdr.role": "reviewer", "shepherdr.helper": "1" }, foreground: { name: "claude", argv: ["claude"] } };
     const [row2] = rowsOf("dev", [linked], [w2, rev]);
     expect([row2.section, row2.needs, row2.why]).toEqual(["needs", "asks", ask]);
   });

@@ -32,6 +32,7 @@ import { Live } from "./live.ts";
 import { webBuild } from "./webbuild.ts";
 import { Model } from "./model.ts";
 import { checkFlags } from "./flags.ts";
+import { watchOldNames } from "./old-names.ts";
 import type { Snapshot } from "../web/shared/types.ts";
 import { catalogOf, configOf, enrich, offPlugins, pluginOn, plansOf, reposOf, scheduleAgentArgs, scheduleOf, setConfig, spaceRepo } from "./next.ts";
 import { ensureShell, type ShellAt } from "./shells.ts";
@@ -132,6 +133,7 @@ export const VERSION = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8
 
 ensureData();
 const release = await holdLock(SOCK, OTHER_SOCKS);
+watchOldNames();   // 3.2.27: any old herdr- name left here goes on the warnings line (service/old-names.ts)
 if (!release) {
   console.log("Shepherdr's service is already running.");
   process.exit(0);
@@ -201,7 +203,7 @@ glance.level = (device) => push.levelOn(device);
 push.looking = (node) => live.looking(node, false);
 glance.looking = (device) => live.looking(device, false);
 live.onPushDevice = (endpoint, device) => push.nodeOf(endpoint, device);
-// an agent's herdr-artifact open (service/show.ts): the serving machine's screen the person is on opens the artifact
+// an agent's shepherdr-artifact open (service/show.ts): the serving machine's screen the person is on opens the artifact
 const shows = new Shows();
 hub.on((e) => {
   if (e.type !== "reset" && e.type !== "labels" && e.type !== "created") return;
@@ -314,7 +316,7 @@ machines.start();
 const secrets = new Secrets(hub);
 compat.secrets = secrets;
 (compat as any).terminalsOf = (a: string) => hub.terminals.get(a);
-// MCP Apps: the calls herdr-mcp kept, for the chats to find their views (service/mcp/records.ts)
+// MCP Apps: the calls shepherdr-mcp kept, for the chats to find their views (service/mcp/records.ts)
 const mcpIndex = new CallIndex(DATA);
 (compat as any).mcpCalls = () => mcpIndex.list();
 (compat as any).terminalsAll = () => [...hub.terminals.values()];
@@ -363,16 +365,17 @@ setInterval(() => {
   void moveSecrets(null).catch(() => {});
 }, 30_000);
 const settings = new Settings();
+settings.usage = (m) => machines.stats.get(m)?.tasks ?? null;
 // a space's Assistant runs the agent Settings chooses for it (#1051) unless the person chose in its chat before its
 // first message (the model menu: core/agents.js CHOICE_KEY, SHEP-263)
 compat.assistantPick = (space) => choiceOf(model.value(CHOICE_KEY), space) ?? settings.role(space, "coordinator");
 // Settings › Agents' model menu and buttons (core/settings.js choicesFrom), from each CLI's own settings here, read
-// again every ten minutes; a CLI herdr-task's check finds missing here isn't offered
+// again every ten minutes; a CLI shepherdr-task's check finds missing here isn't offered
 const readDefaults = async () => {
   try {
     let check: any = {};
     try { check = JSON.parse(readFileSync(where()["cli-check"], "utf8"))?.machines?.[""] ?? {}; } catch {}
-    settings.choices = SC.choicesFrom(await compat.agents!.ownDefaults(), { claude: check.claude !== "missing", codex: check.codex !== "missing" });
+    settings.choices = SC.choicesFrom(await compat.agents!.ownDefaults(), { claude: check.claude !== "missing", codex: check.codex !== "missing" }, SC.codexPermOf(readSettings()));
     model.rebuild();
   } catch {}
 };
@@ -387,7 +390,7 @@ function secretsPage(spaces: any[]) {
     const t: any = hub.terminals.get(a.address);
     const machine = String(a.address).includes("/") ? String(a.address).split("/")[0] : null;
     const l = t?.labels ?? {};
-    const sp = l["herdr.space"] || l["herdr.task.space"] || l["herdr.coordinator.space"];
+    const sp = l["shepherdr.space"] || l["shepherdr.task.space"] || l["shepherdr.coordinator.space"];
     const space = sp ? (machine && !String(sp).includes("/") ? `${machine}/${sp}` : sp) : null;
     return { address: a.address, name: a.name, why: a.why ?? "", who: t?.name || a.address, scope: space ?? `m:${machine ?? ""}` };
   });
@@ -402,8 +405,9 @@ settings.fetchBranch = async (s) => {
 };
 setTimeout(() => void readDefaults(), 3000);
 setInterval(() => void readDefaults(), 10 * 60_000);
-// a change made here goes to the other machines' herdr-task (one push at a time)
+// a change made here goes to the other machines' shepherdr-task (one push at a time)
 let pushing: Promise<unknown> = Promise.resolve();
+onWritten(() => void readDefaults());  // Settings' Codex permission is part of the menus' defaults (SHEP-565)
 // never an emptied file, and never from a throwaway service (a test's: its machines may be the person's; settings-safe.ts)
 onWritten((file) => {
   if (!mayPush(file)) return;
@@ -540,7 +544,7 @@ const screens = createScreens({
   machine: me?.host ?? "this machine",
   send: (m) => void hub.send(m.address, m.text).catch(() => null),
   changed: () => model.rebuild(),
-  // a Mac's Screen Sharing password: the secret SCREEN_SHARING_PASSWORD (Settings › Secrets), as herdr-desktop's doctor names it
+  // a Mac's Screen Sharing password: the secret SCREEN_SHARING_PASSWORD (Settings › Secrets), as shepherdr-desktop's doctor names it
   password: () => secretValue(SCREEN_PASSWORD, hub),
   machines: async () => ((await hub.call<{ machines: any[] }>("machine.list", {}, 8000)).machines ?? []).map((m) => ({ name: String(m.name), target: String(m.target ?? ""), via: !!m.via, state: String(m.state ?? "") })),
 });
@@ -557,7 +561,7 @@ feedback.there.machines = async () => (await hub.call<{ machines: any[] }>("mach
 feedback.watched = () => live.anyone();
 live.onFirstPage(() => void feedback.readThere());
 feedback.start(); // reads only while the plugin is on
-// Triage (plugin triage, fork #235): Settings › Triage's facts and its yes cards (herdr-task triage view, read only),
+// Triage (plugin triage, fork #235): Settings › Triage's facts and its yes cards (shepherdr-task triage view, read only),
 // read every 2 minutes while the plugin is on, when this machine's repos change and after the person's own calls; its
 // cards join Needs you before the open actions are worked out (alertNewAnd)
 let triageFolders = "[]";
@@ -570,7 +574,7 @@ const withTriage = (snap: Snapshot): Snapshot => {
 };
 setInterval(() => void triageView.read(), 120_000);
 const triageOn = (folder: string) => triageWhy(folder, JSON.parse(triageFolders), triageView.last);
-// the quiet stall view (plugin stalls, dmalis/shepherdr#488): held installs and the stalls herdr-task's news found, from
+// the quiet stall view (plugin stalls, dmalis/shepherdr#488): held installs and the stalls shepherdr-task's news found, from
 // their cached files outside every lock; other machines' only while a page is open. Put on after the alerts are worked
 // out, so it never counts, cards or pushes.
 const stalls = new Stalls(() => pluginOn("stalls"), () => live.anyone(), (m, argv, timeout) => exec(hub, argv, m, timeout),
@@ -803,7 +807,7 @@ const voiceIO: VoiceIO = {
         return folders(hub, machine, path || "~", home);
       }
       case "me": return { machine: me?.host ?? null, link: ownLink(), version: VERSION, off: offPlugins() };
-      // personal analytics, as `herdr-task analytics` sums them up (service/analytics.ts)
+      // personal analytics, as `shepherdr-task analytics` sums them up (service/analytics.ts)
       case "insights": return action({ type: "analytics", do: "show", days: path === "day" ? 1 : path === "week" ? 7 : 30 });
     }
     throw new Error(`No such data: ${source}.`);
@@ -829,11 +833,11 @@ async function doAction(body: any): Promise<Response> {
     try { return json(await analyticsAction(body, (key, value) => { setConfig("all", key, value); model.rebuild(); })); }
     catch (err) { return json({ ok: false, error: (err as Error).message }); }
   }
-  // Settings › Project vision (dmalis/shepherdr#581): one repo's vision file now, as herdr-task reads it there
+  // Settings › Project vision (dmalis/shepherdr#581): one repo's vision file now, as shepherdr-task reads it there
   if (body?.type === "vision") {
     if (!pluginOn("vision")) return json({ ok: false, error: "Project vision is switched off in Settings › Plugins." });
     const remote = (m: string | null | undefined) => (m && m !== me?.host ? m : null);
-    // another machine is read through herdr-core's own exec, read only (never `herdr-task --on`, which copies its bundle)
+    // another machine is read through herdr-core's own exec, read only (never `shepherdr-task --on`, which copies its bundle)
     const there = (m: string, argv: string[], timeout: number) => exec(hub, argv, m, timeout);
     // a task's: the copy it kept from its start
     if (typeof body.task === "string") {
@@ -947,7 +951,7 @@ async function doAction(body: any): Promise<Response> {
         const lines = [word(body.when) && `- when it runs: ${word(body.when)}`, word(body.what) && `- what to do: ${word(body.what)}`, to && `- its space: ${to.name}${to.machine ? ` on ${to.machine}` : ""} (${to.folder})`,
           agentArgs.length && `- its agent choices: include these exact arguments in the same auto edit command: ${agentArgs.map((arg) => arg.startsWith("--") ? arg : JSON.stringify(arg)).join(" ")}`].filter(Boolean);
         if (!lines.length) return json({ ok: true });
-        const text = `Change the schedule “${word(body.name)}” (herdr-task auto id ${at.id}, in ${at.folder}):\n${lines.join("\n")}\nSet it with herdr-task auto edit. If you can't make sense of the words, say so here and leave the schedule as it is.`;
+        const text = `Change the schedule “${word(body.name)}” (shepherdr-task auto id ${at.id}, in ${at.folder}):\n${lines.join("\n")}\nSet it with shepherdr-task auto edit. If you can't make sense of the words, say so here and leave the schedule as it is.`;
         return json(await act(hub, { type: "send", chat: placeKey(sp.id), text, human: true, cid: `sched-${Date.now().toString(36)}` }, compat));
       } else return json({ ok: false, error: "A schedule can't do that." });
     } catch (err) { return json({ ok: false, error: (err as Error).message }); }
@@ -973,12 +977,12 @@ async function doAction(body: any): Promise<Response> {
       if (failed.length) return json({ ok: false, error: `Couldn't stop ${failed.map((t) => `“${t}”`).join(", ")}. Nothing was ${body.type === "space-remove" ? "removed" : "archived"}.${stoppedWords} Try again.` });
       // an archived or removed space's schedules stop
       const close = openClose(host.me?.id); // dmalis/shepherdr#563: this close, saved once its state is written (a Resume waits for that)
-      const paused = await spawn(["herdr-task", ...(sp.machine ? ["--on", sp.machine] : []), "auto", "pause", "--space", bare, "--all", "--close", close, "--folder", sp.folder, "--json"], { stdout: "ignore", stderr: "ignore", stdin: "ignore" }).exited.catch(() => 1);
-      closing = () => spawn(["herdr-task", ...(sp.machine ? ["--on", sp.machine] : []), "auto", "pause", "--space", bare, "--all", "--close", close, "--saved", "--folder", sp.folder, "--json"], { stdout: "ignore", stderr: "ignore", stdin: "ignore" }).exited.catch(() => null).finally(() => closeDone(close));
+      const paused = await spawn(["shepherdr-task", ...(sp.machine ? ["--on", sp.machine] : []), "auto", "pause", "--space", bare, "--all", "--close", close, "--folder", sp.folder, "--json"], { stdout: "ignore", stderr: "ignore", stdin: "ignore" }).exited.catch(() => 1);
+      closing = () => spawn(["shepherdr-task", ...(sp.machine ? ["--on", sp.machine] : []), "auto", "pause", "--space", bare, "--all", "--close", close, "--saved", "--folder", sp.folder, "--json"], { stdout: "ignore", stderr: "ignore", stdin: "ignore" }).exited.catch(() => null).finally(() => closeDone(close));
       if (paused !== 0) await closing();
       if (paused !== 0) return json({ ok: false, error: `Couldn't stop its schedules. Nothing was ${body.type === "space-remove" ? "removed" : "archived"}.${stoppedWords} Try again.` });
     } else if (sp && body.type === "space-archive") {
-      await spawn(["herdr-task", ...(sp.machine ? ["--on", sp.machine] : []), "auto", "resume", "--space", String(sp.id).split("/").pop()!, "--all", ...busyCloses(), "--folder", sp.folder, "--json"], { stdout: "ignore", stderr: "ignore", stdin: "ignore" }).exited.catch(() => null);
+      await spawn(["shepherdr-task", ...(sp.machine ? ["--on", sp.machine] : []), "auto", "resume", "--space", String(sp.id).split("/").pop()!, "--all", ...busyCloses(), "--folder", sp.folder, "--json"], { stdout: "ignore", stderr: "ignore", stdin: "ignore" }).exited.catch(() => null);
     }
   }
   if (body?.type === "space-archive" && typeof body.place === "string") {
@@ -990,7 +994,7 @@ async function doAction(body: any): Promise<Response> {
     return json({ ok: true });
   }
   if (body?.type === "secret" && typeof body.name === "string" && typeof body.level === "string") {
-    // a value goes straight to the vault (herdr-secret set, from stdin); the agent hears its name only
+    // a value goes straight to the vault (shepherdr-secret set, from stdin); the agent hears its name only
     try {
       // the asking agent by the card's own id: a task's ask shows in its Assistant's chat too, whose chat isn't the asker's
       const asker = body.card && typeof body.card.id === "string" ? secrets.asks().find((a) => a.id === body.card.id)?.address : undefined;
@@ -1015,16 +1019,24 @@ async function doAction(body: any): Promise<Response> {
   }
   if (body?.type === "setting" && typeof body.key === "string") {
     try {
-      // a space's own: its name, machine and repo folder go with it (herdr-task finds a space's settings by folder)
+      // a space's own: its name, machine and repo folder go with it (shepherdr-task finds a space's settings by folder)
       const level = typeof body.place === "string" ? body.place : "all";
       const sp = level !== "all" && !level.startsWith("m:") ? model.spaceById(level) : null;
       const folder = sp ? (await exec(hub, ["git", "-C", sp.folder || "~", "rev-parse", "--show-toplevel"], sp.machine ?? null).catch(() => null))?.stdout.trim() || sp.folder : null;
       let value = typeof body.value === "string" ? body.value : null;
-      // Home Assistant's Make home space (and turning it on): herdr-task's home round makes one
+      // Home Assistant's Make home space (and turning it on): shepherdr-task's home round makes one
       const home = /^machine\.(makehome|home)@([\w.-]+)$/.exec(body.key);
       if (home && (home[1] === "makehome" || value === "on")) await store.set("home.makereq", { machine: home[2] === "local" ? null : home[2], at: Date.now() });
       if (home?.[1] === "makehome") return json({ ok: true });
-      // Extra flags (#1222): herdr-task checks them and says how it keeps them (a list); "none": none, empty: the level above's
+      // SHEP-565: Settings › Machines' Stop on what a task kept running for you: shepherdr-task stops it there
+      const stopKept = /^machine\.stopkept\.(k[0-9a-f]+)@([\w.-]+)$/.exec(body.key);
+      if (stopKept) {
+        const m = stopKept[2] === "local" ? null : stopKept[2];
+        const r = await exec(hub, ["sh", "-c", 'PATH="$HOME/.local/bin:$PATH" exec shepherdr-task keep --stop "$1" --json', "sh", stopKept[1]], m, 60).catch(() => null);
+        void machines.checkNow();
+        return json(r?.code === 0 ? { ok: true } : { ok: false, error: "Couldn't stop it there now. Try again." });
+      }
+      // Extra flags (#1222): shepherdr-task checks them and says how it keeps them (a list); "none": none, empty: the level above's
       const fl = /^tasks\.(claude|codex)_flags$/.exec(body.key);
       if (fl && value !== null) value = /^\s*none\s*$/i.test(value) ? "[]" : value.trim() ? JSON.stringify(await checkFlags(fl[1], value)) : null;
       // Base branch: checked before it's saved, here or on origin as git last fetched it
@@ -1256,7 +1268,7 @@ const server = Bun.serve<{ who: string }>({
     }
     if (path === "/api/reach") {
       // the "#" list above the box (core/mentions.js): the spaces the machine running this chat's agent can reach, from
-      // its herdr-task reach map (what tell-assistant follows); a chat with no agent yet: its space's machine
+      // its shepherdr-task reach map (what tell-assistant follows); a chat with no agent yet: its space's machine
       const key = url.searchParams.get("chat") ?? "", a = compat.addrOf(key);
       const sp = !a ? compat.allSpaces().find((s) => placeKey(s.id) === key) : null;
       const machine = a ? (a.includes("/") ? a.split("/")[0] : null) : sp?.machine ?? null;

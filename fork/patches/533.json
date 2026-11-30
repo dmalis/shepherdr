@@ -2,12 +2,12 @@
   "issue": 533,
   "name": "One heads-up per main move",
   "files": [
-    "mods/tasks/bin/herdr_task/heads_up.py",
-    "mods/tasks/bin/herdr_task/tick.py",
-    "mods/tasks/bin/herdr_task/github.py"
+    "mods/tasks/bin/shepherdr_task/heads_up.py",
+    "mods/tasks/bin/shepherdr_task/tick.py",
+    "mods/tasks/bin/shepherdr_task/github.py"
   ],
   "tests": [
-    "test/test_herdr_task.py::ParallelCollisions",
+    "test/test_shepherdr_task.py::ParallelCollisions",
     "test/test_flow.py"
   ]
 }

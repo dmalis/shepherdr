@@ -1,5 +1,5 @@
-"""The settings file's safe write from herdr-task (herdr_task/settings_safe.py; dmalis/shepherdr, "Settings wipe: find,
-prevent", #516): never wiped, read strictly for a change, the last five kept as .1 to .5, and a throwaway herdr-task is
+"""The settings file's safe write from shepherdr-task (shepherdr_task/settings_safe.py; dmalis/shepherdr, "Settings wipe: find,
+prevent", #516): never wiped, read strictly for a change, the last five kept as .1 to .5, and a throwaway shepherdr-task is
 refused the real file. The service's twin: service/settings-wipe.test.ts."""
 import home_guard  # noqa: F401  (first: a throwaway HOME, the agent's own terminal dropped)
 
@@ -14,7 +14,7 @@ from unittest import mock
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "mods", "tasks", "bin"))
 
-from herdr_task import analytics, base, settings, settings_safe as S, triage  # noqa: E402
+from shepherdr_task import analytics, base, settings, settings_safe as S, triage  # noqa: E402
 
 FULL = {"version": 1,
         "everywhere": {"tasks": {"review_rounds": 1, "merge": "auto"}, "agents": {"feedback_repo": "fork/shop"}},
@@ -31,7 +31,7 @@ class SafeWrite(unittest.TestCase):
         self.path = os.path.join(self.dir, "settings.json")
         self.env = mock.patch.dict(os.environ)
         self.env.start()
-        for k in ("SHEPHERDR_DATA", "HERDR_TASK_STORE", "HERDR_TASK_THROWAWAY", "SHEPHERDR_SESSION"):
+        for k in ("SHEPHERDR_DATA", "SHEPHERDR_TASK_STORE", "SHEPHERDR_TASK_THROWAWAY", "SHEPHERDR_SESSION"):
             os.environ.pop(k, None)
 
     def tearDown(self):
@@ -157,12 +157,12 @@ class SafeWrite(unittest.TestCase):
     def test_a_throwaway_herdr_task_is_refused_the_real_file(self):
         # the real file stands in as this temp one, so a broken guard can never write the person's
         with mock.patch.object(S, "real_files", lambda: {os.path.realpath(self.path)}):
-            for k, v in (("HERDR_TASK_STORE", self.dir), ("HERDR_TASK_THROWAWAY", "1"), ("SHEPHERDR_DATA", self.dir)):
+            for k, v in (("SHEPHERDR_TASK_STORE", self.dir), ("SHEPHERDR_TASK_THROWAWAY", "1"), ("SHEPHERDR_DATA", self.dir)):
                 with mock.patch.dict(os.environ, {k: v}):
                     with self.assertRaises(S.SettingsEmptied):
                         S.write(self.path, dict(FULL))
             self.assertFalse(os.path.exists(self.path))
-            # the person's own herdr-task, a session of its own name too (the installer keeps one)
+            # the person's own shepherdr-task, a session of its own name too (the installer keeps one)
             with mock.patch.dict(os.environ, {"SHEPHERDR_SESSION": "work"}):
                 S.write(self.path, dict(FULL))
             self.assertEqual(self.got()["everywhere"], FULL["everywhere"])

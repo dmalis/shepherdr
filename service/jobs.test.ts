@@ -16,15 +16,15 @@ test("the service runs the background work unless it is told not to", () => {
 
 test("other machines running an Assistant or a revivable agent get ticked (it comes back after a crash)", () => {
   expect(agentMachines([
-    { address: "t1", state: "live", labels: { "herdr.role": "coordinator" } },
-    { address: "vm/t2", state: "live", labels: { "herdr.role": "coordinator" } },
-    { address: "box/t3", state: "live", labels: { "herdr.resume": "{}" } },
-    { address: "old/t4", state: "finished", labels: { "herdr.role": "coordinator" } },
+    { address: "t1", state: "live", labels: { "shepherdr.role": "coordinator" } },
+    { address: "vm/t2", state: "live", labels: { "shepherdr.role": "coordinator" } },
+    { address: "box/t3", state: "live", labels: { "shepherdr.resume": "{}" } },
+    { address: "old/t4", state: "finished", labels: { "shepherdr.role": "coordinator" } },
     { address: "plain/t5", state: "live", labels: {} },
   ]).sort()).toEqual(["box", "vm"]);
 });
 
-// The tick itself, against a stand-in herdr-task in an app home of the test's own (the service runs the app home's
+// The tick itself, against a stand-in shepherdr-task in an app home of the test's own (the service runs the app home's
 // first), for that test only: it logs each pass's start and end, and a pass waits while the hold file is there.
 const passes = (log: string) => existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : [];
 const until = async (ok: () => boolean, ms = 3000) => {
@@ -36,7 +36,7 @@ async function held(run: (t: { hub: any; j: any; passes: () => string[]; release
   const app = mkdtempSync(join(tmpdir(), "shep-jobs-"));
   const bin = join(app, "mods", "tasks", "bin"), log = join(app, "ticks.log"), hold = join(app, "hold");
   mkdirSync(bin, { recursive: true });
-  writeFileSync(join(bin, "herdr-task"), `#!/bin/sh
+  writeFileSync(join(bin, "shepherdr-task"), `#!/bin/sh
 [ "$1" = tick ] || exit 0
 echo start >> "${log}"
 while [ -e "${hold}" ]; do sleep 0.02; done
@@ -60,7 +60,7 @@ echo end >> "${log}"
     rmSync(app, { recursive: true, force: true });
   }
 }
-const agent = (status: string) => ({ address: "t1", state: "live", status, labels: { "herdr.task": "T-1" } });
+const agent = (status: string) => ({ address: "t1", state: "live", status, labels: { "shepherdr.task": "T-1" } });
 
 test("changes while a tick runs get one tick right after it, never two at once (upstream issue 1615, point 2)", async () => {
   await held(async ({ hub, j, passes, release }) => {

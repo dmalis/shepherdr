@@ -112,7 +112,7 @@ test("a machine that can't be read hands nothing up, its deadline passing or not
 });
 
 test("Right away: the wait is the person's as soon as its record lands, not before", () => {
-  // herdr-task writes deadline == first for 0 minutes (wait_record.py ask_after_ms)
+  // shepherdr-task writes deadline == first for 0 minutes (wait_record.py ask_after_ms)
   const x = at(snapOf([task("SHOP-10", { wait: rec("w10", { first: NOW, deadline: NOW }) })]));
   expect(leadOf(attentionOf(x.snap), "SHOP-10")).toMatchObject({ owner: "you", up: "deadline" });
   // its record not written yet (at most a tick): quiet, so it is told once under the id that lasts
@@ -142,7 +142,7 @@ test("the wait's hand-up as the service reads it: kept short, junk dropped", () 
 
 test("an Assistant's alert about no task stays in the bell; a hand-up's label is history only", () => {
   const snap = { places: [{ id: "sp1", name: "shop", chat: "sp1" }], tasks: [{ id: "SHOP-1", place: "sp1" }], settings: [] };
-  const lab = (a: any) => ({ address: "t1", state: "live", labels: { "herdr.role": "coordinator", "herdr.alert": JSON.stringify({ at: 5, title: "Look", body: "now", ...a }) } });
+  const lab = (a: any) => ({ address: "t1", state: "live", labels: { "shepherdr.role": "coordinator", "shepherdr.alert": JSON.stringify({ at: 5, title: "Look", body: "now", ...a }) } });
   const [bare, handed] = agentAlerts([lab({ id: "a" }), { ...lab({ id: "b", task: "SHOP-1", about: true, waits: ["w1"] }), address: "t2" }], snap, () => "sp1", "/nonexistent");
   expect(bare.notify).toBe(false);
   expect(handed).toMatchObject({ notify: true, waits: ["w1"], task: "SHOP-1" });

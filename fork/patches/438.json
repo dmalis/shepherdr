@@ -2,8 +2,8 @@
   "issue": 438,
   "name": "No false red from a statement",
   "files": [
-    "mods/tasks/bin/herdr_task/wait_record.py",
-    "mods/tasks/bin/herdr_task/news.py",
+    "mods/tasks/bin/shepherdr_task/wait_record.py",
+    "mods/tasks/bin/shepherdr_task/news.py",
     "service/wait-record.ts",
     "web/shared/attention.ts",
     "web/shared/types.ts",

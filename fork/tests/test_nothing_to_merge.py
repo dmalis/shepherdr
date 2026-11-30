@@ -1,9 +1,9 @@
 """Nothing to merge (dmalis/shepherdr#29): a task with no commits beyond its base follows the Merge setting, and every
 Ready card that waits says what it asks, why it waits, and what its buttons do.
 
-Pins the upstream seams the patch hangs on, so the next sync sees a break at once: the calls in herdr-task's ready and
+Pins the upstream seams the patch hangs on, so the next sync sees a break at once: the calls in shepherdr-task's ready and
 finalize, the fields it reads there, the done news line, the service's task fields and the card's words. Its
-behaviour is tested in test/test_herdr_task.py (MergedOnlyWithOwnWork), web/plugins/tasks/ready-words.test.tsx and
+behaviour is tested in test/test_shepherdr_task.py (MergedOnlyWithOwnWork), web/plugins/tasks/ready-words.test.tsx and
 service/ready-waits.test.ts."""
 import os
 import sys
@@ -16,7 +16,7 @@ import inspect  # noqa: E402
 import unittest  # noqa: E402
 
 sys.path.insert(0, os.path.join(ROOT, "mods", "tasks", "bin"))
-from herdr_task import commands, github, news, settings, waits  # noqa: E402
+from shepherdr_task import commands, github, news, settings, waits  # noqa: E402
 
 
 def read(*path):
@@ -36,7 +36,7 @@ class Seams(unittest.TestCase):
         """finalize as ready calls it: a task with nothing to merge, and one whose pull request waits for the person,
         each keep waits_why's words; Proof on and none found (dmalis/shepherdr#215), the proof's words instead."""
         from unittest import mock
-        from herdr_task import proof_hold
+        from shepherdr_task import proof_hold
 
         class Store:
             dirty, loc = False, {}
@@ -70,7 +70,7 @@ class Seams(unittest.TestCase):
             self.assertIn(f"'{name}'", read("web", "src", "settings.tsx"))
 
     def test_it_never_closes_over_new_files_and_old_cards_say_why(self):
-        from herdr_task import tick
+        from shepherdr_task import tick
         self.assertIn("left_files(wt)", inspect.getsource(commands.cmd_ready))
         # dmalis/shepherdr#326 (A4): a Done task's cleanup now counts new files too and keeps them; left_files still
         # says on the card which ones a nothing-to-merge task has

@@ -1,7 +1,7 @@
 // A Ready task waiting on its pull request's checks (dmalis/shepherdr#42): what it waits for, in words, from the checks'
-// real state, never "Merging" while nothing merges. herdr-task's tick keeps each check on the task (task.pr.runs: its
+// real state, never "Merging" while nothing merges. shepherdr-task's tick keeps each check on the task (task.pr.runs: its
 // name, state, when it started and ended, and typ: how long the same check took on this repo's earlier pull requests,
-// herdr_task/checkwait.py); this reads them. The same words as checkwait.py's line() (core/checks-wait.cases.json).
+// shepherdr_task/checkwait.py); this reads them. The same words as checkwait.py's line() (core/checks-wait.cases.json).
 //
 // As GitHub's merge box and Vercel's deployments: "1 of 2 passed", the time left where it's known, a check that failed
 // or runs far past its usual time named, and what happens once they're done.
@@ -11,7 +11,7 @@ const MIN = 60000;
 const SLOW_OVER = 10 * MIN;
 const SLOW_NONE = 30 * MIN;
 const STATES = ["passed", "failed", "running", "queued", "skipped"];
-// what herdr-task's tick says a Ready task's pull request waits on (task.pr.wait, github.py pr_wait): only these are
+// what shepherdr-task's tick says a Ready task's pull request waits on (task.pr.wait, github.py pr_wait): only these are
 // the checks' (a check that never started stops being waited on, and the task is the person's)
 const WAITS = "Checks running";
 const BACK = "Back to its agent to fix";
@@ -19,7 +19,7 @@ const num = (x) => (Number.isFinite(Number(x)) ? Number(x) : 0);
 
 /** Its pull request's checks while a Ready task waits on them: { state, line, next, passed, total, ...the facts
  *  waitWords() takes }, or null when it doesn't (no pull request, merged, its merge asked for or in GitHub's queue,
- *  herdr-task's tick not waiting on its checks). now: ms. */
+ *  shepherdr-task's tick not waiting on its checks). now: ms. */
 export function checksWait(task, now = Date.now()) {
   const pr = task?.pr;
   if (!pr || task.merged || task.merge_requested || task.merge_queued || task.state !== "ready") return null;

@@ -1,4 +1,4 @@
-// dmalis/shepherdr#597, end to end: a message herdr-task holds with no cause on record, read by the service from its
+// dmalis/shepherdr#597, end to end: a message shepherdr-task holds with no cause on record, read by the service from its
 // stalls file, is a row in Tasks › Now that says "cause unknown" (never a guess), and opens its space's chat
 import { expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'

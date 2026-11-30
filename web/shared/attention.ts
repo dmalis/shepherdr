@@ -6,7 +6,7 @@
 //
 // Each open action has one id that stays while it lasts, one owner and one card:
 // - you (red, the only ones that count and notify): a prompt on an agent's own screen (a question card, a permission,
-//   trust or sign-in prompt, a secret, a step for your hands), a task Ready for your review, a hand-up (herdr-task
+//   trust or sign-in prompt, a secret, a step for your hands), a task Ready for your review, a hand-up (shepherdr-task
 //   alert --task, while it stands), a space's own Shepherdr asking or stopped, and a wait Shepherdr would handle in a
 //   space where no Shepherdr is running;
 // - Shepherdr (quiet, never counted, never notifies): a wait the space's Shepherdr handles first (a task went quiet
@@ -49,12 +49,12 @@ export interface Action {
   card: string | null
   need?: Need
   alert?: Alert
-  /** a wait's generation and when it is the person's if still open (ms), as herdr-task keeps them (fork "Needs you
+  /** a wait's generation and when it is the person's if still open (ms), as shepherdr-task keeps them (fork "Needs you
    *  6a", web/shared/types.ts WaitRecord): a wait from a source that keeps none has neither */
   gen?: number
   deadline?: number
   /** a wait Shepherdr would handle that is yours, and why: no Shepherdr chat runs in its space; Shepherdr handed it up
-   *  (herdr-task alert --task); its deadline passed with it still open (Ask me after) (fork "Needs you 6b") */
+   *  (shepherdr-task alert --task); its deadline passed with it still open (Ask me after) (fork "Needs you 6b") */
   up?: 'no-shepherdr' | 'asked' | 'deadline'
   /** fork "Needs you 6b": one question over several tasks: every task it holds (task is the first) */
   tasks?: string[]
@@ -89,7 +89,7 @@ export interface Attention {
 /** an agent's own alert is a moment, as in the app (a toast, once): Needs you lists it this long, then lets it go;
  *  longer while its task still waits on you (#1561: a guard's approval code it is stuck on) */
 export const ALERT_FRESH_MS = 15 * 60_000
-/** a memory guard's alert is over once its machine's memory is back under this (herdr-task tick GUARD_BACK_UNDER) */
+/** a memory guard's alert is over once its machine's memory is back under this (shepherdr-task tick GUARD_BACK_UNDER) */
 export const MEMORY_BACK_UNDER = 75
 
 type AttentionSnap = Pick<Snapshot, 'places' | 'tasks' | 'needs'> & Partial<Pick<Snapshot, 'alerts' | 'machines' | 'attention' | 'everything' | 'host' | 'screens' | 'triage' | 'last'>>
@@ -255,13 +255,13 @@ export function projectAttention(snap: AttentionSnap, now = Date.now()): Attenti
     theirs.add(t.id)
   }
   // a task under Needs you by its status with nothing of the person's holding it. Paused (stopped by the person) is no
-  // one's. A wait Shepherdr handles first (herdr-task says so: needs kinds attention, reply, stopped; or its agent
+  // one's. A wait Shepherdr handles first (shepherdr-task says so: needs kinds attention, reply, stopped; or its agent
   // stopped on an error or a limit) is Shepherdr's; with no Shepherdr running in its space, it is the person's at once.
   // One that says nothing of whose it is stays the person's, as before this list: nothing that may need them is hidden.
   for (const t of snap.tasks) {
     if (!open(t) || t.status !== 'need' || theirs.has(t.id) || t.stopped?.by === 'you') continue
     const n = inferred.get(t.id)
-    // fork "Needs you 6a": the wait as herdr-task keeps it where it happens (its id, first seen and deadline: a new
+    // fork "Needs you 6a": the wait as shepherdr-task keeps it where it happens (its id, first seen and deadline: a new
     // question is a new one, a restart keeps them); a source that keeps none yet, keyed by the task's own facts
     const rec = t.wait
     const since = rec?.first ?? t.needsAt ?? n?.at ?? t.at ?? 0

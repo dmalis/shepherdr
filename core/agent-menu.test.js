@@ -1,5 +1,5 @@
 // An agent's own menu (dmalis/shepherdr never-stalls 4a): Codex's rate-limit model switch, read only off its screen.
-// test/agent-menu-screens.json holds the screens; herdr-task's twin (herdr_task/agent_menu.py) reads the same file.
+// test/agent-menu-screens.json holds the screens; shepherdr-task's twin (shepherdr_task/agent_menu.py) reads the same file.
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";

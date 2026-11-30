@@ -11,19 +11,19 @@
     "service/artifacts.ts",
     "service/main.ts",
     "service/voice-data.ts",
-    "mods/artifacts/bin/herdr-artifact",
-    "mods/tasks/bin/herdr_task/held_marks.py",
-    "mods/tasks/bin/herdr_task/news.py",
-    "mods/tasks/bin/herdr_task/commands.py",
-    "mods/tasks/bin/herdr_task/cli.py",
-    "mods/tasks/bin/herdr_task/brief_check.py"
+    "mods/artifacts/bin/shepherdr-artifact",
+    "mods/tasks/bin/shepherdr_task/held_marks.py",
+    "mods/tasks/bin/shepherdr_task/news.py",
+    "mods/tasks/bin/shepherdr_task/commands.py",
+    "mods/tasks/bin/shepherdr_task/cli.py",
+    "mods/tasks/bin/shepherdr_task/brief_check.py"
   ],
   "tests": [
     "web/plugins/artifacts/answers.test.ts",
     "service/artifacts.test.ts",
-    "test/test_herdr_artifact.py",
-    "test/test_herdr_task.py::HeldAnswerMarks",
-    "test/test_herdr_task.py::HeldWhileOnAQuestion",
-    "test/test_herdr_task.py::NeverTypedIntoAShell"
+    "test/test_shepherdr_artifact.py",
+    "test/test_shepherdr_task.py::HeldAnswerMarks",
+    "test/test_shepherdr_task.py::HeldWhileOnAQuestion",
+    "test/test_shepherdr_task.py::NeverTypedIntoAShell"
   ]
 }

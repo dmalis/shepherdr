@@ -1,1 +1,1 @@
-{"issue": 332, "name": "herdr-browser: a tab that stopped responding is replaced, and close recovers it", "files": ["bin/herdr-browser", "test/fake_ab.py"], "tests": ["test/test_herdr_browser_wedged.py", "test/test_herdr_browser_shots.py"]}
+{"issue": 332, "name": "shepherdr-browser: a tab that stopped responding is replaced, and close recovers it", "files": ["bin/shepherdr-browser", "test/fake_ab.py"], "tests": ["test/test_shepherdr_browser_wedged.py", "test/test_shepherdr_browser_shots.py"]}

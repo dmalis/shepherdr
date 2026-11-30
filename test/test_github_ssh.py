@@ -1,10 +1,10 @@
 """dmalis/shepherdr#376 (and #337): a repo whose remote is GitHub over SSH (`git@github.com:`), on a machine whose SSH
 can't reach GitHub ("Host key verification failed": a folder copied from a Mac to a machine that never trusted GitHub's
-key). herdr-task's own fetch, ls-remote and push (ready's) and a task's own shell go over HTTPS instead, gh signing in;
+key). shepherdr-task's own fetch, ls-remote and push (ready's) and a task's own shell go over HTTPS instead, gh signing in;
 SSH that works, and every other remote, are left as they are.
 
 Real git throughout: ssh is a fake one (GIT_SSH_COMMAND) that fails as OpenSSH does, or serves the repo locally as
-GitHub's SSH would; GitHub's HTTPS is a folder of bare repos (HERDR_TASK_GITHUB_HTTPS, file://). gh never runs."""
+GitHub's SSH would; GitHub's HTTPS is a folder of bare repos (SHEPHERDR_TASK_GITHUB_HTTPS, file://). gh never runs."""
 import home_guard  # noqa: F401  (first: every test on a throwaway home, never the real one)
 import http.server
 import inspect
@@ -24,10 +24,10 @@ from unittest import mock
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "mods", "tasks", "bin"))
 sys.dont_write_bytecode = True
-from herdr_task import base, github, launch  # noqa: E402
+from shepherdr_task import base, github, launch  # noqa: E402
 
 try:
-    from herdr_task import github_ssh  # noqa: E402
+    from shepherdr_task import github_ssh  # noqa: E402
 except ImportError:  # main before the fix (the before-check runs these there)
     github_ssh = None
 
@@ -82,7 +82,7 @@ class GitHubOverHttps(unittest.TestCase):
         sh("git", "-C", self.main, "remote", "set-url", "origin", "git@github.com:o/r.git")
         self.log = os.path.join(self.root, "ssh.log")
         self.env = {"SSH_LOG": self.log, "SSH_REPOS": self.repos, "GIT_SSH_VARIANT": "simple",
-                    "HERDR_TASK_GITHUB_HTTPS": "file://" + self.repos + "/",
+                    "SHEPHERDR_TASK_GITHUB_HTTPS": "file://" + self.repos + "/",
                     "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
                     "GIT_COMMITTER_EMAIL": "t@t"}
         self.ssh(FAILING_SSH)
@@ -139,7 +139,7 @@ class GitHubOverHttps(unittest.TestCase):
         env = launch.github_ssh.shell_env(self.main)
         self.assertEqual([e.split("=", 1)[0] for e in env], ["GIT_CONFIG_PARAMETERS"])
         shell = dict(os.environ, **dict(e.split("=", 1) for e in env))
-        shell.pop("HERDR_TASK_GITHUB_HTTPS")  # the shell's git reads only its config, never herdr-task's
+        shell.pop("SHEPHERDR_TASK_GITHUB_HTTPS")  # the shell's git reads only its config, never shepherdr-task's
         sh("git", "fetch", "-q", cwd=self.main, env=shell)
         sh("git", "ls-remote", "origin", cwd=self.main, env=shell)
         sh("git", "commit", "-q", "--allow-empty", "-m", "by hand", cwd=self.main, env=shell)
@@ -181,8 +181,8 @@ class GitHubOverHttps(unittest.TestCase):
         server = http.server.HTTPServer(("127.0.0.1", 0), SignInWanted)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.shutdown)
-        os.environ["HERDR_TASK_GITHUB_HTTPS"] = f"http://127.0.0.1:{server.server_port}/"
-        os.environ["HERDR_TASK_GH"] = self.script("gh", "#!/bin/sh\nexit 1\n")
+        os.environ["SHEPHERDR_TASK_GITHUB_HTTPS"] = f"http://127.0.0.1:{server.server_port}/"
+        os.environ["SHEPHERDR_TASK_GH"] = self.script("gh", "#!/bin/sh\nexit 1\n")
         ok, _, err = github.git(self.main, "push", "origin", "HEAD:refs/heads/task/1")
         self.assertFalse(ok)
         self.assertIn("Host key verification failed", err)  # git's own words kept
@@ -213,7 +213,7 @@ class GitHubOverHttps(unittest.TestCase):
         with open(os.path.join(home, ".gitconfig"), "w") as f:
             f.write("[credential]\n\thelper = store\n")
         self.addCleanup(os.remove, os.path.join(home, ".gitconfig"))
-        os.environ["HERDR_TASK_GH"] = self.script("gh", "#!/bin/sh\necho username=x-access-token\necho password=t0k\n")
+        os.environ["SHEPHERDR_TASK_GH"] = self.script("gh", "#!/bin/sh\necho username=x-access-token\necho password=t0k\n")
         env = dict(os.environ, GIT_CONFIG_PARAMETERS=launch.github_ssh.config_env())
         asked = "protocol=https\nhost=github.com\n\n"
         got = subprocess.run(["git", "credential", "fill"], input=asked, env=env, capture_output=True, text=True,
@@ -237,7 +237,7 @@ class GitHubOverHttps(unittest.TestCase):
         ready's git runs with no terminal, so ssh fails at once and HTTPS takes over."""
         self.ssh("#!/bin/sh\necho \"$*\" >> \"$SSH_LOG\"\nif (exec 3</dev/tty) 2>/dev/null; then read x </dev/tty; fi\n"
                  "echo 'Host key verification failed.' >&2\nexit 255\n")
-        run = self.script("run.py", "import sys\nsys.path.insert(0, sys.argv[1])\nfrom herdr_task import github\n"
+        run = self.script("run.py", "import sys\nsys.path.insert(0, sys.argv[1])\nfrom shepherdr_task import github\n"
                           "print('RESULT', github.git(sys.argv[2], 'ls-remote', 'origin')[0])\n")
         pid, fd = pty.fork()
         if pid == 0:
@@ -281,7 +281,7 @@ class GitHubOverHttps(unittest.TestCase):
             self.assertTrue(base.git(self.main, "status", "--porcelain")[0])
 
     def test_seams(self):
-        """The places that use it (pinned: upstream rewrites them): herdr-task's one git, the network git of a start,
+        """The places that use it (pinned: upstream rewrites them): shepherdr-task's one git, the network git of a start,
         and the env a task's agent starts with."""
         self.assertIn("github_ssh.network(", inspect.getsource(base.git))
         self.assertIn("github_ssh.network(", inspect.getsource(launch.git_quick))

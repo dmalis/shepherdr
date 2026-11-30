@@ -6,7 +6,7 @@ dug out of an old transcript). A smaller first build of the archived spec draft 
 
 ## Why
 
-Today the worker starts its own reviewer, reads its screen and records the round with `herdr-task reviewed --report
+Today the worker starts its own reviewer, reads its screen and records the round with `shepherdr-task reviewed --report
 "<a line>"`. The round says what the worker says the reviewer said, on the commit the worker names (HEAD, or
 `--commit`). So a round can be:
 - **misquoted:** the reviewer listed a must-fix finding, the worker wrote "No findings";
@@ -15,11 +15,11 @@ Today the worker starts its own reviewer, reads its screen and records the round
 
 ## The design
 
-herdr-task starts the reviewer and records its round from the reviewer's own session log. The worker runs one
+shepherdr-task starts the reviewer and records its round from the reviewer's own session log. The worker runs one
 command, the one its brief's closing line already names, before and after the review:
 
 ```
-herdr-task reviewed <task> --folder <folder> [--context <file>] [--report "<a note of its own>"]
+shepherdr-task reviewed <task> --folder <folder> [--context <file>] [--report "<a note of its own>"]
 ```
 
 Each `reviewed` runs under the task list's lock (`open_store`), so two at once can't start two reviewers or record
@@ -48,15 +48,15 @@ each at most).
   in the worker's environment exactly as the worker's shell expands it today (`sh -c 'set -f; eval "set -- $1"'`:
   its `${TMPDIR:+…}` and `$PATH`, its quotes, no globbing), because `hc run` starts a child in herdr-core's
   environment: `hc run --bg --json --name <ref>-review --cwd <worktree> --parent $HC_TERMINAL_ID --label
-  herdr.task=<key> --label herdr.role=reviewer --label herdr.agent=<codex|claude> --label herdr.review=<launch id>
+  shepherdr.task=<key> --label shepherdr.role=reviewer --label shepherdr.agent=<codex|claude> --label shepherdr.review=<launch id>
   -- <argv> <prompt>`. The prompt is one argv word, never shell text. It is the worker's child, so the chat shows it
-  as today and `reviewers.reviewer_pass()` still watches it; that pass's notice for a reviewer with `herdr.review`
+  as today and `reviewers.reviewer_pass()` still watches it; that pass's notice for a reviewer with `shepherdr.review`
   says "run reviewed again", never "start it yourself" or the other CLI.
 - A Codex worker runs `reviewed` escalated, as its other own commands (`launch.py` OWN); a start refused by its
   sandbox says so instead of "ask the person".
 - Only the Reviewer line's CLI, never another after a failure. Nothing answers its start screens.
 - The launch id is `rv-` and 12 random hex characters, on the prompt's first line.
-- The prompt, written by herdr-task (#4: "herdr-task writes its prompt"): its first line `Review rv-… of "<title>"
+- The prompt, written by shepherdr-task (#4: "shepherdr-task writes its prompt"): its first line `Review rv-… of "<title>"
   at commit <sha>.`; the brief as stored; the diff to read by sha (first round `git diff <merge-base>..<sha>`, a
   later round or final check only the task's own change since the last reviewed commit: `git diff <last
   reviewed>..<sha>`, or after a rebase or merge of the base `git diff <tree> <sha>`, the tree being the last reviewed
@@ -70,7 +70,7 @@ each at most).
   runs a check on `git archive <sha>` unpacked in its own temp folder.
 - The prompt is kept in the task's temp folder (`review-<id>.md`). The launch row on the task, `t["review_launches"]`:
   `{id, sha, round, agent, name, address, at, command, prompt, state: running|recorded|failed, why}`. **#255:** the
-  row keeps the exact command line; `herdr-task show` prints the newest launch (name, commit, state, command), and
+  row keeps the exact command line; `shepherdr-task show` prints the newest launch (name, commit, state, command), and
   the closing line's `reviewed` command itself restarts the review after a compaction.
 
 ### The record
@@ -109,7 +109,7 @@ record. The verdict is kept apart from the worker's note (`note`), never merged 
 - Worktree tasks whose brief taught it: `t["review_records"] = True`, stamped when the brief or handoff is written,
   so a task already running keeps its old words and its `reviewed --report` (records the worker's line as today).
 - For such a task `--report` is never the round: at a start it is a note for the reviewer, at a record the round's
-  `note`. `--commit` is refused. The old `herdr-task review --pass` (a review by the person's Assistant) is refused
+  `note`. `--commit` is refused. The old `shepherdr-task review --pass` (a review by the person's Assistant) is refused
   unless one of that kind is pending.
 - A task in the folder itself (no commit of its own) and a research task's artifact round (`reviewed --proof`) keep
   today's rule.
@@ -149,7 +149,7 @@ prints the whole launch.
 
 ## After a compaction (#255)
 
-Both briefs name one command that gives the reviewer's exact start command back: `herdr-task show <task>`, its
+Both briefs name one command that gives the reviewer's exact start command back: `shepherdr-task show <task>`, its
 Settings line Reviewer (the legacy brief), and for a task this covers its launch line too; `reviewed` again
 says where the reviewer is. Never rebuilt from a summary or a log.
 

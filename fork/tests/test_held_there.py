@@ -2,7 +2,7 @@
 waits there and arrives once it's free, as on this machine, instead of failing.
 
 Two machines, simulated: this test's process is the sender (machines.tell, its hc exec --on answered by running the
-command for real); the receiver is a real herdr-task process on its own task store, with a fake hc that knows one
+command for real); the receiver is a real shepherdr-task process on its own task store, with a fake hc that knows one
 Assistant (t3) whose state the test turns, and logs what is sent to it. Also pins the upstream seams the patch hangs
 on, so the next sync sees a break at once."""
 import os
@@ -23,7 +23,7 @@ from unittest import mock  # noqa: E402
 BIN = os.path.join(ROOT, "mods", "tasks", "bin")
 REAL_RUN = subprocess.run  # held_there.subprocess is this module: patching its run patches this one
 sys.path.insert(0, BIN)
-from herdr_task import cli, held_there, machines, news  # noqa: E402
+from shepherdr_task import cli, held_there, machines, news  # noqa: E402
 
 FAKE_HC = r'''#!{python}
 import json, os, sys
@@ -43,13 +43,13 @@ elif a[:1] in (["send"], ["run"]):
 else:
     sys.exit(1)
 '''
-# the receiver's herdr-task: this checkout's, with hc allowed on this run's throwaway HOME (its hc is the fake)
+# the receiver's shepherdr-task: this checkout's, with hc allowed on this run's throwaway HOME (its hc is the fake)
 RECEIVER = ("import sys, runpy; sys.dont_write_bytecode = True; sys.path.insert(0, sys.argv[1]);"
-            "import herdr_task.base as base; base.not_real = lambda: None;"
+            "import shepherdr_task.base as base; base.not_real = lambda: None;"
             "sys.argv = sys.argv[2:]; runpy.run_path(sys.argv[0], run_name='__main__')")
 HELD_PASS = ("import sys; sys.dont_write_bytecode = True; sys.path.insert(0, sys.argv[1]);"
-             "import herdr_task.base as base; base.not_real = lambda: None;"
-             "import herdr_task.news as news; news.held_pass({})")
+             "import shepherdr_task.base as base; base.not_real = lambda: None;"
+             "import shepherdr_task.news as news; news.held_pass({})")
 
 
 class HeldOnAnotherMachine(unittest.TestCase):
@@ -63,19 +63,19 @@ class HeldOnAnotherMachine(unittest.TestCase):
             f.write(FAKE_HC.replace("{python}", sys.executable))
         with open(os.path.join(self.tmp, "receiver.py"), "w") as f:
             f.write(RECEIVER)
-        with open(os.path.join(self.bin, "herdr-task"), "w") as f:
-            f.write(f'#!/bin/sh\nexec "{sys.executable}" -c "$(cat "{self.tmp}/receiver.py")" "{BIN}" "{os.path.join(BIN, "herdr-task")}" "$@"\n')
-        for n in ("hc", "herdr-task"):
+        with open(os.path.join(self.bin, "shepherdr-task"), "w") as f:
+            f.write(f'#!/bin/sh\nexec "{sys.executable}" -c "$(cat "{self.tmp}/receiver.py")" "{BIN}" "{os.path.join(BIN, "shepherdr-task")}" "$@"\n')
+        for n in ("hc", "shepherdr-task"):
             os.chmod(os.path.join(self.bin, n), 0o755)
-        self.env = {**os.environ, "HERDR_TASK_STORE": self.store, "PATH": self.bin + os.pathsep + os.environ.get("PATH", ""),
-                    "HERDR_TASK_SETTINGS": os.path.join(self.tmp, "b-settings.json"), "SHEPHERDR_NO_MIGRATE": "1"}
+        self.env = {**os.environ, "SHEPHERDR_TASK_STORE": self.store, "PATH": self.bin + os.pathsep + os.environ.get("PATH", ""),
+                    "SHEPHERDR_TASK_SETTINGS": os.path.join(self.tmp, "b-settings.json"), "SHEPHERDR_NO_MIGRATE": "1"}
         self.calls = []
         self.state("working")
 
     def state(self, word):
         with open(os.path.join(self.bin, "t3.json"), "w") as f:
             json.dump({"address": "t3", "state": "live", "turn": 4, "status": {"app": "claude-code", "state": word},
-                       "labels": {"herdr.role": "coordinator", "herdr.space": "sp1"}, "foreground": {"name": "claude"}}, f)
+                       "labels": {"shepherdr.role": "coordinator", "shepherdr.space": "sp1"}, "foreground": {"name": "claude"}}, f)
 
     def sent(self, what="send"):
         try:
@@ -121,8 +121,8 @@ class HeldOnAnotherMachine(unittest.TestCase):
         got = self.sent()
         self.assertEqual(len(got), 1, "exactly one delivery")
         self.assertEqual(got[0][0], "t3")
-        self.assertEqual(got[0][1], '<herdr-assistant from="mac/t13" machine="mac" space="Home" can-reply="yes">'
-                                    'Can you check the disk?</herdr-assistant>')
+        self.assertEqual(got[0][1], '<shepherdr-assistant from="mac/t13" machine="mac" space="Home" can-reply="yes">'
+                                    'Can you check the disk?</shepherdr-assistant>')
 
     def test_the_sender_is_told_it_is_held_not_an_error(self):
         import argparse
@@ -147,7 +147,7 @@ class HeldOnAnotherMachine(unittest.TestCase):
         self.assertTrue(self.tell()["held"])
         runs = self.sent("run")
         self.assertEqual(len(runs), 1, runs)
-        self.assertIn("herdr-automations", runs[0])
+        self.assertIn("shepherdr-automations", runs[0])
         self.assertEqual(runs[0][-1], "scheduler")
 
     def test_a_held_message_is_said_held_even_when_its_reason_cant_be_read(self):
@@ -201,14 +201,14 @@ class HeldOnAnotherMachine(unittest.TestCase):
 
     def test_a_plain_shell_there_is_never_typed_into(self):
         with open(os.path.join(self.bin, "t3.json"), "w") as f:
-            json.dump({"address": "t3", "state": "live", "labels": {"herdr.role": "coordinator"}, "foreground": {"name": "bash"}}, f)
+            json.dump({"address": "t3", "state": "live", "labels": {"shepherdr.role": "coordinator"}, "foreground": {"name": "bash"}}, f)
         with self.assertRaises(machines.Fail) as e:
             self.tell()
         self.assertIn("plain shell", str(e.exception))
         self.assertEqual(self.sent(), [])
 
     def test_an_older_receiver_is_sent_to_as_before(self):
-        older = subprocess.CompletedProcess([], 2, "", "herdr-task: error: argument cmd: invalid choice: '_receive' (choose from ...)\n")
+        older = subprocess.CompletedProcess([], 2, "", "shepherdr-task: error: argument cmd: invalid choice: '_receive' (choose from ...)\n")
         with mock.patch.object(held_there, "guard", lambda a: None), mock.patch.object(held_there.subprocess, "run", return_value=older), \
                 mock.patch.object(machines, "_deliver", return_value=True) as old:
             self.assertEqual(held_there.deliver(["vmb"], ["herdr-core"], "t3", "hi"), (True, False, None))
@@ -246,12 +246,12 @@ class Seams(unittest.TestCase):
         self.assertIn("held_pass(report)", inspect.getsource(news))
 
     def test_the_scheduler_starts_as_ensure_runner_starts_it(self):
-        from herdr_task import scheduler
+        from shepherdr_task import scheduler
         start = '"--name", SCHEDULER, "--cwd", HOME,'
         self.assertIn(start, inspect.getsource(scheduler.ensure_scheduler))
         self.assertIn(start, inspect.getsource(held_there.ensure_runner))
         self.assertIn('"--", sys.executable, ENTRY, "scheduler"', inspect.getsource(scheduler.ensure_scheduler))
-        self.assertIn("while True:", inspect.getsource(__import__("herdr_task.automations", fromlist=["x"]).cmd_scheduler))
+        self.assertIn("while True:", inspect.getsource(__import__("shepherdr_task.automations", fromlist=["x"]).cmd_scheduler))
 
 
 if __name__ == "__main__":

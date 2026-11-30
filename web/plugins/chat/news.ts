@@ -1,4 +1,4 @@
-// A task's news line in its Assistant's chat (Herdr's <herdr-news> lines, read by core/chat-view.js newsWords), drawn as
+// A task's news line in its Assistant's chat (Herdr's <shepherdr-news> lines, read by core/chat-view.js newsWords), drawn as
 // one quiet row under the task's line, never as a message: Herdr said it, not the Assistant nor the person. A
 // feedback report is "Feedback noted from <task>", opening to its words; other news says what happened and, when
 // short, why on the same row, else opens to it.
@@ -14,7 +14,7 @@ const SHORT = 140
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
 /** the news of a task that waits: a wait Shepherdr handles, a prompt that is the person's, or a stop */
 const WAITS = new Set(['waiting', 'needs you', 'failed'])
-/** herdr-task's stock reason of a wait on a reply before #114, which said "your" to whoever read it */
+/** shepherdr-task's stock reason of a wait on a reply before #114, which said "your" to whoever read it */
 const OLD_STOCK: Record<string, string> = { 'Waits for your reply': 'Waits for a reply' }
 
 /** Whose a wait's row is (dmalis/shepherdr#114). The task's newest wait row while it still waits (live) says what holds

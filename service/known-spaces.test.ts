@@ -8,7 +8,7 @@ import * as MN from "../core/mentions.js";
 import { knownFrom } from "./known-spaces.ts";
 const { reachable } = MN as any;
 
-// laptop's reach map: its own spaces, then server as laptop's probe read it (an older herdr-task there read only a
+// laptop's reach map: its own spaces, then server as laptop's probe read it (an older shepherdr-task there read only a
 // stale window copy: one blank space, and the assistants it saw)
 const laptopMap = {
   core: { id: "c-laptop", name: "laptop" }, host: "laptop", home: "/base/laptop",

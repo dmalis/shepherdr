@@ -112,7 +112,7 @@ on from their records ([Held](#held)).
 1. `fork/bin/sync review-inputs` writes the reviewer's three files (`files` in its line): our footprint on the release,
    how our patches moved, and the conflict resolutions. It records the pushed head they cover.
 2. Review as your Settings block says, with a prompt that names those three files. The reviewer reviews only our side,
-   never upstream's own commits. Record each round on the head with `herdr-task reviewed … --commit <head>`.
+   never upstream's own commits. Record each round on the head with `shepherdr-task reviewed … --commit <head>`.
 3. Fixes: commit, push to `sync/<tag>` again, run `review-inputs` again (the new head), then review what changed.
 4. A sync merges only with a round on its exact head. Rounds used up without one, or a reviewer stopped at a trust or
    sign-in prompt (never answer it for the person): **held** (kind `gate`, blocker `review`).
@@ -121,7 +121,7 @@ on from their records ([Held](#held)).
 
 ## 5. Merge (path take)
 
-`fork/bin/sync merge <pr>` is the only way a sync PR merges: never herdr-task's own merge (it squashes, which drops
+`fork/bin/sync merge <pr>` is the only way a sync PR merges: never shepherdr-task's own merge (it squashes, which drops
 upstream's history and makes every later sync conflict), never `gh pr merge` by hand. It checks the pull request, the
 review round, the head's checks and the trial, merges with a merge commit, verifies it, then reads main's checks on
 the merge commit. `wait` while checks run; its `candidate` is the merge commit. A failed ancestry check says only what
@@ -130,7 +130,7 @@ it found: report that, never a guess at why, and never repair `main` by force.
 ## 6. Install
 
 1. `fork/bin/sync install <candidate>`. It checks everything before the install folder moves, holds the sync to
-   other machines, moves the folder and asks for the update through `herdr-task update-shepherdr`. Never run
+   other machines, moves the folder and asks for the update through `shepherdr-task update-shepherdr`. Never run
    `shepherdr update` or touch the install folder yourself. A `held` with kind `permission` is the schedule not yet
    allowed to update: hold it ([Held](#held)); finish then tells the person the version is ready to install.
 2. `fork/bin/sync health <candidate>`. Pass: **installed**: the candidate is the new baseline, its `ours-*` tag is
@@ -147,7 +147,7 @@ it found: report that, never a guess at why, and never repair `main` by force.
    - **Live:** an open issue whose own pull request this install brought gets one comment, "Live since `<tag>`
      (#m)", with a hidden mark so the next install doesn't say it again.
    - **Closes only a linked fix:** an issue closes as completed only when Triage's fix linked to it (`.triage.json`
-     in herdr-task's store) runs at the candidate. It is read again first: one reopened or edited after that merge,
+     in shepherdr-task's store) runs at the candidate. It is read again first: one reopened or edited after that merge,
      or waiting on a device check, is left open (`left` in the line, with why). Nothing closes because the patch list
      names it; the person closes the rest. `triage_links: "unreadable"`: Triage's record couldn't be read, so
      nothing closed.
@@ -173,8 +173,8 @@ it found: report that, never a guess at why, and never repair `main` by force.
    - **`outcome: wait`:** GitHub refused a read or a write: call it again; it writes only what is still different.
      `--dry-run` writes nothing and shows each comment (`comments`), to check a pass before it runs.
    - **The Feedback page learns what this machine carries:** `fork/bin/found installed <candidate>`. It reads the
-     patch list at the candidate, takes each issue's "Device check:" line as its Try it words, and tells herdr-task
-     (`herdr-task feedback --installed <candidate> --issues …`), so each problem filed on one of those issues says
+     patch list at the candidate, takes each issue's "Device check:" line as its Try it words, and tells shepherdr-task
+     (`shepherdr-task feedback --installed <candidate> --issues …`), so each problem filed on one of those issues says
      On this machine. `said.ignored` in its line: the install recorded another build, or none; nothing changed, and
      the run carries on. A `false` `ok` is noted in `--says`'s words only as "the Feedback page wasn't told".
 2. Every run, whatever its outcome: `fork/bin/found`. Each new issue the Feedback page (or a chat yes) posted on
@@ -188,7 +188,7 @@ it found: report that, never a guess at why, and never repair `main` by force.
    GitHub's runs yourself (`gh run list`, `gh run watch`, `gh api`). `fork/bin/sync ci` and `finish --wait-ci`
    stay for a person who asks to wait on one, and no step calls them.
 5. Run each command in its `before` (an alert for an unknown outcome), then its `command` exactly as printed: a
-   `herdr-task ready … --nothing` or `--told "…"`. Never `ready --summary` or `--pr`: the sync PR isn't this task's.
+   `shepherdr-task ready … --nothing` or `--told "…"`. Never `ready --summary` or `--pr`: the sync PR isn't this task's.
 
 The `--told` words go to the person, who doesn't code: what's new for them and what of ours was adapted or dropped;
 what waits and why; or what failed. Name the sync PR and each issue by what it is, its link after: "the install
@@ -286,7 +286,7 @@ answer. Then, once per blocker:
 ### Before a release is selected
 
 `preflight`, `baseline` and `select` can be held before there is a release to record. Nothing was written, so there
-is no hold: tell the person with `herdr-task alert "<what, a few words>" --body "<why>"`, add it to the open
+is no hold: tell the person with `shepherdr-task alert "<what, a few words>" --body "<why>"`, add it to the open
 `pipeline` issue in fixed words unless it already says so, then step 7.
 
 ## Schedules
@@ -295,7 +295,7 @@ is no hold: tell the person with `herdr-task alert "<what, a few words>" --body 
 - "Install each merge" runs each time a task in this space is merged: our own merges merge right away, without
   waiting for CI, and install right away; CI on main reports after, and no run waits for it (CI after the install).
   Merges that land during an install fold into one run after it, not one each (the schedule's `--fold`). Its health
-  check also reads the web app and herdr-task. Its `--check fork/bin/install-check` ends a merge with nothing to
+  check also reads the web app and shepherdr-task. Its `--check fork/bin/install-check` ends a merge with nothing to
   install before an agent starts (main installed, only files that install nothing, a tip quarantined or held, a run
   holding the lease, which gets the merge in `pending`); a red CI result nobody was told of still starts a run. A
   `--gap <minutes>` (the person's setting) lets one run start at most that often, the merges between in one run.

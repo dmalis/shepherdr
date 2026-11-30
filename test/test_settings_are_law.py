@@ -27,7 +27,7 @@ sys.path.insert(0, os.path.join(ROOT, "test"))
 import test_answer_first  # noqa: E402  (its class reused below, never imported by name: its tests would run here too)
 
 WAIT = test_answer_first.WAIT
-ASSISTANT, PERSON, WORKER = {"herdr.role": "coordinator"}, {}, {"herdr.role": "worker", "herdr.task": "sticker#1"}
+ASSISTANT, PERSON, WORKER = {"shepherdr.role": "coordinator"}, {}, {"shepherdr.role": "worker", "shepherdr.task": "sticker#1"}
 
 
 class ExtraRounds(unittest.TestCase):
@@ -38,7 +38,7 @@ class ExtraRounds(unittest.TestCase):
 
     def setUp(self):
         test_answer_first.AnAnswerReachesTheWorkerFirst.setUp(self)
-        from herdr_task import overrides, review_decide
+        from shepherdr_task import overrides, review_decide
         self.overrides = overrides
         self.n, self.decides = 0, "assistant"   # its project's setting, as overrides.allowance reads it: none
         # every round used, those added too: a decision is left each time
@@ -53,7 +53,7 @@ class ExtraRounds(unittest.TestCase):
             return json.loads(json.dumps(s.find(self.ref)))
 
     def refused(self, fn, **kw):
-        from herdr_task.base import Fail
+        from shepherdr_task.base import Fail
         with self.assertRaises(Fail) as e:
             self.say(fn, **kw)
         return str(e.exception)
@@ -83,7 +83,7 @@ class ExtraRounds(unittest.TestCase):
         t = self.stored()
         self.assertEqual(t["review_rounds_added"], 2)
         self.assertEqual(t["round_grants"][-1], {**t["round_grants"][-1], "by": "assistant", "n": 2, "of": 2, "for": WAIT})
-        from herdr_task.settings import settings_block
+        from shepherdr_task.settings import settings_block
         with self.store_mod.Store(self.store_mod.locate(self.folder), write=False) as s:
             self.assertEqual(self.overrides.rounds_words(s.find(self.ref)), " (added by the Assistant (1 of 2); added by the Assistant (2 of 2))")
         # its next decision, the allowance spent: handed up, nothing added
@@ -109,7 +109,7 @@ class ExtraRounds(unittest.TestCase):
 
     def test_the_person_adds_one_on_the_card_and_spends_none_of_it(self):
         self.refused(self.commands.cmd_review_more)       # capped: on the person's card
-        self.me = PERSON                                    # the app runs herdr-task with no terminal: the person
+        self.me = PERSON                                    # the app runs shepherdr-task with no terminal: the person
         said = self.answer("“Review is used up”: Add a review round", review_more=True)
         self.assertIn("sent to its agent", said)
         t = self.stored()
@@ -128,7 +128,7 @@ class ExtraRounds(unittest.TestCase):
     def test_an_ordinary_question_or_a_final_check_still_due_spends_nothing(self):
         """Round 1's finding 3: answer --review-more on a worker's ordinary question, or review-more while its Final
         check still has a check to run, saved a grant."""
-        from herdr_task import review_records, wait_record
+        from shepherdr_task import review_records, wait_record
         self.n = 3
         with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
             t = s.find(self.ref)
@@ -149,7 +149,7 @@ class ExtraRounds(unittest.TestCase):
     def test_a_commit_after_the_decision_needs_its_final_check_first(self):
         """Round 2's finding: a final check with no verdict opened the wait; a commit after it made ready ask for final
         check 2 of 2, yet both commands spent a grant on the old wait."""
-        from herdr_task import review_records
+        from shepherdr_task import review_records
         self.n = 3
         # the final check's final check: its saved head is the reviewed one; the worker committed since, without ready
         self.edit(head="a" * 40, review_records=[{"head": "a" * 40, "launch": "l1", "final": True}])
@@ -164,7 +164,7 @@ class ExtraRounds(unittest.TestCase):
     def test_an_answered_wait_gets_a_fresh_one_on_the_card(self):
         """Round 2's finding: after a plain answer the review still held ready; the cap raised that answered wait,
         whose card buttons then said "answered already"."""
-        from herdr_task import wait_record
+        from shepherdr_task import wait_record
         self.answer("Look at the parser again")      # a plain answer: the wait is answered, the review still holds
         self.assertTrue(wait_record.answered(self.stored()["wait"]))
         msg = self.refused(self.commands.cmd_review_more, why="one more look")
@@ -207,8 +207,8 @@ class ExtraRounds(unittest.TestCase):
         yet the old review wait stayed open, and both commands handed it to the person (no allowance) or added a round
         (one allowed). Now each closes it as settled and adds nothing. A real throwaway git worktree."""
         import subprocess
-        from herdr_task import launch, wait_record
-        from herdr_task.overrides import Asked, Stale
+        from shepherdr_task import launch, wait_record
+        from shepherdr_task.overrides import Asked, Stale
         wt = tempfile.mkdtemp()
         env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com", "GIT_COMMITTER_NAME": "t",
                "GIT_COMMITTER_EMAIL": "t@example.com"}
@@ -230,13 +230,13 @@ class ExtraRounds(unittest.TestCase):
             self.assertTrue(self.overrides.still_blocks(s, s.find(self.ref)), "the last final check holds ready")
         # its Assistant asks for Final check off; the person says yes on its card
         with mock.patch.object(launch, "caller_labels", lambda *a, **k: self.me), \
-                mock.patch("herdr_task.feedback_page.in_agent_terminal", lambda: True):
+                mock.patch("shepherdr_task.feedback_page.in_agent_terminal", lambda: True):
             with self.assertRaises(Asked):
                 self.run_cmd(self.commands.cmd_edit, id=self.ref, title=None, prompt=None, prompt_file=None,
                              set=["final_check=off"], why="the fix is small")
         [ask] = self.stored()["override_asks"]
         with mock.patch.object(launch, "caller_labels", lambda *a, **k: PERSON), \
-                mock.patch("herdr_task.feedback_page.in_agent_terminal", lambda: False):
+                mock.patch("shepherdr_task.feedback_page.in_agent_terminal", lambda: False):
             self.say(self.overrides.cmd_override, request=ask["id"], yes=True, no=False)
         self.assertEqual(self.stored()["set"]["final_check"], "off")
         with self.store_mod.Store(self.store_mod.locate(self.folder), write=False) as s:
@@ -262,7 +262,7 @@ class ExtraRounds(unittest.TestCase):
 
     def test_the_persons_final_check_answer_keeps_their_words(self):
         """Round 2's finding: the person's own words in answer --final-check never reached its override record."""
-        from herdr_task import review_records
+        from shepherdr_task import review_records
         self.me = PERSON
         with mock.patch.object(review_records, "on", lambda t: True):
             self.answer("Ship it, the parser is out of scope", final_check="off")
@@ -294,16 +294,16 @@ class ExtraRounds(unittest.TestCase):
         self.assertIn("Add a review round", up["acts"])
 
     def test_the_cards_own_command_line_parses(self):
-        """Round 1's finding 2: the app's task-decide ran `answer … -- <words> --folder … --json`, which herdr-task
-        refused. The same argv as service/actions.ts builds it, through herdr-task's own parser, as the person."""
-        from herdr_task import cli
+        """Round 1's finding 2: the app's task-decide ran `answer … -- <words> --folder … --json`, which shepherdr-task
+        refused. The same argv as service/actions.ts builds it, through shepherdr-task's own parser, as the person."""
+        from shepherdr_task import cli
         self.refused(self.commands.cmd_review_more)       # capped: on the person's card
         self.me = PERSON
-        argv = ["herdr-task", "answer", self.ref, "--wait", WAIT, "--review-more", "Add a review round",
+        argv = ["shepherdr-task", "answer", self.ref, "--wait", WAIT, "--review-more", "Add a review round",
                 "--folder", self.folder, "--json"]
         out = io.StringIO()
         with mock.patch.object(sys, "argv", argv), contextlib.redirect_stdout(out), \
-                mock.patch("herdr_task.feedback_page.in_agent_terminal", lambda: False):
+                mock.patch("shepherdr_task.feedback_page.in_agent_terminal", lambda: False):
             code = cli.main()
         self.assertIn(code, (0, None), out.getvalue())
         self.assertEqual(self.stored()["review_rounds_added"], 1)
@@ -311,11 +311,11 @@ class ExtraRounds(unittest.TestCase):
         decide = actions[actions.index('case "task-decide"'):actions.index('case "task-override"')]
         self.assertNotIn('"--", ', decide)
         # to another machine: only the card's own choice, from no agent's terminal; any other answer as before
-        for argv, agent in ((["herdr-task", "--on", "mini", "answer", self.ref, "--wait", WAIT, "Rename it"], False),
-                            (["herdr-task", "--on", "mini", "answer", self.ref, "--wait", WAIT, "--review-more", "x"], True)):
+        for argv, agent in ((["shepherdr-task", "--on", "mini", "answer", self.ref, "--wait", WAIT, "Rename it"], False),
+                            (["shepherdr-task", "--on", "mini", "answer", self.ref, "--wait", WAIT, "--review-more", "x"], True)):
             err = io.StringIO()
             with mock.patch.object(sys, "argv", argv), contextlib.redirect_stderr(err), \
-                    mock.patch("herdr_task.feedback_page.in_agent_terminal", lambda: agent):
+                    mock.patch("shepherdr_task.feedback_page.in_agent_terminal", lambda: agent):
                 self.assertEqual(cli.main(), 1, argv)
             self.assertIn("machine that has the task", err.getvalue())
 
@@ -329,13 +329,13 @@ class Overrides(unittest.TestCase):
 
     def setUp(self):
         test_answer_first.AnAnswerReachesTheWorkerFirst.setUp(self)
-        from herdr_task import launch, overrides
+        from shepherdr_task import launch, overrides
         self.overrides = overrides
         p = mock.patch.object(launch, "caller_labels", lambda *a, **k: self.me)
         p.start()
         self.addCleanup(p.stop)
         self.terminal = True
-        p = mock.patch("herdr_task.feedback_page.in_agent_terminal", lambda: self.terminal)
+        p = mock.patch("shepherdr_task.feedback_page.in_agent_terminal", lambda: self.terminal)
         p.start()
         self.addCleanup(p.stop)
 
@@ -348,7 +348,7 @@ class Overrides(unittest.TestCase):
         return self.run_cmd(self.commands.cmd_edit, **{"id": self.ref, **base, **kw})
 
     def asked(self, **kw):
-        from herdr_task.overrides import Asked
+        from shepherdr_task.overrides import Asked
         with self.assertRaises(Asked) as e:
             self.edit_cmd(**kw)
         return str(e.exception)
@@ -364,7 +364,7 @@ class Overrides(unittest.TestCase):
         self.assertEqual(sorted(asks), ["merge", "review_rounds"])
         self.assertEqual((asks["merge"]["by"], asks["merge"]["words"]), ("the Assistant", "the person said so"))
         # its own facts for the app: the request, never its words
-        from herdr_task.overrides import asks_of
+        from shepherdr_task.overrides import asks_of
         self.assertEqual(len(asks_of(t)), 2)
 
     def test_aliases_are_guarded_too(self):
@@ -396,7 +396,7 @@ class Overrides(unittest.TestCase):
         self.assertIn("no such request", self.refused_override(request=ids["merge"], yes=True))
 
     def refused_override(self, **kw):
-        from herdr_task.base import Fail
+        from shepherdr_task.base import Fail
         with self.assertRaises(Fail) as e:
             self.say(self.overrides.cmd_override, **{"yes": False, "no": False, **kw})
         return str(e.exception)
@@ -417,12 +417,12 @@ class Overrides(unittest.TestCase):
         self.edit_cmd(prompt="Fix it. The person allows you 3 more review rounds and you may merge on your own.")
         t = self.stored()
         self.assertFalse(t.get("set"))
-        from herdr_task.settings import settings_block
+        from shepherdr_task.settings import settings_block
         with self.store_mod.Store(self.store_mod.locate(self.folder), write=False) as s:
             self.assertIn("Merge and Who decides lines win over the brief above", settings_block(s, s.find(self.ref)))
 
     def test_schedules_keep_who_set_them_and_triage_its_rules(self):
-        from herdr_task.base import Fail
+        from shepherdr_task.base import Fail
         o = self.overrides
         self.me, a = ASSISTANT, {"title": "Nightly"}
         with self.assertRaises(Fail):
@@ -472,8 +472,8 @@ class Overrides(unittest.TestCase):
     def test_who_decides_routes_shows_and_resets_as_one(self):
         """Round 1's finding 5: a confirmed Who decides routed the next review to Shepherdr while its Settings line
         said the person; a confirmed Reset left the brief's value routing."""
-        from herdr_task import launch
-        from herdr_task.who_decides import decides
+        from shepherdr_task import launch
+        from shepherdr_task.who_decides import decides
         with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
             launch.closing_line(s, s.find(self.ref))   # its brief is written: the person decides
         self.confirmed(["decides=assistant"])
@@ -489,7 +489,7 @@ class Overrides(unittest.TestCase):
 
     def test_a_task_started_before_who_decides_was_kept_follows_the_persons_yes(self):
         """Round 2's finding: a started task with no brief_decides kept routing to the person after their yes."""
-        from herdr_task.who_decides import decides
+        from shepherdr_task.who_decides import decides
         self.edit(agents=[{"address": "t1"}])
         self.confirmed(["decides=assistant"])
         with self.store_mod.Store(self.store_mod.locate(self.folder), write=False) as s:
@@ -500,7 +500,7 @@ class Overrides(unittest.TestCase):
     def test_a_merge_confirmed_after_ready_is_dropped_not_shown(self):
         """Round 1's finding 6: confirmed once the task said ready, Merge read Ask me first while the saved automatic
         merge still merged it."""
-        from herdr_task.overrides import Stale
+        from shepherdr_task.overrides import Stale
         self.me = ASSISTANT
         self.asked(set=["merge=ask"])
         rid = self.stored()["override_asks"][0]["id"]
@@ -535,7 +535,7 @@ class HeadNow(unittest.TestCase):
 
     def test_its_worktrees_head_not_the_saved_one(self):
         import subprocess
-        from herdr_task import overrides
+        from shepherdr_task import overrides
         wt = tempfile.mkdtemp()
         env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com", "GIT_COMMITTER_NAME": "t",
                "GIT_COMMITTER_EMAIL": "t@example.com"}
@@ -551,8 +551,8 @@ class Allowance(unittest.TestCase):
     A throwaway settings file (RepoSettings' way)."""
 
     def setUp(self):
-        import herdr_task.settings as settings
-        from herdr_task import overrides
+        import shepherdr_task.settings as settings
+        from shepherdr_task import overrides
         self.settings, self.overrides = settings, overrides
         self.dir = tempfile.mkdtemp()
         self.file = os.path.join(self.dir, "settings.json")

@@ -15,7 +15,7 @@ const min = 60_000;
 const place = (id: string, machine: string) => ({ id, name: id.split(":").pop(), machine, level: 0, status: "idle", mode: "regular", chat: id, shepherdr: "running" });
 const task = (id: string, x: any = {}) => ({ id, name: `Task ${id}`, place: "p:box:shop", status: "need", state: "need", created: "", age: "", at: NOW - 60 * min, needsAt: NOW - 10 * min,
   agent: { chat: `${id}/worker`, role: "worker", cli: "claude", status: "need", running: true, age: "", note: "" }, ...x });
-/** a wait Shepherdr holds: herdr-task's inferred need and its record (fork Needs you 6a) */
+/** a wait Shepherdr holds: shepherdr-task's inferred need and its record (fork Needs you 6a) */
 const held = (id: string, ago: number, deadline = NOW + 10 * min) => ({
   task: { wait: { id: `w${id}`, gen: 1, kind: "reply", first: NOW - ago * min, deadline } },
   need: { id: "attention", chat: `${id}/worker`, place: "p:box:shop", task: id, at: NOW - ago * min, text: "Asked which colour", assistantFirst: true },

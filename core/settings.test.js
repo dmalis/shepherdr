@@ -68,10 +68,10 @@ test("Backup's warning and Web's state", () => {
 });
 
 // SHEP-48: Reactions, for every agent: on unless a level turns it off, the same default everywhere it's read.
-test("Reactions are on by default, in the core and herdr-task", () => {
+test("Reactions are on by default, in the core and shepherdr-task", () => {
   expect(S.DEFAULTS.agents.reactions).toBe(true);
   expect(S.DEFAULTS.assistant).toBeUndefined();
-  expect(read("mods/tasks/bin/herdr_task/settings.py")).toContain('"agents": {"reactions": True, "suggestions": True, "feedback": True, "feedback_repo": "eliasstravik/shepherdr"}');
+  expect(read("mods/tasks/bin/shepherdr_task/settings.py")).toContain('"agents": {"reactions": True, "suggestions": True, "feedback": True, "feedback_repo": "eliasstravik/shepherdr"}');
   expect(S.REACTIONS.title).toBe("Reactions");
 });
 
@@ -114,4 +114,16 @@ test("a fresh chat starts on the choice when its agent is on offer there, else o
   expect(S.freshSel(null, choices)).toEqual(choices.defaults);
   // Codex isn't installed there: the defaults, as the start falls back to the template's own
   expect(S.freshSel(sol, S.choicesFrom({ claude: {} }, { claude: true, codex: false })).agent).toBe("claude");
+});
+
+test("SHEP-565: Settings' Codex permission is what an unpicked Codex starts in; unset keeps Auto", () => {
+  expect(S.codexPermOf({})).toBe("auto");
+  expect(S.codexPermOf({ everywhere: { agents: { codex_perm: "bogus" } } })).toBe("auto");
+  expect(S.codexPermOf({ everywhere: { agents: { codex_perm: "full" } } })).toBe("full");
+  expect(S.choicesFrom({}).permDefault.codex).toBe("auto");
+  const c = S.choicesFrom({ codex: { models: [{ id: "gpt-5", label: "GPT-5", efforts: [] }] } }, { claude: false, codex: true }, "full");
+  expect(c.permDefault).toMatchObject({ codex: "full", claude: "manual" });
+  expect(c.defaults.perm).toBe("full");
+  expect(S.freshSel({ agent: "codex", model: "gpt-5" }, c).perm).toBe("full");
+  expect(S.freshSel({ agent: "codex", model: "gpt-5", perm: "auto" }, c).perm).toBe("auto");
 });

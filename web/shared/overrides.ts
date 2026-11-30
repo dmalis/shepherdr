@@ -1,10 +1,10 @@
 // dmalis/shepherdr#617 ("Switches are law"; fork/specs/settings-are-law.md).
 // - tasks.assistant_rounds: the review rounds Shepherdr may add to a task on its own once its rounds are used and a
-//   review decision is left (herdr_task/overrides.py reads it the same way: 0 to 3, the row's choices, anything else 0). Past them it
+//   review decision is left (shepherdr_task/overrides.py reads it the same way: 0 to 3, the row's choices, anything else 0). Past them it
 //   asks the person, with its recommendation. Settings › Tasks, under Review.
 // - What a task keeps of who changed its own Review, Review rounds, Final check, Merge and Who decides, and the changes
 //   an agent asked for, which wait for the person's yes on its card. Never an agent's words: those stay in
-//   herdr-task show.
+//   shepherdr-task show.
 import type { OverrideAsk, TaskSettingFacts } from './types.ts'
 
 export const KEY = 'assistant_rounds'
@@ -14,7 +14,7 @@ export const DEFAULT = 0
 /** the row's choices, as the settings file keeps them */
 export const CHOICES: [number, string][] = [[0, 'None'], [1, '1 round'], [2, '2 rounds'], [3, '3 rounds']]
 
-/** a value from the settings file as herdr-task reads it, or null when the file holds none */
+/** a value from the settings file as shepherdr-task reads it, or null when the file holds none */
 export function extraRoundsOf(v: unknown): number | null {
   if (v === undefined || v === null) return null
   return typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= MAX ? v : 0

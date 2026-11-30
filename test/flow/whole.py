@@ -1,5 +1,5 @@
 """A flow run's JSON files, only ever read whole (test/test_flow.py, dmalis/shepherdr#585). The fake core and GitHub
-(test/flow/hc, test/flow/gh), herdr-task and the test read and write the same files at once from different processes:
+(test/flow/hc, test/flow/gh), shepherdr-task and the test read and write the same files at once from different processes:
 a file written in place can be read half done, and a fake that took that for an empty file answered wrong (no
 terminals, one passing check) or the test's setup failed on it. write() puts a whole file in place at once, from a
 temporary file of the writer's own; read() reads it again until it is whole, and never takes half a file for none."""

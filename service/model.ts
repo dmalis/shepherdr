@@ -1,5 +1,5 @@
 // What the web app shows, built with the shared core: the spaces (the service's own list, the shared document's
-// "spaces"), their Assistants and unread marks, and every task list (herdr-task's files, through READ_CHANGES) with each
+// "spaces"), their Assistants and unread marks, and every task list (shepherdr-task's files, through READ_CHANGES) with each
 // task's status from its live agents. Kept fresh from herdr-core's events, the local task folder's changes, and a slow
 // poll for other machines.
 import { watch, existsSync } from "node:fs";
@@ -38,7 +38,7 @@ export function helperOfTask(k: { address: string; parent?: unknown }, mine: Set
  * keeps "working" for good); a shell that runs a command (fish -ic "claude ...", #780) still holds its agent once it
  * reports a status. dmalis/shepherdr#560: and before, when it is the one its task's startup wait names (`waitsOn`,
  * trust_ask as this hub names it): its launch shell holds it on a prompt from the person's rc files, so place() shows
- * that wait as herdr-task list does, not "Agent stopped". Back at a plain shell (`zsh -i`), it is gone. */
+ * that wait as shepherdr-task list does, not "Agent stopped". Back at a plain shell (`zsh -i`), it is gone. */
 export function agentGone(k: { address: string; foreground?: any }, status: string | null, waitsOn?: string | null) {
   const fg = k.foreground;
   if (!SHELL.test(String(fg?.name ?? "").split("/").pop() ?? "") || (status && runsCommand(fg?.argv))) return false;
@@ -209,9 +209,9 @@ export class Model {
       for (const t of terminals) {
         const labels = t.labels ?? {}, address = String(t.address ?? "");
         const on = address.includes("/") ? address.split("/")[0] : null;
-        if (on !== machine || labels["herdr.role"] !== "coordinator" || !labels["herdr.coordinator.space"]) continue;
+        if (on !== machine || labels["shepherdr.role"] !== "coordinator" || !labels["shepherdr.coordinator.space"]) continue;
         let resume: any = {};
-        try { resume = JSON.parse(labels["herdr.resume"] || "{}"); } catch {}
+        try { resume = JSON.parse(labels["shepherdr.resume"] || "{}"); } catch {}
         let path = resume.log, kind = resume.kind;
         if (!path && t.state === "live") {
           const detail: any = await client.call("terminal.get", { terminal: address }, 8000);
@@ -223,7 +223,7 @@ export class Model {
           }
         }
         if (typeof path === "string" && path.startsWith("/") && (kind === "claude" || kind === "codex")) {
-          const space = String(labels["herdr.coordinator.space"]);
+          const space = String(labels["shepherdr.coordinator.space"]);
           found[machine ? `${machine}/${space}` : space] = { path, kind };
         }
       }
@@ -345,7 +345,7 @@ export class Model {
     const key = `${list.slug}#${task.id}`;
     const out: { address: string; status: string | null; role: string; turn: number; since: number; held?: boolean }[] = [];
     for (const k of this.hub.terminals.values()) {
-      if (k.state !== "live" || k.labels?.["herdr.task"] !== key || machineOf(k.address) !== (list.machine ?? null)) continue;
+      if (k.state !== "live" || k.labels?.["shepherdr.task"] !== key || machineOf(k.address) !== (list.machine ?? null)) continue;
       const st = typeof k.status === "object" ? k.status?.state ?? null : null;
       const gone = agentGone(k as any, st, null);
       if (gone && agentGone(k as any, st, task.trust_ask)) continue;
@@ -353,7 +353,7 @@ export class Model {
       if (isHelper(k)) continue;
       // turn: its finished turns, for a Ready task back at work (core busyAgain()); since: when its status last
       // changed (hc's status_ms), for the grace before a quiet agent needs the person (core GRACE_MS, SHEP-133)
-      out.push({ address: k.address, status: st, role: k.labels?.["herdr.role"] ?? "worker", turn: Number((k as any).turn) || 0, since: Number((k as any).status_ms) || 0,
+      out.push({ address: k.address, status: st, role: k.labels?.["shepherdr.role"] ?? "worker", turn: Number((k as any).turn) || 0, since: Number((k as any).status_ms) || 0,
         // #560: kept only for its startup wait (agentGone): its shell holds it on a prompt, never a chat target
         ...(gone ? { held: true } : {}) });
     }
@@ -364,7 +364,7 @@ export class Model {
   private helpersOf(list: List, task: any, live: { address: string }[]) {
     const key = `${list.slug}#${task.id}`, mine = new Set(live.map((a) => a.address.split("/").pop()));
     // on the folder's machine, a child of one of its agents (or the one its startup wait names, helperOfTask)
-    return [...this.hub.terminals.values()].filter((k: any) => k.state === "live" && k.labels?.["herdr.task"] === key && isHelper(k)
+    return [...this.hub.terminals.values()].filter((k: any) => k.state === "live" && k.labels?.["shepherdr.task"] === key && isHelper(k)
       && machineOf(k.address) === (list.machine ?? null) && helperOfTask(k, mine, task.trust_ask))
       .map((k: any) => ({ address: k.address, status: typeof k.status === "object" ? k.status?.state ?? null : null }));
   }
@@ -382,12 +382,12 @@ export class Model {
       // its startup wait's agent as this hub names it (onMachine), for all three of these
       const asked = task.trust_ask ? { ...task, trust_ask: onMachine(task.trust_ask, list.machine) } : task;
       // held: a worker its shell holds on the startup prompt that wait names: place() shows the wait, but it is no
-      // agent anywhere else (no chat target, no worker, its reply refused by herdr-task until it begins)
+      // agent anywhere else (no chat target, no worker, its reply refused by shepherdr-task until it begins)
       const seen = this.agentsOf(list, asked), live = seen.filter((a) => !a.held);
       const helpers = this.helpersOf(list, asked, seen);
       const p = place(list, asked, { live: seen, helpers });
       if (p.settles) settles = Math.min(settles, p.settles);
-      // the % its agent's terminal reports itself (OSC 7501's progress, core ownReport), beside herdr-task status --done
+      // the % its agent's terminal reports itself (OSC 7501's progress, core ownReport), beside shepherdr-task status --done
       const own = live.map((a) => ownReport(this.hub.terminals.get(a.address))).find(Boolean) ?? null;
       const w = reportOf(task, p.section, own);
       const mine = live.filter((a) => a.role !== "reviewer" && a.role !== "helper");
@@ -400,18 +400,18 @@ export class Model {
         // needs the person
         said: w?.text ? { text: w.text, done: w.done ?? null, left: w.left ?? null, paused: !!w.paused } : null,
         machine: list.machine, folder: list.folder, slug: list.slug, id: task.id, list: list.name, kind: list.kind ?? null,
-        // the space whose Assistant started it (herdr-task keeps it): it is counted and listed there
+        // the space whose Assistant started it (shepherdr-task keeps it): it is counted and listed there
         space: task.space ? (list.machine ? `${list.machine}/${task.space}` : task.space) : null,
         worker, archived: !!task.archived, pinned: pins.has(taskKey(list, task)),
-        // dmalis/shepherdr#119: marked urgent by the person, by herdr-task's own rule (web/shared/urgent.ts)
+        // dmalis/shepherdr#119: marked urgent by the person, by shepherdr-task's own rule (web/shared/urgent.ts)
         urgent: isUrgent(task),
-        // 3.2: the facts the app works a status out from (service/next.ts enrich), as herdr-task keeps them
+        // 3.2: the facts the app works a status out from (service/next.ts enrich), as shepherdr-task keeps them
         // x.startup_wait: the agent its startup wait names, as this hub names it (#560): a Send waits while it has no status
         x: { startup_wait: asked.trust_ask ?? null, mode: task.mode ?? null, merged: !!task.merged, quiet: task.quiet ?? null, told: task.told ?? null, automation: task.automation ?? null, stopped_by: task.stopped_by ?? null, stopped_why: task.stopped_why ?? null,
           merge_failed: task.merge_failed ?? null, attention_at: task.attention_at ?? null, after: task.after ?? null,
-          // dmalis/shepherdr#576: an older record's earlier merge queue entry, never acted on (herdr_task/queue_owed.py)
+          // dmalis/shepherdr#576: an older record's earlier merge queue entry, never acted on (shepherdr_task/queue_owed.py)
           queue_unsure: task.queue_unsure ? true : null,
-          // fork "Needs you 6a": its inferred wait as herdr-task keeps it (service/wait-record.ts)
+          // fork "Needs you 6a": its inferred wait as shepherdr-task keeps it (service/wait-record.ts)
           wait: task.wait ?? null, keeps_waits: list.wait_records === 1,
           // dmalis/shepherdr#592: its worker's typed ask (service/typed-ask.ts)
           ask: task.ask ?? null,
@@ -422,7 +422,7 @@ export class Model {
           nothing_to_merge: !!task.nothing_to_merge, left_files: task.left_files ?? null, closed_alone: task.closed_alone ?? null, waits_why: task.waits_why ?? null,
           // dmalis/shepherdr#616: the pair (head, base) a vision hold is for, as its card shows it and its Accept sends it
           vision_held: task.vision_held && typeof task.vision_held === "object" ? { head: task.vision_held.head ?? null, base: task.vision_held.base ?? null } : null,
-          // dmalis/shepherdr#48: commits on its branch after its merge (herdr_task/after_merge.py), and Working with no
+          // dmalis/shepherdr#48: commits on its branch after its merge (shepherdr_task/after_merge.py), and Working with no
           // agent of its own busy (its live state): a still mark, never the turning ring
           after_merge: task.after_merge ?? null,
           // dmalis/shepherdr#581: the vision it kept from its start (its path and state only, never its text)
@@ -452,7 +452,7 @@ export class Model {
         // what finds its artifacts (core/task-artifacts.js): its proof, its agents' terminals while they ran, their logs
         proof: task.proof?.id ?? null,
         reviewerNotice: task.brief_reviewer_fallback?.notice ?? null,
-        // its last recorded review round (herdr-task reviews: report and pass passed, changes asked for changes), for the
+        // its last recorded review round (shepherdr-task reviews: report and pass passed, changes asked for changes), for the
         // glance feed's Ready items (SHEP-447)
         // dmalis/shepherdr#4: a round recorded from its reviewer's own log whose verdict is must fix asked for changes
         review: ((r) => (r?.result === "changes" || r?.verdict === "must_fix" ? "changes" : r?.result === "pass" || r?.result === "report" ? "passed" : null))((Array.isArray(task.reviews) ? task.reviews : []).filter((x: any) => ["report", "pass", "changes"].includes(x?.result)).pop()),
@@ -494,7 +494,7 @@ export class Model {
     });
     this.spaces = spaces;
     void this.readGit(spaces);
-    // each list's schedules (herdr-task auto), with the folder and machine they belong to
+    // each list's schedules (shepherdr-task auto), with the folder and machine they belong to
     const automations = lists.flatMap((l: any) => (Array.isArray(l.automations) ? l.automations : []).map((a: any) => ({ ...a, folder: l.folder, machine: l.machine ?? null, list: l.name })));
     const known = this.unread.size ? this.known.map((k) => (k.state === "connected" && this.unread.has(k.name) ? { ...k, state: "connecting" } : k)) : this.known;
     this.onBuild?.({ spaces, sections: bar.sections, rows, machines: this.machines, known, automations });

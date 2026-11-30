@@ -14,9 +14,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "mods", "tasks", "bin"))
 sys.path.insert(0, os.path.join(ROOT, "test"))
 
-from herdr_task import review_log, review_records, review_risk  # noqa: E402
-import herdr_task.commands as commands  # noqa: E402
-from herdr_task.base import Fail  # noqa: E402
+from shepherdr_task import review_log, review_records, review_risk  # noqa: E402
+import shepherdr_task.commands as commands  # noqa: E402
+from shepherdr_task.base import Fail  # noqa: E402
 import test_review_records  # noqa: E402  (its class reused below, never imported by name: it would run here too)
 
 CLEAR = "Nothing at or above major.\nRisky change: no\nVerdict: nothing to fix"
@@ -303,9 +303,9 @@ class AMustFixMovedToAFollowUp(Base):
     def setUp(self):
         Base.setUp(self)
         import contextlib
-        from herdr_task import asks, news
+        from shepherdr_task import asks, news
         self.sent = []
-        self.me = {"herdr.role": "coordinator"}
+        self.me = {"shepherdr.role": "coordinator"}
         for obj, name, value in ((asks, "open_store", lambda args, wait=None: self.store), (asks, "caller", lambda: self.me),
                                  (asks, "worker_of", lambda s, t: None), (asks, "say", lambda args, v, text=None: self.said.append((v, text))),
                                  (news, "hold", lambda addr, line, kind, task=None: self.sent.append(line)),
@@ -317,7 +317,7 @@ class AMustFixMovedToAFollowUp(Base):
         self.task.setdefault("set", {})["final_check"] = "on"
 
     def answer_wait(self, follow, text="", wait=None):
-        from herdr_task import asks
+        from shepherdr_task import asks
         asks.cmd_answer(argparse.Namespace(id="SHEP-1", json=False, text=text, wait=wait or self.task["wait"]["id"],
                                            settled=False, follow_up=follow))
         return self.said[-1]
@@ -347,7 +347,7 @@ class AMustFixMovedToAFollowUp(Base):
         self.assertEqual(self.task["set"]["final_check"], "on")
         v, text = self.reviewed()
         self.assertIn("moved to follow-up #548", text)
-        from herdr_task import review_decide, github
+        from shepherdr_task import review_decide, github
         self.assertIn("Must-fix moved to a follow-up: #548.", review_decide.with_note("- Fixed the login", self.task))
         self.assertTrue(review_decide.note(self.task).endswith("was moved there by its Assistant."))
         self.task["details"] = "- Fixed the login"
@@ -375,7 +375,7 @@ class AMustFixMovedToAFollowUp(Base):
         up = w.get("up") or {}
         self.assertTrue(up.get("what", "").startswith("Review is used up: the last final check found a must-fix"), up)
         self.assertIn("retry still loses the draft", up.get("why", ""))
-        from herdr_task import review_decide
+        from shepherdr_task import review_decide
         self.assertEqual(up.get("choices"), list(review_decide.CHOICES))
         self.assertEqual(up.get("lead"), w["id"])
 
@@ -414,7 +414,7 @@ class AMustFixMovedToAFollowUp(Base):
         self.assertNotEqual(new, old)
         self.assertIn(f"(wait {new})", said)
         self.assertNotIn(old, said)
-        from herdr_task import wait_record
+        from shepherdr_task import wait_record
         self.assertEqual(wait_record.open_wait(self.task)["id"], new)
         self.refusal()
         self.assertEqual(self.task["wait"]["id"], new, "the same unanswered decision: quiet")
@@ -424,8 +424,8 @@ class AMustFixMovedToAFollowUp(Base):
     def test_an_open_pull_request_gets_the_follow_up_line(self):
         """Round 1's finding 4: an open pull request whose description isn't Herdr's (a person's, its agent's own) got
         no follow-up line at ready; GitHub refusing the edit fails ready."""
-        from herdr_task import github
-        from herdr_task.base import Fail
+        from shepherdr_task import github
+        from shepherdr_task.base import Fail
         self.out_of_review()
         self.answer_wait("#548", "Private words.")
         self.task["pr"] = {"number": 4, "repo": "o/r"}
@@ -439,7 +439,7 @@ class AMustFixMovedToAFollowUp(Base):
                 sent.append(args[args.index("--body") + 1])
                 shown["body"] = sent[-1]
             return True, "", ""
-        with mock.patch.object(github, "gh", gh), mock.patch("herdr_task.merge_guard.edited", lambda t: None):
+        with mock.patch.object(github, "gh", gh), mock.patch("shepherdr_task.merge_guard.edited", lambda t: None):
             github.pr_describe(self.store, self.task, "Says fixed")
             self.assertEqual(len(sent), 1)
             self.assertTrue(sent[0].startswith("My own words.\n\nMust-fix moved to a follow-up: #548."), sent[0])
@@ -449,7 +449,7 @@ class AMustFixMovedToAFollowUp(Base):
         shown["body"] = "My own words."
         with mock.patch.object(github, "gh", lambda *a, cwd=None: (True, shown["body"], "") if a[1] == "view"
                                else (False, "", "HTTP 403")), \
-                mock.patch("herdr_task.merge_guard.edited", lambda t: None), self.assertRaises(Fail) as e:
+                mock.patch("shepherdr_task.merge_guard.edited", lambda t: None), self.assertRaises(Fail) as e:
             github.pr_describe(self.store, self.task, "Says fixed")
         self.assertIn("Couldn't add the follow-up line to pull request #4", str(e.exception))
         # the final check's finding 1: through ready, GitHub failing its state lookup (a limit, an outage) skipped the
@@ -474,7 +474,7 @@ class AMustFixMovedToAFollowUp(Base):
         for form in (f'answer --wait {wid} --review-more "<what to fix>"', f"answer --wait {wid} --final-check off",
                      f"answer --wait {wid} --follow-up <issue>"):
             self.assertIn(form, q)
-        from herdr_task import asks, overrides
+        from shepherdr_task import asks, overrides
         # dmalis/shepherdr#617: the Assistant's own round, as its settings allow one
         with mock.patch.object(commands, "review_limits",
                                lambda s, t: (True, self.rounds + int(t.get("review_rounds_added") or 0))), \
@@ -483,7 +483,7 @@ class AMustFixMovedToAFollowUp(Base):
                                                settled=False, follow_up=None, review_more=True, final_check=None))
         [message] = self.sent  # one held entry: it goes, or waits, whole
         answer, notice = message.split("\n\n", 1)
-        self.assertTrue(answer.startswith(f'<herdr-answer task="SHEP-1" wait="{wid}">Fix the draft loss only. (Herdr '
+        self.assertTrue(answer.startswith(f'<shepherdr-answer task="SHEP-1" wait="{wid}">Fix the draft loss only. (Herdr '
                                           "recorded it: one review round added, 2 in all.)"), answer)
         self.assertIn("Your Assistant added one review round", notice)
         self.assertEqual(self.task["review_rounds_added"], 1)
@@ -505,7 +505,7 @@ class AMustFixMovedToAFollowUp(Base):
             self.assertIn("--follow-up takes the issue", str(e.exception))
         self.assertNotIn("review_follow_up", self.task)
         self.assertFalse(review_decide_answered(self.task), "nothing answered")
-        self.me = {"herdr.task": "f#1"}
+        self.me = {"shepherdr.task": "f#1"}
         with self.assertRaises(Fail):
             self.answer_wait("#548")   # its own worker never decides it
         self.assertNotIn("review_follow_up", self.task)
@@ -520,7 +520,7 @@ class AMustFixMovedToAFollowUp(Base):
 
 
 def review_decide_answered(t):
-    from herdr_task import wait_record
+    from shepherdr_task import wait_record
     return wait_record.answered(t.get("wait"))
 
 
@@ -628,9 +628,9 @@ class TheReviewersFindings(Base):
         self.task.pop("brief_review", None)
         with mock.patch.object(review_records, "final_check", lambda s, t: (True, "repo")), \
                 mock.patch.object(review_records, "setting_on", lambda s, t: True):
-            self.assertTrue(review_records.brief_words(self.store, self.task, "herdr-task", "f"), "a handoff's words")
+            self.assertTrue(review_records.brief_words(self.store, self.task, "shepherdr-task", "f"), "a handoff's words")
         self.assertEqual(self.task["brief_final_check"], {"on": True, "by": "repo"})
-        with mock.patch("herdr_task.settings.settings_for", lambda s, sp: {"tasks": {"final_check": False}}):
+        with mock.patch("shepherdr_task.settings.settings_for", lambda s, sp: {"tasks": {"final_check": False}}):
             self.assertEqual(review_records.final_check(self.store, self.task), (True, "repo"),
                              "the repo setting changed after: the task keeps what it was told")
 
@@ -681,13 +681,13 @@ class TheBriefsFinalCheck(unittest.TestCase):
 
     def test_it_snapshots_its_setting_and_its_own_set_wins(self):
         t = {"mode": "worktree", "review_records": True, "brief_review": {"on": True, "final_check": False}}
-        with mock.patch("herdr_task.settings.settings_for", lambda s, sp: {"tasks": {"final_check": True}}):
+        with mock.patch("shepherdr_task.settings.settings_for", lambda s, sp: {"tasks": {"final_check": True}}):
             self.assertEqual(review_records.final_check(None, t), (False, None), "its brief's, never the live setting")
             t["set"] = {"final_check": "on"}
             self.assertEqual(review_records.final_check(None, t), (True, "task"))
             t.pop("brief_review")
             t.pop("set")
-            with mock.patch("herdr_task.settings.by_layer", lambda *a: "all"):
+            with mock.patch("shepherdr_task.settings.by_layer", lambda *a: "all"):
                 self.assertEqual(review_records.final_check(None, t), (True, "all"))
         self.assertEqual(review_records.final_check(None, {"mode": "folder", "set": {"final_check": "on"}}), (False, None),
                          "only where its reviewer's records cover it")

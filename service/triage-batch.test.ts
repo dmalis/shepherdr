@@ -23,7 +23,7 @@ function store(n: number) {
     copies: { "vm-b:c1": { id: "vm-b:c1", line: "Copied", _copy: true, draft: { rev: 1, target: T, title: "Copied", body: "Copied body", by: "triage" } } } }));
   return dir;
 }
-/** herdr-task's view of those drafts: all in the batch but the ones named private */
+/** shepherdr-task's view of those drafts: all in the batch but the ones named private */
 const drafts = (n: number, priv: string[] = []) => [
   ...Array.from({ length: n }, (_, i) => ({ key: `k${i + 1}`, copy: false, rev: 1, title: `Problem ${i + 1}`, body: `Body ${i + 1}`, target: T, kind: i % 2 ? "manual" : "bug",
     hash: yesHash(T, `Problem ${i + 1}`, `Body ${i + 1}`), at: i + 1, why: "unknown",
@@ -48,7 +48,7 @@ test("the batch hash is bound to every draft's finding, revision and text, in an
   expect(batchHash(REPO, items.map((x, i) => (i ? x : { ...x, rev: 2 })))).not.toBe(batchHash(REPO, items));
   expect(batchHash(REPO, items.map((x, i) => (i ? x : { ...x, hash: "e".repeat(64) })))).not.toBe(batchHash(REPO, items));
   expect(batchHash(REPO, items.slice(1))).not.toBe(batchHash(REPO, items));
-  // a draft whose words the check held back never joins, whatever herdr-task said of it
+  // a draft whose words the check held back never joins, whatever shepherdr-task said of it
   const odd = viewOf({ files: REPO, drafts: [{ ...drafts(1)[0]!, found: ["a home path, line 1"], batch: true }] });
   expect(odd.cards.map((c) => c.kind)).toEqual(["draft"]);
 });

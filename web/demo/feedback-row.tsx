@@ -1,5 +1,5 @@
-// The Feedback page drawn from a real herdr-task record (friction loop slice 4's demo, #94): `bun web/demo/feedback-row.tsx
-// <list.json> <out.html>` reads `herdr-task feedback --list --all --json`'s answer, makes it the page's rows through the
+// The Feedback page drawn from a real shepherdr-task record (friction loop slice 4's demo, #94): `bun web/demo/feedback-row.tsx
+// <list.json> <out.html>` reads `shepherdr-task feedback --list --all --json`'s answer, makes it the page's rows through the
 // service's own rowsOf, and writes the page as static HTML with the built app's styles (web/dist) beside the demo's day.
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'

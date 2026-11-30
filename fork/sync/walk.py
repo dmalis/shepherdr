@@ -7,7 +7,7 @@ says to: preflight --pending, baseline, settle, install, health, rollback, issue
 decides nothing they don't already say. It writes the told summary itself (`finish --says`), from the merged tasks'
 own ready summaries (plain words written for the person) and, where a task has none, its title. A fix only a device
 can confirm is never told from its summary: "“<title>” is in, not seen on a device yet: please check …". The words
-fit `herdr-task ready --told`'s limit, with room for finish's own: what doesn't fit is said as a count.
+fit `shepherdr-task ready --told`'s limit, with room for finish's own: what doesn't fit is said as a count.
 
 It ends in one of three ways, each one JSON line:
 - **done:** `before` and `command`, finish's own: the agent runs them exactly. A call after it gives the same line.
@@ -31,7 +31,7 @@ import subprocess
 import sys
 import time
 
-from . import merged, release, state
+from . import merged, names, release, state
 
 FORK = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 SYNC = os.path.join(FORK, "bin", "sync")
@@ -40,7 +40,7 @@ SELF_CMD = "fork/bin/install-merged"
 PROGRESS = "install-merged.json"
 BUDGET_S = 7 * 60          # a call ends after this, so a step's own wait (up to 9 min) still fits in a shell call
 NAMED = 3                  # summaries said in full; the rest by title
-SAYS_MAX = 2400            # --says: herdr-task ready --told takes 4000, and finish adds holds, rollbacks and CI words
+SAYS_MAX = 2400            # --says: shepherdr-task ready --told takes 4000, and finish adds holds, rollbacks and CI words
 SKILL = "the upstream-sync skill"
 SHA = re.compile(r"[0-9a-f]{40}")
 
@@ -58,7 +58,7 @@ CODE = re.compile(r"`"                                          # backticks
                   r"|\b[\w-]+\.(?:py|ts|tsx|js|json|sh|ya?ml|toml|css|html)\b"   # a file
                   r"|(?:^|[\s(])(?:~|\.{1,2})?/?[\w.-]+/[\w./-]*[\w-]/[\w.-]+"   # a path, two slashes or more
                   r"|\b[a-z]+_[a-z_]+\b"                        # snake_case
-                  r"|\b(?:herdr-[a-z]+|hc|gh|fork/bin/[\w-]+)\s+[a-z-]+"        # a command and its subcommand
+                  r"|\b(?:(?:shep)?herdr-[a-z]+|hc|gh|fork/bin/[\w-]+)\s+[a-z-]+"        # a command and its subcommand
                   r"|\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b")       # a commit's hash
 
 
@@ -71,7 +71,7 @@ class Walk:
     def __init__(self, run, folder, repo, root=None, env=None, tasks=None, now=time.time, title=None):
         self.run, self.folder, self.repo, self.root = run, folder, os.path.abspath(repo), root
         self.env, self.now, self.began, self.title = env, now, now(), title
-        self.tasks = tasks          # {pr number: the merged task's ready summary}, or None: read from herdr-task
+        self.tasks = tasks          # {pr number: the merged task's ready summary}, or None: read from shepherdr-task
         self.steps = []             # (step, ok, outcome) of this call, for the line
         self.progress = self.load()
 
@@ -356,7 +356,7 @@ class Walk:
         if self.tasks is not None:
             return self.tasks
         try:
-            r = subprocess.run(["herdr-task", "list", "--json", "--folder", self.folder], capture_output=True,
+            r = subprocess.run([names.task(), "list", "--json", "--folder", self.folder], capture_output=True,
                                text=True, timeout=60, env=self.env)
             data = json.loads(r.stdout) if r.returncode == 0 else {}
         except (OSError, ValueError, subprocess.TimeoutExpired):

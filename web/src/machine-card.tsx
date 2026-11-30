@@ -83,11 +83,13 @@ export interface MachineCardProps {
   actions?: ReactNode
   /** a broken link's why and what to do */
   linkWhy?: string
+  /** upstream 3.2.26: what else this machine keeps (kept processes, left-over memory), before its actions */
+  extra?: ReactNode
   /** fork #596: Shepherdr can't be reached: its health and work are last known (the dot dims, the words say so) */
   past?: boolean
 }
 
-export function MachineCard({ m, serving, role, agents, working, limits, foldable, read, now = Date.now(), actions, linkWhy, past = false }: MachineCardProps) {
+export function MachineCard({ m, serving, role, agents, working, limits, foldable, read, now = Date.now(), actions, extra, linkWhy, past = false }: MachineCardProps) {
   const [open, setOpen] = useState(!foldable)
   const st = statusOf(m, serving)
   const warns = st === 'off' ? [] : attention(m, serving)
@@ -163,6 +165,7 @@ export function MachineCard({ m, serving, role, agents, working, limits, foldabl
               )}
             </>
           )}
+          {extra}
           {actions && <div className="acts mc-acts">{actions}</div>}
       </div>
     </section>

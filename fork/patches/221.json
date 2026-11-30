@@ -2,9 +2,9 @@
   "issue": 221,
   "name": "Machine card: the three numbers at a glance, and disk counts file slots",
   "files": [
-    "mods/tasks/bin/herdr_task/machine.py",
-    "mods/tasks/bin/herdr_task/queues.py",
-    "mods/tasks/bin/herdr_task/home.py",
+    "mods/tasks/bin/shepherdr_task/machine.py",
+    "mods/tasks/bin/shepherdr_task/queues.py",
+    "mods/tasks/bin/shepherdr_task/home.py",
     "core/machines.js",
     "web/shared/machine-facts.ts",
     "web/src/machine-card.tsx",

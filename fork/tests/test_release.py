@@ -1,6 +1,6 @@
 """Release selection and the reviewer's inputs (fork/specs/sync-pipeline.md, build task 3): `fork/bin/sync select`
 and `review-inputs` on a real scratch git world, upstream and the fork as bare repos behind their GitHub URLs, gh and
-herdr-task faked. Tags come only from upstream's ls-remote, by exact name and version, peeled, on upstream's main;
+shepherdr-task faked. Tags come only from upstream's ls-remote, by exact name and version, peeled, on upstream's main;
 untagged main is never taken; the decision table; the three diffs for the reviewer."""
 import os
 import sys

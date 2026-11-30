@@ -145,7 +145,7 @@ export function lookUrl(t: FeedbackDraft['target']): string {
     : `https://github.com/${t.repo}/issues?q=${encodeURIComponent('is:issue author:@me')}`
 }
 
-/** each step of a post after the person's yes (slice 4), only from what herdr-task knows; null once it is filed */
+/** each step of a post after the person's yes (slice 4), only from what shepherdr-task knows; null once it is filed */
 export function postWords(r: Pick<FeedbackRow, 'post' | 'approved' | 'url'>): string | null {
   if (r.url || r.post?.state === 'posted') return null
   const s = r.post?.state ?? (r.approved ? 'waiting' : null)
@@ -158,7 +158,7 @@ export function postWords(r: Pick<FeedbackRow, 'post' | 'approved' | 'url'>): st
   return null
 }
 
-/** a filed row's state, only from what herdr-task knows; once GitHub's side was read (slice 5), its status line says
+/** a filed row's state, only from what shepherdr-task knows; once GitHub's side was read (slice 5), its status line says
  *  that instead of "Filed" */
 export const filedWords = (r: Pick<FeedbackRow, 'state' | 'url' | 'following' | 'post' | 'approved' | 'outcome'>) =>
   r.following ? followingWords(r.following.title) : postWords(r) ?? (r.state === 'filing' ? 'Posting' : r.outcome ? '' : 'Filed')
@@ -166,7 +166,7 @@ export const filedWords = (r: Pick<FeedbackRow, 'state' | 'url' | 'following' | 
 type Outcome = NonNullable<FeedbackRow['outcome']>
 type IssueState = Pick<Outcome, 'state' | 'reason'>
 
-/** an issue's state, as GitHub's own close reasons tell it (herdr-task's feedback_track.said says the same) */
+/** an issue's state, as GitHub's own close reasons tell it (shepherdr-task's feedback_track.said says the same) */
 export function issueWords(o: IssueState): string {
   if (o.state === 'open') return 'Open on GitHub'
   return o.reason === 'completed' ? 'Closed as fixed' : o.reason === 'not_planned' ? 'Declined there' : o.reason === 'duplicate' ? 'Closed as a duplicate' : 'Closed'
@@ -176,7 +176,7 @@ export function issueWords(o: IssueState): string {
 const whichWords = (o: IssueState) =>
   o.state === 'open' ? ', which is open' : o.reason === 'not_planned' ? ', which was declined' : `, which is ${issueWords(o).toLowerCase()}`
 
-/** a filed row's status line (slice 5): GitHub's side of its issue, read by herdr-task --track. A duplicate names the
+/** a filed row's status line (slice 5): GitHub's side of its issue, read by shepherdr-task --track. A duplicate names the
  *  issue GitHub says it duplicates, and takes its look from that one: fixed there is fixed. Its icon only repeats the
  *  words (GitHub's issue states pair a mark with words too); fixed is the one green */
 type Gate = NonNullable<FeedbackRow['gate']>
@@ -215,7 +215,7 @@ export function outcomeWords(o: Outcome): { icon: 'check' | 'x' | 'clock' | 'cop
   return { icon, fixed, lead: issueWords(o) }
 }
 
-/** a fixed row's status line (slice 6), only from what herdr-task proved: the person's Works first, then its fix on this
+/** a fixed row's status line (slice 6), only from what shepherdr-task proved: the person's Works first, then its fix on this
  *  machine (this build has the closing commit, or its install said so), then a release with it that this machine is
  *  older than, then the release alone. null: the row says GitHub's side (outcomeWords) instead */
 export function shipWords(r: Pick<FeedbackRow, 'ship' | 'tried'>, machine = ''): { icon: 'check' | 'clock'; fixed: boolean; text: string } | null {
@@ -252,7 +252,7 @@ export const cameBackWords = (b: NonNullable<FeedbackRow['back']>) =>
 /** a row that follows an issue the check found (Follow this one): nothing was posted */
 export const followingWords = (title: string) => `Following “${title}”`
 
-/** what a match is, before its title (slice 3; herdr-task's feedback_check.SAID says the same): GitHub's close reason
+/** what a match is, before its title (slice 3; shepherdr-task's feedback_check.SAID says the same): GitHub's close reason
  *  tells fixed from declined, and Shepherdr's own repo, when problems go to another one, is its makers' */
 export function matchWords(m: Pick<FeedbackMatch, 'state' | 'reason' | 'makers'>): { lead: string; open: boolean } {
   const kind = m.state === 'open' ? 'open' : m.reason ?? 'closed'

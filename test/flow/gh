@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The flow check's fake gh (test/test_flow.py; herdr-task finds it by HERDR_TASK_GH): one repo, flow/shop, whose
+"""The flow check's fake gh (test/test_flow.py; shepherdr-task finds it by SHEPHERDR_TASK_GH): one repo, flow/shop, whose
 pull requests live in gh.json in FLOW_GH_DIR. Checks always pass, unless checks.json there says otherwise (A3,
 dmalis/shepherdr#327: {"rows": a pull request's check rows as GitHub lists them, "required": the names its base
 requires}); a merge moves the scratch remote's base branch (FLOW_GH_REMOTE, a bare repo) to the pull request's head.

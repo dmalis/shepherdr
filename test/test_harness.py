@@ -1,8 +1,8 @@
 """The test harness itself (test/harness.py; docs/develop.md, "The test harness").
 
-- herdr-task's throwaway switch (base.not_real, HERDR_TASK_THROWAWAY; dmalis/shepherdr#479): hc goes through on a
+- shepherdr-task's throwaway switch (base.not_real, SHEPHERDR_TASK_THROWAWAY; dmalis/shepherdr#479): hc goes through on a
   throwaway HOME only when every other sign says the core is a throwaway one;
-- a throwaway Shepherdr runs herdr-task's real add and start, nothing patched, only hc faked (#410);
+- a throwaway Shepherdr runs shepherdr-task's real add and start, nothing patched, only hc faked (#410);
 - its folders are short enough for sockets (#330) and gone when it closes; as_person and unguarded;
 - RealCore (opt-in: SHEPHERDR_REAL_CORE=1): a real throwaway herdr-core stops and stays stopped (#276)."""
 import home_guard  # noqa: F401  (first: a throwaway HOME, the agent's own terminal dropped)
@@ -22,23 +22,23 @@ from unittest import mock
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "mods", "tasks", "bin"))
 
-from herdr_task import base  # noqa: E402
+from shepherdr_task import base  # noqa: E402
 
 
 class TheSwitch(unittest.TestCase):
-    """base.not_real with HERDR_TASK_THROWAWAY=1, on this run's throwaway HOME."""
+    """base.not_real with SHEPHERDR_TASK_THROWAWAY=1, on this run's throwaway HOME."""
 
     def setUp(self):
         self.run = harness.short_dir("sw")  # the test's own runtime folder
         self.addCleanup(shutil.rmtree, self.run, True)
 
     def env(self, session="th-x", **more):
-        e = {k: v for k, v in os.environ.items() if not k.startswith(("HC_", "HERDR_GUARD_", "HERDR_TASK_THROWAWAY", "XDG_"))}
-        e.update({"HC_SESSION": session, "HERDR_TASK_THROWAWAY": "1", "XDG_RUNTIME_DIR": self.run, **more})
+        e = {k: v for k, v in os.environ.items() if not k.startswith(("HC_", "SHEPHERDR_GUARD_", "SHEPHERDR_TASK_THROWAWAY", "XDG_"))}
+        e.update({"HC_SESSION": session, "SHEPHERDR_TASK_THROWAWAY": "1", "XDG_RUNTIME_DIR": self.run, **more})
         return mock.patch.dict(os.environ, {k: v for k, v in e.items() if v is not None}, clear=True)
 
     def why(self, name="hc", session="th-x", **more):
-        """herdr-task's guard on running `name`: its refusal's words, or None when it would run it."""
+        """shepherdr-task's guard on running `name`: its refusal's words, or None when it would run it."""
         with self.env(session, **more), mock.patch.object(base, "SESSION", session):
             try:
                 base.guard([name, "ls"])
@@ -48,7 +48,7 @@ class TheSwitch(unittest.TestCase):
 
     def test_without_it_a_throwaway_home_is_refused(self):
         with self.env(), mock.patch.object(base, "SESSION", "th-x"):
-            os.environ.pop("HERDR_TASK_THROWAWAY")
+            os.environ.pop("SHEPHERDR_TASK_THROWAWAY")
             self.assertIn("HOME is", base.not_real())
 
     def test_a_throwaway_session_goes_through(self):
@@ -59,8 +59,8 @@ class TheSwitch(unittest.TestCase):
     def test_from_its_own_workers_terminal_too(self):
         """A worker the throwaway Shepherdr started carries the guard's marks for that same throwaway session
         (launch.py): its own status and ready go through."""
-        self.assertIsNone(self.why("hc", HERDR_GUARD_SESSION="th-x"))
-        self.assertIsNone(self.why("hc", HERDR_GUARD_LIVE="th-x", HC_TERMINAL_SOCKET=os.path.join(self.run, "herdr-core", "th-x.sock")))
+        self.assertIsNone(self.why("hc", SHEPHERDR_GUARD_SESSION="th-x"))
+        self.assertIsNone(self.why("hc", SHEPHERDR_GUARD_LIVE="th-x", HC_TERMINAL_SOCKET=os.path.join(self.run, "herdr-core", "th-x.sock")))
 
     def test_never_the_live_ones(self):
         for s in ("shepherdr", "default"):
@@ -74,7 +74,7 @@ class TheSwitch(unittest.TestCase):
         for run in (None, account, os.path.join(account, "x"), "/run", "/", "relative", os.path.join(self.run, "missing")):
             with self.subTest(run):
                 self.assertIn("XDG_RUNTIME_DIR", self.why("hc", XDG_RUNTIME_DIR=run))
-        from herdr_task import carry_over
+        from shepherdr_task import carry_over
         with self.env():
             self.assertEqual(carry_over.session_env("default").get("XDG_RUNTIME_DIR"), self.run,
                              "carry-over's hc for the old session keeps the runtime folder")
@@ -121,9 +121,9 @@ class RealAddAndStart(unittest.TestCase):
             self.assertEqual((task["title"], task["state"]), ("Fix the login", "running"))
             # the worker it started (the fake hc keeps each `hc run`): its task's labels, the Assistant its parent, the
             # brief its first message, its agent this throwaway's stand-in
-            [worker] = [s for s in th.sends() if (s.get("labels") or {}).get("herdr.task")]
-            self.assertTrue(worker["labels"]["herdr.task"].endswith("#1"), worker["labels"])
-            self.assertEqual((worker["labels"].get("herdr.agent"), worker["parent"], worker["name"]),
+            [worker] = [s for s in th.sends() if (s.get("labels") or {}).get("shepherdr.task")]
+            self.assertTrue(worker["labels"]["shepherdr.task"].endswith("#1"), worker["labels"])
+            self.assertEqual((worker["labels"].get("shepherdr.agent"), worker["parent"], worker["name"]),
                              ("claude", a, "shop-1-fix-the-login"))
             self.assertIn('Your task, "Fix the login":\nMake it say fixed.', worker["argv"][-1])
             self.assertIn(th.session, worker["argv"], "guarded for its own throwaway session")
@@ -161,7 +161,7 @@ class Folders(unittest.TestCase):
             e = th.env()
             self.assertEqual((e["HC_SESSION"], e["SHEPHERDR_SESSION"]), (th.session, th.session))
             self.assertTrue(e["PATH"].startswith(th.bin + ":"))
-            for k in ("HERDR_TASK_STORE", "HERDR_TASK_SETTINGS", "SHEPHERDR_DATA", "TMPDIR", "XDG_STATE_HOME"):
+            for k in ("SHEPHERDR_TASK_STORE", "SHEPHERDR_TASK_SETTINGS", "SHEPHERDR_DATA", "TMPDIR", "XDG_STATE_HOME"):
                 self.assertTrue(e[k].startswith(th.root), k)
             self.assertEqual(e["XDG_RUNTIME_DIR"], th.run_dir)
             self.assertTrue(e["XDG_CONFIG_HOME"].startswith(th.root), "herdr-core's config its own: no pin")
@@ -205,10 +205,10 @@ class Folders(unittest.TestCase):
         self.assertIsNotNone(p.wait(5), "its last resort ended it")
 
     def test_as_person_drops_an_agents_marks_only_inside(self):
-        with mock.patch.dict(os.environ, {"HERDR_GUARD_SESSION": "shepherdr", "HERDR_GUARD_LIVE": "x"}):
+        with mock.patch.dict(os.environ, {"SHEPHERDR_GUARD_SESSION": "shepherdr", "SHEPHERDR_GUARD_LIVE": "x"}):
             with harness.as_person():
                 self.assertFalse(any(k in os.environ for k in harness.AGENT_MARKS))
-            self.assertEqual(os.environ["HERDR_GUARD_SESSION"], "shepherdr")
+            self.assertEqual(os.environ["SHEPHERDR_GUARD_SESSION"], "shepherdr")
 
     def test_unguarded(self):
         self.assertEqual(harness.unguarded("/a/.guard/bin:/usr/bin:/s/.guard/bin/:/bin"), "/usr/bin:/bin")
@@ -217,7 +217,7 @@ class Folders(unittest.TestCase):
 HC = shutil.which("hc", path=harness.unguarded(os.environ.get("PATH", "")))
 REAL_CORE = bool(HC) and os.environ.get("SHEPHERDR_REAL_CORE") == "1"
 
-# A test run of its own: a throwaway whose herdr-task start leaves its detached `_track` running (it asks hc every
+# A test run of its own: a throwaway whose shepherdr-task start leaves its detached `_track` running (it asks hc every
 # 5 s), its mark and folders written down for the run outside, then the test fails, or waits to be signalled.
 INNER = '''
 import home_guard  # noqa: F401
@@ -253,7 +253,7 @@ class Inner(unittest.TestCase):
 
 
 class EndsWithTheTest(unittest.TestCase):
-    """#530: what a throwaway started ends with its test, which fails or is interrupted with it open. Before, herdr-task's
+    """#530: what a throwaway started ends with its test, which fails or is interrupted with it open. Before, shepherdr-task's
     detached `_track` outlived it, and once its fake hc was removed, its next `hc get` reached the real hc, which started
     a real herdr-core for the test's session."""
 
@@ -357,17 +357,17 @@ class ServiceFolders(unittest.TestCase):
         s = harness.Service()
         self.addCleanup(s.close)
         e = s.env()
-        for k in ("SHEPHERDR_HOME", "SHEPHERDR_DATA", "HERDR_TASK_STORE", "HERDR_TASK_SETTINGS", "XDG_RUNTIME_DIR",
+        for k in ("SHEPHERDR_HOME", "SHEPHERDR_DATA", "SHEPHERDR_TASK_STORE", "SHEPHERDR_TASK_SETTINGS", "XDG_RUNTIME_DIR",
                   "HERDR_APP_HOME"):
             self.assertTrue(e[k].startswith(s.root) or e[k].startswith(s.run_dir), (k, e[k]))
-        self.assertEqual(e["SHEPHERDR_HERDR_TASK"], os.path.join(s.bin, "herdr-task"))
-        self.assertEqual(e["SHEPHERDR_HERDR_ARTIFACT"], os.path.join(s.bin, "herdr-artifact"))
-        self.assertEqual((e["SHEPHERDR_SESSION"], e["HC_SESSION"], e["HERDR_TASK_THROWAWAY"], e["SHEPHERDR_JOBS"]),
+        self.assertEqual(e["SHEPHERDR_HERDR_TASK"], os.path.join(s.bin, "shepherdr-task"))
+        self.assertEqual(e["SHEPHERDR_HERDR_ARTIFACT"], os.path.join(s.bin, "shepherdr-artifact"))
+        self.assertEqual((e["SHEPHERDR_SESSION"], e["HC_SESSION"], e["SHEPHERDR_TASK_THROWAWAY"], e["SHEPHERDR_JOBS"]),
                          (s.session, s.session, "1", "off"))
         self.assertNotIn("CLAUDE_CODE_CHILD_SESSION", e)
         self.assertNotIn(s.session, harness.LIVE_SESSIONS)
-        with open(os.path.join(s.bin, "herdr-artifact")) as f:
-            self.assertIn(os.path.join(harness.ROOT, "mods", "artifacts", "bin", "herdr-artifact"), f.read())
+        with open(os.path.join(s.bin, "shepherdr-artifact")) as f:
+            self.assertIn(os.path.join(harness.ROOT, "mods", "artifacts", "bin", "shepherdr-artifact"), f.read())
 
     @unittest.skipUnless(shutil.which("bun"), "needs bun")
     def test_an_older_checkout_is_refused(self):
@@ -379,8 +379,8 @@ class ServiceFolders(unittest.TestCase):
         with open(os.path.join(tree, "core", "paths.js"), "w") as f:
             f.write("export const isMigrated = (t, r = false) => !r && Number(String(t ?? '').trim()) >= 2;\n")
         os.makedirs(os.path.join(tree, "mods", "artifacts", "bin"))
-        shutil.copy(os.path.join(harness.ROOT, "mods", "artifacts", "bin", "herdr-artifact"),
-                    os.path.join(tree, "mods", "artifacts", "bin", "herdr-artifact"))
+        shutil.copy(os.path.join(harness.ROOT, "mods", "artifacts", "bin", "shepherdr-artifact"),
+                    os.path.join(tree, "mods", "artifacts", "bin", "shepherdr-artifact"))
         s = harness.Service(tree=tree)
         self.addCleanup(s.close)
         with self.assertRaisesRegex(RuntimeError, "isn't safe to run as a throwaway: its service keeps your own folders"):
@@ -390,10 +390,10 @@ class ServiceFolders(unittest.TestCase):
         self.assertFalse(os.path.exists(s.socket()), "no core started")
 
     def test_its_artifacts_are_its_own(self):
-        """Its herdr-artifact's store is under its root, never the person's (~/.herdr's old folder or the new one)."""
+        """Its shepherdr-artifact's store is under its root, never the person's (~/.herdr's old folder or the new one)."""
         s = harness.Service()
         self.addCleanup(s.close)
-        r = subprocess.run([os.path.join(s.bin, "herdr-artifact"), "where"], env=s.env(), cwd=s.root,
+        r = subprocess.run([os.path.join(s.bin, "shepherdr-artifact"), "where"], env=s.env(), cwd=s.root,
                            capture_output=True, text=True, timeout=30)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertTrue(json.loads(r.stdout)["store"].startswith(os.path.join(s.shep, "data")), r.stdout)
@@ -419,8 +419,8 @@ class ServiceFolders(unittest.TestCase):
 
     def test_macos_ps_lines(self):
         tag = f"{harness.throwaway.MARK}=abc"
-        text = (f"  101 /usr/bin/python3 /x/herdr-task _track 1 t1 --folder /f HOME=/h {tag} PATH=/b\n"
-                f"  102 /usr/bin/python3 /x/herdr-task _track 1 t1 HOME=/h {tag}def\n"
+        text = (f"  101 /usr/bin/python3 /x/shepherdr-task _track 1 t1 --folder /f HOME=/h {tag} PATH=/b\n"
+                f"  102 /usr/bin/python3 /x/shepherdr-task _track 1 t1 HOME=/h {tag}def\n"
                 f"  103 /Users/x/.local/bin/herdr-core serve {tag} HC_SESSION=th1\n")
         got = harness.throwaway.parse_ps(text, tag)
         self.assertEqual(set(got), {101, 103}, "an exact mark only")

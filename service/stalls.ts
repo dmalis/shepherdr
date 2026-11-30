@@ -1,9 +1,9 @@
 // The quiet stall view (plugin stalls, dmalis/shepherdr#488; fork/specs/never-stalls.md, "What we build now", step 3).
 // It shows only what Shepherdr already recorded, in this order:
 // - an install already recorded as held: the sync's held records (fork/sync/state.py), on the machine that serves;
-// - then the stalls herdr-task's news already found (stall_of(), kept by herdr_task/stalls.py), on this machine and
+// - then the stalls shepherdr-task's news already found (stall_of(), kept by shepherdr_task/stalls.py), on this machine and
 //   on each linked one;
-// - and, in the same file, the overdue waits (dmalis/shepherdr#597, herdr_task/overdue.py): each wait herdr-task
+// - and, in the same file, the overdue waits (dmalis/shepherdr#597, shepherdr_task/overdue.py): each wait shepherdr-task
 //   recorded, since when and its recorded cause or none. Each shows only past its kind's LIMITS (display only: no
 //   retry, retention or "Ask me after" reads them), and a read that sees one cross its limit counts as a change.
 // Nothing new is worked out here. Both are cached snapshots, read from their files and never under a lock (each is
@@ -18,22 +18,22 @@ import { SH } from "../core/paths.js";
 import { HOME, where } from "./paths.ts";
 import type { Snapshot, StallHeld, StallWait, TaskStall, WaitKind } from "../web/shared/types.ts";
 
-/** herdr-task's stalls file in its task store, in a folder of its own (herdr_task/stalls.py STALLS) */
+/** shepherdr-task's stalls file in its task store, in a folder of its own (shepherdr_task/stalls.py STALLS) */
 export const STALLS_FILE = ".stall-view/stalls.json";
-/** the stalls file's largest whole size: herdr-task keeps at most 200 entries of a few hundred bytes */
+/** the stalls file's largest whole size: shepherdr-task keeps at most 200 entries of a few hundred bytes */
 export const STALLS_MAX = 128 * 1024;
 /** the sync's state.json: its records are capped at 50 of a kind */
 export const SYNC_MAX = 2 * 1024 * 1024;
 /** a linked machine's read: its deadline, in seconds */
 export const THERE_S = 8;
-/** a stalls file the tick hasn't saved for this long is the tick's no longer (herdr_task/stalls.py FRESH_MS x 3) */
+/** a stalls file the tick hasn't saved for this long is the tick's no longer (shepherdr_task/stalls.py FRESH_MS x 3) */
 export const STALE_MS = 15 * 60_000;
 /** how often it reads, while a page is open */
 export const EVERY_MS = 30_000;
 
 /** a file's text read by its shell on another machine, at most `max` + 1 bytes (one more says it was too big) */
 export const readThereScript = (max = STALLS_MAX) =>
-  SH + `cd "\${HERDR_TASK_STORE:-$SHEP_TASKS}" 2>/dev/null || exit 0; head -c ${max + 1} ${STALLS_FILE} 2>/dev/null; true`;
+  SH + `cd "\${SHEPHERDR_TASK_STORE:-$SHEP_TASKS}" 2>/dev/null || exit 0; head -c ${max + 1} ${STALLS_FILE} 2>/dev/null; true`;
 
 type Ran = { code: number; stdout: string; stderr: string };
 export type Exec = (machine: string, argv: string[], timeout: number) => Promise<Ran>;
@@ -58,16 +58,16 @@ export function stallsOf(text: string, now = Date.now()): Map<string, TaskStall>
 
 /** dmalis/shepherdr#597: how long each kind of wait goes before the overdue list shows it, in ms. Only what the list
  *  shows: never a retry, a retention, an alert or "Ask me after" (each keeps its own). A stall (quiet, late) is shown
- *  as soon as herdr-task's news finds it: its own rules (QUIET_MS, the late estimate) already waited */
+ *  as soon as shepherdr-task's news finds it: its own rules (QUIET_MS, the late estimate) already waited */
 export const LIMITS: Record<WaitKind, number> = {
   stopped: 0, quiet: 0, late: 0,
   waiting: 5 * 60_000, reviewer: 5 * 60_000, held: 5 * 60_000, ask: 5 * 60_000, schedule: 5 * 60_000,
   after: 20 * 60_000,
 };
-/** each machine keeps at most this many waits of each kind in each space, the oldest (herdr_task/overdue.py PER), and
+/** each machine keeps at most this many waits of each kind in each space, the oldest (shepherdr_task/overdue.py PER), and
  *  counts the newer ones on the last it keeps (`more`): what isn't due yet never crowds out another kind's wait, nor
  *  one space another's. The service applies each kind's limit to every wait it reads and carries all past it: the page
- *  scopes them to its space, shows a few, the rest behind "Show more" (web/plugins/stalls), and names `herdr-task overdue`,
+ *  scopes them to its space, shows a few, the rest behind "Show more" (web/plugins/stalls), and names `shepherdr-task overdue`,
  *  which lists every one. Settings says it */
 export const WAITS_KEPT = 50;
 
@@ -81,10 +81,10 @@ function fileAt(text: string): number {
   }
 }
 
-/** a wait as herdr-task kept it (herdr_task/overdue.py), or a stall made one: by its own machine's task key */
+/** a wait as shepherdr-task kept it (shepherdr_task/overdue.py), or a stall made one: by its own machine's task key */
 export type RawWait = { id: string; kind: WaitKind; since: number; observed: boolean; what: string; cause: string | null; task: string | null; space: string | null; more?: number };
 
-/** the stalls file's text as its waits: herdr_task/overdue.py's rows, then each stall as a quiet or late row (a file
+/** the stalls file's text as its waits: shepherdr_task/overdue.py's rows, then each stall as a quiet or late row (a file
  *  from before the waits has only these); [] for one that isn't whole, too big, or left by a tick that stopped */
 export function waitsOf(text: string, now = Date.now()): RawWait[] {
   if (!text || text.length > STALLS_MAX) return [];
@@ -187,7 +187,7 @@ export class Stalls {
     private watched: () => boolean = () => true,
     public exec: Exec | null = null,
     public machines: () => Promise<{ name: string; state?: string; temporary?: boolean }[]> = async () => [],
-    private store: () => string = () => process.env.HERDR_TASK_STORE || where().tasks,
+    private store: () => string = () => process.env.SHEPHERDR_TASK_STORE || where().tasks,
     private syncState: () => string = () => join(HOME, ".local", "state", "shepherdr-fork", "sync", "state.json"),
   ) {}
 

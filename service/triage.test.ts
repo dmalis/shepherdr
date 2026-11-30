@@ -1,5 +1,5 @@
 // Triage (#235): the service's part. The app's yes is kept only here, bound to the draft's exact text and the same hash
-// herdr-task computes; another machine's Post it is fenced off once Triage files the repo; the publisher's tick runs at
+// shepherdr-task computes; another machine's Post it is fenced off once Triage files the repo; the publisher's tick runs at
 // most every 10 minutes, only while its plugin is on. A throwaway store; made-up names only.
 import { expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
@@ -22,8 +22,8 @@ function store(opts: { fenced?: boolean; draft?: Record<string, unknown> } = {})
 }
 const yeses = (dir: string) => JSON.parse(readFileSync(join(dir, ".triage-yes.json"), "utf8")).yes;
 
-test("the hash is herdr-task's own (triage.yes_hash), on the text as the person read it", () => {
-  // the same inputs as herdr-task gives: ec01… and 6d1a… (test/test_triage.py's yes_hash)
+test("the hash is shepherdr-task's own (triage.yes_hash), on the text as the person read it", () => {
+  // the same inputs as shepherdr-task gives: ec01… and 6d1a… (test/test_triage.py's yes_hash)
   expect(yesHash({ repo: "Acme/Shepherdr", action: "create" }, "Reply bubble hides its message", shown(`${BODY}\n\n${MARK}`)))
     .toBe("ec01686c7549df6c9ef12deadafa123229241953efeca6b981a9b25fab9b21d0");
   expect(yesHash({ repo: REPO, action: "comment", issue: 12 }, "", "Same here.")).toBe("6d1a2908fd9be018beb9b9e7209f4483e72dc6522e67ccd1d93c3733cacd84ae");
@@ -178,7 +178,7 @@ test("an outside issue's Start a fix is kept for its title and body as Triage as
   expect(answerCard({ kind: "start", issue: 13, hash, answer: "yes" }, dir, SETTINGS).ok).toBe(false);
 });
 
-test("the view reads herdr-task's only while the plugin is on, and keeps only what the page shows", async () => {
+test("the view reads shepherdr-task's only while the plugin is on, and keeps only what the page shows", async () => {
   const calls: string[][] = [];
   let on = true;
   const out = { on: true, destination: REPO, files: REPO, repos: [{ folder: "/r", repo: REPO, stopped: null, schedule: { id: "|/r|a1", auto: "a1", paused: false, space: "sp1", by: null } }],
@@ -201,12 +201,12 @@ test("the view reads herdr-task's only while the plugin is on, and keeps only wh
   expect(viewOf({ drafts: [{ key: 5 }], starts: [{ issue: "x" }], repos: "no" }).cards).toEqual([]);
 });
 
-test("the schedule follows the level saved, its space herdr-task's own pick (as a plain terminal's)", async () => {
+test("the schedule follows the level saved, its space shepherdr-task's own pick (as a plain terminal's)", async () => {
   const calls: string[][] = [];
   const ok = await followLevel("/r", async (args) => { calls.push(args); return { code: 0, stdout: '{"ok": true}', stderr: "" }; });
   expect(ok).toEqual({ ok: true });
   expect(calls[0]).toEqual(["triage", "schedule", "--folder", "/r", "--json"]);
-  const no = await followLevel("/r", async () => ({ code: 1, stdout: "", stderr: "herdr-task: No space sits on this checkout's folder" }));
+  const no = await followLevel("/r", async () => ({ code: 1, stdout: "", stderr: "shepherdr-task: No space sits on this checkout's folder" }));
   expect(no).toEqual({ ok: false, error: "Saved, but its schedule wasn't made: No space sits on this checkout's folder" });
   expect((await followLevel("vm-b:/r")).ok).toBe(false);
 });
@@ -276,7 +276,7 @@ test("#409: a post in doubt takes a card's answer only once a look proved it isn
   expect(bound).not.toBe(HASH());
   expect(answerCard({ kind: "draft", key: "a1", rev: 2, hash: bound, answer: "yes" }, dir, SETTINGS, 20)).toEqual({ ok: true });
   expect(yeses(dir)).toEqual([{ kind: "draft", repo: REPO, key: "a1", rev: 2, hash: bound, at: 20, by: "app", from: "card" }]);
-  // herdr-task's view hands the retry card its proof's time: the card carries it whole (not cut)
+  // shepherdr-task's view hands the retry card its proof's time: the card carries it whole (not cut)
   const v = viewOf({ files: REPO, drafts: [{ key: "a1", copy: false, rev: 2, target: { repo: REPO, action: "create" }, title: "Reply bubble hides its message", body: BODY, hash: bound, retry_at: 10, why: "retry", err: "dial tcp: i/o timeout", batch: false }] });
   expect(v.cards[0]).toMatchObject({ why: "retry", err: "dial tcp: i/o timeout", hash: bound });
   expect(v.cards[0]!.cut).toBeUndefined();

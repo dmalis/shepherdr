@@ -61,7 +61,7 @@ class SkipList(unittest.TestCase):
         for path in ("fork/sync/state.py", "docs/develop.md", ".agents/skills/x/SKILL.md", ".claude/settings.json",
                      ".github/workflows/check.yml", "test/test_install.py", "README.md", "CHANGELOG.md"):
             self.assertTrue(merged.installs_nothing(path), path)
-        for path in ("bin/shepherdr", "service/main.ts", "web/src/app.tsx", "mods/tasks/bin/herdr_task/cli.py",
+        for path in ("bin/shepherdr", "service/main.ts", "web/src/app.tsx", "mods/tasks/bin/shepherdr_task/cli.py",
                      "mods/artifacts/ARTIFACTS.md", "package.json", "install.sh", "templates/worker.md", "LICENSE"):
             self.assertFalse(merged.installs_nothing(path), path)
 

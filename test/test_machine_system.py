@@ -13,9 +13,9 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 BIN = ROOT / "mods/tasks/bin"
-PROBE = BIN / "herdr_task/machine_system.py"
+PROBE = BIN / "shepherdr_task/machine_system.py"
 sys.path.insert(0, str(BIN))
-import herdr_task.machine_system as ms  # noqa: E402
+import shepherdr_task.machine_system as ms  # noqa: E402
 
 UBUNTU = 'PRETTY_NAME="Ubuntu 24.04.1 LTS"\nNAME="Ubuntu"\nVERSION_ID="24.04"\nID=ubuntu\nID_LIKE=debian\n'
 FEDORA = 'NAME="Fedora Linux"\nVERSION_ID=41\nID=fedora\n'
@@ -121,7 +121,7 @@ class Probe(unittest.TestCase):
     def test_machine_probe_gives_disk_bytes(self):
         # the card's "78 GB of 1.8 TB used · 1.7 TB free" (upstream's machine.py, one line of ours: free and size beside free_gb)
         sys.path.insert(0, str(BIN))
-        import herdr_task.machine as machine
+        import shepherdr_task.machine as machine
         disks = machine._disks()
         self.assertTrue(disks)
         for d in disks:

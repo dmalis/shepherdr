@@ -24,7 +24,7 @@ from unittest import mock
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "mods", "tasks", "bin"))
 
-from herdr_task import revive, vision, vision_start  # noqa: E402
+from shepherdr_task import revive, vision, vision_start  # noqa: E402
 import test_project_vision  # noqa: E402  (its Base only: a throwaway repo and settings file)
 
 TEXT = test_project_vision.PLAIN + "A line of direction for this project.\n" * 240   # 9 KB: too long for the note
@@ -90,7 +90,7 @@ class Start(Base):
         self.assertEqual(self.start(own), own)
 
     def test_after_a_wrapper_it_goes_after_the_claude_word(self):
-        argv = self.start(["sh", "-c", "x", "herdr-guard", "/usr/bin/claude", "--add-dir", "/a"])
+        argv = self.start(["sh", "-c", "x", "shepherdr-guard", "/usr/bin/claude", "--add-dir", "/a"])
         self.assertEqual(argv[4:6], ["/usr/bin/claude", vision_start.FLAG])
         self.assertEqual(argv[-2:], ["--add-dir", "/a"])
 
@@ -186,7 +186,7 @@ class Resume(Base):
 
 class Note(Base):
     def note(self, k):
-        from herdr_task import assistant_settings as a
+        from shepherdr_task import assistant_settings as a
         self.patch(a, "hc_json", lambda *x: k)
         self.patch(a, "run", lambda *x, **y: None)
         self.patch(a, "space_folder", lambda space, d=None: self.main)
@@ -194,7 +194,7 @@ class Note(Base):
 
     def test_with_the_flag_the_note_has_no_text_and_says_when_it_changed(self):
         argv = self.start(["claude"])
-        k = {"labels": {"herdr.role": "coordinator", "herdr.space": "sp1"}, "argv": ["sh", "-c", "…"],
+        k = {"labels": {"shepherdr.role": "coordinator", "shepherdr.space": "sp1"}, "argv": ["sh", "-c", "…"],
              "foreground": {"argv": argv}}
         note = self.note(k)
         self.assertNotIn("kiwi-orchard-7", note)
@@ -203,19 +203,19 @@ class Note(Base):
         # no "read it before you shape work" for what it already has; another project's still by command
         self.assertNotIn(vision.HOW, note)
         self.assertIn(vision_start.HOW_GIVEN, note)
-        self.assertNotIn(f"herdr-task vision --folder {self.main}", note)
+        self.assertNotIn(f"shepherdr-task vision --folder {self.main}", note)
         self.put(self.main, "VISION.md", TEXT + "Changed.\n")
         note = self.note(k)
         self.assertNotIn("kiwi-orchard-7", note)
         self.assertIn("This space's project vision (VISION.md) changed since this session started: your instructions "
-                      f"have the earlier copy. Run `herdr-task vision --folder {self.main}` to read the new one", note)
+                      f"have the earlier copy. Run `shepherdr-task vision --folder {self.main}` to read the new one", note)
 
     def test_without_the_flag_it_is_today_s_note(self):
-        k = {"labels": {"herdr.role": "coordinator", "herdr.space": "sp1"}, "foreground": {"argv": ["claude"]}}
+        k = {"labels": {"shepherdr.role": "coordinator", "shepherdr.space": "sp1"}, "foreground": {"argv": ["claude"]}}
         self.assertIn("too long for this note", self.note(k))
         # the launch line still has an earlier start's words: the agent's own argv says what it got
         first = self.start(["claude"])
-        k = {"labels": {"herdr.role": "coordinator", "herdr.space": "sp1"}, "argv": ["sh", "-c", "…", "x", *first],
+        k = {"labels": {"shepherdr.role": "coordinator", "shepherdr.space": "sp1"}, "argv": ["sh", "-c", "…", "x", *first],
              "foreground": {"argv": ["claude", "--resume", "abc"]}}
         self.assertEqual(vision_start.started_with(k), (None, False))
         self.assertIn("too long for this note", self.note(k))
@@ -224,12 +224,12 @@ class Note(Base):
     def test_a_resume_that_may_reuse_its_recorded_prompt_gets_the_command(self):
         # a resumed conversation keeps the prompt it recorded first until it compacts: it may hold an earlier copy
         argv = self.start(["claude", "--resume", "abc"])
-        k = {"labels": {"herdr.role": "coordinator", "herdr.space": "sp1"}, "foreground": {"argv": argv}}
+        k = {"labels": {"shepherdr.role": "coordinator", "shepherdr.space": "sp1"}, "foreground": {"argv": argv}}
         self.assertEqual(vision_start.started_with(k), (self.ours(argv), False))
         note = self.note(k)
         self.assertNotIn("kiwi-orchard-7", note)
         self.assertIn("this resumed conversation may use an earlier copy it recorded. Run "
-                      f"`herdr-task vision --folder {self.main}` to read the current one", note)
+                      f"`shepherdr-task vision --folder {self.main}` to read the current one", note)
         for words in (["--continue"], ["-r", "abc"], ["--resume=abc"]):
             self.assertFalse(vision_start.started_with({"foreground": {"argv": self.start(["claude", *words])}})[1])
         # Codex's repro: after `--`, words are the first message, never a resume
@@ -291,7 +291,7 @@ class Settings(Base):
             self.assertIn(f"{vision_start.PICKS_ENV}: JSON.stringify(opts.picks)", f.read())
 
     def test_each_space_is_said_by_its_name_when_they_differ(self):
-        from herdr_task import launch
+        from shepherdr_task import launch
         spaces = [{"id": "sp1", "folder": self.main, "name": "shop"}, {"id": "sp2", "folder": self.main, "name": "shop-2"},
                   {"id": "sp3", "folder": tempfile.gettempdir(), "name": "elsewhere"}]
         self.patch(launch, "core_spaces", lambda: spaces)
@@ -311,7 +311,7 @@ class Settings(Base):
         self.assertEqual(vision.assistant_ways(self.main, "VISION.md", TEXT), ("instructions_or_command", []))
 
     def test_as_the_start_decides(self):
-        from herdr_task import settings
+        from shepherdr_task import settings
         d = tempfile.mkdtemp(prefix="vision-templates-")
         self.addCleanup(shutil.rmtree, d, True)
         self.patch(settings, "TEMPLATES", d)
@@ -331,7 +331,7 @@ class Stock(Base):
 
     def setUp(self):
         super().setUp()
-        from herdr_task import settings
+        from shepherdr_task import settings
         self.dir = tempfile.mkdtemp(prefix="vision-templates-")
         self.addCleanup(shutil.rmtree, self.dir, True)
         self.patch(settings, "TEMPLATES", self.dir)
@@ -343,11 +343,11 @@ class Stock(Base):
     def test_a_one_off_copy_runs_the_line_then_goes(self):
         self.template("claude")
         one, done = vision_start.stock_start("assistant", self.main)
-        self.assertTrue(one.startswith("herdr-assistant-"))
+        self.assertTrue(one.startswith("shepherdr-assistant-"))
         with open(os.path.join(self.dir, f"{one}.md")) as f:
             src = f.read()
         self.assertIn(f"name: {one}\n", src)
-        from herdr_task import guard, launch
+        from shepherdr_task import guard, launch
         # the service's start line (core/clean-env.js wrappedCommand) with the vision's line before it execs
         self.assertIn(f"\ncommand: {launch.CLEAN_ENV} {vision_start.AGENT_PATH} {guard.GUARD_SH} set -- claude; "
                       f'{vision_start.MCP_WRAP} {vision_start.ASSISTANT_SH} exec "$@"\n', src)
@@ -356,7 +356,7 @@ class Stock(Base):
         self.assertEqual(os.listdir(self.dir), ["assistant.md"])
 
     def test_its_command_runs_for_real_on_a_bare_path(self):
-        # a linked machine's holder has only /usr/bin:/bin: herdr-task and claude are found in ~/.local/bin, the guard
+        # a linked machine's holder has only /usr/bin:/bin: shepherdr-task and claude are found in ~/.local/bin, the guard
         # first on the PATH, the vision's flag in the argv
         self.template("exec claude --model opus")
         one, done = vision_start.stock_start("assistant", self.main)
@@ -369,11 +369,11 @@ class Stock(Base):
         os.makedirs(b)
         with open(os.path.join(b, "claude"), "w") as f:
             f.write("#!/bin/sh\nif [ \"$1\" = --help ]; then cat <<'E'\n" + HELP + "E\nexit 0\nfi\n"
-                    "printf 'guard=%s\\n' \"${HERDR_GUARD_LIVE:-}\"; printf '%s\\n' \"$@\"\n")
+                    "printf 'guard=%s\\n' \"${SHEPHERDR_GUARD_LIVE:-}\"; printf '%s\\n' \"$@\"\n")
         os.chmod(os.path.join(b, "claude"), 0o755)
-        os.symlink(os.path.join(ROOT, "mods", "tasks", "bin", "herdr-task"), os.path.join(b, "herdr-task"))
+        os.symlink(os.path.join(ROOT, "mods", "tasks", "bin", "shepherdr-task"), os.path.join(b, "shepherdr-task"))
         store = os.path.join(home, "store")
-        env = {"PATH": "/usr/bin:/bin", "HOME": home, "HERDR_TASK_STORE": store, "HC_SESSION": "vision-test"}
+        env = {"PATH": "/usr/bin:/bin", "HOME": home, "SHEPHERDR_TASK_STORE": store, "HC_SESSION": "vision-test"}
         out = subprocess.run(["sh", "-c", cmd], cwd=self.main, env=env, stdout=subprocess.PIPE,
                              stderr=subprocess.STDOUT, universal_newlines=True, timeout=60).stdout.splitlines()
         self.assertEqual(out[0], "guard=vision-test", out)
@@ -393,14 +393,14 @@ class Stock(Base):
         ran = []
         self.patch(revive, "run", lambda argv, **kw: ran.append((argv, os.listdir(self.dir))) or
                    subprocess.CompletedProcess(argv, 1, "", ""))
-        k = {"address": "t1", "labels": {"herdr.role": "coordinator"}, "cwd": self.main, "foreground": {"argv": ["zsh"]}}
+        k = {"address": "t1", "labels": {"shepherdr.role": "coordinator"}, "cwd": self.main, "foreground": {"argv": ["zsh"]}}
         self.patch(revive, "hc_json", lambda *a: k)
         self.patch(revive, "front", lambda k: "shell")
         self.patch(revive, "RESTARTS", os.path.join(self.dir, "restarts.json.tmp"))
         revive.restart_assistant(k, "hello")
         argv, there = next((a, d) for a, d in ran if a[:2] == ["hc", "run"])
         self.assertEqual(argv[-1], "hello")
-        self.assertTrue(argv[-2].startswith("herdr-assistant-"), argv)
+        self.assertTrue(argv[-2].startswith("shepherdr-assistant-"), argv)
         self.assertIn(f"{argv[-2]}.md", there)   # there while hc starts it
         self.assertEqual(sorted(x for x in os.listdir(self.dir) if x.endswith(".md")), ["assistant.md"])
 
@@ -422,7 +422,7 @@ class Shell(Base):
                       '${MCP_WRAP} exec "$@"`', src)
         with open(os.path.join(ROOT, "service", "spaces.ts")) as f:   # the service's fresh start: Assistants only
             self.assertIn('name === "assistant" ? withVision(startCommand(cmd)) : startCommand(cmd)', f.read())
-        with open(os.path.join(ROOT, "mods", "tasks", "bin", "herdr_task", "revive.py")) as f:   # herdr-task's restart
+        with open(os.path.join(ROOT, "mods", "tasks", "bin", "shepherdr_task", "revive.py")) as f:   # shepherdr-task's restart
             src = f.read()
         self.assertIn("argv = with_vision(argv, cwd, space_of(k))", src)
         self.assertIn('one, done = stock_start("assistant", cwd)', src)   # and its stock start
@@ -437,7 +437,7 @@ class Shell(Base):
             out = subprocess.run(["bash", "-c", f"set -u; role={role}\n{part}\nprintf %s \"$mcpwrap\""],
                                  stdout=subprocess.PIPE, universal_newlines=True, timeout=30).stdout
             self.assertEqual(vision_start.ASSISTANT_SH in out, has, out)
-            self.assertTrue(out.startswith("w=$(herdr-mcp --wrap"))
+            self.assertTrue(out.startswith("w=$(shepherdr-mcp --wrap"))
 
     def test_sh_runs_it_with_the_real_herdr_task(self):
         bin_ = tempfile.mkdtemp(prefix="vision-bin-")
@@ -446,10 +446,10 @@ class Shell(Base):
         with open(claude, "w") as f:
             f.write("#!/bin/sh\nif [ \"$1\" = --help ]; then cat <<'E'\n" + HELP + "E\nfi\n")
         os.chmod(claude, 0o755)
-        os.symlink(os.path.join(ROOT, "mods", "tasks", "bin", "herdr-task"), os.path.join(bin_, "herdr-task"))
+        os.symlink(os.path.join(ROOT, "mods", "tasks", "bin", "shepherdr-task"), os.path.join(bin_, "shepherdr-task"))
         store = tempfile.mkdtemp(prefix="vision-store-")
         self.addCleanup(shutil.rmtree, store, True)
-        env = {**os.environ, "PATH": f"{bin_}:{os.environ['PATH']}", "HERDR_TASK_STORE": store}
+        env = {**os.environ, "PATH": f"{bin_}:{os.environ['PATH']}", "SHEPHERDR_TASK_STORE": store}
         line = vision_start.ASSISTANT_SH + ' printf "%s\\n" "$@"'
         out = subprocess.run(["sh", "-c", line, "x", "claude", "--model", "opus", "hi there"], cwd=self.main, env=env,
                              stdout=subprocess.PIPE, universal_newlines=True, timeout=60).stdout.splitlines()
@@ -458,7 +458,7 @@ class Shell(Base):
         self.assertEqual(out[3:], ["--model", "opus", "hi there"])
         with open(out[2], encoding="utf-8") as f:
             self.assertEqual(f.read(), TEXT)
-        # no herdr-task there: the command as it was
+        # no shepherdr-task there: the command as it was
         env["PATH"] = "/usr/bin:/bin"
         out = subprocess.run(["sh", "-c", line, "x", "claude", "hi"], cwd=self.main, env=env, stdout=subprocess.PIPE,
                              universal_newlines=True, timeout=60).stdout.splitlines()

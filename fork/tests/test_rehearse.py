@@ -90,7 +90,7 @@ class Run(unittest.TestCase):
 
     def rehearse(self, space, *extra):
         env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "FORK_"))}
-        env.update(TMPDIR=self.scratch_tmp, HC_SESSION="shepherdr", HERDR_BROWSER_TASK="X-1",
+        env.update(TMPDIR=self.scratch_tmp, HC_SESSION="shepherdr", SHEPHERDR_BROWSER_TASK="X-1",
                    SHEPHERDR_KEEP_SYNC_HOLD="1", FORK_SYNC_FORCE_HEALTH_FAIL="1")   # the caller's: none may leak
         p = subprocess.run([sys.executable, REHEARSE, space.cand, "--repo", space.folder, "--no-build",
                             "--root", self.state_root, *extra], capture_output=True, text=True, env=env,
@@ -217,7 +217,7 @@ class Run(unittest.TestCase):
 
 
 class Updater(unittest.TestCase):
-    """The stand-in for `herdr-task update-shepherdr`, as install.py reads it."""
+    """The stand-in for `shepherdr-task update-shepherdr`, as install.py reads it."""
 
     def setUp(self):
         self.scratch = tempfile.mkdtemp(prefix="fork-rehearse-upd-")
@@ -251,7 +251,7 @@ class Updater(unittest.TestCase):
         self.fake_cli(0)
         asked = rehearse.now_ms()
         p = self.call("--no-wait", env={install.HOLD_VAR: "1"})
-        self.assertEqual(p.returncode, 75, "running, as herdr-task says it")
+        self.assertEqual(p.returncode, 75, "running, as shepherdr-task says it")
         self.assertEqual(json.loads(p.stdout)["state"], "running")
         got, seen = self.outcome(asked)
         self.assertEqual(got, "ok")
@@ -308,7 +308,7 @@ class Updater(unittest.TestCase):
 
     def test_it_stands_in_for_the_real_runner(self):
         """Pins self_update's runner: `shepherdr update [--root]`, ok only on exit 0, the version from its output."""
-        with open(os.path.join(ROOT, "mods", "tasks", "bin", "herdr_task", "self_update.py"), encoding="utf-8") as f:
+        with open(os.path.join(ROOT, "mods", "tasks", "bin", "shepherdr_task", "self_update.py"), encoding="utf-8") as f:
             text = f.read()
         self.assertIn('argv = ["shepherdr", "update"] + (["--root", root] if root else [])', text)
         self.assertIn('state="ok" if code == 0 else "failed"', text)
@@ -319,7 +319,7 @@ class Updater(unittest.TestCase):
 class Environment(unittest.TestCase):
     def test_a_child_gets_none_of_the_callers_terminal_session_agent_or_knobs(self):
         caller = {"HOME": "/h", "PATH": "/usr/bin", "TERM": "xterm", "HC_SESSION": "shepherdr", "HC_SOCKET": "/s",
-                  "HERDR_BROWSER_TASK": "X-1", "HERDR_GUARD_SESSION": "shepherdr", "CLAUDE_CODE_X": "1",
+                  "SHEPHERDR_BROWSER_TASK": "X-1", "SHEPHERDR_GUARD_SESSION": "shepherdr", "CLAUDE_CODE_X": "1",
                   "CODEX_HOME": "/c", "SHEPHERDR_KEEP_SYNC_HOLD": "1", "SHEPHERDR_HANDED_OVER": "1",
                   "FORK_SYNC_FORCE_HEALTH_FAIL": "1", "GIT_DIR": "/g", "XDG_RUNTIME_DIR": "/run/user/1"}
         env = rehearse.clean_env(caller, "/scratch", "fork-rehearse-ab12cd34")
@@ -334,7 +334,7 @@ class Environment(unittest.TestCase):
         top = tempfile.mkdtemp(prefix="fork-rehearse-path-")
         self.addCleanup(shutil.rmtree, top, True)
         dirs = {}
-        for name, holds in (("guard", "guard.sh"), ("live", "herdr-task"), ("cli", "shepherdr"), ("tools", "git")):
+        for name, holds in (("guard", "guard.sh"), ("live", "shepherdr-task"), ("cli", "shepherdr"), ("tools", "git")):
             dirs[name] = os.path.join(top, name)
             os.makedirs(dirs[name])
             open(os.path.join(dirs[name], holds), "w").close()

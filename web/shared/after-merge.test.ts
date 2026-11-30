@@ -47,7 +47,7 @@ describe('a merged task with work after its merge', () => {
 })
 
 describe("the service's after_merge", () => {
-  test("herdr-task's record as the web reads it, its follow-up on the same machine", () => {
+  test("shepherdr-task's record as the web reads it, its follow-up on the same machine", () => {
     const got = afterMergeOf({ n: 2, commits: [{ sha: 'abc', s: 'One' }, { sha: 'def', s: 'Two' }], tip: 'def', on_main: false, follow_up: { id: 9, ref: 'SHOP-9', title: 'One and 1 more' } }, 'vm:SHOP-4')
     expect(got).toEqual({ count: 2, commits: ['One', 'Two'], onMain: false, followUp: { id: 'vm:SHOP-9', title: 'One and 1 more' } })
     expect(afterMergeOf({ n: 1, commits: [{ s: 'x' }], on_main: true }, 'SHOP-4')).toEqual({ count: 1, commits: ['x'], onMain: true })

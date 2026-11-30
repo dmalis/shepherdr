@@ -1,5 +1,5 @@
 // dmalis/shepherdr#601: a Reviewer switch that didn't take effect reaches the web's task while it works, not only once
-// it says ready: herdr-task's brief_reviewer_fallback (the Reviewer line its brief kept, with its notice) becomes the
+// it says ready: shepherdr-task's brief_reviewer_fallback (the Reviewer line its brief kept, with its notice) becomes the
 // row's and the snapshot's reviewerNotice, which the task page and What applies here show. Fake data: nothing runs.
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
@@ -37,8 +37,8 @@ test("a working task carries its Reviewer notice into the snapshot; one that app
   expect("reviewerNotice" in by("Tidy footer")).toBe(false);
 });
 
-test("the seam: herdr-task keeps the brief's Reviewer line with its notice as brief_reviewer_fallback", () => {
-  const py = readFileSync(join(import.meta.dir, "../mods/tasks/bin/herdr_task/settings.py"), "utf8");
+test("the seam: shepherdr-task keeps the brief's Reviewer line with its notice as brief_reviewer_fallback", () => {
+  const py = readFileSync(join(import.meta.dir, "../mods/tasks/bin/shepherdr_task/settings.py"), "utf8");
   expect(py).toContain('t["brief_reviewer_fallback"] = reviewer');
   expect(py).toContain('lines[-1]["notice"] = notice');
 });

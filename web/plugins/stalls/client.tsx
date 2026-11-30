@@ -162,11 +162,11 @@ function WaitRow({ w, now }: { w: StallWait; now: number }) {
   )
 }
 
-/** the one command that lists every overdue wait on each machine that counted some past the list's bound (herdr-task
+/** the one command that lists every overdue wait on each machine that counted some past the list's bound (shepherdr-task
  *  overdue, on a linked machine through --on): its row ids start with the machine, "" for this one */
 export function overdueCommands(waits: StallWait[]): string[] {
   const on = [...new Set(waits.filter((w) => (w.more ?? 0) > 0).map((w) => w.id.slice(0, Math.max(0, w.id.indexOf('|')))))]
-  return on.sort().map((m) => (m ? `herdr-task --on ${m} overdue` : 'herdr-task overdue'))
+  return on.sort().map((m) => (m ? `shepherdr-task --on ${m} overdue` : 'shepherdr-task overdue'))
 }
 
 /** the waits shown before "Show more": the oldest, so the list never pushes the tasks far down */

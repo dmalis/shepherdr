@@ -3,7 +3,7 @@ passes, and `bin/shepherdr`'s hold_paths keeps the installer off that hold while
 
 Upstream's real installer, on a throwaway root: this checkout installed with `--root`, then updated from a scratch
 copy of it whose own installer differs (so the installed copy hands the update over to it, as live, and the update
-replaces helpers, so the installer holds the sync). Whether the sync is held is asked of the installed herdr-task's
+replaces helpers, so the installer holds the sync). Whether the sync is held is asked of the installed shepherdr-task's
 own base.sync_held, in a program whose home is the root. Nothing reaches the real home, hc or another machine."""
 import os
 import sys
@@ -49,11 +49,11 @@ sh.install_checks = stop
 sys.exit(sh.main(sys.argv[2:]))
 '''
 
-# The installed herdr-task's own answer, with the root as its home: what the sync and the self-copies obey.
+# The installed shepherdr-task's own answer, with the root as its home: what the sync and the self-copies obey.
 HELD = r'''
 import json, sys
 sys.path.insert(0, sys.argv[1])
-from herdr_task import base
+from shepherdr_task import base
 print(json.dumps({"held": base.sync_held()}))
 '''
 
@@ -74,7 +74,7 @@ def copy_source(dest, broken=False):
     with open(os.path.join(dest, "bin", "shepherdr"), "a", encoding="utf-8") as f:
         f.write("# the source's own installer\n")
     if broken:
-        helper = os.path.join(dest, "bin", "herdr-secret")
+        helper = os.path.join(dest, "bin", "shepherdr-secret")
         with open(helper, encoding="utf-8") as f:
             text = f.read()
         a = text.index("# ---- SHEP:")
@@ -149,7 +149,7 @@ class HoldPatch(unittest.TestCase):
         return out
 
     def held(self):
-        """The installed herdr-task's base.sync_held(), with the root as its home."""
+        """The installed shepherdr-task's base.sync_held(), with the root as its home."""
         env = dict(os.environ, HOME=self.root)
         env.pop(VAR, None)
         p = subprocess.run([sys.executable, "-c", HELD, self.site.tasks_bin], capture_output=True, text=True,
@@ -164,7 +164,7 @@ class HoldPatch(unittest.TestCase):
         self.assertEqual(self.held(), install.HOLD_LINE, f"{why}: base.sync_held")
         self.assertEqual(self.files().keys(), files.keys(), f"{why}: base.sync_held never clears the run's hold")
 
-    # --- the run's hold is where herdr-task and doctor look ---
+    # --- the run's hold is where shepherdr-task and doctor look ---
     def test_the_runs_hold_is_upstreams_two_paths(self):
         self.assertEqual(install.hold_paths(self.site), self.real)
         self.assertEqual([os.path.realpath(p) for p in installer().hold_paths(self.root)],

@@ -2,9 +2,9 @@
   "issue": 376,
   "name": "a GitHub remote over SSH reached over HTTPS where SSH to GitHub fails",
   "files": [
-    "mods/tasks/bin/herdr_task/github_ssh.py",
-    "mods/tasks/bin/herdr_task/base.py",
-    "mods/tasks/bin/herdr_task/launch.py"
+    "mods/tasks/bin/shepherdr_task/github_ssh.py",
+    "mods/tasks/bin/shepherdr_task/base.py",
+    "mods/tasks/bin/shepherdr_task/launch.py"
   ],
   "tests": [
     "test/test_github_ssh.py::GitHubOverHttps"

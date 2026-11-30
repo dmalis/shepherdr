@@ -1,7 +1,7 @@
 """Who decides a task's questions (dmalis/shepherdr#551): tasks.decides, "person" (Herdr's default, the brief as before)
-or "assistant" (the worker asks every decision with `herdr-task ask` and keeps its question tool for what only the
+or "assistant" (the worker asks every decision with `shepherdr-task ask` and keeps its question tool for what only the
 person may decide). Everywhere's, a repo's over it, a task's own --set over both; the brief's Settings block and closing
-line, herdr-task show's sources, the Assistant's settings note and the web app's Settings › Tasks row."""
+line, shepherdr-task show's sources, the Assistant's settings note and the web app's Settings › Tasks row."""
 
 import home_guard  # noqa: F401  (first: a throwaway HOME)
 
@@ -13,21 +13,21 @@ import unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "mods", "tasks", "bin"))
 
-from herdr_task import who_decides  # noqa: E402
-from herdr_task.base import Fail  # noqa: E402
-import test_herdr_task  # noqa: E402  (its class reused below, never imported by name: it would run here too)
+from shepherdr_task import who_decides  # noqa: E402
+from shepherdr_task.base import Fail  # noqa: E402
+import test_shepherdr_task  # noqa: E402  (its class reused below, never imported by name: it would run here too)
 
 
 
 
 class WhoDecides(unittest.TestCase):
-    _f = test_herdr_task.TaskFlow
+    _f = test_shepherdr_task.TaskFlow
     setUp, patch, git, commit, settings = _f.setUp, _f.patch, _f.git, _f.commit, _f.settings
 
     def brief(self):
         """(the Settings block with its sources, the closing line) a task gets now: its closing line first, as
         launch.brief and handoff write them."""
-        from herdr_task import launch
+        from shepherdr_task import launch
         closing = launch.closing_line(self.store, self.task)
         return self.settings_mod.settings_block(self.store, self.task, sources=True), closing
 
@@ -59,7 +59,7 @@ class WhoDecides(unittest.TestCase):
         self.assertIn("List what it decided for you in your ready details, under \"Decided without you\".", closing)
 
     def test_herdr_task_config_shows_it_and_its_source(self):
-        """Review's follow-up: herdr-task config lists every key in DEFAULTS, with where it comes from."""
+        """Review's follow-up: shepherdr-task config lists every key in DEFAULTS, with where it comes from."""
         self.use({})
         self.assertEqual(self.settings_mod.DEFAULTS["tasks"][who_decides.KEY], who_decides.DEFAULT)
         self.assertEqual(self.settings_mod.settings_for(self.store)["tasks"]["decides"], "person")
@@ -91,7 +91,7 @@ class WhoDecides(unittest.TestCase):
 
     def github_news(self):
         """The notice a Ready task's worker gets for a review comment on its pull request."""
-        from herdr_task import base, ghnews
+        from shepherdr_task import base, ghnews
         self.patch(ghnews, "resting", lambda s, t: {"address": "t1"})
         self.patch(ghnews, "log_tail", lambda repo, rid: None)
         self.patch(ghnews, "pr_comments", lambda repo, n: [{"id": "c1", "who": "someone", "body": "Should this be a menu?",
@@ -110,7 +110,7 @@ class WhoDecides(unittest.TestCase):
         self.use({"everywhere": {"tasks": {"decides": "assistant"}}})
         news = self.github_news()
         self.assertIn("Should this be a menu?", news)
-        self.assertIn("Anything else: ask your Assistant with your brief's `herdr-task ask` command", news)
+        self.assertIn("Anything else: ask your Assistant with your brief's `shepherdr-task ask` command", news)
         self.assertNotIn("ask the person with your CLI's question tool", news)
         self.assertTrue(who_decides.ask_from_ready(self.store, self.task))
         self.assertEqual(self.task["state"], "running")
@@ -120,17 +120,17 @@ class WhoDecides(unittest.TestCase):
     def test_the_session_note_says_it_again_after_a_compaction(self):
         """Review finding: the note a compacted worker gets repeats the hand-in rule (the question tool) and said nothing
         of the Assistant deciding. Its terminal carries the label from its start; the note then says it after the rule."""
-        from herdr_task import reply_note
+        from shepherdr_task import reply_note
         self.use({})
         self.assertEqual(who_decides.labels(self.store, self.task), [])
         self.use({"repos": {self.main: {"tasks": {"decides": "assistant"}}}})
-        self.assertEqual(who_decides.labels(self.store, self.task), ["--label", "herdr.decides=assistant"])
-        worker = {"labels": {"herdr.task": "SHEP-1", "herdr.decides": "assistant"}}
+        self.assertEqual(who_decides.labels(self.store, self.task), ["--label", "shepherdr.decides=assistant"])
+        worker = {"labels": {"shepherdr.task": "SHEP-1", "shepherdr.decides": "assistant"}}
         note = reply_note.session_words(worker, False)
         self.assertLess(note.index("ask with your CLI's question tool before ready"), note.index("Your Assistant decides"))
         self.assertIn("the hand-in rule above too", note)
         self.assertIn("anything upstream", note)
-        self.assertNotIn("Your Assistant decides", reply_note.session_words({"labels": {"herdr.task": "SHEP-1"}}, False))
+        self.assertNotIn("Your Assistant decides", reply_note.session_words({"labels": {"shepherdr.task": "SHEP-1"}}, False))
         # the brief: its override names the hand-in rule that follows it
         self.assertIn("the hand-in rule below and GitHub news after ready too", self.brief()[1])
 
@@ -143,7 +143,7 @@ class KeptFromItsBrief(unittest.TestCase):
     """Final check's finding: a setting changed after a task's brief was written split it (its note said the Assistant,
     GitHub news and a Ready ask the person). What its brief said is kept on the task; the real ask command on a Ready
     task, a real task list on disk (TypedAsks' harness; hc, the caller's labels and delivery faked)."""
-    _t = test_herdr_task.TypedAsks
+    _t = test_shepherdr_task.TypedAsks
     run_cmd, add, task, setUp, edit, caller_now, ask, store_key = (_t.run_cmd, _t.add, _t.task, _t.setUp, _t.edit,
                                                                    _t.caller_now, _t.ask, _t.store_key)
 
@@ -153,7 +153,7 @@ class KeptFromItsBrief(unittest.TestCase):
             json.dump(d, f)
 
     def test_its_briefs_value_holds_for_github_news_and_its_ask_after_ready(self):
-        from herdr_task import launch
+        from shepherdr_task import launch
         self.settings_file({"everywhere": {"tasks": {"decides": "assistant"}}})
         with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
             t = s.find(self.ref)
@@ -164,7 +164,7 @@ class KeptFromItsBrief(unittest.TestCase):
             self.assertEqual(t["brief_decides"], {"value": "assistant", "by": "all"})
             self.assertEqual(who_decides.decides(s, t), ("assistant", "all"))
             self.assertIn("ask your Assistant", who_decides.github_words(s, t))
-            self.assertEqual(who_decides.labels(s, t), ["--label", "herdr.decides=assistant"])
+            self.assertEqual(who_decides.labels(s, t), ["--label", "shepherdr.decides=assistant"])
         self.edit(state="ready", ready_at=1)
         out = self.ask()
         self.assertEqual(out["task"], self.ref)
@@ -181,7 +181,7 @@ class KeptFromItsBrief(unittest.TestCase):
         `show` said today's setting while the worker's brief, label and GitHub news said its Assistant. dmalis/shepherdr#617
         changed the rule: the person's own change applies from the task's next decision, with no new brief, so
         routing, show and its card read one value; a Ready ask still works."""
-        from herdr_task import commands, launch
+        from shepherdr_task import commands, launch
         self.settings_file({"repos": {self.folder: {"tasks": {"decides": "assistant"}}}})
         with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
             launch.closing_line(s, s.find(self.ref))   # its brief is written
@@ -205,7 +205,7 @@ class KeptFromItsBrief(unittest.TestCase):
 
     def told(self):
         """The news line the space's Assistant gets for the task's open typed ask."""
-        from herdr_task import news
+        from shepherdr_task import news
         with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
             t = s.find(self.ref)
             return news.news_line(s, t, {"needs": "reply", "why": t["ask"]["q"]}, "waiting")
@@ -213,7 +213,7 @@ class KeptFromItsBrief(unittest.TestCase):
     def test_a_typed_ask_carries_the_rule_whatever_the_assistants_own_setting(self):
         """Round 3's finding: Everywhere's Assistant (person) answers a repo's task (assistant) without the rule of
         what still goes to the person. The ask's line carries it, by what the task's brief said."""
-        from herdr_task import launch
+        from shepherdr_task import launch
         self.settings_file({"everywhere": {"tasks": {"decides": "person"}},
                             "repos": {self.folder: {"tasks": {"decides": "assistant"}}}})
         with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
@@ -224,22 +224,22 @@ class KeptFromItsBrief(unittest.TestCase):
         self.assertIn("· Its Assistant decides this task's questions: answer it yourself; a choice the person would "
                       "notice (what the product does, how it looks or feels, what it costs them)", line)
         self.assertIn("as one question with your recommendation first; a purely technical one you settle", line)
-        self.assertLess(line.index("Its Assistant decides"), line.index("Answer with herdr-task answer"))
+        self.assertLess(line.index("Its Assistant decides"), line.index("Answer with shepherdr-task answer"))
 
     def test_a_typed_ask_the_person_decides_is_as_before(self):
-        from herdr_task import launch
+        from shepherdr_task import launch
         self.settings_file({})
         with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
             launch.closing_line(s, s.find(self.ref))
         self.ask()
         line = self.told()
         self.assertNotIn("Its Assistant decides", line)
-        self.assertIn("is waiting: Rename the flag or keep it? · Answer with herdr-task answer", line)
+        self.assertIn("is waiting: Rename the flag or keep it? · Answer with shepherdr-task answer", line)
 
     def test_a_task_started_before_this_setting_keeps_the_person(self):
         """Round 3's follow-up: a task whose brief predates the setting (an agent, no kept value) was told the person's
         question tool, and its terminal has no label: GitHub news and a Ready ask keep it, until its next brief."""
-        from herdr_task import launch
+        from shepherdr_task import launch
         self.settings_file({"everywhere": {"tasks": {"decides": "assistant"}}})
         with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
             t = s.find(self.ref)
@@ -274,7 +274,7 @@ class AssistantHearsIt(unittest.TestCase):
         # technical ones it settles, listed in the pull request
         self.assertIn("A choice between ways the person would notice (what the product does, how it looks or feels, "
                       "what it costs them) that the repo's docs and their earlier decisions don't settle still goes to "
-                      "them with `herdr-task alert`, as one question with your recommendation first", text)
+                      "them with `shepherdr-task alert`, as one question with your recommendation first", text)
         self.assertIn("purely technical ones you settle, and the task lists them in its pull request as decided "
                       "without the person", text)
         self.assertIn("anything upstream stay the person's", text)
@@ -301,7 +301,7 @@ class Seams(unittest.TestCase):
             return f.read()
 
     def test_the_brief_and_the_note_call_it(self):
-        bin_ = ("mods", "tasks", "bin", "herdr_task")
+        bin_ = ("mods", "tasks", "bin", "shepherdr_task")
         self.assertRegex(self.read(*bin_, "launch.py"), r"keeps your question tool\.\"\)\n\s+from \.who_decides import "
                                                          r"brief_words as decides_words.*\n\s+text \+= decides_words\(")
         self.assertIn("add(DECIDES, *decides_line(s, t, space))", self.read(*bin_, "settings.py"))
@@ -317,7 +317,7 @@ class Seams(unittest.TestCase):
         self.assertRegex(news, r"kind \+= ' ask=\"typed\"'\n\s+text = typed_words\(s, t, text\)\n"
                                r"\s+if event == \"waiting\" and w and w.get\(\"kind\"\) == \"reply\"")
         self.assertIn("text = typed_words(s, t, f\"{s.name(t)} is waiting: {a.get('q') or ''}\")", news)
-        self.assertRegex(self.read(*bin_, "launch.py"), r"labels \+= \[\"--label\", f\"herdr.role=\{role\}\"\]\n\s+else:\n"
+        self.assertRegex(self.read(*bin_, "launch.py"), r"labels \+= \[\"--label\", f\"shepherdr.role=\{role\}\"\]\n\s+else:\n"
                                                          r"(\s+#.*\n|\s+from \.who_decides import .*\n)+\s+labels \+= decides_labels\(s, task\)")
 
     def test_the_window_writes_what_herdr_task_reads(self):

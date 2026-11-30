@@ -21,7 +21,7 @@ const folderKey = (f: string) => f.replace(/(.)\/+$/, '$1')
  *  Assistant started it in another folder or on another machine, so "#shop only" lists it though its folder isn't
  *  shop's. As GitHub's "repo · from org" and Linear's team key on another team's issue. Nothing for a task in its
  *  space's folder, one with no folder or space, or one from Everything (its tasks always work somewhere else). A space
- *  made at a symlink is in its folder by either path: herdr-task keeps a task's folder by its real one. */
+ *  made at a symlink is in its folder by either path: shepherdr-task keeps a task's folder by its real one. */
 export function fromSpace(snap: Snapshot, t: Task): string {
   if (!t.work || !t.place || isEverything(snap, t.place)) return ''
   const p = snap.places.find((x) => x.id === t.place)

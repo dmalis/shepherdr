@@ -27,7 +27,7 @@ so the cost of a patch is how often a release breaks it. Build for that.
      "Upstream already has it"). We write no fix of our own.
    - **Declined upstream:** we build our own, shaped by the maintainer's reasons (upstream-issue skill).
    - **Reported upstream by someone else, still open:** we build our own here. Nothing is posted there.
-2. Open or update an issue on dmalis/shepherdr, labelled `patch`. Before opening one, `herdr-task triage gate
+2. Open or update an issue on dmalis/shepherdr, labelled `patch`. Before opening one, `shepherdr-task triage gate
    --folder <this space> --title "<line>"` (read only): when it names a task or an issue already on it, update that
    one instead. The issue holds:
    - **Why:** the person's words and their pain.
@@ -94,7 +94,7 @@ so the cost of a patch is how often a release breaks it. Build for that.
 
 - The pull request links the issue with `Part of #n` (never `Closes`) and adds its `fork/patches/<n>.json`, CI's
   `check` passed, and the reviewer had no must-fix finding left. A slice of a bigger issue names it in its patch
-  file as `"umbrella": <n>`, and its pull request says `Part of #<umbrella>` too. `herdr-task ready` writes the
+  file as `"umbrella": <n>`, and its pull request says `Part of #<umbrella>` too. `shepherdr-task ready` writes the
   line itself for each issue the task names (its brief's `Issues: #n` line, or `ready --issue <n>`, which replaces
   it), also into a `--pr-body` (its text; a file's goes as `--pr-body-file <file>`) or a description written by hand. The fork check fails a pull request that changes a patch file without the line, and names
   the line to add.
