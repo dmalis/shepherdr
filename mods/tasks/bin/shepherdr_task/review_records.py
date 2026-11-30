@@ -108,10 +108,21 @@ def final_line(s, t, space=None):
     return (FINAL_WORDS, True, by) if v else None
 
 
+def several(s, t):
+    """Whether the task has more than one reviewer (3.2.26: a task's reviewers, Settings' reviewer.agents). Herdr starts
+    and records one reviewer, so such a task keeps upstream's way: its worker runs each in parallel and records a round
+    only when every one passes (templates/worker.md)."""
+    try:
+        from .settings import reviewer_picks
+        return len(reviewer_picks(s, t)) > 1
+    except Exception:  # noqa: BLE001: a settings file that can't be read, or a CLI not here: one reviewer, as before
+        return False
+
+
 def brief_words(s, t, ht, folder):
     """The brief's words for it, right after the closing line's review sentence, which they replace; stamps the task.
     "" (and unstamped) for a task it doesn't cover. Called each time a brief or a handoff is written."""
-    if not (ENABLED and t.get("mode") == "worktree" and setting_on(s, t)):
+    if not (ENABLED and t.get("mode") == "worktree" and setting_on(s, t)) or several(s, t):
         t.pop("review_records", None)
         return ""
     t["review_records"] = True

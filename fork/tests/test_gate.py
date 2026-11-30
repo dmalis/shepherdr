@@ -87,6 +87,18 @@ class Merge(World):
                                                                        "last": {"head": self.merge}}}})
         self.held_at("review")
 
+    def test_a_round_that_ends_in_must_fix_holds(self):
+        """The round on the head is the reviewer's own words, its Verdict line last: must fix there holds the merge;
+        nothing to fix, or a round recorded without a verdict (--report), merges as before."""
+        self.set_ht({self.RUN: {"state": "running", "review_rounds": {"used": 1, "of": 2, "last": {
+            "head": self.head, "text": "## Must fix\n\n- **Major**: x\n\nRisky change: no\nVerdict: must fix"}}}})
+        out = self.held_at("review")
+        self.assertIn("must fix", out["why"])
+        self.assertTrue(gate.must_fix("Verdict: Must fix"))
+        self.assertFalse(gate.must_fix("Verdict: must fix\n\nVerdict: nothing to fix"), "its last verdict counts")
+        self.assertFalse(gate.must_fix("No findings."))
+        self.assertFalse(gate.must_fix(None))
+
     def test_main_moved_on_is_not_up_to_date(self):
         moved = self.our_merge()
         out = self.held_at("up-to-date")

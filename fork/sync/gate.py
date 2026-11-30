@@ -443,7 +443,7 @@ def review_inputs(p, run, folder, repo):
 # --- the one merge route ---
 
 def review_round(run, folder):
-    """The head of the run's last recorded review round, from `shepherdr-task show --json`, or None."""
+    """The run's last recorded review round, from `shepherdr-task show --json`: {"head", "text"}, or {}."""
     try:
         r = subprocess.run([names.task(), "show", run, "--folder", folder, "--json"], capture_output=True, text=True,
                            timeout=60)
@@ -452,7 +452,14 @@ def review_round(run, folder):
         v = None
     if not isinstance(v, dict):
         raise Refused(f"run {run} can't be read with shepherdr-task show", outcome="stop")
-    return ((v.get("review_rounds") or {}).get("last") or {}).get("head")
+    return (v.get("review_rounds") or {}).get("last") or {}
+
+
+def must_fix(text):
+    """Whether a recorded round ends in must fix: its last Verdict line (the reviewer's own, which Herdr records word
+    for word). A round with none (recorded with --report) says nothing here."""
+    said = re.findall(r"^\W*Verdict\W*:\s*(.+?)\s*$", str(text or ""), re.M | re.I)
+    return bool(said) and said[-1].lower().startswith("must fix")
 
 
 def held(why, gate):
@@ -530,10 +537,13 @@ def gates(p, reviewer, repo, pr, v, branch, head, rel, now=time.time, sleep=time
     """Gates 1 to 6 of the merge route: None when they all pass, a line when the head's checks still run (call
     again), else a Refused hold naming the gate. `reviewer` is the (run, folder) whose rounds cover the head."""
     pr_gate(v, branch, head)                                                    # 1
-    last = review_round(*reviewer)                                              # 2
+    round_ = review_round(*reviewer)                                            # 2
+    last = round_.get("head")
     if last != head:
         raise held(f"the last review round is on {str(last)[:12] if last else 'no commit'}, not the head {head[:12]}",
                    "review")
+    if must_fix(round_.get("text")):
+        raise held(f"the last review round on {head[:12]} ends in must fix", "review")
     main = release.fetch_main(repo)                                             # 3
     if not is_ancestor(repo, main, head):
         raise held(f"{main} is not an ancestor of {head}", "up-to-date")

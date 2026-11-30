@@ -382,6 +382,20 @@ class ReviewedStartsAndRecords(unittest.TestCase):
         self.assertIn("`ht show SHEP-1 --folder /f` prints it exactly, on its Settings line Reviewer",
                       review_records.lost_words(self.store, self.task, "ht", "/f"))
 
+    def test_several_reviewers_keep_their_own_way(self):
+        """3.2.26's Review by both: Herdr starts and records one reviewer, so a task with several keeps upstream's way
+        (its worker runs each in parallel, a round passes only when every one does): unstamped, no words of ours."""
+        with mock.patch.object(review_records, "setting_on", lambda s, t: True), \
+                mock.patch.object(review_records, "several", lambda s, t: True):
+            self.assertEqual(review_records.brief_words(self.store, self.task, "ht", "/f"), "")
+        self.assertNotIn("review_records", self.task)
+        self.assertFalse(review_records.on(self.task))
+        from shepherdr_task import settings
+        with mock.patch.object(settings, "reviewer_picks", lambda s, t, space=None: [{"agent": "claude"}, {"agent": "codex"}]):
+            self.assertTrue(review_records.several(self.store, self.task))
+        with mock.patch.object(settings, "reviewer_picks", lambda s, t, space=None: [{"agent": "codex"}]):
+            self.assertFalse(review_records.several(self.store, self.task))
+
     def test_the_brief_asks_for_the_proof_before_the_round_while_proof_is_on(self):
         """dmalis/shepherdr#678: the proof is published before `reviewed`, so the reviewer's packet lists it; with Proof
         off the step is as before."""

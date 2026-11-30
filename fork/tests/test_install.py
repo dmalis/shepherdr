@@ -248,6 +248,39 @@ class BeforeAnythingMoves(World):
         self.assertEqual(sorted(e.fields["files"]), sorted(install.HOOK_FILES))
         self.assertNotIn("~/", e.why)
 
+    def test_crossing_the_rename_is_the_persons(self):
+        """Upstream's 3.2.27 rename rewrites the task lists and registers agents' MCP servers again: the person runs
+        that one update, held like a hook change."""
+        with mock.patch.object(install, "crosses_rename", return_value=True) as cr:
+            e = self.refused()
+        self.assertEqual((e.fields["outcome"], e.fields["kind"], e.fields["gate"]), ("held", "hooks", "rename"))
+        self.assertEqual(cr.call_args[0][1:], (self.B, self.C))
+        self.assertEqual(self.asks(), [], "nothing asked of the update")
+
+    def test_which_installs_cross_the_rename(self):
+        repo = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, repo, ignore_errors=True)
+        git(repo, "init", "-q")
+        git(repo, "config", "user.email", "t@example.invalid")
+        git(repo, "config", "user.name", "t")
+
+        def commit(pkg):
+            for old in ("shepherdr_task", install.names.OLD + "_task"):
+                shutil.rmtree(os.path.join(repo, "mods", "tasks", "bin", old), ignore_errors=True)
+            d = os.path.join(repo, "mods", "tasks", "bin", pkg)
+            os.makedirs(d)
+            with open(os.path.join(d, "__init__.py"), "w") as f:
+                f.write(pkg + "\n")
+            git(repo, "add", "-A")
+            git(repo, "commit", "-q", "-m", pkg)
+            return git(repo, "rev-parse", "HEAD")
+        before = commit(install.names.OLD + "_task")
+        after = commit("shepherdr_task")
+        self.assertTrue(install.crosses_rename(repo, before, after))
+        self.assertFalse(install.crosses_rename(repo, after, after), "both new: as any install")
+        self.assertFalse(install.crosses_rename(repo, before, before), "both old: as any install")
+        self.assertTrue(install.crosses_rename(repo, None, after), "no baseline: the safe side")
+
     def test_a_missing_hook_file_the_update_would_create_holds(self):
         os.remove(os.path.join(self.root, ".codex", "hooks.json"))
         e = self.refused()

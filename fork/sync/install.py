@@ -385,6 +385,18 @@ def hook_shas(s):
     return out
 
 
+def crosses_rename(repo, base, sha):
+    """Whether installing sha over base moves the machine across upstream's 3.2.27 rename (base's task CLI package is
+    the older one, sha's the new): the update's move (shepherdr_task/rename.py) rewrites the task lists and registers
+    the agents' MCP servers again through their own CLIs, so the person runs it, as a hook change. Unknown: True."""
+    pkg = "mods/tasks/bin/"
+    if not base:
+        return True
+    old = git(repo, "cat-file", "-e", f"{base}:{pkg}{names.OLD}_task")[0]
+    new = git(repo, "cat-file", "-e", f"{sha}:{pkg}{names.NEW}_task")[0]
+    return old and new
+
+
 def hooks_would_change(s, repo, sha):
     """The candidate's own rule, run on copies: [the files its update would write]. Raises Refused when it can't
     be told (the safe side)."""
@@ -838,6 +850,10 @@ def before_checks(s, st, repo, sha, run_key, folder, env=None, ours=False):
         raise Refused("the update would write " + " and ".join(HOOK_NAMES[f] for f in changed) +
                       ": the person runs that update themselves", outcome="held", kind="hooks", gate="hooks",
                       files=changed)
+    if crosses_rename(repo, base, sha):                                     # 6b: upstream's 3.2.27 rename, once
+        raise Refused("the update moves Shepherdr to its new names (upstream's rename): it rewrites the task lists and "
+                      "registers agents' MCP servers again: the person runs that update themselves", outcome="held",
+                      kind="hooks", gate="rename")
     _, why = patch_list_at(repo, sha)                                                                   # 7
     if why:
         raise Refused(f"{sha[:12]} doesn't carry the hold patch: {why}", outcome="held", kind="install",

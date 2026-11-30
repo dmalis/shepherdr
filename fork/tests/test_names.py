@@ -32,12 +32,28 @@ class Names(unittest.TestCase):
         return p
 
     def test_the_task_cli_on_path(self):
-        with mock.patch.dict(os.environ, {"PATH": self.d}):
+        with mock.patch.dict(os.environ, {"PATH": self.d}, clear=True):
             self.assertEqual(names.task(), "shepherdr-task", "neither there: the new name")
             self.cli(OLD_TASK)
             self.assertEqual(names.task(), OLD_TASK, "only the older install's")
             self.cli("shepherdr-task")
             self.assertEqual(names.task(), "shepherdr-task", "both: the new one")
+
+    def test_a_terminal_the_older_install_started(self):
+        """Its variables say the old names only: it keeps the old name (the older tool, or upstream's stand-in that
+        passes them on as SHEPHERDR_*) while there is one, so the new CLI still knows its task and guard."""
+        old_env = {"PATH": self.d, names.OLD.upper() + "_GUARD_SESSION": "shepherdr"}
+        self.cli("shepherdr-task")
+        with mock.patch.dict(os.environ, old_env, clear=True):
+            self.assertTrue(names.started_before())
+            self.assertEqual(names.task(), "shepherdr-task", "no old name left: the new one")
+            self.cli(OLD_TASK)
+            self.assertEqual(names.task(), OLD_TASK, "both there: the old name, which carries its variables")
+        with mock.patch.dict(os.environ, dict(old_env, SHEPHERDR_GUARD_SESSION="shepherdr"), clear=True):
+            self.assertFalse(names.started_before())
+            self.assertEqual(names.task(), "shepherdr-task", "a terminal the new install started: the new one")
+        with mock.patch.dict(os.environ, {"PATH": self.d}, clear=True):
+            self.assertEqual(names.task(), "shepherdr-task", "not in a task's terminal: the new one")
 
     def test_variables(self):
         self.assertIsNone(names.env("BROWSER_TASK", {}))

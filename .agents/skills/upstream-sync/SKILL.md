@@ -118,6 +118,10 @@ on from their records ([Held](#held)).
    sign-in prompt (never answer it for the person): **held** (kind `gate`, blocker `review`).
 5. `fork/bin/trial <head>` (path `install-main`: `<candidate>`). It takes minutes, so run it in the background and
    read its last line: `PASS` records itself in the state; `FAIL: <step>: <why>` is **held** (kind `trial`).
+6. The head changed `fork/bin` or `fork/sync` (`git diff --quiet <old main> <head> -- fork/bin fork/sync` fails): the
+   install wants a rehearsal of that pipeline code too. With the head checked out and clean, `fork/bin/rehearse <head>
+   --own-code` (background; read its last line; it takes minutes). `PASS` records itself; `FAIL: <step>: <why>` is
+   **held** (kind `trial`).
 
 ## 5. Merge (path take)
 
@@ -263,7 +267,8 @@ your own.
    - `trial`, `gate` and the rest, once a sync PR is open: turn it to a draft and add the same three.
    - `hooks`: the line says the update would change an agent's hook file, so the person reads what the new hook
      does and runs `shepherdr update` once themselves. A yes in the chat isn't enough: the run never writes an
-     agent's config.
+     agent's config. Gate `rename` is the same for the one update that crosses upstream's 3.2.27 rename: it rewrites
+     the task lists and registers the agents' MCP servers again, so the person runs it.
 2. Open or update the `sync-blocked` issue in plain words: which patch or gate, what broke, what you tried. Add
    `--issue <n>` to the hold the first time.
 3. `git reset --hard <start>`, then step 7.

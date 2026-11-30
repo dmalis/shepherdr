@@ -12,12 +12,23 @@ NEW = "shepherdr"
 OLD = "herdr"          # the old prefix, spelled apart so the repo's old-name check reads it as ours on purpose
 
 
-def task():
-    """The task CLI on this PATH: shepherdr-task, else the older install's."""
-    new = f"{NEW}-task"
+def started_before(environ=None):
+    """Whether this terminal was started by the older install: its guard's session is set under the old name only.
+    The new CLI reads only SHEPHERDR_*, so such a terminal must reach it through the old name (task())."""
+    e = os.environ if environ is None else environ
+    return bool(e.get(f"{OLD.upper()}_GUARD_SESSION")) and not e.get(f"{NEW.upper()}_GUARD_SESSION")
+
+
+def task(environ=None):
+    """The task CLI on this PATH: shepherdr-task, else the older install's. A terminal the older install started
+    (started_before) takes the old name while there is one: before the update that is the older tool, after it
+    upstream's stand-in (rename.py step_bin) that runs shepherdr-task with its HERDR_* variables as SHEPHERDR_*, and
+    after a rollback the older tool again. Called by the new name, the CLI would lose the task and guard it runs under."""
+    new, old = f"{NEW}-task", f"{OLD}-task"
+    if started_before(environ) and shutil.which(old):
+        return old
     if shutil.which(new):
         return new
-    old = f"{OLD}-task"
     return old if shutil.which(old) else new
 
 
