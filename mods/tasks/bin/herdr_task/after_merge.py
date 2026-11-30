@@ -130,14 +130,30 @@ def follow_branches(main, t, s=None):
     its task says. Never the tip they were cut from: that holds the commits, not proof a follow-up has them."""
     names = list(t.get("after_merge_carries") or [])
     if s is not None:
-        fid = ((t.get("after_merge") or {}).get("follow_up") or {}).get("id")
-        names += [x.get("branch") for x in s.data.get("tasks", []) if fid and x.get("id") == fid]
+        names.append(branch_of(s, ((t.get("after_merge") or {}).get("follow_up") or {}).get("id")))
     tips = []
     for br in names:
         sha = _rev(main, f"refs/heads/{br}^{{commit}}") if br else None
         if sha and sha not in tips:
             tips.append(sha)
     return tips
+
+
+def branch_of(s, tid):
+    """The branch of the task with this id, while that task is here, else None."""
+    return next((x.get("branch") for x in s.data.get("tasks", []) if tid and x.get("id") == tid), None)
+
+
+def _keep_carrier(s, t, follow):
+    """dmalis/shepherdr#649: the follow-up its after_merge names, kept in after_merge_carries when a refresh drops that
+    record's link (a task saved before #630 has it only there). Only one that picked its commits cleanly, as
+    cmd_follow_up keeps them: one that didn't starts from its base alone, which proves nothing carried."""
+    if not follow or follow.get("picked") is False:
+        return
+    br = branch_of(s, follow.get("id"))
+    have = t.get("after_merge_carries") or []
+    if br and br not in have:
+        t["after_merge_carries"] = [*have, br]
 
 
 def _carried(main, along, sha):
@@ -301,6 +317,8 @@ def record(s, t, ask=False, force=False):
         got = {k: had[k] for k in ("n", "commits", "tip", "on_main") if k in had}
     if got is not None and follow and (kept or (follow.get("tip") == tip and follow.get("picked") is False)):
         got["follow_up"] = follow  # the follow-up has (or, not picked cleanly, carries by hand) exactly these
+    if follow and not (got or {}).get("follow_up"):
+        _keep_carrier(s, t, follow)  # #649: the record that names it is replaced
     if got != had:
         if got is None:
             t.pop("after_merge", None)
