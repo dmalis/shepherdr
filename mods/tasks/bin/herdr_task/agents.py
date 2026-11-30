@@ -774,10 +774,12 @@ def written_since(task, at, address=None, wait=None):
     """Stalls 2d: whether someone wrote to its agent after at (ms): the person, its Assistant, another terminal. Herdr's
     own lines and background job notices are no one writing (a typed ask outlives them); an answer counts only for
     `wait` (someone_wrote()); a log that can't be read says no. dmalis/shepherdr#653: a notice of Herdr's is its own
-    only in its delivery: in the log of an agent of this task it was sent to (ask_closed.sent_to()), the first line that
+    only in its delivery: in the session log of the agent it was sent to (ask_closed.sent_to()), the first line that
     carries it (ask_closed.bind()). A verbatim copy, in that log or another agent's, is someone writing."""
     from .ask_closed import bind, first_logged, ids
-    log, agents = agent_log(task, address), [a.get("address") for a in task.get("agents") or [] if a.get("address")]
+    log = agent_log(task, address)
+    # the agents of this session log: one agent, or its session moved on to another terminal (a resume, a carry-over)
+    agents = [a.get("address") for a in task.get("agents") or [] if a.get("address") and log and a.get("log") == log]
     lines, before, seen = log_tail(log, 131072), [], set()
     for d in lines:
         before.append(frozenset(seen))

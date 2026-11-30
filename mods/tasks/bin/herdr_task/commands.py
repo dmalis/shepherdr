@@ -2165,8 +2165,12 @@ def start_again(s, t, space, key=None, argv_json=None, message=None, parent=None
         raise
     delivered([x for _, x in taken])  # dmalis/shepherdr#535: only once its agent started with them
     from .ask_closed import sent_to
-    # dmalis/shepherdr#653: what it started with is for this agent too (what was kept was held for an earlier one)
-    sent_to("\n\n".join(x for x in (first, kept, nudge) if x), ((out or (None,))[0] or {}).get("address"), also=True)
+    # dmalis/shepherdr#653: Herdr's own words it started with are for this agent; what was kept, only a notice that was
+    # for the terminal it was held for (never a copy held there)
+    new = ((out or (None,))[0] or {}).get("address")
+    sent_to("\n\n".join(x for x in (first, kept, nudge) if x), new)
+    for addr, x in taken:
+        sent_to(x.get("text"), new, via=addr)
     return out
 
 

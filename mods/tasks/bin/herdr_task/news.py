@@ -1020,6 +1020,8 @@ def held_pass(report, only=None):
     restart, tasks = [], {}
     with held_messages() as held:
         rehome(held, tasks)  # dmalis/shepherdr#580: what waits on a wait goes to the task's worker now
+        from .ask_closed import drop_told
+        drop_told(held)  # dmalis/shepherdr#646: a closed question's line its Assistant took already, never twice
         for addr, items in list(held.items()):
             if only is not None and addr not in only:
                 continue
