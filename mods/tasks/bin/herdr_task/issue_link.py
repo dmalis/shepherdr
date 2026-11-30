@@ -158,7 +158,8 @@ def after_unsaid(task, repo, gh, refused):
     issues = issues_of(task, repo)
     if not issues or not pr.get("number"):
         return refused, False
-    ok, body, err = gh("pr", "view", str(pr["number"]), "--repo", pr.get("repo") or repo, "--json", "body", "-q", ".body")
+    from .github import body_now  # read as JSON, as ensure() reads it back (gh's -q output isn't kept whole)
+    ok, body, err = body_now(str(pr["number"]), pr.get("repo") or repo, gh)
     if ok and not lines_for(body, issues):
         return refused, False
     e = unlinked(task, repo, (err or "").strip() if not ok else "GitHub refused the edit")

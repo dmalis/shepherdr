@@ -1675,7 +1675,8 @@ def finalize(s, t):
         except Unsaid as e:
             # #548: a pull request handed in without review that doesn't say so yet is never Ready (nor Accepted) either;
             # dmalis/shepherdr#576: its issue lines missing or unconfirmed too, it goes the way a failed link goes
-            raised, unlinked = issue_link.after_unsaid(t, repo, gh, e)
+            from . import github as live  # the module's gh as it is now, as pr_open's own reads use it
+            raised, unlinked = issue_link.after_unsaid(t, repo, live.gh, e)
             if unlinked:
                 link_failed(s, t)
             raise raised
