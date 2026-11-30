@@ -5,7 +5,9 @@ that task's own `add --pr` will (take_pr, on a task made as add makes it) and sa
 that its agent can run itself, with or without an Assistant. The new task starts at the pull request's head on GitHub,
 so commits only the checkout has are named: a push when it only moves that pull request's own branch forward, else
 the cherry-pick that carries them in the new task. ready itself changes nothing here: no checkout, ref or pull request
-moves, and the task keeps its own pull request and history.
+moves, and the task keeps its own pull request and history. What the checkout has is read against the branch that pull
+request merges into, and add --pr is said only where add's own base lookup finds that branch, after the one command
+that tracks it when this clone doesn't (dmalis/shepherdr#630).
 
 Without --pr, the words say the same path with the number to fill in. ready's checks on the checkout hold first
 (held_back(): uncommitted changes, a detached HEAD away from its branch's own tip), and a branch name gone after a
@@ -17,6 +19,7 @@ import shlex
 from .base import git
 
 SHOWN = 3   # commit subjects named
+MANY = 200  # commits held only by history, at most, each checked by its change (#630); more: said, never guessed
 
 
 def _rev(folder, ref):
@@ -77,19 +80,43 @@ def carried(s, t, wt, v):
     if not head or not _rev(wt, f"{head}^{{commit}}"):
         return (f" This checkout is at {sha[:9]}, and #{n}'s head on GitHub isn't known here: any commit only this "
                 f"checkout has goes over in the new task (git cherry-pick <it>, in its worktree once it starts).")
-    from .after_merge import upstream
+    from .after_merge import has
     main = s.loc["folder"]
     # what its own pull request already has (merged or not) is never work to carry
     own = (t.get("merged_head"), (t.get("pushed") or {}).get("sha"))
-    nots = [head, upstream(s, t)] + [x for x in own if x and _rev(main, f"{x}^{{commit}}")]
-    ok, out, _ = git(wt, "log", "--reverse", "--format=%H %P%x09%s", "HEAD", "--not", *nots)
-    # a commit whose change #n or the base already has (cherry-picked there) is no work to carry: git cherry's "-"
-    there = applied(wt, head, "HEAD") | applied(wt, nots[1], "HEAD")
+    # dmalis/shepherdr#630: read against #n's head and the branch it merges into, never its task's old base
+    into = target(main, v.get("baseRefName") or "main")
+    own = [x for x in own if x and _rev(main, f"{x}^{{commit}}")]
+    ok, out, _ = git(wt, "log", "--reverse", "--format=%H %P%x09%s", "HEAD", "--not", head, *([into] if into else []), *own)
+    look = f"`git -C {_q(wt)} log --oneline HEAD --not {head}`"
+    if not ok:
+        return (f" Herdr can't tell which commits only this checkout has (git couldn't compare it with #{n}'s head): "
+                f"look with {look} before the new task starts.")
+
+    def there(c):
+        """Its change is on #n's head or on the branch #n merges into exactly, now (cherry-picked or merged there, never
+        reverted since): no work to carry."""
+        return has(wt, head, c) is True or bool(into and has(wt, into, c) is True)
+    # a commit #n's head or its target holds by history whose change isn't there now (merged or fast-forwarded there,
+    # then reverted): this checkout's own, or one it took from there (a rebase): history can't tell which, so it is
+    # named, never carried and never dropped unsaid. Read since its merge, else since it met #n's head.
+    since = next((x for x in own if git(wt, "merge-base", "--is-ancestor", x, "HEAD")[0]), None) or \
+        git(wt, "merge-base", "HEAD", head)[1]
+    listed = {ln.split()[0] for ln in out.splitlines() if ln.strip()}
+    doubt, many = [], 0
+    if since:
+        ok2, more, _ = git(wt, "log", "--reverse", "--no-merges", "--format=%H%x09%s", "HEAD", f"^{since}",
+                           *(f"^{x}" for x in own))
+        extra = [ln.partition("\t") for ln in (more.splitlines() if ok2 else []) if ln and ln.split("\t")[0] not in listed]
+        if not ok2 or len(extra) > MANY:
+            many = len(extra) or 1
+        else:
+            doubt = [(one, subject) for one, _, subject in extra if not there(one)]
     every, merges = [], []
     for ln in (out.splitlines() if ok else []):
         shas, _, subject = ln.partition("\t")
         one, *parents = shas.split() or [""]
-        if not one or (len(parents) < 2 and one in there):
+        if not one or (len(parents) < 2 and there(one)):
             continue
         if len(parents) > 1:
             if not _own_edits(wt, one):
@@ -97,14 +124,23 @@ def carried(s, t, wt, v):
             merges.append((one, subject))
         every.append((one, subject))
     rows = [r for r in every if r not in merges]
+    unsure, to = "", v.get("baseRefName") or "main"
+    if doubt or many:
+        one = len(doubt) == 1
+        what = (f"whether {counted(len(doubt))} ({subjects(doubt)}) {'is' if one else 'are'} this checkout's own or "
+                f"taken from #{n} or {to}: {'it is' if one else 'they are'} in their history, yet "
+                f"{'its' if one else 'their'} change isn't on either now (reverted there, say)" if doubt else
+                f"which of its {many} commits since {since[:9]} #{n} or {to} hold only by history")
+        unsure = (f" Herdr can't tell {what}. Look with `git -C {_q(wt)} log --oneline HEAD --not {since}`, and carry "
+                  f"over in the new task what is this checkout's own.")
     if not every:
-        return ""
+        return unsure
     them = "it" if len(every) == 1 else "them"
     named = f" This checkout has {counted(len(every))} #{n} doesn't ({subjects(every)})"
     if here(wt) == branch and git(wt, "merge-base", "--is-ancestor", head, "HEAD")[0]:
         from .github import remote_of
         return (f"{named}: push {them} first (`git push {_q(remote_of(wt))} HEAD:{_q(branch)}` in {_q(wt)}), or the new "
-                f"task starts without {them}.")
+                f"task starts without {them}." + unsure)
     said = f"{named}, and #{n}'s branch {branch} isn't this checkout's to push to: carry {them} over in the new task, in its worktree once it starts"
     if rows:
         said += f" (`git cherry-pick {' '.join(r[0] for r in rows)}`)"
@@ -114,13 +150,17 @@ def carried(s, t, wt, v):
                  f"{subjects(merges)} {'has' if len(merges) == 1 else 'have'} edits of {'its' if len(merges) == 1 else 'their'} "
                  f"own that a cherry-pick leaves out: redo {'that merge' if len(merges) == 1 else 'each merge'} there and "
                  f"bring those edits over ({'; '.join(f'`git show --remerge-diff {m[0]}`' for m in merges)} shows them)")
-    return said + "."
+    return said + "." + unsure
 
 
-def applied(folder, onto, tip):
-    """The commits on tip whose change onto already has, by patch (git cherry's "-" lines)."""
-    ok, out, _ = git(folder, "cherry", onto, tip)
-    return {ln[2:].strip() for ln in out.splitlines() if ln.startswith("- ")} if ok else set()
+def target(main, branch):
+    """A pull request's target branch as this clone has it: the remote's (what it merges into), else the local one;
+    None when it has neither (dmalis/shepherdr#630)."""
+    from .github import remote_of
+    for ref in (f"refs/remotes/{remote_of(main)}/{branch}", f"refs/heads/{branch}"):
+        if _rev(main, ref):
+            return ref
+    return None
 
 
 def remerged(wt, sha):
@@ -162,7 +202,8 @@ def base_there(main, base):
     if remote not in git(main, "remote")[1].split():
         return f"There is no branch {base} here.", None
     track = f"refs/remotes/{remote}/{base}"
-    if git(main, "show-ref", "--verify", "--quiet", track)[0]:
+    # dmalis/shepherdr#630: a ref fetched there by hand isn't enough: git --track takes it only when a refspec maps it
+    if git(main, "show-ref", "--verify", "--quiet", track)[0] and mapped(main, remote, base):
         return None, None
     # only refs/heads/<base> itself (ls-remote matches a pattern's tail, team/<base> too)
     ok, out, _ = git(main, "ls-remote", "--heads", remote, f"refs/heads/{base}")
@@ -243,10 +284,19 @@ def words(s, t, number, wt, lead):
               f"is now, run the tests for what it touches, and hand it in as usual: ready pushes to {branch}, no other "
               "pull request.")
     add, start = commands(s, t, title, n, prompt)
-    if first:
-        # add's own base lookup fetches the base and needs it tracked: this clone's fetch doesn't track it
-        add = (f"`{first}` (this repo's base branch {probe['base']} isn't tracked here, and add needs it: that makes it "
-               f"tracked), then {add}")
+    # add's own base lookup fetches the base and needs it tracked: what this clone's fetch doesn't track comes first
+    firsts = [(first, f"this repo's base branch {probe['base']} isn't tracked here")] if first else []
+    if base != probe.get("base"):
+        # dmalis/shepherdr#630: add --pr takes #n's own target as its base too (take_pr's set_base)
+        missing, track = base_there(s.loc["folder"], base)
+        if missing:
+            return (f"{lead} Pull request #{n} merges into {base}, but: {missing} A new task taking it would be refused "
+                    f"for it too, so there's no command for one yet: retarget #{n} onto a branch that's there, then run "
+                    "ready again.")
+        if track:
+            firsts.append((track, f"#{n} merges into {base}, which isn't tracked here"))
+    for cmd, why in reversed(firsts):
+        add = f"`{cmd}` ({why}, and add needs it: that makes it tracked), then {add}"
     return (f"{lead} Pull request #{n} ({branch}) goes in as a task of its own that takes it, no Assistant needed: "
             f"{add}, then {start}, with the key add prints. Its worktree starts at #{n}'s head on GitHub "
             f"({head[:9] or 'its newest commit'}), and its ready hands in #{n} itself.{carried(s, t, wt, v)} "
