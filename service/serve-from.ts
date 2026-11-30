@@ -16,7 +16,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import * as HC from "../core/host.js";
 import { buildId } from "./build.ts";
-import { latestCut } from "./host-cut.ts"; // dmalis/shepherdr#563
+import { isBehind, latestCut } from "./host-cut.ts"; // dmalis/shepherdr#563
 import { throwaway, underTest } from "./paths.ts";
 import { BACKUP_SH, sum } from "./settings-safe.ts";
 import { SH, TEMPLATES_SH } from "../core/paths.js";
@@ -94,6 +94,12 @@ if (to !== null && !connected.includes(to)) fail(`${to} is offline: it needs to 
 const toId = to === null ? me.id : links[to];
 if (from === undefined) fail("The machine serving the web app now isn't linked from here: move it from there.");
 const was = from as string | null;
+// dmalis/shepherdr#563: a machine linked from here naming a newer host means this machine's record is behind: the list
+// it would copy may not be the one Shepherdr serves now. Checked before the copy and again before the new record
+const behind = async () =>
+  isBehind(record, await Promise.all(connected.map(async (m) => (await getDoc(HOST_DOC, m).catch(() => null))?.value)), me.id);
+const BEHIND = "another machine says Shepherdr is served from somewhere else now, and this machine's record hasn't caught up: try again in a moment, or move it from there";
+if (await behind()) fail(BEHIND);
 if (from && !connected.includes(from)) say(`${from} (serving now) is offline: its shared data stays as this machine last had it.`);
 
 // ---- 1. the service there -----------------------------------------------------------------------------------------
@@ -175,6 +181,7 @@ if (same || ran) {
   for (const m of new Set([...connected, ...(to ? [to] : [])])) if (m !== was) seen.push((await getDoc(HOST_DOC, m).catch(() => null))?.value);
 }
 const before = latestCut(seen);
+if (await behind()) fail(BEHIND);
 const next = { id: toId, at: now, by: me.id, unproven: same || ran ? before : now };
 await setDoc(HOST_DOC, next, null);
 for (const m of connected) await setDoc(HOST_DOC, next, m).catch(() => {});

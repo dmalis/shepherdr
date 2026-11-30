@@ -16,6 +16,7 @@
     "web/demo/serve.ts",
     "service/serve-from.ts",
     "service/host-cut.ts",
+    "service/host.ts",
     "docs/agents-and-terms.md"
   ],
   "tests": [
@@ -25,6 +26,7 @@
     "test/test_schedule_action.py",
     "service/schedule-tool.test.ts",
     "service/voice-tools.test.ts",
-    "service/host-cut.test.ts"
+    "service/host-cut.test.ts",
+    "service/host.test.ts"
   ]
 }

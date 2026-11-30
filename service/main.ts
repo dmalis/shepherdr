@@ -972,7 +972,7 @@ async function doAction(body: any): Promise<Response> {
       const stoppedWords = stopped.length ? ` ${stopped.map((t) => `“${t}”`).join(", ")} ${stopped.length === 1 ? "was" : "were"} stopped.` : "";
       if (failed.length) return json({ ok: false, error: `Couldn't stop ${failed.map((t) => `“${t}”`).join(", ")}. Nothing was ${body.type === "space-remove" ? "removed" : "archived"}.${stoppedWords} Try again.` });
       // an archived or removed space's schedules stop
-      const close = openClose(); // dmalis/shepherdr#563: this close, saved once its state is written (a Resume waits for that)
+      const close = openClose(host.me?.id); // dmalis/shepherdr#563: this close, saved once its state is written (a Resume waits for that)
       const paused = await spawn(["herdr-task", ...(sp.machine ? ["--on", sp.machine] : []), "auto", "pause", "--space", bare, "--all", "--close", close, "--folder", sp.folder, "--json"], { stdout: "ignore", stderr: "ignore", stdin: "ignore" }).exited.catch(() => 1);
       closing = () => spawn(["herdr-task", ...(sp.machine ? ["--on", sp.machine] : []), "auto", "pause", "--space", bare, "--all", "--close", close, "--saved", "--folder", sp.folder, "--json"], { stdout: "ignore", stderr: "ignore", stdin: "ignore" }).exited.catch(() => null).finally(() => closeDone(close));
       if (paused !== 0) await closing();

@@ -162,17 +162,28 @@ def _check(space, now_ms, stopped_at=None, alias=None):
     out = _decide(space, doc.get("value"), n2, me, host, on)
     # the list may lack what changed before `lost`: a live space it shows, or one it doesn't have, says nothing about a
     # stop before then (only an archive it does show stands). The most cautious of every record of this host read here
-    lost = max((c for c in (_cutoff(r) for r in [rec, theirs, *map(_record, others)] if r and r["id"] == host)
-                if c is not None), default=None)
-    if out["state"] in ("live", "removed") and stopped_at is not None and lost is not None and stopped_at < lost:
-        made = out.get("made")
-        if not (out["state"] == "live" and isinstance(made, (int, float)) and made >= lost):
-            raise Unknown("Shepherdr moved to the machine that serves it while the machine before may have been offline, "
-                          "and its list of spaces may not hold what changed there, this space's archive or removal "
-                          "included", hint="newer")
+    lost = _latest([rec, theirs, *map(_record, others)], host)
+    if _gap(out["state"], stopped_at, out.get("made"), lost):
+        raise Unknown("Shepherdr moved to the machine that serves it while the machine before may have been offline, "
+                      "and its list of spaces may not hold what changed there, this space's archive or removal "
+                      "included", hint="newer")
     out["seen"] = {"on": on, "host": host, "at": rec["at"] if rec else None,
-                   "recs": [_seen(rec)] + ([_seen(theirs)] if on else [])}
+                   "recs": [_seen(rec)] + ([_seen(theirs)] if on else []),
+                   "state": out["state"], "stopped_at": stopped_at, "made": out.get("made"), "lost": lost}
     return out
+
+
+def _latest(records, host):
+    """The latest cut of these host records naming `host` (None: none has a gap)."""
+    return max((c for c in (_cutoff(r) for r in records if r and r["id"] == host) if c is not None), default=None)
+
+
+def _gap(state, stopped_at, made, lost):
+    """Whether this answer can't stand for a stop before the list's cut: a space live in it but made before then, or
+    one it doesn't have."""
+    if state not in ("live", "removed") or stopped_at is None or lost is None or stopped_at >= lost:
+        return False
+    return not (state == "live" and isinstance(made, (int, float)) and made >= lost)
 
 
 def _cutoff(r):
@@ -190,7 +201,8 @@ def _seen(r):
 def still(seen):
     """Inside the list's lock, before a save: the record of which machine serves Shepherdr is still the one checked (a
     Serve from meanwhile may have brought a list without that space), here and on the serving machine, the link to it
-    names the same core, and no machine linked from here says another one serves since. Else Fail."""
+    names the same core, no machine linked from here says another one serves since, and no record of the serving
+    machine read now (one that came back meanwhile) names a cut the answer can't stand for. Else Fail."""
     reqs = [("doc.get", {"name": HOST_DOC})] + ([("doc.get", {"name": HOST_DOC, "on": seen["on"]})] if seen["on"] else [])
     got = rpc(reqs + [("machine.list", {})])
     ml, got = got[-1], got[:-1]
@@ -199,12 +211,36 @@ def still(seen):
         links = _links(ml)
         bad = bool(seen["on"]) and (links.get(seen["on"]) or {}).get("id") != seen["host"]
         connected = [n for n, m in links.items() if m.get("state") == "connected" and n != seen["on"]]
-        others = rpc([("doc.get", {"name": HOST_DOC, "on": n}) for n in connected]) if connected and not bad else []
-        bad = bad or any(r and r["id"] != seen["host"] and (seen["at"] is None or r["at"] > seen["at"])
-                         for r in map(_record, others))
+        others = list(map(_record, rpc([("doc.get", {"name": HOST_DOC, "on": n}) for n in connected]))) if connected and not bad else []
+        bad = bad or any(r and r["id"] != seen["host"] and (seen["at"] is None or r["at"] > seen["at"]) for r in others)
+        lost = max((c for c in (seen["lost"], _latest(others, seen["host"])) if c is not None), default=None)
+        bad = bad or _gap(seen["state"], seen["stopped_at"], seen["made"], lost)
     if bad:
         raise Fail("Shepherdr's serving machine changed, or couldn't be read again, while the space was checked, so nothing "
                    "was changed: try again")
+
+
+def replaced(core, run, now_ms):
+    """Whether the Shepherdr service on that herdr-core (its id) runs as another process than `run` now, so what `run`
+    opened can no longer finish: its node record, read fresh here or over a connected link, is alive and names another
+    run. Anything less (no link, no answer, a stale record, no run in it, the same run) is no proof: False."""
+    try:
+        st, ml = rpc([("server.status", {}), ("machine.list", {})])
+        me = ((st or {}).get("core") or {}).get("id") if not failed(st) else None
+        if not me:
+            return False
+        at = {}
+        if core != me:
+            on = next((n for n, m in _links(ml).items() if m.get("id") == core and m.get("state") == "connected"), None)
+            if not on:
+                return False
+            at = {"on": on}
+        [node] = rpc([("doc.get", {"name": NODE_DOC, **at})])
+    except Exception:  # anything unread is no proof
+        return False
+    v = None if failed(node) else node.get("value")
+    return (isinstance(v, dict) and v.get("id") == core and isinstance(v.get("run"), str) and bool(v["run"])
+            and v["run"] != run and isinstance(v.get("at"), (int, float)) and now_ms - v["at"] < NODE_STALE_MS)
 
 
 def _decide(space, value, node, me, host, on):

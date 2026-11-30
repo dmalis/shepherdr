@@ -7,10 +7,12 @@ or the close gave up), a check of the serving machine's list can still read that
 there wait. Every close and reopen also counts up `n`: a resume checked meanwhile sees the count moved and changes
 nothing.
 
-A close is the service's, by its own id (`<run>:<n>`), and only its own `--saved` retires it. The service knows which
-of its closes are still under way: Unarchive (`auto resume --space <id> --all --busy <those ids> --issued <its newest
-id then>`) clears each close of that space the snapshot proves over, one that stopped part way (the service restarted,
-or its save couldn't reach this machine), and leaves the rest: those under way, and any opened after the snapshot.
+A close is the service's, by its own id (`<core id>/<run>:<n>`: the machine whose service opened it, that service
+process, its count), and only its own `--saved` retires it. The service knows which of its closes are still under way:
+Unarchive (`auto resume --space <id> --all --busy <those ids> --issued <its newest id then>`) clears each close of that
+space proven over, one that stopped part way: its own not under way and opened by then, or another process's once that
+machine's node record names a newer process (its service restarted). It leaves the rest: those under way, any opened
+after the snapshot, and another process's that may still be running (another machine's service, during Serve from).
 
 Resume and a move save under this file's lock (held), and a close is counted under it, before the close's schedules
 are looked for in any list: so either the save sees the close and changes nothing, or the close's pause sees the saved
@@ -81,25 +83,29 @@ def saved(space, at, close):
     _change(space, at, fn)
 
 
-def _over(k, busy, issued):
-    """A close the service's snapshot proves over: of an earlier run of the service (that process is gone), or of this
-    run, opened by then (its n up to issued's) and not under way. One opened after the snapshot, or an id of another
-    shape, isn't."""
+def _over(k, busy, issued, replaced=None):
+    """A close proven over: of the run of the service that took the snapshot, opened by then (its n up to issued's)
+    and not under way; or of another run, when its machine's service (the core id in the id) is another process now
+    (replaced(core, run): its node record says so). One opened after the snapshot, another process's that may still
+    run, or an id of another shape, isn't."""
     run, _, n = str(issued).rpartition(":")
-    krun, _, kn = str(k).rpartition(":")
+    core, _, kid = str(k).rpartition("/")
+    krun, _, kn = kid.rpartition(":")
     if not (run and n.isdigit() and krun and kn.isdigit()):
         return False
-    return krun != run or (int(kn) <= int(n) and k not in busy)
+    if krun == run:
+        return int(kn) <= int(n) and k not in busy
+    return bool(core and replaced and replaced(core, krun))
 
 
-def reopened(space, at, busy=None, issued=None, locked=False):
+def reopened(space, at, busy=None, issued=None, locked=False, replaced=None):
     """Unarchive brings the space back. busy and issued: the service's closes still under way (a list, maybe empty) and
-    the newest close id it had opened when it listed them (`<run>:<n>`): a close they prove over (_over) never finished
-    and is cleared. The snapshot is taken before this lock: a close opened since has a higher n and stays. None (by
-    hand): every close stays. locked: the caller holds this file's lock (held)."""
+    the newest close id it had opened when it listed them (`<run>:<n>`): a close proven over (_over, with replaced for
+    another process's) never finished and is cleared. The snapshot is taken before this lock: a close opened since has
+    a higher n and stays. None (by hand): every close stays. locked: the caller holds this file's lock (held)."""
     def fn(n, opened):
         if busy is not None and issued:
-            for k in [k for k in opened if _over(k, busy, issued)]:
+            for k in [k for k in opened if _over(k, busy, issued, replaced)]:
                 del opened[k]
         return n + 1
     _change(space, at, fn, locked)

@@ -16998,21 +16998,43 @@ class SpaceResume(unittest.TestCase):
 
     def test_an_unarchive_late_to_its_lock_leaves_a_close_opened_since(self):
         """The service lists its closes under way before herdr-task takes the lock: an Archive opened meanwhile isn't in
-        that list, but its id is newer than the newest the service had then (--issued), so it stays. A close of an earlier
-        run of the service (it restarted: that one never finishes) is over."""
+        that list, but its id is newer than the newest the service had then (--issued), so it stays, and so do the
+        schedules it stopped."""
         import herdr_task.space_close as sc
         SpaceCores(self)
         self.seed()  # run1:1, saved
-        old = self.stop_space("sp1", ago=0, saved=False, close="run0:4")
         snapshot = ("", f"run1:{self.closes}")  # nothing under way, run1:1 the newest
         new = self.stop_space("sp1", ago=0, saved=False)  # run1:2: opened after the snapshot
         self.unarchive("sp1", busy=snapshot[0], issued=snapshot[1])
-        self.assertEqual(sc.of("sp1")["ids"], [new], old)
+        self.assertEqual(sc.of("sp1")["ids"], [new])
         self.assertTrue(self.saved()[0]["space_paused"], "Unarchive leaves what that Archive stopped stopped")
         self.refused("resume", "1", words="can't resume yet: the space sp1 is being archived or removed")
         self.unarchive("sp1", busy="")  # its snapshot now has run1:2, not under way: over
         self.assertEqual(sc.of("sp1")["open"], 0)
-        self.unarchive("sp1", busy=None)  # (and by hand nothing is cleared, as before)
+
+    def test_another_service_process_close_stays_until_its_machine_has_a_new_one(self):
+        """During Serve from another machine's service may still be archiving: its close (its core id in the id) stays
+        until that machine's node record names a newer process of its service. This machine's service restarted (its
+        node record names another run): its old close is over. A close with no machine in its id stays."""
+        import herdr_task.space_close as sc
+        cores = SpaceCores(self).link("vm", "C-vm")
+        cores.cores["C-mini"]["shepherdr.node"]["run"] = "run1"
+        cores.cores["C-vm"]["shepherdr.node"] = {"id": "C-vm", "run": "run7", "at": "now", "serving": False}
+        self.seed()
+        theirs = self.stop_space("sp1", ago=0, saved=False, close="C-vm/run7:1")
+        mine_before = self.stop_space("sp1", ago=0, saved=False, close="C-mini/run0:4")
+        bare = self.stop_space("sp1", ago=0, saved=False, close="run0:5")
+        self.unarchive("sp1", busy="")
+        self.assertEqual(sc.of("sp1")["ids"], sorted([theirs, bare]), mine_before)
+        self.assertTrue(self.saved()[0]["space_paused"])
+        self.refused("resume", "1", words="can't resume yet: the space sp1 is being archived or removed")
+        cores.links["vm"]["state"] = "offline"  # no answer is no proof
+        self.unarchive("sp1", busy="")
+        self.assertIn(theirs, sc.of("sp1")["ids"])
+        cores.links["vm"]["state"] = "connected"
+        cores.cores["C-vm"]["shepherdr.node"]["run"] = "run8"  # its service restarted
+        self.unarchive("sp1", busy="")
+        self.assertEqual(sc.of("sp1")["ids"], [bare])
 
     def test_a_close_of_the_space_while_it_is_checked_refuses_the_save(self):
         """A close that starts after the space was read and is saved before the resume's save still moves the count."""
@@ -17173,6 +17195,30 @@ class SpaceResume(unittest.TestCase):
         cores.cores["C-mini"]["shepherdr.host"]["at"] = 1000
         self.refused("resume", "1", words=words)
 
+    def test_a_gap_that_comes_back_before_the_save_refuses_it(self):
+        """A machine linked from here comes back while the space is checked, its record of the same serving machine
+        naming a gap the check didn't see: the save applies it too (a move counts the new space's whole past)."""
+        cores = SpaceCores(self).link("vm", "C-vm", state="offline")
+        cores.doc["spaces"].append({"id": "sp9", "name": "Notes", "folder": "/n", "machine": None})
+        self.seed()  # 7:59
+        nodes = []
+
+        def comes_back(m, q):
+            if m == "doc.get" and q.get("name") == "shepherdr.node":
+                nodes.append(1)
+                if len(nodes) == 2:
+                    cores.links["vm"]["state"] = "connected"
+                    cores.cores["C-vm"]["shepherdr.host"] = {"id": "C-mini", "at": 900, "by": "C-mini", "unproven": self.T0 - 60_000}
+        cores.hooks.append(comes_back)
+        words = r"^Shepherdr's serving machine changed, or couldn't be read again"
+        for op in (("edit", "1", "--space", "sp9"), ("resume", "1")):
+            with self.subTest(op=op[0]):
+                nodes.clear()
+                cores.links["vm"]["state"] = "offline"
+                before = self.saved()
+                self.refused(*op, words=words)
+                self.assertEqual(self.saved(), before)
+
     def test_a_newer_host_on_another_linked_machine_before_the_save_refuses_it(self):
         """Serve from reached only a third machine linked from here between the check and the save: here and the
         serving machine's own records are unchanged, but that one says another machine serves now."""
@@ -17225,6 +17271,12 @@ class SpaceResume(unittest.TestCase):
         self.assertIn("if (was !== null) seen.push((await getDoc(HOST_DOC, was)", serve_from)
         self.assertIn("for (const m of new Set([...connected, ...(to ? [to] : [])])) if (m !== was) seen.push(", serve_from)
         self.assertLess(serve_from.index("const before = latestCut(seen);"), serve_from.index("await setDoc(HOST_DOC, next, null);"))
+        # no newer host named elsewhere: checked before the list is copied and again just before the new record
+        self.assertEqual(serve_from.count("if (await behind()) fail(BEHIND);"), 2)
+        self.assertLess(serve_from.index("if (await behind()) fail(BEHIND);"), serve_from.index('const doc = (await getDoc("shepherdr", was)).value;'))
+        self.assertLess(serve_from.rindex("if (await behind()) fail(BEHIND);"), serve_from.index("const next = { id: toId"))
+        host_ts = __import__("pathlib").Path(ROOT, "service", "host.ts").read_text()
+        self.assertIn("settingsGuard: SETTINGS_GUARD, run: closeRun, at: Date.now() };", host_ts)  # the node record's process
         self.assertIn("await setDoc(HOST_DOC, next, null);", serve_from)
         self.assertIn('"back": a.get("space_back")', gate)
         self.assertIn('if j.get("back") != a.get("space_back"):', gate)
@@ -17235,6 +17287,7 @@ class SpaceResume(unittest.TestCase):
         self.assertIn('"auto", "pause", "--space", bare, "--all", "--close", close, "--folder"', main)
         self.assertIn('"auto", "pause", "--space", bare, "--all", "--close", close, "--saved"', main)
         self.assertIn('"--all", ...busyCloses(), "--folder"', main)
+        self.assertIn("const close = openClose(host.me?.id);", main)  # the close names its machine (another process's stays)
         tool = __import__("pathlib").Path(ROOT, "service", "schedule-tool.ts").read_text()
         self.assertIn('[`--busy=${[...busy].join(",")}`, `--issued=${closeRun}:${closes}`]', tool)
         self.assertIn('try { await store.set("spaces-chat", bar); } finally { await closing?.(); }', main)

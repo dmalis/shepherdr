@@ -6,13 +6,14 @@ import { spawn } from "./spawn.ts";
 
 type At = { id: string | number; folder: string; machine?: string | null };
 
-// dmalis/shepherdr#563: Archive and Remove each tell herdr-task their own close (`<run>:<n>`), stopped before the space's
-// new state is saved and saved after (space_close.py). Unarchive passes the closes still under way (`--busy`), so one
-// that stopped part way (the service restarted, or its save didn't reach the machine) no longer holds a Resume back.
-const closeRun = crypto.randomUUID().replace(/-/g, "").slice(0, 12);
+// dmalis/shepherdr#563: Archive and Remove each tell herdr-task their own close (`<core id>/<run>:<n>`), stopped before
+// the space's new state is saved and saved after (space_close.py). Unarchive passes the closes still under way (`--busy`),
+// so one that stopped part way (its save didn't reach the machine) no longer holds a Resume back. `run` is this process:
+// the node record carries it (host.ts), so a close of a process its machine's service has since replaced is over too.
+export const closeRun = crypto.randomUUID().replace(/-/g, "").slice(0, 12);
 const busy = new Set<string>();
 let closes = 0;
-export function openClose(): string { const id = `${closeRun}:${++closes}`; busy.add(id); return id; }
+export function openClose(core?: string | null): string { const id = `${core ? `${core}/` : ""}${closeRun}:${++closes}`; busy.add(id); return id; }
 export function closeDone(id: string) { busy.delete(id); }
 // what Unarchive hands herdr-task: the closes under way, and the newest it had opened then (one opened after is kept)
 export const busyCloses = () => [`--busy=${[...busy].join(",")}`, `--issued=${closeRun}:${closes}`];

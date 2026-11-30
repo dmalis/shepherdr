@@ -534,8 +534,9 @@ def space_pause(args, stop):
     # stay stopped: it may still archive the space) or pauses them after
     busy, issued = getattr(args, "busy", None), getattr(args, "issued", None)
     with space_close.held():
+        from . import space_check
         space_close.reopened(space, now(), None if busy is None or not issued else [x for x in busy.split(",") if x], issued,
-                             locked=True)
+                             locked=True, replaced=lambda core, run: space_check.replaced(core, run, now()))
         if space_close.of(space)["open"]:
             return say(args, [], f"Space {space} is being archived or removed again, so its schedules stay stopped: resume "
                                  "each once that is done.")
