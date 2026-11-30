@@ -11,7 +11,9 @@
 //   snapshot whole again (resync), printed as the next line; then it exits. Its reply is matched to the request
 //   (#665): a ping with its own id goes just before the resync, and the service answers a page's messages in order
 //   (service/live.ts message), so a whole snapshot it sent before its pong was in flight before the resync, and only
-//   the first after it is taken.
+//   the first after it is taken. That one is the resync's, or (when the resync sent none: a page with 1 MB unread)
+//   the next whole one, sent later still: either was built after the pause and probe above, from the lists as the
+//   test confirmed them.
 import { readFileSync } from "node:fs";
 import { dirname } from "node:path";
 

@@ -7,7 +7,8 @@ Its folder is FLOW_HC_DIR:
   reviewer on its own menu later: a record's "screen" is what `hc read` shows of it);
 - calls.jsonl: every call's arguments; a machine.exec's line says whether it read the task lists ("lists": the
   service's READ_CHANGES), and a "connect-done" line after its answer says how it ended (its code or its error, its
-  seconds from when the service sent it, the service's limit: test_flow.py Flow.fresh);
+  seconds from when the service sent it, the service's limit, and whether a read of the lists gave the service any it
+  didn't hold: test_flow.py Flow.fresh);
 - sends.jsonl: every message an agent would receive ({"to": address, "text": ...}, from `hc send`, and an agent's
   first message, its argv, from `hc run`).
 
@@ -274,6 +275,8 @@ def connect():
             reply({"jsonrpc": "2.0", "id": mid, "result": result})
             if method == "machine.exec":
                 ended = {"code": result["code"]}
+                if lists and result["code"] == 0:
+                    ended["news"] = news(argv, base64.b64decode(result["stdout"]))
         except BaseException as e:
             ended = {"error": f"its answer: {e!r}"}
             raise
@@ -290,6 +293,25 @@ def connect():
                                                      "limit": (params.get("timeout") or 60) + 5}])
         if method == "hello":
             framed = True
+
+
+def news(argv, out):
+    """Whether a read of the task lists gave the service a list it didn't hold as it is (#665). Its arguments name each
+    list the service holds, with its stamp (core/tasklists.js changesArgs: sh -c READ_CHANGES sh CHANGES_PY, then
+    name<TAB>stamp<TAB>hashes each), and its answer each list in the store now, with its own (name<TAB>stamp, then its
+    body). The service builds each read's arguments from what it applied, so a read with none proves the service had
+    applied every read before it: one it gave up on would show here as the same news again."""
+    held = {}
+    for a in argv[5:]:
+        p = str(a).split("\t")
+        if len(p) == 3:
+            held[p[0]] = p[1]
+    now = {}
+    for block in out.decode("utf-8", "replace").split("\n@@herdr-task-list@@\n"):
+        if block.strip():
+            head = block.split("\n", 1)[0].split("\t")
+            now[head[0]] = head[1] if len(head) > 1 else None
+    return now != held
 
 
 class CoreError(Exception):

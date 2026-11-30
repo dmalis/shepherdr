@@ -1190,11 +1190,15 @@ class Flow(harness.Throwaway):
         service has taken that read's answer (its link answers in order), and any read it started from there has begun
         (the fake core logged it). A new one is waited for the same way; with none, the page takes the snapshot. A read
         that failed, or hasn't come back within READ_LIMIT, fails the run at this step: before, the snapshot from before
-        the step was read as this step's. A real core's reads can't be seen: a pause stands in."""
+        the step was read as this step's. A real core's reads can't be seen: a pause stands in.
+        With the snapshot, whether it is current (#665): that last read found nothing the service didn't hold (the fake
+        core's "news"), so the service had applied every read before it, and the store hasn't changed since. A read
+        with news may have been given up on after the core answered it (its time counts from the service's send, which
+        the core sees only when the request reaches it), so its snapshot proves nothing until a later read finds none."""
         if REAL_CORE:
             self.look()
             time.sleep(1.5)
-            return self.look()
+            return self.look(), True
         since = self.reads()[2]  # the reads of the lists begun so far: before this step's look, some from before the step
         page = subprocess.Popen(["bun", os.path.join(FLOW, "snapshot.ts"), str(self.port), os.path.join(self.data, "token"),
                                  str(SLOW_LIMIT), "follow"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -1221,7 +1225,7 @@ class Flow(harness.Throwaway):
                     self.line(page)
                     if self.reads()[2] == len(lists):  # no read of the lists began since that answer was taken
                         tell("take")
-                        return json.loads(self.line(page))
+                        return json.loads(self.line(page)), lists[-1].get("news") is False
                     continue
                 if time.time() >= until:
                     raise AssertionError(f"{self.name}, at its {self.at} step: the service's read of the task lists hadn't "
@@ -1249,16 +1253,22 @@ class Flow(harness.Throwaway):
         """The snapshot once the service has read this step (its task row in the section the step leads to, its
         status words in), or the last one after 15 s and three whole reads: what was shown, never waited on forever.
         FLOW_SLOW=<s> starts each read that much later, as a slow runner does (#585): the run's clock stands still
-        meanwhile, so it reads the same."""
+        meanwhile, so it reads the same. Only a current snapshot counts (#665, fresh): the step's own read usually has
+        news, so the look after it shows the service applied it; with none current by the end, the step fails, as the
+        row from before the step could stand in for its own."""
         time.sleep(SLOW)
-        until, snap, reads = time.time() + 15, None, 0
+        until, snap, reads, current = time.time() + 15, None, 0, False
         while reads < 3 or time.time() < until:
-            snap, reads = self.fresh(), reads + 1
+            (snap, current), reads = self.fresh(), reads + 1
             rows = [t for t in snap.get("tasks") or [] if t.get("name") == TITLE]
             want, says = (self.READS.get(self.name) or {}).get(step) or (self.WANT.get(step), self.SAYS.get(step, ""))
-            if rows and rows[0].get("state") == (want or rows[0].get("state")) and says in json.dumps(rows[0]):
+            if current and rows and rows[0].get("state") == (want or rows[0].get("state")) and says in json.dumps(rows[0]):
                 break
             time.sleep(0.3)
+        if not current:
+            raise AssertionError(f"{self.name}, at its {self.at} step: the service never showed it had applied its read of "
+                                 f"the task lists: in {reads} looks, each last read found lists it didn't hold "
+                                 f"({self.reads()[3][-3:]})\n{self.service_log()}")
         return project(snap or {})
 
 
@@ -2881,7 +2891,8 @@ class TheReads(unittest.TestCase):
         begun, done, lists_begun, lists = f.reads()
         self.assertEqual((begun, done, lists_begun), (3, 3, 2))
         self.assertEqual([{k: v for k, v in r.items() if k not in ("s", "queued")} for r in lists],
-                         [{"code": 0, "lists": True, "limit": 65}, {"error": "no such machine", "lists": True, "limit": 65}],
+                         [{"code": 0, "lists": True, "limit": 65, "news": True},
+                          {"error": "no such machine", "lists": True, "limit": 65}],
                          "only the reads of the task lists, each with how it ended and the service's limit")
         self.assertIsNone(Flow.read_failed(lists[0]))
         self.assertEqual(Flow.read_failed(lists[1]), "no such machine")
@@ -2942,7 +2953,8 @@ class TheReads(unittest.TestCase):
             return real(["sh", "-c", page], **kw)
         with unittest.mock.patch.object(subprocess, "Popen", open_page), \
                 unittest.mock.patch.object(sys.modules[__name__], "READ_LIMIT", 2):
-            return f.fresh()
+            snap, self.current = f.fresh()
+            return snap
 
     def probes(self):
         with open(os.path.join(self.dir, "probes")) as f:
@@ -2996,6 +3008,55 @@ class TheReads(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, r"case, at its reviewed step: the service's read of the task lists failed: "
                                                     r"it came back after"):
             self.step({k: v for k, v in read.items() if k != "lists"})
+
+    def test_the_fake_core_says_whether_a_read_had_news_for_the_service(self):
+        """#665: the core can't see when the service sent a read, so a read the service gave up on before it reached the
+        core passes as in time. What the service applied shows in its next read's arguments (the lists it holds, with
+        their stamps): forced, one read the service gave up on, the same read again, then one after it applied that."""
+        script = 'printf "a.json\\t1:5\\n{}\\n@@herdr-task-list@@\\n"  # @@herdr-task-list@@'
+        held = ["a.json\t1:5\tx"]
+
+        def ask(n, have):
+            return {"jsonrpc": "2.0", "id": n, "method": "machine.exec", "params": {"argv": ["sh", "-c", script, "sh", "py", *have]}}
+        asks = [ask(1, []), ask(2, []), ask(3, held), ask(4, ["a.json\t1:4\tx"])]
+        p = subprocess.run([sys.executable, os.path.join(FLOW, "hc"), "connect"], input="".join(json.dumps(a) + "\n" for a in asks),
+                           capture_output=True, text=True, timeout=30, env={**os.environ, "FLOW_HC_DIR": self.dir})
+        self.assertEqual(len(p.stdout.splitlines()), 4, p.stderr)
+        f = Flow.__new__(Flow)
+        f.hcdir = self.dir
+        self.assertEqual([r["news"] for r in f.reads()[3]], [True, True, False, True],
+                         "news until the service holds the list as the store has it, and again once the store moves on")
+
+    def test_a_read_with_news_gives_a_snapshot_not_yet_current(self):
+        self.assertEqual(self.step({"code": 0, "s": 0.1, "news": True}), {"tasks": ["after"]})
+        self.assertFalse(self.current)
+        self.step({"code": 0, "s": 0.1, "news": False})
+        self.assertTrue(self.current, "the service already held what the store has: it applied every read before")
+
+    def settle(self, looks):
+        """settled() on these (snapshot, current) looks in turn, the run's clock and waits stood still: the snapshot
+        it returned, and how many looks it took."""
+        f = Flow.__new__(Flow)
+        f.hcdir, f.name, f.at = self.dir, "case", "reviewed"
+        f.service_log = lambda: "(its log)"
+        given = iter(looks)
+        taken = []
+        f.fresh = lambda: (taken.append(1), next(given))[1]
+        clock = iter(range(0, 10 ** 6, 10))
+        with unittest.mock.patch.object(time, "sleep", lambda s: None), \
+                unittest.mock.patch.object(time, "time", lambda: next(clock)):
+            return f.settled("a step no case names"), len(taken)
+
+    def test_a_step_settles_only_on_a_current_snapshot(self):
+        """#665: the step's own read came back to the core in time, but the service had given up on it; its snapshot
+        still showed the row from before the step. The look after it found the same news again."""
+        row = lambda says: {"tasks": [{"name": TITLE, "state": "working", "status": says}]}
+        snap, looks = self.settle([(row("before"), False), (row("after"), False), (row("after"), True), (row("later"), True)])
+        self.assertEqual((snap["tasks"][0]["status"], looks), ("after", 3))
+
+    def test_a_step_with_no_current_snapshot_fails(self):
+        with self.assertRaisesRegex(AssertionError, r"case, at its reviewed step: the service never showed it had applied"):
+            self.settle([({"tasks": []}, False)] * 50)
 
     def test_a_read_near_the_limit_may_have_been_given_up_on(self):
         self.assertIn("too near the service's 65 s", Flow.read_failed({"code": 0, "s": 64.6, "limit": 65}))
