@@ -56,6 +56,27 @@ SLOW_LIMIT = 120
 # how long a step waits for the service's read of the task lists to come back before its run fails: a read stuck this
 # long is broken, not slow (one core shared with twelve busy loops took more than 120 s before a first read began)
 READ_LIMIT = 600
+# FLOW_CASE=<name>[,<name>]: only those runs (FlowCheck's names: branch, main, typed, ...), to try one by hand; every
+# run when unset. A test that reads a run not chosen is skipped (NotRun), never failed
+CHOSEN = [n.strip() for n in (os.environ.get("FLOW_CASE") or "").split(",") if n.strip()]
+
+
+def chosen(runs, names=None):
+    """The runs FLOW_CASE chose, in their order: all of them when it names none. A name no run has fails, with the names
+    there are, so a typo never runs nothing."""
+    names = CHOSEN if names is None else names
+    if not names:
+        return runs
+    unknown = [n for n in names if n not in [name for name, _ in runs]]
+    if unknown:
+        raise AssertionError(f"FLOW_CASE names no run {', '.join(unknown)}: the runs are {', '.join(n for n, _ in runs)}")
+    return [r for r in runs if r[0] in names]
+
+
+class NotRun(dict):
+    """A run's results when FLOW_CASE chose some: one not chosen skips the test that reads it."""
+    def __missing__(self, name):
+        raise unittest.SkipTest(f"the {name} run wasn't chosen (FLOW_CASE)")
 
 # What a branch changes in the flow on purpose: one file per pull request in test/flow/differences/ (<its issue>.json,
 # {"<key>": "why"}), so tasks built side by side never edit the same lines. The key is the one a failure names:
@@ -1575,7 +1596,8 @@ class FlowCheck(unittest.TestCase):
             raise AssertionError("the flow check found no base to compare with: set FLOW_BASE to main's commit")
         main = os.path.join(cls.dir, "main")
         unpack(cls.ref, main)
-        cls.runs, cls.logs, cls.raw, cls.records, errors = {}, {}, {}, {}, {}
+        kept = NotRun if CHOSEN else dict
+        cls.runs, cls.logs, cls.raw, cls.records, errors = kept(), kept(), kept(), kept(), {}
         # dmalis/shepherdr#488: a torn sync record in the (throwaway) home, read by the branch's stall view only
         os.makedirs(os.path.dirname(SYNC_STATE), exist_ok=True)
         with open(SYNC_STATE, "w") as f:
@@ -1633,6 +1655,7 @@ class FlowCheck(unittest.TestCase):
             cls.before_a4 = not os.path.exists(os.path.join(main, "mods", "tasks", "bin", "herdr_task", "keep_work.py"))
             runs += [(name, main if name.startswith("old-") else ROOT) for name in ISSUE_LINK
                      if cls.before_a4 or not name.startswith("old-")]
+        runs = chosen(runs)
 
         # the compared pair first, on their own: every other case beside them on a 2-core runner once pushed
         # "menu-answered" past core's STARTING_MS (90 s from the start: "Waits for your reply"). Each run's clock now
@@ -3146,6 +3169,29 @@ class TheReads(unittest.TestCase):
                               'if (m.type === "resync") ws.send(snap("asked"))')
         time.sleep(0.5)  # the unasked one has come
         self.assertEqual(self.take(look), {"n": "asked"})
+
+
+class OneCase(unittest.TestCase):
+    """FLOW_CASE=<name>[,<name>] runs only those of FlowCheck's runs, to try one by hand (a task once wrote its own script
+    for it); unset, every run."""
+    runs = [("branch", "/b"), ("main", "/m"), ("typed", "/b")]
+
+    def test_unset_runs_every_case(self):
+        self.assertEqual(chosen(self.runs, []), self.runs)
+
+    def test_named_cases_run_alone_in_their_order(self):
+        self.assertEqual(chosen(self.runs, ["typed", "branch"]), [("branch", "/b"), ("typed", "/b")])
+
+    def test_a_name_no_run_has_fails(self):
+        with self.assertRaisesRegex(AssertionError, r"FLOW_CASE names no run tpyed: the runs are branch, main, typed"):
+            chosen(self.runs, ["tpyed"])
+
+    def test_a_test_reading_a_run_not_chosen_is_skipped(self):
+        ran = NotRun(branch=[1])
+        self.assertEqual(ran["branch"], [1])
+        self.assertIsNone(ran.get("main"))
+        with self.assertRaisesRegex(unittest.SkipTest, r"the main run wasn't chosen \(FLOW_CASE\)"):
+            ran["main"]
 
 
 class AfterTheMerge(unittest.TestCase):

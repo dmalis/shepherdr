@@ -4,7 +4,8 @@
   "files": [
     "test/test_flow.py",
     "test/flow/hc",
-    "test/flow/snapshot.ts"
+    "test/flow/snapshot.ts",
+    "docs/develop.md"
   ],
   "tests": [
     "test/test_flow.py"

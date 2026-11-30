@@ -156,6 +156,8 @@ with `origin/main`.
 cd test && python3 -m unittest -v test_flow
 ```
 
+To try one case by hand, `FLOW_CASE=<name>[,<name>]` (a run's name, e.g. `branch` or `typed`) runs only those; tests that read another run are skipped.
+
 A change to the flow on purpose: add a file `test/flow/differences/<its issue>.json` holding `{"<key>": "why"}`, the
 one place a pull request lists it. A file per pull request keeps tasks built side by side from conflicting on rebase;
 the test reads them all into `DIFFERENCES` (and, for a main from before the folder, its old list). A key is the one the failure names, e.g. `accept.out` or `ready.github.0.title`; a shorter one
