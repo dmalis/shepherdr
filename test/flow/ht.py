@@ -23,6 +23,13 @@ import herdr_task.base as base  # noqa: E402
 
 if not hasattr(base, "THROWAWAY"):
     base.not_real = lambda: None
+# dmalis/shepherdr#274: who calls is told by HC_TERMINAL_ID, which the harness sets for an agent's terminal, not by
+# this process's family: that is the test run's, from an agent's terminal when a task's agent runs the tests
+try:
+    import herdr_task.caller as _caller  # noqa: E402
+    _caller.LOOK = False
+except ImportError:  # a tree from before it
+    pass
 _hc = os.environ.get("FLOW_HC_DIR")
 if _hc and clock.read(_hc) is not None:
     base.now = lambda: clock.now(_hc)

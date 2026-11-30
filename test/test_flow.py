@@ -595,7 +595,7 @@ class Flow(harness.Throwaway):
             elif step == "accept-closed":
                 # ... and accepts the task: closed, nothing merged; a commit only its branch holds stays
                 tree = worktree()
-                r = self.ht("accept", "1", terminal=self.assistant)
+                r = self.ht("accept", "1")  # the person's own Accept (#274: an agent's asks on its card)
                 has = subprocess.run(["git", "-C", self.repo, "rev-parse", "-q", "--verify", "refs/heads/task/fix-the-login"],
                                      capture_output=True, text=True)
                 r["kept"] = {"worktree": os.path.isdir(tree), "branch": has.returncode == 0}
@@ -719,7 +719,7 @@ class Flow(harness.Throwaway):
                 self.wait(SETTLE)
                 r = self.ht("tick")
             elif step == "accept":
-                r = self.ht("accept", "1", terminal=self.assistant)
+                r = self.ht("accept", "1")  # the person's own Accept (#274: an agent's asks on its card)
             # Stalls 2d (fork/specs/typed-asks.md): a worker that rests without ready, its typed ask and the answer
             elif step == "quiet":
                 # its agent started long enough ago to be past starting (agents.STARTING_MS): resting, it waits on a reply

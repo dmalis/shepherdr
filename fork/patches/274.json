@@ -17,6 +17,8 @@
     "service/model.ts",
     "service/next.ts",
     "test/home_guard.py",
+    "test/flow/ht.py",
+    "test/test_flow.py",
     "web/shared/merge-ask.ts",
     "web/shared/types.ts",
     "web/plugins/alerts/merge-ask.tsx",
