@@ -1136,6 +1136,9 @@ def settings_block(s, t, space=None, argv=None, live=False, sources=False):
         value = (row or {}).get("value") or {}
         if isinstance(t.get("review_reviewer"), dict) and value.get("command"):
             t["review_reviewer"] = {"agent": value.get("agent"), "command": value["command"]}
+        if t.get("review_reviewers"):
+            from .review_slots import restamp   # dmalis/shepherdr#730: several reviewers follow this check too
+            restamp(t, lines)
     from .overrides import describe, FIELD_OF
 
     def by(x):

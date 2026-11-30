@@ -1,0 +1,186 @@
+# The last mile: from hand-in to merged
+
+Status: slices 0 and 1 built; the rest is agreed, not built. Agreed with the person on 2026-11-30, then reviewed by Codex against VISION.md, AGENTS.md's ban rules and the
+code. Builds on VISION.md ("Settings are king", "Nothing hidden", promises 4, 7 and 8). Research: AI agent products
+(Copilot coding agent, Codex, Bugbot, Devin, CodeRabbit, Graphite) and merge practice (Renovate/Dependabot automerge,
+merge queues, Google's rollback-first, Meta's risk gating, Vercel's risk labels).
+
+## The rule
+
+**A handed-in task ends merged, or waits visibly for what only the developer can decide.** Review decides how it
+lands, never whether it falls back into limbo. The developer is never the gate for routine work unless their
+switches say so. What can stop a merge is a short, fixed list ("Always the developer's"), each shown with its reason
+and the work kept. What is left open is recorded honestly and handled after the merge. More review rounds don't make
+a task green (each round finds new small things, and false findings grow); a second reviewer from a different model
+catches more than another round.
+
+## Switches (per repo, with an Everywhere default; grouped by the task's life)
+
+| Group | Switch | Values (default first) |
+|---|---|---|
+| Review | Reviewers | One · Two (different agents side by side) · Off |
+| Review | Review rounds | 1 · 2 · 3 |
+| Review | Must fix | as today |
+| Review | When review isn't fully green | Shepherdr decides · Ask me · Merge anyway |
+| Landing | Merge | On its own (when checks pass) · Ask me |
+| Landing | Ask me first for | a short list in the developer's words (empty) |
+| Landing | When main breaks | Revert when proven safe · Fix forward only |
+| Telling you | Daily note | On · Off |
+
+Removed: Final check, Rounds the Assistant may add, Merge "right away" (On its own always waits for checks), and the
+built-in hold on a reviewer's generic "risky change" line. Unchanged: Proof, Who decides (questions while a task
+works), Changes to the vision file, agents and models, notes, worktrees.
+
+Old keys map to the new switches where they mean the same (rounds, must fix, merge ask / on its own; "right away"
+becomes On its own); the removed ones are read once and dropped. Tasks already handed in finish under the settings
+they started with. The developer agreed to reset their repos to these defaults: that happens in their own settings
+file, never in this public repo, and each repo's Assistant chat says what changed. This repo's tuning (two
+reviewers, one round, Shepherdr decides, On its own, Revert when proven safe) is likewise the developer's own
+settings.
+
+## After a hand-in
+
+1. **Review.** The repo's reviewers, chosen before the round, run side by side on the hand-in's commit, for its
+   rounds. Each reviewer's slot is recorded on its own: agent, commit, what it covered, findings, or
+   refused/failed/missing. A round passes only if every slot passes. A missing CLI, a missing verdict or a crash
+   never counts as a pass and never uses up a round: only the missing slots run again, under one visible wait. A
+   slot a provider refused is the developer's (only they retry or waive it, by their own recorded action); the other
+   slot's result is kept. The worker fixes must-fixes between rounds.
+2. **When review isn't fully green** (rounds used with a must-fix left, or a fix nobody reviewed):
+   - **Shepherdr decides** (the Assistant, with the brief, diff, findings, fixes and checks):
+     - every finding fixed → merge, recorded as "last fix not re-reviewed, checked by Shepherdr";
+     - a finding left that isn't a blocker → merge, plus a follow-up. The finding and the intent to file are saved
+       first; the issue and its task are claimed ("#n", "started") only once confirmed, else shown as "filing
+       pending" and retried;
+     - a blocker (data loss, security, breaks main) → one targeted fix by the worker, fresh checks, and the
+       Assistant decides again on that commit. If the blocker remains, or the Assistant can't decide, it waits
+       visibly with its next step.
+   - **Ask me:** the developer decides on the task's card (today's behaviour, Review again included).
+   - **Merge anyway:** waives only the review result; every other hold still applies.
+   A decision is bound to the pull request's head and base: a new push or base means a new decision.
+3. **Ask me first for.** The reviewer checks each change against the developer's list and says which items it
+   touches. A change that touches one waits for the developer's yes, whatever the other switches say. With a
+   non-empty list and no reviewer verdict (Review off, a missing slot), the change waits too: nothing checked it.
+4. **Merge.** On its own waits for the pull request's required checks and for the base branch not being red. Every
+   merge carries one landing record, on the pull request and the task, written before it lands: what review
+   covered (passed; last fix not re-reviewed; merged anyway), what was deferred (#n or filing pending), and who
+   merged (Shepherdr or the developer).
+5. **Daily note.** One message per repo, once a day, in its Assistant's chat, built from the landing records: what
+   merged and how, what was deferred, reverted or redone. A note is read, not tapped. Cards remain only for what is
+   the developer's. Built last, once the records are reliable.
+
+## Always the developer's, in every repo, whatever the switches
+
+Ban risks; a provider refusing an agent (only they retry or waive, by their own recorded action); the vision file
+under its Changes to the vision file switch; required proof the task lacks; an Ask me first for match; releases;
+changes to Shepherdr's own settings; trust, permission or sign-in prompts (answered in the agent's own terminal, never
+by an agent).
+
+## When main breaks
+
+0. **Hold.** While main is red, pending or unreadable, ordinary merges wait, checked at the final merge, not only
+   after it. A recovery pull request (a revert or a fix) is the one exemption, and still has its review and checks.
+1. **Confirm.** Rerun the failed run once on the same commit and follow its latest attempt; green means flaky (noted,
+   nothing else).
+2. **Attribute.** Last green vs first red run of the same check. One merge between them is the suspect; more than one
+   and no quick isolation → "culprit unknown".
+3. **Revert or fix.** Revert only when the suspect is confirmed, its squash commit reverts cleanly on current main,
+   later work doesn't depend on it, and it doesn't change schemas or data. The revert goes through the normal
+   pipeline. Otherwise one fix-forward task (today's path).
+4. **After.** One incident and one recovery task per red main, kept across restarts. The task shows "Reverted: it
+   broke main" only once the revert lands; it keeps its pull request and history, and a redo task starts from that
+   green main with its brief, the failure and a test that catches it.
+
+## Built in this order
+
+0. **Built.** **Upstream v3.2.26** (several reviewers per task) through the Upstream sync.
+1. **Built (below, "Slice 1 as built").** **An honest hand-in:** per-reviewer slot records on top of upstream's `reviewer.agents`, two reviewers side by
+   side, a round passes only if all slots pass, partial rounds resume only missing slots. Today's switches stay
+   until slice 2 replaces what they enforce. Seams: `review_records.py`, `commands.py` rounds, `reviewers.py`,
+   `review_without.py`, `settings.py` review keys. Absorbs #725 (a finished reviewer wakes its worker) and the
+   records part of #673.
+2. **The decision at the merge:** one policy module called where ready, accept, the scheduler's queue and the merge
+   guard decide today (`commands.py`, `merge_guard.py`, `tick.py`, `review_risk.py`, `review_decide.py`,
+   `github.py`); the three "isn't fully green" paths; Ask me first for; the landing record; follow-ups through the
+   existing issue gate and Triage's start; Final check and Rounds the Assistant may add removed; the generic
+   "risky" hold removed. Absorbs #274's receipt and caller guard, #617, the rest of #673.
+3. **When main breaks:** first the red-base hold at the final merge and the recovery exemption; then confirm,
+   attribute, revert-or-fix, Reverted and redo (`merge_guard.py`, `triage_fix.py`, `ghnews.py`, `github.py`).
+4. **Settings and the note:** the switches above grouped (Starting, Working, Review, Landing, Telling you), their
+   sources shown, old keys mapped, the daily note. Docs (settings.md, worker, reviewer and assistant templates) say
+   only what the code does.
+5. **The vision:** a pull request updating VISION.md's Review and Merge switches, for the developer's Accept.
+6. **The sweep:** every open issue and Feedback row this wave fixes is tied to its pull request and closed or
+   followed under the fork's rules, so nothing stays as a duplicate.
+
+
+## Slice 1 as built
+
+`shepherdr_task/review_slots.py`, called from `review_records.py` only when a task has two or more Reviewer lines; one
+reviewer takes exactly the path it took before (its own tests unchanged).
+
+- **Fixed before the round.** Writing the brief keeps the task's reviewers on the task (`review_reviewers`), one slot
+  per pick of upstream's `reviewer_picks`, and the brief's live Settings check moves them with it (as it does one
+  reviewer's): each its Reviewer line's command and model, or, for a CLI Settings says can't review here (not
+  installed, not signed in, too old), the notice saying why. A pick whose CLI is missing stays as a slot (missing),
+  never dropped, and never started.
+- **Side by side.** `reviewed` starts every slot on the same commit, named as upstream's worker.md names them
+  (`<task>-review`, `<task>-review-2`), each as its own launch row with its slot and round id. The open round
+  (`review_round`) is saved in the task list with every slot waiting before any reviewer starts, and each slot's
+  launch id before its own start: a restart keeps every slot's state, and a `reviewed` that died between two starts
+  gives the waiting one its first start next time. One that died mid-start finds its reviewer again by that id's label,
+  live or ended, or by its own log once herdr-core forgot it, and reads how it ended (one that ended in an error is
+  refused). Anything else, and a start `hc run` never confirmed (a timeout, no address), is the person's at once:
+  "didn't confirm its start". A failed `hc get` is unknown, never "ended": gone only when herdr-core answers its label
+  lookup without it.
+- **Each slot on its own.** Agent and model ("default" when Settings names none: its CLI's own), commit, what it
+  covered (the whole change, or what changed since the last commit that reviewer itself judged: one skipped earlier
+  reads all it missed), its own findings kept whole (up to 40,000 characters, marked when cut), verdict, risk line,
+  and its outcome: passed, must fix, failed (stopped before its findings, or no Verdict line), refused (ended in an
+  error: maybe its provider), missing (its CLI can't run here), or skipped on the person's word.
+- **A round passes only if every slot passes.** The round is recorded once, when every slot is judged or skipped: one
+  record in `reviews`, as with one reviewer, so rounds are counted as before (`rounds_used`), and the Final check,
+  Rounds the Assistant may add and the risky hold read it unchanged. Its verdict is must fix when any slot's is; its
+  risk is risky when any slot says so, and unknown when any judged slot gave no risk line. A round with a skipped
+  slot is marked `waived` (who): its verdict reads "nothing to fix from the reviewers that judged it; one was
+  skipped", never a plain pass, and the app doesn't show it as passed. It is no pass at any gate (`passed_for`, the
+  Final check's too): ready takes it only by the person's word (`review_slots.waived_on`, as a hand-in without review
+  is taken), and only when the reviewers that judged it found nothing to fix. Its merge waits for the person
+  (`review_risk.WAIVED`) until every skipped reviewer has judged the change again, so a later round the others pass
+  never vouches for what the skipped one missed.
+- **Missing never passes, never uses a round.** Shepherdr never starts a reviewer again on its own once any start of
+  that slot was attempted (the Assistant's check of the hand-in: no retry path at all, so none can retry a refused
+  reviewer). A slot that stopped before its findings, gave no Verdict line, ended in an error, didn't confirm its
+  start or whose CLI is missing is ended if at rest and is the person's at once, for the rest of the task's run
+  (`review_held`); the others' results are kept. Only a slot with no start at all gets its first start.
+  No other agent stands in. `reviewed --go-ahead "<their words>" --reviewer <cli>` starts only the reviewer named
+  with `--reviewer`: one reviewer a command, required with several, refused when it isn't waiting for the person or
+  when their words name another reviewer at all. It starts after Settings' live check says its CLI can run here now,
+  and the slot records that line's model. `reviewed --without "<their words>" --reviewer <cli>` skips that one, in
+  this round and the later ones; a skip while another reviewer still runs waits for it. "Try both again" is two
+  commands with the same words, each kept on its own reviewer. With no slot judged, that is the old hand-in
+  without review, which names the commit, each reviewer's own outcome and a risk an earlier round found; a round
+  recorded after it replaces that line.
+- **One visible wait.** `reviewed` names every running slot with its `wait-for` line in one message, and what each
+  slot did so far ("Codex passed; Claude Code still reviewing").
+- **Plain words on the hand-in.** The card's details and the pull request's description get one line: "Reviewers
+  (round 2, commit abc1234): Codex passed; Claude Code stopped with an error (maybe refused by its provider), then
+  skipped on your word." plus the person's words and that its merge waits for them. While a newer round is open, the
+  line is that round's ("round 3, commit def5678, not finished"), so a refusal in it is never hidden behind the last
+  pass. The card's details stay current, a first review's included: each `reviewed` writes or rewrites that line
+  (`review_without.refresh`; the app shows the details as kept), and the app's review badge is never "passed" for a
+  waived round, under a newer open round or after a newer hand-in without review. `show` lists the same, and which
+  reviewers wait for the person.
+- **A finished reviewer wakes its idle worker** (#725). Each tick, for a task at work with reviewers Herdr started:
+  once every one of them is settled as `reviewed` would judge it (ended, in an error, or at rest after its first turn
+  with its answer in its own log, or with none past `reviewed`'s own moment to write one, the same timer) and its worker sits
+  idle (a message cut its wait short), the worker is told once, marked as Herdr's own notice, through the news path,
+  to run `reviewed`. Once per round's set of launches: collecting one keeps it; a slot started again is a new wait.
+  A failed `hc get` is unknown, never settled, and leaves that key unused. A round whose only start was left
+  "starting" by a `reviewed` that died mid-start is visited too: its worker hears once that start can no longer be in
+  progress (a minute). A worker at work, a task the person
+  stopped (held, and never delivered while it stays stopped) or a round `reviewed` is still starting hears nothing;
+  nothing is typed into either agent.
+
+Not built here: everything from slice 2 on. Today's switches (Final check, Rounds the Assistant may add, the risky
+hold) stay as they are.

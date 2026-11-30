@@ -886,18 +886,20 @@ def _save_held(held):
     os.replace(tmp, HELD)
 
 
-def hold(address, text, how="send", task=None, keep_ms=None, mark=None):
+def hold(address, text, how="send", task=None, keep_ms=None, mark=None, for_task=None):
     """Keeps a message for an agent the person is writing to, or one waiting on a question (a Mark up note, #1213);
     held_pass sends it once they've stopped, or it's answered. how: "send" (a plain hc send, as an agent's message)
     or "news" (news_send). task: the task whose agent it is for (its key), when that agent has stopped: kept for the
     agent that restarts the task (take_kept), however long that takes (TASK_KEEP_MS). keep_ms: kept this long instead
     of NEWS_KEEP_MS (restart.sh's handoff to an agent on its own menu, which waits on the person: `_hold <t> --long`).
-    mark: what the page that sent it asks after it by (held_marks, dmalis/shepherdr#535)."""
+    mark: what the page that sent it asks after it by (held_marks, dmalis/shepherdr#535). for_task: the task (its key)
+    a notice is about: never delivered while the person has it stopped (asks.held_back; dmalis/shepherdr#730)."""
     from .ask_closed import sent_to
     sent_to(text, address)  # dmalis/shepherdr#653: its notices are for this agent (or its task's next: start_again)
     with held_messages() as held:
         held.setdefault(address, []).append(held_item(text, how, **({"task": task} if task else {}),
-                                                      **({"keep": keep_ms} if keep_ms else {}), **({"mark": mark} if mark else {})))
+                                                      **({"keep": keep_ms} if keep_ms else {}), **({"mark": mark} if mark else {}),
+                                                      **({"for_task": for_task} if for_task else {})))
 
 
 def held_item(text, how, **more):
@@ -991,17 +993,17 @@ def put_back(key, taken):
     not_going([x for _, x in taken])
 
 
-def send_or_hold(address, text, how="send"):
+def send_or_hold(address, text, how="send", for_task=None):
     """Sends it now, or holds it while the person is writing to that agent (or another program than its agent is in
     front). Returns "sent", "held", NO_AGENT (its agent isn't running: a plain shell is in front; nothing was typed or
-    kept, the caller decides) or None when it couldn't go (hc refused it)."""
+    kept, the caller decides) or None when it couldn't go (hc refused it). for_task: the task it is about (hold's)."""
     k = hc_json("get", address)
     f = front(k)
     if f == "shell":
         return NO_AGENT
     from .answer_first import answer_held  # dmalis/shepherdr#580: an answer held for it goes first
     if f == "other" or typing(address, k) or codex_busy(k) or (how == "news" and waits_for_news(k)) or answer_held(address):
-        hold(address, text, how)
+        hold(address, text, how, **({"for_task": for_task} if for_task else {}))
         return "held"
     if how == "news":
         return "sent" if news_send(address, text, check=False) else None

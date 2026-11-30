@@ -147,6 +147,13 @@ launch id; an at-rest reviewer with an unfinished log fails in two minutes; no b
 for every start; hc calls bounded; research tasks keep their artifact round; Review off lifts the gate; `show`
 prints the whole launch.
 
+## Several reviewers (#730)
+
+Since the 3.2.26 sync a task with two or more Reviewer lines was left to upstream's way (its worker started each by
+hand and recorded the round once). Now Herdr starts and records those too, one slot per reviewer, and a round is
+recorded only when every slot is judged: [last-mile.md](last-mile.md), "Slice 1 as built". One reviewer: this spec,
+unchanged.
+
 ## After a compaction (#255)
 
 Both briefs name one command that gives the reviewer's exact start command back: `shepherdr-task show <task>`, its

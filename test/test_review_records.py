@@ -148,14 +148,19 @@ class FakeHc:
             return subprocess.run(argv, capture_output=True, text=True, env=kw.get("env"))
         if argv[:3] == ["hc", "run", "--bg"]:
             addr = f"t{len(self.terms) + 9}"
+            cut = argv.index("--")
+            labels = dict(argv[i + 1].split("=", 1) for i in range(cut) if argv[i] == "--label")
             self.terms[addr] = {"address": addr, "state": "live", "turn": 0, "status": {"state": "working"},
-                                "name": argv[argv.index("--name") + 1]}
+                                "name": argv[argv.index("--name") + 1], "labels": labels}
             return types.SimpleNamespace(returncode=0, stdout=json.dumps(self.terms[addr]), stderr="")
         if argv[:2] == ["hc", "kill"]:
             self.terms[argv[2]]["state"] = "finished"
         return types.SimpleNamespace(returncode=0, stdout="{}", stderr="")
 
     def get(self, *args):
+        if args[:2] == ("ls", "--label"):   # hc ls --label k=v: the terminals with that label
+            k, _, v = args[2].partition("=")
+            return {"terminals": [t for t in self.terms.values() if (t.get("labels") or {}).get(k) == v]}
         if args[:1] != ("get",):
             return None
         return next((t for a, t in self.terms.items() if args[1] in (a, t.get("name"))), None)
@@ -382,19 +387,28 @@ class ReviewedStartsAndRecords(unittest.TestCase):
         self.assertIn("`ht show SHEP-1 --folder /f` prints it exactly, on its Settings line Reviewer",
                       review_records.lost_words(self.store, self.task, "ht", "/f"))
 
-    def test_several_reviewers_keep_their_own_way(self):
-        """3.2.26's Review by both: Herdr starts and records one reviewer, so a task with several keeps upstream's way
-        (its worker runs each in parallel, a round passes only when every one does): unstamped, no words of ours."""
-        with mock.patch.object(review_records, "setting_on", lambda s, t: True), \
-                mock.patch.object(review_records, "several", lambda s, t: True):
-            self.assertEqual(review_records.brief_words(self.store, self.task, "ht", "/f"), "")
-        self.assertNotIn("review_records", self.task)
-        self.assertFalse(review_records.on(self.task))
+    def test_several_reviewers_are_each_fixed_with_the_brief(self):
+        """dmalis/shepherdr#730: 3.2.26's Review by both is started and recorded by Herdr too, one slot per reviewer,
+        fixed with the brief; a reviewer whose CLI can't review here is kept as missing, never dropped. One reviewer:
+        nothing kept, as before."""
         from shepherdr_task import settings
-        with mock.patch.object(settings, "reviewer_picks", lambda s, t, space=None: [{"agent": "claude"}, {"agent": "codex"}]):
-            self.assertTrue(review_records.several(self.store, self.task))
-        with mock.patch.object(settings, "reviewer_picks", lambda s, t, space=None: [{"agent": "codex"}]):
-            self.assertFalse(review_records.several(self.store, self.task))
+        lines = [{"label": "Reviewer", "value": {"agent": "codex", "command": "codex -m a"},
+                  "notice": "Claude Code can't review because it isn't installed here."}]
+        with mock.patch.object(review_records, "setting_on", lambda s, t: True), \
+                mock.patch.object(settings, "reviewer_picks", lambda s, t, space=None: [{"agent": "codex"}, {"agent": "claude"}]), \
+                mock.patch.object(settings, "task_settings", lambda s, t, space=None: lines):
+            words = review_records.brief_words(self.store, self.task, "ht", "/f")
+        self.assertTrue(review_records.on(self.task))
+        self.assertEqual(self.task["review_reviewers"], [
+            {"agent": "codex", "command": "codex -m a", "model": "default"},
+            {"agent": "claude", "why": "Claude Code can't review because it isn't installed here."}])
+        self.assertIn("You have 2 reviewers (Codex and Claude Code, one per Reviewer line): Herdr starts them side by side", words)
+        self.assertIn("A round passes only when every one passes", words)
+        with mock.patch.object(review_records, "setting_on", lambda s, t: True), \
+                mock.patch.object(settings, "reviewer_picks", lambda s, t, space=None: [{"agent": "codex"}]):
+            words = review_records.brief_words(self.store, self.task, "ht", "/f")
+        self.assertNotIn("review_reviewers", self.task, "one reviewer: review_records' own way, unchanged")
+        self.assertNotIn("You have", words)
 
     def test_the_brief_asks_for_the_proof_before_the_round_while_proof_is_on(self):
         """dmalis/shepherdr#678: the proof is published before `reviewed`, so the reviewer's packet lists it; with Proof
@@ -1433,6 +1447,880 @@ class AnOrphanedReviewerIsStillAHelper(unittest.TestCase):
         self.assertEqual(self.agents.owner_of(k), "t2")
         self.terms["t1"]["state"] = "live"
         self.assertEqual(self.agents.owner_of(k), "t1", "its own parent while it lives")
+
+
+class EachReviewerOnItsOwn(unittest.TestCase):
+    """dmalis/shepherdr#730 slice 1 (review_slots.py): a round with two reviewers side by side records each on its own;
+    the round passes only when every one passes; a missing or failed one never passes and never uses a round, and only
+    it runs again; one its provider may have refused stays the person's, the other's result kept."""
+
+    git = ReviewedStartsAndRecords.git
+    commit = ReviewedStartsAndRecords.commit
+    reviewed = ReviewedStartsAndRecords.reviewed
+
+    def setUp(self):
+        ReviewedStartsAndRecords.setUp(self)
+        # Settings' live check at the person's go-ahead (review_slots.live_command): each CLI as it finds it now
+        self.live = {"codex": ("codex -m a", None, "a"), "claude": ("claude -m b", None, "b")}
+        p = mock.patch("shepherdr_task.review_slots.live_command", lambda s, t, a: self.live.get(a, (None, "not here.", None)))
+        p.start()
+        self.addCleanup(p.stop)
+
+    def two(self):
+        self.task["review_reviewers"] = [{"agent": "codex", "command": "codex -m a"}, {"agent": "claude", "command": "claude -m b"}]
+        return self.commit("fixed")
+
+    def rows(self):
+        """The newest launch of each slot, by slot."""
+        out = {}
+        for x in self.task.get("review_launches") or []:
+            out[x.get("slot")] = x
+        return out
+
+    def answer(self, row, words, end="complete"):
+        """That reviewer's own log (found by its launch id) and hc's turn 1."""
+        with open(row["prompt"]) as f:
+            prompt = f.read()
+        row["log"] = write(os.path.join(self.root, f"{row['id']}.jsonl"), codex_rows(prompt, words, end, cwd=self.wt))
+        self.hc.terms[row["address"]].update(turn=1, status={"state": "idle" if end != "error" else "error"})
+
+    def starts(self):
+        return [c for c in self.hc.calls if c[:3] == ["hc", "run", "--bg"]]
+
+    def test_two_reviewers_start_side_by_side_on_the_same_commit(self):
+        a = self.two()
+        v, text = self.reviewed()
+        r = self.rows()
+        self.assertEqual((r[1]["name"], r[2]["name"]), ("shep-1-review", "shep-1-review-2"), "upstream's worker.md names")
+        self.assertEqual((r[1]["sha"], r[2]["sha"], r[1]["agent"], r[2]["agent"]), (a, a, "codex", "claude"))
+        self.assertEqual([c[c.index("--") + 1:][0] for c in self.starts()], ["codex", "claude"], "each its own Reviewer line")
+        self.assertIn("started your reviewers on commit", text)
+        self.assertIn("shep-1-review-2", text)
+        self.assertEqual(v["slots"], "Codex still reviewing; Claude Code still reviewing")
+        self.assertNotIn("reviews", self.task)
+
+    def test_both_pass_and_the_round_passes(self):
+        a = self.two()
+        self.reviewed()
+        r = self.rows()
+        self.answer(r[1], "Nothing at or above major.\nRisky change: no\nVerdict: nothing to fix")
+        v, text = self.reviewed()
+        self.assertNotIn("reviews", self.task, "one reviewer's answer is no round")
+        self.assertIn("Codex passed; Claude Code still reviewing", text)
+        self.assertEqual(self.hc.terms[r[1]["address"]]["state"], "finished", "its result kept, then it ended")
+        self.answer(r[2], "Fine.\nRisky change: no\nVerdict: nothing to fix")
+        v, text = self.reviewed()
+        [rec] = self.task["reviews"]
+        self.assertEqual((rec["round"], rec["head"], rec["verdict"], rec["risk"]), (1, a, "clear", {"risky": False}))
+        self.assertEqual([(x["agent"], x["outcome"], x["head"]) for x in rec["slots"]],
+                         [("codex", "passed", a), ("claude", "passed", a)])
+        self.assertTrue(all("against main" in x["covered"] for x in rec["slots"]), rec["slots"])
+        self.assertEqual(commands.rounds_used(self.task), 1)
+        self.assertIn("round's verdict (must fix when any reviewer's is): nothing to fix", text)
+        self.task["head"] = a
+        self.assertIsNone(review_records.refusal(self.store, self.task, self.wt, commands.review_refusal, lambda *x: False))
+        from shepherdr_task import review_without
+        self.assertIn("Reviewers (round 1, commit", review_without.with_note("- did it", self.task))
+        self.assertIn("Codex passed; Claude Code passed.", review_without.with_note("- did it", self.task))
+
+    def test_one_must_fix_makes_the_round_need_fixes(self):
+        a = self.two()
+        self.reviewed()
+        r = self.rows()
+        self.answer(r[1], "Risky change: no\nVerdict: nothing to fix")
+        self.answer(r[2], "1. major: the retry loses the login.\nRisky change: yes, sign-in\nVerdict: must fix")
+        v, text = self.reviewed()
+        [rec] = self.task["reviews"]
+        self.assertEqual(rec["verdict"], "must_fix")
+        self.assertEqual(rec["risk"], {"risky": True, "why": "Claude Code: sign-in"})
+        self.assertIn("the retry loses the login", rec["text"])
+        self.assertIn("Codex passed; Claude Code found what must be fixed", text)
+        self.task["head"] = a
+        self.assertIn(f"must be fixed on {a[:7]}", review_records.refusal(self.store, self.task, self.wt,
+                                                                          commands.review_refusal, lambda *x: False))
+
+    def test_a_missing_answer_reruns_only_that_reviewer_and_uses_no_round(self):
+        a = self.two()
+        self.reviewed()
+        r = self.rows()
+        self.answer(r[1], "Risky change: no\nVerdict: nothing to fix")
+        self.hc.terms[r[2]["address"]].update(state="finished")   # it ended with no answer in its log
+        v, text = self.reviewed()
+        self.assertEqual(len(self.starts()), 2, "the Assistant's check: never started again on its own")
+        self.assertNotIn("reviews", self.task)
+        self.assertEqual(commands.rounds_used(self.task), 0, "a missing reviewer never uses a round")
+        self.assertIn("Codex passed; Claude Code stopped before its findings", text)
+        self.assertIn("is the person's", text)
+        self.assertIn("--go-ahead", text)
+        # only the person's word reruns it: only that reviewer, on the round's own commit
+        v, text = self.reviewed(go_ahead="Try Claude once more", reviewer=["claude"])
+        again = self.rows()[2]
+        self.assertNotEqual(again["id"], r[2]["id"])
+        self.assertEqual((again["sha"], again["name"]), (a, "shep-1-review-2"), "on the round's own commit")
+        self.assertEqual(len(self.starts()), 3)
+        # a missing verdict line is no pass either: the person's again
+        self.answer(again, "Looks fine to me.")
+        v, text = self.reviewed()
+        self.assertNotIn("reviews", self.task)
+        self.assertEqual(len(self.starts()), 3)
+        self.assertIn("Claude Code (it gave no Verdict line) is the person's", text)
+        v, text = self.reviewed(go_ahead="Try Claude once more", reviewer=["claude"])
+        self.assertEqual(len(self.starts()), 4)
+        self.answer(self.rows()[2], "Risky change: no\nVerdict: nothing to fix")
+        self.reviewed()
+        [rec] = self.task["reviews"]
+        self.assertEqual((rec["round"], rec["verdict"]), (1, "clear"))
+        self.assertEqual(commands.rounds_used(self.task), 1)
+
+    def test_a_refused_reviewer_waits_for_the_person_and_the_others_result_is_kept(self):
+        a = self.two()
+        self.reviewed()
+        r = self.rows()
+        self.answer(r[1], "Risky change: no\nVerdict: nothing to fix")
+        self.answer(r[2], None, end="error")   # an error before its findings: maybe its provider refusing it
+        v, text = self.reviewed()
+        self.assertIn("Claude Code (it ended in an error) is the person's: Herdr doesn't start it again on its own and no "
+                      "other reviewer stands in; it keeps Codex's result", text)
+        self.assertIn("--go-ahead \"<their own words>\" --reviewer claude`", text)
+        self.assertIn("--without \"<their own words>\" --reviewer claude`", text)
+        self.assertEqual(len(self.starts()), 2, "never started again on its own")
+        v, text = self.reviewed()
+        self.assertEqual(len(self.starts()), 2, "not on a second reviewed either")
+        self.assertNotIn("reviews", self.task)
+        rnd = self.task["review_round"]
+        self.assertEqual([x["state"] for x in rnd["slots"]], ["passed", "refused"])
+        self.task["head"] = a
+        why = review_records.refusal(self.store, self.task, self.wt, commands.review_refusal, lambda *x: False)
+        self.assertIn("is the person's", why)
+        # the person's word to go on without it: the round is Codex's, recorded with the waiver
+        with self.assertRaises(Exception) as e:
+            self.reviewed(without="Go on without Claude")   # which reviewer: --reviewer, never guessed from words
+        self.assertIn("--reviewer", str(e.exception))
+        v, text = self.reviewed(without="Go on without Claude", reviewer=["claude"])
+        [rec] = self.task["reviews"]
+        self.assertEqual(rec["verdict"], "clear")
+        self.assertIn("one was skipped on the person's word, with no verdict", text, "never a plain nothing to fix")
+        self.assertIn("Claude Code was skipped on the person's word and hasn't judged the change since", text)
+        self.assertEqual([(x["agent"], x["outcome"]) for x in rec["slots"]], [("codex", "passed"), ("claude", "waived")])
+        self.assertEqual(rec["slots"][1]["waived"], "Go on without Claude")
+        self.assertEqual(len(self.starts()), 2)
+        from shepherdr_task import review_slots, review_without
+        self.assertEqual(review_slots.note(self.task), f"Reviewers (round 1, commit {a[:7]}): Codex passed; Claude Code "
+                                                        "stopped with an error (maybe refused by its provider), then skipped "
+                                                        "on your word. Skipped on the person's word: “Go on without Claude”. "
+                                                        "Claude Code hasn't judged the change since it was skipped, so its "
+                                                        "merge waits for the person.")
+        self.assertEqual(rec["waived"], ["claude"])
+        # review round 1's blocker: a skipped reviewer is no pass of its own: the merge waits for the person
+        from shepherdr_task import review_risk
+        self.assertEqual(review_risk.hold_words(rec), review_risk.WAIVED + ".")
+        self.assertEqual(review_risk.policy(self.store, self.task, "checks"), "ask")
+        # and a later round never starts it again on its own: it stays skipped, with the person's words
+        b = self.commit("the next fix")
+        v, text = self.reviewed(answer="nothing to answer")
+        self.assertEqual(len(self.starts()), 3, "only Codex started")
+        self.assertEqual([x["state"] for x in self.task["review_round"]["slots"]], ["running", "waived"])
+        self.answer(self.rows()[1], "Risky change: no\nVerdict: nothing to fix")
+        self.reviewed()
+        self.assertEqual(([x["outcome"] for x in self.task["reviews"][-1]["slots"]], self.task["reviews"][-1]["head"]),
+                         (["passed", "waived"], b))
+        # review round 2's blocker: a later round the others passed never vouches for what the skipped one missed
+        self.task["head"] = b
+        self.assertEqual(review_risk.policy(self.store, self.task, "checks"), "ask")
+        self.assertIn("(Claude Code)", self.task["risk_held"]["why"])
+
+    def test_a_skipped_reviewer_reads_all_it_missed_and_then_lifts_the_hold(self):
+        """Review round 2's blocker: Claude Code skipped in round 1, then started again on the person's word in a later
+        round, reads on from the last commit it judged itself (here none: the whole change), never only round 2's
+        diff; once it judged it, the hold for it lifts."""
+        from shepherdr_task import review_risk
+        a = self.two()
+        self.reviewed()
+        r = self.rows()
+        self.answer(r[1], "Risky change: no\nVerdict: nothing to fix")
+        self.answer(r[2], None, end="error")
+        self.reviewed()
+        self.hc.terms[r[2]["address"]]["state"] = "finished"
+        self.reviewed(without="Go on without Claude", reviewer=["claude"])
+        b = self.commit("the next fix")
+        self.reviewed(go_ahead="Claude can review again", reviewer=["claude"], answer="nothing")
+        r = self.rows()
+        self.assertEqual((r[1]["sha"], r[2]["sha"]), (b, b))
+        with open(r[2]["prompt"]) as f:
+            claude = f.read()
+        with open(r[1]["prompt"]) as f:
+            codex = f.read()
+        self.assertNotIn("The last recorded round", claude, "it never judged round 1: it reads the whole change")
+        self.assertIn("against main", claude)
+        self.assertIn("The last recorded round, round 1", codex, "Codex judged round 1: it reads on from there")
+        self.answer(r[1], "Risky change: no\nVerdict: nothing to fix")
+        self.answer(r[2], "Risky change: no\nVerdict: nothing to fix")
+        self.reviewed()
+        rec = self.task["reviews"][-1]
+        self.assertEqual([x["outcome"] for x in rec["slots"]], ["passed", "passed"])
+        self.assertIn("the whole change", rec["slots"][1]["covered"])
+        self.assertIn(f"what changed since {a[:7]}", rec["slots"][0]["covered"])
+        self.task["head"] = b
+        self.assertEqual(review_risk.policy(self.store, self.task, "checks"), "checks", "it judged all it had missed")
+
+    def test_the_go_ahead_starts_only_the_refused_reviewer(self):
+        self.two()
+        self.reviewed()
+        r = self.rows()
+        self.answer(r[1], "Risky change: no\nVerdict: must fix")
+        self.answer(r[2], None, end="error")
+        self.reviewed()
+        with self.assertRaises(Exception):
+            self.reviewed(go_ahead="")   # only with the person's own words
+        self.hc.terms[r[2]["address"]]["state"] = "finished"   # ended (an errored one is left live, as with one reviewer)
+        self.reviewed(go_ahead="Yes, try Claude again", reviewer=["claude"])
+        self.assertEqual(len(self.starts()), 3)
+        self.assertEqual(self.starts()[-1][self.starts()[-1].index("--name") + 1], "shep-1-review-2")
+        self.assertEqual(self.rows()[2]["go_ahead"], "Yes, try Claude again")
+        self.assertEqual(self.task["review_round"]["slots"][0]["state"], "must_fix", "the other result kept")
+
+    def test_a_crash_after_the_first_launch_never_passes(self):
+        a = self.two()
+        real = self.hc.run
+
+        def run(argv, **kw):
+            if argv[:3] == ["hc", "run", "--bg"] and argv[argv.index("--name") + 1] == "shep-1-review-2":
+                self.hc.calls.append(list(argv))
+                return types.SimpleNamespace(returncode=1, stdout="", stderr="hc: server went away")
+            return real(argv, **kw)
+        saved = []
+        self.store.save = lambda: saved.append(json.loads(json.dumps(self.task.get("review_round"))))
+        with mock.patch.object(review_records, "run", run):
+            v, text = self.reviewed()
+        self.assertEqual([x.get("state") for x in saved[0]["slots"]], ["waiting", "waiting"],
+                         "every slot on disk, waiting, before any reviewer starts")
+        self.assertIn("Codex still reviewing; Claude Code stopped before its findings", text)
+        slots = self.task["review_round"]["slots"]
+        self.assertEqual((slots[0]["state"], slots[1]["state"]), ("running", "failed"))
+        self.assertIn("didn't start", slots[1]["why"])
+        self.answer(self.rows()[1], "Risky change: no\nVerdict: nothing to fix")
+        self.task["head"] = a
+        self.assertIsNotNone(review_records.refusal(self.store, self.task, self.wt, commands.review_refusal, lambda *x: False))
+        self.assertFalse(review_records.passed_for(self.store, self.task, self.wt, a, lambda *x: False))
+        v, text = self.reviewed()   # Codex's result kept; Claude Code is the person's, never started again on its own
+        self.assertNotIn("reviews", self.task)
+        self.assertEqual(len(self.starts()), 2)
+        self.assertIn("Codex passed; Claude Code stopped before its findings", text)
+        self.assertIn("is the person's", text)
+        self.reviewed(go_ahead="Start Claude again", reviewer=["claude"])
+        self.assertEqual((len(self.starts()), self.rows()[2]["sha"]), (3, a), "only on the person's word")
+
+    def test_a_restart_mid_round_keeps_both_reviewers_state(self):
+        a = self.two()
+        self.reviewed()
+        r = self.rows()
+        self.answer(r[1], "Risky change: no\nVerdict: nothing to fix")
+        self.reviewed()
+        # the task list saved and read back (a restart of Herdr, or of the worker)
+        self.store.data["tasks"][0] = json.loads(json.dumps(self.task))
+        self.task = self.store.data["tasks"][0]
+        words = review_records.still_running_words(self.store, self.task)
+        self.assertIn("shep-1-review-2 is still at work on review round 1", words)
+        self.assertNotIn("shep-1-review is still", words, "the finished one's result is kept, not waited for")
+        self.assertEqual([x["state"] for x in self.task["review_round"]["slots"]], ["passed", "running"])
+        self.answer(self.rows()[2], "Risky change: no\nVerdict: nothing to fix")
+        self.reviewed()
+        [rec] = self.task["reviews"]
+        self.assertEqual(([x["outcome"] for x in rec["slots"]], rec["head"]), (["passed", "passed"], a))
+
+    def test_a_restart_after_a_reviewer_errored_keeps_it_refused(self):
+        self.two()
+        self.reviewed()
+        r = self.rows()
+        self.hc.terms[r[2]["address"]].update(state="finished", status={"state": "error"})
+        words = review_records.still_running_words(self.store, self.task)
+        self.assertIn("shep-1-review-2 on review round 1", words)
+        self.assertIn("doesn't start it again on its own", words)
+        self.answer(r[1], "Risky change: no\nVerdict: nothing to fix")
+        v, text = self.reviewed()
+        self.assertEqual([x["state"] for x in self.task["review_round"]["slots"]], ["passed", "refused"])
+        self.assertEqual(len(self.starts()), 2)
+
+    def test_a_reviewer_whose_cli_is_missing_never_passes(self):
+        self.commit("fixed")
+        self.task["review_reviewers"] = [{"agent": "codex", "command": "codex -m a"},
+                                         {"agent": "claude", "why": "Claude Code can't review because it isn't installed here."}]
+        v, text = self.reviewed()
+        self.assertEqual(len(self.starts()), 1)
+        self.assertIn("Claude Code couldn't run here", text)
+        self.answer(self.rows()[1], "Risky change: no\nVerdict: nothing to fix")
+        v, text = self.reviewed()
+        self.assertNotIn("reviews", self.task, "a missing reviewer is no pass")
+        self.assertIn("isn't installed here", text)
+        self.assertIn("--without", text)
+        self.assertEqual(len(self.starts()), 1, "never looked up again and started on its own")
+        # review round 2: the person's go-ahead checks it again, live: still missing, nothing starts
+        self.live["claude"] = (None, "Claude Code can't review because it isn't signed in here.", None)
+        with self.assertRaises(Exception) as e:
+            self.reviewed(go_ahead="Try Claude now", reviewer=["claude"])
+        self.assertIn("still can't review here: Claude Code can't review because it isn't signed in here.", str(e.exception))
+        self.assertEqual(len(self.starts()), 1)
+        self.live["claude"] = ("claude -m c", None, "c")   # signed in now, its Reviewer line on another model
+        self.reviewed(go_ahead="Try Claude now", reviewer=["claude"])
+        self.assertEqual(len(self.starts()), 2, "signed in now: it starts, on their word")
+
+    # ---- review round 1's findings (each failed before its fix) ----------------------------------------------------
+
+    def both_refused(self):
+        a = self.two()
+        self.reviewed()
+        r = self.rows()
+        self.answer(r[1], None, end="error")
+        self.answer(r[2], None, end="error")
+        self.reviewed()
+        for x in r.values():
+            self.hc.terms[x["address"]]["state"] = "finished"
+        return a
+
+    def test_a_go_ahead_starts_only_the_reviewer_it_names(self):
+        self.both_refused()
+        with self.assertRaises(Exception) as e:
+            self.reviewed(go_ahead="Try again")
+        self.assertIn("--reviewer <cli>", str(e.exception))
+        with self.assertRaises(Exception) as e:
+            self.reviewed(go_ahead="Retry Codex, leave Claude alone")   # words alone never pick: review round 2
+        self.assertIn("--reviewer", str(e.exception))
+        with self.assertRaises(Exception) as e:
+            self.reviewed(go_ahead="Try Codex again", reviewer=["claude"])   # words naming only the other one
+        self.assertIn("The person's words name Codex, and --reviewer is Claude Code", str(e.exception))
+        # review round 3's blocker: one word, one reviewer: never both picked at once, never words naming the other
+        for words, picked in (("Try Codex again, leave Claude alone", ["codex", "claude"]),
+                              ("Try both again", ["codex", "claude"]),
+                              ("Try Codex again, leave Claude alone", ["claude"]),
+                              ("Try Codex again, leave Claude alone", ["codex"])):
+            with self.assertRaises(Exception) as e:
+                self.reviewed(go_ahead=words, reviewer=picked)
+            self.assertIn("Nothing was changed", str(e.exception))
+            with self.assertRaises(Exception):
+                self.reviewed(without=words, reviewer=picked)
+        self.assertEqual(len(self.starts()), 2, "nothing started on a word that doesn't say which")
+        self.assertNotIn("reviews", self.task, "nothing skipped either")
+        self.reviewed(go_ahead="Retry Codex", reviewer=["codex"])
+        self.assertEqual(len(self.starts()), 3)
+        self.assertEqual(self.rows()[1]["go_ahead"], "Retry Codex")
+        self.assertEqual([x["state"] for x in self.task["review_round"]["slots"]], ["running", "refused"])
+        # "Try both again": the same words, one command for each, each kept on its own reviewer
+        self.reviewed(go_ahead="Try both again", reviewer=["claude"])
+        self.assertEqual((len(self.starts()), self.rows()[2]["go_ahead"]), (4, "Try both again"))
+
+    def test_a_go_ahead_with_one_waiting_still_names_it(self):
+        """Review round 2's blocker: with only Claude Code refused, "Try Codex again" never starts Claude Code."""
+        self.two()
+        self.reviewed()
+        r = self.rows()
+        self.answer(r[1], "Risky change: no\nVerdict: must fix")
+        self.answer(r[2], None, end="error")
+        self.reviewed()
+        self.hc.terms[r[2]["address"]]["state"] = "finished"
+        with self.assertRaises(Exception) as e:
+            self.reviewed(go_ahead="Try Codex again")
+        self.assertIn("--reviewer", str(e.exception))
+        with self.assertRaises(Exception) as e:
+            self.reviewed(go_ahead="Try Codex again", reviewer=["codex"])
+        self.assertIn("Codex isn't waiting for the person", str(e.exception))
+        with self.assertRaises(Exception) as e:
+            self.reviewed(go_ahead="Try Codex again", reviewer=["claude"])
+        self.assertIn("name Codex, and --reviewer is Claude Code", str(e.exception))
+        self.assertEqual(len(self.starts()), 2)
+        with self.assertRaises(Exception) as e:
+            self.reviewed(reviewer=["claude"])   # --reviewer goes with the person's word
+        self.assertIn("give it with one of them", str(e.exception))
+        self.reviewed(go_ahead="Yes, try it again", reviewer=["Claude Code"])
+        self.assertEqual((len(self.starts()), self.rows()[2]["go_ahead"]), (3, "Yes, try it again"))
+
+    def test_a_refusal_outlives_its_round(self):
+        """A round decided without a refused reviewer never lets the next round start it on its own."""
+        self.both_refused()
+        self.reviewed(without="Go on without Claude", reviewer=["claude"])
+        self.reviewed(go_ahead="Try Codex again", reviewer=["codex"])
+        self.answer(self.rows()[1], "Risky change: no\nVerdict: must fix")
+        self.reviewed()
+        self.assertEqual([x["outcome"] for x in self.task["reviews"][-1]["slots"]], ["must_fix", "waived"])
+        self.commit("the fix")
+        self.reviewed(answer="fixed")
+        self.assertEqual(len(self.starts()), 4, "the next round starts Codex alone")
+        # both skipped on the person's word: nothing to start, and reviewed says so
+        self.task["review_held"]["codex"] = {"state": "refused", "at": self.task["review_held"]["claude"]["at"],
+                                             "waived": "Go on without both"}
+        self.task.pop("review_round")
+        self.rows()[1]["state"] = "recorded"
+        self.commit("more")
+        with self.assertRaises(Exception) as e:
+            self.reviewed(answer="more")
+        self.assertIn("go on without every one of its reviewers", str(e.exception))
+        self.assertEqual(len(self.starts()), 4)
+
+    def test_waiving_every_reviewer_says_each_ones_own_outcome(self):
+        self.two()
+        self.task["review_reviewers"][1] = {"agent": "claude", "why": "Claude Code can't review because it isn't installed here."}
+        # an earlier round of this run found it risky: the hand-in without review says so
+        self.task["reviews"] = [{"round": 1, "result": "report", "launch": "rv-0", "head": "0" * 40, "verdict": "must_fix",
+                                 "at": 1, "risk": {"risky": True, "why": "it touches sign-in"}}]
+        self.task["started"] = 0
+        a = self.commit("fixed again")
+        self.reviewed(answer="fixed")
+        self.answer(self.rows()[1], None, end="error")
+        self.reviewed()
+        self.hc.terms[self.rows()[1]["address"]]["state"] = "finished"
+        self.reviewed(without="Hand it in without them", reviewer=["codex"])
+        self.assertNotIn("review_without", self.task, "Claude Code is still the person's to decide")
+        self.reviewed(without="Hand it in without them", reviewer=["claude"])
+        from shepherdr_task import review_without
+        line = review_without.note(self.task)
+        self.assertIn(f"none of its reviewers gave its findings on commit {a[:7]}", line)
+        self.assertIn("Codex stopped with an error (maybe refused by its provider), then skipped on your word", line)
+        self.assertIn("Claude Code couldn't run here, then skipped on your word", line)
+        self.assertIn("An earlier round said it is risky: it touches sign-in.", line)
+        self.assertNotIn("its Claude Code reviewer ended in an error", line)
+
+    def test_a_round_after_a_hand_in_without_review_replaces_its_line(self):
+        """Review round 2: both skipped, then the person had both review after all: the hand-in says what they found,
+        never both "No review ran" and "both passed"."""
+        from shepherdr_task import review_without
+        self.both_refused()
+        self.reviewed(without="Hand it in", reviewer=["codex"])
+        self.reviewed(without="Hand it in", reviewer=["claude"])
+        old = review_without.with_note("- did it", self.task)
+        self.assertIn("No review ran", old)
+        self.task["details"] = old   # handed in, then back at work
+        self.reviewed(go_ahead="Review it after all", reviewer=["codex"])
+        self.assertEqual([x["state"] for x in self.task["review_round"]["slots"]], ["running", "waived"])
+        self.reviewed(go_ahead="Review it after all", reviewer=["claude"])   # skipped, started again on their word
+        self.assertEqual([x["state"] for x in self.task["review_round"]["slots"]], ["running", "running"])
+        r = self.rows()
+        self.answer(r[1], "Risky change: no\nVerdict: nothing to fix")
+        self.answer(r[2], "Risky change: no\nVerdict: nothing to fix")
+        self.reviewed()
+        self.assertNotIn("review_without", self.task)
+        new = review_without.with_note(old, self.task)   # a hand-in again, its old details given back
+        self.assertNotIn("No review ran", new)
+        self.assertIn("Codex passed; Claude Code passed.", new)
+        self.assertEqual(new.count("Reviewers (round"), 1)
+        # review round 3: the card's own details (shown as kept) were brought up to date by reviewed itself
+        self.assertNotIn("No review ran", self.task["details"])
+        self.assertIn("Codex passed; Claude Code passed.", self.task["details"])
+        self.assertIn("- did it", self.task["details"])
+
+    def test_an_open_round_is_on_the_hand_in(self):
+        """Review round 2: a refusal in a round still open is in the card's line, not the older round's pass."""
+        from shepherdr_task import review_slots
+        a = self.two()
+        self.reviewed()
+        r = self.rows()
+        self.answer(r[1], "Risky change: no\nVerdict: nothing to fix")
+        self.answer(r[2], "Risky change: no\nVerdict: nothing to fix")
+        self.reviewed()
+        from shepherdr_task import review_without
+        self.task["details"] = review_without.with_note("- did it", self.task)   # ready once, then back at work
+        self.assertIn("Codex passed; Claude Code passed.", self.task["details"])
+        b = self.commit("more")
+        self.reviewed(answer="more")
+        r = self.rows()
+        self.answer(r[1], "Risky change: no\nVerdict: nothing to fix")
+        self.answer(r[2], None, end="error")
+        self.reviewed()
+        line = (f"Reviewers (round 2, commit {b[:7]}, not finished): Codex passed; Claude Code stopped with an "
+                "error (maybe refused by its provider).")
+        self.assertEqual(review_slots.note(self.task), line)
+        self.assertNotEqual(a, b)
+        # review round 3: the card shows the details as kept: reviewed keeps them current, never the older pass
+        self.assertEqual(self.task["details"], f"- did it\n- {line}")
+
+    def test_a_skip_while_the_other_still_runs_waits_for_it(self):
+        self.both_refused()
+        self.reviewed(go_ahead="Try it again", reviewer=["codex"])
+        v, text = self.reviewed(without="Go on without it", reviewer=["claude"])
+        self.assertNotIn("review_without", self.task, "never a hand-in without review while Codex reads it")
+        self.assertNotIn("reviews", self.task)
+        self.assertEqual([x["state"] for x in self.task["review_round"]["slots"]], ["running", "waived"])
+        self.answer(self.rows()[1], "Risky change: no\nVerdict: nothing to fix")
+        self.reviewed()
+        self.assertEqual([x["outcome"] for x in self.task["reviews"][-1]["slots"]], ["passed", "waived"])
+
+    def test_one_reviewer_keeps_its_details_as_they_are(self):
+        self.commit("fixed")
+        self.task["details"] = "- did it"
+        self.reviewed()
+        self.assertEqual(self.task["details"], "- did it")
+
+    def test_a_waived_round_is_no_pass_but_ready_takes_it_by_the_persons_word(self):
+        """Review round 3: a round decided without a skipped reviewer is never a pass (passed_for, the Final check's
+        gate); ready takes it only by the person's word (waived_on), and its merge waits for them."""
+        from shepherdr_task import review_risk, review_slots
+        a = self.two()
+        self.reviewed()
+        r = self.rows()
+        self.answer(r[1], "Risky change: no\nVerdict: nothing to fix")
+        self.answer(r[2], None, end="error")
+        self.reviewed()
+        self.hc.terms[r[2]["address"]]["state"] = "finished"
+        self.reviewed(without="Go on without Claude", reviewer=["claude"])
+        self.task["head"] = a
+        self.assertFalse(review_records.passed_for(self.store, self.task, self.wt, a, lambda *x: False))
+        self.assertTrue(review_slots.waived_on(self.store, self.task, self.wt, a, lambda *x: False))
+        self.assertIsNone(review_records.refusal(self.store, self.task, self.wt, lambda *x: "a round is missing",
+                                                 lambda *x: False), "ready takes it, on the person's word")
+        self.assertEqual(review_risk.policy(self.store, self.task, "auto"), "ask", "and its merge waits for them")
+        # a must-fix from the reviewer that judged it is never taken this way
+        self.task["reviews"][-1]["verdict"] = "must_fix"
+        self.assertFalse(review_slots.waived_on(self.store, self.task, self.wt, a, lambda *x: False))
+        # nor a round on another commit
+        b = self.commit("later")
+        self.task["reviews"][-1]["verdict"] = "clear"
+        self.assertFalse(review_slots.waived_on(self.store, self.task, self.wt, b, lambda *x: False))
+
+    def test_a_crash_mid_start_of_a_reviewer_that_was_refused_keeps_it_refused(self):
+        """Review round 3's blocker: `reviewed` died after starting Claude Code, before keeping its launch row; that
+        reviewer then ended in an error (its log says so). Recovery reads it, and never starts it again on its own."""
+        self.two()
+        self.reviewed()
+        r = self.rows()
+        self.answer(r[1], "Risky change: no\nVerdict: nothing to fix")
+        self.answer(r[2], None, end="error")
+        lid = r[2]["id"]
+        self.task["review_launches"].remove(r[2])
+        self.task["review_round"]["slots"][1]["state"] = "starting"
+        self.hc.terms[r[2]["address"]].update(state="finished")   # ended, still known to hc by its label
+        v, text = self.reviewed()
+        self.assertEqual(self.task["review_round"]["slots"][1]["state"], "refused")
+        self.assertEqual(len(self.starts()), 2, "never started again on its own")
+        self.assertIn("is the person's", text)
+        # hc forgot it too: its own log (found by the launch id) still says it ended in an error
+        self.task["review_launches"] = [x for x in self.task["review_launches"] if x.get("id") != lid]
+        self.task["review_round"]["slots"][1].update(state="starting")
+        self.task.pop("review_held", None)
+        self.hc.terms.pop(r[2]["address"])
+        with mock.patch("shepherdr_task.review_records.logs_of", lambda s, t, row, k: iter([r[2]["log"]])):
+            v, text = self.reviewed()
+        self.assertEqual(self.task["review_round"]["slots"][1]["state"], "refused")
+        self.assertEqual(len(self.starts()), 2)
+
+    def timing_out(self, *agents):
+        """hc run that starts the reviewer, then never answers, for these CLIs."""
+        real = self.hc.run
+
+        def run(argv, **kw):
+            got = real(argv, **kw)
+            if argv[:3] == ["hc", "run", "--bg"] and argv[argv.index("--") + 1] in agents:
+                raise subprocess.TimeoutExpired(argv, 30)
+            return got
+        return mock.patch.object(review_records, "run", run)
+
+    def test_a_start_hc_never_confirmed_is_the_persons(self):
+        """The Assistant's check: Claude Code's start timed out (it began, and its provider refused it). Its slot is the
+        person's at once, "didn't confirm its start": never started again on its own, whatever hc says later."""
+        a = self.two()
+        with self.timing_out("claude"):
+            v, text = self.reviewed()
+        sl = self.task["review_round"]["slots"][1]
+        self.assertEqual((sl["state"], len(self.starts())), ("failed", 2))
+        self.assertIn("Claude Code didn't confirm its start", text)
+        addr = next(x for x, k in self.hc.terms.items() if k["labels"].get("shepherdr.agent") == "claude")
+        self.hc.terms[addr].update(state="finished", turn=1, status={"state": "error"})
+        self.answer(self.rows()[1], "Risky change: no\nVerdict: nothing to fix")
+        for _ in range(3):
+            v, text = self.reviewed()
+        self.assertEqual(len(self.starts()), 2, "never started again on its own")
+        self.assertIn("is the person's", text)
+        self.reviewed(go_ahead="Start Claude again", reviewer=["claude"])
+        self.assertEqual((len(self.starts()), self.rows()[2]["sha"]), (3, a), "only on the person's word")
+
+    def test_every_start_timing_out_keeps_the_round_and_starts_nothing_again(self):
+        """Codex's case: every start timed out. The round is kept (they may have begun), both are the person's, and
+        nothing starts again on its own."""
+        self.two()
+        with self.timing_out("codex", "claude"):
+            v, text = self.reviewed()
+        self.assertIn("review_round", self.task, "kept: they may have begun")
+        self.assertEqual([x["state"] for x in self.task["review_round"]["slots"]], ["failed", "failed"])
+        for _ in range(2):
+            v, text = self.reviewed()
+        self.assertEqual(len(self.starts()), 2)
+        self.assertIn("are the person's", text)
+        self.assertNotIn("reviews", self.task)
+
+    def test_a_recovered_errored_reviewer_with_a_failed_get_and_no_log_is_never_restarted(self):
+        """Codex's case: a crash mid-start; `hc ls` finds the reviewer (ended in an error), then `hc get` fails and it
+        has no log. A failed get is unknown: while the label lookup answers, it is read as refused; while that fails
+        too, it waits. Never started again on its own."""
+        self.two()
+        self.reviewed()
+        r = self.rows()
+        self.answer(r[1], "Risky change: no\nVerdict: nothing to fix")
+        self.task["review_launches"].remove(r[2])
+        self.task["review_round"]["slots"][1]["state"] = "starting"
+        self.hc.terms[r[2]["address"]].update(state="finished", turn=1, status={"state": "error"})
+        real = self.hc.get
+        ls_up = {"on": False}
+
+        def get(*args):
+            if args[:1] == ("get",) and args[1] == r[2]["address"]:
+                return None   # hc get fails
+            if args[:2] == ("ls", "--label") and not ls_up["on"] and self.task["review_round"]["slots"][1]["state"] != "starting":
+                return None   # after it was found, the lookup fails too for a while
+            return real(*args)
+        with mock.patch.object(review_records, "hc_json", get), \
+                mock.patch("shepherdr_task.review_records.logs_of", lambda *a: iter([])):
+            self.reviewed()
+            self.assertEqual(self.task["review_round"]["slots"][1]["state"], "running", "found by ls: unknown, waits")
+            self.assertEqual(len(self.starts()), 2)
+            ls_up["on"] = True
+            v, text = self.reviewed()
+        self.assertEqual(self.task["review_round"]["slots"][1]["state"], "refused")
+        self.assertEqual(len(self.starts()), 2, "never started again on its own")
+
+    def test_a_recovered_errored_reviewer_whose_ls_status_is_a_word_is_refused_first(self):
+        """The Assistant's last check: a crash mid-start, `hc get` fails, there is no log, and `hc ls` gives `status`
+        as a bare word ("error"): collection never crashes on it, and the refusal is on the row before the log is read
+        (so a failure there can't lose it). It is refused and never started again on its own."""
+        self.two()
+        self.reviewed()
+        r = self.rows()
+        self.answer(r[1], "Risky change: no\nVerdict: nothing to fix")
+        self.task["review_launches"].remove(r[2])
+        self.task["review_round"]["slots"][1]["state"] = "starting"
+        self.hc.terms[r[2]["address"]].update(state="finished", turn=1, status={"state": "error"})
+        real = self.hc.get
+
+        def get(*args):
+            if args[:1] == ("get",) and args[1] == r[2]["address"]:
+                return None   # hc get fails
+            got = real(*args)
+            if args[:2] == ("ls", "--label") and isinstance(got, dict):
+                got = {**got, "terminals": [{**x, "status": "error"} for x in got.get("terminals") or []]}
+            return got
+        seen = []
+
+        def logs(s, t, row, k):
+            seen.append((row.get("state"), row.get("why")))
+            raise OSError("its log can't be read")
+        with mock.patch.object(review_records, "hc_json", get), \
+                mock.patch("shepherdr_task.review_records.logs_of", lambda *a: iter([])):
+            self.reviewed()   # found again by ls
+            with mock.patch.object(review_records, "logs_of", logs), self.assertRaises(OSError):
+                review_records.collect(self.store, self.task, next(x for x in self.task["review_launches"]
+                                                                   if x.get("slot") == 2))
+            self.assertEqual(seen, [("failed", "an error")], "the refusal is on the row before its log is read")
+            v, text = self.reviewed()   # a bare-word status never crashes collection
+        self.assertEqual(self.task["review_round"]["slots"][1]["state"], "refused")
+        self.assertEqual(len(self.starts()), 2, "never started again on its own")
+
+    def test_hc_refusing_a_start_still_fails_it(self):
+        """hc said it didn't start (an error exit): that slot is failed, the person's."""
+        self.two()
+        real = self.hc.run
+
+        def run(argv, **kw):
+            if argv[:3] == ["hc", "run", "--bg"] and argv[argv.index("--") + 1] == "claude":
+                self.hc.calls.append(list(argv))
+                return types.SimpleNamespace(returncode=1, stdout="", stderr="no such session")
+            return real(argv, **kw)
+        with mock.patch.object(review_records, "run", run):
+            self.reviewed()
+        self.assertEqual(self.task["review_round"]["slots"][1]["state"], "failed")
+
+    def test_a_first_review_puts_each_outcome_on_the_card(self):
+        """The final check's finding: a task with no details yet (never handed in) shows each reviewer's outcome on
+        its card as soon as reviewed records it."""
+        a = self.two()
+        self.assertNotIn("details", self.task)
+        self.reviewed()
+        r = self.rows()
+        self.answer(r[1], "Risky change: no\nVerdict: nothing to fix")
+        self.answer(r[2], None, end="error")
+        self.reviewed()
+        self.assertEqual(self.task["details"], f"- Reviewers (round 1, commit {a[:7]}, not finished): Codex passed; "
+                                               "Claude Code stopped with an error (maybe refused by its provider).")
+
+    def test_a_retry_records_the_model_that_ran(self):
+        """Review round 3: Settings' Reviewer line moved to another model before the person's go-ahead: the slot
+        records the model of the command that ran."""
+        self.two()
+        self.reviewed()
+        r = self.rows()
+        self.answer(r[1], "Risky change: no\nVerdict: nothing to fix")
+        self.answer(r[2], None, end="error")
+        self.reviewed()
+        self.hc.terms[r[2]["address"]]["state"] = "finished"
+        self.live["claude"] = ("claude -m c", None, "c")
+        self.reviewed(go_ahead="Try it again", reviewer=["claude"])
+        self.assertEqual(self.starts()[-1][self.starts()[-1].index("--") + 1:][:3], ["claude", "-m", "c"])
+        self.answer(self.rows()[2], "Risky change: no\nVerdict: nothing to fix")
+        self.reviewed()
+        self.assertEqual(self.task["reviews"][-1]["slots"][1]["model"], "c")
+
+    def test_a_missing_verdict_is_the_persons_at_once(self):
+        """The Assistant's check: no automatic retry at all. A reviewer with no Verdict line is ended (at rest) and
+        waits for the person; their word starts it again on the round's commit."""
+        a = self.two()
+        self.reviewed()
+        r = self.rows()
+        self.answer(r[1], "Risky change: no\nVerdict: nothing to fix")
+        self.answer(r[2], "Looks fine to me.")   # no Verdict line, its reviewer still live at rest
+        v, text = self.reviewed()
+        self.assertEqual(self.hc.terms[r[2]["address"]]["state"], "finished", "ended at rest")
+        self.assertEqual(len(self.starts()), 2, "never started again on its own")
+        self.assertEqual(self.task["review_round"]["slots"][1]["state"], "failed")
+        self.assertIn("Claude Code (it gave no Verdict line) is the person's", text)
+        self.reviewed(go_ahead="Run Claude again", reviewer=["claude"])
+        self.assertEqual((len(self.starts()), self.rows()[2]["sha"]), (3, a))
+
+    def test_a_reviewer_someone_talks_to_is_left_and_waits_for_the_person(self):
+        self.two()
+        self.reviewed()
+        r = self.rows()
+        self.answer(r[1], "Risky change: no\nVerdict: nothing to fix")
+        self.answer(r[2], "Looks fine to me.")
+        with mock.patch.object(review_records, "end", lambda row, k: "left"):   # someone talks to it: left running
+            v, text = self.reviewed()
+        self.assertEqual(self.task["review_round"]["slots"][1]["state"], "failed")
+        self.assertIn("left running on a later turn", text)
+        self.assertEqual(len(self.starts()), 2, "nothing started on its own")
+
+    def test_a_failure_saved_before_its_reviewer_ended_never_starts_on_recovery(self):
+        """Review round 2's case under the Assistant's check: `reviewed` died after saving the failed result: the next
+        one starts nothing on its own; the slot waits for the person."""
+        self.two()
+        self.reviewed()
+        r = self.rows()
+        self.answer(r[1], "Risky change: no\nVerdict: nothing to fix")
+        self.answer(r[2], "Looks fine to me.")   # no Verdict line
+        sl = self.task["review_round"]["slots"][1]
+        r[2]["state"] = "recorded"
+        sl.update(state="failed", why="it gave no Verdict line")
+        v, text = self.reviewed()
+        self.assertEqual((sl["state"], len(self.starts())), ("failed", 2))
+        self.assertIn("is the person's", text)
+
+    def test_a_crash_between_two_starts_starts_the_other_on_recovery(self):
+        """Review round 2: `reviewed` died after starting Codex, before Claude Code: its slot is on disk, waiting, and
+        the next reviewed starts it (Codex's reviewer found again, never started twice)."""
+        a = self.two()
+        real = review_records.start
+        calls = []
+
+        def start(*x, **kw):
+            calls.append(kw.get("slot"))
+            if kw.get("slot") == 2 and len(calls) == 2:
+                raise KeyboardInterrupt   # the process dies mid-start
+            return real(*x, **kw)
+        saved = []
+        self.store.save = lambda: saved.append(json.loads(json.dumps(self.task)))
+        with mock.patch.object(review_records, "start", start), self.assertRaises(KeyboardInterrupt):
+            self.reviewed()
+        # what is on disk: Codex starting (its launch id saved, its row not), Claude Code waiting
+        disk = next(x for x in reversed(saved) if [s.get("state") for s in x["review_round"]["slots"]] == ["running", "waiting"]
+                    or [s.get("state") for s in x["review_round"]["slots"]] == ["starting", "waiting"])
+        self.task.clear()
+        self.task.update(disk)
+        self.task["review_round"]["slots"][1]["state"] = "waiting"
+        v, text = self.reviewed()
+        self.assertEqual([x["state"] for x in self.task["review_round"]["slots"]], ["running", "running"])
+        self.assertEqual(len(self.starts()), 2, "Codex once, Claude Code once")
+        self.assertEqual(self.rows()[2]["sha"], a)
+        self.assertNotIn("None", text)
+
+    def test_a_crash_mid_start_is_found_again_by_its_launch_id(self):
+        """The round and each slot's launch id are saved before its hc run; a `reviewed` that died after starting the
+        reviewer but before keeping its launch row finds it by its label and reads it on."""
+        a = self.two()
+        saved = []
+        self.store.save = lambda: saved.append(json.loads(json.dumps(self.task.get("review_round"))))
+        self.reviewed()
+        self.assertTrue(any(r and [x.get("state") for x in r["slots"]] == ["running", "starting"] for r in saved),
+                        "the second slot was on disk as starting, with its launch id, before its start")
+        # as if it died there: its launch row never kept, its reviewer running under its launch id
+        r = self.rows()
+        lid = r[2]["id"]
+        self.task["review_launches"].remove(r[2])
+        self.task["review_round"]["slots"][1]["state"] = "starting"
+        k = self.hc.terms[r[2]["address"]]
+        k["labels"] = {"shepherdr.review": lid}
+        with mock.patch("shepherdr_task.review_slots.hc_json",
+                        lambda *x: {"terminals": [k]} if x[:3] == ("ls", "--label", f"shepherdr.review={lid}") else None):
+            self.reviewed()
+        again = self.rows()[2]
+        self.assertEqual((again["id"], again["address"], again["sha"]), (lid, k["address"], a))
+        self.assertEqual(len(self.starts()), 2, "adopted, never started twice")
+        self.answer(self.rows()[1], "Risky change: no\nVerdict: nothing to fix")
+        self.answer(again, "Risky change: no\nVerdict: nothing to fix")
+        self.reviewed()
+        self.assertEqual([x["outcome"] for x in self.task["reviews"][-1]["slots"]], ["passed", "passed"])
+
+    def test_a_crash_mid_start_with_nothing_found_is_the_persons(self):
+        """The Assistant's check: a start herdr-core and the logs know nothing of didn't confirm: the person's, never
+        started again on its own."""
+        self.two()
+        self.reviewed()
+        r = self.rows()
+        self.task["review_launches"].remove(r[2])
+        self.hc.terms[r[2]["address"]]["state"] = "finished"
+        self.task["review_round"]["slots"][1]["state"] = "starting"
+        with mock.patch("shepherdr_task.review_slots.hc_json", lambda *x: {"terminals": []}):
+            v, text = self.reviewed()
+        self.assertEqual(len(self.starts()), 2)
+        self.assertEqual(self.task["review_round"]["slots"][1]["state"], "failed")
+        self.assertIn("Claude Code didn't confirm its start", text)
+        self.assertIn("is the person's", text)
+
+    def test_each_slot_keeps_its_model_and_whole_findings(self):
+        self.two()
+        self.task["review_reviewers"][1]["model"] = "opus"
+        self.task["review_reviewers"][0].pop("model", None)
+        self.reviewed()
+        r = self.rows()
+        # review round 2: a blocker in the middle of a 12 KB answer, where one reviewer's record keeps head and tail
+        long = ("1. major: " + "first " * 1000 + "\n2. blocker: the second reviewer's blocker.\n" + "then " * 1000
+                + "\nRisky change: no\nVerdict: must fix")
+        self.assertGreater(len(long), 10000)
+        self.answer(r[1], "1. major: " + "x " * 3000 + "\nRisky change: no\nVerdict: must fix")
+        self.answer(r[2], long)
+        self.reviewed()
+        rec = self.task["reviews"][-1]
+        self.assertEqual(rec["slots"][1]["model"], "opus")
+        self.assertEqual(rec["slots"][0]["model"], "default", "its CLI's own default, said so")
+        self.assertIn("the second reviewer's blocker", rec["slots"][1]["findings"])
+        self.assertIn("the second reviewer's blocker", rec["text"], "never cut a second time")
+        self.assertNotIn("cut", rec["slots"][1])
+
+    def test_a_reviewer_settings_says_cant_start_is_missing(self):
+        from shepherdr_task import review_slots
+        lines = [{"label": "Reviewer", "value": {"agent": "codex", "command": "codex -m a"}, "cant_start": True,
+                  "notice": "Codex isn't installed here."},
+                 {"label": "Reviewer 2", "value": {"agent": "claude", "command": "claude -m b"}}]
+        self.assertEqual(review_slots.from_lines(["codex", "claude"], lines),
+                         [{"agent": "codex", "why": "Codex isn't installed here."},
+                          {"agent": "claude", "command": "claude -m b", "model": "default"}])
+        # the brief's live check moves the slots with it
+        self.task["review_reviewers"] = [{"agent": "codex", "command": "codex -m a"}, {"agent": "claude", "command": "x"}]
+        review_slots.restamp(self.task, lines)
+        self.assertEqual(self.task["review_reviewers"][0], {"agent": "codex", "why": "Codex isn't installed here."})
+
+    def test_a_round_of_several_counts_once(self):
+        self.two()
+        self.reviewed()
+        r = self.rows()
+        self.answer(r[1], "Risky change: no\nVerdict: must fix")
+        self.answer(r[2], "Risky change: no\nVerdict: nothing to fix")
+        self.reviewed()
+        b = self.commit("the fix")
+        v, text = self.reviewed(answer="Fixed the retry.")
+        self.assertIn("round 2 of 2", text)
+        r = self.rows()
+        self.assertEqual((r[1]["sha"], r[2]["sha"]), (b, b))
+        with open(r[2]["prompt"]) as f:
+            prompt = f.read()
+        self.assertIn("The last recorded round, round 1", prompt, "a later round reads only what changed since")
+        self.answer(r[1], "Risky change: no\nVerdict: nothing to fix")
+        self.answer(r[2], "Risky change: no\nVerdict: nothing to fix")
+        self.reviewed()
+        self.assertEqual([x["round"] for x in self.task["reviews"]], [1, 2])
+        self.assertEqual(commands.rounds_used(self.task), 2)
 
 
 if __name__ == "__main__":

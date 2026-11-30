@@ -25,6 +25,8 @@ def refused(t):
     """The newest code-round launch, when it ended in an error (maybe its provider refusing it), else None."""
     from .review_records import launches
     last = next((x for x in reversed(launches(t)) if not x.get("design")), None)
+    if last and last.get("round_id"):
+        return None   # dmalis/shepherdr#730: one of several reviewers: its round keeps it (review_slots.py)
     return last if last and last.get("state") == "failed" and last.get("why") == "an error" else None
 
 
@@ -59,6 +61,12 @@ def note(t):
     w = holds(t)
     if not w:
         return None
+    if w.get("slots"):
+        # dmalis/shepherdr#730: several reviewers, none of which gave its findings: each one's own outcome, the commit
+        # they were started on, and a risk an earlier round of this run found
+        return (f"{MARK}: none of its reviewers gave its findings on commit {str(w.get('sha') or '')[:7]} ({w['slots']}), "
+                f"and the person said to hand it in without review: “{w.get('words')}”."
+                + (f" An earlier round said it is risky: {w['risk']}." if w.get("risk") else ""))
     cli = {"codex": "Codex", "claude": "Claude Code"}.get(w.get("agent"))
     who = f"its {cli} reviewer" if cli else "its reviewer"
     return (f"{MARK}: {who} ended in an error before its findings (which can be its provider refusing it), and the "
@@ -66,8 +74,51 @@ def note(t):
 
 
 def with_note(text, t, bullet=True):
-    """text with the no-review line added once (as a details bullet, or a paragraph)."""
-    line = note(t)
+    """text with the no-review line added once (as a details bullet, or a paragraph); dmalis/shepherdr#730: and each
+    reviewer's outcome, when the task had several (review_slots.note)."""
+    from .review_slots import note as slots_note
+    text = stale_out(text, t)
+    for line in (note(t), slots_note(t)):
+        text = _add(text, line, bullet)
+    return text
+
+
+def refresh(s, t):
+    """Review round 3: a task with several reviewers keeps its card's details current as each `reviewed` changes its
+    rounds, so the card (the service shows the details as kept) never says an older round's pass beside a newer
+    round's refusal, or "No review ran" after a round ran. The final check's finding: a first review too, on a card
+    with no details yet, gets each reviewer's outcome (ready's --details replaces them, with the line added again)."""
+    from .review_slots import several
+    if not several(t):
+        return
+    d = t.get("details") or ""
+    new = with_note(d, t) or None
+    if new == (d or None):
+        return
+    if new:
+        t["details"] = new
+    else:
+        t.pop("details", None)
+    s.dirty = True
+
+
+def stale_out(text, t):
+    """dmalis/shepherdr#730: text without Herdr's own review lines from an earlier hand-in (its "No review ran" line
+    once a round was recorded since, an older "Reviewers (round …" line): each hand-in says what holds now."""
+    from .review_slots import note as slots_note, several
+    if not text or not several(t):
+        return text   # one reviewer: as before
+    keep = {note(t), slots_note(t)}
+    out = []
+    for line in str(text).split("\n"):
+        bare = line[2:] if line.startswith("- ") else line
+        if bare not in keep and (bare.startswith(MARK + ":") or bare.startswith("Reviewers (round ")):
+            continue
+        out.append(line)
+    return "\n".join(out)
+
+
+def _add(text, line, bullet):
     if not line or line in str(text or ""):   # review round 2: this hand-in's own line, not any "No review ran"
         return text
     text = str(text or "").rstrip()

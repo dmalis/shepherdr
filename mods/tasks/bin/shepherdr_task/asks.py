@@ -99,12 +99,14 @@ def caller():
 
 def held_back(x):
     """Stalls 2d: a held <shepherdr-answer> whose task the person stopped waits until they carry it on (their Stop: "the
-    next message to it carries on", and an answer is no message of theirs). Read from its task list on disk."""
-    if not str(x.get("text") or "").startswith("<shepherdr-answer") or not x.get("task"):
+    next message to it carries on", and an answer is no message of theirs). Read from its task list on disk. So does a
+    notice about a task (its for_task, dmalis/shepherdr#730: a reviewer's done): held until they carry it on."""
+    key = x.get("for_task") or (x.get("task") if str(x.get("text") or "").startswith("<shepherdr-answer") else None)
+    if not key:
         return False
     import os
     from .store import read_list, store_files
-    slug, _, tid = str(x["task"]).rpartition("#")
+    slug, _, tid = str(key).rpartition("#")
     for p in store_files():
         if os.path.basename(p)[:-5] == slug:
             t = next((t for t in (read_list(p) or {}).get("tasks") or [] if str(t.get("id")) == tid), None)

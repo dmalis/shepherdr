@@ -20,6 +20,8 @@ BLANK_MS = 90 * 1000
 # Its screen the same, timers and spinners aside, this long while still on its first turn: it froze (Codex "Working"
 # at 0% context for 30 minutes, #1439). A reviewer at work reads files, so its screen moves.
 FROZEN_MS = 5 * 60 * 1000
+# a reviewer start saved before its `hc run` with no launch row yet: this long its reviewed may still be at it (2 x HC_S)
+STARTING_MS = 60 * 1000
 
 
 def screen_text(address):
@@ -111,6 +113,97 @@ def refused_why(k, why, words, screen):
     return refusals.stated(screen, prompt) or (refusals.refusal(words) if why == "error" else None)
 
 
+def task_of(name):
+    """The task ref in a reviewer's name: <ref>-review, or one of several (dmalis/shepherdr#730): <ref>-review-2."""
+    m = re.match(r"^(.+)-review(?:-\d+)?$", str(name or ""))
+    return m.group(1).upper() if m else "<your task>"
+
+
+# dmalis/shepherdr#725: the reviewers Herdr started for a round are all done while its worker sits idle: it hears once
+DONE_WORDS = ("Herdr: your {who} {are} done (each gave its answer, or stopped). Run `{again}` (with your --folder): Herdr "
+              "records what each gave, and says what comes next. It is no review round until you do.")
+
+
+@notice  # dmalis/shepherdr#639: Herdr's own words, never someone writing to an open ask
+def done_words(names, ref):
+    from .launch import own_path
+    who = ("reviewer " if len(names) == 1 else "reviewers ") + " and ".join(names)
+    return DONE_WORDS.format(who=who, are="is" if len(names) == 1 else "are", again=f"{own_path()} reviewed {ref}")
+
+
+def settled(s, t, row, k, get=None):
+    """A reviewer `reviewed` can go on from, as review_records.collect judges it: ended (or gone), in an error, or at
+    rest after its first turn with its answer in its own log, or with none past the moment collect gives it to write
+    one (LOST_MS, then collect records it as stopped). One at work, starting or on its start screen (turn 0) isn't
+    (reviewer_start tells its worker of a start screen). Never a wake collect would only answer "still reviewing" to:
+    the moment is collect's own (the row's quiet_since, started here or there, the same one). A failed `hc get` is
+    unknown, never settled (the Assistant's check): gone only when herdr-core answers its label lookup without it."""
+    if not k and row.get("address"):
+        got = (get or hc_json)("ls", "--label", f"shepherdr.review={row.get('id')}")
+        if not isinstance(got, dict):
+            return False   # herdr-core didn't answer: unknown
+        k = next(iter(got.get("terminals") or []), None)
+    if not k or k.get("state") != "live" or status_word(k) == "error":
+        return True
+    from .review_records import LOST_MS, answer_of, at_rest
+    if not (k.get("turn") or 0) or not at_rest(k):
+        return False
+    if answer_of(s, t, row, k)[0] is not None:
+        return True
+    since = row.get("quiet_since")
+    if not since:
+        row["quiet_since"] = since = now()
+        s.dirty = True
+    return now() - since >= LOST_MS
+
+
+def task_wake(s, t, report, get=None, worker=None):
+    """dmalis/shepherdr#725, each tick for a task at work: when every reviewer Herdr started for its open round (its
+    launch rows still running) is settled, ended ones too, and its worker sits idle (a message cut its wait short),
+    that worker is told once to run reviewed, as task news goes, marked as Herdr's own notice and never delivered once
+    the person stopped the task (news' for_task guard). Once for that set of reviewers (t["review_woke"]): a round's
+    reviewer started again is a new wait. Only words: nothing typed into a reviewer, nothing answered for it."""
+    if t.get("state") != "running" or t.get("stopped_by"):
+        return None   # the person's Stop: its worker stays as they left it
+    from .review_records import running_all
+    from . import review_slots
+    rows = running_all(t)
+    rnd = review_slots.current(t)
+    loose = review_slots.unconfirmed(t, rnd) if rnd else []
+    if rnd and any(x.get("state") == "waiting" or (x.get("state") == "starting" and x not in loose)
+                   for x in rnd["slots"]):
+        return None   # reviewed is starting one: its own words say what next
+    if any(now() - int(x.get("at") or 0) < STARTING_MS for x in loose):
+        return None   # maybe its reviewed is still at that start (a crash mid-start shows once this has passed)
+    if not rows and not loose:
+        return None   # nothing out
+    # once per wait: a round's own launches (a slot collected keeps the key; one started again is a new wait)
+    ids = [x.get("launch") for x in rnd["slots"] if x.get("launch")] if rnd else [r.get("id") for r in rows]
+    key = (rnd["id"] + ":" if rnd else "") + ",".join(sorted(str(i) for i in ids))
+    if t.get("review_woke") == key:
+        return None
+    get = get or hc_json
+    if not all(settled(s, t, r, get("get", r.get("address")) if r.get("address") else None, get) for r in rows):
+        return None   # one still at work, unknown, or not yet past collect's moment: the key stays unused
+    # a crash mid-start (a slot left "starting", no launch row): its worker's reviewed reads it (review_slots.adopt:
+    # read on if herdr-core or its log knows it, else the person's), so it is told once that moment has passed
+    if worker is None:
+        from .asks import worker_of
+        worker = worker_of(s, t)
+    wk = get("get", worker) if worker else None
+    if not wk or wk.get("state") != "live" or status_word(wk) not in ("idle", "done"):
+        return None   # at work (its own wait sees the end), or gone (its next agent runs reviewed): no nudge
+    from .news import send_or_hold
+    names = [str(r.get("name") or r.get("address")) for r in rows] + [str(x.get("name")) for x in loose if x.get("name")]
+    if send_or_hold(worker, done_words(names, s.ref(t)), for_task=s.key(t)) not in ("sent", "held"):
+        return None
+    t["review_woke"] = key
+    s.dirty = True
+    report.setdefault("reviewers", []).append({"reviewer": ", ".join(names), "why": "finished", "task": s.key(t),
+                                               "ended": False})
+    return worker
+
+
 @notice  # dmalis/shepherdr#639: Herdr's own words, never someone writing to an open ask
 def message(k, why, words, ended, screen=None):
     """What its worker hears: why, that it is no round, and what to do next. screen: its screen, when read."""
@@ -141,7 +234,7 @@ def message(k, why, words, ended, screen=None):
         # and never on the other CLI
         design = name.endswith("-review-design")   # feedback c9ffcc8272: a design round's, started again as one
         base = name[:-len("-design")] if design else name
-        task = base[:-len("-review")].upper() if base.endswith("-review") else "<your task>"  # its name: <ref>-review
+        task = task_of(base)
         from .launch import own_path
         import shlex
         file = (k.get("labels") or {}).get("shepherdr.review.design")
