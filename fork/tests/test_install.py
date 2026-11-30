@@ -130,6 +130,25 @@ class Baseline(World):
         self.assertIn("isn't on the fork's main", e.exception.why)
         self.assertEqual(self.st()["baseline"]["sha"], self.B)
 
+    def test_adopt_needs_this_fetch_of_main_never_an_older_one(self):
+        """The Assistant's check of #733: the fetch failed, and the FETCH_HEAD an earlier one left names a commit off
+        main as main: nothing is adopted. Ancestry is read against what this fetch got."""
+        self.baseline(capture=True)
+        git(self.folder, "checkout", "-q", "--detach", self.C)
+        git(self.folder, "-c", "user.email=t@example.invalid", "-c", "user.name=t", "commit", "-q", "--allow-empty",
+            "-m", "local")
+        off = git(self.folder, "rev-parse", "HEAD")
+        __import__("installworld").fake_update(self.load_cfg())
+        with open(os.path.join(self.folder, ".git", "FETCH_HEAD"), "w") as f:
+            f.write(f"{off}\t\tbranch 'main' of the fork\n")      # stale, and wrong
+        real = install.git
+        failed = lambda repo, *a, **kw: (False, "", "unable to access") if a[:1] == ("fetch",) else real(repo, *a, **kw)
+        with mock.patch.object(install, "git", failed), mock.patch.object(install, "tasks_answer", return_value=None):
+            with self.assertRaises(Refused) as e:
+                install.baseline(self.p, self.RUN, self.space, live=True, adopt=off)
+        self.assertIn("couldn't be fetched", e.exception.why)
+        self.assertEqual(self.st()["baseline"]["sha"], self.B)
+
     def test_not_while_the_folder_may_have_moved(self):
         self.edit_phase("installing")
         with self.assertRaises(Refused) as e:
@@ -615,16 +634,19 @@ class Outcomes(World):
         self.assertFalse(install.crossed_rename(repo, None, new))
 
     def test_kept_registrations_are_this_installs(self):
-        """Read from the state folder's rename-backup runs; a run older than the install, or a row that isn't an
-        agent's own command, is left out."""
+        """Read from the state folder's rename-backup runs; a run older than the install, a row that isn't an
+        agent's own command, or one the move never changed (not marked `changed`: a disabled Codex server it left
+        alone, a remove its CLI refused, an older backup), is left out."""
         s = mock.Mock(home=self.root, live=False)
         import importlib
         sys.path.insert(0, install.gate.TASKS_BIN)
         where = importlib.import_module("shepherdr_task.layout").Where(self.root, {})
         root = os.path.join(where.roots["state"], "rename-backup")
-        for run, rows, age in (("1-old", [{"agent": "codex", "name": "a", "put_back": ["codex", "mcp", "add", "a"]}], 100),
-                               ("2-new", [{"agent": "codex", "name": "b", "put_back": ["codex", "mcp", "add", "b"]},
-                                          {"agent": "codex", "name": "c", "put_back": ["sh", "-c", "x"]}], 0)):
+        for run, rows, age in (("1-old", [{"agent": "codex", "name": "a", "changed": True, "put_back": ["codex", "mcp", "add", "a"]}], 100),
+                               ("2-new", [{"agent": "codex", "name": "b", "changed": True, "put_back": ["codex", "mcp", "add", "b"]},
+                                          {"agent": "codex", "name": "c", "changed": True, "put_back": ["sh", "-c", "x"]},
+                                          {"agent": "codex", "name": "off", "changed": False, "put_back": ["codex", "mcp", "add", "off"]},
+                                          {"agent": "codex", "name": "older", "put_back": ["codex", "mcp", "add", "older"]}], 0)):
             os.makedirs(os.path.join(root, run))
             path = os.path.join(root, run, "mcp-registrations.json")
             with open(path, "w") as f:

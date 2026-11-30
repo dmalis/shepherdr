@@ -412,7 +412,8 @@ def crossed_rename(repo, base, sha):
 
 def kept_registrations(s, since):
     """The MCP registrations the rename's move changed since `since` (epoch seconds), as it kept them (dmalis/shepherdr
-    #734: rename-backup/<run>/mcp-registrations.json under Shepherdr's state folder), oldest first: [row]."""
+    #734: rename-backup/<run>/mcp-registrations.json under Shepherdr's state folder), oldest first: [row]. Only rows
+    marked `changed`: a row the move kept but never changed (or an older backup without the mark) is left alone."""
     import importlib
     if gate.TASKS_BIN not in sys.path:
         sys.path.insert(0, gate.TASKS_BIN)
@@ -428,7 +429,9 @@ def kept_registrations(s, since):
                 got = json.load(f)
         except (OSError, ValueError):
             continue
-        rows += [r for r in got if isinstance(r, dict) and r.get("agent") in ("claude", "codex")
+        # only what the move changed (its CLI removed the old one): never one it left alone, as a disabled Codex
+        # server, which a replay would turn on again without its settings (the Assistant's check of #733)
+        rows += [r for r in got if isinstance(r, dict) and r.get("changed") is True and r.get("agent") in ("claude", "codex")
                  and isinstance(r.get("put_back"), list) and r["put_back"][:1] == [r["agent"]]]
     return rows
 
@@ -770,7 +773,8 @@ def read_outcome(s, ask, now=time.time, sleep=time.sleep):
 
 def fetch_candidate(s, sha):
     """The fork's main fetched into the install folder (its remote `fork` added the first time) and the commit
-    there. Moves nothing."""
+    there. Moves nothing. -> the fork's main as this fetch got it, or None when the fetch failed (the commit was
+    there already): never an older FETCH_HEAD."""
     ok, url, _ = git(s.folder, "config", "--get", "remote.fork.url")
     if not ok:
         git(s.folder, "remote", "add", "fork", f"https://github.com/{state.REPO}.git")
@@ -778,10 +782,14 @@ def fetch_candidate(s, sha):
                       r"(?:\.git)?/?$", url):
         raise Refused(f"the install folder's remote fork isn't {state.REPO}", outcome="held", kind="install",
                       gate="folder")
-    git(s.folder, "fetch", "--no-tags", "fork", "main", timeout=600)
+    fetched, _, _ = git(s.folder, "fetch", "--no-tags", "fork", "main", timeout=600)
     if not git(s.folder, "cat-file", "-e", f"{sha}^{{commit}}")[0]:
         raise Refused(f"{sha[:12]} isn't in the install folder after fetching the fork's main", outcome="held",
                       kind="install", gate="folder")
+    if not fetched:
+        return None
+    ok, tip, _ = git(s.folder, "rev-parse", "--verify", "FETCH_HEAD^{commit}")
+    return tip.strip() if ok and tip.strip() else None
 
 
 def checkout(s, sha):
@@ -860,10 +868,14 @@ def adopt_baseline(p, s, run_key, folder, have, seen, sha):
     if have.get("sha") == sha:
         return {"baseline": seen, "captured": False}
     try:
-        fetch_candidate(s, sha)          # the fork's main, by the install folder's remote `fork`: moves no checkout
+        tip = fetch_candidate(s, sha)    # the fork's main, by the install folder's remote `fork`: moves no checkout
     except Refused as e:
         raise Refused(f"{e.why}: nothing adopted", outcome="held", kind="pipeline", gate="baseline", seen=seen)
-    if not is_ancestor(s.folder, sha, "FETCH_HEAD"):
+    if not tip:
+        # the Assistant's check of #733: a failed fetch leaves an older FETCH_HEAD, which can't say what main is now
+        raise Refused("the fork's main couldn't be fetched into the install folder: nothing adopted", outcome="held",
+                      kind="pipeline", gate="baseline", seen=seen)
+    if not is_ancestor(s.folder, sha, tip):
         raise Refused(f"{sha[:12]} isn't on the fork's main: only something this fork built becomes the baseline",
                       outcome="held", kind="pipeline", gate="baseline", seen=seen)
     build = (record(s) or {}).get("build")

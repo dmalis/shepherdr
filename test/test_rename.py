@@ -360,6 +360,42 @@ class RegistrationsKept(unittest.TestCase):
         self.assertEqual(got[("codex", None, "fb")], ["codex", "mcp", "add", "fb", "--env", "PATH=/bin", "--", "herdr-mcp",
                                                       "fb", "--", "npx", "fb"])
 
+    def rows(self):
+        backups = os.path.join(self.state, "rename-backup")
+        (stamp,) = os.listdir(backups)
+        with open(os.path.join(backups, stamp, "mcp-registrations.json")) as f:
+            return json.load(f)
+
+    def test_each_kept_one_is_marked_changed_once_its_cli_removed_it(self):
+        self.run_it()
+        self.assertTrue(all(r["changed"] is True for r in self.rows()), self.rows())
+
+    def test_one_the_move_leaves_alone_is_never_kept(self):
+        """The Assistant's check of #733: a disabled Codex server (or one with settings `codex mcp add` can't set
+        again) is left for the person, so it isn't listed: a rollback replaying it would turn it on without them."""
+        self.codex += [{"name": "off", "enabled": False, "transport": {"type": "stdio", "command": "herdr-mcp", "args": ["off"]}},
+                       {"name": "slow", "enabled": True, "startup_timeout_sec": 60, "transport": {"type": "stdio", "command": "herdr-mcp", "args": ["slow"]}}]
+        res = self.run_it()
+        self.assertTrue(any("Codex's off still runs herdr-mcp" in x for x in res["left"]), res["left"])
+        names = {(r["agent"], r["name"]) for r in self.rows()}
+        self.assertNotIn(("codex", "off"), names)
+        self.assertNotIn(("codex", "slow"), names)
+        self.assertIn(("codex", "fb"), names)
+
+    def test_one_its_cli_couldnt_remove_stays_unmarked(self):
+        real = self.cli
+
+        def cli(argv, cwd=None):
+            if argv[:3] == ["codex", "mcp", "remove"]:
+                self.cli_calls.append((argv, cwd))
+                return 1, "refused"
+            return real(argv, cwd)
+        self.cli = cli
+        self.run_it()
+        by = {(r["agent"], r["name"]): r["changed"] for r in self.rows()}
+        self.assertIs(by[("codex", "fb")], False)    # still the old registration: nothing to put back
+        self.assertIs(by[("claude", "fb")], True)
+
     def test_only_the_owner_reads_it(self):
         """A server's env can hold a key: the file is 0600 and its run's folder 0700, whatever the umask."""
         old = os.umask(0o022)

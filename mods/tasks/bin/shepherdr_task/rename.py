@@ -531,9 +531,6 @@ def step_mcp(c, folders=()):
     for proj, pd in (claude.get("projects") or {}).items():
         if isinstance(pd, dict):
             found += [("local", proj, n, s) for n, s in (pd.get("mcpServers") or {}).items()]
-    _keep_registrations(c, [{"agent": "claude", "scope": scope, "project": proj, "name": name, "server": s,
-                             "put_back": ["claude", "mcp", "add-json", name, json.dumps(s), "-s", scope]}
-                            for scope, proj, name, s in found if isinstance(s, dict) and _mcp_old(s.get("command"))])
     for scope, proj, name, s in found:
         if not isinstance(s, dict) or not _mcp_old(s.get("command")):
             continue
@@ -544,7 +541,12 @@ def step_mcp(c, folders=()):
         if c.dry:
             c.did(f"{where}: would go behind {NEW}-mcp")
             continue
+        row = {"agent": "claude", "scope": scope, "project": proj, "name": name, "server": s,
+               "put_back": ["claude", "mcp", "add-json", name, json.dumps(s), "-s", scope]}
+        _keep_registrations(c, [row])
         r1 = c.cli(["claude", "mcp", "remove", name, "-s", scope], cwd=proj)
+        if r1[0] == 0:
+            _mark_changed(c, row)
         r2 = c.cli(["claude", "mcp", "add-json", name, json.dumps(new), "-s", scope], cwd=proj) if r1[0] == 0 else (1, "")
         if r2[0] == 0:
             c.did(f"{where}: now behind {NEW}-mcp")
@@ -557,12 +559,6 @@ def step_mcp(c, folders=()):
         servers = json.loads(out) if code == 0 and out.strip() else []
     except ValueError:
         servers = []
-    _keep_registrations(c, [{"agent": "codex", "name": s.get("name"), "server": s,
-                             "put_back": ["codex", "mcp", "add", str(s.get("name")),
-                                          *[x for k, v in (s["transport"].get("env") or {}).items() for x in ("--env", f"{k}={v}")],
-                                          "--", s["transport"]["command"], *(s["transport"].get("args") or [])]}
-                            for s in (servers if isinstance(servers, list) else [])
-                            if isinstance(s, dict) and isinstance(s.get("transport"), dict) and _mcp_old(s["transport"].get("command"))])
     for s in servers if isinstance(servers, list) else []:
         tr = (s or {}).get("transport") or {}
         if not _mcp_old(tr.get("command")):
@@ -578,7 +574,12 @@ def step_mcp(c, folders=()):
             c.did(f"{where}: would go behind {NEW}-mcp")
             continue
         envs = [x for k, v in (tr.get("env") or {}).items() for x in ("--env", f"{k}={v}")]
+        row = {"agent": "codex", "name": name, "server": s,
+               "put_back": ["codex", "mcp", "add", str(name), *envs, "--", tr["command"], *(tr.get("args") or [])]}
+        _keep_registrations(c, [row])
         r1 = c.cli(["codex", "mcp", "remove", name])
+        if r1[0] == 0:
+            _mark_changed(c, row)
         r2 = c.cli(["codex", "mcp", "add", name, *envs, "--", _mcp_new(tr["command"]), *(tr.get("args") or [])]) if r1[0] == 0 else (1, "")
         if r2[0] == 0:
             c.did(f"{where}: now behind {NEW}-mcp")
@@ -597,25 +598,47 @@ def step_mcp(c, folders=()):
                 c.did(f"{_short(c, path)}: its MCP servers now go behind {NEW}-mcp (commit that change in that repo)")
 
 
+def _registrations_file(c):
+    return os.path.join(c.state, "rename-backup", c.stamp, "mcp-registrations.json")
+
+
 def _keep_registrations(c, rows):
-    """dmalis/shepherdr#734: the MCP registrations about to change, each with the agent CLI's own command that puts
-    it back, in this run's backup folder (mcp-registrations.json, added to), before its CLI changes any of them. A
-    project's .mcp.json and .codex/config.toml are backed up as files (c.backup)."""
+    """dmalis/shepherdr#734: an MCP registration about to change, with the agent CLI's own command that puts it back,
+    in this run's backup folder (mcp-registrations.json, added to), before its CLI changes it. Only one the move goes
+    on to change: one it leaves alone (a disabled Codex server, one with settings `codex mcp add` can't set, a gone
+    project's) is never listed, so a rollback never touches it. `changed` turns true once its CLI removed the old
+    registration (_mark_changed): the rollback puts back only those. A project's .mcp.json and .codex/config.toml are
+    backed up as files (c.backup)."""
     if c.dry or not rows:
         return
-    folder = os.path.join(c.state, "rename-backup", c.stamp)
+    _save_registrations(c, lambda had: had + [dict(r, changed=False) for r in rows])
+
+
+def _mark_changed(c, row):
+    """The registration `row` was removed by its CLI: the move changed it, so a rollback puts it back."""
+    if c.dry:
+        return
+    key = lambda r: (r.get("agent"), r.get("scope"), r.get("project"), r.get("name"))
+    _save_registrations(c, lambda had: [dict(r, changed=True) if isinstance(r, dict) and key(r) == key(row) else r
+                                        for r in had])
+
+
+def _save_registrations(c, change):
+    """This run's mcp-registrations.json as change(its rows), written owner-only and synced."""
+    folder = os.path.dirname(_registrations_file(c))
     os.makedirs(folder, mode=0o700, exist_ok=True)
     os.chmod(folder, 0o700)     # a server's env can hold a key: only the owner reads this run's backup
-    path = os.path.join(folder, "mcp-registrations.json")
+    path = _registrations_file(c)
     try:
         with open(path, encoding="utf-8") as f:
             had = json.load(f)
     except (OSError, ValueError):
         had = []
+    rows = change(had if isinstance(had, list) else [])
     tmp = f"{path}.{os.getpid()}.tmp"
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)   # owner-only from its first byte
     with os.fdopen(fd, "w", encoding="utf-8") as f:
-        f.write(json.dumps((had if isinstance(had, list) else []) + rows, indent=2) + "\n")
+        f.write(json.dumps(rows, indent=2) + "\n")
         f.flush()
         os.fsync(f.fileno())
     os.replace(tmp, path)
