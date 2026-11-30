@@ -75,7 +75,7 @@ export function spaceApplies(f: any, key: string, folder: string, machine: strin
   return JSON.stringify(own) === JSON.stringify(repoOwnAt(f, key, folder, machine, null, sections)) ? undefined : repoApplies(layersFor(f, machine, own));
 }
 
-const SET_KEYS = ["review", "review_rounds", "must_fix", "merge", "proof", "final_check", "decides"] as const;
+const SET_KEYS = ["review", "review_rounds", "must_fix", "merge", "proof", "final_check", "decides", "vision_changes"] as const;
 /** a command line's words, quotes taken off (a Reviewer command is one string): only for argvPick's few words */
 const words = (cmd: unknown) => (typeof cmd === "string" ? cmd.match(/"[^"]*"|'[^']*'|\S+/g)?.map((w) => w.replace(/^["']|["']$/g, "")) ?? [] : []);
 const pickOf = (a: ReturnType<typeof argvPick>) => a && { agent: a.agent, ...(a.model ? { model: a.model } : {}), ...(a.effort ? { effort: a.effort } : {}), ...(a.fast !== undefined ? { fast: a.fast } : {}) };
@@ -133,7 +133,7 @@ export function taskFacts(task: any): Omit<TaskSettingFacts, "repo"> {
   if (t.base_set) out.baseSet = true;
   if (word(t.base_by, 20)) out.baseBy = word(t.base_by, 20)!;
   if (t.base_was && typeof t.base_was === "object") out.baseMoved = true;
-  const holds = { ...(t.proof_held ? { proof: true } : {}), ...(t.risk_held ? { risk: true } : {}) };
+  const holds = { ...(t.proof_held ? { proof: true } : {}), ...(t.risk_held ? { risk: true } : {}), ...(t.vision_held ? { vision: true } : {}) };
   if (Object.keys(holds).length) out.holds = holds;
   if (t.auto_merge === "auto" || t.auto_merge === "checks") out.autoMerge = t.auto_merge;
   // ready with no merge of its own: the person's (commands.py finalize pops auto_merge and keeps waits_why)

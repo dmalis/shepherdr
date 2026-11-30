@@ -1,0 +1,30 @@
+{
+  "issue": 616,
+  "name": "Changes to the vision file: a setting the merge guard enforces",
+  "files": [
+    "mods/tasks/bin/herdr_task/vision_hold.py",
+    "mods/tasks/bin/herdr_task/vision.py",
+    "mods/tasks/bin/herdr_task/settings.py",
+    "mods/tasks/bin/herdr_task/commands.py",
+    "mods/tasks/bin/herdr_task/merge_guard.py",
+    "web/shared/vision-changes.ts",
+    "web/shared/applies.ts",
+    "web/shared/types.ts",
+    "web/src/vision-changes-row.tsx",
+    "web/src/vision-row.tsx",
+    "web/src/applies-sheet.tsx",
+    "service/next.ts",
+    "service/applies.ts",
+    "docs/settings.md",
+    "docs/plugins.md",
+    "FORK.md",
+    "fork/sync/vision.py",
+    "web/demo/data.ts"
+  ],
+  "tests": [
+    "test/test_vision_hold.py",
+    "service/vision-changes.test.ts",
+    "web/shared/vision-changes.test.ts",
+    "fork/tests/test_vision.py"
+  ]
+}

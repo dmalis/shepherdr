@@ -1,7 +1,8 @@
 """VISION.md's edit gate (FORK.md, "Rules": "VISION.md changes only on the person's yes"): a pull request that adds,
 changes or removes VISION.md carries a line in its description that starts `The person's yes:` and quotes their words.
 The fork check runs it beside `Part of #n`, on the same base. The line is only an audit note an agent can write: the
-yes itself is the person accepting the pull request (its task is set `merge=ask`). This only makes a vision edit
+yes itself is the person accepting the pull request (the setting Changes to the vision file, kept at Wait for my
+Accept here, holds its merge for it: herdr_task/vision_hold.py, dmalis/shepherdr#616). This only makes a vision edit
 without the note fail where everyone sees it."""
 import re
 

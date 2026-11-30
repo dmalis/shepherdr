@@ -1,0 +1,54 @@
+import { expect, test } from "bun:test";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+// dmalis/shepherdr#616: Changes to the vision file on Settings › Tasks, for Everything and each repo, kept as
+// tasks.vision_changes ("accept" or "merge"), the values herdr-task enforces (mods/tasks/bin/herdr_task/vision_hold.py).
+const file = join(mkdtempSync(join(tmpdir(), "fork-616-")), "settings.json");
+process.env.HERDR_TASK_SETTINGS = file;
+const { configOf, setConfig } = await import("./next.ts");
+const { repoApplies } = await import("../web/shared/applies.ts");
+const { layersFor } = await import("./applies.ts");
+
+const pick = { agent: "claude", model: null, effort: null, fast: false, perm: null };
+const repo = { key: "/r/shop", folder: "/r/shop", machine: null, name: "shop", spaces: [], tasks: 1 };
+const read = () => JSON.parse(readFileSync(file, "utf8"));
+const config = () => configOf({ defaults: { Chats: pick, Tasks: pick, Reviews: pick } as any, spaces: [], secrets: [], plans: [], repos: [repo] });
+const row = () => repoApplies(layersFor(read(), null, read().repos?.["/r/shop"] ?? {})).find((r) => r.id === "vision_changes")!;
+
+test("#616: set and Reset for Everything and a repo, its source in What applies here", () => {
+  writeFileSync(file, JSON.stringify({}));
+  expect(config().all).toMatchObject({ visionChanges: "accept" });
+  expect(row()).toMatchObject({ label: "Changes to the vision file", value: "Wait for my Accept", from: "default", when: "ready" });
+  setConfig("all", "vision_changes", "merge");
+  expect(read().everywhere.tasks).toEqual({ vision_changes: "merge" });
+  expect(config().all).toMatchObject({ visionChanges: "merge" });
+  expect(config().repos![0]).toMatchObject({ visionChanges: "merge", own: [] });
+  expect(row()).toMatchObject({ value: "Like any other change", from: "everywhere" });
+  // a repo of its own: its changes wait for the person's Accept, whatever Everything says
+  setConfig("repo:/r/shop", "vision_changes", "accept");
+  expect(read().repos["/r/shop"].tasks).toEqual({ vision_changes: "accept" });
+  expect(config().repos![0]).toMatchObject({ visionChanges: "accept", own: ["vision_changes"] });
+  expect(row()).toMatchObject({ value: "Wait for my Accept", from: "project" });
+  setConfig("repo:/r/shop", "vision_changes", null);
+  expect(read().repos?.["/r/shop"]?.tasks).toBeUndefined();
+  expect(() => setConfig("all", "vision_changes", "sometimes")).toThrow("Not one of its choices.");
+});
+
+test("#616: with the vision off, What applies here says nothing is held, and the switch can't be set", () => {
+  writeFileSync(file, JSON.stringify({ repos: { "/r/shop": { tasks: { vision: false } } } }));
+  expect(row().note).toBe("Project vision is off here, so nothing is held");
+  writeFileSync(file, JSON.stringify({ everywhere: { plugins_off: ["vision"] } }));
+  expect(row().note).toBe("Project vision is off here, so nothing is held");
+  expect(() => setConfig("all", "vision_changes", "merge")).toThrow("switched off");
+});
+
+test("#616 seam: the key, values and words herdr-task uses", () => {
+  const py = readFileSync(join(import.meta.dir, "../mods/tasks/bin/herdr_task/vision_hold.py"), "utf8");
+  expect(py).toContain(`KEY, LABEL = "vision_changes", "Vision changes"`);
+  expect(py).toContain(`DEFAULT = "accept"`);
+  expect(py).toContain(`WHY = "Waits for your Accept: it changes the project's vision file"`);
+  const settings = readFileSync(join(import.meta.dir, "../mods/tasks/bin/herdr_task/settings.py"), "utf8");
+  expect(settings).toContain(`"vision_changes": "accept"}`);
+});

@@ -54,7 +54,10 @@ class VisionFile(unittest.TestCase):
     def test_fork_md_keeps_the_yes_rule(self):
         rules = read("FORK.md").split("\n## Rules\n", 1)[1].split("\n## ", 1)[0]
         self.assertIn("**VISION.md changes only on the person's yes.**", rules)
-        self.assertIn("`merge=ask`", rules)
+        # dmalis/shepherdr#616: the setting enforces it, at Wait for my Accept here
+        self.assertIn("Changes to the vision file", rules)
+        self.assertIn("`tasks.vision_changes`", rules)
+        self.assertIn("kept at Wait for my Accept in this repo", rules)
 
 SYNC = os.path.join(ROOT, "fork", "bin", "sync")
 YES = "Part of #586\n\nThe person's yes: otherwise good (on draft 4 of the vision)\n"
