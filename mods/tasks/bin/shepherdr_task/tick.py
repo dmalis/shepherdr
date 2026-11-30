@@ -548,16 +548,11 @@ def tick_store(s, report):
         fetch_owed(s)  # dmalis/shepherdr#616: a pull request's base commit a merge waits for, with the lock let go
     except Exception as e:  # never stops the tick: that merge parks as unread in time
         report.setdefault("github_error", []).append(f"vision base: {e}")
-    try:
-        asking = queue_stall.prefetch_ext(s)  # dmalis/shepherdr#706: other machines asked with the lock let go
-    except Exception as e:  # never stops the tick: those tasks keep their last answer
-        report.setdefault("github_error", []).append(f"other machines: {e}")
-        asking = []
     with answered(found):
         tick_turn(s, report)
     try:
-        queue_stall.late(s, asking)  # a slow machine's answer, after the starts
-    except Exception as e:
+        queue_stall.prefetch_ext(s)  # dmalis/shepherdr#706: other machines asked after the starts, the lock let go
+    except Exception as e:  # never stops the tick: those tasks keep their last answer
         report.setdefault("github_error", []).append(f"other machines: {e}")
 
 
@@ -626,7 +621,7 @@ def tick_turn(s, report):
             continue
         waits = bool(waiting_for(s, t))
         # dmalis/shepherdr#706: another folder's read while one here waits too, so one there that can't start is
-        # seen; another machine's was asked with the lock let go (queue_stall.prefetch_ext, tick_store)
+        # seen; another machine's is asked after the starts, the lock let go (queue_stall.prefetch_ext, tick_store)
         refresh_ext(s, t, budget=budget, machines=False)
         waits = waits or bool(waiting_ext(t))
         if waits:
