@@ -1,0 +1,16 @@
+{
+  "issue": 640,
+  "name": "What applies here: the editor and the sheet agree on every layer",
+  "files": [
+    "service/next.ts",
+    "service/applies.ts",
+    "web/shared/applies.ts",
+    "docs/settings.md"
+  ],
+  "tests": [
+    "service/settings-are-law.test.ts",
+    "web/shared/applies.test.ts",
+    "service/review-rows.test.ts",
+    "service/repo-settings.test.ts"
+  ]
+}

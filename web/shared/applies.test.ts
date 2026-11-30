@@ -96,7 +96,8 @@ test('Merge: its choice kept from ready beside what holds it; the chosen value b
   const project = repoApplies(layers({ tasks: { merge: 'auto' } }))
   expect(byId(taskApplies(project, { repo: '/r', mode: 'worktree', holds: { proof: true } }, t0)).merge).toMatchObject({ value: 'Right away', from: 'project', hold: 'Waiting for proof' })
   const ready = byId(taskApplies(project, { repo: '/r', mode: 'worktree', autoMerge: 'checks', mergeWait: 'In GitHub’s merge queue' }, t0))
-  expect(ready.merge).toMatchObject({ value: 'When all checks pass', from: 'unknown', kept: true, usual: 'Right away', hold: 'In GitHub’s merge queue' })
+  // its saved source isn't recorded, so today's is named (dmalis/shepherdr#640)
+  expect(ready.merge).toMatchObject({ value: 'When all checks pass', from: 'unknown', kept: true, usual: 'Right away, from This project', hold: 'In GitHub’s merge queue' })
   expect(mergeHold({ repo: '/r', holds: { risk: true } }, t0)).toContain('risky')
   expect(mergeHold({ repo: '/r' }, { ...t0, checksWait: { line: 'Waiting for GitHub’s checks' } as any })).toBe('Waiting for GitHub’s checks')
   // merging by itself with nothing recorded about why it still waits (an issue line GitHub doesn't show yet, say)
@@ -171,10 +172,10 @@ test('final check: the source a saved line names, its own speed, and timings the
   const toDefault = said('Waits for you to merge it: in this repo, tasks merge only when you say so.', repoApplies(layers()))
   expect([toDefault.value, toDefault.usual]).toEqual(['When I mark it as done', 'When I mark it as done, from Default'])
   const checks = byId(taskApplies(repoApplies(layers()), { repo: '/r', mode: 'worktree', autoMerge: 'checks' }, t0)).merge
-  expect([checks.value, checks.usual]).toEqual(['When all checks pass', 'When I mark it as done'])
+  expect([checks.value, checks.usual]).toEqual(['When all checks pass', 'When I mark it as done, from Default'])
   // handed in under When all checks pass (Proof held it), then the project Reset: today's default beside it
   const heldThenReset = byId(taskApplies(repoApplies(layers()), { repo: '/r', mode: 'worktree', handedIn: true, holds: { proof: true } }, ready)).merge
-  expect([heldThenReset.value, heldThenReset.usual]).toEqual(['On its own', 'When I mark it as done'])
+  expect([heldThenReset.value, heldThenReset.usual]).toEqual(['On its own', 'When I mark it as done, from Default'])
   // a Fast launch whose own speed went back to Standard after it: its restart starts Standard (argv_speed)
   const fastLaunch = { repo: '/r', launched: argvPick(['claude', '--model', 'opus', '--settings', '{"fastMode": true}'])!, launchedAt: 1, pickAt: 2 }
   expect(fastLaunch.launched.fast).toBe(true)
@@ -257,6 +258,62 @@ test('#602 seam: the built-in timings are herdr-task’s own', () => {
   expect(BUILT_IN.find((b) => b.label === 'Unconfirmed sends')?.words).toContain('after a reload it stays, however old, until you remove it or its chat is gone')
 })
 
+test('dmalis/shepherdr#640: a saved Merge with no source names today’s, even when its value is the same', () => {
+  // When all checks pass at the project and Everywhere, handed in, then the project Reset: the same value, from Everywhere now
+  const reset = repoApplies(layers({ tasks: { merge: null } }, { tasks: { merge: 'checks' } }))
+  const m = byId(taskApplies(reset, { repo: '/r', mode: 'worktree', autoMerge: 'checks' }, t0)).merge
+  expect(m).toMatchObject({ value: 'When all checks pass', from: 'unknown', kept: true, usual: 'When all checks pass, from Everywhere' })
+  // a task's own Merge, the same value as the project's today: where today's comes from beside it
+  const own = repoApplies(layers({ tasks: { merge: 'checks' } }))
+  expect(byId(taskApplies(own, { repo: '/r', mode: 'worktree', autoMerge: 'checks', set: { merge: 'checks' } }, t0)).merge).toMatchObject({ from: 'task', usual: 'When all checks pass, from This project' })
+  // the older machine layer is one of the sheet's sources too
+  const older = repoApplies(layers({}, {}, { tasks: { merge: 'checks' } }))
+  expect(byId(older).merge).toMatchObject({ value: 'When all checks pass', from: 'legacy' })
+})
+
+test('dmalis/shepherdr#643: Project vision: its path and source, off by false or an off word, the plugin off', () => {
+  const r = (project: object, everywhere: object = {}, legacy: object = {}) => byId(repoApplies(layers(project, everywhere, legacy))).vision
+  expect(r({})).toMatchObject({ label: 'Project vision', value: 'VISION.md', from: 'default', when: 'brief' })
+  expect(r({ tasks: { vision: 'docs/vision.md' } })).toMatchObject({ value: 'docs/vision.md', from: 'project' })
+  expect(r({ tasks: { vision: null } }, { tasks: { vision: 'docs/all.md' } })).toMatchObject({ value: 'docs/all.md', from: 'everywhere' })
+  expect(r({}, {}, { tasks: { vision: 'old.md' } })).toMatchObject({ value: 'old.md', from: 'legacy' })
+  expect(r({ tasks: { vision: false } }, { tasks: { vision: 'docs/all.md' } })).toMatchObject({ value: 'Off', from: 'project' })
+  for (const w of ['off', 'FALSE', ' none ']) expect(r({ tasks: { vision: w } }).value).toBe('Off')
+  // a hand-edited value that isn't a path inside the project, or an empty one: herdr-task's default
+  for (const bad of ['/etc/passwd', '../x.md', '']) expect(r({ tasks: { vision: bad } })).toMatchObject({ value: 'VISION.md', from: 'default' })
+  // the plugin's switch is Everywhere's, and says so; Changes to the vision file notes it too
+  const off = byId(repoApplies(layers({ tasks: { vision: 'docs/vision.md' } }, { plugins_off: ['vision'] })))
+  expect(off.vision).toMatchObject({ value: 'Off', from: 'everywhere', note: 'The Project vision plugin is off in Settings › Plugins' })
+  expect(off.vision_changes.note).toBe('Project vision is off here, so nothing is held')
+})
+
+test('dmalis/shepherdr#643: a task’s Project vision: the copy it kept, its own before it starts, none kept is not recorded', () => {
+  const project = repoApplies(layers({ tasks: { vision: 'docs/vision.md' } }))
+  const launched = { agent: 'claude' }
+  // kept at its start from the project's setting: no difference, nothing beside it
+  const same = byId(taskApplies(project, { repo: '/r', launched, visionKept: { path: 'docs/vision.md', by: 'repo', state: 'used' } }, t0)).vision
+  expect(same).toMatchObject({ value: 'docs/vision.md', from: 'project', kept: true, when: 'brief' })
+  expect([same.usual, same.note]).toEqual([undefined, undefined])
+  // kept Herdr's default (take keeps no "by"), the project set another since: today's beside it, with its source
+  const dflt = byId(taskApplies(project, { repo: '/r', launched, visionKept: { path: 'VISION.md', by: null, state: 'missing' } }, t0)).vision
+  expect(dflt).toMatchObject({ value: 'VISION.md', from: 'default', kept: true, usual: 'docs/vision.md, from This project', note: 'The file was missing when it started' })
+  // its own path, kept, then the plugin went off
+  const offNow = repoApplies(layers({}, { plugins_off: ['vision'] }))
+  const own = byId(taskApplies(offNow, { repo: '/r', launched, visionKept: { path: 'mine.md', by: 'task', state: 'used' } }, t0)).vision
+  expect(own).toMatchObject({ value: 'mine.md', from: 'task', usual: 'Off, from Everywhere', note: 'The Project vision plugin is off in Settings › Plugins' })
+  // started before the setting, or with it off: nothing kept, never a guess
+  const none = byId(taskApplies(project, { repo: '/r', launched }, t0)).vision
+  expect(none).toMatchObject({ value: 'None kept', from: 'unknown', kept: true, usual: 'docs/vision.md, from This project', note: 'It started before this setting, or with Project vision off' })
+  // not started: its own --set over the project's (false or an off word: Off); the project's with none
+  expect(byId(taskApplies(project, { repo: '/r', set: { vision: 'part/VISION.md' } }, t0)).vision).toMatchObject({ value: 'part/VISION.md', from: 'task', usual: 'docs/vision.md' })
+  expect(byId(taskApplies(project, { repo: '/r', set: { vision: false } }, t0)).vision).toMatchObject({ value: 'Off', from: 'task' })
+  expect(byId(taskApplies(project, { repo: '/r' }, t0)).vision).toMatchObject({ value: 'docs/vision.md', from: 'project' })
+  // the plugin off: none is read, whatever its own says
+  expect(byId(taskApplies(offNow, { repo: '/r', set: { vision: 'part/VISION.md' } }, t0)).vision).toMatchObject({ value: 'Off', from: 'everywhere' })
+  // the sheet shows it beside Changes to the vision file
+  expect(read('web/src/applies-sheet.tsx')).toContain("['Finishing', ['merge', 'proof', 'vision', 'vision_changes']],")
+})
+
 test('#602 seam: the facts herdr-task keeps and the rules it starts by, and the two places the sheet opens from', () => {
   const py = read('mods/tasks/bin/herdr_task/settings.py')
   expect(py).toContain('t["brief_review"] = {"on": bool(rev["value"]), "by": rev["by"]}')
@@ -288,7 +345,13 @@ test('#602 seam: the facts herdr-task keeps and the rules it starts by, and the 
   for (const f of ['web/src/settings.tsx', 'web/plugins/tasks/client.tsx'])
     expect(read(f)).not.toMatch(/from '(\.\/|@client\/)applies-sheet\.tsx'/)
   expect(read('service/model.ts')).toContain('settings: taskFacts(task) },')
-  expect(read('service/next.ts')).toContain('const mine = repoOwnAt(f, r.key, r.folder, r.machine, null, REPO_SECTIONS), { lv, own } = levelOf(mine, all);')
-  expect(read('service/next.ts')).toContain('applies: repoApplies(layersFor(f, r.machine, mine), { plain }) }')
+  // dmalis/shepherdr#640: the editor's level and the sheet's rows from the same layers
+  expect(read('service/next.ts')).toContain('const l = layersFor(f, r.machine, repoOwnAt(f, r.key, r.folder, r.machine, null, REPO_SECTIONS));')
+  expect(read('service/next.ts')).toContain('return { ...r, ...repoLevel(l, all), applies: repoApplies(l, { plain }) };')
+  // dmalis/shepherdr#643: what vision.take keeps on a task, and path_of's sources and off words
+  const vision = read('mods/tasks/bin/herdr_task/vision.py')
+  expect(vision).toContain('snap = {"state": got["state"], "path": rel, "at": now(), **({"by": by} if by else {}),')
+  expect(vision).toContain('OFF_WORDS = ("off", "false", "none")')
+  expect(vision).toContain('return v, by_layer(s, space, "tasks", KEY, v, DEFAULT)')
   expect(read('service/next.ts')).toContain('settings: { repo: repo602, ...(x.settings ?? {}), ...(rows602 ? { applies: rows602 } : {}) },')
 })

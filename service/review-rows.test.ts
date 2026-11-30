@@ -142,13 +142,14 @@ test("#602: a task's own seven rounds, its brief's kept rounds and Merge right a
   const a = rows(one), b = rows(two), c3 = rows(out.tasks[2]), d = rows(out.tasks[3]);
   expect(a.rounds).toMatchObject({ value: "7 rounds", from: "task", when: "round", usual: "2 rounds" });
   // Proof held it at ready: it was set to merge on its own (proof_hold.policy), which way isn't kept
-  expect(a.merge).toMatchObject({ value: "On its own", from: "unknown", kept: true, usual: "Right away", hold: "Waiting for proof" });
+  // its source isn't kept either, so today's is named (dmalis/shepherdr#640)
+  expect(a.merge).toMatchObject({ value: "On its own", from: "unknown", kept: true, usual: "Right away, from This project", hold: "Waiting for proof" });
   // a restart starts its last command again: no next start promised
   expect(a.agent).toMatchObject({ value: "Codex · gpt-5 · high", from: "unknown", note: "A restart starts it the same way" });
   expect(a.agent.pending).toBeUndefined();
   expect(a.reviewer).toMatchObject({ value: "Claude Code", kept: true });
   // its merge as set when it said ready, beside what it waits on now; Final check off without reviewer records
-  expect(c3.merge).toMatchObject({ value: "When all checks pass", from: "unknown", kept: true, usual: "Right away", hold: "Merges once it's approved" });
+  expect(c3.merge).toMatchObject({ value: "When all checks pass", from: "unknown", kept: true, usual: "Right away, from This project", hold: "Merges once it's approved" });
   expect(c3.final_check).toMatchObject({ value: "Off", from: "task", note: "Set to On. It needs reviewer records, which are off for it" });
   expect(c3.agent).toMatchObject({ value: "Claude Code · opus", pending: "Next start: Claude Code · low" });
   expect(d.agent).toMatchObject({ value: "Codex · gpt-5", from: "unknown", kept: true, when: "queued" });

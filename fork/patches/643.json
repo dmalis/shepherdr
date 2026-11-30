@@ -1,0 +1,18 @@
+{
+  "issue": 643,
+  "name": "What applies here shows the project vision setting",
+  "files": [
+    "service/applies.ts",
+    "service/next.ts",
+    "web/shared/applies.ts",
+    "web/shared/types.ts",
+    "web/shared/vision.ts",
+    "web/src/applies-sheet.tsx",
+    "web/demo/data.ts",
+    "docs/settings.md"
+  ],
+  "tests": [
+    "service/settings-are-law.test.ts",
+    "web/shared/applies.test.ts"
+  ]
+}

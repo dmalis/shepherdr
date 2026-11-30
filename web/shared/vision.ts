@@ -52,6 +52,10 @@ export function visionPathProblem(v: string): string | null {
   return null
 }
 
+/** a value that turns the vision off, as herdr-task reads it (vision.py is_off and OFF_WORDS): false, or off, false or
+ *  none */
+export const visionIsOff = (v: unknown) => v === false || (typeof v === 'string' && /^(off|false|none)$/i.test(v.trim()))
+
 /** a size as the row says it: 3 KB (rounded up, so a file just over the limit never reads as the limit) */
 export const kb = (n: number) => `${Math.max(1, Math.ceil(n / 1024))} KB`
 

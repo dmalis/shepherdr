@@ -21,7 +21,7 @@ import { waitOf } from "./wait-record.ts";
 import { typedAskOf } from "./typed-ask.ts";
 import { setTriage, triageConfig } from "./triage-keys.ts";
 import { layersFor, repoOwnAt, repoOwnSpace, spaceApplies, spacesOn, spreadChange } from "./applies.ts";
-import { repoApplies } from "../web/shared/applies.ts";
+import { repoApplies, type Layers } from "../web/shared/applies.ts";
 
 /** the plugins: Tasks, Artifacts, Search and Alerts are always on; the rest each have a switch */
 /** offByDefault: off until switched on in Settings › Plugins (kept in everywhere.plugins_on). demo: only the demo
@@ -186,6 +186,15 @@ export function reposOf(spaces: { id: string; folder?: string; machine?: string 
   return [...out.values()].sort((a, b) => b.tasks - a.tasks || a.folder.localeCompare(b.folder));
 }
 
+/** dmalis/shepherdr#640: a repo's level for the editor, through What applies here's layers in herdr-task's order
+ *  (settings.py settings_for): Everywhere's (all), then the older machine layer's task sections, then the repo's own.
+ *  own: only what the repo itself sets (its Reset). */
+export function repoLevel(l: Layers, all: LevelConfig): LevelConfig & { own: string[] } {
+  const older = levelOf(only(l.legacy, (k) => REPO_SECTIONS.includes(k)), all).lv;
+  const { lv, own } = levelOf(l.project, older);
+  return { ...lv, own };
+}
+
 export function configOf(input: { defaults: Defaults; spaces: string[]; secrets: { name: string; space: string | null }[]; plans: Config["plans"]; addMachine?: string; desktops?: string[]; repos?: RepoInfo[] }): Config {
   const f = file();
   const start: LevelConfig = { agents: input.defaults, review: false, merge: "done", proof: true, rounds: 0, mustFix: "major" };
@@ -205,9 +214,9 @@ export function configOf(input: { defaults: Defaults; spaces: string[]; secrets:
   }
   const repos: Config["repos"] = known.map(({ plain, ...r }) => {
     // dmalis/shepherdr#602: an older file's space settings as herdr-task picks them (repo_own), for the editor and
-    // What applies here alike
-    const mine = repoOwnAt(f, r.key, r.folder, r.machine, null, REPO_SECTIONS), { lv, own } = levelOf(mine, all);
-    return { ...r, ...lv, own, applies: repoApplies(layersFor(f, r.machine, mine), { plain }) };
+    // What applies here alike; #640: the same layers for both, so the editor's value is the row's
+    const l = layersFor(f, r.machine, repoOwnAt(f, r.key, r.folder, r.machine, null, REPO_SECTIONS));
+    return { ...r, ...repoLevel(l, all), applies: repoApplies(l, { plain }) };
   });
   const off = offPlugins();
   return {
@@ -549,8 +558,10 @@ export function enrich(snap: Snapshot, f: Facts): Snapshot {
       ...((a) => (a ? { typedAsk: a } : {}))(typedAskOf(x.ask, !t.archived && (t.status === "need" || t.status === "work"))),
       ...(t.status === "done" && r.ready_at ? { needsAtWas: r.ready_at } : {}),
       ...(x.merge_failed ? { mergeFailed: String(x.merge_failed).slice(0, 200) } : {}),
-      // dmalis/shepherdr#581: the vision it started with, only when one was used and the plugin is on
-      ...(x.vision?.state === "used" && typeof x.vision.path === "string" && pluginOn("vision") ? { vision: { path: x.vision.path.slice(0, 300), ...(typeof x.vision.at === "number" ? { at: x.vision.at } : {}) } } : {}),
+      // dmalis/shepherdr#581: the vision it started with, only when one was used and the plugin is on; #643: who set its
+      // path then (take writes none for Herdr's default)
+      ...(x.vision?.state === "used" && typeof x.vision.path === "string" && pluginOn("vision") ? { vision: { path: x.vision.path.slice(0, 300), ...(typeof x.vision.at === "number" ? { at: x.vision.at } : {}),
+        by: typeof x.vision.by === "string" ? x.vision.by.slice(0, 20) : null } } : {}),
       // dmalis/shepherdr#576: an earlier merge queue entry may still be active (its own card, beside any problem)
       ...(x.queue_unsure ? { queueUnsure: true } : {}),
       // nothing to merge, closed by its Merge setting at ready, or why a Ready one waits for the person (herdr_task/waits.py)

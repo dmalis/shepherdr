@@ -10,6 +10,7 @@ import { ASK_AFTER_DEFAULT, askAfterOf, askAfterWords } from './ask-after.ts'
 import { DECIDES, DECIDES_DEFAULT, decidesOf } from './decides.ts'
 import { addedWords, DEFAULT as EXTRA_DEFAULT, extraRoundsOf, extraWords, type Field, KEY as EXTRA_KEY, whoSet } from './overrides.ts'
 import { VISION_CHANGES_DEFAULT, VISION_CHANGES_KEY, VISION_CHANGES_LABEL, visionChangesOf, visionChangesWords } from './vision-changes.ts'
+import { VISION_DEFAULT, VISION_KEY, VISION_PLUGIN, visionIsOff, visionPathProblem } from './vision.ts'
 
 /** a settings file's three layers for one repo, least specific first: Everywhere's, this machine's older one (set
  *  before machine scope went, SHEP-335: herdr-task still reads it), the repo's own (its "repos" entry, else the space
@@ -123,6 +124,18 @@ const notes = (...n: (string | false | undefined)[]) => n.filter(Boolean).join('
 /** Herdr's count for a task reviewed with no Review rounds set (settings.py task_settings) */
 export const ROUNDS_DEFAULT = 3
 const NO_RECORDS = 'It needs reviewer records, which are off'
+/** dmalis/shepherdr#643: the Project vision row (the plugin's name, next.ts PLUGINS) */
+const VISION_LABEL = 'Project vision'
+const PLUGIN_OFF = 'The Project vision plugin is off in Settings › Plugins'
+const VISION_STATE: Record<string, string> = { missing: 'missing', unreadable: 'unreadable', too_big: 'too big to give in full', outside: 'outside the project' }
+
+/** today's project value beside a task's own or kept one, when its value or its source differs: a saved value whose
+ *  source isn't recorded names today's (dmalis/shepherdr#640), and Herdr's default counts too (after a Reset) */
+function beside(pr: AppliesRow | undefined, v: string, from: AppliesFrom): { usual?: string } {
+  if (!pr) return {}
+  const otherFrom = pr.from !== from
+  return pr.value !== v || otherFrom ? { usual: otherFrom ? `${pr.value}, from ${FROM_WORDS[pr.from]}` : pr.value } : {}
+}
 
 /** A project's rows: what its tasks get from now on, each with its source and when it reaches a task. plain: its task
  *  list says it is a folder without git (no worktree, no base) */
@@ -154,13 +167,19 @@ export function repoApplies(l: Layers, opts: { plain?: boolean } = {}): AppliesR
   const d = valueOf(l, 'tasks', 'decides')
   const dv = decidesOf(d.v)
   row({ id: 'decides', label: 'Who decides', value: decidesWords(dv ?? DECIDES_DEFAULT), from: dv ? d.from : 'default', when: 'brief' })
+  // dmalis/shepherdr#643: the vision file a task's brief gets (vision.py path_of): its path, off for the project (false or
+  // an off word), or off for everything by the plugin's switch, Everywhere's plugins_off (base.plugin_off). A value
+  // that isn't a path inside the project is the default.
+  const pluginOff = Array.isArray(l.everywhere?.plugins_off) && l.everywhere.plugins_off.includes(VISION_PLUGIN)
+  const vs = valueOf(l, 'tasks', VISION_KEY)
+  const vsOff = visionIsOff(vs.v)
+  const vsPath = !vsOff && typeof vs.v === 'string' && !visionPathProblem(vs.v) ? vs.v.trim() : undefined
+  row({ id: 'vision', label: VISION_LABEL, value: pluginOff || vsOff ? 'Off' : vsPath ?? VISION_DEFAULT, from: pluginOff ? 'everywhere' : vsOff || vsPath ? vs.from : 'default', when: 'brief',
+    ...(pluginOff ? { note: PLUGIN_OFF } : {}) })
   // fork #616: judged at ready and again at the merge itself (vision_hold.py); with the vision off, nothing is held
   const vc = valueOf(l, 'tasks', VISION_CHANGES_KEY)
   const vcv = visionChangesOf(vc.v)
-  // the plugin's switch is Everywhere's plugins_off (base.plugin_off)
-  const pluginOff = Array.isArray(l.everywhere?.plugins_off) && l.everywhere.plugins_off.includes('vision')
-  const vf = valueOf(l, 'tasks', 'vision').v
-  const visionOff = pluginOff || vf === false || (typeof vf === 'string' && /^(off|false|none)$/i.test(vf.trim()))
+  const visionOff = pluginOff || vsOff
   row({ id: 'vision_changes', label: VISION_CHANGES_LABEL, value: visionChangesWords(vcv ?? VISION_CHANGES_DEFAULT), from: vcv ? vc.from : 'default', when: 'ready',
     ...(visionOff ? { note: 'Project vision is off here, so nothing is held' } : {}) })
   const aa = valueOf(l, 'tasks', 'ask_after')
@@ -256,15 +275,9 @@ export function taskApplies(project: AppliesRow[], f: TaskSettingFacts, t: Pick<
   // Merge: set when it said ready (or was accepted) and kept since; before that its own, else the project's. What holds
   // it now beside it.
   const hold = mergeHold(f, t)
-  // today's Merge beside the one it kept, when its value or its known source differs: a default one too (after a
-  // Reset), with that source when the value is the same
+  // today's Merge beside the one it kept, when its value or its source differs (beside)
   const pm = at('merge')
-  const today = (v: string, from: AppliesFrom) => {
-    if (!pm) return {}
-    const otherFrom = from !== 'unknown' && pm.from !== from
-    return pm.value !== v ? { usual: otherFrom ? `${pm.value}, from ${FROM_WORDS[pm.from]}` : pm.value }
-      : otherFrom ? { usual: `${pm.value}, from ${FROM_WORDS[pm.from]}` } : {}
-  }
+  const today = (v: string, from: AppliesFrom) => beside(pm, v, from)
   if (f.mode === 'here') push('merge', { value: 'Nothing to merge', from: 'default', note: 'It works in the folder itself; you mark it as done' })
   else if (f.autoMerge) {
     const from: AppliesFrom = set.merge === f.autoMerge ? 'task' : 'unknown'
@@ -286,6 +299,20 @@ export function taskApplies(project: AppliesRow[], f: TaskSettingFacts, t: Pick<
   push('decides', dk ? { value: decidesWords(dk.value), from: fromBy(dk.by), kept: true }
     : started ? { value: decidesWords(DECIDES_DEFAULT), from: 'unknown', kept: true, note: 'Started before this setting: its brief said you' }
       : set.decides ? { value: decidesWords(set.decides), from: 'task' } : null)
+  // dmalis/shepherdr#643, Project vision: the file its brief kept as it started (vision.py take), who set its path then
+  // (none: Herdr's default) and today's beside it. Started with none kept (before this setting, or with it off): not
+  // recorded, never a guess. Not started: its own --set over the project's, unless the plugin is off (then none is read).
+  const pv = at('vision')
+  const vk = f.visionKept
+  const pluginNote = pv?.note === PLUGIN_OFF ? PLUGIN_OFF : undefined
+  if (vk) {
+    const from = fromBy(vk.by)
+    const state = VISION_STATE[vk.state]
+    push('vision', { value: vk.path, from, kept: true, when: 'brief', note: notes(state && `The file was ${state} when it started`, pluginNote), ...beside(pv, vk.path, from) })
+  } else if (started) {
+    push('vision', { value: 'None kept', from: 'unknown', kept: true, when: 'brief', note: notes('It started before this setting, or with Project vision off', pluginNote), ...beside(pv, 'None kept', 'unknown') })
+  } else if (set.vision !== undefined && !pluginNote) push('vision', { value: visionIsOff(set.vision) ? 'Off' : String(set.vision), from: 'task', note: undefined })
+  else push('vision', null)
   // Changes to the vision file (fork #616): its own --set, an override; herdr-task doesn't record who set it. What holds
   // its merge for it beside it.
   const vcOwn = visionChangesOf(set.vision_changes)

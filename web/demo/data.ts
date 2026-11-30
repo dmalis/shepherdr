@@ -180,7 +180,9 @@ export const tasks: Task[] = [
     // dmalis/shepherdr#602: seven review rounds of its own, Merge right away of its own, held for its proof; started on
     // Opus before shop moved its Tasks agent to extra-high effort
     settings: { repo: '/Users/sam/dev/shop', set: { review_rounds: 7, merge: 'auto' }, brief: { on: true, by: 'task', rounds: 7, roundsBy: 'task', finalCheck: true, finalCheckBy: 'repo' },
-      reviewerKept: { agent: 'codex', model: 'gpt-5' }, launched: { agent: 'claude', model: 'opus', effort: 'high' }, launchedAt: NOW - 50 * min, mode: 'worktree', base: 'main', holds: { proof: true } } }),
+      reviewerKept: { agent: 'codex', model: 'gpt-5' }, launched: { agent: 'claude', model: 'opus', effort: 'high' }, launchedAt: NOW - 50 * min, mode: 'worktree', base: 'main', holds: { proof: true },
+      // dmalis/shepherdr#643: started with a vision file of its own, while shop gives new tasks the default
+      visionKept: { path: 'docs/checkout-vision.md', by: 'task', state: 'used' } } }),
   // dmalis/shepherdr#132 slice 11: a check failed and went back to its agent to fix: its own amber mark, never
   // Needs you's red, as nothing waits on the person
   task('SHOP-25', 'Search suggestions as you type', P.shop, 'work', { started: NOW - 40 * min, repo: 'branch', worktree: true, branch: 'task/search-suggestions', base: 'main', pr: { number: 218, url: 'https://github.com/example/shop/pull/218', checks: 'failed' }, report: { msg: 'Fixing the failed check', progress: 90 }, queueUnsure: true, checksWait: CW.waitWords({ runs: [{ name: 'lint', state: 'passed', at: NOW - 12 * min, end: NOW - 10 * min, typical: 2 * min }, { name: 'check', state: 'failed', at: NOW - 9 * min, end: NOW - 3 * min, typical: 14 * min }], more: false, auto: true, back: true }) as Task['checksWait'] }),
