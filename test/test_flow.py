@@ -2654,13 +2654,18 @@ class SnapshotReadWhole(unittest.TestCase):
                 f.write("t\n")
             with subprocess.Popen(["bun", os.path.join(FLOW, "snapshot.ts"), str(port), token],
                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE) as p:
-                self.addCleanup(lambda: p.poll() is None and p.kill())
+                # one deadline for the slow read and the exit: a script that keeps its stdout open is killed, which
+                # ends the read
+                deadline = threading.Timer(30, p.kill)
+                deadline.start()
+                self.addCleanup(deadline.cancel)
                 time.sleep(1)  # the script has written what the pipe holds, and tried the rest
                 out = b""
                 while chunk := p.stdout.read1(16384):
                     out += chunk
                     time.sleep(0.002)
-                code = p.wait(timeout=30)
+                code = p.wait()
+                deadline.cancel()
                 err = p.stderr.read().decode()
         self.assertEqual(code, 0, err)
         self.assertGreater(len(out), 2_000_000)
