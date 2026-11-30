@@ -396,10 +396,21 @@ class MainChecks(World):
         older, newer = dict(GREEN[0], id=1), dict(GREEN[0], conclusion="cancelled", id=2)
         for order in ([older, newer], [newer, older]):
             self.assertEqual(gate.runs_state([*order, GREEN[1]], gate.CHECKS)["check"], "failed: cancelled")
-        # GitHub's start time orders them first, the id after
-        a = dict(GREEN[0], id=9, started_at="2026-11-30T10:00:00Z")
-        b = dict(GREEN[0], conclusion="cancelled", id=3, started_at="2026-11-30T10:05:00Z")
+        # without ids, GitHub's start time orders them
+        a = dict(GREEN[0], id=None, started_at="2026-11-30T10:00:00Z")
+        b = dict(GREEN[0], conclusion="cancelled", id=None, started_at="2026-11-30T10:05:00Z")
         self.assertEqual(gate.runs_state([a, b, GREEN[1]], gate.CHECKS)["check"], "failed: cancelled")
+
+    def test_a_queued_run_after_a_cancelled_one_waits(self):
+        # #738 review: the replacement is still queued (GitHub gives it no started_at yet); its id says it is newer,
+        # so the gate waits for it rather than failing on the cancelled one
+        gone = dict(GREEN[0], conclusion="cancelled", id=100, started_at="2026-11-30T10:00:00Z")
+        queued = dict(RUNNING[0], status="queued", id=101, started_at=None)
+        for order in ([gone, queued], [queued, gone]):
+            self.assertEqual(gate.runs_state([*order, GREEN[1]], gate.CHECKS)["check"], "running")
+        # no ids at all: a run not started yet is still the later one
+        self.assertEqual(gate.runs_state([dict(gone, id=None), dict(queued, id=None), GREEN[1]],
+                                         gate.CHECKS)["check"], "running")
 
 
 class Workflows(unittest.TestCase):

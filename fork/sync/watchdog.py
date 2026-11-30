@@ -32,6 +32,7 @@ import sys
 import time
 
 from . import install, names, state
+from .release import git
 from .state import Refused
 
 NAME = "fork-sync-watchdog"           # never shepherdr-* or herdr-*: the task guard keeps those for the live units
@@ -219,6 +220,10 @@ def tell(p, run, did, outcome, why=None, live=True):
     when the service comes back. The previous alert's terminal goes first (its name is reused). `told` says the
     alert's terminal started, not that the person read it."""
     rec = {"at": state.stamp(), "run": run, "did": did, "outcome": outcome, **({"why": why} if why else {})}
+    with state.locked(p) as st:
+        prev = dict(st.get("watchdog") or {})
+    if prev.get("told") and all(prev.get(k) == rec.get(k) for k in ("run", "did", "outcome", "why")):
+        return prev                                        # the same news as its last alert: never said twice
     title = f"The Shepherdr install stalled: the watchdog {did}"
     body = f"Outcome: {outcome}." + (f" {why}" if why else "") + " fork/bin/sync preflight says where it stands."
     told = False
@@ -233,14 +238,49 @@ def tell(p, run, did, outcome, why=None, live=True):
     return rec
 
 
+TAG_TRIES = 3                         # looks in a row whose only failure was the tag, before the person hears it
+
+
+def tag_stuck(p, sha):
+    """One more look whose health passed but whose tag couldn't be pushed. True once, on the TAG_TRIES-th."""
+    with state.locked(p) as st:
+        t = dict(st.get("watchdog_tag") or {})
+        if t.get("sha") != sha:
+            t = {"sha": sha, "tries": 0, "told": False}
+        t["tries"] += 1
+        tell_now = t["tries"] >= TAG_TRIES and not t["told"]
+        t["told"] = t["told"] or tell_now
+        st["watchdog_tag"] = t
+    return tell_now
+
+
+def durable_repo(repo, folder, sha):
+    """The repo health and the tag use: the run's worktree while it is there with the commit, else the space folder
+    the lease names, when it is a checkout of the fork with the commit (fetched once if missing). A run's worktree
+    can be removed after its run stalled; the space it was a worktree of stays. Unchanged when neither is."""
+    def has(d):
+        return bool(sha) and git(d, "cat-file", "-e", f"{sha}^{{commit}}")[0]
+
+    if os.path.isdir(repo) and has(repo):
+        return repo
+    if not folder or not os.path.isdir(folder):
+        return repo
+    ok, url, _ = git(folder, "remote", "get-url", "origin")
+    if not ok or not url.strip().rstrip("/").removesuffix(".git").endswith(state.REPO):
+        return repo
+    if not has(folder):
+        git(folder, "fetch", "--no-tags", "origin", "+refs/heads/main:refs/remotes/origin/main", timeout=600)
+    return folder if has(folder) else repo
+
+
 def finish_it(p, run, folder, repo, live, now, sleep):
     """The install step's own steps from where the phase stands, until it is final or waits. -> (did, outcome, why):
     did in words, a step that was refused said as tried ("tried to roll back"), never as done."""
-    did, failed_health = [], False
+    did, failed_health, untouched_tried = [], False, False
 
     def words():
         return [d[0] for d in did]
-    for _ in range(6):
+    for _ in range(7):
         with state.locked(p) as st:
             phase, ins, rb = st.get("phase"), dict(st.get("install") or {}), dict(st.get("rollback") or {})
         try:
@@ -250,8 +290,17 @@ def finish_it(p, run, folder, repo, live, now, sleep):
             elif phase == "installing" and ins.get("ask"):
                 did.append(["read the update's outcome", "tried to read the update's outcome"])
                 install.install(p, run, folder, repo, ins["sha"], live=live, now=now, sleep=sleep)
+            elif phase == "installing" and not untouched_tried:
+                # never asked for, nothing moved: the baseline as it stands, checked by health; no restart, no
+                # quarantine (the next run may install the candidate). The watchdog asks no update of the candidate
+                untouched_tried = True
+                did.append(["found the install stopped before anything moved and checked the baseline healthy",
+                            "found the install stopped before anything moved and tried to check the baseline"])
+                if install.stand_down(p, run, folder, live=live, sleep=sleep) is None:
+                    did.pop()
+                continue
             elif phase == "installing":
-                # never asked for: the watchdog asks no update of the candidate, only rollback's of the baseline
+                # never asked for, but the folder moved: only rollback's update, of the baseline
                 did.append(["rolled back an install whose update was never asked for",
                             "tried to roll back an install whose update was never asked for"])
                 install.rollback(p, run, folder, live=live, now=now, sleep=sleep, unattended=True)
@@ -308,18 +357,35 @@ def watchdog(p, repo, live=True, now=time.time, sleep=time.sleep, owner=state.ta
                 why = install.may_ask(run, folder)
                 if why:
                     return {"acted": False, "phase": phase, "why": why}
+            with state.locked(p) as st:
+                sha = (st.get("install") or {}).get("sha")
+            repo = durable_repo(repo, folder, sha)
             did, outcome, why = finish_it(p, run, folder, repo, live, now, sleep)
         finally:
             if saved is None:
                 os.environ.pop("SHEPHERDR_BROWSER_TASK", None)
             else:
                 os.environ["SHEPHERDR_BROWSER_TASK"] = saved
-        if not did or outcome in ("wait", "waiting"):
-            # still running, or health passed with only its tag pending: the next look tries again, quietly
+        if outcome == "waiting":
+            # health passed, only its tag is pending: the next look retries it, quietly until it has failed TAG_TRIES
+            # times, then the person hears it once (a tag that never lands leaves the install unfinished)
+            if not tag_stuck(p, sha):
+                return {"acted": False, "phase": phase, "why": why}
+            rec = tell(p, run, "ran health, which passed, but couldn't push the install's tag", outcome, why,
+                       live=live)
+            return {"acted": True, "phase": "installed", "did": rec["did"], "outcome": outcome, "told": rec["told"],
+                    "timer": "kept"}
+        if not did or outcome == "wait":
+            # still running: the next look tries again, quietly
             return {"acted": False, "phase": phase, "why": why or "the update is still running"}
-        rec = tell(p, run, ", then ".join(did), outcome, why, live=live)
         with state.locked(p) as st:
             left = st.get("phase")
+            lease = st.get("lease") or {}
+            if left in state.FINAL and (lease.get("run"), lease.get("folder")) == (run, folder):
+                # its run stalled: a lease kept by a task that stays open would refuse every later run
+                state.release_lease(st, run, folder)
+                did.append("let go of the run's lease, so the next run can start")
+        rec = tell(p, run, ", then ".join(did), outcome, why, live=live)
         timer = disarm(p) if left not in OPEN else "kept"
         return {"acted": True, "phase": left, "did": rec["did"], "outcome": outcome, "told": rec["told"],
                 "timer": timer}

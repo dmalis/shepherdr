@@ -379,19 +379,37 @@ Each look (`fork/sync/watchdog.py`):
 4. The lease's run isn't open (`shepherdr-task show`): the schedule's next run takes the lease and resumes. Nothing.
 5. Live, it acts as that run: the run's store key as the terminal key `update-shepherdr` compares, and the run's
    own `may_ask` (open, its schedule may update Shepherdr). Refused: nothing.
-6. Then only the install step's own steps, from where the phase stands: `installing` with an ask reads the
+6. It reads the run's commits from the run's worktree while that is there with the install's commit, else from the
+   space the lease names when that is a checkout of the fork (its `origin` ends in `dmalis/shepherdr`; `origin
+   main` fetched once when the commit is missing): a stalled run's worktree may be removed, its space stays.
+7. Then only the install step's own steps, from where the phase stands: `installing` with an ask reads the
    update's outcome (still running: nothing, the next look reads it); `installing` with no ask never asks for the
-   candidate, it rolls back; `installed` runs health, and on a failed health the rollback; `rolling-back` finishes
-   the rollback (or the recover). It never starts an install.
+   candidate. If nothing moved (the folder clean at the baseline, `installed.json` still the baseline's whole record
+   from before this install began), it runs health on the baseline as it stands, whose doctor lets go of the sync
+   hold: no update, no restart, no quarantine (the candidate was never tried; the next run may install it), and the
+   phase is `rolled-back` with `untouched` in the rollback's record. Health failing there is refused (`unknown`,
+   nothing moved: the person looks). If the folder moved, it rolls back. `installed` runs health, and on a failed
+   health the rollback; `rolling-back` finishes the rollback (or the recover). It never starts an install.
    Its rollback never has an agent's settings written: before the baseline's update is asked for, the baseline's
    own installer runs on copies of the agents' hook files (install's hooks check, aimed at the baseline). One it
    would write, or a rule that can't be run, holds the rollback for the person (`held`, kind `hooks`), nothing moved.
-7. When it acted, it tells the person: an alert from a terminal of its own (`hc run --bg --no-parent`, so it stays in
+8. A final phase reached, it lets go of the run's lease when the lease is still that run's: a stalled run's task may
+   stay open, and its lease would refuse every later run.
+9. When it acted, it tells the person: an alert from a terminal of its own (`hc run --bg --no-parent`, so it stays in
    the bell, never speaking as the run's agent) and the record in the state (`watchdog`; a step that was refused is
    said as tried). The alert is a label on that terminal, so the terminal is kept after its command ends: with the
    service down, the alert is still there when it comes back. The previous alert's terminal goes first (`hc kill
-   fork-sync-watchdog`, its own name). `told` says the alert's terminal started, not that the person read it. Once no
-   install is open, it removes the timer.
+   fork-sync-watchdog`, its own name). `told` says the alert's terminal started, not that the person read it. The
+   same news as its last alert (run, what it did, outcome and why) is never said again: a held step is looked at
+   every 5 minutes. Health that passed with only the tag failing is retried quietly; after 3 looks in a row the
+   person hears it once. Once no install is open, it removes the timer.
+
+**An ask is recorded, then made, then marked made.** A rollback's or recover's update ask is written to the state
+before its call (`sent: false`) and marked `sent: true` after it, so a step that died in between is told apart from
+an update that failed: called again, with no update begun since the ask, it runs its checks again (and finds the
+folder at its target) and makes the ask once; a check that fails is refused, nothing asked. An ask with no `sent`
+(older state) is taken as made. A resumed install that hadn't asked yet sets the timer again before it moves
+anything.
 
 So a stall is finished from 20 minutes after the phase last moved, at the first look after that (looks are 5
 minutes apart): 20 to 25 minutes, once the look's own checks pass.
@@ -492,9 +510,11 @@ The reviewer reviews only our side. Upstream's own commits are not reviewed.
 3. **Up to date**: origin/main's tip is an ancestor of the head, so the merge commit's tree is the head's tree.
 4. **Ancestry**: the release SHA is an ancestor of the head.
 5. **Checks**: the check runs named `check` and `fork-check` for exactly the head SHA (`gh api
-   repos/dmalis/shepherdr/commits/<sha>/check-runs`) all ended `success`. A cancelled run of a check that has
-   another run on the same head (a re-run, or the pull request's run beside the push's) is no verdict: the other
-   runs decide (dmalis/shepherdr#738). A cancelled run alone still fails. Still running: wait, up to 30 minutes.
+   repos/dmalis/shepherdr/commits/<sha>/check-runs`) all ended `success`. A cancelled run of a check that a later
+   run of it on the same head follows (a re-run, or the pull request's run beside the push's) is no verdict: the later
+   run decides (dmalis/shepherdr#738). Later is by GitHub's check-run id, which grows with each run and is there while
+   a run is still queued (by start time without ids, a run not started yet the later one), so a queued replacement is
+   waited for. A cancelled run with none after it still fails. Still running: wait, up to 30 minutes.
    One call waits at most 9 minutes (a shell call's limit), then ends `wait`; called again, it counts the 30 minutes
    from the first wait, which the state keeps.
 6. **Trial**: the state says `fork/bin/trial` passed on that head SHA. The trial records each PASS there itself,

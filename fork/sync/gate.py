@@ -94,10 +94,17 @@ def cancelled(r):
 
 
 def later(o, r):
-    """Whether run `o` started after run `r`: GitHub's start time, then its run id (both grow with each run)."""
-    def key(x):
-        return (str(x.get("started_at") or ""), x.get("id") if isinstance(x.get("id"), int) else -1)
-    return o is not r and key(o) > key(r)
+    """Whether run `o` came after run `r`: by GitHub's check run id, which grows with each run and is there while a
+    run is still queued; without ids, by start time, a run not started yet (queued: no started_at) the later one."""
+    if o is r:
+        return False
+    oi, ri = o.get("id"), r.get("id")
+    if isinstance(oi, int) and isinstance(ri, int) and oi != ri:
+        return oi > ri
+    os_, rs = str(o.get("started_at") or ""), str(r.get("started_at") or "")
+    if not os_ or not rs:
+        return not os_ and bool(rs)
+    return os_ > rs
 
 
 def runs_state(runs, names, skip=()):

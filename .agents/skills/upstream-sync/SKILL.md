@@ -148,7 +148,11 @@ it found: report that, never a guess at why, and never repair `main` by force.
    says what it did). Never set, start or remove that timer yourself; it removes itself once no install is open.
    The install's line says whether it was set (`timer`); `failed: …` goes in the run's report: a stall then waits
    for the schedule's next run. A step refused with `wait` because "another install step holds the install" is the
-   watchdog finishing it: call the step again a few minutes on, and go on from the phase it left.
+   watchdog finishing it: call the step again a few minutes on, and go on from the phase it left. Once it reaches a
+   final phase it lets go of this run's lease, so a step then refused with "doesn't own the lease" while `watchdog`
+   in the state names this run means the watchdog finished the install: report what it did and finish. A
+   `rolled-back` whose rollback record says `untouched` moved nothing and quarantined nothing: the candidate may be
+   installed by the next run.
 2. `fork/bin/sync health <candidate>`. Pass: **installed**: the candidate is the new baseline, its `ours-*` tag is
    pushed, and the held records its release carries are over (`held_over`).
 3. `rollback` (health said so): back to the baseline, verified by health on it. `rolled-back`: the failed commit is

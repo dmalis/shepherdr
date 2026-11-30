@@ -1147,6 +1147,17 @@ class Recover(World):
         self.assertEqual((out["outcome"], out["baseline"]), ("rolled-back", self.B))
         self.assertEqual(len(self.asks()), 2, "never asked twice")
 
+    def test_a_recover_that_died_between_its_record_and_its_ask(self):
+        """#738 review: the recover's ask recorded, its call never made: its resume makes it once."""
+        self.set(plan=["ok"])
+        with mock.patch.object(install, "ask_update", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.recover()
+        self.assertEqual((self.st()["phase"], self.head(), len(self.asks())), ("rolling-back", self.B, 1))
+        out = self.rollback()                                  # the walk resumes a recover with rollback
+        self.assertEqual((out["outcome"], out["baseline"], self.st()["phase"]), ("rolled-back", self.B, "rolled-back"))
+        self.assertEqual(len(self.asks()), 2, "asked once")
+
     def test_a_later_break_after_the_runs_finish(self):
         """The run finished (the lease let go) and is still open: its own terminal recovers, taking the free lease
         and letting go of it again. Once the run is done, the update can't be asked: refused, nothing moved."""
@@ -1389,6 +1400,47 @@ class Resume(World):
         with state.locked(self.p) as st:
             st["rollback"]["ask"] = None          # it died before recording the ask
         self.assertEqual(self.rollback()["outcome"], "rolled-back")
+
+    def died_between_its_record_and_its_ask(self):
+        self.set(plan=["failed", "ok"])
+        with self.assertRaises(Refused):
+            self.install()
+        with mock.patch.object(install, "ask_update", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.rollback()
+        self.assertEqual((self.st()["phase"], self.head(), len(self.asks())), ("rolling-back", self.B, 1))
+
+    def test_a_rollback_that_died_between_its_record_and_its_ask(self):
+        """#738 review: the ask recorded, its call never made: the next call makes it once, after its checks again,
+        never reading the install's older update as this one's failure."""
+        self.died_between_its_record_and_its_ask()
+        out = self.rollback()
+        self.assertEqual((out["outcome"], self.st()["phase"], self.head(), len(self.asks())),
+                         ("rolled-back", "rolled-back", self.B, 2))
+        self.assertIs(self.st()["rollback"]["ask"]["sent"], True)
+
+    def test_a_rollback_that_died_between_its_record_and_its_ask_checks_again(self):
+        self.died_between_its_record_and_its_ask()
+        git(self.folder, "checkout", "-q", self.C)            # someone moved the folder meanwhile
+        with self.assertRaises(Refused) as e:
+            self.rollback()
+        self.assertEqual((e.exception.fields["outcome"], e.exception.fields["gate"], len(self.asks())),
+                         ("unknown", "resume", 1), "nothing asked")
+
+    def test_a_rollback_that_died_after_its_ask_never_asks_twice(self):
+        self.set(plan=["failed", "ok"])
+        with self.assertRaises(Refused):
+            self.install()
+        real = install.ask_update
+
+        def made_then_died(*a):
+            real(*a)
+            raise KeyboardInterrupt
+        with mock.patch.object(install, "ask_update", side_effect=made_then_died):
+            with self.assertRaises(KeyboardInterrupt):
+                self.rollback()
+        self.assertEqual(self.rollback()["outcome"], "rolled-back")
+        self.assertEqual(len(self.asks()), 2, "the ask it made, read; never a second")
 
 
 class Command(World):

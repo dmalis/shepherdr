@@ -30,6 +30,7 @@ with open(cfg["log"], "a") as f:
 """
 
 LATER = 21 * 60                      # past the watchdog's 20 minutes
+LET_GO = "let go of the run's lease, so the next run can start"
 
 
 class Watchdog(World):
@@ -163,8 +164,9 @@ class Watchdog(World):
             out = self.look()
             self.assertNotIn("SHEPHERDR_BROWSER_TASK", os.environ, "the run's key is put back as it was")
         self.assertEqual((out["acted"], out["phase"], out["outcome"]), (True, "healthy", "healthy"))
-        self.assertEqual(out["did"], "read the update's outcome, then ran health")
+        self.assertEqual(out["did"], "read the update's outcome, then ran health, then " + LET_GO)
         self.assertEqual(len(self.asks()), 1, "never a second ask")
+        self.assertIsNone(self.st()["lease"], "the stalled run's lease let go: the next run can start")
         self.assertEqual(out["timer"], "removed")
         rec = self.st()["watchdog"]
         self.assertEqual((rec["run"], rec["outcome"], rec["told"]), (self.RUN, "healthy", True))
@@ -197,7 +199,7 @@ class Watchdog(World):
         self.put_share("service/main.ts", "// spoiled\n")       # health fails at files
         out = self.look()
         self.assertEqual((out["acted"], out["phase"]), (True, "rolled-back"))
-        self.assertEqual(out["did"], "ran health, then rolled back")
+        self.assertEqual(out["did"], "ran health, then rolled back, then " + LET_GO)
         self.assertEqual(self.head(), self.B)
         self.assertEqual(len(self.asks()), 2, "the rollback's own ask, for the baseline")
         self.assertEqual(len(self.alerts()), 1)
@@ -238,6 +240,104 @@ class Watchdog(World):
         with mock.patch.object(install, "hooks_would_change", side_effect=Refused("bin/shepherdr can't be read")):
             out = self.look()
         self.assertEqual((out["outcome"], self.st()["phase"], self.asks()), ("held", "installing", []))
+
+    def test_the_same_news_is_said_once(self):
+        """#738 review: a held rollback is looked at again every five minutes; the person hears it once."""
+        self.set(plan=["ok", "ok"])
+        self.install()
+        self.put_share("service/main.ts", "// spoiled\n")
+        with mock.patch.object(install, "hooks_would_change", return_value=[".claude/settings.json"]):
+            first, again = self.look(), self.look()
+        self.assertEqual((first["outcome"], again["outcome"]), ("held", "held"))
+        self.assertEqual(len(self.alerts()), 1)
+
+    # --- second review: an install that never moved, a resumed one, a lost worktree, a tag that won't land ---
+    def died_before_it_moved(self):
+        """The run died after the phase opened, before the folder moved: installed.json is the baseline's, from
+        before this install began (as a real one is; the world's is from this same second)."""
+        self.set(plan=["ok"])
+        with mock.patch.object(install, "move_and_ask", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.install()
+        path = os.path.join(self.share, "installed.json")
+        with open(path) as f:
+            rec = json.load(f)
+        rec["at"] = time.strftime("%Y%m%d-%H%M%S", time.localtime(time.time() - 3600))
+        with open(path, "w") as f:
+            json.dump(rec, f)
+
+    def test_an_install_that_never_moved_restarts_and_quarantines_nothing(self):
+        self.died_before_it_moved()
+        doctors = len(self.calls("doctor"))
+        out = self.look()
+        self.assertEqual((out["acted"], out["phase"], out["outcome"]), (True, "rolled-back", "rolled-back"))
+        self.assertTrue(out["did"].startswith("found the install stopped before anything moved and checked the "
+                                              "baseline healthy"), out["did"])
+        st = self.st()
+        self.assertEqual((self.asks(), self.head()), ([], self.B), "no update asked: nothing restarted")
+        self.assertFalse(state.quarantined(st, self.C), "never tried: the next run may install it")
+        self.assertTrue(st["rollback"]["untouched"])
+        self.assertEqual(len(self.calls("doctor")), doctors + 1, "health's doctor let go of the sync hold")
+        self.assertEqual((st["lease"], out["timer"], len(self.alerts())), (None, "removed", 1))
+
+    def test_an_install_that_never_moved_on_a_failing_baseline_waits_for_the_person(self):
+        self.died_before_it_moved()
+        self.put_share("service/main.ts", "// spoiled\n")
+        out = self.look()
+        self.assertEqual((out["outcome"], self.st()["phase"], self.asks(), self.head()),
+                         ("unknown", "installing", [], self.B), "nothing moved, nothing asked")
+        self.assertIn("tried to check the baseline", out["did"])
+        self.assertEqual((out["timer"], len(self.alerts())), ("kept", 1))
+        self.look()
+        self.assertEqual(len(self.alerts()), 1, "said once")
+
+    def test_a_resumed_install_sets_the_timer(self):
+        """The run died after the phase opened, before it set the timer: the run's next install call sets it."""
+        self.set(plan=["ok"])
+        with mock.patch.object(install, "arm_watchdog", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.install()
+        self.assertEqual((self.st()["phase"], self.timer_files()), ("installing", []))
+        self.install()
+        self.assertEqual((self.st()["phase"], len(self.timer_files())), ("installed", 2))
+        self.assertEqual(self.st()["timer"]["set"], "set")
+
+    def fork_space(self):
+        """The lease's space as a checkout of the fork (its origin ends in the fork's name), without the commits."""
+        bare = os.path.join(self.tmp, "gh", state.REPO + ".git")
+        subprocess.run(["git", "clone", "-q", "--bare", self.origin, bare], check=True)
+        subprocess.run(["git", "init", "-q", "-b", "main", self.space], check=True)
+        subprocess.run(["git", "-C", self.space, "remote", "add", "origin", bare], check=True)
+        return bare
+
+    def test_a_removed_worktree_is_read_from_the_space(self):
+        """#738 review: a stalled run's worktree can be removed; health and the tag use the space it came from."""
+        bare = self.fork_space()
+        self.died_after_its_ask()
+        subprocess.run(["rm", "-rf", self.wt], check=True)
+        out = self.look()
+        self.assertEqual((out["phase"], out["outcome"]), ("healthy", "healthy"))
+        tags = subprocess.run(["git", "-C", bare, "tag", "--points-at", self.C], capture_output=True, text=True).stdout
+        self.assertEqual(tags.split(), ["ours-3.2.22-1"])
+
+    def test_durable_repo(self):
+        self.fork_space()
+        gone = os.path.join(self.tmp, "gone")
+        self.assertEqual(watchdog.durable_repo(self.wt, self.space, self.C), self.wt, "the worktree while it's there")
+        self.assertEqual(watchdog.durable_repo(gone, self.space, self.C), self.space, "fetched once, then read")
+        self.assertEqual(watchdog.durable_repo(gone, self.space, "0" * 40), gone, "a commit it can't find")
+        other = os.path.join(self.tmp, "other")
+        subprocess.run(["git", "clone", "-q", self.origin, other], check=True)
+        self.assertEqual(watchdog.durable_repo(gone, other, self.C), gone, "only a checkout of the fork")
+
+    def test_a_tag_that_wont_land_is_said_after_three_looks(self):
+        self.died_after_its_ask()
+        with mock.patch.object(install, "push_tag", return_value=None):
+            outs = [self.look() for _ in range(4)]
+        self.assertEqual([o["acted"] for o in outs], [False, False, True, False])
+        self.assertEqual((outs[2]["outcome"], outs[2]["timer"], self.st()["phase"]), ("waiting", "kept", "installed"))
+        self.assertIn("couldn't push the install's tag", outs[2]["did"])
+        self.assertEqual(len(self.alerts()), 1, "once")
 
     def test_a_timer_that_cant_be_set_is_said_in_the_installs_line(self):
         path = os.path.join(self.bin, "systemctl")
