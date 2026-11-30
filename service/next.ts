@@ -184,9 +184,10 @@ export function configOf(input: { defaults: Defaults; spaces: string[]; secrets:
     known.push({ key, folder, machine, name: folder.split("/").filter(Boolean).pop() ?? "/", spaces: [], tasks: 0 });
   }
   const repos: Config["repos"] = known.map(({ plain, ...r }) => {
-    const mine = repoOwn(f, r), { lv, own } = levelOf(mine, all);
-    // dmalis/shepherdr#602: What applies here, as herdr-task merges the layers (its machine's older one too)
-    return { ...r, ...lv, own, applies: repoApplies(layersFor(f, r.machine, repoOwnAt(f, r.key, r.folder, r.machine, null, REPO_SECTIONS)), { plain }) };
+    // dmalis/shepherdr#602: an older file's space settings as herdr-task picks them (repo_own), for the editor and
+    // What applies here alike
+    const mine = repoOwnAt(f, r.key, r.folder, r.machine, null, REPO_SECTIONS), { lv, own } = levelOf(mine, all);
+    return { ...r, ...lv, own, applies: repoApplies(layersFor(f, r.machine, mine), { plain }) };
   });
   const off = offPlugins();
   return {

@@ -2052,10 +2052,10 @@ export interface TaskSettingFacts {
   ownAgent?: { agent?: string; model?: string; effort?: string; speed?: 'regular' | 'fast' | 'ultrafast'; speedOrPerm?: boolean }
   pickAt?: number
   /** its last agent as it was started: CLI, model, effort, read from its command (never the command itself), and when */
-  launched?: { agent: string; model?: string | null; effort?: string | null }
+  launched?: { agent: string; model?: string | null; effort?: string | null; fast?: AgentPick['fast'] }
   launchedAt?: number
   /** not started yet: the agent its queue entry starts, chosen when it was queued */
-  queued?: { agent: string; model?: string | null; effort?: string | null }
+  queued?: { agent: string; model?: string | null; effort?: string | null; fast?: AgentPick['fast'] }
   /** its merge as set when it said ready (or was accepted): on its own */
   autoMerge?: 'auto' | 'checks'
   /** what its merge waits on while it is ready, as its row says (core/tasks.js readyWait) */

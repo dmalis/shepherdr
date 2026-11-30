@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { BUILT_IN, SLOW_NONE_MIN, SLOW_OVER_MIN, mergeHold, repoApplies, taskApplies } from './applies.ts'
+import { BUILT_IN, SLOW_NONE_MIN, SLOW_OVER_MIN, argvPick, mergeHold, repoApplies, taskApplies } from './applies.ts'
 import { ASK_AFTER_DEFAULT } from './ask-after.ts'
 import type { TaskSettingFacts } from './types.ts'
 
@@ -148,12 +148,24 @@ test('final check: the source a saved line names, its own speed, and timings the
   const ready = { status: 'ready' as const }
   const said = (line: string, project = repoApplies(layers({ tasks: { merge: 'auto' } }))) =>
     byId(taskApplies(project, { repo: '/r', mode: 'worktree', handedIn: true }, { ...ready, waitsWhy: line })).merge
-  expect(said('Waits for you to merge it: in every space, tasks merge only when you say so.')).toMatchObject({ value: 'When I mark it as done', from: 'everywhere', usual: 'Right away' })
+  expect(said('Waits for you to merge it: in every space, tasks merge only when you say so.')).toMatchObject({ value: 'When I mark it as done', from: 'everywhere', usual: 'Right away, from This project' })
   expect(said('Waits for you to merge it: on this machine, tasks merge only when you say so.').from).toBe('legacy')
   expect(said('Waits for you to merge it: this task was set to merge only when you say so.').from).toBe('task')
   expect(said('Waits for you to close it: it has nothing to merge, and by default tasks finish only when you say so.').from).toBe('default')
   const reset = said('Waits for you to merge it: in this repo, tasks merge only when you say so.', repoApplies(layers({ tasks: { merge: null } }, { tasks: { merge: 'checks' } })))
-  expect([reset.from, reset.usual]).toEqual(['project', 'When all checks pass'])
+  expect([reset.from, reset.usual]).toEqual(['project', 'When all checks pass, from Everywhere'])
+  // a Reset to Herdr's own default: the same value, its source beside it; a kept on-its-own merge with today's default
+  const toDefault = said('Waits for you to merge it: in this repo, tasks merge only when you say so.', repoApplies(layers()))
+  expect([toDefault.value, toDefault.usual]).toEqual(['When I mark it as done', 'When I mark it as done, from Default'])
+  const checks = byId(taskApplies(repoApplies(layers()), { repo: '/r', mode: 'worktree', autoMerge: 'checks' }, t0)).merge
+  expect([checks.value, checks.usual]).toEqual(['When all checks pass', 'When I mark it as done'])
+  // a Fast launch whose own speed went back to Standard after it: its restart starts Standard (argv_speed)
+  const fastLaunch = { repo: '/r', launched: argvPick(['claude', '--model', 'opus', '--settings', '{"fastMode": true}'])!, launchedAt: 1, pickAt: 2 }
+  expect(fastLaunch.launched.fast).toBe(true)
+  const slower = byId(taskApplies(repoApplies(layers({ worker: { agent: 'claude', model: 'opus' } })), { ...fastLaunch, ownAgent: { speed: 'regular', speedOrPerm: true } }, t0)).agent
+  expect([slower.value, slower.pending]).toEqual(['Claude Code · opus · Fast', 'Next start: Claude Code · opus · Standard'])
+  expect(argvPick(['codex', '-c', 'service_tier="priority"'])?.fast).toBe(true)
+  expect(argvPick(['codex', '-c', 'service_tier="default"'])?.fast).toBe(false)
   // an older start command and a configured Fast, set aside by its own Regular (worker_argv, SPEEDS): no command note
   const old = repoApplies(layers({}, { worker: { argv: ['codex', '-m', 'gpt-5'], fast: true } }))
   const regular = byId(taskApplies(old, { repo: '/r', ownAgent: { speed: 'regular', speedOrPerm: true } }, t0)).agent
@@ -231,6 +243,7 @@ test('#602 seam: the facts herdr-task keeps and the rules it starts by, and the 
   expect(read('web/src/settings.tsx')).toContain('{repo && <AppliesRowButton repo={repo} />}')
   expect(read('web/plugins/tasks/client.tsx')).toContain('...(th && t.settings ? [appliesMenuRow(t)] : []),')
   expect(read('service/model.ts')).toContain('settings: taskFacts(task) },')
-  expect(read('service/next.ts')).toContain('applies: repoApplies(layersFor(f, r.machine, repoOwnAt(f, r.key, r.folder, r.machine, null, REPO_SECTIONS)), { plain }) }')
+  expect(read('service/next.ts')).toContain('const mine = repoOwnAt(f, r.key, r.folder, r.machine, null, REPO_SECTIONS), { lv, own } = levelOf(mine, all);')
+  expect(read('service/next.ts')).toContain('applies: repoApplies(layersFor(f, r.machine, mine), { plain }) }')
   expect(read('service/next.ts')).toContain('settings: { repo: repo602, ...(x.settings ?? {}), ...(rows602 ? { applies: rows602 } : {}) },')
 })

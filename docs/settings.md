@@ -87,11 +87,13 @@ Ask me after, the task agent, checkout and base branch). Each row says:
   answered or when its agent asked nothing), as Needs you counts it: with no Shepherdr running in its space it is
   yours at once. A Ready task waiting for you shows the merge it said ready with: When I mark it as done when its
   card says so (from the level the card names), On its own when Proof held it, else Waits for you, not recorded.
+  Today's Merge shows beside a kept one when its value or source differs, after a Reset too. A restart's speed
+  counts: a Fast launch whose own speed went back to Standard shows Next start: … · Standard.
   Its own model, effort, speed or permission sets an older start command aside, as herdr-task does; its own
   reviewer model keeps the project's reviewer CLI.
-  A task's checkout, and a base set for it, say their timing isn't recorded (added, or edited since);
+  A task's checkout, and a base set for it, say when they were set isn't recorded (added, edited or started since);
   a base moved since says so. An older settings file's task settings on a space follow herdr-task: the task's own space
-  on that exact folder, else the first space there in the file's order, for the project's rows too.
+  on that exact folder, else the first space there in the file's order, for the project's rows and its editor alike.
 
 Its "Built in" part lists what Shepherdr does with no setting: a wait is yours after 5 minutes unless Ask me after says
 otherwise; a GitHub check is slow at twice its usual time or 10 minutes past it, whichever is later, or after 30

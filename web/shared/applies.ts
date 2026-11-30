@@ -26,7 +26,7 @@ export const WHEN_WORDS: Record<AppliesWhen, string> = {
 export const KEPT_WORDS: Partial<Record<AppliesWhen, string>> = {
   brief: 'Kept from its brief', added: 'Kept from when it was added', launch: 'Since its agent last started', ready: 'Set when it said ready or was accepted',
   wait: 'Fixed when this wait opened', queued: 'Chosen when it was queued', worktree: 'Read when its worktree was made',
-  moved: 'Moved onto it after it was added', unrecorded: 'Set when it was added or edited since; which isn’t recorded',
+  moved: 'Moved onto it after it was added', unrecorded: 'When it was set isn’t recorded',
 }
 
 /** herdr-task's word for who set a value (settings.py FROM_WORDS' keys, brief_review's by) as a source; undefined: its
@@ -48,21 +48,27 @@ export function valueOf(l: Layers, section: string, key: string): { v: unknown; 
   return { v: undefined, from: 'default' }
 }
 
-/** (agent, model, effort) a launch command asks for, as herdr-task's argv_for writes them (settings.py argv_model): its
- *  CLI's name and those two words only, never the command */
-export function argvPick(argv: unknown): { agent: string; model: string | null; effort: string | null } | undefined {
+/** (agent, model, effort, speed) a launch command asks for, as herdr-task's argv_for writes them (settings.py
+ *  argv_model, argv_speed): its CLI's name, those two words and its tier only, never the command */
+export function argvPick(argv: unknown): { agent: string; model: string | null; effort: string | null; fast?: AgentPick['fast'] } | undefined {
   if (!Array.isArray(argv) || !argv.length) return undefined
   const a = argv.map(String)
   const agent = name(a[0]!.split('/').pop(), 40)
   if (!agent) return undefined
-  let model: unknown = null, effort: unknown = null
+  let model: unknown = null, effort: unknown = null, fast: AgentPick['fast'] | undefined
   for (let i = 0; i < a.length - 1; i++) {
     const nxt = a[i + 1]!
     if (a[i] === '--model' || a[i] === '-m') model = nxt
     else if (a[i] === '--effort') effort = nxt
     else if ((a[i] === '-c' || a[i] === '--config') && nxt.startsWith('model_reasoning_effort=')) effort = nxt.split('=', 2)[1]!.replace(/["']/g, '')
+    else if (agent === 'codex' && (a[i] === '-c' || a[i] === '--config') && nxt.startsWith('service_tier=')) {
+      const tier = nxt.split('=', 2)[1]!.replace(/["']/g, '')
+      fast = tier === 'priority' || tier === 'fast' ? true : tier === 'ultrafast' ? 'ultrafast' : false
+    } else if (agent === 'claude' && a[i] === '--settings' && nxt.startsWith('{')) {
+      try { const v = JSON.parse(nxt)?.fastMode; if (typeof v === 'boolean') fast = v } catch { /* not JSON: no tier */ }
+    }
   }
-  return { agent, model: name(model) ?? null, effort: name(effort, 20) ?? null }
+  return { agent, model: name(model) ?? null, effort: name(effort, 20) ?? null, ...(fast !== undefined ? { fast } : {}) }
 }
 
 /** an agent pick merged field by field, as herdr-task does (settings_for: out[section].update), each field's source. An
@@ -75,7 +81,7 @@ export function pickOf(l: Layers, section: 'worker' | 'reviewer'): { pick: Parti
     for (const f of ['agent', 'model', 'effort'] as const) { const v = name(p[f], f === 'model' ? 80 : 40); if (v) { pick[f] = v; fields[f] = from } }
     if (p.fast === true || p.fast === false || p.fast === 'ultrafast') { pick.fast = p.fast; fields.fast = from }
     const a = argvPick(p.argv)
-    if (a) cmd = { pick: { agent: a.agent, ...(a.model ? { model: a.model } : {}), ...(a.effort ? { effort: a.effort } : {}) } as Partial<AgentPick>, from }
+    if (a) cmd = { pick: { agent: a.agent, ...(a.model ? { model: a.model } : {}), ...(a.effort ? { effort: a.effort } : {}), ...(a.fast !== undefined ? { fast: a.fast } : {}) } as Partial<AgentPick>, from }
   }
   // the fields beside it: what a task's own model, effort, speed or permission starts from instead
   if (cmd) return { pick: cmd.pick, from: cmd.from, fields: {}, command: true, plain: pick as Partial<AgentPick> }
@@ -225,19 +231,28 @@ export function taskApplies(project: AppliesRow[], f: TaskSettingFacts, t: Pick<
   // Merge: set when it said ready (or was accepted) and kept since; before that its own, else the project's. What holds
   // it now beside it.
   const hold = mergeHold(f, t)
+  // today's Merge beside the one it kept, when its value or its known source differs: a default one too (after a
+  // Reset), with that source when the value is the same
+  const pm = at('merge')
+  const today = (v: string, from: AppliesFrom) => {
+    if (!pm) return {}
+    const otherFrom = from !== 'unknown' && pm.from !== from
+    return pm.value !== v ? { usual: otherFrom ? `${pm.value}, from ${FROM_WORDS[pm.from]}` : pm.value }
+      : otherFrom ? { usual: `${pm.value}, from ${FROM_WORDS[pm.from]}` } : {}
+  }
   if (f.mode === 'here') push('merge', { value: 'Nothing to merge', from: 'default', note: 'It works in the folder itself; you mark it as done' })
-  else if (f.autoMerge) push('merge', { value: MERGE_WORDS[f.autoMerge]!, from: set.merge === f.autoMerge ? 'task' : 'unknown', kept: true, ...(hold ? { hold } : {}) })
-  else if (f.handedIn) {
+  else if (f.autoMerge) {
+    const from: AppliesFrom = set.merge === f.autoMerge ? 'task' : 'unknown'
+    push('merge', { value: MERGE_WORDS[f.autoMerge]!, from, kept: true, ...today(MERGE_WORDS[f.autoMerge]!, from), ...(hold ? { hold } : {}) })
+  } else if (f.handedIn) {
     // ready and the person's: its saved line says it was When I mark it as done and where that came from (waits.py
-    // waits_why, MERGE_WHERE), else a hold or nothing to merge made it so and what it was set to then isn't kept.
-    // Today's value beside it, a default one too (after a Reset, say)
+    // waits_why, MERGE_WHERE), else a hold or nothing to merge made it so and what it was set to then isn't kept
     const ww = t.waitsWhy ?? ''
     const ask = /only when you say so/.test(ww)
-    const usual = at('merge')?.value
-    const beside = (v: string) => (usual && usual !== v ? { usual } : {})
-    push('merge', ask ? { value: MERGE_WORDS.ask!, from: mergeWhere(ww), kept: true, when: 'ready', ...beside(MERGE_WORDS.ask!), ...(hold ? { hold } : {}) }
-      : f.holds?.proof ? { value: 'On its own', from: 'unknown', kept: true, when: 'ready', note: 'Right away or when all checks pass; which one isn’t recorded', ...beside(''), ...(hold ? { hold } : {}) }
-        : { value: 'Waits for you', from: 'unknown', kept: true, when: 'ready', note: 'What it was set to when it said ready isn’t recorded', ...beside(''), ...(hold ? { hold } : {}) })
+    const from = ask ? mergeWhere(ww) : 'unknown'
+    push('merge', ask ? { value: MERGE_WORDS.ask!, from, kept: true, when: 'ready', ...today(MERGE_WORDS.ask!, from), ...(hold ? { hold } : {}) }
+      : f.holds?.proof ? { value: 'On its own', from, kept: true, when: 'ready', note: 'Right away or when all checks pass; which one isn’t recorded', ...today('', from), ...(hold ? { hold } : {}) }
+        : { value: 'Waits for you', from, kept: true, when: 'ready', note: 'What it was set to when it said ready isn’t recorded', ...today('', from), ...(hold ? { hold } : {}) })
   }
   else push('merge', { ...(set.merge ? { value: MERGE_WORDS[set.merge] ?? set.merge, from: 'task' as const } : {}), ...(hold ? { hold } : {}) })
   push('proof', set.proof ? { value: onOff(set.proof === 'on'), from: 'task' } : null)
@@ -271,9 +286,12 @@ export function taskApplies(project: AppliesRow[], f: TaskSettingFacts, t: Pick<
     // a restart starts its last command again unless its pick was edited after it (commands.py restart_argv)
     const nowWords = pickWords(f.launched)
     const edited = (f.pickAt ?? 0) > (f.launchedAt ?? 0)
-    const restart = edited ? nextWords : nowWords
+    // its tier counts too (argv_speed): a Fast launch whose pick went back to Standard starts Standard
+    const tier = (p: { fast?: unknown } | undefined) => p?.fast ?? false
+    const changed = edited && !!next && (nextWords !== nowWords || tier(next) !== tier(f.launched))
+    const restart = changed ? `${nextWords}${tier(next) === false && tier(f.launched) !== false ? ' · Standard' : ''}` : undefined
     push('agent', { value: nowWords, from: 'unknown', kept: true, note: edited ? undefined : 'A restart starts it the same way',
-      ...(restart && restart !== nowWords ? { pending: `Next start: ${restart}`, usual: undefined } : {}) })
+      ...(restart ? { pending: `Next start: ${restart}`, usual: undefined } : {}) })
   } else if (f.queued) {
     // its queue entry starts the agent chosen then (tick.py: queue.argv first)
     push('agent', { value: pickWords(f.queued), from: 'unknown', kept: true, when: 'queued', note: undefined })

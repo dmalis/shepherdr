@@ -41,7 +41,7 @@ export function spaceApplies(f: any, key: string, folder: string, machine: strin
 const SET_KEYS = ["review", "review_rounds", "must_fix", "merge", "proof", "final_check", "decides"] as const;
 /** a command line's words, quotes taken off (a Reviewer command is one string): only for argvPick's few words */
 const words = (cmd: unknown) => (typeof cmd === "string" ? cmd.match(/"[^"]*"|'[^']*'|\S+/g)?.map((w) => w.replace(/^["']|["']$/g, "")) ?? [] : []);
-const pickOf = (a: ReturnType<typeof argvPick>) => a && { agent: a.agent, ...(a.model ? { model: a.model } : {}), ...(a.effort ? { effort: a.effort } : {}) };
+const pickOf = (a: ReturnType<typeof argvPick>) => a && { agent: a.agent, ...(a.model ? { model: a.model } : {}), ...(a.effort ? { effort: a.effort } : {}), ...(a.fast !== undefined ? { fast: a.fast } : {}) };
 
 /** What a task list's task keeps that explains its settings (its repo key is added by next.ts enrich). */
 export function taskFacts(task: any): Omit<TaskSettingFacts, "repo"> {

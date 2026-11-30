@@ -164,6 +164,8 @@ test("#602: an older file's two spaces on one folder: a task gets its own space'
   withFile(bare, () => {
     const cfg = configOf({ defaults: { Chats: pick, Tasks: pick, Reviews: codex }, spaces: [], secrets: [], plans: {} as any, repos: [{ key: "vm:/r", folder: "/r", machine: "vm", name: "r", spaces: ["vm/b"], tasks: 1 }] });
     expect(merge(cfg.repos?.find((r) => r.key === "vm:/r")?.applies)).toMatchObject({ value: "When I mark it as done", from: "default" });
+    // the editor on the same page reads the same space: Herdr's default, not the later space's Right away
+    expect(cfg.repos?.find((r) => r.key === "vm:/r")?.merge).toBe("done");
   });
 });
 
