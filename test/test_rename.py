@@ -498,6 +498,57 @@ class AddFailsAfterTheRemove(unittest.TestCase):
         self.assertFalse([x for x in self.left_now() if "waits" in x])
         self.no_secret_written(res)
 
+    def test_a_run_killed_after_the_remove_leaves_it_pending(self):
+        """Round 2 of the review of #733: the run dies between the remove and the add (a kill, a crash). The
+        registration was on the pending list before its remove, so leftovers name it and the next run registers it
+        again, behind the new tool, with its settings."""
+        class Killed(Exception):
+            pass
+
+        def cli(argv, cwd=None):
+            if argv[:3] == ["claude", "mcp", "add-json"] and argv[3] == "fb" and argv[-1] == "user":
+                raise Killed()
+            return self.cli_ok(argv, cwd)
+        self.cli = cli
+        with self.assertRaises(Killed):
+            self.run_it()
+        self.assertIsNone(self.claude_fb())
+        self.assertIn(("claude", "user", None, "fb"), {rename._row_key(r) for r in self.pending()})
+        self.assertTrue(any("Claude Code's MCP server fb" in x and "waits" in x for x in self.left_now()), self.left_now())
+        del self.cli
+        self.run_it()
+        self.assertEqual((self.claude_fb()["command"], self.claude_fb()["env"]), ("shepherdr-mcp", {"TOKEN": "s3cret-claude"}))
+        self.assertEqual(self.pending(), [])
+
+    def test_a_local_server_named_like_a_user_one_stays_pending(self):
+        """Round 2 of the review of #733: a retry matches by agent, scope, project and name, so a user-scope fb that
+        is registered never drops a project's own fb that is still waiting."""
+        path = os.path.join(self.home, ".claude.json")
+        with open(path) as f:
+            d = json.load(f)
+        d["projects"][self.proj]["mcpServers"]["fb"] = {"type": "stdio", "command": "herdr-mcp", "args": ["local-fb"]}
+        with open(path, "w") as f:
+            json.dump(d, f)
+
+        def cli(argv, cwd=None):
+            if argv[:3] == ["claude", "mcp", "add-json"] and argv[3] == "fb" and argv[-1] == "local":
+                return 1, "refused"
+            return self.cli_ok(argv, cwd)
+        self.cli = cli
+        self.run_it()
+        def local():
+            with open(path) as f:
+                return json.load(f)["projects"][self.proj]["mcpServers"].get("fb")
+        self.assertIsNone(local())
+        self.assertEqual(self.claude_fb()["command"], "shepherdr-mcp")
+        self.assertIn(("claude", "local", self.proj, "fb"), {rename._row_key(r) for r in self.pending()})
+        self.run_it()       # the user fb is registered now; the local one is still refused
+        self.assertIn(("claude", "local", self.proj, "fb"), {rename._row_key(r) for r in self.pending()})
+        del self.cli
+        self.run_it()
+        self.assertEqual((local()["command"], local()["args"]), ("shepherdr-mcp", ["local-fb"]))
+        self.assertEqual(self.pending(), [])
+
     def left_now(self):
         return rename.leftovers(home=self.home, state=self.state, store=self.store, hc=fake_hc(self.terminals, []),
                                 cli=self.cli)
@@ -534,6 +585,27 @@ class LabelsBackOnRollback(unittest.TestCase):
         ok, why = self.restore(refuse)
         self.assertFalse(ok)
         self.assertIn("t1", why)
+
+    def test_a_terminal_listed_but_not_read_fails_the_restore(self):
+        """Round 2 of the review of #733: `hc ls` lists t1 but `hc get t1` fails. It is never taken as a terminal
+        without labels: the restore fails and names it, so the rollback's health says so."""
+        self.run_it()
+        real = fake_hc(self.terminals, self.hc_calls)
+        tries = []
+        ok, why = self.restore(lambda *a: tries.append(a) or (1, "") if a[:2] == ("get", "t1") else real(*a))
+        self.assertGreaterEqual(len(tries), 3, "read again before it counts as unread")
+        self.assertFalse(ok)
+        self.assertIn("t1", why)
+        # one gone since the list (no longer listed) is nothing to find
+        gone = lambda *a: (0, json.dumps({"terminals": []})) if a[:1] == ("ls",) and self.listed_once else real(*a)
+        self.listed_once = False
+
+        def hc(*a):
+            if a[:1] == ("ls",):
+                first, self.listed_once = not self.listed_once, True
+                return real(*a) if first else gone(*a)
+            return (1, "") if a[:2] == ("get", "t1") else real(*a)
+        self.assertEqual(self.restore(hc), (True, None))
 
     def test_no_core_to_read_is_no_rollback_line_passed(self):
         ok, why = self.restore(lambda *a: (1, ""))

@@ -547,10 +547,13 @@ def step_mcp(c, folders=()):
                "put_back": ["claude", "mcp", "add-json", name, json.dumps(s), "-s", scope],
                "put_new": ["claude", "mcp", "add-json", name, json.dumps(new), "-s", scope]}
         _keep_registrations(c, [row])
+        _pend(c, row)          # before the remove: a run killed between the two leaves it pending
         r1 = c.cli(["claude", "mcp", "remove", name, "-s", scope], cwd=proj)
         if r1[0] == 0:
             _mark_changed(c, row)
         r2 = c.cli(row["put_new"], cwd=proj) if r1[0] == 0 else (1, "")
+        if r2[0] == 0 or r1[0] != 0:
+            _unpend(c, row)    # registered again, or never removed
         if r2[0] == 0:
             c.did(f"{where}: now behind {NEW}-mcp")
         elif r1[0] == 0:
@@ -581,19 +584,24 @@ def step_mcp(c, folders=()):
                "put_back": ["codex", "mcp", "add", str(name), *envs, "--", tr["command"], *(tr.get("args") or [])],
                "put_new": ["codex", "mcp", "add", str(name), *envs, "--", _mcp_new(tr["command"]), *(tr.get("args") or [])]}
         _keep_registrations(c, [row])
+        _pend(c, row)
         r1 = c.cli(["codex", "mcp", "remove", name])
         if r1[0] == 0:
             _mark_changed(c, row)
         r2 = c.cli(row["put_new"]) if r1[0] == 0 else (1, "")
+        if r2[0] == 0 or r1[0] != 0:
+            _unpend(c, row)
         if r2[0] == 0:
             c.did(f"{where}: now behind {NEW}-mcp")
         elif r1[0] == 0:
             _add_failed(c, row, where)
         else:
             c.left.append(f"{where} still runs {OLD}-mcp (codex mcp couldn't change it): change its command to {NEW}-mcp")
-    _retry_pending(c, {("claude", n) for _, _, n, s in found if isinstance(s, dict) and _mcp_old(s.get("command"))}
-                   | {("codex", (s or {}).get("name")) for s in (servers if isinstance(servers, list) else [])
-                      if isinstance(s, dict) and _mcp_old(((s.get("transport") or {}).get("command")))})
+    # what was registered when this pass began, by agent, scope, project and name (a user and a local server may share
+    # a name): a pending row still registered there needs no retry
+    _retry_pending(c, {_row_key({"agent": "claude", "scope": sc, "project": pr, "name": n}) for sc, pr, n, _ in found}
+                   | {_row_key({"agent": "codex", "name": (s or {}).get("name")})
+                      for s in (servers if isinstance(servers, list) else []) if isinstance(s, dict)})
     for folder in folders:
         if os.path.realpath(folder) == os.path.realpath(c.home):
             continue   # the home folder's .codex/config.toml is Codex's own config: never written (its CLI did that above)
@@ -621,18 +629,33 @@ def _add_failed(c, row, where):
     name only: its settings can hold a key."""
     if c.cli(row["put_back"], cwd=row.get("project"))[0] == 0:
         _mark_changed(c, row, False)
+        _unpend(c, row)
         c.left.append(f"{where} couldn't go behind {NEW}-mcp, so it is registered again as it was: `{NEW}-task rename` tries again")
         return
-    _save_registrations(c, lambda had: [r for r in had if _row_key(r) != _row_key(row)] + [row],
-                        os.path.join(c.state, PENDING))
-    c.pended = getattr(c, "pended", set()) | {_row_key(row)}
     c.left.append(f"{where} was removed and couldn't be registered again: kept in Shepherdr's state folder, "
                   f"`{NEW}-task rename` tries again")
 
 
-def _retry_pending(c, seen):
-    """The pending registrations added again behind the new tool; one this run found registered under the old tool
-    again (a rollback put it back) was handled by the pass itself and leaves the list."""
+def _pend(c, row):
+    """The review of #733: `row` on the pending list (owner-only) before its CLI removes anything, so a run killed
+    after the remove leaves it there for the next run (and leftovers) to see."""
+    if c.dry:
+        return
+    _save_registrations(c, lambda had: [r for r in had if _row_key(r) != _row_key(row)] + [row],
+                        os.path.join(c.state, PENDING))
+    c.pended = getattr(c, "pended", set()) | {_row_key(row)}
+
+
+def _unpend(c, row):
+    if c.dry:
+        return
+    _save_registrations(c, lambda had: [r for r in had if _row_key(r) != _row_key(row)], os.path.join(c.state, PENDING))
+
+
+def _retry_pending(c, registered):
+    """The pending registrations added again behind the new tool. One still registered when this pass began (its
+    agent, scope, project and name: a rollback put it back, or the run was killed before its remove) needs nothing
+    from here: the pass itself moved it."""
     path = os.path.join(c.state, PENDING)
     rows = _pending(path)
     if not rows or c.dry:
@@ -641,9 +664,9 @@ def _retry_pending(c, seen):
     for r in rows:
         where = f"{'Claude Code' if r.get('agent') == 'claude' else 'Codex'}'s {r.get('name')}"
         if _row_key(r) in now:
-            keep.append(r)      # kept by this very pass (said already): the next run tries it
+            keep.append(r)      # left by this very pass (said already): the next run tries it
             continue
-        if (r.get("agent"), r.get("name")) in seen:
+        if _row_key(r) in registered:
             continue
         if c.cli([str(x) for x in r["put_new"]], cwd=r.get("project"))[0] == 0:
             c.did(f"{where}: registered again, behind {NEW}-mcp")
@@ -718,18 +741,50 @@ def restore_old_labels(home=None, state=None, hc=True, env=None, session=None):
     c = Ctx(home, state, False, hc, False, session, env)
     if not c.hc_on:
         return True, None
-    if c.hc("ls", "--json")[0] != 0:
+    code, out = c.hc("ls", "--json")
+    try:
+        listed = [str(t.get("address")) for t in (json.loads(out) or {}).get("terminals") or []
+                  if isinstance(t, dict) and t.get("address")] if code == 0 else None
+    except (ValueError, AttributeError):
+        listed = None
+    if listed is None:
         return False, "the terminals couldn't be listed to give their task labels back"
-    bad = []
-    for k in _terminals(c):
+    bad, unread, read = [], [], []
+    for address in listed:
+        k = None
+        for _ in range(3):      # the review of #733: one that can't be read is never taken as one without labels
+            code, out = c.hc("get", address, "--json")
+            try:
+                k = json.loads(out) if code == 0 else None
+            except ValueError:
+                k = None
+            if isinstance(k, dict) and k.get("address"):
+                break
+            k = None
+        if k is None:
+            if c.hc("get", address, "--json")[0] != 0 and address not in [str(t.get("address")) for t in
+                                                                           _listed(c)]:
+                continue        # gone since the list: nothing of it to find
+            unread.append(address)
+        else:
+            read.append(k)
+    for k in read:
         labels = k.get("labels") or {}
         sets = [f"{OLD}.{n[len(NEW) + 1:]}={v}" for n, v in labels.items()
                 if n.startswith(NEW + ".") and v not in (None, "") and f"{OLD}.{n[len(NEW) + 1:]}" not in labels]
         if sets and c.hc("label", k["address"], *sets)[0] != 0:
             bad.append(str(k["address"]))
-    if bad:
-        return False, "these terminals' task labels couldn't be given back: " + ", ".join(bad)
+    if bad or unread:
+        return False, "these terminals' task labels couldn't be given back: " + ", ".join(bad + unread)
     return True, None
+
+
+def _listed(c):
+    code, out = c.hc("ls", "--json")
+    try:
+        return [t for t in (json.loads(out) or {}).get("terminals") or [] if isinstance(t, dict)] if code == 0 else []
+    except (ValueError, AttributeError):
+        return []
 
 
 def space_folders(c):
