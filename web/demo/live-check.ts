@@ -239,6 +239,23 @@ check((await page.getByText('Still there?', { exact: true }).count()) === 1, 'it
 releaseChat()
 await page.waitForSelector('[data-ask]', { timeout: 3000 }).catch(() => {})
 check((await page.locator('.card.past').count()) === 0 && (await page.locator('[data-ask]').count()) > 0, 'its own chat comes: the question can be answered again')
+
+// a working chat whose own frame hasn't come yet: Ctrl+Enter still waits for its turn to end (hold), as its cached
+// working sign says, and the frame then comes as ever
+await page.goto(`${base}?place=p:mac-mini:blog`)
+const working = page.locator('.cbox textarea').first()
+await working.waitFor()
+await page.waitForSelector('.wdots, .wsign, [data-working]', { timeout: 3000 }).catch(() => {})
+holdChat = 'p:mac-mini:blog'
+await cutAndBack((m) => m)
+check((await page.locator('.tline').count()) === 0 && heldChat.length > 0, 'live again, the working chat\'s own frame held')
+const sentBefore = sent.length
+await working.fill('After this, check the RSS feed too')
+await working.press('Control+Enter')
+for (let i = 0; i < 30 && sent.length === sentBefore; i++) await page.waitForTimeout(100)
+const queued = sent.slice(sentBefore)
+check(queued.length === 1 && queued[0]!.chat === 'p:mac-mini:blog' && queued[0]!.hold === true, `Ctrl+Enter in a working chat still last known sends it to wait for the turn (${JSON.stringify(queued)})`)
+releaseChat()
 sendsGo = false
 
 // a task in a folder with no Git (research): its row and its open page say Last known
