@@ -240,11 +240,14 @@ export const taskLine = (t: Task): string => answeredWords(t, rowLine(t))
 
 function rowLine(t: Task): string {
   const s = tstate(t)
+  // dmalis/shepherdr#706: queued (archived too), why it can't start; a Needs you one says it from its attention
+  if (t.queueHeld && (s === 'next' || s === 'archived')) return t.queueHeld
   if (s === 'done' || s === 'archived') return doneWords(t)
   if (t.status === 'merging' || t.accepting) return 'Merging…'
   if (s === 'ready') return 'Ready for review'
   if (paused(t)) return NEUTRAL_WORDS.paused
   if (s === 'ask' && withShepherdr(t)) return tierLabel('shepherdr', t.action!.what)
+  if (s === 'ask' && t.queueHeld) return t.queueHeld  // dmalis/shepherdr#706: in Needs you, still why, never a reply
   if (t.stopped) return `Stopped${t.stopped.why ? ` · ${t.stopped.why}` : ''}`
   if (s === 'ask') return t.report?.msg || (t.blocked === 'prompt' ? 'Waiting at a prompt' : t.blocked === 'permission' ? 'Wants to run a command' : 'Waits for your reply')
   if (t.checksWait) return checksLine(t.checksWait)

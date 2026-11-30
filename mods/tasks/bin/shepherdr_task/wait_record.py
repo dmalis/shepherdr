@@ -309,7 +309,9 @@ def track(t, v, live, settings=lambda: None, read_ok=True, began=lambda: None, w
 
 def _track(t, v, live, settings, began, wrote, asked):
     w = t.get("wait") if isinstance(t.get("wait"), dict) else None
-    gone = t.get("archived") or t.get("state") in ("done", "gone") or t.get("state") not in ("running", "ready")
+    # dmalis/shepherdr#706: a queued task that can't start (queue_stall.py) waits on the person as an attention does
+    gone = t.get("archived") or t.get("state") in ("done", "gone") or (
+        t.get("state") not in ("running", "ready") and not (t.get("state") == "queued" and t.get("attention")))
     kind = None if gone else inferred(v)
     at = now()
     if not kind:
@@ -400,6 +402,8 @@ def _track(t, v, live, settings, began, wrote, asked):
     ask = t.get("ask") if typed else None
     # a typed ask's wait back after another one in between (attention) keeps its first time and deadline
     first = (ask.get("first") or ask.get("at") or at) if typed else at
+    if t.get("state") == "queued" and t.get("attention_at"):
+        first = min(first, t["attention_at"])  # dmalis/shepherdr#706: its age from when it was first held up
     deadline = (ask.get("deadline") or at + ask_after_ms(settings())) if typed else at + ask_after_ms(settings())
     if typed:
         unhide(ask, at)

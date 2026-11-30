@@ -479,6 +479,10 @@ def cmd_show(args):
         v = view(s, t, live)
         if t["state"] == "queued":
             v["reason"] = queue_reason(s, t)
+        from .queue_stall import root_of, stuck  # dmalis/shepherdr#706: what can't start, for a task elsewhere after it
+        v["stuck"] = stuck(s.data["tasks"], t)
+        if v["stuck"]:
+            v["stuck_root"] = root_of(s.data["tasks"], t)
         v["settings"] = task_settings(s, t)
         on, rounds = review_limits(s, t)
         if on:
@@ -626,6 +630,7 @@ def cmd_start(args):
             raise Fail(f"{s.name(t)} is already running ({live[0]['address']}). Use switch or resume.")
         if t["state"] == "done":
             raise Fail(f"{s.name(t)} is done. Reopen it first.")
+        unarchive(s, t)  # dmalis/shepherdr#706: a start puts it back to work, so back in its list (archived, it never starts)
         if args.here:
             t["mode"] = "here"
         elif args.worktree and worktrees_on(s):
@@ -1935,7 +1940,12 @@ def cmd_archive(args):
             t.pop("unarchived", None)
             s.dirty = True
         v = view(s, t)
-    say(args, v, f"{s.name(t)} is archived already." if was else f"{s.name(t)} is archived (shepherdr-task unarchive {s.ref(t)} brings it back).")
+        # dmalis/shepherdr#706: a queued one waits until it's back, and so does every task after it: said, never silent
+        holds = "" if was or t["state"] != "queued" else " It won't start until it's back" + (
+            ", and neither will the tasks after it" if any(t["id"] in (x.get("after") or []) and x["state"] in NOT_STARTED
+                                                           for x in s.data["tasks"]) else "") + "."
+    say(args, v, f"{s.name(t)} is archived already." if was else
+        f"{s.name(t)} is archived (shepherdr-task unarchive {s.ref(t)} brings it back).{holds}")
 
 
 def cmd_unarchive(args):

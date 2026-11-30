@@ -187,7 +187,7 @@ def accept_failure(t):
 def news_state(s, t, live, helpers=()):
     """What news would say of this task now: {status, why, event, stall}, with live = its running agents (helpers:
     its worker's, task_agents)."""
-    if t["state"] in ("running", "ready"):
+    if t["state"] in ("running", "ready") or (t["state"] == "queued" and t.get("attention")):  # dmalis/shepherdr#706
         v = view(s, t, live, helpers)
     else:
         v = {"status": t["state"] if t["state"] in STATUSES else "todo", "needs": None, "why": None}
@@ -232,6 +232,7 @@ def news_pass(report, folder=None):
         active = any(t.get("state") in ("running", "ready") or accept_failed(t) or untold(t) or queue_owed.untold(t)
                      or wait_record.open_wait(t)
                      or t.get("ask_closed")  # dmalis/shepherdr#639: a closed question still to tell
+                     or (t.get("state") == "queued" and t.get("attention"))  # dmalis/shepherdr#706: can't start
                      for t in d.get("tasks") or [])
         with Store(locate(d["folder"]), write=active) as s:
             mine = seen.setdefault(s.slug, {})

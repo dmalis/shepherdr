@@ -1,0 +1,29 @@
+{
+  "issue": 706,
+  "name": "A queued task that can't start says why (archived, after one that can't, a busy machine), Needs you after a while, and Triage counts it only while it can start",
+  "files": [
+    "mods/tasks/bin/shepherdr_task/queue_stall.py",
+    "mods/tasks/bin/shepherdr_task/tick.py",
+    "mods/tasks/bin/shepherdr_task/queues.py",
+    "mods/tasks/bin/shepherdr_task/agents.py",
+    "mods/tasks/bin/shepherdr_task/commands.py",
+    "mods/tasks/bin/shepherdr_task/filing_gate.py",
+    "mods/tasks/bin/shepherdr_task/news.py",
+    "mods/tasks/bin/shepherdr_task/wait_record.py",
+    "core/tasks.js",
+    "service/model.ts",
+    "service/next.ts",
+    "web/shared/types.ts",
+    "web/shared/view.ts",
+    "web/plugins/tasks/client.tsx",
+    "web/demo/data.ts"
+  ],
+  "tests": [
+    "test/test_shepherdr_task.py",
+    "test/test_filing_gate.py",
+    "test/test_wait_record.py",
+    "core/tasks.test.js",
+    "service/next.test.ts",
+    "web/shared/view.test.ts"
+  ]
+}

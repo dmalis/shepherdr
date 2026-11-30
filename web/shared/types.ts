@@ -509,6 +509,8 @@ export interface Task {
   afterTitle?: string
   /** how many more tasks it waits for besides afterTitle's */
   afterMore?: number
+  /** dmalis/shepherdr#706: queued, why it can't start by itself (archived, held up, its machine too busy): its row */
+  queueHeld?: string
   /** short name, as people say it: GTM-15 */
   id: string
   name: string

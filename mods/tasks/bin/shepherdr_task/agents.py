@@ -194,6 +194,8 @@ def task_status(task, live, helpers=()):
     if st == "scheduled":
         from .when import starts_words
         return "scheduled", None, starts_words(task.get("scheduled_for") or now(), now())
+    if st == "queued" and task.get("attention") and not task.get("archived"):
+        return "needs", "attention", task["attention"]  # dmalis/shepherdr#706: it can't start (queue_stall.py)
     if st not in ("running", "ready"):
         return (st if st in STATUSES else "todo"), None, None
     # #995: a question or permission waiting on the chat's card counts as asking, whatever the

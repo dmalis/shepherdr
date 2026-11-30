@@ -5,7 +5,8 @@ On 2026-11-28 Triage filed 182 issues in a day: one problem in other words five 
 and problems a queued or running task was already fixing. The gate checks, in this order, and the first that holds
 decides:
 
-1. **Being fixed now:** a task in the repo's checkout that isn't done (todo, queued, running, ready) covers it: it lists
+1. **Being fixed now:** a task in the repo's checkout that isn't done (todo, queued, running, ready) and can still start
+   (#706: not archived before it started, nor queued behind one that can't start: queue_stall.can_start) covers it: it lists
    the issue the finding is (its number, or the open issue it matches), or its title and the head of its brief say the
    same problem. -> `attach`: nothing new is posted; the report goes to that issue as a comment when the task lists one,
    else to the space's Assistant as news. Once the task is done, a finding with no report after it is held as fixed.
@@ -240,6 +241,7 @@ def tasks_of(lists, repo):
     ones done too (state done) for the done-task hold. issues: what the task names in its title and brief, and the issue
     a Triage fix is linked to."""
     from .triage_fix import linked
+    from .queue_stall import can_start
     out = []
     for d in lists:
         if not isinstance(d, dict) or not isinstance(d.get("tasks"), list):
@@ -247,6 +249,10 @@ def tasks_of(lists, repo):
         pre = d.get("prefix")
         for t in d["tasks"]:
             if not isinstance(t, dict) or not t.get("title"):
+                continue
+            if t.get("state") in ACTIVE and not can_start(d["tasks"], t):
+                # dmalis/shepherdr#706: not started and can't start by itself (archived, after one that can't, its start
+                # failed): it fixes nothing now, so it never swallows a report
                 continue
             issues = named(f"{t.get('title')}\n{t.get('prompt') or ''}", repo)
             link = linked(t, repo)

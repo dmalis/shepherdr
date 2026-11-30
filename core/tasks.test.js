@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { place, queueReason, reportOf, ownReport, estimated, order, ago, autoPrefix, refOf, taskKey, matches, busyAgain, secondLine, leftOf, ORDER, STATUS, WORKING_AGAIN, GRACE_MS, fromLine, autoWhere, inSpace, holdingItems } from "./tasks.js";
+import { place, queueReason, queueHeld, reportOf, ownReport, estimated, order, ago, autoPrefix, refOf, taskKey, matches, busyAgain, secondLine, leftOf, ORDER, STATUS, WORKING_AGAIN, GRACE_MS, fromLine, autoWhere, inSpace, holdingItems } from "./tasks.js";
 import { REASONS, fit } from "./needs.js";
 
 const NOW = 1_800_000_000_000;
@@ -90,6 +90,29 @@ test("why a queued task waits", () => {
   expect(queueReason({ ...l, config: { max_running: 1 } }, l.tasks[2])).toBe("Starts soon");
   expect(queueReason(l, { id: 4, state: "queued", held: "vm-a's memory is 92% full" })).toBe("Waits: vm-a's memory is 92% full");
   expect(queueReason(l, { id: 4, state: "queued" })).toBe("Starts soon");
+});
+
+// dmalis/shepherdr#706: a queued task that can't start says why, and needs the person once shepherdr-task flags it
+test("a queued task that can't start", () => {
+  const l = list([{ id: 1, state: "done", title: "Stalls 1" }, { id: 2, state: "queued", title: "Stalls 2a", after: [1], archived: 1 },
+    { id: 3, state: "queued", title: "Stalls 3", after: [2] }]);
+  expect(queueReason(l, l.tasks[1])).toBe("Archived: it won't start until it's back in its list");  // was "Starts soon"
+  expect(queueReason(l, l.tasks[2])).toBe('after "Stalls 2a" (archived)');
+  expect(queueReason(l, { id: 4, state: "queued", after: [5] })).toBe("Starts soon");  // removed: holds nothing up
+  const why = "Can't start: after \"Stalls 2a\", which is archived and won't start until it's back";
+  expect(place(l, { ...l.tasks[2], attention: why })).toMatchObject({ section: "needs", needs: "attention", why });
+  expect(place(l, { ...l.tasks[1], attention: why })).toMatchObject({ section: "queued", needs: null });  // archived: set aside
+  expect(place(l, l.tasks[2])).toMatchObject({ section: "queued", needs: null });
+  // its row's line in the app (service/next.ts queueHeld): archived, held up, or its machine too busy; null while it waits
+  expect(queueHeld(l.tasks[1])).toBe("Archived: it won’t start until it’s back");
+  const st = { why: 'after "Stalls 2a", which is archived and won\'t start until it\'s back', who: "Stalls 2a", what: "is archived", since: 1 };
+  expect(queueHeld({ ...l.tasks[2], start_stall: st })).toBe("Can’t start: “Stalls 2a” is archived");  // short, quotes curly
+  expect(queueHeld({ ...l.tasks[2], start_stall: { ...st, who: "Second", what: "couldn't start" } })).toBe("Can’t start: “Second” couldn’t start");
+  expect(queueHeld({ ...l.tasks[2], start_stall: { why: "its machine is too busy (x)", since: 1 }, held: "x" })).toBe("Waits: x");
+  expect(queueHeld({ ...l.tasks[2], held: "vm-a's memory is 92% full" })).toBe("Waits: vm-a's memory is 92% full");
+  expect(queueHeld(l.tasks[2])).toBeNull();
+  expect(queueHeld({ ...l.tasks[2], attention: "Couldn't start: hc run failed" })).toBe("Couldn’t start: hc run failed");  // its own start failed
+  expect(queueHeld({ id: 5, state: "done", archived: 1 })).toBeNull();
 });
 
 test("what the agent last said, with minutes from its very first estimate", () => {
