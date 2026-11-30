@@ -447,10 +447,12 @@ const cardsDay = (s: Snapshot): Snapshot => ({ ...s, tasks: [...s.tasks,
 // payment question is answered that day (serve.ts answers it in the chat too): no "1 question below" covers its Yes
 // Radar follows the space: Shepherdr's own loop is #shepherdr's (a space of its own that day), shop's #shop's, blog's
 // (not set up) #blog's and garden-app's (paused) #garden-app's; #notes has none, and landing-page has no space
-const radarDayOf = (s: Snapshot): Snapshot => ({ ...s, triage: radarTriage(NOW, P.shop),
-  radar: radarDay(NOW, { shepherdr: RADAR_SHEPHERDR, shop: P.shop, blog: P.blog, garden: P.garden }),
+const radarDayOf = (s: Snapshot, now = NOW): Snapshot => ({ ...s, triage: radarTriage(now, P.shop),
+  radar: radarDay(now, { shepherdr: RADAR_SHEPHERDR, shop: P.shop, blog: P.blog, garden: P.garden }),
   places: [s.places[0]!, place(RADAR_SHEPHERDR, 'shepherdr', 'mac-mini', at('/Users/sam/dev/shepherdr', undefined, { git: 'main' })), ...s.places.slice(1)],
   tasks: s.tasks.map((t) => (t.id === RADAR_PAID ? { ...t, status: 'work', state: 'work', needsAt: undefined, blocked: undefined, ...(t.agent ? { agent: { ...t.agent, status: 'work' } } : {}), report: { msg: 'Switching to Stripe', progress: 45 } } : t)) } as Snapshot)
+/** `?case=radar`'s day as it reads at `now` (dmalis/shepherdr#633: tests pin one midday, whenever this module loaded) */
+export const radarAt = (now: number): Snapshot => radarDayOf(snapshot('normal'), now)
 /** the task whose question `?case=radar` shows answered */
 export const RADAR_PAID = 'SHOP-14'
 

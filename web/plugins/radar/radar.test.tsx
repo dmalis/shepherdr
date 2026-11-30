@@ -2,14 +2,14 @@
 // not in their Settings › Plugins, the demo's ?case=radar day loads with its one card under Needs you, and the list's
 // row is red while that card asks (its own button, opening the card) and grey once it is answered (opening what it
 // counts). The seams it leans on are pinned: views.feedbackRow and reg.middle, Triage cards in Needs you.
-import { expect, test } from 'bun:test'
+import { afterAll, beforeAll, expect, setSystemTime, test } from 'bun:test'
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { Snapshot } from '@shared/types.ts'
 import { projectAttention } from '@shared/attention.ts'
-import { snapshot } from '../../demo/data.ts'
+import { radarAt, snapshot } from '../../demo/data.ts'
 import { RADAR_SHEPHERDR, radarCard } from '../../demo/radar.ts'
 import { getState, go, registry, setUI } from '@client/kernel.ts'
 import { needsCount } from '@shared/view.ts'
@@ -24,13 +24,20 @@ import { clearPress, press, pressOf, waiting as pressWaits } from '@client/pendi
 const root = join(import.meta.dir, '..', '..', '..')
 const radarOf = (s: Snapshot) => (s as Snapshot & { radar?: RadarDemo }).radar
 const CARD = 'triage:draft:f:err7'
+// one fixed midday for the day's events and the clock the timeline reads (dmalis/shepherdr#633): run just after
+// midnight, events from a few hours ago would fall under Yesterday. The day is built at it, not at the time the demo's
+// module loaded (another test file may have loaded it first, at the real clock)
+const NOON = new Date(2026, 10, 25, 12).getTime()
+beforeAll(() => setSystemTime(NOON))
+afterAll(() => setSystemTime())
+const radarDay = () => radarAt(NOON)
 const day = () => {
-  const s = snapshot('radar')
+  const s = radarDay()
   return { ...s, attention: projectAttention(s) }
 }
 /** the same day once the card was answered: the card gone, the answer kept (as the demo's service does) */
 const answered = (yes: boolean): Snapshot => {
-  const s = snapshot('radar')
+  const s = radarDay()
   const r = radarOf(s)!
   const t = { ...s, triage: { ...s.triage!, cards: [] }, radar: { ...r, answers: { [CARD]: yes ? 'yes' : 'no' } } } as Snapshot
   return { ...t, attention: projectAttention(t) }
@@ -233,7 +240,7 @@ test('one story for the approval: the card says Yes starts a fix too, and after 
   const plain = text(renderToStaticMarkup(<TriageCardView c={{ ...radarCard(Date.now()), then: undefined }} />))
   expect(plain).not.toContain('starts a fix')
   // #shop's other question (the payment task's) is answered that day, so no "1 question below" pill covers this Yes
-  const s = snapshot('radar')
+  const s = radarDay()
   expect(snapshot('normal').tasks.find((t) => t.id === 'SHOP-14')).toMatchObject({ status: 'need', blocked: 'question' })
   expect(s.tasks.find((t) => t.id === 'SHOP-14')).toMatchObject({ status: 'work', blocked: undefined })
   expect(readFileSync(join(root, 'web/demo/serve.ts'), 'utf8')).toMatch(/mode === 'radar'\) chat = .*q-pay/)
