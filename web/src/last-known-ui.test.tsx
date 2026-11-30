@@ -1,6 +1,7 @@
 // fork #596: while Shepherdr can't be reached, each status that shows reads as Last known, to the eye and to a screen
 // reader, and stands still: no turning ring, no time left, no red count, no answer buttons; the words stay readable.
 import { afterEach, expect, mock, test } from 'bun:test'
+import { readFileSync } from 'node:fs'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { Chat, Question, Task } from '@shared/types.ts'
 import { schedulesOf } from '@shared/view.ts'
@@ -41,8 +42,14 @@ test('the top line: since the first failure, plain, no button', () => {
   expect(html(<OfflineLine />)).toBe('')
   lose()
   const line = html(<OfflineLine />)
-  expect(line).toMatch(/^<div class="tline"><span>Can&#x27;t reach Shepherdr since [^<]*(2:02|14:02)[^<]*<\/span><\/div>$/)
+  expect(line).toMatch(/^<div class="tline"><span><span class="tl-lead">Can&#x27;t reach Shepherdr since [^<]*(2:02|14:02)[^<]*<\/span>/)
+  // its last words label everything under it, in every view: shortened on a phone, never dropped (last-known.css)
+  expect(line).toContain('<span class="tl-lk"> · <span class="tl-long">Showing last known</span><span class="tl-short">Last known</span></span>')
+  expect(line).toMatch(/<span class="tl-tiny">Disconnected since [^<]*(2:02|14:02)[^<]*<\/span>/)
   expect(line).not.toContain('<button')
+  const css = readFileSync(new URL('./last-known.css', import.meta.url), 'utf8')
+  expect(css).toContain('@media (max-width:480px){.tline .tl-long{display:none}.tline .tl-short{display:inline}}')
+  expect(css).toContain('@media (max-width:374px){.tline .tl-lead{display:none}.tline .tl-tiny{display:inline}}')
 })
 
 test('a task working: its mark dims and stands still, said as Last known, with no time left', () => {

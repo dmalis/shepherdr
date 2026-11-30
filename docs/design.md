@@ -328,8 +328,9 @@ Use these before making anything new; each has its states in `ds.css`.
   and are the same everywhere: "Loading…", "Try again", "Can't reach Shepherdr.". A refresh that fails over what was
   shown keeps it, with a `Stale` line over it ("… Last updated 14:02." and Try again): saved from before. Offline
   (dmalis/shepherdr#596), from the first failure the link sees (a close, an open or a heartbeat that times out), one
-  plain line at the top says since when ("Can't reach Shepherdr since 14:02"), with no button: it tries again by
-  itself, and the line stays through every try and wake until a link gives its own whole snapshot, when the line goes
+  plain line at the top says since when and that what shows is last known ("Can't reach Shepherdr since 14:02 · Showing
+  last known"; "· Last known" on a phone, "Disconnected since 14:02 · Last known" under 375 px, never two lines), with
+  no button: it tries again by itself, and the line stays through every try and wake until a link gives its own whole snapshot, when the line goes
   and the new data shows in the same redraw. Meanwhile every status shown reads **Last known**, in words and to a
   screen reader ("Last known: Working"): its mark at half opacity and still (no turning ring, no dots, no countdown,
   no time left, a reported share kept as it was), a Needs you count quiet instead of red (said as last known to a

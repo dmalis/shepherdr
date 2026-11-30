@@ -29,9 +29,16 @@ export function offlineWords(since: number | null, restarting = false, now = Dat
   const words = since ? `Can't reach Shepherdr since ${timeWords(since, now)}` : "Can't reach Shepherdr"
   return restarting ? `${words} · it's updating` : words
 }
+/** the same, short enough for the narrowest phone (320 px) to keep "· Last known" on its one line */
+export function offlineShortWords(since: number | null, restarting = false, now = Date.now()): string {
+  const words = since ? `Disconnected since ${timeWords(since, now)}` : 'Disconnected'
+  return restarting ? `${words} · it's updating` : words
+}
 
 /** fork #596: a status shown from before the link went, not live (a task's, an agent's, a check's, a question's) */
 export const LAST_KNOWN = 'Last known'
+/** the offline line's last words: everything under it is last known (shortened to LAST_KNOWN on a narrow screen) */
+export const SHOWING_LAST_KNOWN = 'Showing last known'
 /** the same, as a screen reader hears a status mark's name: "Last known: Working" */
 export const lastKnownSaid = (label: string) => `${LAST_KNOWN}: ${withoutLeft(label)}`
 /** an estimate of the time left (view.ts leftWords, core/checks-wait.js leftOf) */

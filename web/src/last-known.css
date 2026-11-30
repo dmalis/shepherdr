@@ -3,6 +3,13 @@
    here moves, so the Motion setting has nothing to stop. */
 .tring.past>.i,.mc .mc-dot.past,.ckcard.past .ckdot{opacity:.5}
 
+/* the line's last words, "· Showing last known": "· Last known" on a phone, never dropped; on the narrowest phones
+   (under 375 px) its start shortens too ("Disconnected since 14:02"), so it all stays on one line */
+.tline .tl-lk{white-space:nowrap}
+.tline .tl-short,.tline .tl-tiny{display:none}
+@media (max-width:480px){.tline .tl-long{display:none}.tline .tl-short{display:inline}}
+@media (max-width:374px){.tline .tl-lead{display:none}.tline .tl-tiny{display:inline}}
+
 /* a first load that can't reach Shepherdr: the line at the top, Loading… in the middle of what is left */
 .device.boot>.tline{margin-bottom:auto;padding-top:calc(4px + env(safe-area-inset-top))}
 .device.boot>.tline+.empty{margin-bottom:auto}

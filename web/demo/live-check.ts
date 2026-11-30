@@ -128,6 +128,19 @@ await lineIs(page, true, 3000, 'cut off: the line shows at once')
 const line = (await page.locator('.tline').innerText()).replace(/\s+/g, ' ')
 check(/^Can't reach Shepherdr since \S.*$/.test(line), `the line says since when Shepherdr can't be reached (${line})`)
 check((await page.locator('.tline button').count()) === 0, 'the line has no button: it tries again by itself')
+check(/ · Showing last known$/.test(line), `at desktop width it ends "· Showing last known": everything under it is last known (${line})`)
+// on a phone it shortens to "· Last known", never dropped, on one line
+for (const width of [390, 360, 320]) {
+  await page.setViewportSize({ width, height: 800 })
+  await page.waitForTimeout(100)
+  const small = (await page.locator('.tline').innerText()).replace(/\s+/g, ' ').trim()
+  const rows = await page.locator('.tline').evaluate((el) => Math.round((el.getBoundingClientRect().height - 8) / 18))
+  const over = await page.locator('.tline').evaluate((el) => el.scrollWidth > el.clientWidth)
+  const lead = width < 375 ? /^Disconnected since / : /^Can't reach Shepherdr since /
+  check(lead.test(small) && / · Last known$/.test(small) && rows === 1 && !over, `${width}px: the line ends "· Last known" on one line (${small}; ${rows} rows)`)
+}
+await page.setViewportSize({ width: 1280, height: 800 })
+await page.waitForTimeout(100)
 // a few failed tries later, still the same line, and said only once
 await page.waitForTimeout(3000)
 check((await page.locator('.tline').innerText()).replace(/\s+/g, ' ') === line, 'the line stays the same through its tries')
