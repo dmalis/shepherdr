@@ -146,7 +146,9 @@ it found: report that, never a guess at why, and never repair `main` by force.
 2. `fork/bin/sync health <candidate>`. Pass: **installed**: the candidate is the new baseline, its `ours-*` tag is
    pushed, and the held records its release carries are over (`held_over`).
 3. `rollback` (health said so): back to the baseline, verified by health on it. `rolled-back`: the failed commit is
-   quarantined; comment `report` (after `public-check`) on the open `pipeline` issue, or open one.
+   quarantined; comment `report` (after `public-check`) on the open `pipeline` issue, or open one. Its `mcp`, when
+   there (a rollback across upstream's rename), lists the MCP registrations the update changed, which the rollback
+   leaves as they are: give the person each one with its commands, in their chat only, never on GitHub.
 
 ## 7. Finish and report
 

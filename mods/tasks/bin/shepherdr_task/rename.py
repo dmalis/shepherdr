@@ -723,17 +723,17 @@ def _keep_registrations(c, rows):
     """dmalis/shepherdr#734: an MCP registration about to change, with the agent CLI's own command that puts it back,
     in this run's backup folder (mcp-registrations.json, added to), before its CLI changes it. Only one the move goes
     on to change: one it leaves alone (a disabled Codex server, one with settings `codex mcp add` can't set, a gone
-    project's) is never listed, so a rollback never touches it. `changed` turns true once its CLI removed the old
-    registration (_mark_changed): the rollback puts back only those. A project's .mcp.json and .codex/config.toml are
-    backed up as files (c.backup)."""
+    project's) is never listed. `changed` turns true just before its CLI removes the old registration (_mark_changed):
+    a rollback lists only those, with the commands that would put each back, for the person, and runs none of them.
+    A project's .mcp.json and .codex/config.toml are backed up as files (c.backup)."""
     if c.dry or not rows:
         return
     _save_registrations(c, lambda had: had + [dict(r, changed=False) for r in rows])
 
 
 def _mark_changed(c, row, changed=True):
-    """The registration `row` was removed by its CLI: the move changed it, so a rollback puts it back (False: it was
-    put back as it was)."""
+    """The registration `row` is being changed by the move, so a rollback lists it for the person (False: it was put
+    back as it was, or is still there unchanged)."""
     if c.dry:
         return
     _save_registrations(c, lambda had: [dict(r, changed=changed) if isinstance(r, dict) and _row_key(r) == _row_key(row)

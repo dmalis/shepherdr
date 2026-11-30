@@ -431,7 +431,8 @@ def kept_registrations(s, since):
             continue
         # only what the move changed (its CLI removed the old one): never one it left alone, as a disabled Codex
         # server, which a replay would turn on again without its settings (the Assistant's check of #733)
-        rows += [r for r in got if isinstance(r, dict) and r.get("changed") is True and r.get("agent") in ("claude", "codex")
+        rows += [dict(r, _from=path) for r in got if isinstance(r, dict) and r.get("changed") is True
+                 and r.get("agent") in ("claude", "codex")
                  and isinstance(r.get("put_back"), list) and r["put_back"][:1] == [r["agent"]]]
     return rows
 
@@ -449,25 +450,67 @@ def restore_labels(s):
         return False, f"the task labels couldn't be given back ({type(e).__name__})"
 
 
-def restore_registrations(s, rows):
-    """Each kept registration put back as it was before the move, with its agent's own documented commands (`claude
-    mcp remove` + `add-json`, `codex mcp remove` + `add`), as the move changed it. -> (ok, why)."""
-    seen, bad = set(), []
+HIDDEN = "<in the backup>"
+
+
+def registrations_to_put_back(rows):
+    """Each registration the move changed (the oldest row per server: the one from before it), for the person: its
+    agent, scope, name, before and after, and the agent's own documented commands that would put it back (`claude mcp
+    remove` + `add-json`, `codex mcp remove` + `add`). A rollback runs none of them (the Assistant's call on #733:
+    each automatic restore brought a new blocker): the registrations stay as the update left them. Env values and
+    headers, which can hold keys, are shown as HIDDEN: they are in the row's owner-only backup file. -> [entry]."""
+    import shlex
+    seen, out = set(), []
     for r in rows:
         key = (r["agent"], r.get("scope"), r.get("project"), r.get("name"))
         if key in seen:
-            continue                     # the oldest row is the registration from before the move
+            continue
         seen.add(key)
-        cwd = r.get("project") if r.get("project") and os.path.isdir(r["project"]) else s.home
-        remove = ["claude", "mcp", "remove", str(r.get("name")), "-s", str(r.get("scope"))] \
-            if r["agent"] == "claude" else ["codex", "mcp", "remove", str(r.get("name"))]
-        run(remove, cwd=cwd, timeout=60)  # gone already is fine: the add says whether it came back
-        code, _, _ = run([str(x) for x in r["put_back"]], cwd=cwd, timeout=60)
-        if code != 0:
-            bad.append(f"{r['agent']}'s {r.get('name')}")
-    if bad:
-        return False, "couldn't be registered again as before the update: " + ", ".join(bad)
-    return True, None
+        name = str(r.get("name"))
+        back, new = [str(x) for x in r["put_back"]], [str(x) for x in r.get("put_new") or []]
+        if r["agent"] == "claude":
+            scope = str(r.get("scope"))
+            remove = ["claude", "mcp", "remove", name, "-s", scope]
+            server = lambda argv: _json(argv[4]) if len(argv) > 4 else {}
+            before, after = server(back).get("command"), server(new).get("command")
+            shown = back[:4] + [json.dumps(_hidden(server(back)))] + back[5:]
+        else:
+            scope = "user"
+            remove = ["codex", "mcp", "remove", name]
+            cmd = lambda argv: argv[argv.index("--") + 1] if "--" in argv[:-1] else None
+            before, after = cmd(back), cmd(new)
+            shown = [f"{a.split('=', 1)[0]}={HIDDEN}" if i and back[i - 1] == "--env" and "=" in a else a
+                     for i, a in enumerate(back)]
+        cd = f"cd {shlex.quote(r['project'])} && " if r.get("project") and r["agent"] == "claude" and scope != "user" \
+            else ""
+        out.append({"agent": r["agent"], "scope": scope, "project": r.get("project"), "name": name,
+                    "before": before, "after": after or f"{names.NEW}-mcp",
+                    "commands": f"{cd}{shlex.join(remove)} && {shlex.join(shown)}",
+                    **({"backup": r["_from"]} if r.get("_from") else {})})
+    return out
+
+
+def _json(text):
+    try:
+        got = json.loads(text)
+    except ValueError:
+        return {}
+    return got if isinstance(got, dict) else {}
+
+
+def _hidden(server):
+    return {k: ({n: HIDDEN for n in v} if k in ("env", "headers") and isinstance(v, dict) else v)
+            for k, v in server.items()}
+
+
+def registrations_line(entries):
+    """Health's `mcp` line on a rollback across the rename: always ok (it changes nothing), naming each one."""
+    if not entries:
+        return True, None
+    who = {"claude": "Claude Code", "codex": "Codex"}
+    return True, ("left as the update made them, to put back by hand if wanted (the rollback's `mcp` has the "
+                  "commands): " + "; ".join(f"{who[e['agent']]}'s {e['name']} ({e['scope']}): {e['before']} -> "
+                                            f"{e['after']}" for e in entries))
 
 
 def hooks_would_change(s, repo, sha):
@@ -1403,14 +1446,16 @@ def rollback(p, run_key, folder, live=True, hostname=None, env=None, now=time.ti
     # back before upstream's rename: the running terminals' task labels as the baseline reads them, before its health
     labels = restore_labels(s) if crossed else None
     lines = health_lines(s, s.folder, base_sha, ins, seen, candidate=False, sleep=sleep)
+    mcp = []
     if crossed:
-        # and the agents' MCP servers the move registered behind the new tool, as they were
+        # the agents' MCP servers the move registered behind the new tool stay so: listed with the commands that would
+        # put each back, for the person (the Assistant's call on #733), never run here
         try:
             since = calendar.timegm(time.strptime(str(ins.get("at")), "%Y-%m-%dT%H:%M:%SZ")) - 1
         except ValueError:
             since = 0
-        lines = list(lines) + [("labels", *labels),
-                               ("mcp", *restore_registrations(s, kept_registrations(s, since)))]
+        mcp = registrations_to_put_back(kept_registrations(s, since))
+        lines = list(lines) + [("labels", *labels), ("mcp", *registrations_line(mcp))]
     failed = next(((n, w) for n, ok, w in lines if not ok), None)
     words = [{"line": n, "ok": ok, **({"why": w} if w else {})} for n, ok, w in lines]
     if failed:
@@ -1418,11 +1463,11 @@ def rollback(p, run_key, folder, live=True, hostname=None, env=None, now=time.ti
         raise Refused(f"health on the baseline failed at {failed[0]}: {failed[1]}", outcome="broken", lines=words)
     with state.locked(p) as st:
         step = (st.get("install") or {}).get("failed") or "health"
-        st["rollback"] = dict(st.get("rollback") or {}, health=words)
+        st["rollback"] = dict(st.get("rollback") or {}, health=words, **({"mcp": mcp} if mcp else {}))
         state.quarantine(st, cand, step)
         state.set_phase(st, "rolled-back")
     return {"outcome": "rolled-back", "baseline": base_sha, "quarantined": cand, "lines": words,
-            "report": report(ins, base, step)}
+            **({"mcp": mcp} if mcp else {}), "report": report(ins, base, step)}
 
 
 def rollback_checks(s, run_key, folder, cand, base_sha, env=None):
