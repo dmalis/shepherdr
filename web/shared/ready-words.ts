@@ -2,7 +2,7 @@ import type { Task } from './types.ts'
 import { onBranch } from './view.ts'
 
 /** What a Ready card asks, in plain words, and what its buttons do when pressed (dmalis/shepherdr#29): the decision
- *  first, then why it waits for the person (herdr-task's waits_why: its Merge setting and where that comes from), then
+ *  first, then why it waits for the person (shepherdr-task's waits_why: its Merge setting and where that comes from), then
  *  the agent's own summary and proof below as evidence. Each button names its real effect. */
 export interface ReadyWords {
   /** the decision, as a question */

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """fork/bin/watch-check: the "Watch upstream issues" schedule's check (fork/specs/fewer-runs.md; Part of #230), run by
-the scheduler in this space's folder before the watch's agent starts (`herdr-task auto edit … --check`).
+the scheduler in this space's folder before the watch's agent starts (`shepherdr-task auto edit … --check`).
 
 It says whether anything the watch looks at moved, from a few light reads, and leaves judging it to the agent:
 - upstream's issues updated since its checkpoint (one gh call): a watched one newer than the watch's view, or an issue

@@ -1,5 +1,5 @@
 """The flow check (fork/specs/never-stalls.md, "What we build now", step 1; "The checks every PR runs"): one task's
-whole path through herdr-task and the service, on main and on this branch, which must agree.
+whole path through shepherdr-task and the service, on main and on this branch, which must agree.
 
 The path, one deterministic run: an Assistant-like caller adds a task and starts it; a scheduler's round; its worker
 sends a status, then another while the task list is busy (kept, and a round puts it on: "What we build now", 2(c)),
@@ -7,14 +7,14 @@ commits, records one review round and says ready; a round reads the pull request
 one tells the Assistant; the person's Accept merges it. Each run has its own scratch store, settings file, data folder,
 git repo and remote, a fake hc (test/flow/hc: herdr-core's CLI, and the `hc connect` link the service speaks) and a
 fake gh (test/flow/gh). Nothing real runs: no herdr-core, no agent, no GitHub. The service is the real one
-(service/main.ts), on its own port, with its background work off; the rounds are herdr-task's own `tick`.
+(service/main.ts), on its own port, with its background work off; the rounds are shepherdr-task's own `tick`.
 
 What is compared, step by step: each command's output and exit status, every message an agent receives and who it
 went to (hc run's argv, hc send's text), the pull requests, the service snapshot's actions (`attention`) and task
 rows, and its alerts (the agents' own and the bell's list).
 
 Main is a `git archive` of the base: FLOW_BASE (a commit; CI passes the pull request's base), else the merge-base with
-origin/main, else main. Its herdr-task and service run with this branch's test/flow. The branch must equal main except
+origin/main, else main. Its shepherdr-task and service run with this branch's test/flow. The branch must equal main except
 for DIFFERENCES (a file per pull request in test/flow/differences/), the one place a pull request lists what it
 changes on purpose (only the entries main's copy of the same file lacks count: own_differences).
 
@@ -130,13 +130,13 @@ DIFFERENCES = fold(DIFFERENCE_FILES)
 TITLE = "Fix the login"
 # Stalls 4b: what a worker said as it rested without ready, as one did live (it asks nothing)
 STATEMENT = "The check passes now.\n\nAlready fixed, to close: #287 #288"
-# every start limit a machine has (herdr_task/machine.py HOLD), all off in a run's settings
+# every start limit a machine has (shepherdr_task/machine.py HOLD), all off in a run's settings
 START_LIMITS = harness.START_LIMITS
 # observation data cut off mid-write (dmalis/shepherdr#488): the stall view reads it as nothing
 TORN = '{"version": 1, "at": 1, "stalls": {"x#1": {"words": "went qu'
 # the sync's record, where the stall view reads held installs (service/stalls.ts; fork/sync/state.py Paths)
 SYNC_STATE = os.path.join(os.environ["HOME"], ".local", "state", "shepherdr-fork", "sync", "state.json")
-# a news line waits 5 s for others of its moment (herdr_task/news.py NEWS_SETTLE_MS) before a round sends it
+# a news line waits 5 s for others of its moment (shepherdr_task/news.py NEWS_SETTLE_MS) before a round sends it
 SETTLE = 5.5
 
 
@@ -224,7 +224,7 @@ class Flow(harness.Throwaway):
         self.listener = None  # its core's socket (core_answers())
 
     # ---- its clock -----------------------------------------------------------------------------------------------
-    # dmalis/shepherdr#585: a run's time moves 1 s at each step and never on its own (test/flow/clock.py), herdr-task's
+    # dmalis/shepherdr#585: a run's time moves 1 s at each step and never on its own (test/flow/clock.py), shepherdr-task's
     # and the service's alike, so what a step shows never depends on how fast the machine ran it or read it. A real
     # core keeps the real clock: its own times (an agent's status change) are real.
 
@@ -246,7 +246,7 @@ class Flow(harness.Throwaway):
     # ---- setting up ----------------------------------------------------------------------------------------------
 
     def core_answers(self):
-        """#585: the fake core's socket answers, as a live core's does. herdr-task's session tracker (`_track`, its own
+        """#585: the fake core's socket answers, as a live core's does. shepherdr-task's session tracker (`_track`, its own
         process, on the real clock) asks hc only while a core listens there (base.core_listening): with none it counted
         the core gone and ended the worker after 60 real seconds (CORE_GONE_GRACE), mid-path on a slow runner (a round's
         logs_found). Every connection is taken and closed: nothing speaks on it, the fake hc answers the calls."""
@@ -269,7 +269,7 @@ class Flow(harness.Throwaway):
     def setup(self):
         self.step_clock()  # on the real time, until the first step
         self.core_answers()
-        # the start limits off (Settings > Machines; herdr_task/machine.py HOLD): a busy host (GitHub's 4-core runner)
+        # the start limits off (Settings > Machines; shepherdr_task/machine.py HOLD): a busy host (GitHub's 4-core runner)
         # would queue the start, and the path would depend on the machine instead of the code
         with open(self.settings, "w") as f:
             # review_records off on the one path main also runs (dmalis/shepherdr#4): its own case is CASES "records"
@@ -297,7 +297,7 @@ class Flow(harness.Throwaway):
         if REAL_CORE:
             # a script agent that keeps every message it is given
             r = self.hc("run", "--bg", "--json", "--keep", "--no-parent", "--no-notify", "--name", "flow-assistant", "--cwd", self.repo,
-                        "--label", "herdr.role=coordinator", "--label", "herdr.coordinator.space=sp1", "--",
+                        "--label", self.label("role") + "=coordinator", "--label", self.label("coordinator.space") + "=sp1", "--",
                         "sh", "-c", f'exec cat >> "{self.root}/assistant.log"')
             if r.returncode != 0:
                 raise AssertionError(f"the throwaway core didn't start the Assistant: {r.stderr or r.stdout}")
@@ -307,7 +307,11 @@ class Flow(harness.Throwaway):
         whole.write(os.path.join(self.hcdir, "state.json"), {"next": 1, "terminals": {"a1": {
                 "address": "a1", "name": "assistant", "state": "live", "status": {"state": "idle"}, "turn": 1, "status_ms": 0,
                 "created_ms": 0, "cols": 80, "rows": 24, "cwd": self.repo, "argv": ["claude"], "parent": None,
-                "labels": {"herdr.role": "coordinator", "herdr.coordinator.space": "sp1"}}}})
+                "labels": {self.label("role"): "coordinator", self.label("coordinator.space"): "sp1"}}}})
+
+    def label(self, name):
+        """A Shepherdr label as this run's tree names it: shepherdr.<name>, herdr.<name> before 3.2.27 (rename.py)."""
+        return ("herdr." if self.before_rename() else "shepherdr.") + name  # old name on purpose: main before 3.2.27
 
     def set_world(self, git):
         """A1's repos (WORLDS). fork (#352): origin is the person's fork, and a remote named upstream its parent, which gh
@@ -902,7 +906,7 @@ class Flow(harness.Throwaway):
         """The fake core shows the worker's terminal running its agent with this status (a real core's agent field and
         status): "working" from its start, at work on its brief; "idle" once it rests (it said ready, or agent_up()). Never
         the clock: a terminal with no agent reads as starting for its first 90 s only (agents.STARTING_MS), then resting,
-        and its session tracker (`herdr-task _track`) marks it ended after 60 s (a round's logs_found). The path's runs
+        and its session tracker (`shepherdr-task _track`) marks it ended after 60 s (a round's logs_found). The path's runs
         all go at once, so a busy runner crossed those at a different step in each run (main's red after A3, 160 s)."""
         if REAL_CORE:
             return
@@ -979,7 +983,7 @@ class Flow(harness.Throwaway):
         with open(log, "w") as f:
             f.write(json.dumps({"type": "assistant", "timestamp": "2026-11-29T12:00:00Z",
                                 "message": {"role": "assistant", "content": [{"type": "text", "text": text}]}}) + "\n")
-        os.utime(log, (self.now() / 1000,) * 2)  # written at the run's time (herdr-task reads a log's file time)
+        os.utime(log, (self.now() / 1000,) * 2)  # written at the run's time (shepherdr-task reads a log's file time)
         for name in sorted(os.listdir(self.store)):
             path = os.path.join(self.store, name)
             if not name.endswith(".json") or name.startswith("."):
@@ -1050,7 +1054,7 @@ class Flow(harness.Throwaway):
         return {}
 
     def reviewer(self, screen):
-        """The worker's Codex reviewer on the fake core (a child, labelled as herdr-task starts one), its turn ended and
+        """The worker's Codex reviewer on the fake core (a child, labelled as shepherdr-task starts one), its turn ended and
         this its screen: made on the first call, its screen changed after."""
         with open(os.path.join(self.hcdir, "state.json.lock"), "a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
@@ -1061,7 +1065,8 @@ class Flow(harness.Throwaway):
                 "address": "r1", "name": REVIEWER, "state": "live", "status": {"state": "idle", "app": "codex"}, "turn": 1,
                 "status_ms": 0, "created_ms": 0, "cols": 80, "rows": 24, "cwd": worker.get("cwd", ""), "argv": ["codex"],
                 "agent": "codex", "parent": worker["address"],
-                "labels": {"herdr.role": "reviewer", "herdr.task": worker["labels"].get("herdr.task", ""), "herdr.agent": "codex"}})
+                "labels": {self.label("role"): "reviewer", self.label("task"): worker["labels"].get(self.label("task"), ""),
+                           self.label("agent"): "codex"}})
             t["screen"] = screen
             with open(os.path.join(self.hcdir, "state.json.tmp"), "w") as f:
                 json.dump(s, f, indent=1, sort_keys=True)
@@ -1069,7 +1074,7 @@ class Flow(harness.Throwaway):
 
     def touched(self):
         """Every call that named the reviewer other than a look (get, read, wait, ls; the link's own terminal.get and
-        .list): a key, a send, an interrupt or a kill would show, from herdr-task's CLI or the service's link."""
+        .list): a key, a send, an interrupt or a kill would show, from shepherdr-task's CLI or the service's link."""
         with open(os.path.join(self.hcdir, "calls.jsonl")) as f:
             calls = [json.loads(x) for x in f if x.strip()]
         looks = ("get", "read", "wait", "ls", "connect", "connect-done", "terminal.get", "terminal.list", "terminal.read", "events.subscribe", "hello",
@@ -1098,7 +1103,7 @@ class Flow(harness.Throwaway):
         except OSError:
             lines = []
         new, self.sent = lines[self.sent:], len(lines)
-        self.raw += [{"to": x["to"], "text": x["text"]} for x in new if "text" in x]
+        self.raw += [{"to": x["to"], "text": _today(x["text"])} for x in new if "text" in x]  # main before 3.2.27: in today's names
         return [{"to": x["to"], **({"text": x["text"]} if "text" in x else
                                    {"argv": x.get("argv"), "labels": x.get("labels"), "parent": x.get("parent")})} for x in new]
 
@@ -1301,6 +1306,18 @@ def project(snap):
             "alerts": {"agents": snap.get("alerts") or [], "inbox": [{k: v for k, v in a.items() if k not in ("at", "read")} for a in snap.get("inbox") or []]}}
 
 
+PKG_BIN = os.path.join(ROOT, "mods", "tasks", "bin")   # this tree's shepherdr_task (_today)
+
+
+def _today(s):
+    """Words in Shepherdr's names since 3.2.27: its tools, tags, labels, variables (rename.modern) and the templates'
+    own name for it (templates.our_name). A no-op on words that already say them."""
+    if PKG_BIN not in sys.path:
+        sys.path.insert(0, PKG_BIN)
+    from shepherdr_task import rename, templates
+    return templates.our_name(rename.modern(s, code=True))
+
+
 def normal(value, flow):
     """A transcript with what differs between any two runs taken out: their scratch folders, trees, ports, times
     and commit ids."""
@@ -1315,6 +1332,8 @@ def normal(value, flow):
     def words(s):
         for path, mark in marks:
             s = s.replace(path, mark)
+        # 3.2.27 renamed Shepherdr's own herdr- names (rename.py): main from before it says the same in the older ones
+        s = _today(s)
         s = re.sub(r"\b[0-9a-f]{7,40}\b", "<sha>", s)
         # a time in ms or s, also inside a link's escapes (%3A1795…)
         s = re.sub(r"(?<!\d)\d{10,13}(?!\d)", "<t>", s)
@@ -1381,20 +1400,27 @@ def fact(flat, key):
     return json.dumps(flat[key], sort_keys=True) if key in flat else "<absent>"
 
 
+def pkg_dir(tree):
+    """shepherdr-task's package folder in a tree: shepherdr_task, or a tree's from before 3.2.27 (rename.py)."""
+    new = os.path.join(tree, "mods", "tasks", "bin", "shepherdr_task")
+    old = os.path.join(tree, "mods", "tasks", "bin", "herdr_task")  # old name on purpose: main before 3.2.27
+    return old if not os.path.isdir(new) and os.path.isdir(old) else new
+
+
 def broken(into, module="launch.py", was='rel = ["--parent", parent, "--outlive-parent"] if parent else ["--no-parent"]',
            now='rel = ["--no-parent"]', how="starts a worker another way"):
-    """This tree with one break (by default: herdr-task starts a worker with no parent). Everything else is this
-    tree's own, linked; only herdr-task's folder is a copy."""
+    """This tree with one break (by default: shepherdr-task starts a worker with no parent). Everything else is this
+    tree's own, linked; only shepherdr-task's folder is a copy."""
     os.makedirs(into)
     for name in os.listdir(ROOT):
         if name not in (".git", "mods"):
             os.symlink(os.path.join(ROOT, name), os.path.join(into, name))
     shutil.copytree(os.path.join(ROOT, "mods"), os.path.join(into, "mods"), ignore=shutil.ignore_patterns("__pycache__"))
-    path = os.path.join(into, "mods", "tasks", "bin", "herdr_task", module)
+    path = os.path.join(into, "mods", "tasks", "bin", "shepherdr_task", module)
     with open(path) as f:
         s = f.read()
     if was not in s:
-        raise AssertionError(f"the flow check's break no longer applies: herdr_task/{module} {how}; "
+        raise AssertionError(f"the flow check's break no longer applies: shepherdr_task/{module} {how}; "
                              "update broken() or its caller in test/test_flow.py")
     with open(path, "w") as f:
         f.write(s.replace(was, now))
@@ -1554,7 +1580,7 @@ CASES.update({
     "issue-limited-queued": (REVIEWED + ("queue-on", "ready", "limit-down", "ready-issue", "limit-up", "tick-again",
                                          "queue-merges"), {"merge": "auto"}),
     # round 5, the repo requires an issue: the agent's --pr-body was the only Part of #7 and its edit failed; a plain
-    # --pr-body after it is refused and must keep #7, so `herdr-task merge` waits
+    # --pr-body after it is refused and must keep #7, so `shepherdr-task merge` waits
     "issue-required-body": (REVIEWED + ("pr-by-hand", "edit-down", "ready-body-link", "ready-body-plain", "edit-up",
                                         "merge-cmd"), {"issue_required": True}),
     # round 5: the repo comes to require an issue; its only link was put on GitHub by hand, so ready passes; taken out
@@ -1571,7 +1597,7 @@ CASES.update({
     # final check (#326): a rebase paused at edit with a commit on its detached HEAD, then Accept on the closed pull
     # request: the worktree stays
     "closed-rebase": (REVIEWED + ("ready", "close-by-hand", "rebase-edit", "accept-closed"), None),
-    # final check: the repo requires an issue, ready refused one naming none; `herdr-task merge` must not merge it
+    # final check: the repo requires an issue, ready refused one naming none; `shepherdr-task merge` must not merge it
     "issue-required-merge": (REVIEWED + ("pr-by-hand", "ready-refused", "merge-cmd"), {"issue_required": True}),
     "old-delete": (REVIEWED + ("rm",), None),
     "delete": (REVIEWED + ("rm",), None),
@@ -1626,33 +1652,33 @@ class FlowCheck(unittest.TestCase):
             # Stalls 2d's cases (CASES): the typed ask and answer on this branch, the stale-wait incident on both
             runs += [("typed", ROOT), ("incident", ROOT), ("old-incident", main), ("records", ROOT)]
             # Stalls 4b's case on this tree, and on main while main is from before it (once merged, main is this)
-            with open(os.path.join(main, "mods", "tasks", "bin", "herdr_task", "wait_record.py")) as f:
+            with open(os.path.join(pkg_dir(main), "wait_record.py")) as f:
                 cls.before_4b = "def statement(" not in f.read()
             runs += [("statement", ROOT)] + ([("old-statement", main)] if cls.before_4b else [])
             # feedback 5e26511521's case on this tree, and on main while main is from before it
-            with open(os.path.join(main, "mods", "tasks", "bin", "herdr_task", "wait_record.py")) as f:
+            with open(os.path.join(pkg_dir(main), "wait_record.py")) as f:
                 cls.before_hidden = "def hide(" not in f.read()
             runs += [("hidden-ask", ROOT)] + ([("old-hidden-ask", main)] if cls.before_hidden else [])
             runs += [(n, ROOT) for n in ("risk", "risk-undecided", "final-unsaid", "final-dispute")]   # #266, #5
             # #558: the second final check on this tree, and the stall it fixes on main while main is from before it
-            cls.before_558 = not os.path.exists(os.path.join(main, "mods", "tasks", "bin", "herdr_task", "review_decide.py"))
+            cls.before_558 = not os.path.exists(os.path.join(pkg_dir(main), "review_decide.py"))
             runs += [("final-again", ROOT), ("final-bound", ROOT)] + ([("old-final-again", main)] if cls.before_558 else [])
             # feedback b0a66147cb: this tree, and this tree with the merge dropped again (main has the fix once merged)
             runs += [("kept-merge", ROOT), ("dropped-merge", dropping(os.path.join(cls.dir, "dropped")))]
             # A1's cases on this tree, and each failure on main while main is from before it (once merged, main is this)
-            with open(os.path.join(main, "mods", "tasks", "bin", "herdr_task", "github.py")) as f:
+            with open(os.path.join(pkg_dir(main), "github.py")) as f:
                 cls.before_a1 = "def unpublished(" not in f.read()
             runs += [(name, main if name.startswith("old-") else ROOT) for name in SAFE_PUSH
                      if cls.before_a1 or not name.startswith("old-")]
             # A3's cases on this tree, and each failure on main while main is from before it
-            cls.before_a3 = not os.path.exists(os.path.join(main, "mods", "tasks", "bin", "herdr_task", "merge_guard.py"))
+            cls.before_a3 = not os.path.exists(os.path.join(pkg_dir(main), "merge_guard.py"))
             runs += [(name, main if name.startswith("old-") else ROOT) for name in MERGE_GUARD
                      if cls.before_a3 or not name.startswith("old-")]
             # #533's case on this tree, and on main while main is from before it
-            cls.before_533 = not os.path.exists(os.path.join(main, "mods", "tasks", "bin", "herdr_task", "heads_up.py"))
+            cls.before_533 = not os.path.exists(os.path.join(pkg_dir(main), "heads_up.py"))
             runs += [("moved", ROOT)] + ([("old-moved", main)] if cls.before_533 else [])
             # A4's cases on this tree, and Delete's failure on main while main is from before it
-            cls.before_a4 = not os.path.exists(os.path.join(main, "mods", "tasks", "bin", "herdr_task", "keep_work.py"))
+            cls.before_a4 = not os.path.exists(os.path.join(pkg_dir(main), "keep_work.py"))
             runs += [(name, main if name.startswith("old-") else ROOT) for name in ISSUE_LINK
                      if cls.before_a4 or not name.startswith("old-")]
         runs = chosen(runs)
@@ -1707,13 +1733,13 @@ class FlowCheck(unittest.TestCase):
 
     def test_start(self):
         e = self.said("start", '"Fix the login" started: ', "(task/fix-the-login)")
-        # the worker's first message is its brief, in its argv; then the scheduler, started by herdr-task
+        # the worker's first message is its brief, in its argv; then the scheduler, started by shepherdr-task
         worker = e["sends"][0]
         brief = worker["argv"][-1] if not REAL_CORE else " ".join(worker["argv"])
         for w in ('Your task, "Fix the login":', "The login page says broken. Make it say fixed.", "Review rounds: at most 1",
-                  "herdr-task ready FLOW-1"):
+                  "shepherdr-task ready FLOW-1"):
             self.assertIn(w, brief)
-        self.assertEqual(worker["labels"].get("herdr.task.space"), "sp1")
+        self.assertEqual(worker["labels"].get("shepherdr.task.space"), "sp1")
         # it reports to the Assistant that started it
         self.assertEqual(worker["parent"], "flow-assistant" if REAL_CORE else "a1")
         if REAL_CORE:
@@ -1724,7 +1750,7 @@ class FlowCheck(unittest.TestCase):
         e = self.said("round")
         if not REAL_CORE:
             self.assertEqual([x["to"] for x in e["sends"]], ["a1"])
-            self.assertTrue(e["sends"][0]["text"].startswith('<herdr-setting name="all">Your settings:'))
+            self.assertTrue(e["sends"][0]["text"].startswith('<shepherdr-setting name="all">Your settings:'))
 
     def test_status(self):
         e = self.said("status", '"Fix the login": Fixing the login · 40% · ~10m left.')
@@ -1767,8 +1793,8 @@ class FlowCheck(unittest.TestCase):
     def test_the_assistant_is_told_it_is_ready(self):
         e = self.said("told-ready")
         if not REAL_CORE:
-            self.assertEqual(e["sends"], [{"to": "a1", "text": '<herdr-news task="FLOW-1" event="ready">"Fix the login" is ready · '
-                                           "The login page says fixed</herdr-news>"}])
+            self.assertEqual(e["sends"], [{"to": "a1", "text": '<shepherdr-news task="FLOW-1" event="ready">"Fix the login" is ready · '
+                                           "The login page says fixed</shepherdr-news>"}])
 
     def test_accept_merges(self):
         e = self.said("accept", '"Fix the login" accepted: pull request #1 merged; done.')
@@ -1813,7 +1839,7 @@ class FlowCheck(unittest.TestCase):
     @unittest.skipIf(REAL_CORE, "the stand-in worker is the fake core's")
     def test_no_round_finds_a_lost_log(self):
         """No agent ends on the way, so no round reports a lost log (tick's lost_logs_pass: logs_found). Its session
-        tracker (herdr-task _track) ends a worker whose terminal shows no agent for 60 s, or whose core stays away 60 s,
+        tracker (shepherdr-task _track) ends a worker whose terminal shows no agent for 60 s, or whose core stays away 60 s,
         on the wall clock: the stand-in worker had no agent (worker_at), and the fake core no socket (core_answers()), so
         a slow runner printed the line mid-path (#585)."""
         for run in ("branch", "main"):  # the compared path, Done only at its last step
@@ -1822,7 +1848,7 @@ class FlowCheck(unittest.TestCase):
 
     @unittest.skipIf(REAL_CORE, "the break runs on the fakes only")
     def test_a_worker_without_its_assistant_fails_it(self):
-        """The failure this check protects: a herdr-task whose worker starts with no parent (it no longer reports to
+        """The failure this check protects: a shepherdr-task whose worker starts with no parent (it no longer reports to
         its Assistant) differs from this branch exactly there, so the comparison with main would name it."""
         branch, broke = flatten(self.runs["branch"][:2]), flatten(self.runs["break"])
         differ = sorted(k for k in set(branch) | set(broke) if fact(branch, k) != fact(broke, k))
@@ -1850,17 +1876,17 @@ class FlowCheck(unittest.TestCase):
         self.assertRegex(aid, r"^[0-9a-f]{16}$")
         self.assertEqual((rec["ask"]["wait"]["id"], rec["ask"]["wait"]["kind"], rec["ask"]["wait"]["typed"], rec["ask"]["wait"]["why"]),
                          (aid, "reply", True, "Rename the flag or keep it?"))
-        told = [x["text"] for x in self.raw["typed"] if x["to"] == "a1" and "herdr-news" in x["text"]]
-        self.assertEqual(told, [f'<herdr-news task="FLOW-1" event="waiting" needs="reply" wait="{aid}" ask="typed">"Fix the login" '
-                                f"is waiting: Rename the flag or keep it? · Choices: Rename / Keep · Answer with herdr-task "
-                                f'answer FLOW-1 --wait {aid} "‹the answer›", or --settled</herdr-news>'])
+        told = [x["text"] for x in self.raw["typed"] if x["to"] == "a1" and "shepherdr-news" in x["text"]]
+        self.assertEqual(told, [f'<shepherdr-news task="FLOW-1" event="waiting" needs="reply" wait="{aid}" ask="typed">"Fix the login" '
+                                f"is waiting: Rename the flag or keep it? · Choices: Rename / Keep · Answer with shepherdr-task "
+                                f'answer FLOW-1 --wait {aid} "‹the answer›", or --settled</shepherdr-news>'])
         self.assertEqual(self.waits("typed", "told-waiting"), [("shepherdr", None, "Rename the flag or keep it?", True)])
         answer = self.at("typed", "answer")
         self.assertEqual((answer["code"], answer["err"], answer["wait"]), (0, "", "<sha>"), answer["out"])
         self.assertEqual(rec["answer"]["wait"]["id"], aid, "the answer named the wait the ask opened")
         self.assertIn("answered; sent to its agent.", answer["out"])
         got = [x["text"] for x in self.raw["typed"] if x["to"] != "a1"]
-        self.assertEqual(got, [f'<herdr-answer task="FLOW-1" wait="{aid}">Rename it.</herdr-answer>'])
+        self.assertEqual(got, [f'<shepherdr-answer task="FLOW-1" wait="{aid}">Rename it.</shepherdr-answer>'])
         self.assertEqual((rec["answer"]["ask"]["outcome"]["how"], rec["answer"]["wait"]["answer"]["how"]), ("answered", "answered"))
         for name in ("answer", "after"):
             self.assertEqual(self.waits("typed", name), [("shepherdr", None, "Rename the flag or keep it?", False)], name)
@@ -1873,7 +1899,7 @@ class FlowCheck(unittest.TestCase):
         main a no-reply closes nothing, and at its hand-up time it is the person's; on this branch the Assistant
         settles that exact wait by its id, and it stays Shepherdr's, quiet, with nothing sent to the worker."""
         for run in ("old-incident", "incident"):
-            told = [x["text"] for x in self.raw[run] if x["to"] == "a1" and "herdr-news" in x["text"]]
+            told = [x["text"] for x in self.raw[run] if x["to"] == "a1" and "shepherdr-news" in x["text"]]
             self.assertEqual(len(told), 1, run)
             self.assertIn('event="waiting" needs="reply" wait="', told[0], run)
             self.assertEqual(self.waits(run, "told-waiting"), [("you", "deadline", "Waits for your reply", True)], run)
@@ -1926,8 +1952,8 @@ class FlowCheck(unittest.TestCase):
         answer = self.at("hidden-ask", "answer-ask")
         self.assertEqual((answer["code"], answer["err"]), (0, ""), answer["out"])
         self.assertEqual(rec["answer-ask"]["ask"]["outcome"]["how"], "answered")
-        got = [x["text"] for x in self.raw["hidden-ask"] if x["to"] != "a1" and "herdr-answer" in x["text"]]
-        self.assertEqual(got, [f'<herdr-answer task="FLOW-1" wait="{aid}">Herdr\'s merges only.</herdr-answer>'])
+        got = [x["text"] for x in self.raw["hidden-ask"] if x["to"] != "a1" and "shepherdr-answer" in x["text"]]
+        self.assertEqual(got, [f'<shepherdr-answer task="FLOW-1" wait="{aid}">Herdr\'s merges only.</shepherdr-answer>'])
 
     @unittest.skipIf(REAL_CORE, "the slice cases run on the fakes only")
     def test_a_statement_is_never_the_person_s(self):
@@ -1935,7 +1961,7 @@ class FlowCheck(unittest.TestCase):
         line on main and here; on main its hand-up time makes it the person's (a false red), here it stays Shepherdr's,
         quiet, with no deadline, and its record says why."""
         for run in ("old-statement", "statement") if self.before_4b else ("statement",):
-            told = [x["text"] for x in self.raw[run] if x["to"] == "a1" and "herdr-news" in x["text"]]
+            told = [x["text"] for x in self.raw[run] if x["to"] == "a1" and "shepherdr-news" in x["text"]]
             self.assertEqual(len(told), 1, run)
             self.assertIn('event="waiting" needs="reply" wait="', told[0], run)
             self.assertIn("is waiting: Already fixed, to close: #287 #288", told[0], run)
@@ -2044,9 +2070,9 @@ class FlowCheck(unittest.TestCase):
         self.assertEqual((start["code"], start["err"]), (0, ""), start["out"])
         self.assertIn("started your reviewer flow-1-review on commit <sha> (round 1 of 2, not recorded yet)", start["out"])
         [rv] = start["sends"]
-        self.assertEqual((rv["to"], rv["parent"], rv["labels"]["herdr.role"], rv["labels"]["herdr.review"]),
+        self.assertEqual((rv["to"], rv["parent"], rv["labels"]["shepherdr.role"], rv["labels"]["shepherdr.review"]),
                          ("t3", self.worker_of("records"), "reviewer", "rv-<sha>"), "the worker's own child, its launch id labelled")
-        self.assertTrue(rv["argv"][-1].startswith(f"Review {rv['labels']['herdr.review']} of \"Fix the login\" at commit <sha>."))
+        self.assertTrue(rv["argv"][-1].startswith(f"Review {rv['labels']['shepherdr.review']} of \"Fix the login\" at commit <sha>."))
         self.assertIn("The login page says broken. Make it say fixed.", rv["argv"][-1])
         blocked = run("review-blocked")
         self.assertEqual(blocked["code"], 0, blocked["out"])
@@ -2145,7 +2171,7 @@ class FlowCheck(unittest.TestCase):
             self.assertEqual((owner, up), ("you", "asked"), step)
             self.assertTrue(what.startswith("Review is used up: the last final check found a must-fix"), what)
         told = [x["text"] for e in self.runs["final-bound"] for x in e["sends"]
-                if str(x.get("text") or "").startswith("<herdr-news") and 'ask="typed"' in x["text"]]
+                if str(x.get("text") or "").startswith("<shepherdr-news") and 'ask="typed"' in x["text"]]
         self.assertTrue(told, [x.get("text", "")[:200] for e in self.runs["final-bound"] for x in e["sends"]])
         self.assertIn("1. major: a restart still says broken.", told[-1], "the findings in the wait")
         self.assertIn("Choices: Add a review round / Move it to a follow-up issue", told[-1])
@@ -2384,7 +2410,7 @@ class FlowCheck(unittest.TestCase):
     @unittest.skipIf(REAL_CORE, "the A4 cases run on the fakes only")
     def test_a_refused_ready_keeps_the_description_that_named_the_issue(self):
         """Review round 5 (A4), the repo requires an issue: the agent's --pr-body was the only Part of #7, GitHub refused
-        its edit; a plain --pr-body was then refused, but saved, and `herdr-task merge` merged it naming nothing. Now a
+        its edit; a plain --pr-body was then refused, but saved, and `shepherdr-task merge` merged it naming nothing. Now a
         refused ready keeps the description it had, and the merge waits for #7."""
         self.unlinked("issue-required-body", "ready-body-link")
         e = self.ran("issue-required-body", "ready-body-plain", 1)
@@ -2433,7 +2459,7 @@ class FlowCheck(unittest.TestCase):
 
     @unittest.skipIf(REAL_CORE, "the A4 cases run on the fakes only")
     def test_herdr_task_merge_after_a_refused_ready_never_merges_it_unlinked(self):
-        """Final check: the repo requires an issue; ready refused a pull request naming none, then `herdr-task merge`
+        """Final check: the repo requires an issue; ready refused a pull request naming none, then `shepherdr-task merge`
         adopted and merged it. The merge reads the setting itself now: it waits while GitHub's description names none."""
         self.ran("issue-required-merge", "ready-refused", 1)
         e = self.at("issue-required-merge", "merge-cmd")
@@ -2639,7 +2665,7 @@ def own_differences(main, theirs=None, ours=None):
     ours = DIFFERENCE_FILES if ours is None else ours
     old = theirs.get(IN_FILE, {})
     return {k: v for name, entries in sorted(ours.items()) for k, v in entries.items()
-            if theirs.get(name, {}).get(k) != v and old.get(k) != v}
+            if _today(theirs.get(name, {}).get(k) or "") != v and _today(old.get(k) or "") != v}  # main before 3.2.27: in its older names
 
 
 def differs(key, ref, theirs):
@@ -2742,10 +2768,10 @@ class TheComparison(unittest.TestCase):
             self.assertEqual(base_ref(), parent or None)
 
     def test_a_busy_host_never_holds_the_start(self):
-        """A run's settings turn off every start limit herdr-task has (a busy CI runner once queued the start: main's
+        """A run's settings turn off every start limit shepherdr-task has (a busy CI runner once queued the start: main's
         Check run 46182907242), so a limit added later is turned off here too."""
         sys.path.insert(0, os.path.join(ROOT, "mods", "tasks", "bin"))
-        import herdr_task.machine as machine
+        import shepherdr_task.machine as machine
         self.assertEqual(sorted(machine.HOLD), sorted(START_LIMITS))
         flow = Flow(ROOT, "limits")
         try:
@@ -2761,7 +2787,7 @@ class TheComparison(unittest.TestCase):
 
 
 class TheClock(unittest.TestCase):
-    """#585: a run's clock (test/flow/clock.py) moves only at each step, by its STEP_MS, and herdr-task and the service
+    """#585: a run's clock (test/flow/clock.py) moves only at each step, by its STEP_MS, and shepherdr-task and the service
     both keep it; without it, the real clock."""
 
     def setUp(self):
@@ -2786,11 +2812,11 @@ class TheClock(unittest.TestCase):
         with open(os.path.join(self.dir, clock.NAME), "w") as f:
             json.dump({"at": 1_000_000_000}, f)
         tree = os.path.join(self.dir, "tree")
-        shutil.copytree(os.path.join(ROOT, "mods", "tasks", "bin", "herdr_task"),
-                        os.path.join(tree, "mods", "tasks", "bin", "herdr_task"),
+        shutil.copytree(os.path.join(ROOT, "mods", "tasks", "bin", "shepherdr_task"),
+                        os.path.join(tree, "mods", "tasks", "bin", "shepherdr_task"),
                         ignore=shutil.ignore_patterns("__pycache__"))
-        with open(os.path.join(tree, "mods", "tasks", "bin", "herdr-task"), "w") as f:
-            f.write("import time\nfrom herdr_task import helper_wait as w\n"
+        with open(os.path.join(tree, "mods", "tasks", "bin", "shepherdr-task"), "w") as f:
+            f.write("import time\nfrom shepherdr_task import helper_wait as w\n"
                     "print(w.time.monotonic(), w.wait_for.__defaults__ == (time.monotonic, time.sleep))\n")
         p = subprocess.run([sys.executable, os.path.join(FLOW, "ht.py"), tree],
                            env={**os.environ, "FLOW_HC_DIR": self.dir}, capture_output=True, text=True)
@@ -2807,14 +2833,14 @@ class TheClock(unittest.TestCase):
             f.write("console.log(Date.now());\n")
         p = subprocess.run(["bun", "--preload", os.path.join(FLOW, "clock.ts"), js], env=env, capture_output=True, text=True)
         self.assertEqual(int(p.stdout.strip()), 1_000_000_000, p.stderr)
-        # herdr-task: base.now through ht.py, in a tree whose herdr-task prints it
+        # shepherdr-task: base.now through ht.py, in a tree whose shepherdr-task prints it
         tree = os.path.join(self.dir, "tree")
-        pkg = os.path.join(tree, "mods", "tasks", "bin", "herdr_task")
+        pkg = os.path.join(tree, "mods", "tasks", "bin", "shepherdr_task")
         os.makedirs(pkg)
         for name in ("base.py", "layout.py", "github_ssh.py", "__init__.py"):
-            shutil.copy(os.path.join(ROOT, "mods", "tasks", "bin", "herdr_task", name), pkg)
-        with open(os.path.join(tree, "mods", "tasks", "bin", "herdr-task"), "w") as f:
-            f.write("from herdr_task.base import now\nprint(now())\n")
+            shutil.copy(os.path.join(ROOT, "mods", "tasks", "bin", "shepherdr_task", name), pkg)
+        with open(os.path.join(tree, "mods", "tasks", "bin", "shepherdr-task"), "w") as f:
+            f.write("from shepherdr_task.base import now\nprint(now())\n")
         p = subprocess.run([sys.executable, os.path.join(FLOW, "ht.py"), tree], env=env, capture_output=True, text=True)
         self.assertEqual(int(p.stdout.strip() or 0), 1_000_000_000, p.stderr)
         # without a clock: the real one, in both
@@ -2903,9 +2929,9 @@ class TheReads(unittest.TestCase):
 
     def test_the_fake_core_says_how_each_read_ended(self):
         asks = [{"jsonrpc": "2.0", "id": 1, "method": "machine.exec",
-                 "params": {"argv": ["sh", "-c", "printf ok # @@herdr-task-list@@"], "timeout": 60}},
+                 "params": {"argv": ["sh", "-c", "printf ok # @@shepherdr-task-list@@"], "timeout": 60}},
                 {"jsonrpc": "2.0", "id": 2, "method": "machine.exec",
-                 "params": {"argv": ["sh", "-c", "true # @@herdr-task-list@@"], "on": "elsewhere"}},
+                 "params": {"argv": ["sh", "-c", "true # @@shepherdr-task-list@@"], "on": "elsewhere"}},
                 {"jsonrpc": "2.0", "id": 3, "method": "machine.exec", "params": {"argv": ["sh", "-c", "exit 3"], "timeout": 20}}]
         p = subprocess.run([sys.executable, os.path.join(FLOW, "hc"), "connect"], input="".join(json.dumps(a) + "\n" for a in asks),
                            capture_output=True, text=True, timeout=30, env={**os.environ, "FLOW_HC_DIR": self.dir})
@@ -3019,7 +3045,7 @@ class TheReads(unittest.TestCase):
         before the step passed. Forced: both sent at once, the first 6.2 s long, the read's limit 6 s (its timeout 1)."""
         asks = [{"jsonrpc": "2.0", "id": 1, "method": "machine.exec", "params": {"argv": ["sh", "-c", "sleep 6.2"], "timeout": 30}},
                 {"jsonrpc": "2.0", "id": 2, "method": "machine.exec",
-                 "params": {"argv": ["sh", "-c", "printf ok # @@herdr-task-list@@"], "timeout": 1}}]
+                 "params": {"argv": ["sh", "-c", "printf ok # @@shepherdr-task-list@@"], "timeout": 1}}]
         p = subprocess.run([sys.executable, os.path.join(FLOW, "hc"), "connect"], input="".join(json.dumps(a) + "\n" for a in asks),
                            capture_output=True, text=True, timeout=60, env={**os.environ, "FLOW_HC_DIR": self.dir})
         self.assertEqual(['"result"' in x for x in p.stdout.splitlines()], [True, True], p.stderr)
@@ -3038,7 +3064,7 @@ class TheReads(unittest.TestCase):
         """#665: the core can't see when the service sent a read, so a read the service gave up on before it reached the
         core passes as in time. What the service applied shows in its next read's arguments (the lists it holds, with
         their stamps): forced, one read the service gave up on, the same read again, then one after it applied that."""
-        script = 'printf "a.json\\t1:5\\n{}\\n@@herdr-task-list@@\\n"  # @@herdr-task-list@@'
+        script = 'printf "a.json\\t1:5\\n{}\\n@@shepherdr-task-list@@\\n"  # @@shepherdr-task-list@@'
         held = ["a.json\t1:5\tx"]
 
         def ask(n, have):

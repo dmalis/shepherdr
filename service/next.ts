@@ -2,11 +2,12 @@
 // (web/shared/view.ts works its status out from them by plain rules: no model in that path), the settings window's
 // values for everything and each space, the picker's lists read from each agent's own catalog, the plans' use and
 // the warnings line. And the app's own actions on them. The service only says what is so; behaviour stays words the
-// agents read (herdr-task turns Settings into lines of a brief).
+// agents read (shepherdr-task turns Settings into lines of a brief).
 import type { Automation, Catalog, CatalogAgent, Config, LevelConfig, Place, Snapshot, Task, AgentPick } from "../web/shared/types.ts";
 import { HOME } from "./paths.ts";
 import { moreWarnings } from "../web/shared/machine-facts.ts";
 import { settingsWarnings } from "./settings-keeper.ts";
+import { oldNamesLeft } from "./old-names.ts";
 import { everythingOf, sameFolder } from "../core/spaces.js";
 import { readSettings, repoLayer, REPO_SECTIONS, writeSettings } from "./settings.ts";
 import { repoKey, repoOf } from "../core/host.js";
@@ -22,6 +23,7 @@ import { typedAskOf } from "./typed-ask.ts";
 import { setTriage, triageConfig } from "./triage-keys.ts";
 import { layersFor, repoOwnAt, repoOwnSpace, spaceApplies, spacesOn, spreadChange } from "./applies.ts";
 import { repoApplies, type Layers } from "../web/shared/applies.ts";
+import * as SC from "../core/settings.js";
 
 /** the plugins: Tasks, Artifacts, Search and Alerts are always on; the rest each have a switch */
 /** offByDefault: off until switched on in Settings › Plugins (kept in everywhere.plugins_on). demo: only the demo
@@ -37,8 +39,8 @@ export const PLUGINS: { id: string; name: string; always?: boolean; offByDefault
   { id: "triage", name: "Triage" },
   // dmalis/shepherdr#488: the quiet stall view, on by default (quiet only: never counted, never pushed)
   // dmalis/shepherdr#597: its overdue list's built-in display limits (service/stalls.ts LIMITS), said under its switch (about)
-  { id: "stalls", name: "Stalls", about: "Lists what holds work up. A stop shows at once; a waiting task, reviewer, held message or blocked schedule run after 5 minutes; a wait on another project’s task after 20. A working task shows after 20 minutes with nothing happening, or once it runs past its own estimate by as much again (at least 20 minutes). A space lists up to 50 waits of each kind, fewer if a machine’s list would pass 128 KB, and counts the overdue rest: herdr-task overdue lists every one. Quiet or late working tasks aren’t capped. Only the list: retries and alerts keep their own times." },
-  // dmalis/shepherdr#581: a project's vision file, read once as a task starts and given to its agents (herdr-task vision.py)
+  { id: "stalls", name: "Stalls", about: "Lists what holds work up. A stop shows at once; a waiting task, reviewer, held message or blocked schedule run after 5 minutes; a wait on another project’s task after 20. A working task shows after 20 minutes with nothing happening, or once it runs past its own estimate by as much again (at least 20 minutes). A space lists up to 50 waits of each kind, fewer if a machine’s list would pass 128 KB, and counts the overdue rest: shepherdr-task overdue lists every one. Quiet or late working tasks aren’t capped. Only the list: retries and alerts keep their own times." },
+  // dmalis/shepherdr#581: a project's vision file, read once as a task starts and given to its agents (shepherdr-task vision.py)
   { id: "vision", name: "Project vision", about: "Gives your agents the project’s vision file, when it has one." },
   { id: "radar", name: "Radar (prototype)", offByDefault: true, demo: true },
 ];
@@ -84,6 +86,8 @@ function setShortcut(next: any, key: string, value: unknown) {
 const ROLE = { Chats: "coordinator", Tasks: "worker", Reviews: "reviewer" } as const;
 const MERGE: Record<string, LevelConfig["merge"]> = { ask: "done", checks: "checks", auto: "now" };
 const MERGE_BACK: Record<LevelConfig["merge"], string> = { done: "ask", checks: "checks", now: "auto" };
+// Both reviewers: the two CLIs Shepherdr runs, each reviewing every task in parallel
+const BOTH = ["claude", "codex"];
 // fork #219: compact, the size its CLI compacts at, only where one is set (none: the CLI's own)
 const pickOf = (v: any): AgentPick | null => (v && typeof v === "object" && typeof v.agent === "string" ? { agent: v.agent, model: v.model ?? null, effort: v.effort ?? null, fast: v.fast === "ultrafast" ? "ultrafast" : !!v.fast, perm: v.perm ?? null,
   ...(compactOf(v.compact) ? { compact: compactOf(v.compact) } : {}) } : null);
@@ -93,7 +97,7 @@ const PICK_FIELDS = ["agent", "model", "effort", "fast", "perm", "compact"];
 /** What an unset role runs: the first installed agent's own defaults; reviews, the other agent where there is one. */
 export type Defaults = { Chats: AgentPick; Tasks: AgentPick; Reviews: AgentPick };
 
-/** fieldwise: a role's pick merged field by field over base's, as herdr-task's settings_for merges a file's layers
+/** fieldwise: a role's pick merged field by field over base's, as shepherdr-task's settings_for merges a file's layers
  *  (dmalis/shepherdr#640: a repo, or the older machine layer, may set only a model or an effort) */
 function levelOf(layer: any, base: LevelConfig, fieldwise = false): { lv: LevelConfig; own: string[] } {
   const own: string[] = [];
@@ -127,6 +131,9 @@ function levelOf(layer: any, base: LevelConfig, fieldwise = false): { lv: LevelC
   // fork Needs you 3/6: Space alerts, kept as "alerts": "muted" | "on" in a space's own settings
   const alerts = layer?.alerts === "muted" ? "Muted" : layer?.alerts === "on" ? "On" : null;
   if (alerts) own.push("alerts");
+  // several reviewers (reviewer.agents, a list of CLIs: shepherdr-task's settings.reviewer_picks); [] is "one", set here
+  const several = Array.isArray(layer?.reviewer?.agents) ? layer.reviewer.agents : null;
+  if (several) own.push("reviewBoth");
   return {
     own,
     lv: {
@@ -137,7 +144,7 @@ function levelOf(layer: any, base: LevelConfig, fieldwise = false): { lv: LevelC
       // fork #11: Review rounds and Must fix
       rounds: has("review_rounds") ? Number(t.review_rounds) || 0 : base.rounds,
       mustFix: has("must_fix") && MUST_FIX.some(([v]: any) => v === t.must_fix) ? t.must_fix : base.mustFix,
-      // fork #5: Final check, only true when the file says so (herdr-task reads it the same way)
+      // fork #5: Final check, only true when the file says so (shepherdr-task reads it the same way)
       finalCheck: has("final_check") ? t.final_check === true : base.finalCheck ?? false,
       alerts: alerts ?? base.alerts ?? "On",
       askAfter: has("ask_after") ? askAfterOf(t.ask_after) : base.askAfter ?? ASK_AFTER_DEFAULT,
@@ -147,6 +154,7 @@ function levelOf(layer: any, base: LevelConfig, fieldwise = false): { lv: LevelC
       visionChanges: visionChanges ?? base.visionChanges ?? VISION_CHANGES_DEFAULT,
       // fork #616: set by hand at this level (Everything shows Reset for it, its default value too)
       ...(visionChanges ? { visionChangesSet: true } : {}),
+      reviewBoth: several ? BOTH.every((a) => several.includes(a)) : base.reviewBoth,
     },
   };
 }
@@ -173,7 +181,7 @@ export const spaceRepo = (sp: { folder?: string; machine?: string | null; git?: 
 
 /** The repos and folders tasks work in or a space sits on, per machine (spaces: Shepherdr's, their machine null here; tasks:
  *  the snapshot's, `on` their machine by name; host: this machine's name). A space in a repo's subfolder or worktree is
- *  on the repo's main checkout, as herdr-task keys a folder's tasks. Most tasks first. */
+ *  on the repo's main checkout, as shepherdr-task keys a folder's tasks. Most tasks first. */
 export function reposOf(spaces: { id: string; folder?: string; machine?: string | null; git?: { repo?: string } | null; archived?: boolean }[],
   tasks: { on?: string; taskFolder?: string; work?: { repo?: boolean } }[], host: string | null): RepoInfo[] {
   const out = new Map<string, RepoInfo>();
@@ -193,7 +201,7 @@ export function reposOf(spaces: { id: string; folder?: string; machine?: string 
   return [...out.values()].sort((a, b) => b.tasks - a.tasks || a.folder.localeCompare(b.folder));
 }
 
-/** dmalis/shepherdr#640: a repo's level for the editor, through What applies here's layers in herdr-task's order
+/** dmalis/shepherdr#640: a repo's level for the editor, through What applies here's layers in shepherdr-task's order
  *  (settings.py settings_for): Everywhere's (all), then the older machine layer's task sections, then the repo's own.
  *  own: only what the repo itself sets (its Reset). */
 export function repoLevel(l: Layers, all: LevelConfig): LevelConfig & { own: string[]; older?: string[] } {
@@ -206,7 +214,7 @@ export function repoLevel(l: Layers, all: LevelConfig): LevelConfig & { own: str
 
 export function configOf(input: { defaults: Defaults; spaces: string[]; secrets: { name: string; space: string | null }[]; plans: Config["plans"]; addMachine?: string; desktops?: string[]; repos?: RepoInfo[] }): Config {
   const f = file();
-  const start: LevelConfig = { agents: input.defaults, review: false, merge: "done", proof: true, rounds: 0, mustFix: "major" };
+  const start: LevelConfig = { agents: input.defaults, review: false, reviewBoth: false, merge: "done", proof: true, rounds: 0, mustFix: "major" };
   const all = levelOf(f.everywhere, start).lv;
   const spaces: Config["spaces"] = {};
   // a space keeps only what is about itself (its Assistant: Chats); its tasks' settings are its repo's
@@ -222,7 +230,7 @@ export function configOf(input: { defaults: Defaults; spaces: string[]; secrets:
     known.push({ key, folder, machine, name: folder.split("/").filter(Boolean).pop() ?? "/", spaces: [], tasks: 0 });
   }
   const repos: Config["repos"] = known.map(({ plain, ...r }) => {
-    // dmalis/shepherdr#602: an older file's space settings as herdr-task picks them (repo_own), for the editor and
+    // dmalis/shepherdr#602: an older file's space settings as shepherdr-task picks them (repo_own), for the editor and
     // What applies here alike; #640: the same layers for both, so the editor's value is the row's
     const l = layersFor(f, r.machine, repoOwnAt(f, r.key, r.folder, r.machine, null, REPO_SECTIONS));
     return { ...r, ...repoLevel(l, all), applies: repoApplies(l, { plain }) };
@@ -236,6 +244,7 @@ export function configOf(input: { defaults: Defaults; spaces: string[]; secrets:
     shortcuts: shortcutsOf(f),
     // Settings › Triage (fork #235): its keys, Everywhere's and each of this machine's repos'
     ...(off.includes("triage") ? {} : { triage: triageConfig(f, repos) }),
+    codexPerm: (SC as any).codexPermOf(f),
     ...(input.addMachine ? { addMachine: input.addMachine } : {}),
     ...(input.desktops?.length ? { desktops: input.desktops } : {}),
   };
@@ -264,6 +273,17 @@ export function setConfig(place: string, key: string, value: unknown, scope?: { 
     setShortcut(next, key, value);
     return writeSettings(next, { allow: ["everywhere/shortcuts", "everywhere/shortcut_letters_off"] });
   }
+  if (key === "codexPerm") {
+    // SHEP-565: Settings › Agents › Codex permission, for every machine; Auto (Shepherdr's default) unsets it
+    if (place !== "all") throw new Error("The Codex permission is set for every space at once.");
+    const id = value === null ? "auto" : String(value);
+    if (!(SC as any).CODEX_PERMS.some(([x]: string[]) => x === id)) throw new Error("Not one of its choices.");
+    const e = (next.everywhere ??= {});
+    const a = { ...(e.agents ?? {}) };
+    if (id === "auto") delete a.codex_perm; else a.codex_perm = id;
+    if (Object.keys(a).length) e.agents = a; else delete e.agents;
+    return writeSettings(next);
+  }
   if (key === "analytics.on" || key === "analytics.noted") {
     // Settings › Personal analytics (SHEP-453): its switch, and its first-time note seen; for every machine
     const e = (next.everywhere ??= {});
@@ -272,7 +292,7 @@ export function setConfig(place: string, key: string, value: unknown, scope?: { 
     return writeSettings(next, { allow: ["everywhere/analytics_off", "everywhere/analytics_noted"] });
   }
   if (key.startsWith("triage.")) {
-    // Settings › Triage (fork #235): checked as herdr-task checks them (service/triage-keys.ts); the level's schedule
+    // Settings › Triage (fork #235): checked as shepherdr-task checks them (service/triage-keys.ts); the level's schedule
     // follows in main.ts once saved
     if (!pluginOn("triage")) throw new Error("Triage is switched off in Settings › Plugins.");
     if (["__proto__", "constructor", "prototype"].includes(place.slice(5))) throw new Error("That repo isn't here any more.");
@@ -282,7 +302,7 @@ export function setConfig(place: string, key: string, value: unknown, scope?: { 
   }
   const all = place === "all";
   const repoPlace = place.startsWith("repo:") ? place.slice(5) : null;
-  const forTasks = /^agents\.(Tasks|Reviews)$/.test(key) || ["review", "merge", "proof", "review_rounds", "must_fix", "final_check", "ask_after", "vision", "vision_changes", "decides"].includes(key) || key === EXTRA_KEY;
+  const forTasks = /^agents\.(Tasks|Reviews)$/.test(key) || ["review", "reviewBoth", "merge", "proof", "review_rounds", "must_fix", "final_check", "ask_after", "vision", "vision_changes", "decides"].includes(key) || key === EXTRA_KEY;
   const repo = repoPlace ?? (forTasks && !all ? scope?.repo ?? null : null);
   if (repo !== null && !/^(\/|[\w.-]+:\/)/.test(repo)) throw new Error("That repo isn't here any more.");
   if (repoPlace && !forTasks) throw new Error("That is set per space.");
@@ -290,7 +310,7 @@ export function setConfig(place: string, key: string, value: unknown, scope?: { 
   if (!all && !repoPlace && forTasks && !repo) throw new Error("This space isn't in a repo or folder tasks can use.");
   if (!all && ["__proto__", "constructor", "prototype"].includes(place)) throw new Error("That space isn't here any more.");
   // dmalis/shepherdr#602: a repo's own change moves an older file's space settings from the space its page showed
-  // (repoOwnSpace, herdr-task's repo_own), not just any space on it
+  // (repoOwnSpace, shepherdr-task's repo_own), not just any space on it
   const at = repoPlace?.match(/^([\w.-]+):(\/.*)$/);
   const created = !!repoPlace && !next.repos?.[repoPlace];
   const from = created ? repoOwnSpace(next, at ? at[2]! : repoPlace!, at ? at[1]! : null, null) ?? null : scope?.id ?? null;
@@ -317,9 +337,17 @@ export function setConfig(place: string, key: string, value: unknown, scope?: { 
     if (value !== null && (!p || !/^[\w.-]{1,40}$/.test(p.agent) || [p.model, p.effort, p.perm].some((x) => x != null && !/^[\w.\[\]:/ -]{1,80}$/.test(String(x))))) throw new Error("Not an agent.");
     if (value !== null && (value as any).compact != null && !compactOf((value as any).compact)) throw new Error("Compact at takes a size of 100k tokens or more.");
     const role = ROLE[m[1] as keyof typeof ROLE];
-    // fork #219: Default on a repo or a space is the CLI's own (0), not the size Everywhere sets (herdr-task merges a
+    // the reviewers' list (reviewBoth) stays when the pick changes
+    const several = role === "reviewer" && Array.isArray(layer.reviewer?.agents) ? { agents: layer.reviewer.agents } : null;
+    // fork #219: Default on a repo or a space is the CLI's own (0), not the size Everywhere sets (shepherdr-task merges a
     // pick's fields over Everywhere's)
-    if (p) layer[role] = place === "all" || p.compact ? p : { ...p, compact: 0 }; else delete layer[role];
+    const pick = p && (place === "all" || p.compact ? p : { ...p, compact: 0 });
+    if (pick) layer[role] = { ...pick, ...several }; else if (several) layer[role] = several; else delete layer[role];
+  } else if (key === "reviewBoth") {
+    // on: Claude Code and Codex both review (reviewer.agents); off: one ([] says so over a level below); null: inherit
+    const rv = { ...(layer.reviewer ?? {}) };
+    if (value === null) delete rv.agents; else rv.agents = value ? [...BOTH] : [];
+    if (Object.keys(rv).length) layer.reviewer = rv; else delete layer.reviewer;
   } else if (key === "review") {
     // on: a second agent reviews (the rounds set before, else one); off: none
     const was = Number(layer.tasks?.review_rounds ?? next.everywhere?.tasks?.review_rounds) || 0;
@@ -338,11 +366,11 @@ export function setConfig(place: string, key: string, value: unknown, scope?: { 
     if (value !== null && !isAskAfter(value)) throw new Error("Not one of its choices.");
     task("ask_after", value);
   } else if (key === "decides") {
-    // fork #551: Who decides, "person" or "assistant" as herdr-task reads it (who_decides.py); null: as Everything's
+    // fork #551: Who decides, "person" or "assistant" as shepherdr-task reads it (who_decides.py); null: as Everything's
     if (value !== null && !DECIDES.some(([v]) => v === value)) throw new Error("Not one of its choices.");
     task("decides", value);
   } else if (key === "vision") {
-    // fork #581: the project's vision file, a path inside the project as herdr-task checks it (vision.py); null: as
+    // fork #581: the project's vision file, a path inside the project as shepherdr-task checks it (vision.py); null: as
     // Everything's (Everything's own null: VISION.md)
     if (!pluginOn("vision")) throw new Error("Project vision is switched off in Settings › Plugins.");
     // false: off for this project, a repo's own value only (Everything's off is the plugin's switch)
@@ -357,7 +385,7 @@ export function setConfig(place: string, key: string, value: unknown, scope?: { 
     if (value !== null && !isExtraRounds(value)) throw new Error("Not one of its choices.");
     task(EXTRA_KEY, value);
   } else if (key === "vision_changes") {
-    // fork #616: Changes to the vision file, "accept" or "merge" as herdr-task reads it (vision_hold.py); null: as
+    // fork #616: Changes to the vision file, "accept" or "merge" as shepherdr-task reads it (vision_hold.py); null: as
     // Everything's (Everything's own null: Wait for my Accept)
     if (!pluginOn("vision")) throw new Error("Project vision is switched off in Settings › Plugins.");
     if (value !== null && !VISION_CHANGES.some(([v]) => v === value)) throw new Error("Not one of its choices.");
@@ -433,8 +461,10 @@ export function warningsOf(snap: Snapshot, plans: Config["plans"]): NonNullable<
     const w = [...p.windows].sort((a, b) => b.used - a.used)[0];
     if (w && w.used > 75) out.push({ id: `u:${p.name}:${w.name}`, kind: "usage", text: `You've used ${w.used}% of ${/week/i.test(w.name) ? "this week's" : "your"} ${p.name.split(" ")[0]} plan` });
   }
+  const old = oldNamesLeft();
+  if (old.length) out.push({ id: "rename", kind: "machine", text: `Old herdr- names are left on this computer (${old.length}): run shepherdr-task rename` });
   for (const m of snap.machines) {
-    if (m.status === "off" && !m.connecting) { out.push({ id: `m:${m.machine}:down`, kind: "machine", text: `Can't reach ${m.name}${m.unreachableSince ? ` · last seen ${m.unreachableSince}` : ""}${m.linkWhy ? " · its link is broken: run herdr-task carry-over to link it again" : ""}` }); continue; }
+    if (m.status === "off" && !m.connecting) { out.push({ id: `m:${m.machine}:down`, kind: "machine", text: `Can't reach ${m.name}${m.unreachableSince ? ` · last seen ${m.unreachableSince}` : ""}${m.linkWhy ? " · its link is broken: run shepherdr-task carry-over to link it again" : ""}` }); continue; }
     const hot = m.health?.meters.find((x) => /disk|memory/i.test(x.name) && x.pct > 90);
     if (hot) out.push({ id: `m:${m.machine}:${hot.name.toLowerCase()}`, kind: "machine", text: `${m.name}: ${/disk/i.test(hot.name) ? "disk" : "memory"} nearly full` });
   }
@@ -464,7 +494,7 @@ export interface Facts {
   screens?: Snapshot["screens"];
   /** the screen keys ("task:<id>") waiting for a Mac's one desktop */
   waiting?: string[];
-  /** every schedule as herdr-task keeps it (its list's folder and machine with it) */
+  /** every schedule as shepherdr-task keeps it (its list's folder and machine with it) */
   schedules?: any[];
 }
 
@@ -479,7 +509,7 @@ function taskPick(task: any, defaults: AgentPick): AgentPick {
     fast: speed ? (speed === "ultrafast" ? "ultrafast" : speed === "fast" || speed === "on") : same && defaults.fast,
     perm: task.perm ?? task.permission ?? (same ? defaults.perm : null),
     // fork #219: its own Compact at (0: the CLI's own), else its space's (it goes along to the other CLI, as
-    // herdr-task's worker_pick)
+    // shepherdr-task's worker_pick)
     ...(task.compact !== 0 && (compactOf(task.compact) ?? defaults.compact) ? { compact: compactOf(task.compact) ?? defaults.compact } : {}),
   };
 }
@@ -573,7 +603,7 @@ export function enrich(snap: Snapshot, f: Facts): Snapshot {
         by: typeof x.vision.by === "string" ? x.vision.by.slice(0, 20) : null } } : {}),
       // dmalis/shepherdr#576: an earlier merge queue entry may still be active (its own card, beside any problem)
       ...(x.queue_unsure ? { queueUnsure: true } : {}),
-      // nothing to merge, closed by its Merge setting at ready, or why a Ready one waits for the person (herdr_task/waits.py)
+      // nothing to merge, closed by its Merge setting at ready, or why a Ready one waits for the person (shepherdr_task/waits.py)
       ...(x.nothing_to_merge ? { nothingToMerge: true, ...(Array.isArray(x.left_files) && x.left_files.length ? { leftFiles: x.left_files.slice(0, 20).map(String) } : {}) } : {}),
       ...(x.closed_alone && t.status === "done" ? { closedAlone: true } : {}),
       ...(x.waits_why && t.status === "ready" ? { waitsWhy: String(x.waits_why).slice(0, 200) } : {}),
@@ -600,7 +630,7 @@ export function enrich(snap: Snapshot, f: Facts): Snapshot {
 /* ---------- schedules ---------- */
 
 const EVENT_WORDS: Record<string, string> = { added: "a task is added", ready: "a task is ready", failed: "a task fails", "needs-you": "a task needs you", merged: "a task is merged", stalled: "a task stalls", done: "a task is done", "checks-fail": "checks fail" };
-/** herdr-task's after_merge (dmalis/shepherdr#48) as the web reads it; its follow-up's id on the same machine as it */
+/** shepherdr-task's after_merge (dmalis/shepherdr#48) as the web reads it; its follow-up's id on the same machine as it */
 export function afterMergeOf(v: any, id: string): import("../web/shared/types.ts").AfterMerge | null {
   if (!v || typeof v !== "object" || !(Number(v.n) > 0)) return null;
   const machine = id.includes(":") ? id.slice(0, id.lastIndexOf(":") + 1) : "";

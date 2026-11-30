@@ -124,7 +124,7 @@ test('Ask me after: an open wait keeps its own time; whose it is, as Needs you p
   expect(sheet).toContain("attentionOf(snap).actions.find((a) => a.kind === 'wait' && holds(a, task.id))")
 })
 
-test('review round 2: what herdr-task resolves, where the sheet once guessed', () => {
+test('review round 2: what shepherdr-task resolves, where the sheet once guessed', () => {
   // an explicit 0 rounds sets its brief's cap aside: the project's count (settings.py show)
   const two = repoApplies(layers({ tasks: { review_rounds: 2 } }))
   const zero = byId(taskApplies(two, { repo: '/r', set: { review: 'on', review_rounds: 0 }, brief: { on: true, by: 'task', rounds: 7, roundsBy: 'task' } }, t0))
@@ -201,47 +201,47 @@ test('final check: the source a saved line names, its own speed, and timings the
   expect(fromSetting.when).toBe('added')
 })
 
-test('#602 seam: the final check’s rules are herdr-task’s own', () => {
-  const w = read('mods/tasks/bin/herdr_task/waits.py')
+test('#602 seam: the final check’s rules are shepherdr-task’s own', () => {
+  const w = read('mods/tasks/bin/shepherdr_task/waits.py')
   expect(w).toContain('MERGE_WHERE = {"repo": "in this repo", "space": "in this space", "machine": "on this machine",\n               "Everywhere": "in every space", "default": "by default"}')
-  expect(read('mods/tasks/bin/herdr_task/settings.py')).toContain('SPEEDS = {"regular": False, "fast": True, "ultrafast": "ultrafast"}')
+  expect(read('mods/tasks/bin/shepherdr_task/settings.py')).toContain('SPEEDS = {"regular": False, "fast": True, "ultrafast": "ultrafast"}')
   // an edit sets checkout before it starts; a base set at add or edit keeps the same fields; a setting's only at add
-  const cmd = read('mods/tasks/bin/herdr_task/commands.py')
+  const cmd = read('mods/tasks/bin/shepherdr_task/commands.py')
   expect(cmd).toContain('if (args.here or args.worktree) and not adopt:')
   expect(cmd).toContain('t["base"], t["base_set"], t["base_by"] = own, True, "space"')
   expect(cmd).toContain('own = space_base(s, space) if new and t.get("mode") == "worktree" else ""')
 })
 
-test('#602 seam: round 2’s rules are herdr-task’s own', () => {
-  const st = read('mods/tasks/bin/herdr_task/settings.py')
+test('#602 seam: round 2’s rules are shepherdr-task’s own', () => {
+  const st = read('mods/tasks/bin/shepherdr_task/settings.py')
   expect(st).toContain('kept_rounds = brief if brief and "review_rounds" not in sets and brief.get("rounds") else None')
   expect(st).toContain('if pick.get("argv") and not any(task.get(k) for k in ("model", "effort", "speed", "perm")):')
-  expect(st).toContain('if t.get("reviewer") and t["reviewer"] != rv.get("agent"):\n        rv = {"agent": t["reviewer"]}')
+  expect(st).toContain('        if t.get("reviewer") and t["reviewer"] != rv.get("agent"):\n            rv = {"agent": t["reviewer"]}')  // 3.2.26: inside reviewer_picks
   expect(st).toContain('sp = spaces.get(bare(space)) if space else None\n    pick = sp if isinstance(sp, dict) and sp.get("folder") == folder else (mine[0] if mine else {})')
-  expect(read('mods/tasks/bin/herdr_task/waits.py')).toContain('f"{MERGE_WHERE.get(by, \'here\')}{\'\' if close else \',\'} tasks {verb} only when you say so")')
-  expect(read('mods/tasks/bin/herdr_task/waits.py')).toContain('(f"this task was set to {verb} only when you say so" if by == "task" else')
-  const cmd = read('mods/tasks/bin/herdr_task/commands.py')
+  expect(read('mods/tasks/bin/shepherdr_task/waits.py')).toContain('f"{MERGE_WHERE.get(by, \'here\')}{\'\' if close else \',\'} tasks {verb} only when you say so")')
+  expect(read('mods/tasks/bin/shepherdr_task/waits.py')).toContain('(f"this task was set to {verb} only when you say so" if by == "task" else')
+  const cmd = read('mods/tasks/bin/shepherdr_task/commands.py')
   expect(cmd).toContain('back_to_work(s, t, "its pull request doesn\'t name its issue on GitHub yet", "Fixing: its issue link")')
   expect(cmd).toContain('t["back"] = {"at": now(), "why": why,')
-  expect(read('mods/tasks/bin/herdr_task/stack.py')).toContain('t["base_was"] = {"base": old, "at": now()')
+  expect(read('mods/tasks/bin/shepherdr_task/stack.py')).toContain('t["base_was"] = {"base": old, "at": now()')
   expect(read('web/shared/attention.ts')).toContain("ask ? 'asked' : noShepherdr(snap, t.place) ? 'no-shepherdr'")
   expect(read('service/compat.ts')).toContain('repo: r.kind === "repo"')
   expect(read('service/settings.ts')).toContain('.filter(([id]) => id.startsWith(`${m}/`)).map(([id, v]) => [id.split("/").pop(), v])')
 })
 
-test('#602 seam: the built-in timings are herdr-task’s own', () => {
-  expect(read('mods/tasks/bin/herdr_task/wait_record.py')).toContain(`ASK_AFTER_MIN = ${ASK_AFTER_DEFAULT} `)
-  const cw = read('mods/tasks/bin/herdr_task/checkwait.py')
+test('#602 seam: the built-in timings are shepherdr-task’s own', () => {
+  expect(read('mods/tasks/bin/shepherdr_task/wait_record.py')).toContain(`ASK_AFTER_MIN = ${ASK_AFTER_DEFAULT} `)
+  const cw = read('mods/tasks/bin/shepherdr_task/checkwait.py')
   expect(cw).toContain(`SLOW_OVER = ${SLOW_OVER_MIN} * MIN`)
   expect(cw).toContain(`SLOW_NONE = ${SLOW_NONE_MIN} * MIN`)
-  expect(read('mods/tasks/bin/herdr_task/settings.py')).toMatch(/"review_rounds": 0, "must_fix": "major"/)
-  expect(read('mods/tasks/bin/herdr_task/waits.py')).toContain('return (bool(t.get("nothing_to_merge")) and t.get("mode") == "worktree" and not t.get("left_files")')
+  expect(read('mods/tasks/bin/shepherdr_task/settings.py')).toMatch(/"review_rounds": 0, "must_fix": "major"/)
+  expect(read('mods/tasks/bin/shepherdr_task/waits.py')).toContain('return (bool(t.get("nothing_to_merge")) and t.get("mode") == "worktree" and not t.get("left_files")')
   expect(BUILT_IN.map((b) => b.label)).toEqual(['Ask me after', 'Slow checks', 'Review rounds', 'Proof', 'Risky changes', 'Nothing to merge', 'Open questions', 'Extra review rounds', 'Changes to a task', 'Triage’s fixes', 'Unconfirmed sends'])
   expect(BUILT_IN.find((b) => b.label === 'Unconfirmed sends')?.issue).toBe(598)
-  // #639: what herdr-task does with a worker's open question (ask_closed.py): Herdr's notices never close it, and a
+  // #639: what shepherdr-task does with a worker's open question (ask_closed.py): Herdr's notices never close it, and a
   // close before its answer is told to both
   expect(BUILT_IN.find((b) => b.label === 'Open questions')?.issue).toBe(639)
-  const ac = read('mods/tasks/bin/herdr_task/ask_closed.py')
+  const ac = read('mods/tasks/bin/shepherdr_task/ask_closed.py')
   expect(ac).toContain('def notice(build):')
   // #653: a mark counts by Herdr's record of where it delivered each notice; without one, the question stays open
   expect(ac).toContain('return True  # dropped, or its write failed: unknown, so the ask stays open')
@@ -281,7 +281,7 @@ test('dmalis/shepherdr#643: Project vision: its path and source, off by false or
   for (const w of ['off', 'FALSE', ' none ']) expect(r({ tasks: { vision: w } }).value).toBe('Off')
   // a path is shown untranslated; Off is a word
   expect([r({}).path, r({ tasks: { vision: false } }).path]).toEqual([true, undefined])
-  // a hand-edited value that isn't a path inside the project, or an empty one: herdr-task's default
+  // a hand-edited value that isn't a path inside the project, or an empty one: shepherdr-task's default
   for (const bad of ['/etc/passwd', '../x.md', '']) expect(r({ tasks: { vision: bad } })).toMatchObject({ value: 'VISION.md', from: 'default' })
   // the plugin's switch is Everywhere's, and says so; Changes to the vision file notes it too
   const off = byId(repoApplies(layers({ tasks: { vision: 'docs/vision.md' } }, { plugins_off: ['vision'] })))
@@ -319,25 +319,25 @@ test('dmalis/shepherdr#643: a task’s Project vision: the copy it kept, its own
   expect(read('web/src/applies-sheet.tsx')).toContain("['Finishing', ['merge', 'proof', 'vision', 'vision_changes']],")
 })
 
-test('#602 seam: the facts herdr-task keeps and the rules it starts by, and the two places the sheet opens from', () => {
-  const py = read('mods/tasks/bin/herdr_task/settings.py')
+test('#602 seam: the facts shepherdr-task keeps and the rules it starts by, and the two places the sheet opens from', () => {
+  const py = read('mods/tasks/bin/shepherdr_task/settings.py')
   expect(py).toContain('t["brief_review"] = {"on": bool(rev["value"]), "by": rev["by"]}')
   expect(py).toContain('rounds_by=rounds["by"]')
   expect(py).toContain('if pick.get("argv") and not any(task.get(k) for k in ("model", "effort", "speed", "perm")):')
   // dmalis/shepherdr#617: a brief's words set no rounds now; a task whose brief set them before keeps them as its brief's
-  expect(read('mods/tasks/bin/herdr_task/overrides.py')).toContain('t.get("brief_rounds") == (t.get("set") or {}).get(field)')
-  expect(read('mods/tasks/bin/herdr_task/who_decides.py')).toContain('t["brief_decides"] = {"value": v')
-  expect(read('mods/tasks/bin/herdr_task/proof_hold.py')).toContain('t["proof_held"] = True')
-  expect(read('mods/tasks/bin/herdr_task/review_risk.py')).toContain('t["risk_held"] = {')
-  const rr = read('mods/tasks/bin/herdr_task/review_records.py')
+  expect(read('mods/tasks/bin/shepherdr_task/overrides.py')).toContain('t.get("brief_rounds") == (t.get("set") or {}).get(field)')
+  expect(read('mods/tasks/bin/shepherdr_task/who_decides.py')).toContain('t["brief_decides"] = {"value": v')
+  expect(read('mods/tasks/bin/shepherdr_task/proof_hold.py')).toContain('t["proof_held"] = True')
+  expect(read('mods/tasks/bin/shepherdr_task/review_risk.py')).toContain('t["risk_held"] = {')
+  const rr = read('mods/tasks/bin/shepherdr_task/review_records.py')
   expect(rr).toContain('t["review_reviewer"] = {"agent": rv.get("agent")')
   expect(rr).toContain('rv = t.get("review_reviewer") or reviewer_row(s, t)')
   expect(rr).toContain('if not (ENABLED and t.get("mode") == "worktree" and covered):')
   expect(rr).toContain('kept = t.get("brief_final_check")')
-  const cmd = read('mods/tasks/bin/herdr_task/commands.py')
+  const cmd = read('mods/tasks/bin/shepherdr_task/commands.py')
   expect(cmd).toContain('keep = prev and prev.get("argv") and (t.get("pick_at") or 0) <= (prev.get("at") or 0)')
   expect(cmd).toContain('t["base"], t["base_set"], t["base_by"] = own, True, "space"')
-  expect(read('mods/tasks/bin/herdr_task/tick.py')).toContain('argv = q.get("argv") or worker_argv(s, t, sp)')
+  expect(read('mods/tasks/bin/shepherdr_task/tick.py')).toContain('argv = q.get("argv") or worker_argv(s, t, sp)')
   expect(read('web/shared/attention.ts')).toContain('const timed = !!rec && !rec.up?.settled && !rec.statement')
   expect(read('core/tasks.js')).toContain('export function readyWait(task, live = []) {')
   // the service's incremental read keeps a brief's review
@@ -354,7 +354,7 @@ test('#602 seam: the facts herdr-task keeps and the rules it starts by, and the 
   expect(read('service/next.ts')).toContain('const l = layersFor(f, r.machine, repoOwnAt(f, r.key, r.folder, r.machine, null, REPO_SECTIONS));')
   expect(read('service/next.ts')).toContain('return { ...r, ...repoLevel(l, all), applies: repoApplies(l, { plain }) };')
   // dmalis/shepherdr#643: what vision.take keeps on a task, and path_of's sources and off words
-  const vision = read('mods/tasks/bin/herdr_task/vision.py')
+  const vision = read('mods/tasks/bin/shepherdr_task/vision.py')
   expect(vision).toContain('snap = {"state": got["state"], "path": rel, "at": now(), **({"by": by} if by else {}),')
   expect(vision).toContain('OFF_WORDS = ("off", "false", "none")')
   expect(vision).toContain('return v, by_layer(s, space, "tasks", KEY, v, DEFAULT)')

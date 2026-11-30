@@ -19,20 +19,20 @@ test("the agent is exec'd once, whether the template's command had exec or not",
   expect(cleanCommand("exec claude")).toBe(`${CLEAN_ENV} ${AGENT_PATH} ${GUARD} exec claude`);
 });
 
-// dmalis/shepherdr#247: the Assistant starts with the folder herdr-task names first on its PATH and the session it
-// runs in to protect; a herdr-task that can't say (missing, or too old to know `_guard-dir`) starts it unguarded.
-test("an Assistant starts guarded, and unguarded rather than not at all when herdr-task can't say where", () => {
+// dmalis/shepherdr#247: the Assistant starts with the folder shepherdr-task names first on its PATH and the session it
+// runs in to protect; a shepherdr-task that can't say (missing, or too old to know `_guard-dir`) starts it unguarded.
+test("an Assistant starts guarded, and unguarded rather than not at all when shepherdr-task can't say where", () => {
   const home = mkdtempSync(`${tmpdir()}/clean-env-`);
   try {
     const bin = `${home}/.local/bin`, guard = `${home}/guard`;
     mkdirSync(bin, { recursive: true });
     mkdirSync(guard);
-    writeFileSync(`${bin}/fake-agent`, '#!/bin/sh\necho "$PATH|${HERDR_GUARD_LIVE:-none}|${HERDR_GUARD_SESSION:-none}"\n', { mode: 0o755 });
+    writeFileSync(`${bin}/fake-agent`, '#!/bin/sh\necho "$PATH|${SHEPHERDR_GUARD_LIVE:-none}|${SHEPHERDR_GUARD_SESSION:-none}"\n', { mode: 0o755 });
     const start = () => Bun.spawnSync(["/bin/sh", "-c", cleanCommand("fake-agent")], { env: { HOME: home, PATH: "/usr/bin:/bin", HC_SESSION: "shepherdr" } });
-    writeFileSync(`${bin}/herdr-task`, `#!/bin/sh\n[ "$1" = _guard-dir ] && echo ${guard}\n`, { mode: 0o755 });
+    writeFileSync(`${bin}/shepherdr-task`, `#!/bin/sh\n[ "$1" = _guard-dir ] && echo ${guard}\n`, { mode: 0o755 });
     const [path, live, task] = start().stdout.toString().trim().split("|");
     expect([path.split(":")[0], live, task]).toEqual([guard, "shepherdr", "none"]);
-    writeFileSync(`${bin}/herdr-task`, "#!/bin/sh\necho 'usage: herdr-task' >&2; exit 2\n", { mode: 0o755 });
+    writeFileSync(`${bin}/shepherdr-task`, "#!/bin/sh\necho 'usage: shepherdr-task' >&2; exit 2\n", { mode: 0o755 });
     const r = start();
     expect([r.exitCode, r.stdout.toString().trim()]).toEqual([0, `/usr/bin:/bin:${bin}:/opt/homebrew/bin:/usr/local/bin|none|none`]);
   } finally { rmSync(home, { recursive: true, force: true }); }

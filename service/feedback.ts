@@ -1,11 +1,11 @@
 // The Feedback page's data and the person's calls on it (friction loop, slice 2, #94: fork/specs/friction-loop.md).
-// What this machine kept of problems in Shepherdr itself is herdr-task's record (`herdr-task feedback --list --all
+// What this machine kept of problems in Shepherdr itself is shepherdr-task's record (`shepherdr-task feedback --list --all
 // --json`, read only): read when the record's file changes, at most every few seconds, and after each call. A read
-// that fails keeps the last list. The person's calls (Not now, Never, Undo, the box's report) run herdr-task's
+// that fails keeps the last list. The person's calls (Not now, Never, Undo, the box's report) run shepherdr-task's
 // person-only commands, outside any agent's terminal. Nothing here posts anywhere: the decisions stay on this machine.
-// Post it (slice 4) keeps the person's yes to one draft revision; the post itself is the Assistant's (herdr-task
+// Post it (slice 4) keeps the person's yes to one draft revision; the post itself is the Assistant's (shepherdr-task
 // feedback --file --rev), and Check again only reads GitHub. Slice 6: a fix's release and whether this machine has it
-// (herdr-task's read, `ship`), the person's Works and Still broken, and a problem that came back.
+// (shepherdr-task's read, `ship`), the person's Works and Still broken, and a problem that came back.
 // Every linked machine's problems (slice 8) are read there and shown with their machine (feedback-machines.ts); a call
 // on one of them goes to that machine.
 import { readFileSync, statSync } from "node:fs";
@@ -24,7 +24,7 @@ export type Runner = (args: string[]) => Promise<Ran>;
 const KEY = /^[A-Za-z0-9][\w-]{0,39}$/;
 const SPACE = /^(?:[\w.][\w.-]{0,79}\/)?[\w.~][\w.~-]{0,79}$/;
 const WHEN = new Set(["tomorrow", "week", "again"]);
-// a failed action's label from the app's fixed list (slice 7: its error's Report), as herdr-task takes it: plain words only
+// a failed action's label from the app's fixed list (slice 7: its error's Report), as shepherdr-task takes it: plain words only
 const ACTION = /^[A-Z][a-z]*(?: [a-z-]+){0,4}$/;
 const EXPECT = new Set(["later", "declined", "following"]);
 const REASONS = new Set(["completed", "not_planned", "duplicate"]);
@@ -35,12 +35,12 @@ const FIELDS = ["bug", "confusing", "workaround", "manual", "miss"] as const;
 const DAY = 24 * 3600_000;
 const TRY_MAX = 200;
 
-/** herdr-task, as the service runs it, never with an agent's terminal id: the person's calls are refused there */
+/** shepherdr-task, as the service runs it, never with an agent's terminal id: the person's calls are refused there */
 export const herdrTask: Runner = async (args) => {
   const env = { ...process.env };
   delete env.HC_TERMINAL_ID;
   delete env.HC_TERMINAL_SOCKET;
-  const p = spawn([process.env.SHEPHERDR_HERDR_TASK || "herdr-task", "feedback", ...args], { env, stdout: "pipe", stderr: "pipe", stdin: "ignore" });
+  const p = spawn([process.env.SHEPHERDR_HERDR_TASK || "shepherdr-task", "feedback", ...args], { env, stdout: "pipe", stderr: "pipe", stdin: "ignore" });
   // --track reads one issue after another on GitHub: it may take longer (each one read is kept as it goes)
   const kill = setTimeout(() => p.kill(), args.includes("--track") ? 300_000 : 20_000);
   try {
@@ -49,7 +49,7 @@ export const herdrTask: Runner = async (args) => {
   } finally { clearTimeout(kill); }
 };
 
-/** the last JSON line herdr-task printed, else null */
+/** the last JSON line shepherdr-task printed, else null */
 function answer(out: string): any {
   for (const l of out.trim().split("\n").reverse()) { try { return JSON.parse(l); } catch {} }
   return null;
@@ -71,7 +71,7 @@ export function withChats(l: FeedbackList, chats?: Set<string>): FeedbackList {
   return { ...l, rows: l.rows.map((r) => (r.space && !chats.has(r.space) ? { ...r, noChat: true } : r)) };
 }
 
-/** Feedback offers in a space: its own, else Everywhere's, else on (herdr-task's feedback_on) */
+/** Feedback offers in a space: its own, else Everywhere's, else on (shepherdr-task's feedback_on) */
 export function offersOn(d: any, space?: string | null): boolean {
   // a space's own setting under its full id first: another machine's space is kept as "studio/sp1" (slice 8)
   const of = (id: string) => d?.spaces?.[id]?.agents?.feedback;
@@ -102,7 +102,7 @@ export function matchOf(m: any, makers: boolean): FeedbackMatch | null {
     ...(x.state === "closed" && REASONS.has(x.reason) ? { reason: x.reason } : {}), ...(makers ? { makers: true as const } : {}) };
 }
 
-/** what a problem's last check found (herdr-task feedback --check), for the page: none when it was never checked */
+/** what a problem's last check found (shepherdr-task feedback --check), for the page: none when it was never checked */
 export function checkOf(p: any): FeedbackRow["check"] | undefined {
   const c = p.checked && typeof p.checked === "object" ? p.checked : null;
   if (!c && !p.check_error) return undefined;
@@ -116,11 +116,11 @@ export function checkOf(p: any): FeedbackRow["check"] | undefined {
   };
 }
 
-// Slice 4: a draft, the person's yes to one revision, and its post (herdr-task's feedback_post.py).
+// Slice 4: a draft, the person's yes to one revision, and its post (shepherdr-task's feedback_post.py).
 const POSTS = new Set(["waiting", "posting", "posted", "refused", "unsure"]);
 const REPO = /^[\w.-]+\/[\w.-]+$/;
 const MARK = /\n*<!-- shepherdr-feedback [0-9A-Za-z_-]+ rev \d+(?: [0-9a-f]{8,32})? -->\s*$/;
-/** herdr-task's FILING_MS: a post marked posting this long ago never came back, so it may have gone out */
+/** shepherdr-task's FILING_MS: a post marked posting this long ago never came back, so it may have gone out */
 export const POSTING_MS = 10 * 60_000;
 
 /** the draft as File it… shows it: where it goes, its title, and its body as posted without the hidden line */
@@ -135,7 +135,7 @@ export function draftOf(p: any): FeedbackRow["draft"] | undefined {
       ...(t.action === "comment" && typeof dupe?.title === "string" ? { title: dupe.title } : {}) } };
 }
 
-/** its post's step, as of now: a posting that never came back reads as unsure (herdr-task writes it so on its next look) */
+/** its post's step, as of now: a posting that never came back reads as unsure (shepherdr-task writes it so on its next look) */
 export function postOf(p: any, now: number): FeedbackRow["post"] | undefined {
   const x = p?.post;
   if (!x || !POSTS.has(x.state) || !Number.isInteger(x.rev)) return undefined;
@@ -147,7 +147,7 @@ export function postOf(p: any, now: number): FeedbackRow["post"] | undefined {
   return { state, rev: x.rev, ...(why && state === "refused" ? { why } : {}), ...(gone ? { absent: true as const, ...(err ? { err } : {}) } : {}) };
 }
 
-// Slice 5: GitHub's side of a filed or followed problem's issue (herdr-task feedback --track, feedback_track.py).
+// Slice 5: GitHub's side of a filed or followed problem's issue (shepherdr-task feedback --track, feedback_track.py).
 const ISSUE_URL = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/issues\/\d+/;
 
 /** what GitHub said of its issue last, for the page: open, closed and why, and a duplicate's canonical issue */
@@ -168,8 +168,8 @@ const older = (a: string, b: string) => {
   return false;
 };
 
-/** its fix as the page shows it (slice 6), from herdr-task's read: the outcome's fix (its closing commit, the first
- *  release with it), `shipped` (herdr-task lists it only for the build installed now) and `here` (this machine's version
+/** its fix as the page shows it (slice 6), from shepherdr-task's read: the outcome's fix (its closing commit, the first
+ *  release with it), `shipped` (shepherdr-task lists it only for the build installed now) and `here` (this machine's version
  *  and build). None until its issue closed as fixed, or while it came back. */
 export function shipOf(p: any): FeedbackRow["ship"] | undefined {
   if (!p || typeof p !== "object" || p.back) return undefined;
@@ -207,7 +207,7 @@ export function gateOf(p: any): FeedbackRow["gate"] | undefined {
 export function triedOf(p: any): FeedbackRow["tried"] | undefined {
   const t = p?.tried;
   if (!t || (t.result !== "works" && t.result !== "broken") || !(Number(t.at) > 0)) return undefined;
-  // Works stays said: a newer build doesn't undo it (herdr-task stops following it)
+  // Works stays said: a newer build doesn't undo it (shepherdr-task stops following it)
   if (t.result === "broken" && (t.build ?? null) !== (p.here?.build ?? null)) return undefined;
   return { result: t.result, at: Number(t.at) };
 }
@@ -220,7 +220,7 @@ export function backOf(p: any): FeedbackRow["back"] | undefined {
   return { why: b.why, ...(issue ? { issue } : {}) };
 }
 
-/** whether herdr-task follows this problem's issue (feedback_track.followed): filed or the person's Follow, its origin's
+/** whether shepherdr-task follows this problem's issue (feedback_track.followed): filed or the person's Follow, its origin's
  *  offers on, not yet said to work */
 export function followed(p: any, settings: any): boolean {
   if (!p || typeof p !== "object") return false;
@@ -229,7 +229,7 @@ export function followed(p: any, settings: any): boolean {
   return filed && p.decision !== "declined" && p.tried?.result !== "works" && offersOn(settings, p.space);
 }
 
-/** herdr-task's rows as the page shows them: only what it draws (no report text), newest first */
+/** shepherdr-task's rows as the page shows them: only what it draws (no report text), newest first */
 export function rowsOf(list: unknown, settings: any, now = Date.now()): FeedbackList {
   const rows: FeedbackRow[] = [];
   for (const p of Array.isArray(list) ? list : []) {
@@ -329,7 +329,7 @@ export class Feedback {
   /** a yes Triage posts was kept (jobs.ts: its publisher runs soon) */
   yesKept: () => void = () => {};
 
-  constructor(private run: Runner = herdrTask, private file = () => join(process.env.HERDR_TASK_STORE || where().tasks, ".feedback.json"),
+  constructor(private run: Runner = herdrTask, private file = () => join(process.env.SHEPHERDR_TASK_STORE || where().tasks, ".feedback.json"),
     private settings: () => any = settingsNow, private on: () => boolean = () => pluginOn("feedback"),
     private installed = () => join(process.env.SHEPHERDR_SHARE || join(import.meta.dir, ".."), "installed.json")) {}
 
@@ -371,7 +371,7 @@ export class Feedback {
     }).join("|");
   }
 
-  /** herdr-task's list, read again; one that fails keeps the last, with why */
+  /** shepherdr-task's list, read again; one that fails keeps the last, with why */
   read(): Promise<void> {
     if (this.reading) return this.reading;
     const stamp = this.stamp();
@@ -380,7 +380,7 @@ export class Feedback {
       try {
         const r = await this.run(["--list", "--all", "--json"]);
         const out = answer(r.stdout);
-        if (r.code !== 0 || !Array.isArray(out)) throw new Error(out?.error || r.stderr.trim().split("\n").pop() || "herdr-task didn't answer.");
+        if (r.code !== 0 || !Array.isArray(out)) throw new Error(out?.error || r.stderr.trim().split("\n").pop() || "shepherdr-task didn't answer.");
         this.last = out;
         this.error = "";
         this.seen = stamp;
@@ -402,7 +402,7 @@ export class Feedback {
     return this.error ? { ...out, error: "Couldn't read the newest list just now: showing the last one." } : out;
   }
 
-  /** Each followed issue's state on GitHub, read again (herdr-task feedback --track, read only; it reads each at most
+  /** Each followed issue's state on GitHub, read again (shepherdr-task feedback --track, read only; it reads each at most
    *  once an hour): only while the plugin is on and something is followed. -> whether it ran */
   async track(): Promise<boolean> {
     if (!this.on()) return false;
@@ -457,7 +457,7 @@ export class Feedback {
   }
 }
 
-/** why a Post it wasn't kept (herdr-task feedback_post.refusal's why), as the person reads it */
+/** why a Post it wasn't kept (shepherdr-task feedback_post.refusal's why), as the person reads it */
 const NO_POST: Record<string, string> = {
   changed: "The draft changed since you opened it: open File it… again to see the new one.",
   "no-draft": "There's no draft for this one yet: Write it up first.",
@@ -470,7 +470,7 @@ const NO_POST: Record<string, string> = {
   later: "It's put off: Restore it first.",
   off: "Feedback offers are off in its space: nothing is posted from there.",
 };
-/** why a Works or Still broken wasn't kept (herdr-task feedback_ship.tried's why) */
+/** why a Works or Still broken wasn't kept (shepherdr-task feedback_ship.tried's why) */
 const NO_TRY: Record<string, string> = {
   said: "Already said: the list shows it.",
   "not-here": "Its fix isn't on this machine yet: nothing to try.",
@@ -483,7 +483,7 @@ const NOT_THERE_TRIAGE = "It isn't on GitHub, so it wasn't posted. While Triage 
 const NOT_THERE = "It isn't on GitHub, so it wasn't posted. It isn't posted again from here: Never on this row and a new report start over.";
 const REV_MAX = 9999;
 
-/** the person's call as herdr-task's arguments; anything else is refused */
+/** the person's call as shepherdr-task's arguments; anything else is refused */
 export function argsOf(b: any): string[] {
   const key = () => {
     if (typeof b?.key !== "string" || !KEY.test(b.key)) throw new Error("That problem isn't here any more.");
@@ -510,7 +510,7 @@ export function argsOf(b: any): string[] {
       return ["--key", key(), "--undo", ...(b.expect ? ["--expect", b.expect] : []), "--json"];
     }
     case "follow": {
-      // Follow this one (slice 3): an issue the check found; herdr-task takes only one of those, and posts nothing
+      // Follow this one (slice 3): an issue the check found; shepherdr-task takes only one of those, and posts nothing
       const url = githubUrl(b.url);
       if (!url || !/\/issues\/\d+\/?$/.test(url)) throw new Error("That isn't an issue on GitHub.");
       return ["--key", key(), "--follow", url, "--json"];
@@ -520,7 +520,7 @@ export function argsOf(b: any): string[] {
       if (!Number.isInteger(b.rev) || b.rev < 1 || b.rev > REV_MAX) throw new Error(NO_POST.changed);
       return ["--key", key(), "--approve", String(b.rev), "--json"];
     }
-    // Check again on a post that may have gone out: herdr-task reads GitHub for its hidden line, and posts nothing
+    // Check again on a post that may have gone out: shepherdr-task reads GitHub for its hidden line, and posts nothing
     case "reconcile": return ["--key", key(), "--reconcile", "--json"];
     // the person's Works and Still broken (slice 6): kept for the build installed now; Still broken drafts a comment
     case "works": return ["--key", key(), "--works", "--json"];

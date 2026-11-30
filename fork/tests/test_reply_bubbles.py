@@ -16,7 +16,7 @@ import inspect  # noqa: E402
 import unittest  # noqa: E402
 
 sys.path.insert(0, os.path.join(ROOT, "mods", "tasks", "bin"))
-from herdr_task import assistant_settings, settings  # noqa: E402
+from shepherdr_task import assistant_settings, settings  # noqa: E402
 
 NAMES = ('Each makes sense alone and names what it is about ("Add the Everything hint", "Merge the zoom patch"), never only a '
          'pointer back to the chat ("Do those three", "Yes, that one").')
@@ -58,7 +58,7 @@ class Seams(unittest.TestCase):
 
     def test_the_settings_line_says_it(self):
         # dmalis/shepherdr#499: one line for the brief and the Assistant, reply_note.SETTINGS_ON
-        from herdr_task import reply_note
+        from shepherdr_task import reply_note
         self.assertIn(SETTING, reply_note.SETTINGS_ON)
         self.assertIn('add("Suggested replies", SETTINGS_ON if sug', inspect.getsource(settings))
         self.assertIn('("suggestions", "Suggested replies", SETTINGS_ON', inspect.getsource(assistant_settings))

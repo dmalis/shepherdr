@@ -53,7 +53,7 @@ test("the settings note reaches the page, only when set", () => {
   expect(rowsOf([], { everywhere: { agents: { feedback_note: "  Posting also starts a fix here. " } } }, NOW).note).toBe("Posting also starts a fix here.");
 });
 
-test("Post it and Check again, as herdr-task's arguments; nothing else posts", () => {
+test("Post it and Check again, as shepherdr-task's arguments; nothing else posts", () => {
   expect(argsOf({ do: "approve", key: "a1", rev: 2 })).toEqual(["--key", "a1", "--approve", "2", "--json"]);
   expect(argsOf({ do: "reconcile", key: "a1" })).toEqual(["--key", "a1", "--reconcile", "--json"]);
   for (const rev of [0, -1, 1.5, "2", null, 10_000]) expect(() => argsOf({ do: "approve", key: "a1", rev })).toThrow();
@@ -61,7 +61,7 @@ test("Post it and Check again, as herdr-task's arguments; nothing else posts", (
   expect(() => argsOf({ do: "post", key: "a1" })).toThrow();
 });
 
-test("Post it: a yes kept, or kept already, is ok; one herdr-task refuses says why in the person's words", async () => {
+test("Post it: a yes kept, or kept already, is ok; one shepherdr-task refuses says why in the person's words", async () => {
   const f = fake([{ stdout: JSON.stringify({ key: "a1", changed: true, approved: 2 }) }, {},
     { stdout: JSON.stringify({ key: "a1", changed: false, approved: 2 }) }, {},
     { stdout: JSON.stringify({ key: "a1", changed: false, approved: false, why: "changed" }) }, {},
@@ -87,6 +87,6 @@ test("pins: the send passes the hidden line through messageBody, which checks it
   expect(actions).toContain("feedback: b.feedback ?? null })");
   const send = readFileSync(join(import.meta.dir, "..", "core", "send.js"), "utf8");
   expect(send).toContain("return reply + tags + feedbackLine(feedback) + text;");
-  // herdr-task's own wait for a posting that never came back
-  expect(readFileSync(join(import.meta.dir, "..", "mods", "tasks", "bin", "herdr_task", "feedback.py"), "utf8")).toContain("FILING_MS = 10 * 60000");
+  // shepherdr-task's own wait for a posting that never came back
+  expect(readFileSync(join(import.meta.dir, "..", "mods", "tasks", "bin", "shepherdr_task", "feedback.py"), "utf8")).toContain("FILING_MS = 10 * 60000");
 });

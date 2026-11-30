@@ -2,7 +2,7 @@
 // person switches it on for a repo and sets how far it goes, and its yes cards in Needs you. The page is Settings ›
 // Tasks' shape: Applies to (VS Code's User / Workspace scope, shared with Tasks), then rows with "Same as Everything" or
 // "Set here · Reset" under each value, as GitHub's repo settings override the organisation's. Each save is the app's
-// own config call, checked by the service as herdr-task checks it (service/triage-keys.ts); saving a repo's level makes
+// own config call, checked by the service as shepherdr-task checks it (service/triage-keys.ts); saving a repo's level makes
 // or pauses its schedule there and then. A card shows the exact words that would go public, why they wait, and Yes /
 // No, as Linear's Triage accepts or declines one issue at a time; the answer is kept by the service only, bound to that
 // text's hash, so a changed text asks again. Switched off (Settings › Plugins), the page and the cards are gone and

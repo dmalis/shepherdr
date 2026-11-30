@@ -37,7 +37,7 @@ test("the task list is built again on a status change, never on a title alone", 
 test("the first status change after the service starts still ticks soon, though no title came before it", async () => {
   const { Jobs } = await import("./jobs.ts");
   let listener: ((e: any) => void) | null = null;
-  const agent = (status: string) => ({ address: "t1", state: "live", status, labels: { "herdr.task": "T-1" } });
+  const agent = (status: string) => ({ address: "t1", state: "live", status, labels: { "shepherdr.task": "T-1" } });
   const hub: any = { terminals: new Map([["t1", agent("working")]]), on(fn: any) { listener = fn; return () => {}; } };
   const j: any = new Jobs(hub, null);
   j.tick = async () => {};
@@ -65,6 +65,6 @@ test("the secrets scan looks again when labels change, not on a title", () => {
   scans = 0;
   listener!({ type: "title", terminal: "vm/t3", data: { title: "x" } });
   expect(scans).toBe(0);
-  listener!({ type: "labels", terminal: "vm/t3", data: { labels: { "herdr.secret.want": "w1" } } });
+  listener!({ type: "labels", terminal: "vm/t3", data: { labels: { "shepherdr.secret.want": "w1" } } });
   expect(scans).toBe(1);
 });

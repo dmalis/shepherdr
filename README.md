@@ -8,7 +8,7 @@
 
 <p align="center"><a href="https://github.com/eliasstravik/shepherdr/blob/main/docs/install.md"><img src="assets/buttons/install-shepherdr.svg" alt="Install Shepherdr" /></a></p>
 
-<p align="center"><sub>✓&nbsp;Free,&nbsp;MIT&nbsp;licensed &nbsp; ✓&nbsp;Runs&nbsp;on&nbsp;your&nbsp;machines,&nbsp;private&nbsp;on&nbsp;your&nbsp;tailnet &nbsp; ✓&nbsp;Shepherdr&nbsp;3.2.25,&nbsp;herdr-core&nbsp;0.1.17+</sub></p>
+<p align="center"><sub>✓&nbsp;Free,&nbsp;MIT&nbsp;licensed &nbsp; ✓&nbsp;Runs&nbsp;on&nbsp;your&nbsp;machines,&nbsp;private&nbsp;on&nbsp;your&nbsp;tailnet &nbsp; ✓&nbsp;Shepherdr&nbsp;3.2.29,&nbsp;herdr-core&nbsp;0.1.17+</sub></p>
 
 <br />
 
@@ -40,11 +40,11 @@ Each space's chat is in the middle and its tasks on the right, by what they need
 
 ### 🧩 Make it yours: every feature is a plugin
 
-Tasks, chat, artifacts, voice, reactions, Screens, schedules, the terminal, search, alerts: every feature of Shepherdr is a plugin, listed in one file. Switch Screens, Voice, Schedules, Reactions, MCP Apps, Recaps or Terminal off in Settings › Plugins, and Files or Diff viewer on; the rest is always on in 3.2.25. Every space starts with Everything's settings and can set its own Assistant and secrets; each repo can set how its tasks run. An update replaces only Shepherdr's own folder, and keeps a copy of anything of yours it replaces. The Herdr app stays yours: it only gets one "Open Shepherdr" button. [Plugins](docs/plugins.md) lists each one and its switch.
+Tasks, chat, artifacts, voice, reactions, Screens, schedules, the terminal, search, alerts: every feature of Shepherdr is a plugin, listed in one file. Switch Screens, Voice, Schedules, Reactions, MCP Apps, Recaps or Terminal off in Settings › Plugins, and Files or Diff viewer on; the rest is always on in 3.2.29. Every space starts with Everything's settings and can set its own Assistant and secrets; each repo can set how its tasks run. An update replaces only Shepherdr's own folder, and keeps a copy of anything of yours it replaces. The Herdr app stays yours: it only gets one "Open Shepherdr" button. [Plugins](docs/plugins.md) lists each one and its switch.
 
 ### ⚡ Stop briefing every agent yourself
 
-Write what needs doing in a space's chat: Shepherdr makes it a task or several with `herdr-task`, each with a brief and a Settings block that says how it is reviewed and merged. Each agent starts on Claude Code or Codex, in a worktree of its own, the moment it is asked to. Want more control? Ask for it "for later", "after the login fix", or "ask me before merging". Ask for a schedule and it starts tasks on its own, at a time or when something happens, such as a merge.
+Write what needs doing in a space's chat: Shepherdr makes it a task or several with `shepherdr-task`, each with a brief and a Settings block that says how it is reviewed and merged. Each agent starts on Claude Code or Codex, in a worktree of its own, the moment it is asked to. Want more control? Ask for it "for later", "after the login fix", or "ask me before merging". Ask for a schedule and it starts tasks on its own, at a time or when something happens, such as a merge.
 
 ### 💬 Know when a task needs an answer
 
@@ -117,7 +117,7 @@ Settings › Machines says how each machine is, with its agents, processor, memo
 
 ### What permissions do the agents get?
 
-**Codex and Claude Code start with your own permission settings**, so each machine decides; Shepherdr's installer adds only its hooks (with a backup, and `--no-hooks` leaves them out), and herdr-task allows its own commands. A permission prompt shows the task under `Needs you`, with a card to allow or decline it, and an agent that waits at a prompt of its own (trusting a folder, signing in) gets a card that opens its terminal. The brief's rules and the review are guidance, not a sandbox.
+**Codex and Claude Code start with your own permission settings**, so each machine decides; Shepherdr's installer adds only its hooks (with a backup, and `--no-hooks` leaves them out), and shepherdr-task allows its own commands. A permission prompt shows the task under `Needs you`, with a card to allow or decline it, and an agent that waits at a prompt of its own (trusting a folder, signing in) gets a card that opens its terminal. The brief's rules and the review are guidance, not a sandbox.
 
 ### Does Shepherdr send my work to a hosted service?
 
@@ -133,11 +133,11 @@ In Shepherdr's own folders on each machine: tasks, artifacts, task worktrees and
 
 ### Can I use several machines?
 
-Yes. Shepherdr is installed once, on the machine that serves it. Every other machine you add to herdr-core (Settings › Machines › Add a machine shows the command) shows up as a heading in the list, with its spaces and tasks. herdr-task copies itself, its helpers and the role instructions there, and keeps them current. It needs herdr-core, Python, Git and your agent CLI, and nothing of Shepherdr's installed by hand. The web app can be served from one of them that stays on (a Mac mini, a cloud VM): `shepherdr web serve-from <machine>`; [The app](docs/web.md) has how.
+Yes. Shepherdr is installed once, on the machine that serves it. Every other machine you add to herdr-core (Settings › Machines › Add a machine shows the command) shows up as a heading in the list, with its spaces and tasks. shepherdr-task copies itself, its helpers and the role instructions there, and keeps them current. It needs herdr-core, Python, Git and your agent CLI, and nothing of Shepherdr's installed by hand. The web app can be served from one of them that stays on (a Mac mini, a cloud VM): `shepherdr web serve-from <machine>`; [The app](docs/web.md) has how.
 
 ### Do I have to start every task through a chat?
 
-Yes. There's no new-task button: you ask in a space's chat in your own words and Shepherdr adds the task (`herdr-task add`), so every one gets a brief and the same rules. A schedule adds tasks at a time or when something happens, such as a merge.
+Yes. There's no new-task button: you ask in a space's chat in your own words and Shepherdr adds the task (`shepherdr-task add`), so every one gets a brief and the same rules. A schedule adds tasks at a time or when something happens, such as a merge.
 
 ### What if the safety settings aren't enough?
 
@@ -165,4 +165,4 @@ Nowhere: 2.1 is on the `v2.1` branch and 2.0 on the `v2.0` branch, each with its
 
 <p align="center"><a href="https://github.com/eliasstravik/shepherdr/blob/main/docs/install.md"><img src="assets/buttons/install-shepherdr.svg" alt="Install Shepherdr" /></a></p>
 
-<p align="center"><sub>✓&nbsp;Free,&nbsp;MIT&nbsp;licensed &nbsp; ✓&nbsp;Runs&nbsp;on&nbsp;your&nbsp;machines,&nbsp;private&nbsp;on&nbsp;your&nbsp;tailnet &nbsp; ✓&nbsp;Shepherdr&nbsp;3.2.25,&nbsp;herdr-core&nbsp;0.1.17+</sub></p>
+<p align="center"><sub>✓&nbsp;Free,&nbsp;MIT&nbsp;licensed &nbsp; ✓&nbsp;Runs&nbsp;on&nbsp;your&nbsp;machines,&nbsp;private&nbsp;on&nbsp;your&nbsp;tailnet &nbsp; ✓&nbsp;Shepherdr&nbsp;3.2.29,&nbsp;herdr-core&nbsp;0.1.17+</sub></p>

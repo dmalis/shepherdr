@@ -22,7 +22,7 @@ flow. It is written for any repo; Shepherdr's own is the first.
 
 | Word | Meaning |
 |---|---|
-| **finding** | One problem an agent recorded with `herdr-task feedback`: one row of the feedback record. |
+| **finding** | One problem an agent recorded with `shepherdr-task feedback`: one row of the feedback record. |
 | **the repo** | A GitHub project Triage is on for. Shepherdr findings go to the feedback repo (`agents.feedback_repo`). |
 | **the repo's space** | The space on the repo's pinned checkout, where its Triage schedule runs. |
 | **own issue** | An issue Triage's publisher posted, proven by a **receipt** on its finding: `{repo, number, rev, marker, at}`. |
@@ -63,7 +63,7 @@ flow. It is written for any repo; Shepherdr's own is the first.
 
 ### 1. Find
 
-Unchanged: `herdr-task feedback "<line>" --details … --fix … --kind …`, saved at once. People also write issues on
+Unchanged: `shepherdr-task feedback "<line>" --details … --fix … --kind …`, saved at once. People also write issues on
 GitHub. The repo's issue forms (Bug, Idea) set `needs-triage` and the kind.
 
 Each report keeps where it came from (#428, `triage_stale.provenance`): when it was made, the machine's role
@@ -73,7 +73,7 @@ machine's reports come in with their times and these fields only, never their sp
 
 ### 2. File
 
-`herdr-task triage publish` is a script, not an agent. It runs on the serving machine's service tick, at most every 10
+`shepherdr-task triage publish` is a script, not an agent. It runs on the serving machine's service tick, at most every 10
 minutes, while something waits. Once Triage is on for a repo, it is that repo's only publisher
 ([Turning it on](#turning-it-on)).
 
@@ -92,7 +92,7 @@ minutes, while something waits. Once Triage is on for a repo, it is that repo's 
   kept in Triage's record (`maybe_fixed`) and listed in the digest (its title only when it passes the privacy check).
   One report from code that already has that commit keeps it live, and it posts as before. The person's own yes on its
   card, for its exact text, given after the row said so, still posts it. Upstream's commits count too: they reach main through the sync's merge.
-- **The sweep** (`herdr-task triage stale`, read only): the repo's open issues filed from findings whose every report
+- **The sweep** (`shepherdr-task triage stale`, read only): the repo's open issues filed from findings whose every report
   predates a likely fix on main, with the commit and why (it names the issue with "Fix #n" or "Part of #n", or the
   rules above). A copy's times come from the other machine's list, else the copy's own; an issue with reports that kept
   no time says so. It posts, labels and closes nothing; the person or the Assistant acts on the list.
@@ -121,7 +121,7 @@ minutes, while something waits. Once Triage is on for a repo, it is that repo's 
   day: one problem in other words five to twenty times, problems already fixed, and problems a queued task was fixing;
   about 230 were closed by hand. Every path that would open a new issue now asks the gate first: Triage's publisher,
   right before each post (so a post earlier in the same pass counts), `feedback --file` before its draft, and the
-  skills' by-hand filings (`herdr-task triage gate --title …`, read only). It checks, in order, and the first that
+  skills' by-hand filings (`shepherdr-task triage gate --title …`, read only). It checks, in order, and the first that
   holds decides:
   1. **Being fixed now:** a task not done (todo, queued, running, ready) in any checkout of the repo lists the issue it
      is (`#n` or its link in the title or brief, or a Triage fix's link), or its title and the head of its brief share
@@ -129,7 +129,7 @@ minutes, while something waits. Once Triage is on for a repo, it is that repo's 
      umbrella (`Part of #235`) and links nothing; a `#n` the report names with fewer than 2 of that issue's or task's
      title words is only a candidate (named in passing). → `attach`: no new issue. With an open issue the task lists,
      the report goes there as a comment; else the space's Assistant hears it as news (never the task's own chat:
-     `herdr-task reply` is the person's), marked told only once it was sent.
+     `shepherdr-task reply` is the person's), marked told only once it was sent.
   2. **Already open:** an open issue carries the finding's own marker, is named by it, or its title shares at least 4
      telling words (60% of the shorter). → `comment`: "Reported again" with the report's date and what it adds, through
      the same post, marker and reconcile as a create. One Triage comment per issue a day: later copies are covered by it.
@@ -164,14 +164,14 @@ minutes, while something waits. Once Triage is on for a repo, it is that repo's 
 - **Pace:** one write at a time, two seconds apart, at most 10 new issues an hour and 30 a day per repo. The backlog's
   batch yes (below) is paced by GitHub's documented limits instead of that cap: still two seconds apart, at most 300 new
   issues an hour (its own and Triage's count together, in every repo). Every call
-  goes through herdr-task's budget gate (`ghbudget.py`, #201), whose wait is kept on disk. A primary limit waits for
+  goes through shepherdr-task's budget gate (`ghbudget.py`, #201), whose wait is kept on disk. A primary limit waits for
   its reset. A secondary limit waits `retry-after`, else one minute, doubling up to 30 minutes. While it waits,
   nothing is sent.
 
 ### 3. Score
 
 The Triage schedule's run is an agent in the repo's checkout. It applies no labels itself. It reads the open
-`needs-triage` issues and writes one JSON list to `herdr-task triage score -`:
+`needs-triage` issues and writes one JSON list to `shepherdr-task triage score -`:
 
 ```json
 [{"issue": 241, "score": 4, "why": "…", "fingerprint": "ready/reviewed-head-refused", "area": "patch",
@@ -211,7 +211,7 @@ phone, +1; on the serving machine, +1.
 
 ### 4. Act
 
-`herdr-task triage act` is code, run at the end of each scoring run. What it may do follows the repo's **level**:
+`shepherdr-task triage act` is code, run at the end of each scoring run. What it may do follows the repo's **level**:
 
 | Level | What it does |
 |---|---|
@@ -241,7 +241,7 @@ task, `act` checks:
 - fewer than fixes a day started today, counted from the linked tasks;
 - no task is already linked to this issue that is open and not blocked.
 
-The link is written in the `herdr-task add` call, so the task is the reservation. A linked task still in `todo` (a
+The link is written in the `shepherdr-task add` call, so the task is the reservation. A linked task still in `todo` (a
 crash after the add) is started or removed by the next run. At the launch itself, queued and recovered starts
 included, `act` checks again that the owner's `labeled` event still stands and that an approved hash still matches the
 title and body. If either doesn't, it asks again. After the task starts, `ready` becomes `fixing` in one
@@ -267,8 +267,8 @@ it.
 
 **The other actions:**
 
-- **An own 3** goes to the repo's space's Assistant as news (`herdr-task tell-assistant`): "this may fit a running
-  task". The Assistant decides. Triage never sends to a task, because `herdr-task reply` is the person's send path.
+- **An own 3** goes to the repo's space's Assistant as news (`shepherdr-task tell-assistant`): "this may fit a running
+  task". The Assistant decides. Triage never sends to a task, because `shepherdr-task reply` is the person's send path.
 - **A decision** goes to the same Assistant, which asks one question card with its recommendation first. The answer
   is a label the person sets: `ready`, `later`, or a close as not planned.
 - **Everything else waits**, and the digest counts it.
@@ -286,7 +286,7 @@ install step, with its health check and rollback.
   stays open with `device-check`. The old pass no longer closes by patch-list membership or rewrites bodies. An issue
   with no linked fix is closed by the person.
 - **The weekly digest:** one plain message per repo with Triage on, in its space's chat, on Monday morning
-  (`herdr-task triage digest`, fixed words over titles). It covers:
+  (`shepherdr-task triage digest`, fixed words over titles). It covers:
   - what's live, what's being fixed, and what waits, by score;
   - what may be fixed already and so wasn't filed, with its commit;
   - what's paused, and why;
@@ -329,7 +329,7 @@ Only the sync writes the sync labels. Code writes labels only from this list.
 - **One pause: the Triage schedule's own.** Pause and Resume are in Tasks › Scheduled, on the phone too, and on
   Triage's Settings page. While it's paused, or the plugin is off, nothing is filed, scored or started, Run now
   included. Triage checks this when a task is added and again when a queued task starts.
-- **At the merge call itself** (herdr-task's merge, the scheduler's merges included), a Triage fix merges like any
+- **At the merge call itself** (shepherdr-task's merge, the scheduler's merges included), a Triage fix merges like any
   task in its repo: the repo's Merge, Review and rounds, with the same guarantees every task has today. Two things
   still win there:
   - a paused schedule: the task waits under Ready ("Waits: Triage is paused for this repo") and merges on Resume if
@@ -337,7 +337,7 @@ Only the sync writes the sync labels. Code writes labels only from this list.
   - `merge=ask` (from Ask me before merging, or because it's an outside issue), even over an earlier Accept's
     `auto_merge`.
 
-  herdr-task merges directly (`gh pr merge`), never through GitHub's auto-merge, so nothing waits at GitHub. Before
+  shepherdr-task merges directly (`gh pr merge`), never through GitHub's auto-merge, so nothing waits at GitHub. Before
   Score and fix, our repo also requires `fork-check` (the person's yes: a ruleset change).
 - **Our install holds while Triage is paused.** The install step compares the pinned candidate with the installed
   build. Any Triage fix between them holds the whole install (`held`, blocker `triage-paused`).
@@ -351,7 +351,7 @@ Only the sync writes the sync labels. Code writes labels only from this list.
 
 ## Privacy
 
-The check (`triage_public.py`, in herdr-task) runs on the exact payload of every GitHub call Triage makes, inside the
+The check (`triage_public.py`, in shepherdr-task) runs on the exact payload of every GitHub call Triage makes, inside the
 one wrapper every call goes through. It says what kind of thing it found and on which line, never the text. Its answer
 is pass, unsure or hit.
 
@@ -362,7 +362,7 @@ is pass, unsure or hit.
   - the names of the machine's other spaces and repos (the settings file, and `gh repo list` once a day);
   - `triage.private_words`;
   - what `fork/sync/public.py` refuses: tailnet and `.local` names, IP addresses, installer output and tracebacks.
-    It is ported, since herdr-task can't import `fork/`.
+    It is ported, since shepherdr-task can't import `fork/`.
   - a task's key (`AB-12`: a board's prefix and number, in any case for this machine's own boards; not a standard's or
     model's name such as UTF-8 or GPT-5), in a sentence, a list or a path, which
     `feedback.redact()` already turns into "a task" (several in a row: "some tasks") in every draft.
@@ -387,15 +387,15 @@ for another machine's):
 | `triage.ask_merge` | on, off | on |
 
 Ask me before merging starts on everywhere, as a human approves first: a repo turns it off under Set here once it
-trusts the fixes. Only the person sets them: the service saves them, and herdr-task refuses them from an agent's terminal.
+trusts the fixes. Only the person sets them: the service saves them, and shepherdr-task refuses them from an agent's terminal.
 `triage.rules` and `triage.private_words` live only in the settings file.
 
 **Settings › Triage** is the plugin's page (a `SettingsSection`). It has the Tasks page's "Applies to" picker, moved
 into a shared component; the rows "Same as Everything", "Set here" and Reset; and the repo's schedule with Pause or
 Resume. The keys join the existing config action and snapshot (`service/next.ts`), validated there.
 
-**The schedule:** switching a repo on from Off makes its Triage schedule (`herdr-task auto add`, pinned to the checkout
-and machine, `--fold`). Switching to Off pauses it. Its check, `herdr-task triage due`, runs every hour (#229). The
+**The schedule:** switching a repo on from Off makes its Triage schedule (`shepherdr-task auto add`, pinned to the checkout
+and machine, `--fold`). Switching to Off pauses it. Its check, `shepherdr-task triage due`, runs every hour (#229). The
 schedule runs when there is one of these:
 
 - a new `ready`, or a new app's yes;
@@ -411,7 +411,7 @@ events page by page, the first page conditional, and moves its cursor forward on
 ## The plugin
 
 `web/plugins/triage/client.tsx` is listed in `web/plugins.json` and switched by `everywhere.plugins_off`. Its snapshot
-part, its actions and the app's yes are in `service/triage.ts`; the engine is `herdr_task/triage*.py`. Switched off,
+part, its actions and the app's yes are in `service/triage.ts`; the engine is `shepherdr_task/triage*.py`. Switched off,
 everything stops. It has the Settings page and the yes cards (in Needs you). A "fixing, waiting, needs you" screen
 comes only if the person misses one. A second loop would make it "Loops"; nothing is built for that now.
 
@@ -462,7 +462,7 @@ For each repo, in this order:
   its words and on the finding's own words before redaction. Each is ticked, grouped by kind, with its exact title and
   text. One Yes posts the ticked ones. Below them, the drafts the check held back, or that are a comment, are each
   their own card with their own Yes and No. The rules:
-  - The Yes comes from the app only (`service/triage.ts` `answerBatch`). No herdr-task command or agent can give it.
+  - The Yes comes from the app only (`service/triage.ts` `answerBatch`). No shepherdr-task command or agent can give it.
   - It is bound to the list's hash: the repo, and each draft's finding, revision and text hash. A list that changed
     since it opened asks again.
   - Each ticked draft is read again. One that changed, was answered or is posting drops out and waits again. An
@@ -501,7 +501,7 @@ For each repo, in this order:
 
 - GitHub only, with the person's own login and the official `gh`, on the person's own repos, serially, inside the
   documented limits and the AUP. Nothing goes to upstream or anyone else's repo.
-- Fixes start through `herdr-task add` and `start`. Nothing reads an agent's sign-in, tokens, usage or settings
+- Fixes start through `shepherdr-task add` and `start`. Nothing reads an agent's sign-in, tokens, usage or settings
   files, types into an agent or answers its prompts. Nothing is retried, above all after a usage or quota refusal.
 - docs/agents-and-terms.md gets a dated row in the phase that first starts fixes unattended.
 

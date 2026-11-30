@@ -3,8 +3,8 @@
   "name": "Quiet stall view",
   "umbrella": 438,
   "files": [
-    "mods/tasks/bin/herdr_task/news.py",
-    "mods/tasks/bin/herdr_task/stalls.py",
+    "mods/tasks/bin/shepherdr_task/news.py",
+    "mods/tasks/bin/shepherdr_task/stalls.py",
     "service/main.ts",
     "service/next.ts",
     "service/stalls.ts",

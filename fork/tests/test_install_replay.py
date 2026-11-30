@@ -2,7 +2,7 @@
 on the sync world: skipped runs, one CI failure across several installs, and a rollback followed by a healthy
 install. Each case is a reported run (dmalis/shepherdr#369, #363, #362, #307), replayed as it happened, several runs
 in a row, so a fix that holds for one call but breaks the next run's words shows here. The fourth replay, a schedule
-check that fails twice in a row (feedback b0a66147cb), is herdr-task's: test/test_herdr_task.py's ScheduleCheck and
+check that fails twice in a row (feedback b0a66147cb), is shepherdr-task's: test/test_shepherdr_task.py's ScheduleCheck and
 test/test_flow.py's "install-check" case. gh is a fake (syncworld): nothing here reaches GitHub."""
 import os
 import sys
@@ -14,9 +14,10 @@ import home_guard  # noqa: E402,F401  (first: a throwaway HOME)
 import shlex  # noqa: E402
 import time  # noqa: E402
 import unittest  # noqa: E402
+from unittest import mock  # noqa: E402
 
 import syncworld  # noqa: E402
-from sync import gate, merged, state  # noqa: E402
+from sync import gate, merged, names, state  # noqa: E402
 
 GREEN = syncworld.GREEN
 RUNNING = [{"name": "check", "status": "in_progress", "conclusion": None},
@@ -86,7 +87,8 @@ class Replay(syncworld.World):
         self.merge("docs/notes.md", "Notes on the install")
         settled, done = self.a_run("SYNC-1")
         self.assertEqual((settled["path"], done["outcome"]), ("skip", "nothing"), (settled, done))
-        self.assertEqual(done["command"], gate.ready_cmd("SYNC-1", self.space))
+        with mock.patch.object(names, "task", return_value="shepherdr-task"):  # the world's fake is first on its PATH
+            self.assertEqual(done["command"], gate.ready_cmd("SYNC-1", self.space))
         self.assertTrue(done["command"].endswith("--nothing"))
 
         self.set_gh(checks={self.main0: CHECK_RED})

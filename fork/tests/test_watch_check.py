@@ -156,10 +156,10 @@ class WatchCheck(unittest.TestCase):
         self.assertIn(f"since={before}", self.calls()[-1][2])  # read from the last good checkpoint
 
     def test_the_scheduler_reads_its_answers_as_meant(self):
-        """Through herdr-task's own result handler (schedule_gate.run_check): moved is work, quiet is nothing, and a
+        """Through shepherdr-task's own result handler (schedule_gate.run_check): moved is work, quiet is nothing, and a
         read that fails is a failed check (never nothing to do, so an outage can't hide a reply)."""
         sys.path.insert(0, os.path.join(ROOT, "mods", "tasks", "bin"))
-        from herdr_task import schedule_gate
+        from shepherdr_task import schedule_gate
         from unittest import mock
         job = {"id": 1, "folder": self.space, "command": CHECK, "why": ["time"]}
         self.answers("eliasstravik/shepherdr", [])

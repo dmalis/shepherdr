@@ -4,10 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 // fork #11 (dmalis/shepherdr): Review rounds and Must fix are back in the web app's Settings › Tasks, for Everything and
-// each repo. The rows show and change what upstream's service and herdr-task already keep: tasks.review_rounds and
+// each repo. The rows show and change what upstream's service and shepherdr-task already keep: tasks.review_rounds and
 // tasks.must_fix, with core/settings.js's words. A failure here means upstream changed a seam the patch relies on.
 const file = join(mkdtempSync(join(tmpdir(), "fork-11-")), "settings.json");
-process.env.HERDR_TASK_SETTINGS = file;
+process.env.SHEPHERDR_TASK_SETTINGS = file;
 const { Settings } = await import("./settings.ts");
 const { configOf, setConfig } = await import("./next.ts");
 const CORE: any = await import("../core/settings.js");
@@ -32,8 +32,8 @@ test("#11: the service's own rows keep their keys, words and values", () => {
   expect(rows.find((r) => r.key === "tasks.must_fix")).toMatchObject({ value: "Major and up", options: ["Blockers", "Major and up", "Everything"] });
 });
 
-test("#11: herdr-task still reads the same keys and values", () => {
-  const py = readFileSync(join(import.meta.dir, "../mods/tasks/bin/herdr_task/settings.py"), "utf8");
+test("#11: shepherdr-task still reads the same keys and values", () => {
+  const py = readFileSync(join(import.meta.dir, "../mods/tasks/bin/shepherdr_task/settings.py"), "utf8");
   expect(py).toContain('LEVELS = ["blocker", "major", "minor"]');
   expect(py).toMatch(/"review_rounds": 0, "must_fix": "major"/);
   expect(py).toContain('int(k.get("review_rounds") or 0)');
@@ -82,7 +82,7 @@ test("#11: the Tasks page still draws the rows, under the review switch and befo
   expect(at('<Seg label="Merge"')).toBeGreaterThan(at("<ReviewRows "));
 });
 
-test("#5: Final check, set and Reset for Everything and a repo, as herdr-task reads it (tasks.final_check true)", () => {
+test("#5: Final check, set and Reset for Everything and a repo, as shepherdr-task reads it (tasks.final_check true)", () => {
   writeFileSync(file, JSON.stringify({ everywhere: { tasks: { review_rounds: 1 } } }));
   expect(config().all).toMatchObject({ finalCheck: false });
   setConfig("all", "final_check", true);
@@ -95,11 +95,11 @@ test("#5: Final check, set and Reset for Everything and a repo, as herdr-task re
   expect(config().repos![0]).toMatchObject({ finalCheck: false, own: ["final_check"] });
   setConfig("repo:/r/shop", "final_check", null);
   expect(read().repos?.["/r/shop"]?.tasks).toBeUndefined();
-  const py = readFileSync(join(import.meta.dir, "../mods/tasks/bin/herdr_task/review_records.py"), "utf8");
+  const py = readFileSync(join(import.meta.dir, "../mods/tasks/bin/shepherdr_task/review_records.py"), "utf8");
   expect(py).toContain(`.get("final_check") is True`);
 });
 
-// dmalis/shepherdr#602, What applies here: the whole path, the stored task (herdr-task's JSON) through the model's row
+// dmalis/shepherdr#602, What applies here: the whole path, the stored task (shepherdr-task's JSON) through the model's row
 // and enrich to the task page's rows, beside its repo's. A failure here means a seam the view relies on moved.
 test("#602: a task's own seven rounds, its brief's kept rounds and Merge right away beside Waiting for proof", async () => {
   const { Model } = await import("./model.ts");

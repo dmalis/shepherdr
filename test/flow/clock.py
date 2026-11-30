@@ -6,7 +6,7 @@ agent counts as starting (STARTING_MS), "Ready just now" (core/tasks.js ago()). 
 forward() (test_flow.py's wait(): a news line settling, 5.5 s, as the real sleep it replaces), or the task's own times
 moved back (later(), age(), edit_task()). The longest case has 15 steps: 15 s of steps, the same as a fast machine's.
 
-One file per run, clock.json in its fake core's folder (FLOW_HC_DIR): {"at": the run's time in ms}. herdr-task reads it
+One file per run, clock.json in its fake core's folder (FLOW_HC_DIR): {"at": the run's time in ms}. shepherdr-task reads it
 through test/flow/ht.py (base.now), the service through test/flow/clock.ts (Date.now). Without the file both keep the
 real clock (the harness's other tests, a real core)."""
 import json

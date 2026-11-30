@@ -18,7 +18,7 @@ export function swipeActs(snap: Snapshot, t: Task): SlideAct[] {
   const out: SlideAct[] = []
   const sc = shortcutOf(snap, t)
   if (sc) out.push({ key: 'shortcut', label: sc.label, name: sc.name, icon: sc.icon, run: sc.run })
-  // herdr-task refuses to archive a task while its agent works: no Archive to fail on a working one
+  // shepherdr-task refuses to archive a task while its agent works: no Archive to fail on a working one
   const archive = !t.archived && tstate(t) !== 'working'
   // its Changes (the diff plugin's row), when there is room beside the shortcut and Archive
   const changes = registry.taskMenu.flatMap((m) => m.rows(t, 'row')).find((r) => r.label === 'Changes' && r.run)

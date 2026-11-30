@@ -1,12 +1,12 @@
 """What a throwaway Shepherdr starts ends with it, and a throwaway real service in one command (dmalis/shepherdr#530).
 
 - The mark: every process a throwaway starts gets MARK=<the throwaway's own random id> in its environment, and its
-  children inherit it, the detached ones too. herdr-task's start leaves `_track` running in a session of its own, and
+  children inherit it, the detached ones too. shepherdr-task's start leaves `_track` running in a session of its own, and
   it asks `hc get` every 5 s while the worker's terminal lives. Once a test removed its fake hc, that call fell
   through PATH to the real hc, which started a real herdr-core for the test's session: they ran for days. marked()
   finds a throwaway's processes by that id alone, never by a name or a command line (no pkill -f), and end() ends them.
 - Service: one throwaway real service (AGENTS.md, "A throwaway real service"): a herdr-core session of its own, the
-  service on its own port and data folder, its own task store and settings file, herdr-task and herdr-artifact
+  service on its own port and data folder, its own task store and settings file, shepherdr-task and shepherdr-artifact
   wrappers that run this checkout's copies, and on close every process it started stopped, its folders removed, and
   the core's state folder (~/.local/state/herdr-core/<session>) removed when it made it.
 
@@ -121,7 +121,7 @@ def end(token, keep=lambda argv: False, grace=3.0):
 
 def pinned_socket(config):
     """The one socket herdr-core's config names for every session (a top-level `socket = "…"`), or None: then every
-    session, a throwaway one too, would reach the core there (herdr_task/base.py pinned_socket)."""
+    session, a throwaway one too, would reach the core there (shepherdr_task/base.py pinned_socket)."""
     try:
         with open(config) as f:
             lines = f.read().splitlines()
@@ -207,11 +207,11 @@ class Service:
 
     tree: the checkout it runs (this one). page: also a page in front of it on 127.0.0.1:<page> (web/demo/live.ts).
     jobs: the service's background work (the scheduler's rounds), off by default: service/jobs.ts runs the installed
-    herdr-task for them, not this checkout's.
+    shepherdr-task for them, not this checkout's.
 
     It keeps HOME (the account's, from the command; a test's throwaway one in a test) but nothing else of yours: its
     core is in a runtime folder of its own (`XDG_RUNTIME_DIR=<it> HC_SESSION=<session> hc ...` reaches it), with
-    herdr-task's throwaway switch (HERDR_TASK_THROWAWAY); Shepherdr's own folders (settings, artifacts, the service's
+    shepherdr-task's throwaway switch (SHEPHERDR_TASK_THROWAWAY); Shepherdr's own folders (settings, artifacts, the service's
     state) are under its root (SHEPHERDR_HOME), so a page's Delete never reaches your artifacts; and the service runs
     the wrappers (SHEPHERDR_HERDR_TASK, SHEPHERDR_HERDR_ARTIFACT). A herdr-core config that pins one socket for every
     session would put even a throwaway session on the live core: then it refuses to start."""
@@ -240,7 +240,7 @@ class Service:
             os.makedirs(p)
         with open(self.settings, "w") as f:
             f.write("{}\n")
-        # its core's sockets: a short folder of its own (herdr-task's throwaway switch needs one: base.throwaway_problem)
+        # its core's sockets: a short folder of its own (shepherdr-task's throwaway switch needs one: base.throwaway_problem)
         self.run_dir = short_dir("shep-svr-")
         self.state = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.join(self.home, ".local", "state"),
                                   "herdr-core", self.session)
@@ -252,7 +252,7 @@ class Service:
         self._wrappers()
 
     def _wrappers(self):
-        for name, path in (("herdr-task", "mods/tasks/bin/herdr-task"), ("herdr-artifact", "mods/artifacts/bin/herdr-artifact")):
+        for name, path in (("shepherdr-task", "mods/tasks/bin/shepherdr-task"), ("shepherdr-artifact", "mods/artifacts/bin/shepherdr-artifact")):
             p = os.path.join(self.bin, name)
             with open(p, "w") as f:
                 f.write(f'#!/bin/sh\nexec "{sys.executable}" "{os.path.join(self.tree, path)}" "$@"\n')
@@ -265,11 +265,11 @@ class Service:
         e = {**keep, "HOME": self.home, "TERM": os.environ.get("TERM") or "xterm-256color",
              "PATH": f"{self.bin}:{unguarded(os.environ.get('PATH', '/usr/bin:/bin'))}",
              "SHEPHERDR_SESSION": self.session, "HC_SESSION": self.session, "SHEPHERDR_PORT": str(self.port),
-             "SHEPHERDR_WEB": "off", "SHEPHERDR_DATA": self.data, "HERDR_TASK_STORE": self.store,
-             "HERDR_TASK_SETTINGS": self.settings, "SHEPHERDR_NO_MIGRATE": "1", "SHEPHERDR_HOME": self.shep,
-             "SHEPHERDR_HERDR_TASK": os.path.join(self.bin, "herdr-task"),
-             "SHEPHERDR_HERDR_ARTIFACT": os.path.join(self.bin, "herdr-artifact"), "HERDR_APP_HOME": self.app,
-             "XDG_RUNTIME_DIR": self.run_dir, "HERDR_TASK_THROWAWAY": "1", MARK: self.token}
+             "SHEPHERDR_WEB": "off", "SHEPHERDR_DATA": self.data, "SHEPHERDR_TASK_STORE": self.store,
+             "SHEPHERDR_TASK_SETTINGS": self.settings, "SHEPHERDR_NO_MIGRATE": "1", "SHEPHERDR_HOME": self.shep,
+             "SHEPHERDR_HERDR_TASK": os.path.join(self.bin, "shepherdr-task"),
+             "SHEPHERDR_HERDR_ARTIFACT": os.path.join(self.bin, "shepherdr-artifact"), "HERDR_APP_HOME": self.app,
+             "XDG_RUNTIME_DIR": self.run_dir, "SHEPHERDR_TASK_THROWAWAY": "1", MARK: self.token}
         for k in ("XDG_STATE_HOME", "XDG_CONFIG_HOME"):
             if os.environ.get(k):
                 e[k] = os.environ[k]
@@ -303,14 +303,14 @@ class Service:
         r = subprocess.run(["bun", "-e", probe], cwd=self.tree, env=self.env(), capture_output=True, text=True, timeout=60)
         if r.stdout.strip() != "true":
             return f"its service keeps your own folders ({(r.stdout + r.stderr).strip()[-200:]})"
-        a = subprocess.run([os.path.join(self.bin, "herdr-artifact"), "where"], cwd=self.root, env=self.env(),
+        a = subprocess.run([os.path.join(self.bin, "shepherdr-artifact"), "where"], cwd=self.root, env=self.env(),
                            capture_output=True, text=True, timeout=60)
         try:
             store = json.loads(a.stdout)["store"]
         except (ValueError, KeyError, TypeError):
-            return f"its herdr-artifact didn't say where ({(a.stdout + a.stderr).strip()[-200:]})"
+            return f"its shepherdr-artifact didn't say where ({(a.stdout + a.stderr).strip()[-200:]})"
         if not store.startswith(self.shep + "/"):
-            return f"its herdr-artifact keeps artifacts in {store}"
+            return f"its shepherdr-artifact keeps artifacts in {store}"
         return None
 
     def start(self, wait=60):
@@ -390,7 +390,7 @@ class Service:
             stop_group(self.service)
             if self.log:
                 self.log.close()
-            # the rest first (herdr-task's detached ones), so nothing asks hc again and starts the core anew
+            # the rest first (shepherdr-task's detached ones), so nothing asks hc again and starts the core anew
             end(self.token, keep=is_core)
             stuck = stop_core(self.hc, lambda: socket_up(self.socket()))
         finally:
@@ -432,7 +432,7 @@ def main(argv=None):
     s.add_argument("--page", type=int, help="also a page in front of it on 127.0.0.1:PAGE (web/demo/live.ts)")
     s.add_argument("--tree", default=ROOT, help="the checkout to run (this one)")
     s.add_argument("--jobs", action="store_true",
-                   help="the service's background work too (its scheduler runs the installed herdr-task)")
+                   help="the service's background work too (its scheduler runs the installed shepherdr-task)")
     a = p.parse_args(argv)
 
     def stop(signum, frame):

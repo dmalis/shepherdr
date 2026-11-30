@@ -1,8 +1,8 @@
-// fork "Needs you 6a: wait lifecycle" (the design: fork/specs/needs-you.md): each inferred wait as herdr-task keeps it
-// where it happens (mods/tasks/bin/herdr_task/wait_record.py), on the task as `wait`. The service passes it on as the
+// fork "Needs you 6a: wait lifecycle" (the design: fork/specs/needs-you.md): each inferred wait as shepherdr-task keeps it
+// where it happens (mods/tasks/bin/shepherdr_task/wait_record.py), on the task as `wait`. The service passes it on as the
 // task's `wait` only while it is open and of the kind the service reads now, so web/shared/attention.ts keys its
 // action by the record (its id, first seen and deadline) instead of a guess from the task's status. A wait whose record
-// hasn't landed yet (the service reads live, herdr-task each tick) stays Shepherdr's, quiet, until it has.
+// hasn't landed yet (the service reads live, shepherdr-task each tick) stays Shepherdr's, quiet, until it has.
 import type { HandUp, WaitRecord } from "../web/shared/types.ts";
 
 const KINDS = new Set(["reply", "attention", "stopped"]);
@@ -16,12 +16,12 @@ export function waitRecordOf(raw: unknown, needs: string | null | undefined): Wa
   const first = Number(w.first), deadline = Number(w.deadline);
   if (!Number.isFinite(first) || first <= 0 || !Number.isFinite(deadline)) return undefined;
   const up = handUpOf(w.up);
-  // Stalls 4b: a reply wait whose worker's words ask nothing (herdr_task/wait_record.py statement())
+  // Stalls 4b: a reply wait whose worker's words ask nothing (shepherdr_task/wait_record.py statement())
   const statement = w.kind === "reply" && w.statement === true;
   return { id: w.id.slice(0, 64), gen: Math.max(1, Math.floor(Number(w.gen) || 1)), kind: w.kind as WaitRecord["kind"], first, deadline, ...(statement ? { statement: true as const } : {}), ...(up ? { up } : {}) };
 }
 
-/** fork "Needs you 6b": the wait's hand-up (herdr_task/hand_up.py), checked */
+/** fork "Needs you 6b": the wait's hand-up (shepherdr_task/hand_up.py), checked */
 export function handUpOf(raw: unknown): HandUp | undefined {
   if (!raw || typeof raw !== "object") return undefined;
   const u = raw as Record<string, unknown>;
@@ -30,7 +30,7 @@ export function handUpOf(raw: unknown): HandUp | undefined {
   const why = typeof u.why === "string" ? u.why.trim().slice(0, 300) : "";
   const choices = Array.isArray(u.choices) ? [...new Set(u.choices.filter((c): c is string => typeof c === "string").map((c) => c.trim().slice(0, 40)).filter(Boolean))].slice(0, 4) : [];
   const settled = Number(u.settled);
-  // dmalis/shepherdr#617: which of its choices Herdr does itself on this wait (herdr_task/overrides.py bind_acts)
+  // dmalis/shepherdr#617: which of its choices Herdr does itself on this wait (shepherdr_task/overrides.py bind_acts)
   const acts = Object.fromEntries(Object.entries(u.acts && typeof u.acts === "object" ? u.acts as Record<string, unknown> : {})
     .filter(([c, a]) => choices.includes(c) && (a === "review_more" || a === "final_check_off"))) as HandUp["acts"];
   return { at, what, lead: u.lead.slice(0, 64), ...(why ? { why } : {}), ...(choices.length ? { choices } : {}), ...(Number.isFinite(settled) && settled > 0 ? { settled } : {}),
@@ -40,7 +40,7 @@ export function handUpOf(raw: unknown): HandUp | undefined {
 /** what a task carries of its wait (service/next.ts enrich): x is its row's facts (service/model.ts: wait, keeps_waits),
  *  needs the kind the service reads now, waiting whether it is under Needs you. Its open record; else, from a source
  *  that keeps records, waitPending while an inferred wait's record hasn't landed (it stays quiet until it has, so it is
- *  told once, under the id that lasts); else nothing (an older herdr-task: the old key). */
+ *  told once, under the id that lasts); else nothing (an older shepherdr-task: the old key). */
 export function waitOf(x: { wait?: unknown; keeps_waits?: boolean }, needs: string | null | undefined, waiting: boolean): { wait?: WaitRecord; waitPending?: true } {
   if (!waiting) return {};
   const wait = waitRecordOf(x.wait, needs);

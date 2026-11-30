@@ -2,7 +2,7 @@
 
 "Wait for my Accept" (the default): a pull request whose change adds, changes, renames or removes the task's vision file
 never merges on its own, whatever Merge says; Accept merges it. "Like any other change": it follows Merge. Bound to the
-exact head. Run in test_herdr_task.TaskFlow's throwaway git repo and store (its setUp reused, never subclassed); gh is
+exact head. Run in test_shepherdr_task.TaskFlow's throwaway git repo and store (its setUp reused, never subclassed); gh is
 always a fake."""
 
 import home_guard  # noqa: F401  (first: a throwaway HOME)
@@ -15,16 +15,16 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "mods", "tasks", "bin"))
 sys.path.insert(0, os.path.join(ROOT, "test"))
 
-from herdr_task import merge_guard, vision, vision_hold  # noqa: E402
-from herdr_task.base import Fail  # noqa: E402
-import herdr_task.commands as commands  # noqa: E402
-import test_herdr_task  # noqa: E402  (its class reused below, never imported by name: it would run here too)
+from shepherdr_task import merge_guard, vision, vision_hold  # noqa: E402
+from shepherdr_task.base import Fail  # noqa: E402
+import shepherdr_task.commands as commands  # noqa: E402
+import test_shepherdr_task  # noqa: E402  (its class reused below, never imported by name: it would run here too)
 
 PLAIN = "# Vision\n\nShips small, readable changes.\n"
 
 
 class Base(unittest.TestCase):
-    _f = test_herdr_task.TaskFlow
+    _f = test_shepherdr_task.TaskFlow
     setUp_flow, patch, git, commit, settings = _f.setUp, _f.patch, _f.git, _f.commit, _f.settings
 
     def setUp(self):
@@ -54,7 +54,7 @@ class Base(unittest.TestCase):
         self.settings_mod = self.settings(d)
         # the person's own shell (no herdr-core terminal): the agent cases below say theirs
         env = {k: v for k, v in os.environ.items() if k not in ("HC_TERMINAL_ID", "HC_TERMINAL_SOCKET")}
-        self.patch(os, "environ", {**env, "HERDR_TASK_SETTINGS": self.settings_mod.SETTINGS})
+        self.patch(os, "environ", {**env, "SHEPHERDR_TASK_SETTINGS": self.settings_mod.SETTINGS})
 
     def change(self, words="A new line.\n", rel="VISION.md"):
         with open(os.path.join(self.wt, rel), "a") as f:
@@ -293,7 +293,7 @@ class AtTheMerge(Base):
     def test_merge_ask_me_first_s_accept_still_merges(self):
         a = self.change()
         self.patch(vision_hold, "mode", lambda s, t=None, space=None: ("accept", None))
-        import herdr_task.settings as settings
+        import shepherdr_task.settings as settings
         self.patch(settings, "merge_policy", lambda s, t: "ask")
         self.assertEqual(self.policy("ask"), "ask")
         vision_hold.asked(self.store, self.task)
@@ -307,7 +307,7 @@ class AtTheMerge(Base):
         pair's diff is checked: a vision change there holds, a clean one merges and is what the Accept is for"""
         a = self.commit(self.wt, "other work", "a.txt")
         self.patch(vision_hold, "mode", lambda s, t=None, space=None: ("accept", None))
-        import herdr_task.settings as settings
+        import shepherdr_task.settings as settings
         self.patch(settings, "merge_policy", lambda s, t: "ask")
         self.assertEqual(self.policy("ask"), "ask")
         vision_hold.asked(self.store, self.task)
@@ -600,7 +600,7 @@ class AtTheMerge(Base):
     args = Base._f.args
 
     def card(self):
-        """`herdr-task accept` as the card sends it: the pair it shows (vision_held)."""
+        """`shepherdr-task accept` as the card sends it: the pair it shows (vision_held)."""
         h = self.task["vision_held"]
         return self.args(head=h["head"], base=h["base"])
 
@@ -626,7 +626,7 @@ class AtTheMerge(Base):
         return a, b
 
     def test_accept_merges_the_push_its_card_showed_held(self):
-        """final check: `herdr-task accept` on the parked b merges b itself (GitHub still shows it), never back to its
+        """final check: `shepherdr-task accept` on the parked b merges b itself (GitHub still shows it), never back to its
         worker; upstream's pin to the commit pushed holds every other merge"""
         a, b = self.parked_push()
         self.views = [self.views[0], {"state": "MERGED", "headRefOid": b, "mergeCommit": {"oid": "f00"}}]
@@ -637,7 +637,7 @@ class AtTheMerge(Base):
         self.assertNotIn("attention", self.task)
 
     def test_accept_sends_the_card_s_pair_and_merges_only_at_it(self):
-        """Codex's check: `herdr-task accept --head --base` (the card's click): a pair the card showed before merges
+        """Codex's check: `shepherdr-task accept --head --base` (the card's click): a pair the card showed before merges
         nothing and the card shows the one held; the pair it shows now merges"""
         a, b = self.parked_push()
         self.assertEqual(self.task["vision_held"], self.at(b, vision_hold.WHY + "."))
@@ -654,8 +654,8 @@ class AtTheMerge(Base):
         """Codex's focused check: a vision hold is the person's own Accept (dmalis/shepherdr#617's check): from an agent's
         terminal, even with the right pair, nothing is accepted, and an agent's accept sent elsewhere says so there"""
         a, b = self.parked_push()
-        from herdr_task import launch
-        self.patch(launch, "caller_labels", lambda: {"herdr.role": "worker", "herdr.task": "SD-1"})
+        from shepherdr_task import launch
+        self.patch(launch, "caller_labels", lambda: {"shepherdr.role": "worker", "shepherdr.task": "SD-1"})
         with self.assertRaisesRegex(Fail, "Only the person's own Accept"):
             commands.cmd_accept(self.card())
         self.assertEqual((self.merges, self.task["state"], self.task.get("accepted_at"), self.task.get("vision_for")),
@@ -665,14 +665,14 @@ class AtTheMerge(Base):
         """the Assistant's answer: Merge "ask me first", nothing held: an agent's Accept of a pull request that changes
         the vision file is refused, nothing accepted; one that leaves it alone goes on, binding no pair unchecked; the
         person's isn't refused"""
-        from herdr_task import launch
-        import herdr_task.settings as settings
+        from shepherdr_task import launch
+        import shepherdr_task.settings as settings
         a, b = self.parked_push()
         for k in ("vision_held", "auto_merge", "waits_why"):
             self.task.pop(k, None)
         self.patch(settings, "merge_policy", lambda s, t: "ask")
         self.pr_base = {**self.pr_base, "head": b}
-        self.patch(launch, "caller_labels", lambda: {"herdr.role": "worker", "herdr.task": "SD-1"})
+        self.patch(launch, "caller_labels", lambda: {"shepherdr.role": "worker", "shepherdr.task": "SD-1"})
         with self.assertRaisesRegex(Fail, "Only the person's own Accept merges a change"):
             commands.cmd_accept(self.args())
         self.assertEqual((self.merges, self.task["state"], self.task.get("accepted_at")), ([], "ready", None))
@@ -692,7 +692,7 @@ class AtTheMerge(Base):
 
     def test_who_accepts_is_told_by_617_s_check(self):
         """by_person: overrides.kind of the calling terminal's labels; --by-agent is never the person"""
-        from herdr_task import launch, overrides
+        from shepherdr_task import launch, overrides
         self.patch(launch, "caller_labels", lambda: {})
         seen = []
         self.patch(overrides, "kind", lambda labels: (seen.append(labels), "person")[1])
@@ -714,11 +714,11 @@ class AtTheMerge(Base):
 
     def test_an_agent_s_accept_sent_on_says_so(self):
         """cli.main: an accept from an agent's terminal that goes to another machine or a job carries --by-agent"""
-        from herdr_task import cli, feedback_page
+        from shepherdr_task import cli, feedback_page
         sent = []
         self.patch(feedback_page, "in_agent_terminal", lambda env=None: True)
         self.patch(cli, "remote", lambda machine, argv: (sent.append(argv), 0)[1])
-        self.patch(sys, "argv", ["herdr-task", "--on", "vmb", "accept", "SD-1"])
+        self.patch(sys, "argv", ["shepherdr-task", "--on", "vmb", "accept", "SD-1"])
         try:
             cli.main()
         except SystemExit:

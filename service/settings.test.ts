@@ -6,7 +6,7 @@ import { join } from "node:path";
 // a throwaway settings file, never ~/.herdr/shepherdr.json
 const file = join(mkdtempSync(join(tmpdir(), "shep-settings-")), "shepherdr.json");
 writeFileSync(file, JSON.stringify({ everywhere: { machine: { start_load: 2 } }, spaces: { sp1: { folder: "/x" } } }));
-process.env.HERDR_TASK_SETTINGS = file;
+process.env.SHEPHERDR_TASK_SETTINGS = file;
 const { Settings } = await import("./settings.ts");
 const CORE: any = await import("../core/settings.js");
 
@@ -197,7 +197,7 @@ test("Agents and Tasks say the window's words: the model button, Other CLI, Must
   s.start();
   s.choices = C.choicesFrom({ claude: { model: "opus[1m]", effort: "high", per: {} }, codex: { models: [{ id: "gpt-5", label: "GPT-5", efforts: ["low", "high"] }] } });
   const agents = s.sections(null).find((x) => x.name === "Agents" && x.level === "all")!;
-  expect(agents.rows.map((r) => r.label)).toEqual(["Assistant", "Workers", "Reviewer", "Reactions", "Suggested replies", "Feedback offers", "Feedback repo", "Feedback note"]);
+  expect(agents.rows.map((r) => r.label)).toEqual(["Assistant", "Workers", "Reviewer", "Reactions", "Suggested replies", "Feedback offers", "Codex permission", "Feedback repo", "Feedback note"]);
   expect(agents.rows[0].value).toBe("Opus 5.5 · 1M · High");
   expect(agents.rows[2]).toMatchObject({ value: "Other CLI (Codex)", agent: { unset: true, other: false } });
   const tasks = s.sections(null).find((x) => x.name === "Tasks" && x.level === "all")!;
@@ -251,6 +251,24 @@ test("Reactions: on by default for every agent, Everywhere's or a space's own", 
   expect(f.spaces.sp7.agents).toBeUndefined();
   expect(f.everywhere.agents).toBeUndefined();
   expect(() => s.set("agents.reactions", "maybe", "all")).toThrow();
+});
+
+// SHEP-565: Codex permission, Everywhere's only: unset is Auto (Shepherdr's default); Full access is kept as "full"
+test("Codex permission: Auto unless set, Everywhere only", () => {
+  writeFileSync(file, "{}");
+  const s = new Settings();
+  s.start();
+  const sp = { id: "sp7", name: "shop", machine: null, folder: "/shop" };
+  const row = (level: string) => s.sections(null, [sp]).find((x) => x.name === "Agents" && x.level === level)!.rows.find((r) => r.key === "agents.codex_perm");
+  expect(row("all")).toMatchObject({ label: "Codex permission", value: "Auto", options: ["Auto", "Read only", "Approve for me", "Full access"] });
+  expect(row("sp7")).toBeUndefined();
+  s.set("agents.codex_perm", "Full access", "all");
+  expect(JSON.parse(readFileSync(file, "utf8")).everywhere.agents).toEqual({ codex_perm: "full" });
+  expect(row("all")?.value).toBe("Full access");
+  expect(() => s.set("agents.codex_perm", "Full access", "sp7", sp)).toThrow();
+  expect(() => s.set("agents.codex_perm", "yolo", "all")).toThrow();
+  s.set("agents.codex_perm", "Auto", "all");
+  expect(JSON.parse(readFileSync(file, "utf8")).everywhere.agents).toBeUndefined();
 });
 
 // SHEP-48: SHEP-42 kept it as the Assistant's (assistant.reactions): read as the Agents row, moved on the next change
@@ -309,7 +327,7 @@ test("Feedback note: one line, Everywhere's only", () => {
   expect(JSON.parse(readFileSync(file, "utf8")).everywhere?.agents).toBeUndefined();
 });
 
-test("Extra flags (#1222): a box per CLI, Everywhere's or a space's own, kept as herdr-task's list", () => {
+test("Extra flags (#1222): a box per CLI, Everywhere's or a space's own, kept as shepherdr-task's list", () => {
   const s = new Settings();
   s.start();
   const scope = { id: "sp7", name: "api", machine: null, folder: "/api", repo: "/api" };
@@ -332,13 +350,13 @@ test("SHEP-275: When a task is accepted is a command box under the notes, Everyw
   const s = new Settings();
   s.start();
   const scope = { id: "sp3", name: "api", machine: null, folder: "/api", repo: "/api" };
-  s.set("tasks.accept_command", 'dropdb --if-exists "test_$HERDR_TASK_ID"', "sp3", scope);
+  s.set("tasks.accept_command", 'dropdb --if-exists "test_$SHEPHERDR_TASK_ID"', "sp3", scope);
   const f = JSON.parse(readFileSync(file, "utf8"));
-  expect(f.repos["/api"].tasks).toEqual({ accept_command: 'dropdb --if-exists "test_$HERDR_TASK_ID"' });
+  expect(f.repos["/api"].tasks).toEqual({ accept_command: 'dropdb --if-exists "test_$SHEPHERDR_TASK_ID"' });
   const tasks = s.sections(null, [scope]).find((x) => x.name === "Tasks" && x.level === "sp3")!;
   const keys = tasks.rows.map((r) => r.key);
   expect(keys.slice(-3)).toEqual(["tasks.start_notes", "tasks.finish_notes", "tasks.accept_command"]);
-  expect(tasks.rows.at(-1)).toMatchObject({ label: "When a task is accepted", multiline: true, mono: true, value: 'dropdb --if-exists "test_$HERDR_TASK_ID"' });
+  expect(tasks.rows.at(-1)).toMatchObject({ label: "When a task is accepted", multiline: true, mono: true, value: 'dropdb --if-exists "test_$SHEPHERDR_TASK_ID"' });
   s.set("tasks.accept_command", null, "sp3", scope);
   expect(JSON.parse(readFileSync(file, "utf8")).repos["/api"].tasks?.accept_command).toBeUndefined();
 });

@@ -1,4 +1,4 @@
-"""dmalis/shepherdr#530: herdr-task's detached `_track` (automations.cmd_track) ends with its herdr-core or its task lists.
+"""dmalis/shepherdr#530: shepherdr-task's detached `_track` (automations.cmd_track) ends with its herdr-core or its task lists.
 
 It asked `hc get` every 5 s while its agent ran. A test's fake hc, once removed, left the next lookup to PATH, which
 found the real hc: that started a real herdr-core for the test's throwaway session (12 to 14 per flow check). Now it
@@ -20,8 +20,8 @@ import throwaway
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "mods", "tasks", "bin"))
-import herdr_task.automations as au  # noqa: E402
-import herdr_task.base as base  # noqa: E402
+import shepherdr_task.automations as au  # noqa: E402
+import shepherdr_task.base as base  # noqa: E402
 
 
 class Clock:

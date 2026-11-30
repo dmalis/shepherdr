@@ -2,9 +2,9 @@
   "issue": 649,
   "name": "a refresh never forgets an earlier follow-up",
   "files": [
-    "mods/tasks/bin/herdr_task/after_merge.py"
+    "mods/tasks/bin/shepherdr_task/after_merge.py"
   ],
   "tests": [
-    "test/test_herdr_task.py::WorkAfterTheMerge"
+    "test/test_shepherdr_task.py::WorkAfterTheMerge"
   ]
 }

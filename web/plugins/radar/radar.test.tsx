@@ -47,15 +47,15 @@ const answered = (yes: boolean): Snapshot => {
 }
 const text = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/&#x27;|&#39;/g, "'").replace(/\s+/g, ' ')
 const withSettings = <T,>(everywhere: unknown, f: () => T): T => {
-  const was = process.env.HERDR_TASK_SETTINGS
+  const was = process.env.SHEPHERDR_TASK_SETTINGS
   const file = join(mkdtempSync(join(tmpdir(), 'shep-radar-')), 'settings.json')
   writeFileSync(file, JSON.stringify({ everywhere }))
-  process.env.HERDR_TASK_SETTINGS = file
+  process.env.SHEPHERDR_TASK_SETTINGS = file
   try {
     return f()
   } finally {
-    if (was === undefined) delete process.env.HERDR_TASK_SETTINGS
-    else process.env.HERDR_TASK_SETTINGS = was
+    if (was === undefined) delete process.env.SHEPHERDR_TASK_SETTINGS
+    else process.env.SHEPHERDR_TASK_SETTINGS = was
   }
 }
 

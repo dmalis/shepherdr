@@ -1,7 +1,7 @@
 #!/bin/sh
 # The PermissionRequest hook of Claude Code (~/.claude/settings.json) and Codex (~/.codex/hooks.json,
-# and a task worker's own `herdr-task _allow`, which hands it what it doesn't allow itself, also on a
-# machine that only runs tasks, where a sync keeps a copy in ~/.local/share/herdr/ask/): lets
+# and a task worker's own `shepherdr-task _allow`, which hands it what it doesn't allow itself, also on a
+# machine that only runs tasks, where a sync keeps a copy in ~/.local/share/shepherdr-tools/ask/): lets
 # the person answer a permission, a question (AskUserQuestion) or a plan (ExitPlanMode) on the
 # agent's chat card, wherever they read it: the window, the web app, a phone.
 #
@@ -40,13 +40,13 @@ watch=0
 command -v hc >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && watch=1
 # Without hc and jq it can't see the terminal answered: only while a chat shows the agent.
 [ "$watch" = 1 ] || fresh || exit 0
-# A task worker runs its own hook too (herdr-task _allow: Codex's in its argv, Claude's in its
-# --settings, SHEP-139), which hands this what it doesn't allow itself ($HERDR_ASK_CHAINED): the
+# A task worker runs its own hook too (shepherdr-task _allow: Codex's in its argv, Claude's in its
+# --settings, SHEP-139), which hands this what it doesn't allow itself ($SHEPHERDR_ASK_CHAINED): the
 # agent waits for both, so this copy steps aside. So does it for an Assistant started with this hook in its own
-# --settings ("HERDR_ASK_CHAINED=1 sh …", core/ask-wait.js: its day-long wait, dmalis/shepherdr#670). Codex's is inside a -c value (hooks.PermissionRequest=...),
+# --settings ("SHEPHERDR_ASK_CHAINED=1 sh …", core/ask-wait.js: its day-long wait, dmalis/shepherdr#670). Codex's is inside a -c value (hooks.PermissionRequest=...),
 # never a word of its own: matching only a bare "_allow" put two cards up for each ask (#866).
 # dmalis/shepherdr#670's review: an Assistant's launch --settings can be added only as it starts (core/vision-start.js
-# eval, herdr-task _assistant-vision) or sit inside its start's sh -c line, where hc's record of its argv doesn't show
+# eval, shepherdr-task _assistant-vision) or sit inside its start's sh -c line, where hc's record of its argv doesn't show
 # them as words: its own process does. The processes this runs under, up to the agent's own (the first that names
 # claude), are read for the launch's copy of this hook.
 own_hook() {
@@ -59,16 +59,16 @@ own_hook() {
       a=$(ps -ww -o args= -p "$p" 2>/dev/null) || return 1
       p=$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' ')
     fi
-    case "$a" in *'"HERDR_ASK_CHAINED=1 sh '*) return 0 ;; *ask-hook.sh*) ;; *claude*) return 1 ;; esac
+    case "$a" in *'"SHEPHERDR_ASK_CHAINED=1 sh '*) return 0 ;; *ask-hook.sh*) ;; *claude*) return 1 ;; esac
     n=$((n + 1))
   done
   return 1
 }
-[ -z "${HERDR_ASK_CHAINED:-}" ] && own_hook && exit 0
-if [ -z "${HERDR_ASK_CHAINED:-}" ] && [ "$watch" = 1 ] \
+[ -z "${SHEPHERDR_ASK_CHAINED:-}" ] && own_hook && exit 0
+if [ -z "${SHEPHERDR_ASK_CHAINED:-}" ] && [ "$watch" = 1 ] \
   && hc get "$t" --json 2>/dev/null | jq -e '(.argv // []) as $a | ($a | index("_allow")) != null
        or any($a[]; tostring | startswith("hooks.PermissionRequest=") and contains(" _allow --command "))
-       or (($a | index("--settings")) as $i | $i != null and (($a[$i + 1] // "") | tostring | (contains(" _allow --command ") or contains("HERDR_ASK_CHAINED=1 "))))' >/dev/null 2>&1; then
+       or (($a | index("--settings")) as $i | $i != null and (($a[$i + 1] // "") | tostring | (contains(" _allow --command ") or contains("SHEPHERDR_ASK_CHAINED=1 "))))' >/dev/null 2>&1; then
   exit 0
 fi
 # Codex's Approve for me (#1464): Codex runs this before its own automatic review, which answers the request (a
@@ -96,17 +96,17 @@ cat > "$req.tmp" 2>/dev/null && mv "$req.tmp" "$req" 2>/dev/null || done_
 # Codex's request (its turn_id): how long a card may go unread before Codex asks in its terminal.
 unseen=-1
 # dmalis/shepherdr#670: how long the card waits, in seconds, as the hook's timeout in the CLI's settings: Claude
-# Code's a day (bin/shepherdr HOOKS, herdr-task's launch.py CLAUDE_ASK_TIMEOUT), so a question asked while the person
+# Code's a day (bin/shepherdr HOOKS, shepherdr-task's launch.py CLAUDE_ASK_TIMEOUT), so a question asked while the person
 # is away still has its card when they come back; Codex's 30 minutes (its hook's timeout, kept so Codex never asks to
-# trust it again). HERDR_ASK_LIMIT: a shorter one, for tests.
+# trust it again). SHEPHERDR_ASK_LIMIT: a shorter one, for tests.
 limit=86400
 if grep -q '"turn_id"' "$req" 2>/dev/null; then
-  w="${HERDR_ASK_SEEN_WAIT:-20}"
+  w="${SHEPHERDR_ASK_SEEN_WAIT:-20}"
   case "$w" in ''|*[!0-9]*) w=20 ;; esac
   unseen=$((w * 10 / 3))
   limit=1800
 fi
-case "${HERDR_ASK_LIMIT:-}" in ''|*[!0-9]*) ;; *) limit=$HERDR_ASK_LIMIT ;; esac
+case "${SHEPHERDR_ASK_LIMIT:-}" in ''|*[!0-9]*) ;; *) limit=$SHEPHERDR_ASK_LIMIT ;; esac
 # "24 hours", "30 minutes": a wait as the card's line says it
 # (to the nearest hour or minute: a worker's hook ends its wait seconds before its launch's own limit)
 span() {

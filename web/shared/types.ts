@@ -322,7 +322,7 @@ export interface TaskAgent {
   note: string
 }
 
-/** A merged task's commits after its merge (herdr_task/after_merge.py): how many, their subjects (newest last, at
+/** A merged task's commits after its merge (shepherdr_task/after_merge.py): how many, their subjects (newest last, at
  *  most 20), whether main already holds them, and the follow-up task that carries them once started */
 export interface AfterMerge {
   count: number
@@ -332,8 +332,8 @@ export interface AfterMerge {
   followUp?: { id: string; title: string; byHand?: boolean }
 }
 
-/** fork "Needs you 6a: wait lifecycle": an inferred wait (a task waiting on its space's Shepherdr first) as herdr-task
- *  keeps it where it happens (herdr_task/wait_record.py). A new question in the same status is a new one, with a new
+/** fork "Needs you 6a: wait lifecycle": an inferred wait (a task waiting on its space's Shepherdr first) as shepherdr-task
+ *  keeps it where it happens (shepherdr_task/wait_record.py). A new question in the same status is a new one, with a new
  *  id, generation, first and deadline; a restart keeps all of them. */
 export interface WaitRecord {
   /** minted where the wait happens, never from a task ref or a machine's alias: its action is wait:<id> */
@@ -345,15 +345,15 @@ export interface WaitRecord {
   first: number
   /** when it is the person's if it is still open: first + Ask me after (ms) */
   deadline: number
-  /** Stalls 4b: a reply wait read from its worker's words that ask nothing (herdr_task/wait_record.py statement()):
+  /** Stalls 4b: a reply wait read from its worker's words that ask nothing (shepherdr_task/wait_record.py statement()):
    *  its deadline never makes it the person's; only a hand-up does, or no Shepherdr running in its space */
   statement?: true
-  /** fork "Needs you 6b": Shepherdr handed it up to the person (herdr-task alert --task; herdr_task/hand_up.py) */
+  /** fork "Needs you 6b": Shepherdr handed it up to the person (shepherdr-task alert --task; shepherdr_task/hand_up.py) */
   up?: HandUp
 }
 
-/** dmalis/shepherdr#592: a worker's typed ask (herdr-task ask) still waiting on its answer, as herdr-task keeps it on
- *  its task (`ask`): `herdr-task answer <task> --wait <id>` answers it */
+/** dmalis/shepherdr#592: a worker's typed ask (shepherdr-task ask) still waiting on its answer, as shepherdr-task keeps it on
+ *  its task (`ask`): `shepherdr-task answer <task> --wait <id>` answers it */
 export interface TypedAsk {
   /** the ask's id, which is also its reply wait's */
   id: string
@@ -369,7 +369,7 @@ export interface TypedAsk {
   yours?: true
 }
 
-/** fork "Needs you 6b": a hand-up, as herdr-task keeps it on the wait it is about */
+/** fork "Needs you 6b": a hand-up, as shepherdr-task keeps it on the wait it is about */
 export interface HandUp {
   /** when it was handed up (ms) */
   at: number
@@ -389,18 +389,18 @@ export interface HandUp {
 }
 
 /** dmalis/shepherdr#617: a change of a task's own Review, Review rounds, Final check, Merge or Who decides an agent
- *  asked for: it applies only once the person says yes on the task's card (herdr-task override) */
+ *  asked for: it applies only once the person says yes on the task's card (shepherdr-task override) */
 export interface OverrideAsk {
   id: string
   field: 'review' | 'review_rounds' | 'final_check' | 'merge' | 'decides'
-  /** the value it would set (as herdr-task keeps it); null: back to its settings' */
+  /** the value it would set (as shepherdr-task keeps it); null: back to its settings' */
   value: string | number | null
   /** who asked: the Assistant, its worker, an agent */
   by: string
   at: number
 }
 
-/** dmalis/shepherdr#488 (plugin stalls): a Working task that went quiet or is far past its time, as herdr-task's news
+/** dmalis/shepherdr#488 (plugin stalls): a Working task that went quiet or is far past its time, as shepherdr-task's news
  *  found it (stall_of()): its words, and since when. Quiet: never counted, never pushed */
 export interface TaskStall {
   words: string
@@ -447,9 +447,9 @@ export interface Task {
   /** fork Needs you 5/6: its lead open action, whose it is and what about (web/shared/attention.ts withAttention):
    *  what its row, header and status say. None: nothing waits (working, paused, up next, done) */
   action?: TaskAction
-  /** fork "Needs you 6a": its open inferred wait as herdr-task keeps it (service/wait-record.ts) */
+  /** fork "Needs you 6a": its open inferred wait as shepherdr-task keeps it (service/wait-record.ts) */
   wait?: WaitRecord
-  /** dmalis/shepherdr#592: its worker's typed ask (herdr-task ask) while it waits on its answer, also while a later
+  /** dmalis/shepherdr#592: its worker's typed ask (shepherdr-task ask) while it waits on its answer, also while a later
    *  wait holds the task's wait record (hidden); service/typed-ask.ts */
   typedAsk?: TypedAsk
   /** its source keeps wait records and this wait's hasn't landed yet: it stays Shepherdr's, quiet, until it does */
@@ -499,7 +499,7 @@ export interface Task {
   /** the last merge failed: why, in one line */
   mergeFailed?: string
   /** dmalis/shepherdr#581: the project vision it started with (its path, kept then), only when one was used; by: who set
-   *  its path then (herdr-task's word, null: Herdr's default; dmalis/shepherdr#643) */
+   *  its path then (shepherdr-task's word, null: Herdr's default; dmalis/shepherdr#643) */
   vision?: { path: string; at?: number; by?: string | null }
   /** dmalis/shepherdr#576: an older record's earlier merge queue entry may still be active, until someone checked GitHub */
   queueUnsure?: boolean
@@ -512,7 +512,7 @@ export interface Task {
   /** short name, as people say it: GTM-15 */
   id: string
   name: string
-  /** the folder whose tasks it is (herdr-task's --folder), on its machine: an @-mention names it (core/mentions.js) */
+  /** the folder whose tasks it is (shepherdr-task's --folder), on its machine: an @-mention names it (core/mentions.js) */
   taskFolder?: string
   status: TaskStatus
   /** project place id */
@@ -522,7 +522,7 @@ export interface Task {
   /** Working: the minutes left under its row's dot, in the window's words ("6m", "<1m", "2h"), once its agent gave them;
    *  Scheduled: the time until it starts ("6h", "2d") */
   left?: string
-  /** Scheduled (SHEP-38, herdr-task --at/--in): when it starts by itself (ms) */
+  /** Scheduled (SHEP-38, shepherdr-task --at/--in): when it starts by itself (ms) */
   startsAt?: number
   /** Ready, its accept under way from the window's Accept card: its row and header say "Accepting…" */
   accepting?: boolean
@@ -531,7 +531,7 @@ export interface Task {
   age: string
   /** when its first agent started (ms): a task that ran never says it hasn't started */
   started?: number
-  /** what its agent said when it was ready (herdr-task ready --summary, --details) */
+  /** what its agent said when it was ready (shepherdr-task ready --summary, --details) */
   summary?: string
   details?: string
   /** when a Done task finished (ms): the Done group shows newest first */
@@ -551,13 +551,13 @@ export interface Task {
   settings?: TaskSettingFacts
   /** the ids of the artifacts its agent and its helpers made or updated (SHEP-60): its proof first, then newest first */
   artifacts?: string[]
-  /** its proof artifact's id (herdr-task ready --proof) */
+  /** its proof artifact's id (shepherdr-task ready --proof) */
   proof?: string
   /** its last recorded review round: passed (or the agent's own round on its final commit), or changes asked; none: no
    *  round (Review off) */
   review?: 'passed' | 'changes'
   /** dmalis/shepherdr#601: its Reviewer switch didn't take effect when its brief was written (signed out, too old, not
-   *  installed): the switch, what was asked, what runs instead and why, in one line (herdr-task's brief_reviewer_fallback) */
+   *  installed): the switch, what was asked, what runs instead and why, in one line (shepherdr-task's brief_reviewer_fallback) */
   reviewerNotice?: string
   /** its worker's own helper agents (SHEP-54: a reviewer it started), newest last */
   subagents?: { chat: string; title: string; status: 'working' | 'needs' | 'done'; at: number; ended?: number }[]
@@ -915,7 +915,7 @@ export interface Message {
   /** 3.0's task news line in an Assistant's chat (core/chat-view.js newsWords): its mark, what happened, the rest;
    *  live: the task's newest wait line while it still waits; accept: the newest ready line of a task still Ready */
   news?: { task: string; ref: string; event?: string; mark: 'started' | 'needs' | 'ready' | 'done' | 'other'; what: string; text: string; live?: boolean; accept?: boolean;
-    /** the wait's kind on a waiting, needs-you or failed line (herdr-task's needs: reply, attention, stopped, asks; #114) */
+    /** the wait's kind on a waiting, needs-you or failed line (shepherdr-task's needs: reply, attention, stopped, asks; #114) */
     needs?: string }
   /** the agent's own question as the log has it (3.0's "Asked you" box): open, answered, or closed without one */
   asked?: 'open' | 'answered' | 'dismissed'
@@ -1655,9 +1655,9 @@ export interface Snapshot {
   /** how far you have read each chat (ms), the same on every device; '*': since when read marks are kept, so anything
    *  older counts as read */
   read?: Record<string, number>
-  /** the agents' own alerts (herdr-task alert), one per agent, as the window's toasts say them (service/push.ts
+  /** the agents' own alerts (shepherdr-task alert), one per agent, as the window's toasts say them (service/push.ts
    *  agentAlerts): "HERD-4 · <title>" over its body, its chat, and whether it reaches the person (its space's Notify) */
-  alerts?: { id: string; at: number; title: string; /** its own words, without who sent it (#1561) */ what?: string; body: string; chat?: string; /** the task it is about (SHEP-255): its row shows it; none: no task's, not in Tasks */ task?: string; place?: string; notify: boolean; ended?: true; machine?: string | null; memory?: true; /** #1545: Restart all (the restart-all action) */ restart?: true; /** fork Needs you 3/6: a machine's warning (memory, a restart, a provider cutting off): opt-in on a device */ ops?: true; /** fork Needs you 6b: a hand-up of these waits (herdr-task alert --task): the waits' own action says it, so the alert itself stays out of the lists and the bell */ waits?: string[] }[]
+  alerts?: { id: string; at: number; title: string; /** its own words, without who sent it (#1561) */ what?: string; body: string; chat?: string; /** the task it is about (SHEP-255): its row shows it; none: no task's, not in Tasks */ task?: string; place?: string; notify: boolean; ended?: true; machine?: string | null; memory?: true; /** #1545: Restart all (the restart-all action) */ restart?: true; /** fork Needs you 3/6: a machine's warning (memory, a restart, a provider cutting off): opt-in on a device */ ops?: true; /** fork Needs you 6b: a hand-up of these waits (shepherdr-task alert --task): the waits' own action says it, so the alert itself stays out of the lists and the bell */ waits?: string[] }[]
   /** the alerts list (the bell, web/plugins/inbox, fork #37): every push alert of the last 7 days, newest first */
   inbox?: InboxItem[]
   /** the sidebar's sections, as Slack's, each with its spaces in the human's order: the top ones first (Pinned, id
@@ -1744,9 +1744,9 @@ export interface TriageKeys {
   ask_merge: boolean
 }
 
-/** One problem in Shepherdr itself, as the Feedback page shows it (service/feedback.ts, from herdr-task's record) */
+/** One problem in Shepherdr itself, as the Feedback page shows it (service/feedback.ts, from shepherdr-task's record) */
 export interface FeedbackRow {
-  /** its id, stable for its life (herdr-task feedback --key) */
+  /** its id, stable for its life (shepherdr-task feedback --key) */
   id: string
   line: string
   /** the fix proposed for every user, one line */
@@ -1755,7 +1755,7 @@ export interface FeedbackRow {
   /** where the page shows it: found (waits for the person), filed, later (Not now), declined (Said no), fixed (the
       person said it works, a day ago or more: folded history) */
   section: 'found' | 'filed' | 'later' | 'declined' | 'fixed'
-  /** herdr-task's own state (filing: being filed now) */
+  /** shepherdr-task's own state (filing: being filed now) */
   state: string
   /** its origin: the bare space id of its first report (another machine's: "vm/sp1", as its places are named) */
   space?: string
@@ -1778,7 +1778,7 @@ export interface FeedbackRow {
   off?: boolean
   /** no chat runs in its origin now: Write it up goes to Everything's (the spec's "no Assistant running") */
   noChat?: boolean
-  /** what its last check on GitHub found (herdr-task feedback --check, slice 3): possible matches, the newest release;
+  /** what its last check on GitHub found (shepherdr-task feedback --check, slice 3): possible matches, the newest release;
       failed: GitHub couldn't be reached since, so this is the last check (or none yet) */
   check?: { matches: FeedbackMatch[]; newest?: string; installed?: string; failed?: true }
   /** the issue it follows (the person's Follow this one): nothing was posted */
@@ -1791,7 +1791,7 @@ export interface FeedbackRow {
       anything was written: why), unsure (it may have gone out: never posted again, looked for by its hidden line;
       absent once a look proved it isn't on GitHub, with gh's own answer in err, #409) */
   post?: { state: 'waiting' | 'posting' | 'posted' | 'refused' | 'unsure'; rev: number; why?: string; absent?: true; err?: string }
-  /** what GitHub said of its issue last (herdr-task feedback --track, slice 5): open, or closed and why; a duplicate's
+  /** what GitHub said of its issue last (shepherdr-task feedback --track, slice 5): open, or closed and why; a duplicate's
       canonical issue, followed on; at: when it was read (ms); failed: GitHub couldn't be reached since */
   outcome?: { state: 'open' | 'closed'; reason?: 'completed' | 'not_planned' | 'duplicate'; at?: number; failed?: true
     canonical?: { title: string; url: string; state: 'open' | 'closed'; reason?: 'completed' | 'not_planned' | 'duplicate' } }
@@ -1805,7 +1805,7 @@ export interface FeedbackRow {
   /** it came back (slice 6): Still broken with its fix here, or reported again after Works or once its fix was here;
       issue: the issue it came back to, its comment's draft goes there */
   back?: { why: 'broken' | 'reported'; issue?: string }
-  /** the filing gate's last verdict (#235, herdr_task/filing_gate.py), while it waits under Found: being fixed by a
+  /** the filing gate's last verdict (#235, shepherdr_task/filing_gate.py), while it waits under Found: being fixed by a
       task (attach), already open (comment), may be fixed already (held), maybe the same as one of a few (maybe), or new
       (post); why, in plain words. File it… is the person's own Yes, which posts it as a new issue whatever it says */
   gate?: FeedbackGate
@@ -1918,13 +1918,13 @@ export type Action =
   | { type: 'restart'; chat: string; kind?: string; model?: string; effort?: string; speed?: string; save?: boolean }
   /** mark a task done with nothing merged (shepherdr task close); refused (held) while it holds unmerged work, unless force */
   | { type: 'close'; chat: string; force?: boolean }
-  /** undo done or ready (herdr-task reopen): a voice call's act reopen */
+  /** undo done or ready (shepherdr-task reopen): a voice call's act reopen */
   | { type: 'reopen'; chat: string }
   /** a merged task's commits after its merge: add and start a follow-up task from its base carrying them (dmalis/shepherdr#48) */
   | { type: 'follow-up'; chat: string }
-  /** dmalis/shepherdr#576: the person checked GitHub for an older record's earlier merge queue entry (herdr-task queue-checked) */
+  /** dmalis/shepherdr#576: the person checked GitHub for an older record's earlier merge queue entry (shepherdr-task queue-checked) */
   | { type: 'task-queue-checked'; chat: string }
-  /** SHEP-38: start a task that hasn't started by itself later (herdr-task edit --at / --in, the words as typed), take that
+  /** SHEP-38: start a task that hasn't started by itself later (shepherdr-task edit --at / --in, the words as typed), take that
    *  back (off: back to To do) or start a scheduled one now */
   | { type: 'schedule'; chat: string; at?: string; in?: string; off?: boolean; now?: boolean }
   /** delete a task: its agent, herdr space, worktree, branch, chat and record; refused while it holds work, unless force */
@@ -1975,7 +1975,7 @@ export type ServerEvent =
   | { type: 'update'; update: UpdateStatus | null }
   /** the answer to a screen's ping: its link still works */
   | { type: 'pong' }
-  /** an agent shows the person an artifact (herdr-artifact open): this screen, the one they used last, opens it */
+  /** an agent shows the person an artifact (shepherdr-artifact open): this screen, the one they used last, opens it */
   | { type: 'show'; artifact: string }
   /** a wake word was heard on this screen's device (SHEP-240): it starts a voice call, or shows the one on */
   | { type: 'voice' }
@@ -2046,6 +2046,8 @@ export interface LevelConfig {
   agents: { Chats: AgentPick; Tasks: AgentPick; Reviews: AgentPick }
   /** a second agent reviews each task before it is handed in */
   review: boolean
+  /** both Claude Code and Codex review each task, in parallel; it passes only when both pass it */
+  reviewBoth: boolean
   /** when a finished task merges: when I mark it as done, when its checks pass, or right away */
   merge: 'done' | 'checks' | 'now'
   /** the agent attaches proof whenever there is something to show */
@@ -2074,7 +2076,7 @@ export interface LevelConfig {
 }
 
 /** dmalis/shepherdr#602 (web/shared/applies.ts): where a value that shapes tasks comes from. legacy: a machine's own
- *  value set before machine scope went (herdr-task still reads it); unknown: the task's record doesn't say */
+ *  value set before machine scope went (shepherdr-task still reads it); unknown: the task's record doesn't say */
 export type AppliesFrom = 'everywhere' | 'project' | 'task' | 'default' | 'legacy' | 'unknown'
 /** when a value reaches a task: when added (its checkout, its base), from its brief, at each review round, when it
  *  says ready, from its brief and again at ready, when a wait opens, at its agent's next start, when it was queued
@@ -2110,30 +2112,30 @@ export interface AppliesRow {
   path?: boolean
 }
 
-/** dmalis/shepherdr#602: what herdr-task keeps on a task that explains its settings, only what What applies here shows
+/** dmalis/shepherdr#602: what shepherdr-task keeps on a task that explains its settings, only what What applies here shows
  *  (service/applies.ts taskFacts): never a launch command or a settings value it doesn't show */
 export interface TaskSettingFacts {
   /** its project's key in Config.repos: the folder it works in, on its machine */
   repo: string
   /** its own --set */
   set?: { review?: 'on' | 'off'; review_rounds?: number; must_fix?: string; merge?: string; proof?: 'on' | 'off'; final_check?: 'on' | 'off'; decides?: string; vision?: string | false; vision_changes?: string }
-  /** what its brief said of review (herdr-task keep_review), with who set each part then */
+  /** what its brief said of review (shepherdr-task keep_review), with who set each part then */
   brief?: { on: boolean; by?: string | null; rounds?: number; roundsBy?: string | null; finalCheck?: boolean; finalCheckBy?: string | null }
   /** what its brief said of Who decides */
   decidesKept?: { value: string; by?: string | null }
-  /** dmalis/shepherdr#643: the vision file it started with (herdr-task vision.take): its path, who set that path then
+  /** dmalis/shepherdr#643: the vision file it started with (shepherdr-task vision.take): its path, who set that path then
    *  (null: Herdr's default) and the file's state then. None: started before the setting, or with it off */
   visionKept?: { path: string; by: string | null; state: string }
   /** rounds Shepherdr added (review-more) */
   roundsAdded?: number
-  /** dmalis/shepherdr#617: who added each round (herdr-task's round_grants): Shepherdr's own as "k of N" */
+  /** dmalis/shepherdr#617: who added each round (shepherdr-task's round_grants): Shepherdr's own as "k of N" */
   roundGrants?: { by: 'assistant' | 'person'; n?: number; of?: number }[]
   /** dmalis/shepherdr#617: who set each of its own Review, Review rounds, Final check, Merge and Who decides
-   *  (herdr-task's overrides; never an agent's words) */
+   *  (shepherdr-task's overrides; never an agent's words) */
   overrides?: Partial<Record<'review' | 'review_rounds' | 'final_check' | 'merge' | 'decides', { by: 'person' | 'triage' | 'schedule'; how?: 'direct' | 'confirmed'; asked?: 'shepherdr' | 'agent'; said?: string; rule?: string; title?: string }>>
   /** dmalis/shepherdr#617: changes an agent asked for, waiting for the person's yes on its card */
   overrideAsks?: OverrideAsk[]
-  /** the Review rounds its brief's own words set (herdr-task brief_rounds): set.review_rounds equal to it is that cap */
+  /** the Review rounds its brief's own words set (shepherdr-task brief_rounds): set.review_rounds equal to it is that cap */
   briefRounds?: number
   /** whether reviewer records cover it, as kept on it (none: the setting decides) */
   records?: boolean
@@ -2164,7 +2166,7 @@ export interface TaskSettingFacts {
   baseBy?: string | null
   /** its base was moved after it was added (stack.py move: base_was) */
   baseMoved?: boolean
-  /** what herdr-task holds its merge on now */
+  /** what shepherdr-task holds its merge on now */
   holds?: { proof?: boolean; risk?: boolean; /** fork #616: the hold's own words (an unreadable change says so) */ vision?: string }
   /** said ready and waits for the person's merge or close (no auto_merge): its waits_why says why */
   handedIn?: boolean
@@ -2221,6 +2223,9 @@ export interface Config {
   /** Settings › Triage (fork #235): Everywhere's keys, and each of this machine's repos' with the ones it sets itself;
    *  none while the plugin is off */
   triage?: { all: TriageKeys; repos: Record<string, TriageKeys & { own: string[] }> }
+  /** SHEP-565: Settings › Agents › Codex permission (Everywhere's only): what a Codex with no mode picked starts in
+   *  ("auto": Shepherdr's default) */
+  codexPerm?: string
 }
 
 /* ---------- 3.2: screens, an agent's browser and desktop ---------- */

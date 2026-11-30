@@ -1,5 +1,5 @@
 // Friction loop, slice 5 (#94): follow the issue. The page gets GitHub's side of each filed or followed issue (open,
-// closed and why, a duplicate's canonical issue); the service runs herdr-task's read-only --track only while something
+// closed and why, a duplicate's canonical issue); the service runs shepherdr-task's read-only --track only while something
 // is followed, and the jobs run it hourly. Made-up names only.
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";

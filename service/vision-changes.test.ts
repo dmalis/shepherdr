@@ -4,9 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 // dmalis/shepherdr#616: Changes to the vision file on Settings › Tasks, for Everything and each repo, kept as
-// tasks.vision_changes ("accept" or "merge"), the values herdr-task enforces (mods/tasks/bin/herdr_task/vision_hold.py).
+// tasks.vision_changes ("accept" or "merge"), the values shepherdr-task enforces (mods/tasks/bin/shepherdr_task/vision_hold.py).
 const file = join(mkdtempSync(join(tmpdir(), "fork-616-")), "settings.json");
-process.env.HERDR_TASK_SETTINGS = file;
+process.env.SHEPHERDR_TASK_SETTINGS = file;
 const { configOf, setConfig } = await import("./next.ts");
 const { repoApplies } = await import("../web/shared/applies.ts");
 const { layersFor } = await import("./applies.ts");
@@ -59,17 +59,17 @@ test("#616: a held task's own words reach What applies here, an unreadable chang
   expect(facts(undefined)).toEqual({ vision: "Waits for your Accept: it changes the project’s vision file" });
 });
 
-test("#616 seam: the key, values and words herdr-task uses", () => {
-  const py = readFileSync(join(import.meta.dir, "../mods/tasks/bin/herdr_task/vision_hold.py"), "utf8");
+test("#616 seam: the key, values and words shepherdr-task uses", () => {
+  const py = readFileSync(join(import.meta.dir, "../mods/tasks/bin/shepherdr_task/vision_hold.py"), "utf8");
   expect(py).toContain(`KEY, LABEL = "vision_changes", "Vision changes"`);
   expect(py).toContain(`DEFAULT = "accept"`);
   expect(py).toContain(`WHY = "Waits for your Accept: it changes the project's vision file"`);
-  const settings = readFileSync(join(import.meta.dir, "../mods/tasks/bin/herdr_task/settings.py"), "utf8");
+  const settings = readFileSync(join(import.meta.dir, "../mods/tasks/bin/shepherdr_task/settings.py"), "utf8");
   expect(settings).toContain(`"vision_changes": "accept"}`);
 });
 
-// Codex's check: the Accept is for one exact pair. The card shows the pair herdr-task holds (vision_held), and its click
-// sends it to `herdr-task accept --head --base`, which merges only while GitHub still shows that pair
+// Codex's check: the Accept is for one exact pair. The card shows the pair shepherdr-task holds (vision_held), and its click
+// sends it to `shepherdr-task accept --head --base`, which merges only while GitHub still shows that pair
 test("#616: the held pair reaches the card, and its Accept sends it", async () => {
   const { enrich } = await import("./next.ts");
   const { visionPairArgs, visionPairWords } = await import("../web/shared/vision-changes.ts");

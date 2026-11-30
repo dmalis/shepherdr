@@ -1,12 +1,12 @@
 // Triage, the issue loop (dmalis/shepherdr#235, fork/specs/issue-loop.md): the service's part. The engine is
-// herdr-task's (mods/tasks/bin/herdr_task/triage*.py); here are only what must come from the person's signed-in app:
+// shepherdr-task's (mods/tasks/bin/shepherdr_task/triage*.py); here are only what must come from the person's signed-in app:
 //
 // - **The app's yes** (`<store>/.triage-yes.json`): written only here, from the person's own call on the Feedback page
 //   (Post it on a row whose repo Triage files). It names the finding, its draft's revision and the hash of the exact
-//   text the person read. No herdr-task command writes it, and a yes in chat (`--by chat`) doesn't count.
+//   text the person read. No shepherdr-task command writes it, and a yes in chat (`--by chat`) doesn't count.
 // - **The fence** read back: once Triage files a repo (`.triage.json`, `repos[<repo>].fenced`), the Feedback page's
 //   calls that would post another machine's row refuse ("Triage files this repo's findings").
-// - **The publisher's tick:** `herdr-task triage publish` at most every 10 minutes while the plugin is on, with the
+// - **The publisher's tick:** `shepherdr-task triage publish` at most every 10 minutes while the plugin is on, with the
 //   other machines' lists the Feedback page read (one publisher machine: this one).
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
@@ -28,7 +28,7 @@ export const PUBLISH_EVERY = 10 * 60_000;
  *  row and answers within triageRun's 5-minute limit */
 export const PASS_S = 150;
 
-const store = () => process.env.HERDR_TASK_STORE || where().tasks;
+const store = () => process.env.SHEPHERDR_TASK_STORE || where().tasks;
 const readJson = (path: string): any => { try { return JSON.parse(readFileSync(path, "utf8")); } catch { return null; } };
 
 /** Everywhere's agents.feedback_repo when it is a valid owner/name that isn't upstream's, else null (fails closed) */
@@ -51,7 +51,7 @@ export function fenced(repo: string | null, dir = store()): boolean {
   return !!d.repos?.[repo.toLowerCase()]?.fenced;
 }
 
-/** whether the old posting is fenced off here, whatever its target (herdr-task triage.legacy_fenced): Triage is on for
+/** whether the old posting is fenced off here, whatever its target (shepherdr-task triage.legacy_fenced): Triage is on for
  *  any repo in the settings file (kept in step on every machine, sync.ts), or its record fenced one. Once Triage files
  *  findings the old way never posts again, so clearing or changing agents.feedback_repo can't reopen it (to upstream's
  *  fallback either). An unreadable record counts as fenced. */
@@ -68,11 +68,11 @@ export function legacyFenced(settings: any, dir = store()): boolean {
   return Object.values<any>(d.repos ?? {}).some((r) => !!r?.fenced);
 }
 
-/** a draft's body as the person reads it: without its hidden marker (herdr-task feedback_post.shown) */
+/** a draft's body as the person reads it: without its hidden marker (shepherdr-task feedback_post.shown) */
 export const shown = (body: unknown) =>
   String(body ?? "").replace(/\n*<!-- shepherdr-feedback [0-9A-Za-z_-]+ rev \d+(?: [0-9a-f]{8,32})? -->\s*$/, "").replace(/\s+$/, "");
 
-/** the hash the yes is bound to (herdr-task triage.yes_hash): the whole target, the title and the body as shown */
+/** the hash the yes is bound to (shepherdr-task triage.yes_hash): the whole target, the title and the body as shown */
 export function yesHash(target: any, title: unknown, body: unknown): string {
   const t = target ?? {};
   const s = [String(t.repo ?? "").toLowerCase(), String(t.action ?? ""), String(t.issue ?? ""), String(title ?? ""), String(body ?? "")].join("\n");
@@ -152,19 +152,19 @@ const COPY_KEY = /^[\w.-]{1,80}:[0-9A-Za-z_-]{1,80}$/;
 export const CHANGED = "The text changed since you read it: read it again.";
 const ANSWERED: Record<string, string> = { yes: "You already said Yes to this text, on another screen.", no: "You already said No to this text, on another screen: it stays private." };
 
-/** a post in doubt that a look proved isn't on GitHub (herdr-task's feedback_post.absent): its card asks again (#409) */
+/** a post in doubt that a look proved isn't on GitHub (shepherdr-task's feedback_post.absent): its card asks again (#409) */
 export const missing = (post: any) => post?.state === "unsure" && post.absent === true && (Number(post.absent_at) || 0) > 0;
 
-/** the time an answer must come after to count for a row (herdr-task's triage.since): its last Not now or Never, and
+/** the time an answer must come after to count for a row (shepherdr-task's triage.since): its last Not now or Never, and
  *  for a post proved missing, that proof (a yes from before it never posts it again) */
 export function since(p: any): number {
   return Math.max(Number(p?.unyes) || 0, retryAt(p));
 }
 
-/** when a look first proved the row's post in doubt isn't on GitHub (herdr-task's triage.retry_at), else 0 */
+/** when a look first proved the row's post in doubt isn't on GitHub (shepherdr-task's triage.retry_at), else 0 */
 const retryAt = (p: any) => (p?.post?.state === "unsure" ? Number(p.post.absent_at) || 0 : 0);
 
-/** the hash a card's answer is bound to (herdr-task's triage.card_hash): its text's, and a retry's bound to its proof
+/** the hash a card's answer is bound to (shepherdr-task's triage.card_hash): its text's, and a retry's bound to its proof
  *  too, so the Yes of the card that sent the lost post (the same text) never answers its retry (#409) */
 export const cardHash = (h: string, at = 0) => (at ? createHash("sha256").update(`${h}\nretry ${Math.trunc(at)}`, "utf8").digest("hex") : h);
 
@@ -175,7 +175,7 @@ function said(dir: string, match: (y: any) => boolean): "yes" | "no" | null {
   return y ? ((y.answer ?? "yes") === "no" ? "no" : "yes") : null;
 }
 
-/** how long after a repo's batch Yes its review's held drafts still go with it (herdr-task's triage.BACKLOG_MS) */
+/** how long after a repo's batch Yes its review's held drafts still go with it (shepherdr-task's triage.BACKLOG_MS) */
 export const BACKLOG_MS = 3_600_000;
 
 /** the batch a held draft's own Yes in the backlog's review belongs to: the batch card the view shows now, or the
@@ -190,8 +190,8 @@ function batchOf(dir: string, repo: string, view: TriageViewOf | null, at: numbe
 }
 
 /** One card's answer, as the person tapped it on the exact text the card showed (its hash): a held draft (post it, or
- *  keep it private) or an outside issue (start a fix, or not). The text is read again here and hashed as herdr-task
- *  hashes it; a text that changed since keeps nothing (the card asks again). No herdr-task command writes this file.
+ *  keep it private) or an outside issue (start a fix, or not). The text is read again here and hashed as shepherdr-task
+ *  hashes it; a text that changed since keeps nothing (the card asks again). No shepherdr-task command writes this file.
  *  view: Triage's view now, for the batch a held draft's Yes in the backlog's review belongs to.
  *  -> {ok: true} or {ok: false, error, changed?} */
 export function answerCard(b: any, dir = store(), settings: any = readSettings(), at = Date.now(), view: TriageViewOf | null = null): { ok: boolean; error?: string; changed?: boolean } {
@@ -205,7 +205,7 @@ export function answerCard(b: any, dir = store(), settings: any = readSettings()
     const p = key ? rowOf(dir, key, copy) : null;
     const dr = p?.draft && typeof p.draft === "object" ? p.draft : null;
     if (!key || !dr) return { ok: false, error: "That finding isn't here any more." };
-    // only a finding that still waits (herdr-task's eligible): not posted or filed, not decided, its copy not done there;
+    // only a finding that still waits (shepherdr-task's eligible): not posted or filed, not decided, its copy not done there;
     // a post in doubt only once a look proved it isn't on GitHub (#409: its card asks again)
     const post = p.post && typeof p.post === "object" ? p.post : {};
     if (p.there_done || p.joined || ["filed", "declined"].includes(p.state) || ["posted", "posting"].includes(post.state) || (post.state === "unsure" && !missing(post)) || ["declined", "following"].includes(p.decision))
@@ -218,7 +218,7 @@ export function answerCard(b: any, dir = store(), settings: any = readSettings()
     // since, and its own Yes or No takes the batch's place
     const was = said(dir, (y) => y.kind === "draft" && !y.batch && y.key === key && y.rev === dr.rev && y.hash === b.hash && (Number(y.at) || 0) > since(p));
     if (was) return was === answer ? { ok: true } : { ok: false, error: ANSWERED[was] };
-    // where it was given (herdr-task's yes_from): a held draft's own Yes in the backlog's review goes with its batch (the
+    // where it was given (shepherdr-task's yes_from): a held draft's own Yes in the backlog's review goes with its batch (the
     // one on screen, or the Post all just made), at the batch's pace, still only on its own Yes, never the batch's; one
     // with no batch to belong to, or its card anywhere else, keeps Triage's everyday pace
     const of = b.from === "backlog" && answer === "yes" && dr.target?.action === "create" ? batchOf(dir, repo, view, at) : null;
@@ -255,7 +255,7 @@ export function batchHash(repo: string, items: { key: string; copy: boolean; rev
  *  the one the view shows now (its hash; a new or changed draft since makes it ask again), so a draft the privacy check
  *  held back is never in it. Each ticked draft is read again and must still wait at the revision and text the card
  *  showed; one that changed drops out and waits again. Each yes kept names its revision, its text's hash and the batch's
- *  hash, so a draft changed after the yes no longer has it. No herdr-task command writes this file.
+ *  hash, so a draft changed after the yes no longer has it. No shepherdr-task command writes this file.
  *  -> {ok: true, kept, changed} or {ok: false, error, changed?} */
 export function answerBatch(b: any, view: TriageViewOf | null, dir = store(), settings: any = readSettings(), at = Date.now()): { ok: boolean; error?: string; changed?: boolean | number; kept?: number } {
   if (b?.answer !== "yes" || typeof b?.hash !== "string" || !/^[0-9a-f]{64}$/.test(b.hash)) return { ok: false, error: "That card isn't one Shepherdr knows." };
@@ -290,7 +290,7 @@ export function answerBatch(b: any, view: TriageViewOf | null, dir = store(), se
   return { ok: true, kept: rows.length, changed };
 }
 
-/** what Settings › Triage and the cards show (web/shared/types.ts TriageView): `herdr-task triage view`, read again
+/** what Settings › Triage and the cards show (web/shared/types.ts TriageView): `shepherdr-task triage view`, read again
  *  every 2 minutes while the plugin is on and right after the person's own calls. Off: nothing, and nothing read. */
 export class TriageView {
   last: TriageViewOf | null = null;
@@ -333,7 +333,7 @@ export type TriageViewOf = import("../web/shared/types.ts").TriageView;
 type TriageBatchItem = import("../web/shared/types.ts").TriageBatchItem;
 const str = (v: unknown, n: number) => (typeof v === "string" ? v.slice(0, n) : "");
 
-/** herdr-task's view as the page gets it: only the fields it shows */
+/** shepherdr-task's view as the page gets it: only the fields it shows */
 export function viewOf(out: any): TriageViewOf {
   const cards: TriageViewOf["cards"] = [];
   const batch: TriageBatchItem[] = [];
@@ -393,21 +393,21 @@ export function triageWhy(folder: string, folders: string[], view: TriageViewOf 
   return null;
 }
 
-/** the repo's schedule made to follow its level (`herdr-task triage schedule`): after the person saves the level, and
- *  from the page's Make it when a save couldn't make it. Its space is herdr-task's pick (triage.checkout_space), the
+/** the repo's schedule made to follow its level (`shepherdr-task triage schedule`): after the person saves the level, and
+ *  from the page's Make it when a save couldn't make it. Its space is shepherdr-task's pick (triage.checkout_space), the
  *  same as a plain terminal's. -> {ok} or {ok: false, error} */
 export async function followLevel(folder: string, run: Run = triageRun): Promise<{ ok: boolean; error?: string }> {
   if (!folder.startsWith("/")) return { ok: false, error: "Triage works only on this machine's repos for now." };
   const r = await run(["triage", "schedule", "--folder", folder, "--json"]);
   let out: any = null;
   try { out = JSON.parse(r.stdout); } catch {}
-  if (r.code !== 0 || !out || out.error) return { ok: false, error: `Saved, but its schedule wasn't made: ${(out?.error || r.stderr.trim().split("\n").pop() || "herdr-task didn't answer").replace(/^herdr-task: /, "")}` };
+  if (r.code !== 0 || !out || out.error) return { ok: false, error: `Saved, but its schedule wasn't made: ${(out?.error || r.stderr.trim().split("\n").pop() || "shepherdr-task didn't answer").replace(/^shepherdr-task: /, "")}` };
   return { ok: true };
 }
 
 type Run = (args: string[]) => Promise<{ code: number; stdout: string; stderr: string }>;
 
-/** the publisher's tick: `herdr-task triage publish`, with the other machines' lists the Feedback page read */
+/** the publisher's tick: `shepherdr-task triage publish`, with the other machines' lists the Feedback page read */
 export class Publisher {
   private last = 0;
   private busy = false;
@@ -444,12 +444,12 @@ export class Publisher {
   private again = false;
 }
 
-/** herdr-task itself, as the service runs it for Triage (never with an agent's terminal id) */
+/** shepherdr-task itself, as the service runs it for Triage (never with an agent's terminal id) */
 export const triageRun: Run = async (args) => {
   const env = { ...process.env };
   delete env.HC_TERMINAL_ID;
   delete env.HC_TERMINAL_SOCKET;
-  const p = spawn([process.env.SHEPHERDR_HERDR_TASK || "herdr-task", ...args], { env, stdout: "pipe", stderr: "pipe", stdin: "ignore" });
+  const p = spawn([process.env.SHEPHERDR_HERDR_TASK || "shepherdr-task", ...args], { env, stdout: "pipe", stderr: "pipe", stdin: "ignore" });
   const kill = setTimeout(() => p.kill(), 300_000);
   try {
     const [stdout, stderr, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);

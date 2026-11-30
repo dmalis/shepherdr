@@ -8,7 +8,7 @@ import { act, asking, carded, forgetHeld } from "./actions.ts";
 import { forgetAll, wentIn } from "./send-once.ts";
 import { ASKING, ASKING_TERMINAL, WAITS_ANSWER } from "../core/asking.js";
 
-const SPACE = { "herdr.role": "coordinator", "herdr.coordinator.space": "sp1", "herdr.space": "sp1", "herdr.agent": "codex" };
+const SPACE = { "shepherdr.role": "coordinator", "shepherdr.coordinator.space": "sp1", "shepherdr.space": "sp1", "shepherdr.agent": "codex" };
 /** the service's held line looks once a second, and once more after the question went before anything goes */
 const tick = () => Bun.sleep(2400);
 setDefaultTimeout(30_000);

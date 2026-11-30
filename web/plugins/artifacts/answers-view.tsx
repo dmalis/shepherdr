@@ -23,7 +23,7 @@ function Line({ a }: { a: Answer }) {
           <button type="button" className="lk" onClick={() => removeAnswer(a.cid)}>Remove</button>
         </span>
       ) : a.state === 'held' && !a.mark ? (
-        // held by an older herdr-artifact, which gives nothing to ask after it by: this page can't tell when it went
+        // held by an older shepherdr-artifact, which gives nothing to ask after it by: this page can't tell when it went
         <span className="ana">
           <button type="button" className="lk" onClick={() => removeAnswer(a.cid)}>Remove</button>
         </span>

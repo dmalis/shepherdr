@@ -1,4 +1,4 @@
-"""dmalis/shepherdr "Needs you 6a: wait lifecycle": each inferred wait is kept where it happens (herdr_task/wait_record.py),
+"""dmalis/shepherdr "Needs you 6a: wait lifecycle": each inferred wait is kept where it happens (shepherdr_task/wait_record.py),
 with an id, a generation, when it was first confirmed, its deadline and its outcome. Throwaway files; hc is never run."""
 import home_guard  # noqa: F401  (first: every test on a throwaway home, never the real one)
 import json
@@ -7,7 +7,7 @@ import re
 import sys
 import unittest
 
-import test_herdr_task as H
+import test_shepherdr_task as H
 
 sys.path.insert(0, H.BIN)
 
@@ -17,7 +17,7 @@ class WaitLifecycle(unittest.TestCase):
 
     def run_pass(self, v, began=None, hc_up=True):
         """One news pass with the task's view `v` (its agent quiet), someone last writing to it at `began`."""
-        import herdr_task.wait_record as wr  # noqa: F401
+        import shepherdr_task.wait_record as wr  # noqa: F401
         m = self.mock
         with m.patch.object(self.news, "live_agents", return_value=[]), m.patch.object(self.news, "task_agents", return_value=([], [])), \
                 m.patch.object(self.news, "view", lambda s, t, live=None, helpers=(): dict(v)), \
@@ -80,7 +80,7 @@ class WaitLifecycle(unittest.TestCase):
         self.start()
         reply = {"status": "needs", "needs": "reply", "why": "Which colour?"}
         w = dict(self.run_pass(reply, began=1000))
-        # herdr-task (and the scheduler) start again: the task list read back from disk, the news state lost
+        # shepherdr-task (and the scheduler) start again: the task list read back from disk, the news state lost
         self.store.data["tasks"][:] = json.loads(json.dumps(self.store.data["tasks"]))
         self.task = self.store.data["tasks"][0]
         os.remove(self.news.NEWS)
@@ -235,7 +235,7 @@ class WaitLifecycle(unittest.TestCase):
         """Review round 1: an answer to a typed ask lands, and its worker rests on a statement before the next pass
         (this pass's view still reads the question). The new wait takes the statement's words, mark and class at once:
         quiet even with Ask me after: right away, and the next pass reads the same wait, never a second one."""
-        import herdr_task.agents as agents
+        import shepherdr_task.agents as agents
         self.start()
         self.task.update(ask={"id": "d" * 16, "q": "Can I ship this?", "at": 100, "outcome": {"how": "answered", "at": 200}},
                          wait={"id": "d" * 16, "gen": 1, "kind": "reply", "typed": True, "why": "Can I ship this?",
@@ -270,10 +270,10 @@ class OverviewWaits(unittest.TestCase):
         # "Which colour?" waits in the overview queue (its Assistant was busy), then "Which size?" replaces it
         path = os.path.join(self.store, ".home-mini.json")
         with open(path, "w") as f:
-            json.dump({"at": 0, "outbox": [{"to": "home:local", "line": '<herdr-overview task="SHOP-7" event="waiting" wait="w1">~/shop: Which colour?</herdr-overview>',
+            json.dump({"at": 0, "outbox": [{"to": "home:local", "line": '<shepherdr-overview task="SHOP-7" event="waiting" wait="w1">~/shop: Which colour?</shepherdr-overview>',
                                             "at": t - 60000, "wait": "w1", "of": ["", "SHOP-7"]}]}, f)
         world["mini"]["news"] = [{"to": "t9", "space": "sp-shop", "folder": "~/shop", "lines": [
-            '<herdr-news task="SHOP-7" event="waiting" needs="reply" wait="w2">SHOP-7 is waiting: Which size?</herdr-news>']}]
+            '<shepherdr-news task="SHOP-7" event="waiting" needs="reply" wait="w2">SHOP-7 is waiting: Which size?</shepherdr-news>']}]
         sent = self.round(world, "mini", at=t)
         lines = [l for _, l in self.overview(sent)]
         self.assertEqual([l.split(">", 1)[1].split("<")[0] for l in lines], ["~/shop: SHOP-7 is waiting: Which size?"])
@@ -283,7 +283,7 @@ class OverviewWaits(unittest.TestCase):
 class AskAfter(unittest.TestCase):
     def test_minutes_right_away_or_the_default(self):
         sys.path.insert(0, H.BIN)
-        from herdr_task.wait_record import ask_after_ms
+        from shepherdr_task.wait_record import ask_after_ms
         self.assertEqual([ask_after_ms({"tasks": {"ask_after": v}}) for v in (10, 0, "now", "right away", None, "soon", True, -3)],
                          [600000, 0, 0, 0, 300000, 300000, 300000, 300000])
         self.assertEqual(ask_after_ms(None), 300000)

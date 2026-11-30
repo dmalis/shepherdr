@@ -37,7 +37,7 @@ test('a review with a pull request: Open PR, then Archive at the edge, the full 
   for (const a of acts) expect(a.name).toContain(t.name)
 })
 
-test('a task that asks you: Reply, then Archive; a working one: no Archive (herdr-task refuses it), its Changes instead', () => {
+test('a task that asks you: Reply, then Archive; a working one: no Archive (shepherdr-task refuses it), its Changes instead', () => {
   const ask = find((t) => t.action?.owner === 'you' && t.action.kind !== 'review' && !t.stopped && tstate(t) === 'ask')
   expect(labels(ask)[0]).toBe('Reply')
   const working = find((t) => tstate(t) === 'working' && !!t.work && !(t.action?.owner === 'you'))

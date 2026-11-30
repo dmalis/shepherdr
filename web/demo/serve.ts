@@ -33,6 +33,10 @@ import { reachable } from '../../core/mentions.js'
 import { artifacts, catalog, chats as seed, config, EV, foldersOf, MENU_ASK, newSpaceInfo, NOTES_ASK, NOTES_CHAT, PIN_OWN, PIN_OWN_MSG, PIN_PLACE, snapshot } from './data.ts'
 import { demoBuild, demoBuilds } from './builds.ts'
 import { caseCookie, caseOf, keepCase } from './keep-case.ts'
+import { sandboxPage } from '../../service/mcp-apps.ts'
+import { cspOf } from '../../service/mcp/records.ts'
+import { loopbackLink, notRunning } from '../../service/local-pages.ts'
+import { VIEW_ID } from './data.ts'
 // fork Needs you 5/6: what needs the person, worked out as the service does (service/attention.ts)
 import { withAttention } from '../shared/attention.ts'
 import { keepTyped } from '../../service/typed-kept.ts'
@@ -76,7 +80,7 @@ const holdRace = () => {
   const c = chats[RACE], i = c?.messages.findIndex((m) => m.question) ?? -1
   if (i >= 0) raced.set(RACE, c!.messages.splice(i, 1)[0]!)
 }
-/** the # list's map, as this machine's herdr-task draws it (service/main.ts reachOf): each other machine one herdr-core
+/** the # list's map, as this machine's shepherdr-task draws it (service/main.ts reachOf): each other machine one herdr-core
  *  link away. vm runs an older release that reads mac-mini's spaces from the window's old copy, which holds one stale
  *  blank entry (#374): the list never offers it, and lists vm's spaces from what the service knows. */
 function demoReach(s: Snapshot) {
@@ -121,7 +125,7 @@ const pushChat = (key: string) => socks.forEach((s) => s.data.watch.includes(key
 const chatFor = (s: Sock, key: string): Chat => {
   if (s.data.mode === 'empty') return { key, messages: chats[key]?.messages.filter((m) => m.id.startsWith('n')) ?? [], cli: 'claude', top: true, agent: chats[key]?.agent ?? chats[EV]!.agent }
   let chat = chats[key] ?? { key, messages: [], cli: 'claude' as const, top: true, agent: chats[EV]!.agent }
-  // a link to the app itself (APP/?artifact=…) gets this page's own address, as `herdr-artifact link` prints it (SHEP-339)
+  // a link to the app itself (APP/?artifact=…) gets this page's own address, as `shepherdr-artifact link` prints it (SHEP-339)
   if (s.data.app) chat = { ...chat, messages: chat.messages.map((m) => (m.text?.includes('APP/') ? { ...m, text: m.text.replaceAll('APP/', s.data.app!) } : m)) }
   // ?case=radar: #shop's payment question was answered (data.ts RADAR_PAID), so Radar's card is #shop's one question
   // ?case=asks: #notes' Shepherdr ended its turn on its plain-words ask, before anything you send there
@@ -149,7 +153,7 @@ const say = (key: string, m: Partial<Message>) => { (chats[key] ??= { key, messa
 const analytics = { on: true, noted: false }
 let demoVoiceKey = ''
 
-/** Settings › Tasks' Project vision row (#581), what herdr-task would say of each repo's file: shop has one in use
+/** Settings › Tasks' Project vision row (#581), what shepherdr-task would say of each repo's file: shop has one in use
  *  (Read shows it), blog none, notes one too big, the VM can't be reached. Typed paths show the other states:
  *  docs/vision.docx can't be read, shared/VISION.md is a link out of the project. A task's: the copy it kept. */
 export const DEMO_VISION = `# Shop's vision
@@ -496,7 +500,7 @@ function action(a: Record<string, any>): unknown {
     return { ok: true }
   }
   if (a.type === 'automation') each((snap) => { for (const r of Object.values(snap.triage?.repos ?? {})) if (r.schedule?.id === a.id && (a.op === 'pause' || a.op === 'resume')) r.schedule = { ...r.schedule, paused: a.op === 'pause' } })
-  // Settings › Project vision (dmalis/shepherdr#581): each repo's file as herdr-task would say it, and its path kept per
+  // Settings › Project vision (dmalis/shepherdr#581): each repo's file as shepherdr-task would say it, and its path kept per
   // repo as the service keeps it
   if (a.type === 'vision') return demoVision(a, state.normal.config!)
   if (a.type === 'config' && a.key === 'vision') {
@@ -533,7 +537,7 @@ function action(a: Record<string, any>): unknown {
     return { ok: true }
   }
   if (a.type === 'automation') {
-    // dmalis/shepherdr#563: Resume answers in herdr-task's words, one schedule per outcome: the broken link check's
+    // dmalis/shepherdr#563: Resume answers in shepherdr-task's words, one schedule per outcome: the broken link check's
     // space can't be checked now (refused, nothing changes), the dependency check stays paused by hand, the rest resume
     if (a.op === 'resume' && a.id === 'BLOG-S1') return { ok: false, error: "Can't check the space: mac-mini, the machine that serves Shepherdr, can't be reached now. \"Broken link check\" stays stopped and nothing was changed; try again once that machine answers." }
     if (a.op === 'resume' && a.id === 'SHOP-S1') return { ok: true, still: true, said: '"Dependency check" is back in the space "shop", but it is still paused by hand: resume it again to run it.' }
@@ -612,6 +616,34 @@ const listening = Bun.serve<Sock['data'], never>({
     if (path === '/api/screen/shot') return new Response(Bun.file(shotFile(url.searchParams.get('key') ?? '')), { headers: { 'content-type': 'image/jpeg', 'cache-control': 'no-store' } })
     // a background shell's last lines (chat/jobs.tsx)
     if (path === '/api/activity' && url.searchParams.get('what') === 'job') return Response.json({ output: `  VITE v6.0.0  ready in 412 ms\n\n  ➜  Local:   http://127.0.0.1:5173/\n  page reload src/checkout.css (${new Date().toLocaleTimeString()})` })
+    // an MCP Apps view in a task's chat (plugins/mcp-apps): a stand-in view (view.html) in the real sandbox, and its
+    // "Open as page": a server on the agent's machine that answers opens a stand-in page, one that doesn't says so
+    if (path.startsWith(`/api/mcp-apps/${VIEW_ID}`)) {
+      const what = path.slice(`/api/mcp-apps/${VIEW_ID}`.length)
+      // SHEPHERDR_DEMO_VIEW=<a view's HTML> (its call's result beside it, <file>.result.json): a real server's view
+      const real = process.env.SHEPHERDR_DEMO_VIEW
+      const result = real ? JSON.parse(await Bun.file(`${real}.result.json`).text()) : { content: [{ type: 'text', text: 'Start' }] }
+      if (what === '') return Response.json({ id: VIEW_ID, server: process.env.SHEPHERDR_DEMO_VIEW_SERVER ?? 'workbench', tool: 'show', args: JSON.parse(process.env.SHEPHERDR_DEMO_VIEW_ARGS ?? '{"view":"start"}'), state: 'done', result, view: { uri: 'ui://workbench/show', sha: 'demo', meta: process.env.SHEPHERDR_DEMO_VIEW_META ? JSON.parse(process.env.SHEPHERDR_DEMO_VIEW_META) : { prefersBorder: false } }, live: true, always: [] })
+      if (what === '/html') return new Response(Bun.file(real ?? fileURLToPath(new URL('./view.html', import.meta.url))), { headers: { 'content-type': 'text/plain; charset=utf-8' } })
+      if (what === '/sandbox') return new Response(sandboxPage(cspOf(undefined), ''), { headers: { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': `sandbox allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox; ${cspOf(undefined)}` } })
+      // SHEPHERDR_DEMO_DOOR=<its MCP server's address>: the view's own calls go there
+      if (what === '/call' && process.env.SHEPHERDR_DEMO_DOOR) {
+        const b = (await req.json()) as any
+        const r = await fetch(process.env.SHEPHERDR_DEMO_DOOR, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'mcp-protocol-version': '2025-11-25' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: b.method, params: b.params }) })
+        const t = await r.text()
+        const j = JSON.parse(t.startsWith('{') ? t : (t.split('\n').find((l) => l.startsWith('data:')) ?? 'data:{}').slice(5))
+        return Response.json({ result: j.result, error: j.error })
+      }
+      if (what === '/page') {
+        const l = loopbackLink(String(((await req.json().catch(() => ({}))) as any).url ?? ''))
+        if (!l) return Response.json({ error: "Only a page on the agent's own machine (http://127.0.0.1:…) opens here." }, { status: 422 })
+        // up when something answers there on this machine (a real Workbench on 4100, say), as the service checks
+        const up = await fetch(`http://127.0.0.1:${l.port}/`, { redirect: 'manual', signal: AbortSignal.timeout(2000) }).then(() => true, () => false)
+        if (!up) return Response.json({ error: notRunning({ machine: null, port: l.port }) }, { status: 422 })
+        return Response.json({ url: `${url.origin}/demo/local-page${l.rest}` })
+      }
+    }
+    if (path.startsWith('/demo/local-page')) return new Response('<!doctype html><meta name="viewport" content="width=device-width"><title>Workbench</title><h1 style="font:600 20px system-ui;margin:24px">Workbench · Waiting for you</h1>', { headers: { 'content-type': 'text/html' } })
     if (path === '/api/me') return Response.json({ login: 'sam', off: [] })
     // fork Needs you 4/6: a late tap on an alert says what came of it (here: each closed one was answered)
     if (path === '/api/outcome') return Response.json({ id: url.searchParams.get('action') ?? '', outcome: 'answered', at: Date.now(), what: 'Run the search migration now?', task: 'SHOP-12' })
@@ -676,7 +708,7 @@ const listening = Bun.serve<Sock['data'], never>({
       // work, so its Report can be followed to the page
       if (kase === 'fail' && body.type === 'send') return new Response(FAILED_SEND, { status: 400 })
       if (kase === 'fail' && body.type !== 'feedback') return Response.json({ ok: false, error: FAILED })
-      // a machine that can't be reached answers a vision check only after herdr-task's wait, so "Checking…" shows first
+      // a machine that can't be reached answers a vision check only after shepherdr-task's wait, so "Checking…" shows first
       if (body.type === 'vision' && typeof body.repo === 'string' && body.repo.startsWith('vm:')) await Bun.sleep(2500)
       const out = (action(body) ?? { ok: true }) as Record<string, unknown>
       // a refusal as the service gives it: its words, plain, with its status

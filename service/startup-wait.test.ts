@@ -22,7 +22,7 @@ const compatOf = (rows: any[]) => {
   return c;
 };
 const hubOf = (status: any) => {
-  const k = { address: "t7", state: "live", agent: "claude", labels: { "herdr.task": "dev-shop#1" }, status, foreground: { name: "claude", argv: ["claude"], pid: 10 } };
+  const k = { address: "t7", state: "live", agent: "claude", labels: { "shepherdr.task": "dev-shop#1" }, status, foreground: { name: "claude", argv: ["claude"], pid: 10 } };
   const hub = new Hub("hc"), calls: string[] = [];
   (hub as any).client = { call: async (m: string) => { calls.push(m); return m === "terminal.get" ? k : m === "terminal.read" ? { text: IMPORTS } : { started: true }; } };
   hub.terminals.set("t7", k as any);

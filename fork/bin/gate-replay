@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""fork/bin/gate-replay: replays a day of Triage's posts through the filing gate (herdr_task/filing_gate.py, #235) and
+"""fork/bin/gate-replay: replays a day of Triage's posts through the filing gate (shepherdr_task/filing_gate.py, #235) and
 says what each would have become. Read only: it reads saved JSON and writes nothing.
 
   gate-replay --issues <file> [--pulls <file>] [--tasks <file>] [--reports <file> ...] [--day 2026-11-28] [--json]
 
   --issues  the repo's issues, every state (`gh api --paginate "repos/<repo>/issues?state=all&per_page=100"`)
   --pulls   its closed pull requests (`gh api --paginate "repos/<repo>/pulls?state=closed&per_page=100"`)
-  --tasks   the task lists (`herdr-task list --all --json`), for the tasks queued or running at each post's time
+  --tasks   the task lists (`shepherdr-task list --all --json`), for the tasks queued or running at each post's time
   --reports copies of the feedback record (the store's .feedback.json) and Triage's (.triage.json, its copies): each
             row's report times, found by the issue its receipt names. Without them a report counts as made when its
             issue was opened, which makes a backlog's old reports look fresh.
@@ -25,7 +25,7 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__)))), "mods", "tasks", "bin"))
 
-from herdr_task import filing_gate as gate  # noqa: E402
+from shepherdr_task import filing_gate as gate  # noqa: E402
 
 
 def load(path):

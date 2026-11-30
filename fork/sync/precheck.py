@@ -1,6 +1,6 @@
 """The "Install each merge" schedule's check (dmalis/shepherdr#469): whether a run has anything to do, before an agent
 starts. Exit 0 with what it found (work), 1 with one line why not (nothing to do: no task, no agent), anything else
-on an error (herdr-task's schedule gate says a failed check once and starts the run anyway). fork/bin/install-check.
+on an error (shepherdr-task's schedule gate says a failed check once and starts the run anyway). fork/bin/install-check.
 
 It decides what `settle` would, read only, from the same state and the same rules (fork/sync/merged.py):
 - **nothing:** main's tip is installed (an ancestor of the baseline), quarantined, or already held on a gate; or every
@@ -15,7 +15,7 @@ It decides what `settle` would, read only, from the same state and the same rule
   work too (fork/bin/install-check).
 
 It never takes the lease, never moves the install folder and writes nothing but the pending merge. It never reads an
-agent's state, usage or settings: git, the sync state, `herdr-task show` for the lease's owner, herdr-task's own
+agent's state, usage or settings: git, the sync state, `shepherdr-task show` for the lease's owner, shepherdr-task's own
 Feedback record, and the one read of main's CI runs that `settle` makes anyway."""
 import json
 import os

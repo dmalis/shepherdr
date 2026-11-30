@@ -31,7 +31,7 @@ test('acceptPair: the pair a held task shows, and nothing for one not held', () 
   expect(acceptPair({})).toEqual({})
 })
 
-// Codex's focused check: every Accept sends it (herdr-task accepts nothing for a hold without it): the card, the E
+// Codex's focused check: every Accept sends it (shepherdr-task accepts nothing for a hold without it): the card, the E
 // shortcut, voice and the phone alert's Mark as done
 const src = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8')
 test('every Accept path sends the pair the card shows', () => {

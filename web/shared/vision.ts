@@ -1,24 +1,24 @@
 // The Project vision plugin (dmalis/shepherdr#581): a project's vision file, kept as tasks.vision in the settings file
-// (Everything's or a repo's; false: off for that repo; a task's own with `herdr-task set <task> vision=<path|off>`), a
-// path inside the project, default VISION.md. herdr-task reads and checks the file itself
-// (mods/tasks/bin/herdr_task/vision.py); these are the page's and the service's words for it, and the same path check,
-// so the service refuses what herdr-task would.
+// (Everything's or a repo's; false: off for that repo; a task's own with `shepherdr-task set <task> vision=<path|off>`), a
+// path inside the project, default VISION.md. shepherdr-task reads and checks the file itself
+// (mods/tasks/bin/shepherdr_task/vision.py); these are the page's and the service's words for it, and the same path check,
+// so the service refuses what shepherdr-task would.
 
 export const VISION_PLUGIN = 'vision'
 export const VISION_KEY = 'vision'
 export const VISION_DEFAULT = 'VISION.md'
 export const VISION_PATH_MAX = 300
-/** what herdr-task puts in an agent's instructions at most (vision.py CAP) */
+/** what shepherdr-task puts in an agent's instructions at most (vision.py CAP) */
 export const VISION_CAP = 16 * 1024
 
-/** the file's state, as `herdr-task vision --json` says it */
+/** the file's state, as `shepherdr-task vision --json` says it */
 export type VisionState = 'used' | 'missing' | 'unreadable' | 'too_big' | 'outside' | 'off'
 
-/** what herdr-task says of one project's file, or of the copy a task kept */
+/** what shepherdr-task says of one project's file, or of the copy a task kept */
 export interface VisionLook {
   state: VisionState
   path: string
-  /** where its path comes from: "default", "Everywhere", "repo" (herdr-task's words) */
+  /** where its path comes from: "default", "Everywhere", "repo" (shepherdr-task's words) */
   from?: string
   bytes?: number
   /** the cap a too-big file is over, in bytes */
@@ -41,7 +41,7 @@ export interface VisionLook {
   text?: string
 }
 
-/** a path's problem as it is typed, in herdr-task's words (vision.py path_problem); null: fine. A path to a file that
+/** a path's problem as it is typed, in shepherdr-task's words (vision.py path_problem); null: fine. A path to a file that
  *  isn't there is fine: it shows as no file. */
 export function visionPathProblem(v: string): string | null {
   if (!v.trim()) return 'Give a path, or Reset to use the default.'
@@ -52,7 +52,7 @@ export function visionPathProblem(v: string): string | null {
   return null
 }
 
-/** a value that turns the vision off, as herdr-task reads it (vision.py is_off and OFF_WORDS): false, or off, false or
+/** a value that turns the vision off, as shepherdr-task reads it (vision.py is_off and OFF_WORDS): false, or off, false or
  *  none */
 export const visionIsOff = (v: unknown) => v === false || (typeof v === 'string' && /^(off|false|none)$/i.test(v.trim()))
 

@@ -10,7 +10,7 @@ import type { AskEnd } from "./asks.ts";
 
 // fork #45 (dmalis/shepherdr): a task's waiting prompt (a permission, a guard's confirmation, a Codex approval) counts
 // everywhere Needs you counts, and its answer shows: a line in its chat, a word on its row, a news line to its
-// Assistant (test/test_herdr_task.py PromptAnswered). A failure in the last test means upstream changed a seam the patch
+// Assistant (test/test_shepherdr_task.py PromptAnswered). A failure in the last test means upstream changed a seam the patch
 // relies on.
 const root = join(import.meta.dir, "..");
 const src = (p: string) => readFileSync(join(root, p), "utf8");
@@ -184,6 +184,6 @@ test("#45: the seams the patch hangs on", () => {
   // #85 draws the line through KindLine (a task's kind and name first); the time still follows it
   expect(src("web/plugins/chat/client.tsx")).toContain("<KindLine text={line} />{m.endedAt ? ` at ${clock(m.endedAt)}` : ''}");
   expect(src("web/shared/view.ts")).toContain("export const taskLine = (t: Task): string => answeredWords(t, rowLine(t))");
-  // herdr-task's news pass tells the Assistant
-  expect(src("mods/tasks/bin/herdr_task/news.py")).toContain('answered = prompt_answered(t, v, live)');
+  // shepherdr-task's news pass tells the Assistant
+  expect(src("mods/tasks/bin/shepherdr_task/news.py")).toContain('answered = prompt_answered(t, v, live)');
 });

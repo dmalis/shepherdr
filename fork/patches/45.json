@@ -9,8 +9,8 @@
     "web/shared/view.ts",
     "web/shared/types.ts",
     "web/plugins/chat/client.tsx",
-    "mods/tasks/bin/herdr_task/answered.py",
-    "mods/tasks/bin/herdr_task/news.py",
+    "mods/tasks/bin/shepherdr_task/answered.py",
+    "mods/tasks/bin/shepherdr_task/news.py",
     "hooks/ask-hook.sh",
     "web/plugins/chat/cards.tsx",
     "web/plugins/chat/prompt-body.tsx",
@@ -21,7 +21,7 @@
   ],
   "tests": [
     "service/prompts.test.ts",
-    "test/test_herdr_task.py::PromptAnswered",
+    "test/test_shepherdr_task.py::PromptAnswered",
     "web/src/folded-needs.test.tsx",
     "web/plugins/chat/prompt-body.test.tsx"
   ]

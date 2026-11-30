@@ -59,7 +59,7 @@ test('came back: under Found, why, its issue linked, and File it… for the comm
   expect(r).toContain(`>${W.W.fileIt}<`)
 })
 
-test('the words, from what herdr-task proved only', () => {
+test('the words, from what shepherdr-task proved only', () => {
   const s = (x: Partial<FeedbackRow>) => W.shipWords(x as FeedbackRow)
   expect(s({})).toBeNull()
   expect(s({ ship: {} })).toBeNull()

@@ -66,7 +66,7 @@ test('a task waits on the person when a card of theirs or a hand-up stands, neve
   const snap = (needs: unknown[], alerts: ReturnType<typeof alert>[] = []) => ({ ...snapOf([task('SHOP-1', { status: 'need' })], alerts), needs }) as unknown as Snapshot
   expect(waitsOnPerson(snap([inferred]), 'SHOP-1', T0)).toBe(false)
   expect(waitsOnPerson(snap([{ ...inferred, assistantFirst: undefined }]), 'SHOP-1', T0)).toBe(true)
-  // the Assistant handed it up: herdr-task alert --task, while it stands
+  // the Assistant handed it up: shepherdr-task alert --task, while it stands
   expect(waitsOnPerson(snap([inferred], [alert('h')]), 'SHOP-1', T0 + 10)).toBe(true)
   expect(waitsOnPerson(snap([inferred], [alert('h', { ended: true })]), 'SHOP-1', T0 + 10)).toBe(false)
 })

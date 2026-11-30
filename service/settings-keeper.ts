@@ -74,7 +74,7 @@ export class Keeper {
   putBack: PutBack | null = null;
 
   /** a lossy copy with no checksum, first seen when: a checked writer renames its checksum in just after the file
-   *  (herdr-task, another machine's sync), so it is put back only if it is still so `settle` ms later */
+   *  (shepherdr-task, another machine's sync), so it is put back only if it is still so `settle` ms later */
   private suspect: { stamp: string; at: number } | null = null;
 
   /** `lastFile`: where the last copy is kept across restarts (the service's own folder). `oldPeers`: the linked

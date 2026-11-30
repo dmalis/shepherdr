@@ -1,5 +1,5 @@
 // The trust card names who asks (fork patch, "Work never stalls unseen" 2(b)): the role and task of the exact terminal
-// that shows the prompt, from its own herdr.role and herdr.task labels, never its parent's. Unsure: the plain words.
+// that shows the prompt, from its own shepherdr.role and shepherdr.task labels, never its parent's. Unsure: the plain words.
 // The same card id, count, alerts and link as before. Fake data, made-up paths.
 import { expect, test } from "bun:test";
 import { Compat } from "./compat.ts";
@@ -21,8 +21,8 @@ const snapOf = (terms: any[], cards: any[], rows: any[] = [row()]) => {
   const spaces = [{ id: "sp1", name: "shop", folder: "/home/me/dev/shop", machine: null, assistant: null }];
   return c.snapshot({ host: "mini", user: "me", machines: [], spaces, sections: [], rows });
 };
-const worker = (labels: Record<string, string> = { "herdr.task": "dev-shop#1" }) => ({ address: "t7", labels, state: "live" });
-const reviewer = (labels: Record<string, string> = { "herdr.task": "dev-shop#1", "herdr.role": "reviewer" }, parent = "t7") =>
+const worker = (labels: Record<string, string> = { "shepherdr.task": "dev-shop#1" }) => ({ address: "t7", labels, state: "live" });
+const reviewer = (labels: Record<string, string> = { "shepherdr.task": "dev-shop#1", "shepherdr.role": "reviewer" }, parent = "t7") =>
   ({ address: "t9", parent, labels, state: "live" });
 const titles = (snap: any) => snap.needs.map((n: any) => n.question.title);
 
@@ -64,8 +64,8 @@ test("a worker and its reviewer both asking: two cards, each named by its own te
 
 test("on another machine: a reviewer still asking after its worker was replaced keeps its name, alert and link", () => {
   const far = row({ machine: "vm", worker: "vm/t6" });
-  const orphan = { address: "vm/t5", parent: "t4", labels: { "herdr.task": "dev-shop#1", "herdr.role": "reviewer" }, state: "live" };
-  const before = snapOf([{ ...orphan, labels: { "herdr.role": "reviewer" } }], [card("vm/t5")], [far]);
+  const orphan = { address: "vm/t5", parent: "t4", labels: { "shepherdr.task": "dev-shop#1", "shepherdr.role": "reviewer" }, state: "live" };
+  const before = snapOf([{ ...orphan, labels: { "shepherdr.role": "reviewer" } }], [card("vm/t5")], [far]);
   const after = snapOf([orphan], [card("vm/t5")], [far]);
   expect(titles(before)).toEqual(["Trust this folder?"]);
   expect(titles(after)).toEqual(["A reviewer of Fix login asks to trust this folder"]);
@@ -80,11 +80,11 @@ test("on another machine: a reviewer still asking after its worker was replaced 
 test("unsure stays generic: no labels, another task's label, a label on the parent only, a role that disagrees", () => {
   const generic = (terms: any[], addr: string, rows?: any[]) => expect(titles(snapOf(terms, [card(addr)], rows))).toEqual(["Trust this folder?"]);
   generic([], "t7"); // no terminal known
-  generic([worker({})], "t7"); // no herdr.task label
-  generic([worker({ "herdr.task": "dev-shop#2" })], "t7"); // another task's label
-  generic([worker({ "herdr.task": "dev-shop#1", "herdr.role": "reviewer" })], "t7"); // the task's agent labelled a reviewer
-  generic([worker(), reviewer({ "herdr.role": "reviewer" })], "t9"); // its task label only on its parent, never borrowed
-  generic([worker(), reviewer({ "herdr.task": "dev-shop#2", "herdr.role": "reviewer" })], "t9"); // another task's reviewer
+  generic([worker({})], "t7"); // no shepherdr.task label
+  generic([worker({ "shepherdr.task": "dev-shop#2" })], "t7"); // another task's label
+  generic([worker({ "shepherdr.task": "dev-shop#1", "shepherdr.role": "reviewer" })], "t7"); // the task's agent labelled a reviewer
+  generic([worker(), reviewer({ "shepherdr.role": "reviewer" })], "t9"); // its task label only on its parent, never borrowed
+  generic([worker(), reviewer({ "shepherdr.task": "dev-shop#2", "shepherdr.role": "reviewer" })], "t9"); // another task's reviewer
   generic([worker(), reviewer()], "t7", [row({ title: "" })]); // a task with no title
 });
 

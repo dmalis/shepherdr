@@ -8,7 +8,7 @@
     "service/model.ts",
     "service/next.ts",
     "core/tasklists.js",
-    "mods/tasks/bin/herdr_task/settings.py",
+    "mods/tasks/bin/shepherdr_task/settings.py",
     "web/src/applies-sheet.tsx",
     "web/src/applies-open.tsx",
     "web/src/applies-sheet.css",
@@ -22,6 +22,6 @@
     "service/review-rows.test.ts",
     "core/tasklists.test.js",
     "web/shared/applies.test.ts",
-    "test/test_herdr_task.py::TaskFlow.test_rounds_inherited_overridden_and_kept_from_the_brief"
+    "test/test_shepherdr_task.py::TaskFlow.test_rounds_inherited_overridden_and_kept_from_the_brief"
   ]
 }

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { configOf, scheduleAgentArgs, setConfig } from "./next.ts";
 
 // fork #219: Compact at, a field of each role's agent pick (coordinator, worker, reviewer) in the settings file, saved
-// by Settings › Agents and by the older role setter, as herdr-task reads it. No new key; none set: the CLI's own.
+// by Settings › Agents and by the older role setter, as shepherdr-task reads it. No new key; none set: the CLI's own.
 const dir = mkdtempSync(join(tmpdir(), "compact-"));
 const file = join(dir, "settings.json");
 const pick = { agent: "claude", model: null, effort: null, fast: false, perm: null };
@@ -13,9 +13,9 @@ const repo = { key: "/r/shop", folder: "/r/shop", machine: null, name: "shop", s
 const read = () => JSON.parse(readFileSync(file, "utf8"));
 const config = () => configOf({ defaults: { Chats: pick, Tasks: pick, Reviews: pick } as any, spaces: [], secrets: [], plans: [], repos: [repo] });
 const withFile = (fn: () => void | Promise<void>) => async () => {
-  const was = process.env.HERDR_TASK_SETTINGS;
-  process.env.HERDR_TASK_SETTINGS = file;
-  try { await fn(); } finally { if (was === undefined) delete process.env.HERDR_TASK_SETTINGS; else process.env.HERDR_TASK_SETTINGS = was; }
+  const was = process.env.SHEPHERDR_TASK_SETTINGS;
+  process.env.SHEPHERDR_TASK_SETTINGS = file;
+  try { await fn(); } finally { if (was === undefined) delete process.env.SHEPHERDR_TASK_SETTINGS; else process.env.SHEPHERDR_TASK_SETTINGS = was; }
 };
 
 test("none set by default: each role leaves it to its CLI", withFile(() => {

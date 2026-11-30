@@ -3,8 +3,8 @@ afterwards is offered as a follow-up task (nothing when main already has it), an
 its agent works.
 
 Pins the upstream seams the patch hangs on, so the next sync sees a break at once: the refusal of a second pull
-request it recognises, the calls in herdr-task's ready, reply, finish, tidy and tick, the command, and the web's still
-mark. Its behaviour is tested in test/test_herdr_task.py (WorkAfterTheMerge, Next32), core/tasks.test.js
+request it recognises, the calls in shepherdr-task's ready, reply, finish, tidy and tick, the command, and the web's still
+mark. Its behaviour is tested in test/test_shepherdr_task.py (WorkAfterTheMerge, Next32), core/tasks.test.js
 (core/on-it.cases.json) and web/shared/after-merge.test.ts."""
 import os
 import sys
@@ -17,7 +17,7 @@ import inspect  # noqa: E402
 import unittest  # noqa: E402
 
 sys.path.insert(0, os.path.join(ROOT, "mods", "tasks", "bin"))
-from herdr_task import after_merge, agents, cli, commands, github, link, tick  # noqa: E402
+from shepherdr_task import after_merge, agents, cli, commands, github, link, tick  # noqa: E402
 
 
 def read(*path):

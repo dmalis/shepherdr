@@ -4,11 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 // dmalis/shepherdr#617 ("Switches are law"): Settings › Tasks' "Shepherdr may add" row (tasks.assistant_rounds) for
-// Everything and each repo, as herdr-task reads it; What applies here's words for it, for who added a task's rounds
+// Everything and each repo, as shepherdr-task reads it; What applies here's words for it, for who added a task's rounds
 // and who set its own values; a hand-up's choices Herdr does itself. Made-up data. A failure in the last test means
 // upstream moved a seam the patch relies on.
 const file = join(mkdtempSync(join(tmpdir(), "fork-617-")), "settings.json");
-process.env.HERDR_TASK_SETTINGS = file;
+process.env.SHEPHERDR_TASK_SETTINGS = file;
 const { configOf, setConfig } = await import("./next.ts");
 const { taskFacts } = await import("./applies.ts");
 const { handUpOf } = await import("./wait-record.ts");
@@ -66,7 +66,7 @@ test("#640: the editor and What applies here resolve a repo through the same lay
   expect(same()).toMatchObject({ merge: "checks" });
 });
 
-test("#640: a pick merged field by field, as herdr-task's settings_for does, in the editor and the sheet alike", () => {
+test("#640: a pick merged field by field, as shepherdr-task's settings_for does, in the editor and the sheet alike", () => {
   // Everywhere's Tasks agent and reviewer; the older machine layer sets only an effort, the repo only a model
   writeFileSync(file, JSON.stringify({ everywhere: { worker: { agent: "claude", model: "opus" }, reviewer: { agent: "codex", model: "gpt-5" } },
     machines: { local: { worker: { effort: "high" } } }, repos: { "/r/shop": { reviewer: { effort: "low", model: null } } } }));
@@ -74,7 +74,7 @@ test("#640: a pick merged field by field, as herdr-task's settings_for does, in 
   const rows = byId(r.applies!);
   expect(r.agents.Tasks).toMatchObject({ agent: "claude", model: "opus", effort: "high" });
   expect(rows.agent.value).toBe("Claude Code · opus · high");
-  // null inherits, as herdr-task's update skips None
+  // null inherits, as shepherdr-task's update skips None
   expect(r.agents.Reviews).toMatchObject({ agent: "codex", model: "gpt-5", effort: "low" });
   expect(rows.reviewer.value).toBe("Codex · gpt-5 · low");
   expect(r.own).toEqual(["agents.Reviews"]);
@@ -109,10 +109,10 @@ test("#643: the vision a task kept, and its own path, as taskFacts passes them o
   expect(taskFacts({ set: { vision: "" } }).set).toBeUndefined();
 });
 
-test("#617: herdr-task's reading, the same as the app's: 0 to 3, anything else 0", () => {
+test("#617: shepherdr-task's reading, the same as the app's: 0 to 3, anything else 0", () => {
   expect([extraRoundsOf(undefined), extraRoundsOf(0), extraRoundsOf(2), extraRoundsOf(3)]).toEqual([null, 0, 2, 3]);
   for (const bad of [4, 11, -1, "3", true, 1.5]) expect(extraRoundsOf(bad)).toBe(0);
-  const py = readFileSync(join(import.meta.dir, "../mods/tasks/bin/herdr_task/overrides.py"), "utf8");
+  const py = readFileSync(join(import.meta.dir, "../mods/tasks/bin/shepherdr_task/overrides.py"), "utf8");
   expect(py).toContain('KEY = "assistant_rounds"');
   expect(py).toContain("MAX = 3");
   expect(py).toContain("isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= MAX");
@@ -149,8 +149,8 @@ test("#617: a hand-up's choices Herdr does itself, only those it offers", () => 
   expect(u?.acts).toEqual({ "Add a review round": "review_more" });
 });
 
-test("#617: the seams: the card's choices, herdr-task's commands and the one call site of each", () => {
-  const py = (f: string) => readFileSync(join(import.meta.dir, "../mods/tasks/bin/herdr_task", f), "utf8");
+test("#617: the seams: the card's choices, shepherdr-task's commands and the one call site of each", () => {
+  const py = (f: string) => readFileSync(join(import.meta.dir, "../mods/tasks/bin/shepherdr_task", f), "utf8");
   expect(py("review_decide.py")).toContain('CHOICES = ("Add a review round"');
   expect(py("review_decide.py")).toContain('"Turn Final check off for it"');
   expect(py("cli.py")).toContain('cmd("override", overrides.cmd_override');

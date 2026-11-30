@@ -27,12 +27,12 @@ async function conv(lines: unknown[]) {
 function compat() {
   const c = new Compat() as any;
   c.rows = [{ ref: "SHOP-4", title: "Fix login", key: "shop#4", slug: "shop", id: 4, machine: null, section: "working", worker: "t9", folder: "/work/shop", space: "local/shop" }];
-  const terms: Record<string, any> = { t2: { name: "assistant-shop", labels: { "herdr.role": "coordinator" } }, t9: { name: "shop-4-fix-login", labels: { "herdr.task": "shop#4" } } };
+  const terms: Record<string, any> = { t2: { name: "assistant-shop", labels: { "shepherdr.role": "coordinator" } }, t9: { name: "shop-4-fix-login", labels: { "shepherdr.task": "shop#4" } } };
   c.terminalsOf = (a: string) => terms[a] ?? null;
   c.chats.set("p:local:shop", "t2");
   return c;
 }
-const busy = { state: "live", labels: { "herdr.role": "coordinator" }, status: { state: "working" } };
+const busy = { state: "live", labels: { "shepherdr.role": "coordinator" }, status: { state: "working" } };
 const shown = (chat: any) => chat.messages.filter((m: any) => m.who === "you")
   .map((m: any) => ({ text: m.text, ...(m.relay ? { relay: m.relay.name, label: m.brief?.label } : {}), ...(m.waitsFor ? { waitsFor: m.waitsFor } : {}) }));
 

@@ -3,7 +3,7 @@
 - `state.json` in `~/.local/state/shepherdr-fork/sync/`, written atomically: a temp file beside it, fsynced, then
   renamed over it. A run that dies mid-write leaves the last whole state, never half of one.
 - One `flock` on the `lock` file beside it around every read and write (`locked()`), so two runs never interleave.
-- The lease: which run owns the pipeline. Another run's lease holds while `herdr-task show <its key> --json` says
+- The lease: which run owns the pipeline. Another run's lease holds while `shepherdr-task show <its key> --json` says
   that task isn't done; a done or missing owner is taken over.
 - The phase, written before each step acts, so a run that dies is resumed there, never repeated blindly.
 - The held records, one per blocker, and the quarantine.
@@ -20,6 +20,8 @@ import socket
 import subprocess
 import tempfile
 import time
+
+from . import names
 
 VERSION = 1
 REPO = "dmalis/shepherdr"
@@ -238,9 +240,9 @@ def resume_point(st):
 # --- the lease ---
 
 def task_state(run, folder):
-    """'open', 'done', 'missing' or 'unknown', from `herdr-task show <run> --folder <folder> --json`."""
+    """'open', 'done', 'missing' or 'unknown', from `shepherdr-task show <run> --folder <folder> --json`."""
     try:
-        r = subprocess.run(["herdr-task", "show", run, "--folder", folder, "--json"],
+        r = subprocess.run([names.task(), "show", run, "--folder", folder, "--json"],
                            capture_output=True, text=True, timeout=60)
     except (OSError, subprocess.TimeoutExpired):
         return "unknown"
@@ -442,8 +444,8 @@ def question_due(rec, now=None, owner=task_state):
 
 def clear_broken(st, env=None):
     """The person's only: clears a `broken` phase and its lease. Refused in a task's terminal (the guard's
-    HERDR_GUARD_SESSION is set there), the way `--may-update-shepherdr` is."""
-    if (env if env is not None else os.environ).get("HERDR_GUARD_SESSION"):
+    SHEPHERDR_GUARD_SESSION is set there), the way `--may-update-shepherdr` is."""
+    if names.env("GUARD_SESSION", env if env is not None else os.environ):
         raise Refused("only the person can clear a broken sync, from their own terminal: a task's agent can't",
                       outcome="stop")
     if st.get("phase") != "broken":

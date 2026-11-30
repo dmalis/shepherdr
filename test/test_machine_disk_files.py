@@ -10,7 +10,7 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "mods/tasks/bin"))
-import herdr_task.machine as machine  # noqa: E402
+import shepherdr_task.machine as machine  # noqa: E402
 
 GB = 2 ** 30
 
@@ -121,7 +121,7 @@ class TaskTmpDisk(unittest.TestCase):
         import tempfile
         d = tempfile.mkdtemp()
         self.addCleanup(os.rmdir, d)
-        from herdr_task import task_tmp
+        from shepherdr_task import task_tmp
         with mock.patch.object(task_tmp, "root", lambda: os.path.join(d, "shepherdr")):
             self.assertEqual(machine._task_tmp_disk(), d)
         with mock.patch.object(task_tmp, "root", lambda: 1 / 0):

@@ -9,7 +9,7 @@
 - `main_checks`: `fork-check` always, `check` when upstream's push trigger would run it, on the exact SHA, and the
   newest finished run on a later commit of main's first-parent line that contains it. A `check` run cancelled on the
   SHA (main's newer push cancels an older one) counts as never run: the newer run decides.
-- `finish`: the exact `herdr-task ready` command for the run's outcome, after checking the branch is in a state that
+- `finish`: the exact `shepherdr-task ready` command for the run's outcome, after checking the branch is in a state that
   command accepts.
 
 A failed ancestry check says only what it found, never a guess at why. Nothing here repairs main by force."""
@@ -18,9 +18,10 @@ import os
 import re
 import shlex
 import subprocess
+import sys
 import time
 
-from . import public, release, state
+from . import names, public, release, state
 from .release import git, is_ancestor, rev
 from .state import Refused
 
@@ -443,16 +444,38 @@ def review_inputs(p, run, folder, repo):
 # --- the one merge route ---
 
 def review_round(run, folder):
-    """The head of the run's last recorded review round, from `herdr-task show --json`, or None."""
+    """The run's last recorded review round, from `shepherdr-task show --json`: {"head", "text"}, or {}."""
     try:
-        r = subprocess.run(["herdr-task", "show", run, "--folder", folder, "--json"], capture_output=True, text=True,
+        r = subprocess.run([names.task(), "show", run, "--folder", folder, "--json"], capture_output=True, text=True,
                            timeout=60)
         v = json.loads(r.stdout) if r.returncode == 0 else None
     except (OSError, subprocess.TimeoutExpired, ValueError):
         v = None
     if not isinstance(v, dict):
-        raise Refused(f"run {run} can't be read with herdr-task show", outcome="stop")
-    return ((v.get("review_rounds") or {}).get("last") or {}).get("head")
+        raise Refused(f"run {run} can't be read with shepherdr-task show", outcome="stop")
+    return (v.get("review_rounds") or {}).get("last") or {}
+
+
+TASKS_BIN = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "mods", "tasks",
+                         "bin")
+
+
+def review_log():
+    """Herdr's own reader of a reviewer's answer (shepherdr_task/review_log.py), from this checkout's task CLI."""
+    import importlib
+    if TASKS_BIN not in sys.path:
+        sys.path.insert(0, TASKS_BIN)
+    return importlib.import_module(names.package(TASKS_BIN) + ".review_log")
+
+
+def review_words(text):
+    """(verdict, risk) of a recorded round by Herdr's rules: verdict "must_fix", "clear" or None (no verdict line last:
+    a round recorded with --report); risk "yes[: why]", "no", or "no risk line" (none just above the verdict)."""
+    rl = review_log()
+    verdict, r = rl.verdict(text), rl.risk(text)
+    if r is None:
+        return verdict, "no risk line"
+    return verdict, ("yes" + (f": {r['why']}" if r.get("why") else "")) if r.get("risky") else "no"
 
 
 def held(why, gate):
@@ -520,7 +543,9 @@ def merge(p, run, folder, repo, pr, now=time.time, sleep=time.sleep):
         if not mc:
             raise Refused("the phase is merged but no merge commit is recorded", outcome="stop")
     result, got = main_checks(p, repo, mc, sync.get("main_before"), known_passed=(head,), now=now, sleep=sleep)
-    out = {"merged": True, "candidate": mc, "checks": got}
+    with state.locked(p) as st:
+        risk = (st.get("sync") or {}).get("risk")
+    out = {"merged": True, "candidate": mc, "checks": got, **({"risk": risk} if risk else {})}
     if result == "wait":
         out["wait"] = f"main's checks on {mc[:12]} are still running ({checks_words(got)}): call merge again"
     return out
@@ -530,10 +555,18 @@ def gates(p, reviewer, repo, pr, v, branch, head, rel, now=time.time, sleep=time
     """Gates 1 to 6 of the merge route: None when they all pass, a line when the head's checks still run (call
     again), else a Refused hold naming the gate. `reviewer` is the (run, folder) whose rounds cover the head."""
     pr_gate(v, branch, head)                                                    # 1
-    last = review_round(*reviewer)                                              # 2
+    round_ = review_round(*reviewer)                                            # 2
+    last = round_.get("head")
     if last != head:
         raise held(f"the last review round is on {str(last)[:12] if last else 'no commit'}, not the head {head[:12]}",
                    "review")
+    verdict, risk = review_words(round_.get("text"))
+    if verdict == "must_fix":
+        raise held(f"the last review round on {head[:12]} ends in must fix", "review")
+    if verdict != "clear":
+        # only the reviewer's own clear verdict merges: a round with none (a worker's --report, saved on one line, so
+        # a must fix in it can't be read) holds like must fix (the review of #733)
+        raise held(f"the last review round on {head[:12]} has no clear verdict (Verdict: nothing to fix)", "review")
     main = release.fetch_main(repo)                                             # 3
     if not is_ancestor(repo, main, head):
         raise held(f"{main} is not an ancestor of {head}", "up-to-date")
@@ -551,6 +584,8 @@ def gates(p, reviewer, repo, pr, v, branch, head, rel, now=time.time, sleep=time
     with state.locked(p) as st:                                                 # 6
         if not state.trial_passed(st, head):
             raise held(f"no trial pass is recorded for {head[:12]}", "trial")
+        # the reviewer's risk line, for the run's summary: FORK.md merges a sync once its checks pass, risky or not
+        st["sync"] = dict(st.get("sync") or {}, risk=risk)
     return None
 
 
@@ -593,7 +628,7 @@ def branch_problem(repo, start):
 
 
 def ready_cmd(run, folder, told=None):
-    base = ["herdr-task", "ready", run, "--folder", folder]
+    base = [names.task(), "ready", run, "--folder", folder]
     return shlex.join(base + (["--told", told] if told is not None else ["--nothing"]))
 
 
@@ -695,7 +730,7 @@ def finish(p, run, folder, repo, says=None, cfg_hostname=None, wait_ci=False):
         if found:
             raise Refused(f"the --told words carry {public.words(found)}", outcome="stop")
         return {"outcome": "unknown", "told": told, "keeps_lease": True,
-                "before": [shlex.join(["herdr-task", "alert", what, "--body", told])],
+                "before": [shlex.join([names.task(), "alert", what, "--body", told])],
                 "command": ready_cmd(run, folder, told)}
     if phase == "installed":
         raise Refused("the phase is installed: run health first", outcome="stop")

@@ -2,9 +2,9 @@
   "issue": 29,
   "name": "nothing to merge",
   "files": [
-    "mods/tasks/bin/herdr_task/waits.py",
-    "mods/tasks/bin/herdr_task/commands.py",
-    "mods/tasks/bin/herdr_task/news.py",
+    "mods/tasks/bin/shepherdr_task/waits.py",
+    "mods/tasks/bin/shepherdr_task/commands.py",
+    "mods/tasks/bin/shepherdr_task/news.py",
     "service/next.ts",
     "web/shared/types.ts",
     "web/shared/view.ts",
@@ -14,13 +14,13 @@
     "web/demo/data.ts",
     "service/voice-tools.ts",
     "service/push.ts",
-    "mods/tasks/bin/herdr_task/tick.py",
+    "mods/tasks/bin/shepherdr_task/tick.py",
     "service/model.ts",
     "web/demo/scroll-check.ts"
   ],
   "tests": [
     "fork/tests/test_nothing_to_merge.py",
-    "test/test_herdr_task.py::MergedOnlyWithOwnWork",
+    "test/test_shepherdr_task.py::MergedOnlyWithOwnWork",
     "web/plugins/tasks/ready-words.test.tsx",
     "service/ready-waits.test.ts",
     "service/voice-tools.test.ts",

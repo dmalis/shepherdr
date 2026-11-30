@@ -77,7 +77,8 @@ Each step names its `fork/bin/sync` call. A step that fails ends the run in the 
    - State has an unfinished phase: resume there ([Phases](#phases)).
 2. **Baseline** (`baseline`). Reads the live install and proves it matches the state's baseline
    ([Install and rollback](#install-and-rollback)). The first run captures it. A mismatch is **held** (pipeline):
-   someone installed by hand, and the person decides.
+   someone installed by hand, and the person decides. On their yes, `baseline --adopt <sha>` records that install
+   as the baseline (on the fork's main, the build installed.json names, whole, clean, its shepherdr-task answers).
 3. **Select** (`select`): the newest release, the decision.
 
    | Release already in origin/main? | origin/main beyond the baseline? | Path |
@@ -89,11 +90,11 @@ Each step names its `fork/bin/sync` call. A step that fails ends the run in the 
    A held record for this release: resume it ([Held runs](#held-runs-codex-point-15)).
 4. **Take the release.** As the skill's step 3: branch from the pinned origin/main SHA, `git merge --no-ff <release
    sha>`, resolve upstream-first, adapt patches, run each patch's tests. The task's own branch holds the same commits,
-   so `herdr-task reviewed` can record rounds on them. Push as `sync/vX.Y.Z` and open the sync PR with
-   `gh pr create -R dmalis/shepherdr --base main --head sync/vX.Y.Z`. herdr-task never learns this pull request (it
+   so `shepherdr-task reviewed` can record rounds on them. Push as `sync/vX.Y.Z` and open the sync PR with
+   `gh pr create -R dmalis/shepherdr --base main --head sync/vX.Y.Z`. shepherdr-task never learns this pull request (it
    looks for one by the task's own branch name), so it can never arm its squash merge on it.
 5. **Review.** The run's reviewer gets the files `review-inputs` wrote ([Merge and finish](#merge-and-finish)).
-   Rounds are recorded with `herdr-task reviewed` on the commit reviewed, as for any task.
+   Rounds are recorded with `shepherdr-task reviewed` on the commit reviewed, as for any task.
 6. **Trial** the sync PR's head SHA (`fork/bin/trial <head>`). The head contains origin/main's tip, so the merge
    commit's tree will be the tried tree. `FAIL` is **held** (trial).
 7. **Merge** (`merge <pr>`). Its gates pass or the run is **held**. It records the merge commit as the candidate.
@@ -111,8 +112,8 @@ Each step names its `fork/bin/sync` call. A step that fails ends the run in the 
 | **Installed** | Health passed on the candidate | Baseline := candidate. Tag `ours-<v>-<n>` pushed. A "Live since" comment on each issue whose fix it brought; never a body rewrite. | `ready --told "<what's new>"` |
 | **Held** | A gate, a trial or a patch stopped it; or no update permission yet | Held record ([Held runs](#held-runs-codex-point-15)); `sync-blocked` issue | Draft pushed or merge aborted, own branch reset, then `ready --told "Held: …"` |
 | **Rolled back** | Health failed; rollback verified on the baseline | Candidate quarantined; `pipeline` issue with sanitized outcomes | `ready --told "Rolled back: …"` |
-| **Unknown: update** | The update's state can't be read, or still says running 40 minutes after it began | Phase stays `installing`; lease kept | `herdr-task alert`, then `ready --told "Update outcome unknown: …"`. The next run resumes. |
-| **Unknown: rollback failed** | The rollback's update failed, or health fails on the baseline too | Phase `broken`; both SHAs quarantined; lease kept | `herdr-task alert`, then `ready --told`. No later run installs anything until the person clears the phase. |
+| **Unknown: update** | The update's state can't be read, or still says running 40 minutes after it began | Phase stays `installing`; lease kept | `shepherdr-task alert`, then `ready --told "Update outcome unknown: …"`. The next run resumes. |
+| **Unknown: rollback failed** | The rollback's update failed, or health fails on the baseline too | Phase `broken`; both SHAs quarantined; lease kept | `shepherdr-task alert`, then `ready --told`. No later run installs anything until the person clears the phase. |
 
 The 24-hour question is the one outcome that waits: the run asks with its question tool and stays open
 ([Held runs](#held-runs-codex-point-15)).
@@ -126,13 +127,13 @@ The state's `phase` is written before each step acts, so a run that dies is resu
 (no trial, no wait for main's checks; [Our merges' install policy](#installing-our-own-merges)).
 
 On resume:
-- `installing`: read the update's outcome from the task that asked for it (`herdr-task update-shepherdr <that task>
+- `installing`: read the update's outcome from the task that asked for it (`shepherdr-task update-shepherdr <that task>
   --status --json`; `--status` works on a finished task). Running: wait as in [Reading the outcome](#reading-the-outcome).
   Then health, as if this run had asked.
 - `installed`: run health.
 - `rolling-back`: read the rollback's update outcome, then health against the baseline.
 - `broken`: stop. Only the person clears it (`fork/bin/sync clear-broken`, refused in a task's terminal the way
-  `--may-update-shepherdr` is: `HERDR_GUARD_SESSION` set).
+  `--may-update-shepherdr` is: `SHEPHERDR_GUARD_SESSION` set).
 
 ### Serialised runs
 
@@ -141,7 +142,7 @@ calls `fire`). The serial point is ours:
 
 - Every `fork/bin/sync` call holds the `flock` while it reads and writes state.
 - The state's `lease` names the run's task key and when it took it. A run takes the lease in `preflight`. Another
-  run's lease holds while `herdr-task show <its key> --json` says that task isn't done. A done or missing owner with an
+  run's lease holds while `shepherdr-task show <its key> --json` says that task isn't done. A done or missing owner with an
   unfinished phase: this run takes over and resumes. The run record (its path, merge and sync branch) becomes this
   run's, and the merge's review gate reads the rounds of the run that recorded the sync branch's head.
 - The lease is let go at the end of a run whose phase is final (`healthy`, `rolled-back`, `held`), never on
@@ -157,15 +158,15 @@ removes everything it made. It never touches the live session, the install, or o
 
 | What | How |
 |---|---|
-| Code | `git archive <sha>` into `<scratch>/src`, then `bun install --frozen-lockfile && bun web/build-plugins.ts`. Wrappers for `herdr-task`, `herdr-artifact` and `shepherdr` in `<scratch>/bin` run the candidate's copies. Nothing runs from the live install. |
+| Code | `git archive <sha>` into `<scratch>/src`, then `bun install --frozen-lockfile && bun web/build-plugins.ts`. Wrappers for `shepherdr-task`, `shepherdr-artifact` and `shepherdr` in `<scratch>/bin` run the candidate's copies. Nothing runs from the live install. |
 | Environment | Every child starts from `env -i` with only `HOME` (the real one, as AGENTS.md's recipes say), `TERM`, `PATH=<scratch>/bin:<the dirs of hc, git, gh, bun, python3>`, and the variables below. No `HC_SOCKET`, `HC_TERMINAL_ID`, `HC_TERMINAL_SOCKET`, `HERDR_*` of the caller, `CLAUDE_*` or `CODEX_*`. |
 | herdr-core | `HC_SESSION` and `SHEPHERDR_SESSION` both `fork-trial-<8 hex>`. Every `hc` call names it. |
-| Data | `SHEPHERDR_DATA`, `HERDR_TASK_STORE`, `HERDR_TASK_SETTINGS`, `HERDR_TASK_TEMPLATES` under scratch; `SHEPHERDR_NO_MIGRATE=1`; `TMPDIR=<scratch>/tmp`. |
+| Data | `SHEPHERDR_DATA`, `SHEPHERDR_TASK_STORE`, `SHEPHERDR_TASK_SETTINGS`, `SHEPHERDR_TASK_TEMPLATES` under scratch; `SHEPHERDR_NO_MIGRATE=1`; `TMPDIR=<scratch>/tmp`. |
 | Worktrees | The scratch settings set `tasks.worktree_root` to `<scratch>/worktrees`, so nothing lands under `~/.local/share/shepherdr/worktrees/`. |
-| Templates | `HERDR_TASK_TEMPLATES=<scratch>/templates`: starting a worker writes its role templates there, not into `~/.config/herdr-core/templates`. |
+| Templates | `SHEPHERDR_TASK_TEMPLATES=<scratch>/templates`: starting a worker writes its role templates there, not into `~/.config/herdr-core/templates`. |
 | Service | `SHEPHERDR_PORT=<a free port>`, `SHEPHERDR_WEB=off`: on 127.0.0.1 only, never shared on the tailnet. |
-| GitHub | The scratch repo has no remote, so tasks merge locally. `HERDR_TASK_GH` points at a stub that fails every call, so a stray call shows as a `FAIL`. |
-| Other machines | The throwaway core has no linked machines (checked: `hc machine ls --json` is empty), and `$HERDR_TASK_STORE/.remote/` stays empty. No bundle can go anywhere. |
+| GitHub | The scratch repo has no remote, so tasks merge locally. `SHEPHERDR_TASK_GH` points at a stub that fails every call, so a stray call shows as a `FAIL`. |
+| Other machines | The throwaway core has no linked machines (checked: `hc machine ls --json` is empty), and `$SHEPHERDR_TASK_STORE/.remote/` stays empty. No bundle can go anywhere. |
 | Scratch repo | `<scratch>/fork-trial-<same hex>`, a unique name. |
 
 ### What it does
@@ -175,16 +176,16 @@ removes everything it made. It never touches the live session, the install, or o
    variables above; waits until `GET /api/state` answers with the scratch token (`Authorization: Bearer`, `x-shepherdr:
    1`).
 3. **The task.** In the scratch repo (one commit, fixed author and dates), scratch settings: worktrees on, Review on
-   with 2 rounds, Merge `ask`. `herdr-task add` then `start --argv '["sh","-c","<stand-in>"]'`. The stand-in agent
+   with 2 rounds, Merge `ask`. `shepherdr-task add` then `start --argv '["sh","-c","<stand-in>"]'`. The stand-in agent
    writes `trial.txt` with fixed words and commits it with fixed `GIT_AUTHOR_*`/`GIT_COMMITTER_*` names and dates, so
    its tree is always the same. The trial checks that tree hash.
 4. **The review gate** (Codex point 12):
    - `ready --summary` is refused, and its words say the final commit isn't reviewed.
-   - A stand-in reviewer starts as the task's child (`hc run --bg --name <key>-review --label herdr.task=<key>
-     --label herdr.role=reviewer -- sh -c 'echo "No findings."'`); the trial waits for it and kills it.
+   - A stand-in reviewer starts as the task's child (`hc run --bg --name <key>-review --label shepherdr.task=<key>
+     --label shepherdr.role=reviewer -- sh -c 'echo "No findings."'`); the trial waits for it and kills it.
    - `reviewed --commit <the start commit>` records a round on the wrong commit. `ready` is still refused.
    - `reviewed` on the stand-in's commit. `ready` is accepted and the task is Ready.
-5. **Accept.** `herdr-task accept`: the local merge lands the commit in the scratch repo's `main`, the task is done,
+5. **Accept.** `shepherdr-task accept`: the local merge lands the commit in the scratch repo's `main`, the task is done,
    its worktree is gone.
 6. **Result.** `PASS`, or `FAIL: <step>: <one line why>`. Exit 0 or 1.
 7. **Cleanup**, also after a failure or Ctrl-C (a `finally` and a signal handler): stop the service by its own pid
@@ -205,7 +206,7 @@ list; it never globs.
 1. The machine is the config's machine.
 2. The installed CLI: `shepherdr`, looked up on the `PATH` the runner will have, resolves into
    `~/.local/share/shepherdr/bin/`. That `PATH` is the run's own with the guard's folder taken out, built by the
-   installed herdr-task's own `self_update.clean_env`, not the run's `PATH` (whose first `shepherdr` is the guard's).
+   installed shepherdr-task's own `self_update.clean_env`, not the run's `PATH` (whose first `shepherdr` is the guard's).
 3. The recorded source: `~/.local/share/shepherdr/installed.json`'s `source` is the config's install folder (realpath),
    and its `root` is the home. `shepherdr update` installs from exactly that folder (`cmd_install`, `hand_over`).
 4. The install folder is clean (`git status --porcelain` empty) and its HEAD is the baseline SHA.
@@ -214,7 +215,7 @@ list; it never globs.
 6. The candidate's installer would write nothing to an agent's config ([Narrow exceptions](#narrow-exceptions)).
 7. The candidate carries the hold patch ([Narrow exceptions](#narrow-exceptions)), checked by its test's name in
    the patch list at that SHA (`fork/patches/<issue>.json`, or an older SHA's `fork/patches.json`).
-8. Before-pictures for health: the Assistants (`herdr-task assistants --json`, their targets), and the sha256 of the
+8. Before-pictures for health: the Assistants (`shepherdr-task assistants --json`, their targets), and the sha256 of the
    two agent hook files (read only).
 
 ### The first run's baseline (Codex point 1)
@@ -243,7 +244,7 @@ where it was. Only this step and rollback move HEAD.
 
 ### Asking for the update
 
-`herdr-task update-shepherdr <run> --folder <space> --no-wait`, from the run's own terminal. It is refused anywhere
+`shepherdr-task update-shepherdr <run> --folder <space> --no-wait`, from the run's own terminal. It is refused anywhere
 else (`self_update.py`): only a run of a schedule the person allowed, from that run's terminal. The runner calls
 `shepherdr update`, which hands over to the install folder's own installer (`hand_over`). The run never calls
 `shepherdr update` itself.
@@ -252,7 +253,7 @@ else (`self_update.py`): only a run of a schedule the person allowed, from that 
 
 Exit codes say little: `--status` always exits 0, and the installer can print `NOT DONE` and exit 0. So:
 
-1. Poll `herdr-task update-shepherdr <run> --folder <space> --status --json` every 10 s. Its JSON is the task's
+1. Poll `shepherdr-task update-shepherdr <run> --folder <space> --status --json` every 10 s. Its JSON is the task's
    `shepherdr_update`: `state` is `running`, `ok` or `failed`.
 2. Still `running` 40 minutes after its `at` (the runner stops an update after 30): **unknown: update**.
 3. `failed`: health still runs (the install may have half-landed), then rollback.
@@ -268,12 +269,12 @@ Exit codes say little: `--status` always exits 0, and the installer can print `N
    from a tracked file has that file's content at the SHA (`git show <sha>:<path>`). Built files (`web/dist`) are
    skipped.
 3. The web app: the built page is installed (`web/dist/index.html`) and, live, the running service serves it at `/`
-   (its health's id matches its `service.json`, and the page isn't the "isn't built" one). The installed herdr-task
-   answers `herdr-task list --json` in a scratch store. These two take seconds and cover what the trial covered for
+   (its health's id matches its `service.json`, and the page isn't the "isn't built" one). The installed shepherdr-task
+   answers `shepherdr-task list --json` in a scratch store. These two take seconds and cover what the trial covered for
    our merges, which skip it. A rehearsal run with `--no-build` doesn't ask for the built page.
-3. `herdr-task assistants --json` lists every target the before-picture had.
-4. The scheduler runs the new code: the `hash` in herdr-task's `.scheduler.json` equals `scheduler.script_hash()`
-   computed by the installed herdr-task itself. (`herdr-task --version` is no use here: it prints the bundle's own
+3. `shepherdr-task assistants --json` lists every target the before-picture had.
+4. The scheduler runs the new code: the `hash` in shepherdr-task's `.scheduler.json` equals `scheduler.script_hash()`
+   computed by the installed shepherdr-task itself. (`shepherdr-task --version` is no use here: it prints the bundle's own
    `VERSION`, `1`.) The scheduler re-execs (`os.execv`, the same pid, the file rewritten) only between its rounds,
    after a round and its 15 s nap, and a round that starts and checks tasks can take minutes. So health tells three
    cases apart, from the file's pid (`ps -o command=` names a `scheduler`) and its hash:
@@ -349,7 +350,7 @@ per-project "After a broken install" setting and the signals that define "broken
 FORK.md lets this schedule's run install. This is everything that permission covers, and nothing else:
 
 - **The service restart.** `shepherdr update` stops the Shepherdr service while files change and starts it again
-  (`stop_service`, `install_service`; it waits for a voice call to end). That restart, through `herdr-task
+  (`stop_service`, `install_service`; it waits for a voice call to end). That restart, through `shepherdr-task
   update-shepherdr` only, is the one allowed. The pipeline never runs `systemctl`, `launchctl`, `kill`, `pkill`, `hc
   server` or `hc update`. herdr-core and the agents keep running (docs/upgrading.md, "Later updates").
 - **Agents' hooks.** The installer edits `~/.claude/settings.json` and `~/.codex/hooks.json` (`set_hooks`) whenever
@@ -380,7 +381,7 @@ FORK.md lets this schedule's run install. This is everything that permission cov
      `install at <stamp>:`, so `base.sync_held` never clears it (`_install_done` is false), and `machines.sync` and
      `cli.remote_run` copy nothing while it is there. This is Shepherdr's own state file, not an agent's.
   2. The patch, at one call site, `bin/shepherdr`'s `hold_paths`: with `SHEPHERDR_KEEP_SYNC_HOLD=1` in its
-     environment it returns one side file, the state folder's `sync-hold.install`, which herdr-task never reads. So the
+     environment it returns one side file, the state folder's `sync-hold.install`, which shepherdr-task never reads. So the
      installer writes its stamped hold there and removes it there, and never touches the run's hold, wherever it stops.
   3. The run sets the variable only on its `update-shepherdr` call. The runner keeps the run's environment
      (`self_update.clean_env`) and `hand_over` keeps it for the install folder's installer.
@@ -426,7 +427,7 @@ The reviewer reviews only our side. Upstream's own commits are not reviewed.
 
 1. `gh pr view <pr> -R dmalis/shepherdr --json`: open, not draft, base `main`, head `sync/vX.Y.Z` in the same repo, head
    SHA equal to the state's expected head.
-2. **Review**: `herdr-task show <run> --json`'s last recorded round (`review_rounds.last.head`) is exactly that head
+2. **Review**: `shepherdr-task show <run> --json`'s last recorded round (`review_rounds.last.head`) is exactly that head
    SHA. A round on an earlier commit doesn't count, even when the rounds are used up: then the run is **held** and the
    person decides.
 3. **Up to date**: origin/main's tip is an ancestor of the head, so the merge commit's tree is the head's tree.
@@ -483,7 +484,7 @@ What works: `git fetch origin main` in the run's worktree after the merge, then 
 branch's commits are then in `origin/main`, the run counts as unchanged, and it is done without review or merge
 (`quiet_ready`). The review gate was ours (`merge`, step 2).
 
-`commands.in_base` also accepts the local `main`, which herdr-task fast-forwards after merges, and `merged_here` reads
+`commands.in_base` also accepts the local `main`, which shepherdr-task fast-forwards after merges, and `merged_here` reads
 the task's recorded own work. So in some histories `--told` would pass without the fetch, or `--summary` would finish
 at once. The fetch makes the route the same in all of them, and the run never uses `--summary`. Build task 3's tests
 run the table with local main stale and fast-forwarded, with and without recorded own work, and through
@@ -493,23 +494,23 @@ run the table with local main stale and fast-forwarded, with and without recorde
 
 | Outcome | Before it | Command |
 |---|---|---|
-| Nothing new | — | `herdr-task ready <run> --folder <space> --nothing` |
+| Nothing new | — | `shepherdr-task ready <run> --folder <space> --nothing` |
 | Installed, after a merge this run | `git fetch origin main` | `… --told "<what's new>"` |
 | Installed, no merge this run | — | `… --told "<what's new>"` |
 | Held, pushable draft | push to `sync/vX.Y.Z`, open or update the draft PR, `git reset --hard <the run's start>` | `… --told "Held: …"` |
 | Held, unresolved merge | `git merge --abort`, then reset as above | `… --told "Held: …"` |
 | Held, no update permission | merged already: `git fetch origin main` | `… --told "<version> is ready to install"` |
 | Rolled back | as installed | `… --told "Rolled back: …"` |
-| Unknown | `herdr-task alert`, as installed | `… --told "…"` |
+| Unknown | `shepherdr-task alert`, as installed | `… --told "…"` |
 
 `finish` prints the right one from the state, runs the `git fetch origin main` itself when the run merged, and checks
 the branch is in a state the command accepts.
 
 #### What was tried
 
-On a throwaway git repo (a bare repo standing in for GitHub, `gh` faked, herdr-task's own `cmd_ready`,
+On a throwaway git repo (a bare repo standing in for GitHub, `gh` faked, shepherdr-task's own `cmd_ready`,
 `review_refusal` and `quiet_ready` called in-process with the task store and agent lookups mocked, as
-`test/test_herdr_task.py`'s `MergedOnlyWithOwnWork` does). No hc, no live session, no GitHub. Each case's result:
+`test/test_shepherdr_task.py`'s `MergedOnlyWithOwnWork` does). No hc, no live session, no GitHub. Each case's result:
 
 | Case | Result |
 |---|---|
@@ -588,9 +589,9 @@ state's `issue_cursor`:
 - Every `gh` call in `fork/` names `-R dmalis/shepherdr`. The only exception is the read-only search above
   (`-R eliasstravik/shepherdr`). Nothing in the run writes to upstream; posting there stays with the upstream-issue
   skill, which says what needs the person's yes.
-- The run never says ready with a summary, so herdr-task's cached repo (`github.py`'s `github()`) opens no pull request
+- The run never says ready with a summary, so shepherdr-task's cached repo (`github.py`'s `github()`) opens no pull request
   for it. Other fork tasks: `preflight`'s repo check is the same one their briefs ask for.
-- Built-in feedback (`herdr-task feedback`) goes to the Assistant, who asks the person; its repo is the person's
+- Built-in feedback (`shepherdr-task feedback`) goes to the Assistant, who asks the person; its repo is the person's
   `feedback_repo` setting (upstream by default). The run never files it.
 - Everything bound for GitHub (PR bodies, issue text and comments) passes `public-check` first. It refuses home
   paths, `~/` paths, host and machine names (the config's hostname among them), emails, tailnet host names, and installer
@@ -602,11 +603,11 @@ state's `issue_cursor`:
 "Upstream sync", created by the person's Assistant on the serving machine:
 
 ```
-herdr-task auto add "Upstream sync" --when "daily 6:00,18:00" --space <the space> --worktree \
+shepherdr-task auto add "Upstream sync" --when "daily 6:00,18:00" --space <the space> --worktree \
   --prompt "Follow the upstream-sync skill."
 ```
 
-It starts with update permission off: the person turns it on later with `herdr-task auto edit <it>
+It starts with update permission off: the person turns it on later with `shepherdr-task auto edit <it>
 --may-update-shepherdr on` (refused in a task's terminal). Times are the machine's local time (`automations.py`).
 
 **Before it is created:** the pipeline config exists; `fork/bin/sync preflight` and `baseline` pass by hand from the
@@ -614,9 +615,9 @@ space's own folder.
 
 **Before update permission goes on**, each checkable:
 1. Every build task below is merged, and `fork-check` and `check` are green on main.
-2. `fork/bin/trial` passed on origin/main, and failed once on a branch with a deliberately broken herdr-task.
+2. `fork/bin/trial` passed on origin/main, and failed once on a branch with a deliberately broken shepherdr-task.
 3. The rehearsal passed on main's exact SHA.
-4. The machine: the schedule's runs show the config's hostname; `date +%Z` there gives the config's time zone; `herdr-task
+4. The machine: the schedule's runs show the config's hostname; `date +%Z` there gives the config's time zone; `shepherdr-task
    auto show <it> --json`'s `next_run` is the next 06:00 or 18:00 in that zone.
 5. One real scheduled run, permission off, ended **held** "`<version>` is ready to install", naming main's SHA as the
    candidate and the captured baseline (the live install is behind main today, so "nothing new" can't come first).
@@ -634,7 +635,7 @@ Once the pipeline is proven, an improvement merged into main is installed soon a
 **The trigger.** A second schedule in the same space, "Install merged":
 
 ```
-herdr-task auto add "Install merged" --when "when a task is merged" --space <the space> --worktree \
+shepherdr-task auto add "Install merged" --when "when a task is merged" --space <the space> --worktree \
   --prompt "Follow the upstream-sync skill's install-merged steps."
 ```
 
@@ -691,7 +692,7 @@ sync's state that is `settled`, installs nothing.
 - **web**: the built web app is in Shepherdr's folder (`web/dist/index.html`). Live, the running service also serves
   it: its health says the id in its `service.json`, and `/` (asked on 127.0.0.1 with the service's own token, as the
   CLI asks) is the built page, not its "isn't built" page.
-- **tasks**: the installed herdr-task answers `herdr-task list --json` in a scratch store and folder of its own. It
+- **tasks**: the installed shepherdr-task answers `shepherdr-task list --json` in a scratch store and folder of its own. It
   never touches the person's task lists or hc.
 
 **Quarantine without a trial.** A tip whose shipped files are the same as a quarantined commit's stays out: every
@@ -776,12 +777,12 @@ import `test/home_guard.py` first (`sys.path` gets `test/`). No upstream file ch
    crash between phases, lease takeover only from a done owner.
 2. **The trial.** `fork/bin/trial`, `fork/tests/test_trial.py` (env building, made-list cleanup, fakes for hc and the
    service). The real run, by hand on this task's machine: PASS on origin/main; FAIL on a branch whose
-   `review_refusal` always passes; nothing left behind. Pins: a test that `review_refusal`, `HERDR_TASK_TEMPLATES` and
+   `review_refusal` always passes; nothing left behind. Pins: a test that `review_refusal`, `SHEPHERDR_TASK_TEMPLATES` and
    `tasks.worktree_root` still exist under those names.
 3. **Release and gates.** `fork/sync/release.py`, `fork/sync/gate.py`, `fork/sync/public.py`, the `select`,
    `review-inputs`, `merge`, `public-check` and `finish` subcommands. Tests with a real scratch git repo and bare
    remote, `gh` faked: tag selection (a fork-side tag, a non-release name, untagged commits), every merge gate,
-   `public-check`'s refusals. A pin test that runs the completion table's cases against herdr-task (the try above).
+   `public-check`'s refusals. A pin test that runs the completion table's cases against shepherdr-task (the try above).
 4. **Install, health and rollback.** `fork/sync/install.py`, the `baseline`, `install`, `health`, `rollback`
    subcommands. Tests with `update-shepherdr` and `shepherdr doctor` faked: every outcome row, resume from each phase,
    the hooks check, quarantine, and the refusal to install without a passing rehearsal recorded for the candidate's
@@ -822,7 +823,7 @@ scratch root; nothing touches the live install, the real home's files or the liv
 6. A forced failure: health is told to fail (a test flag, `FORK_SYNC_FORCE_HEALTH_FAIL=1`, which only a scratch root
    obeys), so `rollback` runs: back to the baseline, updated, and `health <baseline>` passes. `installed.json`'s
    version and files are the baseline's again.
-7. A second rehearsal where the update itself fails (a candidate commit that breaks `herdr-task`'s compile): the
+7. A second rehearsal where the update itself fails (a candidate commit that breaks `shepherdr-task`'s compile): the
    outcome is read, health fails, rollback is verified. The installer prints `NOT DONE` and exits 0 for that commit,
    so the runner reads it as `ok`, as live; health's `whole` line is what fails it.
 8. Remove `<root>` and the clone.
@@ -860,7 +861,7 @@ The rehearsal skips the live terminal check (`may_ask`: its updater is its own),
 4. **How soon, and how often, merged work installs.** Each install restarts the service for a few seconds.
    **Answered:** as soon as possible. No quiet wait, no gap, and no daily or per-run cap. One install at a time, each
    taking main's tip when it starts. Our merges skip the trial and don't wait for main's checks. Health covers what
-   the trial did (the web app served, herdr-task answering). CI reports afterwards: a red result is told once per
+   the trial did (the web app served, shepherdr-task answering). CI reports afterwards: a red result is told once per
    failure, nothing rolls back on it, and the newest install CI passed is kept as the recovery point.
 5. **A hooks change in a release.** When a release adds a hook, the scheduled run holds it. **Recommendation:** the
    held message tells the person to run `shepherdr update` once themselves after reading what the hook does; a yes in

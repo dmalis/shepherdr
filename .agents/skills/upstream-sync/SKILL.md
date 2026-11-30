@@ -64,7 +64,9 @@ From `tried` on, the state already holds the selection: run `select` only where 
 
 1. `fork/bin/sync baseline`. The first run of all is refused with "no baseline is recorded yet": run `baseline
    --capture` once. A `held` here means the install folder moved since the last install (someone installed by hand):
-   [Before a release is selected](#before-a-release-is-selected).
+   [Before a release is selected](#before-a-release-is-selected). When the person installed it themselves (ask the
+   Assistant), `baseline --adopt <the SHA the held line names>` takes their install as the baseline: it must be on
+   the fork's main and the build installed.json names, whole and clean, and its shepherdr-task must answer.
 2. `fork/bin/sync select`. It reads upstream's newest stable release from the `upstream` remote, pinned by SHA, and
    picks the `path`:
 
@@ -90,6 +92,10 @@ on from their records ([Held](#held)).
    patch-list`), never the open issue list. For each one:
    - read what upstream changed in its files (`git log -p <old release>..<release sha> -- <its files>`) and adapt it
      as the fork-patch skill's step 4 says;
+   - where upstream's change meets a screen one of our patches redesigned: keep every function of both sides first
+     (their new buttons and info show in our design). Hold the sync only for a missing or broken function, never for
+     looks. Attach demo shots of that screen (`bun web/demo/shots.ts`, 390 px and desktop) as a record, and list what
+     only looks off in the PR as left for later (the person, 2026-11-30);
    - upstream now does the same thing: take theirs. Drop the patch and its file, comment on its issue (open or
      closed) and label it `fixed-upstream`; step 7 says so on it after the install without it is healthy. Keep ours
      only where it is clearly better for the person, cut down to a small addition on top of theirs, with why on its
@@ -112,16 +118,20 @@ on from their records ([Held](#held)).
 1. `fork/bin/sync review-inputs` writes the reviewer's three files (`files` in its line): our footprint on the release,
    how our patches moved, and the conflict resolutions. It records the pushed head they cover.
 2. Review as your Settings block says, with a prompt that names those three files. The reviewer reviews only our side,
-   never upstream's own commits. Record each round on the head with `herdr-task reviewed … --commit <head>`.
+   never upstream's own commits. Record each round on the head with `shepherdr-task reviewed … --commit <head>`.
 3. Fixes: commit, push to `sync/<tag>` again, run `review-inputs` again (the new head), then review what changed.
 4. A sync merges only with a round on its exact head. Rounds used up without one, or a reviewer stopped at a trust or
    sign-in prompt (never answer it for the person): **held** (kind `gate`, blocker `review`).
 5. `fork/bin/trial <head>` (path `install-main`: `<candidate>`). It takes minutes, so run it in the background and
    read its last line: `PASS` records itself in the state; `FAIL: <step>: <why>` is **held** (kind `trial`).
+6. The head changed `fork/bin` or `fork/sync` (`git diff --quiet <old main> <head> -- fork/bin fork/sync` fails): the
+   install wants a rehearsal of that pipeline code too. With the head checked out and clean, `fork/bin/rehearse <head>
+   --own-code` (background; read its last line; it takes minutes). `PASS` records itself; `FAIL: <step>: <why>` is
+   **held** (kind `trial`).
 
 ## 5. Merge (path take)
 
-`fork/bin/sync merge <pr>` is the only way a sync PR merges: never herdr-task's own merge (it squashes, which drops
+`fork/bin/sync merge <pr>` is the only way a sync PR merges: never shepherdr-task's own merge (it squashes, which drops
 upstream's history and makes every later sync conflict), never `gh pr merge` by hand. It checks the pull request, the
 review round, the head's checks and the trial, merges with a merge commit, verifies it, then reads main's checks on
 the merge commit. `wait` while checks run; its `candidate` is the merge commit. A failed ancestry check says only what
@@ -130,13 +140,18 @@ it found: report that, never a guess at why, and never repair `main` by force.
 ## 6. Install
 
 1. `fork/bin/sync install <candidate>`. It checks everything before the install folder moves, holds the sync to
-   other machines, moves the folder and asks for the update through `herdr-task update-shepherdr`. Never run
+   other machines, moves the folder and asks for the update through `shepherdr-task update-shepherdr`. Never run
    `shepherdr update` or touch the install folder yourself. A `held` with kind `permission` is the schedule not yet
    allowed to update: hold it ([Held](#held)); finish then tells the person the version is ready to install.
 2. `fork/bin/sync health <candidate>`. Pass: **installed**: the candidate is the new baseline, its `ours-*` tag is
    pushed, and the held records its release carries are over (`held_over`).
 3. `rollback` (health said so): back to the baseline, verified by health on it. `rolled-back`: the failed commit is
-   quarantined; comment `report` (after `public-check`) on the open `pipeline` issue, or open one.
+   quarantined; comment `report` (after `public-check`) on the open `pipeline` issue, or open one. Its `mcp`, when
+   there (a rollback across upstream's rename), names each MCP registration the update changed (agent, scope, name),
+   which the rollback leaves as it is, with its state and what to do (present: nothing; missing: add it back from
+   the backup; unsure: compare with the backup). Give the person those lines and the owner-only file `mcp_file`
+   names, in their chat only. Never open that file to paste from it: no command, argument or value of a registration
+   goes into chat, a log or GitHub, since they can hold keys.
 
 ## 7. Finish and report
 
@@ -147,7 +162,7 @@ it found: report that, never a guess at why, and never repair `main` by force.
    - **Live:** an open issue whose own pull request this install brought gets one comment, "Live since `<tag>`
      (#m)", with a hidden mark so the next install doesn't say it again.
    - **Closes only a linked fix:** an issue closes as completed only when Triage's fix linked to it (`.triage.json`
-     in herdr-task's store) runs at the candidate. It is read again first: one reopened or edited after that merge,
+     in shepherdr-task's store) runs at the candidate. It is read again first: one reopened or edited after that merge,
      or waiting on a device check, is left open (`left` in the line, with why). Nothing closes because the patch list
      names it; the person closes the rest. `triage_links: "unreadable"`: Triage's record couldn't be read, so
      nothing closed.
@@ -173,8 +188,8 @@ it found: report that, never a guess at why, and never repair `main` by force.
    - **`outcome: wait`:** GitHub refused a read or a write: call it again; it writes only what is still different.
      `--dry-run` writes nothing and shows each comment (`comments`), to check a pass before it runs.
    - **The Feedback page learns what this machine carries:** `fork/bin/found installed <candidate>`. It reads the
-     patch list at the candidate, takes each issue's "Device check:" line as its Try it words, and tells herdr-task
-     (`herdr-task feedback --installed <candidate> --issues …`), so each problem filed on one of those issues says
+     patch list at the candidate, takes each issue's "Device check:" line as its Try it words, and tells shepherdr-task
+     (`shepherdr-task feedback --installed <candidate> --issues …`), so each problem filed on one of those issues says
      On this machine. `said.ignored` in its line: the install recorded another build, or none; nothing changed, and
      the run carries on. A `false` `ok` is noted in `--says`'s words only as "the Feedback page wasn't told".
 2. Every run, whatever its outcome: `fork/bin/found`. Each new issue the Feedback page (or a chat yes) posted on
@@ -188,7 +203,7 @@ it found: report that, never a guess at why, and never repair `main` by force.
    GitHub's runs yourself (`gh run list`, `gh run watch`, `gh api`). `fork/bin/sync ci` and `finish --wait-ci`
    stay for a person who asks to wait on one, and no step calls them.
 5. Run each command in its `before` (an alert for an unknown outcome), then its `command` exactly as printed: a
-   `herdr-task ready … --nothing` or `--told "…"`. Never `ready --summary` or `--pr`: the sync PR isn't this task's.
+   `shepherdr-task ready … --nothing` or `--told "…"`. Never `ready --summary` or `--pr`: the sync PR isn't this task's.
 
 The `--told` words go to the person, who doesn't code: what's new for them and what of ours was adapted or dropped;
 what waits and why; or what failed. Name the sync PR and each issue by what it is, its link after: "the install
@@ -286,7 +301,7 @@ answer. Then, once per blocker:
 ### Before a release is selected
 
 `preflight`, `baseline` and `select` can be held before there is a release to record. Nothing was written, so there
-is no hold: tell the person with `herdr-task alert "<what, a few words>" --body "<why>"`, add it to the open
+is no hold: tell the person with `shepherdr-task alert "<what, a few words>" --body "<why>"`, add it to the open
 `pipeline` issue in fixed words unless it already says so, then step 7.
 
 ## Schedules
@@ -295,7 +310,7 @@ is no hold: tell the person with `herdr-task alert "<what, a few words>" --body 
 - "Install each merge" runs each time a task in this space is merged: our own merges merge right away, without
   waiting for CI, and install right away; CI on main reports after, and no run waits for it (CI after the install).
   Merges that land during an install fold into one run after it, not one each (the schedule's `--fold`). Its health
-  check also reads the web app and herdr-task. Its `--check fork/bin/install-check` ends a merge with nothing to
+  check also reads the web app and shepherdr-task. Its `--check fork/bin/install-check` ends a merge with nothing to
   install before an agent starts (main installed, only files that install nothing, a tip quarantined or held, a run
   holding the lease, which gets the merge in `pending`); a red CI result nobody was told of still starts a run. A
   `--gap <minutes>` (the person's setting) lets one run start at most that often, the merges between in one run.

@@ -27,11 +27,11 @@ let dir = "", file = "", was: string | undefined;
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "shep-wipe-"));
   file = join(dir, "settings.json");
-  was = process.env.HERDR_TASK_SETTINGS;
-  process.env.HERDR_TASK_SETTINGS = file;
+  was = process.env.SHEPHERDR_TASK_SETTINGS;
+  process.env.SHEPHERDR_TASK_SETTINGS = file;
 });
 afterEach(() => {
-  process.env.HERDR_TASK_SETTINGS = was;
+  process.env.SHEPHERDR_TASK_SETTINGS = was;
   rmSync(dir, { recursive: true, force: true });
   rmSync(BASE, { force: true });
 });
@@ -108,7 +108,7 @@ test("a throwaway service's sync never writes another machine's file, nor the re
     delete process.env.SHEPHERDR_TEST;
     process.env.NODE_ENV = "production";
     delete process.env.XDG_CONFIG_HOME;
-    Object.assign(process.env, { SHEPHERDR_SESSION: "f1b", HERDR_TASK_THROWAWAY: "1" });
+    Object.assign(process.env, { SHEPHERDR_SESSION: "f1b", SHEPHERDR_TASK_THROWAWAY: "1" });
     let called = 0;
     const s: any = new Sync({ call: async () => { called++; return { code: 0 }; } } as any, {} as any);
     await expect(s.write("a", ".herdr/shepherdr.json", JSON.stringify(FULL))).rejects.toThrow("may not write another machine");
@@ -128,10 +128,10 @@ test("a throwaway service's sync never writes another machine's file, nor the re
   }
 });
 
-test("SH names a throwaway's own settings file (HERDR_TASK_SETTINGS), never the one its HOME has", async () => {
+test("SH names a throwaway's own settings file (SHEPHERDR_TASK_SETTINGS), never the one its HOME has", async () => {
   const { SH } = await import("../core/paths.js");
   const say = (env: Record<string, string>) => Bun.spawnSync(["sh", "-c", SH + 'printf %s "$SHEP_SETTINGS"'], { env: { PATH: process.env.PATH!, HOME: dir, ...env } }).stdout.toString();
-  expect(say({ HERDR_TASK_SETTINGS: file })).toBe(file);
+  expect(say({ SHEPHERDR_TASK_SETTINGS: file })).toBe(file);
   expect(say({})).toBe(join(dir, ".herdr", "shepherdr.json"));   // no LAYOUT there: the old path, as before
 });
 
@@ -322,13 +322,13 @@ test("a throwaway service (its own data folder or task store) is refused the rea
     // not under bun test: what a Python test's `bun service/main.ts` is
     delete process.env.SHEPHERDR_TEST;
     process.env.NODE_ENV = "production";
-    for (const set of [{ SHEPHERDR_DATA: dir }, { HERDR_TASK_THROWAWAY: "1" }, { HERDR_TASK_STORE: dir }]) {
-      for (const k of ["SHEPHERDR_DATA", "SHEPHERDR_SESSION", "HERDR_TASK_THROWAWAY", "HERDR_TASK_STORE"]) delete process.env[k];
+    for (const set of [{ SHEPHERDR_DATA: dir }, { SHEPHERDR_TASK_THROWAWAY: "1" }, { SHEPHERDR_TASK_STORE: dir }]) {
+      for (const k of ["SHEPHERDR_DATA", "SHEPHERDR_SESSION", "SHEPHERDR_TASK_THROWAWAY", "SHEPHERDR_TASK_STORE"]) delete process.env[k];
       Object.assign(process.env, set);
       expect(() => writableSettings(real)).toThrow("may not write the real settings file");
     }
     // the live service itself (none of those): its own file, a session of its own name too (the installer keeps one)
-    for (const k of ["SHEPHERDR_DATA", "SHEPHERDR_SESSION", "HERDR_TASK_THROWAWAY", "HERDR_TASK_STORE"]) delete process.env[k];
+    for (const k of ["SHEPHERDR_DATA", "SHEPHERDR_SESSION", "SHEPHERDR_TASK_THROWAWAY", "SHEPHERDR_TASK_STORE"]) delete process.env[k];
     expect(writableSettings(real)).toBe(real);
     process.env.SHEPHERDR_SESSION = "work";
     expect(writableSettings(real)).toBe(real);
@@ -351,9 +351,9 @@ test("the trigger: a throwaway service (the 'F1: idle CPU' task's env) never pus
   const env = { ...process.env };
   try {
     // none of the throwaway variables (bun test's own preload sets SHEPHERDR_DATA): the person's own service
-    for (const k of ["SHEPHERDR_SESSION", "SHEPHERDR_DATA", "HERDR_TASK_STORE", "HERDR_TASK_THROWAWAY"]) delete process.env[k];
+    for (const k of ["SHEPHERDR_SESSION", "SHEPHERDR_DATA", "SHEPHERDR_TASK_STORE", "SHEPHERDR_TASK_THROWAWAY"]) delete process.env[k];
     expect(mayPush(FULL)).toBe(true);
-    Object.assign(process.env, { SHEPHERDR_SESSION: "f1a", SHEPHERDR_DATA: dir, HERDR_TASK_STORE: dir, HERDR_TASK_THROWAWAY: "1", SHEPHERDR_NO_MIGRATE: "1" });
+    Object.assign(process.env, { SHEPHERDR_SESSION: "f1a", SHEPHERDR_DATA: dir, SHEPHERDR_TASK_STORE: dir, SHEPHERDR_TASK_THROWAWAY: "1", SHEPHERDR_NO_MIGRATE: "1" });
     expect(mayPush(FULL)).toBe(false);
     expect(mayPush({ version: 1 })).toBe(false);
   } finally {
@@ -368,7 +368,7 @@ test("each machine's copy is checked: one that holds nothing there is never sent
   const only = { version: 1, repos: { "local:/srv/shop": { triage: { on: true } } } };
   const env = { ...process.env };
   try {
-    for (const k of ["SHEPHERDR_SESSION", "SHEPHERDR_DATA", "HERDR_TASK_STORE", "HERDR_TASK_THROWAWAY"]) delete process.env[k];
+    for (const k of ["SHEPHERDR_SESSION", "SHEPHERDR_DATA", "SHEPHERDR_TASK_STORE", "SHEPHERDR_TASK_THROWAWAY"]) delete process.env[k];
     expect(mayPush(only)).toBe(true);
     expect(mayPush(JSON.parse(pushBody(only, "laptop")))).toBe(false);
     expect(mayPush(JSON.parse(pushBody(only, "local")))).toBe(true);

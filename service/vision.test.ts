@@ -1,5 +1,5 @@
 // The Project vision plugin (dmalis/shepherdr#581): the path check the field uses, the words each state says, and the
-// service's reading of herdr-task's answer (mods/tasks/bin/herdr_task/vision.py, `vision --json`).
+// service's reading of shepherdr-task's answer (mods/tasks/bin/shepherdr_task/vision.py, `vision --json`).
 import { expect, test } from "bun:test";
 import { kb, visionAssistantLine, visionLine, visionPathProblem, visionTone } from "../web/shared/vision.ts";
 import { chatPicks, lookOf, visionLook } from "./vision.ts";
@@ -51,7 +51,7 @@ test("every state says what it is in words, never by colour alone", () => {
   expect(lookOf({ state: "used", path: "VISION.md", assistant: "note", assistant_by_space: by.slice(0, 2) })).not.toHaveProperty("assistantBySpace");
 });
 
-test("herdr-task's answer: only what the page shows, the change time in ms, text only for a used file", () => {
+test("shepherdr-task's answer: only what the page shows, the change time in ms, text only for a used file", () => {
   expect(lookOf({ state: "used", path: "VISION.md", bytes: 900, changed: 1_700_000_000, at: 1_700_000_000_123, text: "x" }))
     .toEqual({ state: "used", path: "VISION.md", bytes: 900, changed: 1_700_000_000_000, at: 1_700_000_000_123, text: "x" });
   expect(lookOf({ state: "too_big", path: "VISION.md", text: "secret" })).toEqual({ state: "too_big", path: "VISION.md" });
@@ -73,30 +73,30 @@ const remote = (code: number, stdout: string, stderr = "") => async (machine: st
   return { code, stdout, stderr };
 };
 
-test("here: herdr-task itself, moving no data; a task's kept copy by its id", async () => {
+test("here: shepherdr-task itself, moving no data; a task's kept copy by its id", async () => {
   seen.length = 0;
   envs.length = 0;
   expect(await visionLook("/r", null, { text: true }, null, local('{"state":"missing","path":"VISION.md"}'))).toEqual({ state: "missing", path: "VISION.md" });
-  expect(seen[0]).toEqual(["herdr-task", "vision", "--folder", "/r", "--json", "--text"]);
+  expect(seen[0]).toEqual(["shepherdr-task", "vision", "--folder", "/r", "--json", "--text"]);
   await visionLook("/r", null, { task: "SD-1", text: true }, null, local('{"state":"used","path":"VISION.md"}'));
-  expect(seen[1]).toEqual(["herdr-task", "vision", "SD-1", "--folder", "/r", "--json"]);
-  // a look moves no data (herdr-task's start-up move off), here as on another machine
+  expect(seen[1]).toEqual(["shepherdr-task", "vision", "SD-1", "--folder", "/r", "--json"]);
+  // a look moves no data (shepherdr-task's start-up move off), here as on another machine
   expect(envs.map((e) => e.SHEPHERDR_NO_MIGRATE)).toEqual(["1", "1"]);
 });
 
-test("another machine: read only through herdr-core's exec by herdr-task's path, never --on, never an install", async () => {
+test("another machine: read only through herdr-core's exec by shepherdr-task's path, never --on, never an install", async () => {
   seen.length = 0;
   expect(await visionLook("/r", "vm", {}, remote(0, 'noise\n{"state":"used","path":"VISION.md"}'))).toEqual({ state: "used", path: "VISION.md" });
   const [machine, ...argv] = seen[0]!;
   expect(machine).toBe("vm");
   expect(argv.slice(0, 2)).toEqual(["sh", "-c"]);
   expect(argv[2]).toContain("SHEPHERDR_NO_MIGRATE=1");
-  expect(argv[2]).toContain('exec "$HOME/.local/bin/herdr-task"');
-  expect(argv.slice(3)).toEqual(["herdr-task", "vision", "--folder", "/r", "--json"]);
+  expect(argv[2]).toContain('exec "$HOME/.local/bin/shepherdr-task"');
+  expect(argv.slice(3)).toEqual(["shepherdr-task", "vision", "--folder", "/r", "--json"]);
   expect(argv).not.toContain("--on");
   // without it there, or with one too old, it says so and changes nothing; a failure is said, never an old answer
   await expect(visionLook("/r", "vm", {}, remote(127, "", "sh: not found"))).rejects.toThrow("Shepherdr isn't on vm.");
-  await expect(visionLook("/r", "vm", {}, remote(2, "", "herdr-task: error: argument cmd: invalid choice: 'vision'"))).rejects.toThrow("vm's Shepherdr is older");
-  await expect(visionLook("/r", "vm", {}, remote(1, "", "herdr-task: no such folder\n"))).rejects.toThrow("no such folder");
+  await expect(visionLook("/r", "vm", {}, remote(2, "", "shepherdr-task: error: argument cmd: invalid choice: 'vision'"))).rejects.toThrow("vm's Shepherdr is older");
+  await expect(visionLook("/r", "vm", {}, remote(1, "", "shepherdr-task: no such folder\n"))).rejects.toThrow("no such folder");
   await expect(visionLook("/r", "vm", {}, null)).rejects.toThrow("can't be checked from here");
 });

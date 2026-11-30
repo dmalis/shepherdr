@@ -15,7 +15,7 @@ itself got wrong, nor merge before it should.
 
 ## The reports
 
-Each was reproduced or checked again against this tree (v3.2.22 plus our patches) and upstream (v3.2.24, released while this was built: main 5abe8526; it changes only machines.py of herdr-task).
+Each was reproduced or checked again against this tree (v3.2.22 plus our patches) and upstream (v3.2.24, released while this was built: main 5abe8526; it changes only machines.py of shepherdr-task).
 
 ### Already fixed here: checked, nothing to build
 
@@ -64,7 +64,7 @@ it again (a cap it no longer names is taken back), and ready reads it for a task
 `ready --summary "…"`, so the agent had to work out the rest.
 
 **Fix** (quiet_ready()'s refusal). It names the exact command for this task:
-`<herdr-task> ready <key> --folder <folder> --summary "<what the person now sees or can do>"`, and
+`<shepherdr-task> ready <key> --folder <folder> --summary "<what the person now sees or can do>"`, and
 `--details "…"` for the rest.
 
 ### `hc wait` ends on a reviewer's startup (`a45736998c`)
@@ -78,13 +78,13 @@ stopped"). herdr-core's state is right for that moment; its wait has no way to k
 belongs in herdr-core: a terminal started with an agent's prompt in its argv should count as having a launch task. The
 person reports that to herdr-core's project.
 
-**Fix meanwhile** (`helper_wait.py`, `herdr-task wait-for <name>`). It runs `hc wait <name> --timeout <s>` and, while
+**Fix meanwhile** (`helper_wait.py`, `shepherdr-task wait-for <name>`). It runs `hc wait <name> --timeout <s>` and, while
 the result is idle at turn 0 and the terminal still lives, waits again (a short pause first), until the timeout. It
 prints hc's last result. A reviewer on a startup screen (trust, sign-in) is never answered: wait-for waits on it as hc
 wait does, and ends when Herdr's reviewer watch (reviewers.py, unchanged here) tells the worker and ends it. Only a
 helper the worker started itself (named `<key>-review` or `-helper`, its hc parent the caller), and it runs without
 asking (launch.py's OWN). The Reviewer line in the Settings block names it: "wait for it with
-`herdr-task wait-for <its name> --timeout 600`". Upstream's worker template still says `hc wait`, which still works
+`shepherdr-task wait-for <its name> --timeout 600`". Upstream's worker template still says `hc wait`, which still works
 when the agent waits again by hand as it says.
 
 ## Nothing that risks a ban
@@ -95,5 +95,5 @@ a scratch CODEX_HOME (never `~/.codex`), and a throwaway session.
 
 ## Tests
 
-`test/test_herdr_task.py`: `WorkersNeverStallProof`, `WorkersNeverStallRounds`, `WorkersNeverStallTold`,
+`test/test_shepherdr_task.py`: `WorkersNeverStallProof`, `WorkersNeverStallRounds`, `WorkersNeverStallTold`,
 `WorkersNeverStallWait`.

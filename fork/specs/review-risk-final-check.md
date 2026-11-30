@@ -163,7 +163,7 @@ news. With Who decides "Shepherdr" it stays the Assistant's typed wait, which it
 or hand up. The worker is told the wait's id and never to ask for a round.
 
 **A must-fix moved to a follow-up.** The deciding side answers that wait (or any reply wait of the task) with
-`herdr-task answer <task> --wait <id> --follow-up '<issue>' ["<words>"]`: only its Assistant or the person in their own
+`shepherdr-task answer <task> --wait <id> --follow-up '<issue>' ["<words>"]`: only its Assistant or the person in their own
 shell (answer's own check), only when this run has a must-fix record, and the issue as people write one (`#548`,
 `owner/repo#548`, its link). It records `review_follow_up = {issue, head, on, launch, words, by, at}` bound to the
 task's commit then, clears `review_out`, and the worker gets the words plus what Herdr recorded. `covers()` (that
@@ -203,7 +203,7 @@ merges, and the reason is in ready's answer), "final-check" (rounds used, the fi
 there refuses ready and the task shows under Needs you). Unit tests in `test/test_review_risk.py` for the line
 reader, the record-for-head rule (a sticky yes, a no clearing it), the merge-time binding (parked as a wait, a
 restack and an Accept pass), off changing nothing, the final check's start/once/refusal cases and the brief's
-snapshot. #527: `test_herdr_task.py`'s TaskFlow (a setting changed mid-task: the brief's cap holds in
+snapshot. #527: `test_shepherdr_task.py`'s TaskFlow (a setting changed mid-task: the brief's cap holds in
 `review_limits`, `show` says so). `service/review-rows.test.ts`: the Final check row's key, set and Reset.
 
 ## What the design round changed

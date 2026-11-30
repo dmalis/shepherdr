@@ -1,5 +1,5 @@
 // dmalis/shepherdr#119 (fork/specs/urgent-tasks.md, slice 2): the one rule the service reads a task's urgency by, the
-// same table of cases as herdr-task's urgent_now (test/test_herdr_task.py Urgent.test_the_rule), and the order it gives
+// same table of cases as shepherdr-task's urgent_now (test/test_shepherdr_task.py Urgent.test_the_rule), and the order it gives
 // Working and Up next. Made-up tasks only.
 import { expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
@@ -19,22 +19,22 @@ const CASES: [Record<string, unknown>, boolean][] = [
   [{ state: 'todo', urgent: null }, false], [{ state: 'migrated', urgent: 5 }, false],
 ]
 
-test("the rule: herdr-task's own table of cases", () => {
+test("the rule: shepherdr-task's own table of cases", () => {
   for (const [t, want] of CASES) expect({ t, urgent: isUrgent(t) }).toEqual({ t, urgent: want })
   expect(isUrgent(null)).toBe(false)
   expect(isUrgent('urgent')).toBe(false)
 })
 
-test("pin: herdr-task's table is still the one this file copies", () => {
+test("pin: shepherdr-task's table is still the one this file copies", () => {
   // the Python table's lines this one mirrors; a change there must come here too
-  const py = readFileSync(join(import.meta.dir, '..', '..', 'test', 'test_herdr_task.py'), 'utf8')
-  const at = py.indexOf('from herdr_task.urgent import urgent_now')
+  const py = readFileSync(join(import.meta.dir, '..', '..', 'test', 'test_shepherdr_task.py'), 'utf8')
+  const at = py.indexOf('from shepherdr_task.urgent import urgent_now')
   const body = py.slice(at, py.indexOf('for t, want in cases', at))
   expect(at).toBeGreaterThan(0)
   const n = (body.match(/\(\{/g) ?? []).length
   // the list comprehension's one line stands for four states
   expect(n - 1 + 4).toBe(CASES.length)
-  const py2 = readFileSync(join(import.meta.dir, '..', '..', 'mods', 'tasks', 'bin', 'herdr_task', 'urgent.py'), 'utf8')
+  const py2 = readFileSync(join(import.meta.dir, '..', '..', 'mods', 'tasks', 'bin', 'shepherdr_task', 'urgent.py'), 'utf8')
   expect(py2).toContain('OPEN = ("todo", "scheduled", "queued", "running", "ready")')
 })
 

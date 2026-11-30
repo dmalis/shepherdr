@@ -37,7 +37,7 @@ async function chatOf(lines: unknown[], c = new Compat() as any, state = "idle")
   conv.feed(records((await sh(LOG, ["log", "tail", f, "0"])).stdout).records);
   const reader = { conv, start: 0, machine: null, addr: "t2", kind: "claude", path: f, run: sh };
   c.chats.set("p:local:shop", "t2");
-  const chat = c.chat("p:local:shop", reader, { state: "live", labels: { "herdr.role": "coordinator" }, status: { state } });
+  const chat = c.chat("p:local:shop", reader, { state: "live", labels: { "shepherdr.role": "coordinator" }, status: { state } });
   return { chat, reader, c, done: () => rmSync(dir, { recursive: true }) };
 }
 const mine = (chat: any) => chat.messages.filter((m: any) => m.who === "you").map((m: any) => m.file ? { file: m.file.path } : m.images ? { images: m.images } : { text: m.text });

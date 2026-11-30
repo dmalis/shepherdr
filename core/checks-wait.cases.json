@@ -1,5 +1,5 @@
 {
-  "_": "dmalis/shepherdr#42: what a Ready task waits for while its pull request's checks run, in words. core/checks-wait.test.js and test/test_herdr_task.py (ChecksWait) run every case: core/checks-wait.js and herdr_task/checkwait.py say the same. now and every time are minutes; pr.wait is what herdr-task's tick says it waits on (github.py pr_wait); line null means it waits on nothing of this kind.",
+  "_": "dmalis/shepherdr#42: what a Ready task waits for while its pull request's checks run, in words. core/checks-wait.test.js and test/test_shepherdr_task.py (ChecksWait) run every case: core/checks-wait.js and shepherdr_task/checkwait.py say the same. now and every time are minutes; pr.wait is what shepherdr-task's tick says it waits on (github.py pr_wait); line null means it waits on nothing of this kind.",
   "cases": [
     {
       "name": "one passed, one running with its usual time: the count and the time left",
@@ -276,7 +276,7 @@
       "line": null
     },
     {
-      "name": "a check that never started: herdr-task stopped waiting, the task is the person's",
+      "name": "a check that never started: shepherdr-task stopped waiting, the task is the person's",
       "now": 100,
       "task": {
         "state": "ready",

@@ -1,4 +1,4 @@
-"""dmalis/shepherdr#216: each task's own temp folder (herdr_task/task_tmp.py), and test runs that clean up after
+"""dmalis/shepherdr#216: each task's own temp folder (shepherdr_task/task_tmp.py), and test runs that clean up after
 themselves (test/home_guard.py, test/preload.ts). Real folders in a throwaway task store; hc is never run."""
 import home_guard  # noqa: F401  (first: every test on a throwaway home, never the real one)
 import io
@@ -19,7 +19,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BIN = os.path.join(ROOT, "mods", "tasks", "bin")
 sys.path.insert(0, BIN)
 
-from herdr_task import task_tmp  # noqa: E402
+from shepherdr_task import task_tmp  # noqa: E402
 
 
 class FakeStore:
@@ -66,14 +66,14 @@ def end(proc):
 
 class TaskTmp(unittest.TestCase):
     """The folder: who may enter, its record on the task, its lock, its removal and the sweep. Real folders in a
-    throwaway store (HERDR_TASK_STORE: <store>/.tmp), herdr-core faked."""
+    throwaway store (SHEPHERDR_TASK_STORE: <store>/.tmp), herdr-core faked."""
 
     def setUp(self):
         self.store = tempfile.mkdtemp(prefix="tasktmp-store-")
         self.addCleanup(shutil.rmtree, self.store, True)
-        # herdr-core, faked: the keys (herdr.task labels) with a live terminal
+        # herdr-core, faked: the keys (shepherdr.task labels) with a live terminal
         self.live, self.asked = set(), []
-        p = [mock.patch.dict(os.environ, {"HERDR_TASK_STORE": self.store}), mock.patch.object(task_tmp, "STORE", self.store),
+        p = [mock.patch.dict(os.environ, {"SHEPHERDR_TASK_STORE": self.store}), mock.patch.object(task_tmp, "STORE", self.store),
              mock.patch.object(task_tmp, "hc_json", self.hc_json), mock.patch.object(task_tmp, "_pressed", 0.0)]
         for x in p:
             x.start()
@@ -82,7 +82,7 @@ class TaskTmp(unittest.TestCase):
 
     def hc_json(self, *args):
         self.asked.append(args)
-        if args[:2] == ("ls", "--label") and args[2].startswith("herdr.task="):
+        if args[:2] == ("ls", "--label") and args[2].startswith("shepherdr.task="):
             key = args[2].split("=", 1)[1]
             return {"terminals": [{"address": "t1", "state": "live"}] if key in self.live else []}
         return None
@@ -131,7 +131,7 @@ class TaskTmp(unittest.TestCase):
         """Eight processes making 40 folders each in one root at once: mkdir makes each or fails, never one twice."""
         r = os.path.join(self.store, ".tmp")
         os.makedirs(r)
-        code = (f"import sys; sys.path.insert(0, {BIN!r}); from herdr_task import task_tmp\n"
+        code = (f"import sys; sys.path.insert(0, {BIN!r}); from shepherdr_task import task_tmp\n"
                 "for _ in range(40): print(task_tmp._new(sys.argv[1]))")
         procs = [subprocess.Popen([sys.executable, "-c", code, r], stdout=subprocess.PIPE, text=True) for _ in range(8)]
         made = [ln for proc in procs for ln in proc.communicate(timeout=60)[0].split()]
@@ -183,10 +183,10 @@ class TaskTmp(unittest.TestCase):
         self.age(p)
         self.write_list([])
         agent = held_by(p)
-        code = (f"import sys, json; sys.path.insert(0, {BIN!r}); from herdr_task import task_tmp\n"
+        code = (f"import sys, json; sys.path.insert(0, {BIN!r}); from shepherdr_task import task_tmp\n"
                 "print(json.dumps(task_tmp.sweep(force=True)))")
         sweep = lambda: json.loads(subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
-                                                  timeout=60, env=dict(os.environ, HERDR_TASK_STORE=self.store)).stdout)
+                                                  timeout=60, env=dict(os.environ, SHEPHERDR_TASK_STORE=self.store)).stdout)
         self.assertEqual(sweep(), [])
         self.assertEqual(sweep(), [])  # and again: nothing it does takes the lock from its holder
         end(agent)
@@ -194,7 +194,7 @@ class TaskTmp(unittest.TestCase):
 
     def test_a_detached_action_holds_it_while_it_runs(self):
         """link.py's job started from a task's terminal (TMPDIR the task's folder) holds the lock until it ends."""
-        from herdr_task import link
+        from shepherdr_task import link
         p = task_tmp.ensure(self.s, {"id": 8})
         slow = os.path.join(self.store, "slow")
         with open(slow, "w") as f:
@@ -202,7 +202,7 @@ class TaskTmp(unittest.TestCase):
         os.chmod(slow, 0o755)
         with mock.patch.dict(os.environ, {"TMPDIR": p}):
             self.assertIsNone(link.local_start("job1", ["accept", "8"], slow))
-        rc = os.path.join(p, f"herdr-task-jobs-{os.getuid()}", "job1.rc")
+        rc = os.path.join(p, f"shepherdr-task-jobs-{os.getuid()}", "job1.rc")
         time.sleep(0.5)
         self.assertFalse(lockable(p))
         self.assertFalse(task_tmp.remove(self.s, {"id": 8, "tmp": p}))
@@ -244,8 +244,8 @@ class TaskTmp(unittest.TestCase):
         for p in (running, ready, fresh_done, busy_done, fresh_gone, other):
             self.assertTrue(os.path.isdir(p), p)
         # herdr-core asked only about the Done or gone ones past their grace
-        self.assertEqual(sorted(a[2] for a in self.asked), ["herdr.task=home-dev-shop#3", "herdr.task=home-dev-shop#5",
-                                                            "herdr.task=home-dev-shop#6"])  # gone: its key from its folder
+        self.assertEqual(sorted(a[2] for a in self.asked), ["shepherdr.task=home-dev-shop#3", "shepherdr.task=home-dev-shop#5",
+                                                            "shepherdr.task=home-dev-shop#6"])  # gone: its key from its folder
 
     def test_when_herdr_core_cant_say_the_folder_stays(self):
         t = {"id": 11, "state": "done"}
@@ -301,7 +301,7 @@ class TaskTmp(unittest.TestCase):
 
     def test_a_detached_action_never_uses_a_folder_being_removed(self):
         import fcntl
-        from herdr_task import link
+        from shepherdr_task import link
         p = task_tmp.ensure(self.s, {"id": 16})
         fd = os.open(p, os.O_RDONLY)
         self.addCleanup(os.close, fd)
@@ -353,7 +353,7 @@ class TaskTmp(unittest.TestCase):
         self.assertTrue(os.path.isdir(q))
 
     def test_a_done_task_loses_its_folder_once_its_agents_ended(self):
-        from herdr_task import tick
+        from shepherdr_task import tick
         t = {"id": 17, "state": "done", "done_at": 1}
         p = task_tmp.ensure(self.s, t)
         with mock.patch.object(tick, "live_agents", lambda key: []):
@@ -362,12 +362,12 @@ class TaskTmp(unittest.TestCase):
         self.assertGreater(t["ended_at"], t["done_at"])
 
     def test_the_web_apps_terminal_can_have_it_made_before_the_agent_starts(self):
-        """`herdr-task _task-tmp <id>`: what service/shells.ts taskTmp() asks when the person opens a task's terminal."""
+        """`shepherdr-task _task-tmp <id>`: what service/shells.ts taskTmp() asks when the person opens a task's terminal."""
         repo = tempfile.mkdtemp(prefix="tasktmp-repo-")
         self.addCleanup(shutil.rmtree, repo, True)
-        env = dict(os.environ, HERDR_TASK_STORE=self.store, HERDR_TASK_SETTINGS=os.path.join(self.store, "settings.json"),
+        env = dict(os.environ, SHEPHERDR_TASK_STORE=self.store, SHEPHERDR_TASK_SETTINGS=os.path.join(self.store, "settings.json"),
                    SHEPHERDR_NO_MIGRATE="1", PYTHONDONTWRITEBYTECODE="1")
-        cli = [sys.executable, os.path.join(BIN, "herdr-task")]
+        cli = [sys.executable, os.path.join(BIN, "shepherdr-task")]
         r = subprocess.run([*cli, "add", "Early terminal", "--folder", repo, "--json"], env=env, capture_output=True, text=True, timeout=60)
         self.assertEqual(r.returncode, 0, r.stderr)
         got = []
@@ -391,10 +391,10 @@ LONGEST_HOME = {"darwin": os.path.join(os.sep, "Users", "abcdefghijklmnopqrs"), 
 class WhereTaskTmp(unittest.TestCase):
     """Where the folders go: SCRATCH on Linux's disk, ~/.shep-tmp on macOS or where /var/tmp isn't a local disk, and
     older copies' places drained where they are. A throwaway home playing the real one, SCRATCH a scratch folder,
-    no HERDR_TASK_STORE, hc faked."""
+    no SHEPHERDR_TASK_STORE, hc faked."""
 
     def setUp(self):
-        from herdr_task import layout
+        from shepherdr_task import layout
         self.home = os.path.realpath(tempfile.mkdtemp(prefix="tasktmp-home-"))
         self.addCleanup(shutil.rmtree, self.home, True)
         self.scratch = os.path.join(self.home, "var-tmp", "shepherdr")
@@ -402,7 +402,7 @@ class WhereTaskTmp(unittest.TestCase):
         self.store = os.path.join(self.home, "store")
         os.makedirs(self.store)
         self.live = set()
-        env = {k: v for k, v in os.environ.items() if k != "HERDR_TASK_STORE"}
+        env = {k: v for k, v in os.environ.items() if k != "SHEPHERDR_TASK_STORE"}
         for p in (mock.patch.dict(os.environ, env, clear=True), mock.patch.object(task_tmp, "STORE", self.store),
                   mock.patch.object(task_tmp, "WHERE", layout.Where(home=self.home, env={}, mac=False)),
                   mock.patch.object(task_tmp, "SCRATCH", self.scratch), mock.patch.object(task_tmp, "_local", {}),
@@ -490,7 +490,7 @@ class WhereTaskTmp(unittest.TestCase):
             srv.bind(os.path.join(tmpdir, "s" * (task_tmp.SOCKET_ROOM - 1)))
 
     def test_an_install_of_its_own_keeps_them_in_its_folder(self):
-        from herdr_task import layout
+        from shepherdr_task import layout
         one = os.path.join(self.home, "own")
         with mock.patch.object(task_tmp, "WHERE", layout.Where(home=self.home, env={"SHEPHERDR_HOME": one}, mac=False)):
             self.assertEqual(task_tmp.root(), os.path.join(one, ".shep-tmp"))
@@ -499,7 +499,7 @@ class WhereTaskTmp(unittest.TestCase):
     def test_an_install_of_its_own_in_the_home_never_sweeps_the_persons_own_folders(self):
         """SHEPHERDR_HOME=$HOME: its old place is ~/cache/tmp, maybe the person's own: only a folder a task records
         goes from there."""
-        from herdr_task import layout
+        from shepherdr_task import layout
         mine = [self.old(*p) for p in (("cache", "tmp", "notes-2024"), ("cache", "tmp", "photos"), (".shep-tmp", "My Notes"))]
         recorded = self.old("cache", "tmp", "shop-1-abcd")
         self.write_list([{"id": 1, "state": "done", "tmp": recorded}])
@@ -551,7 +551,7 @@ class RealScratchOutOfReach(unittest.TestCase):
         """This run's HOME is home_guard's throwaway one: the real SCRATCH is never the root, and the guard refuses
         it but for a run's own folder."""
         with mock.patch.dict(os.environ):
-            os.environ.pop("HERDR_TASK_STORE", None)
+            os.environ.pop("SHEPHERDR_TASK_STORE", None)
             self.assertEqual(task_tmp.root(), os.path.join(task_tmp.WHERE.home, ".shep-tmp"))
         self.assertTrue(home_guard.touches("/var/tmp/shepherdr/abc123/x"))
 
@@ -637,7 +637,7 @@ class TaskAgentEnv(unittest.TestCase):
 
     def launched(self, agent):
         """launch()'s own argv for `agent`, run for real: (the task, what the agent printed as VAR=value)."""
-        import herdr_task.launch as L
+        import shepherdr_task.launch as L
         self.store = store = tempfile.mkdtemp(prefix="tasktmp-store-")
         self.addCleanup(shutil.rmtree, store, True)
         ran = []
@@ -646,7 +646,7 @@ class TaskAgentEnv(unittest.TestCase):
             ran.append(argv)
             return subprocess.CompletedProcess(argv, 0, json.dumps({"address": "t9"}), "")
         s, task = FakeStore(), {"id": 6, "title": "fake", "agents": []}
-        with mock.patch.dict(os.environ, {"HERDR_TASK_STORE": store}), mock.patch.object(task_tmp, "STORE", store), \
+        with mock.patch.dict(os.environ, {"SHEPHERDR_TASK_STORE": store}), mock.patch.object(task_tmp, "STORE", store), \
                 mock.patch.object(L, "run", run), mock.patch.object(L, "folder_for", lambda s, t: store), \
                 mock.patch.object(L, "agent_name", lambda *a: "shop-6-fake"), mock.patch.object(L, "track", lambda *a: None), \
                 mock.patch.object(L, "coordinator_tab", lambda a: None), mock.patch.object(L, "own_argv", lambda a, *_: a), \
@@ -658,8 +658,8 @@ class TaskAgentEnv(unittest.TestCase):
         return task, dict(l.split("=", 1) for l in out.stdout.splitlines() if "=" in l)
 
     def test_a_detached_action_from_a_task_finds_its_own_job(self):
-        """link.py keeps a detached action's files in $TMPDIR/herdr-task-jobs-<uid>: a task's agent that starts one
-        with its own TMPDIR follows it there too (DetachedActions' slow stand-in for herdr-task)."""
+        """link.py keeps a detached action's files in $TMPDIR/shepherdr-task-jobs-<uid>: a task's agent that starts one
+        with its own TMPDIR follows it there too (DetachedActions' slow stand-in for shepherdr-task)."""
         d = tempfile.mkdtemp(prefix="tasktmp-")
         self.addCleanup(shutil.rmtree, d, True)
         own = os.path.join(d, ".tmp", "shop-1-abcd")
@@ -668,15 +668,15 @@ class TaskAgentEnv(unittest.TestCase):
         with open(slow, "w") as f:
             f.write('#!/bin/sh\nsleep 1\necho "{\\"state\\": \\"done\\"}"\n')
         os.chmod(slow, 0o755)
-        env = dict(os.environ, TMPDIR=own, HERDR_TASK_ACTION_WAIT="0.3", PYTHONDONTWRITEBYTECODE="1")
-        code = f"import sys; sys.path.insert(0, {BIN!r}); from herdr_task import link; r = link.local_action(['accept', '1', '--json'], sys.argv[1]); print(r.returncode); print(r.stdout, end='')"
+        env = dict(os.environ, TMPDIR=own, SHEPHERDR_TASK_ACTION_WAIT="0.3", PYTHONDONTWRITEBYTECODE="1")
+        code = f"import sys; sys.path.insert(0, {BIN!r}); from shepherdr_task import link; r = link.local_action(['accept', '1', '--json'], sys.argv[1]); print(r.returncode); print(r.stdout, end='')"
         r = subprocess.run([sys.executable, "-c", code, slow], env=env, capture_output=True, text=True, timeout=30)
         rc, _, out = r.stdout.partition("\n")
         self.assertEqual(int(rc), 75, r.stderr)
         job = json.loads(out)["pending"]
-        self.assertTrue(os.path.isdir(os.path.join(own, f"herdr-task-jobs-{os.getuid()}")))
-        env["HERDR_TASK_ACTION_WAIT"] = "10"
-        r = subprocess.run([sys.executable, os.path.join(BIN, "herdr-task"), "_job", job, "--json"], env=env,
+        self.assertTrue(os.path.isdir(os.path.join(own, f"shepherdr-task-jobs-{os.getuid()}")))
+        env["SHEPHERDR_TASK_ACTION_WAIT"] = "10"
+        r = subprocess.run([sys.executable, os.path.join(BIN, "shepherdr-task"), "_job", job, "--json"], env=env,
                            capture_output=True, text=True, timeout=30)
         self.assertEqual(json.loads(r.stdout), {"state": "done"}, r.stderr)
 
@@ -686,7 +686,7 @@ class ReviewerTmp(unittest.TestCase):
     Reviewer line's own words, expanded by the worker's shell; nothing when the worker has no TMPDIR."""
 
     def env_of(self, who, tmpdir):
-        from herdr_task.settings import reviewer_command
+        from shepherdr_task.settings import reviewer_command
         cmd = reviewer_command(who, folder=tempfile.gettempdir())
         head = cmd.split(f" {who} ")[0]  # everything before the CLI: env and its words
         env = {"PATH": os.environ["PATH"], "HOME": os.environ["HOME"]}
@@ -859,7 +859,7 @@ class RunInATasksTemp(unittest.TestCase):
     def test_every_other_real_home_path_still_fails(self):
         run = home_guard.start_run()
         for p in (".config/shepherdr/settings.json", ".cache/shepherdr/tmp/sd-2-efgh/x", ".cache/shepherdr/x",
-                  ".local/share/herdr/ask/ask-hook.sh", ".claude/settings.json"):
+                  ".local/share/shepherdr-tools/ask/ask-hook.sh", ".claude/settings.json"):
             with self.subTest(p=p):
                 self.assertRefused(os.path.join(self.home, p))
         link = os.path.join(run, "tmp", "settings")
@@ -960,7 +960,7 @@ class TestsInATasksTerminal(unittest.TestCase):
     TMPDIR lives under the home: it passes, says nothing of RealHome, and leaves the task's folder empty."""
 
     REPORTED = (("test", "test_layout.ProjectId"), ("fork/tests", "test_rules_loaded"),
-                ("test", "test_herdr_task.Schedules32"))
+                ("test", "test_shepherdr_task.Schedules32"))
 
     def run_in(self, rel):
         home = os.path.realpath(tempfile.mkdtemp(prefix="fh-"))

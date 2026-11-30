@@ -1,4 +1,4 @@
-"""The filing gate (dmalis/shepherdr#235, herdr_task/filing_gate.py, fork/specs/issue-loop.md "The gate"): before a new
+"""The filing gate (dmalis/shepherdr#235, shepherdr_task/filing_gate.py, fork/specs/issue-loop.md "The gate"): before a new
 issue, every path checks, in order, being fixed now (a task not done that lists it or says it), already open, already
 fixed, and only then posts. Doubt never posts. Triage's throwaway checkout and fake gh (test_triage.Triaged), the friction
 loop's throwaway store (test_feedback_found.World) and made-up names only; nothing reaches GitHub or the live install."""
@@ -14,8 +14,8 @@ from unittest import mock
 
 from test_feedback_found import World, fb  # noqa: E402  (World has no tests of its own: none run twice)
 from test_triage import LINE, OTHER, REPO, Triaged, tpub, tri  # noqa: E402  (Triaged has no tests of its own)
-import herdr_task.filing_gate as gate  # noqa: E402
-import herdr_task.store as store  # noqa: E402
+import shepherdr_task.filing_gate as gate  # noqa: E402
+import shepherdr_task.store as store  # noqa: E402
 
 COPIES = [
     LINE,

@@ -7,8 +7,8 @@
 // Three kinds, each the person's by the rules that already say so (attention.ts):
 // - card: an agent's question card (a hook ask, a Codex question answered in its terminal, a queued question), the
 //   Assistant's own or a task's. Permissions, trust and sign-in prompts and start screens are not questions here;
-// - handup: a wait Shepherdr handed up (herdr-task alert --task), once however many tasks it holds;
-// - typed: a worker's typed ask (herdr-task ask) once it is the person's: no Shepherdr runs in its space, or its Ask me
+// - handup: a wait Shepherdr handed up (shepherdr-task alert --task), once however many tasks it holds;
+// - typed: a worker's typed ask (shepherdr-task ask) once it is the person's: no Shepherdr runs in its space, or its Ask me
 //   after time passed. A later wait holding the task's wait record meanwhile (a conflict, failing checks) hides it from
 //   Needs you, never from here: the same rule, read from the ask's own times.
 import { attentionOf, holds, inScope, noShepherdr, staleOf, type Action } from './attention.ts'

@@ -9,7 +9,7 @@ const card = (o: any = {}) => ({ id: "scr-t7-1", addr: "t7", cli: "Claude Code",
   words: "Approve it?", all: "Approve it?\n❯ 1. Yes\n  2. No", choices: [{ label: "Yes" }, { label: "No" }], at: 0, ...o });
 const row = { ref: "SHOP-1", slug: "dev-shop", id: 1, title: "Fix login", section: "working", machine: null,
   folder: "/home/me/dev/shop", list: "shop", kind: "repo", space: "sp1", worker: "t7", started: 500 };
-const worker = { address: "t7", name: "shop-1", labels: { "herdr.task": "dev-shop#1" }, state: "live" };
+const worker = { address: "t7", name: "shop-1", labels: { "shepherdr.task": "dev-shop#1" }, state: "live" };
 const needOf = (cards: any[], ends: any[] = []) => {
   const c = new Compat() as any;
   c.terminalsOf = (a: string) => (a === "t7" ? worker : null);

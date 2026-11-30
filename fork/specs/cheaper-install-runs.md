@@ -22,7 +22,7 @@ From this space's own task list (36 hours, read only):
 ## What we build
 
 1. **The schedule's check, `fork/bin/install-check`** (`fork/sync/precheck.py`). The schedule's `--check` (the
-   systemd `ExecCondition` pattern, already in herdr-task): exit 0 when settle would install, 1 when it would say
+   systemd `ExecCondition` pattern, already in shepherdr-task): exit 0 when settle would install, 1 when it would say
    nothing or skip. It reads what settle reads, the same way: main's tip against the baseline, the skip list, the
    quarantine and the held records. A run holding the lease gets the merge in `pending` (as preflight `--pending`
    does), so its finish says `again` and installs it; the lease is read again under the lock that writes `pending`,
@@ -31,7 +31,7 @@ From this space's own task list (36 hours, read only):
    every run's step 7.2 sends those. Any error is work (exit 0), never a failed check: the gate starts a run for a
    check's first failure only, so a second failing merge would wait unseen. A test checks that it says nothing
    exactly where settle does.
-2. **A gap between runs, `--gap <minutes>`** (herdr-task's `schedule_gate.py`, for any schedule). At most one run
+2. **A gap between runs, `--gap <minutes>`** (shepherdr-task's `schedule_gate.py`, for any schedule). At most one run
    starts per gap; merges inside it wait, kept with their reasons, and start one run when it ends. A merge after a
    quiet stretch starts at once: a throttle (GitHub Actions' concurrency group, a rate limit), not a quiet period
    (Jenkins, Renovate), which delays every run, a lone merge too. It is the person's setting.
@@ -47,7 +47,7 @@ From this space's own task list (36 hours, read only):
    before each step after a healthy install, and an install of this run found healthy but not yet told goes through
    the issues and Feedback steps first; a call after the end gives the same completion line again.
 
-The install itself still needs an agent's run: `herdr-task update-shepherdr` asks for the update only from a
+The install itself still needs an agent's run: `shepherdr-task update-shepherdr` asks for the update only from a
 schedule run's own task terminal, and an automatic run must be Claude or Codex. So the check can't install, and a
 run with the script stays a short agent run, not a script schedule.
 
@@ -80,19 +80,19 @@ place of a dozen steps with their tables. A cheaper model fits that: Sonnet, med
 ## Changes
 
 - `fork/sync/precheck.py`, `fork/bin/install-check`, `fork/tests/test_install_check.py`.
-- `mods/tasks/bin/herdr_task/schedule_gate.py`, `automations.py`, `cli.py`, `docs/settings.md`,
-  `test/test_herdr_task.py` (`ScheduleGap`); patch file `fork/patches/469.json`.
+- `mods/tasks/bin/shepherdr_task/schedule_gate.py`, `automations.py`, `cli.py`, `docs/settings.md`,
+  `test/test_shepherdr_task.py` (`ScheduleGap`); patch file `fork/patches/469.json`.
 - `fork/sync/walk.py`, `fork/bin/install-merged`, `fork/tests/test_install_merged.py`; `fork/bin/found due` and the
   device checks' pull requests in `fork/sync/issues.py`'s line (their tests in test_found and test_issues).
 - The upstream-sync skill's "Install merged" leads with the script; its "Schedules" names the check and the gap.
 
 ## The person's setting
 
-After the install, on the person's yes: `herdr-task auto edit <Install each merge> --check fork/bin/install-check
+After the install, on the person's yes: `shepherdr-task auto edit <Install each merge> --check fork/bin/install-check
 --gap 15`, and optionally its agent and model. Nothing here changes a schedule.
 
 ## Ban check
 
-Nothing new reads an agent's usage, sign-in, config or interface. The check reads git, the sync state and herdr-task's
+Nothing new reads an agent's usage, sign-in, config or interface. The check reads git, the sync state and shepherdr-task's
 own task list; the script runs `fork/bin/sync` and `fork/bin/found` as the agent did. The install still goes only
-through `herdr-task update-shepherdr`, from the run's own terminal.
+through `shepherdr-task update-shepherdr`, from the run's own terminal.

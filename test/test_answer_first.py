@@ -22,7 +22,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "mods", "tasks", "bin"))
 sys.path.insert(0, os.path.join(ROOT, "test"))
 
-import test_herdr_task  # noqa: E402  (Scheduled reused below, never imported by name: it would run here too)
+import test_shepherdr_task  # noqa: E402  (Scheduled reused below, never imported by name: it would run here too)
 
 WAIT = "a1b2c3d4e5f60718"
 
@@ -59,7 +59,7 @@ class Worker:
         return self._load()[1]
 
     def record(self, address):
-        return {"address": address, "status": self.state, "labels": {"herdr.role": "worker"}}
+        return {"address": address, "status": self.state, "labels": {"shepherdr.role": "worker"}}
 
     def news(self, address, text, check=True):
         state, got = self._load()
@@ -74,18 +74,18 @@ class Worker:
 
 
 class AnAnswerReachesTheWorkerFirst(unittest.TestCase):
-    _s = test_herdr_task.Scheduled
+    _s = test_shepherdr_task.Scheduled
     run_cmd, add, task = _s.run_cmd, _s.add, _s.task
     del _s
 
     def setUp(self):
-        test_herdr_task.Scheduled.setUp(self)
-        import herdr_task.asks as asks
-        import herdr_task.commands as commands
-        import herdr_task.news as news
-        from herdr_task import overrides, review_decide
+        test_shepherdr_task.Scheduled.setUp(self)
+        import shepherdr_task.asks as asks
+        import shepherdr_task.commands as commands
+        import shepherdr_task.news as news
+        from shepherdr_task import overrides, review_decide
         self.asks, self.commands, self.news = asks, commands, news
-        self.w, self.me, self.rounds = Worker(os.path.join(self.tmp, "worker.json")), {"herdr.role": "coordinator"}, 1
+        self.w, self.me, self.rounds = Worker(os.path.join(self.tmp, "worker.json")), {"shepherdr.role": "coordinator"}, 1
         patches = [
             mock.patch.object(news, "HELD", os.path.join(self.tmp, ".held.json")),
             mock.patch.object(news, "hc_json", lambda *a: self.w.record(a[1]) if len(a) > 1 else None),
@@ -124,7 +124,7 @@ class AnAnswerReachesTheWorkerFirst(unittest.TestCase):
 
     def open_review_wait(self, wid=WAIT):
         """Herdr's used-up review wait (review_decide.wait's shape): a typed ask by Herdr, its wait opened under its id."""
-        from herdr_task import wait_record
+        from shepherdr_task import wait_record
         with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
             t = s.find(self.ref)
             t["ask"] = {"id": wid, "q": "Review is used up and the last final check found a must-fix. Add a round?",
@@ -169,7 +169,7 @@ class AnAnswerReachesTheWorkerFirst(unittest.TestCase):
         self.assertIn("sent to its agent", said)
         [message] = self.w.got
         answer, notice = message.split("\n\n", 1)
-        self.assertTrue(answer.startswith(f'<herdr-answer task="{self.ref}" wait="{WAIT}">Fix findings 1 and 2 only'), answer)
+        self.assertTrue(answer.startswith(f'<shepherdr-answer task="{self.ref}" wait="{WAIT}">Fix findings 1 and 2 only'), answer)
         self.assertTrue(notice.startswith("Your Assistant added one review round"), notice)
         self.assertEqual(self.held(), [])
 
@@ -179,7 +179,7 @@ class AnAnswerReachesTheWorkerFirst(unittest.TestCase):
         self.assertEqual(self.w.got, [], "still held: its wait is open")
         self.answer(settled=True)
         [message] = self.w.got
-        self.assertTrue(message.startswith(f'<herdr-answer task="{self.ref}" wait="{WAIT}" settled="1">'), message)
+        self.assertTrue(message.startswith(f'<shepherdr-answer task="{self.ref}" wait="{WAIT}" settled="1">'), message)
         self.assertIn("Your Assistant added one review round", message)
 
     def test_review_more_alone_goes_once_the_wait_closes(self):
@@ -215,7 +215,7 @@ class AnAnswerReachesTheWorkerFirst(unittest.TestCase):
         self.answer("Fix the draft loss only.", wait=wid)
         [message] = self.w.got
         answer, notice = message.split("\n\n", 1)
-        self.assertTrue(answer.startswith(f'<herdr-answer task="{self.ref}" wait="{wid}">Fix the draft loss only.'))
+        self.assertTrue(answer.startswith(f'<shepherdr-answer task="{self.ref}" wait="{wid}">Fix the draft loss only.'))
         self.assertTrue(notice.startswith("Your Assistant added one review round"), notice)
 
     def test_an_inferred_wait_that_closes_lets_it_go(self):
@@ -236,7 +236,7 @@ class AnAnswerReachesTheWorkerFirst(unittest.TestCase):
         """Final check's finding: review-more clears review_out, and Herdr's wait tracker read the quiet worker as a new
         wait, so the id review-more named was refused. It is now a typed ask by Herdr under that id: the tracker keeps
         it, and the answer to it brings the notice."""
-        from herdr_task import wait_record
+        from shepherdr_task import wait_record
         wid = self.inferred_wait()
         self.review_more()
         with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
@@ -249,7 +249,7 @@ class AnAnswerReachesTheWorkerFirst(unittest.TestCase):
         self.assertEqual(self.w.got, [])
         self.assertIn("answered; sent to its agent", self.answer("Fix the draft loss only.", wait=wid))
         [message] = self.w.got
-        self.assertTrue(message.startswith(f'<herdr-answer task="{self.ref}" wait="{wid}">Fix the draft loss only.'))
+        self.assertTrue(message.startswith(f'<shepherdr-answer task="{self.ref}" wait="{wid}">Fix the draft loss only.'))
         self.assertIn("Your Assistant added one review round", message)
 
     # ---- one unit, whatever happens between -------------------------------------------------------------------------
@@ -270,7 +270,7 @@ class AnAnswerReachesTheWorkerFirst(unittest.TestCase):
         self.edit(stopped_by=None)
         self.turn_ends()
         answer, notice, github = self.w.got[0].split("\n\n")
-        self.assertTrue(answer.startswith("<herdr-answer"))
+        self.assertTrue(answer.startswith("<shepherdr-answer"))
         self.assertIn("Final check is now off", notice)
         self.assertEqual(github, "A GitHub news line.")
 
@@ -293,7 +293,7 @@ class AnAnswerReachesTheWorkerFirst(unittest.TestCase):
     def test_a_settings_notice_on_its_own_waits_out_the_persons_stop(self):
         """Last final check's finding: no wait, no answer held, the worker busy: edit --set, then the person's Stop. The
         notice never starts a turn they stopped; it goes once they carry it on, or with the agent they restart."""
-        from herdr_task.news import take_kept
+        from shepherdr_task.news import take_kept
         self.edit(review_records=True, mode="worktree")
         with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
             t = s.find(self.ref)
@@ -309,7 +309,7 @@ class AnAnswerReachesTheWorkerFirst(unittest.TestCase):
     def test_a_settings_notice_whose_answer_just_went_is_held_on_its_own(self):
         """Last final check's follow-up: the answer it would join went out between the check and the lock: no error,
         the notice is held on its own, after it."""
-        from herdr_task import answer_first
+        from shepherdr_task import answer_first
         self.edit(review_records=True, mode="worktree")
         with mock.patch.object(answer_first, "pending", lambda t: None), \
                 mock.patch.object(answer_first, "answer_held", lambda address: True):
@@ -334,7 +334,7 @@ class AnAnswerReachesTheWorkerFirst(unittest.TestCase):
         self.assertEqual(self.w.got, [], "never ahead of its saved decision")
         self.assertIn("sent to its agent", self.answer("Fix 1 and 2.", review_more=True))
         [message] = self.w.got
-        self.assertTrue(message.startswith("<herdr-answer"))
+        self.assertTrue(message.startswith("<shepherdr-answer"))
         self.assertEqual(message.count("one review round added"), 1)
         self.assertEqual(self.task(self.ref)["review_rounds_added"], 1)
         self.assertEqual(self.held(), [])
@@ -351,7 +351,7 @@ class AnAnswerReachesTheWorkerFirst(unittest.TestCase):
         self.assertEqual(self.held(), [])
 
     def test_a_crashed_answer_is_not_taken_by_a_restart(self):
-        from herdr_task.news import take_kept
+        from shepherdr_task.news import take_kept
         self.crash_before_the_save()
         self.assertIsNone(take_kept(self.key(), ["t1"], [], self.task(self.ref)))
         self.assertEqual(len(self.held()), 1)
@@ -359,7 +359,7 @@ class AnAnswerReachesTheWorkerFirst(unittest.TestCase):
     def test_a_crashed_worker_s_answer_keeps_the_settings_notice(self):
         """Final check's finding: no worker runs (a crash) and its typed wait is still answerable: the settings notice,
         held behind the wait at its last agent's address, comes inside the answer kept for its next agent."""
-        from herdr_task.news import take_kept
+        from shepherdr_task.news import take_kept
         self.edit(review_records=True, mode="worktree", set={"final_check": "on"}, stopped_by="crash")
         with mock.patch.object(self.commands, "workers", lambda s, t: []), \
                 mock.patch.object(self.asks, "worker_of", lambda s, t: None):
@@ -367,7 +367,7 @@ class AnAnswerReachesTheWorkerFirst(unittest.TestCase):
             self.assertIn(f"once you answer its wait {WAIT}", out["worker_told"])
             self.assertIn("kept for its next one", self.answer("Fix 1 and 2."))
         text = take_kept(self.key())
-        self.assertLess(text.index("<herdr-answer"), text.index("Final check is now off"))
+        self.assertLess(text.index("<shepherdr-answer"), text.index("Final check is now off"))
         self.assertEqual(self.held(), [])
 
     def test_the_answer_and_its_notices_are_one_held_entry(self):
@@ -377,7 +377,7 @@ class AnAnswerReachesTheWorkerFirst(unittest.TestCase):
         self.review_more()
         self.answer("Fix 1 and 2.")
         [entry] = self.held()
-        self.assertTrue(entry.startswith("<herdr-answer"))
+        self.assertTrue(entry.startswith("<shepherdr-answer"))
         self.assertIn("Your Assistant added one review round", entry)
 
     def test_the_persons_stop_holds_the_whole_answer(self):
@@ -391,7 +391,7 @@ class AnAnswerReachesTheWorkerFirst(unittest.TestCase):
         self.edit(stopped_by=None)
         self.turn_ends()
         [message] = self.w.got
-        self.assertTrue(message.startswith("<herdr-answer"))
+        self.assertTrue(message.startswith("<shepherdr-answer"))
         self.assertIn("Your Assistant added one review round", message)
 
     def test_a_notice_behind_a_wait_waits_while_the_person_stopped_the_task(self):
@@ -408,14 +408,14 @@ class AnAnswerReachesTheWorkerFirst(unittest.TestCase):
     def test_a_restart_leaves_it_for_the_answer(self):
         """Review finding: resume or switch takes what was kept for the task into its new agent's first message, but
         not a notice whose wait is still open: that one comes with the answer, at the new worker's address."""
-        from herdr_task.news import take_kept
+        from shepherdr_task.news import take_kept
         self.review_more()
         t, key = self.task(self.ref), self.key()
         self.assertIsNone(take_kept(key, ["t1"], [], t))
         self.assertEqual(len(self.held()), 1)
         self.answer("Fix 1 and 2.")
         [message] = self.w.got
-        self.assertTrue(message.startswith("<herdr-answer"))
+        self.assertTrue(message.startswith("<shepherdr-answer"))
         self.assertIn("Your Assistant added one review round", message)
 
     def test_once_its_wait_closes_it_goes_to_the_new_worker(self):
@@ -449,7 +449,7 @@ class AnAnswerReachesTheWorkerFirst(unittest.TestCase):
         self.answer("Fix 1 and 2.")
         [message] = self.w.got
         answer, notice = message.split("\n\n", 1)
-        self.assertTrue(answer.startswith("<herdr-answer"))
+        self.assertTrue(answer.startswith("<shepherdr-answer"))
         self.assertIn("Final check is now off", notice)
         self.assertIn("it may now use 2 review rounds (was 1)", notice)
 
@@ -477,30 +477,30 @@ class AnAnswerReachesTheWorkerFirst(unittest.TestCase):
         self.assertEqual(self.news.send_or_hold("t1", "A plain message from another agent."), "held")
         self.assertEqual(self.w.got, [], "nothing typed into its turn ahead of the answer")
         self.turn_ends()
-        self.assertTrue(self.w.got[0].startswith(f'<herdr-answer task="{self.ref}" wait="{WAIT}">Add a round'))
+        self.assertTrue(self.w.got[0].startswith(f'<shepherdr-answer task="{self.ref}" wait="{WAIT}">Add a round'))
         self.assertIn("Your Assistant added one review round", self.w.got[0], "the same message")
         self.turn_ends()
         self.assertEqual(self.w.got[1:], ["A plain message from another agent."])
 
     def test_a_held_answer_goes_first_whatever_was_held_before_it(self):
-        from herdr_task.news import hold
-        hold("t1", '<herdr-github task="x">checks failed</herdr-github>', "news")
-        hold("t1", "<herdr-answer task=\"x\" wait=\"w\">Do this.</herdr-answer>", "news")
+        from shepherdr_task.news import hold
+        hold("t1", '<shepherdr-github task="x">checks failed</shepherdr-github>', "news")
+        hold("t1", "<shepherdr-answer task=\"x\" wait=\"w\">Do this.</shepherdr-answer>", "news")
         hold("t1", "An agent's message.", "send")
         self.w.state = "working"
         self.news.held_pass({})
         self.assertEqual(self.w.got, [], "a plain send waits too while an answer can't go")
         self.turn_ends()
         # the news first, the answer at its head; the agent's message after it (Claude Code queues it in that turn)
-        self.assertEqual(self.w.got, ['<herdr-answer task="x" wait="w">Do this.</herdr-answer>\n\n'
-                                      '<herdr-github task="x">checks failed</herdr-github>', "An agent's message."])
+        self.assertEqual(self.w.got, ['<shepherdr-answer task="x" wait="w">Do this.</shepherdr-answer>\n\n'
+                                      '<shepherdr-github task="x">checks failed</shepherdr-github>', "An agent's message."])
 
     def test_kept_for_its_next_agent_the_answer_first(self):
-        from herdr_task.news import hold, take_kept
+        from shepherdr_task.news import hold, take_kept
         hold("t1", "Your Assistant added one review round.", "news", task="app#1")
-        hold("t1", '<herdr-answer task="x" wait="w">Only 1 and 2.</herdr-answer>', "news", task="app#1")
+        hold("t1", '<shepherdr-answer task="x" wait="w">Only 1 and 2.</shepherdr-answer>', "news", task="app#1")
         text = take_kept("app#1")
-        self.assertLess(text.index("<herdr-answer"), text.index("Your Assistant added"))
+        self.assertLess(text.index("<shepherdr-answer"), text.index("Your Assistant added"))
 
     # ---- one command: answer --review-more / --final-check --------------------------------------------------------
 
@@ -511,13 +511,13 @@ class AnAnswerReachesTheWorkerFirst(unittest.TestCase):
         [message] = self.w.got
         answer, notice = message.split("\n\n", 1)
         self.assertIn("Fix only 1 and 2; 3 and 4 move to #600. (Herdr recorded it: one review round added, 2 in all.)", answer)
-        self.assertTrue(answer.startswith("<herdr-answer"))
+        self.assertTrue(answer.startswith("<shepherdr-answer"))
         self.assertTrue(notice.startswith("Your Assistant added one review round to \"Sticker book\": 2 in all."), notice)
         self.assertTrue(self.task(self.ref)["wait"]["answer"])
 
     def test_answer_with_review_more_and_no_words(self):
         self.answer(review_more=True)
-        self.assertIn("(Herdr recorded it: one review round added, 2 in all.)</herdr-answer>", self.w.got[0])
+        self.assertIn("(Herdr recorded it: one review round added, 2 in all.)</shepherdr-answer>", self.w.got[0])
 
     def test_answer_with_review_more_refused_records_nothing(self):
         self.rounds = 1
@@ -555,7 +555,7 @@ class AnAnswerReachesTheWorkerFirst(unittest.TestCase):
 
     def test_review_more_from_the_task_s_own_agent_is_refused_either_way(self):
         with self.store_mod.Store(self.store_mod.locate(self.folder), write=False) as s:
-            self.me = {"herdr.task": s.key(s.find(self.ref)), "herdr.role": "worker"}
+            self.me = {"shepherdr.task": s.key(s.find(self.ref)), "shepherdr.role": "worker"}
         with self.assertRaises(self.Fail):
             self.review_more()
         with self.assertRaises(self.Fail):
@@ -571,14 +571,14 @@ class AnAnswerReachesTheWorkerFirst(unittest.TestCase):
         worker and Stop pauses before its save; the pass runs then. Before, it read no Stop on disk and the held answer
         started a turn after the Stop; now it waits for Stop's save, sends nothing, and the answer stays held until the
         person carries on (their reply), then goes once."""
-        from herdr_task import agents
+        from shepherdr_task import agents
         self.w.state = "working"
         self.answer("Fix 1 and 2.", review_more=True)
         self.assertEqual(len(self.held()), 1)
         ctx = multiprocessing.get_context("fork")
         paused, reached, results = ctx.Event(), ctx.Event(), ctx.Queue()
         how = ctx.Array("c", 16)
-        worker = {"address": "t1", "turn": 3, "status": "working", "labels": {"herdr.role": "worker"}}
+        worker = {"address": "t1", "turn": 3, "status": "working", "labels": {"shepherdr.role": "worker"}}
 
         def interrupt(args, **kw):
             if args[:2] == ["hc", "interrupt"]:
@@ -659,7 +659,7 @@ class AnAnswerReachesTheWorkerFirst(unittest.TestCase):
         self.turn_ends()
         self.turn_ends()
         self.assertEqual(len(self.w.got), 2)
-        self.assertTrue(self.w.got[1].startswith(f'<herdr-answer task="{self.ref}" wait="{WAIT}">Fix 1 and 2.'))
+        self.assertTrue(self.w.got[1].startswith(f'<shepherdr-answer task="{self.ref}" wait="{WAIT}">Fix 1 and 2.'))
         self.assertEqual(self.w.got[1].count("Your Assistant added one review round"), 1)
         self.assertEqual(self.held(), [])
 
@@ -667,7 +667,7 @@ class AnAnswerReachesTheWorkerFirst(unittest.TestCase):
         """`answer` with a held pass forced right after it staged its entry and before its save (the worker rests).
         lookup: answer_first._task during that pass (a list that can't be read: lambda key: None). -> what reached the
         worker in that pass."""
-        from herdr_task import answer_first
+        from shepherdr_task import answer_first
         real_save, seen = self.store_mod.Store.save, []
 
         def save(s):
@@ -685,7 +685,7 @@ class AnAnswerReachesTheWorkerFirst(unittest.TestCase):
         """Race 2, the gate #580 left: a readable, unchanged task list holds the staged answer back until its save."""
         self.assertEqual(self.pass_during_save(), [])
         [message] = self.w.got
-        self.assertTrue(message.startswith("<herdr-answer"))
+        self.assertTrue(message.startswith("<shepherdr-answer"))
         self.assertEqual(self.held(), [])
 
     def test_a_pass_before_the_save_with_no_task_list_sends_nothing(self):
@@ -713,7 +713,7 @@ class AnAnswerReachesTheWorkerFirst(unittest.TestCase):
         self.assertNotIn("Final check is off", message, "nor its decision")
         self.assertEqual(len(self.w.got), 1, "one message")
         answer, notice = message.split("\n\n")
-        self.assertTrue(answer.startswith(f'<herdr-answer task="{self.ref}" wait="{WAIT}">Only fix 1. (Herdr recorded it: '
+        self.assertTrue(answer.startswith(f'<shepherdr-answer task="{self.ref}" wait="{WAIT}">Only fix 1. (Herdr recorded it: '
                                           "Final check is on.)"), answer)
         self.assertIn("it may now use 2 review rounds (was 1)", notice)
         self.assertEqual(self.task(self.ref)["set"]["final_check"], "on")
@@ -732,7 +732,7 @@ class AnAnswerReachesTheWorkerFirst(unittest.TestCase):
         self.assertEqual(len(self.w.got), 1, "the notice it took goes on its own")
         [message] = self.w.got
         self.assertTrue(message.startswith("Your Assistant added one review round"), message)
-        self.assertNotIn("<herdr-answer", message)
+        self.assertNotIn("<shepherdr-answer", message)
         self.assertEqual(self.held(), [])
 
     def test_every_held_entry_and_each_notice_inside_one_has_its_own_id(self):
@@ -751,7 +751,7 @@ class AnAnswerReachesTheWorkerFirst(unittest.TestCase):
     def test_a_restart_never_takes_an_answer_only_its_record_in_memory_holds(self):
         """Race 2: take_kept gets the task as its restart holds it in memory, where an answer may be set that its save
         never wrote. Only the list on disk proves the save."""
-        from herdr_task.news import take_kept
+        from shepherdr_task.news import take_kept
         self.crash_before_the_save(review_more=True)
         [entry] = self.held_entries()
         t = self.task(self.ref)
@@ -765,11 +765,11 @@ class AnAnswerReachesTheWorkerFirst(unittest.TestCase):
         the new wait stays as it is."""
         self.w.state = "working"
         self.answer("Fix 1 and 2.", review_more=True)
-        self.open_review_wait("c" * 16)   # wait_record.open_typed, as herdr-task ask opens one
+        self.open_review_wait("c" * 16)   # wait_record.open_typed, as shepherdr-task ask opens one
         self.turn_ends()
         self.assertEqual(len(self.w.got), 1, "the saved answer goes, never dropped")
         [message] = self.w.got
-        self.assertTrue(message.startswith(f'<herdr-answer task="{self.ref}" wait="{WAIT}">Fix 1 and 2.'), message)
+        self.assertTrue(message.startswith(f'<shepherdr-answer task="{self.ref}" wait="{WAIT}">Fix 1 and 2.'), message)
         self.assertEqual(message.count("Your Assistant added one review round"), 1)
         w = self.task(self.ref)["wait"]
         self.assertEqual((w["id"], w["prev"]["id"]), ("c" * 16, WAIT))
@@ -790,12 +790,12 @@ class AnAnswerReachesTheWorkerFirst(unittest.TestCase):
             s.dirty = True
         self.w.state = "working"
         self.answer("Fix 1 and 2.", review_more=True)
-        self.me = {"herdr.task": self.key(), "herdr.role": "worker"}
+        self.me = {"shepherdr.task": self.key(), "shepherdr.role": "worker"}
         self.say(self.asks.cmd_ask, question="Rebase now or after the fix?", choice=None)
         self.assertNotEqual(self.task(self.ref)["ask"]["id"], WAIT, "the new ask took the record")
         self.turn_ends()
         self.assertEqual(len(self.w.got), 1, "the saved answer goes, never dropped")
-        self.assertTrue(self.w.got[0].startswith(f'<herdr-answer task="{self.ref}" wait="{WAIT}">Fix 1 and 2.'))
+        self.assertTrue(self.w.got[0].startswith(f'<shepherdr-answer task="{self.ref}" wait="{WAIT}">Fix 1 and 2.'))
         self.assertEqual(self.w.got[0].count("Your Assistant added one review round"), 1)
         self.turn_ends()
         self.assertEqual(len(self.w.got), 1, "never twice")
@@ -816,13 +816,13 @@ class AnAnswerReachesTheWorkerFirst(unittest.TestCase):
         self.assertEqual(len(self.w.got), 1, "the notice it took goes on its own")
         self.assertTrue(self.w.got[0].startswith('Your Assistant changed "Sticker book"\'s review settings: Final check is '
                                                  "now on"), self.w.got[0])
-        self.assertNotIn("<herdr-answer", self.w.got[0])
+        self.assertNotIn("<shepherdr-answer", self.w.got[0])
         self.assertEqual(self.held(), [])
 
     def test_a_stop_notice_waits_while_its_task_cannot_be_read(self):
         """Round 1's finding: a review settings notice held on its own waits out the person's Stop; with its task list
         unreadable, its Stop can't be read either, so it waits."""
-        from herdr_task import answer_first
+        from shepherdr_task import answer_first
         self.edit(review_records=True, mode="worktree")
         with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
             t = s.find(self.ref)
@@ -861,8 +861,8 @@ class AnAnswerReachesTheWorkerFirst(unittest.TestCase):
         """Holds an answer, then the person's Stop: workers() read turn 3, a new turn 4 began and was the one
         interrupted, and each hc read under the lock gets `answer(args)` (None: it runs out of time). Then the
         scheduler, after the grace, with the agent idle on turn 4, a held pass, the person's reply, a held pass."""
-        from herdr_task import agents, base
-        import herdr_task.tick as tick
+        from shepherdr_task import agents, base
+        import shepherdr_task.tick as tick
         limits, real_run = [], base.run
         self.w.state = "working"
         self.answer("Fix 1 and 2.", review_more=True)
@@ -898,7 +898,7 @@ class AnAnswerReachesTheWorkerFirst(unittest.TestCase):
 
         def tick_with(status, turn):   # the scheduler's Stop pass after the grace, its agent as hc gives it then
             k = {"address": "t1", "state": "live", "agent": "claude", "foreground": {"name": "claude", "pid": 7},
-                 "turn": turn, "status": {"state": status}, "labels": {"herdr.role": "worker", "herdr.task": self.key()}}
+                 "turn": turn, "status": {"state": status}, "labels": {"shepherdr.role": "worker", "shepherdr.task": self.key()}}
             with mock.patch.object(tick, "live_agents", lambda key: [k]), mock.patch.object(tick, "detail", lambda x: x), \
                     mock.patch.object(tick, "store_files", lambda *a: self.store_mod.store_files()), \
                     mock.patch.object(tick, "now", lambda: self.task(self.ref)["stopped_at"] + tick.YOU_GRACE_MS + 1000):
@@ -912,7 +912,7 @@ class AnAnswerReachesTheWorkerFirst(unittest.TestCase):
         self.assertNotIn("stopped_by", self.task(self.ref))
         self.turn_ends()
         self.assertEqual(len(self.w.got), 1)
-        self.assertTrue(self.w.got[0].startswith(f'<herdr-answer task="{self.ref}" wait="{WAIT}">Fix 1 and 2.'))
+        self.assertTrue(self.w.got[0].startswith(f'<shepherdr-answer task="{self.ref}" wait="{WAIT}">Fix 1 and 2.'))
 
     def held_entries(self):
         with self.news.held_messages() as held:
@@ -923,7 +923,7 @@ class AnAnswerReachesTheWorkerFirst(unittest.TestCase):
         lock reentrant within a process (Stop holds it across its interrupt and save), and every wait record that
         replaces another building its `prev` in one place (wait_record.prev_of)."""
         import inspect
-        from herdr_task import commands, durable, news, store, wait_record
+        from shepherdr_task import commands, durable, news, store, wait_record
         # the write moved with dmalis/shepherdr#599: save() commits, commit() hands the whole list to durable.replace,
         # which renames a temp file over it
         self.assertIn("receipt = self.commit()", inspect.getsource(store.Store.save))
@@ -943,7 +943,7 @@ class AnAnswerReachesTheWorkerFirst(unittest.TestCase):
         """dmalis/shepherdr#580 relies on: the wait's words naming the one-command forms, review-more's round in one
         place (commands.add_round), and the held list's one message per agent and kind."""
         import inspect
-        from herdr_task import commands, news, review_decide
+        from shepherdr_task import commands, news, review_decide
         src = inspect.getsource(review_decide.wait)
         for form in ("--review-more", "--final-check off", "--follow-up"):
             self.assertIn(form, src)

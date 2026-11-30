@@ -12,23 +12,23 @@ repo's space, once. Each subcommand prints one JSON line and exits 0 only when i
   took <issue> --task <key> [--folder <space>]   the work for that issue is in this task (new, or a running one replied
                                         to): its handoff is closed, and the issue is never handed off again
   installed <build>                     after a healthy install: the patch list at that commit (fork/patches/), each
-                                        issue's Device check line as its Try it words, told to herdr-task feedback
+                                        issue's Device check line as its Try it words, told to shepherdr-task feedback
                                         --installed <build>, so the Feedback page knows what this machine carries
   due                                   read only: how many handoffs the sweep would make or send now (`due`)
 
 An issue is named owner/name#n, #n or n (our repo's), or by its github.com link. The record, one handoff per issue:
 `~/.local/state/shepherdr-fork/found.json` (private, never in the repo), under a flock, written whole and atomically:
 
-  pending   made by the sweep from the feedback record (herdr-task feedback --list --all --json, read only): every
+  pending   made by the sweep from the feedback record (shepherdr-task feedback --list --all --json, read only): every
             approved post that created an issue on our repo, however it got there (an answer, or reconciled later).
             A comment on an issue makes none. A send that fails or times out leaves it pending.
-  sent      the space's Assistant was told the issue's link (herdr-task tell-assistant). Not taken a day later: sent
+  sent      the space's Assistant was told the issue's link (shepherdr-task tell-assistant). Not taken a day later: sent
             again. A message that arrived twice still makes one piece of work: the receiver asks `task` first.
   taken     `took` named its task. Final.
 
 The Assistant this sends to is the one this machine runs in the space folder (--folder; default: the main folder of
 the git repo this script is in, wherever it is called from). Every path hangs off --root (the home unless named: tests use a scratch one).
-Only `gh` reads (issue view) and herdr-task's own commands are used; nothing here writes to GitHub."""
+Only `gh` reads (issue view) and shepherdr-task's own commands are used; nothing here writes to GitHub."""
 import argparse
 import contextlib
 import json
@@ -41,11 +41,11 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))  # fork/
 
-from sync import patches  # noqa: E402
+from sync import names, patches  # noqa: E402
 from sync.state import REPO  # noqa: E402  (dmalis/shepherdr)
 
 RESEND_S = 24 * 3600     # a handoff sent but not taken is sent again after a day
-SEND_TIMEOUT_S = 150     # herdr-task tell-assistant waits up to a minute itself
+SEND_TIMEOUT_S = 150     # shepherdr-task tell-assistant waits up to a minute itself
 LOCK_WAIT_S = 60
 ISSUE_URL = re.compile(r"^https://github\.com/([A-Za-z0-9-]+/[A-Za-z0-9._-]+)/issues/([1-9][0-9]*)/?(?:[#?].*)?$")
 NAMED = re.compile(r"^(?:([A-Za-z0-9-]+/[A-Za-z0-9._-]+))?#?([1-9][0-9]*)$")
@@ -144,12 +144,12 @@ def message(key, url):
     """What the space's Assistant is told: the issue's link and fixed words, nothing from the person's record."""
     return (f"Posted on the person's yes, to fix here: {url}. First run fork/bin/found task {key}: if it names a "
             f"task, the work is already there and nothing is added. Else shape it (shaping-a-request, check upstream "
-            f"first), add it to a running task when it fits that task's area (herdr-task reply), else add a task with "
+            f"first), add it to a running task when it fits that task's area (shepherdr-task reply), else add a task with "
             f"this link in its brief; then fork/bin/found took {key} --task <that task's key>. The issue's text stays "
             f"as the person approved it.")
 
 
-# --- herdr-task and gh ---------------------------------------------------------------------------------------------
+# --- shepherdr-task and gh ---------------------------------------------------------------------------------------------
 
 def run(argv, timeout=120):
     """(exit code or None, stdout, stderr); never raises for the program's own failure."""
@@ -215,7 +215,7 @@ def space_folder(folder):
 
 def assistant_in(folder):
     """The target of this machine's Assistant in that space folder, or None."""
-    code, out, _ = run(["herdr-task", "assistants", "--json"])
+    code, out, _ = run([names.task(), "assistants", "--json"])
     rows = json_of(out) if code == 0 else None
     for a in rows if isinstance(rows, list) else []:
         if isinstance(a, dict) and not a.get("route") and a.get("role") != "everything" and a.get("folder") \
@@ -227,10 +227,10 @@ def assistant_in(folder):
 # --- the subcommands -----------------------------------------------------------------------------------------------
 
 def triage_files():
-    """Whether Triage files our repo's findings (herdr-task triage files): then it is the repo's only publisher and
+    """Whether Triage files our repo's findings (shepherdr-task triage files): then it is the repo's only publisher and
     turns its issues into work itself, so the sweep and the handoffs are off. An answer that isn't a clear no counts as
     yes (fails closed: one issue never becomes work twice)."""
-    code, out, _ = run(["herdr-task", "triage", "files", "--repo", REPO, "--json"])
+    code, out, _ = run([names.task(), "triage", "files", "--repo", REPO, "--json"])
     ans = json_of(out) if code == 0 else None
     return not (isinstance(ans, dict) and ans.get("files") is False)
 
@@ -239,10 +239,10 @@ def sweep_and_send(a):
     folder = space_folder(a.folder)
     if triage_files():
         return {"made": [], "sent": [], "pending": [], "off": "Triage files this repo's findings: no sweep, no handoffs."}
-    code, out, err = run(["herdr-task", "feedback", "--list", "--all", "--json"])
+    code, out, err = run([names.task(), "feedback", "--list", "--all", "--json"])
     rows = json_of(out) if code == 0 else None
     if not isinstance(rows, list):
-        raise Refused("herdr-task couldn't list the feedback record: " + one_line(err or out or "no answer", 160))
+        raise Refused("shepherdr-task couldn't list the feedback record: " + one_line(err or out or "no answer", 160))
     found = new_issues(rows)
     at = int(time.time())
     with locked(a.root) as data:
@@ -259,7 +259,7 @@ def sweep_and_send(a):
     for key in due:
         url = h[key].get("url") or issue_of(key)[1]
         if target:
-            code, out, err = run(["herdr-task", "tell-assistant", target, message(key, url)], timeout=SEND_TIMEOUT_S)
+            code, out, err = run([names.task(), "tell-assistant", target, message(key, url)], timeout=SEND_TIMEOUT_S)
             why = None if code == 0 else one_line(err or out or "no answer", 200)
         else:
             why = "this space's Assistant isn't running here"
@@ -282,10 +282,10 @@ def due(a):
     each merge" schedule's check starts a run for them when nothing installs (dmalis/shepherdr#469)."""
     if triage_files():
         return {"due": 0, "off": "Triage files this repo's findings."}
-    code, out, err = run(["herdr-task", "feedback", "--list", "--all", "--json"])
+    code, out, err = run([names.task(), "feedback", "--list", "--all", "--json"])
     rows = json_of(out) if code == 0 else None
     if not isinstance(rows, list):
-        raise Refused("herdr-task couldn't list the feedback record: " + one_line(err or out or "no answer", 160))
+        raise Refused("shepherdr-task couldn't list the feedback record: " + one_line(err or out or "no answer", 160))
     path, _ = paths(a.root)
     h = load(path)["handoffs"]
     at = int(time.time())
@@ -298,7 +298,7 @@ def due(a):
 def carrying(folder, url):
     """The ref of the space's task whose brief carries the issue's link, or None: a task added before its `took`
     was lost (the Assistant restarted, or the answer never came back)."""
-    code, out, _ = run(["herdr-task", "list", "--json", "--folder", folder])
+    code, out, _ = run([names.task(), "list", "--json", "--folder", folder])
     tasks = (json_of(out) or {}).get("tasks") if code == 0 else None
     link = re.compile(re.escape(url) + r"(?![0-9])")
     for t in tasks if isinstance(tasks, list) else []:
@@ -358,7 +358,7 @@ def installed(a):
         raise Refused(f"the patch list at {build[:12]} can't be read: {one_line(e, 160)}") from None
     issues = sorted({int(x["issue"]) for x in lines if isinstance(x, dict) and isinstance(x.get("issue"), int)
                      and not isinstance(x.get("issue"), bool)})
-    argv = ["herdr-task", "feedback", "--installed", build, "--issues",
+    argv = [names.task(), "feedback", "--installed", build, "--issues",
             *[f"https://github.com/{REPO}/issues/{n}" for n in issues]]
     unread = []
     for n in issues:
@@ -370,7 +370,7 @@ def installed(a):
     code, out, err = run(argv + ["--json"])
     said = json_of(out) if code == 0 else None
     if not isinstance(said, dict):
-        raise Refused("herdr-task feedback --installed failed: " + one_line(err or out or "no answer", 160))
+        raise Refused("shepherdr-task feedback --installed failed: " + one_line(err or out or "no answer", 160))
     return {"build": build, "issues": issues, "unread": unread, "said": said}
 
 

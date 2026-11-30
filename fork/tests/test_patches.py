@@ -48,7 +48,7 @@ class TheList(unittest.TestCase):
     def test_a_big_file_runs_only_the_patch_s_tests(self):
         for x in self.lines:
             for t in x["tests"]:
-                if patches.split(t)[0] == "test/test_herdr_task.py":
+                if patches.split(t)[0] == "test/test_shepherdr_task.py":
                     self.assertIsNotNone(patches.split(t)[1], f"#{x['issue']}: name its class or test in {t}")
 
 
@@ -96,10 +96,10 @@ class Problems(unittest.TestCase):
         self.assertEqual(patches.problems(self.tmp, [self.line(), self.line()]), ["#5: listed twice"])
 
     def test_how_each_entry_runs(self):
-        self.assertEqual(patches.command("test/test_herdr_task.py::HeldForTheTrueReason"),
-                         ("test", ["python3", "-m", "unittest", "test_herdr_task.HeldForTheTrueReason"]))
-        self.assertEqual(patches.command("test/test_herdr_task.py::AssistantSettings.test_it"),
-                         ("test", ["python3", "-m", "unittest", "test_herdr_task.AssistantSettings.test_it"]))
+        self.assertEqual(patches.command("test/test_shepherdr_task.py::HeldForTheTrueReason"),
+                         ("test", ["python3", "-m", "unittest", "test_shepherdr_task.HeldForTheTrueReason"]))
+        self.assertEqual(patches.command("test/test_shepherdr_task.py::AssistantSettings.test_it"),
+                         ("test", ["python3", "-m", "unittest", "test_shepherdr_task.AssistantSettings.test_it"]))
         self.assertEqual(patches.command("fork/tests/test_hold_patch.py"),
                          ("fork/tests", ["python3", "-m", "unittest", "test_hold_patch"]))
         self.assertEqual(patches.command("service/review-rows.test.ts"), (".", ["bun", "test", "./service/review-rows.test.ts"]))

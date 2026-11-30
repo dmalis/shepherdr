@@ -1,6 +1,6 @@
 // dmalis/shepherdr#119 (fork/specs/urgent-tasks.md, slice 2): urgent tasks in the service. The snapshot's field from
-// herdr-task's raw list, by its one rule (web/shared/urgent.ts); the task-urgent action on the task's own machine (two
-// machines with the same key), read again at once, and an older herdr-task's refusal of the flag said plainly. Fake
+// shepherdr-task's raw list, by its one rule (web/shared/urgent.ts); the task-urgent action on the task's own machine (two
+// machines with the same key), read again at once, and an older shepherdr-task's refusal of the flag said plainly. Fake
 // data, Bun.spawn faked: nothing runs.
 import { expect, spyOn, test } from "bun:test";
 import { readFileSync } from "node:fs";
@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { act } from "./actions.ts";
 import { Compat } from "./compat.ts";
 
-test("the row and the snapshot's task: urgent only while herdr-task's rule says so", async () => {
+test("the row and the snapshot's task: urgent only while shepherdr-task's rule says so", async () => {
   const { Model } = await import("./model.ts");
   const stored = [
     { id: 1, title: "Fix checkout", state: "running", urgent: 1_700_000_000_000 },
@@ -59,13 +59,13 @@ async function spawned(run: () => Promise<unknown>, answer = { code: 0, stdout: 
   try { return { out: await run(), ran }; } finally { spy.mockRestore(); }
 }
 
-test("Mark as urgent runs herdr-task edit --urgent on the task's own machine; Mark as not urgent --urgent off", async () => {
+test("Mark as urgent runs shepherdr-task edit --urgent on the task's own machine; Mark as not urgent --urgent off", async () => {
   const w = world();
   const here = await spawned(() => act(w.hub, { type: "task-urgent", chat: "SHOP-1/worker", on: true }, w.c));
   expect(here.out).toEqual({ ok: true });
-  expect(here.ran).toEqual([["herdr-task", "edit", "SHOP-1", "--urgent", "--folder", "/srv/shop", "--json"]]);
+  expect(here.ran).toEqual([["shepherdr-task", "edit", "SHOP-1", "--urgent", "--folder", "/srv/shop", "--json"]]);
   const there = await spawned(() => act(w.hub, { type: "task-urgent", chat: "vm-a:SHOP-1/worker", on: false }, w.c));
-  expect(there.ran).toEqual([["herdr-task", "--on", "vm-a", "edit", "SHOP-1", "--urgent", "off", "--folder", "/srv/shop", "--json"]]);
+  expect(there.ran).toEqual([["shepherdr-task", "--on", "vm-a", "edit", "SHOP-1", "--urgent", "off", "--folder", "/srv/shop", "--json"]]);
 });
 
 test("refused: a task that isn't here, and on that isn't true or false", async () => {
@@ -76,13 +76,13 @@ test("refused: a task that isn't here, and on that isn't true or false", async (
   expect(bad.ran).toEqual([]);
 });
 
-test("herdr-task's refusal comes back in its words; an older one on another machine says it needs the update", async () => {
+test("shepherdr-task's refusal comes back in its words; an older one on another machine says it needs the update", async () => {
   const w = world();
   const done = await spawned(() => act(w.hub, { type: "task-urgent", chat: "SHOP-1/worker", on: true }, w.c),
     { code: 1, stdout: '{"error":"Fix checkout is done: only an open task can be urgent."}', stderr: "" });
   expect(done.out).toEqual({ ok: false, error: "Fix checkout is done: only an open task can be urgent." });
   const old = await spawned(() => act(w.hub, { type: "task-urgent", chat: "vm-a:SHOP-1/worker", on: true }, w.c),
-    { code: 2, stdout: "", stderr: "usage: herdr-task [-h] ...\nherdr-task: error: unrecognized arguments: --urgent\n" });
+    { code: 2, stdout: "", stderr: "usage: shepherdr-task [-h] ...\nshepherdr-task: error: unrecognized arguments: --urgent\n" });
   expect(old.out).toEqual({ ok: false, error: "vm-a needs Shepherdr's update to mark tasks urgent." });
 });
 

@@ -9,8 +9,8 @@
     "web/shared/needs-open.ts",
     "web/shared/types.ts",
     "web/src/list.tsx",
-    "mods/tasks/bin/herdr_task/asking.py",
-    "mods/tasks/bin/herdr_task/assistant_settings.py",
+    "mods/tasks/bin/shepherdr_task/asking.py",
+    "mods/tasks/bin/shepherdr_task/assistant_settings.py",
     "docs/agents-and-terms.md",
     "fork/specs/needs-you.md",
     "web/demo/data.ts",
@@ -19,7 +19,7 @@
   "tests": [
     "service/plain-ask.test.ts",
     "service/attention.test.ts",
-    "test/test_herdr_task.py::AskingThePerson",
-    "test/test_herdr_task.py::AssistantSettings"
+    "test/test_shepherdr_task.py::AskingThePerson",
+    "test/test_shepherdr_task.py::AssistantSettings"
   ]
 }

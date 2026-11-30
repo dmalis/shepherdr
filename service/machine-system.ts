@@ -9,7 +9,7 @@ import { exec } from "./model.ts";
 import type { MachineSystem } from "../web/shared/types.ts";
 import { when } from "../core/machines.js";
 
-export const SYSTEM_PROBE = join(import.meta.dir, "..", "mods", "tasks", "bin", "herdr_task", "machine_system.py");
+export const SYSTEM_PROBE = join(import.meta.dir, "..", "mods", "tasks", "bin", "shepherdr_task", "machine_system.py");
 // the Shepherdr this service runs: what the machine that serves the app runs, whatever its install record says
 const OWN = (() => { try { return String(JSON.parse(readFileSync(join(import.meta.dir, "..", "package.json"), "utf8")).version); } catch { return null; } })();
 

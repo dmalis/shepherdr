@@ -149,7 +149,7 @@ test('needs you: a space\'s tasks under Needs you and Ready for review, and its 
     tasks: [task({ id: 'a', status: 'need' }), task({ id: 'b', status: 'ready' }), task({ id: 'c', status: 'work' }), task({ id: 'd', status: 'ready', place: 'blog' }), task({ id: 'e', status: 'need', archived: 1 }),
       // fork Needs you 5/6: a wait its space's Shepherdr handles first, and one the person paused: no one's count
       task({ id: 'f', status: 'need' }), task({ id: 'g', status: 'need', stopped: { by: 'you' } })],
-    // a's agent waits at a prompt on its own screen (herdr-task's needs: asks); f's went quiet (Shepherdr's first)
+    // a's agent waits at a prompt on its own screen (shepherdr-task's needs: asks); f's went quiet (Shepherdr's first)
     needs: [{ id: 'attention', chat: 'a/worker', place: 'shop', task: 'a', at: 1 }, { id: 'attention', chat: 'f/worker', place: 'shop', task: 'f', at: 2, assistantFirst: true }],
   })
   expect(needsCount(s, 'shop')).toBe(3)

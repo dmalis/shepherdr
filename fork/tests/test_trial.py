@@ -23,7 +23,7 @@ import unittest  # noqa: E402
 from unittest import mock  # noqa: E402
 
 TRIAL = os.path.join(ROOT, "fork", "bin", "trial")
-TASKS = os.path.join(ROOT, "mods", "tasks", "bin", "herdr_task")
+TASKS = os.path.join(ROOT, "mods", "tasks", "bin", "shepherdr_task")
 
 
 def load():
@@ -68,8 +68,8 @@ class Base(unittest.TestCase):
 
 class Env(Base):
     CALLER = {"HC_SOCKET": "/x/shepherdr.sock", "HC_TERMINAL_ID": "t9", "HC_TERMINAL_SOCKET": "/x/t.sock",
-              "HC_SESSION": "shepherdr", "SHEPHERDR_SESSION": "shepherdr", "HERDR_BROWSER_TASK": "x#1",
-              "HERDR_GUARD_SESSION": "shepherdr", "HERDR_TASK_STORE": "/real/store", "CLAUDE_CODE_ENTRYPOINT": "cli",
+              "HC_SESSION": "shepherdr", "SHEPHERDR_SESSION": "shepherdr", "SHEPHERDR_BROWSER_TASK": "x#1",
+              "SHEPHERDR_GUARD_SESSION": "shepherdr", "SHEPHERDR_TASK_STORE": "/real/store", "CLAUDE_CODE_ENTRYPOINT": "cli",
               "CLAUDECODE": "1", "CODEX_HOME": "/real/.codex", "SECRET_TOKEN": "x", "EDITOR": "vi"}
 
     def test_a_child_gets_only_the_trials_variables(self):
@@ -77,15 +77,15 @@ class Env(Base):
         s = self.scratch(t)
         e = t.env
         self.assertEqual(set(e), {"HOME", "TERM", "PATH", "HC_SESSION", "SHEPHERDR_SESSION", "SHEPHERDR_FROM_SESSION",
-                                  "SHEPHERDR_DATA", "HERDR_TASK_STORE", "HERDR_TASK_SETTINGS", "HERDR_TASK_TEMPLATES",
-                                  "HERDR_TASK_GH", "SHEPHERDR_NO_MIGRATE", "SHEPHERDR_PORT", "SHEPHERDR_WEB", "TMPDIR",
+                                  "SHEPHERDR_DATA", "SHEPHERDR_TASK_STORE", "SHEPHERDR_TASK_SETTINGS", "SHEPHERDR_TASK_TEMPLATES",
+                                  "SHEPHERDR_TASK_GH", "SHEPHERDR_NO_MIGRATE", "SHEPHERDR_PORT", "SHEPHERDR_WEB", "TMPDIR",
                                   "GIT_TERMINAL_PROMPT", "LANG", "XDG_RUNTIME_DIR", "HERDR_APP_HOME",
                                   "SHEPHERDR_HERDR_ARTIFACT"})
         self.assertEqual(e["HOME"], self.home)
         for k in ("HC_SESSION", "SHEPHERDR_SESSION", "SHEPHERDR_FROM_SESSION"):
             self.assertEqual(e[k], t.name)
         self.assertRegex(t.name, r"^fork-trial-[0-9a-f]{8}$")
-        for k in ("SHEPHERDR_DATA", "HERDR_TASK_STORE", "HERDR_TASK_SETTINGS", "HERDR_TASK_TEMPLATES", "HERDR_TASK_GH",
+        for k in ("SHEPHERDR_DATA", "SHEPHERDR_TASK_STORE", "SHEPHERDR_TASK_SETTINGS", "SHEPHERDR_TASK_TEMPLATES", "SHEPHERDR_TASK_GH",
                   "TMPDIR", "HERDR_APP_HOME", "SHEPHERDR_HERDR_ARTIFACT"):
             self.assertTrue(e[k].startswith(s + os.sep), k)
         self.assertEqual(e["PATH"].split(os.pathsep)[0], os.path.join(s, "bin"))
@@ -128,6 +128,15 @@ class Env(Base):
         self.assertEqual(tasks["worktree_root"], os.path.join(s, "worktrees"))
         self.assertTrue(tasks["worktrees"])
         self.assertEqual((tasks["review_rounds"], tasks["merge"]), (3, "ask"))
+
+    def test_the_task_records_its_own_rounds(self):
+        """The review gate's stand-in reviewer is no agent Herdr could start and read (#532's default), so the trial's
+        task records its rounds itself, as `reviewed --commit` and `--report` need."""
+        t = self.make()
+        s = self.scratch(t)
+        t.write_settings()
+        with open(os.path.join(s, "settings.json")) as f:
+            self.assertIs(json.load(f)["everywhere"]["tasks"]["review_records"], False)
 
 
 class Made(Base):
@@ -251,42 +260,42 @@ class Wrappers(Base):
     def installed(self):
         """Fake installed helpers in the throwaway HOME, where the service would find them: they must never run."""
         ran = os.path.join(self.tmp, "installed-ran.log")
-        for p in (os.path.join(self.home, ".local", "bin", "herdr-task"),
-                  os.path.join(self.home, ".local", "bin", "herdr-artifact"),
-                  os.path.join(self.home, ".config", "herdr-app", "mods", "tasks", "bin", "herdr-task")):
+        for p in (os.path.join(self.home, ".local", "bin", "shepherdr-task"),
+                  os.path.join(self.home, ".local", "bin", "shepherdr-artifact"),
+                  os.path.join(self.home, ".config", "herdr-app", "mods", "tasks", "bin", "shepherdr-task")):
             os.makedirs(os.path.dirname(p), exist_ok=True)
             script(p, f'#!/bin/sh\necho "{p} $*" >> {ran}\n')
         return ran
 
     def service_tool(self, env, name):
         """service/jobs.ts tool() and service/artifacts.ts tool(), as written (Pins checks they still are)."""
-        if name == "herdr-artifact":
+        if name == "shepherdr-artifact":
             return env.get("SHEPHERDR_HERDR_ARTIFACT") or next(
-                (p for p in (os.path.join(self.home, ".local", "bin", "herdr-artifact"),) if os.path.exists(p)), name)
+                (p for p in (os.path.join(self.home, ".local", "bin", "shepherdr-artifact"),) if os.path.exists(p)), name)
         app = env.get("HERDR_APP_HOME") or os.path.join(self.home, ".config", "herdr-app")
-        return next((p for p in (os.path.join(app, "mods", "tasks", "bin", "herdr-task"),
-                                 os.path.join(self.home, ".local", "bin", "herdr-task")) if os.path.exists(p)), name)
+        return next((p for p in (os.path.join(app, "mods", "tasks", "bin", "shepherdr-task"),
+                                 os.path.join(self.home, ".local", "bin", "shepherdr-task")) if os.path.exists(p)), name)
 
     def test_the_services_helpers_are_the_candidates_never_the_installed_ones(self):
         ran = self.installed()
         src = os.path.join(self.s, "src")
-        for rel in ("mods/tasks/bin/herdr-task", "mods/artifacts/bin/herdr-artifact"):
+        for rel in ("mods/tasks/bin/shepherdr-task", "mods/artifacts/bin/shepherdr-artifact"):
             os.makedirs(os.path.join(src, os.path.dirname(rel)), exist_ok=True)
             with open(os.path.join(src, rel), "w") as f:
                 f.write(f'import os, sys\nprint("candidate {os.path.basename(rel)}", os.environ.get("HERDR_APP_HOME"), *sys.argv[1:])\n')
         e = self.t.env
-        for name in ("herdr-task", "herdr-artifact"):
+        for name in ("shepherdr-task", "shepherdr-artifact"):
             tool = self.service_tool(e, name)
             self.assertTrue(tool.startswith(self.s + os.sep), (name, tool))
             r = subprocess.run([tool, "tick", "--json"], env=e, stdout=subprocess.PIPE, universal_newlines=True)
             self.assertEqual(r.returncode, 0)
             self.assertTrue(r.stdout.startswith(f"candidate {name} "), r.stdout)
-        # herdr-task gets the real app home back (its guard refuses another); herdr-artifact keeps the scratch one
-        r = subprocess.run([self.service_tool(e, "herdr-task"), "x"], env=e, stdout=subprocess.PIPE,
+        # shepherdr-task gets the real app home back (its guard refuses another); shepherdr-artifact keeps the scratch one
+        r = subprocess.run([self.service_tool(e, "shepherdr-task"), "x"], env=e, stdout=subprocess.PIPE,
                            universal_newlines=True)
         self.assertEqual(r.stdout.split()[2], "None")
         self.assertFalse(os.path.exists(ran))
-        self.assertEqual(trial.herdr_task_calls(os.path.join(self.s, "herdr-task.log")), ["tick --json", "x"])
+        self.assertEqual(trial.herdr_task_calls(os.path.join(self.s, "shepherdr-task.log")), ["tick --json", "x"])
 
     def test_shepherdr_refuses_what_would_change_an_install(self):
         for args in (["update"], ["install"], ["uninstall"], ["migrate"], ["web", "on"], ["secrets", "set", "x"]):
@@ -588,7 +597,7 @@ class EndChecks(Base):
         self.ticked()
 
     def ticked(self, lines=("tick --json", "scheduler --ensure --json")):
-        with open(os.path.join(self.s, "herdr-task.log"), "w") as f:
+        with open(os.path.join(self.s, "shepherdr-task.log"), "w") as f:
             f.write("".join(ln + "\n" for ln in lines))
 
     def why(self):
@@ -603,19 +612,19 @@ class EndChecks(Base):
 
     def test_a_service_that_ticked_another_herdr_task_fails(self):
         self.ticked(["add Trial task --worktree"])
-        self.assertEqual(self.why(), "isolation: the service's background tick didn't run the candidate's herdr-task")
+        self.assertEqual(self.why(), "isolation: the service's background tick didn't run the candidate's shepherdr-task")
 
     def test_herdr_task_reaching_another_machine_fails(self):
-        os.makedirs(os.path.join(self.t.env["HERDR_TASK_STORE"], ".remote", "elsewhere"))
-        self.assertEqual(self.why(), "isolation: herdr-task reached another machine (elsewhere)")
+        os.makedirs(os.path.join(self.t.env["SHEPHERDR_TASK_STORE"], ".remote", "elsewhere"))
+        self.assertEqual(self.why(), "isolation: shepherdr-task reached another machine (elsewhere)")
 
     def test_an_empty_remote_folder_is_fine(self):
-        os.makedirs(os.path.join(self.t.env["HERDR_TASK_STORE"], ".remote"))
+        os.makedirs(os.path.join(self.t.env["SHEPHERDR_TASK_STORE"], ".remote"))
         self.assertIsNone(self.why())
 
 
 class Pins(unittest.TestCase):
-    """What the trial relies on in herdr-task and the service, by name (Part of #2). A break here means fork/bin/trial
+    """What the trial relies on in shepherdr-task and the service, by name (Part of #2). A break here means fork/bin/trial
     needs adapting to the release, before any trial result is trusted."""
 
     def source(self, *parts):
@@ -623,47 +632,47 @@ class Pins(unittest.TestCase):
             return f.read()
 
     def test_the_service_still_finds_its_helpers_where_the_trial_puts_them(self):
-        # service/jobs.ts: herdr-task from the app home first; service/artifacts.ts: $SHEPHERDR_HERDR_ARTIFACT first.
+        # service/jobs.ts: shepherdr-task from the app home first; service/artifacts.ts: $SHEPHERDR_HERDR_ARTIFACT first.
         # Changed, the candidate's service would run the installed helpers (the trial's end check says so too).
         jobs = self.source("service", "jobs.ts")
         self.assertIn('for (const p of [join(appHome(), inApp), join(HOME, ".local", "bin", name)])', jobs)
-        self.assertIn('tool("herdr-task", "mods/tasks/bin/herdr-task")', jobs)
+        self.assertIn('tool("shepherdr-task", "mods/tasks/bin/shepherdr-task")', jobs)
         self.assertIn("process.env.HERDR_APP_HOME || REAL_APP", self.source("service", "paths.ts"))
         self.assertIn("export const tool = () => process.env.SHEPHERDR_HERDR_ARTIFACT\n",
                       self.source("service", "artifacts.ts"))
-        # herdr-task refuses a changed app home: the trial's wrapper gives it the real one back
-        self.assertIn('app = env.get("HERDR_APP_HOME")', self.source("mods", "tasks", "bin", "herdr_task", "base.py"))
+        # shepherdr-task refuses a changed app home: the trial's wrapper gives it the real one back
+        self.assertIn('app = env.get("HERDR_APP_HOME")', self.source("mods", "tasks", "bin", "shepherdr_task", "base.py"))
 
     def test_review_refusal_is_still_the_gate(self):
-        tree = ast.parse(self.source("mods", "tasks", "bin", "herdr_task", "commands.py"))
+        tree = ast.parse(self.source("mods", "tasks", "bin", "shepherdr_task", "commands.py"))
         fn = next((n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "review_refusal"), None)
         self.assertIsNotNone(fn, "commands.review_refusal is gone")
         self.assertEqual([a.arg for a in fn.args.args], ["s", "t", "wt"])
-        self.assertIn("isn't reviewed", ast.get_source_segment(self.source("mods", "tasks", "bin", "herdr_task",
+        self.assertIn("isn't reviewed", ast.get_source_segment(self.source("mods", "tasks", "bin", "shepherdr_task",
                                                                            "commands.py"), fn))
 
     def test_templates_and_worktree_root_keep_their_names(self):
-        settings = self.source("mods", "tasks", "bin", "herdr_task", "settings.py")
-        self.assertIn('os.environ.get("HERDR_TASK_TEMPLATES")', settings)
+        settings = self.source("mods", "tasks", "bin", "shepherdr_task", "settings.py")
+        self.assertIn('os.environ.get("SHEPHERDR_TASK_TEMPLATES")', settings)
         tree = ast.parse(settings)
         defaults = next(n.value for n in ast.walk(tree) if isinstance(n, ast.Assign)
                         and any(isinstance(x, ast.Name) and x.id == "DEFAULTS" for x in n.targets))
         tasks = ast.literal_eval(defaults)["tasks"]
         self.assertIn("worktree_root", tasks)
-        self.assertIn('["tasks"].get("worktree_root")', self.source("mods", "tasks", "bin", "herdr_task", "launch.py"))
+        self.assertIn('["tasks"].get("worktree_root")', self.source("mods", "tasks", "bin", "shepherdr_task", "launch.py"))
 
     def test_the_environment_names_it_sets(self):
-        base = self.source("mods", "tasks", "bin", "herdr_task", "base.py")
-        for name in ("HERDR_TASK_STORE", "HERDR_TASK_GH", "SHEPHERDR_SESSION", "SHEPHERDR_FROM_SESSION"):
+        base = self.source("mods", "tasks", "bin", "shepherdr_task", "base.py")
+        for name in ("SHEPHERDR_TASK_STORE", "SHEPHERDR_TASK_GH", "SHEPHERDR_SESSION", "SHEPHERDR_FROM_SESSION"):
             self.assertIn(f'os.environ.get("{name}")', base, name)
-        self.assertIn('os.environ.get("HERDR_TASK_SETTINGS")', self.source("mods", "tasks", "bin", "herdr_task",
+        self.assertIn('os.environ.get("SHEPHERDR_TASK_SETTINGS")', self.source("mods", "tasks", "bin", "shepherdr_task",
                                                                            "settings.py"))
         self.assertIn("process.env.SHEPHERDR_FROM_SESSION", self.source("service", "model.ts"))
         self.assertIn("process.env.SHEPHERDR_SESSION", self.source("service", "session.ts"))
         self.assertIn("process.env.SHEPHERDR_PORT", self.source("service", "paths.ts"))
 
     def test_the_github_lookup_the_gh_stub_allows(self):
-        gh = self.source("mods", "tasks", "bin", "herdr_task", "github.py")
+        gh = self.source("mods", "tasks", "bin", "shepherdr_task", "github.py")
         self.assertIn('gh("repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"', gh)
         self.assertIn('"none of the git remotes"', gh)
 

@@ -4,7 +4,7 @@ import type { Task } from '@shared/types.ts'
 import { QUEUE_ENTRY_HEAD, QUEUE_ENTRY_LINE, QueueEntryCard } from './queue-entry.tsx'
 
 // dmalis/shepherdr#576: an older record's earlier merge queue entry is a card of its own in the task, beside any other
-// problem, with one button that says GitHub was checked (herdr-task queue-checked)
+// problem, with one button that says GitHub was checked (shepherdr-task queue-checked)
 
 const task = (more: Partial<Task> = {}): Task =>
   ({ id: 'SHOP-25', name: 'Search suggestions', place: 'p', status: 'work', state: 'work', mergeFailed: 'Checks failing', ...more }) as Task

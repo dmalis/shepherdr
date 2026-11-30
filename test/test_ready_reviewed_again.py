@@ -13,7 +13,7 @@ import os
 import sys
 import unittest
 
-import test_herdr_task as H
+import test_shepherdr_task as H
 import test_ready_review as R
 
 sys.path.insert(0, H.BIN)
@@ -186,8 +186,8 @@ class RebaseHerdrAskedFor(unittest.TestCase):
         self.reviewed(ref)
         self.write(self.main, "Makefile", theirs, "main's Makefile change")
         self.git(self.main, "push", "-q", "origin", "main")
-        import herdr_task.github as github
-        import herdr_task.store as store
+        import shepherdr_task.github as github
+        import shepherdr_task.store as store
         with store.Store(loc) as s:
             c = github.collision(s, s.find(ref), fetch=True)
         self.assertEqual(c["files"], ["Makefile"])   # what Herdr tells the agent: rebase
@@ -233,9 +233,9 @@ class RebaseHerdrAskedFor(unittest.TestCase):
     def test_herdr_s_ask_to_rebase_says_what_the_rebase_does_to_the_review(self):
         """#398: "or the main-moved message warns": with a round left, Herdr's ask says a clean replay keeps the round
         and a resolved conflict needs one of just that; out of rounds, or review off, it says nothing of it."""
-        import herdr_task.github as github
-        import herdr_task.settings as settings
-        import herdr_task.store as store
+        import shepherdr_task.github as github
+        import shepherdr_task.settings as settings
+        import shepherdr_task.store as store
         loc, ref, wt, _ = self.makefile(rounds=2, theirs="all:\n\tbuild -j4\n\ttest\n")
         limits = {"now": (True, 2)}
         self.patch(settings, "review_limits", lambda s, t: limits["now"])
@@ -252,7 +252,7 @@ class RebaseHerdrAskedFor(unittest.TestCase):
     def test_ready_s_ask_counts_the_brief_s_cap(self):
         """#398 (review): a task added before its brief's cap was read (setting 5, brief "At most 2 review rounds"), two
         rounds used: ready's collision refusal says nothing of another round, as ready then takes it without one."""
-        import herdr_task.settings as settings
+        import shepherdr_task.settings as settings
         self.task["prompt"] = "Fix the build. At most 2 review rounds."
         loc, ref, wt, _ = self.makefile(rounds=5, theirs="all:\n\tbuild -j4\n\ttest\n")
         self.reviewed(ref)   # round 2, the brief's last
@@ -373,7 +373,7 @@ class MergedTaskKeepsItsRounds(unittest.TestCase):
     def test_said_ready_then_merged_its_worktree_removed_then_a_message(self):
         """#359 as reported: two rounds recorded, ready said, its pull request merged and its worktree removed; then a
         message (the coordinator's ask), and the scheduler's ticks: Done and merged, both rounds kept."""
-        import herdr_task.github as github
+        import shepherdr_task.github as github
         self.mock.patch.object(self.commands, "review_limits", lambda s, t: (True, 2)).start()
         for name, value in (("mid_turn", lambda s, t: False), ("live_agents", lambda key: []), ("live_helpers", lambda key: [])):
             self.mock.patch.object(github, name, value).start()

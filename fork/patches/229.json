@@ -2,9 +2,9 @@
   "issue": 229,
   "name": "Schedules: a check before the agent, and one run at a time",
   "files": [
-    "mods/tasks/bin/herdr_task/schedule_gate.py",
-    "mods/tasks/bin/herdr_task/automations.py",
-    "mods/tasks/bin/herdr_task/cli.py",
+    "mods/tasks/bin/shepherdr_task/schedule_gate.py",
+    "mods/tasks/bin/shepherdr_task/automations.py",
+    "mods/tasks/bin/shepherdr_task/cli.py",
     "service/next.ts",
     "web/shared/types.ts",
     "web/plugins/schedules/client.tsx",
@@ -13,7 +13,7 @@
   ],
   "tests": [
     "service/schedule-check.test.ts",
-    "test/test_herdr_task.py::ScheduleCheck",
-    "test/test_herdr_task.py::ScheduleFold"
+    "test/test_shepherdr_task.py::ScheduleCheck",
+    "test/test_shepherdr_task.py::ScheduleFold"
   ]
 }

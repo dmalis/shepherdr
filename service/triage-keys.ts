@@ -1,8 +1,8 @@
 // Triage's keys (dmalis/shepherdr#235, fork/specs/issue-loop.md, "Settings and the schedule"), as Settings › Triage
-// reads and saves them through the settings window's one config action (service/next.ts). The same rules as herdr-task's
-// (mods/tasks/bin/herdr_task/triage.py value_of and keys): a repo's own value, else Everywhere's (never for the level:
+// reads and saves them through the settings window's one config action (service/next.ts). The same rules as shepherdr-task's
+// (mods/tasks/bin/shepherdr_task/triage.py value_of and keys): a repo's own value, else Everywhere's (never for the level:
 // each repo is switched on by hand), else the default; a value that doesn't check counts as unset. Only the person's
-// app saves them here; herdr-task refuses them from an agent's terminal. triage.rules and triage.private_words stay in
+// app saves them here; shepherdr-task refuses them from an agent's terminal. triage.rules and triage.private_words stay in
 // the settings file only.
 import { repoLayer } from "./settings.ts";
 
@@ -11,7 +11,7 @@ export const TRIAGE_DEFAULTS: TriageKeys = { level: "off", fix_from: 4, fixes_pe
 export const TRIAGE_KEYS = Object.keys(TRIAGE_DEFAULTS) as (keyof TriageKeys)[];
 const LEVELS = ["off", "score", "fix"];
 
-/** a key's value, checked: herdr-task's value_of. Throws the words the page shows. */
+/** a key's value, checked: shepherdr-task's value_of. Throws the words the page shows. */
 export function triageValue(key: string, v: unknown): TriageKeys[keyof TriageKeys] {
   if (key === "level") {
     if (typeof v !== "string" || !LEVELS.includes(v)) throw new Error("Triage is Off, Score only or Score and fix.");
@@ -29,7 +29,7 @@ export function triageValue(key: string, v: unknown): TriageKeys[keyof TriageKey
   throw new Error("That setting can't be changed here.");
 }
 
-/** a value already in the settings file, read as herdr-task reads it (value_of: "Score", "4", "off" for ask_merge...),
+/** a value already in the settings file, read as shepherdr-task reads it (value_of: "Score", "4", "off" for ask_merge...),
  *  so the page shows what Triage does; undefined: it doesn't check (unset). The page itself saves only strict values. */
 export function triageRead(key: string, v: unknown): TriageKeys[keyof TriageKeys] | undefined {
   const s = typeof v === "string" ? v.trim().toLowerCase() : v;
@@ -48,7 +48,7 @@ export function triageRead(key: string, v: unknown): TriageKeys[keyof TriageKeys
 }
 const layerOf = (x: any) => (x && typeof x === "object" && x.triage && typeof x.triage === "object" ? x.triage : {});
 
-/** One repo's keys (key: its settings.json "repos" key), and which of them it sets itself: herdr-task's keys() */
+/** One repo's keys (key: its settings.json "repos" key), and which of them it sets itself: shepherdr-task's keys() */
 export function triageOf(f: any, key: string | null): TriageKeys & { own: string[] } {
   const own = key ? layerOf(f?.repos?.[key]) : {};
   const every = layerOf(f?.everywhere);

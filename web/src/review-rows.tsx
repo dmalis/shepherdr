@@ -20,7 +20,7 @@ const set = (place: string, key: string, value: unknown) => tryAct({ type: 'conf
 export function ReviewRows({ place, lv, own }: { place: string; lv: LevelConfig; own: (k: string) => boolean }) {
   if (!lv.review) return null
   const n = lv.rounds || 1
-  // a count the file holds that the row doesn't offer (herdr-task takes up to 10) still shows as it is
+  // a count the file holds that the row doesn't offer (shepherdr-task takes up to 10) still shows as it is
   const words = rounds.some(([x]) => x === n) ? rounds : [...rounds, [n, `${n} rounds`] as [number, string]]
   const m = must.find(([v]) => v === (lv.mustFix ?? 'major')) ?? must[1]!
   return (

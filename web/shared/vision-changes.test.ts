@@ -8,7 +8,7 @@ const byId = (rows: { id: string }[]) => Object.fromEntries(rows.map((r) => [r.i
 const layers = (project: object = {}, everywhere: object = {}) => ({ everywhere, legacy: {}, project })
 const t0 = { status: 'work' as const }
 
-test('the file read as herdr-task reads it, and the words under the row', () => {
+test('the file read as shepherdr-task reads it, and the words under the row', () => {
   expect(['accept', ' Merge ', 'x', null, 1].map(visionChangesOf)).toEqual(['accept', 'merge', null, null, null])
   expect(visionChangesAbout('accept')).toContain('never merges on its own')
   expect(visionChangesAbout('merge')).toContain('as Merge says')

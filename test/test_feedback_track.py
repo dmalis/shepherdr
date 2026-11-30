@@ -1,9 +1,9 @@
-"""Friction loop, slice 5 (#94): follow the issue. `herdr-task feedback --track` reads, read only, the issue each filed
+"""Friction loop, slice 5 (#94): follow the issue. `shepherdr-task feedback --track` reads, read only, the issue each filed
 or followed problem follows: open, closed as fixed, declined there, or a duplicate followed to the issue GitHub's
 timeline names (MarkedAsDuplicateEvent). Reopened goes back to open; gh failing keeps the last outcome; each issue is
 read at most once an hour; nothing is read with offers off in its origin. Slice 1's throwaway store and settings file
 (test_feedback_found.World), with a fake gh that answers from made-up issues; one run goes through the real CLI with
-HERDR_TASK_GH. Made-up names only."""
+SHEPHERDR_TASK_GH. Made-up names only."""
 import home_guard  # noqa: F401  (first: every test on a throwaway home, never the real one)
 import inspect
 import json
@@ -16,8 +16,8 @@ import unittest
 from unittest import mock
 
 from test_feedback_found import BIN, World, fb  # noqa: E402  (World has no tests of its own: none run twice)
-import herdr_task.feedback_check as fc  # noqa: E402
-import herdr_task.feedback_track as ft  # noqa: E402
+import shepherdr_task.feedback_check as fc  # noqa: E402
+import shepherdr_task.feedback_track as ft  # noqa: E402
 
 REPO = "acme/shep"
 URL = f"https://github.com/{REPO}/issues/42"
@@ -191,7 +191,7 @@ class Tracked(World):
         self.assertEqual((len(self.views()), self.outcome()["reason"]), (1, "completed"))
 
     def test_slice_4_s_post_notes_only_its_issue(self):
-        import herdr_task.feedback_post as post
+        import shepherdr_task.feedback_post as post
         src = inspect.getsource(post.posted)
         self.assertIn('"outcome": {"url": issue}', src)
         self.assertNotIn('"state": "open"', src)
@@ -312,7 +312,7 @@ class Tracked(World):
 
 
 class RealCli(unittest.TestCase):
-    """The real herdr-task, with HERDR_TASK_GH a fake gh script: a filed record, its issue closed as completed, then
+    """The real shepherdr-task, with SHEPHERDR_TASK_GH a fake gh script: a filed record, its issue closed as completed, then
     --track from the service's side (no agent terminal)."""
 
     def test_track_through_herdr_task_gh(self):
@@ -332,9 +332,9 @@ class RealCli(unittest.TestCase):
                                                "outcome": {"url": URL, "state": "open", "checked_at": 1}}}}, f)
         with open(os.path.join(d, "settings.json"), "w") as f:
             json.dump({}, f)
-        env = {"HOME": os.environ["HOME"], "PATH": "/usr/bin:/bin", "HERDR_TASK_STORE": d, "HERDR_TASK_GH": gh,
-               "HERDR_TASK_SETTINGS": os.path.join(d, "settings.json"), "SHEPHERDR_NO_MIGRATE": "1"}
-        r = subprocess.run([sys.executable, os.path.join(BIN, "herdr-task"), "feedback", "--track", "--json"],
+        env = {"HOME": os.environ["HOME"], "PATH": "/usr/bin:/bin", "SHEPHERDR_TASK_STORE": d, "SHEPHERDR_TASK_GH": gh,
+               "SHEPHERDR_TASK_SETTINGS": os.path.join(d, "settings.json"), "SHEPHERDR_NO_MIGRATE": "1"}
+        r = subprocess.run([sys.executable, os.path.join(BIN, "shepherdr-task"), "feedback", "--track", "--json"],
                            env=env, capture_output=True, text=True, timeout=60)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         with open(os.path.join(d, ".feedback.json")) as f:

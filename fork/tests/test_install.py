@@ -2,7 +2,7 @@
 `update-shepherdr` and `shepherdr doctor` faked on a throwaway root (installworld.py): the baseline, every check
 before anything moves, every outcome row, resume from each phase, the hooks check, quarantine and the rehearsal
 gate. Pins on what the pipeline reads from upstream: installed.json's keys, update-shepherdr's status JSON, and the
-installed herdr-task's own names."""
+installed shepherdr-task's own names."""
 import os
 import sys
 
@@ -10,6 +10,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 sys.path.insert(0, os.path.join(ROOT, "test"))
 import home_guard  # noqa: E402,F401  (first: a throwaway HOME, the agent's own terminal dropped)
 
+import contextlib  # noqa: E402
+import io  # noqa: E402
 import json  # noqa: E402
 import re  # noqa: E402
 import shutil  # noqa: E402
@@ -85,6 +87,68 @@ class Baseline(World):
             self.baseline()
         self.assertEqual((e.exception.fields["outcome"], e.exception.fields["kind"]), ("held", "pipeline"))
         self.assertIn("by hand", e.exception.why)
+        self.assertEqual(self.st()["baseline"]["sha"], self.B)
+
+    def test_the_persons_own_install_is_adopted_on_their_yes(self):
+        """After a hold the person ran the update themselves: `baseline --adopt <sha>` takes their install as the
+        baseline, when it is the SHA named, on origin/main, whole and clean, and its shepherdr-task answers."""
+        self.baseline(capture=True)
+        git(self.folder, "checkout", "-q", "--detach", self.C)
+        __import__("installworld").fake_update(self.load_cfg())
+        adopt = lambda sha: install.baseline(self.p, self.RUN, self.space, live=True, adopt=sha)
+        with self.assertRaises(Refused) as e:
+            adopt(self.B)
+        self.assertEqual(e.exception.fields["outcome"], "stop", "not the SHA it has: nothing adopted")
+        with mock.patch.object(install, "tasks_answer", return_value="it exited 1"):
+            with self.assertRaises(Refused) as e:
+                adopt(self.C)
+        self.assertEqual((e.exception.fields["outcome"], e.exception.fields["gate"]), ("held", "baseline"))
+        self.assertEqual(self.st()["baseline"]["sha"], self.B)
+        rec = os.path.join(self.root, install.RECORD)
+        with open(rec) as f:
+            good = f.read()
+        with open(rec, "w") as f:
+            json.dump(dict(json.loads(good), build=self.B), f)   # the checkout moved, its install didn't
+        with self.assertRaises(Refused) as e:
+            adopt(self.C)
+        self.assertIn("installed build", e.exception.why)
+        with open(rec, "w") as f:
+            f.write(good)
+        out = adopt(self.C)
+        self.assertTrue(out["adopted"])
+        st = self.st()["baseline"]
+        self.assertEqual((st["sha"], st["replaced"]), (self.C, self.B))
+        self.assertEqual(self.baseline()["baseline"]["sha"], self.C, "the next run reads it as the baseline")
+
+    def test_only_what_this_fork_built_is_adopted(self):
+        self.baseline(capture=True)
+        git(self.folder, "checkout", "-q", "--detach", self.C)
+        git(self.folder, "-c", "user.email=t@example.invalid", "-c", "user.name=t", "commit", "-q", "--allow-empty",
+            "-m", "local")
+        off = git(self.folder, "rev-parse", "HEAD")
+        __import__("installworld").fake_update(self.load_cfg())
+        with self.assertRaises(Refused) as e:
+            install.baseline(self.p, self.RUN, self.space, live=True, adopt=off)
+        self.assertIn("isn't on the fork's main", e.exception.why)
+        self.assertEqual(self.st()["baseline"]["sha"], self.B)
+
+    def test_adopt_needs_this_fetch_of_main_never_an_older_one(self):
+        """The Assistant's check of #733: the fetch failed, and the FETCH_HEAD an earlier one left names a commit off
+        main as main: nothing is adopted. Ancestry is read against what this fetch got."""
+        self.baseline(capture=True)
+        git(self.folder, "checkout", "-q", "--detach", self.C)
+        git(self.folder, "-c", "user.email=t@example.invalid", "-c", "user.name=t", "commit", "-q", "--allow-empty",
+            "-m", "local")
+        off = git(self.folder, "rev-parse", "HEAD")
+        __import__("installworld").fake_update(self.load_cfg())
+        with open(os.path.join(self.folder, ".git", "FETCH_HEAD"), "w") as f:
+            f.write(f"{off}\t\tbranch 'main' of the fork\n")      # stale, and wrong
+        real = install.git
+        failed = lambda repo, *a, **kw: (False, "", "unable to access") if a[:1] == ("fetch",) else real(repo, *a, **kw)
+        with mock.patch.object(install, "git", failed), mock.patch.object(install, "tasks_answer", return_value=None):
+            with self.assertRaises(Refused) as e:
+                install.baseline(self.p, self.RUN, self.space, live=True, adopt=off)
+        self.assertIn("couldn't be fetched", e.exception.why)
         self.assertEqual(self.st()["baseline"]["sha"], self.B)
 
     def test_not_while_the_folder_may_have_moved(self):
@@ -172,7 +236,7 @@ class BeforeAnythingMoves(World):
             self.assertEqual(self.install()["update"], "ok")
 
     def test_the_triage_probe_runs_on_the_installed_herdr_task(self):
-        # the names the probe relies on (triage.schedule_of, paused, plugin_off, PLUGIN), on this checkout's herdr-task
+        # the names the probe relies on (triage.schedule_of, paused, plugin_off, PLUGIN), on this checkout's shepherdr-task
         class S:
             tasks_bin = os.path.join(ROOT, "mods", "tasks", "bin")
         gone = os.path.join(self.tmp, "no-such-repo")
@@ -181,9 +245,9 @@ class BeforeAnythingMoves(World):
         repo = os.path.join(self.tmp, "a-repo")
         os.makedirs(repo)
         git(repo, "init", "-q")
-        env = {"HERDR_TASK_STORE": os.path.join(self.tmp, "probe-store")}
+        env = {"SHEPHERDR_TASK_STORE": os.path.join(self.tmp, "probe-store")}
         with mock.patch.dict(os.environ, env):
-            where = ("import sys; sys.path.insert(0, sys.argv[1]); from herdr_task import store; "
+            where = ("import sys; sys.path.insert(0, sys.argv[1]); from shepherdr_task import store; "
                      "print(store.store_path(store.locate(sys.argv[2])['folder'])[1])")
             p = subprocess.run([sys.executable, "-c", where, S.tasks_bin, repo], capture_output=True, text=True,
                                check=True).stdout.strip()
@@ -247,6 +311,39 @@ class BeforeAnythingMoves(World):
         self.assertEqual((e.fields["outcome"], e.fields["kind"]), ("held", "hooks"))
         self.assertEqual(sorted(e.fields["files"]), sorted(install.HOOK_FILES))
         self.assertNotIn("~/", e.why)
+
+    def test_the_installed_task_cli_is_its_builds(self):
+        """A rollback across the rename leaves the newer name's files beside the older ones in use: the installed
+        build's tree says which the copy runs; without a readable build, the folders' guess (names.py)."""
+        repo = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, repo, ignore_errors=True)
+        git(repo, "init", "-q")
+        git(repo, "config", "user.email", "t@example.invalid")
+        git(repo, "config", "user.name", "t")
+        builds = {}
+        for n in (install.names.OLD, install.names.NEW):
+            for m in (install.names.OLD, install.names.NEW):
+                shutil.rmtree(os.path.join(repo, "mods", "tasks", "bin", f"{m}_task"), ignore_errors=True)
+            os.makedirs(os.path.join(repo, "mods", "tasks", "bin", f"{n}_task"))
+            with open(os.path.join(repo, "mods", "tasks", "bin", f"{n}_task", "__init__.py"), "w") as f:
+                f.write("\n")
+            git(repo, "add", "-A")
+            git(repo, "commit", "-q", "-m", n)
+            builds[n] = git(repo, "rev-parse", "HEAD")
+        share = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, share, ignore_errors=True)
+        tasks_bin = os.path.join(share, "bin")
+        for n in (install.names.OLD, install.names.NEW):   # both left there
+            os.makedirs(os.path.join(tasks_bin, f"{n}_task"))
+            open(os.path.join(tasks_bin, f"{n}-task"), "w").close()
+        record = os.path.join(share, "installed.json")
+        s = mock.Mock(record=record, folder=repo, tasks_bin=tasks_bin)
+        for n in (install.names.OLD, install.names.NEW):
+            with open(record, "w") as f:
+                json.dump({"build": builds[n]}, f)
+            self.assertEqual(install.installed_names(s), (os.path.join(tasks_bin, f"{n}-task"), f"{n}_task"), n)
+        os.remove(record)
+        self.assertEqual(install.installed_names(s)[1], "shepherdr_task", "no build: the folders' guess")
 
     def test_a_missing_hook_file_the_update_would_create_holds(self):
         os.remove(os.path.join(self.root, ".codex", "hooks.json"))
@@ -321,19 +418,19 @@ class BeforeAnythingMoves(World):
         e = self.refused()
         self.assertEqual((e.fields["outcome"], e.fields["kind"]), ("held", "permission"))
         self.set(autos={"7": {"may_update": True}})
-        with mock.patch.dict(os.environ, {"HERDR_BROWSER_TASK": "OTHER-2"}):
+        with mock.patch.dict(os.environ, {"SHEPHERDR_BROWSER_TASK": "OTHER-2"}):
             self.assertEqual(self.refused().fields["kind"], "permission")
 
     def test_the_terminal_check_uses_the_tasks_store_key(self):
-        # herdr-task puts the store key, `<folder slug>#<id>`, in a task's terminal and `show --json` gives it as `key`
+        # shepherdr-task puts the store key, `<folder slug>#<id>`, in a task's terminal and `show --json` gives it as `key`
         # (self_update.py compares the same two); the short key alone never matches it (issue #24)
         long_key = store_key(self.RUN)
         self.assertEqual(install.task_json(self.RUN, self.space)["key"], long_key)
-        self.assertIsNone(install.may_ask(self.RUN, self.space, {"HERDR_BROWSER_TASK": long_key}))
-        why = install.may_ask(self.RUN, self.space, {"HERDR_BROWSER_TASK": self.RUN})
+        self.assertIsNone(install.may_ask(self.RUN, self.space, {"SHEPHERDR_BROWSER_TASK": long_key}))
+        why = install.may_ask(self.RUN, self.space, {"SHEPHERDR_BROWSER_TASK": self.RUN})
         self.assertIn("own terminal", why)
         self.assertIsNotNone(install.may_ask(self.RUN, self.space, {}))
-        with mock.patch.dict(os.environ, {"HERDR_BROWSER_TASK": self.RUN}):
+        with mock.patch.dict(os.environ, {"SHEPHERDR_BROWSER_TASK": self.RUN}):
             e = self.refused()
         self.assertEqual((e.fields["outcome"], e.fields["gate"]), ("held", "permission"))
         self.assertEqual(self.asks(), [], "a refused terminal asks nothing")
@@ -343,11 +440,11 @@ class BeforeAnythingMoves(World):
         for key in (None, ""):
             with self.subTest(key=key):
                 self.set(tasks={self.RUN: {"state": "running", "automation": 7, "key": key}})
-                why = install.may_ask(self.RUN, self.space, {"HERDR_BROWSER_TASK": store_key(self.RUN)})
+                why = install.may_ask(self.RUN, self.space, {"SHEPHERDR_BROWSER_TASK": store_key(self.RUN)})
                 self.assertIn("key can't be read", why)
                 self.assertEqual(self.refused().fields["gate"], "permission")
         self.set(tasks={})
-        self.assertIn("can't be read", install.may_ask(self.RUN, self.space, {"HERDR_BROWSER_TASK": self.RUN}))
+        self.assertIn("can't be read", install.may_ask(self.RUN, self.space, {"SHEPHERDR_BROWSER_TASK": self.RUN}))
         self.assertEqual(self.asks(), [])
 
     def test_a_scratch_root_never_asks_herdr_task(self):
@@ -356,7 +453,7 @@ class BeforeAnythingMoves(World):
             del os.environ["FORK_SYNC_SCRATCH_UPDATER"]
             e = self.refused(live=False)
         self.assertEqual((e.fields["outcome"], e.fields["gate"]), ("held", "updater"))
-        self.assertEqual(self.calls("herdr-task"), [], "herdr-task isn't called at all")
+        self.assertEqual(self.calls("shepherdr-task"), [], "shepherdr-task isn't called at all")
 
     def test_the_assistants_must_be_readable(self):
         self.set(assistants="not a list")
@@ -478,6 +575,177 @@ class Outcomes(World):
         self.assertIn("failed at the update", fin["told"])
         self.assertIsNone(self.st()["lease"])
 
+    SECRET = "s3cret-api-key"
+
+    def mcp_rollback(self, codex_list):
+        """A rollback across the rename with three registrations the move changed: Claude Code's user fb (still as it
+        was), its local fb in /p/one (gone), and Codex's fb (now different, or `codex_list` fails). Each holds a key
+        as an argument. -> (result, the agent CLI calls, what was printed)."""
+        self.set(plan=["failed", "ok"])
+        with self.assertRaises(Refused):
+            self.install()
+        with self.assertRaises(Refused):
+            self.health()
+        old, new = install.names.OLD + "-mcp", install.names.NEW + "-mcp"
+        user = {"command": old, "args": ["--api-key", self.SECRET]}
+        with open(os.path.join(self.root, ".claude.json"), "w") as f:
+            json.dump({"mcpServers": {"fb": user}, "projects": {"/p/one": {"mcpServers": {}}}}, f)
+        codex_before = {"name": "fb", "transport": {"type": "stdio", "command": old, "args": ["--api-key", self.SECRET]}}
+        add = lambda cmd, server: ["claude", "mcp", "add-json", "fb", json.dumps(server), "-s", cmd]
+        rows = [{"agent": "claude", "scope": "user", "project": None, "name": "fb", "changed": True, "server": user,
+                 "put_back": add("user", user), "put_new": add("user", dict(user, command=new))},
+                {"agent": "claude", "scope": "local", "project": "/p/one", "name": "fb", "changed": True,
+                 "server": user, "put_back": add("local", user), "put_new": add("local", dict(user, command=new))},
+                {"agent": "codex", "name": "fb", "changed": True, "server": codex_before,
+                 "put_back": ["codex", "mcp", "add", "fb", "--", old, "--api-key", self.SECRET],
+                 "put_new": ["codex", "mcp", "add", "fb", "--", new, "--api-key", self.SECRET]}]
+        ran = []
+        real = install.run
+
+        def run(argv, **kw):
+            if argv[0] in ("claude", "codex"):
+                ran.append(argv)
+                return codex_list if argv == ["codex", "mcp", "list", "--json"] else (0, "", "")
+            return real(argv, **kw)
+        printed = io.StringIO()
+        with mock.patch.object(install, "crossed_rename", return_value=True), \
+                mock.patch.object(install, "kept_registrations", return_value=rows), \
+                mock.patch.object(install, "restore_labels", return_value=(True, None)), \
+                mock.patch.object(install, "run", run), \
+                contextlib.redirect_stdout(printed), contextlib.redirect_stderr(printed):
+            out = self.rollback()
+        # what fork/bin/sync prints for it (main): one JSON line of the result
+        printed.write(json.dumps({"ok": True, "step": "rollback", **out}))
+        return out, ran, printed.getvalue()
+
+    def test_a_rollback_across_the_rename_changes_no_registration_and_names_their_states(self):
+        """The Assistant's call on #733: back on a build from before the rename, the MCP registrations the move
+        changed stay as they are. Health's `mcp` line and the result name each by agent, scope and name, with its
+        state and guidance (never a removal); no command, argument or value goes in the result, the state or what
+        is printed. The full before and after go in one owner-only file in the sync's state folder."""
+        new = install.names.NEW + "-mcp"
+        changed = {"name": "fb", "transport": {"type": "stdio", "command": new, "args": ["--api-key", self.SECRET]}}
+        out, ran, printed = self.mcp_rollback((0, json.dumps([changed]), ""))
+        self.assertEqual(out["outcome"], "rolled-back")
+        self.assertEqual(ran, [["codex", "mcp", "list", "--json"]], "only Codex's own list is read: nothing changes")
+        self.assertEqual(out["mcp"], [
+            {"agent": "claude", "scope": "user", "name": "fb", "state": "present", "what": "nothing to do"},
+            {"agent": "claude", "scope": "local", "name": "fb", "state": "missing", "what": "add it back from the backup"},
+            {"agent": "codex", "scope": "user", "name": "fb", "state": "unsure", "what": "compare with the backup"}])
+        line = out["lines"][-1]
+        self.assertEqual((out["lines"][-2]["line"], line["line"], line["ok"]), ("labels", "mcp", True))
+        for words in ("Claude Code's fb (user): present, nothing to do",
+                      "Claude Code's fb (local): missing, add it back from the backup",
+                      "Codex's fb (user): unsure, compare with the backup", out["mcp_file"]):
+            self.assertIn(words, line["why"])
+        self.assertNotIn("remove", json.dumps(out))
+        with open(self.p.state) as f:
+            state_text = f.read()
+        for where, text in (("the result", json.dumps(out)), ("the state", state_text), ("what was printed", printed)):
+            self.assertNotIn(self.SECRET, text, where)
+            self.assertNotIn("--api-key", text, where)
+        self.assertEqual(self.st()["rollback"]["mcp"], out["mcp"])
+        self.assertTrue(out["mcp_file"].startswith("~/"), "no home path")
+        path = os.path.join(self.root, out["mcp_file"][2:])
+        self.assertEqual(os.path.dirname(path), self.p.dir)
+        self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
+        with open(path) as f:
+            kept = json.load(f)
+        self.assertEqual([(k["agent"], k["scope"], k["project"], k["state"]) for k in kept],
+                         [("claude", "user", None, "present"), ("claude", "local", "/p/one", "missing"),
+                          ("codex", None, None, "unsure")])
+        self.assertIn(self.SECRET, json.dumps(kept), "the full before and after are in the owner-only file")
+
+    def test_a_registration_whose_list_cant_be_read_is_unsure(self):
+        out, _, printed = self.mcp_rollback((1, "", "codex: not signed in"))
+        self.assertEqual([e["state"] for e in out["mcp"]], ["present", "missing", "unsure"])
+        self.assertNotIn(self.SECRET, printed)
+
+    def test_a_registration_present_as_before_needs_nothing(self):
+        old = install.names.OLD + "-mcp"
+        same = {"name": "fb", "transport": {"type": "stdio", "command": old, "args": ["--api-key", self.SECRET]},
+                "enabled": True}
+        out, _, _ = self.mcp_rollback((0, json.dumps([same]), ""))
+        self.assertEqual(out["mcp"][2]["state"], "present")
+        self.assertEqual(out["mcp"][2]["what"], "nothing to do")
+
+    def test_a_rollback_with_nothing_changed_has_a_plain_mcp_line(self):
+        self.assertEqual(install.registrations_line([]), (True, None))
+        p = state.Paths(self.root)
+        self.assertEqual(install.registrations_now(mock.Mock(home=self.root), p, []), ([], None))
+
+    def test_task_labels_not_given_back_leave_the_rollback_broken(self):
+        """The review of #733: back before the rename, a running worker whose task label can't be given back under
+        its old name is lost to the baseline's service: health on the baseline fails at that line."""
+        self.set(plan=["failed", "ok"])
+        with self.assertRaises(Refused):
+            self.install()
+        with self.assertRaises(Refused):
+            self.health()
+        with mock.patch.object(install, "crossed_rename", return_value=True), \
+                mock.patch.object(install, "kept_registrations", return_value=[]), \
+                mock.patch.object(install, "restore_labels", return_value=(False, "these terminals' task labels "
+                                                                            "couldn't be given back: t1")):
+            with self.assertRaises(Refused) as e:
+                self.rollback()
+        self.assertEqual(e.exception.fields["outcome"], "broken")
+        self.assertIn("labels", e.exception.why)
+
+    def test_the_label_restore_runs_the_pipelines_own_rename(self):
+        s = mock.Mock(home=self.root)
+        with mock.patch.object(install, "names") as n:
+            n.package.return_value = "shepherdr_task"
+            sys.path.insert(0, install.gate.TASKS_BIN)
+            import shepherdr_task.rename as rename
+            with mock.patch.object(rename, "restore_old_labels", return_value=(True, None)) as r:
+                self.assertEqual(install.restore_labels(s), (True, None))
+        r.assert_called_once_with(home=self.root)
+
+    def test_which_rollbacks_cross_the_rename(self):
+        repo = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, repo, ignore_errors=True)
+        git(repo, "init", "-q")
+        git(repo, "config", "user.email", "t@example.invalid")
+        git(repo, "config", "user.name", "t")
+        shas = {}
+        for pkg in (install.names.OLD, install.names.NEW):
+            for m in (install.names.OLD, install.names.NEW):
+                shutil.rmtree(os.path.join(repo, "mods", "tasks", "bin", f"{m}_task"), ignore_errors=True)
+            os.makedirs(os.path.join(repo, "mods", "tasks", "bin", f"{pkg}_task"))
+            with open(os.path.join(repo, "mods", "tasks", "bin", f"{pkg}_task", "__init__.py"), "w") as f:
+                f.write("\n")
+            git(repo, "add", "-A")
+            git(repo, "commit", "-q", "-m", pkg)
+            shas[pkg] = git(repo, "rev-parse", "HEAD")
+        old, new = shas[install.names.OLD], shas[install.names.NEW]
+        self.assertTrue(install.crossed_rename(repo, old, new))
+        self.assertFalse(install.crossed_rename(repo, new, new))
+        self.assertFalse(install.crossed_rename(repo, old, old))
+        self.assertFalse(install.crossed_rename(repo, None, new))
+
+    def test_kept_registrations_are_this_installs(self):
+        """Read from the state folder's rename-backup runs; a run older than the install, a row that isn't an
+        agent's own command, or one the move never changed (not marked `changed`: a disabled Codex server it left
+        alone, a remove its CLI refused, an older backup), is left out."""
+        s = mock.Mock(home=self.root, live=False)
+        import importlib
+        sys.path.insert(0, install.gate.TASKS_BIN)
+        where = importlib.import_module("shepherdr_task.layout").Where(self.root, {})
+        root = os.path.join(where.roots["state"], "rename-backup")
+        for run, rows, age in (("1-old", [{"agent": "codex", "name": "a", "changed": True, "put_back": ["codex", "mcp", "add", "a"]}], 100),
+                               ("2-new", [{"agent": "codex", "name": "b", "changed": True, "put_back": ["codex", "mcp", "add", "b"]},
+                                          {"agent": "codex", "name": "c", "changed": True, "put_back": ["sh", "-c", "x"]},
+                                          {"agent": "codex", "name": "off", "changed": False, "put_back": ["codex", "mcp", "add", "off"]},
+                                          {"agent": "codex", "name": "older", "put_back": ["codex", "mcp", "add", "older"]}], 0)):
+            os.makedirs(os.path.join(root, run))
+            path = os.path.join(root, run, "mcp-registrations.json")
+            with open(path, "w") as f:
+                json.dump(rows, f)
+            os.utime(path, (time.time() - age, time.time() - age))
+        got = install.kept_registrations(s, time.time() - 10)
+        self.assertEqual([r["name"] for r in got], ["b"])
+        self.assertEqual(got[0]["_from"], os.path.join(root, "2-new", "mcp-registrations.json"))
+
     def test_a_half_landed_update_still_rolls_back(self):
         # the update said failed, but every health line holds: never the new baseline
         self.set(plan=["landed-failed", "ok"])
@@ -590,7 +858,7 @@ class Outcomes(World):
         self.assertEqual((st["phase"], st["lease"]["run"]), ("installing", self.RUN))
         fin = self.finish()
         self.assertEqual((fin["outcome"], fin["keeps_lease"]), ("unknown", True))
-        self.assertTrue(fin["before"][0].startswith("herdr-task alert"))
+        self.assertTrue(fin["before"][0].startswith("shepherdr-task alert"))
         self.assertEqual(self.st()["lease"]["run"], self.RUN, "the lease is kept")
         # rollback won't start while the update may still run
         with self.assertRaises(Refused) as e:
@@ -669,7 +937,7 @@ class Outcomes(World):
         self.set(plan=["failed"])
         with self.assertRaises(Refused):
             self.install()
-        with mock.patch.dict(os.environ, {"HERDR_BROWSER_TASK": "OTHER-2"}):
+        with mock.patch.dict(os.environ, {"SHEPHERDR_BROWSER_TASK": "OTHER-2"}):
             with self.assertRaises(Refused) as e:
                 self.rollback()
         self.assertEqual(e.exception.fields["outcome"], "broken")
@@ -785,7 +1053,7 @@ class Recover(World):
         self.assertEqual((self.head(), len(self.asks())), (self.C, 1))
 
     def test_the_run_terminal_and_the_hooks_check(self):
-        with mock.patch.dict(os.environ, {"HERDR_BROWSER_TASK": "OTHER-2"}):
+        with mock.patch.dict(os.environ, {"SHEPHERDR_BROWSER_TASK": "OTHER-2"}):
             with self.assertRaises(Refused) as e:
                 self.recover()
         self.assertEqual(e.exception.fields["gate"], "permission")
@@ -816,11 +1084,11 @@ class Recover(World):
     def test_still_recovers_when_every_task_start_fails(self):
         self.set(plan=["ok"], starts_fail=True)
         with mock.patch.dict(os.environ, {"FAKE_HT_STARTS_FAIL": "1"}):
-            self.assertEqual(subprocess.run(["herdr-task", "start", "X-1"], capture_output=True).returncode, 1)
+            self.assertEqual(subprocess.run(["shepherdr-task", "start", "X-1"], capture_output=True).returncode, 1)
             out = self.recover()
         self.assertEqual((out["outcome"], self.head()), ("rolled-back", self.B))
-        started = [c for c in self.calls("herdr-task") if c[1] in ("start", "add", "run") or c[1:3] == ["auto", "run-now"]]
-        self.assertEqual(started, [["herdr-task", "start", "X-1"]], "recover starts no task")
+        started = [c for c in self.calls("shepherdr-task") if c[1] in ("start", "add", "run") or c[1:3] == ["auto", "run-now"]]
+        self.assertEqual(started, [["shepherdr-task", "start", "X-1"]], "recover starts no task")
 
     def test_a_recover_that_died_resumes_through_rollback(self):
         """The walk resumes phase rolling-back with `rollback`: a recover under way goes on as a recover."""
@@ -887,7 +1155,7 @@ class Recover(World):
             with self.assertRaises(RuntimeError):
                 self.recover()
         self.assertEqual((self.st()["phase"], self.head(), len(self.asks())), ("rolling-back", self.C, 1))
-        with mock.patch.dict(os.environ, {"HERDR_BROWSER_TASK": "OTHER-2"}):
+        with mock.patch.dict(os.environ, {"SHEPHERDR_BROWSER_TASK": "OTHER-2"}):
             with self.assertRaises(Refused) as e:
                 self.rollback()
         self.assertEqual((e.exception.fields["outcome"], e.exception.fields["gate"]), ("unknown", "resume"))
@@ -952,7 +1220,7 @@ class Resume(World):
         with state.locked(self.p) as st:
             state.take_lease(st, "SYNC-2", self.space, owner=lambda *a: "done")
             state.adopt_run(st, "SYNC-2", self.space)
-        with mock.patch.dict(os.environ, {"HERDR_BROWSER_TASK": store_key("SYNC-2")}):
+        with mock.patch.dict(os.environ, {"SHEPHERDR_BROWSER_TASK": store_key("SYNC-2")}):
             out = install.install(self.p, "SYNC-2", self.space, self.wt, self.C)
             self.assertEqual(out["update"], "ok")
             self.assertEqual(len(self.asks()), 1)
@@ -1123,7 +1391,7 @@ class FakeTime:
 
 
 def a_scheduler(test):
-    """A running process that looks like herdr-task's scheduler to `ps` (its words end in `scheduler`)."""
+    """A running process that looks like shepherdr-task's scheduler to `ps` (its words end in `scheduler`)."""
     p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)", "scheduler"])
     test.addCleanup(lambda: (p.kill(), p.wait()))
     return p
@@ -1136,7 +1404,7 @@ def an_ended_process():
 
 
 class BusyScheduler(unittest.TestCase):
-    """health's scheduler line (install.scheduler_line): herdr-task's scheduler re-execs onto new code only between
+    """health's scheduler line (install.scheduler_line): shepherdr-task's scheduler re-execs onto new code only between
     its rounds, so a long round keeps it on the old code well past 30 s. One that is running is waited for up to the
     ceiling (5 minutes); one that isn't fails after the short wait; the words say which it was."""
     OLD, NEW, OTHER = "a" * 40, "b" * 40, "c" * 40
@@ -1177,7 +1445,7 @@ class BusyScheduler(unittest.TestCase):
         p = a_scheduler(self)
         self.write(p.pid, self.OLD)
         why = self.line(since=time.time() + 60)                     # its file is from before the update
-        self.assertEqual(why, "still on the old herdr-task after 5 min, though running: one long round, or stuck")
+        self.assertEqual(why, "still on the old shepherdr-task after 5 min, though running: one long round, or stuck")
         self.assertGreaterEqual(self.time.t, 300)
         self.assertLess(self.time.t, 303)
         self.assertEqual(install.step_words("scheduler", why), "scheduler: still on the old code")
@@ -1187,7 +1455,7 @@ class BusyScheduler(unittest.TestCase):
         self.write(p.pid, self.OLD)
         self.time.at(10, lambda: self.write(p.pid, self.OTHER))
         why = self.line()
-        self.assertTrue(why.startswith("it re-execed, but onto other code than the installed herdr-task"), why)
+        self.assertTrue(why.startswith("it re-execed, but onto other code than the installed shepherdr-task"), why)
         self.assertGreaterEqual(self.time.t, 300, "it may re-exec again after its next round: waited the ceiling")
         self.assertEqual(install.step_words("scheduler", why), "scheduler: re-execed onto other code")
 
@@ -1210,7 +1478,7 @@ class BusyScheduler(unittest.TestCase):
         self.write(p.pid, self.OLD)
         self.time.at(10, lambda: (self.write(p.pid, self.NEW), p.kill(), p.wait()))
         why = self.line()
-        self.assertEqual(why, "it ended after it re-execed onto the installed herdr-task")
+        self.assertEqual(why, "it ended after it re-execed onto the installed shepherdr-task")
         self.assertEqual(install.step_words("scheduler", why), "scheduler: ended after re-execing")
 
     def test_a_long_command_line_on_a_narrow_terminal_is_read_whole(self):
@@ -1224,7 +1492,7 @@ class BusyScheduler(unittest.TestCase):
         p = a_scheduler(self)
         self.write(p.pid, self.OLD)
         self.time.at(298, lambda: (p.kill(), p.wait()))
-        self.assertEqual(self.line(), "it ended instead of re-execing onto the installed herdr-task")
+        self.assertEqual(self.line(), "it ended instead of re-execing onto the installed shepherdr-task")
         self.assertLess(self.time.t, 303)
 
     def test_pid_1_or_a_reused_pid_isnt_a_scheduler(self):
@@ -1242,12 +1510,12 @@ class BusyScheduler(unittest.TestCase):
         self.write(p.pid, self.OLD)
         self.time.at(20, lambda: (p.kill(), p.wait()))
         why = self.line()
-        self.assertEqual(why, "it ended instead of re-execing onto the installed herdr-task")
+        self.assertEqual(why, "it ended instead of re-execing onto the installed shepherdr-task")
         self.assertLess(self.time.t, 20 + 33)
         self.assertEqual(install.step_words("scheduler", why), "scheduler: ended instead of re-execing")
 
     def test_one_that_comes_back_on_the_new_code_passes(self):
-        """Not running at first, then started again (herdr-task's ensure_scheduler): a new pid on the new code."""
+        """Not running at first, then started again (shepherdr-task's ensure_scheduler): a new pid on the new code."""
         self.write(an_ended_process(), self.OLD)
         p = a_scheduler(self)
         self.time.at(12, lambda: self.write(p.pid, self.NEW))
@@ -1256,7 +1524,7 @@ class BusyScheduler(unittest.TestCase):
     def test_the_installed_hash_unread(self):
         with mock.patch.object(install, "probe", return_value=None):
             why = self.line()
-        self.assertEqual(why, "the installed herdr-task can't say its code's hash")
+        self.assertEqual(why, "the installed shepherdr-task can't say its code's hash")
         self.assertLess(self.time.t, 33)
         self.assertEqual(install.step_words("scheduler", why), "scheduler: code hash unread")
 
@@ -1293,7 +1561,7 @@ class BusySchedulerInstall(World):
         self.install()
         with self.assertRaises(Refused) as e:
             self.health(sleep=self.time.sleep)
-        self.assertIn("health failed at scheduler: still on the old herdr-task after 5 min", e.exception.why)
+        self.assertIn("health failed at scheduler: still on the old shepherdr-task after 5 min", e.exception.why)
         self.assertGreaterEqual(self.time.t, 300)
         self.set(stale_scheduler=False)
         self.assertEqual(self.rollback(sleep=self.time.sleep)["outcome"], "rolled-back")
@@ -1348,17 +1616,17 @@ class Pins(unittest.TestCase):
         self.assertIn('rec["hooks"] = set_hooks(r, rec, None if a.no_hooks else True)', text)
 
     def test_doctor_and_the_runner(self):
-        su = self.read("mods/tasks/bin/herdr_task/self_update.py")
+        su = self.read("mods/tasks/bin/shepherdr_task/self_update.py")
         self.assertIn("def clean_env(env, store=None):", su)
         self.assertIn('argv = ["shepherdr", "update"]', su)
         self.assertIn("env=clean_env(os.environ)", su)
         self.assertIn("TIMEOUT_S = 30 * 60", su)
         self.assertLess(30 * 60, install.UNKNOWN_AFTER_S)
         self.assertIn('raise Fail(f"Refused: only {s.name(t)}\'s own terminal can ask for its update.")', su)
-        self.assertIn('os.environ.get("HERDR_BROWSER_TASK") != s.key(t)', su)
-        sched = self.read("mods/tasks/bin/herdr_task/scheduler.py")
+        self.assertIn('os.environ.get("SHEPHERDR_BROWSER_TASK") != s.key(t)', su)
+        sched = self.read("mods/tasks/bin/shepherdr_task/scheduler.py")
         self.assertIn("def script_hash():", sched)
-        auto = self.read("mods/tasks/bin/herdr_task/automations.py")
+        auto = self.read("mods/tasks/bin/shepherdr_task/automations.py")
         self.assertIn('json.dump({"pid": os.getpid(), "hash": started', auto)
         self.assertIn('os.path.join(STORE, ".scheduler.json")', auto)
         # health's scheduler line: the file is written once as it starts, a re-exec keeps the pid (os.execv) and
@@ -1369,23 +1637,23 @@ class Pins(unittest.TestCase):
         self.assertLess(auto.index("nap(15, began)"), auto.index("if script_hash() != started"))
         self.assertIn('"--", sys.executable, ENTRY, "scheduler"]', sched)
         self.assertIn("may_update=bool(a.get(\"may_update\"))", auto)
-        base = self.read("mods/tasks/bin/herdr_task/base.py")
+        base = self.read("mods/tasks/bin/shepherdr_task/base.py")
         self.assertRegex(base, r"(?m)^STORE = ")
-        mach = self.read("mods/tasks/bin/herdr_task/machines.py")
+        mach = self.read("mods/tasks/bin/shepherdr_task/machines.py")
         self.assertIn("print(json.dumps(rows))", mach)
         self.assertIn('a["route"]', mach)
         self.assertIn("a['target']", mach)
 
     def test_update_shepherdr_status_json(self):
-        """The real herdr-task: --status --json prints the task's shepherdr_update with state, at and done_at, and
+        """The real shepherdr-task: --status --json prints the task's shepherdr_update with state, at and done_at, and
         exits 0 whatever it says; `show --json` carries the task's automation."""
         tmp = tempfile.mkdtemp(prefix="fork-pin-")
         self.addCleanup(shutil.rmtree, tmp, True)
         store, folder = os.path.join(tmp, "store"), os.path.join(tmp, "space-pin")
         os.makedirs(folder)
-        env = dict(os.environ, HERDR_TASK_STORE=store, HERDR_TASK_SETTINGS=os.path.join(tmp, "settings.json"),
+        env = dict(os.environ, SHEPHERDR_TASK_STORE=store, SHEPHERDR_TASK_SETTINGS=os.path.join(tmp, "settings.json"),
                    SHEPHERDR_NO_MIGRATE="1", PATH=os.path.join(tmp, "nobin") + os.pathsep + "/usr/bin:/bin")
-        ht = [sys.executable, os.path.join(ROOT, "mods", "tasks", "bin", "herdr-task")]
+        ht = [sys.executable, os.path.join(ROOT, "mods", "tasks", "bin", "shepherdr-task")]
         r = subprocess.run(ht + ["add", "pin", "--folder", folder, "--json"], capture_output=True, text=True,
                            env=env, timeout=60)
         self.assertEqual(r.returncode, 0, r.stderr)
@@ -1411,13 +1679,13 @@ class Pins(unittest.TestCase):
         self.assertEqual((u["state"], u["at"], u["done_at"]), ("failed", 1000, 2000))
         # `show --json` reads live agents through hc (refused under a test's HOME): its view is the task's own
         # fields, the run's automation among them, and a schedule's run records it there
-        self.assertIn("    v = dict(task)\n", self.read("mods/tasks/bin/herdr_task/output.py"))
+        self.assertIn("    v = dict(task)\n", self.read("mods/tasks/bin/shepherdr_task/output.py"))
         self.assertIn('t["automation"], t["automation_title"], t["automation_ref"] = a["id"]',
-                      self.read("mods/tasks/bin/herdr_task/automations.py"))
-        su = self.read("mods/tasks/bin/herdr_task/self_update.py")
+                      self.read("mods/tasks/bin/shepherdr_task/automations.py"))
+        su = self.read("mods/tasks/bin/shepherdr_task/self_update.py")
         self.assertIn('u = t["shepherdr_update"] = {"state": "running", "at": now()}', su)
         self.assertIn('u.update(state="ok" if code == 0 else "failed", done_at=now()', su)
-        self.assertIn("return int(time.time() * 1000)", self.read("mods/tasks/bin/herdr_task/base.py"))
+        self.assertIn("return int(time.time() * 1000)", self.read("mods/tasks/bin/shepherdr_task/base.py"))
 
 
 if __name__ == "__main__":

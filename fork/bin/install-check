@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """fork/bin/install-check: the "Install each merge" schedule's check (fork/sync/precheck.py). Run from the space's
-folder by the schedule (`herdr-task auto edit <it> --check fork/bin/install-check`): exit 0 and what it found when a
+folder by the schedule (`shepherdr-task auto edit <it> --check fork/bin/install-check`): exit 0 and what it found when a
 run has work, 1 and one line why not when it has none (no task, no agent). An error is work too (exit 0, its words
 first), never a failed check: the schedule gate starts a run for a check's first failure only, and a merge must never
 wait unseen behind a second one (dmalis/shepherdr#469). --repo names the repo (default: here); --root the home (tests

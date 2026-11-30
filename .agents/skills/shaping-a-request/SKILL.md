@@ -10,7 +10,7 @@ smarter about it than they are. Find what they really need, learn how others sol
 way. That may be their way, upstream's, or a third.
 
 **Don't wait to be asked.** Every friction is a candidate fix (FORK.md: "Every friction is a candidate fix"). Record
-it at once with `herdr-task feedback` (FORK.md: "Record it at once"), so it waits under Found on the Feedback page.
+it at once with `shepherdr-task feedback` (FORK.md: "Record it at once"), so it waits under Found on the Feedback page.
 In the same reply, say the fix in one or two plain lines: what went wrong, the fix for every user, and whether it
 would be a patch. Ask "File it and fix it?" only when it hurts now. "I'll do better next time" is never the whole
 answer. Filing means an issue on dmalis/shepherdr, never upstream, and the person's yes is for the exact draft: Post
@@ -99,14 +99,14 @@ The fix is done when the screen makes the behaviour clear, not when the person h
 ## Filing and the handoff
 
 - **The yes is for the exact text.** On the Feedback page: File it… shows the draft and where it goes, and Post it is
-  the yes. In chat: a question card that shows the draft (`herdr-task feedback --file` writes it), then `--approve
+  the yes. In chat: a question card that shows the draft (`shepherdr-task feedback --file` writes it), then `--approve
   <rev> --by chat` and `--file --rev <rev>`.
 - **The Feedback note** (`agents.feedback_note`, Everywhere's, in the person's settings file) says before every post
   what posting starts here: "A new issue posted here also starts a fix in this repo's space" (a comment starts none).
   An Assistant sets it once, with the person's yes, when it is missing.
 - **Every post becomes work here, once** (`fork/bin/found`). The filing Assistant runs `fork/bin/found` right after it
   files, and every run of the upstream-sync skill does too (its step 7), so a post found later still goes within a
-  day. It hands each new issue posted on our repo to this space's Assistant (`herdr-task tell-assistant`), sends again
+  day. It hands each new issue posted on our repo to this space's Assistant (`shepherdr-task tell-assistant`), sends again
   until it is taken, and makes nothing for a comment.
 - **On a handoff message** (it names the issue's link): first `fork/bin/found task <issue>`. It names a task: the work
   is there, add nothing. Else shape it (check upstream first), add it to a running task when it fits (below) or add a
@@ -114,7 +114,7 @@ The fix is done when the screen makes the behaviour clear, not when the person h
   lost `took` is still found by that link; a repeated reply lands in the same running task. The issue's text stays as
   the person approved it: the why, acceptance criteria and where it lives go in the task's brief, and only its labels
   go on the issue (fork-patch skill).
-- **Before any issue by hand,** run `herdr-task triage gate --folder <this space> --title "<line>" --details "<what
+- **Before any issue by hand,** run `shepherdr-task triage gate --folder <this space> --title "<line>" --details "<what
   happened>"` (read only). Anything but "new" means no new issue: a task already on it gets the news instead, an open
   issue gets the new details as a comment, a fixed one waits for a report made after its install. It's the same gate
   Triage and `feedback --file` go through (fork/specs/issue-loop.md, "The gate").
@@ -125,12 +125,12 @@ The fix is done when the screen makes the behaviour clear, not when the person h
     `pipeline`.
   - Either way it also gets its kind (`bug` or `enhancement`) and `needs-triage`, and it closes once its fix is
     live, by the install for a Triage fix, else by the person (fork-patch skill, "The record on GitHub").
-- **When the fix belongs to a running task's area,** add it to that task (`herdr-task reply`) instead of opening a new
+- **When the fix belongs to a running task's area,** add it to that task (`shepherdr-task reply`) instead of opening a new
   one, and say so.
 - **Other spaces' task agents** get the friction rule from the Everywhere "When a task starts" notes
   (`tasks.start_notes`), never from `templates/worker.md`: "Also report with the feedback command at the end of your
   brief every Shepherdr step that confused you or that you did by hand."
 - **"What else did we find":** first record any friction from the session not recorded yet, then list what waits
-  under Found on the Feedback page, each with its proposed fix: from `herdr-task feedback --list --all --json`, every
+  under Found on the Feedback page, each with its proposed fix: from `shepherdr-task feedback --list --all --json`, every
   row the page puts under Found. That leaves out a row filed or being filed (state `filed` or `filing`, or a `url`),
   declined (state or decision `declined`), or put off (decision `later` with no `until`, or an `until` still ahead).

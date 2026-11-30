@@ -28,6 +28,7 @@ export const LABELS: Record<string, string> = {
   'stop-job': 'Stop',
   restart: 'Restart',
   'agent-restart': 'Restart',
+  'assistant-reset': 'Reset',
   'assistant-close': 'End',
   // the task menu's Mark as done (it asks first, then closes the task)
   close: 'Mark as done',

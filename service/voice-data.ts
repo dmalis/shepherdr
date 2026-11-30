@@ -63,7 +63,7 @@ export const NOT_DATA: Record<string, string> = {
  *  sends (web/src, web/plugins) or the Action type lists, and the service answers. */
 export const WRITES = [
   // chats: a message, a reaction, an answer to a question or permission card, a trust tip copied, a secret given, Stop, Restart, Recap
-  "send", "held-now", "held-drop", "react", "answer", "trust-tip", "secret", "secret-saved", "stop", "stop-job", "restart", "agent-update", "agent-restart", "assistant-close", "read", "keys", "text", "model", "effort", "call", "recap",
+  "send", "held-now", "held-drop", "react", "answer", "trust-tip", "secret", "secret-saved", "stop", "stop-job", "restart", "agent-update", "agent-restart", "assistant-close", "assistant-reset", "read", "keys", "text", "model", "effort", "call", "recap",
   // tasks: the review card (Mark as done [and merge]), Start task, Start a follow-up, the row's menu
   "accept", "close", "delete", "archive", "reopen", "task-start", "task-resume", "follow-up", "task-rename", "task-urgent", "task-move", "schedule", "pause", "pin",
   // fork Needs you 6b: a hand-up's choice sent, its hand-up taken back

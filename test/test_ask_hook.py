@@ -129,33 +129,33 @@ class AskHook(unittest.TestCase):
         self.assertEqual(out, b"")
 
     def test_a_task_workers_codex_hands_it_over_through_its_own_hook(self):
-        # Codex runs ~/.codex/hooks.json's copy beside the worker's `herdr-task _allow` and waits for both: this copy
-        # steps aside, and the one _allow runs (HERDR_ASK_CHAINED) asks the card
+        # Codex runs ~/.codex/hooks.json's copy beside the worker's `shepherdr-task _allow` and waits for both: this copy
+        # steps aside, and the one _allow runs (SHEPHERDR_ASK_CHAINED) asks the card
         # its real argv (#866: the hook is inside a -c value, never a word of its own, and both put up a card)
         sys_path = os.path.join(ROOT, "mods", "tasks", "bin")
-        code = f"import sys; sys.path.insert(0, {sys_path!r}); from herdr_task.launch import own_argv; import json; print(json.dumps(own_argv(['codex', 'go'])))"
+        code = f"import sys; sys.path.insert(0, {sys_path!r}); from shepherdr_task.launch import own_argv; import json; print(json.dumps(own_argv(['codex', 'go'])))"
         argv = json.loads(subprocess.run(["python3", "-c", code], capture_output=True, text=True, check=True).stdout)
         self.assertNotIn("_allow", argv)
         self.term({"state": "live", "status": "working", "argv": ["sh", "-c", "x", *argv]})
         out = self.out(self.start())
         self.assertEqual(out, b"")
         self.assertIsNone(self.waiting(0.2))
-        p = self.start(HERDR_ASK_CHAINED="1")
+        p = self.start(SHEPHERDR_ASK_CHAINED="1")
         self.assertIsNotNone(self.waiting())
         p.kill()
         p.wait()
         p.stdout.close()
 
     def test_a_task_workers_claude_hands_it_over_through_its_own_hook(self):
-        # SHEP-139: a Claude worker gets `herdr-task _allow` in its --settings (own_argv), so a machine without this hook in
+        # SHEP-139: a Claude worker gets `shepherdr-task _allow` in its --settings (own_argv), so a machine without this hook in
         # ~/.claude/settings.json still asks on the card; where both run, this copy steps aside for the chained one
         sys_path = os.path.join(ROOT, "mods", "tasks", "bin")
-        code = f"import sys; sys.path.insert(0, {sys_path!r}); from herdr_task.launch import own_argv; import json; print(json.dumps(own_argv(['claude', 'go'])))"
+        code = f"import sys; sys.path.insert(0, {sys_path!r}); from shepherdr_task.launch import own_argv; import json; print(json.dumps(own_argv(['claude', 'go'])))"
         argv = json.loads(subprocess.run(["python3", "-c", code], capture_output=True, text=True, check=True).stdout)
         self.term({"state": "live", "status": "working", "argv": ["sh", "-c", "x", *argv]})
         self.assertEqual(self.out(self.start()), b"")
         self.assertIsNone(self.waiting(0.2))
-        p = self.start(HERDR_ASK_CHAINED="1")
+        p = self.start(SHEPHERDR_ASK_CHAINED="1")
         self.assertIsNotNone(self.waiting())
         p.kill()
         p.wait()
@@ -199,7 +199,7 @@ class AskHook(unittest.TestCase):
         os.makedirs(os.path.join(local, "bin"))
         os.makedirs(os.path.join(local, "share", "shepherdr"))
         os.symlink(os.path.join(ROOT, "hooks"), os.path.join(local, "share", "shepherdr", "hooks"))
-        os.symlink(os.path.join(ROOT, "mods", "tasks", "bin", "herdr-task"), os.path.join(local, "bin", "herdr-task"))
+        os.symlink(os.path.join(ROOT, "mods", "tasks", "bin", "shepherdr-task"), os.path.join(local, "bin", "shepherdr-task"))
         # Claude Code's part: each PermissionRequest hook under sh -c with the ask on stdin, its settings file's first
         with open(os.path.join(local, "bin", "claude"), "w") as f:
             f.write("#!/usr/bin/env python3\n"
@@ -228,7 +228,7 @@ class AskHook(unittest.TestCase):
                 # hc's record of it: the start line under sh -c, as herdr-core runs a template's command
                 self.term({"state": "live", "status": "blocked", "argv": ["sh", "-c", start]})
                 env = {"PATH": f"{self.bin}:/usr/bin:/bin", "HOME": home, "HERDR_APP_HOME": self.app, "HC_TERMINAL_ID": "t9",
-                       "FAKE_HC_STATE": self.state, "HERDR_TASK_STORE": os.path.join(self.tmp, "store"),
+                       "FAKE_HC_STATE": self.state, "SHEPHERDR_TASK_STORE": os.path.join(self.tmp, "store"),
                        "HC_SESSION": "ask-hook-test", "SHEPHERDR_SESSION": "ask-hook-test", "RAN": ran,
                        "ASK": json.dumps(four), "FILE_HOOK": f"sh '{HOOK}'"}
                 p = subprocess.Popen(["sh", "-c", start], cwd=self.tmp, env=env, stdout=subprocess.DEVNULL,
@@ -291,7 +291,7 @@ class AskHook(unittest.TestCase):
 
     def test_codex_ask_nobody_shows_goes_back_to_its_terminal_fast(self):
         t0 = time.time()
-        p = self.start(req=self.CODEX_REQ, HERDR_ASK_SEEN_WAIT="1")
+        p = self.start(req=self.CODEX_REQ, SHEPHERDR_ASK_SEEN_WAIT="1")
         ask = self.waiting()
         self.assertIsNotNone(ask, "it still asks the chat first")
         self.assertEqual(self.out(p, timeout=10), b"", "no decision: Codex asks in its terminal")
@@ -301,7 +301,7 @@ class AskHook(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(self.asks, "req", ask + ".json")), "its card closes")
 
     def test_codex_ask_a_card_shows_waits_for_its_answer(self):
-        p = self.start(req=self.CODEX_REQ, HERDR_ASK_SEEN_WAIT="1")
+        p = self.start(req=self.CODEX_REQ, SHEPHERDR_ASK_SEEN_WAIT="1")
         ask = self.waiting()
         os.makedirs(os.path.join(self.asks, "seen"), exist_ok=True)
         open(os.path.join(self.asks, "seen", ask), "w").close()
@@ -314,7 +314,7 @@ class AskHook(unittest.TestCase):
 
     def test_claude_ask_nobody_shows_keeps_waiting(self):
         # Claude shows its own prompt meanwhile: its card stays for a person who opens the chat later
-        p = self.start(HERDR_ASK_SEEN_WAIT="1")
+        p = self.start(SHEPHERDR_ASK_SEEN_WAIT="1")
         self.assertIsNotNone(self.waiting())
         time.sleep(2)
         self.assertIsNone(p.poll())
@@ -367,7 +367,7 @@ class AskHook(unittest.TestCase):
         self.assertEqual(self.out(p), b"", "no decision: Claude asks in its terminal")
         self.assertEqual(self.ended(ask), "No answer in the app in 24 hours, so it waits in its terminal")
         self.later(0)
-        p = self.start(req=self.CODEX_REQ, HERDR_ASK_SEEN_WAIT="60")
+        p = self.start(req=self.CODEX_REQ, SHEPHERDR_ASK_SEEN_WAIT="60")
         ask = self.waiting()
         self.later(30 * 60)
         self.assertEqual(self.out(p), b"")
@@ -378,7 +378,7 @@ class AskHook(unittest.TestCase):
         # request open (a card nothing could answer any more) and no end. It now ends its wait first and says so.
         from unittest import mock
         sys.path.insert(0, os.path.join(ROOT, "mods", "tasks", "bin"))
-        from herdr_task import launch
+        from shepherdr_task import launch
         e = {"PATH": f"{self.bin}:{os.environ['PATH']}", "HOME": self.tmp, "HERDR_APP_HOME": self.app,
              "HC_TERMINAL_ID": "t9", "FAKE_HC_STATE": self.state}
         with mock.patch.object(launch, "CLAUDE_ASK_TIMEOUT", 25), mock.patch.object(launch, "ask_hook", return_value=HOOK), \

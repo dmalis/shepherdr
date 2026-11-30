@@ -11,10 +11,10 @@ import unittest
 from unittest import mock
 
 from test_triage import REPO, Triaged  # noqa: E402  (Triaged has no tests of its own)
-import herdr_task.commands as commands  # noqa: E402
-import herdr_task.store as store  # noqa: E402
-import herdr_task.triage as tri  # noqa: E402
-import herdr_task.triage_fix as tfix  # noqa: E402
+import shepherdr_task.commands as commands  # noqa: E402
+import shepherdr_task.store as store  # noqa: E402
+import shepherdr_task.triage as tri  # noqa: E402
+import shepherdr_task.triage_fix as tfix  # noqa: E402
 
 OWNER = "acme"  # REPO's owner: the person
 
@@ -275,7 +275,7 @@ class Fixing(Triaged):
         self.assertEqual(self.record()["fixes"][f"{REPO}#{n}"]["pr"], 7)  # for the install's live check
 
     def test_the_hold_comes_from_the_fix_s_link_which_no_set_changes_and_holds_github_s_merge_call(self):
-        import herdr_task.github as github
+        import shepherdr_task.github as github
         self.base["repos"][self.folder]["triage"].pop("ask_merge")  # the default: on
         self.settings(self.base)
         n = self.ready()
@@ -306,7 +306,7 @@ class Fixing(Triaged):
         self.assertEqual(self.launched, [])
 
     def test_a_handed_in_fix_s_news_never_goes_back_to_its_agent(self):
-        import herdr_task.ghnews as ghnews
+        import shepherdr_task.ghnews as ghnews
         n = self.ready()
         self.act()
         self.edit(n, state="ready", ready_at=5, pr={"number": 7, "repo": REPO, "news": {"since": 5, "at": tfix.now(), "text": "Checks failing"}})
@@ -460,9 +460,9 @@ def cli_run(test, *argv):
     import contextlib
     import io
     import sys
-    import herdr_task.cli as cli
+    import shepherdr_task.cli as cli
     out = io.StringIO()
-    with mock.patch.object(sys, "argv", ["herdr-task", *argv]), contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+    with mock.patch.object(sys, "argv", ["shepherdr-task", *argv]), contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
         code = cli.main()
     return code, out.getvalue()
 
@@ -478,7 +478,7 @@ def tri_resume(test):
 
 def tpub_post(test, key):
     """An own finding filed (Feedback's Post it): its receipt in Triage's record."""
-    import herdr_task.triage_publish as tpub
+    import shepherdr_task.triage_publish as tpub
     v = tpub.publish()
     test.assertTrue(v.get("posted") or v.get("filed") or tri.receipts(REPO), v)
 

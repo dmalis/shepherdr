@@ -21,19 +21,19 @@ import unittest
 from unittest import mock
 
 from test_feedback_found import BIN, ROOT, TASK, World, fb  # noqa: E402  (World has no tests of its own)
-import herdr_task.automations as autos  # noqa: E402
-import herdr_task.cli as cli  # noqa: E402
-import herdr_task.commands as commands  # noqa: E402
-import herdr_task.github as github  # noqa: E402
-import herdr_task.launch as launch  # noqa: E402
-import herdr_task.schedule_gate as gate  # noqa: E402
-import herdr_task.scheduler as scheduler  # noqa: E402
-import herdr_task.store as store  # noqa: E402
-import herdr_task.triage as tri  # noqa: E402
-import herdr_task.triage_gh as tgh  # noqa: E402
-import herdr_task.triage_public as public  # noqa: E402
-import herdr_task.triage_publish as tpub  # noqa: E402
-import herdr_task.triage_stale as stale  # noqa: E402
+import shepherdr_task.automations as autos  # noqa: E402
+import shepherdr_task.cli as cli  # noqa: E402
+import shepherdr_task.commands as commands  # noqa: E402
+import shepherdr_task.github as github  # noqa: E402
+import shepherdr_task.launch as launch  # noqa: E402
+import shepherdr_task.schedule_gate as gate  # noqa: E402
+import shepherdr_task.scheduler as scheduler  # noqa: E402
+import shepherdr_task.store as store  # noqa: E402
+import shepherdr_task.triage as tri  # noqa: E402
+import shepherdr_task.triage_gh as tgh  # noqa: E402
+import shepherdr_task.triage_public as public  # noqa: E402
+import shepherdr_task.triage_publish as tpub  # noqa: E402
+import shepherdr_task.triage_stale as stale  # noqa: E402
 REAL_FETCH = stale.fetch  # Triaged stands it in; the one fetch test runs it against a local remote
 
 REAL_RUNNER = tgh.runner  # before any test replaces it with the fake gh
@@ -45,8 +45,8 @@ DISTINCT = ["The reply bubble misses its quote", "Settings page forgets the chos
             "Toast covers the composer button", "Machine badge shows stale uptime", "Proof viewer loses scroll position",
             "Shortcut sheet lists a removed key", "Drafts vanish when switching tabs", "Upload spinner never finishes on phones",
             "Calendar export drops the timezone"]
-ASSISTANT = {"labels": {"herdr.role": "coordinator", "herdr.space": "sp1", "herdr.agent": "claude"}, "name": "assistant"}
-OTHER = {"labels": {"herdr.task": "dev#8", "herdr.task.space": "sp2", "herdr.agent": "codex"}, "name": "shep-8"}
+ASSISTANT = {"labels": {"shepherdr.role": "coordinator", "shepherdr.space": "sp1", "shepherdr.agent": "claude"}, "name": "assistant"}
+OTHER = {"labels": {"shepherdr.task": "dev#8", "shepherdr.task.space": "sp2", "shepherdr.agent": "codex"}, "name": "shep-8"}
 
 
 class Hub:
@@ -197,14 +197,14 @@ class Triaged(World):
             (tgh, "runner", self.hub), (tgh, "sleep", self.slept.append), (tri, "ctx_for", ctx),
             (tri, "alert", lambda title, body: self.alerts.append((title, body)) or True),
             (launch, "space_for_folder", lambda folder, caller=None: "sp1"), (launch, "default_space", lambda: "sp1"),
-            (launch, "own_path", lambda: "herdr-task"), (scheduler, "ensure_scheduler", lambda quiet=False: {}),
+            (launch, "own_path", lambda: "shepherdr-task"), (scheduler, "ensure_scheduler", lambda quiet=False: {}),
             (fb, "shepherdr_version", lambda: "3.2.24"),
             (stale, "fetch", self.fetched.append),  # origin is a made-up GitHub repo: never fetched for real
         ]:
             p = mock.patch.object(target, name, value)
             p.start()
             self.addCleanup(p.stop)
-        p = mock.patch.dict(os.environ, {"HERDR_TASK_SETTINGS": self.file, "HC_TERMINAL_ID": "", "HC_TERMINAL_SOCKET": ""})
+        p = mock.patch.dict(os.environ, {"SHEPHERDR_TASK_SETTINGS": self.file, "HC_TERMINAL_ID": "", "HC_TERMINAL_SOCKET": ""})
         p.start()
         self.addCleanup(p.stop)
         self.base = {"here": "vm-test", "everywhere": {"agents": {"feedback_repo": REPO}},
@@ -218,7 +218,7 @@ class Triaged(World):
 
     def triage(self, *argv):
         out = io.StringIO()
-        with mock.patch.object(sys, "argv", ["herdr-task", "triage", *argv, "--folder", self.folder]), \
+        with mock.patch.object(sys, "argv", ["shepherdr-task", "triage", *argv, "--folder", self.folder]), \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
             code = cli.main()
         return code, out.getvalue()
@@ -391,10 +391,10 @@ class Filing(Triaged):
         self.assertFalse(os.path.exists(tri.YES))
         self.assertEqual(tpub.publish()["posted"], 0)
         self.assertEqual(self.hub.creates(), [])
-        # nothing in herdr-task writes the yes file: only service/triage.ts does
-        for name in os.listdir(os.path.join(BIN, "herdr_task")):
+        # nothing in shepherdr-task writes the yes file: only service/triage.ts does
+        for name in os.listdir(os.path.join(BIN, "shepherdr_task")):
             if name.endswith(".py"):
-                with open(os.path.join(BIN, "herdr_task", name), encoding="utf-8") as f:
+                with open(os.path.join(BIN, "shepherdr_task", name), encoding="utf-8") as f:
                     self.assertNotRegex(f.read(), r"open\(\s*YES\s*,\s*['\"][wa]", name)
         with open(os.path.join(ROOT, "service", "triage.ts"), encoding="utf-8") as f:
             self.assertIn(".triage-yes.json", f.read())
@@ -700,7 +700,7 @@ class Hardened(Triaged):
 
     def test_a_title_from_another_space_takes_its_source(self):
         key = self.report()
-        self.caller = {"labels": {"herdr.role": "coordinator", "herdr.space": "sp2", "herdr.agent": "claude"}, "name": "a2"}
+        self.caller = {"labels": {"shepherdr.role": "coordinator", "shepherdr.space": "sp2", "shepherdr.agent": "claude"}, "name": "a2"}
         self.say("--key", key, "Reply bubbles lose their quote in another space's words")
         p = fb.problems_read()[key]
         self.assertEqual(p["line"], "Reply bubbles lose their quote in another space's words")
@@ -993,7 +993,7 @@ class YesCards(Triaged):
     def test_triage_set_is_never_sent_to_another_machine(self):
         out = io.StringIO()
         sent = mock.Mock(return_value=0)
-        with mock.patch.object(sys, "argv", ["herdr-task", "--on", "vm-b", "triage", "set", "level", "score", "--folder", "/r"]), \
+        with mock.patch.object(sys, "argv", ["shepherdr-task", "--on", "vm-b", "triage", "set", "level", "score", "--folder", "/r"]), \
                 mock.patch.object(cli, "remote", sent), contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
             code = cli.main()
         self.assertEqual(code, 1)

@@ -3,7 +3,7 @@ person's yes (`--approve <rev>`, the page's Post it, or `--by chat`) is for one 
 posts that stored draft byte for byte with its hidden marker, once: posting, then posted, refused (a clear no before
 anything was written) or unsure (never posted again, reconciled from the repo's own issues by the marker). Not now and
 Never take a yes back. Slice 1's throwaway store, settings file and fakes (test_feedback_found.World), with a fake gh
-that keeps the issues it was asked to make; one run goes through the real CLI with HERDR_TASK_GH. Made-up names only."""
+that keeps the issues it was asked to make; one run goes through the real CLI with SHEPHERDR_TASK_GH. Made-up names only."""
 import home_guard  # noqa: F401  (first: every test on a throwaway home, never the real one)
 import json
 import os
@@ -16,10 +16,10 @@ import unittest
 from unittest import mock
 
 from test_feedback_found import BIN, ROOT, TASK, World, fb  # noqa: E402  (World has no tests of its own: none run twice)
-import herdr_task.assistant_settings as aset  # noqa: E402
-import herdr_task.feedback_post as post  # noqa: E402
+import shepherdr_task.assistant_settings as aset  # noqa: E402
+import shepherdr_task.feedback_post as post  # noqa: E402
 
-ASSISTANT = {"labels": {"herdr.role": "coordinator", "herdr.space": "sp1", "herdr.agent": "claude"}, "name": "assistant"}
+ASSISTANT = {"labels": {"shepherdr.role": "coordinator", "shepherdr.space": "sp1", "shepherdr.agent": "claude"}, "name": "assistant"}
 UP = fb.REPO
 FORK = "acme/shepherdr"
 LINE = "The reply bubble doesn't show which message it answers"
@@ -497,7 +497,7 @@ class Posted(World):
 
 
 class RealCli(unittest.TestCase):
-    """The real herdr-task with HERDR_TASK_GH a fake gh script that makes an issue and then drops its answer: the
+    """The real shepherdr-task with SHEPHERDR_TASK_GH a fake gh script that makes an issue and then drops its answer: the
     person's yes from the page (the service's call), the Assistant's post, and one issue, filed."""
 
     def test_a_dropped_answer_through_herdr_task_gh_is_one_issue_filed(self):
@@ -522,13 +522,13 @@ class RealCli(unittest.TestCase):
                                           "draft": {"rev": 1, "target": target, "title": LINE, "body": body}}}}, f)
         with open(os.path.join(d, "settings.json"), "w") as f:
             json.dump({}, f)
-        env = {"HOME": os.environ["HOME"], "PATH": "/usr/bin:/bin", "HERDR_TASK_STORE": d, "HERDR_TASK_GH": gh,
-               "HERDR_TASK_SETTINGS": os.path.join(d, "settings.json"), "SHEPHERDR_NO_MIGRATE": "1"}
-        tool = [sys.executable, os.path.join(BIN, "herdr-task"), "feedback", "--key", key]
+        env = {"HOME": os.environ["HOME"], "PATH": "/usr/bin:/bin", "SHEPHERDR_TASK_STORE": d, "SHEPHERDR_TASK_GH": gh,
+               "SHEPHERDR_TASK_SETTINGS": os.path.join(d, "settings.json"), "SHEPHERDR_NO_MIGRATE": "1"}
+        tool = [sys.executable, os.path.join(BIN, "shepherdr-task"), "feedback", "--key", key]
         r = subprocess.run([*tool, "--approve", "1", "--json"], env=env, capture_output=True, text=True, timeout=60)
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
         # the post itself is an Assistant's: here the module runs it as one would, against the same store and fake gh
-        code = ("import sys; sys.path.insert(0, sys.argv[1]); from herdr_task import feedback_post as p; "
+        code = ("import sys; sys.path.insert(0, sys.argv[1]); from shepherdr_task import feedback_post as p; "
                 "import json; print(json.dumps(p.file_rev(sys.argv[2], 1, {})[0]))")
         r = subprocess.run([sys.executable, "-c", code, BIN, key], env=env, capture_output=True, text=True, timeout=60)
         self.assertEqual(r.returncode, 0, r.stderr)

@@ -1,13 +1,13 @@
 // The Project vision plugin (dmalis/shepherdr#581): what Settings shows of one repo's vision file (its path, where
-// that comes from and its state) and, on Read, its text; and the copy a task kept from its start. herdr-task reads them
-// on the repo's own machine (`herdr-task vision --json`, mods/tasks/bin/herdr_task/vision.py). Read only, on demand.
+// that comes from and its state) and, on Read, its text; and the copy a task kept from its start. shepherdr-task reads them
+// on the repo's own machine (`shepherdr-task vision --json`, mods/tasks/bin/shepherdr_task/vision.py). Read only, on demand.
 import { spawn } from "./spawn.ts";
 import { answer, type Exec, missing, older, THERE } from "./feedback-machines.ts";
 import type { VisionLook } from "../web/shared/vision.ts";
 import { choiceOf } from "../core/agents.js";
 
 const STATES = new Set(["used", "missing", "unreadable", "too_big", "outside", "off"]);
-/** the most text a Read carries (herdr-task never uses more than 16 KB) */
+/** the most text a Read carries (shepherdr-task never uses more than 16 KB) */
 const TEXT_MAX = 20_000;
 /** how a space's Assistant gets a used vision (dmalis/shepherdr#620) */
 const WAYS = new Set<unknown>(["instructions", "note", "command"]);
@@ -34,7 +34,7 @@ export function chatPicks(all: unknown): Record<string, string> {
   return out;
 }
 
-/** herdr-task's answer, checked: only the fields the page shows */
+/** shepherdr-task's answer, checked: only the fields the page shows */
 export function lookOf(j: any): VisionLook | null {
   if (!j || typeof j !== "object" || !STATES.has(j.state) || typeof j.path !== "string") return null;
   return {
@@ -43,7 +43,7 @@ export function lookOf(j: any): VisionLook | null {
     ...(typeof j.bytes === "number" ? { bytes: j.bytes } : {}),
     ...(typeof j.cap === "number" ? { cap: j.cap } : {}),
     ...(typeof j.changed === "number" ? { changed: j.changed * 1000 } : {}),
-    ...(typeof j.at === "number" ? { at: j.at } : {}),  // herdr-task keeps it in ms
+    ...(typeof j.at === "number" ? { at: j.at } : {}),  // shepherdr-task keeps it in ms
     ...(j.here === true ? { here: true } : {}),
     ...(typeof j.why === "string" ? { why: j.why.slice(0, 200) } : {}),
     ...(typeof j.text === "string" && j.state === "used" ? { text: j.text.slice(0, TEXT_MAX) } : {}),
@@ -54,8 +54,8 @@ export function lookOf(j: any): VisionLook | null {
 }
 
 /** one repo's file now (its folder on its machine, null: here), with its text when asked; or, with task, the copy
- *  that task kept from its start. Here: herdr-task itself. Another machine: herdr-core's own exec of herdr-task there by
- *  its path, its start-up data move off (feedback-machines.ts THERE): a Settings look never runs `herdr-task --on`,
+ *  that task kept from its start. Here: shepherdr-task itself. Another machine: herdr-core's own exec of shepherdr-task there by
+ *  its path, its start-up data move off (feedback-machines.ts THERE): a Settings look never runs `shepherdr-task --on`,
  *  which copies its bundle over, and never installs; a machine without it, or with one too old, says so. */
 export async function visionLook(folder: string, machine: string | null, opts: { text?: boolean; task?: string; picks?: Record<string, string> } = {},
   there: Exec | null = null, run = spawn): Promise<VisionLook> {
@@ -63,18 +63,18 @@ export async function visionLook(folder: string, machine: string | null, opts: {
   let r: { code: number; stdout: string; stderr: string };
   if (machine) {
     if (!there) throw new Error(`${machine} can't be checked from here.`);
-    r = await there(machine, ["sh", "-c", THERE, "herdr-task", ...args], 20);
+    r = await there(machine, ["sh", "-c", THERE, "shepherdr-task", ...args], 20);
     if (missing(r)) throw new Error(`Shepherdr isn't on ${machine}.`);
     if (older(r)) throw new Error(`${machine}'s Shepherdr is older: update it there to see its vision file.`);
   } else {
-    // a look moves no data here either: herdr-task's own runs do that (layout.py ensure); the agent picked in each
+    // a look moves no data here either: shepherdr-task's own runs do that (layout.py ensure); the agent picked in each
     // space's chat goes with it (dmalis/shepherdr#620: the Assistant it starts decides how it gets the vision)
-    const p = run([process.env.SHEPHERDR_HERDR_TASK || "herdr-task", ...args], { stdout: "pipe", stderr: "pipe", stdin: "ignore",
+    const p = run([process.env.SHEPHERDR_HERDR_TASK || "shepherdr-task", ...args], { stdout: "pipe", stderr: "pipe", stdin: "ignore",
       env: { ...process.env, SHEPHERDR_NO_MIGRATE: "1", ...(opts.picks ? { SHEPHERDR_CHAT_PICKS: JSON.stringify(opts.picks) } : {}) } });
     const [stdout, stderr] = await Promise.all([new Response(p.stdout as ReadableStream).text(), new Response(p.stderr as ReadableStream).text()]);
     r = { code: await p.exited, stdout, stderr };
   }
   const look = lookOf(answer(r.stdout));
-  if (!look) throw new Error(r.stderr.trim().split("\n").pop()?.replace(/^herdr-task: /, "") || "Its vision file couldn't be checked.");
+  if (!look) throw new Error(r.stderr.trim().split("\n").pop()?.replace(/^shepherdr-task: /, "") || "Its vision file couldn't be checked.");
   return look;
 }

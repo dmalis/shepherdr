@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 
 const dir = mkdtempSync(join(tmpdir(), "reach-"));
 const settingsFile = join(dir, "settings.json");
-process.env.HERDR_TASK_SETTINGS = settingsFile;
+process.env.SHEPHERDR_TASK_SETTINGS = settingsFile;
 const { Push, alertsOf, agentAlerts, machineWarnings, pushChanges, schedulesFailed, wants } = await import("./push.ts");
 const { GlanceFeed } = await import("./glance.ts");
 const { configOf, setConfig } = await import("./next.ts");
@@ -85,9 +85,9 @@ test("the leak fixed: a new message in a chat goes to the bell, never to a devic
 
 test("machine and schedule warnings are the ops topic: in the alerts made (the bell), on no device", async () => {
   const terms = [
-    { address: "t1", name: "guard", state: "live", labels: { "herdr.alert": JSON.stringify({ id: "m1", at: 5, title: "Memory at 93% · 2 agents stopped", body: "Freed memory.", about: "memory" }) } },
-    { address: "t2", name: "revive", state: "live", labels: { "herdr.alert": JSON.stringify({ id: "r1", at: 5, title: "Not back after the restart", body: "2 chats", restart: ["sp1"] }) } },
-    { address: "t3", name: "worker", state: "live", labels: { "herdr.task": "shop#1", "herdr.alert": JSON.stringify({ id: "w1", at: 5, title: "Stuck", body: "why" }) } },
+    { address: "t1", name: "guard", state: "live", labels: { "shepherdr.alert": JSON.stringify({ id: "m1", at: 5, title: "Memory at 93% · 2 agents stopped", body: "Freed memory.", about: "memory" }) } },
+    { address: "t2", name: "revive", state: "live", labels: { "shepherdr.alert": JSON.stringify({ id: "r1", at: 5, title: "Not back after the restart", body: "2 chats", restart: ["sp1"] }) } },
+    { address: "t3", name: "worker", state: "live", labels: { "shepherdr.task": "shop#1", "shepherdr.alert": JSON.stringify({ id: "w1", at: 5, title: "Stuck", body: "why" }) } },
   ];
   const snap = { places: [{ id: "sp1", name: "shop", chat: "sp1" }], tasks: [{ id: "SHOP-1", name: "Fix login", place: "sp1" }], settings: [],
     automations: { sp1: [{ id: "nightly", name: "Nightly check", failed: 77, error: "It couldn't start." }] } };

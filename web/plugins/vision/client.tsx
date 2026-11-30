@@ -1,5 +1,5 @@
 // The Project vision plugin (dmalis/shepherdr#581): a project's vision file reaches every agent that works on it, from
-// Shepherdr itself. herdr-task does the work (mods/tasks/bin/herdr_task/vision.py: read once from a task's own checkout
+// Shepherdr itself. shepherdr-task does the work (mods/tasks/bin/shepherdr_task/vision.py: read once from a task's own checkout
 // as it starts, given to its worker, its reviewer and the space's Shepherdr, and asked of its hand-in). Its setting is
 // a row on Settings › Tasks (web/src/vision-row.tsx), so it can say "off" while the plugin is. This file is its part of
 // a task's page: one quiet line where the task started, "Vision: VISION.md (as it was when the task started)" with Read,

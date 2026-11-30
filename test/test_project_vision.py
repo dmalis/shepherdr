@@ -19,11 +19,11 @@ from types import SimpleNamespace
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "mods", "tasks", "bin"))
 
-from herdr_task import vision  # noqa: E402
-from herdr_task.base import Fail  # noqa: E402
-from herdr_task import commands as _commands  # noqa: E402
+from shepherdr_task import vision  # noqa: E402
+from shepherdr_task.base import Fail  # noqa: E402
+from shepherdr_task import commands as _commands  # noqa: E402
 REAL_FINALIZE = _commands.finalize  # Ready patches it; one test runs the real one
-import test_herdr_task  # noqa: E402  (its class reused below, never imported by name: it would run here too)
+import test_shepherdr_task  # noqa: E402  (its class reused below, never imported by name: it would run here too)
 
 TEXT = """# Vision
 
@@ -42,7 +42,7 @@ PLAIN = "# Vision\n\nShips small, readable changes. A marker: kiwi-orchard-7.\n"
 
 
 class Base(unittest.TestCase):
-    _f = test_herdr_task.TaskFlow
+    _f = test_shepherdr_task.TaskFlow
     setUp_flow, patch, git, commit, settings = _f.setUp, _f.patch, _f.git, _f.commit, _f.settings
 
     def setUp(self):
@@ -51,9 +51,9 @@ class Base(unittest.TestCase):
         self.use({})
 
     def use(self, d):
-        """The settings file (plugins_off included: herdr-task reads it from HERDR_TASK_SETTINGS, as base.plugin_off does)."""
+        """The settings file (plugins_off included: shepherdr-task reads it from SHEPHERDR_TASK_SETTINGS, as base.plugin_off does)."""
         self.settings_mod = self.settings(d)
-        self.patch(os, "environ", {**os.environ, "HERDR_TASK_SETTINGS": self.settings_mod.SETTINGS})
+        self.patch(os, "environ", {**os.environ, "SHEPHERDR_TASK_SETTINGS": self.settings_mod.SETTINGS})
 
     def off(self):
         self.use({"everywhere": {"plugins_off": ["vision"]}})
@@ -181,7 +181,7 @@ class Roles(Base):
 
     def setUp(self):
         super().setUp()
-        from herdr_task import launch
+        from shepherdr_task import launch
         self.launch = launch
         self.task.update(state="todo", started=0, agents=[], prompt="Add a calmer empty state.")
         self.patch(launch, "instructions", lambda role: f"(the {role} template)")
@@ -277,7 +277,7 @@ class Roles(Base):
 
     def reviewer(self):
         """A Codex reviewer's real start (review_records.start) with hc stubbed: the argv hc run got."""
-        from herdr_task import review_records as rr
+        from shepherdr_task import review_records as rr
         got = []
 
         def run(cmd, **kw):
@@ -285,7 +285,7 @@ class Roles(Base):
             return SimpleNamespace(returncode=0, stdout=json.dumps({"address": "r1"}), stderr="")
         self.patch(rr, "run", run)
         self.patch(rr, "hc_json", lambda *a: None)
-        from herdr_task import review_issues
+        from shepherdr_task import review_issues
         self.patch(review_issues, "write", lambda *a: (None, None))
         self.task["review_reviewer"] = {"agent": "codex", "command": "codex --no-daemon --sandbox read-only"}
         sha = self.commit(self.wt, "work", "a.txt")
@@ -297,7 +297,7 @@ class Roles(Base):
         self.launch.brief(self.store, self.task, None, "sp1", ["claude"])
         self.put(self.wt, "VISION.md", "# changed later\n")
         cmd, row = self.reviewer()
-        self.assertIn("herdr.agent=codex", cmd)
+        self.assertIn("shepherdr.agent=codex", cmd)
         self.assertTrue(row["command"].startswith("codex --no-daemon"))
         prompt = cmd[-1]
         self.assertIn("A calm tool for one developer. Never hide what agents do.", prompt)
@@ -312,9 +312,9 @@ class Roles(Base):
         v = vision.kept(self.task)
         self.assertEqual((v["state"], v["questions"]), ("used", 2))
         self.assertEqual(vision.text_of(self.task), TEXT)
-        self.assertIn("Never hide what agents do.", vision.brief_part(self.store, self.task, "herdr-task", "/p"))
+        self.assertIn("Never hide what agents do.", vision.brief_part(self.store, self.task, "shepherdr-task", "/p"))
         self.assertIn("1. Which promise does this serve? 2. Does it hide anything?",
-                      vision.brief_part(self.store, self.task, "herdr-task", "/p"))
+                      vision.brief_part(self.store, self.task, "shepherdr-task", "/p"))
         cmd, row = self.reviewer()
         self.assertIn("Never hide what agents do.", cmd[-1])
         self.assertNotIn("\r", cmd[-1])
@@ -336,18 +336,18 @@ class Assistant(Base):
         self.assertIn("kiwi-orchard-7", part)
         self.assertIn("the person's words always win", part)
         self.assertIn("say so in one line and offer to update the vision; never block", part)
-        self.assertIn("herdr-task vision <task> --folder <folder>", part)
+        self.assertIn("shepherdr-task vision <task> --folder <folder>", part)
         # too long for Claude Code's hook context: named, with the command that prints it
         short = vision.assistant_part(self.main, room=50)
         self.assertNotIn("kiwi-orchard-7", short)
-        self.assertIn("herdr-task vision --folder", short)
+        self.assertIn("shepherdr-task vision --folder", short)
         os.remove(os.path.join(self.main, "VISION.md"))
         self.assertNotIn("This space's project", vision.assistant_part(self.main))
 
     def test_the_session_note_carries_it(self):
-        from herdr_task import assistant_settings as a
+        from shepherdr_task import assistant_settings as a
         self.put(self.main, "VISION.md", PLAIN)
-        k = {"labels": {"herdr.role": "coordinator", "herdr.space": "sp1"}}
+        k = {"labels": {"shepherdr.role": "coordinator", "shepherdr.space": "sp1"}}
         self.patch(a, "hc_json", lambda *x: k)
         self.patch(a, "run", lambda *x, **y: None)
         self.patch(a, "space_folder", lambda space, d=None: self.main)
@@ -360,24 +360,24 @@ class Assistant(Base):
     def test_a_long_vision_is_named_in_the_note_with_the_command_to_read_it_now(self):
         # Claude Code keeps a hook's context whole only up to 10,000 characters, and Shepherdr's own note uses about
         # half: a vision within the 16 KB cap but too long for what is left is named, never cut or dropped unsaid
-        from herdr_task import assistant_settings as a
+        from shepherdr_task import assistant_settings as a
         self.put(self.main, "VISION.md", PLAIN + "A line of direction for this project.\n" * 240)
         self.patch(a, "run", lambda *x, **y: None)
         self.patch(a, "space_folder", lambda space, d=None: self.main)
         for agent in ("claude", "codex"):
-            k = {"labels": {"herdr.role": "coordinator", "herdr.space": "sp1", "herdr.agent": agent}}
+            k = {"labels": {"shepherdr.role": "coordinator", "shepherdr.space": "sp1", "shepherdr.agent": agent}}
             self.patch(a, "hc_json", lambda *x, k=k: k)
             note = a.session_note("t1")
             self.assertNotIn("kiwi-orchard-7", note)
             self.assertIn("This space's project has one, VISION.md (9 KB, too long for this note): run "
-                          f"`herdr-task vision --folder {self.main}` now, before you shape any work here.", note)
+                          f"`shepherdr-task vision --folder {self.main}` now, before you shape any work here.", note)
             self.assertLess(len(note) + a.HOOK_WORDS, a.NOTE_MAX + 1)
 
 
 class Ready(Base):
     def setUp(self):
         super().setUp()
-        from herdr_task import launch
+        from shepherdr_task import launch
         self.task.update(state="todo", started=0, agents=[])
         for name, value in (("instructions", lambda role: ""), ("closing_line", lambda *a, **k: ""),
                             ("settings_block", lambda *a, **k: ""), ("keep_review", lambda *a, **k: None)):
@@ -414,7 +414,7 @@ class Ready(Base):
         d = self.task["details"]
         self.assertIn("- Vision (VISION.md), Before ready:\n   1. Serves the calm promise.\n   2. Hides nothing.", d)
         self.assertIn("- Not checked: no review round ran.", d)
-        from herdr_task import github
+        from shepherdr_task import github
         self.task["pr_body"] = "Mine."
         body = github.pr_body(self.store, self.task)
         self.assertIn("Vision (VISION.md), Before ready:\n   1. Serves the calm promise.", body)
@@ -484,7 +484,7 @@ class Ready(Base):
 
     def gh(self, body):
         """A pull request on a fake GitHub: (its description now, the calls)."""
-        from herdr_task import github
+        from shepherdr_task import github
         there, calls = {"body": body}, []
 
         def gh(*a):
@@ -498,7 +498,7 @@ class Ready(Base):
         return there, calls
 
     def test_any_open_pull_request_gets_this_hand_in_s_answers_its_other_text_as_it_was(self):
-        from herdr_task import github
+        from shepherdr_task import github
         self.put(self.wt, "VISION.md", TEXT)
         self.launch.brief(self.store, self.task, None, "sp1", ["claude"])
         # adopted from its own branch, written by a person (no branch, no --pr-body): a leading indented block kept
@@ -532,7 +532,7 @@ class Ready(Base):
         self.assertLess(body.index("<!-- /shepherdr:vision -->"), body.index(github.MARK_END))
 
     def test_a_refused_edit_is_never_ready_and_the_author_s_text_keeps_every_character(self):
-        from herdr_task import github
+        from shepherdr_task import github
         self.put(self.wt, "VISION.md", TEXT)
         self.launch.brief(self.store, self.task, None, "sp1", ["claude"])
         self.task.update(pr={"number": 7, "repo": "o/r"}, vision_answers=["One.", "Two."])
@@ -549,7 +549,7 @@ class Ready(Base):
         self.assertIn("vision answers in pull request #7's description (HTTP 502)", str(e.exception))
 
     def test_handed_in_without_review_one_lossless_edit_carries_both_lines(self):
-        from herdr_task import github, review_without
+        from shepherdr_task import github, review_without
         self.put(self.wt, "VISION.md", TEXT)
         self.launch.brief(self.store, self.task, None, "sp1", ["claude"])
         self.task.update(pr={"number": 7, "repo": "o/r"}, vision_answers=["One.", "Two."])
@@ -571,7 +571,7 @@ class Ready(Base):
         self.assertIn("isn't Ready until its description says no review ran", str(e.exception))
 
     def test_its_issue_link_goes_in_the_same_lossless_edit_and_is_read_back(self):
-        from herdr_task import github, issue_link
+        from shepherdr_task import github, issue_link
         self.put(self.wt, "VISION.md", TEXT)
         self.launch.brief(self.store, self.task, None, "sp1", ["claude"])
         self.task.update(pr={"number": 7, "repo": "o/r"}, vision_answers=["One.", "Two."], issues=[581])
@@ -592,7 +592,7 @@ class Ready(Base):
         self.assertTrue(there["body"].startswith("Part of #581\n\n" + theirs + "\n\n<!-- shepherdr:vision -->"))
 
     def on_disk(self):
-        """The task list in a file, each command reading it and saving it as herdr_task.store.Store does: on the way out
+        """The task list in a file, each command reading it and saving it as shepherdr_task.store.Store does: on the way out
         of a command that didn't fail, or one whose refusal asks for it (save_store)."""
         path = os.path.join(self.root, "tasks.json")
         with open(path, "w") as f:
@@ -622,7 +622,7 @@ class Ready(Base):
     def second_ready(self, gh):
         """A Ready task with its first answers in its pull request, handed in again with new ones through the real
         finalize, its description written by the real pr_describe and issue_link.ensure on this fake GitHub."""
-        from herdr_task import github, issue_link
+        from shepherdr_task import github, issue_link
         self.put(self.wt, "VISION.md", TEXT)
         self.launch.brief(self.store, self.task, None, "sp1", ["claude"])
         self.task.update(state="running", pr={"number": 7, "repo": "o/r"}, issues=[581])
@@ -661,7 +661,7 @@ class Ready(Base):
         self.assertIn("1. Old one.", there["body"])
 
     def test_a_refused_edit_with_its_no_review_line_saves_nothing_either(self):
-        from herdr_task import review_without
+        from shepherdr_task import review_without
         self.patch(review_without, "holds", lambda t: True)
         self.patch(review_without, "note", lambda t: "No review ran on this change.")
         saved, first, there = self.second_ready(self.refusing)
@@ -673,7 +673,7 @@ class Ready(Base):
         self.assertNotIn("No review ran", there["body"])
 
     def test_a_failed_read_back_keeps_what_the_pull_request_says(self):
-        from herdr_task import issue_link
+        from shepherdr_task import issue_link
 
         def flaky(there):
             edits = []
@@ -748,7 +748,7 @@ class Ready(Base):
         self.assertEqual(there["body"], before)
 
     def test_a_refused_title_edit_is_said_and_offered_again(self):
-        from herdr_task import github
+        from shepherdr_task import github
         self.task.update(pr={"number": 7, "repo": "o/r"}, pr_title="New title", pr_title_new=True)
         self.patch(github, "gh", lambda *a: (False, "", "HTTP 502"))
         with self.assertRaises(github.Refused) as e:
@@ -759,7 +759,7 @@ class Ready(Base):
     def test_a_refused_re_ready_never_leaves_its_new_commit_to_merge(self):
         """dmalis/shepherdr#635: Ready at A, merging on its own; commit B pushed, then its description edit refused: the
         merge stays pinned to A (GitHub at B holds it) and nothing of Herdr's merges it until a ready goes through."""
-        from herdr_task import github, merge_wait
+        from shepherdr_task import github, merge_wait
         saved, first, there = self.second_ready(self.refusing)
         a = first["head"]
         self.edit_saved(pushed={"sha": a, "at": 1}, auto_merge="checks")
@@ -777,7 +777,7 @@ class Ready(Base):
     def test_the_rollback_never_writes_over_a_hand_in_saved_meanwhile(self):
         """dmalis/shepherdr#635: ready lets the list go for its push; a second ready saves its own hand-in meanwhile (read
         again as Store.released() does), then this one's edit is refused: the newer save stays."""
-        from herdr_task import github
+        from shepherdr_task import github
         saved, first, there = self.second_ready(self.refusing)
 
         def meanwhile(s, t, repo, summary):
@@ -793,7 +793,7 @@ class Ready(Base):
     def test_a_newer_hand_in_saved_meanwhile_keeps_its_state_and_merge(self):
         """#635's review: another ready went through while this one let the list go for its push (its own ready_try);
         this one's edit then refused: the newer hand-in stays Ready, merging on its own, its words kept."""
-        from herdr_task import github
+        from shepherdr_task import github
         saved, first, there = self.second_ready(self.refusing)
 
         def meanwhile(s, t, repo, summary):
@@ -809,7 +809,7 @@ class Ready(Base):
     def test_a_refusal_goes_back_to_the_last_hand_in_that_went_through(self):
         """#635's review round 3: an older ready saved its hand-in, then stopped as superseded (never on GitHub); the newer
         one's edit refused: the task goes back to the hand-in its pull request shows, never the stopped one's words."""
-        from herdr_task import github
+        from shepherdr_task import github
         saved, first, there = self.second_ready(self.refusing)
         opened = self.commands.pr_open
 
@@ -836,7 +836,7 @@ class Ready(Base):
         """#635's review round 3: the title's description read failed (HTTP 503), its next read worked and the link's edit
         was refused: the new title was on GitHub while the task kept its old one. Unread, a task that links issues sends
         no title at all: nothing of the hand-in kept, nothing on GitHub."""
-        from herdr_task import github
+        from shepherdr_task import github
         saved, first, there = self.second_ready(None)
         self.edit_saved(issues=[581, 600], pr_title="Old title")
         reads, taken = [], []
@@ -858,7 +858,7 @@ class Ready(Base):
         self.assertEqual((saved()["pr_title"], saved()["state"]), ("Old title", "running"))
 
     def test_an_unread_description_of_a_task_with_no_issue_still_gets_its_title(self):
-        from herdr_task import github
+        from shepherdr_task import github
         edits = []
 
         def gh(*a):
@@ -874,7 +874,7 @@ class Ready(Base):
 
     def test_a_held_link_names_only_the_line_it_lacks(self):
         """#635's review round 3: #581 already there, the edit for #600 held for the request limit: only #600 is named."""
-        from herdr_task import ghbudget, issue_link
+        from shepherdr_task import ghbudget, issue_link
         held = ghbudget.held_err(time.time() * 1000 + 60000)
 
         def gh(*a):
@@ -891,7 +891,7 @@ class Ready(Base):
         """#635's review: ready --pr 8 on a task saved with #7, its title edit refused: #7 is the task's again, and #8,
         the one whose edit was refused, is the one taken out of GitHub's merge queue. Round 2: its push moved #8's lease,
         and #7 is still put back."""
-        from herdr_task import github, queue_owed
+        from shepherdr_task import github, queue_owed
         saved, first, there = self.second_ready(self.refusing)
         self.patch(self.commands, "take_pr", lambda s, t, n, **k: t.update(pr={"number": int(n), "repo": "o/r"}))
         self.patch(self.commands, "pr_open", lambda s, t, repo, summary: (   # as pr_push: the lease it pushed over
@@ -904,7 +904,7 @@ class Ready(Base):
         self.assertEqual(saved()["pr"]["number"], 7)
 
     def title_and_body(self, ok):
-        from herdr_task import github
+        from shepherdr_task import github
         calls = []
         self.patch(github, "gh", lambda *a: calls.append(a) or ((True, "", "") if ok else (False, "", "HTTP 502")))
         self.task.update(pr={"number": 7, "repo": "o/r"}, pr_title="New title", pr_title_new=True, pr_body="Mine.",
@@ -913,7 +913,7 @@ class Ready(Base):
 
     def test_a_new_title_goes_in_the_same_edit_as_its_description(self):
         """#635's review: ready --pr-title with --pr-body: one edit carries both, never the title taken alone."""
-        from herdr_task import github
+        from shepherdr_task import github
         calls = self.title_and_body(True)
         github.pr_describe(self.store, self.task, "Done")
         [edit] = [a for a in calls if a[:2] == ("pr", "edit")]
@@ -922,7 +922,7 @@ class Ready(Base):
         self.assertNotIn("pr_title_new", self.task)
 
     def test_a_refused_description_takes_its_title_with_it(self):
-        from herdr_task import github
+        from shepherdr_task import github
         calls = self.title_and_body(False)
         with self.assertRaises(github.Refused):
             github.pr_describe(self.store, self.task, "Done")
@@ -932,7 +932,7 @@ class Ready(Base):
     def test_a_refused_issue_line_posts_no_summary_comment(self):
         """#635's review: the summary comment goes on its pull request only once its Part of #n lines are there; a
         refused edit posts none (nothing of that hand-in is kept)."""
-        from herdr_task import github, issue_link
+        from shepherdr_task import github, issue_link
         calls = []
 
         def gh(*a):
@@ -949,7 +949,7 @@ class Ready(Base):
     def test_a_request_limit_hold_keeps_its_unlinked_path(self):
         """#635's review: Herdr's own wait for GitHub's request limit is no refusal: Unlinked, as before, never
         LinkRefused (the hand-in kept)."""
-        from herdr_task import ghbudget, issue_link
+        from shepherdr_task import ghbudget, issue_link
 
         def gh(*a):
             if a[:2] == ("pr", "view"):
@@ -963,7 +963,7 @@ class Ready(Base):
     def person_s_pr(self, ok):
         """A pull request a person wrote, the task naming #581 and #600 (#600 not on it yet), on a fake GitHub that takes
         (ok) or refuses every edit: (the edits asked, its description)."""
-        from herdr_task import github
+        from shepherdr_task import github
         there, edits = {"body": "Part of #581\n\nTheirs."}, []
 
         def gh(*a):
@@ -984,7 +984,7 @@ class Ready(Base):
     def test_a_new_title_carries_the_issue_lines_in_its_one_edit(self):
         """#635's review round 2: --pr-title and a new --issue on a person's description: one edit carries the title
         and the Part of #600 line, so the issue link's own edit never follows a title already taken."""
-        from herdr_task import github, issue_link
+        from shepherdr_task import github, issue_link
         edits, there = self.person_s_pr(True)
         self.task.update(pr_title="New title", pr_title_new=True)
         github.pr_describe(self.store, self.task, "Done")
@@ -995,7 +995,7 @@ class Ready(Base):
         self.assertEqual(len(edits), 1)
 
     def test_a_refused_title_with_its_issue_lines_is_a_refused_link(self):
-        from herdr_task import github, issue_link
+        from shepherdr_task import github, issue_link
         edits, there = self.person_s_pr(False)
         self.task.update(pr_title="New title", pr_title_new=True)
         with self.assertRaises(issue_link.LinkRefused) as e:
@@ -1006,7 +1006,7 @@ class Ready(Base):
     def test_a_no_review_line_carries_the_issue_lines_in_its_one_edit(self):
         """#635's review round 2: a person's description gets its no-review line and the Part of #600 line in one edit,
         never the line published and then the link's edit refused."""
-        from herdr_task import github, review_without
+        from shepherdr_task import github, review_without
         self.patch(review_without, "holds", lambda t: True)
         self.patch(review_without, "note", lambda t: "No review ran on this change.")
         edits, there = self.person_s_pr(True)
@@ -1018,7 +1018,7 @@ class Ready(Base):
     def test_a_request_limit_on_herdr_s_own_description_is_never_ready(self):
         """#635's review round 2: Herdr's own description, its edit held for the request limit after it was read: as on
         main, never a success (VisionUnsaid: nothing of this hand-in kept, its pull request still the earlier one's)."""
-        from herdr_task import ghbudget, github
+        from shepherdr_task import ghbudget, github
         saved, first, there = self.second_ready(None)
         self.edit_saved(issues=[], pr={"number": 7, "repo": "o/r", "url": "https://github.com/o/r/pull/7"})   # no issue line to read back
         # its vision part already as this hand-in's (only its summary is new): the description's one edit is the only one
@@ -1135,8 +1135,8 @@ class WhichAnswers(Base):
 
     def setUp(self):
         super().setUp()
-        from herdr_task import launch
-        from herdr_task import review_records as rr
+        from shepherdr_task import launch
+        from shepherdr_task import review_records as rr
         self.rr = rr
         self.task.update(state="todo", started=0, agents=[])
         for name, value in (("instructions", lambda role: ""), ("closing_line", lambda *a, **k: ""),
@@ -1174,7 +1174,7 @@ class WhichAnswers(Base):
         return vision.check_words(self.store, self.task)
 
     def test_the_brief_says_how_to_mark_the_answers(self):
-        part = vision.brief_part(self.store, self.task, "herdr-task", "/p")
+        part = vision.brief_part(self.store, self.task, "shepherdr-task", "/p")
         self.assertIn(f"one numbered line each between a line `{vision.PR_START}` and a line `{vision.PR_END}`", part)
         self.assertIn('names the answers it checked with `--vision "<them>"`', part)
 
@@ -1307,7 +1307,7 @@ class WhichAnswers(Base):
         self.assertEqual(self.line(self.ANSWERS), "Its reviewer checked this change against the vision")
 
     def test_a_copy_without_a_whole_vision_part_records_no_answers(self):
-        from herdr_task import review_issues
+        from shepherdr_task import review_issues
         for body in ("No vision part at all.", vision.PR_START + "\n1. Serves.\n2. Hides nothing.\n(no end mark)",
                      vision.PR_START + "\n1. Serves.\n" + "x" * review_issues.DESCRIPTION_MAX + "\n" + vision.PR_END):
             self.task.pop("reviews", None)
@@ -1412,7 +1412,7 @@ class Command(Base):
             with contextlib.redirect_stdout(out):
                 vision.cmd_vision(argparse.Namespace(id=None, folder=self.main, json=True, text=False, space=None))
             return json.loads(out.getvalue())
-        from herdr_task import vision_start   # a Codex Assistant, or a Claude Code without the flag (#620's own tests)
+        from shepherdr_task import vision_start   # a Codex Assistant, or a Claude Code without the flag (#620's own tests)
         self.patch(vision_start, "takes_flag", lambda argv: False)
         self.put(self.main, "VISION.md", TEXT)
         self.assertEqual(look()["assistant"], "note")

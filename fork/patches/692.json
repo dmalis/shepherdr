@@ -2,12 +2,12 @@
   "issue": 692,
   "name": "ready takes a PR description from a file",
   "files": [
-    "mods/tasks/bin/herdr_task/pr_body_file.py",
-    "mods/tasks/bin/herdr_task/cli.py",
-    "mods/tasks/bin/herdr_task/commands.py",
+    "mods/tasks/bin/shepherdr_task/pr_body_file.py",
+    "mods/tasks/bin/shepherdr_task/cli.py",
+    "mods/tasks/bin/shepherdr_task/commands.py",
     "templates/worker.md"
   ],
   "tests": [
-    "test/test_herdr_task.py::ReadyAndPrFlow"
+    "test/test_shepherdr_task.py::ReadyAndPrFlow"
   ]
 }

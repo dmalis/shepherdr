@@ -14,14 +14,14 @@ const codex = { agent: "codex", model: "gpt-5", effort: null, fast: false, perm:
 
 function withFile(d: any, fn: (path: string) => void) {
   const dir = mkdtempSync(join(tmpdir(), "shep-335-"));
-  const was = process.env.HERDR_TASK_SETTINGS;
+  const was = process.env.SHEPHERDR_TASK_SETTINGS;
   const path = join(dir, "settings.json");
-  process.env.HERDR_TASK_SETTINGS = path;
+  process.env.SHEPHERDR_TASK_SETTINGS = path;
   try {
     writeFileSync(path, JSON.stringify(d));
     fn(path);
   } finally {
-    process.env.HERDR_TASK_SETTINGS = was;
+    process.env.SHEPHERDR_TASK_SETTINGS = was;
     rmSync(dir, { recursive: true, force: true });
   }
 }
@@ -90,7 +90,7 @@ test("moving the serving machine renames the repos' machines, as the spaces' ids
   expect(relocateSettings(file, toVm).repos).toEqual({ "box:/home/u/shop": { tasks: { merge: "auto" } }, "/srv/api": { tasks: { proof: false } } });
 });
 
-// dmalis/shepherdr#602, What applies here: a repo's rows say where each value comes from, as herdr-task merges the layers.
+// dmalis/shepherdr#602, What applies here: a repo's rows say where each value comes from, as shepherdr-task merges the layers.
 const rowsOf = (c: any, key: string) => Object.fromEntries(c.repos.find((x: any) => x.key === key).applies.map((r: any) => [r.id, r]));
 const cfg = () => configOf({ defaults: { Chats: pick, Tasks: pick, Reviews: pick } as any, spaces: ["sproot", "spshop"], secrets: [], plans: [], repos: reposOf(spaces, tasks, "box") });
 
@@ -133,14 +133,14 @@ test("#602: another machine's repo by its own key, its older machine layer, and 
     // its machine's older layer, never this machine's
     expect([api.merge.value, api.merge.from]).toEqual(["When all checks pass", "legacy"]);
     expect([shop.merge.value, shop.merge.from]).toEqual(["Right away", "legacy"]);
-    // the repo's effort over Everywhere's agent and model, as herdr-task merges a pick (the editor's whole-pick overlay
+    // the repo's effort over Everywhere's agent and model, as shepherdr-task merges a pick (the editor's whole-pick overlay
     // shows Everywhere's here)
     expect([api.agent.value, api.agent.from, api.agent.note]).toEqual(["Claude Code · opus · high", "project", "Agent and model from Everywhere"]);
     expect([api.must_fix.value, api.must_fix.from]).toEqual(["Everything", "everywhere"]);
   });
 });
 
-test("#602: an older file's two spaces on one folder: a task gets its own space's rows, as herdr-task's repo_own", () => {
+test("#602: an older file's two spaces on one folder: a task gets its own space's rows, as shepherdr-task's repo_own", () => {
   const f = { spaces: { spa: { folder: "/r/old", tasks: { merge: "auto" } }, spb: { folder: "/r/old", tasks: { merge: "ask" } } } };
   const first = repoOwn(f, { key: "/r/old", spaces: ["spa", "spb"] });
   expect(first).toEqual({ tasks: { merge: "auto" } });
@@ -172,7 +172,7 @@ test("#602: an older file's two spaces on one folder: a task gets its own space'
 test("#602: a project's change on an older file changes that one setting for every task, never another", () => {
   const scope = { id: "vm/b", name: "b", machine: "vm", folder: "/r", repo: "vm:/r" };
   const read = (path: string) => JSON.parse(readFileSync(path, "utf8"));
-  // what a task in each space gets (herdr-task's repo_own with its own space)
+  // what a task in each space gets (shepherdr-task's repo_own with its own space)
   const gets = (f: any, space: string) => repoOwnAt(f, "vm:/r", "/r", "vm", space, REPO_SECTIONS).tasks ?? {};
   // its spaces differ (a task in vm/b starts with Proof off): Merge goes into each, vm/b's Proof stays off, no repo entry
   withFile({ spaces: { "vm/a": { folder: "/r" }, "vm/b": { folder: "/r", tasks: { merge: "auto", proof: false } } } }, (path) => {
@@ -213,4 +213,30 @@ test("#602: the facts a task's record gives for its merge, its own speed, and a 
   const back = { back: { at: 1, why: "its pull request doesn't name its issue on GitHub yet" } };
   expect(taskFacts({ state: "running", ...back }).backWhy).toBe("its pull request doesn't name its issue on GitHub yet");
   expect(taskFacts({ state: "ready", ...back }).backWhy).toBeUndefined();
+});
+
+test("both Claude Code and Codex review: on Everywhere or for a repo, kept when the Reviewer pick changes, off over a level below", () => {
+  withFile({}, (path) => {
+    const read = () => JSON.parse(readFileSync(path, "utf8"));
+    const conf = () => configOf({ defaults: { Chats: pick, Tasks: pick, Reviews: pick } as any, spaces: [], secrets: [], plans: [], repos: reposOf(spaces, tasks, "box") });
+    expect(conf().all.reviewBoth).toBe(false);
+    setConfig("all", "reviewBoth", true);
+    expect(read().everywhere.reviewer).toEqual({ agents: ["claude", "codex"] });
+    expect(conf().all.reviewBoth).toBe(true);
+    // picking the Reviewer's model keeps the list (shepherdr-task gives that pick to the reviewer on its CLI)
+    setConfig("all", "agents.Reviews", codex);
+    expect(read().everywhere.reviewer).toEqual({ ...codex, agents: ["claude", "codex"] });
+    setConfig("all", "agents.Reviews", null);
+    expect(read().everywhere.reviewer).toEqual({ agents: ["claude", "codex"] });
+    // a repo turns it off for its own tasks; Reset goes back to Everywhere's
+    setConfig("repo:/home/u/dev/shop", "reviewBoth", false);
+    expect(read().repos["/home/u/dev/shop"].reviewer).toEqual({ agents: [] });
+    let shop = conf().repos!.find((x) => x.key === "/home/u/dev/shop")!;
+    expect([shop.reviewBoth, shop.own]).toEqual([false, ["reviewBoth"]]);
+    setConfig("repo:/home/u/dev/shop", "reviewBoth", null);
+    shop = conf().repos!.find((x) => x.key === "/home/u/dev/shop")!;
+    expect([shop.reviewBoth, shop.own]).toEqual([true, []]);
+    setConfig("all", "reviewBoth", false);
+    expect(conf().all.reviewBoth).toBe(false);
+  });
 });

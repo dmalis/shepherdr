@@ -12,7 +12,7 @@ import unittest
 from unittest import mock
 
 from test_feedback_found import DAY, World, fb  # noqa: E402  (World has no tests of its own: none run twice)
-import herdr_task.feedback_page as page  # noqa: E402
+import shepherdr_task.feedback_page as page  # noqa: E402
 
 
 class Person(World):
@@ -25,7 +25,7 @@ class Person(World):
         self.addCleanup(env.stop)
         os.environ.pop("HC_TERMINAL_ID", None)
         os.environ.pop("HC_TERMINAL_SOCKET", None)
-        foreign = mock.patch("herdr_task.base.FOREIGN_TERMINAL", False, create=True)
+        foreign = mock.patch("shepherdr_task.base.FOREIGN_TERMINAL", False, create=True)
         foreign.start()
         self.addCleanup(foreign.stop)
 
@@ -164,7 +164,7 @@ class Person(World):
         """base drops a terminal id from another core session (FOREIGN_TERMINAL): still refused, as a bare socket is."""
         key = self.report()
         raw = self.raw()
-        with mock.patch("herdr_task.base.FOREIGN_TERMINAL", True, create=True):
+        with mock.patch("shepherdr_task.base.FOREIGN_TERMINAL", True, create=True):
             code, out = self.person("--key", key, "--undo")
         self.assertNotEqual(code, 0)
         self.assertIn("Only the person", out)
@@ -176,8 +176,8 @@ class Person(World):
 
     def test_the_assistants_own_no_still_works(self):
         key = self.report()
-        self.caller = {"labels": {"herdr.role": "coordinator", "herdr.coordinator.space": "sp1"}, "name": "assistant"}
-        with mock.patch("herdr_task.launch.is_coordinator", lambda k: True):
+        self.caller = {"labels": {"shepherdr.role": "coordinator", "shepherdr.coordinator.space": "sp1"}, "name": "assistant"}
+        with mock.patch("shepherdr_task.launch.is_coordinator", lambda k: True):
             os.environ["HC_TERMINAL_ID"] = "t5"
             code, out = self.say("--key", key, "--no", "--json")
         self.assertEqual(code, 0, out)
@@ -186,8 +186,8 @@ class Person(World):
     # ---- what the chat sees (review round 1) ----------------------------------------------------
 
     def assistant(self, *argv):
-        self.caller = {"labels": {"herdr.role": "coordinator", "herdr.space": "sp1"}, "name": "assistant"}
-        with mock.patch("herdr_task.launch.is_coordinator", lambda k: True):
+        self.caller = {"labels": {"shepherdr.role": "coordinator", "shepherdr.space": "sp1"}, "name": "assistant"}
+        with mock.patch("shepherdr_task.launch.is_coordinator", lambda k: True):
             return self.say(*argv)
 
     def test_not_now_keeps_it_out_of_the_chat_until_it_comes_back(self):
@@ -210,31 +210,31 @@ class Person(World):
 
     def test_a_box_report_from_another_machines_space_goes_to_no_chat_here(self):
         # this core's sp2 is another space than vm's sp2: kept for the page, never handed to the local sp2's chat
-        with mock.patch("herdr_task.launch.coordinator_in", lambda sp: self.assistants.get(sp.split("/")[-1])):
+        with mock.patch("shepherdr_task.launch.coordinator_in", lambda sp: self.assistants.get(sp.split("/")[-1])):
             code, out = self.person("Feedback page needs a search", "--person", "--space", "vm/sp2", "--json")
         self.assertEqual(code, 0, out)
         self.assertEqual((json.loads(out)["why"], self.held), ("elsewhere", []))
         self.assertEqual(self.listed()[0]["space"], "vm/sp2")
         # nor listed or offered in this machine's sp2 chat, whose id only looks the same
         self.assistants = {"sp1": "t5"}
-        self.caller = {"labels": {"herdr.role": "coordinator", "herdr.space": "sp2"}, "name": "assistant"}
-        with mock.patch("herdr_task.launch.is_coordinator", lambda k: True):
+        self.caller = {"labels": {"shepherdr.role": "coordinator", "shepherdr.space": "sp2"}, "name": "assistant"}
+        with mock.patch("shepherdr_task.launch.is_coordinator", lambda k: True):
             self.assertEqual(json.loads(self.say("--list", "--json")[1]), [])
             key = self.listed()[0]["key"]
             self.assertEqual(json.loads(self.say("--key", key, "--json")[1])["why"], "elsewhere")
 
     def test_the_persons_calls_are_never_sent_to_another_machine(self):
-        from herdr_task import cli
+        from shepherdr_task import cli
         for argv in (["--key", "k1", "--later", "week"], ["--key", "k1", "--undo"], ["--key", "k1", "--no", "--person"],
                      ["The page needs a search", "--person", "--space", "sp1"], ["--key", "k1", "--later=week"],
                      ["--key", "k1", "--lat", "week"], ["--key", "k1", "--und"], ["--key", "k1", "--no", "--pers"]):
             with mock.patch.object(cli, "remote", side_effect=AssertionError("sent")):
                 out = io.StringIO()
-                with mock.patch.object(sys, "argv", ["herdr-task", "--on", "vm", "feedback", *argv]), contextlib.redirect_stderr(out):
+                with mock.patch.object(sys, "argv", ["shepherdr-task", "--on", "vm", "feedback", *argv]), contextlib.redirect_stderr(out):
                     self.assertEqual(cli.main(), 1, argv)
                 self.assertIn("own Feedback page", out.getvalue())
         # a line that only reads like one, after --, is an agent's ordinary report there
-        with mock.patch.object(cli, "remote", return_value=0) as sent, mock.patch.object(sys, "argv", ["herdr-task", "--on", "vm", "feedback", "--", "--undo is broken"]):
+        with mock.patch.object(cli, "remote", return_value=0) as sent, mock.patch.object(sys, "argv", ["shepherdr-task", "--on", "vm", "feedback", "--", "--undo is broken"]):
             self.assertEqual(cli.main(), 0)
         sent.assert_called_once()
 

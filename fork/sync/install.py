@@ -3,7 +3,7 @@
 - `baseline`: reads what is installed (`installed.json`, the install folder's HEAD and its VERSION) and proves it
   matches the state's baseline; `--capture` writes it the first time.
 - `install`: the checks before anything moves, the before-pictures for health, the run's own sync hold, then the
-  install folder moved to the candidate and the update asked for (`herdr-task update-shepherdr`, with the hold
+  install folder moved to the candidate and the update asked for (`shepherdr-task update-shepherdr`, with the hold
   patch's variable), its outcome read from its JSON state, never from an exit code.
 - `health`: every line must hold, `shepherdr doctor` last. A pass makes the candidate the baseline.
 - `rollback`: the install step aimed at the baseline, with its own checks first, then health against the baseline.
@@ -17,6 +17,7 @@ read only there. A scratch root (the rehearsal, tests) has none of them."""
 import hashlib
 import json
 import os
+import calendar
 import re
 import shutil
 import subprocess
@@ -24,7 +25,7 @@ import sys
 import tempfile
 import time
 
-from . import gate, patches, state
+from . import gate, names, patches, release, state
 from .release import git, is_ancestor, rev, tree
 from .state import Refused
 
@@ -34,7 +35,7 @@ HOOK_FILES = (".claude/settings.json", ".codex/hooks.json")
 HOOK_NAMES = {".claude/settings.json": "Claude Code's settings", ".codex/hooks.json": "Codex's hooks file"}
 HOLD_PATCH_TEST = "test_hold_patch.py"          # the hold patch's test, named in its patch list file (build task 5)
 # The run's own sync hold (Narrow exceptions, "Propagation to other machines"): no "install at <stamp>:", so
-# herdr-task's base.sync_held never clears it; only `shepherdr doctor` without HOLD_VAR lets go of it.
+# shepherdr-task's base.sync_held never clears it; only `shepherdr doctor` without HOLD_VAR lets go of it.
 HOLD_LINE = "held by the fork's sync until its health check passes: run shepherdr doctor"
 HOLD_VAR = "SHEPHERDR_KEEP_SYNC_HOLD"            # on the update only: the hold patch keeps the installer off the hold
 PIPELINE_CODE = ("fork/bin", "fork/sync")        # what a rehearsal covers
@@ -144,25 +145,27 @@ def stamp_epoch(at):
         return None
 
 
-# --- the installed herdr-task, asked for what only it knows ---
+# --- the installed shepherdr-task, asked for what only it knows ---
 
 PROBE = r'''
-import json, os, sys
+import importlib, json, os, sys
 sys.path.insert(0, sys.argv[1])
+pkg = sys.argv.pop(3)  # the installed copy's package: shepherdr_task, or an older install's (names.py)
+mod = lambda name: importlib.import_module(pkg + "." + name)
 if sys.argv[2] == "path":
-    from herdr_task import self_update
+    self_update = mod("self_update")
     print(json.dumps({"path": self_update.clean_env(dict(os.environ)).get("PATH", "")}))
 elif sys.argv[2] == "holds":
-    from herdr_task import layout
+    layout = mod("layout")
     home = sys.argv[3]
     w = layout.Where(home=home, env=None if sys.argv[4] == "live" else {})
     print(json.dumps({"paths": [os.path.join(home, ".herdr", "sync-hold"), os.path.join(w.roots["state"], "sync-hold")]}))
 elif sys.argv[2] == "service":
-    from herdr_task import layout
+    layout = mod("layout")
     w = layout.Where(home=sys.argv[3], env=None if sys.argv[4] == "live" else {})
     print(json.dumps({"dir": w.path("service")}))
 elif sys.argv[2] == "triage":
-    from herdr_task import store, triage
+    store, triage = mod("store"), mod("triage")
     out = {}
     for f in sys.argv[3:]:
         if triage.plugin_off(triage.PLUGIN):
@@ -176,7 +179,7 @@ elif sys.argv[2] == "triage":
         out[f] = None if a is None else bool(triage.paused(a))  # its schedule unreadable or gone: unknown
     print(json.dumps({"paused": out}))
 else:
-    from herdr_task import base, scheduler
+    base, scheduler = mod("base"), mod("scheduler")
     print(json.dumps({"hash": scheduler.script_hash(), "store": base.STORE}))
 '''
 
@@ -186,14 +189,14 @@ MERGED_PR = re.compile(r"(?:\(#(\d+)\)\s*$|^Merge pull request #(\d+)\b)")
 def triage_hold(s, repo, base, sha, links_path=None):
     """dmalis/shepherdr#235 (fork/specs/issue-loop.md, "Guards"): while Triage is paused, the install holds any Triage
     fix merged between the installed build and the candidate (blocker `triage-paused`). Triage's record unreadable, or
-    the pause unreadable: it holds too. The record is the installed herdr-task's (its store); a fix is seen by its
+    the pause unreadable: it holds too. The record is the installed shepherdr-task's (its store); a fix is seen by its
     squash or merge commit's subject (Shepherdr merges a fix by squash where the repo allows it)."""
     from . import issues
     path = links_path
     if not path:
-        store = (probe(s, "store") or {}).get("store")  # the installed herdr-task's store (triage.RECORD's folder)
+        store = (probe(s, "store") or {}).get("store")  # the installed shepherdr-task's store (triage.RECORD's folder)
         if not isinstance(store, str) or not store:
-            raise Refused("the installed herdr-task can't say where its tasks are kept (Triage's record)",
+            raise Refused("the installed shepherdr-task can't say where its tasks are kept (Triage's record)",
                           outcome="held", kind="install", gate="triage", blocker="triage-paused")
         path = os.path.join(store, issues.TRIAGE_FILE)
     links = issues.triage_links(path)
@@ -225,20 +228,38 @@ def triage_hold(s, repo, base, sha, links_path=None):
                       gate="triage", blocker="triage-paused", prs=fixes)
 
 
+def installed_names(s):
+    """(entry, package) of the installed copy's task CLI: the name its build's tree has (installed.json's build, in the
+    install folder's history). A rollback across upstream's rename leaves the other name's files beside the ones in
+    use, so the folders alone can't tell; without a readable build, names.py's guess from them."""
+    try:
+        with open(s.record, encoding="utf-8") as f:
+            build = json.load(f).get("build")
+    except (OSError, ValueError, AttributeError):
+        build = None
+    if isinstance(build, str) and build:
+        has = {n: git(s.folder, "cat-file", "-e", f"{build}:mods/tasks/bin/{n}_task")[0] for n in (names.NEW, names.OLD)}
+        if has[names.NEW] != has[names.OLD]:
+            n = names.NEW if has[names.NEW] else names.OLD
+            return os.path.join(s.tasks_bin, f"{n}-task"), f"{n}_task"
+    return names.task_entry(s.tasks_bin), names.package(s.tasks_bin)
+
+
 def probe(s, what, *args):
-    code, out, _ = run([sys.executable, "-c", PROBE, s.tasks_bin, what, *args], timeout=60)
+    code, out, _ = run([sys.executable, "-c", PROBE, s.tasks_bin, what, installed_names(s)[1], *args],
+                       timeout=60)
     v = json_line(out) if code == 0 else None
     return v if isinstance(v, dict) else None
 
 
 def installed_cli(s):
     """Where `shepherdr` resolves for the runner, or a Refused. Live: on the run's PATH with the guard's folder taken
-    out by the installed herdr-task's own self_update.clean_env (the run's own PATH finds the guard's first). A
+    out by the installed shepherdr-task's own self_update.clean_env (the run's own PATH finds the guard's first). A
     scratch root: its own .local/bin/shepherdr."""
     if s.live:
         v = probe(s, "path")
         if not v:
-            raise Refused("the installed herdr-task can't say the runner's PATH", outcome="held", kind="install",
+            raise Refused("the installed shepherdr-task can't say the runner's PATH", outcome="held", kind="install",
                           gate="cli")
         found = shutil.which("shepherdr", path=v["path"])
     else:
@@ -307,14 +328,14 @@ def carries_hold_patch(repo, sha):
 
 
 def hold_paths(s):
-    """The two files that hold the sync to other machines, where the installed herdr-task's base.sync_held reads
+    """The two files that hold the sync to other machines, where the installed shepherdr-task's base.sync_held reads
     them and `shepherdr doctor` takes them away (bin/shepherdr's hold_paths without HOLD_VAR): ~/.herdr/sync-hold
     and Shepherdr's state folder's sync-hold. A scratch root's, like the installer's --root, ignores SHEPHERDR_HOME
     and XDG_*. Refused (nothing moved) when the installed layout can't say."""
     v = probe(s, "holds", s.home, "live" if s.live else "root")
     paths = v.get("paths") if v else None
     if not (isinstance(paths, list) and len(paths) == 2 and all(isinstance(x, str) and os.path.isabs(x) for x in paths)):
-        raise Refused("the installed herdr-task can't say where the sync hold goes; nothing moved", outcome="held",
+        raise Refused("the installed shepherdr-task can't say where the sync hold goes; nothing moved", outcome="held",
                       kind="install", gate="hold")
     return paths
 
@@ -382,6 +403,147 @@ def hook_shas(s):
     return out
 
 
+def crossed_rename(repo, base, sha):
+    """Whether sha is past upstream's 3.2.27 rename and base before it (its task CLI package is the older one)."""
+    pkg = "mods/tasks/bin/"
+    return bool(base and sha and git(repo, "cat-file", "-e", f"{base}:{pkg}{names.OLD}_task")[0]
+                and git(repo, "cat-file", "-e", f"{sha}:{pkg}{names.NEW}_task")[0])
+
+
+def kept_registrations(s, since):
+    """The MCP registrations the rename's move changed since `since` (epoch seconds), as it kept them (dmalis/shepherdr
+    #734: rename-backup/<run>/mcp-registrations.json under Shepherdr's state folder), oldest first: [row]. Only rows
+    marked `changed`: a row the move kept but never changed (or an older backup without the mark) is left alone."""
+    import importlib
+    if gate.TASKS_BIN not in sys.path:
+        sys.path.insert(0, gate.TASKS_BIN)
+    layout = importlib.import_module(names.package(gate.TASKS_BIN) + ".layout")
+    root = os.path.join(layout.Where(s.home, None if s.live else {}).roots["state"], "rename-backup")
+    rows = []
+    for run in sorted(os.listdir(root)) if os.path.isdir(root) else []:
+        path = os.path.join(root, run, "mcp-registrations.json")
+        try:
+            if os.path.getmtime(path) < since:
+                continue
+            with open(path, encoding="utf-8") as f:
+                got = json.load(f)
+        except (OSError, ValueError):
+            continue
+        # only what the move changed (its CLI removed the old one): never one it left alone, as a disabled Codex
+        # server, which a replay would turn on again without its settings (the Assistant's check of #733)
+        rows += [dict(r, _from=path) for r in got if isinstance(r, dict) and r.get("changed") is True
+                 and r.get("agent") in ("claude", "codex")
+                 and isinstance(r.get("put_back"), list) and r["put_back"][:1] == [r["agent"]]]
+    return rows
+
+
+def restore_labels(s):
+    """Back before upstream's rename: each live terminal's task labels under the names the baseline reads (the
+    review of #733: the move renamed them, so the older service lost its running workers). -> (ok, why)."""
+    import importlib
+    if gate.TASKS_BIN not in sys.path:
+        sys.path.insert(0, gate.TASKS_BIN)
+    rename = importlib.import_module(names.package(gate.TASKS_BIN) + ".rename")
+    try:
+        return rename.restore_old_labels(home=s.home)
+    except Exception as e:      # never a reason to leave the rollback unreported: its health line says so
+        return False, f"the task labels couldn't be given back ({type(e).__name__})"
+
+
+WHAT = {"present": "nothing to do", "missing": "add it back from the backup", "unsure": "compare with the backup"}
+WHO = {"claude": "Claude Code", "codex": "Codex"}
+
+
+def registrations_now(s, p, rows, now=time.time):
+    """The Assistant's call on #733: a rollback changes no MCP registration, and says as little as it can about them.
+    Each one the move changed (the oldest row per server: the one from before it) -> [{agent, scope, name, state,
+    what}], where state is present (as it was before the move), missing, or unsure (different, or its agent's list
+    can't be read), and what is the state's own guidance, never a removal. No command, argument or config value goes
+    in there: those can hold keys. The full before and after go in one owner-only file (0600) in the sync's state
+    folder -> (entries, its path), or ([], None) with nothing changed."""
+    seen, picked = set(), []
+    for r in rows:
+        key = (r["agent"], r.get("scope"), r.get("project"), r.get("name"))
+        if key not in seen:
+            seen.add(key)
+            picked.append(r)
+    if not picked:
+        return [], None
+    claude = codex = None
+    entries, kept = [], []
+    for r in picked:
+        if r["agent"] == "claude":
+            claude = _claude_servers(s) if claude is None else claude
+            got = None if claude is None else claude["user"] if r.get("scope") == "user" else \
+                claude["local"].get(r.get("project")) or {}
+            here = None if got is None else got.get(r.get("name"), False)
+            same = lambda now_, before: now_ == before
+        else:
+            codex = _codex_servers(s) if codex is None else codex
+            here = None if codex is None else codex.get(r.get("name"), False)
+            same = lambda now_, before: _codex_run(now_) == _codex_run(before)
+        before = r.get("server")
+        state_ = "missing" if here is False else \
+            "present" if isinstance(here, dict) and isinstance(before, dict) and same(here, before) else "unsure"
+        scope = str(r.get("scope") or "user")
+        entries.append({"agent": r["agent"], "scope": scope, "name": str(r.get("name")), "state": state_,
+                        "what": WHAT[state_]})
+        kept.append({**{k: r.get(k) for k in ("agent", "scope", "project", "name")}, "state": state_,
+                     "before": before, "after": r.get("put_new"), "put_back": r.get("put_back")})
+    os.makedirs(p.dir, exist_ok=True)
+    fd, path = tempfile.mkstemp(prefix=time.strftime("rollback-mcp-%Y%m%d-%H%M%S-", time.gmtime(now())),
+                                suffix=".json", dir=p.dir)     # 0600: its rows can hold keys
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(kept, f, indent=1)
+        f.flush()
+        os.fsync(f.fileno())
+    return entries, path
+
+
+def _claude_servers(s):
+    """{user: {name: server}, local: {project: {name: server}}} from Claude Code's own file, read only (as the rename
+    reads it); None when it can't be read."""
+    try:
+        with open(os.path.join(s.home, ".claude.json"), encoding="utf-8") as f:
+            d = json.load(f)
+    except FileNotFoundError:
+        d = {}
+    except (OSError, ValueError):
+        return None
+    if not isinstance(d, dict):
+        return None
+    servers = lambda v: v.get("mcpServers") if isinstance(v, dict) and isinstance(v.get("mcpServers"), dict) else {}
+    projects = d.get("projects") if isinstance(d.get("projects"), dict) else {}
+    return {"user": servers(d), "local": {proj: servers(v) for proj, v in projects.items()}}
+
+
+def _codex_servers(s):
+    """{name: server} from `codex mcp list --json` (Codex's own documented command, read only); None when it fails."""
+    code, out, _ = run(["codex", "mcp", "list", "--json"], cwd=s.home, timeout=60)
+    try:
+        got = json.loads(out) if code == 0 else None
+    except ValueError:
+        return None
+    if not isinstance(got, list):
+        return None
+    return {x.get("name"): x for x in got if isinstance(x, dict) and x.get("name")}
+
+
+def _codex_run(server):
+    tr = (server or {}).get("transport") or {}
+    return tr.get("command"), list(tr.get("args") or []), dict(tr.get("env") or {})
+
+
+def registrations_line(entries, shown=None):
+    """Health's `mcp` line on a rollback across the rename: always ok (it changes nothing). Names each registration
+    by agent, scope and name, its state and what to do, and the owner-only file with the before and after."""
+    if not entries:
+        return True, None
+    return True, (f"the update's MCP registrations are left as they are; before and after are in {shown} "
+                  "(owner-only): " + "; ".join(f"{WHO[e['agent']]}'s {e['name']} ({e['scope']}): {e['state']}, "
+                                               f"{e['what']}" for e in entries))
+
+
 def hooks_would_change(s, repo, sha):
     """The candidate's own rule, run on copies: [the files its update would write]. Raises Refused when it can't
     be told (the safe side)."""
@@ -434,7 +596,7 @@ def hooks_would_change(s, repo, sha):
 def assistants(refresh=False):
     """This machine's live Assistants' targets, or None when they can't be read. Other machines' aren't touched by
     an install here, so a link that drops meanwhile doesn't fail it."""
-    code, out, _ = run(["herdr-task", "assistants", "--json"] + (["--refresh"] if refresh else []), timeout=120)
+    code, out, _ = run([names.task(), "assistants", "--json"] + (["--refresh"] if refresh else []), timeout=120)
     rows = json_line(out) if code == 0 else None
     if not isinstance(rows, list):
         return None
@@ -443,7 +605,7 @@ def assistants(refresh=False):
 
 def scheduler_now(path):
     """What the scheduler's .scheduler.json says ({"hash", "pid", "mtime"}; empty when it can't be read), and
-    whether that pid is a running scheduler. herdr-task's scheduler writes the file once as it starts, so a re-exec
+    whether that pid is a running scheduler. shepherdr-task's scheduler writes the file once as it starts, so a re-exec
     (os.execv: the same pid) rewrites it and nothing else does."""
     try:
         with open(path, encoding="utf-8") as f:
@@ -457,8 +619,8 @@ def scheduler_now(path):
 
 
 def scheduler_alive(pid):
-    """Whether pid is a running herdr-task scheduler: its command line's words hold `scheduler` (it runs as
-    `<python> <herdr-task> scheduler`). `ps -ww -o command= -p` reads it whole on Linux and macOS (without -ww,
+    """Whether pid is a running shepherdr-task scheduler: its command line's words hold `scheduler` (it runs as
+    `<python> <shepherdr-task> scheduler`). `ps -ww -o command= -p` reads it whole on Linux and macOS (without -ww,
     Linux's ps cuts it at the terminal's or $COLUMNS's width, and the last word goes first)."""
     if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
         return False
@@ -467,7 +629,7 @@ def scheduler_alive(pid):
 
 
 def scheduler_line(s, since=None, sleep=time.sleep):
-    """None once a running scheduler runs the installed herdr-task (.scheduler.json's pid is a live scheduler and its
+    """None once a running scheduler runs the installed shepherdr-task (.scheduler.json's pid is a live scheduler and its
     hash is the installed script_hash()), else why not, in fixed words. The scheduler re-execs only between rounds,
     after its round and a 15 s nap, so while it is running it is waited for up to scheduler_wait_s(): a long round (it
     starts and checks tasks) is still on the old code, not a failure. One that isn't running fails after
@@ -492,19 +654,19 @@ def scheduler_line(s, since=None, sleep=time.sleep):
             elif dead_since is None:
                 dead_since = t
         if want is None and t - start >= health_wait_s():
-            return "the installed herdr-task can't say its code's hash"
+            return "the installed shepherdr-task can't say its code's hash"
         if dead_since is not None and (t - dead_since >= health_wait_s() or t - start >= scheduler_wait_s()):
             if was_alive:
-                return ("it ended after it re-execed onto the installed herdr-task" if now_["hash"] == want else
-                        "it ended instead of re-execing onto the installed herdr-task")
+                return ("it ended after it re-execed onto the installed shepherdr-task" if now_["hash"] == want else
+                        "it ended instead of re-execing onto the installed shepherdr-task")
             return "not running" + ("" if (first or {}).get("pid") else " (its .scheduler.json can't be read)")
         if dead_since is None and want is not None and t - start >= scheduler_wait_s():
             rewritten = (now_["hash"] != first["hash"] or
                          (since is not None and now_["mtime"] is not None and now_["mtime"] >= since))
             mins = f"{scheduler_wait_s() / 60:g} min"
             if rewritten:
-                return f"it re-execed, but onto other code than the installed herdr-task (waited {mins})"
-            return f"still on the old herdr-task after {mins}, though running: one long round, or stuck"
+                return f"it re-execed, but onto other code than the installed shepherdr-task (waited {mins})"
+            return f"still on the old shepherdr-task after {mins}, though running: one long round, or stuck"
         step = min(2.0, max(0.05, max(health_wait_s(), scheduler_wait_s()) / 15))
         sleep(min(step, max(0.05, start + scheduler_wait_s() - t)))      # never far past the ceiling
 
@@ -527,7 +689,7 @@ def service_page(s, timeout=5):
     """The running service serves the built page at / (live only). None, or why not."""
     v = probe(s, "service", s.home, "live")
     if not v or not v.get("dir"):
-        return "the installed herdr-task can't say where the service's files are"
+        return "the installed shepherdr-task can't say where the service's files are"
     try:
         with open(os.path.join(v["dir"], "service.json"), encoding="utf-8") as f:
             info = json.load(f)
@@ -558,32 +720,34 @@ def service_page(s, timeout=5):
 
 
 def tasks_answer(s, timeout=30):
-    """The installed herdr-task answers: `herdr-task list` in a scratch store and folder of its own (what the trial
+    """The installed shepherdr-task answers: `shepherdr-task list` in a scratch store and folder of its own (what the trial
     covered for our merges, which skip it). Never the person's task lists, never hc. None, or why not."""
-    entry = os.path.join(s.tasks_bin, "herdr-task")
+    entry = installed_names(s)[0]
     if not os.path.isfile(entry):
-        return "the installed herdr-task isn't there"
+        return "the installed shepherdr-task isn't there"
     scratch = tempfile.mkdtemp(prefix="fork-sync-tasks-")
     try:
         folder = os.path.join(scratch, "folder")
         os.makedirs(folder)
-        env = {k: v for k, v in os.environ.items() if not k.startswith(("HERDR_TASK_", "HC_"))}
-        env.update(HERDR_TASK_STORE=os.path.join(scratch, "store"),
-                   HERDR_TASK_SETTINGS=os.path.join(scratch, "settings.json"), SHEPHERDR_NO_MIGRATE="1")
+        env = {k: v for k, v in os.environ.items() if not k.startswith((*names.task_prefixes(), "HC_"))}
+        # both names: a rollback's health asks an older install's task CLI, which reads the old ones (names.py)
+        for prefix in names.task_prefixes():
+            env.update({prefix + "STORE": os.path.join(scratch, "store"), prefix + "SETTINGS": os.path.join(scratch, "settings.json")})
+        env.update(SHEPHERDR_NO_MIGRATE="1")
         code, out, _ = run([sys.executable, entry, "list", "--folder", folder, "--json"], env=env, timeout=timeout,
                            cwd=scratch)
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
     v = json_line(out) if code == 0 else None
     if not isinstance(v, dict) or not isinstance(v.get("tasks"), list):
-        return f"herdr-task list didn't answer (exit {code})"
+        return f"shepherdr-task list didn't answer (exit {code})"
     return None
 
 
 SCHEDULER_STEPS = (("not running", "not running"), ("it ended after", "ended after re-execing"),
                    ("it ended", "ended instead of re-execing"),
                    ("it re-execed", "re-execed onto other code"), ("still on the old", "still on the old code"),
-                   ("the installed herdr-task", "code hash unread"))
+                   ("the installed shepherdr-task", "code hash unread"))
 
 
 def step_words(name, why):
@@ -608,7 +772,7 @@ def until(check, wait, sleep=time.sleep):
 # --- asking for the update, and reading how it went ---
 
 def task_json(run_key, folder):
-    code, out, _ = run(["herdr-task", "show", run_key, "--folder", folder, "--json"], timeout=60)
+    code, out, _ = run([names.task(), "show", run_key, "--folder", folder, "--json"], timeout=60)
     v = json_line(out) if code == 0 else None
     return v if isinstance(v, dict) else None
 
@@ -616,22 +780,22 @@ def task_json(run_key, folder):
 def may_ask(run_key, folder, env=None):
     """Whether update-shepherdr would take this run's ask: its terminal, open, and a run of a schedule the person let
     update. Checked before anything moves, so a refused ask never leaves the folder moved with nothing installed.
-    The terminal check compares with the task's store key from `show --json` (`<folder slug>#<id>`), which herdr-task
-    puts in a task's terminal as HERDR_BROWSER_TASK and compares with itself (`self_update.py`), never the short key."""
+    The terminal check compares with the task's store key from `show --json` (`<folder slug>#<id>`), which shepherdr-task
+    puts in a task's terminal as SHEPHERDR_BROWSER_TASK and compares with itself (`self_update.py`), never the short key."""
     env = os.environ if env is None else env
     t = task_json(run_key, folder)
     if not t:
-        return f"run {run_key} can't be read with herdr-task show"
+        return f"run {run_key} can't be read with shepherdr-task show"
     key = t.get("key")
     if not isinstance(key, str) or not key:
-        return f"run {run_key}'s key can't be read with herdr-task show, so its terminal can't be checked"
-    if env.get("HERDR_BROWSER_TASK") != key:
+        return f"run {run_key}'s key can't be read with shepherdr-task show, so its terminal can't be checked"
+    if names.env("BROWSER_TASK", env) != key:
         return f"only run {run_key}'s own terminal can ask for the update"
     if t.get("state") == "done":
         return f"run {run_key} is done"
     if not t.get("automation"):
         return f"{run_key} isn't a schedule's run"
-    code, out, _ = run(["herdr-task", "auto", "show", str(t["automation"]), "--folder", folder, "--json"], timeout=60)
+    code, out, _ = run([names.task(), "auto", "show", str(t["automation"]), "--folder", folder, "--json"], timeout=60)
     a = json_line(out) if code == 0 else None
     if not isinstance(a, dict) or not a.get("may_update"):
         return "the schedule may not update Shepherdr yet"
@@ -639,21 +803,21 @@ def may_ask(run_key, folder, env=None):
 
 
 def updater(s):
-    """What asks for the update. The real home: herdr-task. A scratch root never asks herdr-task (its runner updates
+    """What asks for the update. The real home: shepherdr-task. A scratch root never asks shepherdr-task (its runner updates
     this home's Shepherdr, whatever the root): it names its own updater with that CLI's update-shepherdr
     (FORK_SYNC_SCRATCH_UPDATER: the rehearsal's direct path, build task 6, or a test's fake), else nothing moves."""
     if s.live:
-        return "herdr-task"
+        return names.task()
     u = os.environ.get("FORK_SYNC_SCRATCH_UPDATER")
     if not u:
-        raise Refused("a scratch root never asks herdr-task for the update (that would update this home's Shepherdr): "
+        raise Refused("a scratch root never asks shepherdr-task for the update (that would update this home's Shepherdr): "
                       "name its updater in FORK_SYNC_SCRATCH_UPDATER; nothing moved", outcome="held",
                       kind="pipeline", gate="updater")
     return u
 
 
 def ask_update(s, run_key, folder):
-    """`herdr-task update-shepherdr <run> --folder <space> --no-wait`, from the run's own terminal, with HOLD_VAR:
+    """`shepherdr-task update-shepherdr <run> --folder <space> --no-wait`, from the run's own terminal, with HOLD_VAR:
     the runner (self_update.clean_env) and the installer's hand_over keep it, so the hold patch keeps the update off
     the run's hold. Only this call sets it. Its exit code says little: the outcome is read from its state
     (read_outcome)."""
@@ -696,7 +860,8 @@ def read_outcome(s, ask, now=time.time, sleep=time.sleep):
 
 def fetch_candidate(s, sha):
     """The fork's main fetched into the install folder (its remote `fork` added the first time) and the commit
-    there. Moves nothing."""
+    there. Moves nothing. -> the fork's main as this fetch got it, or None when the fetch failed (the commit was
+    there already): never an older FETCH_HEAD."""
     ok, url, _ = git(s.folder, "config", "--get", "remote.fork.url")
     if not ok:
         git(s.folder, "remote", "add", "fork", f"https://github.com/{state.REPO}.git")
@@ -704,10 +869,14 @@ def fetch_candidate(s, sha):
                       r"(?:\.git)?/?$", url):
         raise Refused(f"the install folder's remote fork isn't {state.REPO}", outcome="held", kind="install",
                       gate="folder")
-    git(s.folder, "fetch", "--no-tags", "fork", "main", timeout=600)
+    fetched, _, _ = git(s.folder, "fetch", "--no-tags", "fork", "main", timeout=600)
     if not git(s.folder, "cat-file", "-e", f"{sha}^{{commit}}")[0]:
         raise Refused(f"{sha[:12]} isn't in the install folder after fetching the fork's main", outcome="held",
                       kind="install", gate="folder")
+    if not fetched:
+        return None
+    ok, tip, _ = git(s.folder, "rev-parse", "--verify", "FETCH_HEAD^{commit}")
+    return tip.strip() if ok and tip.strip() else None
 
 
 def checkout(s, sha):
@@ -747,7 +916,11 @@ def read_baseline(s):
     return seen
 
 
-def baseline(p, run_key, folder, capture=False, live=True, hostname=None):
+def baseline(p, run_key, folder, capture=False, live=True, hostname=None, adopt=None):
+    """What is installed, proven to be the recorded baseline (the first run captures it). `adopt`: the person
+    installed by hand and said so; the SHA they installed (as the held line showed it) becomes the baseline when it is
+    what the install folder has and what installed.json says was built, whole and clean, on the fork's main (something
+    this fork built), and the installed shepherdr-task answers."""
     s = site(p, live, hostname)
     with state.locked(p) as st:
         state.owns_lease(st, run_key, folder)
@@ -765,11 +938,48 @@ def baseline(p, run_key, folder, capture=False, live=True, hostname=None):
                 raise Refused("a baseline was recorded meanwhile", outcome="stop")
             st["baseline"] = dict(seen, captured=state.stamp())
         return {"baseline": seen, "captured": True}
+    if adopt:
+        return adopt_baseline(p, s, run_key, folder, have, seen, adopt)
     if have.get("sha") != seen["sha"] or have.get("version") != seen["version"]:
         raise Refused(f"the install folder is at {seen['sha'][:12]} ({seen['version']}), not the baseline "
                       f"{str(have.get('sha'))[:12]} ({have.get('version')}): someone installed by hand",
                       outcome="held", kind="pipeline", gate="baseline", seen=seen)
     return {"baseline": seen, "captured": False}
+
+
+def adopt_baseline(p, s, run_key, folder, have, seen, sha):
+    if not have:
+        raise Refused("no baseline is recorded yet: the first run captures it (baseline --capture)", outcome="stop")
+    if seen["sha"] != sha:
+        raise Refused(f"the install folder is at {seen['sha']}, not {sha}: nothing adopted", outcome="stop")
+    if have.get("sha") == sha:
+        return {"baseline": seen, "captured": False}
+    try:
+        tip = fetch_candidate(s, sha)    # the fork's main, by the install folder's remote `fork`: moves no checkout
+    except Refused as e:
+        raise Refused(f"{e.why}: nothing adopted", outcome="held", kind="pipeline", gate="baseline", seen=seen)
+    if not tip:
+        # the Assistant's check of #733: a failed fetch leaves an older FETCH_HEAD, which can't say what main is now
+        raise Refused("the fork's main couldn't be fetched into the install folder: nothing adopted", outcome="held",
+                      kind="pipeline", gate="baseline", seen=seen)
+    if not is_ancestor(s.folder, sha, tip):
+        raise Refused(f"{sha[:12]} isn't on the fork's main: only something this fork built becomes the baseline",
+                      outcome="held", kind="pipeline", gate="baseline", seen=seen)
+    build = (record(s) or {}).get("build")
+    if build != sha:
+        raise Refused(f"installed.json says the installed build is {str(build or 'unknown')[:12]}, not {sha[:12]}: "
+                      "the checkout moved without its install", outcome="held", kind="pipeline", gate="baseline",
+                      seen=seen)
+    why = tasks_answer(s)
+    if why:
+        raise Refused(f"the hand install's shepherdr-task doesn't answer: {why}", outcome="held", kind="pipeline",
+                      gate="baseline", seen=seen)
+    with state.locked(p) as st:
+        state.owns_lease(st, run_key, folder)
+        if (st.get("baseline") or {}).get("sha") != have.get("sha"):
+            raise Refused("the baseline changed meanwhile", outcome="stop")
+        st["baseline"] = dict(seen, adopted=state.stamp(), replaced=have.get("sha"))
+    return {"baseline": seen, "captured": False, "adopted": True}
 
 
 # --- install ---
@@ -1044,7 +1254,7 @@ def health_lines(s, repo_folder, sha, ins, update, candidate=True, sleep=time.sl
         return out
     if not line("files", installed_files_differ(s, repo_folder, sha, rec)):
         return out
-    # what the trial covered, read in seconds (our merges skip the trial): the web app built and served, herdr-task
+    # what the trial covered, read in seconds (our merges skip the trial): the web app built and served, shepherdr-task
     if not line("web", web_served(s)):
         return out
     if not line("tasks", tasks_answer(s)):
@@ -1263,7 +1473,20 @@ def rollback(p, run_key, folder, live=True, hostname=None, env=None, now=time.ti
         broken(p, cand, base_sha, "the rollback's update")
         raise Refused(f"the rollback's update {'failed' if got == 'failed' else 'has no outcome'}", outcome="broken",
                       update=seen)
+    crossed = s.live and crossed_rename(s.folder, base_sha, cand)
+    # back before upstream's rename: the running terminals' task labels as the baseline reads them, before its health
+    labels = restore_labels(s) if crossed else None
     lines = health_lines(s, s.folder, base_sha, ins, seen, candidate=False, sleep=sleep)
+    mcp, mcp_file = [], None
+    if crossed:
+        # the agents' MCP servers the move registered behind the new tool stay so: each named with its state, for the
+        # person (the Assistant's call on #733); before and after only in an owner-only file
+        try:
+            since = calendar.timegm(time.strptime(str(ins.get("at")), "%Y-%m-%dT%H:%M:%SZ")) - 1
+        except ValueError:
+            since = 0
+        mcp, mcp_file = registrations_now(s, p, kept_registrations(s, since))
+        lines = list(lines) + [("labels", *labels), ("mcp", *registrations_line(mcp, mcp_file and p.show(mcp_file)))]
     failed = next(((n, w) for n, ok, w in lines if not ok), None)
     words = [{"line": n, "ok": ok, **({"why": w} if w else {})} for n, ok, w in lines]
     if failed:
@@ -1271,11 +1494,11 @@ def rollback(p, run_key, folder, live=True, hostname=None, env=None, now=time.ti
         raise Refused(f"health on the baseline failed at {failed[0]}: {failed[1]}", outcome="broken", lines=words)
     with state.locked(p) as st:
         step = (st.get("install") or {}).get("failed") or "health"
-        st["rollback"] = dict(st.get("rollback") or {}, health=words)
+        st["rollback"] = dict(st.get("rollback") or {}, health=words, **({"mcp": mcp, "mcp_file": p.show(mcp_file)} if mcp else {}))
         state.quarantine(st, cand, step)
         state.set_phase(st, "rolled-back")
     return {"outcome": "rolled-back", "baseline": base_sha, "quarantined": cand, "lines": words,
-            "report": report(ins, base, step)}
+            **({"mcp": mcp, "mcp_file": p.show(mcp_file)} if mcp else {}), "report": report(ins, base, step)}
 
 
 def rollback_checks(s, run_key, folder, cand, base_sha, env=None):

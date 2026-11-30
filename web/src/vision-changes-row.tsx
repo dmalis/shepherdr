@@ -1,7 +1,7 @@
 // "Changes to the vision file" (dmalis/shepherdr#616) on Settings › Tasks, under Project vision, for Everything or one
 // repo: whether a pull request that changes the project's vision file waits for your Accept (the default) or merges as
-// Merge says. Its words and choices: web/shared/vision-changes.ts; herdr-task enforces it at the merge
-// (mods/tasks/bin/herdr_task/vision_hold.py). Shown only while a vision file is in use there: off, nothing is held.
+// Merge says. Its words and choices: web/shared/vision-changes.ts; shepherdr-task enforces it at the merge
+// (mods/tasks/bin/shepherdr_task/vision_hold.py). Shown only while a vision file is in use there: off, nothing is held.
 //
 // Patterns followed: a two-way choice with what the value means under the label and its source beside it, as Merge and
 // Who decides beside it (iOS's and Slack's settings rows; GitHub's branch protection "Require approval" over the

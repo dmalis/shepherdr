@@ -1,6 +1,6 @@
 // "Project vision" on Settings › Tasks (dmalis/shepherdr#581), for Everything or one repo: which file in a project is
 // its vision, where that setting comes from, and, for a repo, what Shepherdr makes of its file now. Its words and path
-// check: web/shared/vision.ts; herdr-task does the work (mods/tasks/bin/herdr_task/vision.py). It sits with the other
+// check: web/shared/vision.ts; shepherdr-task does the work (mods/tasks/bin/shepherdr_task/vision.py). It sits with the other
 // task settings, as Who decides does, so it still says "off" while the plugin is switched off.
 //
 // Patterns followed: a settings row with its source and Reset under the label (GitHub's repo settings over the

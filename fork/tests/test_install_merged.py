@@ -92,13 +92,13 @@ class Walk(unittest.TestCase):
         out = self.walk({"settle": [self.settled(cand)],
                          "issues": [{"ok": True, "device_checks": [{"issue": 7, "check": "the phone's chat box"}]}],
                          "finish": [{"ok": True, "outcome": "installed", "before": [],
-                                     "command": "herdr-task ready SD-9 --told x"}]})
+                                     "command": "shepherdr-task ready SD-9 --told x"}]})
         self.assertEqual(self.steps(), ["preflight", "baseline", "settle", "install", "health", "issues",
                                         "found installed", "found sweep", "finish"])
         self.assertEqual(self.w.calls[0][1][:2], ["--pending", "Fix the button"])
         for step in ("install", "health", "issues", "found installed"):
             self.assertEqual(dict(self.w.calls)[step][0], cand, step)
-        self.assertEqual((out["outcome"], out["command"]), ("done", "herdr-task ready SD-9 --told x"))
+        self.assertEqual((out["outcome"], out["command"]), ("done", "shepherdr-task ready SD-9 --told x"))
         self.assertEqual(self.finish_says(), "New on your Shepherdr: Radar follows the selected space. Not seen on a "
                                              "device yet: please check the phone's chat box.")
 
@@ -229,7 +229,7 @@ class Walk(unittest.TestCase):
 
     def test_a_fix_waiting_on_a_device_with_code_in_its_title_keeps_its_check(self):
         """Review of 023607e147's fix: a device check's title with code in it is plain words too; the check stays."""
-        self.merge("Fix herdr-task wait-for", 456)
+        self.merge("Fix shepherdr-task wait-for", 456)
         self.tasks = {456: "`hc wait` ends at turn 0"}
         self.walk({"settle": [self.settled(git(self.repo, "rev-parse", "HEAD"))],
                    "issues": [{"ok": True, "device_checks": [{"issue": 8, "check": "the wait on a phone", "prs": [456]}]}]})
@@ -293,10 +293,10 @@ class Walk(unittest.TestCase):
     def test_an_unknown_outcome_finishes_with_finishs_alert(self):
         cand = self.merge("Notifications", 454)
         out = self.walk({"settle": [self.settled(cand)], "install": [{"ok": False, "outcome": "unknown"}],
-                         "finish": [{"ok": True, "outcome": "unknown", "before": ["herdr-task alert x"],
+                         "finish": [{"ok": True, "outcome": "unknown", "before": ["shepherdr-task alert x"],
                                      "command": "ready --told u"}]})
         self.assertEqual(self.steps()[-2:], ["found sweep", "finish"])
-        self.assertEqual((out["before"], out["command"]), (["herdr-task alert x"], "ready --told u"))
+        self.assertEqual((out["before"], out["command"]), (["shepherdr-task alert x"], "ready --told u"))
 
     def test_a_resumed_install_carries_on_at_its_phase(self):
         for phase, first in (("installing", "install"), ("installed", "health"), ("rolling-back", "rollback")):
@@ -321,12 +321,12 @@ class Walk(unittest.TestCase):
         """Feedback 023607e147: the words copied a merged task's summary that named a command. A summary with code in
         it is told by its title; one whose title has code too is plain words; a plain summary stays as it is."""
         self.merge("Typed asks", 601)
-        self.merge("Fix herdr-task wait-for", 602)
+        self.merge("Fix shepherdr-task wait-for", 602)
         self.merge("Copy the order", 603)
         self.merge("Stalls: retry_after", 604)
         self.merge("Feedback page", 605)
         cand = git(self.repo, "rev-parse", "HEAD")
-        self.tasks = {601: "herdr-task answer takes --wait <id> from the news",
+        self.tasks = {601: "shepherdr-task answer takes --wait <id> from the news",
                       602: "`hc wait` ends at turn 0",
                       603: "Copy the order ID from the card",
                       605: "Uses fork/sync/walk.py for its words"}
@@ -340,7 +340,7 @@ class Walk(unittest.TestCase):
                      "Install each merge waits for a failed check"):
             self.assertTrue(walk.plain(text), text)
         for text in ("Run `make`", "Pass --wait to it", "Answer with <the answer>", "Edit walk.py",
-                     "In fork/sync/walk the words", "retry_after is kept", "herdr-task answer takes it",
+                     "In fork/sync/walk the words", "retry_after is kept", "shepherdr-task answer takes it",
                      "hc wait ends sooner", "Fixed in 4fd69690", "~/.config/shepherdr/settings is read"):
             self.assertFalse(walk.plain(text), text)
 

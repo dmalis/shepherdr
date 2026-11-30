@@ -8,7 +8,7 @@ import shutil
 import sys
 import unittest
 
-import test_herdr_task as H
+import test_shepherdr_task as H
 
 sys.path.insert(0, H.BIN)
 
@@ -29,8 +29,8 @@ class ReadyTakesTheReviewedHead(unittest.TestCase):
     def ready(self, ref, cwd=None):
         """ready from cwd, after the scheduler's tick saw the branch's newest commit (as every 15 s for real): ready's
         own_work then changes nothing, and its fetch reads the list again (upstream #1488, #1489)."""
-        import herdr_task.github as github
-        import herdr_task.store as store
+        import shepherdr_task.github as github
+        import shepherdr_task.store as store
         with store.Store(self.loc) as s:
             github.own_work(s, s.find(ref))
         here = os.getcwd()
@@ -41,7 +41,7 @@ class ReadyTakesTheReviewedHead(unittest.TestCase):
             os.chdir(here)
 
     def stored(self, loc, ref):
-        import herdr_task.store as store
+        import shepherdr_task.store as store
         with store.Store(loc, write=False) as s:
             return dict(s.find(ref))
 
@@ -159,7 +159,7 @@ class ReadyTakesTheReviewedHead(unittest.TestCase):
         loc, ref = self.on_disk(rounds=2)
         wt = self.task["worktree"]
         self.commit(wt, "unreviewed work", "a.txt")
-        import herdr_task.store as store
+        import shepherdr_task.store as store
         with store.Store(loc) as s:
             s.find(ref).update(attention="its agent asked something", fix_requested=1, back=1)
             s.dirty = True
@@ -174,8 +174,8 @@ class ReadyTakesTheReviewedHead(unittest.TestCase):
     def stacked(self, also_in_base=False):
         """A task on another task's branch (feature), reviewed on HEAD; then that task's work squash-merges into main
         (with also_in_base, main also gets one of this task's own changes) and its task is done."""
-        import herdr_task.stack as stack
-        import herdr_task.store as store
+        import shepherdr_task.stack as stack
+        import shepherdr_task.store as store
         self.patch(stack, "gh", lambda *a, **k: (True, "[]", ""))
         self.patch(self.commands, "mid_turn", lambda s, t: False)
         wt = self.task["worktree"]
@@ -240,8 +240,8 @@ class BriefSaysWhichCommit(unittest.TestCase):
 
     def test_the_help_names_the_reviewed_commit(self):
         import subprocess
-        env = {**os.environ, "HERDR_TASK_STORE": os.path.join(self.root, "tasks")}
-        out = subprocess.run([sys.executable, os.path.join(H.BIN, "herdr-task"), "reviewed", "--help"], capture_output=True,
+        env = {**os.environ, "SHEPHERDR_TASK_STORE": os.path.join(self.root, "tasks")}
+        out = subprocess.run([sys.executable, os.path.join(H.BIN, "shepherdr-task"), "reviewed", "--help"], capture_output=True,
                              text=True, env=env, stdin=subprocess.DEVNULL, timeout=60).stdout
         self.assertIn("the commit the reviewer read", " ".join(out.split()))
 

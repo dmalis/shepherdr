@@ -28,13 +28,13 @@ class Repo(unittest.TestCase):
     def test_the_window_is_gone(self):
         """3.2 is one web app: no layout, no window mods, no keys of Shepherdr's own, no shared-module copies, no
         add-on or feature manifest, no herdr.dev listing. Of mods/, only the helpers that keep their 3.1 paths stay
-        (herdr-task, herdr-artifact), and of lib/ only the marker 3.1's `shepherdr update` looks for."""
+        (shepherdr-task, shepherdr-artifact), and of lib/ only the marker 3.1's `shepherdr update` looks for."""
         for gone in ("layouts", "keys.json", "guard", "RECIPE.md", "preview.png", "scripts/parity.py", "lib/COPIES",
                      "lib/features.json", "lib/ui.js", "web/viewer"):
             self.assertFalse(os.path.exists(J(gone)), gone)
         self.assertEqual(sorted(os.listdir(J("mods"))), ["artifacts", "tasks"])
-        self.assertTrue(os.path.isfile(J("mods", "tasks", "bin", "herdr-task")))
-        self.assertTrue(os.path.isfile(J("mods", "artifacts", "bin", "herdr-artifact")))
+        self.assertTrue(os.path.isfile(J("mods", "tasks", "bin", "shepherdr-task")))
+        self.assertTrue(os.path.isfile(J("mods", "artifacts", "bin", "shepherdr-artifact")))
         self.assertTrue(os.path.isfile(J("mods", "artifacts", "ARTIFACTS.md")))
         self.assertEqual(sorted(os.listdir(J("lib"))), ["addons.json"])
         for f in ("ask-hook.sh", "ask-end.py", "session-note.sh"):
@@ -118,12 +118,12 @@ console.log(JSON.stringify(out));"""
             self.assertTrue(os.path.isfile(J("web", "plugins", name, "client.tsx")), f"web/plugins/{name}/client.tsx")
 
     def test_the_build_is_the_one_web_app(self):
-        """package.json builds the web app only (3.1's recipe viewer is gone), plus herdr-mcp's one file beside it (MCP
-        Apps on other machines: herdr-task machines sync ships web/dist/herdr-mcp.mjs), and what the web app no longer
+        """package.json builds the web app only (3.1's recipe viewer is gone), plus shepherdr-mcp's one file beside it (MCP
+        Apps on other machines: shepherdr-task machines sync ships web/dist/shepherdr-mcp.mjs), and what the web app no longer
         uses isn't installed."""
         pkg = json.load(open(J("package.json")))
         self.assertEqual(pkg["scripts"]["build"], "vite build --config web/vite.config.ts"
-                         " && bun build service/mcp/cli.ts --target=node --outfile web/dist/herdr-mcp.mjs")
+                         " && bun build service/mcp/cli.ts --target=node --outfile web/dist/shepherdr-mcp.mjs")
         deps = {**pkg.get("dependencies", {}), **pkg.get("devDependencies", {})}
         for gone in ("tailwindcss", "@tailwindcss/vite", "@heroicons/react", "clsx"):
             self.assertNotIn(gone, deps)
@@ -296,6 +296,32 @@ console.log(JSON.stringify(out));"""
                         found.append(f"{os.path.relpath(p, ROOT)}:{src.count(chr(10), 0, m.start()) + 1}")
         self.assertFalse(found, "a component made inside openDialog's render (use openForm):\n" + "\n".join(found))
 
+    def test_no_old_herdr_names_of_ours(self):
+        """3.2.27: Shepherdr's own tools, tags, labels, variables and folders say shepherdr-, never herdr- (Herdr's name:
+        herdr-core, the Herdr app and herdr.dev keep theirs). The old names stay only where old things are read or moved:
+        the rename itself (rename.py), the reader of old session logs (core/legacy-names.js), the changelog, an old
+        installer kept as a test fixture, the tests of those, and a line that says "old name on purpose"."""
+        import sys
+        sys.path.insert(0, J("mods", "tasks", "bin"))
+        from shepherdr_task.rename import old_in
+        allowed = {"mods/tasks/bin/shepherdr_task/rename.py", "core/legacy-names.js", "CHANGELOG.md", "test/test_rename.py",
+                   "test/home_guard.py", "core/legacy-names.test.js", "test/test_repo.py", "docs/upgrading.md",
+                   "docs/agents-and-terms.md"}
+        files = subprocess.run(["git", "ls-files"], cwd=ROOT, stdout=subprocess.PIPE, universal_newlines=True).stdout.split()
+        bad = []
+        for rel in files:
+            if rel in allowed or rel.startswith("test/fixtures/") or not os.path.isfile(J(rel)):
+                continue
+            try:
+                with open(J(rel), encoding="utf-8") as f:
+                    lines = f.read().split("\n")
+            except UnicodeDecodeError:
+                continue
+            # a "\\n" or "\\t" written in a string hides the word's start from \\b: read it as a space
+            bad += [f"{rel}:{i + 1}: {line.strip()[:120]}" for i, line in enumerate(lines) if old_in(re.sub(r"\\[nt]", " ", line), code=True)
+                    and "old name on purpose" not in line]
+        self.assertEqual(bad, [], "old herdr- names of ours: rename them to shepherdr- (rename.py moves machines over)")
+
     def test_no_leftovers(self):
         for p in text_files():
             name = os.path.basename(p)
@@ -311,10 +337,10 @@ console.log(JSON.stringify(out));"""
 
     def test_every_task_merge_goes_through_the_one_merge_guard(self):
         """dmalis/shepherdr#411: a hold one kind of task needed was once added to four merge paths, and three were
-        missed. herdr-task asks GitHub to merge a task's pull request only in merge_guard.pr_merge(), and Triage's
+        missed. shepherdr-task asks GitHub to merge a task's pull request only in merge_guard.pr_merge(), and Triage's
         merge-call hold (triage_fix.queue_hold) is asked only there (the fork's sync merges its own way: fork/sync)."""
         bad = []
-        folder = J("mods", "tasks", "bin", "herdr_task")
+        folder = J("mods", "tasks", "bin", "shepherdr_task")
         for f in sorted(os.listdir(folder)):
             if not f.endswith(".py"):
                 continue
@@ -356,7 +382,7 @@ console.log(JSON.stringify(out));"""
         """Every Chrome Shepherdr (or its tests, or a note telling an agent how) starts itself gets --use-mock-keychain
         and --password-store=basic: without them a Mac asks for 'Chromium Safe Storage' in the keychain, again on every
         Deny. A launch line is one naming --user-data-dir, --headless=new or --remote-debugging-port; the flags (or
-        herdr-browser's $NO_KEYCHAIN) must be in it or the lines around it (one argument list)."""
+        shepherdr-browser's $NO_KEYCHAIN) must be in it or the lines around it (one argument list)."""
         launch = re.compile(r"--user-data-dir|--headless=new|--remote-debugging-port")
         files = list(text_files()) + [J("AGENTS.md")]
         for top in ("test", "docs", "web/demo"):
@@ -379,12 +405,12 @@ console.log(JSON.stringify(out));"""
                 ok = "$NO_KEYCHAIN" in near or ("--use-mock-keychain" in near and "--password-store=basic" in near)
                 self.assertTrue(ok, f"{os.path.relpath(f, ROOT)}:{i + 1} starts Chrome without the keychain flags")
         self.assertGreaterEqual(found, 5, "the launch lines were found")
-        browser = open(J("bin", "herdr-browser"), encoding="utf-8").read()
+        browser = open(J("bin", "shepherdr-browser"), encoding="utf-8").read()
         self.assertIn('NO_KEYCHAIN="--use-mock-keychain --password-store=basic"', browser)
 
     def test_version_everywhere(self):
         v = re.search(r'^VERSION = "([^"]+)"', open(J("bin", "shepherdr")).read(), re.M).group(1)
-        self.assertEqual(v, "3.2.25")
+        self.assertEqual(v, "3.2.29")
         self.assertEqual(json.load(open(J("package.json")))["version"], v)
         self.assertRegex(open(J("CHANGELOG.md")).read(), rf"(?m)^## {re.escape(v)}\b", "CHANGELOG's newest entry")
         self.assertEqual(re.search(r"(?m)^## (\d+\.\d+\.\d+)", open(J("CHANGELOG.md")).read()).group(1), v, "CHANGELOG's top heading")
@@ -421,11 +447,11 @@ class NoTaskNumbers(unittest.TestCase):
         for gone in ("PREFIX-n", "by its ID", "config --prefix", "The prefix is yours to pick", "by ID (", "PREFIX-An"):
             self.assertNotIn(gone, a)
         self.assertIn("name a task by its title, never by a key or a number", a)
-        self.assertIn("Every `herdr-task` command takes a task by its title", a)
+        self.assertIn("Every `shepherdr-task` command takes a task by its title", a)
         self.assertIn("never write it in anything the person reads", a)
         self.assertIn("which wait, by title.", a)
         # the news it gets: the title in its words, the key only in the tag
-        for line in re.findall(r"<herdr-news task=\"[A-Z]+-\d+\" event=\"[a-z-]+\"[^>]*>([^<]*)</herdr-news>", a):
+        for line in re.findall(r"<shepherdr-news task=\"[A-Z]+-\d+\" event=\"[a-z-]+\"[^>]*>([^<]*)</shepherdr-news>", a):
             self.assertNotRegex(line, r"\b[A-Z]{2,}-\d+\b", line)
         # what it says to the person, in its examples, never holds a key
         for said in re.findall(r'\("([^"]+)"\)', a):
@@ -455,8 +481,8 @@ class ShellScripts(unittest.TestCase):
         self.assertIn(os.path.join("hooks", "session-note.sh"), names)
         self.assertIn("install.sh", names)
         self.assertIn(os.path.join("hooks", "ask-hook.sh"), names)
-        self.assertIn(os.path.join("bin", "herdr-browser"), names)
-        self.assertIn(os.path.join("bin", "herdr-desktop"), names)
+        self.assertIn(os.path.join("bin", "shepherdr-browser"), names)
+        self.assertIn(os.path.join("bin", "shepherdr-desktop"), names)
 
     def test_no_here_doc_inside_command_substitution(self):
         # $( up to its first ), across lines, holding a here-doc (<< or <<-, not the <<< here-string)
@@ -499,10 +525,10 @@ class ShellScripts(unittest.TestCase):
 
 class SessionNote(unittest.TestCase):
     """SHEP-42, SHEP-48: the chat's SessionStart hook (hooks/session-note.sh) adds every agent's Reactions
-    words (herdr-task _session-note, on or off by its space) to its JSON: an Assistant's, a task worker's, an
-    agent tab's. Outside Herdr it says nothing. hc and herdr-task are fakes."""
+    words (shepherdr-task _session-note, on or off by its space) to its JSON: an Assistant's, a task worker's, an
+    agent tab's. Outside Herdr it says nothing. hc and shepherdr-task are fakes."""
 
-    def run_hook(self, role, terminal="t5"):
+    def run_hook(self, role, terminal="t5", stdin=""):
         import shutil
         import subprocess
         import tempfile
@@ -511,18 +537,18 @@ class SessionNote(unittest.TestCase):
         d = tempfile.mkdtemp()
         log = os.path.join(d, "asked")
         with open(os.path.join(d, "hc"), "w") as f:
-            f.write(f"#!/bin/sh\necho '{json.dumps({'labels': {'herdr.role': role} if role else {}})}'\n")
+            f.write(f"#!/bin/sh\necho '{json.dumps({'labels': {'shepherdr.role': role} if role else {}})}'\n")
         # what _session-note prints: JSON string content, escaped
         with open(os.path.join(d, "words"), "w") as f:
             f.write(json.dumps(' Reactions (on in Settings): <hc react="👀" to="x"/>', ensure_ascii=False)[1:-1])
-        with open(os.path.join(d, "herdr-task"), "w") as f:
+        with open(os.path.join(d, "shepherdr-task"), "w") as f:
             f.write(f"#!/bin/sh\necho \"$@\" >> {log}\ncat {d}/words\n")
-        for x in ("hc", "herdr-task"):
+        for x in ("hc", "shepherdr-task"):
             os.chmod(os.path.join(d, x), 0o755)
         env = {**os.environ, "PATH": f"{d}:{os.environ['PATH']}", "HC_TERMINAL_ID": terminal}
         if not terminal:
             env.pop("HC_TERMINAL_ID")
-        out = subprocess.run(["sh", os.path.join(ROOT, "hooks", "session-note.sh")], capture_output=True, text=True, env=env)
+        out = subprocess.run(["sh", os.path.join(ROOT, "hooks", "session-note.sh")], capture_output=True, text=True, env=env, input=stdin)
         if not terminal:
             return out.stdout, os.path.exists(log)
         ctx = json.loads(out.stdout)["hookSpecificOutput"]["additionalContext"]
@@ -533,15 +559,24 @@ class SessionNote(unittest.TestCase):
 
     def test_an_assistant_gets_its_reactions_words(self):
         ctx, asked = self.run_hook("coordinator")
-        self.assertTrue(ctx.startswith("Herdr chat:"))
-        self.assertTrue(ctx.endswith('`herdr-artifact guide` first. Reactions (on in Settings): <hc react="👀" to="x"/>'), ctx[-120:])
+        self.assertTrue(ctx.startswith("Shepherdr chat:"))
+        self.assertTrue(ctx.endswith('`shepherdr-artifact guide` first. Reactions (on in Settings): <hc react="👀" to="x"/>'), ctx[-120:])
         self.assertEqual(asked.split(), ["_session-note", "t5"])
 
     def test_a_worker_and_an_agent_tab_get_theirs_too(self):
         for role, terminal in ((None, "t9"), ("", "t11")):
             ctx, asked = self.run_hook(role, terminal)
-            self.assertTrue(ctx.endswith('`herdr-artifact guide` first. Reactions (on in Settings): <hc react="👀" to="x"/>'), ctx[-120:])
+            self.assertTrue(ctx.endswith('`shepherdr-artifact guide` first. Reactions (on in Settings): <hc react="👀" to="x"/>'), ctx[-120:])
             self.assertEqual(asked.split(), ["_session-note", terminal])
+
+    def test_it_passes_on_how_the_session_started(self):
+        """Claude Code and Codex give the hook their JSON on stdin; its source (clear, compact...) goes to shepherdr-task, so
+        an Assistant is pointed back at its instructions after /clear or /compact. None: asked as before."""
+        for src in ("clear", "compact", "startup"):
+            _, asked = self.run_hook("coordinator", stdin=json.dumps({"session_id": "x", "hook_event_name": "SessionStart", "source": src, "cwd": "/a b"}, indent=1))
+            self.assertEqual(asked.split(), ["_session-note", "t5", "--source", src])
+        _, asked = self.run_hook("coordinator", stdin="")
+        self.assertEqual(asked.split(), ["_session-note", "t5"])
 
     def test_outside_herdr_it_says_nothing(self):
         out, asked = self.run_hook(None, "")
@@ -571,7 +606,7 @@ class TestsOnAThrowawayHome(unittest.TestCase):
 
     def test_touching_the_real_home_fails_at_once(self):
         import subprocess
-        hook = os.path.join(home_guard.REAL, ".local", "share", "herdr", "ask", "ask-hook.sh")
+        hook = os.path.join(home_guard.REAL, ".local", "share", "shepherdr-tools", "ask", "ask-hook.sh")
         with self.assertRaises(home_guard.RealHome):
             open(hook)
         with self.assertRaises(home_guard.RealHome):
@@ -587,16 +622,16 @@ class TestsOnAThrowawayHome(unittest.TestCase):
 
 class OneWaitEverywhere(unittest.TestCase):
     """dmalis/shepherdr#584: every live line a worker or the Assistant reads names the one wait on a reviewer or helper
-    the briefs name (#562: `herdr-task wait-for <it> --timeout 90`, again on each exit 3), never the 600 s one Claude
+    the briefs name (#562: `shepherdr-task wait-for <it> --timeout 90`, again on each exit 3), never the 600 s one Claude
     Code moved to the background. Its words come from one place, wait_words.py; templates.py keeps older words only as
     the text its migrations look for in people's templates.
 
-    The rule takes no reading of sentences: every hc wait command in the templates and in the strings herdr-task builds
+    The rule takes no reading of sentences: every hc wait command in the templates and in the strings shepherdr-task builds
     stands inside one of the exact instructions in ALLOWED below, each found once and with its reason, and none of them
     is a wait on a reviewer or helper (that wait is wait-for, whatever --timeout an hc wait carries); every wait length
     written there is WAIT_S."""
 
-    HERE = J("mods", "tasks", "bin", "herdr_task")
+    HERE = J("mods", "tasks", "bin", "shepherdr_task")
     # an hc wait command (the guard's `$me` is hc): up to its closing backtick or quote, a bracket or the line's end
     HC_WAIT = re.compile(r"(?:\bhc|\$me) wait\b[^`'\"\n)]*")
     # a wait length: a wait-for or hc wait command's --timeout
@@ -613,14 +648,14 @@ class OneWaitEverywhere(unittest.TestCase):
             "the Assistant watching the workers it started",
         ("templates/worker.md", WHY_NOT_HC_WAIT): "the worker's wait sentence: why wait-for is the wait",
         ("templates.WORKER_MD", WHY_NOT_HC_WAIT): "the built-in words of templates/worker.md: the same sentence",
-        ("herdr_task/wait_words.py", WHY_NOT_HC_WAIT): "worker_rule(), that same sentence",
-        ("herdr_task/catch_up.py", "Wait on your reviewer with {}, not a bare `hc wait`: that can end while it is still"
+        ("shepherdr_task/wait_words.py", WHY_NOT_HC_WAIT): "worker_rule(), that same sentence",
+        ("shepherdr_task/catch_up.py", "Wait on your reviewer with {}, not a bare `hc wait`: that can end while it is still"
                                    " starting"): "the brief's review line: why wait-for is the wait",
-        ("herdr_task/settings.py", "wait for it with {} (hc wait alone can end at its startup, turn 0, or on a "
+        ("shepherdr_task/settings.py", "wait for it with {} (hc wait alone can end at its startup, turn 0, or on a "
                                    "message to you)"): "the Settings block's Reviewer line: why wait-for is the wait",
-        ("herdr_task/cli.py", "until it really stops (hc wait, again through its startup)"):
+        ("shepherdr_task/cli.py", "until it really stops (hc wait, again through its startup)"):
             "wait-for's --help: how it differs from hc wait",
-        ("herdr_task/helper_wait.py", "hc wait {} failed: is it a terminal of yours? (hc ls shows them)"):
+        ("shepherdr_task/helper_wait.py", "hc wait {} failed: is it a terminal of yours? (hc ls shows them)"):
             "wait-for's own error when its hc wait fails",
     }
 
@@ -628,7 +663,7 @@ class OneWaitEverywhere(unittest.TestCase):
     def setUpClass(cls):
         import sys
         sys.path.insert(0, J("mods", "tasks", "bin"))
-        from herdr_task import wait_words
+        from shepherdr_task import wait_words
         cls.ww = wait_words
 
     @staticmethod
@@ -656,16 +691,16 @@ class OneWaitEverywhere(unittest.TestCase):
                 yield n.value
 
     def texts(self):
-        """(where, text): the shipped templates, the strings of every herdr-task module but templates.py (its older
+        """(where, text): the shipped templates, the strings of every shepherdr-task module but templates.py (its older
         words are migration text), and the words templates.py builds."""
         import glob
-        from herdr_task import templates
+        from shepherdr_task import templates
         for p in sorted(glob.glob(J("templates", "*.md"))):
             yield f"templates/{os.path.basename(p)}", self.read(p)
         for p in sorted(glob.glob(os.path.join(self.HERE, "*.py"))):
             if os.path.basename(p) != "templates.py":
                 for s in self.strings(self.read(p)):
-                    yield f"herdr_task/{os.path.basename(p)}", s
+                    yield f"shepherdr_task/{os.path.basename(p)}", s
         yield "templates.WORKER_MD", templates.WORKER_MD
         yield "templates.REVIEWER_MD", templates.REVIEWER_MD
 
@@ -696,9 +731,9 @@ class OneWaitEverywhere(unittest.TestCase):
         bad = [f"{where}: --timeout {n}" for where, text in self.texts() for n in self.LENGTH.findall(text)
                if n != str(self.ww.WAIT_S)]
         self.assertEqual(bad, [])
-        # one constant: herdr-task's own code says the wait only through wait_words, never a number of its own
+        # one constant: shepherdr-task's own code says the wait only through wait_words, never a number of its own
         own = [where for where, text in self.texts()
-               if where.startswith("herdr_task/") and where != "herdr_task/wait_words.py" and self.LENGTH.search(text)]
+               if where.startswith("shepherdr_task/") and where != "shepherdr_task/wait_words.py" and self.LENGTH.search(text)]
         self.assertEqual(own, [])
         # and nothing shipped says the 600 s wait (templates.py: its migrations' text)
         old = []
@@ -712,7 +747,7 @@ class OneWaitEverywhere(unittest.TestCase):
         self.assertEqual(old, [])
 
     def test_the_rule_sees_a_wrong_wait(self):
-        # a wait on a reviewer added to a template or to herdr-task's words fails, whatever its timeout, and so does an
+        # a wait on a reviewer added to a template or to shepherdr-task's words fails, whatever its timeout, and so does an
         # allowed command in another instruction (review rounds 2 and 3: the last two, in the Assistant's template)
         texts = list(self.texts())
         self.assertEqual(self.unallowed(texts), ([], []))
@@ -721,26 +756,26 @@ class OneWaitEverywhere(unittest.TestCase):
                      "Wait with 'hc wait t5' also on remote machines.", "Wait (`$me wait $sub`).",
                      "Wait for your reviewer with hc wait --timeout 90 t5.",
                      "Wait for your reviewer with `hc wait <t>`."):
-            for where in ("templates/assistant.md", "herdr_task/catch_up.py"):   # ALLOWED has an hc wait in both
+            for where in ("templates/assistant.md", "shepherdr_task/catch_up.py"):   # ALLOWED has an hc wait in both
                 with self.subTest(line, where=where):
                     want = [f"{where}: {self.HC_WAIT.search(line).group(0).rstrip()}"]
                     self.assertEqual(self.unallowed(texts + [(where, line)]), (want, []))
         # an allowed instruction said twice fails too
         twice = [(w, t + "\n" + t if w == "templates/assistant.md" else t) for w, t in texts]
         self.assertEqual(len(self.unallowed(twice)[1]), 2)
-        self.assertEqual(self.LENGTH.findall("`herdr-task wait-for t5 --timeout 600`"), ["600"])
+        self.assertEqual(self.LENGTH.findall("`shepherdr-task wait-for t5 --timeout 600`"), ["600"])
 
     def test_every_live_wait_is_the_one_wait(self):
-        from herdr_task import agent_menu, catch_up, guard, reviewer_start, templates
+        from shepherdr_task import agent_menu, catch_up, guard, reviewer_start, templates
         ww = self.ww
-        self.assertEqual(ww.wait_for("x-review"), f"herdr-task wait-for x-review --timeout {ww.WAIT_S}")
+        self.assertEqual(ww.wait_for("x-review"), f"shepherdr-task wait-for x-review --timeout {ww.WAIT_S}")
         menu = {"cli": "Codex", "what": "its rate-limit menu"}
-        k = {"name": "sd-1-review", "address": "t1", "labels": {"herdr.agent": "codex"}}
+        k = {"name": "sd-1-review", "address": "t1", "labels": {"shepherdr.agent": "codex"}}
         live = {
             "the shipped worker template": self.read(J("templates", "worker.md")),
             "the built-in worker words": templates.WORKER_MD,
             "the guard's refusals": guard.SCRIPT,
-            "the brief's catch-up": catch_up.review_words("herdr-task", "main", 1, True),
+            "the brief's catch-up": catch_up.review_words("shepherdr-task", "main", 1, True),
             "the menu note": agent_menu.note("sd-1-review", menu, findings=False),
             "the start-screen notices": " ".join([reviewer_start.message(k, "startup", "Trust?"),
                                                   reviewer_start.message(k, "screen", ""), reviewer_start.moved_on("sd-1-review")]),
@@ -765,7 +800,7 @@ class OneWaitEverywhere(unittest.TestCase):
         import shutil
         import tempfile
         from unittest import mock
-        from herdr_task import templates
+        from shepherdr_task import templates
         with tempfile.TemporaryDirectory() as d, mock.patch.object(templates, "TEMPLATES", d):
             shutil.copy(J("templates", "worker.md"), os.path.join(d, "worker.md"))
             templates.instructions("worker")

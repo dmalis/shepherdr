@@ -2,11 +2,11 @@
   "issue": 385,
   "name": "an archived GitHub repo merges here",
   "files": [
-    "mods/tasks/bin/herdr_task/github.py",
-    "mods/tasks/bin/herdr_task/commands.py"
+    "mods/tasks/bin/shepherdr_task/github.py",
+    "mods/tasks/bin/shepherdr_task/commands.py"
   ],
   "tests": [
-    "test/test_herdr_task.py::PushedRepo",
+    "test/test_shepherdr_task.py::PushedRepo",
     "test/test_flow.py"
   ]
 }

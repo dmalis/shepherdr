@@ -32,6 +32,6 @@ test("a tapped bubble in a stopped task's chat starts its agent again with the r
   try {
     expect(await act(hub, { type: "send", chat: "SHOP-2/worker", text: "Merge the zoom patch", reply: "m7", how: "bubble" }, compat)).toMatchObject({ ok: true, started: true });
   } finally { spawn.mockRestore(); }
-  const reply = ran.find((a) => a[0] === "herdr-task" && a.includes("reply"))!;
+  const reply = ran.find((a) => a[0] === "shepherdr-task" && a.includes("reply"))!;
   expect(reply[reply.indexOf("reply") + 2]).toBe('<hc reply-to="Merge the zoom patch now?"/>\nMerge the zoom patch');
 });

@@ -6,7 +6,7 @@ check, Merge or Who decides when it adds or edits it (`--set`), or by writing a 
 nothing records who allowed it.
 
 The app calls the Assistant "Shepherdr" (docs/develop.md: the app never says Assistant), so the setting reads
-"Shepherdr may add up to N more rounds" there; herdr-task's words to agents say the Assistant.
+"Shepherdr may add up to N more rounds" there; shepherdr-task's words to agents say the Assistant.
 
 ## 1. The setting: Shepherdr may add up to N more rounds
 
@@ -14,17 +14,17 @@ The app calls the Assistant "Shepherdr" (docs/develop.md: the app never says Ass
   Review row: a project's explicit 0 wins over Everywhere's 3; Reset removes the project's key, so it follows
   Everywhere's again (VS Code's scoped settings and Reset). Settings › Tasks shows it under Review rounds while review
   is on.
-- herdr-task reads the task's project's effective value when a round is asked for, so a raised value applies at once.
+- shepherdr-task reads the task's project's effective value when a round is asked for, so a raised value applies at once.
 
 ## 2. Who may change a task
 
 **The developer** is a call with no herdr-core terminal: their own shell, or Shepherdr's app (its service runs
-herdr-task with no terminal id). A command forwarded to another machine (`--on`) or run as a job (`--detach`) carries
+shepherdr-task with no terminal id). A command forwarded to another machine (`--on`) or run as a job (`--detach`) carries
 no terminal id there, so cli.main refuses a guarded change from an agent's terminal before it goes (as urgent's and
 Triage's person-only calls are).
 
 **An agent** (the Assistant, a worker, any other terminal) asking for a guarded change gets it only through the
-developer's **confirmation**: herdr-task keeps one exact request on the task and the task shows a card in its thread
+developer's **confirmation**: shepherdr-task keeps one exact request on the task and the task shows a card in its thread
 (section 4). Agent-supplied quotes, brief prose and role labels confer nothing.
 
 **Triage's own rules** (its fix tasks' `merge=ask` at add and when it blocks a fix; its scoring schedule's
@@ -59,7 +59,7 @@ developer's **confirmation**: herdr-task keeps one exact request on the task and
   Final check turned off) is closed as settled: no card, no round.
 - **The card acts, bound to its wait.** The hand-up keeps which choices Herdr can do itself (`acts`: Add a review
   round → `review_more`, Turn Final check off for it → `final_check_off`). Tapping one runs, through the service as the
-  developer, `herdr-task answer <task> --wait <its wait> --review-more "<the choice>"` (or `--final-check off`) for the
+  developer, `shepherdr-task answer <task> --wait <its wait> --review-more "<the choice>"` (or `--final-check off`) for the
   task the card is on, on another machine's task too (an `answer --on` from no agent's terminal is the developer's),
   and the card settles only once that succeeded. Move it to a follow-up needs an issue: it opens Shepherdr's
   chat about the task, as today. With Who decides the person, review_decide.wait marks its hand-up the same way.
@@ -78,7 +78,7 @@ writing the value it has now (a pin), through `add --set`, `edit --set`, `answer
 - from an agent, on `edit`: nothing in the edit is applied (a mixed edit is refused whole: no move, no brief change,
   no news). Herdr keeps the request `{"id", "field", "value", "by": "the Assistant"|"its worker", "words"?: what
   the agent says the person asked, "at"}` (one per field, a newer one replaces it) and the task's card asks the
-  developer: "Change Merge to Ask me first?" with Change it / Keep it. Change it runs `herdr-task
+  developer: "Change Merge to Ask me first?" with Change it / Keep it. Change it runs `shepherdr-task
   override <task> --request <id> --yes` through the service as the developer and applies exactly that value, kept as
   `{"by": "person", "how": "confirmed", "asked_by", "request", "asked_at"}`; Keep removes the request. A Merge request
   confirmed once the task said ready (its merge already decided, `auto_merge`) is dropped and refused, not shown as
@@ -123,7 +123,7 @@ as set before Shepherdr asked; Triage's scoring schedule's as its rule.
 
 ## Tests
 
-- herdr-task: zero allowance refused and handed up; the last allowed addition; a retry spends one grant; the person's
+- shepherdr-task: zero allowance refused and handed up; the last allowed addition; a retry spends one grant; the person's
   decision refused for the Assistant; confirmation from a request the Assistant or the worker made; a forged request
   id; brief prose sets no rounds; a mixed edit refused before anything moves; resets and pins guarded; schedules;
   `--on` refused from an agent.

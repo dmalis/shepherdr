@@ -37,7 +37,7 @@ test('?case=pins: four open in #shop, each leaves every tray once its source say
     await until(() => !rows({ place: SHOP }).includes('need:SHOP-14/worker:q-pay'))
     expect(rows({ task: 'SHOP-14' })).toEqual([])
 
-    // a typed ask answered elsewhere (herdr-task answer from the Assistant's chat): its task keeps it no more, so it goes
+    // a typed ask answered elsewhere (shepherdr-task answer from the Assistant's chat): its task keeps it no more, so it goes
     expect((await fetch(`${url}/demo/change`, { method: 'POST', body: JSON.stringify({ tasks: 'SHOP-21', set: { typedAsk: null } }) })).ok).toBe(true)
     await until(() => !rows({ place: SHOP }).includes('typed:w-shop21'))
     expect(rows({ place: SHOP })).not.toContain('typed:w-shop21')

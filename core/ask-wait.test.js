@@ -19,5 +19,5 @@ test("a Claude Assistant's start carries it; Codex's never does (its own hook st
   expect(JSON.parse(claude[claude.indexOf("--settings") + 1]).hooks.PermissionRequest).toEqual([ours]);
   expect(argvFor({ agent: "codex", model: "gpt-6-sol" }, { agent: null, argv: [] }).argv.join(" ")).not.toContain("ask-hook");
   // the hook finds its own copy by this mark, and steps aside for it (hooks/ask-hook.sh)
-  expect(ASK_WAIT_COMMAND.startsWith("HERDR_ASK_CHAINED=1 ")).toBe(true);
+  expect(ASK_WAIT_COMMAND.startsWith("SHEPHERDR_ASK_CHAINED=1 ")).toBe(true);
 });

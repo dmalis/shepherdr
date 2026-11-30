@@ -9,7 +9,7 @@
 // - never over a file that can't be read now;
 // - the file before is kept, the last five as settings.json.1 (newest) to .5;
 // - a copy for another machine that holds no setting is never sent (pushRefused; service/sync.ts and the window's
-//   push). herdr-task's twin: mods/tasks/bin/herdr_task/settings_safe.py, the same rules.
+//   push). shepherdr-task's twin: mods/tasks/bin/shepherdr_task/settings_safe.py, the same rules.
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 

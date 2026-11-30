@@ -52,7 +52,7 @@ import { ReplyPress, repliesHidden, suggestionOf, suggestionsOn } from './sugges
 import { bubbleQuote, ReplyingTo } from './reply-bubbles.tsx'
 import { taskReplies } from './task-replies.ts'
 import { UpdateHint, updateRows } from './update.tsx'
-import { endRows, restartRows } from './restart.tsx'
+import { endRows, resetRows, restartRows } from './restart.tsx'
 import { BoxThumb, openPreview, SentThumb, sourcesOf } from './thumbs.tsx'
 import { imagesLine, lostLine, useLost } from './sent-images.ts'
 import { heldStep, signOf } from './typing.ts'
@@ -1630,7 +1630,7 @@ export default definePlugin({
     reg.spaceMenu.push({ order: 7, rows: (p, head) => (head ? updateRows(p.chat) : []) })
     reg.taskMenu.push({ order: 7, rows: (t, where) => (where === 'thread' ? updateRows(taskChat(t)) : []) })
     // Restart and End (restart.tsx): a way out for a running, even stuck, agent, beside Update in the chat's menu
-    reg.spaceMenu.push({ order: 8, rows: (p, head) => (head ? [...restartRows(p.chat), ...endRows(p)] : []) })
+    reg.spaceMenu.push({ order: 8, rows: (p, head) => (head ? [...restartRows(p.chat), ...resetRows(p), ...endRows(p)] : []) })
     reg.taskMenu.push({ order: 8, rows: (t, where) => (where === 'thread' ? restartRows(taskChat(t)) : []) })
     // fork #105: a phone's header has no folder; its space's menu has it
     reg.spaceMenu.push({ order: 30, rows: (p, head) => (head ? folderRows(p) : []) })

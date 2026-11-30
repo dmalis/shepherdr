@@ -271,7 +271,7 @@ function RowView({ r, snap, now, note: setNote, leaving, leave }: { r: FeedbackR
   )
 }
 
-/** Check again: herdr-task looks on GitHub for the post's hidden line, and posts nothing */
+/** Check again: shepherdr-task looks on GitHub for the post's hidden line, and posts nothing */
 async function checkAgain(r: FeedbackRow): Promise<boolean> {
   const a = await call({ do: 'reconcile', ...whose(r) })
   notice(a.ok ? W.foundIt : a.error!, { tone: a.ok ? 'ok' : 'error' })

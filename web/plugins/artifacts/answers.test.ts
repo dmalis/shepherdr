@@ -13,7 +13,7 @@ test('a sent answer says Sent, a held one Held with why, a failed one Not sent w
   const held = afterSend(base, { ok: true, held: true, said: "its agent is waiting on a question, and this goes to it once that's answered.", mark: 'ab12cd34ef56ab78' }, 2000)
   expect(held).toMatchObject({ state: 'held', mark: 'ab12cd34ef56ab78' })
   expect(lineOf(held)).toEqual({ word: 'Held', why: "its agent is waiting on a question, and this goes to it once that's answered.", tone: 'wait' })
-  // an older herdr-artifact says nothing more: the plain words
+  // an older shepherdr-artifact says nothing more: the plain words
   expect(lineOf(afterSend(base, { ok: true, held: true }, 2000)).why).toBe(`${HELD} ${UNFOLLOWED}`)
   const failed = afterSend(base, { ok: false, error: "Couldn't reach vm-2." }, 2000)
   expect(lineOf(failed)).toEqual({ word: 'Not sent', why: "Couldn't reach vm-2.", tone: 'bad' })
@@ -148,7 +148,7 @@ test("two tabs: each writes its own answers by id, and keeps the other's", () =>
   expect(merged([a, b], [], ['tab-a'])).toEqual([b])
 })
 
-test('one held by an older herdr-artifact says this page cannot follow it, and goes after a day', () => {
+test('one held by an older shepherdr-artifact says this page cannot follow it, and goes after a day', () => {
   const held = afterSend(base, { ok: true, held: true }, 2000)
   expect(lineOf(held).why).toContain(UNFOLLOWED)
   expect(tidy([held], 1000 + 25 * 60 * 60_000)).toEqual([])

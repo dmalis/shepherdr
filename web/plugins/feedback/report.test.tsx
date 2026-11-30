@@ -181,14 +181,14 @@ test("the error's notice, Report and all, follows Motion › Reduced as well as 
   expect(css).toContain(':root[data-motion="reduced"] .toast{animation:fade .18s}')
 })
 
-test("every label is plain words herdr-task and the service take, and only an action's type picks it", () => {
+test("every label is plain words shepherdr-task and the service take, and only an action's type picks it", () => {
   const WORDS = /^[A-Z][a-z]*(?: [a-z-]+){0,4}$/
   for (const label of Object.values(R.LABELS)) expect(label).toMatch(WORDS)
   expect(R.labelOf({ type: 'accept', label: 'Something else', error: ERROR })).toBe('Mark as done')
   expect(R.labelOf({ type: 'toString' })).toBeUndefined()
-  // the service's and herdr-task's own checks are the same words
+  // the service's and shepherdr-task's own checks are the same words
   expect(readFileSync(join(import.meta.dir, '../../../service/feedback.ts'), 'utf8')).toContain(`const ACTION = ${WORDS};`)
-  expect(readFileSync(join(import.meta.dir, '../../../mods/tasks/bin/herdr_task/feedback_page.py'), 'utf8')).toContain(`re.compile(r"${WORDS.source.slice(1, -1)}")`)
+  expect(readFileSync(join(import.meta.dir, '../../../mods/tasks/bin/shepherdr_task/feedback_page.py'), 'utf8')).toContain(`re.compile(r"${WORDS.source.slice(1, -1)}")`)
 })
 
 // the seam this relies on (#94, slice 7): every action the app asks for through tryAct has a label here, so a new one

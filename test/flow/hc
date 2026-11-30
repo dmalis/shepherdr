@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The flow check's fake hc (test/test_flow.py): herdr-core's CLI as herdr-task calls it, and `hc connect`, the link the
+"""The flow check's fake hc (test/test_flow.py): herdr-core's CLI as shepherdr-task calls it, and `hc connect`, the link the
 service speaks to (service/hc/client.ts). Nothing real runs: no terminal, no agent. Every call is logged.
 
 Its folder is FLOW_HC_DIR:
@@ -15,9 +15,12 @@ Its folder is FLOW_HC_DIR:
 `connect` answers hello, rpc.discover, events.subscribe (the terminals now, then the whole list again whenever
 state.json changes), machine.list (no other machine), machine.exec (here, as a plain program), doc.get and doc.set
 (kept in docs.json), server.status, terminal.get, terminal.list and terminal.read (a "screen"). Anything else is an error, so a new call shows."""
-import base64, fcntl, json, os, queue, struct, subprocess, sys, threading, time
+import base64, fcntl, json, os, queue, re, struct, subprocess, sys, threading, time
 
 import whole  # its files read and written whole (test/flow/whole.py, beside it)
+
+# the service marks each task list it reads with this; a tree from before 3.2.27 (main, until it has the rename) with the older one
+LIST_MARKS = ("@@shepherdr-task-list@@", "@@herdr-task-list@@")  # old name on purpose
 
 D = os.environ.get("FLOW_HC_DIR") or os.path.dirname(os.path.abspath(__file__))
 STATE, CALLS, SENDS, DOCS = (os.path.join(D, n) for n in ("state.json", "calls.jsonl", "sends.jsonl", "docs.json"))
@@ -259,7 +262,7 @@ def connect():
         sent, msg = got
         method, params, mid = msg.get("method"), msg.get("params") or {}, msg.get("id")
         argv = (params.get("argv") or []) if method == "machine.exec" else []
-        lists = {"lists": True} if any("@@herdr-task-list@@" in str(a) for a in argv[2:3]) else {}
+        lists = {"lists": True} if any(m in str(a) for a in argv[2:3] for m in LIST_MARKS) else {}
         log(CALLS, ["connect", method, params if method != "machine.exec" else {"argv": argv[:2], **lists}])
         began, ended = time.monotonic(), {"error": "no answer"}
         try:
@@ -307,7 +310,7 @@ def news(argv, out):
         if len(p) == 3:
             held[p[0]] = p[1]
     now = {}
-    for block in out.decode("utf-8", "replace").split("\n@@herdr-task-list@@\n"):
+    for block in re.split("\n(?:" + "|".join(LIST_MARKS) + ")\n", out.decode("utf-8", "replace")):
         if block.strip():
             head = block.split("\n", 1)[0].split("\t")
             now[head[0]] = head[1] if len(head) > 1 else None

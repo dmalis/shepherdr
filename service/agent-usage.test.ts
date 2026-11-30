@@ -32,7 +32,7 @@ test("one line names both agents' own commands", () => {
 });
 
 test("machine.py still sends a no-access note per agent CLI under these keys (what the filter drops)", () => {
-  const py = src("mods/tasks/bin/herdr_task/machine.py");
+  const py = src("mods/tasks/bin/shepherdr_task/machine.py");
   expect(py).toMatch(/NO_USAGE = \{"claude": /);
   expect(py).toMatch(/"codex": /);
   expect(py).toContain('"state": "no-access"');

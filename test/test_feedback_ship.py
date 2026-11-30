@@ -3,7 +3,7 @@ commit that closed it (its timeline's ClosedEvent), the first stable release who
 installed build (the installer's record) does (`gh api repos/<repo>/compare/<base>...<sha>`). An install's own
 `--installed <build> --issues …` is kept only for the recorded build; a build change clears On this machine. The
 person's Works and Still broken; came back. Slice 5's fixture (test_feedback_track.Tracked) with a fake gh that also
-answers timelines, releases and compares; one run through the real CLI with HERDR_TASK_GH. Made-up names only."""
+answers timelines, releases and compares; one run through the real CLI with SHEPHERDR_TASK_GH. Made-up names only."""
 import home_guard  # noqa: F401  (first: every test on a throwaway home, never the real one)
 import json
 import os
@@ -16,8 +16,8 @@ from unittest import mock
 
 from test_feedback_found import BIN, World, fb  # noqa: E402
 import test_feedback_track as tt  # noqa: E402  (its Tracked reused by attribute: its tests don't run twice)
-import herdr_task.cli as cli  # noqa: E402
-import herdr_task.feedback_ship as fs  # noqa: E402
+import shepherdr_task.cli as cli  # noqa: E402
+import shepherdr_task.feedback_ship as fs  # noqa: E402
 
 FIX = "a" * 40          # the commit that closed issue 42
 BUILD = "b" * 40        # the build installed here (it has FIX)
@@ -57,7 +57,7 @@ class Ship(World):
         self.addCleanup(env.stop)
         os.environ.pop("HC_TERMINAL_ID", None)
         os.environ.pop("HC_TERMINAL_SOCKET", None)
-        foreign = mock.patch("herdr_task.base.FOREIGN_TERMINAL", False, create=True)
+        foreign = mock.patch("shepherdr_task.base.FOREIGN_TERMINAL", False, create=True)
         foreign.start()
         self.addCleanup(foreign.stop)
 
@@ -329,8 +329,8 @@ class Ship(World):
         self.fixed()
         self.say("--works", "--key", "k1", "--json")
         self.say("The reply bubble doesn't show which message it answers", "--details", "Again.", "--json")
-        import herdr_task.feedback_post as fp
-        from herdr_task.feedback_track import followed
+        import shepherdr_task.feedback_post as fp
+        from shepherdr_task.feedback_track import followed
         row = self.listed_by("k1")
         self.assertNotIn("tried", row)
         fp.posted("k1", {"target": {"repo": FORK, "action": "comment", "issue": 42}, "started": None}, URL + "#issuecomment-1")
@@ -361,7 +361,7 @@ class Ship(World):
     def test_posting_the_comment_ends_came_back(self):
         self.fixed()
         self.say("--broken", "--key", "k1", "--json")
-        import herdr_task.feedback_post as fp
+        import shepherdr_task.feedback_post as fp
         row = self.listed_by("k1")
         fp.posted("k1", {"target": row["draft"]["target"], "started": None}, URL + "#issuecomment-1")
         row = self.listed_by("k1")
@@ -372,15 +372,15 @@ class Ship(World):
 
     def test_the_seams_it_relies_on(self):
         import inspect
-        import herdr_task.feedback_track as ft
+        import shepherdr_task.feedback_track as ft
         self.assertIn("after(", inspect.getsource(ft.track))
         self.assertIn("reported_again(", inspect.getsource(fb.add_report))
         self.assertIn("seen_here(", inspect.getsource(fb.list_all))
-        self.assertIn('"back"', inspect.getsource(__import__("herdr_task.feedback_post", fromlist=["posted"]).posted))
+        self.assertIn('"back"', inspect.getsource(__import__("shepherdr_task.feedback_post", fromlist=["posted"]).posted))
 
 
 class RealCli(unittest.TestCase):
-    """The real herdr-task, with HERDR_TASK_GH a fake gh script and a throwaway install record (SHEPHERDR_SHARE): an
+    """The real shepherdr-task, with SHEPHERDR_TASK_GH a fake gh script and a throwaway install record (SHEPHERDR_SHARE): an
     issue closed by a merge commit the installed build has; --track: On this machine."""
 
     def test_track_through_herdr_task_gh(self):
@@ -407,12 +407,12 @@ class RealCli(unittest.TestCase):
                                                "outcome": {"url": URL, "state": "open", "checked_at": 1}}}}, f)
         with open(os.path.join(d, "settings.json"), "w") as f:
             json.dump({}, f)
-        env = {"HOME": os.environ["HOME"], "PATH": "/usr/bin:/bin", "HERDR_TASK_STORE": d, "HERDR_TASK_GH": gh,
-               "HERDR_TASK_SETTINGS": os.path.join(d, "settings.json"), "SHEPHERDR_NO_MIGRATE": "1", "SHEPHERDR_SHARE": share}
-        r = subprocess.run([sys.executable, os.path.join(BIN, "herdr-task"), "feedback", "--track", "--json"],
+        env = {"HOME": os.environ["HOME"], "PATH": "/usr/bin:/bin", "SHEPHERDR_TASK_STORE": d, "SHEPHERDR_TASK_GH": gh,
+               "SHEPHERDR_TASK_SETTINGS": os.path.join(d, "settings.json"), "SHEPHERDR_NO_MIGRATE": "1", "SHEPHERDR_SHARE": share}
+        r = subprocess.run([sys.executable, os.path.join(BIN, "shepherdr-task"), "feedback", "--track", "--json"],
                            env=env, capture_output=True, text=True, timeout=60)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        r = subprocess.run([sys.executable, os.path.join(BIN, "herdr-task"), "feedback", "--list", "--all", "--json"],
+        r = subprocess.run([sys.executable, os.path.join(BIN, "shepherdr-task"), "feedback", "--list", "--all", "--json"],
                            env=env, capture_output=True, text=True, timeout=60)
         p = json.loads(r.stdout)[0]
         self.assertEqual((p["shipped"]["build"], p["outcome"]["fix"]["commit"]), (BUILD, FIX))

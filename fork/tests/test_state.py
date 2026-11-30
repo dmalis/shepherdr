@@ -300,14 +300,14 @@ class Lease(unittest.TestCase):
 
 
 class OwnerFromHerdrTask(unittest.TestCase):
-    """take_lease's default reads the owner with `herdr-task show <key> --folder <space> --json` (a fake here)."""
+    """take_lease's default reads the owner with `shepherdr-task show <key> --folder <space> --json` (a fake here)."""
 
     def setUp(self):
         self.bin = tempfile.mkdtemp(prefix="fork-bin-")
         self.addCleanup(shutil.rmtree, self.bin, True)
 
     def fake(self, script):
-        p = os.path.join(self.bin, "herdr-task")
+        p = os.path.join(self.bin, "shepherdr-task")
         with open(p, "w") as f:
             f.write("#!/bin/sh\n" + script + "\n")
         os.chmod(p, 0o755)
@@ -319,7 +319,7 @@ class OwnerFromHerdrTask(unittest.TestCase):
                 ('echo \'{"id": 3, "state": "running"}\'', "open"),
                 ('echo \'{"id": 3, "state": "todo"}\'', "open"),
                 ('echo "No task \\"RUN-A\\" in ~/space." >&2; exit 1', "missing"),
-                ('echo "herdr-task broke" >&2; exit 1', "unknown"),
+                ('echo "shepherdr-task broke" >&2; exit 1', "unknown"),
                 ('echo "not json"', "unknown"),
                 ('echo "{}"', "unknown")):
             with self.subTest(want=want), self.fake(script):
@@ -423,7 +423,7 @@ class ClearBroken(unittest.TestCase):
     def test_person_only(self):
         st = dict(state.fresh(), phase="broken", lease={"run": "RUN-A", "folder": "/space", "at": state.stamp(0)})
         with self.assertRaises(Refused):
-            state.clear_broken(st, env={"HERDR_GUARD_SESSION": "shepherdr"})
+            state.clear_broken(st, env={"SHEPHERDR_GUARD_SESSION": "shepherdr"})
         self.assertEqual(st["phase"], "broken")
         state.clear_broken(st, env={})
         self.assertEqual((st["phase"], st["lease"]), (None, None))
@@ -456,7 +456,7 @@ class Machine(Base):
 
 class SyncCommand(Base):
     """fork/bin/sync's state-only steps, end to end: a real scratch git repo for the space, fakes for gh and
-    herdr-task first on PATH, and --root on a scratch folder."""
+    shepherdr-task first on PATH, and --root on a scratch folder."""
 
     def setUp(self):
         super().setUp()
@@ -469,8 +469,8 @@ class SyncCommand(Base):
         self.tasks = os.path.join(self.tmp, "tasks.json")
         self.set_tasks({})
         self.fake("gh", 'echo "${FAKE_GH_DEFAULT-dmalis/shepherdr}"')
-        # herdr-task show <key> --folder <space> --json: the state tasks.json gives the key, else "No task"
-        self.fake("herdr-task", f"import json, sys\nt = json.load(open({self.tasks!r})).get(sys.argv[2])\n"
+        # shepherdr-task show <key> --folder <space> --json: the state tasks.json gives the key, else "No task"
+        self.fake("shepherdr-task", f"import json, sys\nt = json.load(open({self.tasks!r})).get(sys.argv[2])\n"
                                 "if t is None:\n    sys.exit('No task ' + sys.argv[2])\n"
                                 "print(json.dumps({'state': t}))", shebang="#!" + sys.executable)
         self.set_config(socket.gethostname())
@@ -494,7 +494,7 @@ class SyncCommand(Base):
             json.dump({"hostname": hostname, "install_folder": "/nowhere", "time_zone": "UTC"}, f)
 
     def sync(self, *args, env=None, run="RUN-B"):
-        e = {k: v for k, v in os.environ.items() if k != "HERDR_GUARD_SESSION"}
+        e = {k: v for k, v in os.environ.items() if k not in ("SHEPHERDR_GUARD_SESSION", "HERDR_GUARD_SESSION")}  # old name on purpose: an older install's terminal
         e["PATH"] = self.bin + os.pathsep + e["PATH"]
         e.update(env or {})
         argv = [sys.executable, SYNC, *args, "--root", self.root]
@@ -632,7 +632,7 @@ class SyncCommand(Base):
 
     def test_clear_broken_only_outside_a_task(self):
         self.write(dict(state.fresh(), phase="broken"))
-        code, out = self.sync("clear-broken", env={"HERDR_GUARD_SESSION": "shepherdr"})
+        code, out = self.sync("clear-broken", env={"SHEPHERDR_GUARD_SESSION": "shepherdr"})
         self.assertEqual(code, 1)
         self.assertEqual(state.load(self.p)["phase"], "broken")
         code, out = self.sync("clear-broken")

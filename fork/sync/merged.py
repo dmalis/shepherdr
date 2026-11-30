@@ -5,7 +5,7 @@
   in together with the next one, which starts right after it. One install at a time is the lease's job.
 - Our merges' own install policy (phase `settled`): no trial and no wait on main's checks, since this space's merges
   go in before CI reports. What stays: the rehearsal gate when the pipeline's own code changed, the hooks check, the
-  hold patch, health (which now also reads the web app and herdr-task, what the trial covered) and the rollback.
+  hold patch, health (which now also reads the web app and shepherdr-task, what the trial covered) and the rollback.
 - Pending merges: a run that finds the lease taken records its merge in `pending` and ends quietly. A pin clears the
   merges recorded before it (main held them by then), and `finish` won't let go of the lease while one is left, so
   the owner goes again until main is installed.

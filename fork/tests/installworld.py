@@ -3,11 +3,11 @@
 - A bare repo stands in for the fork on GitHub (reached by its real URL through an `insteadOf` rule). Its main holds
   the baseline B (version 3.2.21) and the candidate C (3.2.22) on top. Both carry a small Shepherdr: upstream's real
   `bin/shepherdr` (its real VERSION line rewritten, its real set_hooks and HOOKS kept, its `main` swapped for a fake
-  doctor), a tiny herdr_task package (base.STORE, scheduler.script_hash, self_update.clean_env, the real layout),
+  doctor), a tiny shepherdr_task package (base.STORE, scheduler.script_hash, self_update.clean_env, the real layout),
   the patch list (fork/patches/1.json, or an older tree's fork/patches.json).
 - A scratch root is the home: Shepherdr is installed under it from the install folder (a clone at B), with the
   agents' hook files written by the real set_hooks, a `.local/bin/shepherdr` link and a scheduler file.
-- A fake `herdr-task` first on PATH answers show, auto show, assistants and update-shepherdr. Its update does what
+- A fake `shepherdr-task` first on PATH answers show, auto show, assistants and update-shepherdr. Its update does what
   `shepherdr update` does to what health reads: copies the install folder's HEAD into Shepherdr's folder, writes
   installed.json and the scheduler's hash, as the test asks (ok, failed, landed-then-failed, still running).
 
@@ -47,7 +47,7 @@ def main(argv):
 
 '''
 
-BASE_PY = "import os\nSTORE = os.environ['HERDR_TASK_STORE']\n"
+BASE_PY = "import os\nSTORE = os.environ['SHEPHERDR_TASK_STORE']\n"
 SCHEDULER_PY = ("import hashlib, os\n# version {v}\n\n\ndef script_hash():\n"
                 "    return hashlib.sha1(open(os.path.join(os.path.dirname(os.path.realpath(__file__)), "
                 "'scheduler.py'), 'rb').read()).hexdigest()\n")
@@ -55,12 +55,12 @@ SELF_UPDATE_PY = '''import os
 
 
 def clean_env(env, store=None):
-    e = {k: v for k, v in env.items() if k != "HERDR_GUARD_SESSION"}
+    e = {k: v for k, v in env.items() if k != "SHEPHERDR_GUARD_SESSION"}
     e["PATH"] = ":".join(d for d in (env.get("PATH") or "").split(":") if d and not d.rstrip("/").endswith(".guard/bin"))
     return e
 '''
 
-# The fake herdr-task: answers from FAKE_IW's JSON, logs every call.
+# The fake shepherdr-task: answers from FAKE_IW's JSON, logs every call.
 FAKE_HT = r'''
 import json, os, subprocess, sys, time
 sys.path.insert(0, os.environ["FAKE_IW_LIB"])
@@ -69,7 +69,7 @@ path = os.environ["FAKE_IW"]
 cfg = json.load(open(path))
 a = sys.argv[1:]
 with open(cfg["log"], "a") as f:
-    f.write(json.dumps(["herdr-task"] + a) + "\n")
+    f.write(json.dumps(["shepherdr-task"] + a) + "\n")
 
 
 def save():
@@ -121,7 +121,7 @@ if a[:1] == ["update-shepherdr"]:
     cfg["updates"][key] = u
     save()
     print("Shepherdr update: " + u["state"]); sys.exit(75 if u["state"] == "running" else 0 if u["state"] == "ok" else 1)
-sys.exit("fake herdr-task: no " + " ".join(a))
+sys.exit("fake shepherdr-task: no " + " ".join(a))
 '''
 
 
@@ -137,12 +137,12 @@ def head_version(folder):
     return re.search(r'^VERSION = "([^"]+)"', text, re.M).group(1)
 
 
-# The toy's own herdr-task: `list --json` answers as the real one does (health's tasks line runs it in a scratch store)
+# The toy's own shepherdr-task: `list --json` answers as the real one does (health's tasks line runs it in a scratch store)
 TOY_HT = """#!/usr/bin/env python3
 import json, os, sys
 if sys.argv[1:2] in (["start"], ["add"], ["run"]) and os.environ.get("FAKE_HT_STARTS_FAIL"):
     sys.exit("Refused: the task can't start")
-if sys.argv[1:2] == ["list"] and os.environ.get("HERDR_TASK_STORE") and not os.environ.get("FAKE_HT_BROKEN"):
+if sys.argv[1:2] == ["list"] and os.environ.get("SHEPHERDR_TASK_STORE") and not os.environ.get("FAKE_HT_BROKEN"):
     print(json.dumps({"folder": "f", "kind": "folder", "tasks": [], "archived": 0}))
 """
 
@@ -178,7 +178,9 @@ def fake_update(cfg):
     files[f"{SHARE}/web/dist/index.html"] = "x"
     files[".config/herdr-core/templates/worker.md"] = "x"
     rec = {"version": head_version(folder), "source": folder, "at": time.strftime("%Y%m%d-%H%M%S"), "root": root,
-           "whole": not cfg.get("not_whole"), "files": files, "hooks": [], "links": {}}
+           "whole": not cfg.get("not_whole"), "files": files, "hooks": [], "links": {},
+           "build": subprocess.run(["git", "-C", folder, "rev-parse", "HEAD"], capture_output=True,
+                                   text=True).stdout.strip()}
     with open(os.path.join(share, "installed.json"), "w") as f:
         json.dump(rec, f)
     if not cfg.get("stale_scheduler"):
@@ -190,7 +192,7 @@ def fake_update(cfg):
 
 def write_scheduler(cfg):
     share = os.path.join(cfg["root"], SHARE)
-    with open(os.path.join(share, "mods", "tasks", "bin", "herdr_task", "scheduler.py"), "rb") as f:
+    with open(os.path.join(share, "mods", "tasks", "bin", "shepherdr_task", "scheduler.py"), "rb") as f:
         data = f.read()
     import hashlib
     os.makedirs(cfg["store"], exist_ok=True)
@@ -210,7 +212,7 @@ def toy_shepherdr(version, hook_script="session-note.sh"):
 
 
 def store_key(run):
-    """A run's store key, as `herdr-task show --json` gives it and herdr-task sets HERDR_BROWSER_TASK in its terminal:
+    """A run's store key, as `shepherdr-task show --json` gives it and shepherdr-task sets SHEPHERDR_BROWSER_TASK in its terminal:
     `<folder slug>#<id>` (store.py's key()), never the short key (SYNC-1)."""
     return "tmp-fork-install-space#" + run.rsplit("-", 1)[-1]
 
@@ -247,9 +249,9 @@ class World(unittest.TestCase):
         os.makedirs(self.bin)
         self.guard = os.path.join(self.store, ".guard", "bin")
         os.makedirs(self.guard)
-        for d, name in ((self.guard, "shepherdr"), (self.bin, "herdr-task")):
+        for d, name in ((self.guard, "shepherdr"), (self.bin, "shepherdr-task")):
             with open(os.path.join(d, name), "w") as f:
-                f.write("#!" + sys.executable + "\n" + (FAKE_HT if name == "herdr-task" else "raise SystemExit(9)\n"))
+                f.write("#!" + sys.executable + "\n" + (FAKE_HT if name == "shepherdr-task" else "raise SystemExit(9)\n"))
             os.chmod(os.path.join(d, name), 0o755)
         self.iw = os.path.join(self.tmp, "iw.json")
         self.log = os.path.join(self.tmp, "iw.log")
@@ -275,8 +277,8 @@ class World(unittest.TestCase):
             "PATH": os.pathsep.join([self.guard, self.bin, os.path.join(self.root, ".local", "bin"),
                                      os.environ["PATH"]]),
             "FAKE_IW": self.iw, "FAKE_IW_LIB": os.path.dirname(os.path.abspath(__file__)),
-            "HERDR_TASK_STORE": self.store, "HERDR_BROWSER_TASK": store_key(self.RUN),
-            "FORK_SYNC_SCRATCH_UPDATER": os.path.join(self.bin, "herdr-task"),
+            "SHEPHERDR_TASK_STORE": self.store, "SHEPHERDR_BROWSER_TASK": store_key(self.RUN),
+            "FORK_SYNC_SCRATCH_UPDATER": os.path.join(self.bin, "shepherdr-task"),
             "FORK_SYNC_POLL_S": "0", "FORK_SYNC_CALL_WAIT_S": "0", "FORK_SYNC_UPDATE_POLL_S": "0",
             "FORK_SYNC_HEALTH_WAIT_S": "0", "FORK_SYNC_SCHEDULER_WAIT_S": "0"})
         self.env.start()
@@ -295,8 +297,8 @@ class World(unittest.TestCase):
         self.put(w, "install.sh", "#!/bin/sh\n")
         self.put(w, "service/main.ts", f"// {version}\n")
         self.put(w, "hooks/session-note.sh", "#!/bin/sh\n")
-        pkg = "mods/tasks/bin/herdr_task"
-        self.put(w, "mods/tasks/bin/herdr-task", TOY_HT)
+        pkg = "mods/tasks/bin/shepherdr_task"
+        self.put(w, "mods/tasks/bin/shepherdr-task", TOY_HT)
         self.put(w, f"{pkg}/__init__.py", "")
         self.put(w, f"{pkg}/base.py", BASE_PY)
         self.put(w, f"{pkg}/scheduler.py", SCHEDULER_PY.format(v=version))
@@ -394,7 +396,7 @@ class World(unittest.TestCase):
         return [r for r in rows if r[:len(prefix)] == list(prefix)]
 
     def asks(self):
-        return [c for c in self.calls("herdr-task", "update-shepherdr") if "--status" not in c]
+        return [c for c in self.calls("shepherdr-task", "update-shepherdr") if "--status" not in c]
 
     def holds(self):
         """The two sync hold files' contents (None: not there): ~/.herdr's and the state folder's."""
