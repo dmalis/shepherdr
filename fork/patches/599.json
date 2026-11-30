@@ -1,6 +1,6 @@
 {
   "issue": 599,
-  "name": "Confirm local task-list saves",
+  "name": "Confirm saves: task lists, and the service's records",
   "umbrella": 595,
   "files": [
     "mods/tasks/bin/shepherdr_task/durable.py",
@@ -14,7 +14,29 @@
     "test/test_shepherdr_task.py",
     "test/home_guard.py",
     "test/flow/ht_fault.py",
-    "test/test_answer_first.py"
+    "test/test_answer_first.py",
+    "service/saves.ts",
+    "service/saves.test.ts",
+    "service/asks.ts",
+    "service/actions.ts",
+    "service/send-once.ts",
+    "service/settings-safe.ts",
+    "service/settings.ts",
+    "service/sync.ts",
+    "service/inbox.ts",
+    "service/agents.ts",
+    "service/triage.ts",
+    "service/push.ts",
+    "service/next.ts",
+    "service/main.ts",
+    "web/shared/types.ts",
+    "web/src/warnings.tsx",
+    "web/src/ds.css",
+    "web/demo/data.ts",
+    "web/demo/serve.ts",
+    "service/mcp/records.ts",
+    "service/screens.ts",
+    "service/saves-answers.test.ts"
   ],
   "tests": [
     "test/test_shepherdr_task.py::ConfirmedSaves",
@@ -24,6 +46,8 @@
     "test/test_shepherdr_task.py::DoubleStart",
     "test/test_shepherdr_task.py::ReadOnlyStore",
     "test/test_flow.py",
-    "test/test_answer_first.py::AnAnswerReachesTheWorkerFirst"
+    "test/test_answer_first.py::AnAnswerReachesTheWorkerFirst",
+    "service/saves.test.ts",
+    "service/saves-answers.test.ts"
   ]
 }

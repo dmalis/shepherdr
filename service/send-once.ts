@@ -2,9 +2,10 @@
 // What went in is kept on disk an hour (a service restart between the send and the page asking again must not send it
 // twice); one that stayed in Claude Code's box is remembered so sending it again only presses its Enter; one held for
 // the agent's turn that then couldn't go is told to the page (Chat.failed), never dropped quietly.
-import { existsSync, readFileSync, writeFileSync, renameSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DATA } from "./paths.ts";
+import { save as keep } from "./saves.ts";
 
 const KEEP = 60 * 60_000;
 const FILE = () => join(process.env.SHEPHERDR_DATA || DATA, "sent.json");
@@ -22,11 +23,8 @@ function load(): Map<string, Done> {
 }
 
 function save() {
-  try {
-    const tmp = `${FILE()}.tmp`;
-    writeFileSync(tmp, JSON.stringify(Object.fromEntries([...load()].filter(([, v]) => !(v.result as { waiting?: boolean })?.waiting))), { mode: 0o600 });
-    renameSync(tmp, FILE());
-  } catch {}
+  // dmalis/shepherdr#599: confirmed on disk, a failure shown in the warnings line
+  keep("sent", "Sent messages", FILE(), JSON.stringify(Object.fromEntries([...load()].filter(([, v]) => !(v.result as { waiting?: boolean })?.waiting))), 0o600);
 }
 
 /** sends on their way now, by the page's id */

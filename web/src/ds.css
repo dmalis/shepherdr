@@ -705,6 +705,8 @@ textarea.cin{overflow-y:auto}
    that second line ends too. Where it is still cut, a tap opens the thing that shows it whole. A space's name in the list
    stays one line, cut with an ellipsis like a machine's (its ⋯ menu shows it whole). */
 .row.tk .l1,.row.tk .l2:not(.rline),.tile>.l1,.banner .n:not(button),.hd .ttl>.t1:only-child{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;white-space:normal;overflow-wrap:anywhere}
+/* dmalis/shepherdr#599: the warnings line's words are a button: they wrap too, so a save warning's "last saved" shows */
+.banner>button.n{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;white-space:normal;overflow-wrap:anywhere}
 .row.tk .l2.alw{color:var(--fg)}
 .banner{padding-block:4px}.hd .ttl>.t1:only-child{line-height:20px}
 /* a banner leads with its words (dmalis/shepherdr#132, slice 10): on a phone, a button that would cut them goes under

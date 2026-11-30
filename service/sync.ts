@@ -9,8 +9,9 @@ import { join, dirname, resolve } from "node:path";
 import type { Hub } from "./hub.ts";
 import type { Host } from "./host.ts";
 import { DATA, HOME, settingsFile, throwaway, underTest, where, writableSettings } from "./paths.ts";
-import { BACKUP_SH, entries, holds, lost, sum, vouched, wiped, writeSettingsFile } from "./settings-safe.ts";
+import { BACKUP_SH, entries, holds, lost, sum, sumHolds, vouched, wiped, writeSettingsFile } from "./settings-safe.ts";
 import { putBack, SYNC_TMP } from "./settings-keeper.ts";
+import { CONFIRM_SH, putSh, ranThere, saveOrThrow } from "./saves.ts";
 import * as HC from "../core/host.js";
 import { SH, TEMPLATES_SH } from "../core/paths.js";
 
@@ -19,16 +20,38 @@ const REL = ".herdr/shepherdr.json";   // the settings file: its old place, as a
 const TEMPLATES = ["assistant.md", "worker.md", "reviewer.md"];
 const TPL_REL = ".config/herdr-core/templates";   // a template's name here; on each machine it is where herdr-core reads it (#1182)
 const TPL_SH = TEMPLATES_SH + 'f="$SHEP_TEMPLATES/$(basename "$1")"; ';
+/** The script that writes a file on the host whole ($1: its name; stdin: its text; $2: the settings file's sum).
+ *  dmalis/shepherdr#599: each a synced temp file renamed in (exit 1 when it can't be), then its folder synced (exit 5:
+ *  in place, not confirmed). The settings file is vouched for throughout, as settings-safe.ts writes it here: first
+ *  its checksum holds the file's sum as it is and the new one, then the file, then the new sum alone (one that can't
+ *  be written leaves both). The outcome is kept here; the serving service reads it (saves.ts useThere). */
+export const writeThere = (rel: string) => {
+  // the settings file there: its copy before kept as .1 to .5 (settings-safe.ts)
+  const to = rel === REL ? SH + 'f="$SHEP_SETTINGS"; ' + BACKUP_SH : rel.startsWith(`${TPL_REL}/`) ? TPL_SH : 'f="$1"; ';
+  // the settings file goes through its own temporary name: "$f.host-tmp" is the fence there against an older
+  // Shepherdr's write (settings-keeper.ts)
+  const tmp = rel === REL ? SYNC_TMP : "host-tmp";
+  const file = putSh("$f", "cat", tmp);
+  // one line after SH: the settings keeper's test runs it on its own against a fenced file
+  const body = rel !== REL ? file : `was=$({ sha256sum "$f" 2>/dev/null || shasum -a 256 "$f" 2>/dev/null; } | cut -c1-64); `
+    // only a file vouched for keeps its sum: an unchecked one (a wipe a repair is writing over) never gains one
+    + `{ [ -n "$was" ] && grep -qx "$was" "$f.sum" 2>/dev/null; } || was=; `
+    + `${putSh("$f.sum", "printf '%s\\n' $was \"$2\"", "host-tmp")}; ${file}; `
+    + `{ printf '%s\\n' "$2" > "$f.sum.host-tmp" && synced "$f.sum.host-tmp" && mv -f "$f.sum.host-tmp" "$f.sum"; } || rm -f "$f.sum.host-tmp"`;
+  return `${to}${CONFIRM_SH}mkdir -p "$(dirname "$f")" || exit 1; umask 077; ${body}; confirm "$(dirname "$f")"`;
+};
 const BASE = join(DATA, "host-base.json");
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 function readJson(path: string): any {
   try { return JSON.parse(readFileSync(path, "utf8")); } catch (e: any) { return e?.code === "ENOENT" ? null : undefined; }
 }
-function writeAtomic(path: string, text: string) {
+function writeAtomic(path: string, text: string, instructions = false) {
   // a test writes only throwaway files, never the person's home (their templates, their settings)
   if (underTest() && resolve(path).startsWith(`${resolve(HOME)}/`)) throw new Error("A test may not write the real home folder.");
   mkdirSync(dirname(path), { recursive: true });
+  // dmalis/shepherdr#599: the role instructions are the person's words: confirmed on disk (saves.ts)
+  if (instructions) { saveOrThrow("templates", "Instructions", path, text, 0o600); return; }
   writeFileSync(`${path}.host-tmp`, text, { mode: 0o600 });
   renameSync(`${path}.host-tmp`, path);
 }
@@ -73,15 +96,11 @@ export class Sync {
   private async write(on: string, rel: string, text: string) {
     // a test never writes another machine's settings or templates
     if (underTest() || throwaway()) throw new Error("A test may not write another machine's files.");
-    // the settings file there: its copy before kept as .1 to .5, its checksum after (settings-safe.ts)
-    const to = rel === REL ? SH + 'f="$SHEP_SETTINGS"; ' + BACKUP_SH : rel.startsWith(`${TPL_REL}/`) ? TPL_SH : 'f="$1"; ';
-    const then = rel === REL ? ' && printf \'%s\\n\' "$2" > "$f.sum.host-tmp" && mv "$f.sum.host-tmp" "$f.sum"' : "";
-    // the settings file goes through its own temporary name: "$f.host-tmp" is the fence there against an older
-    // Shepherdr's write (settings-keeper.ts)
-    const tmp = rel === REL ? SYNC_TMP : "host-tmp";
-    const r = await this.hub.call<{ code: number }>("machine.exec", { on, argv: ["sh", "-c", to + `mkdir -p "$(dirname "$f")" && umask 077 && cat > "$f.${tmp}" && mv "$f.${tmp}" "$f"` + then, "sh", rel, sum(text)],
+    const r = await this.hub.call<{ code: number }>("machine.exec", { on, argv: ["sh", "-c", writeThere(rel), "sh", rel, sum(text)],
       input: Buffer.from(text).toString("base64"), timeout: 20 }, 25_000);
-    if (r.code !== 0) throw new Error(`couldn't write ${rel} there`);
+    const [kind, what] = rel === REL ? ["settings", "Settings"] : ["templates", "Instructions"];
+    ranThere(kind, what, on, rel, r.code);
+    if (r.code !== 0 && r.code !== 5) throw new Error(`couldn't write ${rel} there`);
   }
 
   async round() {
@@ -120,7 +139,7 @@ export class Sync {
         // gone or wiped since then is no one's change (#516: a file here read {"version": 1}, and its "removals" emptied
         // the host and so every machine): it gets the other side's copy back.
         const trustHere = mine !== null && vouched(settingsFile());
-        const trustThere = text !== null && (await this.readSum(on)) === sum(text);
+        const trustThere = text !== null && sumHolds(await this.readSum(on), text);
         if (mine === null || (!trustHere && wiped(was, here))) here = own(was);
         if (text === null || (!trustThere && wiped(was, theirs))) theirs = was;
         const merged = merge3(was, here, theirs);
@@ -149,7 +168,7 @@ export class Sync {
         let next = theirsT;
         if (mineT !== b && theirsT === b) next = mineT;
         if (next === null) { base.templates[f] = null; continue; }
-        if (next !== mineT) writeAtomic(path, next);
+        if (next !== mineT) writeAtomic(path, next, true);
         if (next !== theirsT) await this.write(on, `${TPL_REL}/${f}`, next);
         base.templates[f] = next;
       }

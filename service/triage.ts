@@ -9,7 +9,8 @@
 // - **The publisher's tick:** `shepherdr-task triage publish` at most every 10 minutes while the plugin is on, with the
 //   other machines' lists the Feedback page read (one publisher machine: this one).
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { saveOrThrow } from "./saves.ts";
 import { join } from "node:path";
 import { where } from "./paths.ts";
 import { pluginOn } from "./next.ts";
@@ -125,10 +126,8 @@ function keepRows(dir: string, add: Record<string, unknown>[], same: (y: any, ro
     next = [...(room ? next.filter((y) => !live.includes(y)).slice(-room) : []), ...live];
     next.sort((a, b) => (Number(a.at) || 0) - (Number(b.at) || 0));
   }
-  const tmp = `${path}.${process.pid}.tmp`;
-  writeFileSync(tmp, JSON.stringify({ yes: next }), { mode: 0o600 });
-  chmodSync(tmp, 0o600);
-  renameSync(tmp, path);
+  // dmalis/shepherdr#599: confirmed on disk, owner-only whatever the umask (saves.ts); not saved throws as before
+  saveOrThrow("triage-yes", "Triage yeses", path, JSON.stringify({ yes: next }), 0o600);
 }
 
 /** The person's yes, kept for Triage: the finding's stored draft at this revision, its exact text hashed, when its repo

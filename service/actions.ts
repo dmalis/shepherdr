@@ -4,7 +4,8 @@
 import type { Hub } from "./hub.ts";
 import { join } from "node:path";
 import { DATA, HOME, appHome, writable } from "./paths.ts";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { save } from "./saves.ts";
 import { homedir } from "node:os";
 import { sendBody, messageBody, feedbackLine, refusal, reactionLine, mentionedIn, taskTag, inFront, NOT_TYPED } from "../core/send.js";
 import { askingWords, WAITS_ANSWER } from "../core/asking.js";
@@ -164,12 +165,8 @@ const cleared = new Set<string>();
 const HELD_FILE = () => join(process.env.SHEPHERDR_DATA || DATA, "held.json");
 const KEEP_HELD = 24 * 60 * 60_000;
 function saveHeld() {
-  try {
-    const list = held.filter((h) => h.answer && h.cid).map(({ addr, kind, body, cid, text, files, at, atStart }) => ({ addr, kind, body, cid, text, files, at, ...(atStart ? { atStart } : {}) }));
-    const tmp = `${HELD_FILE()}.tmp`;
-    writeFileSync(tmp, JSON.stringify(list), { mode: 0o600 });
-    renameSync(tmp, HELD_FILE());
-  } catch {}
+  const list = held.filter((h) => h.answer && h.cid).map(({ addr, kind, body, cid, text, files, at, atStart }) => ({ addr, kind, body, cid, text, files, at, ...(atStart ? { atStart } : {}) }));
+  save("held", "Held messages", HELD_FILE(), JSON.stringify(list), 0o600); // dmalis/shepherdr#599
 }
 let restored = false;
 function restoreHeld(hub: Hub, compat: Compat) {

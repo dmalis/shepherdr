@@ -2,9 +2,10 @@
 // alert that is gone from a phone, or never reached a device, still has a trace. Slack's Activity, Linear's Inbox and
 // GitHub's notifications are the pattern: unread until opened or marked read, and kept here, on the machine that sends
 // the alerts, so reading one on the phone reads it on the Mac too. Kept 7 days, at most 200, in inbox.json.
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DATA } from "./paths.ts";
+import { save as keep } from "./saves.ts";
 import type { InboxItem } from "../web/shared/types.ts";
 
 export const KEEP_MS = 7 * 24 * 3600_000;
@@ -32,7 +33,8 @@ export class Inbox {
     this.prune();
   }
 
-  private save() { try { writeFileSync(this.file, JSON.stringify(this.items), { mode: 0o600 }); } catch {} }
+  // dmalis/shepherdr#599: what the person read and resolved, confirmed on disk (saves.ts)
+  private save() { keep("alerts", "Alerts list", this.file, JSON.stringify(this.items), 0o600); }
 
   /** older than 7 days, or past the newest 200: gone */
   private prune() {

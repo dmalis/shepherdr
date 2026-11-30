@@ -11,7 +11,8 @@
 // - a copy for another machine that holds no setting is never sent (pushRefused; service/sync.ts and the window's
 //   push). shepherdr-task's twin: mods/tasks/bin/shepherdr_task/settings_safe.py, the same rules.
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { refused, saveOrThrow, write } from "./saves.ts";
 
 export const BACKUPS = 5;
 export class SettingsEmptied extends Error {}
@@ -53,10 +54,14 @@ export function wiped(before: unknown, after: unknown, allow: string[] = []): bo
 // The settings sync trusts a copy whose checksum matches (each write here was checked); a copy something else wrote (an
 // older Shepherdr, a test's, a hand edit) is checked again by wiped() before its removals count.
 export const sum = (text: string) => createHash("sha256").update(text).digest("hex");
-/** The file at `path` is as a write here left it. */
+/** The file at `path` is as a write here left it: its sum is one the checksum holds (while a write here is under way,
+ *  it holds the file's sum before and after: dmalis/shepherdr#599). */
 export function vouched(path: string): boolean {
-  try { return readFileSync(`${path}.sum`, "utf8").trim() === sum(readFileSync(path, "utf8")); } catch { return false; }
+  try { return sumHolds(readFileSync(`${path}.sum`, "utf8"), readFileSync(path, "utf8")); } catch { return false; }
 }
+/** A checksum file's text vouches for `text` (here, or read from another machine: settings sync). */
+export const sumHolds = (sums: string | null, text: string | null) =>
+  sums !== null && text !== null && sums.split("\n").map((l) => l.trim()).includes(sum(text));
 
 /** A copy for another machine that holds no setting is never sent (an emptied file would empty that machine too). */
 export const pushRefused = (file: unknown) => !holds(file);
@@ -85,12 +90,24 @@ export function writeSettingsFile(path: string, next: unknown, { reset = false, 
       throw new SettingsEmptied(`Not written: that would drop ${gone.length ? gone.join(", ") : "every setting"} from the settings file (${path}). A reset is the person's own action.`);
     }
   }
-  backUp(path);
+  // dmalis/shepherdr#599: a copy that can't be kept stops the write: not saved, and flagged so
+  try { backUp(path); } catch (e) { refused("settings", "Settings", path, e as Error); throw e; }
   const text = JSON.stringify(next, null, 2) + "\n";
-  writeFileSync(`${path}.${tmp}`, text, mode === undefined ? undefined : { mode });
-  renameSync(`${path}.${tmp}`, path);
-  writeFileSync(`${path}.sum.${tmp}`, sum(text) + "\n", { mode: 0o600 });
-  renameSync(`${path}.sum.${tmp}`, `${path}.sum`);
+  // dmalis/shepherdr#599: each confirmed on disk (saves.ts); one not saved throws as before, one not confirmed is in
+  // place and shows in the warnings line. The file is vouched for throughout, so the keeper never puts its last copy
+  // back over a write here: first the checksum holds the file's sum as it is and the new one (one that can't be
+  // written stops it all, the file as it was); then the file; then the checksum holds the new sum alone (one that
+  // can't be written leaves both: the file is still vouched for). `tmp` named the temp file once: saves.ts names its
+  // own.
+  void tmp;
+  // the file's sum as it is, only when it is vouched for: an unchecked file (a wipe the keeper hasn't put back) is
+  // never vouched for by a write that then fails
+  let was = "";
+  try { if (vouched(path)) was = sum(readFileSync(path, "utf8")); } catch {}
+  saveOrThrow("settings", "Settings", `${path}.sum`, [was, sum(text)].filter(Boolean).join("\n") + "\n", 0o600);
+  saveOrThrow("settings", "Settings", path, text, mode);
+  const r = write(`${path}.sum`, sum(text) + "\n", 0o600);
+  if (r.saved !== "saved") console.error(`settings: its checksum keeps the sum before too (${r.saved}): ${r.error?.message ?? ""}`);
 }
 
 /** A shell step for a write on another machine (`f` set to its settings file): its file before kept as .1 to .5. A
