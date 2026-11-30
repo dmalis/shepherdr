@@ -2611,5 +2611,66 @@ class AfterTheMerge(unittest.TestCase):
         self.assertNotIn("installs of", said)
 
 
+class SnapshotReadWhole(unittest.TestCase):
+    """bdb2c39efe: test/flow/snapshot.ts exited the moment it wrote, and a snapshot bigger than a pipe holds, read late
+    by a busy test, came out cut ("Unterminated string" in Flow.look). Here a stand-in for the service's /api/ws sends
+    one snapshot of 2 MB, and the output is read slowly, as a loaded machine would."""
+
+    def serve(self, message):
+        """A one-connection WebSocket server on a free port that sends `message` as one text frame, then waits for the
+        client to go. Its port."""
+        import base64
+        import hashlib
+        import socket
+        srv = socket.socket()
+        srv.bind(("127.0.0.1", 0))
+        srv.listen(1)
+        self.addCleanup(srv.close)
+
+        def answer():
+            conn, _ = srv.accept()
+            with conn:
+                head = b""
+                while b"\r\n\r\n" not in head:
+                    head += conn.recv(4096)
+                key = re.search(rb"(?i)sec-websocket-key:\s*(\S+)", head).group(1)
+                accept = base64.b64encode(hashlib.sha1(key + b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest())
+                conn.sendall(b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                             b"Sec-WebSocket-Accept: " + accept + b"\r\n\r\n")
+                body = message.encode()
+                conn.sendall(b"\x81\x7f" + len(body).to_bytes(8, "big") + body)
+                with contextlib.suppress(OSError):
+                    while conn.recv(4096):
+                        pass
+        threading.Thread(target=answer, daemon=True).start()
+        return srv.getsockname()[1]
+
+    def test_a_snapshot_bigger_than_a_pipe_is_printed_whole(self):
+        snapshot = {"tasks": [{"id": f"T-{i}", "title": "x" * 1000} for i in range(2000)]}
+        port = self.serve(json.dumps({"type": "snapshot", "snapshot": snapshot}))
+        with tempfile.TemporaryDirectory() as tmp:
+            token = os.path.join(tmp, "token")
+            with open(token, "w") as f:
+                f.write("t\n")
+            with subprocess.Popen(["bun", os.path.join(FLOW, "snapshot.ts"), str(port), token],
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE) as p:
+                # one deadline for the slow read and the exit: a script that keeps its stdout open is killed, which
+                # ends the read
+                deadline = threading.Timer(30, p.kill)
+                deadline.start()
+                self.addCleanup(deadline.cancel)
+                time.sleep(1)  # the script has written what the pipe holds, and tried the rest
+                out = b""
+                while chunk := p.stdout.read1(16384):
+                    out += chunk
+                    time.sleep(0.002)
+                code = p.wait()
+                deadline.cancel()
+                err = p.stderr.read().decode()
+        self.assertEqual(code, 0, err)
+        self.assertGreater(len(out), 2_000_000)
+        self.assertEqual(json.loads(out), snapshot)
+
+
 if __name__ == "__main__":
     unittest.main()

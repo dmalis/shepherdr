@@ -12,8 +12,9 @@ ws.onmessage = (e) => {
   const m = JSON.parse(String(e.data));
   if (m.type !== "snapshot") return;
   clearTimeout(cut);
-  process.stdout.write(JSON.stringify(m.snapshot) + "\n");
   ws.close();
-  process.exit(0);
+  // bdb2c39efe: exit only once the line is out. A pipe holds 64 KB: a bigger snapshot a busy test read late was cut
+  // there by the exit, and the test read half a snapshot
+  process.stdout.write(JSON.stringify(m.snapshot) + "\n", () => process.exit(0));
 };
 ws.onerror = () => { console.error("the service's socket failed"); process.exit(2); };
