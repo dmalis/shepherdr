@@ -18,6 +18,7 @@
     "service/next.ts",
     "test/home_guard.py",
     "test/flow/ht.py",
+    "test/test_herdr_task.py",
     "test/test_flow.py",
     "web/shared/merge-ask.ts",
     "web/shared/types.ts",
@@ -26,11 +27,15 @@
     "web/src/vision-text.tsx",
     "web/src/vision-row.tsx",
     "web/plugins/vision/client.tsx",
+    "web/shared/open-questions.ts",
+    "web/plugins/chat/tray.tsx",
+    "web/plugins/chat/client.tsx",
     "web/demo/data.ts",
     "web/demo/serve.ts"
   ],
   "tests": [
     "test/test_merge_ask.py",
-    "service/merge-ask.test.ts"
+    "service/merge-ask.test.ts",
+    "web/shared/open-questions.test.ts"
   ]
 }

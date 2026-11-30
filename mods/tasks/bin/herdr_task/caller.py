@@ -103,17 +103,35 @@ def in_core(pid, info):
     return None if root is None else bool(root)
 
 
-def _namespaced():
+INIT_PID_NS = "pid:[4026531836]"  # the kernel's first PID namespace (PROC_PID_INIT_INO), the same on every Linux
+
+
+def _namespaced(ns="/proc/self/ns/pid", status="/proc/self/status"):
     """Linux: this process is in a PID namespace of its own (a sandbox, a container), so its family above that can't
-    be read: /proc/self/status's NSpid has more than one pid."""
+    be read. Its namespace isn't the kernel's first one, or /proc/self/status's NSpid has more than one pid. A /proc
+    mounted inside the namespace shows one NSpid only (review round 2), so the namespace's own link is what tells.
+    Neither readable: taken as one."""
     try:
-        with open("/proc/self/status") as f:
+        return os.readlink(ns) != INIT_PID_NS
+    except OSError:
+        pass
+    try:
+        with open(status) as f:
             for line in f:
                 if line.startswith("NSpid:"):
                     return len(line.split()) > 2
     except OSError:
         pass
-    return False
+    return True
+
+
+def _core_here():
+    """Linux: whether a herdr-core process can be seen from here (in this PID namespace)."""
+    try:
+        pids = [int(n) for n in os.listdir("/proc") if n.isdigit()]
+    except OSError:
+        return False
+    return any((_linux(p) or (0, 0, ""))[2] == CORE for p in pids)
 
 
 def relayed(root):
@@ -141,7 +159,9 @@ def from_agent(pid=None, proc=None):
         return False
     try:
         own = pid is None
-        if own and proc is None and sys.platform.startswith("linux") and _namespaced():
+        if own and proc is None and sys.platform.startswith("linux") and _namespaced() and not _core_here():
+            # a namespace with no herdr-core in it (a sandbox inside an agent's terminal): its family above can't be read.
+            # One holding herdr-core too (Shepherdr run in a container) reads its families as the host does
             return True
         root = core_root(os.getpid() if own else int(pid), lookup(proc))
         if root is None:

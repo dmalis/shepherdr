@@ -4,22 +4,25 @@
 // tasks' typed asks), never from the chat's messages, so more messages, older pages, another chat opened or a reload
 // leave the rows as they are, and a question answered anywhere leaves every tray once its source says so.
 //
-// Three kinds, each the person's by the rules that already say so (attention.ts):
+// Four kinds, each the person's by the rules that already say so (attention.ts):
 // - card: an agent's question card (a hook ask, a Codex question answered in its terminal, a queued question), the
 //   Assistant's own or a task's. Permissions, trust and sign-in prompts and start screens are not questions here;
 // - handup: a wait Shepherdr handed up (herdr-task alert --task), once however many tasks it holds;
 // - typed: a worker's typed ask (herdr-task ask) once it is the person's: no Shepherdr runs in its space, or its Ask me
 //   after time passed. A later wait holding the task's wait record meanwhile (a conflict, failing checks) hides it from
 //   Needs you, never from here: the same rule, read from the ask's own times.
+// - merge: an agent's merge request on a Ready task that waits for the person (dmalis/shepherdr#274, merge-ask.ts):
+//   its card's Merge and Not now, until one is said or the task leaves Ready.
 import { attentionOf, holds, inScope, noShepherdr, staleOf, type Action } from './attention.ts'
+import type { MergeAsk } from './merge-ask.ts'
 import type { HandUp, Need, Question, Snapshot, Task, TypedAsk } from './types.ts'
 
 export type QuestionSnap = Pick<Snapshot, 'places' | 'tasks' | 'needs'> & Partial<Pick<Snapshot, 'alerts' | 'machines' | 'attention' | 'everything' | 'host' | 'screens' | 'triage' | 'last'>>
 
 export interface OpenQuestion {
-  /** stays while it is open: its action's id (need:…, wait:…), or typed:<ask id> */
+  /** stays while it is open: its action's id (need:…, wait:…), typed:<ask id> or merge:<request id> */
   id: string
-  kind: 'card' | 'handup' | 'typed'
+  kind: 'card' | 'handup' | 'typed' | 'merge'
   /** the question, one line */
   what: string
   since: number
@@ -31,6 +34,7 @@ export interface OpenQuestion {
   chat?: string
   handUp?: HandUp
   typed?: TypedAsk
+  mergeAsk?: MergeAsk
   /** its machine can't be read now: its last known row stays, saying so */
   stale?: string
 }
@@ -118,6 +122,14 @@ export function allQuestions(snap: QuestionSnap, now = Date.now()): OpenQuestion
     const own = actions.find((x) => x.id === `wait:${ask.id}`)
     const stale = own?.stale ?? staleOf(snap, t.on)
     out.push({ id: `typed:${ask.id}`, kind: 'typed', what: ask.q, since: ask.first, place: t.place, tasks: [t.id], typed: ask, chat: t.agent?.chat ?? `${t.id}/worker`, ...(stale ? { stale } : {}) })
+  }
+  // #274: a merge an agent asked for stays here as on its card (the service sends it only while the task is Ready); the
+  // row says the task's name under it, as every row does
+  for (const t of snap.tasks ?? []) {
+    const r = t.mergeAsk
+    if (!r || t.archived || t.status !== 'ready') continue
+    const stale = staleOf(snap, t.on)
+    out.push({ id: `merge:${r.id}`, kind: 'merge', what: 'Merge it?', since: r.at ?? 0, place: t.place, tasks: [t.id], mergeAsk: r, ...(stale ? { stale } : {}) })
   }
   return out.sort((x, y) => x.since - y.since || (x.id < y.id ? -1 : x.id > y.id ? 1 : 0))
 }

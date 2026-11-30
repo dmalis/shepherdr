@@ -23,6 +23,7 @@ import herdr_task.commands as commands  # noqa: E402
 import herdr_task.settings as settings  # noqa: E402
 import test_herdr_task  # noqa: E402  (its class reused below, never imported by name: it would run here too)
 
+IN_AGENT_TERMINAL = feedback_page.in_agent_terminal  # before Base.setUp stands one in
 WORKER = {"herdr.role": "worker", "herdr.task": "SD-1"}
 ASSISTANT = {"herdr.role": "coordinator", "herdr.coordinator.space": "s"}
 
@@ -74,6 +75,31 @@ class FromTheFamily(unittest.TestCase):
         with mock.patch.object(caller, "LOOK", True), mock.patch.object(caller, "_namespaced", lambda: True), \
                 mock.patch.object(caller.sys, "platform", "linux"):
             self.assertTrue(caller.from_agent())
+            with mock.patch.object(caller, "_core_here", lambda: False):
+                self.assertTrue(caller.from_agent())
+            # one that holds herdr-core too (Shepherdr run in a container) reads its families as the host does
+            with mock.patch.object(caller, "_core_here", lambda: True), \
+                    mock.patch.object(caller, "lookup", lambda proc=None: {**PROCS, 99: (31, 31, "x")}.get), \
+                    mock.patch.object(caller.os, "getpid", lambda: 99):
+                self.assertFalse(caller.from_agent())
+
+    def test_a_pid_namespace_with_its_own_proc_is_still_seen(self):
+        """review round 2: a /proc mounted inside the namespace shows one NSpid (Codex's sandbox: pid 1 is codex), so
+        the namespace's own link tells: anything but the kernel's first PID namespace is one; nothing readable, too"""
+        import tempfile
+        d = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, d)
+        own, init, status = os.path.join(d, "own"), os.path.join(d, "init"), os.path.join(d, "status")
+        os.symlink("pid:[4026532901]", own)
+        os.symlink(caller.INIT_PID_NS, init)
+        with open(status, "w") as f:
+            f.write("Name:\tx\nNSpid:\t1\n")
+        gone = os.path.join(d, "gone")
+        self.assertTrue(caller._namespaced(own, status), "one NSpid, but not the first namespace")
+        self.assertFalse(caller._namespaced(init, status))
+        self.assertFalse(caller._namespaced(gone, status), "no link (an older kernel): NSpid says")
+        self.assertTrue(caller._namespaced(gone, gone), "nothing readable: taken as one")
+        self.assertEqual(caller.INIT_PID_NS, "pid:[4026531836]")  # PROC_PID_INIT_INO, the kernel's fixed number
 
     def test_herdr_task_s_own_action_job_on_another_machine_is_the_sender_s(self):
         """the reviewer's blocker: `herdr-task --on` runs the action there in an hc terminal labelled herdr.role=action
@@ -185,11 +211,50 @@ class TheGuard(Base):
         self.assertEqual((r["by"], r["via"], r["commit"]), ("person", "app", self.task["head"]))
 
     def test_a_task_its_merge_setting_merges_is_left_to_it(self):
-        """ready with auto_merge: it merges on its own; an agent's accept goes on as before"""
+        """ready with auto_merge: it merges on its own, on its setting's terms; an agent's accept is refused, with no
+        card (nothing for the person to say), and the person's goes on as before"""
         self.as_caller(WORKER)
         self.task["auto_merge"] = "auto"
-        self.assertIsNone(merge_ask.guard(self.store, self.task, self.args(), "accept"))
+        with self.assertRaisesRegex(Fail, "merges by itself") as no:
+            commands.cmd_accept(self.args())
+        self.assertNotIsInstance(no.exception, overrides.Asked)
+        self.assertEqual((self.merged, self.task["state"]), ([], "ready"))
         self.assertNotIn("merge_ask", self.task)
+        self.as_caller({})
+        self.assertIsNone(merge_ask.guard(self.store, self.task, self.args(), "accept"))
+
+    def test_an_agent_s_accept_never_skips_the_checks_it_waits_for(self):
+        """review round 2: auto_merge "checks" before the tick has seen them (no attention yet): an agent's Accept would
+        set merge_asked and merge past the checks the setting waits for"""
+        self.as_caller(WORKER)
+        self.task["auto_merge"] = "checks"
+        self.task.pop("attention", None)
+        for run in (commands.cmd_accept, commands.cmd_merge):
+            with self.assertRaisesRegex(Fail, "merges by itself"):
+                run(self.args())
+        self.assertEqual(self.merged, [])
+        self.assertNotIn("merge_asked", self.task)
+
+    def test_an_agent_in_a_sandbox_with_its_own_proc_is_asked(self):
+        """review round 2, through the real Accept: no terminal id, the family read in a PID namespace whose /proc shows
+        one NSpid (Codex's sandbox: its pid 1 is codex): not the person, so the card, never a merge"""
+        from unittest import mock
+        self.patch(launch, "caller_labels", lambda: {})
+        self.patch(feedback_page, "in_agent_terminal", IN_AGENT_TERMINAL)  # the real one: who calls, from the family
+        sandbox = {1: (0, 1, "codex"), 7: (1, 1, "bash"), 8: (7, 1, "herdr-task")}
+        env = {k: v for k, v in os.environ.items() if k not in ("HC_TERMINAL_ID", "HC_TERMINAL_SOCKET")}
+        from herdr_task import base
+        with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(caller, "LOOK", True), \
+                mock.patch.object(base, "FOREIGN_TERMINAL", False, create=True), \
+                mock.patch.object(caller.sys, "platform", "linux"), \
+                mock.patch.object(caller.os, "readlink", lambda p: "pid:[4026532901]"), \
+                mock.patch.object(caller, "_core_here", lambda: False, create=True), \
+                mock.patch.object(caller, "lookup", lambda proc=None: sandbox.get), \
+                mock.patch.object(caller.os, "getpid", lambda: 8):
+            self.assertEqual(caller.core_root(8, sandbox.get), 0, "its family alone looks like the person's")
+            with self.assertRaises(overrides.Asked):
+                commands.cmd_accept(self.args())
+        self.assertEqual((self.merged, self.task["merge_ask"]["by"]), ([], "an agent"))
 
     def test_an_agent_may_mark_done_a_task_with_nothing_to_merge(self):
         self.as_caller(WORKER)
@@ -270,10 +335,32 @@ class TheReceipt(unittest.TestCase):
         t = {"auto_merge": "auto", "head": "0123456789"}
         merge_ask.record(t)
         self.assertEqual((t["receipt"]["by"], t["receipt"]["via"], t["receipt"]["commit"]), ("setting", "setting", "0123456789"))
-        t = {}
+        t = {"pr": {"number": 7}}
         merge_ask.record(t)
         self.assertEqual((t["receipt"]["by"], t["receipt"]["via"]), ("github", "github"))
         self.assertNotIn("commit", t["receipt"])
+        # review round 2: no pull request, so not GitHub's: merged by hand, outside Shepherdr
+        t = {}
+        merge_ask.record(t)
+        self.assertEqual((t["receipt"]["by"], t["receipt"]["via"]), ("outside", "outside"))
+        self.assertEqual(merge_ask.words(t["receipt"]), "Merged by hand, outside Shepherdr")
+
+    def test_the_commit_that_landed(self):
+        """review round 2: a squash merge on GitHub lands a commit of its own (mergeCommit), not the branch's tip
+        (headRefOid, merged_head): the receipt names the one on its base. watch_main hears it on every merged path."""
+        import inspect
+        from herdr_task import github
+        t = {"pr": {"number": 7, "repo": "o/r"}, "title": "x", "merged_head": "aaaaaaaaaa"}
+        s = type("S", (), {"data": {}, "dirty": False, "ref": lambda self, t: "SD-1"})()
+        github.watch_main(s, t, "bbbbbbbbbbbb")
+        merge_ask.record(t)
+        self.assertEqual(t["receipt"]["commit"], "bbbbbbbbbbbb")
+        self.assertNotIn("merge_commit", t)
+        t = {"merged_head": "aaaaaaaaaa"}
+        merge_ask.landed(t, None)
+        merge_ask.record(t)
+        self.assertEqual(t["receipt"]["commit"], "aaaaaaaaaa", "none known: the commit merged")
+        self.assertIn("merge_ask.landed(task, sha)", inspect.getsource(github.watch_main))
 
     def test_one_receipt_only(self):
         t = {"receipt": {"by": "person", "via": "terminal", "at": 1}, "merge_by": {"by": "agent", "via": "agent"}}
@@ -300,6 +387,12 @@ class TheReceipt(unittest.TestCase):
         import inspect
         src = inspect.getsource(commands._merge_now)
         self.assertLess(src.index("merge_ask.outside(t)"), src.index('if v.get("state") != "MERGED":'))
+        # review round 2: already in its base here (merged by hand), not on GitHub
+        t = {"merge_by": {"by": "person", "via": "app"}, "pr": {"number": 7}}
+        merge_ask.outside(t, github=False)
+        merge_ask.record(t)
+        self.assertEqual((t["receipt"]["by"], t["receipt"]["via"]), ("outside", "outside"))
+        self.assertIn("merge_ask.outside(t, github=False)", inspect.getsource(commands.cmd_accept))
 
 
 if __name__ == "__main__":

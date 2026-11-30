@@ -27,6 +27,7 @@ import { StatusIcon } from '@plugins/tasks/icon.tsx'
 import { DoneRow, QuestionCard, SecretCard } from './cards.tsx'
 import { laterView } from '@client/later.tsx'
 import { handUpOf, HandUpCard } from '@plugins/alerts/hand-up.tsx'
+import { MergeAskCard } from '@plugins/alerts/merge-ask.tsx'
 import { briefFrom, deliveryWord, looksLong, startWords } from './brief.ts'
 import { relayLabel, relayState, relayWhy } from './relay.ts'
 import { quickFit, type QuickFit } from './press.ts'
@@ -1604,7 +1605,7 @@ function SharedChip({ chat, thread }: { chat: string; thread: Thread }) {
 
 /** dmalis/shepherdr#592: the question tray, its own part after the first screen (web/first-screen.ts) */
 const LaterTray = laterView(() => import('./tray.tsx').then((m) => m.QuestionTray), undefined, 'chat')
-const TRAY_PARTS = { QuestionCard, HandUpCard, handUpOf }
+const TRAY_PARTS = { QuestionCard, HandUpCard, handUpOf, MergeAskCard }
 const QuestionTray = ({ thread }: { thread: Thread }) => <LaterTray thread={thread} parts={TRAY_PARTS} />
 
 export default definePlugin({

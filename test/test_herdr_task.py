@@ -17436,7 +17436,8 @@ class SpaceResume(unittest.TestCase):
         tool = __import__("pathlib").Path(ROOT, "service", "schedule-tool.ts").read_text()
         self.assertIn('[`--busy=${[...busy].join(",")}`, `--issued=${closeRun}:${closes}`]', tool)
         self.assertIn('try { await store.set("spaces-chat", bar); } finally { await closing?.(); }', main)
-        self.assertIn("const r = await act(hub, body, compat).finally(() => closing?.());", main)
+        # dmalis/shepherdr#274 passes who called as act's fourth argument
+        self.assertRegex(main, r"const r = await act\(hub, body, compat(, who)?\)\.finally\(\(\) => closing\?\.\(\)\);")
 
     # ---- Edit: moving it ------------------------------------------------------------------------------------------
 

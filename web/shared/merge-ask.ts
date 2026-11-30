@@ -4,14 +4,14 @@
 // words for them. The app's words name Shepherdr, never the Assistant.
 
 export type MergeAsk = { id: string; by: string; how: 'accept' | 'merge'; at?: number }
-export type ReceiptBy = 'person' | 'assistant' | 'agent' | 'setting' | 'github'
-export type ReceiptVia = 'app' | 'terminal' | 'chat' | 'agent' | 'setting' | 'github'
+export type ReceiptBy = 'person' | 'assistant' | 'agent' | 'setting' | 'github' | 'outside'
+export type ReceiptVia = 'app' | 'terminal' | 'chat' | 'agent' | 'setting' | 'github' | 'outside'
 export type Receipt = { by: ReceiptBy; via: ReceiptVia; at?: number; commit?: string }
 
 const ID = /^[0-9a-f]{6,32}$/
 const SHA = /^[0-9a-f]{7,40}$/
-const BY: ReceiptBy[] = ['person', 'assistant', 'agent', 'setting', 'github']
-const VIA: ReceiptVia[] = ['app', 'terminal', 'chat', 'agent', 'setting', 'github']
+const BY: ReceiptBy[] = ['person', 'assistant', 'agent', 'setting', 'github', 'outside']
+const VIA: ReceiptVia[] = ['app', 'terminal', 'chat', 'agent', 'setting', 'github', 'outside']
 
 /** a request as herdr-task keeps it (merge_ask), or null */
 export function mergeAskOf(v: unknown): MergeAsk | null {
@@ -34,7 +34,7 @@ export const askerWords = (by: string) => (by === 'the Assistant' || by === 'ass
 /** who merged it and how: "by you in the app", "on GitHub" */
 export const receiptHow = (r: Receipt): string =>
   r.by === 'person' ? `by you ${r.via === 'app' ? 'in the app' : 'from your terminal'}`
-    : ({ assistant: 'by Shepherdr', agent: 'by an agent', setting: 'by its Merge setting' } as Record<string, string>)[r.by] ?? 'on GitHub'
+    : ({ assistant: 'by Shepherdr', agent: 'by an agent', setting: 'by its Merge setting', outside: 'outside Shepherdr' } as Record<string, string>)[r.by] ?? 'on GitHub'
 
 /** the receipt's one line: who and how, when (time: the app's own way to write one, web/src/states.ts timeWords),
  *  which commit ("Merged by you in the app · 14:02 · a1b2c3d"); lead false leaves out "Merged" where the line already

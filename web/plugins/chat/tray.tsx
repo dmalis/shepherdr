@@ -3,8 +3,9 @@
 // The space's Assistant chat holds every one in its space (one over several tasks once), a task's chat (its page and
 // its pane) those that hold it. A row opens the question in place, as Linear's Inbox opens an item to act on it and
 // Cursor keeps its clarifying questions over the input while the work goes on, and answers it the way its own place
-// does: a card's own answers (its card, as in the chat), a hand-up's card (the same one as in its task), a typed ask
-// in its task's chat (a message of yours there answers it). The tray sends nothing of its own: how an answer is
+// does: a card's own answers (its card, as in the chat), a hand-up's card (the same one as in its task), a merge
+// request's card (#274, the same one as in its task), a typed ask in its task's chat (a message of yours there answers
+// it). The tray sends nothing of its own: how an answer is
 // delivered is the card's, the hand-up's and the chat's, as before. The rows come from the snapshot
 // (web/shared/open-questions.ts), never from the messages, so scrolling, older pages, newer messages, another chat or
 // a reload leave them as they are. No motion: a row comes and goes at once.
@@ -16,11 +17,12 @@ import { assistantDown, openQuestions, type OpenQuestion, type TrayScope } from 
 import type { Snapshot } from '@shared/types.ts'
 import type { QuestionCard } from './cards.tsx'
 import type { handUpOf, HandUpCard } from '@plugins/alerts/hand-up.tsx'
+import type { MergeAskCard } from '@plugins/alerts/merge-ask.tsx'
 import './tray.css'
 
 /** the cards a row opens, handed in by the chat plugin: both are on the first screen already, and importing them in
  *  this part that comes later would split them out of it into chunks of their own (web/first-screen.ts) */
-export interface TrayParts { QuestionCard: typeof QuestionCard; HandUpCard: typeof HandUpCard; handUpOf: typeof handUpOf }
+export interface TrayParts { QuestionCard: typeof QuestionCard; HandUpCard: typeof HandUpCard; handUpOf: typeof handUpOf; MergeAskCard: typeof MergeAskCard }
 
 /** the tray's scope in this thread: a task's own chat, or its space's Assistant chat; none elsewhere (a helper's chat) */
 export function trayScope(snap: Pick<Snapshot, 'places'>, thread: Pick<Thread, 'chat' | 'place' | 'task'>): TrayScope | null {
@@ -159,6 +161,7 @@ function Answer({ snap, q, thread, parts }: { snap: Snapshot; q: OpenQuestion; t
       {q.stale ? <p className="qtray-s">{`Can’t reach ${q.stale} now. Answer here once it’s back.`}</p>
         : q.kind === 'card' && c ? <QuestionCard q={c} chat={q.chat ?? ''} place={q.place} />
         : q.kind === 'handup' ? <HandUpAnswer snap={snap} q={q} parts={parts} />
+        : q.kind === 'merge' ? <MergeAnswer snap={snap} q={q} parts={parts} />
         : <TypedAnswer snap={snap} q={q} thread={thread} />}
     </div>
   )
@@ -171,6 +174,12 @@ function HandUpAnswer({ snap, q, parts: { HandUpCard, handUpOf } }: { snap: Snap
   // its card shows on none of its tasks now (something else of yours leads there): answered in its task
   const first = q.tasks[0]
   return first ? <InChat snap={snap} task={first} thread={null} words="Answer it in its task." /> : null
+}
+
+/** a merge an agent asked for: its own card, the one in its task (web/plugins/alerts/merge-ask.tsx) */
+function MergeAnswer({ snap, q, parts: { MergeAskCard } }: { snap: Snapshot; q: OpenQuestion; parts: TrayParts }) {
+  const t = snap.tasks.find((x) => x.id === q.tasks[0])
+  return t && q.mergeAsk ? <MergeAskCard t={t} r={q.mergeAsk} /> : null
 }
 
 /** a worker's typed ask: its choices, answered in its task's chat (a message of yours there answers it) */

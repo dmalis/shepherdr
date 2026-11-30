@@ -110,13 +110,15 @@ test("#274: a merge request and a receipt, as the app gets them and says them", 
   expect(receiptWords({ by: "agent", via: "agent" }, time)).toBe("Merged by an agent");
   expect(receiptWords({ by: "setting", via: "setting" }, time)).toBe("Merged by its Merge setting");
   expect(receiptWords({ by: "github", via: "github" }, time)).toBe("Merged on GitHub");
+  expect(receiptWords({ by: "outside", via: "outside" }, time)).toBe("Merged outside Shepherdr");  // review round 2: no pull request
+  expect(receiptOf({ by: "outside", via: "outside" })).toEqual({ by: "outside", via: "outside" });
 });
 
 test("#274: the seams it relies on", () => {
   const main = readFileSync(join(import.meta.dir, "main.ts"), "utf8"), actions = readFileSync(join(import.meta.dir, "actions.ts"), "utf8");
   // the app's API route says who opened the connection; the accept passes it on
   expect(main).toMatch(/doAction\(await req\.json\(\)\.catch\(\(\) => null\), \(\) => callerOf\(via, port, PORT\)\)/);
-  expect(main).toContain("const r = await act(hub, body, compat, who);");
+  expect(main).toContain("const r = await act(hub, body, compat, who)");
   expect(actions).toContain('task(["accept", ref, ...visionPairArgs(b), ...acceptBy(who?.())], folder, machine)');
   // the card in the task's thread, and Not now through the settings request's action
   const tasks = readFileSync(join(import.meta.dir, "../web/plugins/tasks/client.tsx"), "utf8");

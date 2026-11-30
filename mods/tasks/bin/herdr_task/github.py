@@ -1310,6 +1310,8 @@ def watch_main(s, task, sha=None):
     hours (ghnews.main_pass), so the Assistant hears once if it goes red (as Shepherdr)."""
     if not task.get("pr"):
         return
+    from . import merge_ask  # dmalis/shepherdr#274: the commit that landed, for its receipt
+    merge_ask.landed(task, sha)
     base = task.get("base") or "main"
     w = s.data.setdefault("main_watch", {}).setdefault(base, {})
     w.update(repo=task["pr"]["repo"], until=now() + MAIN_WATCH_MS, space=task.get("space") or w.get("space"))

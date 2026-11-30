@@ -2876,7 +2876,7 @@ def cmd_accept(args):
             if not t["merged"]:
                 t["nothing_to_merge"] = True
             else:
-                merge_ask.outside(t)  # dmalis/shepherdr#274: merged before this accept, not by it
+                merge_ask.outside(t, github=False)  # dmalis/shepherdr#274: merged here before this accept, not by it
             finish(s, t, even_if_busy=True)
         elif ff_merge(s, t):
             how = "merged"

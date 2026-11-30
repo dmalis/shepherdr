@@ -195,3 +195,15 @@ test('a hand-up holds every task its wait records name, whatever Needs you count
   expect(handUpTasks(s, 'w-a')).toEqual(['SHOP-3', 'SHOP-4'])
   expect(openQuestions(s, { place: 'p:box:shop' }, NOW).find((q) => q.kind === 'handup')?.tasks).toEqual(handUpTasks(s, 'w-a'))
 })
+
+test("#274: an agent's merge request on a Ready task stays in both trays until it is answered or leaves Ready", () => {
+  const ask = { id: 'abcdef123456', by: 'its worker', how: 'accept', at: NOW - 2 * min }
+  const ready = task('SHOP-5', { status: 'ready', state: 'ready', mergeAsk: ask })
+  const s = snapOf([ready], [])
+  expect(openQuestions(s, { place: SHOP }, NOW)).toMatchObject([{ id: 'merge:abcdef123456', kind: 'merge', what: 'Merge it?', tasks: ['SHOP-5'], mergeAsk: ask }])
+  expect(ids(s, { task: 'SHOP-5' })).toEqual(['merge:abcdef123456'])
+  expect(ids(s, { place: BLOG })).toEqual([])
+  // Merge or Not now said (the request gone), or the task no longer Ready: the row goes from every tray
+  expect(ids(snapOf([{ ...ready, mergeAsk: undefined }], []), { place: SHOP })).toEqual([])
+  expect(ids(snapOf([{ ...ready, status: 'done', state: 'done' }], []), { place: SHOP })).toEqual([])
+})

@@ -47,8 +47,10 @@ No new step for the person. Three parts:
   finds the process behind a loopback request (Linux: the socket's inode in /proc/net/tcp, then /proc/<pid>/fd; macOS:
   netstat or lsof, as peer.ts) and checks the same family, only when an Accept arrives. A request that came through
   tailscaled is the app's.
-  - What can't be told is an agent's, never the person's yes: a process it can't read, a loop, a PID namespace of
-    its own (a sandbox, a container), a loopback request whose process can't be found.
+  - What can't be told is an agent's, never the person's yes: a process it can't read, a loop, a loopback request
+    whose process can't be found, and a PID namespace of its own with no herdr-core in it (a sandbox, a container),
+    told by /proc/self/ns/pid not being the kernel's first PID namespace, since a /proc mounted inside one shows a
+    single NSpid. A namespace that holds herdr-core too (Shepherdr run in a container) reads its families as a host.
   - herdr-task's own action job on another machine (`herdr-task --on` runs the action there in an hc terminal
     labelled `herdr.role=action`) is the sending side's call: its family is herdr-core's, so herdr-core's label and
     the terminal's pid say so, and the sending side marks an agent's call with `--by-agent`.
@@ -58,15 +60,19 @@ No new step for the person. Three parts:
   with Merge (the person's own Accept) and Not now (`herdr-task override --request <id> --no`). Merges by the task's
   Merge setting, and an agent marking done a task with nothing to merge, are unchanged. A vision change keeps its own
   refusal (#616).
-  - A task set to merge by itself but stopped on something (its checks never started, a failed merge) waits for the
-    person too: an Accept would merge past it.
+  - A Ready task set to merge by itself merges on its setting's terms (its checks first): an agent's accept or merge
+    of it is refused with no card, since an Accept is the manual way past those terms and only the person's.
+  - One set to merge by itself but stopped on something (its checks never started, a failed merge) waits for the
+    person instead, and its card asks them: an Accept would merge past what stopped it.
   - Only a Ready task gets a request: on one not handed in yet the agent is refused with no card, since its Ready
-    card is where the person merges it. A Ready task already waits under Needs you, so the request never waits
-    unseen.
+    card is where the person merges it. A Ready task already waits under Needs you, and the request also stays in
+    the question tray of its space's Assistant and of its task until Merge or Not now, so it never waits unseen.
 - **The receipt.** A merged task keeps who merged it, by which way (the app, the person's terminal, the Assistant,
-  an agent, its Merge setting, GitHub), when, and which commit: one line on its card ("Done and merged · by you in
+  an agent, its Merge setting, GitHub, or by hand outside Shepherdr), when, and which commit landed on its base
+  (GitHub's merge commit for a squash, else the commit merged): one line on its card ("Done and merged · by you in
   the app · 14:02 · a1b2c3d") and in `herdr-task show`. It is written once the commit that landed is known, and an
-  Accept that found the work already merged says GitHub, not the person.
+  Accept that found the work already merged says GitHub, or outside Shepherdr when it was already in its base here,
+  not the person.
 
 What it doesn't cover:
 

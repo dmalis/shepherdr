@@ -36,9 +36,14 @@ def who(args):
     return ("assistant" if k == "assistant" else "agent"), "chat" if k == "assistant" else "agent"
 
 
+def has_work(t):
+    """Whether task t has something of its own to merge."""
+    return t.get("mode") == "worktree" and bool(t.get("worktree")) and not t.get("nothing_to_merge")
+
+
 def waits(s, t):
     """Whether task t waits for the person's Accept to merge: something to merge, and no merge of its own."""
-    if t.get("mode") != "worktree" or not t.get("worktree") or t.get("nothing_to_merge"):
+    if not has_work(t):
         return False
     if t.get("state") == "ready":
         # set to merge by itself, but stopped on something (its checks never started, a failed merge, a conflict): an
@@ -55,9 +60,14 @@ def guard(s, t, args, how):
     if by_person(args):
         t.pop("merge_ask", None)
         return None
-    if not waits(s, t):
-        return None
     from .base import Fail
+    if not waits(s, t):
+        if t.get("state") == "ready" and t.get("auto_merge") and has_work(t):
+            # it merges by itself, on the setting's terms (its checks first): an Accept is the manual way past them,
+            # the person's alone (review round 2: before the tick sees checks that haven't started)
+            return Fail(f"{s.name(t)} merges by itself once GitHub says it can, by its Merge setting: nothing was "
+                        "changed. Only the person merges it sooner, from its card.")
+        return None
     if t.get("state") != "ready":
         # not handed in yet: no request the person can't act on; its Ready card is where they merge it
         return Fail(f"{s.name(t)} waits for the person to merge it, and it isn't Ready: nothing was merged. Hand it in "
@@ -97,14 +107,24 @@ def asked_by(t, args):
     t.pop("merge_ask", None)
 
 
-def outside(t):
-    """An accept that found the work already merged (on GitHub, or already in its base): not the asker's merge."""
-    t["merge_by"] = {"by": "github", "via": "github", "at": now()}
+def outside(t, github=True):
+    """An accept that found the work already merged: on GitHub (its pull request merged there), or already in its base
+    here (merged by hand, outside Shepherdr). Not the asker's merge."""
+    by = "github" if github else "outside"
+    t["merge_by"] = {"by": by, "via": by, "at": now()}
+
+
+def landed(t, sha):
+    """github.watch_main, as a pull request merges: the commit that landed on its base (GitHub's mergeCommit), for the
+    receipt; the branch's own tip (merged_head) is what was merged, not what landed on a squash."""
+    if sha:
+        t["merge_commit"] = str(sha)[:40]
 
 
 def record(t):
     """github.finish, on a merged task, after the commit that landed is known (after_merge.note_merged): the receipt,
-    once. Who asked (merge_by), else its Merge setting (auto_merge), else GitHub; the commit merged, else its head."""
+    once. Who asked (merge_by), else its Merge setting (auto_merge), else GitHub for a pull request merged there and
+    "outside Shepherdr" for one with none; the commit that landed (merge_commit), else the one merged, else its head."""
     if t.get("receipt"):
         return
     asked = t.pop("merge_by", None)
@@ -113,8 +133,8 @@ def record(t):
     elif t.get("auto_merge"):
         by, via = "setting", "setting"
     else:
-        by, via = "github", "github"
-    commit = t.get("merged_head") or t.get("head") or None
+        by = via = "github" if t.get("pr") else "outside"
+    commit = t.pop("merge_commit", None) or t.get("merged_head") or t.get("head") or None
     t["receipt"] = {"by": by, "via": via, "at": now(), **({"commit": str(commit)[:40]} if commit else {})}
     t.pop("merge_ask", None)
 
@@ -125,6 +145,7 @@ def words(r):
         return ""
     who_ = {("person", "app"): "you, in the app", ("person", "terminal"): "you, from your terminal",
             ("assistant", "chat"): "the Assistant", ("agent", "agent"): "an agent",
-            ("setting", "setting"): "its Merge setting", ("github", "github"): "GitHub, outside Shepherdr"}
+            ("setting", "setting"): "its Merge setting", ("github", "github"): "GitHub, outside Shepherdr",
+            ("outside", "outside"): "hand, outside Shepherdr"}
     return f"Merged by {who_.get((r.get('by'), r.get('via')), 'unknown')}" + \
         (f" at {r['commit'][:7]}" if r.get("commit") else "")
