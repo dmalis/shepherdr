@@ -1199,7 +1199,7 @@ def broken(into, module="launch.py", was='rel = ["--parent", parent, "--outlive-
 
 def dropping(into):
     """This tree with feedback b0a66147cb back: a failed check in a row drops what it was asked about."""
-    return broken(into, "schedule_gate.py", "\n                keep_for_retry(a, whys)\n", "\n                pass  # the flow check's break: dropped\n",
+    return broken(into, "schedule_gate.py", "\n                keep_for_retry(a, whys, first)\n", "\n                pass  # the flow check's break: dropped\n",
                   "keeps a failed check's reasons another way")
 
 
