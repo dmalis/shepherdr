@@ -37,9 +37,14 @@ WORKER_WHY = {"moved-on": "a message reached you after you asked, which Herdr co
 ASSISTANT_WHY = {"moved-on": "a message reached its worker after it asked", "replaced": "its worker asked a newer question"}
 
 
-def _built_path():
+# How Herdr's plain notices began before they were marked (@notice): only for those already held at the upgrade
+LEGACY = re.compile(r"^(?:Heads-up from Herdr: |Herdr: your reviewer \S+ (?:ended in an error|never started|hasn't begun|"
+                    r"froze before|has begun now)|Herdr: [^\n]{1,120}? waits on [^\n]{1,60}?'s own )")
+
+
+def _built_dir():
     from .base import STORE
-    return os.path.join(STORE, ".herdr-notices.json")  # {a line's hash: when Herdr built it}
+    return os.path.join(STORE, ".herdr-notices")  # a file per line Herdr built, named by its hash; its mtime: when
 
 
 def _hash(line):
@@ -48,13 +53,22 @@ def _hash(line):
     return hashlib.sha1(text.encode()).hexdigest()[:20] if text else ""
 
 
-def _built():
-    try:
-        with open(_built_path()) as f:
-            d = json.load(f)
-        return d if isinstance(d, dict) else {}
-    except (OSError, ValueError):
-        return {}
+def _keep(lines):
+    """Keeps lines as Herdr's own: a file each, so builders in several processes never undo each other's."""
+    d = _built_dir()
+    os.makedirs(d, exist_ok=True)
+    for h in {_hash(x) for x in lines} - {""}:
+        with open(os.path.join(d, h), "w"):
+            pass
+
+
+def _prune():
+    import time
+    d = _built_dir()
+    for name in os.listdir(d):
+        p = os.path.join(d, name)
+        if not name.startswith(".") and time.time() - os.path.getmtime(p) >= KEEP_MS / 1000:
+            os.remove(p)
 
 
 def notice(build):
@@ -65,32 +79,43 @@ def notice(build):
     def built(*a, **kw):
         text = build(*a, **kw)
         try:
-            from .base import now
-            at = now()
-            d = {h: x for h, x in _built().items() if isinstance(x, (int, float)) and at - x < KEEP_MS}
-            d.update({h: at for h in map(_hash, str(text or "").split("\n")) if h})
-            os.makedirs(os.path.dirname(_built_path()), exist_ok=True)
-            tmp = f"{_built_path()}.{os.getpid()}.tmp"
-            with open(tmp, "w") as f:
-                json.dump(d, f)
-            os.replace(tmp, _built_path())
+            _keep(str(text or "").split("\n"))
+            if os.urandom(1)[0] < 8:  # now and then, old ones go
+                _prune()
         except OSError:
             pass
         return text
     return built
 
 
+def upgrade():
+    """Once, the first pass after #639 came in: Herdr's plain notices already held for an agent then were built
+    unmarked; their lines that begin as Herdr's did (LEGACY) are kept as Herdr's own, so their delivery never closes an
+    ask. Never again after (its mark file), and never a line held since."""
+    mark = os.path.join(_built_dir(), ".upgraded")
+    if os.path.exists(mark):
+        return
+    try:
+        from .news import HELD
+        try:
+            with open(HELD) as f:
+                held = json.load(f)
+        except (OSError, ValueError):
+            held = {}
+        lines = [line for items in (held.values() if isinstance(held, dict) else []) for x in items or []
+                 if isinstance(x, dict) for line in str(x.get("text") or "").split("\n") if LEGACY.match(line.strip())]
+        _keep(lines)
+        with open(mark, "w"):
+            pass
+    except OSError:
+        pass
+
+
 def herdr_own(text):
     """text without the lines Herdr built as its own plain notices (@notice): what is left is someone writing."""
-    keep, d = [], None
-    for line in str(text or "").split("\n"):
-        h = _hash(line)
-        if h:
-            d = _built() if d is None else d
-            if h in d:
-                continue
-        keep.append(line)
-    return "\n".join(keep)
+    upgrade()
+    d = _built_dir()
+    return "\n".join(x for x in str(text or "").split("\n") if not (_hash(x) and os.path.exists(os.path.join(d, _hash(x)))))
 
 
 def closed(t, a, how, at, **more):
@@ -169,12 +194,21 @@ def can_send(x, k):
     return x.get("event") != EVENT or front(k) != "shell"
 
 
-def sent(state, batch, got, now):
-    """news_send took batch (got: what it returned): only when hc delivered it to the agent itself (True, not "held"
-    for a shell found in front meanwhile) are its ask-closed lines marked told (TOLD), so the next pass drops their
-    notices; else they are told again."""
+def sent(state, batch, got, now, to=None, text=None):
+    """news_send took batch as text for Assistant `to` (got: what it returned). Delivered (True: hc sent it;
+    "restarted:…": the Assistant started again with it as its first message): its ask-closed lines are marked told
+    (TOLD), so the next pass drops their notices. Only held ("kept": a shell was in front by news_send's own look): the
+    batch is taken back from the held queue and held again without them, so they keep one way to the Assistant, the
+    outbox, and are told when one is running."""
     told = state.setdefault(TOLD, {})
-    for x in batch if got is True else []:
+    if got == "kept" and to and any(_wait(x) for x in batch):
+        from .held_there import unhold
+        from .news import hold
+        unhold(to, text)
+        rest = [line for line in str(text or "").split("\n") if not WAIT.match(line)]
+        if any(x.strip() for x in rest):
+            hold(to, "\n".join(rest), "news")
+    for x in batch if got is True or str(got).startswith("restarted:") else []:
         if _wait(x):
             told[f"{x['key']}|{_wait(x)}"] = now
     for m in [m for m, at in told.items() if now - at >= KEEP_MS]:
