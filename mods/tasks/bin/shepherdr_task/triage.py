@@ -1406,7 +1406,7 @@ def cmd_triage(args):
         words += "".join(f"\n- held from any fix for a possible ban risk: #{x['issue']}"
                          f"{' (the person was alerted)' if x['alerted'] else ''}"
                          + (f"; GitHub hasn't confirmed {', '.join(x['queue_pending'])} out of its merge queue yet, so "
-                            "GitHub could still merge it from there (Herdr keeps asking, and never merges it itself)"
+                            "GitHub could still merge it from there (Shepherdr keeps asking, and never merges it itself)"
                             if x.get("queue_pending") else "")
                          for x in out.get("held") or [])
         return say(args, out, words)

@@ -245,7 +245,7 @@ At Score and fix, each run ends by starting at most one fix, an ordinary task in
   one whose `ready` you took off, or one a merged pull request already names (`Part of #n`): the digest lists those
   under "Done? Close it".
 - **A ban risk** holds only that issue: no fix starts for it, your `ready` included (one already open for it comes out
-  of GitHub's merge queue and Herdr never merges it, though GitHub could until it confirms the withdrawal), and you
+  of GitHub's merge queue and Shepherdr never merges it, though GitHub could until it confirms the withdrawal), and you
   get an alert naming it and the scorer's note, retried
   hourly until it goes out (many at once come a few per alert; `shepherdr-task triage status` lists every hold, its whole
   note, and a pull request GitHub hasn't confirmed out of its queue yet). The rest of the run goes on; Triage doesn't pause. The same issue scored again with the same
