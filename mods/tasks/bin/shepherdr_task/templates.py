@@ -296,7 +296,17 @@ def our_name(text):
     return text
 
 
-WORKER_MD = our_name(WORKER_MD_BEFORE_NAME)
+WORKER_MD_BEFORE_LANDING = our_name(WORKER_MD_BEFORE_NAME)
+# dmalis/shepherdr#730: once the rounds are used, the When review isn't fully green line says what follows (Shepherdr
+# decides, ask the person, or merge), and each reviewer gives its Ask me first line (landing.py)
+LANDING_OLD = "Only findings at or above Must fix get fixed: leave the rest as follow-ups in your summary, unfixed."
+LANDING_RULE = (LANDING_OLD + " Once the rounds are used with a must-fix left or your last fix not reviewed again, the "
+                "When review isn't fully green line says what follows: `ready` may answer that Shepherdr decides first "
+                "(end your turn; you hear its answer: merge, a follow-up it files, or one targeted fix to make, commit and "
+                "say ready again, with no review round), or that it waits for the person. An Ask me first for line: ask "
+                "each reviewer for its `Ask me first:` line, the items of that list (and ban risk) its change touches, or "
+                "`none`, just before its verdict.")
+WORKER_MD = WORKER_MD_BEFORE_LANDING.replace(LANDING_OLD, LANDING_RULE)
 
 REVIEWER_MD_BEFORE_SUBAGENT = """You review one Herdr task's work before it can merge. Read only: never edit files, commit or push.
 - Read the task, then the diff of its branch against its base, and run the project's checks.
@@ -372,7 +382,15 @@ REVIEWER_SERVER_OLD = "a throwaway server for a browser check works inside one c
 REVIEWER_SERVER_RULE = "a throwaway HTTP server works inside one command with its client (curl or fetch, never a browser)"
 REVIEWER_MD_BEFORE_NAME = REVIEWER_MD_BEFORE_SOCKETS.replace(REVIEWER_SOCKETS_OLD, REVIEWER_SOCKETS_RULE).replace(
     REVIEWER_SERVER_OLD, REVIEWER_SERVER_RULE)
-REVIEWER_MD = our_name(REVIEWER_MD_BEFORE_NAME)
+REVIEWER_MD_BEFORE_LANDING = our_name(REVIEWER_MD_BEFORE_NAME)
+# dmalis/shepherdr#730: the reviewer's Ask me first line, the items of the person's list its change touches (and ban
+# risk, always on it), just before its verdict (landing.prompt_words, landing.parse)
+REVIEWER_LANDING_OLD = 'then "Follow-up:" the rest.\n'
+REVIEWER_LANDING_RULE = (REVIEWER_LANDING_OLD + "- When your prompt lists what the person wants to see first (ban risk is "
+                         "always on it: could this change get an agent or provider account banned?), end with a line "
+                         "`Ask me first: <the items this change touches, in their words, separated by ;>` or `Ask me "
+                         "first: none`, just before your verdict; say none only when it touches none of them.\n")
+REVIEWER_MD = REVIEWER_MD_BEFORE_LANDING.replace(REVIEWER_LANDING_OLD, REVIEWER_LANDING_RULE)
 
 
 # Earlier worker defaults: a file still saying one, unedited, gets today's.
