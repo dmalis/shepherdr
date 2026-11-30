@@ -47,15 +47,26 @@ No new step for the person. Three parts:
   finds the process behind a loopback request (Linux: the socket's inode in /proc/net/tcp, then /proc/<pid>/fd; macOS:
   netstat or lsof, as peer.ts) and checks the same family, only when an Accept arrives. A request that came through
   tailscaled is the app's.
+  - What can't be told is an agent's, never the person's yes: a process it can't read, a loop, a PID namespace of
+    its own (a sandbox, a container), a loopback request whose process can't be found.
+  - herdr-task's own action job on another machine (`herdr-task --on` runs the action there in an hc terminal
+    labelled `herdr.role=action`) is the sending side's call: its family is herdr-core's, so herdr-core's label and
+    the terminal's pid say so, and the sending side marks an agent's call with `--by-agent`.
 - **The guard.** `herdr-task accept` and `merge` from an agent, on a task that waits for the person (it has something
   to merge and won't merge by its own Merge setting: "ask me first", or held for risk, vision or proof), merge
   nothing. The task's thread gets a card instead: "Merge <task>? Shepherdr asked. Nothing merges until you say yes."
   with Merge (the person's own Accept) and Not now (`herdr-task override --request <id> --no`). Merges by the task's
   Merge setting, and an agent marking done a task with nothing to merge, are unchanged. A vision change keeps its own
   refusal (#616).
+  - A task set to merge by itself but stopped on something (its checks never started, a failed merge) waits for the
+    person too: an Accept would merge past it.
+  - Only a Ready task gets a request: on one not handed in yet the agent is refused with no card, since its Ready
+    card is where the person merges it. A Ready task already waits under Needs you, so the request never waits
+    unseen.
 - **The receipt.** A merged task keeps who merged it, by which way (the app, the person's terminal, the Assistant,
   an agent, its Merge setting, GitHub), when, and which commit: one line on its card ("Done and merged · by you in
-  the app · 14:02 · a1b2c3d") and in `herdr-task show`.
+  the app · 14:02 · a1b2c3d") and in `herdr-task show`. It is written once the commit that landed is known, and an
+  Accept that found the work already merged says GitHub, not the person.
 
 What it doesn't cover:
 

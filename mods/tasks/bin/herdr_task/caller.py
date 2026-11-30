@@ -64,38 +64,90 @@ def lookup(proc=None):
     return _ps_table().get
 
 
-def in_core(pid, info):
-    """Whether pid's parent chain, or its session leader's, reaches a herdr-core process (pid itself not counted)."""
+def core_root(pid, info):
+    """The terminal pid runs in, by its family: the first process of that terminal (the one in pid's parent chain, or
+    its session leader's, whose parent is herdr-core; pid itself not counted), 0 when the chain ends at init without
+    reaching herdr-core, None when it can't be told (a process it can't read, a loop, a chain too long)."""
     seen = set()
 
-    def chain(p):
+    def chain(p, below):
         for _ in range(DEPTH):
-            if p in seen or p <= 1:
-                return False
+            if p <= 1:
+                return 0
+            if p in seen:
+                return None
             seen.add(p)
             got = info(p)
             if not got:
-                return False
+                return None
             if got[2] == CORE:
-                return True
-            p = got[0]
-        return False
+                return below
+            below, p = p, got[0]
+        return None
 
     me = info(pid)
     if not me:
-        return False
-    if chain(me[0]):
-        return True
-    # a parent gone (its child handed to init or a subreaper) still leaves the terminal's shell as its session leader
+        return None
+    up = chain(me[0], pid)
+    if up != 0:
+        return up
+    # a parent gone (its child handed to init or a subreaper) still leaves the terminal's shell as its session leader;
+    # a session leader gone, or never a terminal's, is no agent's by family
     sid = me[1]
-    return bool(sid and sid != pid and chain(sid))
+    return (chain(sid, sid) or 0) if sid and sid != pid else 0
+
+
+def in_core(pid, info):
+    """Whether pid runs in a herdr-core terminal, by its family: True, False, or None (can't tell)."""
+    root = core_root(pid, info)
+    return None if root is None else bool(root)
+
+
+def _namespaced():
+    """Linux: this process is in a PID namespace of its own (a sandbox, a container), so its family above that can't
+    be read: /proc/self/status's NSpid has more than one pid."""
+    try:
+        with open("/proc/self/status") as f:
+            for line in f:
+                if line.startswith("NSpid:"):
+                    return len(line.split()) > 2
+    except OSError:
+        pass
+    return False
+
+
+def relayed(root):
+    """Whether terminal root (its first process) is herdr-task's own action job, as `herdr-task --on` starts one on
+    this machine (link.start: `hc run --label herdr.role=action`): the person's action, or an agent's the sending side
+    marked --by-agent there, where its family can be read. A label only herdr-core sets, never an environment
+    variable."""
+    from .base import hc_json
+    d = hc_json("ls", "--label", "herdr.role=action") or {}
+    for k in d.get("terminals") or []:
+        addr = str(k.get("address") or "")
+        if k.get("state") != "live" or not addr or "/" in addr:
+            continue
+        pid = k.get("pid") or (hc_json("get", addr) or {}).get("pid")
+        if pid == root:
+            return True
+    return False
 
 
 def from_agent(pid=None, proc=None):
-    """Whether the process pid (default: this one) runs in a herdr-core terminal, by its family. Can't look: False."""
+    """Whether the process pid (default: this one) is an agent's, by its family: it runs in a herdr-core terminal that
+    isn't herdr-task's own action job. When that can't be told (a PID namespace, a process it can't read, an error),
+    it is taken as an agent's: the person's calls run where their family can be read."""
     if not LOOK and proc is None:
         return False
     try:
-        return in_core(os.getpid() if pid is None else int(pid), lookup(proc))
+        own = pid is None
+        if own and proc is None and sys.platform.startswith("linux") and _namespaced():
+            return True
+        root = core_root(os.getpid() if own else int(pid), lookup(proc))
+        if root is None:
+            return True
+        if not root:
+            return False
+        return not (proc is None and relayed(root))
     except Exception:
-        return False
+        return True

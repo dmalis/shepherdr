@@ -41,19 +41,27 @@ def waits(s, t):
     if t.get("mode") != "worktree" or not t.get("worktree") or t.get("nothing_to_merge"):
         return False
     if t.get("state") == "ready":
-        return not t.get("auto_merge")
+        # set to merge by itself, but stopped on something (its checks never started, a failed merge, a conflict): an
+        # Accept now would merge past it, the person's call (the tick keeps auto_merge while it waits)
+        return not t.get("auto_merge") or bool(t.get("attention"))
     from .settings import merge_policy
     return merge_policy(s, t) not in ("auto", "checks")
 
 
 def guard(s, t, args, how):
     """commands.cmd_accept and cmd_merge, before anything merges: an agent's call on a task that waits for the person
-    becomes its card's request (saved), raised as overrides.Asked; else None. how: "accept" or "merge"."""
+    becomes its card's request (saved), returned as overrides.Asked to raise; one on a task not Ready yet a plain Fail
+    (no request it can't act on); else None. how: "accept" or "merge"."""
     if by_person(args):
         t.pop("merge_ask", None)
         return None
     if not waits(s, t):
         return None
+    from .base import Fail
+    if t.get("state") != "ready":
+        # not handed in yet: no request the person can't act on; its Ready card is where they merge it
+        return Fail(f"{s.name(t)} waits for the person to merge it, and it isn't Ready: nothing was merged. Hand it in "
+                    "with `herdr-task ready`; the person merges it from its Ready card.")
     from .launch import caller_labels
     from .overrides import Asked, asker
     try:
@@ -89,9 +97,14 @@ def asked_by(t, args):
     t.pop("merge_ask", None)
 
 
+def outside(t):
+    """An accept that found the work already merged (on GitHub, or already in its base): not the asker's merge."""
+    t["merge_by"] = {"by": "github", "via": "github", "at": now()}
+
+
 def record(t):
-    """github.finish, on a merged task: the receipt, once. Who asked (merge_by), else its Merge setting (auto_merge),
-    else GitHub; the commit merged, else its head."""
+    """github.finish, on a merged task, after the commit that landed is known (after_merge.note_merged): the receipt,
+    once. Who asked (merge_by), else its Merge setting (auto_merge), else GitHub; the commit merged, else its head."""
     if t.get("receipt"):
         return
     asked = t.pop("merge_by", None)

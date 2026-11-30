@@ -2577,6 +2577,9 @@ def _merge_now(s, t, accept=False):
         t["closed_unmerged"] = True
         finish(s, t, even_if_busy=True)
         return None
+    if v.get("state") == "MERGED":
+        from . import merge_ask  # dmalis/shepherdr#274: merged on GitHub before this ask: not the asker's merge
+        merge_ask.outside(t)
     if v.get("state") != "MERGED":
         from . import vision_hold  # dmalis/shepherdr#616: the person's Accept of the very push its card showed held
         vpin = vision_hold.pin(t, v, accept)
@@ -2872,6 +2875,8 @@ def cmd_accept(args):
             t["merged"] = merged_here(s, t)
             if not t["merged"]:
                 t["nothing_to_merge"] = True
+            else:
+                merge_ask.outside(t)  # dmalis/shepherdr#274: merged before this accept, not by it
             finish(s, t, even_if_busy=True)
         elif ff_merge(s, t):
             how = "merged"

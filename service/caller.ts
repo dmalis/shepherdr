@@ -26,25 +26,30 @@ const hex = (n: number) => n.toString(16).toUpperCase().padStart(4, "0");
 const PS = ["/bin/ps", "/usr/bin/ps"].find((p) => existsSync(p)) ?? "ps";
 const LSOF = ["/usr/sbin/lsof", "/usr/bin/lsof", "/bin/lsof"].find((p) => existsSync(p)) ?? "lsof";
 
-/** Whether pid's parent chain, or its session leader's, reaches a herdr-core process (pid itself not counted). */
-export function inCore(pid: number, info: (pid: number) => Proc | null): boolean {
+/** Whether pid's parent chain, or its session leader's, reaches a herdr-core process (pid itself not counted): true,
+ *  false (the chain ends at init), or null when it can't be told (a process it can't read, a loop, a chain too long).
+ *  As herdr_task/caller.py's core_root. */
+export function inCore(pid: number, info: (pid: number) => Proc | null): boolean | null {
   const seen = new Set<number>();
-  const chain = (p: number) => {
+  const chain = (p: number): boolean | null => {
     for (let i = 0; i < DEPTH; i++) {
-      if (seen.has(p) || p <= 1) return false;
+      if (p <= 1) return false;
+      if (seen.has(p)) return null;
       seen.add(p);
       const got = info(p);
-      if (!got) return false;
+      if (!got) return null;
       if (got.name === CORE) return true;
       p = got.ppid;
     }
-    return false;
+    return null;
   };
   const me = info(pid);
-  if (!me) return false;
-  if (chain(me.ppid)) return true;
-  // a parent gone (its child handed to init or a subreaper) still leaves the terminal's shell as its session leader
-  return !!me.sid && me.sid !== pid && chain(me.sid);
+  if (!me) return null;
+  const up = chain(me.ppid);
+  if (up !== false) return up;
+  // a parent gone (its child handed to init or a subreaper) still leaves the terminal's shell as its session leader;
+  // a session leader gone, or never a terminal's, is no agent's by family
+  return !!me.sid && me.sid !== pid && chain(me.sid) === true;
 }
 
 /** Linux: a process's parent, session and argv[0]'s name, or null. */
@@ -118,20 +123,22 @@ export function callerPids(port: number, service: number): number[] {
   return [];
 }
 
-/** Whether any of pids runs in a herdr-core terminal. */
-export function fromAgent(pids: number[]): boolean {
-  if (!pids.length) return false;
-  if (process.platform === "linux" && existsSync("/proc/self")) return pids.some((p) => inCore(p, linuxProc));
-  const table = psTable(run([PS, "-axo", "pid=,ppid=,command="]));
-  return pids.some((p) => inCore(p, (x) => table.get(x) ?? null));
+/** Whether any of pids runs in a herdr-core terminal: true, false, or null when one can't be told. */
+export function fromAgent(pids: number[]): boolean | null {
+  const linux = process.platform === "linux" && existsSync("/proc/self");
+  const table = linux ? null : psTable(run([PS, "-axo", "pid=,ppid=,command="]));
+  const each = pids.map((p) => inCore(p, linux ? linuxProc : (x) => table!.get(x) ?? null));
+  return each.includes(true) ? true : each.includes(null) ? null : false;
 }
 
-/** Who made this request, after gate() let it in: via the tailnet (a connection tailscaled opened) it is the app's;
- *  over loopback by token, or a Tailscale header sent from a process here, it is an agent's when that process descends
- *  from herdr-core, else the person's own terminal. look: the pid finder and family check (tests). */
+/** Who made this request, after gate() let it in. An agent's when the process that opened the connection descends from
+ *  herdr-core, or when that can't be told for a loopback request (no process found, or its family unreadable): the
+ *  person's app runs where it can be. Via the tailnet with no process found here (tailscaled, root, opened it: the
+ *  person's browser on another device), and every other request, it is the app's. look: the pid finder and family
+ *  check (tests). */
 export function callerOf(via: "tailnet" | "local", port: number | undefined, service: number,
-  look: { pids: (port: number, service: number) => number[]; agent: (pids: number[]) => boolean } = { pids: callerPids, agent: fromAgent }): Caller {
+  look: { pids: (port: number, service: number) => number[]; agent: (pids: number[]) => boolean | null } = { pids: callerPids, agent: fromAgent }): Caller {
   const pids = port ? look.pids(port, service) : [];
-  if (look.agent(pids)) return { agent: true, via: "terminal" };
-  return { agent: false, via: via === "tailnet" ? "app" : "terminal" };
+  if (!pids.length) return via === "tailnet" ? APP : { agent: true, via: "terminal" };
+  return look.agent(pids) === false ? APP : { agent: true, via: "terminal" };
 }

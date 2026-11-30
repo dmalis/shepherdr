@@ -27,8 +27,10 @@ test("#274: a caller that descends from herdr-core is an agent's, whatever its e
   expect(inCore(23, info)).toBe(true); // its parent gone: the terminal's session still names it
   expect(inCore(32, info)).toBe(false); // the person's own shell
   expect(inCore(11, info)).toBe(false); // the core itself isn't counted as its own caller
-  expect(inCore(50, info)).toBe(false); // a loop ends
-  expect(inCore(999, info)).toBe(false);
+  expect(inCore(50, info)).toBeNull(); // a loop: can't be told
+  expect(inCore(999, info)).toBeNull(); // a process it can't read
+  expect(inCore(60, (p) => (p === 60 ? { ppid: 61, sid: 60, name: "zsh" } : null))).toBeNull(); // its parent can't be read
+  expect(inCore(70, (p) => (p === 70 ? { ppid: 1, sid: 71, name: "x" } : null))).toBe(false); // its session leader gone
 });
 
 test("#274: macOS's ps listing", () => {
@@ -50,10 +52,19 @@ test("#274: Linux's socket table names the caller's side of one loopback connect
 
 test("#274: who called, and what herdr-task accept is told", () => {
   const agent = { pids: () => [22], agent: () => true }, person = { pids: () => [32], agent: () => false };
+  const unread = { pids: () => [22], agent: () => null }, none = { pids: () => [], agent: () => false };
   expect(callerOf("local", 50000, 7777, agent)).toEqual({ agent: true, via: "terminal" });
   expect(callerOf("tailnet", 50000, 7777, agent)).toEqual({ agent: true, via: "terminal" }); // a Tailscale header sent from an agent's shell
   expect(callerOf("tailnet", 50000, 7777, person)).toEqual({ agent: false, via: "app" });
-  expect(callerOf("local", 50000, 7777, person)).toEqual({ agent: false, via: "terminal" });
+  expect(callerOf("local", 50000, 7777, person)).toEqual({ agent: false, via: "app" }); // the app opened on this machine
+  // the reviewer's finding: what can't be told is never the person's yes
+  expect(callerOf("local", 50000, 7777, unread)).toEqual({ agent: true, via: "terminal" });
+  expect(callerOf("tailnet", 50000, 7777, unread)).toEqual({ agent: true, via: "terminal" });
+  expect(callerOf("local", 50000, 7777, none)).toEqual({ agent: true, via: "terminal" }); // no process found over loopback
+  expect(callerOf("local", undefined, 7777, person)).toEqual({ agent: true, via: "terminal" });
+  expect(acceptBy(callerOf("local", 50000, 7777, none))).toEqual(["--by-agent"]);
+  // through tailscaled (root: the person's browser on another device), no process here: the app's
+  expect(callerOf("tailnet", 50000, 7777, none)).toEqual({ agent: false, via: "app" });
   expect(acceptBy({ agent: true, via: "terminal" })).toEqual(["--by-agent"]);
   expect(acceptBy({ agent: false, via: "app" })).toEqual(["--via", "app"]);
   expect(acceptBy({ agent: false, via: "terminal" })).toEqual([]);

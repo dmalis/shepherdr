@@ -1473,15 +1473,14 @@ def finish(s, task, even_if_busy=False, quiet=False):
     s.dirty = True
     later = False
     from . import merge_ask  # dmalis/shepherdr#274: who merged it, by which way, when and which commit
-    if task.get("merged"):
-        merge_ask.record(task)
-    else:
+    if not task.get("merged"):
         task.pop("merge_by", None)
         task.pop("merge_ask", None)
     if task.get("merged"):
         base_moved(s, task)
         from .after_merge import note_merged, record, unsaved
         note_merged(s, task)  # dmalis/shepherdr#48: what comes after it on its branch is work after the merge
+        merge_ask.record(task)  # #274: once the commit that landed is known
         record(s, task, force=True)  # ... said (offered, or Already on main) before its branch can go
         later = unsaved(s, task)  # ... kept: its branch is all that holds it (tidy_done looks again)
     elif task.get("closed_unmerged") and task.get("branch"):

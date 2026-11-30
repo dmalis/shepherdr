@@ -53,13 +53,49 @@ class FromTheFamily(unittest.TestCase):
         self.assertTrue(caller.from_agent(23, PROCS))
 
     def test_the_person_s_shell_and_the_service_s_calls_are_not_an_agent_s(self):
-        for pid in (2, 30, 31, 32, 40, 41, 999):
+        for pid in (2, 30, 31, 32, 40, 41):
             self.assertFalse(caller.from_agent(pid, PROCS), pid)
-
-    def test_the_core_itself_and_a_loop_are_not_an_agent_s(self):
         # pid itself isn't counted: the service's peer lookup never names herdr-core as its own caller
         self.assertFalse(caller.from_agent(10, PROCS))
-        self.assertFalse(caller.from_agent(50, PROCS))
+
+    def test_what_can_t_be_told_is_an_agent_s(self):
+        """the reviewer's finding: a process it can't read, a loop or a broken chain is never taken for the person"""
+        self.assertTrue(caller.from_agent(999, PROCS))
+        self.assertTrue(caller.from_agent(50, PROCS))
+        self.assertTrue(caller.from_agent(60, {60: (61, 60, "zsh")}))   # its parent can't be read
+        self.assertIsNone(caller.in_core(50, PROCS.get))
+        # a session leader gone is no agent's by family (a daemon whose shell exited)
+        self.assertFalse(caller.from_agent(70, {70: (1, 71, "x")}))
+
+    def test_in_a_pid_namespace_its_family_can_t_be_read(self):
+        """the reviewer's finding: in a sandbox or container with a PID namespace of its own (Codex's sandbox), the
+        chain above it is out of sight: taken as an agent's"""
+        from unittest import mock
+        with mock.patch.object(caller, "LOOK", True), mock.patch.object(caller, "_namespaced", lambda: True), \
+                mock.patch.object(caller.sys, "platform", "linux"):
+            self.assertTrue(caller.from_agent())
+
+    def test_herdr_task_s_own_action_job_on_another_machine_is_the_sender_s(self):
+        """the reviewer's blocker: `herdr-task --on` runs the action there in an hc terminal labelled herdr.role=action
+        (link.start); its family is herdr-core's, but it is the sending side's call, which marks an agent's with
+        --by-agent. Told by herdr-core's own label and the terminal's pid, never by the environment."""
+        from unittest import mock
+        from herdr_task import base, link
+        import inspect
+        self.assertIn('"--label", "herdr.role=action"', inspect.getsource(link.start))
+        procs = {**PROCS, 80: (11, 80, "sh"), 81: (80, 80, "herdr-task")}
+        calls = []
+
+        def hc(*a):
+            calls.append(a)
+            if a[:1] == ("ls",):
+                return {"terminals": [{"address": "t9", "state": "live", "pid": 80}, {"address": "vmb/t1", "state": "live", "pid": 20}]}
+            return {}
+        with mock.patch.object(caller, "LOOK", True), mock.patch.object(caller, "_namespaced", lambda: False), \
+                mock.patch.object(caller, "lookup", lambda proc=None: procs.get), mock.patch.object(base, "hc_json", hc):
+            self.assertFalse(caller.from_agent(81))
+            self.assertTrue(caller.from_agent(22), "an agent's terminal isn't an action job")
+        self.assertEqual(calls[0], ("ls", "--label", "herdr.role=action"))
 
     def test_the_test_run_s_own_process_doesn_t_look(self):
         """home_guard turns it off in the test process only, as every task's tests run from an agent's terminal; no
@@ -160,16 +196,34 @@ class TheGuard(Base):
         for t in ({**self.task, "nothing_to_merge": True}, {**self.task, "mode": "here"}):
             self.assertIsNone(merge_ask.guard(self.store, t, self.args(), "accept"))
 
-    def test_an_agent_s_merge_of_a_running_task_set_to_ask_first_is_asked(self):
+    def test_an_agent_s_merge_of_a_ready_task_is_asked_on_its_card(self):
         self.as_caller(WORKER)
-        self.task["state"] = "running"
-        self.patch(settings, "merge_policy", lambda s, t: "ask")
         with self.assertRaises(overrides.Asked):
             commands.cmd_merge(self.args())
         self.assertEqual(self.task["merge_ask"]["how"], "merge")
+
+    def test_an_agent_s_merge_of_a_task_not_ready_yet_is_refused_with_no_card(self):
+        """the reviewer's finding: a request on a running task would wait where the person can't act on it; it is
+        refused, and its Ready card is where they merge it"""
+        self.as_caller(WORKER)
+        self.task["state"] = "running"
+        self.patch(settings, "merge_policy", lambda s, t: "ask")
+        with self.assertRaisesRegex(Fail, "isn't Ready") as no:
+            commands.cmd_merge(self.args())
+        self.assertNotIsInstance(no.exception, overrides.Asked)
+        self.assertNotIn("merge_ask", self.task)
         self.patch(settings, "merge_policy", lambda s, t: "auto")
-        self.task.pop("merge_ask")
         self.assertIsNone(merge_ask.guard(self.store, self.task, self.args(), "merge"))
+
+    def test_one_set_to_merge_by_itself_but_stopped_waits_for_the_person(self):
+        """the reviewer's finding: the tick keeps auto_merge while checks that never started hold it; an agent's Accept
+        would merge past that"""
+        from herdr_task.github import CHECKS_NEVER
+        self.as_caller(WORKER)
+        self.task.update(auto_merge="checks", attention=CHECKS_NEVER)
+        with self.assertRaises(overrides.Asked):
+            commands.cmd_accept(self.args())
+        self.assertEqual(self.merged, [])
 
     def test_not_now_drops_the_request_and_merges_nothing(self):
         self.task["merge_ask"] = {"id": "abcdef123456", "by": "its worker", "how": "accept", "at": 1}
@@ -233,6 +287,19 @@ class TheReceipt(unittest.TestCase):
         src = inspect.getsource(github.finish)
         self.assertIn("merge_ask.record(task)", src)
         self.assertIn('task.pop("merge_ask", None)', src)
+        # the reviewer's finding: after note_merged, which knows the commit that landed
+        self.assertLess(src.index("note_merged(s, task)"), src.index("merge_ask.record(task)"))
+
+    def test_an_accept_that_found_it_merged_says_github(self):
+        """the reviewer's finding: merged on GitHub while the Ready card was open; the Accept that found it didn't
+        merge it"""
+        t = {"merge_by": {"by": "person", "via": "app"}, "merged_head": "abcdef1234"}
+        merge_ask.outside(t)
+        merge_ask.record(t)
+        self.assertEqual((t["receipt"]["by"], t["receipt"]["via"]), ("github", "github"))
+        import inspect
+        src = inspect.getsource(commands._merge_now)
+        self.assertLess(src.index("merge_ask.outside(t)"), src.index('if v.get("state") != "MERGED":'))
 
 
 if __name__ == "__main__":
