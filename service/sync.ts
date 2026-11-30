@@ -11,7 +11,7 @@ import type { Host } from "./host.ts";
 import { DATA, HOME, settingsFile, throwaway, underTest, where, writableSettings } from "./paths.ts";
 import { BACKUP_SH, entries, holds, lost, sum, vouched, wiped, writeSettingsFile } from "./settings-safe.ts";
 import { putBack, SYNC_TMP } from "./settings-keeper.ts";
-import { CONFIRM_SH, noted, saveOrThrow, savedBy } from "./saves.ts";
+import { CONFIRM_SH, putSh, ranThere, saveOrThrow } from "./saves.ts";
 import * as HC from "../core/host.js";
 import { SH, TEMPLATES_SH } from "../core/paths.js";
 
@@ -78,16 +78,17 @@ export class Sync {
     if (underTest() || throwaway()) throw new Error("A test may not write another machine's files.");
     // the settings file there: its copy before kept as .1 to .5, its checksum after (settings-safe.ts)
     const to = rel === REL ? SH + 'f="$SHEP_SETTINGS"; ' + BACKUP_SH : rel.startsWith(`${TPL_REL}/`) ? TPL_SH : 'f="$1"; ';
-    const then = rel === REL ? ' && printf \'%s\\n\' "$2" > "$f.sum.host-tmp" && mv "$f.sum.host-tmp" "$f.sum"' : "";
     // the settings file goes through its own temporary name: "$f.host-tmp" is the fence there against an older
     // Shepherdr's write (settings-keeper.ts)
     const tmp = rel === REL ? SYNC_TMP : "host-tmp";
-    // dmalis/shepherdr#599: then synced there (exit 5: in place, not confirmed)
-    const sure = `|| exit 1; ${CONFIRM_SH}confirm "$f"${rel === REL ? ' "$f.sum"' : ""} "$(dirname "$f")"`;
-    const r = await this.hub.call<{ code: number }>("machine.exec", { on, argv: ["sh", "-c", to + `mkdir -p "$(dirname "$f")" && umask 077 && cat > "$f.${tmp}" && mv "$f.${tmp}" "$f"` + then + sure, "sh", rel, sum(text)],
+    // dmalis/shepherdr#599: each a synced temp file renamed in (exit 1 when it can't be), then its folder synced
+    // (exit 5: in place, not confirmed). The outcome is kept here; the serving service reads it (saves.ts useThere).
+    const then = rel === REL ? `; ${putSh("$f.sum", "printf '%s\\n' \"$2\"", "host-tmp")}` : "";
+    const script = to + CONFIRM_SH + `mkdir -p "$(dirname "$f")" || exit 1; umask 077; ${putSh("$f", "cat", tmp)}${then}; confirm "$(dirname "$f")"`;
+    const r = await this.hub.call<{ code: number }>("machine.exec", { on, argv: ["sh", "-c", script, "sh", rel, sum(text)],
       input: Buffer.from(text).toString("base64"), timeout: 20 }, 25_000);
     const [kind, what] = rel === REL ? ["settings", "Settings"] : ["templates", "Instructions"];
-    noted(kind, what, `${on}:${rel}`, { saved: savedBy(r.code), error: new Error(`exit ${r.code} on ${on}`) });
+    ranThere(kind, what, on, rel, r.code);
     if (r.code !== 0 && r.code !== 5) throw new Error(`couldn't write ${rel} there`);
   }
 

@@ -1,8 +1,11 @@
 import { afterEach, expect, test } from "bun:test";
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { CONFIRM_SH, failAt, forget, noted, onChange, save, savedBy, saveOrThrow, saveWarnings, useStore, write } from "./saves.ts";
+import { CONFIRM_SH, failAt, forget, noted, onChange, putSh, ranThere, SAVES_THERE, save, savedBy, saveOrThrow, saveWarnings, storesFor, useStore, useThere, write } from "./saves.ts";
+import { Keeper } from "./settings-keeper.ts";
+import { ANSWER } from "./asks.ts";
+import { PUSH } from "./settings.ts";
 import { vouched, writeSettingsFile } from "./settings-safe.ts";
 import { Inbox } from "./inbox.ts";
 import { warningsOf } from "./next.ts";
@@ -190,18 +193,18 @@ test("a record in a linked folder: the folders above the real one are synced too
 test("a restart keeps what still waits: one not confirmed is confirmed first (cleared when it can be), one not saved stays", () => {
   const d = dir(), kept = join(d, "saves.json"), a = join(d, "held.json"), b = join(d, "sent.json");
   writeFileSync(b, "old");
-  useStore(kept);
+  useStore([kept]);
   failAt((s) => { if (s === "dir-sync") throw new Error("EIO"); });
   expect(save("held", "Held messages", a, "[1]", undefined, () => 1_000)).toBe("not confirmed");
   failAt((s, p) => { if (s === "replace" && p === b) throw new Error("ENOSPC"); });
   expect(save("sent", "Sent messages", b, "new", undefined, () => 2_000)).toBe("not saved");
   // a new process: still failing to sync, both come back as they were
   failAt((s) => { if (s === "dir-sync") throw new Error("EIO"); });
-  forget(); useStore(kept);
+  forget(); useStore([kept]);
   expect(saveWarnings().map((w) => w.id).sort()).toEqual(["save:held:1000", "save:sent:2000"]);
   // the disk syncs again: the save left in place is confirmed at start, the one not saved still waits for its next save
   failAt(null);
-  forget(); useStore(kept);
+  forget(); useStore([kept]);
   expect(saveWarnings().map((w) => w.id)).toEqual(["save:sent:2000"]);
   expect(saveWarnings()[0]!.text).toMatch(/^Sent messages: not saved · last saved /);
 });
@@ -215,9 +218,10 @@ test("on another machine: the script syncs the record there, exit 5 when it can'
   expect(savedBy(0)).toBe("saved");
   expect(savedBy(5)).toBe("not confirmed");
   expect(savedBy(1)).toBe("not saved");
-  noted("answers", "Your answers", "vm:answers/1", { saved: "not confirmed", error: new Error("exit 5 on vm") }, () => 5_000);
+  expect(savedBy(6)).toBeNull();
+  noted("answers", "Your answers", "answers:vm:answers/1", { saved: "not confirmed", error: new Error("exit 5 on vm") }, () => 5_000);
   expect(saveWarnings()).toEqual([{ id: "save:answers:5000", kind: "save", text: "Your answers: save not confirmed · last save unknown" }]);
-  noted("answers", "Your answers", "vm:answers/1", { saved: "saved" });
+  noted("answers", "Your answers", "answers:vm:answers/1", { saved: "saved" });
   expect(saveWarnings()).toEqual([]);
 });
 
@@ -242,6 +246,124 @@ test("the alerts list: a read mark it can't keep shows in the warnings line the 
   expect(w.filter((x) => x.kind === "save").map((x) => x.text)).toEqual([expect.stringMatching(/^Alerts list: not saved · /)]);
 });
 
+test("the settings file: a reset the keeper hasn't seen yet stands when the next write fails, its checksum holding both sums", () => {
+  const d = dir(), f = join(d, "settings.json");
+  writeSettingsFile(f, { version: 1, tasks: { review: "on" }, shortcuts: { a: "x" } }, { mode: 0o600 });
+  const k = new Keeper(() => f, join(d, "settings-last.json"), () => [], 0);
+  k.check(true);   // its last copy holds the shortcuts
+  writeSettingsFile(f, { version: 1, tasks: { review: "on" } }, { reset: true, mode: 0o600 });   // a reset, confirmed
+  const reset = readFileSync(f, "utf8");
+  failAt((s, p) => { if (s === "replace" && p === f) throw new Error("ENOSPC"); });
+  expect(() => writeSettingsFile(f, { version: 1, tasks: { review: "off" } }, { mode: 0o600 })).toThrow(/Settings: not saved/);
+  failAt(null);
+  expect(readFileSync(`${f}.sum`, "utf8").trim().split("\n")).toHaveLength(2);
+  expect(vouched(f)).toBe(true);
+  expect(k.check()).toBeNull();   // nothing put back over the reset
+  expect(readFileSync(f, "utf8")).toBe(reset);
+  // one that goes through: its checksum holds its own sum alone
+  writeSettingsFile(f, { version: 1, tasks: { review: "off" } }, { mode: 0o600 });
+  expect(readFileSync(`${f}.sum`, "utf8").trim().split("\n")).toHaveLength(1);
+  expect(vouched(f)).toBe(true);
+});
+
+test("a restart that finds the record without the save it wasn't sure of: not saved, never cleared", () => {
+  const d = dir(), kept = join(d, "saves.json"), a = join(d, "held.json");
+  writeFileSync(a, "[0]");
+  useStore([kept]);
+  failAt((s) => { if (s === "dir-sync") throw new Error("EIO"); });
+  expect(save("held", "Held messages", a, "[1]", undefined, () => 1_000)).toBe("not confirmed");
+  failAt(null);
+  writeFileSync(a, "[0]");   // a power cut took the rename back
+  forget(); useStore([kept]);
+  expect(saveWarnings().map((w) => [w.id, w.text.split(" · ")[0]])).toEqual([["save:held:1000", "Held messages: not saved"]]);
+  // and so it stays across the next restart, until a save of its own
+  forget(); useStore([kept]);
+  expect(saveWarnings().map((w) => w.id)).toEqual(["save:held:1000"]);
+  expect(save("held", "Held messages", a, "[1]")).toBe("saved");
+  expect(saveWarnings()).toEqual([]);
+});
+
+test("the list of saves still waiting is kept twice, one copy off the data disk: either brings it back", () => {
+  const d = dir(), data = join(d, "data"), run = join(d, "run");
+  mkdirSync(data); mkdirSync(run);
+  const files = storesFor(data, { XDG_RUNTIME_DIR: run });
+  expect(files[0]).toBe(join(data, "saves.json"));
+  expect(files[1]!.startsWith(join(run, "shepherdr-saves-"))).toBe(true);
+  expect(storesFor(data, {})[1]!.startsWith(tmpdir())).toBe(true);
+  expect(storesFor(join(d, "other"), { XDG_RUNTIME_DIR: run })[1]).not.toBe(files[1]);   // one per service
+  useStore(files);
+  failAt((s, p) => { if (s === "replace" && p.endsWith("sent.json")) throw new Error("ENOSPC"); });
+  expect(save("sent", "Sent messages", join(data, "sent.json"), "[1]", undefined, () => 2_000)).toBe("not saved");
+  failAt(null);
+  rmSync(files[0]!);   // the data disk lost its copy
+  forget(); useStore(files);
+  expect(saveWarnings().map((w) => w.id)).toEqual(["save:sent:2000"]);
+});
+
+test("a record the layout moved is the same record: its save at the new place clears the old place's warning", () => {
+  const d = dir(), old = join(d, "old", "model-picks.json"), moved = join(d, "new", "model-picks.json");
+  mkdirSync(join(d, "old")); mkdirSync(join(d, "new"));
+  failAt((s, p) => { if (s === "replace" && p === old) throw new Error("EIO"); });
+  expect(save("model-picks", "Pinned models", old, "{}")).toBe("not saved");
+  failAt(null);
+  expect(save("model-picks", "Pinned models", moved, "{}")).toBe("saved");
+  expect(saveWarnings()).toEqual([]);
+});
+
+test("on another machine: each temp file is synced before its rename; one that can't be is not saved, the record as it was", () => {
+  const d = dir(), f = join(d, "settings.json");
+  writeFileSync(f, "old");
+  const run = (pre: string) => Bun.spawnSync(["sh", "-c", `${CONFIRM_SH}${pre}${putSh("$1")}; confirm "$(dirname "$1")"`, "sh", f], { stdin: Buffer.from("new") }).exitCode;
+  expect(run("synced() { return 1; }; ")).toBe(1);
+  expect(readFileSync(f, "utf8")).toBe("old");
+  expect(readdirSync(d)).toEqual(["settings.json"]);
+  expect(run("")).toBe(0);
+  expect(readFileSync(f, "utf8")).toBe("new");
+});
+
+test("an answer there: how it ended and the answer, each synced and renamed in; one that can't be written is not saved", () => {
+  const home = dir(), d = join(home, "data", "chat-asks");
+  mkdirSync(join(d, "req"), { recursive: true });
+  writeFileSync(join(d, "req", "1.json"), "{}");
+  const run = (id: string, how: string) => Bun.spawnSync(["sh", "-c", ANSWER, "sh", id, how], { env: { ...process.env, HERDR_APP_HOME: home }, stdin: Buffer.from('{"a":1}') }).exitCode;
+  expect(run("2", "")).toBe(3);   // no such question there
+  readOnly(join(d, "end"));   // made by the run before
+  expect(run("1", "skipped")).toBe(1);
+  expect(existsSync(join(d, "ans", "1.json"))).toBe(false);
+  chmodSync(join(d, "end"), 0o755);
+  expect(run("1", "skipped")).toBe(0);
+  expect(readFileSync(join(d, "end", "1"), "utf8")).toBe("skipped\n");
+  expect(readFileSync(join(d, "ans", "1.json"), "utf8")).toBe('{"a":1}');
+  expect(readdirSync(join(d, "end"))).toEqual(["1"]);
+});
+
+test("the push there: a machine that keeps its own file had nothing written; one already holding the copy is confirmed again", () => {
+  const d = dir(), f = join(d, "settings.json"), body = JSON.stringify({ pushed_from: "herdr-app", n: 1 });
+  const run = () => Bun.spawnSync(["sh", "-c", `f="${f}"; ${PUSH.split('f="$SHEP_SETTINGS"; ')[1]}`, "sh", body]).exitCode;
+  writeFileSync(f, "{}");
+  expect(run()).toBe(6);
+  expect(savedBy(6)).toBeNull();
+  expect(ranThere("settings", "Settings", "vm", "settings", 6)).toBeNull();
+  expect(saveWarnings()).toEqual([]);
+  writeFileSync(f, body + "\n");
+  expect(run()).toBe(0);
+  chmodSync(d, 0o311); shut.push(d);   // its folder can't be opened to sync: not confirmed, though the bytes match
+  expect(run()).toBe(5);
+});
+
+test("another machine's saves still waiting show in the serving app, until that machine's list clears", () => {
+  expect(SAVES_THERE).toContain('cat "$SHEP_SERVICE/saves.json"');
+  useThere("laptop", { "settings:laptop:settings": { kind: "settings", what: "Settings", failed: { how: "not saved", since: 7_000, why: "exit 1" } } });
+  expect(saveWarnings()).toEqual([{ id: "save:settings:7000", kind: "save", text: "Settings: not saved · last save unknown" }]);
+  useThere("laptop", { junk: { nope: 1 } } as any);
+  expect(saveWarnings()).toEqual([]);
+  // a write there noted here by its exit code, by kind, machine and record
+  expect(ranThere("settings", "Settings", "vm", "settings", 1, () => 8_000)).toBe("not saved");
+  expect(saveWarnings().map((w) => w.id)).toEqual(["save:settings:8000"]);
+  expect(ranThere("settings", "Settings", "vm", "settings", 0)).toBe("saved");
+  expect(saveWarnings()).toEqual([]);
+});
+
 // ---- the seams the slice hangs on in upstream's service: a sync that moves one shows here at once --------------------
 const src = (f: string) => readFileSync(join(import.meta.dir, f), "utf8");
 
@@ -251,7 +373,8 @@ test("every record of the person's words or choices is written through saves.ts"
     ["asks.ts", /save\("asks", "Closed questions", ENDS,/],
     ["actions.ts", /save\("held", "Held messages", HELD_FILE\(\),/],
     ["send-once.ts", /keep\("sent", "Sent messages", FILE\(\),/],
-    ["settings-safe.ts", /saveOrThrow\("settings", "Settings", `\$\{path\}\.sum`, sum\(text\) \+ "\\n", 0o600\);\n\s*saveOrThrow\("settings", "Settings", path, text, mode\)/],
+    ["settings-safe.ts", /saveOrThrow\("settings", "Settings", `\$\{path\}\.sum`, \[was, sum\(text\)\]\.filter\(Boolean\)\.join\("\\n"\) \+ "\\n", 0o600\);\n\s*saveOrThrow\("settings", "Settings", path, text, mode\);\n\s*const r = write\(`\$\{path\}\.sum`, sum\(text\) \+ "\\n", 0o600\)/],
+    ["settings-safe.ts", /split\("\\n"\)\.map\(\(l\) => l\.trim\(\)\)\.includes\(sum\(readFileSync\(path, "utf8"\)\)\)/],
     ["settings.ts", /saveOrThrow\("templates", "Instructions", file, text\)/],
     ["sync.ts", /writeAtomic\(path, next, true\)/],
     ["inbox.ts", /keep\("alerts", "Alerts list", this\.file,/],
@@ -262,17 +385,19 @@ test("every record of the person's words or choices is written through saves.ts"
     ["mcp/records.ts", /saveOrThrow\("app-allow", "Apps allowed", allowPath\(data\),/],
     ["screens.ts", /save\("hands", "Hand-over answers", file\(name, "\.hands"\),/],
     // on another machine: synced there, how it went noted here
-    ["asks.ts", /\$\{CONFIRM_SH\}if \[ -z "\$2" \]/],
-    ["asks.ts", /noted\("answers", "Your answers", `\$\{ask\.machine\}:answers\/\$\{ask\.local\}`/],
-    ["sync.ts", /\$\{CONFIRM_SH\}confirm "\$f"/],
-    ["sync.ts", /noted\(kind, what, `\$\{on\}:\$\{rel\}`/],
-    ["settings.ts", /\$\{CONFIRM_SH\}confirm "\$f" "\$\(dirname "\$f"\)"`/],
-    ["main.ts", /noted\("settings", "Settings", `\$\{m\}:settings`/],
+    ["asks.ts", /\$\{CONFIRM_SH\}\[ -z "\$2" \] \|\| \$\{putSh\("\$d\/end\/\$1"/],
+    ["asks.ts", /\$\{putSh\("\$d\/ans\/\$1\.json", "cat", "tmp"\)\}/],
+    ["asks.ts", /ranThere\("answers", "Your answers", ask\.machine, `answers\/\$\{ask\.local\}`, r\.code\)/],
+    ["sync.ts", /\$\{putSh\("\$f", "cat", tmp\)\}\$\{then\}; confirm "\$\(dirname "\$f"\)"/],
+    ["sync.ts", /ranThere\(kind, what, on, rel, r\.code\)/],
+    ["settings.ts", /\$\{putSh\("\$f", "printf '%s\\\\n' \\"\$1\\"", "tmp"\)\}\nconfirm "\$\(dirname "\$f"\)"`/],
+    ["main.ts", /ranThere\("settings", "Settings", m, "settings", r\.code\)/],
+    ["main.ts", /useThere\(m, o\)/],
   ];
   for (const [f, re] of uses) expect(`${f}: ${re.test(src(f))}`).toBe(`${f}: true`);
   expect(src("next.ts")).toContain("out.push(...saveWarnings());");
   expect(src("main.ts")).toContain("onSaveChange(() => model.rebuild());");
-  expect(src("main.ts")).toContain('keepSaves(join(DATA, "saves.json"));');
+  expect(src("main.ts")).toContain("keepSaves(storesFor(DATA));");
 });
 
 test("the app: a save warning has its own mark in the list, and the line's words wrap to a second line before they're cut", () => {

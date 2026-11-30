@@ -10,7 +10,10 @@
 // and when it was last saved, until that file's next confirmed save. What still waits is kept across restarts
 // (useStore()). Caches and logs keep their own plain writes.
 import { closeSync, fchmodSync, fstatSync, fsyncSync, lstatSync, openSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, writeSync, constants } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { createHash } from "node:crypto";
+import { tmpdir } from "node:os";
+import { basename, dirname, join, resolve } from "node:path";
+import { SH } from "../core/paths.js";
 import { when } from "../core/machines.js";
 
 export type Saved = "saved" | "not saved" | "not confirmed";
@@ -114,7 +117,13 @@ export function write(path: string, text: string | Uint8Array, mode?: number): {
   return { saved: "saved" };
 }
 
-/** A record already in place confirmed now (the file and its folders synced): a save a restart left unconfirmed. */
+/** Whether the file still holds what a save wrote (`sha`): a crash may have left the bytes before it, or none. */
+function holds(path: string, sha: string | undefined): boolean {
+  try { return !!sha && shaOf(readFileSync(target(path))) === sha; } catch { return false; }
+}
+
+/** A record a restart found unconfirmed and still holding what that save wrote, confirmed now: the file and its
+ *  folders synced. */
 function confirm(path: string): boolean {
   try {
     const real = target(path);
@@ -125,86 +134,137 @@ function confirm(path: string): boolean {
     return true;
   } catch { return false; }
 }
+const shaOf = (b: string | Uint8Array) => createHash("sha256").update(b).digest("hex");
 
-/** A shell step for a write on another machine, after its rename: syncs each file or folder given (coreutils' or
- *  BusyBox's sync, else perl's fsync, as macOS has), and ends the script with exit 5 when it can't: the record is in
- *  place there but not confirmed. */
-export const CONFIRM_SH = `confirm() { sync -- "$@" 2>/dev/null && return 0; command -v perl >/dev/null 2>&1 && perl -e 'use IO::Handle; for (@ARGV) { open(my $h, "<", $_) or exit 1; $h->sync or exit 1 } exit 0' -- "$@" && return 0; exit 5; }; `;
-/** How a write on another machine went, by its script's exit code (CONFIRM_SH's 5: in place, not confirmed). */
-export const savedBy = (code: number): Saved => (code === 0 ? "saved" : code === 5 ? "not confirmed" : "not saved");
+/** Shell steps for a write on another machine: `synced` syncs each file or folder given (coreutils' or BusyBox's
+ *  sync, else perl's fsync, as macOS has) and says whether it could: a temp file is synced before its rename, and one
+ *  that can't be is not saved. `confirm`, after the rename, ends the script with exit 5 when it can't sync: the record
+ *  is in place there but not confirmed. */
+export const CONFIRM_SH = `synced() { sync -- "$@" 2>/dev/null && return 0; command -v perl >/dev/null 2>&1 && perl -e 'use IO::Handle; for (@ARGV) { open(my $h, "<", $_) or exit 1; $h->sync or exit 1 } exit 0' -- "$@"; }; confirm() { synced "$@" || exit 5; }; `;
+/** A script's step that writes stdin (or printf's words) to "$1"'s temp file, syncs it and renames it over "$1"; exit
+ *  1 when it can't, its temp file gone. `src`: the command that writes the text to stdout. */
+export const putSh = (to: string, src = "cat", tmp = "save-tmp") =>
+  `{ ${src} > "${to}.${tmp}" && synced "${to}.${tmp}" && mv -f "${to}.${tmp}" "${to}"; } || { rm -f "${to}.${tmp}"; exit 1; }`;
+/** How a write on another machine went, by its script's exit code (CONFIRM_SH's 5: in place, not confirmed; 6: there
+ *  was nothing of ours to write, as when that machine keeps its own copy). null: nothing to note. */
+export const savedBy = (code: number): Saved | null => (code === 0 ? "saved" : code === 5 ? "not confirmed" : code === 6 ? null : "not saved");
 
 // ---- each record's last save, for the warnings line ------------------------------------------------------------
 
-// last: when it was last saved (null: there was none before; undefined: not known). failed: since the first of its
-// saves that failed in a row (one warning, however many tries), how the last one went.
-type Rec = { kind: string; what: string; last?: number | null; failed?: { how: Saved; since: number; why: string } };
-const recs = new Map<string, Rec>();   // by the record's path, or <machine>:<path> for one on another machine
+// A record: its kind and its file's name (<kind>:<name>, the same wherever the layout keeps it: a move between its
+// folders is the same record), or <kind>:<machine>:<path> for one on another machine. path: where it was last
+// written here (a restart confirms it there). last: when it was last saved (null: there was none before; undefined:
+// not known). failed: since the first of its saves that failed in a row (one warning, however many tries), how the
+// last one went, and the hash of what a save left in place but unconfirmed wrote.
+type Rec = { kind: string; what: string; path?: string; last?: number | null; failed?: { how: Saved; since: number; why: string; sha?: string } };
+const recs = new Map<string, Rec>();
+// other machines' services' records still waiting, as each keeps them (useThere(), the serving one reads them)
+const there = new Map<string, Record<string, Rec>>();
 const listeners = new Set<() => void>();
 /** told when a warning comes or goes (main.ts rebuilds the snapshot) */
 export function onChange(fn: () => void) { listeners.add(fn); return () => listeners.delete(fn); }
+const changed = () => { for (const fn of listeners) fn(); };
 
-let store: string | null = null;
-/** Keeps what still waits in file (the service's data folder): a restart shows it again, and first confirms each save
- *  that was in place but not confirmed (one it can confirm now clears). null: kept in memory only (tests). */
-export function useStore(file: string | null) {
-  store = file;
-  if (!file) return;
-  let kept: Record<string, Rec> = {};
-  try { kept = JSON.parse(readFileSync(file, "utf8")) ?? {}; } catch {}
-  let changed = false;
+let stores: string[] = [];
+/** Keeps what still waits in each of files (the service's data folder; a second copy off that disk, which a full or
+ *  failing disk spares): a restart shows it again. A save that was left in place unconfirmed is confirmed first, when
+ *  the file still holds what it wrote (it clears); one whose bytes were lost then shows as not saved. [] in memory
+ *  only (tests). */
+export function useStore(files: string[]) {
+  stores = files;
+  const kept: Record<string, Rec> = {};
+  for (const f of files) {
+    try { const o = JSON.parse(readFileSync(f, "utf8")); if (o && typeof o === "object") for (const [k, r] of Object.entries(o as Record<string, Rec>)) kept[k] ??= r; } catch {}
+  }
+  let moved = false;
   for (const [key, r] of Object.entries(kept)) {
     if (!r?.failed || typeof r.kind !== "string" || recs.has(key)) continue;
-    if (r.failed.how === "not confirmed" && key.startsWith("/") && confirm(key)) { changed = true; continue; }
+    if (r.failed.how === "not confirmed" && r.path) {
+      if (!holds(r.path, r.failed.sha)) { r.failed = { ...r.failed, how: "not saved", why: "after a restart the record didn't hold the save that wasn't confirmed" }; moved = true; }
+      else if (confirm(r.path)) { moved = true; continue; }
+    }
     recs.set(key, r);
   }
-  if (changed) keep();
-  for (const fn of listeners) fn();
+  if (moved) keep();
+  changed();
 }
 
 function keep() {
-  if (!store) return;
   const out: Record<string, Rec> = {};
   for (const [key, r] of recs) if (r.failed) out[key] = r;
-  const r = write(store, JSON.stringify(out), 0o600);
-  if (r.saved !== "saved") console.error(`saves: the list of saves still waiting ${r.saved} (${store}): ${r.error?.message ?? ""}`);
+  for (const f of stores) {
+    const r = write(f, JSON.stringify(out), 0o600);
+    if (r.saved !== "saved") console.error(`saves: the list of saves still waiting ${r.saved} (${f}): ${r.error?.message ?? ""}`);
+  }
+}
+
+/** The service's lists of saves still waiting: in its data folder, and a spare one off that disk (the user's runtime
+ *  folder, else the system's temp folder), named for that data folder. */
+export const storesFor = (data: string, env: Record<string, string | undefined> = process.env) => [join(data, "saves.json"),
+  join(env.XDG_RUNTIME_DIR?.startsWith("/") ? env.XDG_RUNTIME_DIR : tmpdir(), `shepherdr-saves-${shaOf(resolve(data)).slice(0, 12)}.json`)];
+/** Shell, run on another machine: its service's list of saves still waiting (nothing when it has none). */
+export const SAVES_THERE = `${SH}cat "$SHEP_SERVICE/saves.json" 2>/dev/null; exit 0`;
+
+/** Another machine's records still waiting, as its service keeps them (its saves.json, read over herdr-core by the
+ *  serving one: a save its settings sync couldn't make here shows in the app it serves). null: none or gone. */
+export function useThere(machine: string, kept: Record<string, Rec> | null) {
+  const before = JSON.stringify(there.get(machine) ?? {});
+  const now: Record<string, Rec> = {};
+  for (const [k, r] of Object.entries(kept ?? {})) if (r?.failed && typeof r.kind === "string" && typeof r.what === "string") now[k] = r;
+  if (Object.keys(now).length) there.set(machine, now); else there.delete(machine);
+  if (JSON.stringify(now) !== before) changed();
 }
 
 /** Saves a record of a kind (`kind`: its id; `what`: its name for the person, "Your answers"), as write() does, and
- *  keeps how it went: a failure shows in the warnings line until that file's next confirmed save. */
+ *  keeps how it went: a failure shows in the warnings line until that record's next confirmed save. */
 export function save(kind: string, what: string, path: string, text: string | Uint8Array, mode?: number, now = Date.now): Saved {
-  const key = resolve(path);
-  const r = known(kind, what, key);
-  return noted(kind, what, key, write(key, text, mode), now, r);
+  path = resolve(path);
+  const key = `${kind}:${basename(path)}`;
+  const rec = known(kind, what, key, path);
+  const r = write(path, text, mode);
+  return noted(kind, what, key, r, now, rec, r.saved === "not confirmed" ? shaOf(text) : undefined);
 }
 
-/** How a save went that isn't write()'s: one that failed before it could be written (settings-safe.ts: the copy kept
- *  before it couldn't be made), or one on another machine (`key`: <machine>:<path>; savedBy()). */
-export function noted(kind: string, what: string, key: string, r: { saved: Saved; error?: Error }, now = Date.now, rec = known(kind, what, key)): Saved {
-  const was = rec.failed?.how;
+/** How a save went that isn't write()'s: one that failed before it could be written (refused()), or one on another
+ *  machine (`key`: <kind>:<machine>:<path>; savedBy()). `sha`: what a save left in place but unconfirmed wrote. */
+export function noted(kind: string, what: string, key: string, r: { saved: Saved; error?: Error }, now = Date.now, rec = known(kind, what, key), sha?: string): Saved {
+  const was = JSON.stringify(rec.failed ? [rec.failed.how, rec.failed.sha] : null);
   rec.kind = kind; rec.what = what;
   if (r.saved === "saved") { rec.last = now(); delete rec.failed; }
   else {
-    rec.failed = { how: r.saved, since: rec.failed?.since ?? now(), why: r.error?.message ?? "" };
-    console.error(`${what}: ${r.saved === "not saved" ? "not saved" : "save not confirmed"} (${key}): ${rec.failed.why}`);
+    rec.failed = { how: r.saved, since: rec.failed?.since ?? now(), why: r.error?.message ?? "", ...(sha ? { sha } : {}) };
+    console.error(`${what}: ${r.saved === "not saved" ? "not saved" : "save not confirmed"} (${rec.path ?? key}): ${rec.failed.why}`);
   }
-  if (was !== rec.failed?.how) { keep(); for (const fn of listeners) fn(); }
+  if (was !== JSON.stringify(rec.failed ? [rec.failed.how, rec.failed.sha] : null)) { keep(); changed(); }
   return r.saved;
 }
 
-/** A save that failed before it was written: not saved, flagged as any other. */
-export const refused = (kind: string, what: string, path: string, error: Error, now = Date.now) =>
-  noted(kind, what, resolve(path), { saved: "not saved", error }, now);
+/** How a script's write on machine `on` went (`rel`: the record there), by its exit code (savedBy()); null when it
+ *  had nothing of ours to write. */
+export function ranThere(kind: string, what: string, on: string, rel: string, code: number, now = Date.now): Saved | null {
+  const saved = savedBy(code);
+  if (saved) noted(kind, what, `${kind}:${on}:${rel}`, { saved, error: new Error(`exit ${code} on ${on}`) }, now);
+  return saved;
+}
 
-function known(kind: string, what: string, key: string): Rec {
+/** A save that failed before it was written: not saved, flagged as any other. */
+export function refused(kind: string, what: string, path: string, error: Error, now = Date.now) {
+  path = resolve(path);
+  const key = `${kind}:${basename(path)}`;
+  return noted(kind, what, key, { saved: "not saved", error }, now, known(kind, what, key, path));
+}
+
+function known(kind: string, what: string, key: string, path?: string): Rec {
   let r = recs.get(key);
   if (!r) {
     // when it was last saved before this service knew it: the file's own time, read before this write (none: there
     // was none before); one on another machine: not known
     let last: number | null | undefined;
-    if (key.startsWith("/")) { try { last = statSync(key).mtimeMs; } catch { last = null; } }
+    if (path) { try { last = statSync(path).mtimeMs; } catch { last = null; } }
     r = { kind, what, last };
     recs.set(key, r);
   }
+  if (path) r.path = path;
   return r;
 }
 
@@ -212,24 +272,26 @@ function known(kind: string, what: string, key: string): Rec {
  *  One not confirmed is in place, so it goes on (the warnings line says it). */
 export function saveOrThrow(kind: string, what: string, path: string, text: string | Uint8Array, mode?: number) {
   const r = save(kind, what, path, text, mode);
-  if (r === "not saved") throw new Error(`${what}: not saved, try again. ${recs.get(resolve(path))?.failed?.why ?? ""}`.trim());
+  if (r === "not saved") throw new Error(`${what}: not saved, try again. ${recs.get(`${kind}:${basename(resolve(path))}`)?.failed?.why ?? ""}`.trim());
   return r;
 }
 
 // "Tue 9:12" within the week; "Nov 3" past it (machine-system.ts's seenWords)
 const at = (t: number, now: number) => (now - t < 6 * 86_400_000 ? when(t) : new Date(t).toLocaleDateString("en-US", { month: "short", day: "numeric" }));
 
-/** The warnings line's save entries: one for each kind with a file whose last save failed or couldn't be confirmed,
- *  from the first of them to fail; "not saved" when any wasn't, and the oldest last save among them. */
+/** The warnings line's save entries: one for each kind with a record whose last save failed or couldn't be
+ *  confirmed, here or in another machine's service, from the first of them to fail; "not saved" when any wasn't, and
+ *  the oldest last save among them. */
 export function saveWarnings(now = Date.now()): { id: string; kind: "save"; text: string }[] {
   const byKind = new Map<string, Rec[]>();
-  for (const r of recs.values()) if (r.failed) byKind.set(r.kind, [...(byKind.get(r.kind) ?? []), r]);
+  const all = [...recs.values(), ...[...there.values()].flatMap((o) => Object.values(o))];
+  for (const r of all) if (r.failed) byKind.set(r.kind, [...(byKind.get(r.kind) ?? []), r]);
   return [...byKind.entries()].map(([kind, rs]) => {
     const since = Math.min(...rs.map((r) => r.failed!.since));
     const how = rs.some((r) => r.failed!.how === "not saved") ? "not saved" : "save not confirmed";
     const lasts = rs.map((r) => r.last);
     const known = lasts.filter((t): t is number => typeof t === "number");
-    const last = lasts.includes(undefined) ? "last save unknown"
+    const last = lasts.some((t) => t === undefined) ? "last save unknown"
       : known.length ? `last saved ${at(Math.min(...known), now)}` : "never saved before";
     // short, so a phone's two lines hold it: what, how, then when it was last saved
     return { id: `save:${kind}:${since}`, kind: "save" as const, text: `${rs[0]!.what}: ${how} · ${last}` };
@@ -237,4 +299,4 @@ export function saveWarnings(now = Date.now()): { id: string; kind: "save"; text
 }
 
 /** Tests: forget every record's last save. */
-export const forget = () => { recs.clear(); confirmed.clear(); store = null; };
+export const forget = () => { recs.clear(); there.clear(); confirmed.clear(); stores = []; };

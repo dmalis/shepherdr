@@ -12,7 +12,7 @@
 //   push). shepherdr-task's twin: mods/tasks/bin/shepherdr_task/settings_safe.py, the same rules.
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, readFileSync, renameSync, rmSync } from "node:fs";
-import { refused, saveOrThrow } from "./saves.ts";
+import { refused, saveOrThrow, write } from "./saves.ts";
 
 export const BACKUPS = 5;
 export class SettingsEmptied extends Error {}
@@ -54,9 +54,10 @@ export function wiped(before: unknown, after: unknown, allow: string[] = []): bo
 // The settings sync trusts a copy whose checksum matches (each write here was checked); a copy something else wrote (an
 // older Shepherdr, a test's, a hand edit) is checked again by wiped() before its removals count.
 export const sum = (text: string) => createHash("sha256").update(text).digest("hex");
-/** The file at `path` is as a write here left it. */
+/** The file at `path` is as a write here left it: its sum is one the checksum holds (while a write here is under way,
+ *  it holds the file's sum before and after: dmalis/shepherdr#599). */
 export function vouched(path: string): boolean {
-  try { return readFileSync(`${path}.sum`, "utf8").trim() === sum(readFileSync(path, "utf8")); } catch { return false; }
+  try { return readFileSync(`${path}.sum`, "utf8").split("\n").map((l) => l.trim()).includes(sum(readFileSync(path, "utf8"))); } catch { return false; }
 }
 
 /** A copy for another machine that holds no setting is never sent (an emptied file would empty that machine too). */
@@ -90,13 +91,18 @@ export function writeSettingsFile(path: string, next: unknown, { reset = false, 
   try { backUp(path); } catch (e) { refused("settings", "Settings", path, e as Error); throw e; }
   const text = JSON.stringify(next, null, 2) + "\n";
   // dmalis/shepherdr#599: each confirmed on disk (saves.ts); one not saved throws as before, one not confirmed is in
-  // place and shows in the warnings line. The checksum goes first: one that can't be written stops the write with the
-  // file as it was, where after it the file would stand unvouched and the keeper put the last copy back over a
-  // change the caller was told was made. A file that then fails is the old one under a new checksum: unvouched, and
-  // the same as the keeper's last copy, so nothing is put back. `tmp` named the temp file once: saves.ts names its own.
+  // place and shows in the warnings line. The file is vouched for throughout, so the keeper never puts its last copy
+  // back over a write here: first the checksum holds the file's sum as it is and the new one (one that can't be
+  // written stops it all, the file as it was); then the file; then the checksum holds the new sum alone (one that
+  // can't be written leaves both: the file is still vouched for). `tmp` named the temp file once: saves.ts names its
+  // own.
   void tmp;
-  saveOrThrow("settings", "Settings", `${path}.sum`, sum(text) + "\n", 0o600);
+  let was = "";
+  try { was = sum(readFileSync(path, "utf8")); } catch {}
+  saveOrThrow("settings", "Settings", `${path}.sum`, [was, sum(text)].filter(Boolean).join("\n") + "\n", 0o600);
   saveOrThrow("settings", "Settings", path, text, mode);
+  const r = write(`${path}.sum`, sum(text) + "\n", 0o600);
+  if (r.saved !== "saved") console.error(`settings: its checksum keeps the sum before too (${r.saved}): ${r.error?.message ?? ""}`);
 }
 
 /** A shell step for a write on another machine (`f` set to its settings file): its file before kept as .1 to .5. A

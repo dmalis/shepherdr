@@ -8,7 +8,7 @@
 // (tasks.max_running), the add-ons' "off" and Notify; with SHEP-319, Instructions ("instructions", everywhere and per
 // space: the update keeps the words in a plain file beside this one).
 import { existsSync, readFileSync, statSync, watch } from "node:fs";
-import { CONFIRM_SH, saveOrThrow } from "./saves.ts";
+import { CONFIRM_SH, putSh, saveOrThrow } from "./saves.ts";
 import { basename, dirname, join } from "node:path";
 import { HOME, settingsFile, throwaway, where, writableSettings } from "./paths.ts";
 import { BACKUP_SH, pushRefused, writeSettingsFile } from "./settings-safe.ts";
@@ -71,11 +71,14 @@ const ON = (v: unknown) => (v ? "on" : "off");
 // (its settings file wherever that machine keeps it: Shepherdr's folders, or ~/.herdr on an older one: core/paths.js SH).
 // The copy there before is kept as .1 to .5 (settings-safe.ts BACKUP_SH); one that holds no setting is never sent
 // (pushRefused, service/main.ts).
+// dmalis/shepherdr#599: a synced temp file renamed in (exit 1 when it can't be), then its folder synced (exit 5: in
+// place, not confirmed). A machine that keeps its own file had nothing written (exit 6); one already holding this copy
+// has it confirmed again, so a warning from an earlier push clears only once it is.
 export const PUSH = `${SH}f="$SHEP_SETTINGS"; mkdir -p "$(dirname "$f")" || exit 1
-if [ -f "$f" ] && ! grep -q '"pushed_from"' "$f"; then echo own; exit 0; fi
-if [ -f "$f" ] && [ "$(cat "$f")" = "$1" ]; then exit 0; fi
-umask 077; ${BACKUP_SH}printf '%s\\n' "$1" > "$f.tmp" && mv "$f.tmp" "$f" || exit 1
-${CONFIRM_SH}confirm "$f" "$(dirname "$f")"`;  // dmalis/shepherdr#599: synced there (exit 5: in place, not confirmed)
+${CONFIRM_SH}if [ -f "$f" ] && ! grep -q '"pushed_from"' "$f"; then echo own; exit 6; fi
+if [ -f "$f" ] && [ "$(cat "$f")" = "$1" ]; then confirm "$f" "$(dirname "$f")"; exit 0; fi
+umask 077; ${BACKUP_SH}${putSh("$f", "printf '%s\\n' \"$1\"", "tmp")}
+confirm "$(dirname "$f")"`;
 /** Whether a written file goes on to the other machines: never one that holds no setting, never from a throwaway
  *  service (a test's, whose machines may be the person's: service/paths.ts throwaway). */
 export const mayPush = (file: any) => !throwaway() && !pushRefused(file);

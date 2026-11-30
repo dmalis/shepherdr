@@ -28,7 +28,7 @@ import { Store } from "./store.ts";
 import { Host } from "./host.ts";
 import { Sync } from "./sync.ts";
 import { Keeper, oldPeers, useHost, useKeeper } from "./settings-keeper.ts";
-import { noted, onChange as onSaveChange, savedBy, useStore as keepSaves } from "./saves.ts";
+import { onChange as onSaveChange, ranThere, SAVES_THERE, storesFor, useStore as keepSaves, useThere } from "./saves.ts";
 import { Live } from "./live.ts";
 import { webBuild } from "./webbuild.ts";
 import { Model } from "./model.ts";
@@ -191,7 +191,7 @@ const inbox = new Inbox();
 inbox.onChange = () => model.rebuild();
 // dmalis/shepherdr#599: a record not saved or not confirmed shows in the warnings line, and goes on its next save
 onSaveChange(() => model.rebuild());
-keepSaves(join(DATA, "saves.json"));   // what still waits shows again after a restart (dmalis/shepherdr#599)
+keepSaves(storesFor(DATA));   // what still waits shows again after a restart (dmalis/shepherdr#599)
 // the glance feed for the phone's and watch's own app (SHEP-246): while its native stream is open (and 2 minutes after),
 // that device gets no web push, never two notifications of one alert
 const glance = new GlanceFeed();
@@ -420,7 +420,7 @@ onWritten((file) => {
   const sends = model.machineNames().map((m) => [m, pushBody(file, m)] as const).filter(([, body]) => mayPush(JSON.parse(body)));
   // dmalis/shepherdr#599: how each copy's save went there (one that couldn't be reached isn't a save)
   pushing = pushing.then(() => Promise.all(sends.map(([m, body]) => exec(hub, ["sh", "-c", PUSH, "sh", body], m)
-    .then((r) => noted("settings", "Settings", `${m}:settings`, { saved: savedBy(r.code), error: new Error(`exit ${r.code} on ${m}`) }))
+    .then((r) => ranThere("settings", "Settings", m, "settings", r.code))
     .catch(() => null))));
 });
 settings.on(() => { model.rebuild(); void tailnet(); });
@@ -433,6 +433,13 @@ artifacts.machines = () => model.machineNames();
 artifacts.watched = () => live.anyone();
 live.onFirstPage(() => { void artifacts.read(); void artifacts.readThere(); });
 artifacts.on(() => model.rebuild());
+// dmalis/shepherdr#599: the other machines' services' saves still waiting (one a settings sync there couldn't make
+// here, say), read while a page is open on the serving one, so its warnings line has them
+const savesThere = () => { if (!host.serving() || !live.anyone()) return;
+  for (const m of model.machineNames()) void exec(hub, ["sh", "-c", SAVES_THERE], m, 20)
+    .then((r) => { let o: any = null; try { o = r.code === 0 && r.stdout.trim() ? JSON.parse(r.stdout) : null; } catch {} useThere(m, o); }).catch(() => {}); };
+live.onFirstPage(savesThere);
+setInterval(savesThere, 30_000);
 // a task's chat logs, for its older artifacts that name no task (its Artifacts tab)
 const taskLogs = new TaskLogs();
 taskLogs.onChange = () => model.rebuild();
