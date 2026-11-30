@@ -554,8 +554,10 @@ def _describe(s, task, summary=None):
         task["pr_body_new"] = True   # offered again on the next ready
         if held:
             unsaid("GitHub refused the edit", err, refused=True)
-        # dmalis/shepherdr#635: never on to the vision-only edit, whose success would say this hand-in went through
-        raise Refused(f"GitHub refused this hand-in's description for pull request #{n} ({err or 'gh failed'}).")
+        # dmalis/shepherdr#635: never on to the vision-only edit, whose success would say this hand-in went through; what
+        # GitHub's description says now decides whether its issue lines are missing (unread: taken as missing)
+        read, body, _ = body_now(n, repo)
+        body_refused(task, repo, n, err, body if read else "")
     if (pr.get("branch") or task.get("pr_body")) and not held:
         return
     ok, body, err = body_now(n, repo)   # dmalis/shepherdr#581: as written (gh's -q output loses its leading spaces)
@@ -593,8 +595,18 @@ def _describe(s, task, summary=None):
                                 f"({err or 'it refused the edit'}).")
         else:
             # dmalis/shepherdr#635: Herdr's own description (this hand-in's summary, details, proof, Part of #n lines)
-            raise Refused(f"GitHub refused this hand-in's description for pull request #{n} ({err or 'gh failed'}).")
+            body_refused(task, repo, n, err, body or "")
     return True   # dmalis/shepherdr#581: read, and its vision part written in this one edit
+
+
+def body_refused(task, repo, n, err, body):
+    """dmalis/shepherdr#635: GitHub refused this hand-in's description (its agent's --pr-body or Herdr's own): an edit that
+    carried Part of #n lines the description lacks (body: what it says now) fails as a refused link does
+    (issue_link.LinkRefused: out of GitHub's merge queue first); any other, as Refused."""
+    from . import issue_link
+    if issue_link.lines_for(body, issue_link.issues_of(task, repo)):
+        raise issue_link.unlinked(task, repo, err, issue_link.LinkRefused)
+    raise Refused(f"GitHub refused this hand-in's description for pull request #{n} ({err or 'gh failed'}).")
 
 
 def appended(text, parts):

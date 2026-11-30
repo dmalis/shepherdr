@@ -655,7 +655,7 @@ class Ready(Base):
         self.assertIn("This hand-in wasn't saved", str(e.exception))
         self.assertNotIn("\n", str(e.exception))
         t = saved()
-        self.assertEqual((t["state"], t["vision_answers"], t["details"]), ("ready", ["Old one.", "Old two."], first["details"]))
+        self.assertEqual((t["state"], t["vision_answers"], t["details"]), ("running", ["Old one.", "Old two."], first["details"]))
         self.assertEqual(there["body"], before)   # what the card says is what the pull request says
         self.assertIn("1. Old one.", there["body"])
 
@@ -668,7 +668,7 @@ class Ready(Base):
             self.ready("New one.\nNew two.")
         self.assertIn("no-review line", str(e.exception))
         t = saved()
-        self.assertEqual((t["state"], t["vision_answers"]), ("ready", ["Old one.", "Old two."]))
+        self.assertEqual((t["state"], t["vision_answers"]), ("running", ["Old one.", "Old two."]))
         self.assertNotIn("No review ran", there["body"])
 
     def test_a_failed_read_back_keeps_what_the_pull_request_says(self):
@@ -699,7 +699,8 @@ class Ready(Base):
 
     def test_a_refused_issue_line_saves_nothing_of_the_hand_in(self):
         """dmalis/shepherdr#635: a person's description, the vision unchanged, a new --issue whose Part of #n edit GitHub
-        refuses: the issue isn't saved and the task stays Ready with its earlier hand-in (never Working), its merge held."""
+        refuses: the issue isn't saved, the task keeps its earlier hand-in and is Working until a ready goes through (the
+        person's call), its merge held."""
         saved, first, there = self.second_ready(self.refusing)
         self.edit_saved(auto_merge="checks")
         before = there["body"]
@@ -708,10 +709,12 @@ class Ready(Base):
         self.assertIsInstance(e.exception, vision.Unsaved)
         self.assertIn("Couldn't add Part of #600 to pull request #7's description (HTTP 502)", str(e.exception))
         self.assertIn("This hand-in wasn't saved", str(e.exception))
-        self.assertTrue(str(e.exception).endswith("until a ready goes through; run the same ready command again."))
+        self.assertIn("so it isn't Ready: nothing of Herdr's merges or queues it. Run ready again (the same command).",
+                      str(e.exception))
+        self.assertTrue(str(e.exception).endswith("which matches its pull request's description."))
         self.assertNotIn("\n", str(e.exception))
         t = saved()
-        self.assertEqual((t["state"], t["issues"], t["summary"]), ("ready", [581], first["summary"]))
+        self.assertEqual((t["state"], t["issues"], t["summary"]), ("running", [581], first["summary"]))
         self.assertNotIn("auto_merge", t)   # held: nothing of Herdr's merges it before a ready goes through
         self.assertEqual(there["body"], before)
 

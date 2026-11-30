@@ -609,11 +609,12 @@ def unsaved(s, t, handed, e):
     """GitHub refused one of this hand-in's edits of its pull request (dmalis/shepherdr#635: its title, description, a line
     or its vision part; e.refused_edit), or, for a task that uses a vision, didn't give its description (github.Unsaid):
     nothing of this hand-in is kept (its summary, details, answers, proof, issues, the commit its merge is pinned to), so
-    what its card says still matches what the pull request says, and it stays in the state it had. A key is put back only
+    what its card says still matches what the pull request says (an Unsaid alone keeps the state it had). A key is put back only
     while it still holds what this hand-in wrote: another command's save meanwhile (ready lets the list go for its push)
-    is never written over. A refused edit also holds its merge: out of GitHub's merge queue (or owed), and nothing of
-    Herdr's merges it on its own until a ready goes through. The refusal to raise, or None to leave it as it is."""
+    is never written over. A refused edit also holds its merge: out of GitHub's merge queue (or owed), and Working until
+    a ready goes through. The refusal to raise, or None to leave it as it is."""
     from .github import Unsaid, again_words
+    from .issue_link import Unlinked
     refused = getattr(e, "refused_edit", False)
     if not refused and not (isinstance(e, Unsaid) and (kept(t) or {}).get("state") == "used"):
         return None
@@ -635,18 +636,25 @@ def unsaved(s, t, handed, e):
             t.pop("pushed")
     words = ""
     if refused:
+        # Working until a ready goes through (the person's call on #635): Accept is refused and nothing of Herdr's merges
+        # or queues it, as after a failed link (commands.link_failed), and the stall check watches it meanwhile
         pr = t.get("pr") or {}
         if isinstance(e, Unsaid):   # a refused Part of #n edit (issue_link.LinkRefused) took it out already
             from .queue_owed import out_of_queue
             words = out_of_queue(t, pr.get("number"), pr.get("repo"))
-        for k in ("auto_merge", "merge_queued"):
+        from .commands import back_to_work
+        back_to_work(s, t, "GitHub refused an edit of its pull request", "Fixing: a refused pull request edit")
+        for k in ("auto_merge", "merge_queued", "dequeued"):
             t.pop(k, None)
     s.dirty = True
     why = " ".join(str(e).split())
-    held = ", and Herdr doesn't merge it on its own until a ready goes through" if refused else ""
+    kept_words = (f"This hand-in wasn't saved: {s.name(t)} keeps what it had saved before, which matches its pull "
+                  f"request's description")
+    if isinstance(e, Unlinked):   # its own words say it isn't Ready and to run the same command again
+        return Unsaved(f"{why}{words} {kept_words}.")
     again = again_words(why).replace("run ready again", "run the same ready command again")   # its words aren't kept
-    return Unsaved(" ".join(f"{why}{words} This hand-in wasn't saved: {s.name(t)} keeps what it had saved before, which "
-                            f"matches its pull request's description{held}; {again}".split()))
+    held = "; it is Working until a ready goes through, and nothing merges it till then" if refused else ""
+    return Unsaved(" ".join(f"{why}{words} {kept_words}{held}: {again}".split()))
 
 
 def keep_answers(t, given):
