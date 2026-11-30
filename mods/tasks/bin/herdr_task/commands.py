@@ -2535,7 +2535,7 @@ def _merge_now(s, t, accept=False):
         from . import review_risk  # dmalis/shepherdr#266: the person's Accept takes the risk, kept before any wait
         review_risk.accepted(t)
         from . import vision_hold  # dmalis/shepherdr#616: a vision change the person accepted merges, checks pending or not
-        vision_hold.asked(t)  # the commit its card showed held: accepted once GitHub is seen still at it (settle)
+        vision_hold.asked(s, t)  # for the one pair its card showed: merged only while GitHub still shows that pair
     until = ghbudget.held(["pr", "merge"])
     if until:
         return ghbudget.wait_words(until)  # nothing asked of GitHub till the budget a merge spends resets
@@ -2547,7 +2547,7 @@ def _merge_now(s, t, accept=False):
     v = merge_guard.read(s, t, v)  # e84d70ba69: a red run its description's edit started again reads as running
     merge_guard.note(t, v)  # dmalis/shepherdr#327: what is red at this head, kept until it passes
     from . import vision_hold
-    held = vision_hold.settle(s, t, v)  # dmalis/shepherdr#616: an Accept of a held commit GitHub no longer shows
+    held = vision_hold.settle(s, t, v)  # dmalis/shepherdr#616: an Accept for a pair GitHub no longer shows
     if held:
         return held
     if v.get("state") == "CLOSED" and accept:
@@ -2807,6 +2807,8 @@ def cmd_accept(args):
         elif t.get("pr") or own_open_pr(s, t):
             how = "github"
             t["merge_asked"] = now()  # SHEP-320: as cmd_merge
+            from . import vision_hold  # dmalis/shepherdr#616: the pair its card showed, sent with the Accept
+            vision_hold.offer(t, getattr(args, "head", None), getattr(args, "base", None))
             error = merge_now(s, t, accept=True)
             if error == IN_QUEUE:
                 how, error = "queue", None

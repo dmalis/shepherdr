@@ -602,6 +602,9 @@ def main():
     c.add_argument("--space")
     cmd("archive", cmd_archive, "take a task out of its list without deleting it (the person's call; unarchive brings it back)")
     c = cmd("accept", cmd_accept, "the person's Accept on a Ready task: merges first when there is something to merge, then done")
+    # dmalis/shepherdr#616: the pair (head and base commit) its card showed held for a vision change: merged only at it
+    c.add_argument("--head", help="the head commit its card showed held (with --base): merged only while GitHub shows that pair")
+    c.add_argument("--base", help="the base commit its card showed held (with --head)")
     agent_opts(c)
     c.add_argument("--space")
     cmd("reopen", lambda a: cmd_state(a, "reopen"), "undo done or ready; a queued or scheduled task goes back to to do")

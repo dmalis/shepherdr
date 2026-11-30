@@ -18,6 +18,7 @@ import { alertWhat, taskAlerts, type Alert } from '@shared/needs-you.ts'
 import { askInChat, focusBox, focusChat, focusTask } from '@client/commands.ts'
 import { SpaceIcon } from '@client/space-icon.tsx'
 import type { MergeEvidence, Message, Snapshot, Task } from '@shared/types.ts'
+import { visionPairWords } from '@shared/vision-changes.ts'
 import { askedWords, isEverything, machineLabel, nowGroups, onBranch, placeDown, reposOf, spaceLabel, spaceOnFolder, spacesOf, etaOf, headLine, leftWords, statusWord, taskChat, taskGroup, taskLine, taskWhen, tasksIn, tstate, workKey, workName, workWords, type Repo } from '@shared/view.ts'
 import { DoneRow } from '@plugins/chat/cards.tsx'
 import { KindName } from '@plugins/chat/kind.tsx'
@@ -359,7 +360,7 @@ export function ReviewCard({ t, ctx }: { t: Task; ctx: 'chat' | 'thread' }) {
   const [, bump] = useState(0)
   const Tile = registry.views.tile
   // its buttons answer at once and wait together (pending.ts): Mark as done holds until the server's state moves on
-  const acts = useCardActs(`review:${t.id}`, `${tstate(t)}|${t.status ?? ''}|${t.mergeFailed ?? ''}`)
+  const acts = useCardActs(`review:${t.id}`, `${tstate(t)}|${t.status ?? ''}|${t.mergeFailed ?? ''}|${t.visionHeld?.head ?? ''}${t.visionHeld?.base ?? ''}`)
   // fork #596: a merge seen going before the link went may be over by now: said as last known, nothing turning
   const past = useLastKnown()
   if (!snap) return null
@@ -406,6 +407,8 @@ export function ReviewCard({ t, ctx }: { t: Task; ctx: 'chat' | 'thread' }) {
       {/* the decision first, then why it waits for you (dmalis/shepherdr#29); what its agent said follows as evidence */}
       <span className={ctx === 'chat' ? undefined : 't'}>{rw.ask}</span>
       {t.waitsWhy && <span className="s">{t.waitsWhy}</span>}
+      {/* dmalis/shepherdr#616: the exact pair a vision hold is for; its Accept below sends it */}
+      {t.visionHeld && <span className="s">{visionPairWords(t.visionHeld)}</span>}
       <span className="s">{ctx === 'chat' && t.work && <><WorkTag snap={snap} t={t} /> · </>}{where}</span>
       {ctx === 'chat' && <TaskAgentSummary t={t} className="s" />}
       <span>{said.summary || 'Ready for you to look at.'}</span>
@@ -446,7 +449,7 @@ export function ReviewCard({ t, ctx }: { t: Task; ctx: 'chat' | 'thread' }) {
             ) : merging ? (
               <Btn kind={ctx === 'chat' ? 'str' : 'pri'} className="busy" aria-disabled aria-busy><I n="working" c="s16" />Merging…</Btn>
             ) : (
-              <ActBtn acts={acts} id="accept" kind={ctx === 'chat' ? 'str' : 'pri'} busy={rw.busy} run={() => attempt({ type: 'accept', task: t.id })}>
+              <ActBtn acts={acts} id="accept" kind={ctx === 'chat' ? 'str' : 'pri'} busy={rw.busy} run={() => attempt({ type: 'accept', task: t.id, ...(t.visionHeld ? { head: t.visionHeld.head, base: t.visionHeld.base } : {}) })}>
                 {rw.go}
               </ActBtn>
             )}

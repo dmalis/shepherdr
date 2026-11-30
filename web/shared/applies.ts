@@ -9,7 +9,6 @@ import type { AgentPick, AppliesFrom, AppliesRow, AppliesWhen, Task, TaskSetting
 import { ASK_AFTER_DEFAULT, askAfterOf, askAfterWords } from './ask-after.ts'
 import { DECIDES, DECIDES_DEFAULT, decidesOf } from './decides.ts'
 import { addedWords, DEFAULT as EXTRA_DEFAULT, extraRoundsOf, extraWords, type Field, KEY as EXTRA_KEY, whoSet } from './overrides.ts'
-import { VISION_CHANGES_DEFAULT, VISION_CHANGES_KEY, VISION_CHANGES_LABEL, VISION_HOLD_WORDS, visionChangesOf, visionChangesWords } from './vision-changes.ts'
 import { VISION_CHANGES_DEFAULT, VISION_CHANGES_KEY, VISION_CHANGES_LABEL, visionChangesOf, visionChangesWords } from './vision-changes.ts'
 
 /** a settings file's three layers for one repo, least specific first: Everywhere's, this machine's older one (set

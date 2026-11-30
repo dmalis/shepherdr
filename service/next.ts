@@ -16,7 +16,7 @@ import { ASK_AFTER_DEFAULT, askAfterOf, isAskAfter } from "../web/shared/ask-aft
 import { DECIDES, DECIDES_DEFAULT, decidesOf } from "../web/shared/decides.ts";
 import { VISION_DEFAULT, visionPathProblem } from "../web/shared/vision.ts";
 import { DEFAULT as EXTRA_DEFAULT, extraRoundsOf, isExtraRounds, KEY as EXTRA_KEY } from "../web/shared/overrides.ts";  // fork #617
-import { VISION_CHANGES, VISION_CHANGES_DEFAULT, visionChangesOf } from "../web/shared/vision-changes.ts";
+import { VISION_CHANGES, VISION_CHANGES_DEFAULT, visionChangesOf, visionPairOf } from "../web/shared/vision-changes.ts";
 import { waitOf } from "./wait-record.ts";
 import { setTriage, triageConfig } from "./triage-keys.ts";
 import { layersFor, repoOwnAt, repoOwnSpace, spaceApplies, spacesOn, spreadChange } from "./applies.ts";
@@ -554,6 +554,8 @@ export function enrich(snap: Snapshot, f: Facts): Snapshot {
       ...(x.nothing_to_merge ? { nothingToMerge: true, ...(Array.isArray(x.left_files) && x.left_files.length ? { leftFiles: x.left_files.slice(0, 20).map(String) } : {}) } : {}),
       ...(x.closed_alone && t.status === "done" ? { closedAlone: true } : {}),
       ...(x.waits_why && t.status === "ready" ? { waitsWhy: String(x.waits_why).slice(0, 200) } : {}),
+      // dmalis/shepherdr#616: the pair a vision hold is for, shown on its card and sent with its Accept
+      ...((p) => (p && t.status === "ready" && x.waits_why ? { visionHeld: p } : {}))(visionPairOf(x.vision_held)),
       // dmalis/shepherdr#48: what came after its merge, offered as a follow-up; Working with its agent idle
       ...((am) => (am && t.status === "done" ? { afterMerge: am } : {}))(afterMergeOf(x.after_merge, t.id)),
       ...(x.idle && t.status === "work" ? { agentIdle: true, ...(x.idle === "none" ? { agentGone: true } : {}) } : {}),

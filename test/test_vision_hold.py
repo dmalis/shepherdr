@@ -46,6 +46,10 @@ class Base(unittest.TestCase):
     def github_base(self, ref, name="main"):
         return {"name": name, "oid": self.git(self.main, "rev-parse", ref)}
 
+    def at(self, head, why=None):
+        """The pair a hold or an Accept is for: head and the base commit GitHub shows now (and the card's why)."""
+        return {"head": head, "base": self.pr_base["oid"], **({"why": why} if why else {})}
+
     def use(self, d):
         self.settings_mod = self.settings(d)
         self.patch(os, "environ", {**os.environ, "HERDR_TASK_SETTINGS": self.settings_mod.SETTINGS})
@@ -110,7 +114,7 @@ class TheHold(Base):
         self.change()
         for merge in ("auto", "checks"):
             self.assertEqual(self.policy(merge), "ask")
-            self.assertEqual(self.task["vision_held"], {"head": self.task["head"], "why": vision_hold.WHY + "."})
+            self.assertEqual(self.task["vision_held"], self.at(self.task["head"], vision_hold.WHY + "."), "the card shows the pair")
         self.assertEqual(vision_hold.card_words(self.task), "Waits for your Accept: it changes the project's vision file.")
 
     def test_like_any_other_change_follows_merge(self):
@@ -209,24 +213,120 @@ class AtTheMerge(Base):
         self.assertEqual(merged, [], "GitHub is never asked")
         self.assertNotIn("auto_merge", self.task, "parked for the person")
         self.assertTrue(commands.merge_waits(err), "a wait, never its agent's merge failure")
-        # Accept while its checks run (commands._merge_now, before anything waits): the accepted head merges once they
-        # pass, on the tick's own merge
-        vision_hold.accepted(self.task)
-        self.assertNotIn("vision_held", self.task)
+        # Accept while its checks run (commands._merge_now, before anything waits): it is for the pair its card showed,
+        # which merges once they pass, on the tick's own merge
+        vision_hold.asked(self.store, self.task)
+        self.assertEqual(self.task["vision_for"], self.at(a))
         held, err, merged = self.pr_merge(a)
         self.assertFalse(held, err)
         self.assertEqual(len(merged), 1)
-        # a later head that still changes it waits for a new Accept
+        self.assertNotIn("vision_held", self.task)
+        # a later head that still changes it waits for a new Accept, the card showing the new pair
         b = self.change("Another line.\n")
         held, err, merged = self.pr_merge(b)
         self.assertTrue(held)
         self.assertEqual(merged, [])
         self.assertEqual(self.task["waits_why"], vision_hold.WHY + ".")
+        self.assertEqual(self.task["vision_held"], self.at(b, vision_hold.WHY + "."))
+        self.assertNotIn("vision_for", self.task, "the Accept for a's pair is never spent on b")
         # the card's Accept merges it
+        vision_hold.asked(self.store, self.task)
         held, err, merged = self.pr_merge(b, accept=True)
         self.assertFalse(held, err)
         self.assertEqual(len(merged), 1)
-        self.assertEqual(self.task["vision_accepted"], [a, b], "every commit accepted, nothing later")
+
+    def test_github_s_base_moving_after_the_accept_merges_nothing(self):
+        """Codex's check: the Accept is for the head and the base its card showed; GitHub at another base, nothing
+        merges, the Accept isn't spent on it, and the card shows the new pair"""
+        a = self.change()
+        self.policy("auto")
+        vision_hold.asked(self.store, self.task)
+        self.git(self.main, "commit", "-q", "--allow-empty", "-m", "main moves")
+        self.pr_base = self.github_base("main")
+        held, err, merged = self.pr_merge(a, accept=True)
+        self.assertEqual((err, merged), (vision_hold.HELD, []))
+        self.assertEqual(self.task["vision_held"], self.at(a, vision_hold.WHY + "."), "judged again, at the new pair")
+        self.assertNotIn("vision_for", self.task)
+        # its base moved to one where its change leaves the file alone: still nothing merges on the Accept for the
+        # other pair; the card says it moved
+        vision_hold.asked(self.store, self.task)
+        self.git(self.main, "checkout", "-q", "-b", "has-it")
+        self.git(self.main, "merge", "-q", "--no-ff", "-m", "the change already there", a)
+        self.pr_base = self.github_base("has-it", "has-it")
+        held, err, merged = self.pr_merge(a, accept=True)
+        self.assertEqual((err, merged), (vision_hold.HELD, []))
+        self.assertEqual(self.task["vision_held"], self.at(a, vision_hold.MOVED + "."))
+        # the Accept of that pair merges it, with --match-head-commit as before
+        vision_hold.asked(self.store, self.task)
+        held, err, merged = self.pr_merge(a, accept=True)
+        self.assertFalse(held, err)
+        self.assertEqual(merged[0][merged[0].index("--match-head-commit") + 1], a)
+
+    def test_the_accept_is_for_the_pair_the_card_sent(self):
+        """Codex's check: the card shows the pair and its click sends it; a card that showed another pair than the
+        one held now merges nothing"""
+        a = self.change()
+        self.policy("auto")
+        vision_hold.offer(self.task, "b" * 40, self.pr_base["oid"])   # what an older card showed
+        vision_hold.asked(self.store, self.task)
+        self.assertEqual(self.task["vision_for"], {"head": "b" * 40, "base": self.pr_base["oid"]})
+        held, err, merged = self.pr_merge(a, accept=True)
+        self.assertEqual((err, merged), (vision_hold.HELD, []))
+        self.assertEqual(self.task["vision_held"], self.at(a, vision_hold.WHY + "."))
+        vision_hold.offer(self.task, a, self.pr_base["oid"])          # the card now
+        vision_hold.asked(self.store, self.task)
+        held, err, merged = self.pr_merge(a, accept=True)
+        self.assertFalse(held, err)
+        self.assertEqual(len(merged), 1)
+        # anything but two whole commits is no pair
+        self.assertIsNone(vision_hold.card_pair("abc", self.pr_base["oid"]))
+        self.assertIsNone(vision_hold.card_pair(a, None))
+
+    def test_merge_ask_me_first_s_accept_still_merges(self):
+        a = self.change()
+        self.patch(vision_hold, "mode", lambda s, t=None, space=None: ("accept", None))
+        import herdr_task.settings as settings
+        self.patch(settings, "merge_policy", lambda s, t: "ask")
+        self.assertEqual(self.policy("ask"), "ask")
+        vision_hold.asked(self.store, self.task)
+        held, err, merged = self.pr_merge(a, accept=True)
+        self.assertFalse(held, err)
+        self.assertEqual(len(merged), 1)
+        self.assertEqual(self.task["vision_for"], self.at(a), "for the pair GitHub showed at its merge")
+
+    def test_the_path_matches_in_any_case(self):
+        """Codex's check: on a case-insensitive disk vision.md is VISION.md"""
+        self.git(self.wt, "rm", "-q", "VISION.md")
+        with open(os.path.join(self.wt, "vision.md"), "w") as f:
+            f.write("another vision\n")
+        self.git(self.wt, "add", "vision.md")
+        self.git(self.wt, "commit", "-q", "-m", "lower case")
+        self.assertEqual(self.policy("auto"), "ask")
+        self.task.pop("vision_held")
+        self.task["vision"]["path"] = "Vision.MD"
+        self.git(self.wt, "reset", "-q", "--hard", "main")
+        a = self.change()
+        held, err, merged = self.pr_merge(a)
+        self.assertEqual((err, merged), (vision_hold.HELD, []))
+
+    def test_a_symlinked_vision_file_watches_its_target(self):
+        """Codex's check: VISION.md a link to docs/vision.md: a change to docs/vision.md changes the vision"""
+        os.makedirs(os.path.join(self.main, "docs"))
+        self.git(self.main, "mv", "VISION.md", "docs/vision.md")
+        os.symlink("docs/vision.md", os.path.join(self.main, "VISION.md"))
+        self.git(self.main, "add", "VISION.md")
+        self.git(self.main, "commit", "-q", "-m", "the vision moves, linked")
+        self.pr_base = self.github_base("main")
+        self.git(self.wt, "merge", "-q", "--ff-only", "main")
+        a = self.commit(self.wt, "other work", "a.txt")
+        self.head()
+        self.assertFalse(self.pr_merge(a)[0], "its target untouched")
+        b = self.change(rel="docs/vision.md")
+        held, err, merged = self.pr_merge(b)
+        self.assertEqual((err, merged), (vision_hold.HELD, []))
+        self.assertEqual(vision_hold.watched_paths(self.wt, "VISION.md", (b,)), ["VISION.md", "docs/vision.md"])
+        # a link out of the project watches only itself
+        self.assertEqual(vision_hold._link(self.wt, b, "a.txt"), (False, None))
 
     def test_a_push_after_ready_that_adds_a_vision_change_is_held(self):
         a = self.commit(self.wt, "other work", "a.txt")
@@ -333,6 +433,10 @@ class AtTheMerge(Base):
             self.task.update(state=state, auto_merge="checks", vision_fetch={"name": "release", "oid": "e" * 40, "since": 1})
             vision_hold.fetch_owed(self.store)
             self.assertNotIn("vision_fetch", self.task, state)
+        # Codex's check: Ready and waiting to merge, but its pull request closed on GitHub (the tick's pr["closed"])
+        self.task.update(state="ready", pr={**self.task["pr"], "closed": True}, vision_fetch={"name": "release", "oid": "e" * 40, "since": 1})
+        vision_hold.fetch_owed(self.store)
+        self.assertNotIn("vision_fetch", self.task, "a pull request closed on GitHub")
         self.assertEqual(let_go, [], "nothing fetched")
 
     def test_a_base_commit_never_fetched_parks_as_unread_in_time(self):
@@ -363,14 +467,27 @@ class AtTheMerge(Base):
 
         def gh(*a):
             calls.append(a)
-            return True, '{"baseRefName": "release", "baseRefOid": "' + "a" * 40 + '"}', ""
-        self.assertEqual(self._pr_base(self.task, gh), {"name": "release", "oid": "a" * 40})
-        self.assertEqual(calls, [("pr", "view", "7", "--repo", "o/r", "--json", "baseRefName,baseRefOid")])
+            return True, '{"headRefOid": "' + "c" * 40 + '", "baseRefName": "release", "baseRefOid": "' + "a" * 40 + '"}', ""
+        self.assertEqual(self._pr_base(self.task, gh), {"head": "c" * 40, "name": "release", "oid": "a" * 40})
+        self.assertEqual(calls, [("pr", "view", "7", "--repo", "o/r", "--json", "headRefOid,baseRefName,baseRefOid")],
+                         "its head and base read again, together, right before the merge")
         self.assertIsNone(self._pr_base(self.task, lambda *a: (False, "", "boom")))
         self.assertIsNone(self._pr_base(self.task, lambda *a: (True, "not json", "")))
         self.assertIsNone(self._pr_base(self.task, lambda *a: (True, '{"baseRefName": "main"}', "")), "no commit: unsaid")
-        odd = self._pr_base(self.task, lambda *a: (True, '{"baseRefName": "--upload-pack=x", "baseRefOid": "' + "a" * 40 + '"}', ""))
-        self.assertEqual(odd, {"name": None, "oid": "a" * 40}, "a name never fetched by when it reads as an option")
+        self.assertIsNone(self._pr_base(self.task, lambda *a: (True, '{"baseRefOid": "' + "a" * 40 + '"}', "")), "no head: unsaid")
+        odd = self._pr_base(self.task, lambda *a: (True, '{"headRefOid": "' + "c" * 40 + '", "baseRefName": "--upload-pack=x", "baseRefOid": "' + "a" * 40 + '"}', ""))
+        self.assertEqual(odd, {"head": "c" * 40, "name": None, "oid": "a" * 40}, "a name never fetched by when it reads as an option")
+
+    def test_the_guard_merges_nothing_when_github_s_head_moved_since_its_view(self):
+        """Codex's check: the head read again right before the merge, not the view's"""
+        a = self.change()
+        self.policy("auto")
+        vision_hold.asked(self.store, self.task)
+        c = self.commit(self.wt, "later", "c.txt")
+        self.pr_base = {**self.github_base("main"), "head": c}
+        held, err, merged = self.pr_merge(a, accept=True)
+        self.assertEqual((err, merged), (vision_hold.HELD, []))
+        self.assertEqual(self.task["vision_held"], {"head": c, "base": self.pr_base["oid"], "why": vision_hold.WHY + "."})
 
     _pr_base = staticmethod(vision_hold.pr_base)
 
@@ -438,6 +555,20 @@ class AtTheMerge(Base):
         self.assertEqual(self.merges[0][self.merges[0].index("--match-head-commit") + 1], b)
         self.assertNotIn("attention", self.task)
 
+    def test_accept_sends_the_card_s_pair_and_merges_only_at_it(self):
+        """Codex's check: `herdr-task accept --head --base` (the card's click): a pair the card showed before merges
+        nothing and the card shows the one held; the pair it shows now merges"""
+        a, b = self.parked_push()
+        self.assertEqual(self.task["vision_held"], self.at(b, vision_hold.WHY + "."))
+        with self.assertRaises(SystemExit):
+            commands.cmd_accept(self.args(head=a, base=self.pr_base["oid"]))   # an older card's pair
+        self.assertEqual((self.merges, self.task["state"]), ([], "ready"))
+        self.assertEqual(self.task["vision_held"], self.at(b, vision_hold.WHY + "."), "judged again: the card shows b")
+        self.views = [self.views[0], {"state": "MERGED", "headRefOid": b, "mergeCommit": {"oid": "f00"}}]
+        commands.cmd_accept(self.args(head=b, base=self.pr_base["oid"]))
+        self.assertEqual(self.task["state"], "done")
+        self.assertEqual(self.merges[0][self.merges[0].index("--match-head-commit") + 1], b)
+
     def test_accept_while_checks_run_merges_that_push_once_they_pass(self):
         a, b = self.parked_push()
         running = [{"__typename": "CheckRun", "name": "check", "status": "IN_PROGRESS", "conclusion": ""}]
@@ -459,8 +590,8 @@ class AtTheMerge(Base):
             commands.cmd_accept(self.args())
         self.assertEqual(self.merges, [], "GitHub at c: the Accept was of b")
         self.assertEqual(self.task["state"], "ready", "never back to its worker")
-        self.assertEqual(self.task["vision_held"], {"head": c, "why": vision_hold.WHY + "."}, "held again, at c")
-        self.assertNotIn(c, vision_hold.accepted_heads(self.task))
+        self.assertEqual(self.task["vision_held"], self.at(c, vision_hold.WHY + "."), "held again, at c")
+        self.assertNotIn("vision_for", self.task, "the Accept was for b's pair, never spent on c")
         self.assertIsNone(vision_hold.pin(self.task, {"headRefOid": c}))
 
     def test_accept_never_merges_the_earlier_commit_github_shows_again(self):
@@ -470,9 +601,9 @@ class AtTheMerge(Base):
         with self.assertRaises(SystemExit):
             commands.cmd_accept(self.args())
         self.assertEqual((self.merges, self.task["state"]), ([], "ready"))
-        self.assertEqual(self.task["vision_held"], {"head": a, "why": vision_hold.MOVED + "."})
+        self.assertEqual(self.task["vision_held"], self.at(a, vision_hold.MOVED + "."), "the card shows the new pair")
         self.assertEqual(self.task["waits_why"], vision_hold.MOVED + ".", "its card says so")
-        self.assertNotIn(b, vision_hold.accepted_heads(self.task))
+        self.assertNotIn("vision_for", self.task)
         # the next Accept, of the commit the card shows now, merges it
         self.views = [self.views[0], {"state": "MERGED", "headRefOid": a, "mergeCommit": {"oid": "f00"}}]
         commands.cmd_accept(self.args())
@@ -488,7 +619,7 @@ class AtTheMerge(Base):
             commands.cmd_accept(self.args())
         self.assertEqual((self.merges, self.task["state"]), ([], "ready"))
         self.assertEqual(self.task["vision_held"]["head"], b, "the hold isn't cleared")
-        self.assertNotIn(b, vision_hold.accepted_heads(self.task))
+        self.assertEqual(self.task["vision_for"]["head"], b, "the Accept kept: tried again once GitHub says")
 
     def test_a_merge_that_left_out_the_vision_file_its_base_had_is_held(self):
         """final check 2 (blocker): a branch that never had VISION.md merges its base and leaves the file out: GitHub's
@@ -510,15 +641,18 @@ class AtTheMerge(Base):
         self.assertEqual((err, merged), (vision_hold.HELD, []))
         self.assertIn("couldn't read whether", self.task["vision_held"]["why"])
 
-    def test_herdr_s_own_restack_of_the_accepted_commit_merges(self):
+    def test_a_restack_of_the_accepted_commit_waits_for_an_accept_of_its_own_pair(self):
+        """Codex's check (one rule): the Accept is for one exact pair; a restack is another pair, shown on its card"""
         a = self.change()
-        vision_hold.accepted(self.task, a)
+        self.task["vision_for"] = self.at(a)
         self.git(self.main, "commit", "-q", "--allow-empty", "-m", "main moves")
         self.git(self.wt, "rebase", "-q", "main")
         b = self.head()
+        self.pr_base = self.github_base("main")
         self.task["moved_heads"] = [{"from": a, "to": b}]
-        held, err, _ = self.pr_merge(b)
-        self.assertFalse(held, err)
+        held, err, merged = self.pr_merge(b)
+        self.assertEqual((err, merged), (vision_hold.HELD, []))
+        self.assertEqual(self.task["vision_held"], self.at(b, vision_hold.WHY + "."))
 
 
 class Ready(Base):
@@ -552,7 +686,7 @@ class Ready(Base):
 
     def test_an_earlier_accept_never_merges_a_new_vision_change(self):
         self.commit(self.wt, "other work", "a.txt")
-        vision_hold.accepted(self.task, self.head())
+        self.task["vision_for"] = self.at(self.head())
         self.task["merge_asked"] = 1
         self.change()
         msg, merged = self.ready("ask")

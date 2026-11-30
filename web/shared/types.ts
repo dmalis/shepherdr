@@ -456,6 +456,8 @@ export interface Task {
   closedAlone?: boolean
   /** Ready and waiting for the person: why, in one line, naming where that setting comes from */
   waitsWhy?: string
+  /** Ready and held for a change to the vision file: the pair its Accept is for (dmalis/shepherdr#616) */
+  visionHeld?: { head: string; base: string }
   /** done and merged, its branch has commits after what merged (dmalis/shepherdr#48): offered as a follow-up task */
   afterMerge?: AfterMerge
   /** Working, and none of its agents busy (their live state): a still mark, never the turning ring (dmalis/shepherdr#48) */

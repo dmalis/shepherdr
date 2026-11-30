@@ -14,9 +14,13 @@ held. A pull request's merge only: a merge here in the folder, with no pull requ
 Bound to the exact head, as the risk hold is: judged on the commit being merged, at ready (policy) and again at the
 one merge guard (merge_guard.pr_merge: merge_hold), from its merge base with the base commit GitHub diffs its pull
 request against (pr_base), so a later push or a retarget that adds a vision change waits too. That commit is never
-fetched with the task list held: the tick fetches it (fetch_owed) and the merge waits meanwhile. The person's Accept
-merges the commit it accepted, and the push its card showed held while GitHub still shows it (pin), and Herdr's own
-restack of them (commands.moved_reviewed), never a later one. A commit whose change can't be read here holds too.
+fetched with the task list held: the tick fetches it (fetch_owed) and the merge waits meanwhile. The file's path
+matches in any letter case, and a vision file that is a link watches the file it points to too (watched_paths).
+
+The person's Accept is for one exact pair, the head commit and base commit its card showed (vision_held, sent with
+the click: offer): right before GitHub's merge call both are read again (merge_hold), and if either differs nothing
+merges, the Accept isn't spent on the new pair, and that pair is judged again and shown on the card. A commit whose
+change can't be read here holds too.
 
 herdr-task can't tell the person's Accept from an agent's: the hold makes the change visible and waits for an Accept.
 Merge "ask me first" tasks wait for the person anyway; their card stays as it was."""
@@ -132,14 +136,16 @@ def fetch_owed(s):
     folder = (getattr(s, "loc", None) or {}).get("folder")
     if not folder or not os.path.isdir(folder):
         return
-    # only a merge still waiting for it: a Ready task whose merge goes on its own or was asked for, not archived. Any
-    # other task's reason (Done, closed, back at work) is dropped here, before anything is fetched
+    # only a merge still waiting for it: a Ready task whose open pull request merges on its own or was asked to, not
+    # archived. Any other task's reason (Done, closed here or on GitHub, back at work) is dropped here, before anything
+    # is fetched
     waiting = []
     for t in s.data.get("tasks") or []:
         if not t.get("vision_fetch"):
             continue
-        if t.get("state") == "ready" and not t.get("archived") and t.get("pr") \
-                and (t.get("auto_merge") or t.get("merge_asked")):
+        pr = t.get("pr") if isinstance(t.get("pr"), dict) else None
+        if t.get("state") == "ready" and not t.get("archived") and pr and not pr.get("closed") \
+                and not t.get("closed_unmerged") and (t.get("auto_merge") or t.get("merge_asked")):
             waiting.append(t["vision_fetch"])
         else:
             t.pop("vision_fetch")
@@ -178,52 +184,100 @@ def changes(s, t, head, rel, base=None):
         mb = _newest_base(folder, (f"origin/{name}", name), head)
     if not mb:
         return None
+    paths = watched_paths(folder, rel, (mb, head))
+    if paths is None:
+        return None
     # a rename is a delete and an add (--no-renames): the file's own path shows either way; a path inside the project,
-    # read from its folder, never as a pattern
-    spec = ":(literal)" + posixpath.normpath(str(rel).replace(os.sep, "/"))
-    ok, out, _ = git(folder, "diff", "--no-renames", "--name-only", mb, head, "--", spec)
+    # read from its folder, never as a pattern, in any case (a case-insensitive disk takes vision.md for VISION.md)
+    ok, out, _ = git(folder, "diff", "--no-renames", "--name-only", mb, head, "--",
+                     *(":(icase,literal)" + p for p in paths))
     return bool(out.strip()) if ok else None
 
 
-def accepted_heads(t):
-    """The commits the person's Accept covers: the one accepted, and Herdr's own restacks of it."""
-    a = t.get("vision_accepted")
-    a = {a} if isinstance(a, str) else {x for x in a if isinstance(x, str)} if isinstance(a, list) else set()
-    if not a:
-        return set()
-    from .commands import moved_reviewed
-    return a | moved_reviewed(t, a)
+def _norm(rel):
+    return posixpath.normpath(str(rel).replace(os.sep, "/"))
+
+
+def _link(folder, commit, path):
+    """(is a symlink, where it points) for path at commit: a path inside the project, or None for one outside it.
+    (None, None): it couldn't be read."""
+    d, name = posixpath.split(path)
+    ok, out, _ = git(folder, "ls-tree", "-z", commit, *(["--", d + "/"] if d else []))
+    if not ok:
+        return None, None
+    for entry in out.split("\0"):
+        meta, _, p = entry.partition("\t")
+        if posixpath.basename(p).lower() != name.lower() or not meta.startswith("120000 "):
+            continue
+        ok, target, _ = git(folder, "cat-file", "blob", meta.split()[2])
+        if not ok:
+            return None, None
+        to = posixpath.normpath(posixpath.join(d, target.strip()))
+        return True, None if to.startswith(("/", "../")) or to == ".." else to
+    return False, None
+
+
+def watched_paths(folder, rel, commits):
+    """The vision file's path, and where it points as a symlink at any of commits (a link to a link too), so a change
+    to the file it points to counts as one to it. None: one couldn't be read."""
+    paths, todo = [], [_norm(rel)]
+    while todo and len(paths) < 8:
+        p = todo.pop()
+        if p in paths:
+            continue
+        paths.append(p)
+        for c in commits:
+            is_link, to = _link(folder, c, p)
+            if is_link is None:
+                return None
+            if to and to not in paths:
+                todo.append(to)
+    return paths
 
 
 def watching(s, t, head):
-    """The vision file a merge on its own of head is judged for, or None: nothing watched, Like any other change, or
-    a head the person's Accept covers. Whether it changes the file is read only from the pull request's own diff
-    (changes()), never from history: a head, base or folder that can't be read holds."""
+    """The vision file a merge on its own of head is judged for, or None: nothing watched, or Like any other change.
+    Whether it changes the file is read only from the pull request's own diff (changes()), never from history: a
+    head, base or folder that can't be read holds."""
     rel = watched(s, t)
-    if not rel or not head or mode(s, t)[0] != "accept" or head in accepted_heads(t):
+    if not rel or not head or mode(s, t)[0] != "accept":
         return None
     return rel
 
 
+SHA = re.compile(r"[0-9a-f]{40}")
+
+
 def pr_base(t, call=None):
-    """Its pull request's base on GitHub now, {name, oid} (a retargeted one's: the commit GitHub diffs it against), or
-    None when GitHub couldn't say."""
+    """Its pull request on GitHub now: {head, name, oid}, its head commit and its base (a retargeted one's: the commit
+    GitHub diffs it against), or None when GitHub couldn't say."""
     from . import github
     pr = t.get("pr") or {}
     if not pr.get("number") or not pr.get("repo"):
         return None
     ok, out, _ = (call or github.gh)("pr", "view", str(pr["number"]), "--repo", pr["repo"], "--json",
-                                     "baseRefName,baseRefOid")
+                                     "headRefOid,baseRefName,baseRefOid")
     try:
         v = json.loads(out) if ok else None
-        name, oid = v.get("baseRefName"), v.get("baseRefOid")
+        head, name, oid = v.get("headRefOid"), v.get("baseRefName"), v.get("baseRefOid")
     except (ValueError, TypeError, AttributeError):
         return None
-    if not isinstance(oid, str) or not re.fullmatch(r"[0-9a-f]{40}", oid):
+    if not all(isinstance(x, str) and SHA.fullmatch(x) for x in (head, oid)):
         return None
     # a branch name only to fetch it by (never one an option could be read from)
     ok_name = isinstance(name, str) and name and not name.startswith("-") and not re.search(r"[\s:^~?*\[\\]", name)
-    return {"name": name if ok_name else None, "oid": oid}
+    return {"head": head, "name": name if ok_name else None, "oid": oid}
+
+
+def pair(head, base):
+    """The pair an Accept is for: a head commit and the base commit GitHub diffs it against."""
+    return {"head": head, "base": (base or {}).get("oid") if isinstance(base, dict) else base}
+
+
+def card_pair(head, base):
+    """The pair the person's card showed, as its Accept sends it, or None."""
+    ok = all(isinstance(x, str) and SHA.fullmatch(x) for x in (head, base))
+    return {"head": head, "base": base} if ok else None
 
 
 def judge(s, t, head, base=None):
@@ -253,118 +307,125 @@ def judge(s, t, head, base=None):
 def policy(s, t, merge):
     """The merge policy ready goes by: "ask" where Merge would merge on its own ("auto", "checks") and its head changes
     the vision file; else Merge's own. A merge the person already asked for (merge_asked, dequeued: an earlier Accept)
-    is held too at a head their Accept didn't cover. Keeps t["vision_held"] ({head, why}) while it holds."""
+    is held too at a pair their Accept wasn't for. Keeps t["vision_held"] ({head, base, why}) while it holds."""
     would = merge in ("auto", "checks") or t.get("merge_asked") or t.get("dequeued")
     # a pull request's only: a merge here in the folder, with no pull request, follows Merge as before. Judged against
     # its base on GitHub; GitHub not saying it, nothing said here: the merge guard judges the merge itself (merge_hold)
-    why = None
+    why, at = None, None
     if would and t.get("pr") and watching(s, t, t.get("head")):
         base = pr_base(t)
-        why = judge(s, t, t.get("head"), base) if base else None
+        at = pair(t.get("head"), base) if base else None
+        why = judge(s, t, t.get("head"), base) if base and at != t.get("vision_for") else None
         if why and why.startswith("Couldn't reach"):
             why = None   # not here yet: the merge guard judges the merge itself, once it is
     if not why:
         t.pop("vision_held", None)
         return merge
-    t["vision_held"] = {"head": t["head"], "why": why}
+    t["vision_held"] = {**at, "why": why}
     return "ask" if merge in ("auto", "checks") else merge
-
-
-def merge_hold(s, t, head, accept=False, call=None):
-    """At GitHub's merge call itself (merge_guard.pr_merge), and on a head pushed after ready (commands._merge_now): a
-    merge Herdr makes on its own of a head whose change touches the vision file waits for the person, judged at that
-    very head against its pull request's base on GitHub now (s: its settings now; None: ready's word). GitHub not
-    saying that base: try again later (merge_guard.checks_wait), nothing parked. The person's own Accept merges what
-    they accepted. -> the wait's words, or None."""
-    if accept:
-        accepted(t, head)
-        return None
-    if s is None:
-        why = (t.get("vision_held") or {}).get("why")
-    elif not watching(s, t, head):
-        why = None
-        t.pop("vision_fetch", None)   # nothing waits on its base any more
-    else:
-        base = pr_base(t, call)
-        if not base:
-            return f"Couldn't reach pull request #{(t.get('pr') or {}).get('number')} on GitHub."
-        why = judge(s, t, head, base)
-        if why and why.startswith("Couldn't reach"):
-            return why   # its base commit is fetched first (fetch_owed): tried again, nothing parked
-    if not why:
-        t.pop("vision_held", None)
-        return None
-    t.pop("auto_merge", None)   # parked, an explicit wait (commands.merge_waits): its card says why
-    t["vision_held"] = {"head": head, "why": why}
-    t["waits_why"] = why
-    return HELD
-
-
-def accepted(t, head=None):
-    """The person's Accept (commands._merge_now with accept, before anything can wait; and the merge call itself): the
-    commit they accepted merges, checks pending or not, and nothing later on its word. The commit its card showed held
-    is accepted too: one GitHub showed after ready (a push Herdr didn't make) is what the person read on the card, so
-    it merges while GitHub still shows it (pin())."""
-    held = (t.pop("vision_held", None) or {}).get("head")
-    t.pop("vision_fetch", None)
-    was = t.get("vision_accepted")
-    was = [was] if isinstance(was, str) else was if isinstance(was, list) else []
-    heads = [h for h in dict.fromkeys((*was, head or t.get("head"), held)) if isinstance(h, str) and h]
-    if heads:
-        t["vision_accepted"] = heads
-    if isinstance(held, str) and held and held != (t.get("pushed") or {}).get("sha"):
-        t["vision_pin"] = held
 
 
 MOVED = "Waits for your Accept: its pull request is at another commit than the one its card showed"
 
 
-def asked(t):
-    """The person's Accept (commands._merge_now, before anything can wait). Nothing held: the commit it was given for
-    is accepted at once, as before. A commit its card showed held: accepted only once GitHub is seen still at it
-    (settle), never another one on its word."""
-    held = (t.get("vision_held") or {}).get("head")
-    t.pop("vision_fetch", None)
-    if held:
-        t["vision_asked"] = held
-    else:
-        accepted(t)
-
-
-def settle(s, t, v):
-    """An Accept asked for a held commit (asked), once GitHub's view (v) is read: GitHub still at it, it is accepted
-    and its merge pinned to it (pin). At another commit, nothing is accepted: that commit is judged again and parked
-    for the person, the card saying why (a new vision change, or MOVED). -> the wait's words, or None."""
-    want = t.pop("vision_asked", None)
-    if not want:
-        return None
-    head = (v or {}).get("headRefOid")
-    if v and v.get("state") == "MERGED":
-        return None
-    if head == want:
-        accepted(t, want)
-        return None
-    was = t.get("vision_held")
-    held = merge_hold(s, t, head) if head else None
-    if held and held != HELD:
-        # GitHub didn't say its base yet, or it is fetched first: tried again, nothing accepted, the hold kept as it was
-        if was:
-            t["vision_held"] = was
-        t.pop("auto_merge", None)
-        return held
-    if not held:
-        t.pop("auto_merge", None)
-        t["vision_held"] = {"head": head, "why": MOVED + "."}
-        t["waits_why"] = MOVED + "."
+def park(t, at, why):
+    """Parked for the person (commands.merge_waits): the card shows the pair this hold is for, and why."""
+    t.pop("auto_merge", None)
+    t.pop("vision_for", None)   # an Accept for another pair is never spent on this one
+    t["vision_held"] = {**at, "why": why}
+    t["waits_why"] = why
     return HELD
 
 
+def merge_hold(s, t, head, accept=False, call=None):
+    """Right before GitHub's merge call (merge_guard.pr_merge), and on a head pushed after ready (commands._merge_now):
+    the pull request's head and base are read again from GitHub, and a merge of head goes on only for the very pair
+    the person's Accept was for (vision_for), or for a pair whose change leaves the vision file alone. Any other pair:
+    nothing merges, it is judged again and its card shows it (its vision change, or MOVED where an Accept was for
+    another pair). GitHub not saying, or its base not fetched here yet: tried again (merge_guard.checks_wait), nothing
+    parked. s: its settings now; None: ready's word. accept: the Accept is already recorded (asked). -> the wait's
+    words, or None."""
+    if s is None:
+        held = t.get("vision_held") or {}
+        return park(t, pair(head, held.get("base")), held["why"]) if held.get("why") else None
+    if not watching(s, t, head):
+        t.pop("vision_fetch", None)   # nothing waits on its base any more
+        t.pop("vision_held", None)
+        return None
+    now = pr_base(t, call)
+    if not now:
+        return f"Couldn't reach pull request #{(t.get('pr') or {}).get('number')} on GitHub."
+    at = pair(now.get("head") or head, now)
+    want = t.get("vision_for")
+    if want == "now" and at["head"] == head:
+        want = t["vision_for"] = at   # Merge "ask me first": its Accept is for the pair GitHub shows at its merge
+    if want == at and at["head"] == head:
+        t.pop("vision_held", None)
+        t.pop("vision_fetch", None)
+        return None   # the very pair the person accepted
+    why = judge(s, t, at["head"], now)
+    if why and why.startswith("Couldn't reach"):
+        return why   # its base commit is fetched first (fetch_owed): tried again; the hold and the Accept kept as they were
+    if not why and isinstance(want, dict):
+        why = MOVED + "."   # an Accept for another pair: nothing merges on it
+    if not why:
+        t.pop("vision_held", None)
+        return None   # (a head GitHub moved off: --match-head-commit refuses the merge itself)
+    return park(t, at, why)
+
+
+def offer(t, head=None, base=None):
+    """The pair the person's card showed, sent with their Accept (commands.cmd_accept, before the merge): asked() takes
+    it."""
+    at = card_pair(head, base)
+    if at:
+        t["vision_card"] = at
+    else:
+        t.pop("vision_card", None)
+
+
+def asked(s, t):
+    """The person's Accept (commands._merge_now, before anything can wait): it is for one exact pair, the one its card
+    showed (offer(), else the one held). Nothing held: Merge "ask me first" accepts the pair GitHub shows at its merge,
+    as before; a merge on its own accepts nothing here, so a vision change GitHub shows later holds and its card shows
+    it."""
+    card = t.pop("vision_card", None)
+    held = t.get("vision_held")
+    if card or held:
+        t["vision_for"] = card or pair(held.get("head"), held.get("base"))
+        return
+    try:
+        from .settings import merge_policy
+        own = merge_policy(s, t) in ("auto", "checks")
+    except Exception:  # noqa: BLE001: unread, as a merge on its own: nothing accepted
+        own = True
+    if own:
+        t.pop("vision_for", None)
+    else:
+        t["vision_for"] = "now"
+
+
+def settle(s, t, v):
+    """An Accept for a pair (vision_for), once GitHub's view (v) is read: GitHub at another head, nothing merges and
+    nothing reaches its worker; that head is judged again with its base (merge_hold) and parked for the person, its
+    card showing it, or tried again while its base is fetched. -> the wait's words, or None."""
+    want = t.get("vision_for")
+    if not isinstance(want, dict) or not v or v.get("state") in ("MERGED", "CLOSED"):
+        return None
+    head = v.get("headRefOid")
+    if not head or head == want.get("head"):
+        return None   # its base is read again at the merge itself (merge_guard.pr_merge: merge_hold)
+    return merge_hold(s, t, head)
+
+
 def pin(t, v, accept=False):
-    """The commit an Accept of a held push binds the merge to (commands._merge_now: in place of the commit Herdr pushed,
-    merge_wait.pinned), or None. Only the very commit the card showed held, and only while GitHub still shows it (v);
-    every other merge keeps upstream's pin to the commit pushed (merge_wait.head_waits). Its retries, checks still
-    pending at the Accept, go by it too: the risk the person took is bound to it as well (review_risk.accepted)."""
-    p, head = t.get("vision_pin"), (v or {}).get("headRefOid")
+    """The commit an Accept's pair binds the merge to (commands._merge_now: in place of the commit Herdr pushed,
+    merge_wait.pinned), or None: its head, only while GitHub still shows it (v); every other merge keeps upstream's
+    pin to the commit pushed (merge_wait.head_waits). Its base is checked at the merge itself (merge_hold). Its
+    retries, checks still pending at the Accept, go by it too: the risk the person took is bound to it as well
+    (review_risk.accepted)."""
+    want = t.get("vision_for")
+    p, head = (want.get("head") if isinstance(want, dict) else None), (v or {}).get("headRefOid")
     if not p or head != p:
         return None
     if accept:

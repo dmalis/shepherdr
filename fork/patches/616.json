@@ -21,11 +21,16 @@
     "docs/plugins.md",
     "FORK.md",
     "fork/sync/vision.py",
+    "mods/tasks/bin/herdr_task/cli.py",
+    "service/actions.ts",
+    "service/model.ts",
+    "web/plugins/tasks/client.tsx",
     "web/demo/data.ts"
   ],
   "tests": [
     "test/test_vision_hold.py",
     "service/vision-changes.test.ts",
+    "web/plugins/tasks/vision-pair.test.tsx",
     "web/shared/vision-changes.test.ts",
     "fork/tests/test_vision.py"
   ]

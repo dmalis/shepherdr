@@ -67,3 +67,25 @@ test("#616 seam: the key, values and words herdr-task uses", () => {
   const settings = readFileSync(join(import.meta.dir, "../mods/tasks/bin/herdr_task/settings.py"), "utf8");
   expect(settings).toContain(`"vision_changes": "accept"}`);
 });
+
+// Codex's check: the Accept is for one exact pair. The card shows the pair herdr-task holds (vision_held), and its click
+// sends it to `herdr-task accept --head --base`, which merges only while GitHub still shows that pair
+test("#616: the held pair reaches the card, and its Accept sends it", async () => {
+  const { enrich } = await import("./next.ts");
+  const { visionPairArgs, visionPairWords } = await import("../web/shared/vision-changes.ts");
+  const head = "b".repeat(40), base = "c".repeat(40), why = "Waits for your Accept: it changes the project's vision file."
+  const row = (id: number, x: any) => ({ ref: `APP-${id}`, id, title: "", folder: "/srv/app", machine: null, section: "ready", worktree: "/wt", x })
+  const t = (id: number, status: string) => ({ id: `APP-${id}`, name: "", place: "sp1", status, state: status, on: "mini", created: "", age: "" })
+  const rows = [row(1, { waits_why: why, vision_held: { head, base } }), row(2, { waits_why: why, vision_held: { head: "b1", base } }), row(3, { vision_held: { head, base } })]
+  const snap: any = { places: [{ id: "sp1", chat: "p:sp1", name: "app", machine: "mini" }], tasks: [t(1, "ready"), t(2, "ready"), t(3, "work")], machines: [] }
+  const out: any = enrich(snap, { spaces: [{ id: "sp1", folder: "/srv/app", machine: null }], rows, archived: [], asked: () => null, reportOf: () => null, config: { plans: [], all: { agents: { Tasks: { agent: "claude" } } } } } as any)
+  const by = (id: string) => out.tasks.find((x: any) => x.id === id)
+  expect(by("APP-1").visionHeld).toEqual({ head, base })
+  expect(by("APP-2").visionHeld).toBeUndefined() // not a whole commit: no pair, no flags
+  expect(by("APP-3").visionHeld).toBeUndefined() // back at work
+  expect(visionPairWords({ head, base })).toBe("Accept merges commit bbbbbbb against base ccccccc, only while GitHub still shows both.")
+  expect(visionPairArgs({ head, base })).toEqual(["--head", head, "--base", base])
+  expect(visionPairArgs({ head })).toEqual([])
+  expect(visionPairArgs({ head: "--folder", base })).toEqual([])
+  expect(visionPairArgs(null)).toEqual([])
+});
