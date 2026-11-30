@@ -7,6 +7,8 @@
     "mods/tasks/bin/herdr_task/settings.py",
     "mods/tasks/bin/herdr_task/commands.py",
     "mods/tasks/bin/herdr_task/merge_guard.py",
+    "mods/tasks/bin/herdr_task/tick.py",
+    "test/flow/gh",
     "web/shared/vision-changes.ts",
     "web/shared/applies.ts",
     "web/shared/types.ts",

@@ -12,9 +12,11 @@ Which file: the task's vision file as it was resolved at its start (vision.kept)
 held. A pull request's merge only: a merge here in the folder, with no pull request, follows Merge as before.
 
 Bound to the exact head, as the risk hold is: judged on the commit being merged, at ready (policy) and again at the
-one merge guard (merge_guard.pr_merge: merge_hold), from its merge base with its base branch, so a later push that adds a
-vision change waits too. The person's Accept merges the commit it accepted (and Herdr's own restack of it,
-commands.moved_reviewed), never a later one. A commit whose change can't be read here holds too.
+one merge guard (merge_guard.pr_merge: merge_hold), from its merge base with the base commit GitHub diffs its pull
+request against (pr_base), so a later push or a retarget that adds a vision change waits too. That commit is never
+fetched with the task list held: the tick fetches it (fetch_owed) and the merge waits meanwhile. The person's Accept
+merges the commit it accepted, and the push its card showed held while GitHub still shows it (pin), and Herdr's own
+restack of them (commands.moved_reviewed), never a later one. A commit whose change can't be read here holds too.
 
 herdr-task can't tell the person's Accept from an agent's: the hold makes the change visible and waits for an Accept.
 Merge "ask me first" tasks wait for the person anyway; their card stays as it was."""
@@ -107,6 +109,43 @@ def _have(folder, sha):
     return bool(sha) and git(folder, "cat-file", "-e", f"{sha}^{{commit}}")[0]
 
 
+OWED = "owed"            # changes(): its base commit on GitHub isn't here yet
+FETCH_GRACE_MS = 10 * 60000   # how long a merge waits for that commit to be fetched before it parks as unread
+FETCH_TIMEOUT_S = 60
+
+
+def fetching(t):
+    pr = (t.get("pr") or {}).get("number")
+    return f"Couldn't reach the base commit of pull request #{pr} here yet: Herdr fetches it and tries again."
+
+
+def fetch_owed(s):
+    """Each base commit a merge waits for (vision_fetch, owed by judge()), fetched by its branch name from the repo's
+    remote with the task list's lock let go (github.released, as the tick's prefetch asks GitHub), each fetch at most
+    FETCH_TIMEOUT_S: nothing else here waits on a slow remote. The next merge attempt reads GitHub's base again and
+    judges with it (judge())."""
+    import subprocess
+    from .base import GIT_QUIET, run
+    from .github import released, remote_of
+    folder = (getattr(s, "loc", None) or {}).get("folder")
+    if not folder or not os.path.isdir(folder):
+        return
+    owed = sorted({(f["name"], f["oid"]) for t in s.data.get("tasks") or []
+                   for f in [t.get("vision_fetch") or {}] if f.get("name") and f.get("oid")})
+    owed = [(name, oid) for name, oid in owed if not _have(folder, oid)][:3]
+    if not owed:
+        return
+    remote = remote_of(folder)
+    with released(s):   # never inside a loop over the tasks: only the names gathered above
+        for name, _ in owed:
+            try:
+                run(["git", "-C", folder, "fetch", "-q", "--no-tags", remote,
+                     f"+refs/heads/{name}:refs/remotes/{remote}/{name}"], env={**os.environ, **GIT_QUIET},
+                    stdin=subprocess.DEVNULL, new_session=True, timeout=FETCH_TIMEOUT_S)
+            except subprocess.TimeoutExpired:
+                pass
+
+
 def changes(s, t, head, rel, base=None):
     """Whether head's change against its base (GitHub's files changed: from their merge base) adds, changes, renames
     or removes rel. base: its pull request's base on GitHub ({name, oid}: the very commit GitHub diffs against, a
@@ -116,13 +155,9 @@ def changes(s, t, head, rel, base=None):
     if not folder or not os.path.isdir(folder) or not head:
         return None
     if base:
-        oid, name = base.get("oid"), base.get("name")
-        if not _have(folder, oid) and name:
-            from .github import remote_of
-            remote = remote_of(folder)
-            git(folder, "fetch", "-q", "--no-tags", remote, f"+refs/heads/{name}:refs/remotes/{remote}/{name}")
+        oid = base.get("oid")
         if not _have(folder, oid):
-            return None
+            return OWED   # never fetched here, with the task list held (merge_wait.merges_here): fetch_owed() does
         ok, mb, _ = git(folder, "merge-base", oid, head)
         mb = mb.strip() if ok else None
     else:
@@ -147,11 +182,25 @@ def accepted_heads(t):
     return a | moved_reviewed(t, a)
 
 
+def ever_touched(s, head, rel):
+    """False when no commit head reaches ever added, changed or removed rel: then no base's diff has it either (GitHub's
+    is from a merge base, an ancestor of head), and GitHub isn't asked. A head that isn't here: whether anything here
+    ever had it (a project that never had a vision file watches nothing). True otherwise, also when it can't be read."""
+    folder = (getattr(s, "loc", None) or {}).get("folder")
+    spec = ":(literal)" + posixpath.normpath(str(rel).replace(os.sep, "/"))
+    ok, out, _ = git(folder, "log", "-1", "--format=%H", *((head,) if _have(folder, head) else ("--all",)), "--", spec)
+    return not ok or bool(out.strip())
+
+
 def watching(s, t, head):
-    """The vision file a merge on its own of head is judged for, or None: nothing watched, Like any other change, or
-    a head the person's Accept covers."""
+    """The vision file a merge on its own of head is judged for, or None: nothing watched (also a project whose folder
+    isn't on this machine, or whose head's history never had the file), Like any other change, or a head the person's
+    Accept covers."""
     rel = watched(s, t)
-    if not rel or not head or mode(s, t)[0] != "accept" or head in accepted_heads(t):
+    folder = (getattr(s, "loc", None) or {}).get("folder")
+    if not rel or not head or not folder or not os.path.isdir(folder):
+        return None
+    if mode(s, t)[0] != "accept" or head in accepted_heads(t) or not ever_touched(s, head, rel):
         return None
     return rel
 
@@ -183,6 +232,17 @@ def judge(s, t, head, base=None):
     if not rel:
         return None
     got = changes(s, t, head, rel, base)
+    if got == OWED:
+        # its base commit isn't here yet: fetched on the tick's next pass (fetch_owed), and tried again meanwhile; one
+        # still missing after FETCH_GRACE_MS parks as unread, so it never waits unseen
+        from .base import now
+        owe = t.get("vision_fetch") or {}
+        if owe.get("oid") != base.get("oid"):
+            owe = t["vision_fetch"] = {"name": base.get("name"), "oid": base.get("oid"), "since": now()}
+        if now() - (owe.get("since") or 0) < FETCH_GRACE_MS:
+            return fetching(t)
+        got = None
+    t.pop("vision_fetch", None)
     if got is False:
         return None
     return (WHY if got else UNREAD) + "."
@@ -201,6 +261,8 @@ def policy(s, t, merge):
     if would and t.get("pr") and watching(s, t, t.get("head")):
         base = pr_base(t)
         why = judge(s, t, t.get("head"), base) if base else None
+        if why and why.startswith("Couldn't reach"):
+            why = None   # not here yet: the merge guard judges the merge itself, once it is
     if not why:
         t.pop("vision_held", None)
         return merge
@@ -226,6 +288,8 @@ def merge_hold(s, t, head, accept=False, call=None):
         if not base:
             return f"Couldn't reach pull request #{(t.get('pr') or {}).get('number')} on GitHub."
         why = judge(s, t, head, base)
+        if why and why.startswith("Couldn't reach"):
+            return why   # its base commit is fetched first (fetch_owed): tried again, nothing parked
     if not why:
         t.pop("vision_held", None)
         return None
@@ -238,12 +302,30 @@ def merge_hold(s, t, head, accept=False, call=None):
 def accepted(t, head=None):
     """The person's Accept (commands._merge_now with accept, before anything can wait; and the merge call itself): the
     commit they accepted merges, checks pending or not, and nothing later on its word. The commit its card showed held
-    is accepted too: one GitHub showed after ready (a push Herdr didn't make) merges once ready pushes it, never asked
-    for again; the push itself stays upstream's to pin (merge_wait.head_waits)."""
+    is accepted too: one GitHub showed after ready (a push Herdr didn't make) is what the person read on the card, so
+    it merges while GitHub still shows it (pin())."""
     held = (t.pop("vision_held", None) or {}).get("head")
-    heads = [h for h in dict.fromkeys((head or t.get("head"), held)) if isinstance(h, str) and h]
+    was = t.get("vision_accepted")
+    was = [was] if isinstance(was, str) else was if isinstance(was, list) else []
+    heads = [h for h in dict.fromkeys((*was, head or t.get("head"), held)) if isinstance(h, str) and h]
     if heads:
         t["vision_accepted"] = heads
+    if isinstance(held, str) and held and held != (t.get("pushed") or {}).get("sha"):
+        t["vision_pin"] = held
+
+
+def pin(t, v, accept=False):
+    """The commit an Accept of a held push binds the merge to (commands._merge_now: in place of the commit Herdr pushed,
+    merge_wait.pinned), or None. Only the very commit the card showed held, and only while GitHub still shows it (v);
+    every other merge keeps upstream's pin to the commit pushed (merge_wait.head_waits). Its retries, checks still
+    pending at the Accept, go by it too: the risk the person took is bound to it as well (review_risk.accepted)."""
+    p, head = t.get("vision_pin"), (v or {}).get("headRefOid")
+    if not p or head != p:
+        return None
+    if accept:
+        from . import review_risk
+        review_risk.accepted(t, p)
+    return p
 
 
 def card_words(t):

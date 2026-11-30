@@ -2553,7 +2553,9 @@ def _merge_now(s, t, accept=False):
         finish(s, t, even_if_busy=True)
         return None
     if v.get("state") != "MERGED":
-        said = head_waits(t, v)  # dmalis/shepherdr#74: nothing read, nor merged, at another commit than the one pushed
+        from . import vision_hold  # dmalis/shepherdr#616: the person's Accept of the very push its card showed held
+        vpin = vision_hold.pin(t, v, accept)
+        said = None if vpin else head_waits(t, v)  # dmalis/shepherdr#74: nothing read, nor merged, at another commit than the one pushed
         if said:
             if said != GITHUB_CATCHING_UP and not accept:
                 # dmalis/shepherdr#266: a commit its risk line wasn't read for parks for the person, never its worker
@@ -2562,7 +2564,6 @@ def _merge_now(s, t, accept=False):
                 if held:
                     return held
                 # dmalis/shepherdr#616: a commit pushed after ready that changes the vision file parks for the person too
-                from . import vision_hold
                 held = vision_hold.merge_hold(s, t, v.get("headRefOid"))
                 if held:
                     return held   # parked for the person, or GitHub didn't say its base: tried again, never its worker
@@ -2616,7 +2617,7 @@ def _merge_now(s, t, accept=False):
         # dmalis/shepherdr#411: the one merge guard, at the exact commit it merges (Triage's holds, #235; a check known
         # red there, #327)
         # dmalis/shepherdr#298 (final check): s, so the guard reads tasks.issue_required now (v is given: nothing reread)
-        ok, err, held = merge_guard.pr_merge(t, pinned(t, v), method, v, s, call=gh, accept=accept)
+        ok, err, held = merge_guard.pr_merge(t, vpin or pinned(t, v), method, v, s, call=gh, accept=accept)
         if held:
             return err
         # Merged, or only queued (or set to merge by itself)? Asked again; a one-off GitHub error can

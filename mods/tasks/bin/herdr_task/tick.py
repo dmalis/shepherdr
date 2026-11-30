@@ -542,6 +542,11 @@ def tick_store(s, report):
     except Exception as e:  # never stops the tick: each asks under the lock as before
         report.setdefault("github_error", []).append(f"prefetch: {e}")
         found = {}
+    try:
+        from .vision_hold import fetch_owed
+        fetch_owed(s)  # dmalis/shepherdr#616: a pull request's base commit a merge waits for, with the lock let go
+    except Exception as e:  # never stops the tick: that merge parks as unread in time
+        report.setdefault("github_error", []).append(f"vision base: {e}")
     with answered(found):
         tick_turn(s, report)
 
