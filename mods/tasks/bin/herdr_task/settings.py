@@ -35,7 +35,8 @@ DEFAULTS = {"tasks": {"merge": "ask", "review_rounds": 0, "must_fix": "major", "
                       "start_notes": "", "finish_notes": "", "archive_after": 7, "proof": True, "base": "", "branch": "",
                       "worktree_root": "", "setup": "", "accept_command": "", "claude_flags": [], "codex_flags": [],
                       "decides": "person",  # dmalis/shepherdr#551: who_decides.DEFAULT
-                      "vision": "VISION.md"},  # dmalis/shepherdr#581: the Project vision plugin's file (vision.DEFAULT)
+                      "vision": "VISION.md",  # dmalis/shepherdr#581: the Project vision plugin's file (vision.DEFAULT)
+                      "vision_changes": "accept"},  # dmalis/shepherdr#616: a change to it waits for Accept (vision_hold.py)
             "automations": {"enabled": True}, "worker": {}, "reviewer": {}, "coordinator": {},
             "agents": {"reactions": True, "suggestions": True, "feedback": True, "feedback_repo": "eliasstravik/shepherdr"}}
 LEVELS = ["blocker", "major", "minor"]
@@ -499,7 +500,9 @@ SET_KEYS = {"review": "review", "brief.review": "review", "merge": "merge", "bri
             # dmalis/shepherdr#551: who decides its questions, the person or the Assistant (who_decides.py)
             "decides": "decides", "who_decides": "decides", "who-decides": "decides", "tasks.decides": "decides",
             # dmalis/shepherdr#581: its project vision file's path (vision.py)
-            "vision": "vision", "tasks.vision": "vision"}
+            "vision": "vision", "tasks.vision": "vision",
+            # dmalis/shepherdr#616: whether a change to that file waits for the person's Accept (vision_hold.py)
+            "vision_changes": "vision_changes", "vision-changes": "vision_changes", "tasks.vision_changes": "vision_changes"}
 # The Proof line (as Shepherdr's skill asks of its task agents), on and off.
 PROOF_WORDS = {"on": "show verifiable proof in one artifact: it opens with a short \"For you\" part (what to check or decide, "
                      "what is not proven, what you decided on your own), then each proof with a one-line caption, real and "
@@ -527,7 +530,7 @@ def set_task(t, key, value, agent=None):
     the task's agent runs, whose extra flags `flags` sets (#1222; default: the task's own --agent, else claude)."""
     field = SET_KEYS.get(key.strip().lower())
     if not field:
-        raise Fail(f"--set takes review, review.rounds, review.mustFix, merge, proof, decides, vision, agent, model, effort, speed, permission, flags or reviewer settings, not {key!r}.")
+        raise Fail(f"--set takes review, review.rounds, review.mustFix, merge, proof, decides, vision, vision_changes, agent, model, effort, speed, permission, flags or reviewer settings, not {key!r}.")
     if field == "flags":
         set_flags(t, agent or t.get("agent") or "claude", value)
         return
@@ -569,6 +572,11 @@ def set_task(t, key, value, agent=None):
     elif field == "vision":
         from .vision import set_value  # dmalis/shepherdr#581: a path inside the project
         sets[field] = set_value(v)
+    elif field == "vision_changes":
+        from .vision_hold import value_of as vc  # dmalis/shepherdr#616: "accept" or "merge"
+        if not vc(low, loose=True):
+            raise Fail('vision_changes is accept (wait for the person\'s Accept) or merge (like any other change).')
+        sets[field] = vc(low, loose=True)
     elif field == "review_rounds":
         m = re.fullmatch(r"(\d+)\s*(rounds?)?", low)
         if not m or not 0 <= int(m.group(1)) <= 10:
@@ -979,6 +987,12 @@ def task_settings(s, t, space=None, argv=None, live=False):
     vision = vision_line(s, t, space, live)
     if vision:
         add(*vision)
+        from .vision_hold import line as changes_line  # dmalis/shepherdr#616: whether a change to it waits for Accept
+        changes = changes_line(s, t, space)
+        if changes:
+            add(*changes)
+            if changes[3] == "task":   # nothing records who set a task's own, so show doesn't guess
+                lines[-1]["said"] = "set for this task; who set it isn't recorded"
     model, effort = argv_model(argv)
     speed = argv_speed(agent, argv)
     # The launch command always spells out Standard. Say it in the brief when it was chosen in the task or Settings.
@@ -1015,8 +1029,8 @@ def settings_block(s, t, space=None, argv=None, live=False, sources=False):
     from .overrides import describe, FIELD_OF
 
     def by(x):
-        said = SET_BY[x["by"]] if x["by"] else "Herdr's default"
-        if x["by"] == "task" and x["label"] in FIELD_OF:
+        said = x.get("said") or (SET_BY[x["by"]] if x["by"] else "Herdr's default")
+        if not x.get("said") and x["by"] == "task" and x["label"] in FIELD_OF:
             # dmalis/shepherdr#617: who set it for this task, the person, Triage's rule or a legacy value (no words)
             field = FIELD_OF[x["label"]]
             if field == "review" and "review" not in (t.get("set") or {}):

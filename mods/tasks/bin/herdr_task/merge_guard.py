@@ -155,6 +155,10 @@ def pr_merge(t, head, method="--squash", v=None, s=None, call=None, accept=False
     held = risk_hold(t, head, accept)  # dmalis/shepherdr#266: on its own only at the commit its risk line was read for
     if held:
         return False, held, True
+    from .vision_hold import merge_hold as vision_hold
+    held = vision_hold(s, t, head, accept, call)  # dmalis/shepherdr#616: a change to the vision file only on the person's Accept
+    if held:
+        return False, held, True
     if v is None:
         v = github.pr_view(t)
         if v and s is not None:

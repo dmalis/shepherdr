@@ -1767,8 +1767,11 @@ def finalize(s, t):
     from . import review_risk  # dmalis/shepherdr#266: its reviewer's risk line, for the commit it takes (on its own)
     if review_risk.policy(s, t, merge) != merge:
         policy = "ask"
-    # a risk the person hasn't seen on this commit: never merged on an earlier Accept's word (below)
-    if t.get("risk_held"):
+    from . import vision_hold  # dmalis/shepherdr#616: a change to the project's vision file waits for the person's Accept
+    if vision_hold.policy(s, t, merge) != merge:
+        policy = "ask"
+    # a risk (or a vision change) the person hasn't seen on this commit: never merged on an earlier Accept's word (below)
+    if t.get("risk_held") or t.get("vision_held"):
         t.pop("dequeued", None)
     if t.pop("dequeued", None) and t.get("pr") and policy not in ("auto", "checks"):
         # #1215: its push took it out of GitHub's merge queue, where an Accept had put it: back in once
@@ -1777,7 +1780,8 @@ def finalize(s, t):
         t.pop("proof_held", None)  # the person's own Accept put it there: theirs to merge, proof or not
         return msg + (" It was in GitHub's merge queue: Herdr took it out to push, and it goes back in once its "
                       "checks pass.")
-    if policy not in ("auto", "checks") and t.get("merge_asked") and t.get("pr") and not t.get("risk_held"):
+    if policy not in ("auto", "checks") and t.get("merge_asked") and t.get("pr") and not t.get("risk_held") \
+            and not t.get("vision_held"):
         # SHEP-320: the person already asked to merge it (Mark as done, merge) and the try failed (a conflict, a
         # check): its agent's fix merges once its checks pass, never asked for again.
         t["auto_merge"] = "checks"
@@ -1814,9 +1818,12 @@ def finalize(s, t):
     else:
         t.pop("auto_merge", None)
         risky = review_risk.card_words(t)
-        t["waits_why"] = risky or (proof_hold.WHY if t.get("proof_held") else waits_why(s, t, policy))
+        vision_why = vision_hold.card_words(t)
+        t["waits_why"] = risky or vision_why or (proof_hold.WHY if t.get("proof_held") else waits_why(s, t, policy))
         if risky:
             return msg + f" {risky}" + review_risk.TOLD
+        if vision_why:
+            return msg + f" {vision_why}" + vision_hold.TOLD
     return msg + " The person marks it as done on its card, which merges it."
 
 
@@ -2440,7 +2447,9 @@ def merge_waits(err):
     """A merge that only waits (checks running, an approval, GitHub's queue) or couldn't be asked just now: no failure."""
     from .triage_fix import ASKS, PAUSED
     from .review_risk import HELD  # dmalis/shepherdr#266: parked for the person's Accept, never its agent's to fix
-    return err in (IN_QUEUE, CHECKS_RUNNING, WAITS_APPROVAL, GITHUB_CATCHING_UP, PAUSED, ASKS, HELD) or str(err).startswith("Couldn't reach") \
+    from .vision_hold import HELD as VISION_HELD  # dmalis/shepherdr#616: the same, for a change to the vision file
+    return err in (IN_QUEUE, CHECKS_RUNNING, WAITS_APPROVAL, GITHUB_CATCHING_UP, PAUSED, ASKS, HELD, VISION_HELD) \
+        or str(err).startswith("Couldn't reach") \
         or ghbudget.limited(err) \
         or issue_link.waits(err)  # dmalis/shepherdr#201: GitHub's request limit; #298: its issue lines (it merges once there)
 
@@ -2525,6 +2534,8 @@ def _merge_now(s, t, accept=False):
     if accept:
         from . import review_risk  # dmalis/shepherdr#266: the person's Accept takes the risk, kept before any wait
         review_risk.accepted(t)
+        from . import vision_hold  # dmalis/shepherdr#616: a vision change the person accepted merges, checks pending or not
+        vision_hold.asked(s, t)  # for the one pair its card showed: merged only while GitHub still shows that pair
     until = ghbudget.held(["pr", "merge"])
     if until:
         return ghbudget.wait_words(until)  # nothing asked of GitHub till the budget a merge spends resets
@@ -2535,6 +2546,10 @@ def _merge_now(s, t, accept=False):
     note_checks(s, t, v)
     v = merge_guard.read(s, t, v)  # e84d70ba69: a red run its description's edit started again reads as running
     merge_guard.note(t, v)  # dmalis/shepherdr#327: what is red at this head, kept until it passes
+    from . import vision_hold
+    held = vision_hold.settle(s, t, v)  # dmalis/shepherdr#616: an Accept for a pair GitHub no longer shows
+    if held:
+        return held
     if v.get("state") == "CLOSED" and accept:
         # #1106: closed on GitHub, on purpose: the person's Accept closes the task, nothing merged (its branch stays on
         # GitHub with the closed pull request).
@@ -2542,7 +2557,9 @@ def _merge_now(s, t, accept=False):
         finish(s, t, even_if_busy=True)
         return None
     if v.get("state") != "MERGED":
-        said = head_waits(t, v)  # dmalis/shepherdr#74: nothing read, nor merged, at another commit than the one pushed
+        from . import vision_hold  # dmalis/shepherdr#616: the person's Accept of the very push its card showed held
+        vpin = vision_hold.pin(t, v, accept)
+        said = None if vpin else head_waits(t, v)  # dmalis/shepherdr#74: nothing read, nor merged, at another commit than the one pushed
         if said:
             if said != GITHUB_CATCHING_UP and not accept:
                 # dmalis/shepherdr#266: a commit its risk line wasn't read for parks for the person, never its worker
@@ -2550,6 +2567,10 @@ def _merge_now(s, t, accept=False):
                 held = review_risk.merge_hold(t, v.get("headRefOid"))
                 if held:
                     return held
+                # dmalis/shepherdr#616: a commit pushed after ready that changes the vision file parks for the person too
+                held = vision_hold.merge_hold(s, t, v.get("headRefOid"))
+                if held:
+                    return held   # parked for the person, or GitHub didn't say its base: tried again, never its worker
             if said != GITHUB_CATCHING_UP:
                 said = t["attention"] = f"{MERGE_FAILED}: {said}"
                 t["attention_at"] = now()
@@ -2600,7 +2621,7 @@ def _merge_now(s, t, accept=False):
         # dmalis/shepherdr#411: the one merge guard, at the exact commit it merges (Triage's holds, #235; a check known
         # red there, #327)
         # dmalis/shepherdr#298 (final check): s, so the guard reads tasks.issue_required now (v is given: nothing reread)
-        ok, err, held = merge_guard.pr_merge(t, pinned(t, v), method, v, s, call=gh, accept=accept)
+        ok, err, held = merge_guard.pr_merge(t, vpin or pinned(t, v), method, v, s, call=gh, accept=accept)
         if held:
             return err
         # Merged, or only queued (or set to merge by itself)? Asked again; a one-off GitHub error can
@@ -2757,6 +2778,10 @@ def cmd_accept(args):
         t = s.find(args.id)
         if t["state"] != "ready":
             raise Fail(f"{s.name(t)} isn't ready ({t['state']}); only a Ready task can be accepted.")
+        from . import vision_hold  # dmalis/shepherdr#616: a vision hold is the person's own Accept, for the pair its card shows
+        no = vision_hold.refused(s, t, args)
+        if no:
+            raise Fail(f"{s.name(t)} isn't accepted. {no}")
         # Its agent at work again since it said ready: never accepted half done. Working again
         # (saved), and refused after the store is.
         if busy_again(t, [detail(k) for k in live_agents(s.key(t))]):
@@ -2786,6 +2811,7 @@ def cmd_accept(args):
         elif t.get("pr") or own_open_pr(s, t):
             how = "github"
             t["merge_asked"] = now()  # SHEP-320: as cmd_merge
+            vision_hold.offer(t, getattr(args, "head", None), getattr(args, "base", None))
             error = merge_now(s, t, accept=True)
             if error == IN_QUEUE:
                 how, error = "queue", None

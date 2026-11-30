@@ -744,8 +744,9 @@ HOW = ("Project visions (Shepherdr's Project vision plugin): before you shape wo
        "(`herdr-task vision --folder <its folder>` prints it, or nothing when it has none) and answer its workers' "
        "questions from it (`herdr-task vision <task> --folder <folder>`: the copy that task started with). It is "
        "direction, not a rule: the person's words always win. When an ask doesn't fit it, say so in one line and offer "
-       "to update the vision; never block or delay the work for it, and never change the file without the person's "
-       "yes.")
+       "to update the vision; never block or delay the work for it. Who may change the file is a setting, Changes to "
+       "the vision file (Settings › Tasks; a task's own `--set vision_changes=accept|merge`): with Wait for my Accept, "
+       "Herdr's default, a pull request that changes it never merges on its own, it waits for the person's Accept.")
 
 
 def assistant_whole(how, folder, rel, text):

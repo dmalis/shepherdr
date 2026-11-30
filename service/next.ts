@@ -16,6 +16,7 @@ import { ASK_AFTER_DEFAULT, askAfterOf, isAskAfter } from "../web/shared/ask-aft
 import { DECIDES, DECIDES_DEFAULT, decidesOf } from "../web/shared/decides.ts";
 import { VISION_DEFAULT, visionPathProblem } from "../web/shared/vision.ts";
 import { DEFAULT as EXTRA_DEFAULT, extraRoundsOf, isExtraRounds, KEY as EXTRA_KEY } from "../web/shared/overrides.ts";  // fork #617
+import { VISION_CHANGES, VISION_CHANGES_DEFAULT, visionChangesOf, visionPairOf } from "../web/shared/vision-changes.ts";
 import { waitOf } from "./wait-record.ts";
 import { typedAskOf } from "./typed-ask.ts";
 import { setTriage, triageConfig } from "./triage-keys.ts";
@@ -114,6 +115,8 @@ function levelOf(layer: any, base: LevelConfig): { lv: LevelConfig; own: string[
   if (vision !== null) own.push("vision");
   const extra = extraRoundsOf(t[EXTRA_KEY]);  // fork #617
   if (extra !== null) own.push(EXTRA_KEY);
+  const visionChanges = visionChangesOf(t.vision_changes);  // fork #616
+  if (visionChanges) own.push("vision_changes");
   // fork Needs you 3/6: Space alerts, kept as "alerts": "muted" | "on" in a space's own settings
   const alerts = layer?.alerts === "muted" ? "Muted" : layer?.alerts === "on" ? "On" : null;
   if (alerts) own.push("alerts");
@@ -134,6 +137,9 @@ function levelOf(layer: any, base: LevelConfig): { lv: LevelConfig; own: string[
       decides: decides ?? base.decides ?? DECIDES_DEFAULT,
       vision: vision ?? base.vision ?? VISION_DEFAULT,
       assistantRounds: extra ?? base.assistantRounds ?? EXTRA_DEFAULT,
+      visionChanges: visionChanges ?? base.visionChanges ?? VISION_CHANGES_DEFAULT,
+      // fork #616: set by hand at this level (Everything shows Reset for it, its default value too)
+      ...(visionChanges ? { visionChangesSet: true } : {}),
     },
   };
 }
@@ -258,7 +264,7 @@ export function setConfig(place: string, key: string, value: unknown, scope?: { 
   }
   const all = place === "all";
   const repoPlace = place.startsWith("repo:") ? place.slice(5) : null;
-  const forTasks = /^agents\.(Tasks|Reviews)$/.test(key) || ["review", "merge", "proof", "review_rounds", "must_fix", "final_check", "ask_after", "vision", "decides"].includes(key) || key === EXTRA_KEY;
+  const forTasks = /^agents\.(Tasks|Reviews)$/.test(key) || ["review", "merge", "proof", "review_rounds", "must_fix", "final_check", "ask_after", "vision", "vision_changes", "decides"].includes(key) || key === EXTRA_KEY;
   const repo = repoPlace ?? (forTasks && !all ? scope?.repo ?? null : null);
   if (repo !== null && !/^(\/|[\w.-]+:\/)/.test(repo)) throw new Error("That repo isn't here any more.");
   if (repoPlace && !forTasks) throw new Error("That is set per space.");
@@ -332,6 +338,12 @@ export function setConfig(place: string, key: string, value: unknown, scope?: { 
     // explicit 0 here wins over Everything's)
     if (value !== null && !isExtraRounds(value)) throw new Error("Not one of its choices.");
     task(EXTRA_KEY, value);
+  } else if (key === "vision_changes") {
+    // fork #616: Changes to the vision file, "accept" or "merge" as herdr-task reads it (vision_hold.py); null: as
+    // Everything's (Everything's own null: Wait for my Accept)
+    if (!pluginOn("vision")) throw new Error("Project vision is switched off in Settings › Plugins.");
+    if (value !== null && !VISION_CHANGES.some(([v]) => v === value)) throw new Error("Not one of its choices.");
+    task("vision_changes", value);
   } else if (key === "alerts" && !repo) {
     // fork Needs you 3/6: Space alerts, On or Muted (null: as Everything's)
     if (value !== null && value !== "On" && value !== "Muted") throw new Error("Not one of its choices.");
@@ -545,6 +557,8 @@ export function enrich(snap: Snapshot, f: Facts): Snapshot {
       ...(x.nothing_to_merge ? { nothingToMerge: true, ...(Array.isArray(x.left_files) && x.left_files.length ? { leftFiles: x.left_files.slice(0, 20).map(String) } : {}) } : {}),
       ...(x.closed_alone && t.status === "done" ? { closedAlone: true } : {}),
       ...(x.waits_why && t.status === "ready" ? { waitsWhy: String(x.waits_why).slice(0, 200) } : {}),
+      // dmalis/shepherdr#616: the pair a vision hold is for, shown on its card and sent with its Accept
+      ...((p) => (p && t.status === "ready" && x.waits_why ? { visionHeld: p } : {}))(visionPairOf(x.vision_held)),
       // dmalis/shepherdr#48: what came after its merge, offered as a follow-up; Working with its agent idle
       ...((am) => (am && t.status === "done" ? { afterMerge: am } : {}))(afterMergeOf(x.after_merge, t.id)),
       ...(x.idle && t.status === "work" ? { agentIdle: true, ...(x.idle === "none" ? { agentGone: true } : {}) } : {}),

@@ -476,6 +476,8 @@ export interface Task {
   closedAlone?: boolean
   /** Ready and waiting for the person: why, in one line, naming where that setting comes from */
   waitsWhy?: string
+  /** Ready and held for a change to the vision file: the pair its Accept is for (dmalis/shepherdr#616) */
+  visionHeld?: { head: string; base: string }
   /** done and merged, its branch has commits after what merged (dmalis/shepherdr#48): offered as a follow-up task */
   afterMerge?: AfterMerge
   /** Working, and none of its agents busy (their live state): a still mark, never the turning ring (dmalis/shepherdr#48) */
@@ -2060,6 +2062,10 @@ export interface LevelConfig {
   vision?: string | false
   /** dmalis/shepherdr#617: the review rounds Shepherdr may add to a task on its own (tasks.assistant_rounds; 0) */
   assistantRounds?: number
+  /** fork #616: Changes to the vision file (tasks.vision_changes): wait for your Accept (the default) or merge as Merge says */
+  visionChanges?: 'accept' | 'merge'
+  /** fork #616: set by hand at this level, its default value too */
+  visionChangesSet?: boolean
 }
 
 /** dmalis/shepherdr#602 (web/shared/applies.ts): where a value that shapes tasks comes from. legacy: a machine's own
@@ -2071,7 +2077,7 @@ export type AppliesFrom = 'everywhere' | 'project' | 'task' | 'default' | 'legac
 export type AppliesWhen = 'added' | 'brief' | 'round' | 'ready' | 'brief-ready' | 'wait' | 'launch' | 'queued' | 'worktree' | 'moved' | 'unrecorded'
 /** one row of What applies here */
 export interface AppliesRow {
-  id: 'review' | 'rounds' | 'must_fix' | 'final_check' | 'extra_rounds' | 'reviewer' | 'merge' | 'proof' | 'decides' | 'ask_after' | 'agent' | 'checkout' | 'base'
+  id: 'review' | 'rounds' | 'must_fix' | 'final_check' | 'extra_rounds' | 'reviewer' | 'merge' | 'proof' | 'decides' | 'vision_changes' | 'ask_after' | 'agent' | 'checkout' | 'base'
   label: string
   value: string
   from: AppliesFrom
@@ -2101,7 +2107,7 @@ export interface TaskSettingFacts {
   /** its project's key in Config.repos: the folder it works in, on its machine */
   repo: string
   /** its own --set */
-  set?: { review?: 'on' | 'off'; review_rounds?: number; must_fix?: string; merge?: string; proof?: 'on' | 'off'; final_check?: 'on' | 'off'; decides?: string }
+  set?: { review?: 'on' | 'off'; review_rounds?: number; must_fix?: string; merge?: string; proof?: 'on' | 'off'; final_check?: 'on' | 'off'; decides?: string; vision_changes?: string }
   /** what its brief said of review (herdr-task keep_review), with who set each part then */
   brief?: { on: boolean; by?: string | null; rounds?: number; roundsBy?: string | null; finalCheck?: boolean; finalCheckBy?: string | null }
   /** what its brief said of Who decides */
@@ -2147,7 +2153,7 @@ export interface TaskSettingFacts {
   /** its base was moved after it was added (stack.py move: base_was) */
   baseMoved?: boolean
   /** what herdr-task holds its merge on now */
-  holds?: { proof?: boolean; risk?: boolean }
+  holds?: { proof?: boolean; risk?: boolean; /** fork #616: the hold's own words (an unreadable change says so) */ vision?: string }
   /** said ready and waits for the person's merge or close (no auto_merge): its waits_why says why */
   handedIn?: boolean
   /** GitHub requires an approval its pull request doesn't have yet */

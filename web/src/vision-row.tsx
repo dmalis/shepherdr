@@ -13,6 +13,7 @@ import { act, openSettings, tryAct } from './kernel.ts'
 import { openDialog } from './overlay.tsx'
 import { Own, SRow } from './settings-rows.tsx'
 import { Btn, I, Tgl } from './ui.tsx'
+import { VisionChangesRow } from './vision-changes-row.tsx'
 import type { IconName } from './icons.ts'
 import type { LevelConfig, Snapshot } from '@shared/types.ts'
 import {
@@ -151,6 +152,7 @@ export function VisionRow({ snap, place, lv, own }: { snap: Snapshot; place: str
   const path = typeof lv.vision === 'string' ? lv.vision : typeof inherited === 'string' ? inherited : VISION_DEFAULT
   const all = place === 'all'
   return (
+    <>
     <div className="kset vis-row">
       <SRow label={<>{LABEL}{all ? <EverythingSource set={path !== VISION_DEFAULT} /> : <Own place={place} own={own(VISION_KEY)} k={VISION_KEY} />}
         <small>{all ? (pluginOn ? 'The file in each project that says what it’s for. Every new task’s agents get it; your words still win.' : 'Project vision is off.') : 'A path inside this project. A monorepo points it at its part’s file.'}</small></>} wrap>
@@ -160,5 +162,8 @@ export function VisionRow({ snap, place, lv, own }: { snap: Snapshot; place: str
       <PathField place={place} value={path} off={!pluginOn || offHere} />
       {repo && <StateLine repo={repo.key} name={repo.name} path={path} pluginOn={pluginOn} offHere={offHere} place={place} />}
     </div>
+    {/* fork #616: whether a change to that file waits for your Accept; with the vision off, nothing is held */}
+    {pluginOn && !offHere && <VisionChangesRow place={place} lv={lv} own={own} />}
+    </>
   )
 }

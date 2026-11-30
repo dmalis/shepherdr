@@ -40,8 +40,10 @@ test rules, or the rules for agents' own logins and settings. Its two exceptions
 ## Rules
 
 - **Nothing that risks a ban:** every task checks it before ready (AGENTS.md: "Nothing that risks a ban").
-- **VISION.md changes only on the person's yes.** An agent proposes the edit in a pull request of its own that names
-  the reason and quotes the person's yes; its task is set `merge=ask`. The yes is the person accepting that pull
+- **VISION.md changes only on the person's yes.** The setting Changes to the vision file (Settings › Tasks,
+  `tasks.vision_changes`) enforces it, kept at Wait for my Accept in this repo: a pull request that changes VISION.md
+  never merges on its own, whatever Merge says, and waits for the person's Accept. An agent proposes the edit in a
+  pull request of its own that names the reason and quotes the person's yes. The yes is the person accepting that pull
   request themselves: the `The person's yes:` line the fork check asks for is only an audit note, which an agent can
   write.
 - **Everything here is public.** No customer or project names, business data or secrets, home paths (`/home/...`,

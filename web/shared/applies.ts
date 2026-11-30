@@ -9,6 +9,7 @@ import type { AgentPick, AppliesFrom, AppliesRow, AppliesWhen, Task, TaskSetting
 import { ASK_AFTER_DEFAULT, askAfterOf, askAfterWords } from './ask-after.ts'
 import { DECIDES, DECIDES_DEFAULT, decidesOf } from './decides.ts'
 import { addedWords, DEFAULT as EXTRA_DEFAULT, extraRoundsOf, extraWords, type Field, KEY as EXTRA_KEY, whoSet } from './overrides.ts'
+import { VISION_CHANGES_DEFAULT, VISION_CHANGES_KEY, VISION_CHANGES_LABEL, visionChangesOf, visionChangesWords } from './vision-changes.ts'
 
 /** a settings file's three layers for one repo, least specific first: Everywhere's, this machine's older one (set
  *  before machine scope went, SHEP-335: herdr-task still reads it), the repo's own (its "repos" entry, else the space
@@ -153,6 +154,15 @@ export function repoApplies(l: Layers, opts: { plain?: boolean } = {}): AppliesR
   const d = valueOf(l, 'tasks', 'decides')
   const dv = decidesOf(d.v)
   row({ id: 'decides', label: 'Who decides', value: decidesWords(dv ?? DECIDES_DEFAULT), from: dv ? d.from : 'default', when: 'brief' })
+  // fork #616: judged at ready and again at the merge itself (vision_hold.py); with the vision off, nothing is held
+  const vc = valueOf(l, 'tasks', VISION_CHANGES_KEY)
+  const vcv = visionChangesOf(vc.v)
+  // the plugin's switch is Everywhere's plugins_off (base.plugin_off)
+  const pluginOff = Array.isArray(l.everywhere?.plugins_off) && l.everywhere.plugins_off.includes('vision')
+  const vf = valueOf(l, 'tasks', 'vision').v
+  const visionOff = pluginOff || vf === false || (typeof vf === 'string' && /^(off|false|none)$/i.test(vf.trim()))
+  row({ id: 'vision_changes', label: VISION_CHANGES_LABEL, value: visionChangesWords(vcv ?? VISION_CHANGES_DEFAULT), from: vcv ? vc.from : 'default', when: 'ready',
+    ...(visionOff ? { note: 'Project vision is off here, so nothing is held' } : {}) })
   const aa = valueOf(l, 'tasks', 'ask_after')
   row({ id: 'ask_after', label: 'Ask me after', value: askAfterWords(has(aa.v) ? askAfterOf(aa.v) : ASK_AFTER_DEFAULT), from: aa.from, when: 'wait' })
   const w = pickOf(l, 'worker')
@@ -274,6 +284,12 @@ export function taskApplies(project: AppliesRow[], f: TaskSettingFacts, t: Pick<
   push('decides', dk ? { value: decidesWords(dk.value), from: fromBy(dk.by), kept: true }
     : started ? { value: decidesWords(DECIDES_DEFAULT), from: 'unknown', kept: true, note: 'Started before this setting: its brief said you' }
       : set.decides ? { value: decidesWords(set.decides), from: 'task' } : null)
+  // Changes to the vision file (fork #616): its own --set, an override; herdr-task doesn't record who set it. What holds
+  // its merge for it beside it.
+  const vcOwn = visionChangesOf(set.vision_changes)
+  const vcHold = f.holds?.vision && t.status !== 'done' ? f.holds.vision : undefined
+  push('vision_changes', vcOwn ? { value: visionChangesWords(vcOwn), from: 'task', note: 'Set for this task only; who set it isn’t recorded', ...(vcHold ? { hold: vcHold } : {}) }
+    : vcHold ? { hold: vcHold } : null)
   // Ask me after: an open wait keeps the time it opened with (its deadline); whose it is now, as Needs you counts it
   // (owner: its action in attention.ts, the one projection: handed up, no Shepherdr in its space, or past its time)
   const w = t.wait
@@ -351,6 +367,7 @@ export function mergeHold(f: TaskSettingFacts, t: Pick<Task, 'status' | 'checksW
   if (t.status === 'done') return undefined
   if (f.holds?.proof) return 'Waiting for proof'
   if (f.holds?.risk) return 'Waiting for you: its reviewer marked it a risky change'
+  if (f.holds?.vision) return f.holds.vision   // fork #616: its own words (an unreadable change says so)
   if (t.mergeFailed) return `Last merge failed: ${t.mergeFailed}`
   if (t.checksWait?.line) return t.checksWait.line
   if (f.mergeWait && !ITSELF.has(f.mergeWait)) return f.mergeWait

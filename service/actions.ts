@@ -29,6 +29,7 @@ import { FIND } from "../core/chat-log.js";
 import { spawn } from "./spawn.ts";
 import { askRecap } from "./recap.ts";
 import { tipCopied } from "./trust-tip.ts";
+import { visionPairArgs } from "../web/shared/vision-changes.ts";
 import { feedback } from "./feedback.ts";
 
 const attachDir = () => join(appHome(), "data", "chat-attach");
@@ -849,7 +850,8 @@ export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
     }
     case "accept": {
       const { ref, folder, machine } = taskOf(b);
-      const r = await task(["accept", ref], folder, machine);
+      // dmalis/shepherdr#616: the pair its card showed held for a vision change, merged only while GitHub shows it
+      const r = await task(["accept", ref, ...visionPairArgs(b)], folder, machine);
       let out: any = null;
       try { out = JSON.parse(r.stdout); } catch {}
       if (r.code !== 0 || out?.error) throw new Error(out?.error || r.stderr.trim() || "herdr-task accept failed");
