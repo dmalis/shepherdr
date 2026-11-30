@@ -7,7 +7,8 @@
     "web/shared/said.ts",
     "web/plugins/alerts/answer-once.ts",
     "web/plugins/alerts/hand-up.tsx",
-    "web/demo/serve.ts"
+    "web/demo/serve.ts",
+    "web/plugins/vision/client.tsx"
   ],
   "tests": [
     "service/answer-once.test.ts",
