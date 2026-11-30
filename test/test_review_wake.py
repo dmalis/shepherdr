@@ -1,14 +1,17 @@
-"""A finished reviewer wakes its idle worker (dmalis/shepherdr#725): each tick, a recorded round whose reviewer has
-given its answer (or rests past review_records.LOST_MS with none) sends the task's idle worker one line naming the
-command that collects it, once per round, through news.send_or_hold (herdr-core's send), never keys.
+"""A finished reviewer wakes its idle worker (dmalis/shepherdr#725): each tick, a recorded round whose reviewer is done
+(its answer in its log, its turn ended without one, or at rest past review_records.LOST_MS with none) sends the task's
+idle worker one line naming the command that collects it, once per round, through news.news_send (herdr-core's send,
+only while the worker is idle and asks nothing), never keys and never held for later.
 
 The same harness as test_review_records.ReviewedStartsAndRecords (a throwaway git repo, a made-up Codex log in the
-throwaway HOME, a fake hc); the worker's hc record and the send are stand-ins."""
+throwaway HOME, a fake hc). Each tick is the scheduler's own tick.tick_turn, its other passes stubbed; the worker's hc
+record and hc send are stand-ins under the real news_send."""
 import home_guard  # noqa: F401  (first: a throwaway HOME)
 
 import argparse
 import os
 import sys
+import types
 import unittest
 from unittest import mock
 
@@ -16,10 +19,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "mods", "tasks", "bin"))
 sys.path.insert(0, os.path.join(ROOT, "test"))
 
-from shepherdr_task import news, review_records, review_wake  # noqa: E402
+from shepherdr_task import news, review_records, tick  # noqa: E402
 import shepherdr_task.commands as commands  # noqa: E402
 import test_review_records  # noqa: E402  (its harness, by module: a class imported here would run its tests again)
-
 
 
 class AFinishedReviewerWakesItsIdleWorker(unittest.TestCase):
@@ -29,10 +31,23 @@ class AFinishedReviewerWakesItsIdleWorker(unittest.TestCase):
 
     def setUp(self):
         self.R.setUp(self)
-        self.worker = {"address": "t1", "state": "live", "status": {"state": "idle"}, "labels": {"shepherdr.role": "worker"}}
-        self.sent = []
-        for obj, name, value in ((commands, "workers", lambda s, t: [self.worker]),
-                                 (news, "send_or_hold", lambda address, text, how="send": self.sent.append((address, text, how)) or "sent")):
+        self.worker = {"address": "t1", "state": "live", "turn": 3, "status": {"state": "idle"},
+                       "foreground": {"name": "claude"}, "labels": {"shepherdr.role": "worker", "shepherdr.agent": "claude"}}
+        self.sent, self.asks, self.typing = [], False, False
+
+        def hc_send(argv, **kw):
+            self.assertEqual(argv[:3], ["hc", "send", "t1"], "only herdr-core's send, to the worker")
+            self.sent.append(argv[3])
+            return types.SimpleNamespace(returncode=0, stdout="", stderr="")
+        for obj, name, value in (
+                (commands, "workers", lambda s, t: [self.worker] if self.worker else []),
+                (news, "hc_json", lambda *a: dict(self.worker) if a[:2] == ("get", "t1") else None),
+                (news, "typing", lambda *a, **k: self.typing), (news, "asking", lambda *a, **k: self.asks),
+                (news, "guard", lambda argv: None),
+                (news, "subprocess", types.SimpleNamespace(run=hc_send, PIPE=-1)),
+                # tick_turn's other passes, which ask GitHub and hc of their own
+                (tick.after_merge, "unstick", lambda *a: None), (tick, "facts", lambda *a: None),
+                (tick, "due_pass", lambda *a: None)):
             p = mock.patch.object(obj, name, value)
             p.start()
             self.addCleanup(p.stop)
@@ -44,7 +59,8 @@ class AFinishedReviewerWakesItsIdleWorker(unittest.TestCase):
 
     def tick(self):
         report = {}
-        review_wake.wake(self.store, self.task, report)
+        tick.tick_turn(self.store, report)
+        self.assertNotIn("github_error", report)
         return report
 
     def started(self):
@@ -57,8 +73,7 @@ class AFinishedReviewerWakesItsIdleWorker(unittest.TestCase):
         self.assertEqual((self.tick(), self.sent), ({}, []), "at work on its first turn: nothing yet")
         self.answer(row, "Nothing at or above major.\nVerdict: nothing to fix")
         report = self.tick()
-        [(to, text, how)] = self.sent
-        self.assertEqual((to, how), ("t1", "send"), "the way shepherdr-task reply sends (news.send_or_hold), to the worker")
+        [text] = self.sent
         self.assertIn(f"your reviewer shep-1-review finished review round 1 (commit {row['sha'][:7]})", text)
         self.assertIn("reviewed SHEP-1 --folder", text, "it names the exact command that collects it")
         self.assertEqual(report["review_woke"], [{"task": "SHEP-1", "to": "t1", "reviewer": "shep-1-review", "why": "answer"}])
@@ -83,6 +98,20 @@ class AFinishedReviewerWakesItsIdleWorker(unittest.TestCase):
         self.tick()
         self.assertEqual(len(self.sent), 1)
 
+    def test_a_worker_that_asks_or_is_written_to_is_never_sent_to_and_nothing_is_held(self):
+        """Review round 1: a permission card or question it holds (asking) gets nothing pasted onto it, and nothing
+        waits in the held queue to arrive later (after a Stop, or once it is at work again)."""
+        row = self.started()
+        self.answer(row, "Verdict: nothing to fix")
+        for asks, typing in ((True, False), (False, True)):
+            self.asks, self.typing = asks, typing
+            with mock.patch.object(news, "hold", lambda *a, **k: self.fail("held for later")):
+                self.tick()
+            self.assertEqual((self.sent, row.get("woke")), ([], None))
+        self.asks = self.typing = False
+        self.tick()
+        self.assertEqual(len(self.sent), 1, "tried again once it can take it")
+
     def test_no_worker_or_a_stopped_task_gets_nothing(self):
         row = self.started()
         self.answer(row, "Verdict: nothing to fix")
@@ -90,35 +119,43 @@ class AFinishedReviewerWakesItsIdleWorker(unittest.TestCase):
         self.tick()
         self.assertEqual(self.sent, [], "the person stopped it: Herdr doesn't carry it on")
         del self.task["stopped_by"]
-        with mock.patch.object(commands, "workers", lambda s, t: []):
-            self.tick()
+        worker, self.worker = self.worker, None
+        self.tick()
+        self.assertEqual((self.sent, row.get("woke")), ([], None))
+        self.worker = worker
+        self.worker["foreground"] = {"name": "bash"}   # its agent exited: a plain shell in front
+        self.tick()
         self.assertEqual((self.sent, row.get("woke")), ([], None))
 
-    def test_a_send_that_fails_is_tried_again(self):
+    def test_its_rest_is_timed_while_the_worker_works(self):
+        """Review round 1: a reviewer that rested past the limit while its worker worked wakes it the tick it rests."""
         row = self.started()
-        self.answer(row, "Verdict: nothing to fix")
-        with mock.patch.object(news, "send_or_hold", lambda *a, **k: None):
-            self.tick()
-        self.assertNotIn("woke", row)
-        self.tick()
-        self.assertEqual(len(self.sent), 1)
-
-    def test_at_rest_with_no_answer_wakes_it_past_the_limit(self):
-        row = self.started()
-        # its first turn ended with no finished answer in a log (none found): at rest, the same limit reviewed uses
+        # its first turn ended with no finished answer in a log (none found): at rest, the limit reviewed uses
         self.hc.terms[row["address"]].update(turn=1, status={"state": "idle"})
+        self.worker["status"] = {"state": "working"}
         self.tick()
-        self.assertEqual(self.sent, [])
-        self.assertTrue(row.get("quiet_since"), "kept as collect() keeps it, so reviewed reads the same time")
+        self.assertTrue(row.get("quiet_since"), "timed whatever the worker does, as collect() keeps it")
         row["quiet_since"] -= review_records.LOST_MS
+        self.worker["status"] = {"state": "idle"}
         self.tick()
-        [(_, text, _)] = self.sent
+        [text] = self.sent
         self.assertIn("is at rest on review round 1", text)
-        self.assertIn("no finished answer in its log", text)
-        # what the worker then runs: reviewed marks it failed (no round used) and says to start it once more
+        self.assertIn("(no finished answer in its log)", text)
+        # what the worker then runs: reviewed marks it failed at once (no round used) and says to start it once more
         v, text = self.reviewed()
         self.assertIn("ended without its findings", text)
         self.assertEqual((row["state"], self.task.get("reviews")), ("failed", None))
+
+    def test_a_cut_off_turn_wakes_it_at_once(self):
+        """Review round 1: a Codex turn_aborted (both agents idle) is what reviewed resolves now: no two-minute wait."""
+        row = self.started()
+        self.answer(row, "half an answer", end="aborted")
+        self.tick()
+        [text] = self.sent
+        self.assertIn("ended on review round 1", text)
+        self.assertIn("(its turn was cut off)", text)
+        v, text = self.reviewed()
+        self.assertIn("ended without its findings: its turn was cut off", text)
 
     def test_a_reviewer_at_work_again_clears_its_rest(self):
         row = self.started()
@@ -135,13 +172,11 @@ class AFinishedReviewerWakesItsIdleWorker(unittest.TestCase):
         self.tick()
         self.assertEqual((self.sent, row["state"]), ([], "running"), "reviewers.reviewer_pass tells it; nothing changes here")
 
-    def test_the_tick_runs_it(self):
-        """Pins the one call site: tick_turn wakes for a running or Ready worktree task with a review launch."""
-        with open(os.path.join(ROOT, "mods", "tasks", "bin", "shepherdr_task", "tick.py")) as f:
-            src = f.read()
-        self.assertIn("from .review_wake import wake", src)
-        for name in ("running", "on", "at_rest", "answer_of", "hc_json", "LOST_MS"):
-            self.assertTrue(hasattr(review_records, name), f"review_records.{name}, which review_wake reads")
+    def test_the_seams_it_reads(self):
+        """Pins what review_wake relies on from review_records and news, by name."""
+        for name in ("running", "on", "at_rest", "answer_of", "hc_json", "LOST_MS", "WHY"):
+            self.assertTrue(hasattr(review_records, name), f"review_records.{name}")
+        self.assertTrue(hasattr(news, "news_send"))
 
 
 if __name__ == "__main__":
