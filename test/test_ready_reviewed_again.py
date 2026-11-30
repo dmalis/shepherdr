@@ -261,8 +261,8 @@ class RebaseHerdrAskedFor(unittest.TestCase):
         self.patch(self.commands, "review_limits", limits)
         msg = self.refusal(ref)
         self.assertIn("conflicts with", msg)
-        self.assertNotIn("review round", msg)
-        self.assertEqual(self.stored(loc, ref)["set"]["review_rounds"], 2)
+        # dmalis/shepherdr#617: the brief's words set no rounds now; its Settings block's 5 win
+        self.assertNotIn("review_rounds", self.stored(loc, ref).get("set") or {})
 
     def test_a_rebase_that_recreates_a_merge_names_a_range_diff_that_shows_its_resolution(self):
         """#398 (review): the branch holds a merge whose conflict was resolved; rebase --rebase-merges re-resolves it
@@ -400,7 +400,8 @@ class MergedTaskKeepsItsRounds(unittest.TestCase):
 
 class BriefCapsTheRounds(unittest.TestCase):
     """#358: the brief said "At most 2 review rounds", the setting 5: after round 2 and two small commits, ready asked
-    for a third. The brief's cap is the task's (dmalis/shepherdr#215), so ready takes the commits after round 2."""
+    for a third. dmalis/shepherdr#617: the Settings block's rounds win over the brief's words (its agent is told so), so
+    the brief sets nothing and ready counts the setting's 5: it asks for round 3, as the agent's Settings said."""
     G, T = H.ReadyMergeGit, R.ReadyTakesTheReviewedHead
     setUp, patch, git, commit, args, remote = G.setUp, G.patch, G.git, G.commit, G.args, G.remote
     ready_on_disk, ready_args = G.ready_on_disk, G.ready_args
@@ -415,11 +416,13 @@ class BriefCapsTheRounds(unittest.TestCase):
         for n in range(2):
             self.commit(wt, f"step {n}", "a.txt")
             self.reviewed(ref, report="2 nits")
-        head = self.commit(wt, "catalog version bump", "a.txt")
-        head = self.commit(wt, "the reviewer's two wording nits", "a.txt")
-        self.ready(ref)
+        self.commit(wt, "catalog version bump", "a.txt")
+        self.commit(wt, "the reviewer's two wording nits", "a.txt")
+        msg = self.refusal(ref)
+        self.assertIn("isn't reviewed", msg)
         t = self.stored(loc, ref)
-        self.assertEqual((t["state"], t["head"], t["set"]["review_rounds"]), ("ready", head, 2))
+        self.assertNotEqual(t["state"], "ready")
+        self.assertNotIn("review_rounds", t.get("set") or {})
 
 
 if __name__ == "__main__":

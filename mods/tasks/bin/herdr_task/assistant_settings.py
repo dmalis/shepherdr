@@ -15,7 +15,7 @@ import sys
 from .base import hc_json, now, run, STORE
 from .settings import DEFAULTS, LOCAL_MACHINE, MUST_WORDS, REPO_SECTIONS, SETTINGS, agent_key, bare, read_settings, repo_own
 from .launch import coordinators, is_coordinator
-from . import asking, asks, reactions, urgent, who_decides
+from . import asking, asks, overrides, reactions, urgent, who_decides
 from .reply_note import SETTINGS_ON
 
 # What an Assistant was last told, on its terminal: "review:1a2b3c,merge:…", a short hash of each line.
@@ -168,6 +168,7 @@ def rows(space, d=None, folder=None):
              [("tasks", "review_rounds"), ("tasks", "must_fix"), ("reviewer", None)]),
             ("merge", "Merge", MERGE_SHORT[merge], merge, [("tasks", "merge")]),
             who_decides.row(cfg),  # dmalis/shepherdr#551: the person or the Assistant answers a task's questions
+            overrides.row(cfg),  # dmalis/shepherdr#617: the rounds it may add itself, and that overrides are the person's
             ("proof", "Proof", "on" if t.get("proof") is not False else "off (tasks show no proof artifact)",
              "off" if t.get("proof") is False else "on", [("tasks", "proof")]),
             ("agent", "Task agent", pick_words(cfg.get("worker"), "claude, its own default model and effort"),

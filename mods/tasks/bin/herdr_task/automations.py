@@ -499,6 +499,8 @@ def set_auto_fields(s, a, args, adding=False):
                 sets.pop(key, None)
             else:
                 sets[key] = v
+        from .overrides import schedule_sets
+        schedule_sets(a, args.set)   # dmalis/shepherdr#617: its Review, Merge... are the person's to set
         a["set"] = sets
         if not sets:
             a.pop("set")
@@ -681,6 +683,8 @@ def fire(s, a, why, brief=None):
         t["agent"] = a["agent"]
     for k, v in (a.get("set") or {}).items():
         set_task(t, k, v)
+    from .overrides import from_schedule
+    from_schedule(t, a)   # dmalis/shepherdr#617: who set its Review, Merge... for the schedule
     space = a.get("space")
     run_rec = {"at": now(), "why": why, "task": s.ref(t)}
     if a.get("from") and why.split(":")[0] in EVENTS:

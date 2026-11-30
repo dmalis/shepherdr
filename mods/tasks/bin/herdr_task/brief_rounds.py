@@ -2,9 +2,9 @@
 
 An Assistant wrote "At most 2 review rounds" in a task's brief while its Review rounds setting stayed 5. The brief's
 words win for its agent (the Settings block says so), but ready counts the setting's rounds: after two rounds it asked
-for a third, and the agent had to break its brief or record a round that never ran. Now a brief that caps its rounds
-in one clear phrase sets the task's Review rounds, as --set review.rounds=N does, unless the Assistant set them: at
-add, again when edit changes the brief, and at ready for a task added before (apply())."""
+for a third, and the agent had to break its brief or record a round that never ran. dmalis/shepherdr#617 fixes it the
+other way: the Settings block's Review rounds line wins over the brief's words, so its agent counts the same rounds as
+ready, and a brief sets nothing (apply()). named() still reads a cap, for what a brief says."""
 
 import re
 
@@ -34,22 +34,8 @@ def named(brief):
 
 
 def apply(t, brief):
-    """The task's Review rounds from its brief's cap, unless --set gave them (a value the brief set is t["brief_rounds"],
-    so an edited brief sets it again, or takes it back). The number set, or None. A fix Triage started (dmalis/shepherdr#235)
-    never: its brief quotes the issue, whose words set nothing; it keeps the repo's own rounds."""
-    if isinstance(t.get("triage_fix"), dict):
-        return None
-    sets = t.get("set") or {}
-    mine = t.get("brief_rounds")
-    if sets.get("review") == "off" or ("review_rounds" in sets and sets["review_rounds"] != mine):
-        return None  # the Assistant's own --set wins
-    n = named(brief)
-    if n is None:
-        if mine is not None and sets.get("review_rounds") == mine:
-            sets.pop("review_rounds")
-            if not sets:
-                t.pop("set", None)
-        t.pop("brief_rounds", None)
-        return None
-    t.setdefault("set", {})["review_rounds"] = t["brief_rounds"] = n
-    return n
+    """dmalis/shepherdr#617 ("Switches are law"): a brief's words set no Review rounds now. Its Settings block's Review
+    rounds line wins over them (settings.SETTINGS_HEAD), so ready counts the rounds its agent was told, and only the
+    person changes a task's rounds. A task whose brief set them before keeps that value (t["brief_rounds"]), shown as
+    its brief's (overrides.describe). Always None: nothing set."""
+    return None

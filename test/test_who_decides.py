@@ -81,7 +81,7 @@ class WhoDecides(unittest.TestCase):
         self.settings_mod.set_task(self.task, "decides", "me")
         # what its brief said holds until its next brief (KeptFromItsBrief)
         self.assertEqual(who_decides.decides(self.store, self.task), ("assistant", "repo"))
-        self.assertIn("(set by the assistant for this task)", self.brief()[0].split("- Who decides:")[1].split("\n")[0])
+        self.assertIn("(set for this task before Shepherdr asked the person)", self.brief()[0].split("- Who decides:")[1].split("\n")[0])
         self.assertEqual(who_decides.decides(self.store, self.task), ("person", "task"))
         self.settings_mod.set_task(self.task, "decides", "")
         self.brief()

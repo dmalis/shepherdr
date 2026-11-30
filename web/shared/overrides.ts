@@ -1,0 +1,93 @@
+// dmalis/shepherdr#617 ("Switches are law"; fork/specs/settings-are-law.md).
+// - tasks.assistant_rounds: the review rounds Shepherdr may add to a task on its own once its rounds are used and a
+//   review decision is left (herdr_task/overrides.py reads it the same way: 0 to 10, anything else 0). Past them it
+//   asks the person, with its recommendation. Settings › Tasks, under Review.
+// - What a task keeps of who changed its own Review, Review rounds, Final check, Merge and Who decides, and the changes
+//   an agent asked for, which wait for the person's yes on its card. Never an agent's words: those stay in
+//   herdr-task show.
+import type { OverrideAsk, TaskSettingFacts } from './types.ts'
+
+export const KEY = 'assistant_rounds'
+export const MAX = 10
+export const DEFAULT = 0
+
+/** the row's choices, as the settings file keeps them */
+export const CHOICES: [number, string][] = [[0, 'None'], [1, '1 round'], [2, '2 rounds'], [3, '3 rounds']]
+
+/** a value from the settings file as herdr-task reads it, or null when the file holds none */
+export function extraRoundsOf(v: unknown): number | null {
+  if (v === undefined || v === null) return null
+  return typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= MAX ? v : 0
+}
+
+/** a value the app may write: one of the row's choices */
+export const isExtraRounds = (v: unknown): v is number => CHOICES.some(([n]) => n === v)
+
+export const HINT = 'Once a task’s rounds are used and a review decision is left, Shepherdr may add up to this many more on its own. Past them, it asks you, with its recommendation.'
+
+/** What Applies here says of the setting */
+export const extraWords = (n: number) => (n > 0 ? `Up to ${n} more round${n > 1 ? 's' : ''}` : 'None: it asks you')
+
+export const FIELDS = ['review', 'review_rounds', 'final_check', 'merge', 'decides'] as const
+export type Field = typeof FIELDS[number]
+export const NAMES: Record<Field, string> = { review: 'Review', review_rounds: 'Review rounds', final_check: 'Final check', merge: 'Merge', decides: 'Who decides' }
+
+const obj = (x: unknown): Record<string, any> => (x && typeof x === 'object' && !Array.isArray(x) ? x as Record<string, any> : {})
+const short = (v: unknown, n = 80) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, n) : undefined)
+
+/** a task list's task: who added its rounds, who set its own guarded settings, what an agent asked for */
+export function overrideFacts(task: unknown): Pick<TaskSettingFacts, 'roundGrants' | 'overrides' | 'overrideAsks'> {
+  const t = obj(task)
+  const out: Pick<TaskSettingFacts, 'roundGrants' | 'overrides' | 'overrideAsks'> = {}
+  const grants = (Array.isArray(t.round_grants) ? t.round_grants : []).map(obj)
+    .filter((g) => g.by === 'assistant' || g.by === 'person').slice(-20)
+    .map((g) => ({ by: g.by as 'assistant' | 'person', ...(Number.isInteger(g.n) ? { n: g.n } : {}), ...(Number.isInteger(g.of) ? { of: g.of } : {}) }))
+  if (grants.length) out.roundGrants = grants
+  const own: NonNullable<TaskSettingFacts['overrides']> = {}
+  for (const f of FIELDS) {
+    const r = obj(obj(t.overrides)[f])
+    if (r.by !== 'person' && r.by !== 'triage' && r.by !== 'schedule') continue
+    own[f] = { by: r.by, ...(r.how === 'direct' || r.how === 'confirmed' ? { how: r.how } : {}),
+      ...(short(r.rule) ? { rule: short(r.rule) } : {}), ...(short(r.title) ? { title: short(r.title) } : {}) }
+  }
+  if (Object.keys(own).length) out.overrides = own
+  const asks: OverrideAsk[] = (Array.isArray(t.override_asks) ? t.override_asks : []).map(obj)
+    .filter((r) => typeof r.id === 'string' && /^[0-9a-f]{6,32}$/.test(r.id) && (FIELDS as readonly string[]).includes(r.field))
+    .slice(-5)
+    .map((r) => ({ id: r.id, field: r.field, value: typeof r.value === 'string' || typeof r.value === 'number' ? r.value : null,
+      by: short(r.by, 30) ?? 'an agent', at: Number(r.at) || 0 }))
+  if (asks.length) out.overrideAsks = asks
+  return out
+}
+
+/** "1 added by Shepherdr (1 of 2), 1 added by you": who added a task's extra rounds (older ones aren't kept) */
+export function addedWords(added: number, grants: TaskSettingFacts['roundGrants']): string | undefined {
+  if (!added) return undefined
+  const gs = (grants ?? []).slice(-added)
+  const parts = gs.map((g) => (g.by === 'assistant' ? `1 added by Shepherdr (${g.n ?? '?'} of ${g.of ?? '?'})` : '1 added by you'))
+  const older = added - gs.length
+  if (older > 0) parts.unshift(`${older} added by Shepherdr`)
+  return parts.join(', ')
+}
+
+/** who set a task's own value of field, in a few words, or undefined (not kept: set before Shepherdr asked) */
+export function whoSet(f: TaskSettingFacts, field: Field): string | undefined {
+  const r = f.overrides?.[field]
+  if (!r) return undefined
+  if (r.by === 'triage') return `Set by Triage: ${r.rule ?? 'its rule'}`
+  if (r.by === 'schedule') return `From its schedule${r.title ? ` ${r.title}` : ''}`
+  return r.how === 'confirmed' ? 'Set by you, on its card' : 'Set by you'
+}
+
+const MERGE: Record<string, string> = { ask: 'Ask me first', checks: 'After checks', auto: 'On its own' }
+
+/** an ask's change in words: "Merge to Ask me first" */
+export function askWords(a: OverrideAsk): string {
+  const v = a.value
+  const to = v === null || v === '' ? 'its setting again'
+    : a.field === 'merge' ? MERGE[String(v)] ?? String(v)
+      : a.field === 'decides' ? (v === 'assistant' ? 'Shepherdr' : v === 'person' ? 'you' : String(v))
+        : a.field === 'review_rounds' ? (Number(v) > 0 ? `${v} round${Number(v) > 1 ? 's' : ''}` : 'no review')
+          : v === 'on' ? 'On' : v === 'off' ? 'Off' : String(v)
+  return `${NAMES[a.field]} to ${to}`
+}

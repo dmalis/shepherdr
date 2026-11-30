@@ -135,7 +135,9 @@ def cmd_add(args):
             # the space it is for, from the start (3.2: a task not started yet shows there, and `edit --space` moves it)
             t["space"] = bare(space)
         set_opts(t, args, s, space)
-        # dmalis/shepherdr#215: rounds its brief names are its Review rounds, so ready counts the same ones
+        from . import overrides   # dmalis/shepherdr#617: its Review, Merge... are the person's to set
+        asked = overrides.guard_new(s, t, args)
+        # dmalis/shepherdr#215, #617: a brief's words set no Review rounds now (its Settings lines win)
         rounds = brief_rounds.apply(t, prompt)
         set_base(s, t, args.base, space, new=True)
         set_branch(s, t, getattr(args, "branch", None))
@@ -175,6 +177,7 @@ def cmd_add(args):
         + (f"\nIts settings: {said}." if said else "")
         + (f"\nIts brief names {rounds} review round{'s' if rounds > 1 else ''}: its Review rounds are {rounds} "
            "(--set review.rounds sets others)." if rounds else "")
+        + (f"\n{asked}" if asked else "")
         + (f"\nHeads-up: {v['warning']}" if v.get("warning") else "")
         + (f"\nHeads-up: {heads}" if heads else ""))
 
@@ -1355,9 +1358,10 @@ def newer_words(where, ref, head, left):
     return f" Your branch has a commit newer than it: {tip[:7]} (HEAD). {then}."
 
 
-def add_round(s, t, labels):
+def add_round(s, t, labels, wait=None, why=None):
     """Adds one review round to task t once all are used, never from the task's own agent or a reviewer. -> (its rounds
-    now, the notice for its worker). dmalis/shepherdr#580: answer --review-more adds it the same way."""
+    now, the notice for its worker). dmalis/shepherdr#580: answer --review-more adds it the same way (wait: the wait it
+    answers). dmalis/shepherdr#617: the Assistant's own rounds only as its settings allow (overrides.plan)."""
     if labels.get("herdr.task") == s.key(t) or labels.get("herdr.role") == "reviewer":
         raise Fail("A task's own agent can't add review rounds: say why in your chat and end your turn; your Assistant decides.")
     on, rounds = review_limits(s, t)
@@ -1368,6 +1372,8 @@ def add_round(s, t, labels):
     used = rounds_used(t)
     if used < rounds:
         raise Fail(f"{s.name(t)} has used {used} of {rounds} review rounds; add one only when they are all used.")
+    from . import overrides
+    overrides.keep_grant(t, overrides.plan(s, t, labels, wait, why))
     t["review_rounds_added"] = int(t.get("review_rounds_added") or 0) + 1
     t.pop("review_out", None)
     s.dirty = True
@@ -1383,13 +1389,14 @@ def add_round(s, t, labels):
 
 def cmd_review_more(args):
     """The Assistant gives a task exactly one more review round (as Shepherdr's `task review-more`), when the person
-    asks for it (#1557: never on its own): only once all its rounds are used. The limit stops an agent reviewing for
-    ever, so the task's own agent can never raise it. Its agent is told."""
+    asks for it (#1557), or on its own only as its settings allow (dmalis/shepherdr#617, overrides.plan): only once all
+    its rounds are used. The limit stops an agent reviewing for ever, so the task's own agent can never raise it. Its
+    agent is told."""
     labels = caller_labels()
     with open_store(args) as s:
         t = s.find(args.id)
         used = rounds_used(t)
-        more, note = add_round(s, t, labels)
+        more, note = add_round(s, t, labels, why=getattr(args, "why", None))
         rounds = more - 1
         live = workers(s, t)
         told, held, kept, behind = None, False, False, None
@@ -1972,6 +1979,8 @@ def move_into(t, loc, old_ref, old_prefix):
 
 
 def cmd_edit(args):
+    from . import overrides   # dmalis/shepherdr#617: an agent's Review, Merge... change is asked of the person, whole
+    auth = overrides.check_edit(args)
     heads = edit_brief_words(args)  # dmalis/shepherdr#306: a refused brief moves, restacks and saves nothing
     urgent.check_before_move(args)  # dmalis/shepherdr#119: a refused mark moves nothing
     moved = move_task(args) if getattr(args, "move_to", None) else None
@@ -2001,7 +2010,9 @@ def cmd_edit(args):
         pick = [t.get(k) for k in ("agent", "model", "effort", "flags", "speed", "perm", "compact")]
         from . import answer_first  # dmalis/shepherdr#580: its worker is told, after the answer to its open wait
         review_was = answer_first.review_settings(s, t, getattr(args, "set", None))
+        was = dict(t.get("set") or {})
         set_opts(t, args, s)
+        overrides.after_set(was, t, args, auth)
         if args.prompt is not None or args.prompt_file:
             brief_rounds.apply(t, t.get("prompt"))  # dmalis/shepherdr#215: its new brief's rounds
         if [t.get(k) for k in ("agent", "model", "effort", "flags", "speed", "perm", "compact")] != pick:

@@ -604,6 +604,8 @@ def block(s, t, why):
     link["blocked"] = {"at": now(), "why": " ".join(str(why).split())[:300]}
     link["ask"] = True
     t.setdefault("set", {})["merge"] = "ask"
+    from .overrides import triage_rule   # dmalis/shepherdr#617: Triage's own rule, said so
+    triage_rule(t, link, "it blocked this fix")
     t.pop("auto_merge", None)
     t["attention"], t["attention_at"] = (f"Triage blocked this fix: {link['blocked']['why']} It waits for you (its merge "
                                          "asks you first); Triage doesn't restart it."), now()

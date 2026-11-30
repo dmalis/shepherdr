@@ -29,6 +29,15 @@ export function HandUpCard({ snap, t }: { snap: Snapshot; t: Task }) {
   const chat = snap.places.find((p) => p.id === a.place)?.chat
   const others = (a.tasks ?? []).filter((id) => id !== t.id).map((id) => snap.tasks.find((x) => x.id === id)?.name).filter(Boolean)
   const answer = (i: number, choice: string) => async () => {
+    // dmalis/shepherdr#617: a choice Herdr does itself (one more review round, Final check off), as the person's
+    // answer to this wait, then the hand-up taken back (as a chat choice's below), so the card goes. A second tap
+    // after a lost reply is refused (one answer per wait) and only takes it back
+    const does = u.acts?.[choice]
+    if (does) {
+      const no = await attempt({ type: 'task-decide', chat: `${t.id}/worker`, wait: u.lead, act: does, text: answerText(u.what, choice) })
+      if (no && !/answered already/i.test(no)) return no
+      return attempt({ type: 'task-handup-settled', chat: `${t.id}/worker`, wait: u.lead })
+    }
     if (!chat) return 'Shepherdr’s chat for this space isn’t here any more. Reply in the task instead.'
     // one id for this answer to this question: a second tap (its first answer lost on the way back) finds the first
     // send and never sends again

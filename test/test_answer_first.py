@@ -83,6 +83,7 @@ class AnAnswerReachesTheWorkerFirst(unittest.TestCase):
         import herdr_task.asks as asks
         import herdr_task.commands as commands
         import herdr_task.news as news
+        from herdr_task import overrides, review_decide
         self.asks, self.commands, self.news = asks, commands, news
         self.w, self.me, self.rounds = Worker(os.path.join(self.tmp, "worker.json")), {"herdr.role": "coordinator"}, 1
         patches = [
@@ -105,6 +106,9 @@ class AnAnswerReachesTheWorkerFirst(unittest.TestCase):
                               lambda s, t: (True, int((t.get("set") or {}).get("review_rounds") or self.rounds)
                                             + int(t.get("review_rounds_added") or 0))),
             mock.patch.object(commands, "rounds_used", lambda t: self.rounds),
+            # dmalis/shepherdr#617: these rounds are the Assistant's own, so its settings allow them (and it decides)
+            mock.patch.object(overrides, "allowance", lambda s, t: (10, "all")),
+            mock.patch.object(review_decide, "route", lambda s, t: "assistant"),
         ]
         for p in patches:
             p.start()
@@ -534,6 +538,7 @@ class AnAnswerReachesTheWorkerFirst(unittest.TestCase):
             self.assertIn(words, str(e.exception))
 
     def test_answer_with_final_check_off(self):
+        self.me = {}   # dmalis/shepherdr#617: a task's Final check is the person's (their card's answer)
         self.edit(review_records=True, mode="worktree", set={"final_check": "on"})
         self.answer("Fix 1 and 2, then hand it in.", final_check="off")
         t = self.task(self.ref)
@@ -693,6 +698,7 @@ class AnAnswerReachesTheWorkerFirst(unittest.TestCase):
     def test_a_retry_with_other_words_and_decision_sends_only_what_was_saved(self):
         """Race 2: the save fails; the Assistant answers again with other words and another decision. Only the saved
         words and decision go, once, with the notice that waited behind the wait (saved on its own) after them."""
+        self.me = {}   # dmalis/shepherdr#617: a task's Final check is the person's (their card's answer)
         self.edit(review_records=True, mode="worktree", set={"final_check": "on"})
         out = self.run_cmd(self.commands.cmd_edit, id=self.ref, set=["review.rounds=2"])
         self.assertIn(f"once you answer its wait {WAIT}", out["worker_told"])
@@ -941,7 +947,7 @@ class AnAnswerReachesTheWorkerFirst(unittest.TestCase):
         src = inspect.getsource(review_decide.wait)
         for form in ("--review-more", "--final-check off", "--follow-up"):
             self.assertIn(form, src)
-        self.assertIn("add_round(s, t, labels)", inspect.getsource(commands.cmd_review_more))
+        self.assertIn("add_round(s, t, labels", inspect.getsource(commands.cmd_review_more))
         self.assertIn('"\\n\\n".join(x["text"] for x in batch)', inspect.getsource(news.held_pass))
 
 
