@@ -1,0 +1,19 @@
+{
+  "issue": 657,
+  "name": "A question card's answer reaches the worker exactly once",
+  "files": [
+    "service/send-once.ts",
+    "service/actions.ts",
+    "web/shared/said.ts",
+    "web/plugins/alerts/answer-once.ts",
+    "web/plugins/alerts/hand-up.tsx",
+    "web/demo/serve.ts"
+  ],
+  "tests": [
+    "service/answer-once.test.ts",
+    "web/plugins/alerts/answer-once.test.tsx",
+    "service/send-once.test.ts",
+    "service/fresh-assistant.test.ts",
+    "service/asking.test.ts"
+  ]
+}

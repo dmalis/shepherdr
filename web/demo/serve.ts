@@ -36,6 +36,7 @@ import { caseCookie, caseOf, keepCase } from './keep-case.ts'
 // fork Needs you 5/6: what needs the person, worked out as the service does (service/attention.ts)
 import { withAttention } from '../shared/attention.ts'
 import { keepTyped } from '../../service/typed-kept.ts'
+import { saidKey } from '../shared/said.ts'
 /** a snapshot as the service sends it: Needs you, then the typed asks that were the person's at the last read (#592) */
 const served = (s: Snapshot) => { const out = withAttention(s); keepTyped(out); return out }
 
@@ -61,6 +62,9 @@ const heldAt = new Map<string, number>()
 /** the group a Remove group took, for its Undo */
 let gone: NonNullable<Snapshot['sections']>[number] | null = null
 const held = new Map<string, any>()
+/** dmalis/shepherdr#657: question cards' answers by their one id: waiting for Shepherdr's turn, then went in */
+const answers = new Map<string, { state: string; said: string; at?: number }>()
+const ANSWER_TURN = 5000
 // the devices taken off Settings › Notifications' list (fork #96), until the page loads again
 const removedDevices = new Set<string>()
 // dmalis/shepherdr#59: a message sent while its chat's own agent waits on a card (a question, a permission) waits for
@@ -313,6 +317,17 @@ function action(a: Record<string, any>): unknown {
     if (a.do === 'raw' || a.do === 'export') return { ok: true, days: a.days ?? 7, events: demoEvents(), meaning: {} }
     if (a.do === 'delete') return { ok: true, deleted: { 'this machine': true, mini: true } }
     return { ok: true }
+  }
+  // dmalis/shepherdr#657: a question card's answer, by the question's one id (as service/send-once.ts): it waits for
+  // Shepherdr's turn a few seconds, then goes in once; another answer under the same id is refused, told which went
+  if (a.type === 'send-state') return { ok: true, ...(answers.get(a.cid) ?? { state: 'unknown' }) }
+  if (a.type === 'send' && typeof a.cid === 'string' && a.cid.startsWith('hu-')) {
+    const said = saidKey(String(a.text ?? '')), was = answers.get(a.cid)
+    if (was && was.said !== said) return { ok: false, error: 'That question was answered already.', answered: true, said: was.said }
+    if (was) return was.state === 'went' ? { ok: true, at: Date.now() } : { ok: true, waiting: true, waitsFor: 'turn' }
+    answers.set(a.cid, { state: 'waiting', said })
+    setTimeout(() => (answers.set(a.cid, { state: 'went', said, at: Date.now() }), say(a.chat, { who: 'you', text: a.text, cid: a.cid })), ANSWER_TURN)
+    return { ok: true, waiting: true, waitsFor: 'turn' }
   }
   // #1560: a message held for the agent's turn waits here until Send now (or goes with Remove)
   if (a.type === 'send' && a.hold) {
