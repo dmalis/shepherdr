@@ -4,52 +4,98 @@ it is answered, and one that still closes unanswered is never silent.
 - **Herdr's own notices are no one writing.** Herdr tells a worker some things in plain words, never in a tag: a
   heads-up (its base moved and now conflicts: heads_up.py; a stacked task's base moved: stack.py) and its notices about
   its reviewer or helper (reviewers.py, reviewer_start.py, agent_menu.py). someone_wrote() read them as someone writing,
-  so a heads-up closed the task's open ask as moved-on 15 s after it asked. Each begins the way its sender writes it
-  (NOTICES: its own first words, not just "Herdr: ", so a reply that happens to start "Herdr: " is still someone
-  writing), alone or in the `<hc from="…">` wrapper hc send puts round a message sent from a terminal (a restack an
-  Assistant's command made), and someone_wrote() drops those lines as it drops <herdr-news>: an ask outlives them as it
-  outlives news and job notices.
+  so a heads-up closed the task's open ask as moved-on 15 s after it asked. Each builder is marked at its sender
+  (@notice): the lines it builds are kept by their hash, and someone_wrote() drops a line that is exactly one of them,
+  alone or in the `<hc from="…">` wrapper hc send puts round a message sent from a terminal (a restack an Assistant's
+  command made). Anything else counts, a reply that starts with a notice's own words too. What the agent reads is
+  unchanged.
 - **A close before its answer is told.** An ask that closes unanswered because someone wrote to its agent after it
   asked (wait_record: the person, its Assistant in plain chat, another terminal) or because its worker asked a newer
-  question (asks.cmd_ask) leaves a notice on its task (`ask_closed`). Each news pass that writes the task's list makes
-  sure its Assistant's line is in the outbox (the question as news, even when it was told before: a duplicate is
-  cheap, a lost question isn't), and the notice stays on the task until the news state says an Assistant in front of
-  its terminal took that line (sent()): a failed save, a lost outbox line or an Assistant that exited (never into the
-  six-hour held queue: can_send()) only means it is told again later. Its worker gets one Herdr line at its next rest,
-  held as news, never into a turn (a newer question's own `ask` says it at once instead). Both lines are tagged
-  <herdr-news>, so neither is someone writing. An answer, `--settled`, the task ending, or the person's Stop (which
-  pauses it, to come back under the same wait) end it as before, with nothing more said.
+  question (asks.cmd_ask) leaves a notice on its task (`ask_closed`). Each news pass that writes the task's list, its
+  task archived or not, makes sure its Assistant's line is in the outbox (the question as news, even when it was told
+  before: a duplicate is cheap, a lost question isn't). The notice stays on the task until the news state says hc
+  delivered that line to an Assistant whose agent was in front (sent()): a failed save, a lost or expired outbox line,
+  or an Assistant that exited (its line is never put in the six-hour held queue: can_send(), and a send that held it
+  is no delivery) only means it is told again later. Its worker gets one Herdr line at its next rest, held as news,
+  never into a turn (a newer question's own `ask` says it at once instead). Both lines are tagged <herdr-news>, so
+  neither is someone writing. An answer, `--settled`, the task ending, or the person's Stop (which pauses it, to come
+  back under the same wait) end it as before, with nothing more said.
 """
 
+import functools
+import hashlib
+import json
+import os
 import re
 
-# How Herdr's plain notices to an agent begin, each as its sender writes it (pinned by
-# AskStaysOpenUntilAnswered.test_herdr_s_plain_notices_start_with_its_opener)
-NOTICES = (
-    # heads_up.words, stack.words
-    r"Heads-up from Herdr: ",
-    # reviewers.message, reviewer_start.message and moved_on
-    r"Herdr: your reviewer \S+ (?:ended in an error|never started|hasn't begun|froze before|has begun now)",
-    # agent_menu.note
-    r"Herdr: [^\n]{1,120}? waits on [^\n]{1,60}?'s own ",
-)
-OWN = re.compile(r'(?m)^[ \t]*(?:<hc from="[^"\n]*">)?(?:' + "|".join(NOTICES) + r")[^\n]*$")
 EVENT = "ask-closed"
 TOLD = "ask_closed_told"  # news state: "<task key>|<wait id>" -> when an Assistant took its line
-KEEP_MS = 14 * 86400000  # an outbox line or told mark this old goes (the notice on its task makes the line again)
-WAIT = re.compile(r'<herdr-news [^>]*\bevent="' + EVENT + r'" wait="([^"]+)"')
+KEEP_MS = 14 * 86400000  # an outbox line, told mark or built notice this old goes (a notice on its task makes its line again)
+WAIT = re.compile(r'<herdr-news [^>]*\bevent="' + EVENT + r'"[^>]*\bwait="([^"]+)"')
+WRAP = re.compile(r'^<hc from="[^"\n]*">|</hc>$')  # hc send's wrapper round a message sent from a terminal
 WORKER_WHY = {"moved-on": "a message reached you after you asked, which Herdr counts as the chat moving on"}
 ASSISTANT_WHY = {"moved-on": "a message reached its worker after it asked", "replaced": "its worker asked a newer question"}
 
 
+def _built_path():
+    from .base import STORE
+    return os.path.join(STORE, ".herdr-notices.json")  # {a line's hash: when Herdr built it}
+
+
+def _hash(line):
+    """A line as it reaches an agent's log, without hc's wrapper or its spacing, by its hash; "" for a blank one."""
+    text = " ".join(WRAP.sub("", line.strip()).split())
+    return hashlib.sha1(text.encode()).hexdigest()[:20] if text else ""
+
+
+def _built():
+    try:
+        with open(_built_path()) as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def notice(build):
+    """Marks a builder of one of Herdr's plain notices to an agent: each line it builds is kept, by its hash, as
+    Herdr's own for KEEP_MS (herdr_own()). Its words are unchanged. A store that can't be written (a read-only sandbox)
+    only means the line counts as someone writing, as before."""
+    @functools.wraps(build)
+    def built(*a, **kw):
+        text = build(*a, **kw)
+        try:
+            from .base import now
+            at = now()
+            d = {h: x for h, x in _built().items() if isinstance(x, (int, float)) and at - x < KEEP_MS}
+            d.update({h: at for h in map(_hash, str(text or "").split("\n")) if h})
+            os.makedirs(os.path.dirname(_built_path()), exist_ok=True)
+            tmp = f"{_built_path()}.{os.getpid()}.tmp"
+            with open(tmp, "w") as f:
+                json.dump(d, f)
+            os.replace(tmp, _built_path())
+        except OSError:
+            pass
+        return text
+    return built
+
+
 def herdr_own(text):
-    """text without Herdr's own plain notices (OPENERS): what is left is someone writing."""
-    return OWN.sub("", str(text or ""))
+    """text without the lines Herdr built as its own plain notices (@notice): what is left is someone writing."""
+    keep, d = [], None
+    for line in str(text or "").split("\n"):
+        h = _hash(line)
+        if h:
+            d = _built() if d is None else d
+            if h in d:
+                continue
+        keep.append(line)
+    return "\n".join(keep)
 
 
 def closed(t, a, how, at, **more):
-    """Task t's ask `a` closes unanswered (how: moved-on, replaced): its outcome, and a notice kept on the task until a
-    news pass tells it (tell())."""
+    """Task t's ask `a` closes unanswered (how: moved-on, replaced): its outcome, and a notice kept on the task until an
+    Assistant took its line (tell(), sent())."""
     a["outcome"] = {"how": how, "at": at, **more}
     t.setdefault("ask_closed", []).append({"id": a["id"], "q": str(a.get("q") or ""), "how": how, "at": at})
 
@@ -81,11 +127,19 @@ def assistant_line(s, t, n):
     return f'<herdr-news task="{_attr(s.ref(t))}" event="{EVENT}" wait="{_attr(n["id"])}">{_esc(text)}</herdr-news>'
 
 
-def tell(s, t, live, key, outbox, state):
-    """The news pass, on a list it writes, for task t (key: its news key): a notice an Assistant took (state's TOLD)
-    leaves the task; for each other one its worker's line is held once for its agent's next rest (live: its running
-    agents; none, kept for the agent that restarts the task). Returns its Assistant's lines not already in the outbox."""
-    told = state.setdefault(TOLD, {})
+def _wait(x):
+    """The wait an outbox line tells of, when it is an ask-closed line (its tag may carry urgent's mark too)."""
+    m = WAIT.match(x.get("text") or "") if x.get("event") == EVENT else None
+    return m.group(1) if m else None
+
+
+def tell(s, t, live, outbox, state, entry):
+    """The news pass, on a list it writes, for task t, archived or not: a notice an Assistant took (state's TOLD) leaves
+    the task; for each other one its worker's line is held once for its agent's next rest (live: its running agents;
+    none, kept for the agent that restarts the task), and its Assistant's line is queued unless the outbox has one for
+    that wait already. entry: the outbox fields news_pass gives a line of this task (key, space, folder, status, urgent)."""
+    from .base import now
+    key, told = entry["key"], state.setdefault(TOLD, {})
     notes = [n for n in t.get("ask_closed") or [] if isinstance(n, dict) and n.get("id")]
     ids = {n["id"] for n in notes}
     for m in [m for m in told if m.split("|", 1)[0] == key and m.split("|", 1)[1] not in ids]:
@@ -97,17 +151,15 @@ def tell(s, t, live, key, outbox, state):
         else:
             t.pop("ask_closed", None)
         s.dirty = True
-    lines = []
+    queued = {_wait(x) for x in outbox if x.get("key") == key}
     for n in left:
         if n.get("how") == "moved-on" and not n.get("worker"):
             from .news import hold
             hold(live[-1]["address"] if live else f"task:{s.key(t)}", worker_line(s.ref(t), n), "news", task=s.key(t))
             n["worker"] = True
             s.dirty = True
-        line = assistant_line(s, t, n)
-        if not any(x.get("key") == key and x.get("text") == line for x in outbox):
-            lines.append(line)
-    return lines
+        if n["id"] not in queued:
+            outbox.append({**entry, "event": EVENT, "stall": None, "text": assistant_line(s, t, n), "at": now()})
 
 
 def can_send(x, k):
@@ -117,13 +169,14 @@ def can_send(x, k):
     return x.get("event") != EVENT or front(k) != "shell"
 
 
-def sent(state, batch, now):
-    """An Assistant took batch: its ask-closed lines are marked told (TOLD), so the next pass drops their notices."""
+def sent(state, batch, got, now):
+    """news_send took batch (got: what it returned): only when hc delivered it to the agent itself (True, not "held"
+    for a shell found in front meanwhile) are its ask-closed lines marked told (TOLD), so the next pass drops their
+    notices; else they are told again."""
     told = state.setdefault(TOLD, {})
-    for x in batch:
-        m = WAIT.match(x.get("text") or "") if x.get("event") == EVENT else None
-        if m:
-            told[f"{x['key']}|{m.group(1)}"] = now
+    for x in batch if got is True else []:
+        if _wait(x):
+            told[f"{x['key']}|{_wait(x)}"] = now
     for m in [m for m, at in told.items() if now - at >= KEEP_MS]:
         told.pop(m)
 

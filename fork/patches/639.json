@@ -7,6 +7,11 @@
     "mods/tasks/bin/herdr_task/wait_record.py",
     "mods/tasks/bin/herdr_task/news.py",
     "mods/tasks/bin/herdr_task/asks.py",
+    "mods/tasks/bin/herdr_task/heads_up.py",
+    "mods/tasks/bin/herdr_task/stack.py",
+    "mods/tasks/bin/herdr_task/reviewers.py",
+    "mods/tasks/bin/herdr_task/reviewer_start.py",
+    "mods/tasks/bin/herdr_task/agent_menu.py",
     "web/shared/applies.ts"
   ],
   "tests": [

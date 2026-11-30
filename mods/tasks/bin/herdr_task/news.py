@@ -371,7 +371,13 @@ def news_pass(report, folder=None):
                 # Stalls 2d: a typed ask is news even on a first look (its ask command opened it: never old news)
                 # (feedback 5e26511521: also one another wait hides: it is told on its own below)
                 asked = first and bool(ask)
-                if (first and not failed and not told and not asked and not unnamed and not t.get("ask_closed")) or t.get("archived") or not t.get("space"):
+                # dmalis/shepherdr#639: an ask that closed unanswered is never silent, even once its task is archived:
+                # its worker hears why, its Assistant gets the question (ask_closed.py)
+                if s.write and t.get("space"):
+                    from . import ask_closed
+                    ask_closed.tell(s, t, live, outbox, state, {"key": key, "space": told_in(bare(t["space"])), "status": v["status"],
+                                    "folder": os.path.basename(s.loc["folder"]), "urgent": marks[key]})
+                if (first and not failed and not told and not asked and not unnamed) or t.get("archived") or not t.get("space"):
                     continue
                 lines = [("told", news_line(s, t, v, "told", t["told"]))] if told else []
                 if failed:
@@ -418,10 +424,6 @@ def news_pass(report, folder=None):
                     typed = True
                 if ask and typed:
                     mine[str(t["id"])]["ask"] = ask["id"]
-                # dmalis/shepherdr#639: an ask a message closed unanswered is never silent: its worker hears why, its
-                # Assistant gets the question (ask_closed.py)
-                from . import ask_closed
-                lines += [(ask_closed.EVENT, x) for x in (ask_closed.tell(s, t, live, key, outbox, state) if s.write else [])]
                 for ev, text in lines:
                     # A newer word on the same task replaces one not sent yet.
                     # A failed command's line stands apart: it neither replaces nor is replaced.
@@ -472,10 +474,11 @@ def news_pass(report, folder=None):
         # for a running chat not told yet
         batch = urgent.first(batch, marks, k)
         lead = urgent.lead(k, batch) if to else None
-        if to and news_send(to, "\n".join(([lead[0]] if lead else []) + [x["text"] for x in batch])):
+        got = news_send(to, "\n".join(([lead[0]] if lead else []) + [x["text"] for x in batch])) if to else False
+        if got:
             urgent.told(to, lead)
             outbox[:] = [x for x in outbox if x not in batch]
-            ask_closed.sent(state, batch, now())  # dmalis/shepherdr#639: its notices leave their tasks next pass
+            ask_closed.sent(state, batch, got, now())  # dmalis/shepherdr#639: its notices leave their tasks next pass
             report["news"].append({"to": to, "lines": [x["text"] for x in batch]})
             # Kept for the main machine's home Assistant, which keeps every machine's overview.
             try:
@@ -563,7 +566,7 @@ def news_send(address, text, check=True):
     k = hc_json("get", address)
     f = front(k)
     if f == "shell":
-        return bool(not_typed(address, text, "news", k))
+        return "held" if not_typed(address, text, "news", k) else False  # (dmalis/shepherdr#639: held, not delivered)
     if f != "agent":
         return False
     if check and typing(address, k):

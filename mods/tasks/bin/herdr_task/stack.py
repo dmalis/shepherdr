@@ -8,6 +8,7 @@ import json
 import os
 import shlex
 
+from .ask_closed import notice
 from .base import git, now
 from .github import base_tip_ref, gh, github, pr_push, released, remote_of
 from .launch import current_base, git_quick
@@ -160,6 +161,7 @@ def lead(s, t, res, how=None):
     return f"{s.name(t)}'s base changed from {res['from']} to {res['to']}{pr}"
 
 
+@notice  # dmalis/shepherdr#639: Herdr's own words, never someone writing to an open ask
 def words(s, t, res, how=None):
     """What its agent is told about the move: what Herdr did, or the rebase it left to do."""
     wt, br = t.get("worktree"), t.get("branch")

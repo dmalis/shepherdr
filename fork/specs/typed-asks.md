@@ -70,17 +70,18 @@ that replaces an announced wait between two ticks is told again under its own id
   the wait stays open under its id.
 - **It ends** with its `ready`, a newer ask, the task leaving Working, or **someone writing to its agent after the
   ask** (`agents.written_since`: the person, or an Assistant that still answers in plain chat). Herdr's own
-  `<herdr-news>`/`<herdr-github>` lines, its plain notices (lines that begin as their senders write them: "Heads-up from Herdr: ",
-  "Herdr: your reviewer <name> hasn't begun" and the like, "Herdr: <name> waits on <CLI>'s own"; alone or in hc send's
-  `<hc from="…">` wrapper: heads_up.py, stack.py, reviewers.py, reviewer_start.py, agent_menu.py; a reply that only
-  starts "Herdr: " still counts; dmalis/shepherdr#639) and job notices don't count. That last rule keeps old prose working: a plain
+  `<herdr-news>`/`<herdr-github>` lines, its plain notices (the exact lines its marked builders made: heads_up.words,
+  stack.words, reviewers.message, reviewer_start.message and moved_on, agent_menu.note, each `@ask_closed.notice`, kept by
+  their hash for 14 days in the store's `.herdr-notices.json`; alone or in hc send's `<hc from="…">` wrapper; a reply
+  that starts with a notice's own words still counts; dmalis/shepherdr#639) and job notices don't count. That last rule keeps old prose working: a plain
   answer closes a typed wait the way it closes an inferred one today, also when its worker read it and rests again
   before the next pass (what it waits on then is a new, inferred wait, and the ask's queued line goes unsaid).
 - **A close before its answer is never silent** (dmalis/shepherdr#639, ask_closed.py): someone writing to its agent,
-  or a newer ask, leaves a notice on the task (`ask_closed`). Each news pass that writes its list puts its Assistant's
+  or a newer ask, leaves a notice on the task (`ask_closed`). Each news pass that writes its list, its task archived or not, puts its Assistant's
   `<herdr-news event="ask-closed">` line in the outbox if it isn't there (the question, even when it was told
-  before), and the notice stays on the task until the news state records that an Assistant with its agent in front
-  took that line: a lost or expired outbox line, a failed save or an Assistant that exited (its line waits, never in
+  before; one per question, whatever urgent's mark does to its tag), and the notice stays on the task until the news
+  state records that hc delivered that line to an Assistant with its agent in front (a send news_send only held is no
+  delivery): a lost or expired outbox line, a failed save or an Assistant that exited (its line waits, never in
   the six-hour held queue) only mean it is told again. Its worker gets one such line at its next rest (held news), or,
   for a newer ask, hears it from that `ask` at once. An answer, `--settled`, the task ending, or the person's Stop
   (which pauses the ask, below) say nothing more.
