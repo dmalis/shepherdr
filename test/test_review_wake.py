@@ -119,6 +119,12 @@ class AFinishedReviewerWakesItsIdleWorker(unittest.TestCase):
         self.tick()
         self.assertEqual(self.sent, [], "the person stopped it: Herdr doesn't carry it on")
         del self.task["stopped_by"]
+        # Review round 2: a Ready task (handed in; a Stop there keeps no stopped_by) is never woken
+        self.task["state"] = "ready"
+        with mock.patch.object(tick, "back_pass", lambda *a: None), mock.patch.object(tick, "waits_now", lambda *a: None):
+            self.tick()
+        self.assertEqual((self.sent, row.get("woke")), ([], None))
+        self.task["state"] = "running"
         worker, self.worker = self.worker, None
         self.tick()
         self.assertEqual((self.sent, row.get("woke")), ([], None))

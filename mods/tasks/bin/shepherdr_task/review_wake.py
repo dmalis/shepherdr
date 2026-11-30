@@ -2,15 +2,17 @@
 
 A worker that started its recorded reviewer (review_records.py) waits for it with wait-for. When something ends that
 wait early (a message arrives meanwhile) and its turn ends, nothing told it once the reviewer was done: the verdict sat
-unread until someone nudged it. Each tick, for a task whose recorded round still runs: once `reviewed` has something to
+unread until someone nudged it. Each tick, for a Working task whose recorded round still runs (not a Ready one: its
+worker handed in, and a Stop there records nothing to tell from): once `reviewed` has something to
 do with it (its reviewer's answer is in its own log; its turn ended without one, cut off say; or it rests past its
 first turn with none for review_records.LOST_MS) while the task's worker is idle, the worker hears one line naming
 the command that collects it. Once per round (its launch row keeps `woke`).
 
 It only reads: the reviewer's hc record and log, the worker's hc status. It sends with news.news_send, Herdr's news
 path (herdr-core's send, only while the worker is idle, not written to and not asking anything: no permission card
-or question of its own), never keys. Nothing is held for later: a worker that can't take it now is tried again on the
-next tick, so a Stop the person presses meanwhile, or a worker at work again, gets nothing. A reviewer in an error
+or question of its own), never keys. A worker that can't take it now is tried again on the next tick, so a Stop the
+person presses meanwhile (stopped_by), or a worker at work again, gets nothing; it is only kept for later in news_send's
+own case, its agent exiting between two reads, for the agent that restarts the task. A reviewer in an error
 by hc's word is reviewers.reviewer_pass's, which tells the worker itself.
 """
 
@@ -69,7 +71,7 @@ def wake_words(s, t, row, what, why=None):
 
 def wake(s, t, report):
     """One task's turn in the tick (under its task list's lock): its idle worker hears once that its reviewer is done."""
-    if not rr.on(t) or t.get("state") not in ("running", "ready"):
+    if not rr.on(t) or t.get("state") != "running":
         return None
     rows = [r for r in (rr.running(t), rr.running(t, design=True)) if r and r.get("address") and not r.get("woke")]
     done = [(r, got) for r in rows if (got := finished(s, t, r))]
