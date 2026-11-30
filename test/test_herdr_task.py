@@ -18286,7 +18286,12 @@ class NeverTypedIntoAShell(unittest.TestCase):
         self.assertIn("--keep", r, "no tab: kept in the background, as restart.sh")
         for label in ("herdr.role=coordinator", "herdr.space=sp1", "herdr.coordinator.space=sp1", "herdr.agent=claude"):
             self.assertIn(label, r)
-        self.assertEqual(r[-6:], ["claude", "--model", "opus", "--resume", "s-1", "<herdr-news>SHOP-7 is ready</herdr-news>"])
+        self.assertEqual(r[-5:], ["--model", "opus", "--resume", "s-1", "<herdr-news>SHOP-7 is ready</herdr-news>"])
+        # dmalis/shepherdr#670: the resume carries its question hook's day (launch.assistant_ask_wait)
+        from herdr_task import launch
+        self.assertEqual(r[-8:-6], ["claude", "--settings"])
+        self.assertEqual(json.loads(r[-6]), {"hooks": {"PermissionRequest": [{"hooks": [
+            {"type": "command", "command": launch.ASK_WAIT_COMMAND, "timeout": 86400}]}]}})
         self.assertIn(["hc", "kill", "t3"], self.calls)
         self.assertIn(["hc", "rm", "t3"], self.calls)
 
