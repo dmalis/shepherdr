@@ -377,7 +377,7 @@ def still_ready(repo, c, ctx):
     if L & {"fixing", "device-check", "sync-blocked"}:
         return x, f"#{n} is labelled {sorted(L & {'fixing', 'device-check', 'sync-blocked'})[0]}."
     if str(n) in tri.ban_held(repo):
-        return x, f"#{n} is held for a possible ban risk: no fix starts for it (herdr-task triage status lists every hold)."
+        return x, f"#{n} is held for a possible ban risk: no fix starts for it (shepherdr-task triage status lists every hold)."
     if c.get("add_ready"):
         if L & set(tri.FLOW):
             return x, f"#{n}'s labels changed since it was scored."
@@ -661,7 +661,7 @@ def merge_hold(s, t, v=None, accept=False):
         s.dirty = True
         return PAUSED
     if str(link["issue"]) in tri.ban_held(link["repo"]):  # #721: flagged after its fix started; read fresh
-        t["waits_why"] = f"{RISK} (#{link['issue']}: herdr-task triage status lists every hold)."
+        t["waits_why"] = f"{RISK} (#{link['issue']}: shepherdr-task triage status lists every hold)."
         if accept and t.get("head"):
             link["accepted_head"] = t["head"]  # it merges once the hold is lifted, if still there
         s.dirty = True

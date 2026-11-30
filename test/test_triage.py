@@ -531,7 +531,7 @@ class Scoring(Triaged):
                 title, body, batch = tri.risk_alert(REPO, held)
                 self.assertLessEqual(len(title), tri.ALERT_TITLE)
                 self.assertLessEqual(len(body), tri.ALERT_BODY)
-                self.assertIn("herdr-task triage status", body)
+                self.assertIn("shepherdr-task triage status", body)
                 for n in batch:
                     self.assertRegex(body, rf"#{n} \(note {n}")
                 rest = len(held) - len(batch)

@@ -2,9 +2,9 @@
   "issue": 721,
   "name": "Triage: a ban-risk note holds that issue's fix, not the whole run",
   "files": [
-    "mods/tasks/bin/herdr_task/triage.py",
-    "mods/tasks/bin/herdr_task/triage_fix.py",
-    "mods/tasks/bin/herdr_task/commands.py",
+    "mods/tasks/bin/shepherdr_task/triage.py",
+    "mods/tasks/bin/shepherdr_task/triage_fix.py",
+    "mods/tasks/bin/shepherdr_task/commands.py",
     "fork/specs/issue-loop.md",
     "docs/settings.md",
     "docs/agents-and-terms.md"

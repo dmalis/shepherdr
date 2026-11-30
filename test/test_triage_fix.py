@@ -258,7 +258,7 @@ class Fixing(Triaged):
             json.dump([{"issue": n, "score": 5, "why": "x", "fingerprint": "ready/prompt-answered", "area": "patch",
                         "product": False, "ban_risk": "answers a prompt", "same_as": None}], f)
         asked = []
-        from herdr_task import queue_owed
+        from shepherdr_task import queue_owed
         refused = lambda t, number, repo: asked.append(number) or ("GitHub didn't answer", False)
         with mock.patch.object(queue_owed, "settle", refused):  # asked at once; GitHub doesn't confirm it yet
             code, out = cli_run(self, "triage", "score", path, "--folder", self.folder, "--json")

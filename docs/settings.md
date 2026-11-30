@@ -247,7 +247,7 @@ At Score and fix, each run ends by starting at most one fix, an ordinary task in
 - **A ban risk** holds only that issue: no fix starts for it, your `ready` included (one already open for it comes out
   of GitHub's merge queue and Herdr never merges it, though GitHub could until it confirms the withdrawal), and you
   get an alert naming it and the scorer's note, retried
-  hourly until it goes out (many at once come a few per alert; `herdr-task triage status` lists every hold, its whole
+  hourly until it goes out (many at once come a few per alert; `shepherdr-task triage status` lists every hold, its whole
   note, and a pull request GitHub hasn't confirmed out of its queue yet). The rest of the run goes on; Triage doesn't pause. The same issue scored again with the same
   title and body doesn't alert again; a changed text does. The alert is best effort: `triage status`, Settings ›
   Triage's data (`triage view`) and Monday's digest list every hold. No command lifts a hold yet, so it is permanent

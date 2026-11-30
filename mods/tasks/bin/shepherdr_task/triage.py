@@ -982,7 +982,7 @@ def risk_alert(repo, held):
     issues as fit, each with its note (cut to fit; `triage status` lists them whole), always where to see them, and
     how many more wait for the next alert."""
     ns = sorted(held, key=lambda n: int(n) if str(n).isdigit() else 0)
-    head, tail = f"{repo}: no fix starts for ", ". They stay held; herdr-task triage status lists every hold."
+    head, tail = f"{repo}: no fix starts for ", ". They stay held; shepherdr-task triage status lists every hold."
     more = lambda k: f"; {k} more next" if k else ""
     parts = []
     for i, n in enumerate(ns):

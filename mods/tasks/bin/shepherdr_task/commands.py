@@ -2896,7 +2896,7 @@ def cmd_accept(args):
             "checks": f"{s.name(t)} accepted: it merges once its checks pass.",
             "paused": f"{s.name(t)} accepted: Triage is paused for this repo, so it merges once Triage resumes and its checks pass.",
             "risk": f"{s.name(t)} accepted: its issue is held for a possible ban risk, so it merges only once that hold is "
-                    "lifted and its checks pass (herdr-task triage status lists every hold).",  # dmalis/shepherdr#721
+                    "lifted and its checks pass (shepherdr-task triage status lists every hold).",  # dmalis/shepherdr#721
             "approval": f"{s.name(t)} accepted: it merges once it's approved.",
             "link": f"{s.name(t)} accepted: " + (held if "Part of #" not in held else
                                                  "it merges once its pull request names its issue on GitHub (Part of #n; "
