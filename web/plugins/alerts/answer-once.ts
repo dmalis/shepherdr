@@ -24,7 +24,9 @@ export interface AnswerState {
 
 /** how often a question whose answer is on its way is asked about (ms): the service's held line moves each second */
 export const POLL = 3000
-export const LOST = "Not confirmed: Shepherdr's answer didn't come back."
+export const LOST = "Shepherdr's answer didn't come back. Retry never sends it twice."
+/** dmalis/shepherdr#657: it began going in before Shepherdr restarted, and how that ended isn't known */
+export const UNSURE = 'Shepherdr restarted while it went in. Retry looks first and never sends it twice.'
 
 type Ask = typeof act
 let ask: Ask = act
@@ -92,7 +94,9 @@ export async function checkAnswer(key: string): Promise<AnswerState> {
   // the answer it was: the service's word, else the one this page tried (a failure keeps its choice and Retry)
   const said = typeof s?.said === 'string' ? s.said : was.said
   const next: AnswerState =
-    s?.state === 'went' || s?.state === 'waiting' || s?.state === 'sending'
+    s?.state === 'unsure'
+      ? { state: 'lost', said, error: UNSURE }
+      : s?.state === 'went' || s?.state === 'waiting' || s?.state === 'sending'
       ? { state: s.state, said }
       : s?.state === 'failed'
         ? { state: 'failed', said, error: s.error || "It didn't reach Shepherdr." }
@@ -101,7 +105,7 @@ export async function checkAnswer(key: string): Promise<AnswerState> {
           // same id); else nothing went
           // (one it said went in stays so: asked again, the service refuses any other answer only for an hour)
           (was.state === 'sending' && own.has(key)) || was.state === 'lost' || was.state === 'failed' || was.state === 'went'
-          ? { ...was, ...(was.state === 'failed' && !was.error ? { error: "It didn't reach Shepherdr." } : {}), ...(was.state === 'lost' ? { error: LOST } : {}) }
+          ? { ...was, ...(was.state === 'failed' && !was.error ? { error: "It didn't reach Shepherdr." } : {}), ...(was.state === 'lost' && !was.error ? { error: LOST } : {}) }
           : was.state === 'sending' || was.state === 'waiting'
             ? { state: 'lost', said, error: LOST }
             : { state: 'none' }

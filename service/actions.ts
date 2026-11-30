@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { DATA, HOME, appHome, writable } from "./paths.ts";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { sendBody, messageBody, feedbackLine, refusal, reactionLine, mentionedIn, taskTag, inFront, NOT_TYPED } from "../core/send.js";
+import { sendBody, messageBody, feedbackLine, refusal, reactionLine, mentionedIn, taskTag, inFront, NOT_TYPED, boxOf, holds } from "../core/send.js";
 import { askingWords, WAITS_ANSWER } from "../core/asking.js";
 import { kindOf } from "../core/chat-reader.js";
 import { WORDS } from "../core/chat-view.js";
@@ -21,7 +21,7 @@ import { iconValue } from "../core/space-icon.js";
 import { withGroupSlots } from "../core/group-slots.js";
 const { READ, assistantOf, withMove, withSection, withoutSection, withSectionName, withIcon, withMachineLook, withOrder, withMachineOrder, DELETED, deletedSection, withRestoredSection } = SP as any;
 import { type Compat } from "./compat.ts";
-import { answeredWith, failedFor, goingNow, noteFailed, noteWent, once, release, saidOf, wentIn } from "./send-once.ts";
+import { answeredWith, failedFor, goingNow, noteBegun, noteFailed, noteWent, once, release, saidOf, unsureOf, wentIn } from "./send-once.ts";
 import { saidKey } from "../web/shared/said.ts";
 import { execTemplate, ownId, withoutSpace } from "./spaces.ts";
 import * as MA from "../core/machine-add.js";
@@ -217,6 +217,9 @@ function sendState(cid: string) {
   if ([...starts.values()].some((w) => w.cids.has(cid))) return { ok: true, state: "waiting", ...said };
   // dmalis/shepherdr#671: out of the held line, not yet noted as went in: it is going in now
   if (onItsWay.has(cid) || goingNow(cid) || starting.has(cid)) return { ok: true, state: "sending", ...said };
+  // dmalis/shepherdr#657: it began going in before a restart, and how it ended isn't known: it may be in already (its
+  // Retry looks first)
+  if (unsureOf(cid) !== null) return { ok: true, state: "unsure", ...said };
   const went = wentIn(cid);
   if (went !== null) return { ok: true, state: "went", at: went, ...said };
   const failed = failedFor(cid);
@@ -259,7 +262,7 @@ function drain() {
         // one that can't go now is told to its page (Chat.failed: Not sent, with Retry), never dropped quietly
         if (alive) m.note?.();
         if (alive && m.answer) inFlight.add(m.addr);
-        if (m.cid) onItsWay.set(m.cid, m.said);
+        if (m.cid) { onItsWay.set(m.cid, m.said); noteBegun(m.cid, m.said); }
         const at = Date.now();
         const r: any = alive
           ? await sendFromChat({ hc: asPerson(m.hub), sleep: (ms: number) => Bun.sleep(ms), status: () => (m.hub.terminals.get(m.addr) as any)?.status?.state ?? null, card: m.card, asking: m.asks }, m.addr, m.kind, m.body).catch((e: Error) => ({ code: 1, stderr: e.message })).finally(() => { if (m.answer) inFlight.delete(m.addr); })
@@ -298,6 +301,19 @@ async function enterFirst(hub: Hub, compat: Compat, cid: string) {
   if (r.code !== 0) throw Object.assign(new Error(refusal(r).message), { stuck: !!r.stuck });
   stuckFirst.delete(cid);
   return { ok: true, at };
+}
+/** dmalis/shepherdr#657: the person's Retry on a send that began before a restart, its end unknown (send-once.ts
+ *  unsureOf). In its agent's chat log since it began: it went in, nothing is typed. In Claude Code's box: Enter only
+ *  (sendTyped again). Else it never arrived, and goes as any send */
+async function sendUnsure(hub: Hub, b: any, compat: Compat, began: number) {
+  if (typeof b.addr !== "string" || !b.addr) return sendNow(hub, b, compat);
+  const a = addr(b.addr), text = said(str(b.text ?? ""));
+  const items: any[] = compat.reader?.(a)?.conv?.items ?? [];
+  const x = text && items.find((x) => x.kind === "user" && !x.from && (x.at ?? 0) >= began - 60_000 && said(String(x.text ?? "")).includes(text));
+  if (x) return { ok: true, at: x.at ?? began, already: true };
+  const t = hub.terminals.get(a);
+  const inBox = kindOf(t) === "claude" && t?.state === "live" && holds(await boxOf({ hc: asPerson(hub) }, a), text);
+  return sendNow(hub, b, compat, inBox);
 }
 /** ids of messages kept for a machine that came back, while its Assistant starts or they go to one (by their words):
  *  asked about meanwhile, they are on their way, never unknown */
@@ -957,7 +973,7 @@ export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
         if (was && was !== words) return answeredWith(was);
         return { ok: true, waiting: true, waitsFor: "turn" };
       }
-      return once(cid, async (again) => (typeof b.was === "string" && arrived(b, compat)) || (again && stuckFirst.has(cid) ? enterFirst(hub, compat, cid) : sendNow(hub, b, compat, again)), words);
+      return once(cid, async (again, unsure) => (typeof b.was === "string" && arrived(b, compat)) || (again && stuckFirst.has(cid) ? enterFirst(hub, compat, cid) : unsure !== null ? sendUnsure(hub, b, compat, unsure) : sendNow(hub, b, compat, again)), words);
     }
     case "stop": {
       const r = await hc(["interrupt", addr(b.addr)]);

@@ -169,7 +169,7 @@ export function holds(box, body, exact = false) {
 }
 
 // Claude Code's box: its line (null: no box on screen, a dialog), or undefined when the screen couldn't be read
-async function boxOf(io, addr) {
+export async function boxOf(io, addr) {
   const r = await io.hc(["read", addr, "--lines", "0"]).catch(() => null);
   if (!r || r.code !== 0) return undefined;
   return inputLine(r.stdout);

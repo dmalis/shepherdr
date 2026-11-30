@@ -11,7 +11,7 @@ import { forgetAll } from '../../../service/send-once.ts'
 import { Compat } from '../../../service/compat.ts'
 
 mock.module('@plugins/chat/markdown.tsx', () => ({ Markdown: ({ text }: { text: string }) => <div className="md">{text}</div>, toHtml: (t: string) => t, linked: (t: string) => t, withLinks: (t: string) => [t] }))
-const { answerKey, answerOf, checkAnswer, forgetAnswers, LOST, pickedOf, questionKey, sendAnswer, useAsk } = await import('./answer-once.ts')
+const { answerKey, answerOf, checkAnswer, forgetAnswers, LOST, pickedOf, questionKey, sendAnswer, UNSURE, useAsk } = await import('./answer-once.ts')
 const { HandUpCard, answerText, handUpOf } = await import('./hand-up.tsx')
 
 const SPACE = { 'herdr.role': 'coordinator', 'herdr.coordinator.space': 'sp1', 'herdr.space': 'sp1', 'herdr.agent': 'codex' }
@@ -101,6 +101,19 @@ test('an answer that waited and is then unknown (a restart): Not confirmed, with
   expect(await checkAnswer(key)).toMatchObject({ state: 'lost', said: saidKey(answerText(u.what, u.choices![0])) })
   const html = renderToStaticMarkup(<HandUpCard snap={snap} t={t} />)
   expect(html).toContain('Not confirmed')
+  expect(html).toContain('>Retry<')
+})
+
+test('one Shepherdr began to send before it restarted (unsure): Not confirmed, never "wasn’t sent", with Retry', async () => {
+  const snap = snapshot('pins') as Snapshot
+  const t = snap.tasks.find((x) => handUpOf(snap, x)?.handUp.choices?.length)!
+  const u = handUpOf(snap, t)!.handUp
+  const key = answerKey(u.lead)
+  useAsk((async () => ({ ok: true, state: 'unsure', said: saidKey(answerText(u.what, u.choices![1])) })) as any)
+  expect(await checkAnswer(key)).toMatchObject({ state: 'lost', error: UNSURE })
+  const html = renderToStaticMarkup(<HandUpCard snap={snap} t={t} />)
+  expect(html).toContain(`Not confirmed that “${u.choices![1]}” reached Shepherdr.`)
+  expect(html).not.toContain('wasn’t sent')
   expect(html).toContain('>Retry<')
 })
 

@@ -14,7 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Compat } from "./compat.ts";
 import * as A from "./actions.ts";
-import { forgetAll } from "./send-once.ts";
+import { forgetAll, noteBegun } from "./send-once.ts";
 import { saidKey } from "../web/shared/said.ts";
 import { SETTLE } from "../core/send.js";
 
@@ -61,6 +61,8 @@ function world(fresh = false) {
   compat.replyTaskOf = () => null;
   compat.asks = { of: () => [], open: new Map() };
   compat.noteSend = () => {};
+  // its chat log, as the agent got it: what reached each agent
+  compat.reader = (a: string) => ({ conv: { items: sent.filter((s) => s.addr === a).map((s) => ({ kind: "user", text: s.text, at: Date.now() })) } });
   return { hub, compat, sent, slowly: (ms: number) => { slow = ms; }, shows: (a: string) => { addr = a; } };
 }
 const answer = (w: { hub: any; compat: any }, key: string, text: string) => act(w.hub, { type: "send", chat: "p:sp1", text, human: true, cid: key }, w.compat) as Promise<any>;
@@ -223,6 +225,37 @@ test("a restart while kept answers go in: one already in, or one on its way, is 
   // (the held line on disk kept both until its pass ended: the restart typed them again)
   expect(w.sent.map((s) => s.text)).toEqual([YES, NO]);
   expect(await state(w, "hu-q11-1")).toMatchObject({ state: "went" });
+});
+
+test("the service stops after an answer reached the agent, before it noted so: unsure, and Retry finds it in, never sends again", async () => {
+  const w = world();
+  w.slowly(400);
+  const going = answer(w, "hu-q13-1", YES);
+  await until(async () => (await state(w, "hu-q13-1")).state === "sending");
+  // it stops here: what is on disk is all a new one knows (the send still lands in the agent)
+  forgetHeld();
+  forgetAll();
+  await going.catch(() => null);
+  expect(w.sent.map((s) => s.text)).toEqual([YES]);
+  // (main's restart knew nothing of it: unknown, and Retry by the same id typed it a second time)
+  expect(await state(w, "hu-q13-1")).toMatchObject({ state: "unsure", said: saidKey(YES) });
+  expect(await answer(w, "hu-q13-1", NO)).toMatchObject({ ok: false, answered: true, said: saidKey(YES) });
+  expect(await answer(w, "hu-q13-1", YES)).toMatchObject({ ok: true, already: true });
+  expect(w.sent.map((s) => s.text)).toEqual([YES]);
+  expect(await state(w, "hu-q13-1")).toMatchObject({ state: "went", said: saidKey(YES) });
+});
+
+test("the service stops before an answer reached the agent: unsure, and Retry sends it, once", async () => {
+  const w = world();
+  // it began (kept on disk) and the service stopped before anything was typed
+  noteBegun("hu-q14-1", saidKey(YES));
+  forgetHeld();
+  forgetAll();
+  expect(await state(w, "hu-q14-1")).toMatchObject({ state: "unsure", said: saidKey(YES) });
+  expect(await answer(w, "hu-q14-1", YES)).toMatchObject({ ok: true });
+  expect(await answer(w, "hu-q14-1", YES)).toMatchObject({ ok: true });
+  expect(w.sent.map((s) => s.text)).toEqual([YES]);
+  expect(await state(w, "hu-q14-1")).toMatchObject({ state: "went" });
 });
 
 test("a first message kept for an offline machine starts its Assistant once that is back: waiting until then, then in", async () => {

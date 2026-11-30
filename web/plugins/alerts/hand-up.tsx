@@ -105,7 +105,9 @@ export function HandUpCard({ snap, t }: { snap: Snapshot; t: Task }) {
 
 /** what became of the answer, in a line under the chips: on its way, waiting for Shepherdr, in, or why not */
 function AnswerLine({ s, choice }: { s: AnswerState; choice: string }) {
-  if (s.state === 'failed' || s.state === 'lost') return <span className="s c-red acterr" role="alert">{`“${choice}” wasn’t sent: ${s.error ?? ''}`.trim()}</span>
+  // (lost: it may have reached Shepherdr, so never "wasn't sent")
+  if (s.state === 'lost') return <span className="s c-red acterr" role="alert">{`Not confirmed that “${choice}” reached Shepherdr. ${s.error ?? ''}`.trim()}</span>
+  if (s.state === 'failed') return <span className="s c-red acterr" role="alert">{`“${choice}” wasn’t sent: ${s.error ?? ''}`.trim()}</span>
   const words = s.state === 'waiting' ? `“${choice}” waits until Shepherdr can take it.` : s.state === 'went' ? `“${choice}” reached Shepherdr, which passes it to the task.` : s.state === 'sending' ? `Sending “${choice}”…` : null
   return words ? <span className="s" role="status">{words}</span> : null
 }
