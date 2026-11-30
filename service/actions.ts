@@ -207,7 +207,7 @@ export function forgetHeld(wipe = false) {
  *  failed, or unknown (a restart that lost it). Never sends anything itself, so no Enter goes for a stuck one. */
 function sendState(cid: string) {
   // dmalis/shepherdr#657: which words went by this id (a question's card shows which of its answers it was)
-  const s = saidOf(cid) ?? held.find((x) => x.cid === cid)?.said ?? onItsWay.get(cid) ?? firsts.get(cid) ?? offlineSaid(cid);
+  const s = saidOf(cid) ?? held.find((x) => x.cid === cid)?.said ?? onItsWay.get(cid) ?? firsts.get(cid) ?? offlineSaid(cid) ?? starting.get(cid);
   const said = s ? { said: s } : {};
   const h = held.find((x) => x.cid === cid);
   if (h) return { ok: true, state: "waiting", waitsFor: h.answer ? WAITS_ANSWER : "turn", ...said };
@@ -216,7 +216,7 @@ function sendState(cid: string) {
   // dmalis/shepherdr#657: kept for its machine to come back, its Assistant started then
   if ([...starts.values()].some((w) => w.cids.has(cid))) return { ok: true, state: "waiting", ...said };
   // dmalis/shepherdr#671: out of the held line, not yet noted as went in: it is going in now
-  if (onItsWay.has(cid) || goingNow(cid)) return { ok: true, state: "sending", ...said };
+  if (onItsWay.has(cid) || goingNow(cid) || starting.has(cid)) return { ok: true, state: "sending", ...said };
   const went = wentIn(cid);
   if (went !== null) return { ok: true, state: "went", at: went, ...said };
   const failed = failedFor(cid);
@@ -285,6 +285,23 @@ function drain() {
 // dmalis/shepherdr#657: started here, not sent again through act (whose send-once answer for its id is still "waiting"):
 // each message it gathered, by its page's id, then says went in, waits for the start screen, or failed with Retry.
 const starts = new Map<string, { b: any; hub: Hub; compat: Compat; at: number; cids: Map<string, string>; msgs: any[] }>();
+/** dmalis/shepherdr#657: a fresh Assistant's first message that stayed in Claude Code's box, by its page's id: what
+ *  was typed (its template's words, then the message), so its Retry checks the box against that, never the message alone */
+const stuckFirst = new Map<string, { addr: string; body: string }>();
+/** the person's Retry on one: Enter if the box still holds it (core/send.js sendTyped again), never typed twice */
+async function enterFirst(hub: Hub, compat: Compat, cid: string) {
+  const f = stuckFirst.get(cid)!;
+  const t = hub.terminals.get(f.addr);
+  if (!t || t.state !== "live") throw new Error("That agent isn't running.");
+  const at = Date.now();
+  const r: any = await sendFromChat({ hc: asPerson(hub), sleep: (ms: number) => Bun.sleep(ms), status: () => (hub.terminals.get(f.addr) as any)?.status?.state ?? null, card: () => carded(compat, f.addr), asking: () => asking(hub, compat, f.addr) }, f.addr, kindOf(t) ?? "", f.body, true);
+  if (r.code !== 0) throw Object.assign(new Error(refusal(r).message), { stuck: !!r.stuck });
+  stuckFirst.delete(cid);
+  return { ok: true, at };
+}
+/** ids of messages kept for a machine that came back, while its Assistant starts or they go to one (by their words):
+ *  asked about meanwhile, they are on their way, never unknown */
+const starting = new Map<string, string>();
 /** a page's message kept for its machine to come back: its words (dmalis/shepherdr#657), or undefined */
 const offlineSaid = (cid: string) => { for (const w of starts.values()) if (w.cids.has(cid)) return w.cids.get(cid); };
 /** how often a start kept for an offline machine looks whether it is back (ms; tests: less) */
@@ -300,12 +317,14 @@ function startWhenBack() {
         starts.delete(space);
         for (const [id, s] of ids) noteFailed(w.b.chat, id, "Its machine didn't come back within a day.", false, s);
       } else if (up.has(machine)) {
+        for (const [id, s] of ids) starting.set(id, s);
         starts.delete(space);
         // an Assistant started there meanwhile (another device): each message goes to it by its own id, as any send
         if (w.compat.addrOf(w.b.chat)) {
           for (const m of w.msgs) {
-            if (typeof m.cid === "string") release(m.cid.slice(0, 80));
-            await act(w.hub, m, w.compat).catch(() => null);
+            const cid = typeof m.cid === "string" ? m.cid.slice(0, 80) : null;
+            if (cid) release(cid);
+            await act(w.hub, m, w.compat).catch(() => null).finally(() => { if (cid) starting.delete(cid); });
           }
           continue;
         }
@@ -315,6 +334,8 @@ function startWhenBack() {
           if (!r?.waiting) for (const [id, s] of ids) noteWent(id, r?.at ?? Date.now(), s);
         } catch (e) {
           for (const [id, s] of ids) noteFailed(w.b.chat, id, (e as Error).message || "The Assistant didn't start.", false, s);
+        } finally {
+          for (const [id] of ids) starting.delete(id);
         }
       }
     }
@@ -448,14 +469,19 @@ async function startFresh(hub: Hub, b: any, compat: Compat, back?: { ids: [strin
   const ids: [string, string][] = back?.ids ?? (cid ? [[cid, saidKey(text)]] : []);
   if (waits) {
     for (const [id, s] of ids) firsts.set(id, s);
-    firstWhenIdle(hub, addr, tpl.words ? `${tpl.words}\n\n${task}` : task, FIRST_WAIT.every, (r) => {
+    const body = tpl.words ? `${tpl.words}\n\n${task}` : task;
+    firstWhenIdle(hub, addr, body, FIRST_WAIT.every, (r) => {
       if (!ids.length) return;
       // it began without it: in only when its log has the person's words after all (hc got it in late)
       const seen = r.turn && (compat.reader?.(addr)?.conv?.items ?? []).some((x: any) => x.kind === "user" && said(String(x.text ?? "")).includes(said(text)));
       for (const [id, s] of ids) {
         firsts.delete(id);
         if (r.went || seen) noteWent(id, r.at ?? Date.now(), s);
-        else noteFailed(addr, id, r.why ?? "It didn't reach the Assistant.", !!r.stuck, s);
+        else {
+          // in Claude Code's box: its Retry presses Enter on what is there (the template's words first), never types it
+          if (r.stuck) stuckFirst.set(id, { addr, body });
+          noteFailed(addr, id, r.why ?? "It didn't reach the Assistant.", !!r.stuck, s);
+        }
       }
     });
   }
@@ -931,7 +957,7 @@ export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
         if (was && was !== words) return answeredWith(was);
         return { ok: true, waiting: true, waitsFor: "turn" };
       }
-      return once(cid, async (again) => (typeof b.was === "string" && arrived(b, compat)) || sendNow(hub, b, compat, again), words);
+      return once(cid, async (again) => (typeof b.was === "string" && arrived(b, compat)) || (again && stuckFirst.has(cid) ? enterFirst(hub, compat, cid) : sendNow(hub, b, compat, again)), words);
     }
     case "stop": {
       const r = await hc(["interrupt", addr(b.addr)]);

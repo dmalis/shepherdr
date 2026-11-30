@@ -328,7 +328,7 @@ function action(a: Record<string, any>): unknown {
     answers.set(a.cid, { state: 'waiting', said })
     setTimeout(() => (answers.set(a.cid, { state: 'went', said, at: Date.now() }), say(a.chat, { who: 'you', text: a.text, cid: a.cid })), ANSWER_TURN)
     // then Shepherdr passes it on: the hand-up taken back on every task it holds (templates/assistant.md), so the card goes
-    setTimeout(() => each((snap) => { snap.tasks = snap.tasks.map((x) => (x.wait?.up && answerKey(x.wait.up.lead, x.wait.up.what) === a.cid ? { ...x, wait: { ...x.wait, up: { ...x.wait.up, settled: true } } } : x)) }), ANSWER_TURN + 3000)
+    setTimeout(() => each((snap) => { snap.tasks = snap.tasks.map((x) => (x.wait?.up && answerKey(x.wait.up.lead) === a.cid ? { ...x, wait: { ...x.wait, up: { ...x.wait.up, settled: true } } } : x)) }), ANSWER_TURN + 3000)
     return { ok: true, waiting: true, waitsFor: 'turn' }
   }
   // #1560: a message held for the agent's turn waits here until Send now (or goes with Remove)

@@ -10,7 +10,7 @@ import { answerKey, saidKey } from '@shared/said.ts'
 
 export { answerKey } from '@shared/said.ts'
 /** the send id of the question a card shows (its hand-up): the same from every task the question holds */
-export const questionKey = (u: { lead: string; what: string }) => answerKey(u.lead, u.what)
+export const questionKey = (u: { lead: string }) => answerKey(u.lead)
 
 /** what became of a question's answer. none: nothing went by its id; lost: this page's send got no answer back (it may
  *  or may not have gone: Retry with the same id finds out) */

@@ -54,16 +54,17 @@ const disk = new Map<string, string>()
 beforeEach(() => { forgetAll(); forgetHeld(true); forgetAnswers(true) })
 
 test('one send id per question, whichever answer, the same in every tab and after a reload', () => {
-  expect(answerKey('w-shop25', Q)).toBe(`hu-w-shop25-${saidKey(Q)}`)
+  expect(answerKey('w-shop25')).toBe("hu-w-shop25")
   // (main's card made one id per answer: a second tab's other pick went as a second answer)
-  expect(answerKey('w-shop25', Q)).toBe(answerKey('w-shop25', Q))
+  expect(answerKey('w-shop25')).toBe(answerKey('w-shop25'))
 })
 
-test('a question over several tasks has one id, from any of them, also once one of them is gone', () => {
+test('a question over several tasks has one id, from any of them, also once one is gone or one copy is reworded', () => {
   // each task was handed up at its own moment: the id never takes a time
   const snap = snapshot('pins') as Snapshot
   const ids = ['SHOP-25', 'SHOP-24']
-  snap.tasks = snap.tasks.map((x) => (x.id === 'SHOP-24' && x.wait?.up ? { ...x, wait: { ...x.wait, up: { ...x.wait.up, at: x.wait.up.at + 1234 } } } : x))
+  // (herdr-task alert again on one of them keeps its lead, time and alert, and may reword its copy)
+  snap.tasks = snap.tasks.map((x) => (x.id === 'SHOP-24' && x.wait?.up ? { ...x, wait: { ...x.wait, up: { ...x.wait.up, at: x.wait.up.at + 1234, what: 'Which search index, reworded?' } } } : x))
   const keyOf = (s: Snapshot, id: string) => questionKey(handUpOf(s, s.tasks.find((x) => x.id === id)!)!.handUp)
   const both = ids.map((id) => keyOf(snap, id))
   expect(both[0]).toBe(both[1])
@@ -75,7 +76,7 @@ test('an answer that waited then failed keeps its choice, says why, and offers R
   const snap = snapshot('pins') as Snapshot
   const t = snap.tasks.find((x) => handUpOf(snap, x)?.handUp.choices?.length)!
   const u = handUpOf(snap, t)!.handUp
-  const key = answerKey(u.lead, u.what)
+  const key = answerKey(u.lead)
   useAsk((async () => ({ ok: true, waiting: true, waitsFor: 'answer' })) as any)
   await sendAnswer(key, { chat: 'x', text: answerText(u.what, u.choices![1]), replyTask: t.id })
   // the Assistant ended before it went in: the service says failed (its words may be gone there)
@@ -90,7 +91,7 @@ test('an answer that waited and is then unknown (a restart): Not confirmed, with
   const snap = snapshot('pins') as Snapshot
   const t = snap.tasks.find((x) => handUpOf(snap, x)?.handUp.choices?.length)!
   const u = handUpOf(snap, t)!.handUp
-  const key = answerKey(u.lead, u.what)
+  const key = answerKey(u.lead)
   useAsk((async () => ({ ok: true, waiting: true, waitsFor: 'answer' })) as any)
   await sendAnswer(key, { chat: 'x', text: answerText(u.what, u.choices![0]), replyTask: t.id })
   useAsk((async () => ({ ok: true, state: 'unknown' })) as any)
@@ -104,7 +105,7 @@ test('an answer that waited and is then unknown (a restart): Not confirmed, with
 })
 
 test('one that went in stays so after a reload, when the service no longer knows it (its record is an hour)', async () => {
-  const key = answerKey('w-q9', Q)
+  const key = answerKey('w-q9')
   useAsk((async () => ({ ok: true })) as any)
   await sendAnswer(key, { chat: 'x', text: texts[0], replyTask: 'T-1' })
   forgetAnswers()
@@ -120,7 +121,7 @@ test('the card never takes the question back itself on a chat answer: Shepherdr 
   const t = snap.tasks.find((x) => handUpOf(snap, x)?.handUp.choices?.length)!
   const u = handUpOf(snap, t)!.handUp
   useAsk((async () => ({ ok: true })) as any)
-  await sendAnswer(answerKey(u.lead, u.what), { chat: 'x', text: answerText(u.what, u.choices![0]), replyTask: t.id })
+  await sendAnswer(answerKey(u.lead), { chat: 'x', text: answerText(u.what, u.choices![0]), replyTask: t.id })
   const html = renderToStaticMarkup(<HandUpCard snap={snap} t={t} />)
   expect(html).toContain(`“${u.choices![0]}” reached Shepherdr, which passes it to the task.`)
 })
@@ -128,7 +129,7 @@ test('the card never takes the question back itself on a chat answer: Shepherdr 
 test('two tabs: the second pick is refused and that tab shows the first one, sent once', async () => {
   const s = service()
   useAsk(s.link)
-  const key = answerKey('w-q1', Q)
+  const key = answerKey('w-q1')
   expect(await send(key, 0)).toMatchObject({ state: 'went', said: saidKey(texts[0]) })
   // tab B: a page of its own, whose card still offers both
   forgetAnswers()
@@ -140,7 +141,7 @@ test('two tabs: the second pick is refused and that tab shows the first one, sen
 test('a reload while it was unconfirmed: the card asks, and shows which answer went', async () => {
   const s = service()
   useAsk(s.link)
-  const key = answerKey('w-q2', Q)
+  const key = answerKey('w-q2')
   await send(key, 1)
   forgetAnswers()
   expect(await checkAnswer(key)).toMatchObject({ state: 'went' })
@@ -150,7 +151,7 @@ test('a reload while it was unconfirmed: the card asks, and shows which answer w
 test('a reply lost on the way back: Retry with the same id, never a second send', async () => {
   const s = service()
   useAsk(s.link)
-  const key = answerKey('w-q3', Q)
+  const key = answerKey('w-q3')
   s.loseNext()
   expect(await send(key, 0)).toMatchObject({ state: 'lost', error: LOST })
   // asking about it never turns a lost one into nothing
@@ -163,7 +164,7 @@ test('the card: the answer on its way marked, the others wait, its line says so;
   const snap = snapshot('pins') as Snapshot
   const t = snap.tasks.find((x) => handUpOf(snap, x)?.handUp.choices?.length)!
   const u = handUpOf(snap, t)!.handUp
-  const key = answerKey(u.lead, u.what)
+  const key = answerKey(u.lead)
   const words = u.choices!.map((c) => answerText(u.what, c))
   useAsk((async () => ({ ok: true, waiting: true, waitsFor: 'answer' })) as any)
   await sendAnswer(key, { chat: 'x', text: words[0], replyTask: t.id })
