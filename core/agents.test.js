@@ -1,3 +1,4 @@
+import { withAskWait } from "./ask-wait.js";
 import { expect, test } from "bun:test";
 import * as AGall from "./agents.js";
 import { DEFAULTS, argvFor, current, extraFlags, forkArgv, FORK_LIVE, line, liveTaskAgent, menuFor, modelSections, parseDefaults, parsePicks, pickKey, resumeArgv, rowFor, withPin, withRecent, speedFor, speedOf, codexTier, speedName, speedWordOf } from "./agents.js";
@@ -94,7 +95,8 @@ test("#1001: a restart keeps only the agent's own flags, never its launcher's (b
   expect(base[0]).toBe("codex");
   expect(argv.slice(0, 2)).toEqual(["codex", "resume"]);
   const c = argvFor({ agent: "claude", model: "opus" }, { agent: "claude", argv: wrapped("claude", "--add-dir", "/x", "hi"), session: "S2" }).argv;
-  expect(c).toEqual(["claude", "--add-dir", "/x", "--model", "opus", "--settings", '{"fastMode":false}', "--resume", "S2"]);
+  // dmalis/shepherdr#670: its own --settings carry the question hook's day too
+  expect(c).toEqual(["claude", "--add-dir", "/x", "--model", "opus", "--settings", JSON.stringify(withAskWait({ fastMode: false })), "--resume", "S2"]);
   expect(forkArgv("codex", wrapped("codex", "-m", "gpt-6-sol"), "S3")).toEqual(["codex", "fork", "-m", "gpt-6-sol", "--no-daemon", "S3"]);
 });
 
@@ -175,7 +177,7 @@ test("Ultrafast shows where OpenAI publishes it, and starts Codex on that tier",
   // a fork keeps it
   expect(forkArgv("codex", argv, "S")).toContain('service_tier="ultrafast"');
   // Claude Code has no Ultrafast: it reads as Fast
-  expect(argvFor({ agent: "claude", model: "opus", fast: "ultrafast" }, { agent: "claude", argv: ["claude"] }).argv).toContain('{"fastMode":true}');
+  expect(argvFor({ agent: "claude", model: "opus", fast: "ultrafast" }, { agent: "claude", argv: ["claude"] }).argv).toContain(JSON.stringify(withAskWait({ fastMode: true })));
 });
 
 test("a model without Ultrafast falls back to Fast, one without Fast to standard", () => {

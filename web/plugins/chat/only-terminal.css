@@ -1,0 +1,6 @@
+/* dmalis/shepherdr#670: a terminal card's one line on why only its terminal can answer it (cards.tsx TerminalCard):
+   muted, with the info icon, as the box's ask line (asking.css .askline), so it reads as the reason, not a choice */
+.card .onlyterm{display:flex;align-items:flex-start;gap:6px;color:var(--muted);font-size:var(--sec);line-height:var(--secl)}
+.msgs .card .onlyterm{font-size:var(--chat2);line-height:var(--chat2l)}
+.card .onlyterm>.i{flex:none;width:16px;height:16px;margin-top:calc((var(--secl) - 16px) / 2)}
+.msgs .card .onlyterm>.i{margin-top:calc((var(--chat2l) - 16px) / 2)}

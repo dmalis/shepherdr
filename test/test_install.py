@@ -2098,3 +2098,49 @@ class InstalledBuild(unittest.TestCase):
             f.write("changed there\n")
         _, rec = self.install(self.there(sh.pack(share)))
         self.assertNotIn("build", rec, "a changed installed folder's build can't be known")
+
+
+class AskHookTimeout(unittest.TestCase):
+    """dmalis/shepherdr#670: Claude Code ended the question hook at its 30-minute timeout, so a question asked while the
+    person was away could only be answered in its terminal. Its day-long wait comes in each agent's own launch
+    (core/ask-wait.js, herdr-task's own_argv), never by changing the person's Claude or Codex settings: an install writes
+    the hooks as before, and an update leaves an entry that is there as it is."""
+
+    def setUp(self):
+        self.root = tempfile.mkdtemp(prefix="shepherdr-test-")
+        os.makedirs(os.path.join(self.root, ".claude"))
+        os.makedirs(os.path.join(self.root, ".codex"))
+        self.sh = installer()
+        self.ours = f"sh '{os.path.join(self.root, SHARE)}/hooks/ask-hook.sh'"
+
+    def tearDown(self):
+        shutil.rmtree(self.root, ignore_errors=True)
+
+    def test_an_update_leaves_the_agents_settings_as_they_are(self):
+        before = {"model": "x", "hooks": {"PermissionRequest": [{"hooks": [{"type": "command", "command": self.ours, "timeout": 900}]}],
+                                         "SessionStart": [{"hooks": [{"type": "command", "command": "mine", "timeout": 5}]}]}}
+        for f in (".claude/settings.json", ".codex/hooks.json"):
+            with open(os.path.join(self.root, f), "w") as h:
+                json.dump(before, h)
+        self.sh.set_hooks(self.sh.Run(self.root, False), {}, True)
+        for f in (".claude/settings.json", ".codex/hooks.json"):
+            with open(os.path.join(self.root, f)) as h:
+                after = json.load(h)
+            self.assertEqual(after["hooks"]["PermissionRequest"], before["hooks"]["PermissionRequest"], f)
+            self.assertEqual(after["model"], "x")
+
+    def test_the_hook_waits_as_long_as_its_timeouts(self):
+        # ask-hook.sh's own limit for Claude is the timeout each launch gives it; Codex's stays 30 minutes
+        with open(os.path.join(ROOT, "hooks", "ask-hook.sh")) as f:
+            hook = f.read()
+        self.assertRegex(hook, r"\nlimit=86400\n")
+        self.assertRegex(hook, r"\n  limit=1800\n")
+        sys.path.insert(0, os.path.join(ROOT, "mods", "tasks", "bin"))
+        from herdr_task import launch
+        self.assertEqual(launch.CLAUDE_ASK_TIMEOUT, 86400)
+        self.assertEqual(launch.ASK_TIMEOUT, 1800)
+        with open(os.path.join(ROOT, "core", "ask-wait.js")) as f:
+            core = f.read()
+        self.assertIn("export const CLAUDE_ASK_WAIT = 86400;", core)
+        # the Assistant's launch hook and herdr-task's carry-over give the same words
+        self.assertIn(f"export const ASK_WAIT_COMMAND = '{launch.ASK_WAIT_COMMAND}';", core)

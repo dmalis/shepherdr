@@ -754,7 +754,11 @@ export const chats: Record<string, Chat> = Object.fromEntries(
       a('I made a mock-up of the new checkout. Have a look.'), { id: `m${++n}`, who: 'agent', artifact: { id: 'a-mock', v: 2 } }, a('Started SHOP-15, added from Everything.'), { id: `m${++n}`, who: 'agent', news: { task: 'SHOP-14', ref: 'SHOP-14', event: 'needs-you', needs: 'asks', mark: 'needs', what: 'needs the person', text: "Which provider should I switch to, Stripe or Adyen? I'd go with Stripe." } }, ask('q-pay', '', byPay, ['Stripe', 'Adyen']), a('SHOP-16 started on its schedule in #shop. It found 3 packages behind and is updating them.', { suggest: 'How is the checkout button going?' })], sonnet),
     // working, nothing written yet: the working sign alone (SHEP-313)
     chat(P.blog, [a('To see it yourself, run this in the blog folder:\n\n```\nbun run dev\n```'), me('!git status --short', { command: { state: 'done', out: ' M web/src/archive.ts\n?? drafts/november.md' } }), me('!bun test archive', { command: { state: 'failed', out: 'archive.test.ts:\n✗ links to every month [4.21ms]\n  Expected: "/archive/2026/11"\n  Received: "/archive/undefined"\n\n 0 pass\n 1 fail' } }), me('The link to the archive is broken too. Can you fix it?', { reactions: [{ emoji: '👍', by: 'both' }] })], sonnet, { working: true, doing: "Running python3 - <<'EOF' p='web/src/archive.ts'" }),
-    chat(P.notes, [], sonnet),
+    // dmalis/shepherdr#670: #notes' Shepherdr asked the day before and nobody answered in the app for 24 hours, so
+    // Claude Code took it back to its terminal: the card opens it, and its one line says why
+    chat(P.notes, [ask('scr-t60-1', 'Claude Code is waiting for an answer', undefined, ['Sort by topic (Recommended) · One folder per topic, the newest notes first', 'Sort by month · One folder per month, as the files were written', 'Leave them as they are'], {
+      press: true, noNote: true, screen: "Last year's notes are 412 files in one folder. How should I sort them?",
+      onlyTerminal: 'This waited 24 hours for an answer in the app, so now only its terminal can answer it.' })], sonnet),
     // dmalis/shepherdr#51: bubbles that point at a list a few messages up show which message they answer, and a tapped
     // one goes as a reply to it
     chat(P.docs, [
@@ -775,6 +779,7 @@ export const chats: Record<string, Chat> = Object.fromEntries(
     // never-stalls 2(b): its reviewer, the worker's child, asks: the card names it by the reviewer's own labels and
     // opens the reviewer's terminal
     chat('BLOG-12/worker', [ask('scr-t43-1', 'A reviewer of Add an RSS feed asks to trust this folder', undefined, ['Yes, I trust this folder', 'No, exit'], { press: true, noNote: true, terminalChat: 't:t43',
+      onlyTerminal: 'Only you can trust a folder, in its terminal: Shepherdr never does it for you.',
       // its task folder is a worktree of the blog repo: the card's tip trusts the repo once (service/trust-tip.ts)
       trust: { cli: 'Claude Code', folder: '/Users/sam/.local/share/shepherdr/worktrees/blog/add-an-rss-feed', waits: "Claude Code won't start in /Users/sam/.local/share/shepherdr/worktrees/blog/add-an-rss-feed until you trust this folder.", allows: "Trusting it lets the folder's project settings and hooks run.",
         tip: { key: 'mac-mini:claude:/Users/sam/dev/blog', machine: 'mac-mini', folder: '/Users/sam/dev/blog', lead: "Trust this repo once, so its next tasks don't ask:", command: 'cd /Users/sam/dev/blog && claude', then: 'answer “Yes, I trust this folder”, then type /exit.', covers: 'Its task folders are worktrees of it, so trusting it covers them.' } } })], opus, {

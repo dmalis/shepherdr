@@ -1937,7 +1937,7 @@ class NoFalseNeedsYou(unittest.TestCase):
     def test_a_question_on_the_card_needs_you_while_it_reads_working(self):
         """#995: a worker sat on its AskUserQuestion card, the task Working (needs None) and then stalled. The card's
         request (ask-hook.sh's file) makes it Needs you, with the question as its reason; one a killed hook left
-        behind, older than the hook's 30 minutes, doesn't."""
+        behind, older than the hook's day (dmalis/shepherdr#670; it was 30 minutes), doesn't."""
         req = os.path.join(self.agents.HOME, ".config", "herdr-app", "data", "chat-asks", "req")
         os.makedirs(req, exist_ok=True)
         self.addCleanup(lambda: [os.remove(os.path.join(req, n)) for n in os.listdir(req)])
@@ -1949,7 +1949,10 @@ class NoFalseNeedsYou(unittest.TestCase):
         self.assertEqual(self.status(working)[:2], ("needs", "asks"))
         self.assertTrue(self.agents.asking(working[0]))
         self.assertEqual(self.agents.ask_reason(self.task, "t1", self.agents.held_ask("t1")), "Scope or green?")
+        # dmalis/shepherdr#670: still a question after the old 30 minutes, as its card still is
         os.utime(p, (self.clock / 1000 - 32 * 60, self.clock / 1000 - 32 * 60))
+        self.assertEqual(self.status(working)[:2], ("needs", "asks"))
+        os.utime(p, (self.clock / 1000 - 24 * 3600 - 120, self.clock / 1000 - 24 * 3600 - 120))
         self.assertEqual(self.status(working), ("working", None, None))
 
     def held(self, req, hook_pid=None, ago_s=60):
@@ -8695,7 +8698,8 @@ class CodexAsksOnTheCard(unittest.TestCase):
         st = json.loads(argv[argv.index("--settings") + 1])
         [entry] = st["hooks"]["PermissionRequest"]
         self.assertIn(" _allow --command ", entry["hooks"][0]["command"])
-        self.assertEqual(entry["hooks"][0]["timeout"], launch.ASK_TIMEOUT)
+        # dmalis/shepherdr#670: a day, as ask-hook.sh waits for Claude (at 30 minutes only its terminal could answer)
+        self.assertEqual(entry["hooks"][0]["timeout"], 86400)
         self.assertFalse(st["fastMode"])
         self.assertIn("Stop", st["hooks"])
         # resumed (its argv given again): still one hook, and its allow rules not repeated
@@ -8703,6 +8707,11 @@ class CodexAsksOnTheCard(unittest.TestCase):
         st2 = json.loads(again[again.index("--settings") + 1])
         self.assertEqual(len(st2["hooks"]["PermissionRequest"]), 1)
         self.assertEqual(st2["permissions"]["allow"], st["permissions"]["allow"])
+        # dmalis/shepherdr#670: resumed with an older launch's 30 minutes, it waits a day too
+        st["hooks"]["PermissionRequest"][0]["hooks"][0]["timeout"] = 1800
+        old = launch.own_argv(argv[:argv.index("--settings") + 1] + [json.dumps(st)] + argv[argv.index("--settings") + 2:])
+        [entry] = json.loads(old[old.index("--settings") + 1])["hooks"]["PermissionRequest"]
+        self.assertEqual(entry["hooks"][0]["timeout"], 86400)
         # no --settings of its own: one is added
         plain = launch.own_argv(["claude", "go"])
         self.assertIn("PermissionRequest", json.loads(plain[2])["hooks"])
@@ -8796,9 +8805,42 @@ class CodexAsksOnTheCard(unittest.TestCase):
         # started with them already: its own --settings carried, the rules once each
         again, _ = carry_over.resume_command({**k, "argv": argv}, {"session": "S2", "kind": "claude"})
         self.assertEqual(self._allowed(again).count(f"Edit(/{tmp}/**)"), 1)
-        for lb in ({"herdr.task": "dev#6", "herdr.role": "reviewer"}, {"herdr.task": "dev#6", "herdr.role": "helper"}, {}):
+        for lb in ({"herdr.task": "dev#6", "herdr.role": "reviewer"}, {"herdr.task": "dev#6", "herdr.role": "helper"}):
             argv, _ = carry_over.resume_command({**k, "labels": lb}, {"session": "S1", "kind": "claude"})
             self.assertNotIn("--settings", argv, lb)
+        # an Assistant: no temp folder rules, only its question hook's day (dmalis/shepherdr#670)
+        argv, _ = carry_over.resume_command({**k, "labels": {}}, {"session": "S1", "kind": "claude"})
+        self.assertEqual(self._allowed(argv), [])
+
+    def test_a_carried_over_claude_agent_waits_a_day_on_its_question(self):
+        # dmalis/shepherdr#670: carry-over resumes from the saved argv: a worker launched with its hook's 30 minutes
+        # and an Assistant launched with none of its own both wait a day from then on; a reviewer keeps its own
+        sys.path.insert(0, BIN)
+        from herdr_task import carry_over, launch
+        allow = {"type": "command", "command": "/x/python3 /x/herdr-task _allow --command /x/herdr-task", "timeout": 1800}
+        old = json.dumps({"fastMode": False, "hooks": {"PermissionRequest": [{"hooks": [allow]}], "Stop": [{"hooks": []}]}})
+        worker = {"argv": ["claude", "--settings", old, "the brief"], "labels": {"herdr.task": "dev#6"}}
+        argv, _ = carry_over.resume_command(worker, {"session": "S1", "kind": "claude"})
+        st = json.loads(argv[argv.index("--settings") + 1])
+        self.assertEqual([h["timeout"] for e in st["hooks"]["PermissionRequest"] for h in e["hooks"]], [86400])
+        self.assertIn("_allow", st["hooks"]["PermissionRequest"][0]["hooks"][0]["command"])
+        self.assertEqual((st["fastMode"], list(st["hooks"])), (False, ["PermissionRequest", "Stop"]))
+        assistant = {"argv": ["sh", "-c", "x", "claude", "--model", "opus", "--settings", '{"fastMode":true}'], "labels": {}}
+        argv, _ = carry_over.resume_command(assistant, {"session": "S2", "kind": "claude"})
+        st = json.loads(argv[argv.index("--settings") + 1])
+        self.assertTrue(st["fastMode"])
+        self.assertEqual(st["hooks"]["PermissionRequest"], [{"hooks": [{"type": "command", "command": launch.ASK_WAIT_COMMAND, "timeout": 86400}]}])
+        # resumed again: still one
+        again, _ = carry_over.resume_command({**assistant, "argv": argv}, {"session": "S3", "kind": "claude"})
+        self.assertEqual(len(json.loads(again[again.index("--settings") + 1])["hooks"]["PermissionRequest"]), 1)
+        reviewer = {**worker, "labels": {"herdr.task": "dev#6", "herdr.role": "reviewer"}}
+        argv, _ = carry_over.resume_command(reviewer, {"session": "S4", "kind": "claude"})
+        self.assertEqual(json.loads(argv[argv.index("--settings") + 1]), json.loads(old))
+        # a task worker restarted from an Assistant-style argv (the service's argvFor) keeps only its own hook
+        mixed = json.dumps({"hooks": {"PermissionRequest": [{"hooks": [{"type": "command", "command": launch.ASK_WAIT_COMMAND, "timeout": 86400}]}]}})
+        own = launch.own_argv(["claude", "--settings", mixed, "go"])
+        [entry] = json.loads(own[own.index("--settings") + 1])["hooks"]["PermissionRequest"]
+        self.assertIn(" _allow --command ", entry["hooks"][0]["command"])
 
     def test_launch_gives_a_claude_worker_its_temp_folder_on_start_resume_and_restart(self):
         # dmalis/shepherdr#528: every start of a task's Claude worker goes through launch(): a first start, a resume
@@ -18244,7 +18286,12 @@ class NeverTypedIntoAShell(unittest.TestCase):
         self.assertIn("--keep", r, "no tab: kept in the background, as restart.sh")
         for label in ("herdr.role=coordinator", "herdr.space=sp1", "herdr.coordinator.space=sp1", "herdr.agent=claude"):
             self.assertIn(label, r)
-        self.assertEqual(r[-6:], ["claude", "--model", "opus", "--resume", "s-1", "<herdr-news>SHOP-7 is ready</herdr-news>"])
+        self.assertEqual(r[-5:], ["--model", "opus", "--resume", "s-1", "<herdr-news>SHOP-7 is ready</herdr-news>"])
+        # dmalis/shepherdr#670: the resume carries its question hook's day (launch.assistant_ask_wait)
+        from herdr_task import launch
+        self.assertEqual(r[-8:-6], ["claude", "--settings"])
+        self.assertEqual(json.loads(r[-6]), {"hooks": {"PermissionRequest": [{"hooks": [
+            {"type": "command", "command": launch.ASK_WAIT_COMMAND, "timeout": 86400}]}]}})
         self.assertIn(["hc", "kill", "t3"], self.calls)
         self.assertIn(["hc", "rm", "t3"], self.calls)
 
