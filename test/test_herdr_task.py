@@ -3774,6 +3774,10 @@ class WorkAfterTheMerge(unittest.TestCase):
         self.git(self.main, "merge", "-q", "--ff-only", mine)
         self.git(self.main, "revert", "--no-edit", mine)
         self.assertTrue(self.after_merge.unsaved(self.store, self.task))
+        words = self.after_merge.ready_words(self.store, self.task, self.after_merge.record(self.store, self.task))
+        self.assertTrue("can't tell" in words or "still changes" in words, words)  # never "nothing" while kept
+        self.assertIn("retry.txt", words)
+        self.assertNotIn("End your turn", words)
 
     def test_a_carried_change_reverted_on_main_and_its_follow_up_is_kept(self):
         """#630 review 4: rebased; a follow-up carries Retry; main fast-forwards to Retry and reverts it, and so does the
@@ -3790,18 +3794,10 @@ class WorkAfterTheMerge(unittest.TestCase):
         self.put("timeout.txt", "timeout\n", "Time out")
         self.follow_up()
         self.assertTrue(self.after_merge.unsaved(self.store, self.task))
-
-    def test_an_older_record_never_makes_a_second_follow_up_for_the_same_commit(self):
-        """#630 review 4: a record from before after_merge_carries, its first follow-up's branch holding Retry; Time out
-        added: each read offers only Time out (the follow-up task names the task it follows)."""
-        tip = self.merged()
-        self.task.update(state="done", merged=True, merged_head=tip, merged_head_by="github", space="sp1")
-        self.put("retry.txt", "retry\n", "Retry")
-        self.follow_up()
-        self.task.pop("after_merge_carries")
-        self.put("timeout.txt", "timeout\n", "Time out")
-        for _ in range(2):
-            self.assertEqual([c["s"] for c in self.after_merge.record(self.store, self.task)["commits"]], ["Time out"])
+        words = self.after_merge.ready_words(self.store, self.task, self.after_merge.record(self.store, self.task))
+        self.assertTrue("can't tell" in words or "still changes" in words, words)  # never "nothing" while kept
+        self.assertIn("retry.txt", words)
+        self.assertNotIn("End your turn", words)
 
     def test_two_follow_ups_never_make_a_third(self):
         """#630 review 3: one follow-up carried Retry, a second Time out: each commit is on one of their branches, so

@@ -131,10 +131,7 @@ def follow_branches(main, t, s=None):
     names = list(t.get("after_merge_carries") or [])
     if s is not None:
         fid = ((t.get("after_merge") or {}).get("follow_up") or {}).get("id")
-        me = s.ref(t)
-        # each follow-up task names the task it follows: found even when this one's record lost the link (an older one)
-        names += [x.get("branch") for x in s.data.get("tasks", [])
-                  if (fid and x.get("id") == fid) or (x.get("follows") and x.get("follows") == me)]
+        names += [x.get("branch") for x in s.data.get("tasks", []) if fid and x.get("id") == fid]
     tips = []
     for br in names:
         sha = _rev(main, f"refs/heads/{br}^{{commit}}") if br else None
