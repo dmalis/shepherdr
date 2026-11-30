@@ -46,7 +46,8 @@ AFTER = {
     "installing": ("tried", "merged", "settled"),
     "installed": ("installing",),
     "healthy": ("installed",),
-    "rolling-back": ("installing", "installed"),
+    # from a finished run's phase too: `recover`, back to the recovery point after a healthy install (#619)
+    "rolling-back": ("installing", "installed", None) + FINAL,
     "rolled-back": ("rolling-back",),
     "broken": ("installing", "installed", "rolling-back"),
 }

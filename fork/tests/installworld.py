@@ -90,6 +90,8 @@ if a[:2] == ["auto", "show"]:
 if a[:1] == ["assistants"]:
     rows = cfg["assistants_after"] if "--refresh" in a and cfg.get("assistants_after") is not None else cfg["assistants"]
     print(json.dumps(rows)); sys.exit(0)
+if cfg.get("starts_fail") and (a[:1] in (["start"], ["add"], ["run"]) or a[:2] == ["auto", "run-now"]):
+    sys.exit("Refused: the task can't start")      # a broken install whose task starts fail (#619)
 if a[:1] == ["update-shepherdr"]:
     key = a[1]
     if "--status" in a:
@@ -138,6 +140,8 @@ def head_version(folder):
 # The toy's own herdr-task: `list --json` answers as the real one does (health's tasks line runs it in a scratch store)
 TOY_HT = """#!/usr/bin/env python3
 import json, os, sys
+if sys.argv[1:2] in (["start"], ["add"], ["run"]) and os.environ.get("FAKE_HT_STARTS_FAIL"):
+    sys.exit("Refused: the task can't start")
 if sys.argv[1:2] == ["list"] and os.environ.get("HERDR_TASK_STORE") and not os.environ.get("FAKE_HT_BROKEN"):
     print(json.dumps({"folder": "f", "kind": "folder", "tasks": [], "archived": 0}))
 """
@@ -432,6 +436,9 @@ class World(unittest.TestCase):
 
     def rollback(self, live=True, **kw):
         return install.rollback(self.p, self.RUN, self.space, live=live, **kw)
+
+    def recover(self, live=True, **kw):
+        return install.recover(self.p, self.RUN, self.space, live=live, **kw)
 
     def baseline(self, capture=False, live=True):
         return install.baseline(self.p, self.RUN, self.space, capture=capture, live=live)

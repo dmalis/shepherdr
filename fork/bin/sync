@@ -14,6 +14,8 @@ when its step passed.
   install <sha> --run <key> --folder <space>   the checks, the install folder moved, the update asked for and read
   health <sha> --run <key> --folder <space>    the health check; a pass makes the candidate the baseline
   rollback --run <key> --folder <space>    back to the baseline, verified by health on it
+  recover --run <key> --folder <space>     on the person's ask: back to the recovery point (the newest install CI
+                                           passed) after a healthy install broke, verified by health on it
   public-check <file>                      refuses text with paths, hosts, emails or raw output before GitHub
   finish --run <key> --folder <space> [--says "<what's new>"]   the exact completion command for the outcome
                                            (outcome again: merges are pending, settle again; next: ci)
@@ -351,6 +353,10 @@ def rollback(a, p):
     return install.rollback(p, a.run, a.folder, live=live(a))
 
 
+def recover(a, p):
+    return install.recover(p, a.run, a.folder, live=live(a))
+
+
 def finish(a, p):
     return gate.finish(p, a.run, a.folder, os.path.abspath(a.repo), says=a.says, cfg_hostname=hostname(p),
                        wait_ci=a.wait_ci)
@@ -489,6 +495,8 @@ COMMANDS = [
     ("install", "moves the install folder and asks for the update, then reads its outcome", sha_args, install_step),
     ("health", "the health check on the installed candidate", sha_args, health),
     ("rollback", "back to the baseline, verified", run_args, rollback),
+    ("recover", "on the person's ask: back to the recovery point after a healthy install broke, verified", run_args,
+     recover),
     ("public-check", "refuses text with paths, hosts, emails or raw output", public_check_args, public_check),
     ("finish", "the exact completion command for the run's outcome", finish_args, finish),
     ("ci", "CI's verdict on this run's installs of our merges, then the completion command", run_args, ci),

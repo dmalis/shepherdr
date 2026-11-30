@@ -697,6 +697,150 @@ class Outcomes(World):
             st.update(phase="merged", install=None, rollback=None, quarantine=[])
 
 
+class Recover(World):
+    """dmalis/shepherdr#619: `recover`, back to the recovery point after an install that passed health and broke
+    later. C is installed and healthy; the recovery point is B (the last install CI passed)."""
+
+    def setUp(self):
+        super().setUp()
+        self.ready_to_install()
+        self.set(plan=["ok"])
+        self.install()
+        self.health()
+        with state.locked(self.p) as st:
+            st["recovery"] = {"sha": self.B, "version": "3.2.21", "tag": "ours-3.2.21-1", "at": state.stamp()}
+        self.assertEqual((self.st()["phase"], self.head(), len(self.asks())), ("healthy", self.C, 1))
+
+    def test_back_to_the_recovery_point_verified_by_health(self):
+        self.set(plan=["ok"])
+        out = self.recover()
+        self.assertEqual((out["outcome"], out["baseline"], out["version"], out["quarantined"]),
+                         ("rolled-back", self.B, "3.2.21", self.C))
+        self.assertEqual([x["line"] for x in out["lines"]],
+                         ["record", "files", "web", "tasks", "assistants", "scheduler", "doctor"])
+        st = self.st()
+        self.assertEqual((st["phase"], self.head(), st["baseline"]["sha"], st["baseline"]["tag"]),
+                         ("rolled-back", self.B, self.B, "ours-3.2.21-1"))
+        self.assertEqual(state.quarantined(st, self.C)["step"], install.RECOVER_STEP)
+        self.assertFalse(state.quarantined(st, self.B))
+        self.assertEqual(len(self.asks()), 2, "one update, from the run's own terminal")
+        self.assertEqual(self.asks()[-1][1:4], ["update-shepherdr", self.RUN, "--folder"])
+        with open(os.path.join(self.share, "installed.json")) as f:
+            self.assertEqual(json.load(f)["version"], "3.2.21")
+        self.assertEqual(len(self.calls("doctor")), 2, "health on the recovery point ran doctor")
+        # the install it left is never the recovery point again, and C never installs again unchanged
+        self.assertEqual(__import__("sync.merged").merged.recovery(st)["sha"], self.B)
+        with self.assertRaises(Refused) as e:
+            self.recover()
+        self.assertIn("already installed", e.exception.why)
+
+    def test_the_command(self):
+        """fork/bin/sync recover, on a scratch root: one JSON line, the same outcome."""
+        self.set(plan=["ok"])
+        code, out = self.sync("recover")
+        self.assertEqual((code, out["outcome"], out["baseline"]), (0, "rolled-back", self.B))
+        self.assertEqual(self.head(), self.B)
+
+    def test_refused_without_a_recovery_point(self):
+        for point in (None, {"sha": None}, "C"):
+            with self.subTest(point=point):
+                with state.locked(self.p) as st:
+                    st["recovery"] = {"sha": self.C, "version": "3.2.22"} if point == "C" else point
+                with self.assertRaises(Refused) as e:
+                    self.recover()
+                self.assertEqual(e.exception.fields["outcome"], "stop")
+                self.assertIn("already installed" if point == "C" else "no recovery point", e.exception.why)
+                self.assertEqual((self.st()["phase"], self.head(), len(self.asks())), ("healthy", self.C, 1))
+
+    def test_refused_when_the_install_folder_moved(self):
+        other = self.new_candidate("3.2.30")
+        git(self.folder, "fetch", "-q", "fork", "main")
+        git(self.folder, "checkout", "-q", "--detach", other)
+        with self.assertRaises(Refused) as e:
+            self.recover()
+        self.assertEqual((e.exception.fields["outcome"], e.exception.fields["gate"]), ("stop", "folder"))
+        st = self.st()
+        self.assertEqual((st["phase"], self.head(), len(self.asks())), ("healthy", other, 1), "nothing moved")
+        self.assertFalse(state.quarantined(st, self.C))
+        git(self.folder, "checkout", "-q", "--detach", self.C)
+        with open(os.path.join(self.folder, "install.sh"), "a") as f:
+            f.write("# changed\n")
+        with self.assertRaises(Refused) as e:
+            self.recover()
+        self.assertIn("uncommitted changes", e.exception.why)
+        self.assertEqual((self.st()["phase"], self.head()), ("healthy", self.C))
+
+    def test_refused_mid_run_and_for_a_quarantined_point(self):
+        with state.locked(self.p) as st:
+            st["phase"] = "tried"
+        with self.assertRaises(Refused) as e:
+            self.recover()
+        self.assertIn("phase is tried", e.exception.why)
+        with state.locked(self.p) as st:
+            st["phase"] = "healthy"
+            state.quarantine(st, self.B, "health (doctor)")
+        with self.assertRaises(Refused) as e:
+            self.recover()
+        self.assertEqual(e.exception.fields["gate"], "quarantine")
+        self.assertEqual((self.head(), len(self.asks())), (self.C, 1))
+
+    def test_the_run_terminal_and_the_hooks_check(self):
+        with mock.patch.dict(os.environ, {"HERDR_BROWSER_TASK": "OTHER-2"}):
+            with self.assertRaises(Refused) as e:
+                self.recover()
+        self.assertEqual(e.exception.fields["gate"], "permission")
+        with mock.patch.object(install, "hooks_would_change", return_value=[".claude/settings.json"]):
+            with self.assertRaises(Refused) as e:
+                self.recover()
+        self.assertEqual(e.exception.fields["gate"], "hooks")
+        self.assertEqual((self.st()["phase"], self.head(), len(self.asks())), ("healthy", self.C, 1))
+
+    def test_failing_health_on_the_recovery_point_is_broken(self):
+        self.set(plan=["ok"], doctor_fails=True)
+        with self.assertRaises(Refused) as e:
+            self.recover()
+        self.assertEqual(e.exception.fields["outcome"], "broken")
+        self.assertIn("health on the recovery point failed at doctor", e.exception.why)
+        st = self.st()
+        self.assertEqual((st["phase"], st["lease"]["run"], st["baseline"]["sha"]), ("broken", self.RUN, self.C))
+        self.assertTrue(state.quarantined(st, self.C) and state.quarantined(st, self.B), "both SHAs")
+        self.assertEqual(self.finish()["outcome"], "unknown")
+
+    def test_a_failed_update_is_broken(self):
+        self.set(plan=["failed"])
+        with self.assertRaises(Refused) as e:
+            self.recover()
+        self.assertEqual(e.exception.fields["outcome"], "broken")
+        self.assertEqual(self.st()["phase"], "broken")
+
+    def test_still_recovers_when_every_task_start_fails(self):
+        self.set(plan=["ok"], starts_fail=True)
+        with mock.patch.dict(os.environ, {"FAKE_HT_STARTS_FAIL": "1"}):
+            self.assertEqual(subprocess.run(["herdr-task", "start", "X-1"], capture_output=True).returncode, 1)
+            out = self.recover()
+        self.assertEqual((out["outcome"], self.head()), ("rolled-back", self.B))
+        started = [c for c in self.calls("herdr-task") if c[1] in ("start", "add", "run") or c[1:3] == ["auto", "run-now"]]
+        self.assertEqual(started, [["herdr-task", "start", "X-1"]], "recover starts no task")
+
+    def test_a_recover_that_died_resumes_through_rollback(self):
+        """The walk resumes phase rolling-back with `rollback`: a recover under way goes on as a recover."""
+        self.set(plan=["running"])
+        with self.assertRaises(Refused) as e:
+            self.recover()
+        self.assertEqual(e.exception.fields["outcome"], "wait")
+        self.assertEqual((self.st()["phase"], self.head()), ("rolling-back", self.B))
+        u = self.load_cfg()["updates"][self.RUN]
+        self.set(updates={self.RUN: dict(u, state="ok", done_at=u["at"] + 1)})
+        __import__("installworld").fake_update(self.load_cfg())
+        out = self.rollback()
+        self.assertEqual((out["outcome"], out["baseline"]), ("rolled-back", self.B))
+        self.assertEqual(len(self.asks()), 2, "never asked twice")
+
+    def finish(self):
+        with mock.patch.object(gate, "fetch_for_finish"), mock.patch.object(gate, "branch_problem"):
+            return gate.finish(self.p, self.RUN, self.space, self.wt)
+
+
 class Resume(World):
     """A run that dies is resumed by the next call, never repeated blindly."""
 

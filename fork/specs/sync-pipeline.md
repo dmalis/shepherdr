@@ -313,6 +313,29 @@ sanitized words (which step, which check failed, the versions), never the instal
 
 A quarantined SHA stays out until a new commit replaces it. A fix is a new SHA, so it is tried like any candidate.
 
+### Recover (dmalis/shepherdr#619)
+
+`rollback` serves only the run's own candidate before health passes. An install that passed health and broke later
+goes back with `recover --run <key> --folder <space>`, only when the person asks: rollback's steps aimed at the
+recovery point (`recovery`, the newest install CI passed).
+
+1. Refused, with nothing moved and the phase as it was: no recovery point recorded, or it is the installed baseline
+   already, or it is quarantined; the phase isn't a finished one (`healthy`, `rolled-back`, `held`, or none); the
+   machine, the runner's CLI or the recorded source, as for an install; the install folder isn't clean at the
+   baseline (someone moved it); the recovery point's commit isn't in the folder; its installer would write an
+   agent's hook file (install's hooks check); live, the ask isn't allowed from this terminal.
+2. Then phase `rolling-back` (the rollback record says `recover`, so a resume through `rollback` goes on as a
+   recover), `checkout --detach <recovery sha>`, the update asked from the run's own terminal, its outcome read.
+3. The agents' hook files as they were before, then health on the recovery point (the lines rollback runs on the
+   baseline). Pass: **rolled back**: the recovery point is the baseline, the install it left is quarantined
+   (`its later use (recover)`, so it is never the recovery point again), and the install is counted (path
+   `recover`). Anything else is **unknown: rollback failed** (phase `broken`, both SHAs quarantined, the lease kept).
+
+It needs only the run's existing terminal and `update-shepherdr`, so it works while task starts are broken: health's
+tasks line lists a scratch store and starts no worker. Live, an Assistants list that can't be read before it moves
+counts as none, so health then checks only that they can be listed after. Nothing calls `recover` on its own yet: the
+per-project "After a broken install" setting and the signals that define "broken" come later.
+
 ## Narrow exceptions
 
 FORK.md lets this schedule's run install. This is everything that permission covers, and nothing else:
@@ -687,7 +710,7 @@ doesn't clear it, but a change to a shipped file does. `settle` ends such a run 
   run. Telling and marking told happen under one lock, the words made again there, so two runs never both tell it.
 - Nothing rolls back on red CI. The newest install whose CI passed is kept as `recovery`: its tag and SHA. A release
   sync's install counts, since its checks passed before it installed. The person can ask to go back to it. Going back
-  is an ordinary update of the install folder to that tag, run by the person or under their yes.
+  is `recover` ([Recover](#recover-dmalisshepherdr619)), run under their yes.
 
 **How often.** As soon as possible, with no quiet wait and no daily or per-run cap. Only one install runs at a time
 (the lease). Two things keep it cheap (dmalis/shepherdr#469, [cheaper-install-runs.md](cheaper-install-runs.md)):

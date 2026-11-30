@@ -1215,6 +1215,9 @@ def rollback(p, run_key, folder, live=True, hostname=None, env=None, now=time.ti
         state.owns_lease(st, run_key, folder)
         phase, ins, rb = st.get("phase"), dict(st.get("install") or {}), dict(st.get("rollback") or {})
         cand, base = st.get("candidate"), dict(st.get("baseline") or {})
+    if phase == "rolling-back" and rb.get("recover"):
+        # a recover that died on the way (the walk resumes rolling-back with rollback): it goes on as a recover
+        return recover(p, run_key, folder, live=live, hostname=hostname, env=env, now=now, sleep=sleep)
     if phase not in ("installing", "installed", "rolling-back") or not ins.get("sha") or ins.get("sha") != cand:
         raise Refused(f"nothing to roll back (phase {phase or 'none'})", outcome="stop")
     base_sha = ins.get("baseline") or base.get("sha")
@@ -1301,6 +1304,153 @@ def broken(p, cand, base_sha, step, health=None):
             state.quarantine(st, cand, (st.get("install") or {}).get("failed") or step)
         if base_sha:
             state.quarantine(st, base_sha, step)
+        st["rollback"] = dict(st.get("rollback") or {}, failed=step, **({"health": health} if health else {}))
+        state.set_phase(st, "broken")
+
+
+# --- recover: back to the recovery point after a healthy install (dmalis/shepherdr#619) ---
+
+RECOVER_STEP = "its later use (recover)"     # the quarantine's step for the install the person went back from
+
+
+def recover(p, run_key, folder, live=True, hostname=None, env=None, now=time.time, sleep=time.sleep):
+    """`recover`: back to the recovery point (the newest install whose CI passed, st["recovery"]), after an install
+    that passed health and broke later. Rollback's steps aimed at that SHA: its checks first (a refusal moves
+    nothing and leaves the phase as it was), the install folder checked out at it, the update asked from the run's
+    own terminal, health on it. Health passing makes it the baseline and quarantines the install it left; anything
+    else is broken, as for rollback. It starts no task: only the run's terminal and update-shepherdr, and health's
+    tasks line lists a scratch store. Called again (phase rolling-back, a recover under way) it resumes."""
+    s = site(p, live, hostname)
+    with state.locked(p) as st:
+        state.owns_lease(st, run_key, folder)
+        phase, rb = st.get("phase"), dict(st.get("rollback") or {})
+        point, base = dict(st.get("recovery") or {}), dict(st.get("baseline") or {})
+        bad = state.quarantined(st, point.get("sha"))
+    if phase != "rolling-back" or not rb.get("recover"):
+        if phase not in state.FINAL and phase is not None:
+            raise Refused(f"the phase is {phase}: finish that first (preflight says where to resume); nothing moved",
+                          outcome="stop")
+        target, left = point.get("sha"), base.get("sha")
+        if not state.SHA.match(target or ""):
+            raise Refused("no recovery point is recorded (no install has passed CI yet); nothing moved",
+                          outcome="stop", gate="recovery")
+        if target == left:
+            raise Refused(f"the recovery point {target[:12]} ({point.get('version')}) is already installed; "
+                          "nothing moved", outcome="stop", gate="recovery")
+        if bad:
+            raise Refused(f"the recovery point {target[:12]} is quarantined (it failed at {bad.get('step')}); "
+                          "nothing moved", outcome="stop", gate="quarantine")
+        before = recover_checks(s, run_key, folder, left, target, env)
+        with state.locked(p) as st:
+            state.owns_lease(st, run_key, folder)
+            if st.get("phase") != phase or (st.get("baseline") or {}).get("sha") != left:
+                raise Refused("the state moved meanwhile; nothing moved", outcome="stop")
+            state.set_phase(st, "rolling-back")
+            st["rollback"] = rb = {"sha": target, "from": left, "recover": True, "version": point.get("version"),
+                                   "tag": point.get("tag"), "at": state.stamp(), "before": before, "ask": None,
+                                   "update": None}
+    target, left = rb["sha"], rb.get("from")
+    if not rb.get("ask"):
+        if not folder_at(s, left, target):
+            recover_broken(p, left, target, "the install folder changed during the recover")
+            raise Refused("the install folder is at neither the installed commit nor the recovery point, or has "
+                          "changes: someone else's change; nothing moved", outcome="broken")
+        try:
+            hold_sync(s)    # the run's hold through the update: the recovery point's healthy doctor lets go
+        except Refused:
+            pass            # it is already there; never a reason to stay on the install that broke
+        if not checkout(s, target):
+            recover_broken(p, left, target, "the recover's checkout")
+            raise Refused(f"the install folder can't be checked out at the recovery point {target[:12]}",
+                          outcome="broken")
+        ask = {"task": run_key, "folder": folder, "asked": int(time.time() * 1000)}
+        with state.locked(p) as st:
+            st["rollback"] = rb = dict(st.get("rollback") or {}, ask=ask)
+        ask_update(s, run_key, folder)
+    got, seen = read_outcome(s, rb["ask"], now=now, sleep=sleep)
+    if got == "wait":
+        raise Refused("the recover's update is still running: call recover again", outcome="wait", update=seen)
+    with state.locked(p) as st:
+        st["rollback"] = dict(st.get("rollback") or {}, update=seen)
+    if got != "ok":
+        recover_broken(p, left, target, "the recover's update")
+        raise Refused(f"the recover's update {'failed' if got == 'failed' else 'has no outcome'}", outcome="broken",
+                      update=seen)
+    was = (rb.get("before") or {}).get("hooks") or {}
+    now_h = hook_shas(s)
+    changed = [f for f in HOOK_FILES if now_h.get(f) != was.get(f)]
+    if changed:
+        # as install's health: a changed hook file is the person's to look at, and nothing undoes it
+        words = ", ".join(HOOK_NAMES[f] for f in changed)
+        recover_broken(p, left, target, "health on the recovery point: an agent's hook file changed",
+                       health=[{"line": "hooks", "ok": False, "why": f"changed: {words}"}])
+        raise Refused(f"an agent's hook file changed during the recover (changed: {words}): nothing undoes it; the "
+                      "person looks", outcome="broken", kind="hooks",
+                      alert=f"changed: {words} during the Shepherdr recover")
+    lines = health_lines(s, s.folder, target, {"before": rb.get("before") or {}}, seen, candidate=False, sleep=sleep)
+    failed = next(((n, w) for n, ok, w in lines if not ok), None)
+    words = [{"line": n, "ok": ok, **({"why": w} if w else {})} for n, ok, w in lines]
+    if failed:
+        recover_broken(p, left, target, f"health on the recovery point ({step_words(*failed)})", health=words)
+        raise Refused(f"health on the recovery point failed at {failed[0]}: {failed[1]}", outcome="broken",
+                      lines=words)
+    rec = record(s) or {}
+    with state.locked(p) as st:
+        st["rollback"] = dict(st.get("rollback") or {}, health=words)
+        st["baseline"] = {"sha": target, "branch": None, "version": rec.get("version"), "source": s.p.show(s.folder),
+                          "at": rec.get("at"), "whole": rec.get("whole"), "installed": state.stamp(),
+                          "tag": rb.get("tag")}
+        if left:
+            state.quarantine(st, left, RECOVER_STEP)
+        r = st.get("run") or {}
+        st["installs"] = (st.get("installs") or [])[-(state.KEEP - 1):] + [
+            {"sha": target, "version": rec.get("version"), "at": state.stamp(), "tag": rb.get("tag"),
+             "run": run_key, "path": "recover"}]
+        state.set_phase(st, "rolled-back")
+    return {"outcome": "rolled-back", "baseline": target, "version": rec.get("version"), "tag": rb.get("tag"),
+            "quarantined": left, "lines": words}
+
+
+def recover_checks(s, run_key, folder, left, target, env=None):
+    """Recover's checks before it moves anything, as install's and rollback's: the updater, the CLI and the recorded
+    source; the install folder clean at the installed baseline; the recovery point's commit in it; its installer would
+    write no agent's hook file (install's hooks check); (live) the ask allowed. Returns health's before-picture, or
+    raises Refused with nothing moved."""
+    updater(s)
+    installed_cli(s)
+    recorded_source(s)
+    head, _, clean = folder_head(s)
+    if not clean:
+        raise Refused("the install folder has uncommitted changes; nothing moved", outcome="stop", gate="folder")
+    if not left or head != left:
+        raise Refused(f"the install folder is at {str(head)[:12]}, not the installed baseline {str(left)[:12]}: "
+                      "someone moved it; nothing moved", outcome="stop", gate="folder")
+    if not git(s.folder, "cat-file", "-e", f"{target}^{{commit}}")[0]:
+        raise Refused(f"the recovery point {target[:12]} isn't in the install folder; nothing moved", outcome="stop",
+                      gate="folder")
+    changed = hooks_would_change(s, s.folder, target)
+    if changed:
+        raise Refused("the update would write " + " and ".join(HOOK_NAMES[f] for f in changed) +
+                      ": the person runs that update themselves", outcome="held", kind="hooks", gate="hooks",
+                      files=changed)
+    if s.live:
+        why = may_ask(run_key, folder, env)
+        if why:
+            raise Refused(why, outcome="held", kind="permission", gate="permission")
+    before = {"hooks": hook_shas(s)}
+    if s.live:
+        # a broken install may not list its Assistants: then health checks only that they can be listed afterwards
+        before["assistants"] = assistants() or []
+    return before
+
+
+def recover_broken(p, left, target, step, health=None):
+    """The recover failed: as rollback's broken, both SHAs quarantined (the install it left and the recovery point),
+    the lease kept, and only the person clears the phase."""
+    with state.locked(p) as st:
+        if left:
+            state.quarantine(st, left, RECOVER_STEP)
+        state.quarantine(st, target, step)
         st["rollback"] = dict(st.get("rollback") or {}, failed=step, **({"health": health} if health else {}))
         state.set_phase(st, "broken")
 
