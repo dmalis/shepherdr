@@ -17,6 +17,9 @@ sys.path.insert(0, os.path.join(ROOT, "test"))
 
 import test_review_records as trr  # noqa: E402  (its classes are read, never imported by name: they'd run here too)
 from herdr_task import commands, ready_card, review_risk  # noqa: E402
+# imported here, never first inside a test: a module imported while a test fakes news.send_or_hold or commands.workers
+# keeps the fake for good (`from .news import send_or_hold`), and later test files' sends go nowhere
+from herdr_task import cli, link, overrides, review_without  # noqa: E402,F401
 from herdr_task.base import Fail  # noqa: E402
 
 _R = trr.ReviewedStartsAndRecords
@@ -255,7 +258,6 @@ class ReviewAgain(unittest.TestCase):
     def test_the_seams_it_relies_on(self):
         """#673 pins: #617's add_round and its person-only plan, back_to_work, review_without's record, the CLI's verb."""
         import inspect
-        from herdr_task import cli, link, overrides, review_without
         self.assertEqual(list(inspect.signature(commands.add_round).parameters), ["s", "t", "labels", "wait", "why", "grant"])
         self.assertIn("ready_card.takes_more(args, labels)", inspect.getsource(commands.cmd_review_more))
         self.assertTrue(callable(overrides.allowance) and callable(overrides.assistant_grants) and callable(overrides.grants))
