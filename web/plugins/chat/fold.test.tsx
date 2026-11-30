@@ -1,9 +1,9 @@
-import { expect, mock, test } from 'bun:test'
+import { expect, test } from 'bun:test'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { addPaste, getPastes, isLongMessage, isLongPaste, joined, peekOf, setPastes, sizeOf } from './fold.ts'
+import { mockModule } from '@client/mock-module.ts'
 
-const realMarkdown = await import('./markdown.tsx')
-mock.module('./markdown.tsx', () => ({ ...realMarkdown, Markdown: ({ text }: { text: string }) => <div className="md">{text}</div>, toHtml: (t: string) => t, linked: (t: string) => t }))
+await mockModule(import.meta, './markdown.tsx', () => ({ Markdown: ({ text }: { text: string }) => <div className="md">{text}</div>, toHtml: (t: string) => t, linked: (t: string) => t }))
 const { Folded } = await import('./client.tsx')
 
 // A long paste (a JSON, a log) folds into a chip in the box; a long message folds in the chat. What is sent never changes.

@@ -2,16 +2,15 @@
 // state and the action they send, none on a Done or archived task; the row's mark and the name a screen reader hears;
 // urgent first in Working and Up next only; the header's word; the Needs you count unchanged by a mark. Made-up data
 // (the demo's day).
-import { afterEach, expect, mock, test } from 'bun:test'
+import { afterEach, expect, test } from 'bun:test'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { Snapshot, Task } from '@shared/types.ts'
 import { snapshot } from '../../demo/data.ts'
+import { mockModule, putBack } from '@client/mock-module.ts'
 
-mock.module('@plugins/chat/markdown.tsx', () => ({ Markdown: ({ text }: { text: string }) => <div className="md">{text}</div>, toHtml: (t: string) => t, linked: (t: string) => t, withLinks: (t: string) => [t] }))
-const kernel = await import('@client/kernel.ts')
-// another file's mock of useSnap (a fixed snapshot) outlives it: this file reads the store's, as the app does
-mock.module('@client/kernel.ts', () => ({ ...kernel, useSnap: () => kernel.getState().snap }))
-const { getState, registry, setUI } = kernel
+await mockModule(import.meta, '@plugins/chat/markdown.tsx', () => ({ Markdown: ({ text }: { text: string }) => <div className="md">{text}</div>, toHtml: (t: string) => t, linked: (t: string) => t, withLinks: (t: string) => [t] }))
+const { getState, registry, setUI } = await import('@client/kernel.ts')
+putBack(registry)
 const { taskRows } = await import('./client.tsx')
 const plugin = (await import('./client.tsx')).default
 const { UrgentMark, UrgentTag, UrgentWord, urgentRows } = await import('./urgent.tsx')

@@ -1,17 +1,17 @@
-import { expect, mock, test } from 'bun:test'
+import { expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { Snapshot, Task } from '@shared/types.ts'
 import { acceptPair } from '@shared/vision-changes.ts'
 import { snapshot } from '../../demo/data.ts'
+import { mockModule } from '@client/mock-module.ts'
 
 // dmalis/shepherdr#616 (Codex's check): the Accept is for one exact pair. A card held for a change to the vision file
 // shows the pair (its head commit and the base commit GitHub diffs it against), and its Accept sends that pair.
 
-mock.module('@plugins/chat/markdown.tsx', () => ({ Markdown: ({ text }: { text: string }) => <div className="md">{text}</div>, toHtml: (t: string) => t, linked: (t: string) => t, withLinks: (t: string) => [t] }))
+await mockModule(import.meta, '@plugins/chat/markdown.tsx', () => ({ Markdown: ({ text }: { text: string }) => <div className="md">{text}</div>, toHtml: (t: string) => t, linked: (t: string) => t, withLinks: (t: string) => [t] }))
 const snap: Snapshot = snapshot()
-const kernel = await import('@client/kernel.ts')
-mock.module('@client/kernel.ts', () => ({ ...kernel, useSnap: () => snap }))
+await mockModule(import.meta, '@client/kernel.ts', () => ({ useSnap: () => snap }))
 const { ReviewCard } = await import('./client.tsx')
 
 const ready = { id: 'SHOP-9', name: 'Change the vision', place: snap.places[0]!.id, status: 'ready', state: 'ready', created: '', age: '', repo: 'branch', base: 'main', pr: { number: 3, url: 'https://example.com/pr/3' } } as Task

@@ -1,13 +1,14 @@
-import { expect, mock, test } from 'bun:test'
+import { expect, test } from 'bun:test'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { ReactElement } from 'react'
 import type { Snapshot, Task } from '@shared/types.ts'
 import { snapshot } from '../../demo/data.ts'
+import { mockModule } from '@client/mock-module.ts'
 
 // dmalis/shepherdr#100: an open task's header names its project over its title. (A row's model line went to the
 // header with fork UI 14: rows.test.tsx.)
 
-mock.module('@plugins/chat/markdown.tsx', () => ({ Markdown: ({ text }: { text: string }) => <div className="md">{text}</div>, toHtml: (t: string) => t, linked: (t: string) => t, withLinks: (t: string) => [t] }))
+await mockModule(import.meta, '@plugins/chat/markdown.tsx', () => ({ Markdown: ({ text }: { text: string }) => <div className="md">{text}</div>, toHtml: (t: string) => t, linked: (t: string) => t, withLinks: (t: string) => [t] }))
 const { TaskWhere, whereWords } = await import('./where.tsx')
 const { Hd } = await import('@client/ui.tsx')
 

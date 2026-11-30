@@ -1,5 +1,6 @@
-import { expect, mock, test } from 'bun:test'
+import { expect, test } from 'bun:test'
 import { renderToStaticMarkup } from 'react-dom/server'
+import { mockModule } from '@client/mock-module.ts'
 import type { Artifact, Snapshot } from '@shared/types.ts'
 import { snapshot } from '../../demo/data.ts'
 
@@ -8,10 +9,8 @@ import { snapshot } from '../../demo/data.ts'
 const art: Artifact = { id: 'board-1a2b', title: 'Board', place: snapshot().places[0]!.id, v: 3, at: 3000, when: '', by: '', keeper: '', thumb: true,
   versions: [3, 2, 1].map((n) => ({ n, at: n * 1000, when: '', by: '', html: n })) }
 const snap: Snapshot = { ...snapshot(), artifacts: [art] }
-const kernel = await import('@client/kernel.ts')
-const prefs = await import('@client/prefs.ts')
-mock.module('@client/kernel.ts', () => ({ ...kernel, useSnap: () => snap }))
-mock.module('@client/prefs.ts', () => ({ ...prefs, useDark: () => false }))
+await mockModule(import.meta, '@client/kernel.ts', () => ({ useSnap: () => snap }))
+await mockModule(import.meta, '@client/prefs.ts', () => ({ useDark: () => false }))
 const { postedVersion, Tile } = await import('./client.tsx')
 
 test('a card posted with an older version, still kept, is that version', () => {

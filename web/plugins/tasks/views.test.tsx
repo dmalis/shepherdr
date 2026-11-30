@@ -1,15 +1,15 @@
 // fork UI 13 (dmalis/shepherdr#151, "Tasks: views for a day of many projects"): the views above Tasks › Now, the
 // sheet's Project and Space, counts for the view you're in, the view kept and a red count that still opens what it
 // counts. Made-up data (the demo's day, and a small day of its own).
-import { afterEach, expect, mock, test } from 'bun:test'
+import { afterEach, expect, test } from 'bun:test'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { Place, Snapshot, Task } from '@shared/types.ts'
 import { EV, snapshot } from '../../demo/data.ts'
+import { mockModule, putBack } from '@client/mock-module.ts'
 
-mock.module('@plugins/chat/markdown.tsx', () => ({ Markdown: ({ text }: { text: string }) => <div className="md">{text}</div>, toHtml: (t: string) => t, linked: (t: string) => t, withLinks: (t: string) => [t] }))
-const kernel = await import('@client/kernel.ts')
-mock.module('@client/kernel.ts', () => ({ ...kernel, useSnap: () => kernel.getState().snap }))
-const { getState, registry, setUI } = kernel
+await mockModule(import.meta, '@plugins/chat/markdown.tsx', () => ({ Markdown: ({ text }: { text: string }) => <div className="md">{text}</div>, toHtml: (t: string) => t, linked: (t: string) => t, withLinks: (t: string) => [t] }))
+const { getState, registry, setUI } = await import('@client/kernel.ts')
+putBack(registry)
 const plugin = (await import('./client.tsx')).default
 const { needsPress, needsRows, Views } = await import('./views.tsx')
 const { listNeeds } = await import('@client/needs-count.tsx')

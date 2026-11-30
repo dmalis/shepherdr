@@ -1,16 +1,17 @@
-import { expect, mock, test } from 'bun:test'
+import { expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { ReactElement } from 'react'
 import type { Snapshot, Task } from '@shared/types.ts'
 import { snapshot } from '../../demo/data.ts'
+import { mockModule } from '@client/mock-module.ts'
 
 // SHEP-348: a task row's repo line says worktree and branch (its icon); the task's page has a strip under its title
 // with the rest; a tap on the line opens the task at that strip. Fork UI 14: the pull request with one mark for its
 // checks moved from the row to the task's header (HeadPr), so a row reads in one look.
 
 // the formatted words need a browser (DOMPurify): here they are drawn as they are
-mock.module('@plugins/chat/markdown.tsx', () => ({ Markdown: ({ text }: { text: string }) => <div className="md">{text}</div>, toHtml: (t: string) => t, linked: (t: string) => t, withLinks: (t: string) => [t] }))
+await mockModule(import.meta, '@plugins/chat/markdown.tsx', () => ({ Markdown: ({ text }: { text: string }) => <div className="md">{text}</div>, toHtml: (t: string) => t, linked: (t: string) => t, withLinks: (t: string) => [t] }))
 const { getState, setUI } = await import('@client/kernel.ts')
 const { GitStrip, HeadPr, RepoLine, openAtStrip, prState } = await import('./client.tsx')
 const { IC } = await import('@client/icons.ts')

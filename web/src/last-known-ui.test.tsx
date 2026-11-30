@@ -1,15 +1,15 @@
 // fork #596: while Shepherdr can't be reached, each status that shows reads as Last known, to the eye and to a screen
 // reader, and stands still: no turning ring, no time left, no red count, no answer buttons; the words stay readable.
-import { afterEach, expect, mock, test } from 'bun:test'
+import { afterEach, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { Chat, Question, Task } from '@shared/types.ts'
 import { schedulesOf } from '@shared/view.ts'
 import { chats as demoChats, snapshot } from '../demo/data.ts'
+import { mockModule } from '@client/mock-module.ts'
 
 // the formatted words need a browser (DOMPurify): here they are drawn as they are (as working.test.tsx does)
-const realMarkdown = await import('@plugins/chat/markdown.tsx')
-mock.module('@plugins/chat/markdown.tsx', () => ({ ...realMarkdown, Markdown: ({ text }: { text: string }) => <div className="md">{text}</div>, toHtml: (t: string) => t, linked: (t: string) => t }))
+await mockModule(import.meta, '@plugins/chat/markdown.tsx', () => ({ Markdown: ({ text }: { text: string }) => <div className="md">{text}</div>, toHtml: (t: string) => t, linked: (t: string) => t }))
 ;(globalThis as { location?: unknown }).location ??= new URL('http://127.0.0.1/')
 const { getState, setUI } = await import('./kernel.ts')
 const { StatusIcon } = await import('@plugins/tasks/icon.tsx')

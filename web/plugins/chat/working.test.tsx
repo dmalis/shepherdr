@@ -1,11 +1,11 @@
-import { expect, mock, test } from 'bun:test'
+import { expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { Chat, Message, TurnActivity } from '@shared/types.ts'
+import { mockModule } from '@client/mock-module.ts'
 
 // the formatted words need a browser (DOMPurify): here they are drawn as they are; every other export stays the real one
-const realMarkdown = await import('./markdown.tsx')
-mock.module('./markdown.tsx', () => ({ ...realMarkdown, Markdown: ({ text }: { text: string }) => <div className="md">{text}</div>, toHtml: (t: string) => t, linked: (t: string) => t }))
+await mockModule(import.meta, './markdown.tsx', () => ({ Markdown: ({ text }: { text: string }) => <div className="md">{text}</div>, toHtml: (t: string) => t, linked: (t: string) => t }))
 const { WorkingSign } = await import('./client.tsx')
 
 // SHEP-343: the working sign is three dots in an agent-side speech bubble, the step quiet beside it, never inside.

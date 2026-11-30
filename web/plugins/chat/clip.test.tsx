@@ -1,12 +1,12 @@
 // SHEP-345: + › Photos opens the phone's photo picker (an image-only file input, one tap attaches); a picture on the
 // clipboard goes in as any paste does. The menu has no Paste image item. + › Camera and the iPhone's way: attach.test.tsx.
-import { expect, mock, test } from 'bun:test'
+import { expect, test } from 'bun:test'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { pasted } from './paste.ts'
+import { mockModule } from '@client/mock-module.ts'
 
 // the formatted words need a browser (DOMPurify): drawn as they are here; every other export stays the real one
-const realMarkdown = await import('./markdown.tsx')
-mock.module('./markdown.tsx', () => ({ ...realMarkdown, Markdown: ({ text }: { text: string }) => <div className="md">{text}</div>, toHtml: (t: string) => t, linked: (t: string) => t }))
+await mockModule(import.meta, './markdown.tsx', () => ({ Markdown: ({ text }: { text: string }) => <div className="md">{text}</div>, toHtml: (t: string) => t, linked: (t: string) => t }))
 const { AddButtons } = await import('./client.tsx')
 
 test('a pasted screenshot (long-press, Paste) attaches as a picture', () => {

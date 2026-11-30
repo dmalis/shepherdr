@@ -1,10 +1,10 @@
-import { expect, mock, test } from 'bun:test'
+import { expect, test } from 'bun:test'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { Relay } from '@shared/types.ts'
 import { relayLabel, relayState, relayWhy } from './relay.ts'
+import { mockModule } from '@client/mock-module.ts'
 
-const realMarkdown = await import('./markdown.tsx')
-mock.module('./markdown.tsx', () => ({ ...realMarkdown, Markdown: ({ text }: { text: string }) => <div className="md">{text}</div>, toHtml: (t: string) => t, linked: (t: string) => t }))
+await mockModule(import.meta, './markdown.tsx', () => ({ Markdown: ({ text }: { text: string }) => <div className="md">{text}</div>, toHtml: (t: string) => t, linked: (t: string) => t }))
 const { RelayRow } = await import('./client.tsx')
 
 // SHEP-368: a message between agents is one quiet row as a turn's "Ran 4 commands": whom it went to or who sent it,

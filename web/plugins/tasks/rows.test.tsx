@@ -1,9 +1,10 @@
-import { expect, mock, test } from 'bun:test'
+import { expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { Snapshot, Task } from '@shared/types.ts'
 import { snapshot } from '../../demo/data.ts'
 import { withAttention } from '@shared/attention.ts'
+import { mockModule } from '@client/mock-module.ts'
 
 // fork UI 14 (fork/specs/ui-polish.md, slice 14): a task's row reads in one look. Its status, its name, one line of what
 // it needs or just did, then where it works, quiet, with a machine only where it tells two apart; no model and no pull
@@ -11,7 +12,7 @@ import { withAttention } from '@shared/attention.ts'
 // and first in its menu too.
 
 // the formatted words need a browser (DOMPurify): here they are drawn as they are
-mock.module('@plugins/chat/markdown.tsx', () => ({ Markdown: ({ text }: { text: string }) => <div className="md">{text}</div>, toHtml: (t: string) => t, linked: (t: string) => t, withLinks: (t: string) => [t] }))
+await mockModule(import.meta, '@plugins/chat/markdown.tsx', () => ({ Markdown: ({ text }: { text: string }) => <div className="md">{text}</div>, toHtml: (t: string) => t, linked: (t: string) => t, withLinks: (t: string) => [t] }))
 const { TaskRow, taskRows } = await import('./client.tsx')
 const { cardOf, shortcutOf, shortcutRow, ShortcutBtn } = await import('./shortcut.tsx')
 const { rowWhere } = await import('./where.tsx')

@@ -1,12 +1,12 @@
-import { expect, mock, test } from 'bun:test'
+import { expect, test } from 'bun:test'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { Chat, Message } from '@shared/types.ts'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { imagesLine, lostLine } from './sent-images.ts'
+import { mockModule } from '@client/mock-module.ts'
 
-const realMarkdown = await import('./markdown.tsx')
-mock.module('./markdown.tsx', () => ({ ...realMarkdown, Markdown: ({ text }: { text: string }) => <div className="md">{text}</div>, toHtml: (t: string) => t, linked: (t: string) => t }))
+await mockModule(import.meta, './markdown.tsx', () => ({ Markdown: ({ text }: { text: string }) => <div className="md">{text}</div>, toHtml: (t: string) => t, linked: (t: string) => t }))
 const { FileRow } = await import('./client.tsx')
 
 // #56: a picture you sent is itself under your message, one tap opening it full size, even one the agent's CLI kept

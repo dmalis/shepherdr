@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { Snapshot } from '@shared/types.ts'
 import { snapshot } from '../../demo/data.ts'
+import { putBack } from '@client/mock-module.ts'
 
 const T = await import('@client/toasts.ts')
 const clearToasts = () => T.toasts().forEach((t) => T.dismiss(t.id))
@@ -26,14 +27,19 @@ const stub = () => {
     return new Response(JSON.stringify(answers.shift() ?? { ok: true }), { status: 200 })
   }) as unknown as typeof fetch
 }
+// the plugin's other parts (its page, its settings row) leave with the file, as they came
+putBack(K.registry)
 const was = K.registry.failAct
+// the space and the day a test opens stay its own: another file reads the store's (Radar's row, its scope)
+const ui0 = { ...K.getState().ui }
 afterEach(() => {
   globalThis.fetch = real
   sent.length = 0
   answers.length = 0
   clearToasts()
   K.registry.failAct = was
-  K.setUI({ page: null })
+  K.setUI({ ...ui0, page: null })
+  Object.assign(K.getState(), { snap: null })
   clearBox()
 })
 afterAll(clearToasts)
