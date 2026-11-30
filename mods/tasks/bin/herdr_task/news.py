@@ -468,6 +468,12 @@ def news_pass(report, folder=None):
         to = coordinator_in(space)
         k = hc_json("get", to) if to else None
         batch = [x for x in batch if ask_closed.can_send(x, k)]  # dmalis/shepherdr#639: never into the held queue
+        # dmalis/shepherdr#653: one its Assistant's session already carries (a restart took it, the save after failed)
+        done = ask_closed.already_told(batch, k)
+        if done:
+            ask_closed.sent(state, done, True, now())
+            outbox[:] = [x for x in outbox if x not in done]
+            batch = [x for x in batch if x not in done]
         if not batch:
             continue
         # dmalis/shepherdr#119: urgent tasks' lines first, each marked as its task is now, led by what urgent means
@@ -585,6 +591,8 @@ def news_send(address, text, check=True, unheld=()):
         return False  # Stalls 2d: a question or permission its chat hook holds (#995): never pasted onto it
     env = {k: v for k, v in os.environ.items() if k != "HC_TERMINAL_ID"}
     guard(["hc"])
+    from .ask_closed import sent_to
+    sent_to(text, address)  # dmalis/shepherdr#653: its notices are for this agent
     r = subprocess.run(["hc", "send", address, text], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
     return r.returncode == 0
 
@@ -648,6 +656,8 @@ def plain_send(address, text):
         return bool(not_typed(address, text, "send", k))
     if f != "agent":
         return False
+    from .ask_closed import sent_to
+    sent_to(text, address)  # dmalis/shepherdr#653: a notice of Herdr's in it is for this agent, unless it went before
     return run(["hc", "send", address, text]).returncode == 0
 
 
@@ -883,6 +893,8 @@ def hold(address, text, how="send", task=None, keep_ms=None, mark=None):
     agent that restarts the task (take_kept), however long that takes (TASK_KEEP_MS). keep_ms: kept this long instead
     of NEWS_KEEP_MS (restart.sh's handoff to an agent on its own menu, which waits on the person: `_hold <t> --long`).
     mark: what the page that sent it asks after it by (held_marks, dmalis/shepherdr#535)."""
+    from .ask_closed import sent_to
+    sent_to(text, address)  # dmalis/shepherdr#653: its notices are for this agent (or its task's next: start_again)
     with held_messages() as held:
         held.setdefault(address, []).append(held_item(text, how, **({"task": task} if task else {}),
                                                       **({"keep": keep_ms} if keep_ms else {}), **({"mark": mark} if mark else {})))

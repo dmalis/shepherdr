@@ -47,12 +47,13 @@ MARKED = re.compile(r'^(.*?)\s*<herdr-notice h="([0-9a-f]{12})"(?: n="([0-9a-f]{
 LEGACY = re.compile(r"^(?:Heads-up from Herdr: |Herdr: your reviewer \S+ (?:ended in an error|never started|hasn't begun|"
                     r"froze before|has begun now)|Herdr: [^\n]{1,120}? waits on [^\n]{1,60}?'s own )")
 # dmalis/shepherdr#653: a mark counts by this record, never by its look. Every marked line Herdr makes is put in it by
-# its id before it goes anywhere, and the first session log that carries it binds it to that delivery (its log and
-# when: bind()); a later verbatim copy, in that log or another, is someone writing. {"since": ms, "n": {id: [hash, at
-# ms] or [hash, at ms, log, logged ms]}}: since is when this record began (a #639 mark, which has no id, is Herdr's only
-# in a line logged before then). Kept as long as a stopped task's held messages (news.TASK_KEEP_MS), at most RECORD_MAX
-# ids. An id it doesn't have (dropped, or its write failed) leaves an ask open, as no record at all does: a question
-# kept open wrongly is fixed by its answer, one closed wrongly isn't.
+# its id before it goes anywhere ("h": its words' hash, "at": when); Herdr's first send or hold of it names the agent
+# it is for ("to": sent_to()), and the first line of that agent's log that carries it is its delivery ("log", "ms":
+# bind()). A copy (another agent's log, a later line, a second time in one message) is someone writing.
+# {"since": ms, "n": {id: {...}}}: since is when this record began (a #639 mark, which has no id, is Herdr's only in a
+# line logged before then). Kept as long as a stopped task's held messages (news.TASK_KEEP_MS), at most RECORD_MAX ids.
+# An id it doesn't have (dropped, or its write failed) leaves an ask open, as no record at all does: a question kept
+# open wrongly is fixed by its answer, one closed wrongly isn't.
 RECORD = ".herdr-notices.json"
 RECORD_KEEP_MS = 14 * 86400000
 RECORD_MAX = 4000
@@ -96,9 +97,14 @@ def _record():
     return _read[1]
 
 
+def _entry(rec, n):
+    e = (rec or {}).get("n", {}).get(n) if n else None
+    return e if isinstance(e, dict) and isinstance(e.get("at"), int) else None
+
+
 def _change(edit):
-    """Runs edit(ids) on the record's ids under its lock, the old ones dropped, and saves it. False when it can't be
-    written (its callers leave the ask open then: _own)."""
+    """Runs edit(entries) on the record's entries under its lock (False: nothing changed), the old ones dropped, and
+    saves it. False when it can't be written (an id it lacks leaves an ask open then: _own)."""
     import fcntl
     from .base import now
     p, at = _record_path(), now()
@@ -108,15 +114,16 @@ def _change(edit):
             fcntl.flock(lock, fcntl.LOCK_EX)
             _read[0] = None
             rec = _record() or {"since": at, "n": {}}  # none yet, or unreadable: a new one from now
-            ids = {n: v for n, v in rec["n"].items() if isinstance(v, list) and len(v) in (2, 4) and isinstance(v[1], int)}
-            if edit(ids) is False:
+            got = {n: _entry(rec, n) for n in rec["n"]}
+            got = {n: e for n, e in got.items() if e}
+            if edit(got) is False:
                 return True
-            keep = sorted(((v[1], n) for n, v in ids.items()), key=lambda x: x[0])  # (stable: made in the same ms, in order)
+            keep = sorted(((e["at"], n) for n, e in got.items()), key=lambda x: x[0])  # (stable: made in one ms, in order)
             for _, n in keep[:max(0, len(keep) - RECORD_MAX)] + [x for x in keep if x[0] < at - RECORD_KEEP_MS]:
-                ids.pop(n, None)
+                got.pop(n, None)
             tmp = f"{p}.{os.getpid()}.tmp"
             with open(tmp, "w") as f:
-                json.dump({"since": rec["since"], "n": ids}, f)
+                json.dump({"since": rec["since"], "n": got}, f)
             os.replace(tmp, p)
             _read[0] = None
             return True
@@ -129,25 +136,55 @@ def _keep(made):
     ask open (_own)."""
     from .base import now
     at = now()
-    _change(lambda ids: ids.update({n: [h, at] for n, h in made.items()}))
+    _change(lambda got: got.update({n: {"h": h, "at": at} for n, h in made.items()}))
 
 
-def bind(log, seen):
-    """seen: {id: logged ms}, where log (a session log's path) first carries each notice. Each one the record has binds
-    to the delivery logged first (its log and when): its own, or one logged earlier than the one it has. Nothing to bind
-    writes nothing; a write that fails leaves them unbound (then only a copy in the same log tail is told apart)."""
-    rec = _record()
-    todo = {n: ms for n, ms in seen.items() if rec and n in rec["n"] and isinstance(rec["n"][n], list)
-            and (len(rec["n"][n]) != 4 or rec["n"][n][2:] != [log, ms] and ms < rec["n"][n][3])}
+def sent_to(text, address, also=False):
+    """Herdr sends or holds text for the agent at address: each notice of it the record has, and no agent yet, is for
+    that agent (the first send is Herdr's own: a copy someone makes of a notice comes after it reached its agent). also:
+    one more agent of it, as a stopped task's next agent that starts with what was kept for it (commands.start_again)."""
+    rec, got = _record(), ids(text)
+    todo = [n for n in got if address and _entry(rec, n) and (also or not _entry(rec, n).get("to"))
+            and address not in _entry(rec, n).get("to", [])]
     if not todo:
         return
 
-    def edit(ids):
+    def edit(entries):
+        moved = False
+        for n in todo:
+            e = entries.get(n)
+            if e and (also or not e.get("to")) and address not in e.get("to", []):
+                e["to"] = e.get("to", []) + [address]
+                moved = True
+        return moved
+    _change(edit)
+
+
+def _for(e, agents):
+    """Whether notice entry e is for one of agents (the addresses of the task whose log it is in): yes when the record
+    never named one (its send's write failed, or a path that names none)."""
+    return not e.get("to") or not agents or bool(set(e["to"]) & set(agents))
+
+
+def bind(log, seen, agents=()):
+    """seen: {id: logged ms}, where log (a session log's path, of the task whose agents are `agents`) first carries
+    each notice. Each one the record has, for one of those agents, binds to the delivery logged first (its log and
+    when): its own, or one logged earlier than the one it has. A write that fails leaves them unbound (then only a copy
+    in the same log tail, or one in another agent's log, is told apart)."""
+    rec = _record()
+
+    def due(e, ms):
+        return e and _for(e, agents) and ("log" not in e or [e["log"], e["ms"]] != [log, ms] and ms < e["ms"])
+    todo = {n: ms for n, ms in seen.items() if due(_entry(rec, n), ms)}
+    if not todo:
+        return
+
+    def edit(entries):
         moved = False
         for n, ms in todo.items():
-            v = ids.get(n)
-            if v and (len(v) != 4 or ms < v[3]):
-                ids[n] = v[:2] + [log, ms]
+            e = entries.get(n)
+            if due(e, ms):
+                e.update(log=log, ms=ms)
                 moved = True
         return moved
     _change(edit)
@@ -155,10 +192,11 @@ def bind(log, seen):
 
 def _own(line, rec, earlier, where):
     """Whether line is one of Herdr's own notices: its MARK hashes its words and the record (rec, None when it can't be
-    read) says it is that notice's delivery: where ((log, logged ms) of the line, None when not from a log) is the one
-    it was bound to (bind()), or none is bound yet and no line before it carries it (earlier: the ids seen before it). A
-    copy is someone writing. With no record, or an id it doesn't have, a marked line leaves the ask open. A #639 mark (no
-    id) is Herdr's only in a line logged before the record began, or with no record at all."""
+    read) says it is that notice's delivery: where ((log, logged ms, the addresses of its task's agents) of the line,
+    None when not from a log) is for an agent it was sent to (sent_to()), at the line it was bound to (bind()), or none
+    is bound yet and no line before it carries it (earlier: the ids seen before it). A copy is someone writing. With no
+    record, or an id it doesn't have, a marked line leaves the ask open. A #639 mark (no id) is Herdr's only in a line
+    logged before the record began, or with no record at all."""
     p = _parts(line)
     if not p:
         return False
@@ -169,12 +207,15 @@ def _own(line, rec, earlier, where):
         return bool(where) and where[1] < rec["since"]
     if n in earlier:
         return False
-    e = rec["n"].get(n)
+    e = _entry(rec, n)
     if e is None:
         return True  # dropped, or its write failed: unknown, so the ask stays open
-    if e[:1] != [h]:
+    if e.get("h") != h:
         return False
-    return len(e) != 4 or where is None or list(where) == e[2:]
+    if where is None:
+        return True
+    log, ms, agents = where
+    return _for(e, agents) and ("log" not in e or [e["log"], e["ms"]] == [log, ms])
 
 
 def ids(text):
@@ -193,7 +234,7 @@ def first_logged(log, entries, when):
             if n not in out:
                 out[n] = when(d)
     rec = _record()
-    unbound = [n for n in out if rec and isinstance(rec["n"].get(n), list) and len(rec["n"][n]) != 4]
+    unbound = [n for n in out if _entry(rec, n) and "log" not in _entry(rec, n)]
     if unbound and log:
         try:
             with open(log, "rb") as f:
@@ -256,41 +297,32 @@ def _queued_by_herdr(x):
 
 
 def upgrade(held):
-    """Once, the first time the held queue (news.HELD) is opened after #653 came in, in held (in memory): an entry
-    Herdr queued (_queued_by_herdr) gets the MARK on its lines that begin as Herdr's notices did before #639 (LEGACY).
-    A #639 mark (no id) gets an id of its own when a #639 builder made it (held after #639's upgrade ran: its flag's
-    time, or with none) or its entry is Herdr's; else (#639's upgrade marked a reply held then by its words) it goes, the
-    words someone wrote. True while it is still to do: the caller saves held, then upgraded() records it done (never
-    before that save, so a failed save leaves it to do; done again, it changes nothing: a line it marked has its id). A
-    notice held as "send" before #639 (a restack, a reviewer notice) has no such evidence and stays unmarked: its
-    delivery reads as someone writing, as before #639. A closed question's line to an Assistant held before (unheld())
-    goes, in the same save."""
+    """Once, the first time the held queue (news.HELD) is opened after #653 came in, in held (in memory). Only an entry
+    Herdr queued (_queued_by_herdr) is Herdr's: its lines that begin as Herdr's notices did before #639 (LEGACY) get the
+    MARK, and a #639 mark (no id) on it gets an id. A #639 mark on any other entry goes (#639's upgrade marked a held
+    reply by its words; a copy of a notice held since is a reply too): its words are someone writing, as is a notice
+    held as "send" before #639 (a restack, a reviewer notice), which has no such evidence. A closed question's line to
+    an Assistant Herdr held before #653 goes too (unheld()). True while it is still to do: the caller saves held, then
+    upgraded() records it done (never before that save, so a failed save leaves it to do; done again, it changes
+    nothing: a line it marked has its id)."""
     if os.path.exists(_flag()):
         return False
-    try:
-        old = os.path.getmtime(_flag(".herdr-notices-marked")) * 1000
-    except OSError:
-        old = None
     for items in held.values() if isinstance(held, dict) else []:
         for x in items if isinstance(items, list) else []:
             if not isinstance(x, dict) or not isinstance(x.get("text"), str):
                 continue
-            herdr, built = _queued_by_herdr(x), old is None or (x.get("at") or 0) > old
-            lines = []
+            herdr, lines = _queued_by_herdr(x), []
             for y in x["text"].split("\n"):
                 p = _parts(y)
                 if p and p[1] is None:
                     words = MARKED.match(y.strip()).group(1)  # (a held line: never in hc's wrapper)
-                    y = marked(words) if built or herdr else words
+                    y = marked(words) if herdr else words
                 elif not p and herdr and LEGACY.match(y.strip()):
                     y = marked(y)
                 lines.append(y)
             x["text"] = "\n".join(lines)
     unheld(held)
     return True
-
-
-MARK_639 = '<herdr-notice h="{}"/>'  # #639's mark, before each notice had its id
 
 
 def upgraded():
@@ -302,26 +334,52 @@ def upgraded():
         pass
 
 
+# A closed question's line to an Assistant as Herdr makes it (assistant_line(), urgent's mark perhaps), a whole line
+LINE = re.compile(r'^<herdr-news task="[^"<>\n]*" event="' + EVENT + r'" wait="[^"<>\n]+"(?: urgent="yes")?>[^<>\n]*'
+                  r'</herdr-news>$')
+
+
 def unheld(held):
-    """dmalis/shepherdr#646: a closed question's line to an Assistant held before #653 (its restart had failed), while
-    the outbox kept it too, goes: only the outbox tells it (its notice stays on its task until an Assistant takes it).
-    Its worker's own line (held for its task) stays."""
+    """dmalis/shepherdr#646: before #653 a closed question's line to an Assistant whose restart failed was held while
+    its notice stayed on its task, so both told it. Such a line goes from an entry Herdr's news path held for an
+    Assistant (held as news, no page mark, no task: a worker's own line is held for its task) when it is the whole line
+    as Herdr makes it (LINE): its notice, still on its task until an Assistant takes it, makes its outbox line again
+    (tell()), and once an Assistant took it the held copy would only tell it twice. Anything else in the entry stays."""
     for addr, items in list(held.items()) if isinstance(held, dict) else []:
         if not isinstance(items, list):
             continue
-        hit = [x for x in items if isinstance(x, dict) and not x.get("task") and isinstance(x.get("text"), str)
-               and WAIT.search(x["text"])]
+        hit = [x for x in items if isinstance(x, dict) and x.get("how") == "news" and not x.get("mark")
+               and not x.get("task") and isinstance(x.get("text"), str)
+               and any(LINE.match(y) for y in x["text"].split("\n"))]
         for x in hit:
-            x["text"] = "\n".join(y for y in x["text"].split("\n") if not WAIT.search(y))
+            x["text"] = "\n".join(y for y in x["text"].split("\n") if not LINE.match(y))
         items[:] = [x for x in items if x not in hit or x["text"].strip()]
         if hit and not items:
             held.pop(addr)
 
 
+def already_told(batch, k):
+    """batch's ask-closed lines its Assistant's session already carries (k: its hc get; its log from its herdr.resume
+    label), as when its restart's first message took one and the save that marked it told failed: told, never sent
+    again. With no log to read, none (told again: a duplicate is cheap, a lost question isn't)."""
+    waits = {_wait(x): x for x in batch if _wait(x)}
+    if not waits:
+        return []
+    try:
+        log = json.loads(((k or {}).get("labels") or {}).get("herdr.resume") or "{}").get("log")
+    except (ValueError, AttributeError):
+        return []
+    from .agents import from_person, log_tail
+    got = set()
+    for d in log_tail(log, 262144) if log else []:
+        got |= {m.group(1) for m in WAIT.finditer(str(from_person(d) or ""))}
+    return [x for w, x in waits.items() if w in got]
+
+
 def herdr_own(text, earlier=(), where=None):
     """text without the lines Herdr built as its own plain notices (_own()): what is left is someone writing. earlier:
     the notice ids seen before text (an earlier line of the same log): one of them again is a copy, someone writing.
-    where: (its log, when it was logged), when text is a line of a session log."""
+    where: (its log, when it was logged, its task's agents' addresses), when text is a line of a session log."""
     rec, seen, out = _record(), set(earlier), []
     for x in str(text or "").split("\n"):
         if not _own(x, rec, seen, where):
