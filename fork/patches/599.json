@@ -33,7 +33,9 @@
     "web/src/warnings.tsx",
     "web/src/ds.css",
     "web/demo/data.ts",
-    "web/demo/serve.ts"
+    "web/demo/serve.ts",
+    "service/mcp/records.ts",
+    "service/screens.ts"
   ],
   "tests": [
     "test/test_shepherdr_task.py::ConfirmedSaves",

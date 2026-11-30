@@ -111,13 +111,16 @@ export class Agents {
   }
 
   /** The person's pinned and recent models (core/agents.js PICKS_FILE), as the window's model menu keeps them here */
-  private picksPath = where()["model-picks"];
+  // where it is now: the layout's move can happen while the service runs (paths.ts where()), and the old path is then
+  // a link to the new one, which a save writes through (dmalis/shepherdr#599, saves.ts)
+  private get picksPath() { return where()["model-picks"]; }
   picks() {
     try { return parsePicks(readFileSync(this.picksPath, "utf8")); } catch { return parsePicks(""); }
   }
   private savePicks(p: unknown) {
-    mkdirSync(dirname(writable(this.picksPath)), { recursive: true });
-    saveOrThrow("model-picks", "Pinned models", this.picksPath, JSON.stringify(p, null, 2)); // dmalis/shepherdr#599
+    const path = this.picksPath;
+    mkdirSync(dirname(writable(path)), { recursive: true });
+    saveOrThrow("model-picks", "Pinned models", path, JSON.stringify(p, null, 2)); // dmalis/shepherdr#599
   }
   /** the star on a model's row: pinned to the top of its agent's list, or not any more */
   pin(agent: string, model: string) {

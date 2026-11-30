@@ -28,7 +28,7 @@ import { Store } from "./store.ts";
 import { Host } from "./host.ts";
 import { Sync } from "./sync.ts";
 import { Keeper, oldPeers, useHost, useKeeper } from "./settings-keeper.ts";
-import { onChange as onSaveChange } from "./saves.ts";
+import { noted, onChange as onSaveChange, savedBy, useStore as keepSaves } from "./saves.ts";
 import { Live } from "./live.ts";
 import { webBuild } from "./webbuild.ts";
 import { Model } from "./model.ts";
@@ -191,6 +191,7 @@ const inbox = new Inbox();
 inbox.onChange = () => model.rebuild();
 // dmalis/shepherdr#599: a record not saved or not confirmed shows in the warnings line, and goes on its next save
 onSaveChange(() => model.rebuild());
+keepSaves(join(DATA, "saves.json"));   // what still waits shows again after a restart (dmalis/shepherdr#599)
 // the glance feed for the phone's and watch's own app (SHEP-246): while its native stream is open (and 2 minutes after),
 // that device gets no web push, never two notifications of one alert
 const glance = new GlanceFeed();
@@ -417,7 +418,10 @@ onWritten((file) => {
   if (!mayPush(file)) return;
   // each machine's own copy checked too: one that would hold no setting there is never sent (#516)
   const sends = model.machineNames().map((m) => [m, pushBody(file, m)] as const).filter(([, body]) => mayPush(JSON.parse(body)));
-  pushing = pushing.then(() => Promise.all(sends.map(([m, body]) => exec(hub, ["sh", "-c", PUSH, "sh", body], m).catch(() => null))));
+  // dmalis/shepherdr#599: how each copy's save went there (one that couldn't be reached isn't a save)
+  pushing = pushing.then(() => Promise.all(sends.map(([m, body]) => exec(hub, ["sh", "-c", PUSH, "sh", body], m)
+    .then((r) => noted("settings", "Settings", `${m}:settings`, { saved: savedBy(r.code), error: new Error(`exit ${r.code} on ${m}`) }))
+    .catch(() => null))));
 });
 settings.on(() => { model.rebuild(); void tailnet(); });
 settings.start();

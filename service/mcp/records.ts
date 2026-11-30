@@ -7,6 +7,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { mkdirSync, readFileSync, writeFileSync, renameSync, existsSync, readdirSync, statSync, rmSync } from "node:fs";
+import { saveOrThrow } from "../saves.ts";
 
 export const EXTENSION = "io.modelcontextprotocol/ui";
 export const MIME = "text/html;profile=mcp-app";
@@ -150,7 +151,8 @@ export function allowed(data: string): Record<string, boolean> {
 }
 export function allow(data: string, server: string, tool: string) {
   ensureDirs(data);
-  writeJson(allowPath(data), { ...allowed(data), [`${server}/${tool}`]: true });
+  // dmalis/shepherdr#599: the person's "Always" is theirs: confirmed on disk (saves.ts); one not saved throws, as before
+  saveOrThrow("app-allow", "Apps allowed", allowPath(data), JSON.stringify({ ...allowed(data), [`${server}/${tool}`]: true }), 0o600);
 }
 
 // ---- which call a chat's step was ---------------------------------------------------------------

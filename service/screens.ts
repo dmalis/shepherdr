@@ -20,6 +20,7 @@ import { DATA, HOME, where } from "./paths.ts";
 import { desktopRelay as relayDesktop, vnc, type Bytes, type DesktopCode, type DesktopDriver, type DesktopPage, type DesktopTarget } from "./desktop.ts";
 import { forward as linkForward, runThere, type Forward, type Link } from "./link.ts";
 import { spawn } from "./spawn.ts";
+import { save } from "./saves.ts";
 
 /** ten minutes without input hand a screen back by themselves (the plan's constant; the page counts the same) */
 export const HAND_BACK_MS = 10 * 60_000;
@@ -196,7 +197,8 @@ if [ "$Y" = 1 ]; then mkdir -p "$(dirname "$f")" && touch "$f.you"; else rm -f "
     driving.delete(name);
     if (far(name)) { farTouched.delete(name); const fw = deps.who(key); if (fw) void youThere(fw, false); }
     else drop(file(name, ".you"));
-    if (open && how !== "back" && how !== "idle") { try { writeFileSync(file(name, ".hands"), JSON.stringify({ ...open, settled: how, at: Math.floor(now() / 1000) }) + "\n"); } catch {} }
+    // dmalis/shepherdr#599: the person's Done or Skip, confirmed on disk (saves.ts); one that fails is flagged
+    if (open && how !== "back" && how !== "idle") save("hands", "Hand-over answers", file(name, ".hands"), JSON.stringify({ ...open, settled: how, at: Math.floor(now() / 1000) }) + "\n");
     const w = key.startsWith("machine:") ? null : deps.who(key);
     if (!w?.address) return undefined;
     const again = "Look again (snapshot) before you carry on.";

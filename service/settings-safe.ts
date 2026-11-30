@@ -12,7 +12,7 @@
 //   push). shepherdr-task's twin: mods/tasks/bin/shepherdr_task/settings_safe.py, the same rules.
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, readFileSync, renameSync, rmSync } from "node:fs";
-import { refused, save, saveOrThrow } from "./saves.ts";
+import { refused, saveOrThrow } from "./saves.ts";
 
 export const BACKUPS = 5;
 export class SettingsEmptied extends Error {}
@@ -89,11 +89,14 @@ export function writeSettingsFile(path: string, next: unknown, { reset = false, 
   // dmalis/shepherdr#599: a copy that can't be kept stops the write: not saved, and flagged so
   try { backUp(path); } catch (e) { refused("settings", "Settings", path, e as Error); throw e; }
   const text = JSON.stringify(next, null, 2) + "\n";
-  // dmalis/shepherdr#599: each confirmed on disk (saves.ts); a file not saved throws as before, one not confirmed is
-  // in place and shows in the warnings line. `tmp` named the temp file once: saves.ts names its own now.
+  // dmalis/shepherdr#599: each confirmed on disk (saves.ts); one not saved throws as before, one not confirmed is in
+  // place and shows in the warnings line. The checksum goes first: one that can't be written stops the write with the
+  // file as it was, where after it the file would stand unvouched and the keeper put the last copy back over a
+  // change the caller was told was made. A file that then fails is the old one under a new checksum: unvouched, and
+  // the same as the keeper's last copy, so nothing is put back. `tmp` named the temp file once: saves.ts names its own.
   void tmp;
+  saveOrThrow("settings", "Settings", `${path}.sum`, sum(text) + "\n", 0o600);
   saveOrThrow("settings", "Settings", path, text, mode);
-  save("settings", "Settings", `${path}.sum`, sum(text) + "\n", 0o600);
 }
 
 /** A shell step for a write on another machine (`f` set to its settings file): its file before kept as .1 to .5. A

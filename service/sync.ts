@@ -11,7 +11,7 @@ import type { Host } from "./host.ts";
 import { DATA, HOME, settingsFile, throwaway, underTest, where, writableSettings } from "./paths.ts";
 import { BACKUP_SH, entries, holds, lost, sum, vouched, wiped, writeSettingsFile } from "./settings-safe.ts";
 import { putBack, SYNC_TMP } from "./settings-keeper.ts";
-import { saveOrThrow } from "./saves.ts";
+import { CONFIRM_SH, noted, saveOrThrow, savedBy } from "./saves.ts";
 import * as HC from "../core/host.js";
 import { SH, TEMPLATES_SH } from "../core/paths.js";
 
@@ -82,9 +82,13 @@ export class Sync {
     // the settings file goes through its own temporary name: "$f.host-tmp" is the fence there against an older
     // Shepherdr's write (settings-keeper.ts)
     const tmp = rel === REL ? SYNC_TMP : "host-tmp";
-    const r = await this.hub.call<{ code: number }>("machine.exec", { on, argv: ["sh", "-c", to + `mkdir -p "$(dirname "$f")" && umask 077 && cat > "$f.${tmp}" && mv "$f.${tmp}" "$f"` + then, "sh", rel, sum(text)],
+    // dmalis/shepherdr#599: then synced there (exit 5: in place, not confirmed)
+    const sure = `|| exit 1; ${CONFIRM_SH}confirm "$f"${rel === REL ? ' "$f.sum"' : ""} "$(dirname "$f")"`;
+    const r = await this.hub.call<{ code: number }>("machine.exec", { on, argv: ["sh", "-c", to + `mkdir -p "$(dirname "$f")" && umask 077 && cat > "$f.${tmp}" && mv "$f.${tmp}" "$f"` + then + sure, "sh", rel, sum(text)],
       input: Buffer.from(text).toString("base64"), timeout: 20 }, 25_000);
-    if (r.code !== 0) throw new Error(`couldn't write ${rel} there`);
+    const [kind, what] = rel === REL ? ["settings", "Settings"] : ["templates", "Instructions"];
+    noted(kind, what, `${on}:${rel}`, { saved: savedBy(r.code), error: new Error(`exit ${r.code} on ${on}`) });
+    if (r.code !== 0 && r.code !== 5) throw new Error(`couldn't write ${rel} there`);
   }
 
   async round() {
