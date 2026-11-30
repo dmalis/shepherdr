@@ -2,12 +2,12 @@
 // One tap puts it off for Settings › General's length, with an Undo toast (t3code's, Linear's and Gmail's Snooze);
 // its card then says until when, with Wake now and Another time (the presets, until you wake it, or a time picked).
 // The Ready card is its first user (web/plugins/tasks/client.tsx).
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import './snooze.css'
-import { attempt, notice, useSnap } from './kernel.ts'
+import { attempt, notice } from './kernel.ts'
 import { openMenu } from './overlay.tsx'
 import type { MenuRow } from './kernel.ts'
-import { PRESETS, SNOOZE_MAX_MS, presetLabel, snoozeFor, untilWords, type Snooze } from '@shared/snooze.ts'
+import { PRESETS, SNOOZE_MAX_MS, snoozeFor, untilWords, type Snooze } from '@shared/snooze.ts'
 import { snoozedLine, snoozedToast } from '@shared/ready-words.ts'
 import type { Snapshot } from '@shared/types.ts'
 
@@ -73,20 +73,17 @@ export function TimePick({ item, done }: { item: Item; done: () => void }) {
   const [v, setV] = useState(local(now + 24 * 3_600_000))
   const at = new Date(v).getTime()
   const ok = Number.isFinite(at) && at > now && at <= now + SNOOZE_MAX_MS
+  // it opens from the menu's Pick a time…: the keyboard goes to its field (the menu gave it back to Another time)
+  const field = useRef<HTMLInputElement>(null)
+  useEffect(() => { const r = requestAnimationFrame(() => field.current?.focus()); return () => cancelAnimationFrame(r) }, [])
   return (
-    <form className="snz-pick" onSubmit={(e) => { e.preventDefault(); if (ok) void snooze(item, at).then((no) => (no ? notice(no, { tone: 'error' }) : done())) }}>
+    <form className="snz-pick" onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); done() } }} onSubmit={(e) => { e.preventDefault(); if (ok) void snooze(item, at).then((no) => (no ? notice(no, { tone: 'error' }) : done())) }}>
       <label className="fld">
         <span>Back on</span>
-        <input className="inp" type="datetime-local" value={v} min={local(now)} max={local(now + SNOOZE_MAX_MS)} onChange={(e) => setV(e.target.value)} />
+        <input ref={field} className="inp" type="datetime-local" name="snooze-until" autoComplete="off" value={v} min={local(now)} max={local(now + SNOOZE_MAX_MS)} onChange={(e) => setV(e.target.value)} />
       </label>
       <button type="submit" className="btn pri" disabled={!ok}>Put off</button>
       <button type="button" className="lk" onClick={done}>Cancel</button>
     </form>
   )
-}
-
-/** Settings › General's row: how long Not now puts an item off */
-export function useSnoozeFor() {
-  const snap = useSnap()
-  return { value: snoozeFor(snap?.config?.snoozeFor), label: presetLabel(snoozeFor(snap?.config?.snoozeFor)) }
 }
