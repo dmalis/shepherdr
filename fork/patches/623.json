@@ -1,0 +1,17 @@
+{
+  "issue": 623,
+  "name": "Project vision: the hand-in says which vision answers a reviewer saw",
+  "umbrella": 608,
+  "files": [
+    "mods/tasks/bin/herdr_task/vision.py",
+    "mods/tasks/bin/herdr_task/review_records.py",
+    "mods/tasks/bin/herdr_task/review_issues.py",
+    "mods/tasks/bin/herdr_task/commands.py",
+    "mods/tasks/bin/herdr_task/cli.py",
+    "docs/plugins.md",
+    "docs/agents-and-terms.md"
+  ],
+  "tests": [
+    "test/test_project_vision.py"
+  ]
+}

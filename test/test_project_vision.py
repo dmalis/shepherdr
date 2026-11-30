@@ -691,6 +691,162 @@ class Ready(Base):
         self.assertNotIn("Vision", self.task.get("details") or "")
 
 
+class WhichAnswers(Base):
+    """dmalis/shepherdr#623: the hand-in says "checked" only for the vision answers a review round saw."""
+
+    ANSWERS = "Serves the calm promise.\nHides nothing."
+
+    def setUp(self):
+        super().setUp()
+        from herdr_task import launch
+        from herdr_task import review_records as rr
+        self.rr = rr
+        self.task.update(state="todo", started=0, agents=[])
+        for name, value in (("instructions", lambda role: ""), ("closing_line", lambda *a, **k: ""),
+                            ("settings_block", lambda *a, **k: ""), ("keep_review", lambda *a, **k: None)):
+            self.patch(launch, name, value)
+        self.patch(launch.task_tmp, "ensure", lambda s, t: None)
+        self.put(self.wt, "VISION.md", TEXT)
+        launch.brief(self.store, self.task, None, "sp1", ["claude"])
+        self.task.update(state="running", started=1, tmp=os.path.join(self.root, "tmp"))
+        os.makedirs(self.task["tmp"])
+        self.patch(rr, "run", lambda cmd, **kw: SimpleNamespace(returncode=0, stdout=json.dumps({"address": "r1"}),
+                                                                 stderr=""))
+        self.patch(rr, "hc_json", lambda *a: None)
+        self.task["review_reviewer"] = {"agent": "codex", "command": "codex --no-daemon --sandbox read-only"}
+
+    def planned(self, answers):
+        """The worker's planned description (reviewed --pr-body), its answers marked as its brief says."""
+        self.task["pr_body"] = ("Adds the calmer empty state.\n\n" + vision.PR_START + "\n"
+                                + "\n".join(f"{i}. {a}" for i, a in enumerate(answers.split("\n"), 1))
+                                + "\n" + vision.PR_END)
+
+    def round(self, sha=None, n=1):
+        """A round Herdr starts on sha (its real start, the real round file with the planned description, hc stubbed),
+        then recorded from its reviewer's log as collect() records it."""
+        sha = sha or self.commit(self.wt, f"work {n}", "a.txt")
+        row = self.rr.start(self.store, self.task, self.wt, sha, n, 2)
+        self.patch(self.rr, "answer_of", lambda s, t, r, k: ("Fine.\nRisky change: no\nVerdict: nothing to fix", None, None))
+        rec = self.rr.collect(self.store, self.task, row)[0]
+        rec["round"] = n
+        self.task.setdefault("reviews", []).append(rec)
+        return row, rec
+
+    def line(self, answers):
+        self.task["vision_answers"] = vision.answers_of(answers)
+        return vision.check_words(self.store, self.task)
+
+    def test_the_brief_says_how_to_mark_the_answers(self):
+        part = vision.brief_part(self.store, self.task, "herdr-task", "/p")
+        self.assertIn(f"one numbered line each between a line `{vision.PR_START}` and a line `{vision.PR_END}`", part)
+        self.assertIn('names the answers it checked with `--vision "<them>"`', part)
+
+    def test_answers_unchanged_since_the_round_are_checked(self):
+        self.planned(self.ANSWERS)
+        row, rec = self.round()
+        self.assertEqual(rec["vision_seen"]["answers"], ["Serves the calm promise.", "Hides nothing."])
+        self.assertEqual(rec["vision_seen"], row["vision_seen"])
+        self.assertEqual(self.line(self.ANSWERS), "Its reviewer checked this change against the vision")
+        # its launch row dropped (only the last 20 are kept): the round keeps what it saw
+        self.task["review_launches"] = []
+        self.assertEqual(self.line(self.ANSWERS), "Its reviewer checked this change against the vision")
+
+    def test_only_spacing_or_list_style_differs_and_they_are_still_the_same(self):
+        self.planned("Serves   the calm promise.\nHides nothing.")
+        self.round()
+        self.assertEqual(self.line("  - Serves the calm promise.  \n\n2) Hides  nothing.\n"),
+                         "Its reviewer checked this change against the vision")
+
+    def test_answers_replaced_after_the_round_on_the_same_commit_name_the_round(self):
+        self.planned(self.ANSWERS)
+        self.round()
+        self.round(n=2)
+        words = self.line("Serves the calm promise.\nHides the old menu.")
+        self.assertEqual(words, "Its reviewer checked earlier answers (round 2); these weren't checked")
+        # the card's details and the pull request description say the same line
+        self.assertIn(("Its reviewer checked earlier answers (round 2); these weren't checked.", 0),
+                      vision.note(self.store, self.task))
+        body = vision.with_note(self.store, self.task, "Mine.", bullet=False)
+        self.assertIn("Its reviewer checked earlier answers (round 2); these weren't checked.", body)
+        self.assertIn("2. Hides the old menu.", body)
+
+    def test_herdr_s_own_description_with_an_earlier_hand_in_s_answers_is_read_the_same_way(self):
+        # back from Ready: Herdr's description holds its own vision part, the answers from the last ready
+        self.task.update(summary="Done", details="- did it")
+        self.task["vision_answers"] = vision.answers_of(self.ANSWERS)
+        _, rec = self.round()
+        self.assertEqual(rec["vision_seen"]["answers"], ["Serves the calm promise.", "Hides nothing."])
+        self.assertEqual(self.line(self.ANSWERS), "Its reviewer checked this change against the vision")
+
+    def test_a_copy_without_a_whole_vision_part_records_no_answers(self):
+        from herdr_task import review_issues
+        for body in ("No vision part at all.", vision.PR_START + "\n1. Serves.\n2. Hides nothing.\n(no end mark)",
+                     vision.PR_START + "\n1. Serves.\n" + "x" * review_issues.DESCRIPTION_MAX + "\n" + vision.PR_END):
+            self.task.pop("reviews", None)
+            self.task["pr_body"] = body
+            row, rec = self.round()
+            self.assertNotIn("vision_seen", row)
+            self.assertNotIn("vision_seen", rec)
+            self.assertEqual(self.line("Serves.\nHides nothing."),
+                             "Its reviewer was given the vision for this change (round 1), but no record shows it saw "
+                             "these answers")
+
+    def test_an_older_task_whose_rounds_kept_no_answers_is_never_checked(self):
+        head = self.commit(self.wt, "work", "a.txt")
+        self.task.update(review_launches=[{"id": "rv-1", "vision": True}],
+                         reviews=[{"launch": "rv-1", "result": "changes", "head": head, "at": 5, "round": 1}])
+        words = self.line(self.ANSWERS)
+        self.assertNotIn("checked this change", words)
+        self.assertEqual(words, "Its reviewer was given the vision for this change (round 1), but no record shows it saw "
+                                "these answers")
+        # with no answers handed in yet, today's line
+        self.task.pop("vision_answers")
+        self.assertEqual(vision.check_words(self.store, self.task), "Its reviewer checked this change against the vision")
+
+    def worker_round(self, given=None):
+        c = self.commands
+        self.patch(c, "own_core_check", lambda: None)
+        self.patch(c, "review_limits", lambda s, t: (True, 2))
+        self.task.pop("review_records", None)   # its brief has the worker start its reviewer and record the round
+        c.cmd_reviewed(argparse.Namespace(id="SHEP-1", json=True, folder=None, report="nothing to fix", vision=given,
+                                          commit=None, proof=None, design=None))
+
+    def test_a_round_its_worker_records_with_the_answers_it_checked_is_said_as_its_own(self):
+        self.commit(self.wt, "work", "a.txt")
+        self.worker_round("1. Serves the calm promise.\n2. Hides nothing.")
+        self.assertEqual(self.task["reviews"][-1]["vision_seen"]["answers"],
+                         ["Serves the calm promise.", "Hides nothing."])
+        self.assertEqual(self.line(self.ANSWERS),
+                         "Its worker's own review round checked this change against the vision (round 1)")
+        self.assertEqual(self.line("Serves the calm promise.\nHides the menu."),
+                         "Its worker's own review round checked earlier answers (round 1); these weren't checked")
+
+    def test_a_round_its_worker_records_without_them_is_not_checked(self):
+        self.commit(self.wt, "work", "a.txt")
+        self.worker_round()
+        self.assertNotIn("vision_seen", self.task["reviews"][-1])
+        self.assertEqual(self.line(self.ANSWERS), "Not checked: its review ran without the vision")
+
+    def test_reviewed_vision_is_refused_where_it_can_t_be_kept(self):
+        self.commit(self.wt, "work", "a.txt")
+        for given, words in (("", "Your --vision is empty"), ("x" * (vision.ANSWERS_MAX + 1), "characters")):
+            with self.assertRaises(Fail) as e:
+                self.worker_round(given)
+            self.assertIn(words, str(e.exception))
+        self.assertNotIn("reviews", self.task)
+        self.task.pop("vision")   # started without a kept vision: nothing to check
+        with self.assertRaises(Fail) as e:
+            vision.seen_by_worker(self.task, "Fits.")
+        self.assertIn("no vision answers to check", str(e.exception))
+
+    def test_a_vision_too_big_for_the_prompt_keeps_today_s_line(self):
+        head = self.commit(self.wt, "work", "a.txt")
+        self.task["vision"].update(state="too_big", bytes=20000)
+        self.task.update(review_launches=[{"id": "rv-1", "vision": True}],
+                         reviews=[{"launch": "rv-1", "result": "changes", "head": head, "at": 5, "round": 1}])
+        self.assertEqual(self.line(self.ANSWERS), "Its reviewer checked this change against the vision")
+
+
 class Command(Base):
     def test_herdr_task_vision_prints_state_and_text(self):
         import contextlib

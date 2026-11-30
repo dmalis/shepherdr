@@ -351,7 +351,10 @@ def start(s, t, wt, sha, round_no, rounds, context=None, note=None, final=False,
     agent = rv.get("agent") or "claude"
     # dmalis/shepherdr#543: what its sandbox can't fetch from GitHub, in a file it can read
     from . import review_issues
-    issues = review_issues.write(s, t, wt, launch)[1]
+    issues_file, issues = review_issues.write(s, t, wt, launch)
+    # dmalis/shepherdr#623: the vision answers its reviewer is given there, for the hand-in to compare
+    from .vision import seen_by_reviewer
+    seen_answers = None if design or not issues_file else seen_by_reviewer(t, review_issues.given(s, t))
     if design:
         from . import review_design
         prompt = review_design.prompt_for(s, t, wt, sha, launch, design, issues)
@@ -400,6 +403,7 @@ def start(s, t, wt, sha, round_no, rounds, context=None, note=None, final=False,
               {"risk_line": True}),    # #266: its prompt asks for the risk line, so its record must carry one
            **({"final": True} if final else {}),
            **({"vision": True} if not design and vision_in(s, t) else {}),   # dmalis/shepherdr#581: for its hand-in
+           **({"vision_seen": seen_answers} if seen_answers and not design and vision_in(s, t) else {}),   # #623
            **({"dispute": note} if note and not design else {})}   # #578: carried into a retry on the person's go-ahead
     t.setdefault("review_launches", []).append(row)
     del t["review_launches"][:-20]
@@ -559,6 +563,8 @@ def collect(s, t, row, note=None):
            # #5: the final check's record, read like any other; only rounds_used() leaves it out (a round the person adds
            # later is a whole one)
            **({"final": True} if row.get("final") else {}),
+           # dmalis/shepherdr#623: the vision answers it was given, kept with the round (its launch row may be dropped)
+           **({"vision_seen": row["vision_seen"]} if row.get("vision_seen") else {}),
            # #266: the risk line, required where its prompt asked for it (None: none given, which holds as a yes)
            **({"risk": review_log.risk(words)} if row.get("risk_line") else {})}
     row["state"] = "recorded"
@@ -612,6 +618,10 @@ def cmd_reviewed(args):
         if getattr(args, "commit", None):
             raise Fail(f"Herdr records each round on the commit it started your reviewer on, so --commit isn't needed: run "
                        f"{again}.")
+        if getattr(args, "vision", None) is not None:
+            # dmalis/shepherdr#623: the answers its reviewer saw are read from the copy of the description it was given
+            raise Fail("Herdr keeps the vision answers your reviewer is given, from the vision part of your planned pull "
+                       f"request description (--pr-body), so --vision isn't needed: run {again}.")
         where, branch = work_tree(s, t, getattr(args, "folder", None))
         wt = t.get("worktree")
         from .research_review import round_on
