@@ -4,7 +4,7 @@ A ready that couldn't make GitHub show its pull request's `Part of #n` lines (is
 refused its follow-up line: github.Unsaid) takes that pull request out of GitHub's merge queue. When GitHub couldn't say
 or couldn't take it out, the dequeue is owed: `dequeue_owed` on the task, {"<repo>#<number>": when} for each pull request
 it is owed for, so it stays on the pull request it belongs to whatever the task's `pr` says later (an older `true`, from
-before, names none: it becomes the task's notice, `queue_unsure`, and nothing acts on it: unsure()).
+before, names none: it becomes the task's notice, `queue_unsure`, and nothing acts on it: migrate()).
 
 It is settled (out of the queue and off merging by itself, as GitHub says when asked again) before Herdr asks GitHub to
 merge or queue that pull request (merge_guard.pr_merge: until then the guard holds it, saying the old entry may still be
@@ -22,7 +22,7 @@ HOLD = ("Pull request #{n}'s earlier entry in GitHub's merge queue may still be 
         "{err}): Herdr takes it out once GitHub answers, then merges it as asked.")
 
 
-NOTICE = "queue_unsure"  # an older `true`'s notice on the task (unsure())
+NOTICE = "queue_unsure"  # an older `true`'s notice on the task (migrate())
 UNSURE_WORDS = ("An earlier entry in GitHub's merge queue may still be active: a failed ready couldn't take it out, and "
                 "Herdr's older record doesn't say which pull request it was. Look on GitHub.")
 
@@ -33,7 +33,7 @@ def key(number, repo):
 
 def owed(task):
     """[(number, repo)] the task owes a dequeue for. An older `true` names none: its task's `pr` may have changed since
-    (--pr, --pr "" and a pull request found again, take_pr), so it is the task's notice, never acted on (unsure())."""
+    (--pr, --pr "" and a pull request found again, take_pr), so it is the task's notice, never acted on (migrate())."""
     o = task.get("dequeue_owed")
     out = []
     for k in o if isinstance(o, dict) else ():
@@ -45,8 +45,7 @@ def owed(task):
 
 def owe(task, number, repo, at=None):
     """A dequeue owed for this pull request, kept beside any other one owed."""
-    if task.get("dequeue_owed") is True:
-        unsure(task)  # an older `true` names none: the task's notice, beside this one
+    migrate(task)  # an older `true` (or this change's earlier "?" record) names none: the task's notice, beside this one
     o = task.get("dequeue_owed")
     mine = dict(o) if isinstance(o, dict) else {}
     mine.setdefault(key(number, repo), at or now())
@@ -171,15 +170,10 @@ def waits(err):
 
 def owed_pass(s, t, report):
     """The tick, for a task that owes a dequeue: each pull request owed out once GitHub answers, then nothing more is
-    owed for it. It never queues or merges anything; one it can't name (an older `true`) becomes the task's notice
-    (unsure()), never acted on."""
-    if t.get("dequeue_owed") is True:
-        unsure(t)
+    owed for it. It never queues or merges anything; one it can't name (an older record) becomes the task's notice
+    (migrate()), never acted on, on this pass, before its merge on its own (tick.py). news.py's pass tells it (untold())."""
+    if migrate(t):
         report.setdefault("github_error", []).append(f"{s.ref(t)}: {UNSURE_WORDS}")
-        s.dirty = True
-    n = t.get(NOTICE)
-    if isinstance(n, dict) and not n.get("told") and tell(s, t):
-        n["told"] = now()
         s.dirty = True
     for number, repo in owed(t):
         err, took = settle(t, number, repo)
@@ -192,30 +186,47 @@ def owed_pass(s, t, report):
                                                         f"merge queue: {err}")
 
 
-def unsure(t):
-    """An older `dequeue_owed: true` (it names no pull request) as the task's own notice: `queue_unsure`, {"at": when,
-    "told": when its news reached the space's Assistant}. A field of its own, never `attention`: no other problem
-    replaces or clears it (a failing check, a conflict handed back to its agent), and it holds no merge of the pull
-    request the task has now (dmalis/shepherdr#624). Its card shows it beside any other problem, until someone says
-    they checked GitHub (`herdr-task queue-checked`, its card's button): Herdr can't confirm it gone itself, since it
-    doesn't know which pull request it was."""
-    t.pop("dequeue_owed", None) if t.get("dequeue_owed") is True else None
+# this change's earlier saved shape: dequeue_owed kept "?" (with "?said" or "?shown") beside the owed pull requests,
+# and may have put UNSURE_WORDS on the task's attention line
+EARLIER = ("?", "?said", "?shown")
+
+
+def migrate(t):
+    """A record that names no pull request as the task's own notice: `queue_unsure`, {"at": when, "told": when its
+    news line was queued (news.py)}. That is an older `dequeue_owed: true`, or this change's earlier "?" keys and the
+    attention line they set. A field of its own, never `attention`: no other problem replaces or clears it (a failing
+    check, a conflict handed back to its agent), and it holds no merge of the pull request the task has now
+    (dmalis/shepherdr#624). Its card shows it beside any other problem, until someone says they checked GitHub
+    (`herdr-task queue-checked`, its card's button): Herdr can't confirm it gone itself, since it doesn't know which pull
+    request it was. -> True when it changed the task."""
+    o = t.get("dequeue_owed")
+    if o is True:
+        t.pop("dequeue_owed")
+    elif isinstance(o, dict) and any(k in o for k in EARLIER):
+        for k in EARLIER:
+            o.pop(k, None)
+        if not o:
+            t.pop("dequeue_owed")
+        if t.get("attention") == UNSURE_WORDS:
+            t.pop("attention")
+            t.pop("attention_at", None)
+    else:
+        return False
     t.setdefault(NOTICE, {"at": now()})
+    return True
 
 
-def tell(s, t):
-    """The notice's news, once, to the task's space's Assistant: True once it took it (idle, not being written to:
-    news_send), else tried again on the next pass. Never typed into a busy agent."""
-    from .asks import attr, esc
-    from .launch import coordinator_in
-    from .news import news_send
-    to = coordinator_in(t.get("space"))
-    text = (f'<herdr-news event="queue-entry" task="{attr(s.ref(t))}">'
-            + esc(f"{s.ref(t)} ({t.get('title') or 'a task'}): {UNSURE_WORDS} Herdr doesn't touch it, and its card shows "
-                  f"this until it's checked. Tell the person in a line; once they say they checked GitHub, run "
-                  f"herdr-task queue-checked {s.ref(t)} (or they press I checked GitHub on its card).")
-            + "</herdr-news>")
-    return bool(to and news_send(to, text))
+def untold(t):
+    """The task's notice, not told to its space's Assistant yet (news.py's pass tells it, once)."""
+    n = t.get(NOTICE)
+    return isinstance(n, dict) and not n.get("told")
+
+
+def news_words(ref):
+    """The notice's news line, after its title (news.news_line)."""
+    return (f"{UNSURE_WORDS} Herdr doesn't touch it, and its card shows this until it's checked. Tell the person in a "
+            f"line; once they say they checked GitHub, run herdr-task queue-checked {ref} (or they press I checked GitHub "
+            "on its card).")
 
 
 def cmd_queue_checked(args):
@@ -225,6 +236,7 @@ def cmd_queue_checked(args):
     from .store import open_store
     with open_store(args) as s:
         t = s.find(args.id)
+        migrate(t)  # an earlier record no pass has turned into the notice yet
         had = bool(t.pop(NOTICE, None))
         s.dirty = s.dirty or had
         v = view(s, t)

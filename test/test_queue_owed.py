@@ -143,7 +143,7 @@ class Tick(unittest.TestCase):
         gh = Queue({})
         t = {"dequeue_owed": True}
         report, s = {}, S()
-        with mock.patch.object(github, "gh", gh), mock.patch.object(queue_owed, "tell", lambda s, t: False):
+        with mock.patch.object(github, "gh", gh):
             queue_owed.owed_pass(s, t, report)
         self.assertEqual(gh.calls, [])
         self.assertEqual(report["github_error"], [f"SD-1: {queue_owed.UNSURE_WORDS}"])
@@ -199,38 +199,52 @@ class Identity(unittest.TestCase):
         def ref(self, t):
             return "SD-1"
 
-    def test_an_older_true_is_a_notice_of_its_own_told_once_and_never_acted_on(self):
+    def test_an_older_true_is_a_notice_of_its_own_and_never_acted_on(self):
         """Its task's `pr` may have changed since it was written (#3 detached, #5 found again): no mutation on either.
-        It becomes the task's own notice (never its attention line, which other problems replace and clear), told to
-        the space's Assistant once it can take it, and kept until someone says they checked GitHub."""
+        It becomes the task's own notice (never its attention line, which other problems replace and clear), kept until
+        someone says they checked GitHub. news.py's pass tells it (QueueEntryNews)."""
         for pr in ({"number": 5, "repo": REPO}, {"number": 5, "repo": REPO, "taken": True}, None):
             t = {"pr": pr, "dequeue_owed": True, "space": "web", "attention": "Checks failing"}
-            gh, report, told, free = Queue({3: {"in": True, "auto": False}, 5: {"in": True, "auto": False}}), {}, [], [False]
-            with mock.patch.object(github, "gh", gh), \
-                    mock.patch("herdr_task.launch.coordinator_in", lambda sp: sp == "web" and "assistant"), \
-                    mock.patch("herdr_task.news.news_send", lambda to, text: free[0] and not told.append(text)):
+            gh, report = Queue({3: {"in": True, "auto": False}, 5: {"in": True, "auto": False}}), {}
+            with mock.patch.object(github, "gh", gh):
                 self.assertIsNone(queue_owed.hold(t))
-                queue_owed.owed_pass(S(), t, report)  # the Assistant busy: its news pending
-                self.assertNotIn("told", t[queue_owed.NOTICE])
+                queue_owed.owed_pass(S(), t, report)
                 t.pop("attention")  # the other problem clears: nothing of the notice's goes with it
-                free[0] = True
                 for _ in range(3):
                     queue_owed.owed_pass(S(), t, report)
                 self.assertIsNone(queue_owed.hold(t))
-            self.assertEqual((gh.calls, gh.prs[5]["in"], len(report["github_error"]), len(told)), ([], True, 1, 1), pr)
-            self.assertEqual(("dequeue_owed" in t, "attention" in t, sorted(t[queue_owed.NOTICE])),
-                             (False, False, ["at", "told"]), pr)  # kept, told once, never acted on
-            self.assertIn("doesn't say which pull request it was", told[0])
-            self.assertIn("herdr-task queue-checked SD-1", told[0])
+            self.assertEqual((gh.calls, gh.prs[5]["in"], len(report["github_error"])), ([], True, 1), pr)
+            self.assertEqual(("dequeue_owed" in t, "attention" in t, list(t[queue_owed.NOTICE])),
+                             (False, False, ["at"]), pr)  # kept, untold till news.py's pass, never acted on
+            self.assertTrue(queue_owed.untold(t))
+
+    def test_this_change_s_earlier_saved_record_becomes_the_notice(self):
+        """A task saved by this change's earlier build: "?" (with "?shown" or "?said") beside the owed pull requests, and
+        its words on the attention line. The first pass moves it to the notice and clears those words (not another
+        problem's); what is owed for a named pull request stays."""
+        for extra, line in (({"?shown": 2}, queue_owed.UNSURE_WORDS), ({"?said": 2}, "Checks failing"), ({}, None)):
+            t = {"pr": {"number": 5, "repo": REPO}, "dequeue_owed": {"?": 1, **extra, f"{REPO}#7": 1},
+                 **({"attention": line, "attention_at": 1} if line else {})}
+            gh, report = Queue({}), {}  # #7: GitHub's request limit, so it stays owed
+            with mock.patch.object(github, "gh", gh):
+                queue_owed.owed_pass(S(), t, report)
+            self.assertEqual(t["dequeue_owed"], {f"{REPO}#7": 1}, extra)
+            self.assertEqual(list(t[queue_owed.NOTICE]), ["at"], extra)
+            self.assertEqual(t.get("attention"), None if line == queue_owed.UNSURE_WORDS else line, extra)
+            self.assertEqual(gh.calls, [("read", 7)], extra)  # the "?" is never asked about
+        t = {"dequeue_owed": {"?": 1, "?shown": 2}, "attention": queue_owed.UNSURE_WORDS, "attention_at": 1}
+        self.assertTrue(queue_owed.migrate(t))
+        self.assertEqual(list(t), [queue_owed.NOTICE])
+        self.assertFalse(queue_owed.migrate(t))
 
     def test_an_older_true_beside_a_new_one(self):
         t = {"pr": {"number": 5, "repo": REPO}, "dequeue_owed": True}
         queue_owed.owe(t, 5, REPO)
         self.assertEqual((list(t["dequeue_owed"]), list(t[queue_owed.NOTICE])), ([f"{REPO}#5"], ["at"]))
         gh, report = Queue({5: {"in": False, "auto": False}}), {}
-        with mock.patch.object(github, "gh", gh), mock.patch.object(queue_owed, "tell", lambda s, t: True):
+        with mock.patch.object(github, "gh", gh):
             queue_owed.owed_pass(S(), t, report)
-        self.assertEqual(("dequeue_owed" in t, sorted(t[queue_owed.NOTICE])), (False, ["at", "told"]))  # #5 settled
+        self.assertEqual(("dequeue_owed" in t, list(t[queue_owed.NOTICE])), (False, ["at"]))  # #5 settled
 
     def test_queue_checked_clears_only_the_notice(self):
         from herdr_task import store
@@ -258,6 +272,14 @@ class Identity(unittest.TestCase):
         self.assertEqual((queue_owed.NOTICE in t, t["attention"]), (False, "Checks failing"))
         self.assertEqual(said, ["Login: noted, the earlier merge queue entry was checked.",
                                 "Login has no earlier merge queue entry to check."])
+        # an earlier saved record no pass has moved yet counts too: its words on the attention line go with it
+        t.update({"dequeue_owed": {"?": 1, "?shown": 2}, "attention": queue_owed.UNSURE_WORDS})
+        with mock.patch.object(store, "open_store", lambda args: Store(t)), \
+                mock.patch("herdr_task.output.view", lambda s, t: dict(t)), \
+                mock.patch("herdr_task.output.say", lambda args, v, text: said.append(text)):
+            queue_owed.cmd_queue_checked(argparse.Namespace(id="SD-1", json=False))
+        self.assertEqual((said[-1], [k for k in ("dequeue_owed", "attention", queue_owed.NOTICE) if k in t]),
+                         ("Login: noted, the earlier merge queue entry was checked.", []))
         self.assertIn("queue-checked", __import__("herdr_task.link", fromlist=["ACTIONS"]).ACTIONS)
 
     def test_the_guard_takes_over_what_another_task_owes_for_its_pull_request(self):
@@ -284,6 +306,68 @@ class Identity(unittest.TestCase):
             self.assertIsNone(queue_owed.hold(b, s))  # B's next merge: #3's old entry out first, then on
         self.assertEqual([c for c in gh.calls if c[0] != "read"], [("dequeue", 3)])
         self.assertNotIn("dequeue_owed", b)
+
+
+class QueueEntryNews(unittest.TestCase):
+    """The notice is told to its space's Assistant once, as a line of its own, by news.py's usual route: a task in this
+    computer's own ~ space is told to Everything's Assistant beside it, the only one running there. A throwaway news
+    file; hc is never run."""
+
+    def setUp(self):
+        import shutil
+        import tempfile
+        from herdr_task import assistant_settings, launch, news, reactions
+        self.news = news
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.task = {"id": 1, "title": "Login", "state": "done", "space": "tilde", queue_owed.NOTICE: {"at": 1}}
+
+        class Store:
+            loc, slug, write, dirty = {"folder": self.tmp}, "f", True, False
+            data = {"tasks": [self.task]}
+
+            def __init__(self, *a, **k):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def ref(self, t):
+                return "SD-1"
+
+            def name(self, t):
+                return '"Login"'
+
+            def key(self, t):
+                return "f#1"
+        self.sent = []
+        spaces = [{"id": "home", "folder": launch.HOME}, {"id": "tilde", "folder": launch.HOME}]
+        for name, value in (("NEWS", os.path.join(self.tmp, "news.json")), ("HELD", os.path.join(self.tmp, "held.json")),
+                            ("NEWS_SETTLE_MS", -1), ("store_files", lambda folder=None: ["/f.json"]),
+                            ("read_list", lambda p: {"folder": self.tmp, "tasks": [self.task]}),
+                            ("locate", lambda f: Store.loc), ("Store", Store), ("core_spaces", lambda: spaces),
+                            ("coordinator_in", lambda space: "everything" if space == "home" else None),
+                            ("hc_json", lambda *a: {}), ("news_send", lambda to, text, **k: self.sent.append((to, text)) or True)):
+            p = mock.patch.object(news, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+        for mod, name in ((assistant_settings, "settings_pass"), (reactions, "reactions_pass")):
+            p = mock.patch.object(mod, name, lambda *a: None)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_a_tilde_task_s_notice_reaches_everything_once(self):
+        for _ in range(3):
+            self.news.news_pass({})  # its first look too: the notice is never old news
+        self.assertEqual([to for to, _ in self.sent], ["everything"])
+        line = self.sent[0][1]
+        self.assertIn('event="queue-entry"', line)
+        self.assertIn("may have an earlier merge queue entry still active", line)
+        self.assertIn("herdr-task queue-checked SD-1", line)
+        self.assertIn("told", self.task[queue_owed.NOTICE])
 
 
 class LimitWait(unittest.TestCase):

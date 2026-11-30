@@ -575,7 +575,7 @@ def tick_turn(s, report):
                 heads_up(s, t, report)
             except Exception as e:  # never stops the tick
                 report.setdefault("github_error", []).append(f"{s.ref(t)}: {e}")
-        if t.get("dequeue_owed") or t.get("queue_unsure"):
+        if t.get("dequeue_owed"):
             try:
                 issue_link.owed_dequeue(s, t, report)  # dmalis/shepherdr#298: a failed ready's queue entry, out once GitHub answers
             except Exception as e:  # never stops the tick

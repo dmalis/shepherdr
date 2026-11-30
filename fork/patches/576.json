@@ -6,7 +6,7 @@
     "mods/tasks/bin/herdr_task/issue_link.py",
     "mods/tasks/bin/herdr_task/merge_guard.py",
     "mods/tasks/bin/herdr_task/commands.py",
-    "mods/tasks/bin/herdr_task/tick.py",
+    "mods/tasks/bin/herdr_task/news.py",
     "mods/tasks/bin/herdr_task/cli.py",
     "mods/tasks/bin/herdr_task/link.py",
     "service/model.ts",
@@ -15,6 +15,7 @@
     "service/main.ts",
     "service/voice-data.ts",
     "web/shared/types.ts",
+    "core/chat-view.js",
     "web/plugins/tasks/queue-entry.tsx",
     "web/plugins/tasks/queue-entry.css",
     "web/plugins/tasks/client.tsx",
@@ -26,6 +27,7 @@
     "test/test_queue_owed.py",
     "test/test_issue_link.py",
     "test/test_flow.py",
-    "web/plugins/tasks/queue-entry.test.tsx"
+    "web/plugins/tasks/queue-entry.test.tsx",
+    "core/chat-view.test.js"
   ]
 }
