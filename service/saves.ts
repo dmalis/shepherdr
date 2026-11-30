@@ -166,18 +166,38 @@ export function onChange(fn: () => void) { listeners.add(fn); return () => liste
 const changed = () => { for (const fn of listeners) fn(); };
 
 let stores: string[] = [];
-/** Keeps what still waits in each of files (the service's data folder; a second copy off that disk, which a full or
- *  failing disk spares): a restart shows it again. A save that was left in place unconfirmed is confirmed first, when
- *  the file still holds what it wrote (it clears); one whose bytes were lost then shows as not saved. [] in memory
- *  only (tests). */
-export function useStore(files: string[]) {
-  stores = files;
-  const kept: Record<string, Rec> = {};
-  for (const f of files) {
-    try { const o = JSON.parse(readFileSync(f, "utf8")); if (o && typeof o === "object") for (const [k, r] of Object.entries(o as Record<string, Rec>)) kept[k] ??= r; } catch {}
+// the list's version: each write of it is newer than the last (copies that disagree after a crash: the newer wins)
+let version = 0;
+// a restart found a copy of the list it couldn't read: what it held may be lost (one warning until dismissed)
+let unreadSince: number | null = null;
+type List = { at: number; recs: Record<string, Rec> };
+
+/** The newest of the copies of a list of saves still waiting (each its text, null: none there); `unread`: a copy
+ *  was there but couldn't be read, so what it held is not known. */
+function newest(texts: (string | null)[]): { list: List | null; unread: boolean } {
+  let list: List | null = null, unread = false;
+  for (const t of texts) {
+    if (t === null || !t.trim()) continue;
+    try {
+      const o = JSON.parse(t);
+      if (!o || typeof o !== "object" || typeof o.at !== "number" || !o.recs || typeof o.recs !== "object") throw new Error("not a list");
+      if (!list || o.at > list.at) list = o as List;
+    } catch { unread = true; }
   }
+  return { list, unread };
+}
+
+/** Keeps what still waits in each of files (the service's data folder; a spare copy off that disk, which a full or
+ *  failing disk spares): a restart shows it again, from the newest copy. A save that was left in place unconfirmed
+ *  is confirmed first, when the file still holds what it wrote (it clears); one whose bytes were lost then shows as
+ *  not saved. A copy that can't be read shows that earlier warnings may be lost. [] in memory only (tests). */
+export function useStore(files: string[], now = Date.now) {
+  stores = files;
+  const { list, unread } = newest(files.map((f) => { try { return readFileSync(f, "utf8"); } catch { return null; } }));
+  if (unread) unreadSince = now();
+  version = Math.max(version, list?.at ?? 0);
   let moved = false;
-  for (const [key, r] of Object.entries(kept)) {
+  for (const [key, r] of Object.entries(list?.recs ?? {})) {
     if (!r?.failed || typeof r.kind !== "string" || recs.has(key)) continue;
     if (r.failed.how === "not confirmed" && r.path) {
       if (!holds(r.path, r.failed.sha)) { r.failed = { ...r.failed, how: "not saved", why: "after a restart the record didn't hold the save that wasn't confirmed" }; moved = true; }
@@ -185,15 +205,18 @@ export function useStore(files: string[]) {
     }
     recs.set(key, r);
   }
-  if (moved) keep();
+  // every copy brought to the state shown now, so an older one can't come back
+  if (moved || unread || files.length > 1) keep();
   changed();
 }
 
 function keep() {
   const out: Record<string, Rec> = {};
   for (const [key, r] of recs) if (r.failed) out[key] = r;
+  version = Math.max(Date.now(), version + 1);
+  const text = JSON.stringify({ at: version, recs: out });
   for (const f of stores) {
-    const r = write(f, JSON.stringify(out), 0o600);
+    const r = write(f, text, 0o600);
     if (r.saved !== "saved") console.error(`saves: the list of saves still waiting ${r.saved} (${f}): ${r.error?.message ?? ""}`);
   }
 }
@@ -202,15 +225,26 @@ function keep() {
  *  folder, else the system's temp folder), named for that data folder. */
 export const storesFor = (data: string, env: Record<string, string | undefined> = process.env) => [join(data, "saves.json"),
   join(env.XDG_RUNTIME_DIR?.startsWith("/") ? env.XDG_RUNTIME_DIR : tmpdir(), `shepherdr-saves-${shaOf(resolve(data)).slice(0, 12)}.json`)];
-/** Shell, run on another machine: its service's list of saves still waiting (nothing when it has none). */
-export const SAVES_THERE = `${SH}cat "$SHEP_SERVICE/saves.json" 2>/dev/null; exit 0`;
+const COPY_END = "--saves-copy--";
+/** Shell: each copy of the list of saves still waiting of the service whose data folder is `data` (a shell word),
+ *  wherever storesFor() may have put it there, each followed by a line of its own. */
+export const listsSh = (data: string) => `h=$(printf %s ${data} | { sha256sum 2>/dev/null || shasum -a 256; } | cut -c1-12)
+for f in ${data}/saves.json "\${XDG_RUNTIME_DIR:-/nonexistent}/shepherdr-saves-$h.json" "/run/user/$(id -u)/shepherdr-saves-$h.json" "\${TMPDIR:-/tmp}/shepherdr-saves-$h.json" "/tmp/shepherdr-saves-$h.json"; do
+  [ -f "$f" ] && { cat "$f"; printf '\\n%s\\n' '${COPY_END}'; }
+done; exit 0`;
+/** Shell, run on another machine: its service's lists of saves still waiting. */
+export const SAVES_THERE = `${SH}${listsSh('"$SHEP_SERVICE"')}`;
 
-/** Another machine's records still waiting, as its service keeps them (its saves.json, read over herdr-core by the
- *  serving one: a save its settings sync couldn't make here shows in the app it serves). null: none or gone. */
-export function useThere(machine: string, kept: Record<string, Rec> | null) {
+/** Another machine's records still waiting, from its copies of the list (SAVES_THERE's output; read over herdr-core
+ *  by the serving one: a save its settings sync couldn't make here shows in the app it serves). The newest copy
+ *  counts; none: nothing waits there. Copies none of which can be read keep what was known before. */
+export function useThere(machine: string, out: string) {
+  const texts = out.split(COPY_END).map((t) => t.trim()).filter(Boolean);
+  const { list, unread } = newest(texts);
+  if (!list && unread) return;
   const before = JSON.stringify(there.get(machine) ?? {});
   const now: Record<string, Rec> = {};
-  for (const [k, r] of Object.entries(kept ?? {})) if (r?.failed && typeof r.kind === "string" && typeof r.what === "string") now[k] = r;
+  for (const [k, r] of Object.entries(list?.recs ?? {})) if (r?.failed && typeof r.kind === "string" && typeof r.what === "string") now[k] = r;
   if (Object.keys(now).length) there.set(machine, now); else there.delete(machine);
   if (JSON.stringify(now) !== before) changed();
 }
@@ -295,8 +329,8 @@ export function saveWarnings(now = Date.now()): { id: string; kind: "save"; text
       : known.length ? `last saved ${at(Math.min(...known), now)}` : "never saved before";
     // short, so a phone's two lines hold it: what, how, then when it was last saved
     return { id: `save:${kind}:${since}`, kind: "save" as const, text: `${rs[0]!.what}: ${how} · ${last}` };
-  });
+  }).concat(unreadSince === null ? [] : [{ id: `save:list:${unreadSince}`, kind: "save" as const, text: "Earlier save warnings: unreadable after a restart" }]);
 }
 
 /** Tests: forget every record's last save. */
-export const forget = () => { recs.clear(); there.clear(); confirmed.clear(); stores = []; };
+export const forget = () => { recs.clear(); there.clear(); confirmed.clear(); stores = []; version = 0; unreadSince = null; };

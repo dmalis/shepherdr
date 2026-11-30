@@ -57,8 +57,11 @@ export const sum = (text: string) => createHash("sha256").update(text).digest("h
 /** The file at `path` is as a write here left it: its sum is one the checksum holds (while a write here is under way,
  *  it holds the file's sum before and after: dmalis/shepherdr#599). */
 export function vouched(path: string): boolean {
-  try { return readFileSync(`${path}.sum`, "utf8").split("\n").map((l) => l.trim()).includes(sum(readFileSync(path, "utf8"))); } catch { return false; }
+  try { return sumHolds(readFileSync(`${path}.sum`, "utf8"), readFileSync(path, "utf8")); } catch { return false; }
 }
+/** A checksum file's text vouches for `text` (here, or read from another machine: settings sync). */
+export const sumHolds = (sums: string | null, text: string | null) =>
+  sums !== null && text !== null && sums.split("\n").map((l) => l.trim()).includes(sum(text));
 
 /** A copy for another machine that holds no setting is never sent (an emptied file would empty that machine too). */
 export const pushRefused = (file: unknown) => !holds(file);

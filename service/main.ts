@@ -437,7 +437,7 @@ artifacts.on(() => model.rebuild());
 // here, say), read while a page is open on the serving one, so its warnings line has them
 const savesThere = () => { if (!host.serving() || !live.anyone()) return;
   for (const m of model.machineNames()) void exec(hub, ["sh", "-c", SAVES_THERE], m, 20)
-    .then((r) => { let o: any = null; try { o = r.code === 0 && r.stdout.trim() ? JSON.parse(r.stdout) : null; } catch {} useThere(m, o); }).catch(() => {}); };
+    .then((r) => { if (r.code === 0) useThere(m, r.stdout); }).catch(() => {}); };   // one not reached keeps what was known
 live.onFirstPage(savesThere);
 setInterval(savesThere, 30_000);
 // a task's chat logs, for its older artifacts that name no task (its Artifacts tab)
