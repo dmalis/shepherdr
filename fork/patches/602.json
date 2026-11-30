@@ -10,6 +10,7 @@
     "core/tasklists.js",
     "mods/tasks/bin/herdr_task/settings.py",
     "web/src/applies-sheet.tsx",
+    "web/src/applies-open.tsx",
     "web/src/applies-sheet.css",
     "web/src/settings.tsx",
     "web/plugins/tasks/client.tsx",
