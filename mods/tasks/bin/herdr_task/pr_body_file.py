@@ -21,47 +21,47 @@ def take(args):
     if path is not None:
         if body is not None:
             raise Fail(BOTH)
+        if getattr(args, "nothing", False) or getattr(args, "told", None) is not None:
+            raise Fail("--pr-body-file is a pull request's description, and ready --nothing or --told opens none: "
+                       "leave it out.")
         args.pr_body = read(path)
         return
     if body is not None and is_path(body):
         raise Fail(path_given(body))
 
 
-def forward(argv):
-    """`herdr-task --on <machine> ready|reviewed …`: the file is the caller's, so it is read here and goes there as
-    --pr-body's text, and a --pr-body that is a file's path here is refused here (the other machine can't tell)."""
+def forward(machine, argv):
+    """`herdr-task --on <machine> ready|reviewed …` goes there as typed, where the caller's files aren't: a
+    --pr-body-file is refused here (its file is on this machine), and so is a --pr-body that is a file's path here.
+    Nothing is rewritten, so every other option means there what it means here."""
     i = 1 if argv[:1] == ["--detach"] else 0
     if argv[i:i + 1] not in (["ready"], ["reviewed"]):
-        return argv
-    out, body, path, k = [], None, None, 0
-    while k < len(argv):
-        a = argv[k]
+        return
+    for k, a in enumerate(argv):
+        if a == "--":
+            return
         flag, eq, val = a.partition("=")
-        if flag in ("--pr-body", "--pr-body-file"):
+        if flag.startswith("--pr-body-") and "--pr-body-file".startswith(flag):   # argparse takes its abbreviations
+            val = val if eq else (argv[k + 1] if k + 1 < len(argv) else "")
+            raise Fail(f"--pr-body-file reads a file on this machine, and {argv[i]} runs on {machine}: give its text as "
+                       f"--pr-body \"$(cat {shlex.quote(val.strip() or 'FILE')})\" instead, or run it on {machine}.")
+        if flag == "--pr-body":
             if not eq:
-                if k + 1 >= len(argv):
-                    return argv   # its own parser says what is missing
-                k, val = k + 1, argv[k + 1]
-            if flag == "--pr-body":
-                body = val
-            else:
-                path = val
-        else:
-            out.append(a)
-        k += 1
-    if path is not None and body is not None:
-        raise Fail(BOTH)
-    if path is not None:
-        body = read(path)
-    elif body is not None and is_path(body):
-        raise Fail(path_given(body))
-    return out + ([f"--pr-body={body}"] if body is not None else [])   # "=": text that starts with "-" stays text
+                val = argv[k + 1] if k + 1 < len(argv) else ""
+                if val.startswith("-") and " " not in val:
+                    continue   # argparse there refuses it as a missing value, as here
+            if is_path(val):
+                raise Fail(path_given(val, remote=machine))
 
 
-def path_given(body):
+def path_given(body, remote=None):
     v = body.strip()
+    if remote:   # its file is here, and --pr-body-file would read it on the other machine
+        return (f"--pr-body takes the description's text, and {v!r} is the path of a file on this machine, which "
+                f"isn't the one it runs on ({remote}). To send that file's text, give --pr-body \"$(cat "
+                f"{shlex.quote(v)})\" instead.")
     return (f"--pr-body takes the description's text, and {v!r} is the path of a file. To use that file's text, give "
-            f"--pr-body-file {shlex.quote(v)} instead.")
+            f"--pr-body-file={shlex.quote(v)} instead.")
 
 
 def read(path):
