@@ -131,7 +131,7 @@ class TheHold(Base):
         self.git(self.wt, "commit", "-q", "-m", "rename")
         self.assertEqual(self.policy("auto"), "ask")
         self.git(self.wt, "reset", "-q", "--hard", "main")
-        self.git(self.wt, "rm", "-q", "VISION.md")
+        self.git(self.wt, "rm", "-q", "-f", "VISION.md")
         self.git(self.wt, "commit", "-q", "-m", "delete")
         self.assertEqual(self.policy("auto"), "ask")
 
@@ -157,12 +157,12 @@ class TheHold(Base):
         self.use({})
         self.task["vision"] = {"state": "off", "path": "VISION.md", "at": 1}
         self.assertEqual(self.policy("auto"), "auto")
-        # started before the plugin: its project's file now, off there
+        # started with no path resolved (the plugin off then, or before it): nothing watched, it follows Merge
         self.task.pop("vision")
         self.use({"repos": {self.main: {"tasks": {"vision": False}}}})
         self.assertEqual(self.policy("auto"), "auto")
         self.use({})
-        self.assertEqual(self.policy("auto"), "ask")
+        self.assertEqual(self.policy("auto"), "auto")
 
     def test_the_vision_turned_off_after_the_task_started_holds_nothing(self):
         """review round 1: a task that kept its file at start, then its project's vision switched off"""
@@ -299,6 +299,9 @@ class AtTheMerge(Base):
                                                           new=lambda: (let_go.append(1), __import__("contextlib").nullcontext())[1])
         p.start()
         self.addCleanup(p.stop)
+        vision_hold.fetch_owed(self.store)
+        self.assertEqual(let_go, [], "final check: only a merge still waiting (a Ready task) is fetched for")
+        self.task["state"] = "ready"
         vision_hold.fetch_owed(self.store)
         self.assertEqual(let_go, [1], "fetched with the list's lock let go")
         self.assertEqual(self.git(self.main, "rev-parse", "refs/remotes/origin/release"), oid)
@@ -438,15 +441,49 @@ class AtTheMerge(Base):
 
     def test_accept_never_merges_a_newer_push_than_the_one_held(self):
         a, b = self.parked_push()
-        c = self.commit(self.wt, "even later", "c.txt")
+        c = self.commit(self.wt, "even later", "c.txt")   # still carries b's vision change
         self.views = [{**self.views[0], "headRefOid": c}]
-        self.patch(commands, "tell", lambda *a: ("t", False))
-        try:
+        with self.assertRaises(SystemExit):   # the Accept says the hold, the task stays Ready
             commands.cmd_accept(self.args())
-        except SystemExit:
-            pass
-        self.assertEqual(self.merges, [], "GitHub at c: the Accept was of b, upstream's pin decides")
+        self.assertEqual(self.merges, [], "GitHub at c: the Accept was of b")
+        self.assertEqual(self.task["state"], "ready", "never back to its worker")
+        self.assertEqual(self.task["vision_held"], {"head": c, "why": vision_hold.WHY + "."}, "held again, at c")
+        self.assertNotIn(c, vision_hold.accepted_heads(self.task))
         self.assertIsNone(vision_hold.pin(self.task, {"headRefOid": c}))
+
+    def test_accept_never_merges_the_earlier_commit_github_shows_again(self):
+        """final check 2: b held, GitHub back at a: nothing accepted or merged; its card says it moved"""
+        a, b = self.parked_push()
+        self.views = [{**self.views[0], "headRefOid": a}]
+        with self.assertRaises(SystemExit):
+            commands.cmd_accept(self.args())
+        self.assertEqual((self.merges, self.task["state"]), ([], "ready"))
+        self.assertEqual(self.task["vision_held"], {"head": a, "why": vision_hold.MOVED + "."})
+        self.assertNotIn(b, vision_hold.accepted_heads(self.task))
+        # the next Accept, of the commit the card shows now, merges it
+        self.views = [self.views[0], {"state": "MERGED", "headRefOid": a, "mergeCommit": {"oid": "f00"}}]
+        commands.cmd_accept(self.args())
+        self.assertEqual(self.task["state"], "done")
+        self.assertEqual(self.merges[0][self.merges[0].index("--match-head-commit") + 1], a)
+
+    def test_a_merge_that_left_out_the_vision_file_its_base_had_is_held(self):
+        """final check 2 (blocker): a branch that never had VISION.md merges its base and leaves the file out: GitHub's
+        diff deletes it, though no commit on the branch's own line touched it"""
+        self.git(self.wt, "checkout", "-q", "-b", "nofile", "main~1")
+        self.commit(self.wt, "work", "w.txt")
+        self.git(self.wt, "merge", "-q", "--no-commit", "--no-ff", "main")
+        self.git(self.wt, "rm", "-q", "-f", "VISION.md")
+        self.git(self.wt, "commit", "-q", "-m", "merge main, without the vision file")
+        h = self.head()
+        held, err, merged = self.pr_merge(h)
+        self.assertEqual((err, merged), (vision_hold.HELD, []))
+        self.assertEqual(self.task["vision_held"]["why"], vision_hold.WHY + ".")
+
+    def test_a_head_that_isn_t_here_holds_as_unread(self):
+        """final check 2: a push from another checkout, not here: it can't be read, so it waits"""
+        held, err, merged = self.pr_merge("f" * 40)
+        self.assertEqual((err, merged), (vision_hold.HELD, []))
+        self.assertIn("couldn't read whether", self.task["vision_held"]["why"])
 
     def test_herdr_s_own_restack_of_the_accepted_commit_merges(self):
         a = self.change()
@@ -508,7 +545,8 @@ class Guidance(unittest.TestCase):
         import inspect
         self.assertIn("vision_hold", inspect.getsource(merge_guard.pr_merge))
         self.assertIn("vision_hold.policy", inspect.getsource(commands.finalize))
-        self.assertIn("vision_hold.accepted", inspect.getsource(commands._merge_now))
+        self.assertIn("vision_hold.asked", inspect.getsource(commands._merge_now))
+        self.assertIn("vision_hold.settle", inspect.getsource(commands._merge_now))
         self.assertTrue(commands.merge_waits(vision_hold.HELD))
 
 

@@ -2535,7 +2535,7 @@ def _merge_now(s, t, accept=False):
         from . import review_risk  # dmalis/shepherdr#266: the person's Accept takes the risk, kept before any wait
         review_risk.accepted(t)
         from . import vision_hold  # dmalis/shepherdr#616: a vision change the person accepted merges, checks pending or not
-        vision_hold.accepted(t)
+        vision_hold.asked(t)  # the commit its card showed held: accepted once GitHub is seen still at it (settle)
     until = ghbudget.held(["pr", "merge"])
     if until:
         return ghbudget.wait_words(until)  # nothing asked of GitHub till the budget a merge spends resets
@@ -2546,6 +2546,10 @@ def _merge_now(s, t, accept=False):
     note_checks(s, t, v)
     v = merge_guard.read(s, t, v)  # e84d70ba69: a red run its description's edit started again reads as running
     merge_guard.note(t, v)  # dmalis/shepherdr#327: what is red at this head, kept until it passes
+    from . import vision_hold
+    held = vision_hold.settle(s, t, v)  # dmalis/shepherdr#616: an Accept of a held commit GitHub no longer shows
+    if held:
+        return held
     if v.get("state") == "CLOSED" and accept:
         # #1106: closed on GitHub, on purpose: the person's Accept closes the task, nothing merged (its branch stays on
         # GitHub with the closed pull request).
