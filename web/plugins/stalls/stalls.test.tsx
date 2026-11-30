@@ -8,7 +8,7 @@ import { NO_FILTER } from '@shared/task-filter.ts'
 import { attentionOf } from '@shared/attention.ts'
 import { isEverything, needsCount, taskInSpace, taskLine, taskOf } from '@shared/view.ts'
 import { EV, STALL_WAITS, snapshot } from '../../demo/data.ts'
-import { CAUSE_UNKNOWN, FIRST_SEEN, HELD_LABEL, HeldLines, MENU_LABEL, WAITS_FIRST, WAIT_LABEL, forWords, heldHere, menusHere, waitLine, waitsHere } from './client.tsx'
+import { CAUSE_UNKNOWN, FIRST_SEEN, HELD_LABEL, HeldLines, MENU_LABEL, WAITS_FIRST, WAIT_LABEL, forWords, heldHere, menusHere, overdueCommands, waitLine, waitsHere } from './client.tsx'
 
 const withStalls = () => snapshot('stalls')
 /** the same day as the plugin off: the service sends neither field */
@@ -107,12 +107,18 @@ test('every overdue wait is a row in Everything, oldest first: what waits, its k
   expect(html).toMatch(new RegExp(`<button type="button" class="fold stall-more" aria-expanded="false">.*Show ${STALL_WAITS.length - WAITS_FIRST} more</button>`))
   const few = { ...s, stalls: { held: [], waits: STALL_WAITS.slice(0, WAITS_FIRST) } }
   expect(renderToStaticMarkup(<HeldLines snap={few} place={EV} />)).not.toContain('stall-more')
-  // newer waits past a space's bound (service/stalls.ts WAITS_PER): counted in one quiet line, once all listed show
+  // newer waits past a machine's bound (service/stalls.ts WAITS_KEPT): counted in one quiet line, once all listed
+  // show, naming the one command that lists every one there (herdr-task overdue), on each machine that counted some
   expect(html).not.toContain('stall-over')
-  const over = { ...s, stalls: { held: [], waits: [STALL_WAITS[0], { ...STALL_WAITS[1], more: 3 }] } }
-  expect(renderToStaticMarkup(<HeldLines snap={over} place={EV} />)).toContain('<p class="stall-over">3 newer waits not listed</p>')
-  const one = { ...s, stalls: { held: [], waits: [{ ...STALL_WAITS[1], more: 1 }] } }
-  expect(renderToStaticMarkup(<HeldLines snap={one} place={EV} />)).toContain('1 newer wait not listed')
+  const here = { ...STALL_WAITS[1], id: '|held:t1:1:0', more: 3 }
+  const over = { ...s, stalls: { held: [], waits: [STALL_WAITS[0], here] } }
+  expect(renderToStaticMarkup(<HeldLines snap={over} place={EV} />)).toContain(
+    '<p class="stall-over">3 newer waits not listed. To see them all, run <code>herdr-task overdue</code>.</p>')
+  const one = { ...s, stalls: { held: [], waits: [{ ...here, more: 1 }] } }
+  expect(renderToStaticMarkup(<HeldLines snap={one} place={EV} />)).toContain('1 newer wait not listed. To see it, run <code>herdr-task overdue</code>.')
+  const both = [here, { ...here, id: 'vm|held:t2:1:0', more: 2 }, { ...here, id: 'vm|held:t3:1:0', more: 1 }, { ...here, id: 'vm|held:t4:1:0', more: 0 }]
+  expect(overdueCommands(both)).toEqual(['herdr-task overdue', 'herdr-task --on vm overdue'])
+  expect(overdueCommands(both.slice(1))).toEqual(['herdr-task --on vm overdue'])
   expect(new Set(STALL_WAITS.map((w) => w.kind)).size).toBe(8)
   expect(waitLine(STALL_WAITS.find((w) => w.kind === 'ask')!)).toBe(`${WAIT_LABEL.ask} · ${CAUSE_UNKNOWN}`)
   expect(CAUSE_UNKNOWN).toBe('cause unknown')

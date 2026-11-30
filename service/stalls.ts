@@ -67,7 +67,8 @@ export const LIMITS: Record<WaitKind, number> = {
 /** each machine keeps at most this many waits of each kind in each space, the oldest (herdr_task/overdue.py PER), and
  *  counts the newer ones on the last it keeps (`more`): what isn't due yet never crowds out another kind's wait, nor
  *  one space another's. The service applies each kind's limit to every wait it reads and carries all past it: the page
- *  scopes them to its space, shows a few, the rest behind "Show more" (web/plugins/stalls). Settings says it */
+ *  scopes them to its space, shows a few, the rest behind "Show more" (web/plugins/stalls), and names `herdr-task overdue`,
+ *  which lists every one. Settings says it */
 export const WAITS_KEPT = 50;
 
 /** a stalls file's own time (when its tick saved it): its rows are fresh from that, never from when they were read */

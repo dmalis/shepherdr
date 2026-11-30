@@ -691,6 +691,12 @@ def main():
     c.add_argument("--since", default="7d", help="how far back: 7d (default), 24h, 90m, 2w")
     c.add_argument("--json", action="store_true")
     c.set_defaults(fn=lambda a: __import__("herdr_task.stall_history", fromlist=["cmd_stalls"]).cmd_stalls(a))
+    # dmalis/shepherdr#597: every overdue wait, past the app's bounded list (overdue.py), read only
+    c = sub.add_parser("overdue", help="every wait on this machine past its limit, oldest first, with since when and its cause "
+                                       "(the app's list shows the oldest and counts the rest)")
+    c.add_argument("--space", help="only this space's")
+    c.add_argument("--json", action="store_true")
+    c.set_defaults(fn=lambda a: __import__("herdr_task.overdue", fromlist=["cmd_overdue"]).cmd_overdue(a))
     auto_cmd("rm", "remove it")
     auto_cmd("run-now", "add and start its task now")
     from .triage import add_parser as triage_parser

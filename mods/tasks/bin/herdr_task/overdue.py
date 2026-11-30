@@ -15,16 +15,20 @@ Each wait is one row, by its source and its instance, read only from what Herdr 
   it goes (the service names it). Its cause is what held_pass saw holding it this pass (saw()); none when it saw
   nothing. No message's words ever go in a row.
 - **schedule**: a due run a schedule's gate holds (schedule_gate.py): its check still running, or its failed check's
-  reasons waiting to be checked again, since those reasons first waited (`first`, kept across retries; else
-  `checking.since`), or one run at a time waiting on the last (`folded.since`). Paused, off, a gap's planned run, or a
-  check that found nothing is no wait.
+  reasons waiting to be checked again, since those reasons first waited (`first`, kept from a fold or a gap and across
+  retries; else `checking.since`), one run at a time waiting on the last (`folded.since`), or its `--gap` after the
+  last run (`spaced.since`). Paused, off, a run not due yet, or a check that found nothing is no wait.
 - **after**: a task not started yet that waits on a task in another folder or on another machine (`after_ext`):
   since its `since` (queues.set_after).
 
 The stalls of a Working task (went quiet, far past its time) are stall_of()'s, kept as before (stalls.py): the service
 makes their rows. A row with no start time on record (one from before these fields) is since when Shepherdr first saw
 it, and says so (`observed`). Nothing here decides how long is too long: the service shows each kind from its own limit
-(service/stalls.ts LIMITS). No hc call, no lock and no task-list write here: only what news_pass already read."""
+(service/stalls.ts LIMITS). No hc call, no lock and no task-list write here: only what news_pass already read.
+
+The app's list is bounded (PER of a kind in a space, fewer to fit stalls.BYTES), the rest counted. Every wait is kept
+too, unbounded, in `.stall-view/waits.json` (stalls.keep), and `herdr-task overdue` lists every one past its limit
+(LIMITS, the service's own): the overflow line names it, so no wait is hidden unseen."""
 import hashlib
 import json
 import os
@@ -38,6 +42,8 @@ PER = 50             # rows at most of each kind in each space (else list), the 
                      # crowds out another kind's, nor one space another's (the service applies each kind's limit
                      # after); the newest past it are counted on the last kept (`more`). stalls.keep lowers it to fit
                      # BYTES. Settings says it (service/next.ts, the Stalls hint)
+LIMITS = {"stopped": 0, "waiting": 5, "reviewer": 5, "held": 5, "ask": 5, "schedule": 5, "after": 20}  # minutes:
+                     # when each kind shows (service/stalls.ts LIMITS, pinned by test_stalls)
 HELD_MAX = 2 * 1024 * 1024   # the held messages' file read whole only up to this
 ASK_TAG = "<herdr-assistant "
 
@@ -97,9 +103,7 @@ def of_schedules(s):
     for a in s.data.get("automations") or []:
         if not isinstance(a, dict) or a.get("paused") or a.get("space_paused"):
             continue
-        # a gap's wait (spaced) is the person's own spacing, ending at a known time: a future run, not listed; its
-        # reasons keep their age into their check (schedule_gate carries `first`)
-        gate = a.get("checking") or a.get("retry") or a.get("folded")
+        gate = a.get("checking") or a.get("retry") or a.get("folded") or a.get("spaced")
         if not gate:
             continue
         # its settings read once per space this pass, and only for a schedule its gate holds
@@ -121,6 +125,10 @@ def of_schedules(s):
             f = a.get("check_failing") or {}
             said = cut(str(f.get("message") or "").strip().splitlines()[0] if str(f.get("message") or "").strip() else "", 100)
             since, cause, what = (a["retry"] or {}).get("first"), "its check failed" + (f": {said}" if said else ""), "retry"
+        elif not a.get("folded"):
+            gap = a.get("gap")
+            since, cause = (a["spaced"] or {}).get("since"), "it waits out its gap after the last run" + (
+                f" ({gap} minutes)" if isinstance(gap, int) and gap > 0 else "")
         else:
             since, cause, what = (a["folded"] or {}).get("since"), "its last run is still open", "fold"
             from .automations import run_ended
@@ -278,8 +286,8 @@ def merge(old, found, read, unknown, at):
     stalls.merge), and, in a pass over one folder, those of lists it didn't read and the machine's own rows. A pass over
     every list keeps no other list's rows: a project that is gone has no waits. Only a task's own wait (TASK_KINDS) is
     carried for a task herdr-core couldn't be asked about: a held message or a reviewer is its own file's to clear. A
-    row with no start time takes the time an earlier pass first saw it (observed), else now. At most PER of a kind
-    in a space."""
+    row with no start time takes the time an earlier pass first saw it (observed), else now. All of them: stalls.keep
+    bounds the app's (bounded), and keeps every one for `herdr-task overdue`."""
     old = {k: v for k, v in (old or {}).items() if isinstance(v, dict)}
     out = {}
     for k, v in old.items():
@@ -292,7 +300,7 @@ def merge(old, found, read, unknown, at):
         if not v.get("since"):
             v["since"], v["observed"] = (was.get("since") if was.get("observed") and was.get("since") else at), True
         out[k] = v
-    return bounded(out, PER)
+    return out
 
 
 def bounded(rows, per):
@@ -311,3 +319,41 @@ def bounded(rows, per):
         if more and last:
             out[last]["more"] = more
     return out
+
+
+def overdue(rows, at):
+    """The rows past their kind's limit at `at`, oldest first."""
+    out = [v for v in (rows or {}).values() if isinstance(v, dict) and v.get("kind") in LIMITS
+           and isinstance(v.get("since"), (int, float)) and at - v["since"] >= LIMITS[v["kind"]] * 60000]
+    return sorted(out, key=lambda v: v["since"])
+
+
+def cmd_overdue(args):
+    """herdr-task overdue [--space S] [--json]: every wait on this machine past its limit, oldest first, unbounded
+    (the app's list shows the oldest of each kind in each space and counts the rest; its line names this command)."""
+    from .base import plugin_off
+    from .stall_history import length
+    from .stalls import FRESH_MS, load_all
+    if plugin_off("stalls"):
+        print(json.dumps({"off": True}) if args.json else "The stall view is off (Settings › Plugins › Stalls): no waits are kept.")
+        return 0
+    rows, at = load_all()
+    t = now()
+    stale = not at or t - at > 3 * FRESH_MS
+    rows = [v for v in overdue(rows, t) if not args.space or args.space in (v.get("space"), v.get("list"))]
+    if args.json:
+        print(json.dumps({"at": at, "stale": stale, "waits": rows}))
+        return 0
+    if stale:
+        print("Not saved lately: the scheduler keeps this list while it runs. What it last saw:" if at else
+              "Nothing kept yet: the scheduler keeps this list while it runs.")
+    if not rows:
+        print("No overdue waits" + (f" in {args.space}." if args.space else "."))
+        return 0
+    print(f"{len(rows)} overdue wait{'s' if len(rows) != 1 else ''}, oldest first:")
+    for v in rows:
+        where = v.get("space") or v.get("list") or ""
+        seen = " (first seen by Shepherdr)" if v.get("observed") else ""
+        print(f"  {length(t - v['since']):>12}{seen}  {v['kind']:<8}  {v.get('what') or '-'}" + (f"  [{where}]" if where else ""))
+        print(f"  {'':>12}  {'':<8}  {v.get('cause') or 'cause unknown'}")
+    return 0

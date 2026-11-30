@@ -17,3 +17,4 @@
 
 /* dmalis/shepherdr#597: newer waits past a space's bound, counted in one quiet line (no action: the oldest are listed) */
 .stall-over{margin:0;padding:4px 8px 6px;color:var(--muted);font-size:var(--sec);line-height:var(--secl)}
+.stall-over code{font-family:var(--mono);white-space:nowrap;color:var(--sub)}

@@ -28,7 +28,8 @@ class Keep(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp, True)
         self.path = os.path.join(self.tmp, ".stall-view", "stalls.json")
         self.unpatched = stalls.STALLS
-        for name, value in (("STALLS", self.path), ("now", lambda: self.clock)):
+        for name, value in (("STALLS", self.path), ("WAITS", os.path.join(self.tmp, ".stall-view", "waits.json")),
+                            ("now", lambda: self.clock)):
             p = mock.patch.object(stalls, name, value)
             p.start()
             self.addCleanup(p.stop)
@@ -115,9 +116,10 @@ class InNews(unittest.TestCase):
 
     def keep_here(self):
         path = os.path.join(self.tmp, ".stall-view", "stalls.json")
-        p = mock.patch.object(stalls, "STALLS", path)
-        p.start()
-        self.addCleanup(p.stop)
+        for name, value in (("STALLS", path), ("WAITS", os.path.join(self.tmp, ".stall-view", "waits.json"))):
+            p = mock.patch.object(stalls, name, value)
+            p.start()
+            self.addCleanup(p.stop)
         return path
 
     def run_pass(self, stall=("quiet:5", "went quiet: nothing for 25 min")):
@@ -591,7 +593,7 @@ class Overdue(unittest.TestCase):
             x["state"] = "done"
         self.assertEqual(self.rows(t), [])
 
-    def test_a_due_run_its_gate_holds_and_none_paused_off_spaced_or_checked(self):
+    def test_a_due_run_its_gate_holds_and_none_paused_off_or_checked(self):
         runs = [{"task": "SHEP-9"}]
         self.s.data.update(tasks=[{"id": 9, "state": "running"}], automations=[
             {"id": 1, "title": "Checks", "checking": {"since": 100, "whys": [["time", None]]}},
@@ -609,7 +611,9 @@ class Overdue(unittest.TestCase):
             ("schedule:f:2:200", "Merges", 200, "its check failed: exit 2", None),
             ("schedule:f:3:300", "One at a time", 300, "its last run is still open", "f#9"),
             # kept before its first wait was recorded: no start on record (merge shows when it was first seen)
-            ("schedule:f:9:", "Kept before", None, "its check failed", None)])
+            ("schedule:f:9:", "Kept before", None, "its check failed", None),
+            # reasons its --gap after the last run holds: a due run waiting, its cause the gap
+            ("schedule:f:6:1", "Gap", 1, "it waits out its gap after the last run (30 minutes)", None)])
         # its space's settings read once this pass, only for schedules a gate holds
         self.assertEqual(self.asked_runs, [None, "off"])
 
@@ -724,7 +728,8 @@ class Overdue(unittest.TestCase):
         # two spaces, every wait of the second newer than any of the first's
         f.add([self.o.row(f"held:t{i}:{i}:0" + "x" * 300, "held", i + 1 + 1000 * (i % 2), "w" * 900, "\u00e9" * 900,
                           f"slug-{i}#{i}", "s" * 150 + str(i % 2) + "s" * 150, "l" * 50) for i in range(120)])
-        with mock.patch.object(stalls, "STALLS", path), mock.patch.object(stalls, "now", lambda: 10 ** 6):
+        with mock.patch.object(stalls, "STALLS", path), mock.patch.object(stalls, "now", lambda: 10 ** 6), \
+                mock.patch.object(stalls, "WAITS", os.path.join(self.tmp, ".stall-view", "waits.json")):
             stalls.keep({f"shop#{i}": (f"quiet:{i}", "x" * 1000) for i in range(stalls.MAX)}, {"shop"}, set(), f)
             got = stalls.load(waits=True)
         # every stall, and as many waits as fit: each space keeps its oldest (the most overdue), the same number, and
@@ -753,6 +758,62 @@ class Overdue(unittest.TestCase):
         again = self.o.bounded(out, 10)
         self.assertEqual((again["w10"]["more"], len(again)), (39, 11))
 
+    def overdue_cmd(self, at, space=None, json_out=False, off=False):
+        import argparse
+        import contextlib
+        import io
+        out = io.StringIO()
+        with mock.patch.object(self.o, "now", lambda: at), mock.patch("herdr_task.base.plugin_off", lambda p: off), \
+                contextlib.redirect_stdout(out):
+            self.o.cmd_overdue(argparse.Namespace(space=space, json=json_out))
+        return out.getvalue()
+
+    def test_past_the_apps_bound_every_overdue_wait_is_in_herdr_task_overdue(self):
+        """51 overdue held messages in one space: the app's file keeps the oldest 50 and counts 1, and `herdr-task
+        overdue`, the command its overflow line names, lists all 51, the 51st too; a wait not due yet is in neither."""
+        path = os.path.join(self.tmp, ".stall-view", "stalls.json")
+        waits = os.path.join(self.tmp, ".stall-view", "waits.json")
+        at = 10 ** 12
+        f = self.o.Found(full=True)
+        f.add([self.o.row(f"held:t{i}:1:0", "held", at - (60 - i) * 60000, f"Message {i}", None, None, "shop", "f")
+               for i in range(51)])
+        f.add([self.o.row("after:f#3::vm:API-1", "after", at - 10 * 60000, "Not due", None, "f#3", "shop", "f")])
+        with mock.patch.object(stalls, "STALLS", path), mock.patch.object(stalls, "WAITS", waits), \
+                mock.patch.object(stalls, "now", lambda: at):
+            stalls.keep({}, {"f"}, set(), f)
+            kept = stalls.load(waits=True)[2]
+            held = sorted((v for v in kept.values() if v["kind"] == "held"), key=lambda v: v["since"])
+            self.assertEqual((len(held), held[-1].get("more"), held[-1]["what"]), (50, 1, "Message 49"))
+            text = self.overdue_cmd(at + 60000)
+            listed = json.loads(self.overdue_cmd(at + 60000, json_out=True))["waits"]
+        self.assertEqual([w["what"] for w in listed], [f"Message {i}" for i in range(51)])
+        self.assertIn("Message 50", text)
+        self.assertIn("51 overdue waits, oldest first:", text)
+        self.assertIn("cause unknown", text)
+        self.assertNotIn("Not due", text)
+
+    def test_herdr_task_overdue_says_when_it_is_off_stale_or_empty(self):
+        waits = os.path.join(self.tmp, ".stall-view", "waits.json")
+        with mock.patch.object(stalls, "WAITS", waits):
+            self.assertIn("is off", self.overdue_cmd(1, off=True))
+            self.assertIn("Nothing kept yet", self.overdue_cmd(1))
+            stalls.write(waits, json.dumps({"version": 1, "at": 1000, "waits": {}}))
+            self.assertEqual(self.overdue_cmd(2000).strip(), "No overdue waits.")
+            self.assertIn("Not saved lately", self.overdue_cmd(1000 + 3 * stalls.FRESH_MS + 1))
+
+    def test_the_commands_limits_are_the_apps(self):
+        """overdue.LIMITS (herdr-task overdue) is service/stalls.ts LIMITS, in minutes."""
+        import re
+        with open(os.path.join(ROOT, "service", "stalls.ts")) as fh:
+            ts = fh.read()
+        block = ts[ts.index("export const LIMITS"):]
+        block = block[:block.index("};")]
+        theirs = {}
+        for kind, n, ms in re.findall(r"(\w+): (\d+)(?: \* ([\d_]+))?", block):
+            theirs[kind] = int(n) * int(ms.replace("_", "")) // 60_000 if ms else int(n)
+        # quiet and late are a Working task's stalls (stalls.json's own), not waits this keeps
+        self.assertEqual({k: v for k, v in theirs.items() if k not in ("quiet", "late")}, self.o.LIMITS)
+
     def test_waits_not_due_yet_never_crowd_out_another_kinds(self):
         """The service applies each kind's limit after: older waits of a kind with a longer one (another project's task,
         20 minutes) never take the place of a held message past its 5 minutes, in the same space."""
@@ -767,7 +828,7 @@ class Overdue(unittest.TestCase):
         os.makedirs(os.path.dirname(path))
         with open(path, "w") as fh:
             json.dump({"version": 1, "at": 5, "stalls": {}}, fh)
-        with mock.patch.object(stalls, "STALLS", path):
+        with mock.patch.object(stalls, "STALLS", path), mock.patch.object(stalls, "WAITS", os.path.join(self.tmp, ".stall-view", "waits.json")):
             self.assertEqual(stalls.load(waits=True), ({}, 5, {}))
             stalls.keep({}, {"shop"}, set(), self.o.Found(full=True))
             with open(path) as fh:
@@ -962,9 +1023,9 @@ class OverdueSchedule(unittest.TestCase):
         self.assertEqual(gate(later, True, [("every 30 minutes", None)]), [("schedule:app:1:%d" % later, later)])
 
     def test_reasons_folded_then_spaced_by_a_gap_keep_their_age_through_its_check(self):
-        """--fold, --gap 90 and a check: reasons folded at minute 30 are the same wait, as old, when the gap after
-        the run ends at minute 90 and their check starts. While the gap holds them (minute 60 to 90) they aren't listed:
-        the person's own spacing, ending at a known time, as a future run."""
+        """--fold, --gap 90 and a check: reasons folded at minute 30 stay one wait, as old, when the run closes at
+        minute 60 and the gap holds them (listed, its gap the cause), and when the gap ends and their check starts at
+        minute 90."""
         from herdr_task import overdue
         self.auto("add", title="Install", prompt="Install it.", when="every 30 minutes", fold=True, gap="90", check="echo go")
         jobs = []
@@ -989,10 +1050,11 @@ class OverdueSchedule(unittest.TestCase):
         at = t + 30 * 60000
         wait = "schedule:app:1:%d" % at
         self.assertEqual(gate(30, True, [("every 30 minutes", None)]), [(wait, at, "its last run is still open")])
-        # the run closes at minute 60: the gap holds them, unlisted, keeping when they first waited
-        self.assertEqual(gate(60, False, []), [])
-        self.assertEqual(gate(75, False, [("every 30 minutes", None)]), [])
-        self.assertEqual((jobs, self.schedule()["spaced"]["since"]), ([], at))
+        # the run closes at minute 60: the gap holds them, the same wait, as old
+        gap = "it waits out its gap after the last run (90 minutes)"
+        self.assertEqual(gate(60, False, []), [(wait, at, gap)])
+        self.assertEqual(gate(75, False, [("every 30 minutes", None)]), [(wait, at, gap)])
+        self.assertEqual(jobs, [])
         # the gap ends at minute 90: their check starts, still the same wait
         self.assertEqual(gate(90, False, []), [(wait, at, "its check is still running")])
         self.assertEqual((jobs, self.schedule()["checking"]["first"]), ([1], at))

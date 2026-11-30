@@ -5,7 +5,7 @@
 // overdue wait (dmalis/shepherdr#597), oldest first: what waits, its kind and its recorded cause or "cause unknown", and
 // since when. All come only from what Shepherdr already recorded (service/stalls.ts). Quiet: never counted, never
 // pushed, never red. Switched off in Settings › Plugins, the service sends none of them and nothing here shows.
-import { useId, useState } from 'react'
+import { Fragment, useId, useState } from 'react'
 import { definePlugin, go, openTask, useUI } from '@client/kernel.ts'
 import { I } from '@client/ui.tsx'
 import { hereOn, type TaskFilter } from '@shared/task-filter.ts'
@@ -162,6 +162,13 @@ function WaitRow({ w, now }: { w: StallWait; now: number }) {
   )
 }
 
+/** the one command that lists every overdue wait on each machine that counted some past the list's bound (herdr-task
+ *  overdue, on a linked machine through --on): its row ids start with the machine, "" for this one */
+export function overdueCommands(waits: StallWait[]): string[] {
+  const on = [...new Set(waits.filter((w) => (w.more ?? 0) > 0).map((w) => w.id.slice(0, Math.max(0, w.id.indexOf('|')))))]
+  return on.sort().map((m) => (m ? `herdr-task --on ${m} overdue` : 'herdr-task overdue'))
+}
+
 /** the waits shown before "Show more": the oldest, so the list never pushes the tasks far down */
 export const WAITS_FIRST = 5
 
@@ -174,8 +181,10 @@ export function HeldLines({ snap, place }: { snap: Snapshot; place: string }) {
   if (!held.length && !menus.length && !waits.length) return null
   const now = Date.now()
   const rest = waits.length - WAITS_FIRST
-  // each space lists its oldest waits up to a bound (service/stalls.ts WAITS_PER): the newer ones past it, counted
+  // each machine keeps its oldest waits of each kind in each space (service/stalls.ts WAITS_KEPT): the newer ones
+  // past it, counted, and the command that lists every one on each machine that counted some
   const over = waits.reduce((n, w) => n + (w.more ?? 0), 0)
+  const cmds = overdueCommands(waits)
   return (
     <div className="stalls">
       {held.map((h) => <HeldRow key={h.id} h={h} now={now} />)}
@@ -187,7 +196,12 @@ export function HeldLines({ snap, place }: { snap: Snapshot; place: string }) {
           {all ? 'Show fewer' : `Show ${rest} more`}
         </button>
       )}
-      {over > 0 && (all || rest <= 0) && <p className="stall-over">{over} newer {over === 1 ? 'wait' : 'waits'} not listed</p>}
+      {over > 0 && (all || rest <= 0) && (
+        <p className="stall-over">
+          {over} newer {over === 1 ? 'wait' : 'waits'} not listed. To see {over === 1 ? 'it' : 'them all'}, run{' '}
+          {cmds.map((c, i) => <Fragment key={c}>{i > 0 && ' and '}<code>{c}</code></Fragment>)}.
+        </p>
+      )}
     </div>
   )
 }

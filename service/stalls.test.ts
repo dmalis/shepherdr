@@ -355,7 +355,7 @@ test("Settings says the display limits where the Stalls switch is, as LIMITS has
   expect(hint).toContain("after 20 minutes with nothing happening");
   expect(hint).toContain("runs past its own estimate by as much again (at least 20 minutes)");
   // the bound each machine keeps (herdr_task/overdue.py PER), and that the rest are counted
-  expect(hint).toContain(`A space lists up to ${WAITS_KEPT} of each kind, and counts any newer ones`);
+  expect(hint).toContain(`A space lists up to ${WAITS_KEPT} of each kind, fewer if a machine’s list would pass ${STALLS_MAX / 1024} KB, and counts the rest: herdr-task overdue lists every one`);
 });
 
 test("under its limit no row; crossing it while the page is open is a change, shown on the next read", async () => {

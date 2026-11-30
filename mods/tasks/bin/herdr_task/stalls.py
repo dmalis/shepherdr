@@ -19,6 +19,7 @@ import os
 from .base import now, plugin_off, STORE
 
 STALLS = os.path.join(STORE, ".stall-view", "stalls.json")
+WAITS = os.path.join(STORE, ".stall-view", "waits.json")  # every overdue wait, unbounded: `herdr-task overdue` (overdue.py)
 VERSION = 1
 MAX = 200
 WORDS = 200
@@ -68,11 +69,16 @@ def keep(found, read, unknown, waits=None):
     waits this pass found (overdue.Found, dmalis/shepherdr#597), kept beside them; None keeps the file's as they were."""
     if plugin_off("stalls"):
         return False
+    from .overdue import PER, bounded, merge as merge_waits
     old, at, old_waits = load(waits=True)
+    every_old, every_at = load_all()
     stalls = merge(old, found, read, unknown)
     if waits is not None:
-        from .overdue import merge as merge_waits
-        kept = merge_waits(old_waits, waits, read, unknown, now())
+        # from every wait kept, so one past the app's bound keeps its first sighting too
+        every = merge_waits(every_old if every_at else old_waits, waits, read, unknown, now())
+        if every != every_old or not every_at or now() - every_at >= FRESH_MS:
+            write(WAITS, json.dumps({"version": VERSION, "at": now(), "waits": every}))
+        kept = bounded(every, PER)
     else:
         kept = old_waits
     if stalls == old and kept == old_waits and at and now() - at < FRESH_MS:
@@ -80,20 +86,38 @@ def keep(found, read, unknown, waits=None):
     def text():
         return json.dumps({"version": VERSION, "at": now(), "stalls": stalls, **({"waits": kept} if kept else {})})
     out = text()
-    # a file over BYTES is read as none at all: each space's newest waits give way first, counted (overdue.bounded)
-    from .overdue import PER, bounded
+    # a file over BYTES is read as none at all: each space's newest waits give way first, counted (overdue.bounded);
+    # every one stays in WAITS
     per = PER
     while len(out) > BYTES and kept:
         per = per * 3 // 4
         kept = bounded(kept, per) if per else {}
         out = text()
-    os.makedirs(os.path.dirname(STALLS), exist_ok=True)
-    tmp = f"{STALLS}.{os.getpid()}.tmp"
+    write(STALLS, out)
+    return True
+
+
+def write(path, text):
+    """Whole or not at all: a temp file, then a rename."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = f"{path}.{os.getpid()}.tmp"
     try:
         with open(tmp, "w") as f:
-            f.write(out)
-        os.replace(tmp, STALLS)
+            f.write(text)
+        os.replace(tmp, path)
     finally:
         if os.path.exists(tmp):
             os.unlink(tmp)
-    return True
+
+
+def load_all():
+    """(every overdue wait kept, when it was saved); ({}, 0) when there is no whole file. Read only by herdr-task
+    overdue and keep(), never by the service (its reads stay bounded: STALLS)."""
+    try:
+        with open(WAITS) as f:
+            d = json.load(f)
+        if isinstance(d, dict) and isinstance(d.get("waits"), dict):
+            return d["waits"], int(d.get("at") or 0)
+    except (OSError, ValueError, TypeError):
+        pass
+    return {}, 0
