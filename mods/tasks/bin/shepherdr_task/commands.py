@@ -2472,10 +2472,10 @@ def cmd_reply(args):
 
 def merge_waits(err):
     """A merge that only waits (checks running, an approval, GitHub's queue) or couldn't be asked just now: no failure."""
-    from .triage_fix import ASKS, PAUSED
+    from .triage_fix import ASKS, PAUSED, RISK  # RISK: dmalis/shepherdr#721, its issue held for a ban risk
     from .review_risk import HELD  # dmalis/shepherdr#266: parked for the person's Accept, never its agent's to fix
     from .vision_hold import HELD as VISION_HELD  # dmalis/shepherdr#616: the same, for a change to the vision file
-    return err in (IN_QUEUE, CHECKS_RUNNING, WAITS_APPROVAL, GITHUB_CATCHING_UP, PAUSED, ASKS, HELD, VISION_HELD) \
+    return err in (IN_QUEUE, CHECKS_RUNNING, WAITS_APPROVAL, GITHUB_CATCHING_UP, PAUSED, RISK, ASKS, HELD, VISION_HELD) \
         or str(err).startswith("Couldn't reach") \
         or ghbudget.limited(err) \
         or issue_link.waits(err)  # dmalis/shepherdr#201: GitHub's request limit; #298: its issue lines (it merges once there)
@@ -2557,6 +2557,9 @@ def _merge_now(s, t, accept=False):
     n, repo = str(t["pr"]["number"]), t["pr"]["repo"]
     held = merge_hold(s, t, accept=accept)  # dmalis/shepherdr#235: a Triage fix waits while Triage is paused, Accept included
     if held:
+        if accept:  # dmalis/shepherdr#721: the Accept still takes the reviewer's risk, so it merges after Resume or once a hold is lifted
+            from . import review_risk
+            review_risk.accepted(t)
         return held
     if accept:
         from . import review_risk  # dmalis/shepherdr#266: the person's Accept takes the risk, kept before any wait
@@ -2852,6 +2855,9 @@ def cmd_accept(args):
             elif error == triage_fix.PAUSED:
                 # dmalis/shepherdr#235: accepted while Triage is paused: it merges on Resume if its checks still pass
                 t["auto_merge"], how, error = "checks", "paused", None
+            elif error == triage_fix.RISK:
+                # dmalis/shepherdr#721: accepted while its issue is held for a ban risk: it merges once the hold is lifted
+                t["auto_merge"], how, error = "checks", "risk", None
             elif error and ghbudget.limited(error):
                 # dmalis/shepherdr#201: accepted, it merges by itself once GitHub's request limit resets
                 t["auto_merge"] = t.get("auto_merge") or "checks"
@@ -2889,6 +2895,8 @@ def cmd_accept(args):
                        and t.get("kept_why") else ""),  # dmalis/shepherdr#326 (final check)
             "checks": f"{s.name(t)} accepted: it merges once its checks pass.",
             "paused": f"{s.name(t)} accepted: Triage is paused for this repo, so it merges once Triage resumes and its checks pass.",
+            "risk": f"{s.name(t)} accepted: its issue is held for a possible ban risk, so it merges only once that hold is "
+                    "lifted and its checks pass (shepherdr-task triage status lists every hold).",  # dmalis/shepherdr#721
             "approval": f"{s.name(t)} accepted: it merges once it's approved.",
             "link": f"{s.name(t)} accepted: " + (held if "Part of #" not in held else
                                                  "it merges once its pull request names its issue on GitHub (Part of #n; "

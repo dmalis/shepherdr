@@ -598,7 +598,8 @@ def ensure_schedule(folder, repo, d=None, space=None):
 
 
 def pause_schedule(folder, by):
-    """Pauses the repo's Triage schedule (by: "level" when switched to Off, "ban-risk" after one). -> whether it was."""
+    """Pauses the repo's Triage schedule (by: "level" when switched to Off, "quota" after a usage limit). -> whether it
+    was. A ban risk never pauses: it holds only that issue (#721)."""
     from .store import locate, Store
     with Store(locate(folder)) as s:
         a = schedule_in(s)
@@ -900,9 +901,123 @@ def read_entries(path):
     return v
 
 
+def risk_hash(title, body):
+    """The text a ban-risk note is about (#721): the issue's title and body. A changed text alerts again."""
+    return hashlib.sha256(f"{title or ''}\n{body or ''}".encode("utf-8")).hexdigest()
+
+
+def ban_held(repo):
+    """The repo's issues held from any fix for a ban-risk note ({number: {at, why, hash}}). Read fresh: triage_fix
+    checks it again at each start and launch. No command lifts a hold (LIFT)."""
+    return ((record_read().get("repos") or {}).get(repo.lower()) or {}).get("ban_risk") or {}
+
+
+def held_list(repo):
+    """Every hold, for `triage status`, `triage view` and Monday's digest (#721: an alert is best effort, these are
+    not): {number: {why, at, told, queue_pending}}, by number; {} when the record can't be read."""
+    try:
+        held = ban_held(repo)
+    except Unreadable:
+        return {}
+    return {n: {"why": x.get("why"), "at": x.get("at"), "told": bool(x.get("told")),
+                "queue_pending": x.get("queue_pending") or []}
+            for n, x in sorted(held.items(), key=lambda kv: int(kv[0]) if str(kv[0]).isdigit() else 0)}
+
+
+LIFT = ("No way to lift a hold exists yet, so it is permanent for now: the issue never gets a fix. Don't edit Triage's "
+        "record to remove one: a scoring run at the same time can lose a newer hold. A way only the person can use comes later.")
+
+
+def hold_risks(folder, repo, risky, waiting):
+    """Ban-risk notes (#721): each issue goes in the record's ban_risk, which holds it from any fix (LIFT). Nothing
+    pauses. The same text noted again neither changes the hold nor alerts again; a changed text alerts again (a hold
+    kept before its text was takes this one as its own). Then every held issue's open fix is taken out of GitHub's
+    merge queue (triage_fix.hold_merges), and tell_holds (best effort: `triage status`, `triage view` and Monday's
+    digest list every hold whatever the alert did). -> [{issue, why, alerted}] for the issues held"""
+    out = []
+    with record() as rec:
+        held = repo_rec(rec, repo).setdefault("ban_risk", {})
+        for e in risky:
+            n, x = str(e["issue"]), waiting[e["issue"]]
+            h, why = risk_hash(x.get("title"), x.get("body")), cut(e["ban_risk"], WHY_MAX)
+            if n in held and not held[n].get("hash"):
+                held[n]["hash"] = h  # held from the old pause, its text unknown: this one, no second alert
+            elif (held.get(n) or {}).get("hash") != h:
+                held[n] = {"at": now(), "why": why, "hash": h}
+            out.append({"issue": e["issue"], "why": held[n].get("why") or why})
+    from .triage_fix import hold_merges
+    pending = hold_merges(folder, repo)
+    told = tell_holds(repo)
+    return [{**x, "alerted": str(x["issue"]) in told, "queue_pending": pending.get(str(x["issue"])) or []} for x in out]
+
+
+def tell_holds(repo):
+    """The holds not yet told go out in one alert, as many as fit what the app shows (one alert at a time: alerts
+    written back to back can replace each other), each marked told only once that alert went out; the rest wait for
+    the next one. Run by each scoring run and by the schedule's hourly check (`triage due`, after its GitHub read
+    worked), so what didn't go out is sent without waiting for other work. -> the issues told"""
+    try:
+        untold = {n: dict(x) for n, x in ban_held(repo).items() if not x.get("told")}
+    except Unreadable:
+        return []
+    if not untold:
+        return []
+    title, body, batch = risk_alert(repo, untold)
+    if not alert(title, body):
+        return []
+    with record() as rec:
+        now_held = repo_rec(rec, repo).get("ban_risk") or {}
+        for n in batch:
+            if n in now_held and now_held[n].get("hash") == untold[n].get("hash"):
+                now_held[n]["told"] = now()
+    return batch
+
+
+ALERT_TITLE, ALERT_BODY = 60, 300  # what the app shows of an alert (service/push.ts)
+NOTE_MAX = 70
+
+
+def risk_alert(repo, held):
+    """One alert for holds not yet told: (title, body, the issues it names), each within what the app shows: as many
+    issues as fit, each with its note (cut to fit; `triage status` lists them whole), always where to see them, and
+    how many more wait for the next alert."""
+    ns = sorted(held, key=lambda n: int(n) if str(n).isdigit() else 0)
+    head, tail = f"{repo}: no fix starts for ", ". They stay held; shepherdr-task triage status lists every hold."
+    more = lambda k: f"; {k} more next" if k else ""
+    parts = []
+    for i, n in enumerate(ns):
+        why = str(held[n].get("why") or "").rstrip(".")
+        rest = (ALERT_BODY - units(head) - units(tail) - units(more(len(ns) - i - 1)) - units("; ".join(parts))
+                - (2 if parts else 0))
+        room = min(NOTE_MAX, rest - units(f"#{n} ()"))
+        if parts and (units(f"#{n}") > rest or (why and room < 12)):
+            break  # no room for it and its note: it goes with the next alert
+        parts.append(f"#{n} ({cut_units(why, room)})" if why and room >= 12 else f"#{n}")
+    batch = ns[:max(1, len(parts))]
+    body = head + ("; ".join(parts) or f"#{batch[0]}") + more(len(ns) - len(batch)) + tail
+    title = f"A possible ban risk: {', '.join(f'#{n}' for n in batch)} held"
+    if units(title) > ALERT_TITLE:
+        title = f"A possible ban risk: {len(batch)} issues held"
+    return title, body, batch
+
+
+def units(s):
+    """A text's length as the app counts it (JavaScript's, in UTF-16 units): an emoji is two."""
+    return len(str(s).encode("utf-16-le")) // 2
+
+
+def cut_units(text, n):
+    """cut(), to at most n UTF-16 units."""
+    s = cut(text, n)
+    while units(s) > n:
+        s = s[:-2].rstrip() + "…"
+    return s
+
+
 def score_cmd(args):
-    """`triage score <file|->`: checks the scorer's list and applies only the allowlist, one edit per issue. A ban risk
-    sends one alert and pauses the schedule before anything else. Then `act`."""
+    """`triage score <file|->`: checks the scorer's list and applies only the allowlist, one edit per issue, to every
+    entry. A ban risk holds that issue from any fix and alerts once per issue and text, before anything is applied;
+    nothing pauses (#721). Then `act`."""
     from . import triage_gh as tgh
     folder, repo = where(args)
     d = read_settings()
@@ -916,17 +1031,8 @@ def score_cmd(args):
     for e in entries:
         r = entry_refusal(e, waiting)
         (refused.append({"entry": e if isinstance(e, dict) else None, "why": r}) if r else ok.append(e))
-    risky = [e for e in ok if e.get("ban_risk")]
-    if risky:
-        with record() as rec:
-            r = repo_rec(rec, repo)
-            for e in risky:
-                r.setdefault("ban_risk", {})[str(e["issue"])] = {"at": now(), "why": cut(e["ban_risk"], WHY_MAX)}
-        pause_schedule(folder, "ban-risk")
-        alert("Triage paused: a possible ban risk",
-              f"Issue #{risky[0]['issue']} in {repo} may risk an agent or provider account. Triage paused itself; "
-              "nothing else was applied. Look at it, then Resume Triage.")
-        return {"repo": repo, "paused": "ban-risk", "issues": [e["issue"] for e in risky], "applied": [], "refused": refused}
+    # held before any label or `act`: no fix can start for a flagged issue in between
+    held = hold_risks(folder, repo, [e for e in ok if e.get("ban_risk")], waiting)
     applied = []
     for e in ok:
         if stopped(folder):  # a pause or the plugin switched off meanwhile: nothing more
@@ -952,7 +1058,7 @@ def score_cmd(args):
     with record() as rec:
         repo_rec(rec, repo)["last_score"] = now()
     told = act(folder, repo, [a["issue"] for a in applied], d)
-    return {"repo": repo, "applied": applied, "refused": refused, "told": told}
+    return {"repo": repo, "applied": applied, "refused": refused, "held": held, "told": told}
 
 
 def link_same(repo, n, other, ctx):
@@ -1071,6 +1177,10 @@ def due_cmd(args):
     score_due = now() - int(r.get("last_score") or 0) >= SCORE_EVERY_MS
     fixing = keys(read_settings(), folder)["level"] == "fix"
     if not due and not score_due and not fixing:
+        if r.get("ban_risk"):  # #721: as below, with nothing else due
+            from .triage_fix import hold_merges
+            hold_merges(folder, repo)
+            tell_holds(repo)
         print("Nothing to do.")
         return 1
     # any run reads GitHub first (a 304 costs nothing): a run never starts on a check that didn't reach it, and only a
@@ -1082,7 +1192,8 @@ def due_cmd(args):
             from .triage_fix import due_reasons
             reasons += due_reasons(folder, repo, r, read_settings(), ctx)
     except Fail as e:
-        check_failed(repo, str(e))
+        if not check_failed(repo, str(e)):
+            tell_holds(repo)  # one alert a run: the failure's own wrote none this time (#721)
         print(f"Triage can't check: {e}")
         return 1
     with record() as rec:
@@ -1090,6 +1201,10 @@ def due_cmd(args):
         x.pop("failing", None)
         if tag:
             x.setdefault("etag", {}).update({"needs-triage": tag, "count": n})
+    if r.get("ban_risk"):  # #721: holds kept from before, or a withdrawal GitHub hasn't confirmed, then their alert
+        from .triage_fix import hold_merges
+        hold_merges(folder, repo)
+        tell_holds(repo)
     if due:
         reasons.append("Monday's digest")
     if score_due and n:
@@ -1146,6 +1261,10 @@ def digest_text(folder, repo, ctx, at=None):
     has = lambda x, l: l in labels_of(x)
     flowless = lambda x: not set(labels_of(x)) & set(FLOW) and not set(labels_of(x)) & set(SKIP)
     lines = [f"Triage's week in {repo}."]
+    by_n = {str(x["number"]): x for x in rows}  # #721: holds first, so the length cut below never drops one
+    lines += section("Held from any fix for a possible ban risk:", [(titled(by_n[n]) if n in by_n else f"#{n}")
+                                                                    + f" ({cut(x.get('why'), 120)})"
+                                                                    for n, x in held_list(repo).items()])
     lines += section("Live:", [titled(x) for x in closed])
     lines += section("Being fixed:", [titled(x) for x in rows if has(x, "fixing")])
     for n in range(5, 0, -1):
@@ -1217,7 +1336,9 @@ def view(folders):
         sch = ({"id": f"|{loc}|{a.get('id')}", "auto": a.get("id"), "paused": paused(a), "space": a.get("space"),
                 "by": (a.get("triage") or {}).get("paused_by")} if a else None)
         level = keys(d, f)["level"]
-        repos.append({"folder": f, "repo": github_of(f), "schedule": sch, "stopped": stopped(f, d, a) if level != "off" else None})
+        gh_repo = github_of(f)
+        repos.append({"folder": f, "repo": gh_repo, "schedule": sch, "stopped": stopped(f, d, a) if level != "off" else None,
+                      "ban_held": held_list(gh_repo) if gh_repo else {}})  # #721: every hold, whatever its alert did
     pub = publisher(d)
     drafts, starts = [], []
     if pub:
@@ -1269,7 +1390,8 @@ def cmd_triage(args):
         _, a = schedule_of(folder)
         st = {"folder": folder, "repo": repo, "keys": keys(d, folder), "stopped": stopped(folder, d, a),
               "schedule": {"id": a.get("id"), "paused": paused(a), "paused_by": (a.get("triage") or {}).get("paused_by")} if a else None,
-              "fenced": fenced(repo), "destination": destination(d)}
+              "fenced": fenced(repo), "destination": destination(d),
+              "ban_held": held_list(repo), "ban_lift": LIFT}
         return say(args, st, json.dumps(st, indent=2))
     if sub == "publish":
         from .triage_publish import publish
@@ -1282,8 +1404,12 @@ def cmd_triage(args):
         out = score_cmd(args)
         words = (f"Applied {len(out.get('applied') or [])}; refused {len(out.get('refused') or [])}" +
                  "".join(f"\n- refused: {x['why']}" for x in out.get("refused") or []))
-        if out.get("paused"):
-            words = "A possible ban risk: Triage paused itself and applied nothing; the person was alerted. End your run."
+        words += "".join(f"\n- held from any fix for a possible ban risk: #{x['issue']}"
+                         f"{' (the person was alerted)' if x['alerted'] else ''}"
+                         + (f"; GitHub hasn't confirmed {', '.join(x['queue_pending'])} out of its merge queue yet, so "
+                            "GitHub could still merge it from there (Shepherdr keeps asking, and never merges it itself)"
+                            if x.get("queue_pending") else "")
+                         for x in out.get("held") or [])
         return say(args, out, words)
     if sub == "act":
         folder, repo = where(args)

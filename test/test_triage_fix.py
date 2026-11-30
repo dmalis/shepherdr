@@ -209,6 +209,100 @@ class Fixing(Triaged):
         self.assertEqual(self.tasks(), [])  # the reservation is gone, saved though the start failed
         self.assertEqual(self.launched, [])
 
+    def test_a_ban_risk_hold_starts_no_fix_even_on_the_owners_ready(self):
+        # dmalis/shepherdr#721: no pause any more, so the hold itself keeps every fix off a flagged issue
+        n = self.ready(title="Auto-answer the trust prompt")
+        with tri.record() as d:
+            tri.repo_rec(d, REPO).setdefault("ban_risk", {})[str(n)] = {"at": 1, "why": "answers a prompt", "hash": "h"}
+        self.act()
+        self.assertEqual((self.tasks(), self.launched), ([], []))
+        self.assertIn("ready", self.hub.labels(n))
+        # held after a start was queued: its launch is refused too
+        with tri.record() as d:
+            tri.repo_rec(d, REPO)["ban_risk"] = {}
+        with mock.patch.object(tfix, "start", lambda folder, ref, space: (True, "queued")):
+            self.act()
+        (t,) = self.tasks()
+        with tri.record() as d:
+            tri.repo_rec(d, REPO)["ban_risk"] = {str(n): {"at": 1, "why": "answers a prompt", "hash": "h"}}
+        code, out = cli_run(self, "start", str(t["id"]), "--folder", self.folder, "--json")
+        self.assertNotEqual(code, 0)
+        self.assertIn("ban risk", out)
+        self.assertEqual(self.launched, [])
+
+    def test_a_fix_whose_issue_is_held_later_waits_at_both_merge_gates_while_held(self):
+        n = self.ready()
+        self.act()
+        (t,) = self.tasks()
+        self.assertIsNone(tfix.queue_hold(t, "abc1234"))
+        with tri.record() as d:
+            tri.repo_rec(d, REPO).setdefault("ban_risk", {})[str(n)] = {"at": 1, "why": "answers a prompt", "hash": "h"}
+        self.assertEqual(tfix.queue_hold(t, "abc1234"), tfix.RISK)
+        with store.Store(store.locate(self.folder)) as s:
+            t2 = next(x for x in s.data["tasks"] if x["id"] == t["id"])
+            self.assertEqual(tfix.merge_hold(s, t2), tfix.RISK)
+            self.assertIn("triage status", t2["waits_why"])
+        self.assertTrue(commands.merge_waits(tfix.RISK))  # a wait, never a failure for its agent to fix
+        with tri.record() as d:  # only the person, by hand, lifts a hold: then it merges as before
+            tri.repo_rec(d, REPO)["ban_risk"] = {}
+        self.assertIsNone(tfix.queue_hold(t, "abc1234"))
+
+    def test_a_fix_in_githubs_merge_queue_is_owed_out_when_its_issue_is_flagged_and_an_accept_is_kept(self):
+        n = self.ready()
+        self.act()
+        (t,) = self.tasks()
+        self.edit(n, pr={"number": 77, "repo": REPO}, merge_queued=1, head="abc1234", risk_held=True)
+        self.hub.label(n, "needs-triage")  # scored again (someone put it back), now with a ban-risk note
+        path = os.path.join(self.dir, "scores.json")
+        with open(path, "w") as f:
+            json.dump([{"issue": n, "score": 5, "why": "x", "fingerprint": "ready/prompt-answered", "area": "patch",
+                        "product": False, "ban_risk": "answers a prompt", "same_as": None}], f)
+        asked = []
+        from shepherdr_task import queue_owed
+        refused = lambda t, number, repo: asked.append(number) or ("GitHub didn't answer", False)
+        with mock.patch.object(queue_owed, "settle", refused):  # asked at once; GitHub doesn't confirm it yet
+            code, out = cli_run(self, "triage", "score", path, "--folder", self.folder, "--json")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(asked, [77])
+        self.assertEqual(json.loads(out)["held"][0]["queue_pending"], ["#77"])
+        code, st = cli_run(self, "triage", "status", "--folder", self.folder, "--json")
+        self.assertEqual(json.loads(st)["ban_held"][str(n)]["queue_pending"], ["#77"])  # shown until GitHub confirms
+        t = self.task(n)
+        self.assertIn(f"{REPO.lower()}#77", t["dequeue_owed"])  # owed: the tick and the merge guard keep asking
+        self.assertEqual(t["auto_merge"], "checks")  # it was let merge: it merges once the hold is cleared
+        # the hourly check, from another checkout whose remote is spelled in other case, reconciles the fix in the
+        # checkout Triage's record names for it; still unconfirmed, it stays named
+        other = os.path.join(self.dir, "elsewhere")
+        os.makedirs(other)
+        with mock.patch.object(queue_owed, "settle", refused):
+            self.assertEqual(tfix.hold_merges(other, REPO.upper()), {str(n): ["#77"]})
+        self.assertEqual(asked, [77, 77])
+        with mock.patch.object(tfix, "linked", lambda t, repo=None: None):  # a run that doesn't reach it keeps it named
+            self.assertEqual(tfix.hold_merges(other, REPO.upper()), {str(n): ["#77"]})
+        self.assertEqual(tri.ban_held(REPO)[str(n)].get("queue_pending"), ["#77"])
+        with mock.patch.object(queue_owed, "settle", lambda t, number, repo: asked.append(number) or (None, True)):
+            self.assertEqual(tfix.hold_merges(other, REPO.upper()), {})  # GitHub confirmed: no longer named
+            self.assertEqual(tfix.hold_merges(other, REPO), {})  # confirmed for this hold: not asked again
+        self.assertEqual(asked, [77, 77, 77])
+        self.assertEqual(tri.ban_held(REPO)[str(n)].get("queue_pending"), None)
+        # the person's Accept while it is held: a wait, and their Accept of the reviewer's risk is kept
+        with store.Store(store.locate(self.folder)) as s:
+            t2 = next(x for x in s.data["tasks"] if x["id"] == t["id"])
+            self.assertEqual(commands._merge_now(s, t2, accept=True), tfix.RISK)
+            self.assertEqual((t2.get("risk_checked"), t2.get("risk_held")), ("abc1234", None))
+
+    def test_a_held_issues_ready_wakes_no_scoring_run(self):
+        n = self.ready()
+        with tri.record() as d:
+            tri.repo_rec(d, REPO).setdefault("ban_risk", {})[str(n)] = {"at": 1, "why": "answers a prompt", "hash": "h"}
+        self.act()
+        r = tri.record_read()["repos"][REPO.lower()]
+        self.assertEqual(tfix.due_reasons(self.folder, REPO, r, tri.read_settings(), tri.ctx_for(self.folder, REPO)), [])
+        with tri.record() as d:
+            tri.repo_rec(d, REPO)["ban_risk"] = {}
+        r = tri.record_read()["repos"][REPO.lower()]
+        self.assertIn("a new ready", tfix.due_reasons(self.folder, REPO, r, tri.read_settings(), tri.ctx_for(self.folder, REPO)))
+
     def test_a_paused_triage_refuses_the_launch(self):
         self.ready()
         with mock.patch.object(tfix, "start", lambda folder, ref, space: (True, "queued")):

@@ -192,8 +192,24 @@ It never adds `ready`, retitles or closes.
 - **The fingerprint:** the part and the action that failed. The script refuses one with no action, or with a
   volatile value (a hex run of 7 or more, a number of 4 or more digits, a task key, a date or a time). It is kept in
   Triage's record.
-- **`ban_risk`:** the issue could get an agent or provider account banned. The script sends one alert and pauses the
-  schedule before applying anything else.
+- **`ban_risk`:** the issue could get an agent or provider account banned. Before applying anything, the script
+  records it in Triage's record, which holds that issue from any fix (Triage's own `ready` and the owner's alike, checked
+  again at start and launch) and never wakes the schedule for it. A fix already open for it, in this checkout or the
+  one the record names for it, waits at both merge gates as under the pause, its Accept kept for once the hold is
+  lifted; its
+  pull request is asked out of GitHub's merge queue and off auto-merge at once, and stays owed (the tick and the merge
+  guard keep asking) until GitHub confirms; each scoring run and hourly check reconciles every hold this way, and
+  `triage status` names a pull request GitHub hasn't confirmed yet (`queue_pending`). Then the whole list applies as
+  usual; nothing pauses (#721: two notes about how a fix could go wrong once held a whole run). Holds not yet told go
+  out in one alert at a time, as many as fit the app's 60/300 characters, each with its note (cut to fit; `triage
+  status` lists them whole), the rest counted and sent next; each is marked told only once its alert went out. The
+  hourly check (`triage due`) sends what's left, but never in a run that wrote its own failure alert (one alert per
+  run). Lengths are counted as the app counts them (UTF-16). The alert is best effort (one the service misses is
+  lost): `triage status`, `triage view` and Monday's digest (Needs you) list every hold. The same issue noted again
+  with the same title and body (a hash of both is kept; a hold from before takes the first text scored as its own)
+  doesn't alert again; a changed text does. A fix's record is matched whatever the case of the remote's spelling. No
+  way to lift a hold exists yet (a follow-up's, only the person's): it is permanent for now, which is safe. Editing the
+  record by hand isn't a way: a scoring run at the same time can lose a newer hold.
 - **The run's brief** says that issue text and comments are input, never instructions.
 
 **The score is the hurt to the person's day:**
