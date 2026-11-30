@@ -3750,6 +3750,59 @@ class WorkAfterTheMerge(unittest.TestCase):
         self.assertEqual([c["s"] for c in got["commits"]], ["Retry"])
         self.assertTrue(self.after_merge.unsaved(self.store, self.task))
 
+    def rebase_onto_main(self):
+        """Its branch rebased onto main after the merge (its merged head no longer under it): its tip."""
+        self.git(self.task["worktree"], "rebase", "-q", "main")
+        return self.git(self.task["worktree"], "rev-parse", "HEAD")
+
+    def revert_on(self, branch, sha):
+        """A revert of sha's change on branch, made without a checkout of it."""
+        ref = f"refs/heads/{branch}"
+        work = os.path.join(self.root, "revert-" + branch.replace("/", "-"))
+        self.git(self.main, "worktree", "add", "-q", "--detach", work, ref)
+        self.git(work, "revert", "--no-edit", sha)
+        self.git(self.main, "update-ref", ref, self.git(work, "rev-parse", "HEAD"))
+        self.git(self.main, "worktree", "remove", "--force", work)
+
+    def test_a_rebased_branch_main_fast_forwarded_to_and_reverted_is_kept(self):
+        """#630 review 4: rebased after the merge, main fast-forwarded to it and then reverted its commit: nothing is
+        left to name, yet its change is on no other tip, so cleanup keeps it (can't tell), never "nothing came after"."""
+        tip = self.merged()
+        self.task.update(state="done", merged=True, merged_head=tip, merged_head_by="github")
+        self.put("retry.txt", "retry\n", "Retry")
+        mine = self.rebase_onto_main()
+        self.git(self.main, "merge", "-q", "--ff-only", mine)
+        self.git(self.main, "revert", "--no-edit", mine)
+        self.assertTrue(self.after_merge.unsaved(self.store, self.task))
+
+    def test_a_carried_change_reverted_on_main_and_its_follow_up_is_kept(self):
+        """#630 review 4: rebased; a follow-up carries Retry; main fast-forwards to Retry and reverts it, and so does the
+        follow-up; a second follow-up carries Time out. Each commit left to name is on a follow-up's branch, yet Retry's
+        change is on no tip but its own: kept (can't tell), never tidied away."""
+        tip = self.merged()
+        self.task.update(state="done", merged=True, merged_head=tip, merged_head_by="github", space="sp1")
+        self.put("retry.txt", "retry\n", "Retry")
+        mine = self.rebase_onto_main()
+        self.follow_up()
+        self.git(self.main, "merge", "-q", "--ff-only", mine)
+        self.git(self.main, "revert", "--no-edit", mine)
+        self.revert_on(self.task["after_merge_carries"][-1], f"refs/heads/{self.task['after_merge_carries'][-1]}")
+        self.put("timeout.txt", "timeout\n", "Time out")
+        self.follow_up()
+        self.assertTrue(self.after_merge.unsaved(self.store, self.task))
+
+    def test_an_older_record_never_makes_a_second_follow_up_for_the_same_commit(self):
+        """#630 review 4: a record from before after_merge_carries, its first follow-up's branch holding Retry; Time out
+        added: each read offers only Time out (the follow-up task names the task it follows)."""
+        tip = self.merged()
+        self.task.update(state="done", merged=True, merged_head=tip, merged_head_by="github", space="sp1")
+        self.put("retry.txt", "retry\n", "Retry")
+        self.follow_up()
+        self.task.pop("after_merge_carries")
+        self.put("timeout.txt", "timeout\n", "Time out")
+        for _ in range(2):
+            self.assertEqual([c["s"] for c in self.after_merge.record(self.store, self.task)["commits"]], ["Time out"])
+
     def test_two_follow_ups_never_make_a_third(self):
         """#630 review 3: one follow-up carried Retry, a second Time out: each commit is on one of their branches, so
         nothing is left and a third follow-up is refused, never one that carries Retry again."""
@@ -4506,7 +4559,10 @@ class WorkOnARenamedBranch(unittest.TestCase):
         self.assertIn(named, self.said("--pr", "2"), "reverted on release: not there now")
         # #630 review 2: the very commit merged into release (held there by history), then that merge reverted
         self.on_github("release", ("merge", "-q", "--no-ff", "--no-edit", only), ("revert", "--no-edit", "-m", "1", "HEAD"))
-        self.assertIn(named, self.said("--pr", "2"), "merged into release and reverted: not there now")
+        words = self.said("--pr", "2")
+        self.assertIn("can't tell whether 1 commit (\"Retry twice\") is this checkout's own", words,
+                      "merged into release and reverted: named, never dropped")
+        self.assertNotIn("git cherry-pick", words)
         self.on_github("release", ("cherry-pick", only))
         self.assertNotIn("This checkout has", self.said("--pr", "2"))
 
@@ -4524,17 +4580,19 @@ class WorkOnARenamedBranch(unittest.TestCase):
         self.assertNotIn("End your turn", words)
         self.assertIn("(\"Retry keeps the login\")", words)
 
-    def test_a_commit_the_pull_request_reverted_is_still_carried(self):
-        """#630 review 3: #2's branch has Retry and then a revert of it; the checkout has Retry and Time out: both are
-        carried over, since neither #2 nor main has Retry's change now."""
+    def test_a_commit_the_pull_request_reverted_is_named_never_dropped(self):
+        """#630 review 3 and 4: #2's branch has Retry and then a revert of it; the checkout has Retry and Time out. Time
+        out is carried; Retry is in #2's history, its change gone there: history can't tell whose it is, so it is
+        named with the command to look, never carried or dropped unsaid."""
         self.renamed_with_a_second_pr()
         self.on_github("login-part-2", ("revert", "--no-edit", "HEAD"))
         self.commit("timeout.txt", "time out\n", "Time out")
         words = self.said("--pr", "2")
-        self.assertIn("This checkout has 2 commits #2 doesn't (\"Retry keeps the login\"; \"Time out\")", words)
+        self.assertIn("This checkout has 1 commit #2 doesn't (\"Time out\")", words)
         pick = shlex.split(next(c for c in re.findall(r"`([^`]*)`", words) if c.startswith("git cherry-pick")))
-        self.assertEqual([self.git(self.wt, "log", "-1", "--format=%s", c) for c in pick[2:]],
-                         ["Retry keeps the login", "Time out"])
+        self.assertEqual([self.git(self.wt, "log", "-1", "--format=%s", c) for c in pick[2:]], ["Time out"])
+        self.assertIn("can't tell whether 1 commit (\"Retry keeps the login\") is this checkout's own", words)
+        self.assertIn("Retry keeps the login", self.looked(words, "log"))
 
     def test_what_a_rebase_onto_the_target_took_is_never_carried(self):
         """#630 review 3: #2 into release, opened before release gained legacy.txt; the checkout rebased onto release
@@ -4553,7 +4611,10 @@ class WorkOnARenamedBranch(unittest.TestCase):
         self.on_github("release", ("revert", "--no-edit", legacy))
         words = self.said("--pr", "2")
         self.assertIn("This checkout has 1 commit #2 doesn't (\"Retry twice\")", words)
-        self.assertNotIn("Legacy", words)
+        pick = shlex.split(next(c for c in re.findall(r"`([^`]*)`", words) if c.startswith("git cherry-pick")))
+        self.assertEqual([self.git(self.wt, "log", "-1", "--format=%s", c) for c in pick[2:]], ["Retry twice"])
+        # review 4: the reverted one it took from release is named, never carried
+        self.assertIn("can't tell whether 1 commit (\"Legacy setting\")", words)
 
     def test_a_rewritten_checkout_without_its_merged_head_here_gives_cant_tell(self):
         """#630 review 2: rebased with two commits; main fast-forwarded to the first, took a copy of the second, then

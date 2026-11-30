@@ -131,7 +131,10 @@ def follow_branches(main, t, s=None):
     names = list(t.get("after_merge_carries") or [])
     if s is not None:
         fid = ((t.get("after_merge") or {}).get("follow_up") or {}).get("id")
-        names += [x.get("branch") for x in s.data.get("tasks", []) if fid and x.get("id") == fid]
+        me = s.ref(t)
+        # each follow-up task names the task it follows: found even when this one's record lost the link (an older one)
+        names += [x.get("branch") for x in s.data.get("tasks", [])
+                  if (fid and x.get("id") == fid) or (x.get("follows") and x.get("follows") == me)]
     tips = []
     for br in names:
         sha = _rev(main, f"refs/heads/{br}^{{commit}}") if br else None
@@ -316,7 +319,22 @@ def unsaved(s, t):
     branch are kept (github.tidy_done)."""
     got = left_after(s, t)
     # a merge commit's own edits keep it too, even when its ordinary commits are on main; one it can't tell is kept
-    return bool(got and (got.get("unsure") or not got["on_main"])) or _merge_edits(s, t)
+    return bool(got and (got.get("unsure") or not got["on_main"])) or _merge_edits(s, t) or \
+        (got is None and not _gone_everywhere(s, t))
+
+
+def _gone_everywhere(s, t):
+    """#630: no commit left to name is safe to tidy only once proven: what its branch changed since its merge is on
+    its base or a follow-up's branch now (a commit its base took, then reverted, may be on no other tip)."""
+    main, br = s.loc["folder"], t.get("branch")
+    tip = _rev(main, f"refs/heads/{br}") if br and t.get("mode") == "worktree" else None
+    head = t.get("merged_head")
+    head = head if head and _rev(main, f"{head}^{{commit}}") else None
+    if not tip or base_gone(s, t) or (head and (tip == head or _in(main, tip, head))):
+        return True  # nothing after its merge (base gone: left_after said so already)
+    if not head and (t.get("pr") or {}).get("number"):
+        return True  # as left_after: a squash merge leaves nothing to tell its own commits by
+    return proof(main, t, tip, upstream(s, t), follow_branches(main, t, s))[0] is True
 
 
 def _merge_edits(s, t):

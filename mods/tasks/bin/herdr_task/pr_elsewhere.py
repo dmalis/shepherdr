@@ -19,6 +19,7 @@ import shlex
 from .base import git
 
 SHOWN = 3   # commit subjects named
+MANY = 200  # commits held only by history, at most, each checked by its change (#630); more: said, never guessed
 
 
 def _rev(folder, ref):
@@ -96,21 +97,21 @@ def carried(s, t, wt, v):
         """Its change is on #n's head or on the branch #n merges into exactly, now (cherry-picked or merged there, never
         reverted since): no work to carry."""
         return has(wt, head, c) is True or bool(into and has(wt, into, c) is True)
-    # a commit #n's head or its target holds by history whose change isn't there now (merged there, then reverted):
-    # this checkout's own when it is on its own line since its merge (or, rewritten, since it met the target), carried
-    # then; one that came in through a merge can't be told from what it took from elsewhere: said, never guessed
+    # a commit #n's head or its target holds by history whose change isn't there now (merged or fast-forwarded there,
+    # then reverted): this checkout's own, or one it took from there (a rebase): history can't tell which, so it is
+    # named, never carried and never dropped unsaid. Read since its merge, else since it met #n's head.
     since = next((x for x in own if git(wt, "merge-base", "--is-ancestor", x, "HEAD")[0]), None) or \
-        (git(wt, "merge-base", "HEAD", into)[1] if into else None)
+        git(wt, "merge-base", "HEAD", head)[1]
     listed = {ln.split()[0] for ln in out.splitlines() if ln.strip()}
-    mine, doubt = [], []
+    doubt, many = [], 0
     if since:
-        line = git(wt, "rev-list", "--first-parent", "HEAD", f"^{since}", *(f"^{x}" for x in own))[1].split()
         ok2, more, _ = git(wt, "log", "--reverse", "--no-merges", "--format=%H%x09%s", "HEAD", f"^{since}",
                            *(f"^{x}" for x in own))
-        for ln in (more.splitlines() if ok2 else []):
-            one, _, subject = ln.partition("\t")
-            if one and one not in listed and not there(one):
-                (mine if one in line else doubt).append((one, subject))
+        extra = [ln.partition("\t") for ln in (more.splitlines() if ok2 else []) if ln and ln.split("\t")[0] not in listed]
+        if not ok2 or len(extra) > MANY:
+            many = len(extra) or 1
+        else:
+            doubt = [(one, subject) for one, _, subject in extra if not there(one)]
     every, merges = [], []
     for ln in (out.splitlines() if ok else []):
         shas, _, subject = ln.partition("\t")
@@ -122,17 +123,16 @@ def carried(s, t, wt, v):
                 continue  # a clean merge has nothing of its own to carry
             merges.append((one, subject))
         every.append((one, subject))
-    if mine:
-        order = git(wt, "rev-list", "--reverse", "--topo-order", "HEAD", f"^{since}")[1].split()
-        every = sorted(every + mine, key=lambda r: order.index(r[0]) if r[0] in order else -1)
     rows = [r for r in every if r not in merges]
-    unsure = ""
-    if doubt:
+    unsure, to = "", v.get("baseRefName") or "main"
+    if doubt or many:
         one = len(doubt) == 1
-        unsure = (f" Herdr can't tell whether {counted(len(doubt))} ({subjects(doubt)}) {'is' if one else 'are'} this "
-                  f"checkout's own: {'it' if one else 'they'} came in through a merge, and {'its' if one else 'their'} "
-                  f"change isn't on #{n} or {v.get('baseRefName') or 'main'} now. Look with "
-                  f"`git -C {_q(wt)} log --oneline HEAD --not {since}` and carry over what is its own.")
+        what = (f"whether {counted(len(doubt))} ({subjects(doubt)}) {'is' if one else 'are'} this checkout's own or "
+                f"taken from #{n} or {to}: {'it is' if one else 'they are'} in their history, yet "
+                f"{'its' if one else 'their'} change isn't on either now (reverted there, say)" if doubt else
+                f"which of its {many} commits since {since[:9]} #{n} or {to} hold only by history")
+        unsure = (f" Herdr can't tell {what}. Look with `git -C {_q(wt)} log --oneline HEAD --not {since}`, and carry "
+                  f"over in the new task what is this checkout's own.")
     if not every:
         return unsure
     them = "it" if len(every) == 1 else "them"
