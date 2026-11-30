@@ -18,7 +18,9 @@
     "docs/agents-and-terms.md"
   ],
   "tests": [
-    "test/test_herdr_task.py",
+    "test/test_herdr_task.py::SpaceResume",
+    "test/test_herdr_task.py::Schedules32",
+    "test/test_herdr_task.py::ScheduleCheck",
     "test/test_schedule_action.py",
     "service/schedule-tool.test.ts",
     "service/voice-tools.test.ts"
