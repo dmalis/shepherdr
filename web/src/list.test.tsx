@@ -1,6 +1,7 @@
-import { afterEach, beforeEach, expect, mock, test } from 'bun:test'
+import { afterEach, beforeEach, expect, test } from 'bun:test'
 import type { ReactElement, ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
+import { mockModule } from './mock-module.ts'
 import type { Snapshot } from '@shared/types.ts'
 import { listOf } from '@shared/view.ts'
 
@@ -11,10 +12,8 @@ const { getState, setUI } = await import('./kernel.ts')
 const { closeAll, layersNow } = await import('./overlay.tsx')
 // New space's fields need a live snapshot and a catalog: while a test here runs they show what they were given (every
 // other test file gets the real ones)
-const picker = await import('./picker.tsx')
 let fake = false
-mock.module('./picker.tsx', () => ({
-  ...picker,
+await mockModule<typeof import('./picker.tsx')>(import.meta, './picker.tsx', (picker) => ({
   MachineField: (p: Parameters<typeof picker.MachineField>[0]) => (fake ? <i data-picked-machine={p.value} /> : picker.MachineField(p)),
   AgentField: (p: Parameters<typeof picker.AgentField>[0]) => (fake ? null : picker.AgentField(p)),
   pickFor: (...a: Parameters<typeof picker.pickFor>) => (fake ? null : picker.pickFor(...a)),

@@ -1,0 +1,12 @@
+{
+  "issue": 687,
+  "name": "the web app's test tools give the same result every run",
+  "files": [
+    "web/src/mock-module.ts",
+    "web/demo/shots.ts"
+  ],
+  "tests": [
+    "web/src/mock-module.test.ts",
+    "web/demo/shots.test.ts"
+  ]
+}

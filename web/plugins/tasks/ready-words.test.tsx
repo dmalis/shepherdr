@@ -1,18 +1,18 @@
-import { expect, mock, test } from 'bun:test'
+import { expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { Snapshot, Task } from '@shared/types.ts'
 import { doneWords } from '@shared/view.ts'
 import { snapshot } from '../../demo/data.ts'
 import { LATER, readyWords } from '@shared/ready-words.ts'
+import { mockModule } from '@client/mock-module.ts'
 
 // dmalis/shepherdr#29: a card that waits for the person starts with the decision in plain words and says why it waits;
 // each button names what it does. A task that changed nothing reads "Close, nothing changes", never a merge.
 
-mock.module('@plugins/chat/markdown.tsx', () => ({ Markdown: ({ text }: { text: string }) => <div className="md">{text}</div>, toHtml: (t: string) => t, linked: (t: string) => t, withLinks: (t: string) => [t] }))
+await mockModule(import.meta, '@plugins/chat/markdown.tsx', () => ({ Markdown: ({ text }: { text: string }) => <div className="md">{text}</div>, toHtml: (t: string) => t, linked: (t: string) => t, withLinks: (t: string) => [t] }))
 const snap: Snapshot = snapshot()
-const kernel = await import('@client/kernel.ts')
-mock.module('@client/kernel.ts', () => ({ ...kernel, useSnap: () => snap }))
+await mockModule(import.meta, '@client/kernel.ts', () => ({ useSnap: () => snap }))
 const { ReviewCard } = await import('./client.tsx')
 
 const ready = { id: 'SHOP-9', name: 'Check the coupon bug', place: snap.places[0]!.id, status: 'ready', state: 'ready', created: '', age: '' } as Task

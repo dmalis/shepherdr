@@ -28,8 +28,8 @@
 //     and its own browser (a fresh profile): two runs, two jobs or two paths never share a case cookie, the demo's
 //     day or a setting a path changed, so `--jobs` shots run side by side;
 //   - the one-time notice (personal analytics) is marked seen before any page opens;
-//   - on a phone, the spaces list opens by itself when a click's target is in it (`{ "spaces": true }` opens it
-//     outright);
+//   - on a phone, the spaces list opens by itself when a click's target is in it, once the target had its moment
+//     (DRAWN) to be drawn by the step before (`{ "spaces": true }` opens it outright);
 //   - each page waits for the app's first snapshot and any visible Loading (`"loading": true` on a path takes the
 //     loading screen instead), its fonts and pictures, and for every animation to end before its picture;
 //   - reduced motion off, the device's and Shepherdr's Motion setting (`--motion reduced` sets both);
@@ -161,6 +161,10 @@ export async function startDemo(port = 0) {
 
 /** the first visible match: what a person sees and taps */
 const find = (page: Page, sel: string): Locator => page.locator(sel).locator('visible=true').first()
+/** how long a step's target may take to be drawn after the step before it, before it counts as not there */
+export const DRAWN = 2000
+/** the target is on screen, or comes within DRAWN: the page drew what the last step opened */
+const shows = (page: Page, sel: string) => find(page, sel).waitFor({ timeout: DRAWN }).then(() => true, () => false)
 
 /** the app is there and shows something */
 async function assertShown(page: Page, what: string) {
@@ -238,11 +242,15 @@ type Done = { name: string; files: string[]; error?: string; warnings: string[] 
 async function runStep(page: Page, s: Step, size: Size) {
   if (s.click !== undefined) {
     const sel = String(s.click)
-    // on a phone, what is in the spaces list needs the list open first
-    if (size === 'phone' && !(await find(page, sel).count())) {
+    // on a phone, what is in the spaces list needs the list open first. What the last step opened may not be drawn
+    // yet (Settings from the list: the list closes, then Settings comes), so the target gets its moment before the
+    // list is taken for its home: else the list's button, by then under Settings, waits out its click (#687)
+    if (size === 'phone' && !(await shows(page, sel))) {
       const list = page.locator('button[aria-label="Spaces"]').locator('visible=true').first()
       if (await list.count()) {
-        await list.click()
+        await list.click({ timeout: WAIT }).catch((e: Error) => {
+          throw new Error(`nothing visible matches ${sel}, and the spaces list would not open to look there (${e.message.split('\n')[0]})`)
+        })
         await page.locator('nav.drawer').waitFor({ timeout: WAIT }).catch(() => undefined)
       }
     }
@@ -490,6 +498,9 @@ async function selfCheck(out: string) {
       { name: 'blank', url: '/', steps: [{ eval: cover }], ...one },
       { name: 'crash', url: '/', steps: [{ wait: '.app' }], ...one },
       { name: 'wrongpage', url: '/api/me', ...one },
+      // a phone's plain click on what the last step opened, before it is drawn: Settings from the spaces list, then
+      // its General (#687: it once took General for a row of the list, whose button was under Settings by then)
+      { name: 'phonesettings', url: '/', steps: [{ click: 'role=button[name="Settings"]' }, { click: 'text=General' }, { wait: 'text=Everything' }], sizes: ['phone'], themes: ['light'] },
     ],
   }), { out, jobs: 2, log, crash: { name: 'crash', how: 'tab' } })
   // one job, so these follow each other: a setting one path changes doesn't reach the next (a demo of its own each);
@@ -531,7 +542,7 @@ async function selfCheck(out: string) {
     const past = await cropFile(good, { x: 0, y: 0, width: 5000, height: 10 }, cut).then(() => 'cut it', (e: Error) => e.message)
     if (!/outside the picture/.test(past)) fails.push(`crop past the edge: ${past}`)
   } else fails.push('crop: no good picture to cut')
-  for (const [n, count] of [['good', 4], ['after', 1], ['change', 1], ['fresh', 1], ['slow', 1], ['loading', 1], ['changed', 1]] as const) {
+  for (const [n, count] of [['good', 4], ['phonesettings', 1], ['after', 1], ['change', 1], ['fresh', 1], ['slow', 1], ['loading', 1], ['changed', 1]] as const) {
     const ok = by(n)
     if (ok.some((r) => r.error) || ok.reduce((k, r) => k + r.files.length, 0) !== count) fails.push(`${n}: did not give its ${count} picture${count === 1 ? '' : 's'}: ${JSON.stringify(ok)}`)
     for (const f of ok.flatMap((r) => r.files)) if (!existsSync(f) || Bun.file(f).size < 5000) fails.push(`${f} is missing or too small`)
@@ -561,7 +572,7 @@ async function selfCheck(out: string) {
     console.error(`✗ shots self-check:\n  ${fails.join('\n  ')}`)
     process.exit(1)
   }
-  console.log('✓ shots self-check: a good path gave its four pictures; a missing element, a page with no words, a blank picture, a wrong page, a crashed tab, a stopped browser and a taken port each failed by name and left no picture; the path after the stop still got its own; a setting one path changed did not reach the next; a slow Loading was waited out, or taken when asked; a row changed while the page was open showed, and an unknown one failed its step; a picture was cut to a box, and a box past its edge refused; a bad jobs count was refused')
+  console.log('✓ shots self-check: a good path gave its four pictures; a phone clicked Settings › General plainly; a missing element, a page with no words, a blank picture, a wrong page, a crashed tab, a stopped browser and a taken port each failed by name and left no picture; the path after the stop still got its own; a setting one path changed did not reach the next; a slow Loading was waited out, or taken when asked; a row changed while the page was open showed, and an unknown one failed its step; a picture was cut to a box, and a box past its edge refused; a bad jobs count was refused')
 }
 
 const arg = (k: string) => (process.argv.includes(k) ? process.argv[process.argv.indexOf(k) + 1] : undefined)

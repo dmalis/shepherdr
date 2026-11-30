@@ -1,15 +1,15 @@
-import { expect, mock, test } from 'bun:test'
+import { expect, test } from 'bun:test'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { Snapshot, Task } from '@shared/types.ts'
 import { snapshot } from '../../demo/data.ts'
+import { mockModule } from '@client/mock-module.ts'
 
 // #1560 (13): the details an agent writes with ready (what changed, how it was checked) show on the review card,
 // folded under its summary, as agents are told they do.
 
-mock.module('@plugins/chat/markdown.tsx', () => ({ Markdown: ({ text }: { text: string }) => <div className="md">{text}</div>, toHtml: (t: string) => t, linked: (t: string) => t, withLinks: (t: string) => [t] }))
+await mockModule(import.meta, '@plugins/chat/markdown.tsx', () => ({ Markdown: ({ text }: { text: string }) => <div className="md">{text}</div>, toHtml: (t: string) => t, linked: (t: string) => t, withLinks: (t: string) => [t] }))
 const snap: Snapshot = snapshot()
-const kernel = await import('@client/kernel.ts')
-mock.module('@client/kernel.ts', () => ({ ...kernel, useSnap: () => snap }))
+await mockModule(import.meta, '@client/kernel.ts', () => ({ useSnap: () => snap }))
 const { ReviewCard } = await import('./client.tsx')
 
 const ready = { id: 'SHOP-9', name: 'Fix login', place: snap.places[0]!.id, status: 'ready', state: 'ready', created: '', age: '', repo: 'folder' } as Task

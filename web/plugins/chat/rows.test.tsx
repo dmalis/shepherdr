@@ -1,9 +1,9 @@
-import { expect, mock, test } from 'bun:test'
+import { expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { mockModule } from '@client/mock-module.ts'
 
-const realMarkdown = await import('./markdown.tsx')
-mock.module('./markdown.tsx', () => ({ ...realMarkdown, Markdown: ({ text }: { text: string }) => <div className="md">{text}</div>, toHtml: (t: string) => t, linked: (t: string) => t }))
+await mockModule(import.meta, './markdown.tsx', () => ({ Markdown: ({ text }: { text: string }) => <div className="md">{text}</div>, toHtml: (t: string) => t, linked: (t: string) => t }))
 const { endedLine } = await import('./client.tsx')
 
 // The rows at the bottom of a chat: a task's row keeps its time left clear of its title, a closed ask's line says what

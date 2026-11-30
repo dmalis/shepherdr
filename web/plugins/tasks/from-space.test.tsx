@@ -1,14 +1,15 @@
-import { expect, mock, test } from 'bun:test'
+import { expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { Snapshot, Task } from '@shared/types.ts'
 import { EV, snapshot } from '../../demo/data.ts'
+import { mockModule } from '@client/mock-module.ts'
 
 // dmalis/shepherdr#131: a task started by a space to work in another folder names that space on its row and over its
 // title ("team-handbook · from #shop"), so "#shop only" listing it reads right. A task in its space's own folder reads
 // as before.
 
-mock.module('@plugins/chat/markdown.tsx', () => ({ Markdown: ({ text }: { text: string }) => <div className="md">{text}</div>, toHtml: (t: string) => t, linked: (t: string) => t, withLinks: (t: string) => [t] }))
+await mockModule(import.meta, '@plugins/chat/markdown.tsx', () => ({ Markdown: ({ text }: { text: string }) => <div className="md">{text}</div>, toHtml: (t: string) => t, linked: (t: string) => t, withLinks: (t: string) => [t] }))
 const { TaskWhere, fromSpace } = await import('./where.tsx')
 const { RepoLine } = await import('./client.tsx')
 const { chipsOf, filterTasks, NO_FILTER } = await import('@shared/task-filter.ts')

@@ -24,6 +24,9 @@ import { clearPress, press, pressOf, waiting as pressWaits } from '@client/pendi
 const root = join(import.meta.dir, '..', '..', '..')
 const radarOf = (s: Snapshot) => (s as Snapshot & { radar?: RadarDemo }).radar
 const CARD = 'triage:draft:f:err7'
+// the space a test opens is its own: the next file gets the UI as it was
+const ui0 = { ...getState().ui }
+afterAll(() => setUI({ ...ui0 }))
 // one fixed midday for the day's events and the clock the timeline reads (dmalis/shepherdr#633): run just after
 // midnight, events from a few hours ago would fall under Yesterday. The day is built at it, not at the time the demo's
 // module loaded (another test file may have loaded it first, at the real clock)
