@@ -5,7 +5,7 @@ import datetime
 import json
 import re
 
-from . import cutoff, ghbudget
+from . import cutoff, ghbudget, main_red_merges
 from .base import now
 from .agents import status_word
 from .github import _ASK, answer, BAD, collision, collision_words, gh
@@ -318,9 +318,8 @@ def main_check(s, base, w, report):
                  + f" at commit {sha[:7]}."]
         if since:
             lines.append(f"Merged since {base} was last green ({green[:7]}): " + "; ".join(x[:120] for x in since[-20:]) + ".")
-        ours = w.get("merged") or []
-        if ours:
-            lines.append("Tasks merged while it was watched: " + "; ".join(f"\"{m['title']}\" (#{m['pr']}, key {m['ref']})" for m in ours[-10:]) + ".")
+        # dmalis/shepherdr#379: only the merges the failing commit includes are named
+        lines += main_red_merges.lines(s.loc.get("folder"), repo, w.get("merged"), sha)
         tail = log_tail(repo, failed[0].get("databaseId") or run_id(failed[0].get("url"))) if failed else None
         if tail:
             lines.append(f"The end of {failed[0].get('workflowName') or 'its'} log:\n{tail}")

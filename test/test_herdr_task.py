@@ -6043,6 +6043,95 @@ class QueueEntryNotice(PrLooks):
         self.assertIn("conflicts", t["back"]["why"])  # its attention, the conflict's, is upstream's to keep or clear
 
 
+class MainRedTestedMerges(unittest.TestCase):
+    """dmalis/shepherdr#379: the main-red notice (ghnews.main_check) names a merged task only when the failing run's
+    commit includes that task's merge commit. A real throwaway repo: an old commit, then a task's merge; a fake gh
+    (github.GH) answers the branch's history, its push runs and GitHub's compare."""
+
+    def git(self, *args, day=None):
+        env = {**os.environ, **({"GIT_COMMITTER_DATE": f"{day}T10:00:00Z", "GIT_AUTHOR_DATE": f"{day}T10:00:00Z"} if day else {})}
+        out = subprocess.run(["git", "-C", self.repo, "-c", "user.name=t", "-c", "user.email=t@example.com",
+                              "-c", "commit.gpgsign=false", *args], capture_output=True, text=True, env=env, check=True)
+        return out.stdout.strip()
+
+    def setUp(self):
+        from unittest import mock
+        sys.path.insert(0, BIN)
+        import herdr_task.ghnews as ghnews
+        import herdr_task.github as github
+        self.ghnews = ghnews
+        self.dir = tempfile.mkdtemp()
+        self.repo = os.path.join(self.dir, "repo")
+        os.makedirs(self.repo)
+        self.git("init", "-q", "-b", "main")
+        self.git("commit", "-q", "--allow-empty", "-m", "first", day="2026-11-10")
+        self.old = self.git("commit", "-q", "--allow-empty", "-m", "old", day="2026-11-11") or self.git("rev-parse", "HEAD")
+        self.git("checkout", "-q", "-b", "task")
+        self.git("commit", "-q", "--allow-empty", "-m", "skills", day="2026-11-28")
+        self.git("checkout", "-q", "main")
+        self.git("merge", "-q", "--no-ff", "-m", "Merge the skills task", "task", day="2026-11-28")
+        self.merge = self.git("rev-parse", "HEAD")
+        self.answers = {"compare": {}}
+        gh = os.path.join(self.dir, "gh")
+        with open(gh, "w") as f:
+            f.write("#!/usr/bin/env python3\nimport json, sys\n"
+                    f"a = json.load(open({os.path.join(self.dir, 'answers.json')!r}))\nargs = sys.argv[1:]\n"
+                    "if args[:2] == ['run', 'list']:\n    print(json.dumps(a['runs']))\n"
+                    "elif args[0] == 'api' and args[1].startswith('repos/o/r/commits?'):\n    print(json.dumps(a['history']))\n"
+                    "elif args[0] == 'api' and args[1].startswith('repos/o/r/compare/'):\n"
+                    "    c = a['compare'].get(args[1].split('/compare/')[1])\n"
+                    "    print(c) if c else sys.exit(1)\n"
+                    "elif args[0] == 'api' and args[1].startswith('repos/o/r/commits/'):\n    print('2026-11-11T10:00:00Z')\n"
+                    "else:\n    sys.exit(1)\n")
+        os.chmod(gh, 0o755)
+        self.store = Store([])
+        self.store.loc["folder"] = self.repo
+        for mod, name, value in ((github, "GH", gh), (github, "STORE", self.dir), (ghnews, "log_tail", lambda repo, run: None)):
+            p = mock.patch.object(mod, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def notice(self, red):
+        """The notice when the newest finished push run, a failing one, ran on `red`: newer commits have none yet."""
+        history = self.git("rev-list", "main").split()  # newest first, as GitHub's commits list
+        self.answers.update(history=history, runs=[{"headSha": red, "status": "completed", "conclusion": "failure",
+                                                    "url": "https://github.com/o/r/actions/runs/7", "workflowName": "Check", "databaseId": 7}])
+        with open(os.path.join(self.dir, "answers.json"), "w") as f:
+            json.dump(self.answers, f)
+        w = {"repo": "o/r", "space": "sp1", "merged": [{"ref": "SHEP-9", "title": "Add skills", "pr": 41, "at": 1, "sha": self.merge}]}
+        report = {}
+        self.ghnews.main_check(self.store, "main", w, report)
+        self.assertEqual(report["main_red"], [{"folder": self.store.loc["folder"], "branch": "main", "commit": red}])
+        return w["notice"]["text"]
+
+    def test_a_run_older_than_the_merge_names_no_task(self):
+        text = self.notice(self.old)
+        self.assertTrue(text.startswith('<herdr-news event="main-red" branch="main">'), text)
+        self.assertNotIn("Add skills", text)
+        self.assertNotIn("SHEP-9", text)
+        self.assertIn(f"older than the recent merges: it tested commit {self.old[:7]} of 2026-11-11", text)
+
+    def test_a_run_on_the_merge_names_its_task(self):
+        text = self.notice(self.merge)
+        self.assertIn('the failing commit includes: "Add skills" (#41, key SHEP-9)', text)
+        self.assertNotIn("older than", text)
+
+    def test_without_the_commits_here_github_compare_decides(self):
+        self.store.loc["folder"] = os.path.join(self.dir, "elsewhere")
+        self.answers["compare"] = {f"{self.merge}...{self.old}": "behind"}
+        text = self.notice(self.old)
+        self.assertNotIn("Add skills", text)
+        self.assertIn(f"it tested commit {self.old[:7]} of 2026-11-11", text)
+        self.answers["compare"] = {f"{self.merge}...{self.merge}": "identical"}
+        self.assertIn('"Add skills" (#41, key SHEP-9)', self.notice(self.merge))
+
+    def test_unanswered_names_no_task(self):
+        self.store.loc["folder"] = os.path.join(self.dir, "elsewhere")
+        text = self.notice(self.old)
+        self.assertNotIn("Add skills", text)
+        self.assertIn(f"couldn't say whether commit {self.old[:7]} includes 1 of the tasks", text)
+
+
 class Store:
     """Enough of herdr_task.store.Store for the commands, in memory."""
     def __init__(self, tasks):

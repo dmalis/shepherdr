@@ -1,0 +1,11 @@
+{
+  "issue": 379,
+  "name": "the main-red news names only the merges its failing run tested",
+  "files": [
+    "mods/tasks/bin/herdr_task/main_red_merges.py",
+    "mods/tasks/bin/herdr_task/ghnews.py"
+  ],
+  "tests": [
+    "test/test_herdr_task.py::MainRedTestedMerges"
+  ]
+}
