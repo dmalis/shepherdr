@@ -143,6 +143,17 @@ it found: report that, never a guess at why, and never repair `main` by force.
    other machines, moves the folder and asks for the update through `shepherdr-task update-shepherdr`. Never run
    `shepherdr update` or touch the install folder yourself. A `held` with kind `permission` is the schedule not yet
    allowed to update: hold it ([Held](#held)); finish then tells the person the version is ready to install.
+   It also sets the install's watchdog timer (`timer` in the state): if this run dies or stalls with the install
+   open, the timer acts on it 20 minutes on with these same steps while this run is open, and alerts the person
+   (`watchdog` in the state says what it did). Never set, start or remove that timer yourself; it removes itself once no install is open.
+   The install's line says whether it was set (`timer`); `failed: …` goes in the run's report: a stall then waits
+   for the schedule's next run. A step refused with `wait` because "another install step holds the install" is the
+   watchdog finishing it: call the step again a few minutes on, and go on from the phase it left. Once it reaches a
+   final phase it lets go of this run's lease, so a step then refused with "doesn't own the lease" while `watchdog`
+   in the state names this run means the watchdog finished the install: report what it did and finish. Merges that
+   came in meanwhile keep the lease with this run: finish then says `again`, and you install them as usual. A
+   `rolled-back` whose rollback record says `untouched` moved nothing and quarantined nothing: the candidate may be
+   installed by the next run.
 2. `fork/bin/sync health <candidate>`. Pass: **installed**: the candidate is the new baseline, its `ours-*` tag is
    pushed, and the held records its release carries are over (`held_over`).
 3. `rollback` (health said so): back to the baseline, verified by health on it. `rolled-back`: the failed commit is
@@ -203,7 +214,8 @@ it found: report that, never a guess at why, and never repair `main` by force.
    GitHub's runs yourself (`gh run list`, `gh run watch`, `gh api`). `fork/bin/sync ci` and `finish --wait-ci`
    stay for a person who asks to wait on one, and no step calls them.
 5. Run each command in its `before` (an alert for an unknown outcome), then its `command` exactly as printed: a
-   `shepherdr-task ready … --nothing` or `--told "…"`. Never `ready --summary` or `--pr`: the sync PR isn't this task's.
+   `shepherdr-task ready … --nothing` or `--told "…"`. Never `ready --summary` or `--pr`: the sync PR isn't this task's,
+   and ready refuses both for a sync run, naming the sync's PR.
 
 The `--told` words go to the person, who doesn't code: what's new for them and what of ours was adapted or dropped;
 what waits and why; or what failed. Name the sync PR and each issue by what it is, its link after: "the install

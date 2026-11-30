@@ -33,11 +33,15 @@ when its step passed.
   patch-list [--at <sha>]                  the patches this tree (or that commit) carries: fork/patches/<issue>.json
   patch-tests [--issue <n>]                runs each patch's tests in this tree (only those named)
   clear-broken                             the person's only: clears a broken phase (refused in a task's terminal)
+  watchdog [--repo <worktree>]             the install timer's look: an install left open 20 minutes by a run still
+                                           open is finished with the install step's own outcome, health and
+                                           rollback, and the person told; no install open removes the timer
 
 The git steps work in the current folder, the run's worktree (--repo names another). Every subcommand takes
 --root <dir> (the home unless named: the rehearsal and tests use a scratch one). A new step is one more entry in
 COMMANDS."""
 import argparse
+import contextlib
 import json
 import os
 import subprocess
@@ -45,7 +49,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))  # fork/
 
-from sync import gate, install, issues, labels, merged, patches, public, release, state, vision  # noqa: E402
+from sync import gate, install, issues, labels, merged, patches, public, release, state, vision, watchdog  # noqa: E402
 from sync.state import Refused  # noqa: E402
 
 
@@ -338,12 +342,25 @@ def baseline_args(c):
                                                   "baseline (on the fork's main, the installed build, whole, clean, its shepherdr-task answers)")
 
 
+@contextlib.contextmanager
+def one_step(p):
+    """The install steps' flock (state.steps): a run's step never runs while the watchdog finishes the install, nor
+    the watchdog while a run's step is under way. Refused with `wait`, nothing done: call the step again."""
+    with state.steps(p) as mine:
+        if not mine:
+            raise Refused("another install step holds the install (the watchdog finishing it, or another call): call "
+                          "this step again in a few minutes; preflight says where it stands", outcome="wait")
+        yield
+
+
 def install_step(a, p):
-    return install.install(p, a.run, a.folder, os.path.abspath(a.repo), a.sha, live=live(a))
+    with one_step(p):
+        return install.install(p, a.run, a.folder, os.path.abspath(a.repo), a.sha, live=live(a))
 
 
 def health(a, p):
-    return install.health(p, a.run, a.folder, os.path.abspath(a.repo), a.sha, live=live(a))
+    with one_step(p):
+        return install.health(p, a.run, a.folder, os.path.abspath(a.repo), a.sha, live=live(a))
 
 
 def sha_args(c):
@@ -352,11 +369,13 @@ def sha_args(c):
 
 
 def rollback(a, p):
-    return install.rollback(p, a.run, a.folder, live=live(a))
+    with one_step(p):
+        return install.rollback(p, a.run, a.folder, live=live(a))
 
 
 def recover(a, p):
-    return install.recover(p, a.run, a.folder, live=live(a))
+    with one_step(p):
+        return install.recover(p, a.run, a.folder, live=live(a))
 
 
 def finish(a, p):
@@ -486,6 +505,15 @@ def finish_args(c):
                                                           "installs (#230: by default no run waits; a later one reads it)")
 
 
+def watchdog_step(a, p):
+    """The install timer's look (fork/sync/watchdog.py): it never starts an install, only finishes one."""
+    return watchdog.watchdog(p, os.path.abspath(a.repo), live=live(a))
+
+
+def watchdog_args(c):
+    c.add_argument("--repo", default=".", help="the run's worktree, for health's reads (default: here)")
+
+
 COMMANDS = [
     ("preflight", "checks the repo, takes the run's lease, reads state, says where to resume", preflight_only_args,
      preflight),
@@ -512,6 +540,8 @@ COMMANDS = [
     ("patch-list", "the patches a tree or a commit carries", patch_list_args, patch_list),
     ("patch-tests", "runs each patch's tests (fork/patches/<issue>.json)", patch_tests_args, patch_tests),
     ("clear-broken", "the person's only: clears a broken phase", None, clear_broken),
+    ("watchdog", "the install timer's look: finishes an install left open, never starts one", watchdog_args,
+     watchdog_step),
 ]
 
 

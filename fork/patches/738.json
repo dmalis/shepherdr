@@ -1,0 +1,11 @@
+{
+  "issue": 738,
+  "name": "a sync run opens no pull request of its own",
+  "files": [
+    "mods/tasks/bin/shepherdr_task/sync_run.py",
+    "mods/tasks/bin/shepherdr_task/commands.py"
+  ],
+  "tests": [
+    "test/test_shepherdr_task.py::SyncRunOpensNoPullRequest"
+  ]
+}

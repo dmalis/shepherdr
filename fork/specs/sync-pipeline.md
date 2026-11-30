@@ -215,8 +215,8 @@ list; it never globs.
 6. The candidate's installer would write nothing to an agent's config ([Narrow exceptions](#narrow-exceptions)).
 7. The candidate carries the hold patch ([Narrow exceptions](#narrow-exceptions)), checked by its test's name in
    the patch list at that SHA (`fork/patches/<issue>.json`, or an older SHA's `fork/patches.json`).
-8. Before-pictures for health: the Assistants (`shepherdr-task assistants --json`, their targets), and the sha256 of the
-   two agent hook files (read only).
+8. Before-pictures for health: the Assistants (`shepherdr-task assistants --json`, by space and role, never by
+   terminal: a restarted Assistant has a new terminal id), and the sha256 of the two agent hook files (read only).
 
 ### The first run's baseline (Codex point 1)
 
@@ -272,7 +272,9 @@ Exit codes say little: `--status` always exits 0, and the installer can print `N
    (its health's id matches its `service.json`, and the page isn't the "isn't built" one). The installed shepherdr-task
    answers `shepherdr-task list --json` in a scratch store. These two take seconds and cover what the trial covered for
    our merges, which skip it. A rehearsal run with `--no-build` doesn't ask for the built page.
-3. `shepherdr-task assistants --json` lists every target the before-picture had.
+3. `shepherdr-task assistants --json` lists an Assistant for every space and role the before-picture had
+   (dmalis/shepherdr#738: the update restarts the service, and an Assistant it brings back in a new terminal is
+   back; counting terminal ids cried wolf on every install).
 4. The scheduler runs the new code: the `hash` in shepherdr-task's `.scheduler.json` equals `scheduler.script_hash()`
    computed by the installed shepherdr-task itself. (`shepherdr-task --version` is no use here: it prints the bundle's own
    `VERSION`, `1`.) The scheduler re-execs (`os.execv`, the same pid, the file rewritten) only between its rounds,
@@ -314,6 +316,12 @@ sanitized words (which step, which check failed, the versions), never the instal
 
 A quarantined SHA stays out until a new commit replaces it. A fix is a new SHA, so it is tried like any candidate.
 
+A rollback across upstream's rename lists each MCP registration the update changed, against the backup the update
+made (dmalis/shepherdr#739): a registration counts as changed when its command, arguments, environment or its
+enabled flag differ (a Codex server turned off is a change), and the backup's `after` is the entry as it is now,
+never what the update meant to write: Codex's from its own documented command (`codex mcp list --json`), Claude
+Code's from its `.claude.json`, read only, as the rename reads it.
+
 ### Recover (dmalis/shepherdr#619)
 
 `rollback` serves only the run's own candidate before health passes. An install that passed health and broke later
@@ -345,6 +353,84 @@ recovery point's tag. Live, an Assistants list that can't be read before it move
 counts as none, so health then checks only that they can be listed after. Nothing calls `recover` on its own yet: the
 per-project "After a broken install" setting and the signals that define "broken" come later.
 
+### The watchdog (dmalis/shepherdr#738)
+
+A run that dies or stalls after the folder moved leaves the phase at `installing`, `installed` or `rolling-back`,
+and only the schedule's next run would finish it: with Shepherdr's service or scheduler down, none starts. So the
+install step (and `recover`, as it enters `rolling-back`) sets a user timer before anything moves: systemd `--user`
+(`~/.config/systemd/user/fork-sync-watchdog.{service,timer}`) on Linux, a launchd agent
+(`~/Library/LaunchAgents/local.fork-sync-watchdog.plist`) on macOS, every 5 minutes. It runs `fork/bin/sync
+watchdog` from a copy of the pipeline's code in the state folder (`watchdog/`, in the checkout's layout:
+`fork/bin/sync`, `fork/sync/` and the task CLI's package under `mods/tasks/bin/`, which rollback imports), so it
+outlives the run's worktree, with the arming run's `PATH` and herdr-core session and nothing else. The unit keeps the
+update a rollback asks for alive after the look ends (`KillMode=process`; launchd's `AbandonProcessGroup`). Its
+names hold neither `shepherdr` nor `herdr`: those units are the live install's.
+
+**One step at a time.** `install`, `health`, `rollback` and `recover` hold the install steps' `flock`
+(`steps.lock`) from start to end, and so does each look. Neither waits for it: a run's step that finds the watchdog
+acting is refused with `wait` and nothing done (call it again; it then reads where the watchdog left the phase), and a
+look that finds a step under way does nothing. A process that dies lets go of it. Every state change still takes the
+state's own `flock`.
+
+Each look (`fork/sync/watchdog.py`):
+
+1. The steps' `flock`, never waited for: a run's step or a second look under way, it stops at once.
+2. No install open (any other phase): it removes the timer and does nothing else.
+3. The phase stood less than 20 minutes: the run may still be finishing it. Nothing.
+4. The lease's run isn't open (`shepherdr-task show`): the schedule's next run takes the lease and resumes. Nothing.
+5. Live, it acts as that run: the run's store key as the terminal key `update-shepherdr` compares, and the run's
+   own `may_ask` (open, its schedule may update Shepherdr). Refused: nothing.
+6. It reads the run's commits from the run's worktree while that is there with the install's commit, else from the
+   space the lease names when that is a checkout of the fork (its `origin` ends in `dmalis/shepherdr`; `origin
+   main` fetched once when the commit is missing): a stalled run's worktree may be removed, its space stays.
+7. Then only the install step's own steps, from where the phase stands: `installing` with an ask reads the
+   update's outcome (still running: nothing, the next look reads it); `installing` with no ask never asks for the
+   candidate. If nothing moved (the folder clean at the baseline, `installed.json` the baseline's whole record and,
+   byte for byte, the one install's before-picture hashed: `before.record`; an install begun before the picture
+   kept it compares the record's stamp with the install's start instead), it runs health on the baseline as it stands, whose doctor lets go of the sync
+   hold: no update, no restart, no quarantine (the candidate was never tried; the next run may install it), and the
+   phase is `rolled-back` with `untouched` in the rollback's record. Health failing there is refused (`unknown`,
+   nothing moved: the person looks). If the folder moved, it rolls back. `installed` runs health, and on a failed
+   health the rollback; `rolling-back` finishes the rollback (or the recover). It never starts an install.
+   Its rollback never has an agent's settings written: before the baseline's update is asked for, the baseline's
+   own installer runs on copies of the agents' hook files (install's hooks check, aimed at the baseline). One it
+   would write, or a rule that can't be run, holds the rollback for the person (`held`, kind `hooks`), nothing moved.
+8. A final phase reached, it lets go of the run's lease when the lease is still that run's and the install is the
+   one it acted on: a stalled run's task may stay open, and its lease would refuse every later run. It records that
+   install (`watchdog_acting`: run, folder, the install's commit and start) before it acts, so a look cut short
+   before it let go is finished by the next look; a look that left the phase open drops it, so a run that comes back
+   and finishes the install lets go itself. Merges recorded while the run held the lease (`pending`) keep it, as
+   `finish` keeps it: the run settles and installs them when it comes back, or the next run once it is done.
+9. When it acted, it tells the person: an alert from a terminal of its own (`hc run --bg --no-parent`, so it stays in
+   the bell, never speaking as the run's agent) and the record in the state (`watchdog`; a step that was refused is
+   said as tried). The alert is a label on that terminal, so the terminal is kept after its command ends: with the
+   service down, the alert is still there when it comes back. The previous alert's terminal goes first (`hc kill
+   fork-sync-watchdog`, its own name). `told` says the alert's terminal started, not that the person read it. The
+   same news as its last alert (run, what it did, outcome and why) is never said again: a held step is looked at
+   every 5 minutes. Health that passed with only the tag failing is retried quietly; from 3 looks in a row the
+   person hears it, once the alert went out (one that failed is tried again on the next look). Once no install is
+   open, it removes the timer.
+
+**An ask is recorded, then made, then marked made.** A rollback's or recover's update ask is written to the state
+before its call (`sent: false`) and marked `sent: true` after it, so a step that died in between is told apart from
+an update that failed: called again, with no update begun since the ask, it runs its checks again (and finds the
+folder at its target) and makes the ask once; a check that fails is refused, nothing asked. An unmarked ask whose
+update's state can't be read is refused with `wait`, the phase as it was: never read as made (an older update would
+be taken for its failure) nor as unmade (it could be asked twice). An ask with no `sent` (older state) is taken as
+made. A resumed install that hadn't asked yet sets the timer again before it moves anything.
+
+So a stall whose run is still open is acted on at the first look 20 minutes after the phase last moved (looks are 5
+minutes apart: 20 to 25 minutes), once the look's checks pass. That is no promise of a finished install: an update
+still running is waited for, a held rollback (an agent's hook file) and failing health on an untouched baseline
+wait for the person, a tag that won't push waits, and a run that is done or closed is left to the schedule's next
+run, which with the scheduler down may be long.
+
+A timer that can't be set (no user manager to reach) is recorded (`timer` in the state) and never stops the install:
+a machine where it can't be set would otherwise never install again. The install's JSON line says it (`timer`:
+`set`, `not here` or `failed: …`), and the run's report tells the person that a stall then waits for the schedule's
+next run, as before the watchdog. A scratch root sets none unless its test says so (`FORK_SYNC_SCRATCH_TIMER=1`,
+with fake `systemctl` and `launchctl` first on `PATH`).
+
 ## Narrow exceptions
 
 FORK.md lets this schedule's run install. This is everything that permission covers, and nothing else:
@@ -352,7 +438,9 @@ FORK.md lets this schedule's run install. This is everything that permission cov
 - **The service restart.** `shepherdr update` stops the Shepherdr service while files change and starts it again
   (`stop_service`, `install_service`; it waits for a voice call to end). That restart, through `shepherdr-task
   update-shepherdr` only, is the one allowed. The pipeline never runs `systemctl`, `launchctl`, `kill`, `pkill`, `hc
-  server` or `hc update`. herdr-core and the agents keep running (docs/upgrading.md, "Later updates").
+  server` or `hc update`, with one exception: [the watchdog](#the-watchdog-dmalisshepherdr738)'s own user timer
+  (`fork-sync-watchdog`), which it sets, starts and removes with `systemctl --user` or `launchctl` on that unit
+  alone, never another. herdr-core and the agents keep running (docs/upgrading.md, "Later updates").
 - **Agents' hooks.** The installer edits `~/.claude/settings.json` and `~/.codex/hooks.json` (`set_hooks`) whenever
   one of its entries is missing from the file, or a 3.1 entry (`OLD_HOOK`) is in it. Which entries `installed.json`
   records says nothing about what the files hold now. An unattended run must not be what edits an agent's config, so
@@ -433,7 +521,11 @@ The reviewer reviews only our side. Upstream's own commits are not reviewed.
 3. **Up to date**: origin/main's tip is an ancestor of the head, so the merge commit's tree is the head's tree.
 4. **Ancestry**: the release SHA is an ancestor of the head.
 5. **Checks**: the check runs named `check` and `fork-check` for exactly the head SHA (`gh api
-   repos/dmalis/shepherdr/commits/<sha>/check-runs`) all ended `success`. Still running: wait, up to 30 minutes.
+   repos/dmalis/shepherdr/commits/<sha>/check-runs`) all ended `success`. A cancelled run of a check that a later
+   run of it on the same head follows (a re-run, or the pull request's run beside the push's) is no verdict: the later
+   run decides (dmalis/shepherdr#738). Later is by GitHub's check-run id, which grows with each run and is there while
+   a run is still queued (by start time without ids, a run not started yet the later one), so a queued replacement is
+   waited for. A cancelled run with none after it still fails. Still running: wait, up to 30 minutes.
    One call waits at most 9 minutes (a shell call's limit), then ends `wait`; called again, it counts the 30 minutes
    from the first wait, which the state keeps.
 6. **Trial**: the state says `fork/bin/trial` passed on that head SHA. The trial records each PASS there itself,
@@ -475,8 +567,11 @@ wait for them: CI reports after the install ([Installing our own merges](#instal
 
 The sync PR is not the task's own pull request, so the run can't finish through `ready`'s pull request path:
 
-- `ready --summary` after the merge leaves the task Ready as "nothing to merge", waiting for the person's Accept.
-- `ready --pr <n>` refuses a merged pull request (upstream issue 1595's case: "only an open one can be taken").
+- `ready --summary` and `ready --pr <n>` are refused for a sync run, before anything is pushed or opened
+  (dmalis/shepherdr#738: a second pull request for one sync). A task is a sync run when the pipeline's state names
+  it: its run record (`run`) or its lease, by key and space folder, both kept after finish. A schedule's permission
+  to update Shepherdr isn't that: another schedule may have it. The refusal names the sync's own pull request
+  (`sync.pr`, recorded at the merge gates; before that, its branch `sync.branch`) and the command `finish` prints.
 - `ready --nothing` and `--told` refuse a branch with commits that origin/main, as the worktree last fetched it,
   doesn't hold.
 
@@ -754,7 +849,7 @@ yes, a separate one.
 | 4 | Install vs live-service and agent-config rules | One restart, by the update only; hook writes simulated on copies and held; propagation held by the run's own hold until health, the installer kept off it by one patch at `hold_paths` | [Narrow exceptions](#narrow-exceptions); build task 5 |
 | 5 | Two runs move the same checkout | `flock` plus a lease by task; phases resume | [Serialised runs](#serialised-runs), [Phases](#phases) |
 | 6 | Trial isolation incomplete | Named core and session, clean env, scratch templates and worktree root, candidate executables, localhost, no machines, made-list cleanup | [fork/bin/trial](#forkbintrial) |
-| 7 | Alternate GitHub write paths | `-R` on every call; no `ready` PR for syncs; feedback never filed by the run | [GitHub destinations](#github-destinations-and-public-text-codex-points-7-and-8) |
+| 7 | Alternate GitHub write paths | `-R` on every call; no `ready` PR for syncs (ready refuses one, #738); feedback never filed by the run | [GitHub destinations](#github-destinations-and-public-text-codex-points-7-and-8) |
 | 8 | Private details and raw output going public | `public-check` before GitHub; fixed words from state | same |
 | 9 | Unreleased upstream deployed | Tags from `ls-remote upstream`, exact pattern, peeled SHA, on upstream main; baseline release checked | [Release selection](#release-selection-codex-point-9) |
 | 10 | Merge route, completion, final check | `merge <pr>` with its gates; `fetch` then `--told`; main's check or tree equality | [Merge and finish](#merge-and-finish) |

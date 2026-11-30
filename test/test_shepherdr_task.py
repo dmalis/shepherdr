@@ -15734,6 +15734,92 @@ class ReadyAndPrFlow(unittest.TestCase):
         self.assertIn(f"git diff {first[:7]}..HEAD", said)
 
 
+class SyncRunOpensNoPullRequest(unittest.TestCase):
+    """dmalis/shepherdr#738: a run of a schedule that may update Shepherdr (the fork's sync) never opens a pull request of
+    its own beside its sync's: ready --summary is refused before anything is pushed or opened, naming the sync's pull
+    request; any other task's ready is as before. In memory: hc, git and gh are never run."""
+    setUp = BackToWork.setUp
+
+    def args(self, **kw):
+        import argparse
+        return argparse.Namespace(id="SHEP-7", json=True, folder=None, summary="Synced.", details=None, pr=None,
+                                  pr_body=None, pr_body_file=None, nothing=False, told=None, **kw)
+
+    def run_ready(self, schedule, state=None):
+        from shepherdr_task import sync_run
+        t = {"id": 7, "title": "Upstream sync", "state": "running", "agents": [], "automation": 3, "mode": "worktree",
+             "worktree": "/w", "branch": "task/upstream-sync-9"}
+        self.store.data.update(tasks=[t], automations=[{"id": 3, "title": "Upstream sync", **schedule}])
+        d = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, d)
+        path = os.path.join(d, "state.json")
+        if state is not None:
+            with open(path, "w") as f:
+                json.dump(state, f)
+        opened = []
+        with self.mock.patch.object(self.commands, "own_core_check", lambda: None), \
+                self.mock.patch.object(sync_run, "state_path", lambda: path), \
+                self.mock.patch.object(self.commands, "pr_open", lambda *a, **k: opened.append(a)), \
+                self.mock.patch.object(self.commands, "finalize", lambda *a, **k: opened.append(a)):
+            with self.assertRaises(self.commands.Fail) as e:
+                self.commands.cmd_ready(self.args())
+        return str(e.exception), opened, t
+
+    def mine(self, **kw):
+        """The pipeline's run record naming this task (SHEP-7, in this store's folder)."""
+        return {"key": "SHEP-7", "folder": self.store.loc["folder"], **kw}
+
+    def test_a_sync_run_is_refused_and_named_its_syncs_pull_request(self):
+        said, opened, t = self.run_ready({"may_update": True},
+                                         {"phase": "tried", "run": self.mine(), "sync": {"pr": 741}})
+        self.assertEqual(opened, [])
+        self.assertIn("#741", said)
+        self.assertIn("fork/bin/sync finish", said)
+        self.assertIn("--nothing", said)
+        self.assertEqual(t["state"], "running")  # nothing of it changed
+
+    def test_before_the_pull_request_is_recorded_it_names_the_sync_branch(self):
+        # #738 review: the sync PR is open while its checks run, but its number is recorded only once the gates pass
+        said, opened, _ = self.run_ready({}, {"phase": "tried", "run": self.mine(),
+                                              "sync": {"branch": "sync/v3.2.40", "pr": None}})
+        self.assertEqual(opened, [])
+        self.assertIn("`sync/v3.2.40`", said)
+
+    def test_a_run_holding_only_the_lease_is_refused(self):
+        # preflight took the lease; the run record is still an earlier run's
+        said, opened, _ = self.run_ready({}, {"phase": "selected", "run": {"key": "SHEP-2", "folder": "/x"},
+                                              "lease": {"run": "SHEP-7", "folder": self.store.loc["folder"]}})
+        self.assertEqual(opened, [])
+        self.assertIn("A sync's own pull request", said)
+
+    def test_a_schedule_that_may_update_is_not_by_that_a_sync_run(self):
+        # #738 review: the permission isn't the identity; nothing in the pipeline's state names this task
+        from shepherdr_task import sync_run
+        t = {"id": 7, "title": "Upstream sync", "automation": 3}
+        self.store.data.update(tasks=[t], automations=[{"id": 3, "title": "Upstream sync", "may_update": True}])
+        d = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, d)
+        path = os.path.join(d, "state.json")
+        with self.mock.patch.object(sync_run, "state_path", lambda: path):
+            for state in (None, "not a state", {"run": {"key": "SHEP-2", "folder": self.store.loc["folder"]}},
+                          {"run": {"key": "SHEP-7", "folder": "/another/space"}}):
+                if state is not None:
+                    with open(path, "w") as f:
+                        json.dump(state, f)
+                self.assertIsNone(sync_run.refusal(self.store, t), state)
+
+    def test_another_task_is_not_a_sync(self):
+        from shepherdr_task import sync_run
+        self.store.data.update(tasks=[{"id": 7, "title": "Upstream sync"}, {"id": 8, "title": "By hand"}])
+        d = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, d)
+        path = os.path.join(d, "state.json")
+        with open(path, "w") as f:
+            json.dump({"run": self.mine()}, f)
+        with self.mock.patch.object(sync_run, "state_path", lambda: path):
+            self.assertIsNone(sync_run.refusal(self.store, {"id": 8, "title": "By hand"}))
+
+
 class MergedWhileWaiting(unittest.TestCase):
     """#1124: a task that said ready closes once its pull request merged, whatever its agent waits on; #1106: a closed
     pull request lets Accept close the task without merging."""

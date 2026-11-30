@@ -115,6 +115,15 @@ def record(s):
     return rec if isinstance(rec, dict) else None
 
 
+def record_hash(s):
+    """installed.json's bytes, hashed: the install's before-picture of it (an update rewrites it), or None."""
+    try:
+        with open(s.record, "rb") as f:
+            return hashlib.sha256(f.read()).hexdigest()
+    except OSError:
+        return None
+
+
 def version_at(repo, sha):
     """The VERSION in bin/shepherdr at that commit, or None."""
     ok, text, _ = git(repo, "show", f"{sha}:bin/shepherdr")
@@ -489,7 +498,9 @@ def registrations_now(s, p, rows, now=time.time):
         entries.append({"agent": r["agent"], "scope": scope, "name": str(r.get("name")), "state": state_,
                         "what": WHAT[state_]})
         kept.append({**{k: r.get(k) for k in ("agent", "scope", "project", "name")}, "state": state_,
-                     "before": before, "after": r.get("put_new"), "put_back": r.get("put_back")})
+                     # #739: what its agent's list shows now (None when missing or unread), never the planned add
+                     "before": before, "after": here if isinstance(here, dict) else None,
+                     "put_back": r.get("put_back")})
     os.makedirs(p.dir, exist_ok=True)
     fd, path = tempfile.mkstemp(prefix=time.strftime("rollback-mcp-%Y%m%d-%H%M%S-", time.gmtime(now())),
                                 suffix=".json", dir=p.dir)     # 0600: its rows can hold keys
@@ -530,8 +541,11 @@ def _codex_servers(s):
 
 
 def _codex_run(server):
+    """What makes a Codex registration the same: its command, arguments and environment, and whether it is enabled
+    (#739: one turned off isn't as it was; Codex's default is on)."""
     tr = (server or {}).get("transport") or {}
-    return tr.get("command"), list(tr.get("args") or []), dict(tr.get("env") or {})
+    return (tr.get("command"), list(tr.get("args") or []), dict(tr.get("env") or {}),
+            (server or {}).get("enabled", True) is not False)
 
 
 def registrations_line(entries, shown=None):
@@ -593,14 +607,29 @@ def hooks_would_change(s, repo, sha):
 
 # --- Assistants and the scheduler (live only) ---
 
+ASSISTANT_KEY = "/"     # "<space>/<role>": a before-picture of Assistants; one without it is an older list of terminals
+
+
 def assistants(refresh=False):
-    """This machine's live Assistants' targets, or None when they can't be read. Other machines' aren't touched by
-    an install here, so a link that drops meanwhile doesn't fail it."""
+    """This machine's live Assistants, each as "<space>/<role>" (#738: an Assistant the update carried over to a new
+    terminal is the same space's Assistant, so never its terminal), or None when they can't be read. Other machines'
+    aren't touched by an install here, so a link that drops meanwhile doesn't fail it."""
     code, out, _ = run([names.task(), "assistants", "--json"] + (["--refresh"] if refresh else []), timeout=120)
     rows = json_line(out) if code == 0 else None
     if not isinstance(rows, list):
         return None
-    return sorted({r["target"] for r in rows if isinstance(r, dict) and r.get("target") and not r.get("route")})
+    return sorted({f"{r.get('space') or r.get('folder') or r['target']}{ASSISTANT_KEY}{r.get('role') or 'assistant'}"
+                   for r in rows if isinstance(r, dict) and r.get("target") and not r.get("route")})
+
+
+def assistants_back(had, now_):
+    """Every Assistant of the before-picture is listed again. An older picture names terminals, which an update may
+    replace: then as many of this machine's Assistants as before."""
+    if now_ is None:
+        return False
+    if all(ASSISTANT_KEY in x for x in had):
+        return not (set(had) - set(now_))
+    return len(now_) >= len(had)
 
 
 def scheduler_now(path):
@@ -823,6 +852,35 @@ def ask_update(s, run_key, folder):
     (read_outcome)."""
     run([updater(s), "update-shepherdr", run_key, "--folder", folder, "--no-wait"], timeout=120,
         env=dict(os.environ, **{HOLD_VAR: "1"}))
+
+
+def ask_once(p, s, key, run_key, folder):
+    """The ask recorded in st[key] ("rollback": a rollback's or recover's), then made, then marked sent. Recorded
+    before it is made, so a call that dies after the ask never asks twice; marked `sent: false` until it is made, so
+    a call that died in between is told apart from an ask the updater refused (never_sent). -> the ask."""
+    ask = {"task": run_key, "folder": folder, "asked": int(time.time() * 1000), "sent": False}
+    with state.locked(p) as st:
+        st[key] = dict(st.get(key) or {}, ask=ask)
+    ask_update(s, run_key, folder)
+    ask = dict(ask, sent=True)
+    with state.locked(p) as st:
+        st[key] = dict(st.get(key) or {}, ask=ask)
+    return ask
+
+
+def never_sent(s, ask, step):
+    """dmalis/shepherdr#738: an ask whose call died between its record and the call. True when it was never marked
+    sent (an older record has no `sent`: taken as made) and no update has begun since it; one that has is this one.
+    An unmarked ask whose update's state can't be read is refused with `wait`, the phase as it was: read as
+    sent, an older update would be taken for its failure; read as unsent, it could be asked twice."""
+    if not ask or ask.get("sent") is not False:
+        return False
+    u = update_status(s, ask["task"], ask["folder"])
+    if u is None:
+        raise Refused(f"the {step}'s update may not have been asked for, and its state can't be read: call {step} "
+                      "again", outcome="wait", gate="resume")
+    at = u.get("at")
+    return not isinstance(at, (int, float)) or at < ask["asked"]
 
 
 def update_status(s, task, folder):
@@ -1054,7 +1112,7 @@ def before_checks(s, st, repo, sha, run_key, folder, env=None, ours=False):
         why = may_ask(run_key, folder, env)
         if why:
             raise Refused(why, outcome="held", kind="permission", gate="permission")
-    before = {"hooks": hook_shas(s)}                                                                    # 8
+    before = {"hooks": hook_shas(s), "record": record_hash(s)}                                          # 8
     if s.live:
         found = assistants()
         if found is None:
@@ -1102,7 +1160,9 @@ def install(p, run_key, folder, repo, sha, live=True, hostname=None, env=None, n
             except Refused as e:
                 raise Refused(f"the install stopped before its update was asked for, and now {e.why}: nothing was "
                               "asked; the person looks", outcome="unknown", gate="resume")
-            return move_and_ask(p, s, run_key, folder, sha, base=ins.get("baseline"), now=now, sleep=sleep)
+            # #738 review: the run may have died before it set the timer; set again before anything moves
+            return with_timer(arm_watchdog(p, repo, s.live), lambda: move_and_ask(
+                p, s, run_key, folder, sha, base=ins.get("baseline"), now=now, sleep=sleep))
         return outcome(p, s, ins["ask"], now=now, sleep=sleep)
     if phase == "installed":
         raise Refused("the update already ended: run health", outcome="stop")
@@ -1133,7 +1193,31 @@ def install(p, run_key, folder, repo, sha, live=True, hostname=None, env=None, n
                          "base_version": base.get("version"), "at": state.stamp(), "before": before, "ask": None,
                          "update": None, "health": None}
         st["rollback"] = None
-    return move_and_ask(p, s, run_key, folder, sha, base=before_base(snap), now=now, sleep=sleep)
+    return with_timer(arm_watchdog(p, repo, s.live), lambda: move_and_ask(
+        p, s, run_key, folder, sha, base=before_base(snap), now=now, sleep=sleep))
+
+
+def with_timer(timer, step):
+    """The step's result, or its refusal, with the watchdog's timer as arm_watchdog left it (`timer`)."""
+    try:
+        got = step()
+    except Refused as e:
+        e.fields.setdefault("timer", timer)
+        raise
+    return dict(got, timer=timer) if isinstance(got, dict) else got
+
+
+def arm_watchdog(p, repo, live):
+    """dmalis/shepherdr#738: the phase is open, so the watchdog's timer is set before anything moves; if this run
+    dies or stalls, the timer finishes the install with these same steps (fork/sync/watchdog.py). A timer that can't
+    be set never stops the install (a machine whose user manager can't be reached would never install again): it is
+    recorded, and the install's JSON line says it (`timer`), so the run's report tells the person that a stall now
+    waits for the schedule's next run, as before the watchdog."""
+    from . import watchdog                # it imports this module
+    got = watchdog.arm(p, repo, live)
+    with state.locked(p) as st:
+        st["timer"] = {"at": state.stamp(), "set": got}
+    return got
 
 
 def before_base(st):
@@ -1263,8 +1347,7 @@ def health_lines(s, repo_folder, sha, ins, update, candidate=True, sleep=time.sl
         had = ins.get("before", {}).get("assistants") or []
 
         def all_there():
-            now_ = assistants(refresh=True)
-            return now_ is not None and not (set(had) - set(now_))
+            return assistants_back(had, assistants(refresh=True))
         if not line("assistants", None if until(all_there, health_wait_s(), sleep) else
                     "an Assistant that ran before the update isn't listed"):
             return out
@@ -1417,9 +1500,14 @@ def push_tag(repo, sha, version):
 
 # --- rollback ---
 
-def rollback(p, run_key, folder, live=True, hostname=None, env=None, now=time.time, sleep=time.sleep):
+def rollback(p, run_key, folder, live=True, hostname=None, env=None, now=time.time, sleep=time.sleep,
+             unattended=False):
     """`rollback`: back to the baseline, verified by health on it. Called again (phase rolling-back) it resumes: the
-    checkout, the ask or the outcome, whichever comes next."""
+    checkout, the ask or the outcome, whichever comes next.
+
+    unattended (the watchdog, dmalis/shepherdr#738): before the baseline's update is asked for, the baseline's own
+    installer is run on copies of the agents' hook files, as install's check runs the candidate's; one it would write
+    holds the rollback for the person, nothing moved. The watchdog never has an agent's settings written."""
     s = site(p, live, hostname)
     with state.locked(p) as st:
         state.owns_lease(st, run_key, folder)
@@ -1431,6 +1519,17 @@ def rollback(p, run_key, folder, live=True, hostname=None, env=None, now=time.ti
     if phase not in ("installing", "installed", "rolling-back") or not ins.get("sha") or ins.get("sha") != cand:
         raise Refused(f"nothing to roll back (phase {phase or 'none'})", outcome="stop")
     base_sha = ins.get("baseline") or base.get("sha")
+    unsent = phase == "rolling-back" and never_sent(s, rb.get("ask"), "rollback")
+    if unattended and (not rb.get("ask") or unsent):
+        try:
+            changed = hooks_would_change(s, s.folder, base_sha)
+        except Refused as e:
+            changed, why = None, e.why
+        if changed or changed is None:
+            words = " and ".join(HOOK_NAMES[f] for f in changed) if changed else None
+            raise Refused((f"the baseline's update would write {words}" if words else
+                           f"whether the baseline's update writes an agent's hook file can't be told ({why})") +
+                          ": the person runs the rollback; nothing moved", outcome="held", kind="hooks", gate="hooks")
     if phase != "rolling-back":
         if ins.get("passed"):
             raise Refused("health passed on the candidate (its tag is pending): run health, not rollback",
@@ -1460,10 +1559,17 @@ def rollback(p, run_key, folder, live=True, hostname=None, env=None, now=time.ti
             broken(p, cand, base_sha, "the rollback's checkout")
             raise Refused(f"the install folder can't be checked out at the baseline {base_sha[:12]}",
                           outcome="broken")
-        ask = {"task": run_key, "folder": folder, "asked": int(time.time() * 1000)}
-        with state.locked(p) as st:
-            st["rollback"] = rb = dict(st.get("rollback") or {}, ask=ask)
-        ask_update(s, run_key, folder)
+        rb = dict(rb, ask=ask_once(p, s, "rollback", run_key, folder))
+    elif unsent:
+        # dmalis/shepherdr#738: the ask was recorded, then its call died before it was made: an update older than the
+        # ask isn't this one's failure. Made now, once, after rollback's own checks again
+        why = rollback_checks(s, run_key, folder, cand, base_sha, env)
+        if not why and not folder_at(s, base_sha):
+            why = "the install folder isn't at the baseline it was checked out at"
+        if why:
+            raise Refused(f"the rollback stopped before its update was asked for, and now {why}: nothing was asked; "
+                          "the person looks", outcome="unknown", gate="resume")
+        rb = dict(rb, ask=ask_once(p, s, "rollback", run_key, folder))
     got, seen = read_outcome(s, rb["ask"], now=now, sleep=sleep)
     if got == "wait":
         raise Refused("the rollback's update is still running: call rollback again", outcome="wait", update=seen)
@@ -1499,6 +1605,59 @@ def rollback(p, run_key, folder, live=True, hostname=None, env=None, now=time.ti
         state.set_phase(st, "rolled-back")
     return {"outcome": "rolled-back", "baseline": base_sha, "quarantined": cand, "lines": words,
             **({"mcp": mcp, "mcp_file": p.show(mcp_file)} if mcp else {}), "report": report(ins, base, step)}
+
+
+def stand_down(p, run_key, folder, live=True, hostname=None, sleep=time.sleep):
+    """dmalis/shepherdr#738 review, the watchdog's: an install whose run stopped before anything moved (phase
+    installing, no update asked, the install folder clean at the baseline and installed.json still the baseline's,
+    from before this install began) has nothing to restore. Health on the baseline as it stands, its doctor letting go
+    of the sync hold the install wrote: no update asked, nothing restarted, nothing quarantined (the candidate was
+    never tried, and the next run may install it). Healthy, the phase is rolled-back with `untouched`. -> its result,
+    or None when the install isn't untouched (rollback is then the step). Health failing on the untouched baseline is
+    refused, nothing moved: the person looks."""
+    s = site(p, live, hostname)
+    with state.locked(p) as st:
+        state.owns_lease(st, run_key, folder)
+        phase, ins, cand = st.get("phase"), dict(st.get("install") or {}), st.get("candidate")
+        base = dict(st.get("baseline") or {})
+    base_sha = ins.get("baseline") or base.get("sha")
+    if phase != "installing" or ins.get("ask") or not ins.get("sha") or ins.get("sha") != cand or not base_sha:
+        return None
+    if not folder_at(s, base_sha):
+        return None
+    rec = record(s) or {}
+    rec_at = stamp_epoch(rec.get("at"))
+    if (rec.get("version") != version_at(s.folder, base_sha) or not same_path(rec.get("source"), s.folder)
+            or rec.get("whole") is not True or rec_at is None):
+        return None
+    pictured = (ins.get("before") or {}).get("record")
+    if pictured:
+        # installed.json as install's before-picture saw it, byte for byte: no update has rewritten it since
+        if record_hash(s) != pictured:
+            return None
+    else:
+        # an install begun before the picture kept it: written before the phase opened (a second's resolution)
+        try:
+            if rec_at >= state.parse_stamp(ins.get("at")):
+                return None
+        except (TypeError, ValueError):
+            return None
+    lines = health_lines(s, s.folder, base_sha, ins, {"at": rec_at * 1000}, candidate=False, sleep=sleep)
+    failed = next(((n, w) for n, ok, w in lines if not ok), None)
+    words = [{"line": n, "ok": ok, **({"why": w} if w else {})} for n, ok, w in lines]
+    if failed:
+        raise Refused(f"the install stopped before anything moved, but health on the baseline failed at {failed[0]}: "
+                      f"{failed[1]}; nothing moved, the person looks", outcome="unknown", gate="untouched",
+                      lines=words)
+    with state.locked(p) as st:
+        state.owns_lease(st, run_key, folder)
+        if st.get("phase") != "installing" or (st.get("install") or {}).get("ask"):
+            raise Refused("the state moved meanwhile; nothing moved", outcome="stop")
+        state.set_phase(st, "rolling-back")
+        st["rollback"] = {"sha": base_sha, "from": cand, "at": state.stamp(), "ask": None, "update": None,
+                          "untouched": True, "health": words}
+        state.set_phase(st, "rolled-back")
+    return {"outcome": "rolled-back", "baseline": base_sha, "untouched": True, "quarantined": None, "lines": words}
 
 
 def rollback_checks(s, run_key, folder, cand, base_sha, env=None):
@@ -1588,6 +1747,7 @@ def recover(p, run_key, folder, live=True, hostname=None, env=None, now=time.tim
             st["rollback"] = rb = {"sha": target, "from": left, "recover": True, "version": point.get("version"),
                                    "tag": point.get("tag"), "at": state.stamp(), "before": before, "ask": None,
                                    "update": None, "took_lease": run_key if took else None}
+        arm_watchdog(p, os.getcwd(), s.live)
     target, left = rb["sha"], rb.get("from")
     if not rb.get("ask"):
         if not folder_at(s, left, target):
@@ -1609,10 +1769,21 @@ def recover(p, run_key, folder, live=True, hostname=None, env=None, now=time.tim
             recover_broken(p, left, target, "the recover's checkout")
             raise Refused(f"the install folder can't be checked out at the recovery point {target[:12]}",
                           outcome="broken")
-        ask = {"task": run_key, "folder": folder, "asked": int(time.time() * 1000)}
-        with state.locked(p) as st:
-            st["rollback"] = rb = dict(st.get("rollback") or {}, ask=ask)
-        ask_update(s, run_key, folder)
+        rb = dict(rb, ask=ask_once(p, s, "rollback", run_key, folder))
+    elif resumed and never_sent(s, rb["ask"], "recover"):
+        # dmalis/shepherdr#738: recorded, then the call died before it was made: made now, once, its checks again
+        why = recover_resume_checks(s, run_key, folder, rb, env)
+        if not why and not folder_at(s, target):
+            why = "the install folder isn't at the recovery point it was checked out at"
+        if not why:
+            try:
+                hold_sync(s)
+            except Refused as e:
+                why = e.why
+        if why:
+            raise Refused(f"the recover stopped before its update was asked for, and now {why}: nothing was "
+                          "asked; the person looks", outcome="unknown", gate="resume")
+        rb = dict(rb, ask=ask_once(p, s, "rollback", run_key, folder))
     got, seen = read_outcome(s, rb["ask"], now=now, sleep=sleep)
     if got == "wait":
         raise Refused("the recover's update is still running: call recover again", outcome="wait", update=seen)

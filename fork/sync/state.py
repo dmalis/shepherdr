@@ -125,6 +125,9 @@ def fresh():
         # build task 9 (fork/sync/merged.py): pending is {at, ms, titles}; installs carry their run and path
         "ci": {},                 # {sha: {verdict, by, names, at, told}}: main's CI after an install of our merges
         "recovery": None,         # the newest install whose CI on main passed: {sha, version, tag, at}
+        # dmalis/shepherdr#738 (fork/sync/watchdog.py):
+        "timer": None,            # the install's watchdog timer, as the install step set it: {at, set}
+        "watchdog": None,         # what the watchdog last did: {at, run, did, outcome, why, told}
     }
 
 
@@ -171,6 +174,26 @@ def save(p, data):
             os.fsync(d)
         finally:
             os.close(d)
+
+
+@contextlib.contextmanager
+def steps(p):
+    """The install steps' own flock (dmalis/shepherdr#738): `fork/bin/sync` install, health, rollback and recover hold
+    it from start to end, and so does the watchdog's look, so neither acts while the other's step is under way (the
+    state's flock is held only around each read and write). Never waited for: yields False when another holds it. A
+    process that dies lets go of it."""
+    import fcntl
+    os.makedirs(p.dir, mode=0o700, exist_ok=True)
+    fd = os.open(os.path.join(p.dir, "steps.lock"), os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            yield False
+            return
+        yield True
+    finally:
+        os.close(fd)
 
 
 @contextlib.contextmanager

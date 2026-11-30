@@ -844,6 +844,10 @@ def cmd_ready(args):
             got = after_merge.record(s, t, ask=True)
             s.save()
             raise Fail(after_merge.ready_words(s, t, got, getattr(args, "pr", None)))
+        from .sync_run import refusal  # dmalis/shepherdr#738: a sync run opens no pull request of its own
+        sync_says = refusal(s, t)
+        if sync_says:
+            raise Fail(sync_says)
         # dmalis/shepherdr#398: before the collision's words, which say what a rebase does to the rounds left
         brief_rounds.apply(t, t.get("prompt"))  # dmalis/shepherdr#215: a task added before, its brief's rounds too
         wt = t.get("worktree") if t.get("mode") == "worktree" else None

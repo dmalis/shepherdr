@@ -486,7 +486,7 @@ class Outcomes(World):
         self.assertEqual(out["update"], "ok")
         st = self.st()
         self.assertEqual((st["phase"], self.head()), ("installed", self.C))
-        self.assertEqual(st["install"]["before"]["assistants"], ["t1"], "this machine's Assistants")
+        self.assertEqual(st["install"]["before"]["assistants"], ["sp1/assistant"], "this machine's Assistants, by space and role")
         self.assertEqual(len(self.asks()), 1)
         out = self.health()
         self.assertEqual((out["outcome"], out["version"], out["tag"]), ("installed", "3.2.22", "ours-3.2.22-1"))
@@ -669,6 +669,21 @@ class Outcomes(World):
         self.assertEqual(out["mcp"][2]["state"], "present")
         self.assertEqual(out["mcp"][2]["what"], "nothing to do")
 
+    def test_a_registration_turned_off_since_is_unsure_and_the_backup_keeps_what_was_seen(self):
+        """#739, item 1: the same command, arguments and environment, but the server disabled, isn't as it was; the
+        owner-only file's `after` is the entry the agent's list shows now, never the add the move planned."""
+        old = install.names.OLD + "-mcp"
+        off = {"name": "fb", "transport": {"type": "stdio", "command": old, "args": ["--api-key", self.SECRET]},
+               "enabled": False}
+        out, _, _ = self.mcp_rollback((0, json.dumps([off]), ""))
+        self.assertEqual((out["mcp"][2]["state"], out["mcp"][2]["what"]), ("unsure", "compare with the backup"))
+        with open(os.path.join(self.root, out["mcp_file"][2:])) as f:
+            kept = json.load(f)
+        self.assertEqual(kept[2]["after"], off, "the observed entry")
+        self.assertEqual(kept[0]["after"], {"command": old, "args": ["--api-key", self.SECRET]})
+        self.assertIsNone(kept[1]["after"], "missing now: nothing was seen")
+        self.assertNotIn("put_new", json.dumps(kept))
+
     def test_a_rollback_with_nothing_changed_has_a_plain_mcp_line(self):
         self.assertEqual(install.registrations_line([]), (True, None))
         p = state.Paths(self.root)
@@ -805,7 +820,7 @@ class Outcomes(World):
     def test_each_health_line_fails_into_a_rollback(self):
         cases = {
             "files": lambda: self.spoil(os.path.join(self.share, "service", "main.ts")),
-            "assistants": lambda: self.set(assistants_after=[{"target": "t9", "route": ""}]),
+            "assistants": lambda: self.set(assistants_after=[{"target": "t9", "route": "", "space": "sp9"}]),
             "scheduler": lambda: self.set(stale_scheduler=True),
             "record": lambda: self.set(not_whole=True),
             "web": lambda: os.remove(os.path.join(self.share, "web", "dist", "index.html")),
@@ -832,8 +847,36 @@ class Outcomes(World):
                 self.assertEqual(self.rollback()["outcome"], "rolled-back")
 
     def test_a_far_assistant_dropping_isnt_this_install(self):
-        self.set(plan=["ok"], assistants_after=[{"target": "t1", "route": ""}])
+        self.set(plan=["ok"], assistants_after=[{"target": "t1", "route": "", "space": "sp1"}])
         self.install()
+        self.assertEqual(self.health()["outcome"], "installed")
+
+    def test_an_assistant_carried_over_to_a_new_terminal_is_present(self):
+        """#738: the update carried the space's Assistant over to a new terminal (its own conversation there): it is
+        the same space's Assistant, so health passes; counting terminals called for a rollback of a good install."""
+        self.set(plan=["ok"], assistants_after=[{"target": "t7", "route": "", "address": "t7", "space": "sp1"}])
+        self.install()
+        self.assertEqual(self.health()["outcome"], "installed")
+
+    def test_a_spaces_assistant_gone_or_another_role_left_still_fails(self):
+        for after in ([], [{"target": "t1", "route": "", "space": "sp1", "role": "everything"}]):
+            with self.subTest(after):
+                self.reset_world()
+                self.set(plan=["ok", "ok"], assistants_after=after)
+                self.install()
+                with self.assertRaises(Refused) as e:
+                    self.health()
+                self.assertEqual([x["line"] for x in e.exception.fields["lines"] if not x["ok"]], ["assistants"])
+                self.set(assistants_after=None)
+                self.assertEqual(self.rollback()["outcome"], "rolled-back")
+
+    def test_an_install_begun_before_this_counts_its_assistants(self):
+        """A before-picture of terminals (an install begun by the older pipeline): as many of this machine's
+        Assistants as before, wherever they run."""
+        self.set(plan=["ok"], assistants_after=[{"target": "t7", "route": "", "space": "sp1"}])
+        self.install()
+        with state.locked(self.p) as st:
+            st["install"]["before"]["assistants"] = ["t1"]
         self.assertEqual(self.health()["outcome"], "installed")
 
     def test_a_scratch_root_skips_the_live_lines(self):
@@ -1104,6 +1147,30 @@ class Recover(World):
         self.assertEqual((out["outcome"], out["baseline"]), ("rolled-back", self.B))
         self.assertEqual(len(self.asks()), 2, "never asked twice")
 
+    def test_a_recover_that_died_between_its_record_and_its_ask(self):
+        """#738 review: the recover's ask recorded, its call never made: its resume makes it once."""
+        self.set(plan=["ok"])
+        with mock.patch.object(install, "ask_update", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.recover()
+        self.assertEqual((self.st()["phase"], self.head(), len(self.asks())), ("rolling-back", self.B, 1))
+        out = self.rollback()                                  # the walk resumes a recover with rollback
+        self.assertEqual((out["outcome"], out["baseline"], self.st()["phase"]), ("rolled-back", self.B, "rolled-back"))
+        self.assertEqual(len(self.asks()), 2, "asked once")
+
+    def test_a_recover_whose_unsent_ask_cant_be_read_waits(self):
+        """Final review: as a rollback's, a recover's unmarked ask whose update can't be read waits, never broken."""
+        self.set(plan=["ok"])
+        with mock.patch.object(install, "ask_update", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.recover()
+        with Resume.unread_once(self), self.assertRaises(Refused) as e:
+            self.recover()
+        self.assertEqual((e.exception.fields["outcome"], self.st()["phase"], len(self.asks())),
+                         ("wait", "rolling-back", 1))
+        self.assertEqual(self.rollback()["outcome"], "rolled-back")
+        self.assertEqual(len(self.asks()), 2, "asked once")
+
     def test_a_later_break_after_the_runs_finish(self):
         """The run finished (the lease let go) and is still open: its own terminal recovers, taking the free lease
         and letting go of it again. Once the run is done, the update can't be asked: refused, nothing moved."""
@@ -1346,6 +1413,67 @@ class Resume(World):
         with state.locked(self.p) as st:
             st["rollback"]["ask"] = None          # it died before recording the ask
         self.assertEqual(self.rollback()["outcome"], "rolled-back")
+
+    def died_between_its_record_and_its_ask(self):
+        self.set(plan=["failed", "ok"])
+        with self.assertRaises(Refused):
+            self.install()
+        with mock.patch.object(install, "ask_update", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.rollback()
+        self.assertEqual((self.st()["phase"], self.head(), len(self.asks())), ("rolling-back", self.B, 1))
+
+    def test_a_rollback_that_died_between_its_record_and_its_ask(self):
+        """#738 review: the ask recorded, its call never made: the next call makes it once, after its checks again,
+        never reading the install's older update as this one's failure."""
+        self.died_between_its_record_and_its_ask()
+        out = self.rollback()
+        self.assertEqual((out["outcome"], self.st()["phase"], self.head(), len(self.asks())),
+                         ("rolled-back", "rolled-back", self.B, 2))
+        self.assertIs(self.st()["rollback"]["ask"]["sent"], True)
+
+    def unread_once(self):
+        """update_status can't be read on its first call (the service restarting), then reads as before."""
+        real, calls = install.update_status, []
+
+        def status(*a, **kw):
+            calls.append(a)
+            return None if len(calls) == 1 else real(*a, **kw)
+        return mock.patch.object(install, "update_status", side_effect=status)
+
+    def test_a_rollback_whose_unsent_ask_cant_be_read_waits(self):
+        """Final review: the ask never marked sent and the update's state can't be read: refused `wait`, the phase
+        as it was, never the install's older update read as this one's failure; the next call asks once."""
+        self.died_between_its_record_and_its_ask()
+        with self.unread_once(), self.assertRaises(Refused) as e:
+            self.rollback()
+        self.assertEqual((e.exception.fields["outcome"], self.st()["phase"], len(self.asks())),
+                         ("wait", "rolling-back", 1))
+        out = self.rollback()
+        self.assertEqual((out["outcome"], self.st()["phase"], len(self.asks())), ("rolled-back", "rolled-back", 2))
+
+    def test_a_rollback_that_died_between_its_record_and_its_ask_checks_again(self):
+        self.died_between_its_record_and_its_ask()
+        git(self.folder, "checkout", "-q", self.C)            # someone moved the folder meanwhile
+        with self.assertRaises(Refused) as e:
+            self.rollback()
+        self.assertEqual((e.exception.fields["outcome"], e.exception.fields["gate"], len(self.asks())),
+                         ("unknown", "resume", 1), "nothing asked")
+
+    def test_a_rollback_that_died_after_its_ask_never_asks_twice(self):
+        self.set(plan=["failed", "ok"])
+        with self.assertRaises(Refused):
+            self.install()
+        real = install.ask_update
+
+        def made_then_died(*a):
+            real(*a)
+            raise KeyboardInterrupt
+        with mock.patch.object(install, "ask_update", side_effect=made_then_died):
+            with self.assertRaises(KeyboardInterrupt):
+                self.rollback()
+        self.assertEqual(self.rollback()["outcome"], "rolled-back")
+        self.assertEqual(len(self.asks()), 2, "the ask it made, read; never a second")
 
 
 class Command(World):

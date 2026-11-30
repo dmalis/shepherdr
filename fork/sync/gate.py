@@ -89,13 +89,34 @@ def check_runs(sha):
     return [r for r in v["check_runs"] if isinstance(r, dict)]
 
 
+def cancelled(r):
+    return r.get("status") == "completed" and r.get("conclusion") == "cancelled"
+
+
+def later(o, r):
+    """Whether run `o` came after run `r`: by GitHub's check run id, which grows with each run and is there while a
+    run is still queued; without ids, by start time, a run not started yet (queued: no started_at) the later one."""
+    if o is r:
+        return False
+    oi, ri = o.get("id"), r.get("id")
+    if isinstance(oi, int) and isinstance(ri, int) and oi != ri:
+        return oi > ri
+    os_, rs = str(o.get("started_at") or ""), str(r.get("started_at") or "")
+    if not os_ or not rs:
+        return not os_ and bool(rs)
+    return os_ > rs
+
+
 def runs_state(runs, names, skip=()):
     """{name: "success" | "running" | "missing" | "failed: <conclusion>"} for each needed name. A run that ended with a
-    conclusion in `skip` counts as never run; a name whose every run did is NEWER."""
+    conclusion in `skip` counts as never run; a name whose every run did is NEWER. A cancelled run that a later run of
+    the same check on the same commit followed counts as never run too (#738): that later run decides, as for main. A
+    cancelled run nothing followed stays a failure, whatever passed before it."""
     out = {}
     for n in names:
         every = [r for r in runs if r.get("name") == n]
         mine = [r for r in every if not (r.get("status") == "completed" and r.get("conclusion") in skip)]
+        mine = [r for r in mine if not (cancelled(r) and any(later(o, r) for o in mine))]
         if not mine:
             out[n] = NEWER if every else "missing"
         elif any(r.get("status") == "completed" and r.get("conclusion") != "success" for r in mine):
