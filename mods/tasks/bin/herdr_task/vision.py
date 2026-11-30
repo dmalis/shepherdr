@@ -390,16 +390,24 @@ def answers_of(text):
 # ---- which answers a round saw (dmalis/shepherdr#623) ------------------------------------------------------------
 
 SEEN = "vision_seen"   # on a launch row and its round: {hash, answers} of the answers that round was given
-# every list mark an answer starts with: the part's own numbering, and any the worker put in its --vision line too
-LIST_MARK = re.compile(r"^(?:(?:\d{1,2}[.)]|[-*+])[ \t]+)+")
+# an answer's list mark: a bullet, or its own place's number ("2." or "2)" on the second line), never another number
+LIST_MARK = re.compile(r"^(?:(\d{1,2})[.)]|[-*+])[ \t]+")
 FENCE = re.compile(r"^[ ]{0,3}(`{3,}|~{3,})")
+
+
+def mark_line(ln, mark):
+    """ln is mark alone on its line, as Markdown reads it outside code: at most 3 spaces before it, no tab (a tab or 4
+    spaces make an indented code block)."""
+    lead = ln[:len(ln) - len(ln.lstrip(" \t"))]
+    return "\t" not in lead and len(lead) <= 3 and ln.strip() == mark
 
 
 def part_span(raw):
     """(start, end) of a pull request description's vision part, or None: a line that is only PR_START, then the
-    first line after it that is only PR_END, both outside code fences (a description that quotes the marks, in a
-    fence or within a sentence, keeps that text as it is). The nearest PR_START before that PR_END, so a stray one
-    above never takes the text between. One finder for reading the part (marked_answers) and replacing it (with_note)."""
+    first line after it that is only PR_END, both outside code (a fence or an indented block; a description that
+    quotes the marks there or within a sentence keeps that text as it is). The nearest PR_START before that PR_END, so
+    a stray one above never takes the text between. One finder for reading the part (marked_answers) and replacing it
+    (with_note)."""
     fence, start, at = None, None, 0
     for ln in raw.split("\n"):
         m = FENCE.match(ln)
@@ -408,22 +416,32 @@ def part_span(raw):
                 fence = None
         elif m:
             fence = m.group(1)
-        elif len(ln) - len(ln.lstrip(" ")) <= 3 and ln.strip() == PR_START:
+        elif mark_line(ln, PR_START):
             start = at + ln.index(PR_START)
-        elif len(ln) - len(ln.lstrip(" ")) <= 3 and ln.strip() == PR_END and start is not None:
+        elif mark_line(ln, PR_END) and start is not None:
             return start, at + ln.index(PR_END) + len(PR_END)
         at += len(ln) + 1
     return None
 
 
+def unmarked(a, place):
+    """a without its list marks: bullets, and the number of its own place (so "1. 1. X", Herdr's part for a --vision
+    line "1. X", reads as "X"); any other number is the answer's own words ("7. X" keeps its 7)."""
+    while True:
+        m = LIST_MARK.match(a)
+        if not m or (m.group(1) is not None and int(m.group(1)) != place):
+            return a
+        a = a[m.end():]
+
+
 def same_form(answers):
-    """Answers as compared: each line as ready keeps it (answers_of), without the list marks it starts with ("1.", "2)",
-    "-", or "1. 7." for an answer the worker numbered too) and with its runs of whitespace as one space, at most 20 (as
-    ready keeps them), so neither style nor spacing reads as a change."""
+    """Answers as compared: each line as ready keeps it (answers_of), without its list marks (bullets and its own
+    place's number: unmarked) and with its runs of whitespace as one space, at most 20 (as ready keeps them), so
+    neither style nor spacing reads as a change, and a changed number in an answer does."""
     text = "\n".join(answers) if isinstance(answers, (list, tuple)) else answers
     out = []
-    for a in answers_of(text):
-        a = " ".join(LIST_MARK.sub("", a).split())
+    for place, a in enumerate(answers_of(text), 1):
+        a = " ".join(unmarked(a, place).split())
         if a:
             out.append(a)
     return out[:20]

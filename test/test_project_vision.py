@@ -762,8 +762,15 @@ class WhichAnswers(Base):
         self.planned("7. Done says what is proven.\nHides nothing.")
         self.round()
         for given in ("1. 7. Done says what is proven.\n2. Hides nothing.", "7. Done says what is proven.\nHides nothing.",
-                      "Done says what is proven.\nHides nothing."):
+                      "- 7. Done says what is proven.\n- Hides nothing."):
             self.assertEqual(self.line(given), "Its reviewer checked this change against the vision", given)
+        # review round 2: a number in the answer's own words is the answer, never a list mark
+        for given in ("1. 8. Done says what is proven.\n2. Hides nothing.", "Done says what is proven.\nHides nothing."):
+            self.assertEqual(self.line(given), "Its reviewer checked earlier answers (round 1); these weren't checked", given)
+        # Herdr's own part for a numbered --vision ("   1. 1. 7. …") reads as that --vision does
+        self.task["vision_answers"] = ["1. 7. Done says what is proven.", "2. Hides nothing."]
+        own = vision.with_note(self.store, self.task, "", bullet=False)
+        self.assertEqual(vision.same_form(vision.marked_answers(own)), vision.same_form(self.task["vision_answers"]))
 
     def test_quoted_marks_are_never_read_or_replaced_only_the_part_itself(self):
         # review round 1: a description that quotes the marks (in a fence, in a sentence, a stray one on its own line)
@@ -771,6 +778,9 @@ class WhichAnswers(Base):
         quoted = ("Adds it.\n\n```diff\n+  answers between " + vision.PR_START + " and " + vision.PR_END + "\n```\n\n"
                   "~~~\n" + vision.PR_START + "\n1. Not an answer.\n" + vision.PR_END + "\n~~~\n\n"
                   "Put them between `" + vision.PR_START + "` and `" + vision.PR_END + "`.\n\n"
+                  # review round 2: indented code, by a tab or by four spaces
+                  "An example:\n\n\t" + vision.PR_START + "\n\t1. Sample answer.\n\t" + vision.PR_END + "\n\n"
+                  "    " + vision.PR_START + "\n    1. Sample answer.\n    " + vision.PR_END + "\n\n"
                   + vision.PR_START + "\nA stray opening mark, and this paragraph is the author's.\n\n")
         body = quoted + real + "\n\nAfter, kept.\n"
         self.assertEqual(vision.marked_answers(body), ["Serves the calm promise.", "Hides nothing."])
