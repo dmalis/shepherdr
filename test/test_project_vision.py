@@ -453,7 +453,7 @@ class Ready(Base):
         self.task["state"] = "running"
         self.commit(self.wt, "work", "a.txt")
         for given in ("1. Retries 2. times, then stops. 2. Hides nothing.", "2. Hides nothing. 1. Serves it.",
-                      "1. Serves it 2) Hides nothing."):
+                      "1. Serves it 2) Hides nothing.", "1. Retries 2. times. 2) Hides nothing."):
             with self.assertRaises(Fail) as e:
                 self.ready(given)
             self.assertIn("(you gave 1)", str(e.exception), given)
@@ -730,12 +730,17 @@ class NumberedOnOneLine(unittest.TestCase):
                 ("1. Serves promise 3. 2. Hides nothing. 3. None left.",
                  ["1. Serves promise 3.", "2. Hides nothing.", "3. None left."]),
                 ("1) Bumps it to 2.5 2) No 3) None", ["1) Bumps it to 2.5", "2) No", "3) None"]),
+                # an answer that starts with a promise's number: the run that leaves it empty is no reading at all
+                ("1. 2. No message is lost unseen. 2. Hides nothing. 3. Nothing unlisted.",
+                 ["1. 2. No message is lost unseen.", "2. Hides nothing.", "3. Nothing unlisted."]),
                 ("  1.  a   2.\tb 3. c  ", ["1.  a", "2.\tb", "3. c"])):
             self.assertEqual(vision.answers_of(given, 3), want, given)
 
     def test_anything_else_is_one_answer_as_written(self):
         for given in (
                 "1. Retries 2. times 2. Hides nothing. 3. None.",   # two runs of 1..3 fit: which 2. is unknown
+                "1. Retries 2. times. 2) Hides nothing. 3. None.",  # the same with the other mark
+                "1) Retries 2) times. 2. Hides nothing. 3) None.",
                 "1. a 2. b 3. c 3. d",                               # two 3.s
                 "1. a 2. b 3. Fits promise 4. Nothing more.",        # a 4. after the 3.: a longer list
                 "1. a 2. b",                                         # two numbers for three questions
