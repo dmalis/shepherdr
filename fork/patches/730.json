@@ -1,0 +1,17 @@
+{
+  "issue": 730,
+  "name": "Each reviewer of a round is recorded on its own, and a missing one never passes",
+  "files": [
+    "mods/tasks/bin/shepherdr_task/review_slots.py",
+    "mods/tasks/bin/shepherdr_task/review_records.py",
+    "mods/tasks/bin/shepherdr_task/review_without.py",
+    "mods/tasks/bin/shepherdr_task/reviewers.py",
+    "fork/specs/last-mile.md",
+    "test/test_review_records.py",
+    "test/test_shepherdr_task.py"
+  ],
+  "tests": [
+    "test/test_review_records.py",
+    "test/test_shepherdr_task.py::ReviewerThatNeverAnswers"
+  ]
+}

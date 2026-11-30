@@ -18798,6 +18798,34 @@ class ReviewerThatNeverAnswers(unittest.TestCase):
         self.screens["t5"] = "Must fix: none"
         for _ in range(15):
             self.assertEqual(self.tick(30), [])
+
+    def test_a_finished_reviewer_wakes_its_idle_worker_once(self):
+        """dmalis/shepherdr#725: a reviewer Herdr started gave its answer while its worker sat idle (a message had cut its
+        wait short): the worker hears once to collect it, by the news path, never keys in either agent. A worker at
+        work hears nothing (its own wait sees the end); a reviewer the worker started itself is not Herdr's to call."""
+        from unittest import mock
+        worker = {"address": "t1", "state": "live", "status": {"state": "working"}}
+        get = self.rv.hc_json
+
+        def hc_json(*args):
+            return worker if args[:2] == ("get", "t1") else get(*args)
+        with mock.patch.object(self.rv, "hc_json", hc_json):
+            self.reviewer("t5", name="shop-1-review-2", turn=1, status={"state": "idle"},
+                          labels={"shepherdr.role": "reviewer", "shepherdr.agent": "claude", "shepherdr.task": "dev-shop#1",
+                                  "shepherdr.review": "rv-0123456789ab"})
+            self.reviewer("t6", turn=1, status={"state": "idle"})   # started by its worker: no shepherdr.review label
+            self.assertEqual(self.tick(30), [])
+            self.assertEqual(self.sent, [], "a worker at work is never nudged")
+            worker["status"] = {"state": "idle"}
+            got = self.tick(30)
+            self.assertEqual(got, [{"reviewer": "shop-1-review-2", "why": "finished", "task": "dev-shop#1", "ended": False}])
+            (to, msg), = self.sent
+            self.assertEqual(to, "t1")
+            self.assertIn("your reviewer shop-1-review-2 has finished its answer", msg)
+            self.assertIn("reviewed SHOP-1`", msg)
+            self.assertEqual(self.tick(30), [])
+            self.assertEqual(len(self.sent), 1, "once per reviewer")
+        self.assertEqual(self.killed, [], "nothing ended: only its worker is told")
         self.assertEqual(self.killed, [])
 
     def test_an_error_is_no_round_and_stays_to_be_read(self):

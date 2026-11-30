@@ -456,7 +456,9 @@ def still_running_words(s, t):
     ht, ref, folder = own_path(), s.ref(t), shlex.quote(s.loc["folder"])
     said = []
     # #730: a round's several reviewers, each on its own (review_slots.step reads what this marks)
-    for design, row in [(d, x) for d in (False, True) for x in (running_all(t, d) if not d else [running(t, d)]) if x]:
+    from .review_slots import current
+    for design, row in [(d, x) for d in (False, True) for x in (running_all(t) if not d and current(t) else [running(t, d)])
+                        if x]:
         name = row.get("name") or row.get("address")
         cmd = f"`{ht} reviewed {ref} --folder {folder}" + (
             f" --design {shlex.quote(row['design_path'])}`" if design and row.get("design_path") else

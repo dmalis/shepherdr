@@ -122,11 +122,12 @@ FINISHED = ("Herdr: your reviewer {name} has finished its answer. Run `{again}` 
             "own findings. It is no review round until you do.")
 
 
-def wake(k, seen, get=hc_json):
+def wake(k, seen, get=None):
     """dmalis/shepherdr#725: a reviewer Herdr started (its shepherdr.review label) at rest after its first turn, whose
     worker is idle (it stopped waiting: a message cut its wait short), tells that worker once to collect it, the way
     task news goes (news.send_or_hold). Returns the worker's address when told. Only words: nothing typed into the
     reviewer, nothing answered for it."""
+    get = get or hc_json
     labels = k.get("labels") or {}
     if seen.get("woke") or not labels.get("shepherdr.review") or labels.get("shepherdr.review.design"):
         return None
