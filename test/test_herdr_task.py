@@ -3718,6 +3718,35 @@ class WorkAfterTheMerge(unittest.TestCase):
         self.assertEqual([c["s"] for c in got["commits"]], ["Retry", "Time out"])
         self.assertFalse(got["on_main"])
 
+    def test_a_follow_up_branch_reset_away_keeps_the_work_and_offers_it(self):
+        """#630 review 2: its follow-up carried the later commit, then that follow-up's branch was reset to main: the
+        commit is on no branch but its own, so it's offered again and its worktree kept, never "carried"."""
+        tip = self.merged()
+        self.task.update(state="done", merged=True, merged_head=tip, merged_head_by="github", space="sp1")
+        self.put("retry.txt", "retry\n", "Retry")
+        self.follow_up()
+        got = self.after_merge.record(self.store, self.task, force=True)
+        self.assertTrue(got.get("follow_up"))
+        self.assertFalse(self.after_merge.unsaved(self.store, self.task), "carried: proven on its follow-up's branch")
+        self.git(self.main, "branch", "-f", self.task["after_merge_carried_branch"], "main")
+        got = self.after_merge.record(self.store, self.task, force=True)
+        self.assertEqual([c["s"] for c in got["commits"]], ["Retry"])
+        self.assertFalse(got.get("follow_up"))
+        self.assertTrue(self.after_merge.unsaved(self.store, self.task))
+
+    def test_a_commit_merged_into_main_then_reverted_beside_a_new_one_is_offered_too(self):
+        """#630 review 2: the very commit merged into main (git cherry leaves it out: main holds it by history), that
+        merge reverted, and a newer commit on top: both are offered."""
+        tip = self.merged()
+        self.task.update(state="done", merged=True, merged_head=tip, merged_head_by="github")
+        first = self.put("retry.txt", "retry\n", "Retry")
+        self.git(self.main, "merge", "-q", "--no-ff", "-m", "Merge retry", first)
+        self.git(self.main, "revert", "--no-edit", "-m", "1", "HEAD")
+        self.put("timeout.txt", "timeout\n", "Time out")
+        got = self.after_merge.record(self.store, self.task, force=True)
+        self.assertEqual([c["s"] for c in got["commits"]], ["Retry", "Time out"])
+        self.assertTrue(self.after_merge.unsaved(self.store, self.task))
+
     def test_the_files_left_are_named_as_they_are(self):
         """#630 review: a file name git would C-quote (not ASCII) is named as it is, so the diff command finds it."""
         tip = self.merged()
@@ -4427,6 +4456,7 @@ class WorkOnARenamedBranch(unittest.TestCase):
         self.assertNotIn("has 1 change since", words)
         self.assertIn("can't tell", words)
         self.assertIn("other.txt", words)
+        self.assertNotIn("refs/", words)
         self.assertIn("Retry keeps the login", self.looked(words, "log"))
 
     def test_a_commit_main_holds_but_the_pull_requests_target_lacks_is_named(self):
@@ -4441,6 +4471,30 @@ class WorkOnARenamedBranch(unittest.TestCase):
         self.assertIn(named, self.said("--pr", "2"), "main's history isn't where #2 goes")
         self.on_github("release", ("cherry-pick", only), ("revert", "--no-edit", "HEAD"))
         self.assertIn(named, self.said("--pr", "2"), "reverted on release: not there now")
+        # #630 review 2: the very commit merged into release (held there by history), then that merge reverted
+        self.on_github("release", ("merge", "-q", "--no-ff", "--no-edit", only), ("revert", "--no-edit", "-m", "1", "HEAD"))
+        self.assertIn(named, self.said("--pr", "2"), "merged into release and reverted: not there now")
+        self.on_github("release", ("cherry-pick", only))
+        self.assertNotIn("This checkout has", self.said("--pr", "2"))
+
+    def test_a_rewritten_checkout_without_its_merged_head_here_gives_cant_tell(self):
+        """#630 review 2: rebased with two commits; main fast-forwarded to the first, took a copy of the second, then
+        reverted the first. Its merged head is gone here (pruned): its own newest commit is on main, yet nothing bounds
+        which earlier ones are its own, and its tree differs: can't tell, never "already on main"."""
+        self.done_after(self.more_work)
+        self.commit("timeout.txt", "time out\n", "Time out")
+        self.git(self.wt, "branch", "-m", self.branch, "login-part-2")
+        self.git(self.wt, "fetch", "-q", "origin", "main")
+        self.git(self.wt, "rebase", "-q", "FETCH_HEAD")
+        tip = self.git(self.wt, "rev-parse", "HEAD")
+        self.git(self.wt, "push", "-q", "origin", "HEAD~1:main")
+        self.on_github("main", ("cherry-pick", "-x", tip), ("revert", "--no-edit", f"{tip}~1"))
+        self.set_task(merged_head="1" * 40, merged_head_by="github")
+        words = self.said()
+        self.assertNotIn("End your turn", words)
+        self.assertNotIn("already on main", words)
+        self.assertIn("can't tell", words)
+        self.assertIn("Retry keeps the login", self.looked(words, "log"))
 
     def test_a_target_fetched_by_hand_still_gets_the_command_that_tracks_it(self):
         """#630 review: origin/release exists from a one-off fetch, but no refspec maps it: git branch --track would

@@ -83,23 +83,24 @@ def carried(s, t, wt, v):
     main = s.loc["folder"]
     # what its own pull request already has (merged or not) is never work to carry
     own = (t.get("merged_head"), (t.get("pushed") or {}).get("sha"))
-    # dmalis/shepherdr#630: read against #n's head and the branch it merges into, never its task's old base
+    # dmalis/shepherdr#630: read against #n's head and the branch it merges into, never its task's old base; the branch
+    # it merges into only by effect (a commit merged there by history, then reverted, is still work to carry)
     into = target(main, v.get("baseRefName") or "main")
-    nots = [head] + [x for x in (into, *own) if x and _rev(main, f"{x}^{{commit}}")]
+    nots = [head] + [x for x in own if x and _rev(main, f"{x}^{{commit}}")]
     ok, out, _ = git(wt, "log", "--reverse", "--format=%H %P%x09%s", "HEAD", "--not", *nots)
     if not ok:
         return (f" Herdr can't tell which commits only this checkout has (git couldn't compare it with #{n}'s head): "
                 f"look with `git -C {_q(wt)} log --oneline HEAD --not {head}` before the new task starts.")
-    # a commit whose change #n or the branch it merges into already has (cherry-picked there: git cherry's "-", then
-    # checked to be there exactly, never reverted since) is no work to carry
-    there = {c for c in applied(wt, head, "HEAD") if has(wt, head, c) is True}
-    if into:
-        there |= {c for c in applied(wt, into, "HEAD") if has(wt, into, c) is True}
+
+    def there(c):
+        """Its change is on #n's head or on the branch #n merges into exactly, now (cherry-picked or merged there, never
+        reverted since): no work to carry."""
+        return has(wt, head, c) is True or bool(into and has(wt, into, c) is True)
     every, merges = [], []
     for ln in (out.splitlines() if ok else []):
         shas, _, subject = ln.partition("\t")
         one, *parents = shas.split() or [""]
-        if not one or (len(parents) < 2 and one in there):
+        if not one or (len(parents) < 2 and there(one)):
             continue
         if len(parents) > 1:
             if not _own_edits(wt, one):
@@ -135,12 +136,6 @@ def target(main, branch):
         if _rev(main, ref):
             return ref
     return None
-
-
-def applied(folder, onto, tip):
-    """The commits on tip whose change onto already has, by patch (git cherry's "-" lines)."""
-    ok, out, _ = git(folder, "cherry", onto, tip)
-    return {ln[2:].strip() for ln in out.splitlines() if ln.startswith("- ")} if ok else set()
 
 
 def remerged(wt, sha):
