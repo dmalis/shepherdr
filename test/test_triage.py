@@ -573,11 +573,14 @@ class Scoring(Triaged):
         self.assertEqual((report["fired"], len(self.alerts)), ([], 1))
 
     def test_due_reads_once_then_answers_from_its_etag(self):
-        self.assertEqual(self.triage("due")[0], 1)  # nothing waits
-        self.hub.add("Stuck worker")
-        with tri.record() as d:
-            d["repos"][REPO.lower()]["last_score"] = 0
-        self.assertEqual(self.triage("due")[0], 0)
+        import datetime
+        tuesday = int(datetime.datetime(2026, 12, 1, 12, 0).timestamp() * 1000)  # no digest due, whatever today is
+        with mock.patch.object(tri, "now", lambda: tuesday):
+            self.assertEqual(self.triage("due")[0], 1)  # nothing waits
+            self.hub.add("Stuck worker")
+            with tri.record() as d:
+                d["repos"][REPO.lower()]["last_score"] = 0
+            self.assertEqual(self.triage("due")[0], 0)
         self.assertIn("-H", [a for a in self.hub.calls if a[:2] == ["api", "-i"]][-1])
 
     def test_the_digest_comes_on_monday_morning_once_a_week_as_the_runs_last_word(self):

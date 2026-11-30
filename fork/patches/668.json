@@ -1,0 +1,10 @@
+{
+  "issue": 668,
+  "name": "Triage's tests give the same result on every day of the week",
+  "files": [
+    "test/test_triage.py"
+  ],
+  "tests": [
+    "test/test_triage.py"
+  ]
+}
