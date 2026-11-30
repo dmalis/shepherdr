@@ -435,6 +435,32 @@ class Ready(Base):
         self.assertNotIn("Old one.", d)
         self.assertEqual(d.count("Before ready:"), 1)
 
+    def test_numbered_answers_on_one_line_are_read_as_each_question_s_answer(self):
+        # dmalis/shepherdr#690: "1. … 2. …" on one line is two answers, kept and shown as a line each would be
+        self.put(self.wt, "VISION.md", TEXT)
+        self.launch.brief(self.store, self.task, None, "sp1", ["claude"])
+        self.task["state"] = "running"
+        self.commit(self.wt, "work", "a.txt")
+        self.ready("1. Serves the calm promise. 2. Hides nothing.")
+        self.assertEqual(self.task["vision_answers"], ["1. Serves the calm promise.", "2. Hides nothing."])
+        self.assertIn("- Vision (VISION.md), Before ready:\n   1. Serves the calm promise.\n   2. Hides nothing.",
+                      self.task["details"])
+
+    def test_a_line_whose_numbers_don_t_run_in_order_is_refused_with_the_shape_to_give(self):
+        # #690: a number inside an answer's words is never a split; the refusal shows both shapes ready reads
+        self.put(self.wt, "VISION.md", TEXT)
+        self.launch.brief(self.store, self.task, None, "sp1", ["claude"])
+        self.task["state"] = "running"
+        self.commit(self.wt, "work", "a.txt")
+        for given in ("1. Retries 2. times, then stops. 2. Hides nothing.", "2. Hides nothing. 1. Serves it.",
+                      "1. Serves it 2) Hides nothing."):
+            with self.assertRaises(Fail) as e:
+                self.ready(given)
+            self.assertIn("(you gave 1)", str(e.exception), given)
+            self.assertIn('--vision "<answers>" (a line each, or numbered in order on one line: "1. … 2. …")',
+                          str(e.exception))
+        self.assertNotIn("vision_answers", self.task)
+
     def gh(self, body):
         """A pull request on a fake GitHub: (its description now, the calls)."""
         from herdr_task import github
@@ -691,6 +717,44 @@ class Ready(Base):
         self.assertNotIn("Vision", self.task.get("details") or "")
 
 
+class NumberedOnOneLine(unittest.TestCase):
+    """dmalis/shepherdr#690: one line of numbered answers is read as each question's answer only when it can't be
+    anything else."""
+
+    def test_numbers_that_run_one_to_n_split_the_line(self):
+        for given, want in (
+                ("1. a 2. b 3. c", ["1. a", "2. b", "3. c"]),
+                # a promise's number in an answer's words stays its words: only one run of 1..3 fits
+                ("1. Serves promise 4. 2. Hides nothing. 3. None left.",
+                 ["1. Serves promise 4.", "2. Hides nothing.", "3. None left."]),
+                ("1. Serves promise 3. 2. Hides nothing. 3. None left.",
+                 ["1. Serves promise 3.", "2. Hides nothing.", "3. None left."]),
+                ("1) Bumps it to 2.5 2) No 3) None", ["1) Bumps it to 2.5", "2) No", "3) None"]),
+                ("  1.  a   2.\tb 3. c  ", ["1.  a", "2.\tb", "3. c"])):
+            self.assertEqual(vision.answers_of(given, 3), want, given)
+
+    def test_anything_else_is_one_answer_as_written(self):
+        for given in (
+                "1. Retries 2. times 2. Hides nothing. 3. None.",   # two runs of 1..3 fit: which 2. is unknown
+                "1. a 2. b 3. c 3. d",                               # two 3.s
+                "1. a 2. b 3. Fits promise 4. Nothing more.",        # a 4. after the 3.: a longer list
+                "1. a 2. b",                                         # two numbers for three questions
+                "1. a 2. b 3. c 4. d",                               # four
+                "1. a 3. b 2. c",                                    # out of order
+                "Fits: 1. a 2. b 3. c",                              # not from the line's start
+                "1. a 2) b 3. c",                                    # two marks
+                "1. a 2. 3. c",                                      # an empty answer
+                "1. a 2. b 3.",                                      # the last one empty
+                "Serves the promise and hides nothing."):
+            self.assertEqual(vision.answers_of(given, 3), [given.strip()], given)
+
+    def test_a_line_each_and_one_question_are_read_as_today(self):
+        self.assertEqual(vision.answers_of("1. a 2. b\n3. c", 3), ["1. a 2. b", "3. c"])
+        self.assertEqual(vision.answers_of("1. a 2. b", 1), ["1. a 2. b"])
+        self.assertEqual(vision.answers_of("1. a 2. b", 0), ["1. a 2. b"])
+        self.assertEqual(vision.answers_of("1. a 2. b"), ["1. a 2. b"])
+
+
 class WhichAnswers(Base):
     """dmalis/shepherdr#623: the hand-in says "checked" only for the vision answers a review round saw."""
 
@@ -911,6 +975,16 @@ class WhichAnswers(Base):
                          "Its worker's own review round checked this change against the vision (round 1)")
         self.assertEqual(self.line("Serves the calm promise.\nHides the menu."),
                          "Its worker's own review round checked earlier answers (round 1); these weren't checked")
+
+    def test_one_line_numbered_answers_read_the_same_in_the_round_the_part_and_ready(self):
+        # #690: reviewed --vision and ready read "1. … 2. …" on one line alike, and as the part's a-line-each answers
+        self.commit(self.wt, "work", "a.txt")
+        self.worker_round("1. Serves the calm promise. 2. Hides nothing.")
+        self.assertEqual(self.task["reviews"][-1]["vision_seen"]["answers"],
+                         ["Serves the calm promise.", "Hides nothing."])
+        vision.keep_answers(self.task, "1) Serves the calm promise. 2) Hides nothing.")
+        self.assertEqual(vision.check_words(self.store, self.task),
+                         "Its worker's own review round checked this change against the vision (round 1)")
 
     def test_a_round_its_worker_records_without_them_is_not_checked(self):
         self.commit(self.wt, "work", "a.txt")
