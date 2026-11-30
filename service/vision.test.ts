@@ -28,13 +28,20 @@ test("every state says what it is in words, never by colour alone", () => {
   expect(visionAssistantLine({ state: "used", path: "VISION.md", bytes: 9 * 1024, assistant: "command" })).toBe("At 9 KB it’s likely too long for the Assistant’s note, so the Assistant reads it by command before it plans work (an estimate: a space’s own settings can change that).");
   expect(visionAssistantLine({ state: "used", path: "VISION.md", bytes: 900, assistant: "note" })).toBe("The Assistant gets it in its session note.");
   // dmalis/shepherdr#620: a Claude Code Assistant, whatever its length up to the cap
-  expect(visionAssistantLine({ state: "used", path: "VISION.md", bytes: 9 * 1024, assistant: "instructions" })).toBe("The Assistant gets it in its instructions each time it starts.");
+  expect(visionAssistantLine({ state: "used", path: "VISION.md", bytes: 9 * 1024, assistant: "instructions" })).toBe("The Assistant gets it in its instructions each time it starts. A resumed conversation keeps the copy it started with until it compacts or starts fresh.");
+  // its agent pick not known for sure where the look ran (another machine, no space here): by agent, never a guess
+  expect(visionAssistantLine({ state: "used", path: "VISION.md", bytes: 900, assistant: "instructions_or_note" }))
+    .toBe("How the Assistant gets it depends on its agent. Claude: in its instructions; Codex: in its session note. A resumed conversation keeps the copy it started with until it compacts or starts fresh.");
+  expect(visionAssistantLine({ state: "used", path: "VISION.md", bytes: 9 * 1024, assistant: "instructions_or_command" }))
+    .toBe("How the Assistant gets it depends on its agent. Claude: in its instructions; Codex: by command (too long for its note). A resumed conversation keeps the copy it started with until it compacts or starts fresh.");
+  expect(lookOf({ state: "used", path: "VISION.md", assistant: "instructions_or_note" })?.assistant).toBe("instructions_or_note");
+  expect(lookOf({ state: "used", path: "VISION.md", assistant: "maybe" })).not.toHaveProperty("assistant");
   expect(visionAssistantLine({ state: "used", path: "VISION.md", bytes: 900 })).toBeNull();
   expect(lookOf({ state: "used", path: "VISION.md", assistant: "instructions" })?.assistant).toBe("instructions");
   // the project's spaces differ (their own Assistant settings): each way with its spaces, by name
   expect(visionAssistantLine({ state: "used", path: "VISION.md", bytes: 9 * 1024, assistant: "instructions",
     assistantBySpace: [{ way: "command", spaces: ["shop"] }, { way: "instructions", spaces: ["shop-2", "shop-3"] }] }))
-    .toBe("The Assistant gets it by command (too long for its note) in #shop and in its instructions in #shop-2, #shop-3.");
+    .toBe("The Assistant gets it by command (too long for its note) in #shop and in its instructions in #shop-2, #shop-3. A resumed conversation keeps the copy it started with until it compacts or starts fresh.");
   const by = [{ way: "command", spaces: ["shop", 3] }, { way: "elsewhere", spaces: ["x"] }, { way: "note", spaces: ["blog"] }];
   expect(lookOf({ state: "used", path: "VISION.md", assistant: "note", assistant_by_space: by })?.assistantBySpace)
     .toEqual([{ way: "command", spaces: ["shop"] }, { way: "note", spaces: ["blog"] }]);

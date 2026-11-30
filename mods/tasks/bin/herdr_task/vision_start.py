@@ -9,12 +9,10 @@ changed since this session started (session_part).
 - **Only the path is in the argv** (hc labels, Settings' launch lines show it): the file is a fresh copy Shepherdr
   writes in its own store at each start, resume included (FILES, named by the project's folder and the text's sha, so a
   session's argv says which copy it started with), never in ~/.claude or the project.
-- **A resumed conversation** keeps the system prompt recorded on its first request until it is compacted (the CLI
-  reference, "System prompt flags in resumed conversations"); its documented `--system-prompt-snapshot off` rebuilds it
-  on every request instead. A resume passes it once the copy differs from the one the conversation recorded (the old
-  argv's, or none), and from then on at every resume of that conversation (with_vision), only where the installed
-  Claude Code has the flag. A stock start of the assistant template gets a one-off copy that runs the same line
-  (stock_start).
+- **A resumed conversation** keeps the system prompt recorded on its first request until it is compacted or starts
+  fresh (the CLI reference, "System prompt flags in resumed conversations"): a resume gets a fresh copy by the same
+  flag, which a later compaction takes up, and its session note says to read the current file (session_part). A stock
+  start of the assistant template gets a one-off copy that runs the same line (stock_start).
 - **Every start of an Assistant goes through with_vision**: the service's fresh start and restart.sh by the sh line
   ASSISTANT_SH (core/vision-start.js, the same line; test_vision_start keeps them equal), herdr-task's own restart
   (revive.restart_assistant) by the call. An earlier start's flag (kept by the restart parsers with its value) is
@@ -39,7 +37,6 @@ import time
 from .base import STORE
 
 FLAG = "--append-system-prompt-file"
-SNAPSHOT = "--system-prompt-snapshot"
 RESUMES = ("--resume", "-r", "--continue", "-c")
 FILES = os.path.join(STORE, ".vision", "assistant")
 KEEP_S = 30 * 86400   # an older copy of a project's vision is removed after this long (a session that started on it has
@@ -89,10 +86,10 @@ def help_of(prog):
 
 
 def supports(prog="claude"):
-    """(file flag, snapshot flag): what the installed Claude Code's --help names (it lists the file form as
+    """Whether the installed Claude Code's --help names our flag (it lists the file form as
     `--append-system-prompt[-file]` in --bare's words, or the flag itself)."""
     h = help_of(prog)
-    return (FLAG in h or "--append-system-prompt[-file]" in h), SNAPSHOT in h
+    return FLAG in h or "--append-system-prompt[-file]" in h
 
 
 _version = {}
@@ -124,139 +121,43 @@ def version_of(prog="claude"):
 BOTH_APPEND = (2, 1, 283)
 
 
-def is_ours(p):
-    try:
-        return os.path.dirname(os.path.realpath(str(p))) == os.path.realpath(FILES)
-    except (OSError, ValueError):
-        return False
-
-
-def ours_in(argv):
-    """The path of our copy an argv passes, or None."""
-    for i, a in enumerate(argv):
-        a = str(a)
-        if a == FLAG and i + 1 < len(argv) and is_ours(argv[i + 1]):
-            return str(argv[i + 1])
-        if a.startswith(FLAG + "=") and is_ours(a[len(FLAG) + 1:]):
-            return a[len(FLAG) + 1:]
-    return None
-
-
 def sha_of(path):
     """The text's sha our copy's name says (<folder hash>-<sha>.md), or None."""
     m = re.match(r"^[0-9a-f]{12}-([0-9a-f]{16})\.md$", os.path.basename(str(path or "")))
     return m.group(1) if m else None
 
 
+def is_ours(p):
+    """Whether p is a copy Shepherdr writes: a file in its store (FILES) by our copies' name."""
+    try:
+        return bool(sha_of(p)) and os.path.dirname(os.path.realpath(str(p))) == os.path.realpath(FILES)
+    except (OSError, ValueError):
+        return False
+
+
+def ours_in(argv):
+    """The path of our copy an argv passes (our flag, then one of our copies' paths, as two words: the pair Shepherdr
+    writes), or None."""
+    for i, a in enumerate(argv):
+        if str(a) == FLAG and i + 1 < len(argv) and is_ours(argv[i + 1]):
+            return str(argv[i + 1])
+    return None
+
+
 def key_of(folder):
     return hashlib.sha256(os.path.realpath(folder).encode("utf-8")).hexdigest()[:12]
 
 
-# What Shepherdr supplied, recorded in its own store: per conversation (its session id) whether it was started with a
-# vision file of ours, and per launch (the argv it made, as a restart's record keeps it) where its snapshot switch is.
-CONVERSATIONS = os.path.join(STORE, ".vision", "conversations")
-LAUNCHES = os.path.join(STORE, ".vision", "launches")
-
-
-def _write(p, data):
-    try:
-        os.makedirs(os.path.dirname(p), mode=0o700, exist_ok=True)
-        tmp = f"{p}.{os.getpid()}.tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(data, f)
-        os.replace(tmp, p)
-    except OSError:
-        pass
-
-
-def _read(p):
-    try:
-        with open(p, encoding="utf-8") as f:
-            v = json.load(f)
-        return v if isinstance(v, dict) else None
-    except (OSError, ValueError):
-        return None
-
-
-def _conversation(session):
-    return os.path.join(CONVERSATIONS, f"{session}.json") if re.fullmatch(r"[A-Za-z0-9._-]{1,128}", str(session or "")) \
-        and not str(session).startswith(".") else None
-
-
-def had_file(session):
-    """Whether the conversation `session` was started (or resumed) with a vision file Shepherdr supplied."""
-    p = _conversation(session)
-    return bool(p and (_read(p) or {}).get("file"))
-
-
-def note_conversation(session, argv):
-    """Records that the conversation `session` runs with a vision file Shepherdr supplied, when its agent's own argv
-    names one (revive.record_of, each tick: a fresh start's id is known only once it runs)."""
-    try:
-        argv = [str(a) for a in argv or []]
-        args = argv[agent_at(argv) + 1:]
-        resumed = bool(session_in(args)) or any(a in RESUMES for a in args)
-        # a resume keeps the prompt it recorded first unless its snapshot switch is off: our file isn't in that one
-        if ours_in(argv) and (not resumed or snapshot_of(args) == "off"):
-            mark_had(session)
-    except Exception:  # noqa: BLE001: never costs the tick its other records
-        pass
-
-
-def mark_had(session):
-    p = _conversation(session)
-    if p and not had_file(session):
-        _write(p, {"file": True, "at": int(time.time())})
-
-
-def _launch(argv):
-    """The launch record's file for this argv (revive.base_argv's words: what a restart's record keeps of it)."""
-    from .revive import base_argv
-    _, base = base_argv(argv)
-    return os.path.join(LAUNCHES, hashlib.sha256(json.dumps(base).encode("utf-8")).hexdigest()[:32] + ".json") if base else None
-
-
-def session_in(args):
-    """The conversation id these agent arguments resume (`--resume <id>`), or None (a fresh one, or `--continue`)."""
-    for i, a in enumerate(args):
-        if a in ("--resume", "-r") and i + 1 < len(args) and not args[i + 1].startswith("-"):
-            return args[i + 1]
-        if a.startswith("--resume="):
-            return a[len("--resume="):]
-    return None
-
-
-def without_our_switch(argv, at):
-    """argv without the snapshot switch Shepherdr supplied to it (its launch record: this argv as Shepherdr made it, and
-    the place of its switch); a switch it has no record of supplying is the person's own and stays."""
-    rec = _read(_launch(argv) or "")
-    i = at + rec["at"] if rec and isinstance(rec.get("at"), int) else -1
-    return [*argv[:i], *argv[i + 2:]] if i > at and argv[i:i + 2] == [SNAPSHOT, "off"] else argv
-
-
-def snapshot_of(args):
-    """The snapshot switch these agent arguments set (the last one wins), or None."""
-    v = None
-    for i, a in enumerate(args):
-        if a == SNAPSHOT:
-            v = args[i + 1] if i + 1 < len(args) else None
-        elif a.startswith(SNAPSHOT + "="):
-            v = a[len(SNAPSHOT) + 1:]
-    return v
-
-
 def without_ours(argv):
-    """argv without our flag and its value (a path in our store: never the person's)."""
+    """argv without the pair Shepherdr supplied (our flag and one of our copies' paths); every other word is the
+    person's and stays, their own file flag included."""
     out, i = [], 0
     argv = [str(a) for a in argv]
     while i < len(argv):
-        a = argv[i]
-        if a == FLAG and i + 1 < len(argv) and is_ours(argv[i + 1]):
+        if argv[i] == FLAG and i + 1 < len(argv) and is_ours(argv[i + 1]):
             i += 2
-        elif a.startswith(FLAG + "=") and is_ours(a[len(FLAG) + 1:]):
-            i += 1
         else:
-            out.append(a)
+            out.append(argv[i])
             i += 1
     return out
 
@@ -307,7 +208,7 @@ def eligible(argv, at):
     rest = argv[at + 1:]
     if any(a == FLAG or a.startswith(FLAG + "=") for a in rest):
         return False   # the person's own file: theirs stays, the note carries the vision
-    if not supports(argv[at])[0]:
+    if not supports(argv[at]):
         return False
     if any(a == "--append-system-prompt" or a.startswith("--append-system-prompt=") for a in rest):
         v = version_of(argv[at])
@@ -316,43 +217,25 @@ def eligible(argv, at):
 
 
 def with_vision(argv, cwd, space=None):
-    """An Assistant's argv as it starts in cwd: a Claude Code one with our flag and a fresh copy of its project's vision;
-    our flag from an earlier start dropped when nothing is to be given (or its copy can't be written). Codex and
-    anything else: as it was. Never raises.
-
-    Shepherdr's own flags are worked out again at each start: the ones it supplied before (our flag by its path in our
-    store, the snapshot switch by its launch record) come out, the person's own arguments are never touched, and only
-    what the installed CLI's --help lists goes back in. A resumed conversation reuses the system prompt recorded on its
-    first request until it is compacted, so a resume (`--resume <id>`) of a conversation whose prompt took a vision file
-    of ours (had_file: recorded by the tick from its agent's own argv) passes `--system-prompt-snapshot off`, right after
-    our flag or, with nothing to give now, right after the agent's word: the copy given now is the one used, and a
-    switched-off or removed vision isn't brought back. Never for another conversation, and never beside a snapshot
-    switch of the person's own; a resume without it keeps its first prompt, and its session note says so."""
+    """An Assistant's argv as it starts in cwd: a Claude Code one with our flag and a fresh copy of its project's vision
+    right after the agent's word; our flag from an earlier start (only its exact pair, without_ours) dropped when
+    nothing is to be given, the installed CLI's --help doesn't list it, or its copy can't be written. Codex and anything
+    else: as it was. Never raises."""
     argv = [str(a) for a in argv or []]
     out = argv
     try:
         at = agent_at(argv)
         if at < 0 or os.path.basename(argv[at]) != "claude":
             return argv
-        folder = folder_of(cwd)
-        out = without_ours(without_our_switch(argv, at))
-        rest = out[at + 1:]
-        session = session_in(rest)
-        keep_off = had_file(session) and snapshot_of(rest) is None and supports(out[at])[1]
-        want = wanted(folder, space) if eligible(out, at) else None
-        p = None
-        if want:
-            try:
-                p = copy_for(folder, want[1], want[2])
-            except OSError:
-                p = None
-        add = [FLAG, p] if p else []
-        if keep_off:
-            add += [SNAPSHOT, "off"]
-        new = [*out[:at + 1], *add, *rest]
-        if keep_off and _launch(new):
-            _write(_launch(new), {"at": len(add) - 1, "session": session})   # the switch's place after the agent's word
-        return new
+        out = without_ours(argv)
+        want = wanted(folder_of(cwd), space) if eligible(out, at) else None
+        if not want:
+            return out
+        try:
+            p = copy_for(folder_of(cwd), want[1], want[2])
+        except OSError:
+            return out
+        return [*out[:at + 1], FLAG, p, *out[at + 1:]]
     except Exception:  # noqa: BLE001: the vision never stops an Assistant's start
         return out
 
@@ -407,38 +290,29 @@ def stock_start(name, cwd):
     return one, done
 
 
-CHOICE_KEY = "coordinator.choice"   # core/agents.js CHOICE_KEY: a space's chat pick in the service's own document
-PICKS_ENV = "SHEPHERDR_CHAT_PICKS"   # the service's look passes them ({space: agent}, service/vision.ts)
-
-
-def chat_pick(space):
-    """The agent ("claude" or "codex") picked in space's chat before its first message (core/agents.js choiceOf): as
-    the service passes them to its look (PICKS_ENV), else from its "shepherdr" document in herdr-core (service/store.ts
-    DOC; here when this machine serves the web app); None: none."""
-    if not space:
-        return None
-    try:
-        if PICKS_ENV in os.environ:
-            c = {"agent": (json.loads(os.environ[PICKS_ENV]) or {}).get(str(space))}
-        else:
-            from .base import SESSION
-            path = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.join(os.path.expanduser("~"), ".local", "state"),
-                                "herdr-core", SESSION, "docs.json")
-            with open(path, encoding="utf-8") as f:
-                c = ((((json.load(f).get("shepherdr") or {}).get("value") or {}).get(CHOICE_KEY)) or {}).get(str(space)) or {}
-    except (OSError, ValueError, AttributeError):
-        return None
-    return c.get("agent") if isinstance(c, dict) and c.get("agent") in ("claude", "codex") else None
+PICKS_ENV = "SHEPHERDR_CHAT_PICKS"   # the service's look passes them ({space: agent}, service/vision.ts chatPicks)
 
 
 def start_argv(folder, space=None):
-    """The argv a new Assistant on folder (in space) starts with, as the service's start picks it (service/spaces.ts
-    execTemplate, with service/main.ts assistantPick): the agent picked in the space's chat before its first message
-    (chat_pick), else Settings › Agents' pick for the Assistant, when its agent is installed; else the assistant
-    template's own command."""
+    """The argv a new Assistant on folder in space starts with, as the service's start picks it (service/spaces.ts
+    execTemplate, with service/main.ts assistantPick): the agent picked in the space's chat before its first message,
+    as the service passes its picks to its look (PICKS_ENV, from its own "shepherdr" document: service/store.ts), else
+    pick_argv. None when that pick isn't known here for sure: no picks passed (a look on another machine, or not from
+    the service), or no space."""
+    if not space or PICKS_ENV not in os.environ:
+        return None
+    try:
+        chat = (json.loads(os.environ[PICKS_ENV]) or {}).get(str(space))
+    except (ValueError, AttributeError):
+        return None
+    return pick_argv(folder, space, chat if chat in ("claude", "codex") else None)
+
+
+def pick_argv(folder, space=None, chat=None):
+    """The argv of chat's agent, else Settings › Agents' pick for the Assistant, when its agent is installed; else the
+    assistant template's own command."""
     from .assistant_settings import layers, resolve
     from .settings import read_settings
-    chat = chat_pick(space)
     pick = {"agent": chat} if chat else resolve(layers(read_settings(), space, folder)).get("coordinator") or {}
     if pick.get("argv"):
         return [str(a) for a in pick["argv"]]
@@ -451,11 +325,11 @@ def start_argv(folder, space=None):
         return ["claude"]
 
 
-def in_instructions(folder, space=None):
-    """Whether a new Assistant on folder (in space) gets a used vision in its instructions: one that starts as Claude
-    Code and can take our flag (eligible), as with_vision decides at its start."""
+def takes_flag(argv):
+    """Whether an Assistant that starts with argv gets a used vision in its instructions: Claude Code that can take our
+    flag (eligible), as with_vision decides at its start."""
     try:
-        argv = without_ours(start_argv(folder, space))
+        argv = without_ours(argv)
         at = agent_at(argv)
         return at >= 0 and os.path.basename(argv[at]) == "claude" and eligible(argv, at)
     except Exception:  # noqa: BLE001: unknown is said as the note's way, never as instructions
@@ -464,17 +338,17 @@ def in_instructions(folder, space=None):
 
 def started_with(k):
     """(the copy a running Assistant's session started with, by its terminal's hc get, or None; whether that copy is
-    surely the one its prompt uses: a fresh conversation, or a resume with the snapshot switch off). The agent's own
-    argv (foreground) when hc has it: the terminal's launch line still has the words before ASSISTANT_SH changed
-    them."""
+    surely the one its prompt uses: a fresh conversation, not a resume, which keeps the prompt it recorded first). The
+    agent's own argv (foreground) when hc has it: the terminal's launch line still has the words before ASSISTANT_SH
+    changed them."""
     fg = ((k or {}).get("foreground") or {}).get("argv")
     argv = [str(a) for a in (fg if fg else (k or {}).get("argv")) or []]
     p = ours_in(argv)
     if not p:
         return None, False
     args = argv[agent_at(argv) + 1:]
-    resumed = any(a in RESUMES or a.startswith("--resume=") for a in args)
-    return p, not resumed or snapshot_of(args) == "off"
+    args = args[:args.index("--")] if "--" in args else args   # after `--`, words are its first message
+    return p, not any(a in RESUMES or a.startswith("--resume=") for a in args)
 
 
 # The note's how-to when this space's project vision is already in the Assistant's instructions: vision.HOW without

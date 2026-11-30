@@ -11,6 +11,8 @@ const STATES = new Set(["used", "missing", "unreadable", "too_big", "outside", "
 const TEXT_MAX = 20_000;
 /** how a space's Assistant gets a used vision (dmalis/shepherdr#620) */
 const WAYS = new Set<unknown>(["instructions", "note", "command"]);
+/** ... and by agent, when its pick isn't known for sure where the look ran */
+const ASSISTANT = new Set<unknown>([...WAYS, "instructions_or_note", "instructions_or_command"]);
 
 /** the project's spaces grouped by how their Assistants get it, when they differ: at least two ways, names kept short */
 function bySpace(x: unknown): VisionLook["assistantBySpace"] | null {
@@ -45,7 +47,7 @@ export function lookOf(j: any): VisionLook | null {
     ...(j.here === true ? { here: true } : {}),
     ...(typeof j.why === "string" ? { why: j.why.slice(0, 200) } : {}),
     ...(typeof j.text === "string" && j.state === "used" ? { text: j.text.slice(0, TEXT_MAX) } : {}),
-    ...(WAYS.has(j.assistant) ? { assistant: j.assistant } : {}),
+    ...(ASSISTANT.has(j.assistant) ? { assistant: j.assistant } : {}),
     ...(bySpace(j.assistant_by_space) ? { assistantBySpace: bySpace(j.assistant_by_space)! } : {}),
     ...(Array.isArray(j.questions) ? { questions: j.questions.filter((q: unknown) => typeof q === "string").slice(0, 20).map((q: string) => q.slice(0, 300)) } : {}),
   };

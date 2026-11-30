@@ -10,13 +10,12 @@ import { MCP_WRAP, wrappedCommand } from "./clean-env.js";
 import { startCommand } from "../service/spaces.ts";
 
 const FILE = "/store/.vision/assistant/0123456789ab-0123456789abcdef.md";
-const old = ["claude", "--append-system-prompt-file", FILE, "--system-prompt-snapshot", "off", "--model", "opus", "--resume", "abc", "first words"];
+const old = ["claude", "--append-system-prompt-file", FILE, "--model", "opus", "--resume", "abc", "first words"];
 
-test("a restart keeps the file flag and its value together, and the snapshot switch with its value", () => {
+test("a restart keeps the file flag and its value together", () => {
   const { argv } = argvFor({ agent: "claude", model: "sonnet" }, { agent: "claude", argv: old, session: "abc" });
   const at = argv.indexOf("--append-system-prompt-file");
   expect(argv[at + 1]).toBe(FILE);
-  expect(argv[argv.indexOf("--system-prompt-snapshot") + 1]).toBe("off");
   expect(argv).not.toContain("first words");
   expect(argv.slice(-2)).toEqual(["--resume", "abc"]);
 });

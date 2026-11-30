@@ -586,22 +586,29 @@ def assistant_gets(folder, rel, text, space=None):
     """How an Assistant on this project (in space, else by the settings every space there starts from) gets a used
     vision: "instructions" (a Claude Code one, at its start: vision_start, dmalis/shepherdr#620), "note" (its text in its
     session note) or "command" (too long beside Shepherdr's own words there, as the settings and Reactions on make them:
-    named, with its read-now command)."""
-    from .vision_start import in_instructions
-    if in_instructions(folder, space):
-        return "instructions"
+    named, with its read-now command); "instructions_or_note" / "instructions_or_command" when the space's agent pick
+    isn't known here for sure (vision_start.start_argv): a Claude Code one in its instructions, Codex by its note."""
+    from .vision_start import pick_argv, start_argv, takes_flag
     try:
         from .assistant_settings import note_room, rows
         rs = rows(space, folder=folder)
         room = note_room(rs, next((r["value"] for r in rs if r["key"] == "reactions"), "on") == "on")   # as its note
+        note = "note" if len(assistant_whole(HOW, folder, rel, text)) <= room else "command"
     except Exception:  # noqa: BLE001: unknown is said as the command, never as the whole text
-        return "command"
-    return "note" if len(assistant_whole(HOW, folder, rel, text)) <= room else "command"
+        note = "command"
+    argv = start_argv(folder, space)
+    if argv is not None:
+        return "instructions" if takes_flag(argv) else note
+    from .vision_start import agent_at
+    base = pick_argv(folder, space)
+    at = agent_at(base)
+    claude = base if at >= 0 and os.path.basename(base[at]) == "claude" else ["claude"]   # Settings' Claude command, else a plain one
+    return f"instructions_or_{note}" if takes_flag(claude) else note
 
 
 def assistant_ways(folder, rel, text):
-    """(how this project's Assistants get its vision: its spaces' one way, or the shared settings' when it has no
-    space here; [{way, spaces: [names]}] when its spaces differ): Settings' repo row says it (#620)."""
+    """(how this project's Assistants get its vision: its spaces' one way, or by agent when it has no space here (its
+    chat pick isn't known); [{way, spaces: [names]}] when its spaces differ): Settings' repo row says it (#620)."""
     from .launch import core_spaces
     from .vision_start import folder_of
     by = {}

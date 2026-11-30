@@ -32,8 +32,9 @@ export interface VisionLook {
   why?: string
   questions?: string[]
   /** how the space's Assistant gets a used one: in its instructions from its start (#620), in its session note, or by
-   *  the read-now command its note names */
-  assistant?: 'instructions' | 'note' | 'command'
+   *  the read-now command its note names; instructions_or_*: its agent pick isn't known here, so by agent (Claude in
+   *  its instructions, Codex by its note or command) */
+  assistant?: 'instructions' | 'note' | 'command' | 'instructions_or_note' | 'instructions_or_command'
   /** this project's spaces by how their Assistants get it, when they differ (their own Assistant settings) */
   assistantBySpace?: { way: 'instructions' | 'note' | 'command'; spaces: string[] }[]
   /** on Read only */
@@ -70,20 +71,26 @@ export const visionTone = (l: VisionLook): VisionTone =>
 
 /** the state's line, as the row says it */
 /** how the space's Assistant gets a used vision, said in one line, never hidden: in its instructions from its start
- *  (Claude Code, dmalis/shepherdr#620), in its session note, or by command when it is too long for that note (#581) */
+ *  (Claude Code, dmalis/shepherdr#620), in its session note, or by command when it is too long for that note (#581);
+ *  by agent when its pick isn't known for sure (another machine's project, or no space of this machine on it) */
 export function visionAssistantLine(l: VisionLook): string | null {
   if (l.state !== 'used') return null
-  const main = l.assistant === 'instructions' ? 'The Assistant gets it in its instructions each time it starts.'
-    : l.assistant === 'note' ? 'The Assistant gets it in its session note.'
-    : l.assistant === 'command'
-      ? `At ${kb(l.bytes ?? 0)} it’s likely too long for the Assistant’s note, so the Assistant reads it by command before it plans work (an estimate: a space’s own settings can change that).`
-      : null
-  const groups = l.assistantBySpace ?? []
-  if (groups.length < 2) return main
-  // its spaces differ (their own Assistant settings): each way with the spaces it applies to
   const ways = { instructions: 'in its instructions', note: 'in its session note', command: 'by command (too long for its note)' }
-  const parts = groups.map((g) => `${ways[g.way]} in ${g.spaces.map((n) => `#${n}`).join(', ')}`)
-  return `The Assistant gets it ${parts.slice(0, -1).join('; ')} and ${parts[parts.length - 1]}.`
+  const resumed = 'A resumed conversation keeps the copy it started with until it compacts or starts fresh.'
+  const groups = l.assistantBySpace ?? []
+  if (groups.length > 1) {
+    // its spaces differ (their own Assistant settings): each way with the spaces it applies to
+    const parts = groups.map((g) => `${ways[g.way]} in ${g.spaces.map((n) => `#${n}`).join(', ')}`)
+    const line = `The Assistant gets it ${parts.slice(0, -1).join('; ')} and ${parts[parts.length - 1]}.`
+    return groups.some((g) => g.way === 'instructions') ? `${line} ${resumed}` : line
+  }
+  if (l.assistant === 'instructions') return `The Assistant gets it in its instructions each time it starts. ${resumed}`
+  if (l.assistant === 'instructions_or_note' || l.assistant === 'instructions_or_command')
+    return `How the Assistant gets it depends on its agent. Claude: ${ways.instructions}; Codex: ${ways[l.assistant === 'instructions_or_note' ? 'note' : 'command']}. ${resumed}`
+  if (l.assistant === 'note') return 'The Assistant gets it in its session note.'
+  if (l.assistant === 'command')
+    return `At ${kb(l.bytes ?? 0)} it’s likely too long for the Assistant’s note, so the Assistant reads it by command before it plans work (an estimate: a space’s own settings can change that).`
+  return null
 }
 
 export function visionLine(l: VisionLook): string {

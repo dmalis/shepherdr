@@ -26,7 +26,7 @@ LABEL = "herdr.resume"
 # Flags whose next word is their value (core/agents.js CLAUDE_VALUE, CODEX_VALUE), so it isn't taken
 # for a first message.
 CLAUDE_VALUE = {"--add-dir", "--mcp-config", "--append-system-prompt", "--system-prompt", "--allowedTools", "--allowed-tools",
-                "--append-system-prompt-file", "--system-prompt-file", "--system-prompt-snapshot",  # dmalis/shepherdr#620
+                "--append-system-prompt-file", "--system-prompt-file",  # dmalis/shepherdr#620
                 "--disallowedTools", "--disallowed-tools", "--agent", "--agents", "--plugin-dir", "--fallback-model",
                 "--output-format", "--input-format", "--name", "--setting-sources", "--betas", "--debug-file",
                 "--model", "--effort", "--settings", "--permission-mode", "--autocompact"}
@@ -125,8 +125,6 @@ def record_of(k):
     sid, log = session_of(pid)
     if not sid:
         return None
-    from .vision_start import note_conversation
-    note_conversation(sid, fg.get("argv"))   # dmalis/shepherdr#620: whether this conversation runs with our vision file
     return {"kind": kind, "session": sid, "log": log, "argv": argv, "cwd": fg.get("cwd") or k.get("cwd"),
             "pid": k.get("pid"), "working": status_word(k) in ("working", "blocked"), "shell": shell, "boot": boot_id()}
 
@@ -308,7 +306,7 @@ def restart_assistant(k, message):
     from .guard import assistant_argv   # dmalis/shepherdr#247: guarded, as a fresh Assistant
     from .launch import clean_env, mcp_wrap
     from .vision_start import stock_start, with_vision
-    addr =str((k or {}).get("address") or "")
+    addr = str((k or {}).get("address") or "")
     if not addr or "/" in addr:
         return None
     os.makedirs(STORE, exist_ok=True)

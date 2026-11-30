@@ -391,8 +391,8 @@ const CLAUDE_BARE = new Set(["--continue", "-c", "--fork-session", "--dangerousl
 const CLAUDE_VALUE = new Set(["--add-dir", "--mcp-config", "--append-system-prompt", "--system-prompt",
   "--allowedTools", "--allowed-tools", "--disallowedTools", "--disallowed-tools", "--agent", "--agents", "--plugin-dir",
   "--fallback-model", "--output-format", "--input-format", "--name", "--setting-sources", "--betas", "--debug-file",
-  // dmalis/shepherdr#620: the file forms (an Assistant's vision comes by one) and the snapshot switch, with their value
-  "--append-system-prompt-file", "--system-prompt-file", "--system-prompt-snapshot"]);
+  // dmalis/shepherdr#620: the file forms, with their value (an Assistant's vision comes by one)
+  "--append-system-prompt-file", "--system-prompt-file"]);
 const CODEX_VALUE = new Set(["-c", "--config", "-m", "--model", "-p", "--profile", "-s", "--sandbox", "-a", "--ask-for-approval",
   "-C", "--cd", "--add-dir", "-i", "--image", "--enable", "--disable", "--local-provider", "--oss"]);
 
