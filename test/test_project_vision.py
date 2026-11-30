@@ -453,14 +453,33 @@ class Ready(Base):
         self.task["state"] = "running"
         self.commit(self.wt, "work", "a.txt")
         for given in ("1. Retries 2. times, then stops. 2. Hides nothing.", "2. Hides nothing. 1. Serves it.",
-                      "1. Serves it 2) Hides nothing.", "1. Retries 2. times. 2) Hides nothing.",
-                      "1. Retries 2. times. 2."):   # an empty last answer is another reading, never a split
+                      "1. Serves it 2) Hides nothing.", "1. Retries 2. times. 2) Hides nothing."):
             with self.assertRaises(Fail) as e:
                 self.ready(given)
             self.assertIn("(you gave 1)", str(e.exception), given)
             self.assertIn('--vision "<answers>" (a line each, or numbered in order on one line: "1. … 2. …")',
                           str(e.exception))
         self.assertNotIn("vision_answers", self.task)
+
+    def test_three_questions_a_promise_s_number_in_an_answer_and_one_line(self):
+        # #690, review round 3: a promise's number ending an answer stays its words; a number right after the first
+        # "1." is answer 1's own, never one after it; a second place a 2. could start is refused
+        self.put(self.wt, "VISION.md", TEXT.replace("2. Does it hide anything?\n",
+                                                   "2. Does it hide anything?\n3. Is anything unlisted?\n"))
+        self.launch.brief(self.store, self.task, None, "sp1", ["claude"])
+        self.task["state"] = "running"
+        self.commit(self.wt, "work", "a.txt")
+        with self.assertRaises(Fail) as e:
+            self.ready("1. 7. 2. See promise 2. It covers message delivery. 3. Nothing unlisted.")
+        self.assertIn('(a line each, or numbered in order on one line: "1. … 2. … 3. …")', str(e.exception))
+        with self.assertRaises(Fail):
+            self.ready("1. Retries 2. times. 2. 3. Nothing unlisted.")
+        self.assertNotIn("vision_answers", self.task)
+        self.ready("1. 7. 2. Hides nothing. 3. Nothing unlisted.")
+        self.assertEqual(self.task["vision_answers"], ["1. 7.", "2. Hides nothing.", "3. Nothing unlisted."])
+        self.ready("1. Serves promise 1. 2. Hides nothing. 3. Already covered by promise 3.")
+        self.assertEqual(self.task["vision_answers"], ["1. Serves promise 1.", "2. Hides nothing.",
+                                                       "3. Already covered by promise 3."])
 
     def gh(self, body):
         """A pull request on a fake GitHub: (its description now, the calls)."""
