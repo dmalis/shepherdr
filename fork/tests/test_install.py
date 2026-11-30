@@ -486,7 +486,7 @@ class Outcomes(World):
         self.assertEqual(out["update"], "ok")
         st = self.st()
         self.assertEqual((st["phase"], self.head()), ("installed", self.C))
-        self.assertEqual(st["install"]["before"]["assistants"], ["t1"], "this machine's Assistants")
+        self.assertEqual(st["install"]["before"]["assistants"], ["sp1/assistant"], "this machine's Assistants, by space and role")
         self.assertEqual(len(self.asks()), 1)
         out = self.health()
         self.assertEqual((out["outcome"], out["version"], out["tag"]), ("installed", "3.2.22", "ours-3.2.22-1"))
@@ -669,6 +669,21 @@ class Outcomes(World):
         self.assertEqual(out["mcp"][2]["state"], "present")
         self.assertEqual(out["mcp"][2]["what"], "nothing to do")
 
+    def test_a_registration_turned_off_since_is_unsure_and_the_backup_keeps_what_was_seen(self):
+        """#739, item 1: the same command, arguments and environment, but the server disabled, isn't as it was; the
+        owner-only file's `after` is the entry the agent's list shows now, never the add the move planned."""
+        old = install.names.OLD + "-mcp"
+        off = {"name": "fb", "transport": {"type": "stdio", "command": old, "args": ["--api-key", self.SECRET]},
+               "enabled": False}
+        out, _, _ = self.mcp_rollback((0, json.dumps([off]), ""))
+        self.assertEqual((out["mcp"][2]["state"], out["mcp"][2]["what"]), ("unsure", "compare with the backup"))
+        with open(os.path.join(self.root, out["mcp_file"][2:])) as f:
+            kept = json.load(f)
+        self.assertEqual(kept[2]["after"], off, "the observed entry")
+        self.assertEqual(kept[0]["after"], {"command": old, "args": ["--api-key", self.SECRET]})
+        self.assertIsNone(kept[1]["after"], "missing now: nothing was seen")
+        self.assertNotIn("put_new", json.dumps(kept))
+
     def test_a_rollback_with_nothing_changed_has_a_plain_mcp_line(self):
         self.assertEqual(install.registrations_line([]), (True, None))
         p = state.Paths(self.root)
@@ -805,7 +820,7 @@ class Outcomes(World):
     def test_each_health_line_fails_into_a_rollback(self):
         cases = {
             "files": lambda: self.spoil(os.path.join(self.share, "service", "main.ts")),
-            "assistants": lambda: self.set(assistants_after=[{"target": "t9", "route": ""}]),
+            "assistants": lambda: self.set(assistants_after=[{"target": "t9", "route": "", "space": "sp9"}]),
             "scheduler": lambda: self.set(stale_scheduler=True),
             "record": lambda: self.set(not_whole=True),
             "web": lambda: os.remove(os.path.join(self.share, "web", "dist", "index.html")),
@@ -832,8 +847,36 @@ class Outcomes(World):
                 self.assertEqual(self.rollback()["outcome"], "rolled-back")
 
     def test_a_far_assistant_dropping_isnt_this_install(self):
-        self.set(plan=["ok"], assistants_after=[{"target": "t1", "route": ""}])
+        self.set(plan=["ok"], assistants_after=[{"target": "t1", "route": "", "space": "sp1"}])
         self.install()
+        self.assertEqual(self.health()["outcome"], "installed")
+
+    def test_an_assistant_carried_over_to_a_new_terminal_is_present(self):
+        """#738: the update carried the space's Assistant over to a new terminal (its own conversation there): it is
+        the same space's Assistant, so health passes; counting terminals called for a rollback of a good install."""
+        self.set(plan=["ok"], assistants_after=[{"target": "t7", "route": "", "address": "t7", "space": "sp1"}])
+        self.install()
+        self.assertEqual(self.health()["outcome"], "installed")
+
+    def test_a_spaces_assistant_gone_or_another_role_left_still_fails(self):
+        for after in ([], [{"target": "t1", "route": "", "space": "sp1", "role": "everything"}]):
+            with self.subTest(after):
+                self.reset_world()
+                self.set(plan=["ok", "ok"], assistants_after=after)
+                self.install()
+                with self.assertRaises(Refused) as e:
+                    self.health()
+                self.assertEqual([x["line"] for x in e.exception.fields["lines"] if not x["ok"]], ["assistants"])
+                self.set(assistants_after=None)
+                self.assertEqual(self.rollback()["outcome"], "rolled-back")
+
+    def test_an_install_begun_before_this_counts_its_assistants(self):
+        """A before-picture of terminals (an install begun by the older pipeline): as many of this machine's
+        Assistants as before, wherever they run."""
+        self.set(plan=["ok"], assistants_after=[{"target": "t7", "route": "", "space": "sp1"}])
+        self.install()
+        with state.locked(self.p) as st:
+            st["install"]["before"]["assistants"] = ["t1"]
         self.assertEqual(self.health()["outcome"], "installed")
 
     def test_a_scratch_root_skips_the_live_lines(self):

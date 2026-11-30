@@ -261,7 +261,8 @@ class World(unittest.TestCase):
         self.cfg = {"root": self.root, "folder": self.folder, "store": self.store, "log": self.log,
                     "sched_pid": self.sched.pid,
                     "tasks": {self.RUN: {"state": "running", "automation": 7}}, "autos": {"7": {"may_update": True}},
-                    "assistants": [{"target": "t1", "route": ""}, {"target": "far/t2", "route": "far"}],
+                    "assistants": [{"target": "t1", "route": "", "address": "t1", "space": "sp1"},
+                                   {"target": "far/t2", "route": "far", "address": "t2", "space": "sp2"}],
                     "assistants_after": None, "updates": {}, "plan": []}
         self.save_cfg()
         # Shepherdr installed under the root from the install folder at B

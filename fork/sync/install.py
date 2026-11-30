@@ -489,7 +489,9 @@ def registrations_now(s, p, rows, now=time.time):
         entries.append({"agent": r["agent"], "scope": scope, "name": str(r.get("name")), "state": state_,
                         "what": WHAT[state_]})
         kept.append({**{k: r.get(k) for k in ("agent", "scope", "project", "name")}, "state": state_,
-                     "before": before, "after": r.get("put_new"), "put_back": r.get("put_back")})
+                     # #739: what its agent's list shows now (None when missing or unread), never the planned add
+                     "before": before, "after": here if isinstance(here, dict) else None,
+                     "put_back": r.get("put_back")})
     os.makedirs(p.dir, exist_ok=True)
     fd, path = tempfile.mkstemp(prefix=time.strftime("rollback-mcp-%Y%m%d-%H%M%S-", time.gmtime(now())),
                                 suffix=".json", dir=p.dir)     # 0600: its rows can hold keys
@@ -530,8 +532,11 @@ def _codex_servers(s):
 
 
 def _codex_run(server):
+    """What makes a Codex registration the same: its command, arguments and environment, and whether it is enabled
+    (#739: one turned off isn't as it was; Codex's default is on)."""
     tr = (server or {}).get("transport") or {}
-    return tr.get("command"), list(tr.get("args") or []), dict(tr.get("env") or {})
+    return (tr.get("command"), list(tr.get("args") or []), dict(tr.get("env") or {}),
+            (server or {}).get("enabled", True) is not False)
 
 
 def registrations_line(entries, shown=None):
@@ -593,14 +598,29 @@ def hooks_would_change(s, repo, sha):
 
 # --- Assistants and the scheduler (live only) ---
 
+ASSISTANT_KEY = "/"     # "<space>/<role>": a before-picture of Assistants; one without it is an older list of terminals
+
+
 def assistants(refresh=False):
-    """This machine's live Assistants' targets, or None when they can't be read. Other machines' aren't touched by
-    an install here, so a link that drops meanwhile doesn't fail it."""
+    """This machine's live Assistants, each as "<space>/<role>" (#738: an Assistant the update carried over to a new
+    terminal is the same space's Assistant, so never its terminal), or None when they can't be read. Other machines'
+    aren't touched by an install here, so a link that drops meanwhile doesn't fail it."""
     code, out, _ = run([names.task(), "assistants", "--json"] + (["--refresh"] if refresh else []), timeout=120)
     rows = json_line(out) if code == 0 else None
     if not isinstance(rows, list):
         return None
-    return sorted({r["target"] for r in rows if isinstance(r, dict) and r.get("target") and not r.get("route")})
+    return sorted({f"{r.get('space') or r.get('folder') or r['target']}{ASSISTANT_KEY}{r.get('role') or 'assistant'}"
+                   for r in rows if isinstance(r, dict) and r.get("target") and not r.get("route")})
+
+
+def assistants_back(had, now_):
+    """Every Assistant of the before-picture is listed again. An older picture names terminals, which an update may
+    replace: then as many of this machine's Assistants as before."""
+    if now_ is None:
+        return False
+    if all(ASSISTANT_KEY in x for x in had):
+        return not (set(had) - set(now_))
+    return len(now_) >= len(had)
 
 
 def scheduler_now(path):
@@ -1133,7 +1153,19 @@ def install(p, run_key, folder, repo, sha, live=True, hostname=None, env=None, n
                          "base_version": base.get("version"), "at": state.stamp(), "before": before, "ask": None,
                          "update": None, "health": None}
         st["rollback"] = None
+    arm_watchdog(p, repo, s.live)
     return move_and_ask(p, s, run_key, folder, sha, base=before_base(snap), now=now, sleep=sleep)
+
+
+def arm_watchdog(p, repo, live):
+    """dmalis/shepherdr#738: the phase is open, so the watchdog's timer is set before anything moves; if this run
+    dies or stalls, the timer finishes the install with these same steps (fork/sync/watchdog.py). A timer that can't
+    be set is recorded and never stops the install."""
+    from . import watchdog                # it imports this module
+    got = watchdog.arm(p, repo, live)
+    with state.locked(p) as st:
+        st["timer"] = {"at": state.stamp(), "set": got}
+    return got
 
 
 def before_base(st):
@@ -1263,8 +1295,7 @@ def health_lines(s, repo_folder, sha, ins, update, candidate=True, sleep=time.sl
         had = ins.get("before", {}).get("assistants") or []
 
         def all_there():
-            now_ = assistants(refresh=True)
-            return now_ is not None and not (set(had) - set(now_))
+            return assistants_back(had, assistants(refresh=True))
         if not line("assistants", None if until(all_there, health_wait_s(), sleep) else
                     "an Assistant that ran before the update isn't listed"):
             return out
@@ -1588,6 +1619,7 @@ def recover(p, run_key, folder, live=True, hostname=None, env=None, now=time.tim
             st["rollback"] = rb = {"sha": target, "from": left, "recover": True, "version": point.get("version"),
                                    "tag": point.get("tag"), "at": state.stamp(), "before": before, "ask": None,
                                    "update": None, "took_lease": run_key if took else None}
+        arm_watchdog(p, os.getcwd(), s.live)
     target, left = rb["sha"], rb.get("from")
     if not rb.get("ask"):
         if not folder_at(s, left, target):

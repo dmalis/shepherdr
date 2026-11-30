@@ -33,6 +33,9 @@ when its step passed.
   patch-list [--at <sha>]                  the patches this tree (or that commit) carries: fork/patches/<issue>.json
   patch-tests [--issue <n>]                runs each patch's tests in this tree (only those named)
   clear-broken                             the person's only: clears a broken phase (refused in a task's terminal)
+  watchdog [--repo <worktree>]             the install timer's look: an install left open 20 minutes by a run still
+                                           open is finished with the install step's own outcome, health and
+                                           rollback, and the person told; no install open removes the timer
 
 The git steps work in the current folder, the run's worktree (--repo names another). Every subcommand takes
 --root <dir> (the home unless named: the rehearsal and tests use a scratch one). A new step is one more entry in
@@ -45,7 +48,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))  # fork/
 
-from sync import gate, install, issues, labels, merged, patches, public, release, state, vision  # noqa: E402
+from sync import gate, install, issues, labels, merged, patches, public, release, state, vision, watchdog  # noqa: E402
 from sync.state import Refused  # noqa: E402
 
 
@@ -486,6 +489,15 @@ def finish_args(c):
                                                           "installs (#230: by default no run waits; a later one reads it)")
 
 
+def watchdog_step(a, p):
+    """The install timer's look (fork/sync/watchdog.py): it never starts an install, only finishes one."""
+    return watchdog.watchdog(p, os.path.abspath(a.repo), live=live(a))
+
+
+def watchdog_args(c):
+    c.add_argument("--repo", default=".", help="the run's worktree, for health's reads (default: here)")
+
+
 COMMANDS = [
     ("preflight", "checks the repo, takes the run's lease, reads state, says where to resume", preflight_only_args,
      preflight),
@@ -512,6 +524,8 @@ COMMANDS = [
     ("patch-list", "the patches a tree or a commit carries", patch_list_args, patch_list),
     ("patch-tests", "runs each patch's tests (fork/patches/<issue>.json)", patch_tests_args, patch_tests),
     ("clear-broken", "the person's only: clears a broken phase", None, clear_broken),
+    ("watchdog", "the install timer's look: finishes an install left open, never starts one", watchdog_args,
+     watchdog_step),
 ]
 
 

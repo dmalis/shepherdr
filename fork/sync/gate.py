@@ -91,11 +91,15 @@ def check_runs(sha):
 
 def runs_state(runs, names, skip=()):
     """{name: "success" | "running" | "missing" | "failed: <conclusion>"} for each needed name. A run that ended with a
-    conclusion in `skip` counts as never run; a name whose every run did is NEWER."""
+    conclusion in `skip` counts as never run; a name whose every run did is NEWER. A cancelled run beside another run
+    of the same check on the same commit counts as never run too (#738): that other run decides, as for main."""
     out = {}
     for n in names:
         every = [r for r in runs if r.get("name") == n]
         mine = [r for r in every if not (r.get("status") == "completed" and r.get("conclusion") in skip)]
+        others = [r for r in mine if not (r.get("status") == "completed" and r.get("conclusion") == "cancelled")]
+        if others:
+            mine = others
         if not mine:
             out[n] = NEWER if every else "missing"
         elif any(r.get("status") == "completed" and r.get("conclusion") != "success" for r in mine):
