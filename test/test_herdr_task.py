@@ -3702,7 +3702,7 @@ class WorkAfterTheMerge(unittest.TestCase):
         self.git(self.task["worktree"], "reset", "-q", "--hard", tip)
         self.put("rule.py", "if on:\n    run()\n    log()\n", "Log each run, again")
         self.assertIsNone(self.after_merge.record(self.store, self.task, force=True))
-        carried = self.task["after_merge_carried_branch"]
+        carried = self.task["after_merge_carries"][-1]
         self.assertEqual(self.git(self.main, "show", f"{carried}:rule.py"), "if on:\n    run()\n    log()")
 
     def test_a_patch_reverted_on_main_beside_a_new_one_is_offered_too(self):
@@ -3728,11 +3728,44 @@ class WorkAfterTheMerge(unittest.TestCase):
         got = self.after_merge.record(self.store, self.task, force=True)
         self.assertTrue(got.get("follow_up"))
         self.assertFalse(self.after_merge.unsaved(self.store, self.task), "carried: proven on its follow-up's branch")
-        self.git(self.main, "branch", "-f", self.task["after_merge_carried_branch"], "main")
-        got = self.after_merge.record(self.store, self.task, force=True)
+        self.git(self.main, "branch", "-f", self.task["after_merge_carries"][-1], "main")
+        got = self.after_merge.record(self.store, self.task)  # review 3: read again on its own, the follow-up moved
         self.assertEqual([c["s"] for c in got["commits"]], ["Retry"])
         self.assertFalse(got.get("follow_up"))
         self.assertTrue(self.after_merge.unsaved(self.store, self.task))
+
+    def test_a_follow_up_that_reverted_what_it_carried_keeps_the_work(self):
+        """#630 review 3: its follow-up's branch has the carried commit, then a revert of it: the change is on no tip, so
+        it's offered again and its worktree kept (each commit is checked against the follow-up's branch as it is now)."""
+        tip = self.merged()
+        self.task.update(state="done", merged=True, merged_head=tip, merged_head_by="github", space="sp1")
+        self.put("retry.txt", "retry\n", "Retry")
+        self.follow_up()
+        self.assertTrue(self.after_merge.record(self.store, self.task).get("follow_up"))
+        br = f"refs/heads/{self.task['after_merge_carries'][-1]}"
+        back = self.git(self.main, "commit-tree", self.git(self.main, "rev-parse", f"{br}~1^{{tree}}"), "-p", br,
+                        "-m", "Revert Retry")
+        self.git(self.main, "update-ref", br, back)
+        got = self.after_merge.record(self.store, self.task)
+        self.assertEqual([c["s"] for c in got["commits"]], ["Retry"])
+        self.assertTrue(self.after_merge.unsaved(self.store, self.task))
+
+    def test_two_follow_ups_never_make_a_third(self):
+        """#630 review 3: one follow-up carried Retry, a second Time out: each commit is on one of their branches, so
+        nothing is left and a third follow-up is refused, never one that carries Retry again."""
+        from herdr_task.base import Fail
+        tip = self.merged()
+        self.task.update(state="done", merged=True, merged_head=tip, merged_head_by="github", space="sp1")
+        self.put("retry.txt", "retry\n", "Retry")
+        self.follow_up()
+        self.put("timeout.txt", "timeout\n", "Time out")
+        self.assertEqual([c["s"] for c in self.after_merge.record(self.store, self.task)["commits"]], ["Time out"])
+        self.follow_up()
+        self.assertEqual(len(self.task["after_merge_carries"]), 2)
+        self.assertIsNone(self.after_merge.left_after(self.store, self.task))
+        self.assertFalse(self.after_merge.unsaved(self.store, self.task))
+        with self.assertRaises(Fail):
+            self.follow_up()
 
     def test_a_commit_merged_into_main_then_reverted_beside_a_new_one_is_offered_too(self):
         """#630 review 2: the very commit merged into main (git cherry leaves it out: main holds it by history), that
@@ -4476,6 +4509,51 @@ class WorkOnARenamedBranch(unittest.TestCase):
         self.assertIn(named, self.said("--pr", "2"), "merged into release and reverted: not there now")
         self.on_github("release", ("cherry-pick", only))
         self.assertNotIn("This checkout has", self.said("--pr", "2"))
+
+    def test_a_follow_up_reset_after_a_rename_offers_the_work_again(self):
+        """#630 review 3: its follow-up carries Retry; the checkout renamed, then the follow-up's branch reset to main:
+        ready offers Retry again, never "carries its later commits"."""
+        self.done_after(self.more_work)
+        self.ok("follow-up", self.key)
+        self.assertIn("carries its later commits", self.said())
+        self.git(self.wt, "branch", "-m", self.branch, "login-part-2")
+        follow = self.task(self.task()["after_merge"]["follow_up"]["ref"])
+        self.git(follow["worktree"], "reset", "-q", "--hard", "origin/main")
+        words = self.said()
+        self.assertNotIn("carries its later commits", words)
+        self.assertNotIn("End your turn", words)
+        self.assertIn("(\"Retry keeps the login\")", words)
+
+    def test_a_commit_the_pull_request_reverted_is_still_carried(self):
+        """#630 review 3: #2's branch has Retry and then a revert of it; the checkout has Retry and Time out: both are
+        carried over, since neither #2 nor main has Retry's change now."""
+        self.renamed_with_a_second_pr()
+        self.on_github("login-part-2", ("revert", "--no-edit", "HEAD"))
+        self.commit("timeout.txt", "time out\n", "Time out")
+        words = self.said("--pr", "2")
+        self.assertIn("This checkout has 2 commits #2 doesn't (\"Retry keeps the login\"; \"Time out\")", words)
+        pick = shlex.split(next(c for c in re.findall(r"`([^`]*)`", words) if c.startswith("git cherry-pick")))
+        self.assertEqual([self.git(self.wt, "log", "-1", "--format=%s", c) for c in pick[2:]],
+                         ["Retry keeps the login", "Time out"])
+
+    def test_what_a_rebase_onto_the_target_took_is_never_carried(self):
+        """#630 review 3: #2 into release, opened before release gained legacy.txt; the checkout rebased onto release
+        (taking legacy.txt), then committed more; release reverted legacy.txt: only the checkout's own commit is
+        carried, never the one it took from release."""
+        self.git(self.repo, "--git-dir", self.th.gh_remote, "branch", "release", "main")
+        self.git(self.repo, "fetch", "-q", "origin")
+        self.renamed_with_a_second_pr(more=False, base="release")
+        with open(os.path.join(self.repo, "legacy.txt"), "w") as f:
+            f.write("legacy\n")
+        legacy = self.on_github("release", ("add", "--", os.path.join(self.repo, "legacy.txt")),
+                                ("commit", "-q", "-m", "Legacy setting"))
+        self.git(self.wt, "fetch", "-q", "origin")
+        self.git(self.wt, "rebase", "-q", "origin/release")
+        self.commit("twice.txt", "retry twice\n", "Retry twice")
+        self.on_github("release", ("revert", "--no-edit", legacy))
+        words = self.said("--pr", "2")
+        self.assertIn("This checkout has 1 commit #2 doesn't (\"Retry twice\")", words)
+        self.assertNotIn("Legacy", words)
 
     def test_a_rewritten_checkout_without_its_merged_head_here_gives_cant_tell(self):
         """#630 review 2: rebased with two commits; main fast-forwarded to the first, took a copy of the second, then

@@ -83,19 +83,34 @@ def carried(s, t, wt, v):
     main = s.loc["folder"]
     # what its own pull request already has (merged or not) is never work to carry
     own = (t.get("merged_head"), (t.get("pushed") or {}).get("sha"))
-    # dmalis/shepherdr#630: read against #n's head and the branch it merges into, never its task's old base; the branch
-    # it merges into only by effect (a commit merged there by history, then reverted, is still work to carry)
+    # dmalis/shepherdr#630: read against #n's head and the branch it merges into, never its task's old base
     into = target(main, v.get("baseRefName") or "main")
-    nots = [head] + [x for x in own if x and _rev(main, f"{x}^{{commit}}")]
-    ok, out, _ = git(wt, "log", "--reverse", "--format=%H %P%x09%s", "HEAD", "--not", *nots)
+    own = [x for x in own if x and _rev(main, f"{x}^{{commit}}")]
+    ok, out, _ = git(wt, "log", "--reverse", "--format=%H %P%x09%s", "HEAD", "--not", head, *([into] if into else []), *own)
+    look = f"`git -C {_q(wt)} log --oneline HEAD --not {head}`"
     if not ok:
         return (f" Herdr can't tell which commits only this checkout has (git couldn't compare it with #{n}'s head): "
-                f"look with `git -C {_q(wt)} log --oneline HEAD --not {head}` before the new task starts.")
+                f"look with {look} before the new task starts.")
 
     def there(c):
         """Its change is on #n's head or on the branch #n merges into exactly, now (cherry-picked or merged there, never
         reverted since): no work to carry."""
         return has(wt, head, c) is True or bool(into and has(wt, into, c) is True)
+    # a commit #n's head or its target holds by history whose change isn't there now (merged there, then reverted):
+    # this checkout's own when it is on its own line since its merge (or, rewritten, since it met the target), carried
+    # then; one that came in through a merge can't be told from what it took from elsewhere: said, never guessed
+    since = next((x for x in own if git(wt, "merge-base", "--is-ancestor", x, "HEAD")[0]), None) or \
+        (git(wt, "merge-base", "HEAD", into)[1] if into else None)
+    listed = {ln.split()[0] for ln in out.splitlines() if ln.strip()}
+    mine, doubt = [], []
+    if since:
+        line = git(wt, "rev-list", "--first-parent", "HEAD", f"^{since}", *(f"^{x}" for x in own))[1].split()
+        ok2, more, _ = git(wt, "log", "--reverse", "--no-merges", "--format=%H%x09%s", "HEAD", f"^{since}",
+                           *(f"^{x}" for x in own))
+        for ln in (more.splitlines() if ok2 else []):
+            one, _, subject = ln.partition("\t")
+            if one and one not in listed and not there(one):
+                (mine if one in line else doubt).append((one, subject))
     every, merges = [], []
     for ln in (out.splitlines() if ok else []):
         shas, _, subject = ln.partition("\t")
@@ -107,15 +122,25 @@ def carried(s, t, wt, v):
                 continue  # a clean merge has nothing of its own to carry
             merges.append((one, subject))
         every.append((one, subject))
+    if mine:
+        order = git(wt, "rev-list", "--reverse", "--topo-order", "HEAD", f"^{since}")[1].split()
+        every = sorted(every + mine, key=lambda r: order.index(r[0]) if r[0] in order else -1)
     rows = [r for r in every if r not in merges]
+    unsure = ""
+    if doubt:
+        one = len(doubt) == 1
+        unsure = (f" Herdr can't tell whether {counted(len(doubt))} ({subjects(doubt)}) {'is' if one else 'are'} this "
+                  f"checkout's own: {'it' if one else 'they'} came in through a merge, and {'its' if one else 'their'} "
+                  f"change isn't on #{n} or {v.get('baseRefName') or 'main'} now. Look with "
+                  f"`git -C {_q(wt)} log --oneline HEAD --not {since}` and carry over what is its own.")
     if not every:
-        return ""
+        return unsure
     them = "it" if len(every) == 1 else "them"
     named = f" This checkout has {counted(len(every))} #{n} doesn't ({subjects(every)})"
     if here(wt) == branch and git(wt, "merge-base", "--is-ancestor", head, "HEAD")[0]:
         from .github import remote_of
         return (f"{named}: push {them} first (`git push {_q(remote_of(wt))} HEAD:{_q(branch)}` in {_q(wt)}), or the new "
-                f"task starts without {them}.")
+                f"task starts without {them}." + unsure)
     said = f"{named}, and #{n}'s branch {branch} isn't this checkout's to push to: carry {them} over in the new task, in its worktree once it starts"
     if rows:
         said += f" (`git cherry-pick {' '.join(r[0] for r in rows)}`)"
@@ -125,7 +150,7 @@ def carried(s, t, wt, v):
                  f"{subjects(merges)} {'has' if len(merges) == 1 else 'have'} edits of {'its' if len(merges) == 1 else 'their'} "
                  f"own that a cherry-pick leaves out: redo {'that merge' if len(merges) == 1 else 'each merge'} there and "
                  f"bring those edits over ({'; '.join(f'`git show --remerge-diff {m[0]}`' for m in merges)} shows them)")
-    return said + "."
+    return said + "." + unsure
 
 
 def target(main, branch):

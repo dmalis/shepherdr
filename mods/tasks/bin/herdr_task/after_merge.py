@@ -73,7 +73,7 @@ def _put(folder, base, onto, tip):
     return (tree, ok) if re.fullmatch(r"[0-9a-f]{40,64}", tree) else (None, None)
 
 
-def proof(main, t, tip, up, carried=None, since=None):
+def proof(main, t, tip, up, along=(), since=None):
     """#630: whether all a checkout's work since its merge is on its base's tip `up` now: (sure, files, why), as landed()
     plus why when it can't tell. Its work starts at `since`, else its merged head when that is under tip. Rewritten
     after its merge (a rebase), its own commits are those its base doesn't have; the commits it took from its base on
@@ -85,7 +85,7 @@ def proof(main, t, tip, up, carried=None, since=None):
     head = t.get("merged_head")
     head = head if head and _rev(main, f"{head}^{{commit}}") else None
     if since or (head and _in(main, head, tip)):
-        sure, files = landed(main, up, since or head, tip, carried)
+        sure, files = landed(main, up, since or head, tip, along)
         return sure, files, couldnt if sure is None else None
 
     def met(a):
@@ -94,7 +94,7 @@ def proof(main, t, tip, up, carried=None, since=None):
     own = None if _in(main, tip, up) else met(up)
     wide = met(head) if head else None
     if own:
-        sure, files = landed(main, up, own, tip, carried)
+        sure, files = landed(main, up, own, tip, along)
         if sure is not True or (wide and wide == own):
             return sure, files, couldnt if sure is None else None
         if not wide:
@@ -102,7 +102,7 @@ def proof(main, t, tip, up, carried=None, since=None):
                               f"are its own, and its tree still differs from {up}")
     elif not wide:
         return None, [], f"its tip is under {up} and no merged head is known here to tell its own commits by"
-    sure, files = landed(main, up, wide, tip, carried)
+    sure, files = landed(main, up, wide, tip, along)
     if sure is None:
         return None, [], couldnt
     if sure or not own:
@@ -125,37 +125,39 @@ def has(main, onto, sha):
     return bool(clean and tree == have)
 
 
-def carried_ref(main, t, s=None):
-    """What a follow-up really carries (#630): its own branch's tip while that is here (as it recorded it, else as its
-    task says); None when none is here. Never the tip it was cut from: that holds the commits, not proof it has them."""
-    br = t.get("after_merge_carried_branch")
-    if not br and s is not None:
+def follow_branches(main, t, s=None):
+    """The tips of its follow-ups' own branches that are here now (#630): each follow-up's, as it recorded it, else as
+    its task says. Never the tip they were cut from: that holds the commits, not proof a follow-up has them."""
+    names = list(t.get("after_merge_carries") or [])
+    if s is not None:
         fid = ((t.get("after_merge") or {}).get("follow_up") or {}).get("id")
-        br = next((x.get("branch") for x in s.data.get("tasks", []) if fid and x.get("id") == fid), None)
-    return _rev(main, f"refs/heads/{br}^{{commit}}") if br else None
+        names += [x.get("branch") for x in s.data.get("tasks", []) if fid and x.get("id") == fid]
+    tips = []
+    for br in names:
+        sha = _rev(main, f"refs/heads/{br}^{{commit}}") if br else None
+        if sha and sha not in tips:
+            tips.append(sha)
+    return tips
 
 
-def _held(main, t, ref, head, carried):
-    """Whether its follow-up's branch `ref` has every change its source had up to the carried tip (#630): putting
-    them (since its merged head, else since where they met) onto it changes nothing."""
-    if not ref:
-        return False
-    since = head if head and _in(main, head, carried) else git(main, "merge-base", ref, carried)[1]
-    tree, clean = _put(main, since or None, ref, carried)
-    return bool(tree and clean and tree == _tree(main, ref))
+def _carried(main, along, sha):
+    """sha's own change is on one of its follow-ups' branches exactly, now."""
+    return any(has(main, b, sha) is True for b in along)
 
 
-def landed(main, up, since, tip, carried=None):
+def landed(main, up, since, tip, along=()):
     """Whether everything tip changed since `since` is on its base's tip `up` now: (True, []) proven (the same tree, or
     putting those changes onto it changes nothing); (False, files) not (a commit reverted there, say), with the files
-    they'd still change; (None, []) git couldn't tell. carried: a follow-up's carried tip that isn't under tip any more
-    (a reset): what it carries counts as landed too."""
+    they'd still change; (None, []) git couldn't tell. along: its follow-ups' branch tips: what they have counts as
+    landed too."""
     if _tree(main, tip) and _tree(main, tip) == _tree(main, up):
         return True, []
     onto = up
-    if carried and _rev(main, f"{carried}^{{commit}}") and not _in(main, carried, tip):
-        both, clean = _put(main, None, up, carried)
-        onto = both if clean else up
+    for b in along or ():
+        if not _in(main, b, tip):
+            met = git(main, "merge-base", up, b)[1]
+            both, clean = _put(main, met or None, onto, b)
+            onto = both if both and clean else onto
     have = _tree(main, onto)
     if not since or not have:
         return None, []
@@ -212,17 +214,9 @@ def left_after(s, t, ask=False, most=MOST, tip=None):
         return _unsure(tip, gone)  # #630: nothing to compare with, so never "nothing came after"
     up = upstream(s, t)
     head = merged_head(s, t, ask)
-    # the last tip a follow-up really carried (cherry-picked cleanly): what came after it is new
-    carried = t.get("after_merge_carried")
-    carried = carried if carried and _rev(main, f"{carried}^{{commit}}") else None
-    aside = carried and carried_ref(main, t, s)  # #630: what its follow-up's own branch has now
-    if carried and not _held(main, t, aside, head, carried):
-        carried = None  # its follow-up's branch gone or reset: those commits are offered again, and kept
-    if carried and tip == carried:
-        return None
-    if carried and _in(main, carried, tip):
-        since, aside = carried, None
-    elif head:
+    # #630: what its follow-ups' own branches have now; a commit whose change one has is carried, each checked
+    along = follow_branches(main, t, s)
+    if head:
         if tip == head or _in(main, tip, head):
             return None
         # its branch rebased since (onto its base, say): what isn't in the base is what came after
@@ -250,14 +244,14 @@ def left_after(s, t, ask=False, most=MOST, tip=None):
             listed = {r[1] for r in rows}
             rows += [["-"] + ln.split(" ", 1) for ln in out.splitlines()
                      if ln and ln.split(" ", 1)[0] not in listed and has(main, up, ln.split(" ", 1)[0]) is not True]
-    if aside:
-        rows = [r for r in rows if has(main, aside, r[1]) is not True]  # its follow-up has this very change
+    if along:
+        rows = [r for r in rows if not _carried(main, along, r[1])]  # a follow-up's branch has this very change
     if not rows:
         return None
     every = [{"sha": r[1], "s": r[2] if len(r) > 2 else ""} for r in rows]
     # #630: on its base by history or by patch (git cherry's "-") is said only once their changes are proven to be there
     # now, as a whole (a revert there since, or a merge that kept the base's side, isn't)
-    sure, _, why = proof(main, t, tip, up, aside, since if since != up else None)
+    sure, _, why = proof(main, t, tip, up, along, since if since != up else None)
     if sure:
         return {"n": len(every), "commits": every[:most] if most else every, "tip": tip, "on_main": True}
     # not proven: each commit whose own change isn't on its base now (git cherry's "+", or a "-" reverted there since),
@@ -286,8 +280,8 @@ def record(s, t, ask=False, force=False):
     main = s.loc["folder"]
     br = t.get("branch")
     tip = _rev(main, f"refs/heads/{br}") if br else None
-    # #630's "2:": a key from before its proof is read again
-    key = f"2:{tip}:{_rev(main, upstream(s, t)) if tip else ''}"
+    # #630's "3:": a key from before its proof is read again; a follow-up's branch moved reads it again too
+    key = f"3:{tip}:{_rev(main, upstream(s, t)) if tip else ''}:{','.join(follow_branches(main, t, s))}"
     had = t.get("after_merge")
     if not force and (t.get("after_merge_key") == key):
         return had
@@ -463,7 +457,7 @@ def ready_words(s, t, got, number=None):
         return (f". Herdr can't tell what's left to land on {whose}: {why}. Look at its commits since the merge with "
                 f"`{look}`; to hand in what isn't on {base} yet, {by_pr(2)}")
 
-    def proven(since=None, carried=None):
+    def proven(since=None):
         """#630: before "nothing to land": None once it is proven (landed()), else the words that say what's left or
         that it can't tell."""
         tip_now = _rev(where, ref) if ref else None
@@ -475,7 +469,7 @@ def ready_words(s, t, got, number=None):
         up = upstream(s, t)
         if since and not _in(main, since, tip_now):
             since = None
-        sure, files, why = proof(main, t, tip_now, up, carried_ref(main, t, s), since)
+        sure, files, why = proof(main, t, tip_now, up, follow_branches(main, t, s), since)
         if sure:
             return None
         short = up.split("/", 2)[-1] if up.startswith("refs/") else up  # origin/main, as people write it
@@ -508,7 +502,7 @@ def ready_words(s, t, got, number=None):
         also = f" {Whose} also has {merges}, which a follow-up leaves out (it cherry-picks ordinary commits): {hand}"
     if not got:
         # a rebased checkout no longer has its merged head to count from: its commits read against its base instead
-        loose = _rows(main, tip, t.get("merged_head"), upstream(s, t), carried_ref(main, t, s)) if tip else []
+        loose = _rows(main, tip, t.get("merged_head"), upstream(s, t), follow_branches(main, t, s)) if tip else []
         if loose is None:
             return lead + cant_tell(f"git couldn't list its commits against {upstream(s, t)}")
         if loose:
@@ -519,19 +513,26 @@ def ready_words(s, t, got, number=None):
             return lead + f". {Whose} has {merges}: {hand}"
         return lead + (proven() or f". Nothing on {whose} came after it. End your turn.")
     if follow:
-        carried = follow.get("tip")
-        aside = carried_ref(main, t, s)
-        newer = _rows(main, tip, carried, upstream(s, t), aside) if tip else []
+        # #630: each commit since its merge checked against its follow-ups' branches as they are now
+        newer = _rows(main, tip, t.get("merged_head"), upstream(s, t), follow_branches(main, t, s)) if tip else []
         if newer is None:
             return lead + cant_tell(f"git couldn't list its commits against {upstream(s, t)}")
         said = lead + f". Its follow-up task {fit(follow.get('title'), TITLE_MAX)} carries its later commits"
+        ftip = follow.get("tip") or ""
+        lost = [r for r in (newer or []) if ftip and _in(main, r[0], ftip)]
+        if lost and follow.get("picked") is not False:
+            # #630: commits it carried that its branch doesn't have any more (reset, reverted): offered again
+            one = len(newer) == 1
+            return (lead + f". Its follow-up task {fit(follow.get('title'), TITLE_MAX)} doesn't have "
+                    f"{counted(len(lost))} it carried any more, and {whose} has {counted(len(newer))} no branch here "
+                    f"carries ({_subjects(newer)}): to hand {'it' if one else 'them'} in, {by_pr(len(newer))}" + also)
         if newer:
             said += (f" up to {str(follow.get('tip') or '')[:9]}. {Whose} has {counted(len(newer))} since then that it doesn't carry "
                      f"({_subjects(newer)}): to hand {'it' if len(newer) == 1 else 'them'} in, {by_pr(len(newer))}")
             return said + also
         if also:
             return said + "." + also
-        return said + (proven(carried, aside) or ". End your turn.")
+        return said + (proven() or ". End your turn.")
     if got["on_main"]:
         # proven by left_after (#630): their changes are on its base now
         return lead + (f". Its {counted(got['n'])} since {'is' if got['n'] == 1 else 'are'} already on {base}: nothing "
@@ -553,10 +554,10 @@ def _subjects(rows):
     return "; ".join(f"\"{r[1]}\"" for r in rows[:3]) + (" and more" if len(rows) > 3 else "")
 
 
-def _rows(folder, tip, before, up, carried=None):
+def _rows(folder, tip, before, up, along=()):
     """Ordinary commits on tip after before (when known here) whose change up doesn't have now, oldest first:
     [(sha, subject)]. git cherry's patch-ids find those cherry-picked onto up, and each is checked to be there exactly
-    (#630: reverted since, it's still left); nor one whose change a follow-up's carried tip has (the same change
+    (#630: reverted since, it's still left); nor one whose change a follow-up's branch has now (the same change
     committed again after a reset isn't offered twice). With before under tip, those up holds by history (merged there,
     then reverted) are checked too. None when git couldn't list them."""
     before = before if before and _rev(folder, f"{before}^{{commit}}") else None
@@ -567,8 +568,8 @@ def _rows(folder, tip, before, up, carried=None):
         return None
     rows = [tuple((ln.split(" ", 1) + [""])[:2]) for ln in out.splitlines() if ln.strip()]
     rows = [r for r in rows if has(folder, up, r[0]) is not True]  # its change on up exactly, by patch or by history
-    if rows and carried and _rev(folder, f"{carried}^{{commit}}"):
-        rows = [r for r in rows if has(folder, carried, r[0]) is not True]
+    if rows and along:
+        rows = [r for r in rows if not _carried(folder, along, r[0])]
     return rows
 
 
@@ -690,7 +691,8 @@ def cmd_follow_up(args):
             # carried: newer commits on its branch are offered again; not picked cleanly, its branch stays its own
             # until main has them (unsaved())
             t["after_merge_carried"] = every["tip"]  # the very tip whose commits were picked
-            t["after_merge_carried_branch"] = branch  # #630: where they are now, to check a change against
+            # #630: where they are now, each follow-up's, to check a change against
+            t["after_merge_carries"] = [*(t.get("after_merge_carries") or []), branch]
         s.dirty = True
         argv = worker_argv(s, n, space)
         check_automatic_agent(argv)
