@@ -301,7 +301,9 @@ class AtTheMerge(Base):
         self.addCleanup(p.stop)
         vision_hold.fetch_owed(self.store)
         self.assertEqual(let_go, [], "final check: only a merge still waiting (a Ready task) is fetched for")
+        self.assertNotIn("vision_fetch", self.task, "a task not waiting to merge: its reason dropped")
         self.task["state"] = "ready"
+        self.assertTrue(self.pr_merge(a)[1].startswith("Couldn't reach the base commit"))   # owed again, Ready now
         vision_hold.fetch_owed(self.store)
         self.assertEqual(let_go, [1], "fetched with the list's lock let go")
         self.assertEqual(self.git(self.main, "rev-parse", "refs/remotes/origin/release"), oid)
@@ -310,18 +312,28 @@ class AtTheMerge(Base):
         self.assertEqual(err, vision_hold.HELD, "against GitHub's release it changes the vision file")
         self.assertNotIn("vision_fetch", self.task)
 
-    def test_a_project_that_never_had_it_asks_github_nothing_and_one_that_adds_it_waits(self):
+    def test_a_project_that_never_had_it_judges_each_pull_request_by_its_own_diff(self):
+        """the decision on final check 2: always the pull request's own diff, never a history shortcut"""
         self.task["vision"] = {"state": "missing", "path": "docs/vision.md", "at": 1}
-        self.patch(vision_hold, "watched", lambda s, t: "docs/vision.md")
-        asked = []
-        self.patch(vision_hold, "pr_base", lambda t, call=None: (asked.append(1), self.pr_base)[1])
         a = self.commit(self.wt, "other work", "a.txt")
-        self.assertEqual(self.pr_merge(a)[0], False)
-        self.assertEqual(asked, [], "no commit ever had it: GitHub isn't asked")
+        self.assertEqual(self.pr_merge(a)[0], False, "its diff leaves docs/vision.md alone")
         os.makedirs(os.path.join(self.wt, "docs"))
         b = self.change(rel="docs/vision.md")
         held, err, merged = self.pr_merge(b)
-        self.assertEqual((err, merged, asked), (vision_hold.HELD, [], [1]))
+        self.assertEqual((err, merged), (vision_hold.HELD, []), "its diff adds it")
+
+    def test_a_done_task_s_fetch_reason_is_dropped_and_never_fetched(self):
+        """the decision on final check 2: a Done or closed task never fetches its base again"""
+        let_go = []
+        p = __import__("unittest.mock").mock.patch.object(self.store, "released", create=True,
+                                                          new=lambda: (let_go.append(1), __import__("contextlib").nullcontext())[1])
+        p.start()
+        self.addCleanup(p.stop)
+        for state in ("done", "closed"):
+            self.task.update(state=state, auto_merge="checks", vision_fetch={"name": "release", "oid": "e" * 40, "since": 1})
+            vision_hold.fetch_owed(self.store)
+            self.assertNotIn("vision_fetch", self.task, state)
+        self.assertEqual(let_go, [], "nothing fetched")
 
     def test_a_base_commit_never_fetched_parks_as_unread_in_time(self):
         a = self.change()
@@ -459,12 +471,24 @@ class AtTheMerge(Base):
             commands.cmd_accept(self.args())
         self.assertEqual((self.merges, self.task["state"]), ([], "ready"))
         self.assertEqual(self.task["vision_held"], {"head": a, "why": vision_hold.MOVED + "."})
+        self.assertEqual(self.task["waits_why"], vision_hold.MOVED + ".", "its card says so")
         self.assertNotIn(b, vision_hold.accepted_heads(self.task))
         # the next Accept, of the commit the card shows now, merges it
         self.views = [self.views[0], {"state": "MERGED", "headRefOid": a, "mergeCommit": {"oid": "f00"}}]
         commands.cmd_accept(self.args())
         self.assertEqual(self.task["state"], "done")
         self.assertEqual(self.merges[0][self.merges[0].index("--match-head-commit") + 1], a)
+
+    def test_accept_at_another_commit_keeps_the_hold_while_its_base_can_t_be_read(self):
+        a, b = self.parked_push()
+        c = self.commit(self.wt, "even later", "c.txt")
+        self.views = [{**self.views[0], "headRefOid": c}]
+        self.pr_base = None   # GitHub doesn't say its base just now
+        with self.assertRaises(SystemExit):
+            commands.cmd_accept(self.args())
+        self.assertEqual((self.merges, self.task["state"]), ([], "ready"))
+        self.assertEqual(self.task["vision_held"]["head"], b, "the hold isn't cleared")
+        self.assertNotIn(b, vision_hold.accepted_heads(self.task))
 
     def test_a_merge_that_left_out_the_vision_file_its_base_had_is_held(self):
         """final check 2 (blocker): a branch that never had VISION.md merges its base and leaves the file out: GitHub's
@@ -479,8 +503,9 @@ class AtTheMerge(Base):
         self.assertEqual((err, merged), (vision_hold.HELD, []))
         self.assertEqual(self.task["vision_held"]["why"], vision_hold.WHY + ".")
 
-    def test_a_head_that_isn_t_here_holds_as_unread(self):
-        """final check 2: a push from another checkout, not here: it can't be read, so it waits"""
+    def test_a_second_checkout_s_push_that_isn_t_here_holds_as_unread(self):
+        """final check 2: another checkout re-added the vision file and pushed; that commit isn't here, so its diff
+        can't be read and it waits"""
         held, err, merged = self.pr_merge("f" * 40)
         self.assertEqual((err, merged), (vision_hold.HELD, []))
         self.assertIn("couldn't read whether", self.task["vision_held"]["why"])

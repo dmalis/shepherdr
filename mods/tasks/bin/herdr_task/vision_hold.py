@@ -132,11 +132,19 @@ def fetch_owed(s):
     folder = (getattr(s, "loc", None) or {}).get("folder")
     if not folder or not os.path.isdir(folder):
         return
-    # only a merge still waiting for it: a Ready task whose merge goes on its own or was asked for, not archived
-    owed = sorted({(f["name"], f["oid"]) for t in s.data.get("tasks") or []
-                   if t.get("state") == "ready" and not t.get("archived") and t.get("pr")
-                   and (t.get("auto_merge") or t.get("merge_asked"))
-                   for f in [t.get("vision_fetch") or {}] if f.get("name") and f.get("oid")})
+    # only a merge still waiting for it: a Ready task whose merge goes on its own or was asked for, not archived. Any
+    # other task's reason (Done, closed, back at work) is dropped here, before anything is fetched
+    waiting = []
+    for t in s.data.get("tasks") or []:
+        if not t.get("vision_fetch"):
+            continue
+        if t.get("state") == "ready" and not t.get("archived") and t.get("pr") \
+                and (t.get("auto_merge") or t.get("merge_asked")):
+            waiting.append(t["vision_fetch"])
+        else:
+            t.pop("vision_fetch")
+            s.dirty = True
+    owed = sorted({(f["name"], f["oid"]) for f in waiting if f.get("name") and f.get("oid")})
     owed = [(name, oid) for name, oid in owed if not _have(folder, oid)][:3]
     if not owed:
         return
@@ -187,31 +195,12 @@ def accepted_heads(t):
     return a | moved_reviewed(t, a)
 
 
-def ever_touched(s, head, rel):
-    """False when no commit head reaches ever added, changed or removed rel: then no base's diff has it either (GitHub's
-    is from a merge base, an ancestor of head), and GitHub isn't asked. Every parent of a merge is followed
-    (--full-history: a merge that left out a file its base had still counts), and the file must be absent from head
-    itself. True otherwise: also a head that isn't here (it can't be read) or anything that can't be read."""
-    folder = (getattr(s, "loc", None) or {}).get("folder")
-    if not _have(folder, head):
-        return True
-    spec = ":(literal)" + posixpath.normpath(str(rel).replace(os.sep, "/"))
-    ok, out, _ = git(folder, "log", "-1", "--full-history", "--format=%H", head, "--", spec)
-    if not ok or out.strip():
-        return True
-    ok, out, _ = git(folder, "ls-tree", "--name-only", head, "--", spec[len(":(literal)"):])
-    return not ok or bool(out.strip())
-
-
 def watching(s, t, head):
-    """The vision file a merge on its own of head is judged for, or None: nothing watched (also a project whose folder
-    isn't on this machine, or whose head's history never had the file), Like any other change, or a head the person's
-    Accept covers."""
+    """The vision file a merge on its own of head is judged for, or None: nothing watched, Like any other change, or
+    a head the person's Accept covers. Whether it changes the file is read only from the pull request's own diff
+    (changes()), never from history: a head, base or folder that can't be read holds."""
     rel = watched(s, t)
-    folder = (getattr(s, "loc", None) or {}).get("folder")
-    if not rel or not head or not folder or not os.path.isdir(folder):
-        return None
-    if mode(s, t)[0] != "accept" or head in accepted_heads(t) or not ever_touched(s, head, rel):
+    if not rel or not head or mode(s, t)[0] != "accept" or head in accepted_heads(t):
         return None
     return rel
 
@@ -355,10 +344,14 @@ def settle(s, t, v):
     if head == want:
         accepted(t, want)
         return None
-    t.pop("vision_held", None)
+    was = t.get("vision_held")
     held = merge_hold(s, t, head) if head else None
     if held and held != HELD:
-        return held   # GitHub didn't say its base yet, or it is fetched first: tried again, nothing accepted
+        # GitHub didn't say its base yet, or it is fetched first: tried again, nothing accepted, the hold kept as it was
+        if was:
+            t["vision_held"] = was
+        t.pop("auto_merge", None)
+        return held
     if not held:
         t.pop("auto_merge", None)
         t["vision_held"] = {"head": head, "why": MOVED + "."}
