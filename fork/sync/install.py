@@ -227,8 +227,25 @@ def triage_hold(s, repo, base, sha, links_path=None):
                       gate="triage", blocker="triage-paused", prs=fixes)
 
 
+def installed_names(s):
+    """(entry, package) of the installed copy's task CLI: the name its build's tree has (installed.json's build, in the
+    install folder's history). A rollback across upstream's rename leaves the other name's files beside the ones in
+    use, so the folders alone can't tell; without a readable build, names.py's guess from them."""
+    try:
+        with open(s.record, encoding="utf-8") as f:
+            build = json.load(f).get("build")
+    except (OSError, ValueError, AttributeError):
+        build = None
+    if isinstance(build, str) and build:
+        has = {n: git(s.folder, "cat-file", "-e", f"{build}:mods/tasks/bin/{n}_task")[0] for n in (names.NEW, names.OLD)}
+        if has[names.NEW] != has[names.OLD]:
+            n = names.NEW if has[names.NEW] else names.OLD
+            return os.path.join(s.tasks_bin, f"{n}-task"), f"{n}_task"
+    return names.task_entry(s.tasks_bin), names.package(s.tasks_bin)
+
+
 def probe(s, what, *args):
-    code, out, _ = run([sys.executable, "-c", PROBE, s.tasks_bin, what, names.package(s.tasks_bin), *args],
+    code, out, _ = run([sys.executable, "-c", PROBE, s.tasks_bin, what, installed_names(s)[1], *args],
                        timeout=60)
     v = json_line(out) if code == 0 else None
     return v if isinstance(v, dict) else None
@@ -575,7 +592,7 @@ def service_page(s, timeout=5):
 def tasks_answer(s, timeout=30):
     """The installed shepherdr-task answers: `shepherdr-task list` in a scratch store and folder of its own (what the trial
     covered for our merges, which skip it). Never the person's task lists, never hc. None, or why not."""
-    entry = names.task_entry(s.tasks_bin)
+    entry = installed_names(s)[0]
     if not os.path.isfile(entry):
         return "the installed shepherdr-task isn't there"
     scratch = tempfile.mkdtemp(prefix="fork-sync-tasks-")

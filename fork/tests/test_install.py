@@ -287,6 +287,39 @@ class BeforeAnythingMoves(World):
         self.assertFalse(install.crosses_rename(repo, before, before), "both old: as any install")
         self.assertTrue(install.crosses_rename(repo, None, after), "no baseline: the safe side")
 
+    def test_the_installed_task_cli_is_its_builds(self):
+        """A rollback across the rename leaves the newer name's files beside the older ones in use: the installed
+        build's tree says which the copy runs; without a readable build, the folders' guess (names.py)."""
+        repo = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, repo, ignore_errors=True)
+        git(repo, "init", "-q")
+        git(repo, "config", "user.email", "t@example.invalid")
+        git(repo, "config", "user.name", "t")
+        builds = {}
+        for n in (install.names.OLD, install.names.NEW):
+            for m in (install.names.OLD, install.names.NEW):
+                shutil.rmtree(os.path.join(repo, "mods", "tasks", "bin", f"{m}_task"), ignore_errors=True)
+            os.makedirs(os.path.join(repo, "mods", "tasks", "bin", f"{n}_task"))
+            with open(os.path.join(repo, "mods", "tasks", "bin", f"{n}_task", "__init__.py"), "w") as f:
+                f.write("\n")
+            git(repo, "add", "-A")
+            git(repo, "commit", "-q", "-m", n)
+            builds[n] = git(repo, "rev-parse", "HEAD")
+        share = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, share, ignore_errors=True)
+        tasks_bin = os.path.join(share, "bin")
+        for n in (install.names.OLD, install.names.NEW):   # both left there
+            os.makedirs(os.path.join(tasks_bin, f"{n}_task"))
+            open(os.path.join(tasks_bin, f"{n}-task"), "w").close()
+        record = os.path.join(share, "installed.json")
+        s = mock.Mock(record=record, folder=repo, tasks_bin=tasks_bin)
+        for n in (install.names.OLD, install.names.NEW):
+            with open(record, "w") as f:
+                json.dump({"build": builds[n]}, f)
+            self.assertEqual(install.installed_names(s), (os.path.join(tasks_bin, f"{n}-task"), f"{n}_task"), n)
+        os.remove(record)
+        self.assertEqual(install.installed_names(s)[1], "shepherdr_task", "no build: the folders' guess")
+
     def test_a_missing_hook_file_the_update_would_create_holds(self):
         os.remove(os.path.join(self.root, ".codex", "hooks.json"))
         e = self.refused()
