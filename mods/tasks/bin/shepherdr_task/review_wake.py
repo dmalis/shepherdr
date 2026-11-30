@@ -8,9 +8,9 @@ turn ended without one, cut off say; or it rests past its first turn with none f
 task's worker is idle, the worker hears one line naming the command that collects it. Once per round (its launch row
 keeps `woke`).
 
-The person's Stop holds it back until their next message carries on, Ready or Working: Stop keeps the worker's turn on
-each round still running (stopped()), and no wake goes while the worker is still on that turn (a Working task's
-stopped_by too). A turn Stop couldn't read holds it until that round is collected.
+The person's Stop holds it back, Ready or Working, until they carry it on themselves: Stop marks each round still
+running (stopped(), `stop_hold`), and only their reply to the task or its resume lifts it (carried_on()). The worker's
+later turns don't: Herdr's own news gives it turns too. A Working task's stopped_by holds it as well.
 
 It only reads: the reviewer's hc record and log, the worker's hc status. It sends with news.news_send, Herdr's news
 path (herdr-core's send, only while the worker is idle, not written to and not asking anything: no permission card
@@ -72,25 +72,23 @@ def wake_words(s, t, row, what, why=None):
             "and Herdr says what to do next (no round is used).")
 
 
-def stopped(t, workers):
-    """The person's Stop (commands.cmd_stop, under the task list's lock, after its interrupt): each round still running
-    keeps its worker's turn now (workers: hc get's records), so no wake goes until a later turn (their next message
-    carries on). A turn it couldn't read is kept as None: no wake for that round at all."""
-    k = workers[-1] if workers else {}
-    turn = k.get("turn") if type(k.get("turn")) is int else None
+def stopped(t):
+    """The person's Stop (commands.cmd_stop, under the task list's lock): each round still running keeps `stop_hold`,
+    so no wake goes for it until they carry on (carried_on). Its worker's later turns don't lift it: Herdr's own news
+    (a GitHub notice, say) gives it turns too."""
     for row in (rr.running(t), rr.running(t, design=True)):
         if row:
-            row["stop_turn"] = {"address": k.get("address"), "turn": turn}
+            row["stop_hold"] = now()
 
 
-def held_by_stop(row, k):
-    """Whether the person's Stop still holds this round's wake: its worker (k) is on the turn Stop left it on."""
-    stop = row.get("stop_turn")
-    if not isinstance(stop, dict):
-        return False
-    if stop.get("turn") is None:
-        return True
-    return k.get("address") == stop.get("address") and type(k.get("turn")) is int and k["turn"] <= stop["turn"]
+def carried_on(t):
+    """Their own word carries it on: their reply to the task (commands.cmd_reply) or its resume (cmd_resume). True when
+    a hold came off."""
+    off = False
+    for row in (rr.running(t), rr.running(t, design=True)):
+        if row and row.pop("stop_hold", None) is not None:
+            off = True
+    return off
 
 
 def wake(s, t, report):
@@ -98,18 +96,15 @@ def wake(s, t, report):
     if not rr.on(t) or t.get("state") not in ("running", "ready"):
         return None
     rows = [r for r in (rr.running(t), rr.running(t, design=True)) if r and r.get("address") and not r.get("woke")]
-    done = [(r, got) for r in rows if (got := finished(s, t, r))]
+    done = [(r, got) for r in rows if (got := finished(s, t, r)) and not r.get("stop_hold")]
     if not done or t.get("stopped_by"):
-        return None   # the person stopped it: Herdr doesn't carry it on
+        return None   # the person stopped it (Ready or Working): Herdr doesn't carry it on
     from . import commands as c
     from .agents import front, status_word
     live = c.workers(s, t)
     if not live or front(live[-1]) != "agent" or status_word(live[-1]) not in ("idle", "done"):
         return None
     worker = live[-1]["address"]
-    done = [(r, got) for r, got in done if not held_by_stop(r, live[-1])]
-    if not done:
-        return None   # stopped (Ready or Working) and not carried on since
     row, (what, why) = done[0]
     from .news import news_send
     if not news_send(worker, wake_words(s, t, row, what, why)):

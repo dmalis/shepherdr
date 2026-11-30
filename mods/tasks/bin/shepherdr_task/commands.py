@@ -2251,6 +2251,9 @@ def cmd_resume(args):
         back_to_work(s, t, "resumed")
         from .ask_closed import marked  # dmalis/shepherdr#653: Herdr's own words, never someone writing to an open ask
         a, resumed = start_again(s, t, space, args.agent, args.argv, parent=args.parent, message=marked(RESUME_NUDGE))
+        from .review_wake import carried_on
+        if carried_on(t):   # dmalis/shepherdr#725: resumed, a stopped round's wake goes on too
+            s.dirty = True
         # #1022: the old agent's terminal, its plain shell left (with the status it last reported when
         # it died mid-turn), kept counting as the task's agent: it goes, as switch ends the one it replaces.
         for address in gone:
@@ -2425,7 +2428,7 @@ def cmd_stop(args):
                                       if k.get("address") and type(k.get("turn")) is int}
                 t.pop("retry", None)
             from .review_wake import stopped
-            stopped(t, [detail(k) for k in live])   # dmalis/shepherdr#725: no wake for a round still running, Ready too
+            stopped(t)   # dmalis/shepherdr#725: no wake for a round still running until they carry on, Ready too
             s.dirty = True
             s.save()  # on disk before the lock goes (Store's own save on the way out comes after it)
         v = view(s, t, [detail(k) for k in live_agents(s.key(t))])
@@ -2459,6 +2462,9 @@ def cmd_reply(args):
             s.dirty = True
         sent, started = tell(s, t, str(text), args, person=True)
         if clear_stopped(t):
+            s.dirty = True
+        from .review_wake import carried_on
+        if carried_on(t):   # dmalis/shepherdr#725: their message carries a stopped round's wake on too
             s.dirty = True
         v = view(s, t)
     say(args, {**v, "terminal": sent, "new_agent": started, "reopened": was == "done" and not kept},

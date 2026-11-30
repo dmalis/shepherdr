@@ -149,40 +149,46 @@ class AFinishedReviewerWakesItsIdleWorker(unittest.TestCase):
         [text] = self.sent
         self.assertIn("finished review round 1", text)
 
-    def stopped_until_the_next_message(self, state):
-        """Review rounds 2 and 3: the person's Stop holds the wake, on a Ready task too (Stop keeps no stopped_by there),
-        until their next message gives the worker a new turn."""
+    def reply(self):
+        """The person's reply to the task through the real cmd_reply (its send stubbed: herdr-core's own)."""
+        with mock.patch.object(commands, "tell", lambda *a, **k: ("t1", False)), \
+                mock.patch.object(self.store, "save", lambda: None, create=True):
+            commands.cmd_reply(argparse.Namespace(id="SHEP-1", text=["carry on"], json=False, folder=None))
+
+    def stopped_until_they_carry_on(self, state):
+        """Review rounds 2 to 4: the person's Stop holds the wake, on a Ready task too (Stop keeps no stopped_by there).
+        The worker's later turns (Herdr's own news, a GitHub notice say) don't lift it; only their reply does."""
         row = self.started()
         self.task["state"] = state
         self.stop()
-        self.assertEqual(row["stop_turn"], {"address": "t1", "turn": 3})
+        self.assertTrue(row.get("stop_hold"))
         self.assertEqual(self.task.get("stopped_by"), "you" if state == "running" else None)
         self.answer(row, "Verdict: nothing to fix")
         self.ready_tick()
+        self.task.pop("stopped_by", None)   # a Working task's: stopped_pass clears it once the agent took a turn
+        self.worker.update(turn=4, status={"state": "idle"})   # Herdr's GitHub notice, handled and at rest again
         self.ready_tick()
         self.assertEqual((self.sent, row.get("woke")), ([], None), "stopped: Herdr doesn't carry it on")
-        # their next message: a new turn, then at rest again (a Working task's Stop clears as stopped_pass does)
+        self.reply()
+        self.assertNotIn("stop_hold", row)
         self.task.pop("stopped_by", None)
-        self.worker.update(turn=4, status={"state": "idle"})
         self.ready_tick()
-        self.assertEqual(len(self.sent), 1, "carried on: the wake goes")
+        self.assertEqual(len(self.sent), 1, "they carried it on: the wake goes")
 
-    def test_stop_on_a_ready_task_holds_it_back_until_the_next_message(self):
-        self.stopped_until_the_next_message("ready")
+    def test_stop_on_a_ready_task_holds_it_back_until_they_carry_on(self):
+        self.stopped_until_they_carry_on("ready")
 
-    def test_stop_on_a_working_task_holds_it_back_until_the_next_message(self):
-        self.stopped_until_the_next_message("running")
+    def test_stop_on_a_working_task_holds_it_back_until_they_carry_on(self):
+        self.stopped_until_they_carry_on("running")
 
-    def test_a_stop_whose_turn_couldnt_be_read_holds_the_round(self):
+    def test_resume_carries_a_stopped_round_on(self):
+        from shepherdr_task import review_wake
         row = self.started()
-        self.worker.pop("turn")
         self.stop()
-        self.assertEqual(row["stop_turn"], {"address": "t1", "turn": None})
-        self.task.pop("stopped_by", None)
-        self.answer(row, "Verdict: nothing to fix")
-        self.worker.update(turn=9)
-        self.tick()
-        self.assertEqual(self.sent, [])
+        self.assertTrue(row.get("stop_hold"))
+        self.assertTrue(review_wake.carried_on(self.task))   # what cmd_resume calls after it starts the agent again
+        self.assertFalse(review_wake.carried_on(self.task), "nothing left to lift")
+        self.assertNotIn("stop_hold", row)
 
     def test_its_rest_is_timed_while_the_worker_works(self):
         """Review round 1: a reviewer that rested past the limit while its worker worked wakes it the tick it rests."""
