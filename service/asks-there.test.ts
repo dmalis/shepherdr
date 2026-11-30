@@ -276,7 +276,8 @@ test("at most four reads at once across polls, and never two of one machine", as
 // when no seen/<id> comes.
 test("the hook still makes <terminal>.<seconds>.<pid> ids and waits on seen/<id> for Codex", () => {
   const hook = readFileSync(join(import.meta.dir, "..", "hooks", "ask-hook.sh"), "utf8");
-  expect(hook).toContain('id="$t.$(date +%s).$$"');
+  // dmalis/shepherdr#670: the seconds are the ask's start, kept for its own wait
+  expect(hook).toContain('began=$(date +%s)\nid="$t.$began.$$"');
   expect(hook).toContain('seen="$d/seen/$id"');
   expect(hook).toMatch(/\[ ! -f "\$seen" \] && \[ "\$i" -ge "\$unseen" \]/);
 });

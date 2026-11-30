@@ -2,6 +2,8 @@
 // rules both the window's model menu (lib/agent.js, mods/chat-models) and the web app's use. Reading an agent's own
 // settings and restarting it run where each side runs commands (lib/agent.js, service/agents.ts).
 // Shared core: the source is core/agents.js; bin/sync-shared copies it into the mods in lib/COPIES.
+import { withAskWait } from "./ask-wait.js";
+
 export const NAMES = { claude: "Claude Code", codex: "Codex" };
 
 // Claude Code's current models, as its /model menu offers them. `id` is what --model gets;
@@ -501,7 +503,8 @@ export function argvFor(pick, old) {
     if (pick.model) a.push("--model", pick.model);
     if (pick.effort) a.push("--effort", pick.effort);
     a.push(...compactArgs("claude", pick.compact));
-    a.push("--settings", JSON.stringify({ fastMode: Boolean(pick.fast) }));
+    // dmalis/shepherdr#670: its question hook's day-long wait comes with it (core/ask-wait.js)
+    a.push("--settings", JSON.stringify(withAskWait({ fastMode: Boolean(pick.fast) })));
     if (pick.perm === "bypassPermissions") a.push("--dangerously-skip-permissions");
     else if (pick.perm) a.push("--permission-mode", pick.perm === "manual" ? "default" : pick.perm);
     if (same && old.session) return { argv: [...a, "--resume", old.session], resume: true, base: a };

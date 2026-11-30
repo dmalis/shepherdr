@@ -5,7 +5,9 @@ import home_guard  # noqa: F401  (first: every test on a throwaway home, never t
 import json
 import os
 import shutil
+import signal
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -34,10 +36,25 @@ class AskHook(unittest.TestCase):
         os.chmod(os.path.join(self.bin, "hc"), 0o755)
         self.state = os.path.join(self.tmp, "state.json")
         self.term({"state": "live", "status": "working", "argv": ["claude"]})
+        # dmalis/shepherdr#670: `date +%s` moved on by the seconds in a file (later()), so a wait of minutes or a day
+        # is tried at once; every other date as it is
+        self.shift = os.path.join(self.tmp, "shift")
+        with open(os.path.join(self.bin, "date"), "w") as f:
+            f.write(f'#!/bin/sh\nif [ "$1" = +%s ]; then echo $(( $({shutil.which("date")} +%s) + $(cat {self.shift} 2>/dev/null || echo 0) ))\n'
+                    f'else exec {shutil.which("date")} "$@"; fi\n')
+        os.chmod(os.path.join(self.bin, "date"), 0o755)
         self.asks = os.path.join(self.app, "data", "chat-asks")
 
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def later(self, seconds):
+        with open(self.shift, "w") as f:
+            f.write(str(seconds))
+
+    def ended(self, ask):
+        with open(os.path.join(self.asks, "end", ask)) as f:
+            return f.read().strip()
 
     def term(self, t):
         with open(self.state + ".tmp", "w") as f:
@@ -79,6 +96,19 @@ class AskHook(unittest.TestCase):
         out = self.out(p)
         self.assertEqual(json.loads(out), json.loads(ALLOW))
         self.assertFalse(os.path.exists(os.path.join(self.asks, "req", ask + ".json")), "the card closes")
+
+    def test_an_answer_written_to_the_cli_leaves_its_receipt(self):
+        # dmalis/shepherdr#670's review: the app counts an answer as delivered only on this receipt (service/asks.ts
+        # taken), which the hook writes once the answer went out to the CLI, holding that very answer
+        p = self.start()
+        ask = self.waiting()
+        a = os.path.join(self.asks, "ans", ask + ".json")
+        with open(a, "w") as f:
+            f.write(ALLOW)
+        self.assertEqual(json.loads(self.out(p)), json.loads(ALLOW))
+        with open(a + ".sent") as f:
+            self.assertEqual(f.read(), ALLOW)
+        self.assertFalse(os.path.exists(a) or os.path.exists(a + ".got"))
 
     def test_answered_in_the_terminal_closes_the_card(self):
         p = self.start()
@@ -130,6 +160,100 @@ class AskHook(unittest.TestCase):
         p.kill()
         p.wait()
         p.stdout.close()
+
+    def test_an_assistant_with_its_own_hook_has_one_card(self):
+        # dmalis/shepherdr#670: an Assistant's launch carries this hook with its day (core/ask-wait.js argvFor): the
+        # settings file's copy (its 30 minutes) steps aside, and the launch's own copy asks on the card
+        argv = json.loads(subprocess.run(["bun", "-e", "import { argvFor } from './core/agents.js'; console.log(JSON.stringify("
+                                          "argvFor({ agent: 'claude', model: 'opus' }, { agent: null, argv: [] }).argv))"],
+                                         capture_output=True, text=True, check=True, cwd=ROOT).stdout)
+        self.term({"state": "live", "status": "working", "argv": argv})
+        self.assertEqual(self.out(self.start()), b"")
+        self.assertIsNone(self.waiting(0.2))
+        st = json.loads(argv[argv.index("--settings") + 1])
+        [entry] = st["hooks"]["PermissionRequest"]
+        self.assertEqual(entry["hooks"][0]["timeout"], 86400)
+        # its own command, as Claude Code runs it in a shell: the launch's copy, chained, waits on the card
+        cmd = entry["hooks"][0]["command"].replace('"$HOME/.local/share/shepherdr/hooks/ask-hook.sh"', HOOK)
+        e = {"PATH": f"{self.bin}:{os.environ['PATH']}", "HOME": self.tmp, "HERDR_APP_HOME": self.app,
+             "HC_TERMINAL_ID": "t9", "FAKE_HC_STATE": self.state}
+        p = subprocess.Popen(["sh", "-c", cmd], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=e, start_new_session=True)
+        self.addCleanup(lambda: (os.killpg(p.pid, signal.SIGKILL), p.wait(), p.stdout.close()))
+        p.stdin.write(json.dumps(REQ).encode())
+        p.stdin.close()
+        self.assertIsNotNone(self.waiting())
+
+    def test_an_assistant_started_by_the_service_asks_once_and_waits_a_day(self):
+        # dmalis/shepherdr#670's review: a four-option question through the service's real start line for an
+        # Assistant, as its template's own `claude` and as a Settings pick (argvFor): a stand-in for Claude Code runs
+        # both copies of the hook, its settings file's (the installer's, 30 minutes) and its launch's own, as Claude
+        # Code does. One card, and the copy that waits on it is the one with the day: still waiting after 30 minutes.
+        js = ("import { wrappedCommand } from './core/clean-env.js'; import { withVision } from './core/vision-start.js';"
+              "import { argvFor } from './core/agents.js';"
+              "const w = (a) => (/^[\\w@%+=:,./-]+$/.test(a) ? a : `'${String(a).replace(/'/g, `'\\\\''`)}'`);"
+              "console.log(JSON.stringify([withVision(wrappedCommand('claude')),"
+              " withVision(wrappedCommand(argvFor({ agent: 'claude', model: 'opus' }, { agent: null, argv: [] }).argv.map(w).join(' ')))]))")
+        starts = json.loads(subprocess.run(["bun", "-e", js], capture_output=True, text=True, check=True, cwd=ROOT).stdout)
+        home = os.path.join(self.tmp, "home")
+        local = os.path.join(home, ".local")
+        os.makedirs(os.path.join(local, "bin"))
+        os.makedirs(os.path.join(local, "share", "shepherdr"))
+        os.symlink(os.path.join(ROOT, "hooks"), os.path.join(local, "share", "shepherdr", "hooks"))
+        os.symlink(os.path.join(ROOT, "mods", "tasks", "bin", "shepherdr-task"), os.path.join(local, "bin", "shepherdr-task"))
+        # Claude Code's part: each PermissionRequest hook under sh -c with the ask on stdin, its settings file's first
+        with open(os.path.join(local, "bin", "claude"), "w") as f:
+            f.write("#!/usr/bin/env python3\n"
+                    "import json, os, subprocess, sys, threading, time\n"
+                    "a = sys.argv[1:]\n"
+                    "if '--help' in a or '--version' in a: sys.exit(0)\n"
+                    "st = json.loads(a[a.index('--settings') + 1]) if '--settings' in a else {}\n"
+                    "hooks = [{'command': os.environ['FILE_HOOK'], 'timeout': 1800}]\n"
+                    "hooks += [h for e in st.get('hooks', {}).get('PermissionRequest', []) for h in e.get('hooks', [])]\n"
+                    "ran = open(os.environ['RAN'], 'a', buffering=1)\n"
+                    "def run(h):\n"
+                    "    p = subprocess.Popen(['sh', '-c', h['command']], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL)\n"
+                    "    p.stdin.write(os.environ['ASK'].encode()); p.stdin.close()\n"
+                    "    ran.write(json.dumps({'timeout': h.get('timeout'), 'pid': p.pid}) + '\\n')\n"
+                    "    p.wait(); ran.write(json.dumps({'ended': p.pid}) + '\\n')\n"
+                    "for h in hooks: threading.Thread(target=run, args=(h,), daemon=True).start()\n"
+                    "time.sleep(120)\n")
+        os.chmod(os.path.join(local, "bin", "claude"), 0o755)
+        four = {**REQ, "tool_name": "AskUserQuestion", "tool_input": {"questions": [{"question": "Which way?", "header": "Way",
+                "options": [{"label": "North"}, {"label": "East"}, {"label": "South"}, {"label": "West"}]}]}}
+        for n, start in enumerate(starts):
+            with self.subTest(start=("the template's own claude", "a Settings pick")[n]):
+                shutil.rmtree(self.asks, ignore_errors=True)
+                self.later(0)
+                ran = os.path.join(self.tmp, f"ran{n}")
+                # hc's record of it: the start line under sh -c, as herdr-core runs a template's command
+                self.term({"state": "live", "status": "blocked", "argv": ["sh", "-c", start]})
+                env = {"PATH": f"{self.bin}:/usr/bin:/bin", "HOME": home, "HERDR_APP_HOME": self.app, "HC_TERMINAL_ID": "t9",
+                       "FAKE_HC_STATE": self.state, "SHEPHERDR_TASK_STORE": os.path.join(self.tmp, "store"),
+                       "HC_SESSION": "ask-hook-test", "SHEPHERDR_SESSION": "ask-hook-test", "RAN": ran,
+                       "ASK": json.dumps(four), "FILE_HOOK": f"sh '{HOOK}'"}
+                p = subprocess.Popen(["sh", "-c", start], cwd=self.tmp, env=env, stdout=subprocess.DEVNULL,
+                                     stderr=subprocess.DEVNULL, start_new_session=True)
+                self.addCleanup(lambda p=p: (os.killpg(p.pid, signal.SIGKILL), p.wait()))
+
+                def rows():
+                    try:
+                        with open(ran) as f:
+                            return [json.loads(x) for x in f]
+                    except OSError:
+                        return []
+                end = time.time() + 30
+                while time.time() < end and not (len([r for r in rows() if "pid" in r]) >= 2 and any("ended" in r for r in rows())):
+                    time.sleep(0.1)
+                time.sleep(1)
+                gone = {r["ended"] for r in rows() if "ended" in r}
+                waits = [r["timeout"] for r in rows() if "pid" in r and r["pid"] not in gone]
+                self.assertEqual(waits, [86400], rows())   # the settings file's copy stepped aside; the day's waits
+                req = os.path.join(self.asks, "req")
+                self.assertEqual(len(os.listdir(req)), 1)
+                self.later(31 * 60)   # past the settings file's 30 minutes: still its card
+                time.sleep(1.5)
+                self.assertEqual(len([f for f in os.listdir(req) if f.endswith(".json")]), 1)
+                os.killpg(p.pid, signal.SIGKILL)
 
     def test_codex_on_approve_for_me_gets_no_card(self):
         # #1464: an Assistant on Codex's Approve for me: Codex runs this before its own review, which answers, so no
@@ -197,6 +321,74 @@ class AskHook(unittest.TestCase):
         p.kill()
         p.wait()
         p.stdout.close()
+
+    # dmalis/shepherdr#670: the Assistant's question asked at 08:38 had its card for exactly 30 minutes: at 09:08 Claude
+    # Code's timeout for this hook stopped it, Claude asked only in its terminal, and the hook wrote "Declined or
+    # interrupted in the terminal". Claude's card now waits a day; a stop by the timeout says the wait ran out.
+
+    def test_a_claude_question_still_has_its_card_after_30_minutes(self):
+        p = self.start()
+        ask = self.waiting()
+        self.term({"state": "live", "status": "blocked", "argv": ["claude"]})
+        self.later(31 * 60)
+        time.sleep(1.5)
+        self.assertIsNone(p.poll(), "Claude Code's card still waits for the person")
+        self.assertTrue(os.path.exists(os.path.join(self.asks, "req", ask + ".json")))
+        with open(os.path.join(self.asks, "ans", ask + ".json"), "w") as f:
+            f.write(ALLOW)
+        self.assertEqual(json.loads(self.out(p)), json.loads(ALLOW))
+
+    def test_stopped_by_the_clis_timeout_says_the_wait_ran_out(self):
+        # the CLI stops the hook (SIGTERM) and still asks on its screen (blocked), with no answer in its log
+        p = self.start()
+        ask = self.waiting()
+        self.term({"state": "live", "status": "blocked", "argv": ["claude"]})
+        time.sleep(0.5)
+        self.later(30 * 60)
+        p.terminate()
+        self.assertEqual(self.out(p), b"")
+        self.assertEqual(self.ended(ask), "No answer in the app in 30 minutes, so it waits in its terminal")
+
+    def test_declined_in_the_terminal_still_says_so(self):
+        # a No or an Esc there: Claude stops the hook too, and stops asking
+        p = self.start()
+        ask = self.waiting()
+        self.term({"state": "live", "status": "blocked", "argv": ["claude"]})
+        time.sleep(0.5)
+        self.term({"state": "live", "status": "idle", "argv": ["claude"]})
+        p.terminate()
+        self.out(p)
+        self.assertEqual(self.ended(ask), "Declined or interrupted in the terminal")
+
+    def test_its_own_limit_ends_a_day_for_claude_and_30_minutes_for_codex(self):
+        p = self.start()
+        ask = self.waiting()
+        self.later(24 * 3600)
+        self.assertEqual(self.out(p), b"", "no decision: Claude asks in its terminal")
+        self.assertEqual(self.ended(ask), "No answer in the app in 24 hours, so it waits in its terminal")
+        self.later(0)
+        p = self.start(req=self.CODEX_REQ, SHEPHERDR_ASK_SEEN_WAIT="60")
+        ask = self.waiting()
+        self.later(30 * 60)
+        self.assertEqual(self.out(p), b"")
+        self.assertEqual(self.ended(ask), "No answer in the app in 30 minutes, so it waits in its terminal")
+
+    def test_a_workers_hook_ends_its_own_wait_before_the_launch_gives_up(self):
+        # a worker runs the hook under its launch's own timeout (launch.ask_card): killed at that deadline, it left its
+        # request open (a card nothing could answer any more) and no end. It now ends its wait first and says so.
+        from unittest import mock
+        sys.path.insert(0, os.path.join(ROOT, "mods", "tasks", "bin"))
+        from shepherdr_task import launch
+        e = {"PATH": f"{self.bin}:{os.environ['PATH']}", "HOME": self.tmp, "HERDR_APP_HOME": self.app,
+             "HC_TERMINAL_ID": "t9", "FAKE_HC_STATE": self.state}
+        with mock.patch.object(launch, "CLAUDE_ASK_TIMEOUT", 25), mock.patch.object(launch, "ask_hook", return_value=HOOK), \
+                mock.patch.dict(os.environ, e):
+            began = time.time()
+            self.assertEqual(launch.ask_card(json.dumps(REQ).encode()), "", "no decision: Claude asks in its terminal")
+        self.assertLess(time.time() - began, 14, "it ended its own wait, before the launch's")
+        self.assertEqual(os.listdir(os.path.join(self.asks, "req")), [], "no request is left open")
+        [ask] = os.listdir(os.path.join(self.asks, "end"))
+        self.assertEqual(self.ended(ask), "No answer in the app in 5 seconds, so it waits in its terminal")
 
 
 if __name__ == "__main__":

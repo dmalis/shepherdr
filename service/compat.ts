@@ -23,6 +23,7 @@ import { pickedElsewhere } from "../core/mention-picks.js";
 import * as MEc from "../core/mentions.js";
 import * as SCc from "../core/screens.js";
 import { codexChoice } from "../core/asks.js";
+import { ONLY_TERMINAL, screenWhy } from "../core/only-terminal.js";
 import type { QueuedQuestion } from "./codex-queue.ts";
 const { SCREEN, TRUST, trustOf, MENU, agentMenuOf } = SCc as any;
 import { readFileSync } from "node:fs";
@@ -227,15 +228,15 @@ export function codexQuestion(x: any, key: string): Question {
   // no note: its picker has nowhere for one beside a pick
   if (qs.length > 1)
     return { id: `cq:${x.id}`, title: `${qs.length} questions`, kind: "Question", to: key, choices: [], other: true, noNote: true,
-      parts: qs.map((q) => ({ title: q.text, header: q.header || undefined, choices: choices(q) })) };
-  return { id: `cq:${x.id}`, title: qs[0].text, kind: "Question", to: key, other: true, noNote: true, choices: choices(qs[0]) };
+      onlyTerminal: ONLY_TERMINAL.codex, parts: qs.map((q) => ({ title: q.text, header: q.header || undefined, choices: choices(q) })) };
+  return { id: `cq:${x.id}`, title: qs[0].text, kind: "Question", to: key, other: true, noNote: true, onlyTerminal: ONLY_TERMINAL.codex, choices: choices(qs[0]) };
 }
 
 export const queuedQuestionId = (q: QueuedQuestion) => `cqa:${encodeURIComponent(q.id)}`;
 
 function queuedQuestion(q: QueuedQuestion, key: string): Question {
   return { id: queuedQuestionId(q), title: q.text, kind: "Question", to: key, queued: true, other: true, noNote: true,
-    choices: q.choices.map((label) => codexChoice({ label })) };
+    onlyTerminal: ONLY_TERMINAL.codex, choices: q.choices.map((label) => codexChoice({ label })) };
 }
 
 export class Compat {
@@ -737,7 +738,9 @@ export class Compat {
   screenQuestion(c: any, key: string, by?: Question["by"], terminalChat?: string): Question {
     const trust = trustOf(c);
     const choices = (c.choices ?? []).map((x: any) => ({ label: x.label, ...(x.description ? { description: x.description } : {}) }));
-    const common = { id: c.id, kind: "Question" as const, to: key, press: true, choices, ...(by ? { by } : {}), ...(terminalChat ? { terminalChat } : {}) };
+    // dmalis/shepherdr#670: one plain line on why only its terminal answers it (a hook question that ran out says so)
+    const why = screenWhy(c, { trust: !!trust, menu: !!agentMenuOf(c), ends: (this.asks as any)?.endsOf?.(c.addr) ?? [] });
+    const common = { id: c.id, kind: "Question" as const, to: key, press: true, choices, ...(by ? { by } : {}), ...(terminalChat ? { terminalChat } : {}), ...(why ? { onlyTerminal: why } : {}) };
     if (trust) {
       return { ...common, title: TRUST.titleFor(this.trustAsker(c.addr)),
         trust: { cli: c.cli, ...(trust.folder ? { folder: trust.folder } : {}), waits: TRUST.waits(c.cli, trust.folder), allows: TRUST.allows, ...this.trustTipOf(c, trust.folder) } };

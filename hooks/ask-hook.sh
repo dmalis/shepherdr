@@ -42,12 +42,33 @@ command -v hc >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && watch=1
 [ "$watch" = 1 ] || fresh || exit 0
 # A task worker runs its own hook too (shepherdr-task _allow: Codex's in its argv, Claude's in its
 # --settings, SHEP-139), which hands this what it doesn't allow itself ($SHEPHERDR_ASK_CHAINED): the
-# agent waits for both, so this copy steps aside. Codex's is inside a -c value (hooks.PermissionRequest=...),
+# agent waits for both, so this copy steps aside. So does it for an Assistant started with this hook in its own
+# --settings ("SHEPHERDR_ASK_CHAINED=1 sh …", core/ask-wait.js: its day-long wait, dmalis/shepherdr#670). Codex's is inside a -c value (hooks.PermissionRequest=...),
 # never a word of its own: matching only a bare "_allow" put two cards up for each ask (#866).
+# dmalis/shepherdr#670's review: an Assistant's launch --settings can be added only as it starts (core/vision-start.js
+# eval, shepherdr-task _assistant-vision) or sit inside its start's sh -c line, where hc's record of its argv doesn't show
+# them as words: its own process does. The processes this runs under, up to the agent's own (the first that names
+# claude), are read for the launch's copy of this hook.
+own_hook() {
+  p=$PPID n=0
+  while [ "$n" -lt 5 ] && [ "${p:-0}" -gt 1 ] 2>/dev/null; do
+    if [ -r "/proc/$p/cmdline" ]; then
+      a=$(tr '\000' ' ' < "/proc/$p/cmdline" 2>/dev/null)
+      p=$(sed 's/.*) //' "/proc/$p/stat" 2>/dev/null | cut -d' ' -f2)
+    else
+      a=$(ps -ww -o args= -p "$p" 2>/dev/null) || return 1
+      p=$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' ')
+    fi
+    case "$a" in *'"SHEPHERDR_ASK_CHAINED=1 sh '*) return 0 ;; *ask-hook.sh*) ;; *claude*) return 1 ;; esac
+    n=$((n + 1))
+  done
+  return 1
+}
+[ -z "${SHEPHERDR_ASK_CHAINED:-}" ] && own_hook && exit 0
 if [ -z "${SHEPHERDR_ASK_CHAINED:-}" ] && [ "$watch" = 1 ] \
   && hc get "$t" --json 2>/dev/null | jq -e '(.argv // []) as $a | ($a | index("_allow")) != null
        or any($a[]; tostring | startswith("hooks.PermissionRequest=") and contains(" _allow --command "))
-       or (($a | index("--settings")) as $i | $i != null and (($a[$i + 1] // "") | tostring | contains(" _allow --command ")))' >/dev/null 2>&1; then
+       or (($a | index("--settings")) as $i | $i != null and (($a[$i + 1] // "") | tostring | (contains(" _allow --command ") or contains("SHEPHERDR_ASK_CHAINED=1 "))))' >/dev/null 2>&1; then
   exit 0
 fi
 # Codex's Approve for me (#1464): Codex runs this before its own automatic review, which answers the request (a
@@ -56,26 +77,47 @@ if [ "$watch" = 1 ] && hc get "$t" --json 2>/dev/null | jq -e '(.argv // []) | i
   exit 0
 fi
 
-id="$t.$(date +%s).$$"
+began=$(date +%s)
+id="$t.$began.$$"
 req="$d/req/$id.json"
 ans="$d/ans/$id.json"
 end="$d/end/$id"
 seen="$d/seen/$id"
-done_() { rm -f "$req" "$req.tmp" "$ans" "$seen"; exit 0; }
+# An answer it didn't take stays (dmalis/shepherdr#670's review): the app that wrote it sees it wasn't delivered and
+# takes it back. One it takes, it renames first, and leaves its receipt once written, so the app knows it went.
+done_() { rm -f "$req" "$req.tmp" "$ans.got" "$seen"; exit 0; }
 # Over without a decision from here: why, for the card's quiet line, then go.
 ended() { printf '%s\n' "$1" > "$end.tmp" 2>/dev/null && mv "$end.tmp" "$end" 2>/dev/null; done_; }
 # Claude stops the hook itself when its prompt is refused or interrupted in the terminal.
 trap 'ended "$(how declined)"' TERM INT HUP
 mkdir -p "$d/req" "$d/ans" "$d/end" 2>/dev/null || exit 0
-find "$d/end" "$d/seen" -type f -mmin +1440 -delete 2>/dev/null
+find "$d/end" "$d/seen" "$d/ans" -type f -mmin +1440 -delete 2>/dev/null
 cat > "$req.tmp" 2>/dev/null && mv "$req.tmp" "$req" 2>/dev/null || done_
 # Codex's request (its turn_id): how long a card may go unread before Codex asks in its terminal.
 unseen=-1
+# dmalis/shepherdr#670: how long the card waits, in seconds, as the hook's timeout in the CLI's settings: Claude
+# Code's a day (bin/shepherdr HOOKS, shepherdr-task's launch.py CLAUDE_ASK_TIMEOUT), so a question asked while the person
+# is away still has its card when they come back; Codex's 30 minutes (its hook's timeout, kept so Codex never asks to
+# trust it again). SHEPHERDR_ASK_LIMIT: a shorter one, for tests.
+limit=86400
 if grep -q '"turn_id"' "$req" 2>/dev/null; then
   w="${SHEPHERDR_ASK_SEEN_WAIT:-20}"
   case "$w" in ''|*[!0-9]*) w=20 ;; esac
   unseen=$((w * 10 / 3))
+  limit=1800
 fi
+case "${SHEPHERDR_ASK_LIMIT:-}" in ''|*[!0-9]*) ;; *) limit=$SHEPHERDR_ASK_LIMIT ;; esac
+# "24 hours", "30 minutes": a wait as the card's line says it
+# (to the nearest hour or minute: a worker's hook ends its wait seconds before its launch's own limit)
+span() {
+  if [ "$1" -ge 5400 ]; then echo "$(( ($1 + 1800) / 3600 )) hours"
+  elif [ "$1" -ge 3300 ]; then echo "an hour"
+  elif [ "$1" -ge 90 ]; then echo "$(( ($1 + 30) / 60 )) minutes"
+  else echo "$1 seconds"; fi
+}
+# The words when the wait ran out (the CLI's timeout stopped this hook, or its own limit): the CLI still asks, in its
+# terminal only. core/only-terminal.js reads them ("No answer in the app in …"), for the card that opens its terminal.
+ranout() { echo "No answer in the app in $(span "$(( $(date +%s) - began ))"), so it waits in its terminal"; }
 
 # Claude's own status now: blocked, working, idle, done; "gone" once the terminal ended.
 status() {
@@ -88,6 +130,13 @@ how() {
   sleep 0.5
   r=$(python3 "$(dirname "$0")/ask-end.py" "$req" 2>/dev/null)
   [ "$r" = answered ] && { echo "Allowed in the terminal"; return; }  # dmalis/shepherdr#45: Claude's log shows it ran
+  # dmalis/shepherdr#670: stopped with nothing in its log while it still asks on its screen, after at least the
+  # shortest timeout Shepherdr gives this hook (30 minutes): the CLI's timeout, not a No or an Esc in the terminal
+  if [ -z "$r" ] && [ "$1" = declined ] && [ "$watch" = 1 ] && [ "$(( $(date +%s) - began ))" -ge 1790 ] \
+    && [ "$(status)" = blocked ]; then
+    ranout
+    return
+  fi
   case "${r:-$1}" in
     declined) echo "Declined or interrupted in the terminal" ;;
     *) echo "Answered in the terminal" ;;
@@ -95,11 +144,12 @@ how() {
 }
 armed=0
 
-# Up to 30 minutes (the hook's timeout in settings.json is the same).
+# Up to its limit (the hook's timeout in the CLI's settings is the same).
 i=0
-while [ "$i" -lt 6000 ]; do
-  if [ -f "$ans" ]; then
-    cat "$ans" 2>/dev/null
+while [ "$(( $(date +%s) - began ))" -lt "$limit" ]; do
+  if [ -f "$ans" ] && mv "$ans" "$ans.got" 2>/dev/null; then
+    # its receipt (ans/<id>.json.sent) only once the answer is written to the CLI: what the app counts as delivered
+    cat "$ans.got" 2>/dev/null && mv "$ans.got" "$ans.sent" 2>/dev/null
     done_
   fi
   if [ "$unseen" -ge 0 ] && [ ! -f "$seen" ] && [ "$i" -ge "$unseen" ]; then
@@ -117,4 +167,4 @@ while [ "$i" -lt 6000 ]; do
   sleep 0.3
   i=$((i + 1))
 done
-ended "No answer here in 30 minutes; it waits in the terminal"
+ended "$(ranout)"

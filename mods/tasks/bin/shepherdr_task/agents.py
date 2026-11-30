@@ -913,9 +913,10 @@ def ask_reason(task, address, req=None, kind=None, msg=None):
     return last_question(task, address) or REASONS["question"]
 
 
-# ask-hook.sh holds an ask at most 30 minutes (its loop, the hooks' timeout): a request file older
-# than that was left by a hook that was killed, and holds nothing.
-HELD_MAX_MS = 31 * 60_000
+# ask-hook.sh holds an ask at most a day (Claude Code's; Codex's 30 minutes: its loop, the hooks'
+# timeout, dmalis/shepherdr#670): a request file older than that was left by a hook that was killed,
+# and holds nothing.
+HELD_MAX_MS = 24 * 3600_000 + 60_000
 
 
 HELD_SETTLE_MS = 3000  # the agent's log written this long after the ask: it went on without an answer

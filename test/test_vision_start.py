@@ -326,6 +326,17 @@ class Settings(Base):
         self.assertEqual(self.gets(), "instructions")
 
 
+def ours_out(out, at):
+    """A started Assistant's argv without the --settings its start gives it right after its claude word (at): its
+    question hook's day (dmalis/shepherdr#670, launch.assistant_ask_wait), checked here."""
+    from shepherdr_task import launch
+    assert out[at] == "--settings", out
+    st = json.loads(out[at + 1])
+    assert st == {"hooks": {"PermissionRequest": [{"hooks": [
+        {"type": "command", "command": launch.ASK_WAIT_COMMAND, "timeout": launch.CLAUDE_ASK_TIMEOUT}]}]}}, st
+    return out[:at] + out[at + 2:]
+
+
 class Stock(Base):
     """revive's start of the stock assistant template (no conversation to resume) runs the same line."""
 
@@ -377,6 +388,7 @@ class Stock(Base):
         out = subprocess.run(["sh", "-c", cmd], cwd=self.main, env=env, stdout=subprocess.PIPE,
                              stderr=subprocess.STDOUT, universal_newlines=True, timeout=60).stdout.splitlines()
         self.assertEqual(out[0], "guard=vision-test", out)
+        out = ours_out(out, 1)
         self.assertEqual(out[1], vision_start.FLAG, out)
         self.assertTrue(out[2].startswith(os.path.join(store, ".vision", "assistant") + "/"), out)
         self.assertEqual(out[3:], ["--model", "opus"])
@@ -404,6 +416,27 @@ class Stock(Base):
         self.assertIn(f"{argv[-2]}.md", there)   # there while hc starts it
         self.assertEqual(sorted(x for x in os.listdir(self.dir) if x.endswith(".md")), ["assistant.md"])
 
+
+    def test_revive_resumes_an_assistant_with_its_question_hook_day(self):
+        # dmalis/shepherdr#670's review: an Assistant started before its launch hook, resumed from its saved argv
+        # by revive, waits a day on its question as a fresh one does; its own settings kept
+        ran = []
+        self.patch(revive, "run", lambda argv, **kw: ran.append(argv) or subprocess.CompletedProcess(argv, 1, "", ""))
+        rec = {"kind": "claude", "session": "S1", "argv": ["claude", "--model", "opus", "--settings", '{"fastMode": true}'],
+               "cwd": self.main}
+        k = {"address": "t1", "labels": {"shepherdr.role": "coordinator", revive.LABEL: json.dumps(rec)}, "cwd": self.main,
+             "foreground": {"argv": ["zsh"]}}
+        self.patch(revive, "hc_json", lambda *a: k)
+        self.patch(revive, "front", lambda k: "shell")
+        self.patch(revive, "RESTARTS", os.path.join(self.dir, "restarts.json.tmp"))
+        revive.restart_assistant(k, None)
+        argv = next(a for a in ran if a[:2] == ["hc", "run"])
+        st = json.loads(argv[argv.index("--settings") + 1])
+        from shepherdr_task import launch
+        self.assertTrue(st["fastMode"])
+        self.assertEqual(st["hooks"]["PermissionRequest"], [{"hooks": [
+            {"type": "command", "command": launch.ASK_WAIT_COMMAND, "timeout": 86400}]}])
+        self.assertEqual(argv[-2:], ["--resume", "S1"])
 
 class Shell(Base):
     def test_its_line_is_the_same_in_its_three_places(self):
@@ -453,6 +486,7 @@ class Shell(Base):
         line = vision_start.ASSISTANT_SH + ' printf "%s\\n" "$@"'
         out = subprocess.run(["sh", "-c", line, "x", "claude", "--model", "opus", "hi there"], cwd=self.main, env=env,
                              stdout=subprocess.PIPE, universal_newlines=True, timeout=60).stdout.splitlines()
+        out = ours_out(out, 1)
         self.assertEqual(out[0:2], ["claude", vision_start.FLAG])
         self.assertTrue(out[2].startswith(os.path.join(store, ".vision", "assistant") + "/"), out)
         self.assertEqual(out[3:], ["--model", "opus", "hi there"])

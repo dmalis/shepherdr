@@ -714,6 +714,8 @@ export interface Question {
   terminalChat?: string
   /** A CLI's own menu, answered in the terminal. */
   press?: boolean
+  /** dmalis/shepherdr#670: a card only its terminal can answer: why, in one plain line (core/only-terminal.js) */
+  onlyTerminal?: string
   /** #1441: a CLI's folder-trust screen, as its own card: choice 0 trusts the folder and starts, 1 says no. cli: who
    *  asks; folder: the folder it names; waits and allows: its two plain lines */
   trust?: { cli: string; folder?: string; waits: string; allows: string; tip?: TrustTip }

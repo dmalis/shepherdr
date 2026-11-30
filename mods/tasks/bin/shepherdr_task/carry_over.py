@@ -286,6 +286,10 @@ def resume_command(k, rec):
             # them (one started with them keeps its own --settings, base_argv keeps it)
             from .launch import with_tmp_rules
             base = with_tmp_rules(base, tmp, k.get("cwd"))
+        if kind == "claude" and lb.get("shepherdr.role") not in ("reviewer", "helper"):
+            # dmalis/shepherdr#670: started before its question hook waited a day, it waits a day from now on
+            from .launch import with_ask_wait
+            base = with_ask_wait(base, assistant=not lb.get("shepherdr.task"))
         return [*launch[:at], *resume_argv(kind, base, sid)], bool(k.get("keep"))
     # typed into a shell: the agent alone, the terminal kept as a shell once it exits (as before)
     kind, base = rec.get("kind"), rec.get("argv")
