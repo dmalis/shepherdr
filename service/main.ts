@@ -814,7 +814,7 @@ const voiceIO: VoiceIO = {
 /** The person's calls on a task that change its state (its list says so): read again once done (model.reread). */
 /** fork Needs you 4/6: the actions that answer what a chat or task waits on */
 const ANSWERS = new Set(["answer", "send", "accept", "close", "task-resume", "keys", "held-now", "restart"]);
-const TASK_ACTS = new Set(["accept", "close", "delete", "archive", "reopen", "task-resume", "task-start", "task-move", "task-rename", "task-urgent", "task-handup-settled", "task-queue-checked", "schedule"]);
+const TASK_ACTS = new Set(["accept", "close", "delete", "archive", "reopen", "task-resume", "task-start", "task-move", "task-rename", "task-urgent", "task-handup-settled", "task-answer", "task-queue-checked", "schedule"]);
 
 /** One of the web app's actions (an Action, POST /api/action), as the page sends it: a voice call's acts go here too. */
 async function doAction(body: any): Promise<Response> {

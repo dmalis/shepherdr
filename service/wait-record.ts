@@ -18,7 +18,10 @@ export function waitRecordOf(raw: unknown, needs: string | null | undefined): Wa
   const up = handUpOf(w.up);
   // Stalls 4b: a reply wait whose worker's words ask nothing (herdr_task/wait_record.py statement())
   const statement = w.kind === "reply" && w.statement === true;
-  return { id: w.id.slice(0, 64), gen: Math.max(1, Math.floor(Number(w.gen) || 1)), kind: w.kind as WaitRecord["kind"], first, deadline, ...(statement ? { statement: true as const } : {}), ...(up ? { up } : {}) };
+  // dmalis/shepherdr#657: its answer recorded (herdr_task/wait_record.py answered(): one per wait, kept for its worker)
+  const answered = Number((w.answer as { at?: unknown } | null)?.at);
+  return { id: w.id.slice(0, 64), gen: Math.max(1, Math.floor(Number(w.gen) || 1)), kind: w.kind as WaitRecord["kind"], first, deadline, ...(statement ? { statement: true as const } : {}), ...(up ? { up } : {}),
+    ...(Number.isFinite(answered) && answered > 0 ? { answered } : {}) };
 }
 
 /** fork "Needs you 6b": the wait's hand-up (herdr_task/hand_up.py), checked */

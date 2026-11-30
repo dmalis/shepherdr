@@ -923,7 +923,7 @@ export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
     if (!r || !b.job.startsWith("b:") || !(await r.stopJob(b.job.slice(2)))) throw new Error("It isn't running any more.");
     return { ok: true };
   }
-  else if ((b?.type === "close" || b?.type === "delete" || b?.type === "archive" || b?.type === "reopen" || b?.type === "follow-up" || b?.type === "task-resume" || b?.type === "schedule" || b?.type === "task-start" || b?.type === "task-move" || b?.type === "task-rename" || b?.type === "task-urgent" || b?.type === "task-handup-settled" || b?.type === "task-queue-checked" || b?.type === "task-decide" || b?.type === "task-override") && typeof b.chat === "string") {
+  else if ((b?.type === "close" || b?.type === "delete" || b?.type === "archive" || b?.type === "reopen" || b?.type === "follow-up" || b?.type === "task-resume" || b?.type === "schedule" || b?.type === "task-start" || b?.type === "task-move" || b?.type === "task-rename" || b?.type === "task-urgent" || b?.type === "task-handup-settled" || b?.type === "task-queue-checked" || b?.type === "task-decide" || b?.type === "task-answer" || b?.type === "task-override") && typeof b.chat === "string") {
     // a task's row menu: its chat key is "<task>/worker" (or 2.1's "/Agent")
     const t = compat.taskOf(b.chat.split("/")[0]);
     if (!t) throw new Error("That task isn't here any more.");
@@ -1092,6 +1092,21 @@ export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
       let out: any = null;
       try { out = JSON.parse(r.stdout); } catch {}
       if (r.code !== 0 || out?.error) return { ok: false, error: out?.error || r.stderr.trim().split("\n").pop() || "It didn't go through." };
+      return { ok: true };
+    }
+    // dmalis/shepherdr#657: a hand-up's answer straight to its task's wait while no Shepherdr runs in its space (vision
+    // promise 6), as Shepherdr would give it: herdr-task answer, one per wait, kept for its worker (its own held line).
+    // Its words are the person's choice, placed before the --folder and --json task() adds
+    case "task-answer": {
+      const { ref, folder, machine } = taskOf(b);
+      const wait = str(b.wait, 80), text = str(b.text, 2000).trim();
+      if (!/^[0-9a-f]{6,32}$/.test(wait) || !text || text.startsWith("-")) throw new Error("Not an answer this card gives.");
+      // herdr-task answers another machine's wait only on a card's own decision (#617, cli.py): this one is replied to there
+      if (machine) return { ok: false, error: `This task runs on ${machine}: reply in the task to give it your answer.` };
+      const r = await task(["answer", ref, "--wait", wait, text], folder, machine);
+      let out: any = null;
+      try { out = JSON.parse(r.stdout); } catch {}
+      if (r.code !== 0 || out?.error) return { ok: false, error: out?.error || r.stderr.trim().split("\n").pop() || "It didn't reach the task." };
       return { ok: true };
     }
     // dmalis/shepherdr#617: the person's yes or no to a change an agent asked for on a task (herdr-task override)

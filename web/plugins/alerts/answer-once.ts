@@ -142,6 +142,24 @@ export async function sendAnswer(key: string, send: { chat: string; text: string
   return s
 }
 
+/** dmalis/shepherdr#657, vision promise 6: no Shepherdr runs in the question's space, so the answer goes straight to
+ *  each task's wait as Shepherdr would give it (herdr-task answer: one per wait, kept for its worker; one answered
+ *  already is so), and only then is the hand-up taken back: a stop in between leaves the question up, never answered
+ *  unseen. -> null, or why not */
+export async function answerTasks(waits: { task: string; wait: string }[], lead: string, text: string, settle = true): Promise<string | null> {
+  const no = (e: unknown) => ({ ok: false, error: e instanceof Error ? e.message : '' })
+  for (const w of waits) {
+    const r = await ask<{ ok?: boolean; error?: string }>({ type: 'task-answer', chat: `${w.task}/worker`, wait: w.wait, text }).catch(no)
+    if (r?.ok === false && !/answered already/i.test(r.error ?? '')) return r.error || 'It didn’t reach the task.'
+  }
+  // (one Shepherdr took back already has nothing to take back)
+  if (settle) for (const w of waits) {
+    const r = await ask<{ ok?: boolean; error?: string }>({ type: 'task-handup-settled', chat: `${w.task}/worker`, wait: lead }).catch(no)
+    if (r?.ok === false) return r.error || 'It reached the task, but its card wasn’t taken back.'
+  }
+  return null
+}
+
 /** which of these answers went (or goes) by the question's id, by its words; -1: none of them */
 export const pickedOf = (s: AnswerState, texts: string[]) => (s.said ? texts.findIndex((t) => saidKey(t) === s.said) : -1)
 

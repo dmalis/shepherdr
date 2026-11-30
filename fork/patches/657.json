@@ -4,7 +4,12 @@
   "files": [
     "service/send-once.ts",
     "service/actions.ts",
+    "service/wait-record.ts",
+    "service/main.ts",
+    "service/voice-data.ts",
+    "core/send.js",
     "web/shared/said.ts",
+    "web/shared/types.ts",
     "web/plugins/alerts/answer-once.ts",
     "web/plugins/alerts/hand-up.tsx",
     "web/demo/serve.ts",
@@ -14,6 +19,8 @@
     "service/answer-once.test.ts",
     "web/plugins/alerts/answer-once.test.tsx",
     "service/send-once.test.ts",
+    "service/task-answer.test.ts",
+    "service/wait-record.test.ts",
     "service/fresh-assistant.test.ts",
     "service/asking.test.ts"
   ]

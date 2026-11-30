@@ -350,6 +350,9 @@ export interface WaitRecord {
   statement?: true
   /** fork "Needs you 6b": Shepherdr handed it up to the person (herdr-task alert --task; herdr_task/hand_up.py) */
   up?: HandUp
+  /** dmalis/shepherdr#657: when its answer was recorded (herdr-task answer: kept for its worker, one per wait): a
+   *  hand-up's card stays until then */
+  answered?: number
 }
 
 /** dmalis/shepherdr#592: a worker's typed ask (herdr-task ask) still waiting on its answer, as herdr-task keeps it on
@@ -1872,6 +1875,9 @@ export type Action =
   /** fromAlert: a notification's button, which answers only the card the chat still waits on (an old alert's can't
       answer what came after, or a card already settled in words) */
   | { type: 'answer'; chat: string; question: string; choice: number; choices?: number[]; note?: string; other?: string; fromAlert?: boolean }
+  /** dmalis/shepherdr#657: a hand-up's choice straight to its task's wait, while no Shepherdr runs in its space (herdr-task
+      answer: one per wait, kept for its worker) */
+  | { type: 'task-answer'; chat: string; wait: string; text: string }
   | { type: 'page-send'; chat: string; page: string; text: string }
   | { type: 'page-note'; chat: string; page: string; note: string; target?: string }
   /** an artifact's page sent something, you noted on it, or wrote about it in its viewer: to its keeper. By its place,

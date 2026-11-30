@@ -11,8 +11,8 @@ import { forgetAll } from '../../../service/send-once.ts'
 import { Compat } from '../../../service/compat.ts'
 
 mock.module('@plugins/chat/markdown.tsx', () => ({ Markdown: ({ text }: { text: string }) => <div className="md">{text}</div>, toHtml: (t: string) => t, linked: (t: string) => t, withLinks: (t: string) => [t] }))
-const { answerKey, answerOf, checkAnswer, forgetAnswers, LOST, pickedOf, questionKey, sendAnswer, UNSURE, useAsk } = await import('./answer-once.ts')
-const { HandUpCard, answerText, handUpOf } = await import('./hand-up.tsx')
+const { answerKey, answerOf, answerTasks, checkAnswer, forgetAnswers, LOST, pickedOf, questionKey, sendAnswer, UNSURE, useAsk } = await import('./answer-once.ts')
+const { HandUpCard, answerText, handUpCards, handUpOf } = await import('./hand-up.tsx')
 
 const SPACE = { 'herdr.role': 'coordinator', 'herdr.coordinator.space': 'sp1', 'herdr.space': 'sp1', 'herdr.agent': 'codex' }
 const Q = 'Ship it now or wait for the release?'
@@ -137,6 +137,64 @@ test('the card never takes the question back itself on a chat answer: Shepherdr 
   await sendAnswer(answerKey(u.lead), { chat: 'x', text: answerText(u.what, u.choices![0]), replyTask: t.id })
   const html = renderToStaticMarkup(<HandUpCard snap={snap} t={t} />)
   expect(html).toContain(`“${u.choices![0]}” reached Shepherdr, which passes it to the task.`)
+})
+
+/** the pins demo's hand-up task, its question taken back by Shepherdr (alert --settled), with no answer on its wait yet */
+function settledOne(shepherdr: 'running' | 'stopped' = 'running') {
+  const snap = snapshot('pins') as Snapshot
+  const t = snap.tasks.find((x) => handUpOf(snap, x)?.handUp.choices?.length)!
+  const u = handUpOf(snap, t)!.handUp
+  snap.tasks = snap.tasks.map((x) => (x.wait?.up?.lead === u.lead ? { ...x, wait: { ...x.wait, up: { ...x.wait.up, settled: Date.now() } } } : x))
+  snap.places = snap.places.map((p) => (p.id === t.place ? { ...p, shepherdr } : p))
+  return { snap, t: snap.tasks.find((x) => x.id === t.id)!, u }
+}
+const cardsOf = (snap: Snapshot, t: Snapshot['tasks'][number]) => handUpCards(snap, t).map((c) => renderToStaticMarkup(<>{c.node}</>)).join('')
+
+test('Shepherdr took the question back but its task has no answer yet: the card stays until the task has it', async () => {
+  const { snap, t, u } = settledOne()
+  useAsk((async () => ({ ok: true })) as any)
+  await sendAnswer(answerKey(u.lead), { chat: 'x', text: answerText(u.what, u.choices![0]), replyTask: t.id })
+  // (its template settles the card first, then answers the wait: the card went before the task had the answer)
+  expect(handUpOf(snap, t)).toBeNull()
+  expect(cardsOf(snap, t)).toContain(`“${u.choices![0]}” reached Shepherdr, which passes it to the task.`)
+  expect(cardsOf(snap, t)).toContain('With Shepherdr')
+  // its wait's answer recorded (herdr-task answer, kept for its worker): the card goes
+  const answered = { ...t, wait: { ...t.wait!, answered: Date.now() } }
+  expect(cardsOf(snap, answered)).toBe('')
+  // one this device never answered: Shepherdr settled it on its own, no card
+  forgetAnswers(true)
+  expect(cardsOf(snap, t)).toBe('')
+})
+
+test('Shepherdr stopped between taking the question back and answering the task: the answer goes straight to it', async () => {
+  const { snap, t, u } = settledOne('stopped')
+  const asked: any[] = []
+  useAsk((async () => ({ ok: true })) as any)
+  await sendAnswer(answerKey(u.lead), { chat: 'x', text: answerText(u.what, u.choices![1]), replyTask: t.id })
+  const html = cardsOf(snap, t)
+  expect(html).toContain('Needs you')
+  expect(html).toContain(`Shepherdr stopped before it passed “${u.choices![1]}” on to the task.`)
+  expect(html).toContain('>Send it to the task<')
+  // what its button does: that answer to this task's wait, once per wait (one answered already is so); nothing to take back
+  useAsk((async (a: any) => { asked.push(a); return a.type === 'task-answer' ? { ok: false, error: 'That wait on x is answered already: nothing sent again.' } : { ok: true } }) as any)
+  expect(await answerTasks([{ task: t.id, wait: t.wait!.id }], u.lead, u.choices![1], false)).toBeNull()
+  expect(asked).toEqual([{ type: 'task-answer', chat: `${t.id}/worker`, wait: t.wait!.id, text: u.choices![1] }])
+})
+
+test('no Shepherdr runs in its space: a choice answers every task the question holds, then takes it back, in that order', async () => {
+  const { snap, t, u } = settledOne('stopped')
+  const open = { ...snap, tasks: snap.tasks.map((x) => (x.wait?.up?.lead === u.lead ? { ...x, wait: { ...x.wait!, up: { ...x.wait!.up!, settled: undefined } } } : x)) } as Snapshot
+  const html = renderToStaticMarkup(<HandUpCard snap={open} t={t} />)
+  expect(html).toContain('Shepherdr isn’t running: your answer goes straight to the task.')
+  const asked: any[] = []
+  useAsk((async (a: any) => { asked.push(a.type); return a.type === 'task-answer' && asked.length === 1 ? { ok: false, error: 'busy, try again' } : { ok: true } }) as any)
+  // an answer that didn't reach the task: nothing is taken back (the question stays up)
+  expect(await answerTasks([{ task: t.id, wait: 'a1b2c3d4' }, { task: 'T-2', wait: 'e5f6a7b8' }], u.lead, 'Ship it')).toBe('busy, try again')
+  expect(asked).toEqual(['task-answer'])
+  asked.length = 0
+  useAsk((async (a: any) => { asked.push(a.type); return { ok: true } }) as any)
+  expect(await answerTasks([{ task: t.id, wait: 'a1b2c3d4' }, { task: 'T-2', wait: 'e5f6a7b8' }], u.lead, 'Ship it')).toBeNull()
+  expect(asked).toEqual(['task-answer', 'task-answer', 'task-handup-settled', 'task-handup-settled'])
 })
 
 test('two tabs: the second pick is refused and that tab shows the first one, sent once', async () => {

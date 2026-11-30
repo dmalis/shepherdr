@@ -327,8 +327,11 @@ function action(a: Record<string, any>): unknown {
     if (was) return was.state === 'went' ? { ok: true, at: Date.now() } : { ok: true, waiting: true, waitsFor: 'turn' }
     answers.set(a.cid, { state: 'waiting', said })
     setTimeout(() => (answers.set(a.cid, { state: 'went', said, at: Date.now() }), say(a.chat, { who: 'you', text: a.text, cid: a.cid })), ANSWER_TURN)
-    // then Shepherdr passes it on: the hand-up taken back on every task it holds (templates/assistant.md), so the card goes
-    setTimeout(() => each((snap) => { snap.tasks = snap.tasks.map((x) => (x.wait?.up && answerKey(x.wait.up.lead) === a.cid ? { ...x, wait: { ...x.wait, up: { ...x.wait.up, settled: true } } } : x)) }), ANSWER_TURN + 3000)
+    // then Shepherdr passes it on (templates/assistant.md): the hand-up taken back on every task it holds, then each
+    // task's wait answered. The card stays until that answer is on the wait
+    const mine = (x: Task) => !!x.wait?.up && answerKey(x.wait.up.lead) === a.cid
+    setTimeout(() => each((snap) => { snap.tasks = snap.tasks.map((x) => (mine(x) ? { ...x, wait: { ...x.wait!, up: { ...x.wait!.up!, settled: Date.now() } } } : x)) }), ANSWER_TURN + 3000)
+    setTimeout(() => each((snap) => { snap.tasks = snap.tasks.map((x) => (mine(x) ? { ...x, wait: { ...x.wait!, answered: Date.now() } } : x)) }), ANSWER_TURN + 6000)
     return { ok: true, waiting: true, waitsFor: 'turn' }
   }
   // #1560: a message held for the agent's turn waits here until Send now (or goes with Remove)
@@ -431,6 +434,14 @@ function action(a: Record<string, any>): unknown {
   // fork Needs you 6b: a hand-up taken back once its answer reached Shepherdr: the wait is Shepherdr's again, quiet
   if (a.type === 'task-handup-settled' && t) {
     each((snap) => { snap.tasks = snap.tasks.map((x) => (x.id === t.id && x.wait?.up?.lead === a.wait ? { ...x, wait: { ...x.wait, up: { ...x.wait.up, settled: true } } } : x)) })
+    return { ok: true }
+  }
+  // dmalis/shepherdr#657: a hand-up's choice straight to its task's wait (no Shepherdr running): once per wait
+  if (a.type === 'task-answer' && t) {
+    const w = Object.values(state).flatMap((s) => s.tasks).find((x) => x.id === t.id && x.wait?.id === a.wait)?.wait
+    if (w?.id !== a.wait) return { ok: false, error: `That wait on ${t.name} is over or was replaced: nothing sent.` }
+    if (w.answered) return { ok: false, error: `That wait on ${t.name} is answered already: nothing sent again.` }
+    each((snap) => { snap.tasks = snap.tasks.map((x) => (x.id === t.id && x.wait?.id === a.wait ? { ...x, wait: { ...x.wait, answered: Date.now() } } : x)) })
     return { ok: true }
   }
   // dmalis/shepherdr#48: a merged task's commits after its merge, carried by a new Working task

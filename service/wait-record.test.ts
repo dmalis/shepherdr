@@ -31,6 +31,13 @@ test("only an open record of the kind the service reads now is passed on", () =>
   expect(waitRecordOf(null, "reply")).toBeUndefined();
 });
 
+test("dmalis/shepherdr#657: a wait's recorded answer is passed on (a hand-up's card stays until it has one)", () => {
+  const raw = { id: "a1b2c3d4e5f60718", gen: 1, kind: "reply", first: NOW - 2 * min, deadline: NOW + 3 * min, up: { at: NOW - min, what: "Ship it?", lead: "a1b2c3d4e5f60718", settled: NOW } };
+  expect(waitRecordOf(raw, "reply")?.answered).toBeUndefined();
+  expect(waitRecordOf({ ...raw, answer: { at: NOW + 1000, how: "answered" } }, "reply")?.answered).toBe(NOW + 1000);
+  expect(waitRecordOf({ ...raw, answer: { how: "answered" } }, "reply")?.answered).toBeUndefined();
+});
+
 test("the wait's action is keyed by its record: its id, first seen and deadline", () => {
   const snap = attend(structuredClone(snapOf(rec("w1", 1, NOW - 2 * min))), NOW, new Map());
   expect(yours(snap).map((a) => [a.id, a.since, a.deadline, a.gen])).toEqual([["wait:w1", NOW - 2 * min, NOW + 3 * min, 1]]);
