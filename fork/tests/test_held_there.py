@@ -238,7 +238,10 @@ class Seams(unittest.TestCase):
         self.assertIn('sub.add_parser("_receive")', inspect.getsource(cli.main))
 
     def test_upstreams_send_or_hold_and_helpers_are_as_it_uses_them(self):
-        self.assertEqual(list(inspect.signature(news.send_or_hold).parameters), ["address", "text", "how"])
+        ps = inspect.signature(news.send_or_hold).parameters
+        self.assertEqual(list(ps)[:3], ["address", "text", "how"])
+        # later ones (#730's for_task) are optional: _receive passes only these three
+        self.assertTrue(all(p.default is not inspect.Parameter.empty for p in list(ps.values())[3:]))
         self.assertEqual(news.NO_AGENT, "no-agent")
         self.assertEqual(list(inspect.signature(machines._deliver).parameters), ["names", "hows", "address", "text"])
         self.assertEqual(list(inspect.signature(machines._hops).parameters), ["route_names", "hows", "inner"])

@@ -359,7 +359,7 @@ def launch(s, t, wt, rnd, rounds, which, answer=None, go_ahead=None):
         last = judged_last(t, wt, rnd["sha"], sl.get("agent"))
         lid = "rv-" + secrets.token_hex(6)
         name = f"{s.ref(t).lower()}-review" + (f"-{sl['slot']}" if sl["slot"] > 1 else "")
-        for k in ("why", "text", "verdict", "risk", "log", "by", "done_at", "waived", "was", "blocked", "cut", "unsure",
+        for k in ("why", "text", "verdict", "risk", "log", "by", "judged_at", "waived", "was", "blocked", "cut", "unsure",
                   "quiet_since"):
             sl.pop(k, None)
         sl.update(state="starting", launch=lid, name=name, at=now(), tries=int(sl.get("tries") or 0) + 1,
@@ -466,7 +466,7 @@ def step(s, t, rnd, note=None):
             v = rec.get("verdict")
             text, cut = whole(rec)
             sl.update(state={"clear": "passed", "must_fix": "must_fix"}.get(v, "failed"), text=text, verdict=v,
-                      log=rec.get("log"), by=rec.get("by"), done_at=now(), **({"cut": True} if cut else {}),
+                      log=rec.get("log"), by=rec.get("by"), judged_at=now(), **({"cut": True} if cut else {}),
                       **({"risk": rec["risk"]} if "risk" in rec else {}),
                       **({"vision_seen": rec["vision_seen"]} if rec.get("vision_seen") else {}))
             if v is None:
