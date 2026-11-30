@@ -62,7 +62,7 @@ function TerminalCard({ q, chat }: { q: Question; chat: string }) {
         : context ? <span style={{ whiteSpace: 'pre-line' }}>{context}</span>
         : q.parts?.map((p) => <span key={p.title}>{p.title}</span>)}
       {q.choices.map((c, i) => <span className="s" key={i}>{c.label}{c.description ? ` ${c.description}` : ''}</span>)}
-      {q.onlyTerminal && <span className="onlyterm"><I n="info" c="s16" /><span>{q.onlyTerminal}</span></span>}
+      {q.onlyTerminal && <span className="onlyterm"><I n="info" c="s16" />{q.onlyTerminal}</span>}
       {has('terminal') ? (
         <div className="acts">
           <Btn kind="pri" onClick={() => {
