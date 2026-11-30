@@ -1,7 +1,7 @@
 // Run with a built app: bun run build && bun web/demo/scroll-check.ts [demo URL]
 // SCROLL_CPU=<n> runs its pages on an n times slower CPU (Chromium's throttling), as a slow runner or phone would
 import assert from 'node:assert/strict'
-import { chromium, webkit, type Page } from 'playwright-core'
+import { chromium, webkit, type Locator, type Page } from 'playwright-core'
 import { chrome } from './tap-check.ts'
 import { EV } from './data.ts'
 import { longChat } from './long-chat.ts'
@@ -32,6 +32,20 @@ async function startDemo() {
 }
 
 const frames = (page: Page) => page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))))
+/** The button is shown and stands where a person sees it: the frame the reader's scroll brought has been drawn, and
+ *  whatever moves it there has ended (its fade, and on a phone the box sliding down as the tabs step aside, reading's
+ *  fork #144). A press held in that slide starts on the button and is let go off it, so no click: GitHub's runners
+ *  sometimes called the button stable in the slide's first frames, and the chat stayed 1200px up. */
+const still = async (page: Page, button: Locator) => {
+  await button.waitFor()
+  await frames(page)
+  await button.evaluate((el) => {
+    const moving: Animation[] = []
+    for (let at: Element | null = el; at; at = at.parentElement)
+      moving.push(...at.getAnimations().filter((a) => a.effect?.getTiming().iterations !== Infinity))
+    return Promise.all(moving.map((a) => a.finished.catch(() => undefined)))
+  })
+}
 const gap = (page: Page, chat = EV) => page.locator(`[data-scroll="${chat}"]`).evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop)
 /** In the page: a chat's distance from its foot as its next frame is painted, which is what a person sees. A
  *  ResizeObserver made now calls back first in that frame's layout, after the chat's own (stick.ts keepAtEnd, made when
@@ -292,7 +306,9 @@ async function runChecks() {
         await bottom(page, 'task reopened', taskChat)
         const taskScroll = page.locator(`.pane [data-scroll="${taskChat}"]`)
         await taskScroll.evaluate((el) => { el.scrollTop -= 1200 })
-        await page.locator('.pane .toend').click({ delay: 100 })
+        const toEnd = page.locator('.pane .toend')
+        await still(page, toEnd)
+        await toEnd.click({ delay: 100 })
         await bottom(page, 'jump to the newest from the task pane', taskChat)
 
         await page.getByRole('button', { name: 'View as terminal', exact: true }).last().click()
