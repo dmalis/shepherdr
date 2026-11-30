@@ -3,7 +3,7 @@
 // task, and for a task what holds it now beside the chosen value (as GitHub's merge box lists the requirements still
 // open under the merge button). The rows come from web/shared/applies.ts; nothing here sets anything: each value is
 // changed where it lives (Settings › Tasks, a task's own Edit). Its rows that open it are applies-open.tsx: this file
-// comes when the sheet is first opened (later.tsx).
+// is a later part (later.tsx): fetched while the page is idle after the first screen, or on its first open.
 import type { AppliesRow, Snapshot } from '@shared/types.ts'
 import { BUILT_IN, FROM_WORDS, KEPT_WORDS, WHEN_WORDS, taskApplies } from '@shared/applies.ts'
 import { attentionOf, holds } from '@shared/attention.ts'

@@ -1,6 +1,6 @@
 // dmalis/shepherdr#602, What applies here: the rows that open the sheet (Settings › Tasks, a task's menu). The sheet
-// itself (applies-sheet.tsx, with web/shared/applies.ts) comes when it is first opened, not in the first screen's
-// script (later.tsx).
+// itself (applies-sheet.tsx, with web/shared/applies.ts) is a later part (later.tsx): not in the first screen's script,
+// fetched while the page is idle after it, as every later part is, or on its first open if that comes sooner.
 import type { RepoConfig, Task } from '@shared/types.ts'
 import { later, laterFailed } from './later.tsx'
 import { I, Row } from './ui.tsx'
