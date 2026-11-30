@@ -390,24 +390,20 @@ def answers_of(text):
 # ---- which answers a round saw (dmalis/shepherdr#623) ------------------------------------------------------------
 
 SEEN = "vision_seen"   # on a launch row and its round: {hash, answers} of the answers that round was given
-# an answer's list mark: a bullet, or its own place's number ("2." or "2)" on the second line), never another number
+# a --vision line's own list mark: a bullet, or its place's number ("2." or "2)" on the second line), never another
 LIST_MARK = re.compile(r"^(?:(\d{1,2})[.)]|[-*+])[ \t]+")
-FENCE = re.compile(r"^[ ]{0,3}(`{3,}|~{3,})")
-
-
-def mark_line(ln, mark):
-    """ln is mark alone on its line, as Markdown reads it outside code: at most 3 spaces before it, no tab (a tab or 4
-    spaces make an indented code block)."""
-    lead = ln[:len(ln) - len(ln.lstrip(" \t"))]
-    return "\t" not in lead and len(lead) <= 3 and ln.strip() == mark
+# a code fence's line, however it is indented or quoted (a fence in a list item or a quote is code too)
+FENCE = re.compile(r"^[ \t>]*(`{3,}|~{3,})")
 
 
 def part_span(raw):
-    """(start, end) of a pull request description's vision part, or None: a line that is only PR_START, then the
-    first line after it that is only PR_END, both outside code (a fence or an indented block; a description that
-    quotes the marks there or within a sentence keeps that text as it is). The nearest PR_START before that PR_END, so
-    a stray one above never takes the text between. One finder for reading the part (marked_answers) and replacing it
-    (with_note)."""
+    """(start, end) of a pull request description's vision part, or None: a line that is only PR_START from its very
+    first character, then the first such line that is only PR_END, neither inside a code fence (one opened at any
+    indent counts). Indented, quoted or inline marks are never the part, so a description that quotes them, as an
+    example or in a sentence, keeps that text as it is; the part Herdr writes starts its lines at their first
+    character. The nearest PR_START before that PR_END, so a stray one above never takes the text between. One finder
+    for reading the part (marked_answers) and replacing it (with_note): a description it can't find a part in gets one
+    added after its text, never a rewrite."""
     fence, start, at = None, None, 0
     for ln in raw.split("\n"):
         m = FENCE.match(ln)
@@ -416,41 +412,40 @@ def part_span(raw):
                 fence = None
         elif m:
             fence = m.group(1)
-        elif mark_line(ln, PR_START):
-            start = at + ln.index(PR_START)
-        elif mark_line(ln, PR_END) and start is not None:
-            return start, at + ln.index(PR_END) + len(PR_END)
+        elif ln.rstrip() == PR_START:
+            start = at
+        elif ln.rstrip() == PR_END and start is not None:
+            return start, at + len(PR_END)
         at += len(ln) + 1
     return None
 
 
-def unmarked(a, place):
-    """a without its list marks: bullets, and the number of its own place (so "1. 1. X", Herdr's part for a --vision
-    line "1. X", reads as "X"); any other number is the answer's own words ("7. X" keeps its 7)."""
-    while True:
-        m = LIST_MARK.match(a)
-        if not m or (m.group(1) is not None and int(m.group(1)) != place):
-            return a
-        a = a[m.end():]
+def own_text(a, place):
+    """A --vision line without the one list mark it may start with: a bullet, or the number of its own place (so "1.
+    7. X" and "- 7. X" are "7. X", as the part's "1. 7. X" is); any other number is the answer's own words ("7. X" on
+    the first line keeps its 7). Only one: "1. 1. X" is "1. X"."""
+    m = LIST_MARK.match(a)
+    return a[m.end():] if m and (m.group(1) is None or int(m.group(1)) == place) else a
 
 
-def same_form(answers):
-    """Answers as compared: each line as ready keeps it (answers_of), without its list marks (bullets and its own
-    place's number: unmarked) and with its runs of whitespace as one space, at most 20 (as ready keeps them), so
-    neither style nor spacing reads as a change, and a changed number in an answer does."""
+def same_form(answers, part=False):
+    """Answers as compared, at most 20 (as ready keeps them), each with its runs of whitespace as one space, so neither
+    style nor spacing reads as a change, and a change to the words does: --vision lines as ready keeps them
+    (answers_of) without their own list mark (own_text); a part's answers (part: marked_answers, which took each line's
+    list mark already) as they are."""
     text = "\n".join(answers) if isinstance(answers, (list, tuple)) else answers
     out = []
     for place, a in enumerate(answers_of(text), 1):
-        a = " ".join(unmarked(a, place).split())
+        a = " ".join((a if part else own_text(a, place)).split())
         if a:
             out.append(a)
     return out[:20]
 
 
-def evidence(answers):
+def evidence(answers, part=False):
     """{hash, answers}: the answers a round saw, their text bounded (ANSWERS_MAX characters in all), their hash of the
     whole lines; None without any."""
-    lines = same_form(answers)
+    lines = same_form(answers, part)
     if not lines:
         return None
     text, room = [], ANSWERS_MAX
@@ -491,7 +486,7 @@ def seen_by_reviewer(t, copy):
     if not answers_used(t) or copy is None:
         return None
     got = marked_answers(copy)
-    return evidence(got) if got else None
+    return evidence(got, part=True) if got else None
 
 
 def seen_by_worker(t, given):
@@ -659,7 +654,9 @@ def note(s, t):
     answers = t.get("vision_answers") or []
     if answers:
         out.append((f"{MARK} ({v['path']}), Before ready:", 0))
-        out += [(f"{i}. {a}", 1) for i, a in enumerate(answers, 1)]
+        # #623: its own list mark dropped (own_text), so a numbered --vision line is never numbered twice, and reads back
+        # from the part as the same answer
+        out += [(f"{i}. {own_text(a, i)}", 1) for i, a in enumerate(answers, 1)]
     out.append((f"{check_words(s, t)}.", 0))
     d = drift(s, t)
     if d:

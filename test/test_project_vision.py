@@ -767,10 +767,21 @@ class WhichAnswers(Base):
         # review round 2: a number in the answer's own words is the answer, never a list mark
         for given in ("1. 8. Done says what is proven.\n2. Hides nothing.", "Done says what is proven.\nHides nothing."):
             self.assertEqual(self.line(given), "Its reviewer checked earlier answers (round 1); these weren't checked", given)
-        # Herdr's own part for a numbered --vision ("   1. 1. 7. …") reads as that --vision does
+        # Herdr's own part for a numbered --vision is numbered once ("   1. 7. …") and reads as that --vision does
         self.task["vision_answers"] = ["1. 7. Done says what is proven.", "2. Hides nothing."]
         own = vision.with_note(self.store, self.task, "", bullet=False)
-        self.assertEqual(vision.same_form(vision.marked_answers(own)), vision.same_form(self.task["vision_answers"]))
+        self.assertIn("\n   1. 7. Done says what is proven.\n   2. Hides nothing.\n", own)
+        self.assertEqual(vision.same_form(vision.marked_answers(own), part=True),
+                         vision.same_form(self.task["vision_answers"]))
+
+    def test_an_answer_whose_own_number_is_its_place_keeps_it(self):
+        # final check: "1. 1. Work never stalls unseen." in the part is promise 1's words, never two list marks
+        self.planned("1. Work never stalls unseen.\nHides nothing.")
+        self.round()
+        self.assertEqual(self.line("1. 1. Work never stalls unseen.\n2. Hides nothing."),
+                         "Its reviewer checked this change against the vision")
+        self.assertEqual(self.line("- Work never stalls unseen.\n- Hides nothing."),
+                         "Its reviewer checked earlier answers (round 1); these weren't checked")
 
     def test_quoted_marks_are_never_read_or_replaced_only_the_part_itself(self):
         # review round 1: a description that quotes the marks (in a fence, in a sentence, a stray one on its own line)
@@ -781,6 +792,10 @@ class WhichAnswers(Base):
                   # review round 2: indented code, by a tab or by four spaces
                   "An example:\n\n\t" + vision.PR_START + "\n\t1. Sample answer.\n\t" + vision.PR_END + "\n\n"
                   "    " + vision.PR_START + "\n    1. Sample answer.\n    " + vision.PR_END + "\n\n"
+                  # final check: a fence in a list item, its marks indented or at the line's start
+                  "- An item:\n\n    ```\n  " + vision.PR_START + "\n  1. Sample answer.\n  " + vision.PR_END + "\n    ```\n\n"
+                  "- Another:\n\n  ~~~~\n" + vision.PR_START + "\n1. Sample answer.\n" + vision.PR_END + "\n  ~~~~\n\n"
+                  "> " + vision.PR_START + "\n> 1. Quoted.\n> " + vision.PR_END + "\n\n"
                   + vision.PR_START + "\nA stray opening mark, and this paragraph is the author's.\n\n")
         body = quoted + real + "\n\nAfter, kept.\n"
         self.assertEqual(vision.marked_answers(body), ["Serves the calm promise.", "Hides nothing."])
