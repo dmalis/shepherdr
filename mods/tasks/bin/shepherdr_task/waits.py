@@ -1,7 +1,7 @@
 """Why a Ready task waits for the person, and when a task with nothing to merge needs no one at all.
 
 A task whose branch has no commits beyond its base (a check that found its bug already fixed, research, an artifact
-only) follows the Merge setting like any other: with Right away or When all checks pass it is done at ready, no card,
+only) follows the Merge setting like any other: with On its own or When all checks pass it is done at ready, no card,
 and its Assistant hears what it found (news.py's "done" line). With When I mark it as done it waits for the person,
 and its card says so. A task that worked in the folder itself always waits: its changes aren't apart from the
 person's. Every Ready task that waits keeps one line, waits_why, that its card shows: what made it wait, and where that
@@ -11,7 +11,9 @@ from .base import git
 from .settings import setting_sources
 
 # The Merge setting's names as Settings › Tasks › Merge shows them (web/src/settings.tsx).
-MERGE_NAMES = {"ask": "When I mark it as done", "checks": "When all checks pass", "auto": "Right away"}
+MERGE_NAMES = {"ask": "When I mark it as done", "checks": "When all checks pass", "auto": "On its own"}
+# dmalis/shepherdr#730: "auto" was named Right away before; a card saved then still names it so
+OLD_NAMES = {"auto": "Right away"}
 # Where a Merge value comes from (settings.setting_sources, or "task" for its own --set), as the card says it.
 MERGE_FROM = {"task": "This task's Merge (set by its Assistant)", "repo": "Merge in this repo", "space": "Merge in this space",
               "machine": "Merge on this machine", "Everywhere": "Merge Everywhere", "default": "Merge"}
@@ -60,7 +62,7 @@ def waits_why(s, t, policy, by=None):
         return f"Waits for you to close it: closing deletes the new files it left and didn't commit ({names})."
     close = bool(t.get("nothing_to_merge"))
     what = "Waits for you to close it" if close else "Waits for you to merge it"
-    if policy != "ask":  # Right away or When all checks pass never hold it for the person: the action alone
+    if policy != "ask":  # On its own or When all checks pass never hold it for the person: the action alone
         return what + "."
     by, verb = by or merge_source(s, t), "finish" if close else "merge"
     rule = (f"this task was set to {verb} only when you say so" if by == "task" else
@@ -80,7 +82,7 @@ def renewed(s, t):
     if not old.startswith(OLD):
         return None
     by = next((k for k, v in MERGE_FROM.items() if old.startswith(f"{OLD}{v} is ")), None)
-    policy = next((k for k, v in MERGE_NAMES.items() if f" is {v}" in old), None)
+    policy = next((k for k, v in [*MERGE_NAMES.items(), *OLD_NAMES.items()] if f" is {v}" in old), None)
     if policy is None:
         from .settings import merge_policy
         policy = merge_policy(s, t)

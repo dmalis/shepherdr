@@ -32,7 +32,7 @@ export function handUpOf(raw: unknown): HandUp | undefined {
   const settled = Number(u.settled);
   // dmalis/shepherdr#617: which of its choices Herdr does itself on this wait (shepherdr_task/overrides.py bind_acts)
   const acts = Object.fromEntries(Object.entries(u.acts && typeof u.acts === "object" ? u.acts as Record<string, unknown> : {})
-    .filter(([c, a]) => choices.includes(c) && (a === "review_more" || a === "final_check_off"))) as HandUp["acts"];
+    .filter(([c, a]) => choices.includes(c) && (a === "review_more" || a === "final_check_off" || a === "land_merge"))) as HandUp["acts"];
   return { at, what, lead: u.lead.slice(0, 64), ...(why ? { why } : {}), ...(choices.length ? { choices } : {}), ...(Number.isFinite(settled) && settled > 0 ? { settled } : {}),
     ...(acts && Object.keys(acts).length ? { acts } : {}) };
 }

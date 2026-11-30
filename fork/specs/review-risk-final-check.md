@@ -1,5 +1,11 @@
 # The risk line, the final check, and the brief's round cap
 
+> **Superseded in part by dmalis/shepherdr#730, slice 2** (fork/specs/last-mile.md, "Slice 2 as built"). For a task
+> started since, sections 1 (the risk line), 2 and 4 (the final check and its fix) and Rounds the Assistant may add
+> are retired: the reviewer's Ask me first line, with ban risk always on it, and When review isn't fully green take
+> their place, and landing.py decides. A task started before keeps this path until it finishes. Section 3 (the
+> brief's round cap) still holds.
+
 Issues #266 (a required "risky change" line in each verdict, bound to the exact head, that an automatic merge reads),
 #5 (an optional check of the last fix when the review rounds run out) and #527 (a running task's round cap follows its
 brief, not the live setting). On top of the reviewer's own records (fork/specs/reviewer-owns-verdict.md, #4): every
@@ -18,7 +24,7 @@ piece here reads or extends those records, and does nothing for a task they don'
   mid-run (here the repo's review settings briefly missing) cut its cap from 3 to 1, and `reviewed` refused the third
   round its brief promised.
 
-## 1. The risk line (#266)
+## 1. The risk line (#266) (superseded by #730 for new tasks)
 
 **The prompt.** `review_records.prompt_for()`'s closing contract asks for two lines of their own at the end of the
 answer, in this order:
@@ -71,7 +77,7 @@ risky one waits too.
 **Not covered:** tasks without reviewer records (records off, a task in the folder, a brief from before #4), Review
 off, and a task with no record at all: nothing new holds them.
 
-## 2. The final check (#5)
+## 2. The final check (#5) (superseded by #730 for new tasks)
 
 **The setting.** `tasks.final_check` (true/false, default off) in the settings file, Everywhere or a repo, and per
 task with `--set final_check=on|off` (`review.finalCheck`, `final-check`). The web app's Settings › Tasks has a
@@ -134,7 +140,7 @@ else the brief's, else the settings. So `review`/`reviewed`/`ready`/`show`, whic
 `show`'s Settings block says where the number comes from: a kept value reads "(its brief's: <where it came from
 then>)".
 
-## 4. The final check's fix (#558)
+## 4. The final check's fix (#558) (superseded by #730 for new tasks)
 
 **Why.** A final check's must-fix left its fix with no review: the rounds and the one final check were used, ready
 refused, and the worker stopped to ask for a round. Three tasks stopped so within an hour, each freed by a hand-made

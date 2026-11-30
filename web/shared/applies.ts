@@ -8,7 +8,8 @@
 import type { AgentPick, AppliesFrom, AppliesRow, AppliesWhen, Task, TaskSettingFacts, WaitOwner } from './types.ts'
 import { ASK_AFTER_DEFAULT, askAfterOf, askAfterWords } from './ask-after.ts'
 import { DECIDES, DECIDES_DEFAULT, decidesOf } from './decides.ts'
-import { addedWords, DEFAULT as EXTRA_DEFAULT, extraRoundsOf, extraWords, type Field, KEY as EXTRA_KEY, whoSet } from './overrides.ts'
+import { addedWords, type Field, whoSet } from './overrides.ts'
+import { ASK_FIRST_KEY, itemsOf, NOT_GREEN, NOT_GREEN_DEFAULT, NOT_GREEN_KEY, notGreenOf, type NotGreen } from './landing.ts'
 import { VISION_CHANGES_DEFAULT, VISION_CHANGES_KEY, VISION_CHANGES_LABEL, visionChangesOf, visionChangesWords } from './vision-changes.ts'
 import { VISION_DEFAULT, VISION_KEY, VISION_PLUGIN, visionIsOff, visionPathProblem } from './vision.ts'
 
@@ -116,7 +117,7 @@ function mixedNote(fields: Record<string, AppliesFrom>, from: AppliesFrom): stri
 }
 const pickNote = (p: ReturnType<typeof pickOf>) => (p.command ? 'From an older setting’s start command' : mixedNote(p.fields, p.from))
 
-export const MERGE_WORDS: Record<string, string> = { ask: 'When I mark it as done', checks: 'When all checks pass', auto: 'Right away' }
+export const MERGE_WORDS: Record<string, string> = { ask: 'When I mark it as done', checks: 'When all checks pass', auto: 'On its own' }
 const MUST: Record<string, string> = { blocker: 'Blockers', major: 'Major and up', minor: 'Everything' }
 const onOff = (v: boolean) => (v ? 'On' : 'Off')
 const rounds = (n: number) => `${n} ${n === 1 ? 'round' : 'rounds'}`
@@ -148,16 +149,14 @@ export function repoApplies(l: Layers, opts: { plain?: boolean } = {}): AppliesR
   row({ id: 'rounds', label: 'Review rounds', value: n > 0 ? rounds(n) : `${rounds(ROUNDS_DEFAULT)} when a task turns review on`, from: n > 0 ? rr.from : 'default', when: 'brief' })
   const mf = valueOf(l, 'tasks', 'must_fix')
   row({ id: 'must_fix', label: 'Must fix', value: MUST[String(mf.v)] ?? MUST.major!, from: MUST[String(mf.v)] ? mf.from : 'default', when: 'round' })
-  // Final check runs only in a worktree where reviewer records cover it (review_records.py final_check;
-  // tasks.review_records, default on): set to On without them, it says so
-  const fc = valueOf(l, 'tasks', 'final_check')
-  const covered = valueOf(l, 'tasks', 'review_records').v !== false
-  row({ id: 'final_check', label: 'Final check', value: onOff(fc.v === true && covered), from: fc.from, when: 'brief', covered,
-    ...(fc.v === true && !covered ? { note: `Set to On. ${NO_RECORDS} here` } : {}) })
-  // dmalis/shepherdr#617: the rounds Shepherdr may add on its own (overrides.py allowance)
-  const xr = valueOf(l, 'tasks', EXTRA_KEY)
-  const xn = extraRoundsOf(xr.v) ?? EXTRA_DEFAULT
-  row({ id: 'extra_rounds', label: 'Shepherdr may add', value: extraWords(xn), from: xr.v === undefined ? 'default' : xr.from, when: 'round' })
+  // fork #730: the landing switches (landing.py not_green, ask_first), which replaced Final check and Shepherdr may add
+  // for new tasks; tasks started before keep theirs (taskApplies)
+  const ng = valueOf(l, 'tasks', NOT_GREEN_KEY)
+  const ngv = notGreenOf(ng.v)
+  row({ id: 'not_green', label: NOT_GREEN_LABEL, value: notGreenWords(ngv ?? NOT_GREEN_DEFAULT), from: ngv ? ng.from : 'default', when: 'brief' })
+  const af = valueOf(l, 'tasks', ASK_FIRST_KEY)
+  const afv = Array.isArray(af.v) ? itemsOf(af.v) : null
+  row({ id: 'ask_first', label: ASK_FIRST_LABEL, value: askFirstWords(afv ?? []), from: afv ? af.from : 'default', when: 'brief' })
   const rv = pickOf(l, 'reviewer')
   row({ id: 'reviewer', label: 'Reviewer', value: rv.from === 'default' ? 'The other CLI, else the task’s own' : pickWords(rv.pick), from: rv.from, when: 'brief', pick: rv.plain ?? rv.pick, ...(pickNote(rv) ? { note: pickNote(rv) } : {}) })
   const m = valueOf(l, 'tasks', 'merge')
@@ -203,6 +202,10 @@ export function repoApplies(l: Layers, opts: { plain?: boolean } = {}): AppliesR
 }
 
 const decidesWords = (v: string) => DECIDES.find(([x]) => x === v)?.[1] ?? v
+const NOT_GREEN_LABEL = 'When review isn’t fully green', ASK_FIRST_LABEL = 'Ask me first for'
+const notGreenWords = (v: NotGreen) => NOT_GREEN.find(([x]) => x === v)![1]
+/** the person's phrases, and that ban risk always asks (landing.BUILT_IN) */
+const askFirstWords = (items: string[]) => items.length ? `${items.join(', ')}, and ban risk` : 'Only ban risk'
 
 /** The task page's rows: its project's (its own space's, for an older settings file), with what the task set itself,
  *  what its brief, its launch, its wait or its ready kept (beside what the project gives now), and what holds it. What
@@ -212,12 +215,13 @@ export function taskApplies(project: AppliesRow[], f: TaskSettingFacts, t: Pick<
   const at = (id: AppliesRow['id']) => rows.find((r) => r.id === id)
   const set = f.set ?? {}
   const brief = f.brief
+  const lk = f.landingKept   // fork #730
   const started = !!f.launched
   const out: AppliesRow[] = []
   const push = (id: AppliesRow['id'], over: Partial<AppliesRow> | null) => {
     const base = at(id)
     if (!base && !over) return
-    const r = { ...base!, ...(over ?? {}) } as AppliesRow
+    const r = { ...base!, ...(over ?? {}), id } as AppliesRow
     // a value kept or set for this task beside what the project gives new tasks now (not Herdr's own default: its words
     // say what happens, not a value to compare)
     if (base && over && (over.from === 'task' || over.kept) && over.value !== undefined && over.value !== base.value && !('usual' in over) && base.from !== 'default') r.usual = base.value
@@ -244,19 +248,24 @@ export function taskApplies(project: AppliesRow[], f: TaskSettingFacts, t: Pick<
     else if (at('rounds')?.from === 'default') push('rounds', { value: rounds(ROUNDS_DEFAULT + added), from: 'default', ...(plus ? { note: plus } : {}) })
     else push('rounds', added ? { value: rounds(projRounds + added), note: plus } : null)
     push('must_fix', set.must_fix ? { value: MUST[set.must_fix] ?? set.must_fix, from: 'task' } : null)
-    // Final check: its own, else its brief's, else an older handoff's, else the project's (review_records.py
-    // final_check), and only in its own worktree where reviewer records cover it
-    const pfc = at('final_check')
-    const fc: Partial<AppliesRow> & { on: boolean } = set.final_check ? { on: set.final_check === 'on', from: 'task' }
-      : brief && brief.finalCheck !== undefined ? { on: brief.finalCheck, from: brief.finalCheck ? fromBy(brief.finalCheckBy) : 'unknown', kept: true }
-        : f.finalKept ? { on: f.finalKept.on, from: f.finalKept.on ? fromBy(f.finalKept.by) : 'unknown', kept: true }
-          : { on: pfc?.value === 'On' || /^Set to On/.test(pfc?.note ?? '') }
-    const covered = f.records ?? pfc?.covered !== false
-    const { on, ...shown } = fc
-    if (f.mode && f.mode !== 'worktree') push('final_check', { ...shown, value: 'Off', note: on ? 'Set to On, but it needs a task in its own worktree' : 'Only for a task in its own worktree' })
-    else if (!covered) push('final_check', { ...shown, value: 'Off', note: on ? `Set to On. ${NO_RECORDS} for it` : `${NO_RECORDS} for it` })
-    else push('final_check', fc.from || covered !== pfc?.covered ? { ...shown, value: onOff(on), note: undefined } : null)
-    push('extra_rounds', null)   // dmalis/shepherdr#617: its project's, read when a round is asked for
+    if (!lk && (brief || f.finalKept || set.final_check)) {
+      // fork #730: a task started before the landing switches keeps its old path to the end (landing.covers)
+      // Final check: its own, else its brief's, else an older handoff's, else the project's (review_records.py
+      // final_check), and only in its own worktree where reviewer records cover it
+      const pfc = at('final_check')
+      const fc: Partial<AppliesRow> & { on: boolean } = set.final_check ? { on: set.final_check === 'on', from: 'task' }
+        : brief && brief.finalCheck !== undefined ? { on: brief.finalCheck, from: brief.finalCheck ? fromBy(brief.finalCheckBy) : 'unknown', kept: true }
+          : f.finalKept ? { on: f.finalKept.on, from: f.finalKept.on ? fromBy(f.finalKept.by) : 'unknown', kept: true }
+            : { on: pfc?.value === 'On' || /^Set to On/.test(pfc?.note ?? ''), from: pfc?.from ?? 'unknown' }
+      const covered = f.records ?? pfc?.covered !== false
+      const { on, ...shown } = { label: 'Final check', when: 'brief' as const, ...fc }
+      if (f.mode && f.mode !== 'worktree') push('final_check', { ...shown, value: 'Off', note: on ? 'Set to On, but it needs a task in its own worktree' : 'Only for a task in its own worktree' })
+      else if (!covered) push('final_check', { ...shown, value: 'Off', note: on ? `Set to On. ${NO_RECORDS} for it` : `${NO_RECORDS} for it` })
+      else push('final_check', pfc && !fc.from && covered === pfc.covered ? null : { ...shown, value: onOff(on), note: undefined })
+      push('extra_rounds', null)   // dmalis/shepherdr#617: its project's, read when a round is asked for
+    }
+    // fork #730: what lands when review isn't fully green, as its brief kept it (landing.keep), else the project's
+    push('not_green', lk ? { label: NOT_GREEN_LABEL, when: 'brief', value: notGreenWords(lk.notGreen), from: fromBy(lk.notGreenBy), kept: true } : null)
     // Reviewer: the one its brief kept starts every round (review_records.py start); its own pick, from its next brief,
     // over the project's field by field (settings.py reviewer_pick: another CLI starts from its own defaults)
     const pr = at('reviewer')?.pick ?? {}
@@ -272,6 +281,9 @@ export function taskApplies(project: AppliesRow[], f: TaskSettingFacts, t: Pick<
       ...(ownPick && ownPick !== kept ? { pending: `Its own pick, from its next brief: ${ownPick}` } : {}), ...miss }
       : ownPick ? { value: ownPick, from: 'task', note: undefined, ...miss } : miss)
   }
+  // fork #730: the person's Ask me first items, as its brief kept them, else the project's (a task started before them
+  // has none of its own)
+  if (lk || !(brief || f.finalKept)) push('ask_first', lk ? { label: ASK_FIRST_LABEL, when: 'brief', value: askFirstWords(lk.askFirst), from: lk.askFirst.length ? fromBy(lk.askFirstBy) : 'default', kept: true } : null)
   // Merge: set when it said ready (or was accepted) and kept since; before that its own, else the project's. What holds
   // it now beside it.
   const hold = mergeHold(f, t)
@@ -289,7 +301,7 @@ export function taskApplies(project: AppliesRow[], f: TaskSettingFacts, t: Pick<
     const ask = /only when you say so/.test(ww)
     const from = ask ? mergeWhere(ww) : 'unknown'
     push('merge', ask ? { value: MERGE_WORDS.ask!, from, kept: true, when: 'ready', ...today(MERGE_WORDS.ask!, from), ...(hold ? { hold } : {}) }
-      : f.holds?.proof ? { value: 'On its own', from, kept: true, when: 'ready', note: 'Right away or when all checks pass; which one isn’t recorded', ...today('', from), ...(hold ? { hold } : {}) }
+      : f.holds?.proof ? { value: 'On its own', from, kept: true, when: 'ready', note: 'On its own or when all checks pass; which one isn’t recorded', ...today('', from), ...(hold ? { hold } : {}) }
         : { value: 'Waits for you', from, kept: true, when: 'ready', note: 'What it was set to when it said ready isn’t recorded', ...today('', from), ...(hold ? { hold } : {}) })
   }
   else push('merge', { ...(set.merge ? { value: MERGE_WORDS[set.merge] ?? set.merge, from: 'task' as const } : {}), ...(hold ? { hold } : {}) })
@@ -398,6 +410,7 @@ export function mergeHold(f: TaskSettingFacts, t: Pick<Task, 'status' | 'checksW
   if (f.holds?.proof) return 'Waiting for proof'
   if (f.holds?.risk) return 'Waiting for you: its reviewer marked it a risky change'
   if (f.holds?.vision) return f.holds.vision   // fork #616: its own words (an unreadable change says so)
+  if (f.onHold) return f.onHold   // fork #730: its Assistant held its landing
   if (t.mergeFailed) return `Last merge failed: ${t.mergeFailed}`
   if (t.checksWait?.line) return t.checksWait.line
   if (f.mergeWait && !ITSELF.has(f.mergeWait)) return f.mergeWait
@@ -420,14 +433,16 @@ export const BUILT_IN: { label: string; words: string; issue?: number }[] = [
   { label: 'Slow checks', words: `A GitHub check is called slow at twice its usual time or ${SLOW_OVER_MIN} minutes past it, whichever is later; with no usual time, after ${SLOW_NONE_MIN} minutes.` },
   { label: 'Review rounds', words: `A task with review on and no count set gets ${ROUNDS_DEFAULT} rounds. Must fix is major and up unless set.` },
   { label: 'Proof', words: 'With Proof on and none yet, a merge that would happen on its own waits for you.' },
-  { label: 'Risky changes', words: 'When its reviewer marks a change risky, or gives no risk line, a merge that would happen on its own waits for you.' },
+  { label: 'Ban risk', issue: 730, words: 'Each reviewer is asked whether a change could get an agent or provider account banned. If one says yes, the change waits for your yes, whatever Merge and When review isn’t fully green say.' },
   { label: 'Nothing to merge', words: 'A task in its own worktree that changed nothing and left no new files closes by itself, unless its merge waits for you.' },
   { label: 'Open questions', issue: 639,
     words: 'A task’s question to its Assistant stays open until it’s answered or settled. Herdr’s own notices to the task never close it: a notice counts as Herdr’s only in the session of the agent Herdr sent it to, where it first arrived. A copy of one is a message like any other, except where Herdr can’t tell it from that delivery (its record of notices is missing, no longer has it, or a save failed): then the question stays open, never closed by Herdr’s own words. A few notices from before this record still count as messages. If a message to the task, or a newer question, closes it first, the task and its Assistant are both told: the task at its next rest, or at once when it asks the newer question, and its Assistant once one is running to take it, however long that takes, even after the task is archived. When Herdr can’t confirm its Assistant got it (a save failed, and its session doesn’t show it), it is told again rather than lost.' },
   { label: 'Extra review rounds', issue: 617,
-    words: 'Shepherdr adds a round on its own only as Shepherdr may add allows, once a task’s rounds are used and a review decision is left, one per decision. Past that it asks you once, with its recommendation, and the task waits.' },
+    words: 'For a task started before When review isn’t fully green: Shepherdr adds a round on its own only as Shepherdr may add allowed, once its rounds are used and a review decision is left, one per decision. Past that it asks you once, with its recommendation, and the task waits.' },
+  { label: 'Landing record', issue: 730,
+    words: 'Before a task merges, its pull request and its task say how review ended (passed, last fix checked by Shepherdr but not re-reviewed, or merged anyway), what was left for a follow-up and who merged it. A follow-up says “filing pending” until its issue is filed.' },
   { label: 'Changes to a task', issue: 617,
-    words: 'A task’s own Review, Review rounds, Final check, Merge and Who decides are yours. When an agent asks to change one, the task asks you on its card, and nothing changes until you say yes. A brief’s words never change them.' },
+    words: 'A task’s own Review, Review rounds, Merge and Who decides are yours (and Final check, for a task started before it was retired). When an agent asks to change one, the task asks you on its card, and nothing changes until you say yes. A brief’s words never change them.' },
   { label: 'Triage’s fixes', issue: 617,
     words: 'A fix Triage adds asks you before it merges when Triage says so, or when Triage blocked it. Its scoring runs have no review.' },
   { label: 'Unconfirmed sends', issue: 598,

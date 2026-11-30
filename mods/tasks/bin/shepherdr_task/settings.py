@@ -36,7 +36,9 @@ DEFAULTS = {"tasks": {"merge": "ask", "review_rounds": 0, "must_fix": "major", "
                       "worktree_root": "", "setup": "", "accept_command": "", "claude_flags": [], "codex_flags": [],
                       "decides": "person",  # dmalis/shepherdr#551: who_decides.DEFAULT
                       "vision": "VISION.md",  # dmalis/shepherdr#581: the Project vision plugin's file (vision.DEFAULT)
-                      "vision_changes": "accept"},  # dmalis/shepherdr#616: a change to it waits for Accept (vision_hold.py)
+                      "vision_changes": "accept",  # dmalis/shepherdr#616: a change to it waits for Accept (vision_hold.py)
+                      # dmalis/shepherdr#730: what lands when review isn't fully green, and what the person sees first
+                      "review_not_green": "decides", "ask_first_for": []},  # (landing.py)
             "automations": {"enabled": True}, "worker": {}, "reviewer": {}, "coordinator": {},
             "agents": {"reactions": True, "suggestions": True, "feedback": True, "feedback_repo": "eliasstravik/shepherdr"}}
 LEVELS = ["blocker", "major", "minor"]
@@ -505,10 +507,11 @@ def argv_speed(agent, argv):
 # changed it. The coordinator changes one task's with `add --set key=value` (and --model, --effort,
 # --reviewer...). The brief's own words win over the block.
 
-# dmalis/shepherdr#617: its Review, Review rounds, Final check, Merge and Who decides lines are the person's settings,
-# which no brief's words change
-SETTINGS_HEAD = ("Settings: (from shepherdr-task show; its Review, Review rounds, Final check, Merge and Who decides lines win "
-                 "over the brief above; on the rest, where the brief says otherwise, it wins)")
+# dmalis/shepherdr#617: its Review, Review rounds, Merge and Who decides lines are the person's settings, which no
+# brief's words change; #730: When review isn't fully green and Ask me first for too (Final check: older tasks only)
+SETTINGS_HEAD = ("Settings: (from shepherdr-task show; its Review, Review rounds, Final check, When review isn't fully "
+                 "green, Ask me first for, Merge and Who decides lines win over the brief above; on the rest, where the "
+                 "brief says otherwise, it wins)")
 SET_BY = {"task": "set by the assistant for this task", "repo": "this repo's setting", "space": "its space's setting",
           "folder": "this repo's setting", "machine": "this machine's setting", "all": "your setting everywhere"}
 # Where a value comes from, in one word (shepherdr-task show and config, SHEP-335): by -> word; None is Herdr's default.
@@ -542,7 +545,10 @@ SET_KEYS = {"review": "review", "brief.review": "review", "merge": "merge", "bri
             # dmalis/shepherdr#581: its project vision file's path (vision.py)
             "vision": "vision", "tasks.vision": "vision",
             # dmalis/shepherdr#616: whether a change to that file waits for the person's Accept (vision_hold.py)
-            "vision_changes": "vision_changes", "vision-changes": "vision_changes", "tasks.vision_changes": "vision_changes"}
+            "vision_changes": "vision_changes", "vision-changes": "vision_changes", "tasks.vision_changes": "vision_changes",
+            # dmalis/shepherdr#730: when review isn't fully green, decides, ask or merge (landing.py)
+            "review_not_green": "review_not_green", "review-not-green": "review_not_green",
+            "tasks.review_not_green": "review_not_green", "not_green": "review_not_green"}
 # The Proof line (as Shepherdr's skill asks of its task agents), on and off.
 PROOF_WORDS = {"on": "show verifiable proof in one artifact: it opens with a short \"For you\" part (what to check or decide, "
                      "what is not proven, what you decided on your own), then each proof with a one-line caption, real and "
@@ -570,7 +576,7 @@ def set_task(t, key, value, agent=None):
     the task's agent runs, whose extra flags `flags` sets (#1222; default: the task's own --agent, else claude)."""
     field = SET_KEYS.get(key.strip().lower())
     if not field:
-        raise Fail(f"--set takes review, review.rounds, review.mustFix, merge, proof, decides, vision, vision_changes, agent, model, effort, speed, permission, flags or reviewer settings, not {key!r}.")
+        raise Fail(f"--set takes review, review.rounds, review.mustFix, merge, proof, decides, vision, vision_changes, review_not_green, agent, model, effort, speed, permission, flags or reviewer settings, not {key!r}.")
     if field == "flags":
         set_flags(t, agent or t.get("agent") or "claude", value)
         return
@@ -602,6 +608,17 @@ def set_task(t, key, value, agent=None):
             t.pop("set", None)
         return
     low = v.lower()
+    if field == "final_check":
+        from .landing import covers   # dmalis/shepherdr#730: gone for tasks started since
+        if covers(t):
+            raise Fail("Final check is gone: once the review rounds are used, review_not_green decides what lands "
+                       "(decides, ask or merge).")
+    if field == "review_not_green":
+        from .landing import not_green_of   # dmalis/shepherdr#730
+        if not not_green_of(low, loose=True):
+            raise Fail("review_not_green is decides (Shepherdr decides), ask (ask me) or merge (merge anyway).")
+        sets[field] = not_green_of(low, loose=True)
+        return
     if field in ("review", "proof", "final_check"):
         if low not in ONOFF:
             raise Fail(f"{field} is on or off.")
@@ -1079,6 +1096,11 @@ def task_settings(s, t, space=None, argv=None, live=False):
         add("Merge", "nothing to merge: you work in the folder itself, and the person marks it as done", policy, m_by)
     else:
         add("Merge", MERGE_WORDS[policy], policy, m_by)
+        from . import landing   # dmalis/shepherdr#730: what lands when review isn't green, and what waits for the person
+        if landing.covers(t):
+            for row in landing.lines(s, t, space):
+                if row[0] != landing.NOT_GREEN_LABEL or any(x["label"] == "Review" and x["value"] for x in lines):
+                    add(*row)
         if t.get("base_set"):
             add("Base", f"{t['base']}: your branch starts from it and merges into it", t["base"],
                 "repo" if t.get("base_by") in ("space", "repo") else "task")
@@ -1176,6 +1198,12 @@ def sandbox_word(lines, argv):
 def keep_review(s, t, space=None):
     """A fresh brief gives today's Review: kept on the task (brief_review), so its Settings block,
     ready and reviewed keep agreeing with that brief while it runs (#750)."""
+    # dmalis/shepherdr#730: its first brief takes landing.py's policy; a task briefed before keeps its old path (Final
+    # check, the Assistant's rounds, the risk line) until it finishes
+    from . import landing
+    landing.stamp(t, fresh="brief_review" not in t)
+    if landing.new(t):
+        landing.keep(s, t, space)
     t.pop("brief_review", None)
     rows = {x["label"]: x for x in task_settings(s, t, space)}
     rev, rounds = rows["Review"], rows.get("Review rounds")

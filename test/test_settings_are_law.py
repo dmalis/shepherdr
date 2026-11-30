@@ -38,6 +38,7 @@ class ExtraRounds(unittest.TestCase):
 
     def setUp(self):
         test_answer_first.AnAnswerReachesTheWorkerFirst.setUp(self)
+        self.edit(brief_review={"on": True})   # dmalis/shepherdr#730: a task from before, on its old path (Final check)
         from shepherdr_task import overrides, review_decide
         self.overrides = overrides
         self.n, self.decides = 0, "assistant"   # its project's setting, as overrides.allowance reads it: none
@@ -329,6 +330,7 @@ class Overrides(unittest.TestCase):
 
     def setUp(self):
         test_answer_first.AnAnswerReachesTheWorkerFirst.setUp(self)
+        self.edit(brief_review={"on": True})   # dmalis/shepherdr#730: a task from before, on its old path (Final check)
         from shepherdr_task import launch, overrides
         self.overrides = overrides
         p = mock.patch.object(launch, "caller_labels", lambda *a, **k: self.me)

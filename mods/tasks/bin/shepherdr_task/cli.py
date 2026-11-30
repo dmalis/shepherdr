@@ -226,19 +226,19 @@ def main():
         else:
             verb = a
             break
-    # dmalis/shepherdr#617: only a task card's own choice (answer --review-more or --final-check, exactly as the app sends
+    # dmalis/shepherdr#617: only a task card's own choice (answer --review-more, --final-check or #730's --land, as the app sends
     # them), from no herdr-core terminal (Shepherdr's app, the person's shell), may go there: a used-up review's
     # decision on another machine's task. Any other answer stays where it is, as before
     from .feedback_page import in_agent_terminal
     rest = argv[argv.index(verb) + 1:] if verb in argv else []
-    card = any(a in ("--review-more", "--final-check") or a.startswith("--final-check=") for a in rest)
+    card = any(a in ("--review-more", "--final-check", "--land") or a.startswith(("--final-check=", "--land=")) for a in rest)
     if verb in ("ask", "answer") and lead and (verb == "ask" or not card or in_agent_terminal()):
         print(f"shepherdr-task: {verb} runs on the machine that has the task, from its own agent's terminal: nothing sent.",
               file=sys.stderr)
         return 1
-    if verb == "accept" and lead and in_agent_terminal() and "--by-agent" not in rest:
-        # dmalis/shepherdr#616: an agent's accept sent to another machine or run as a job says so there, where its
-        # terminal can't be read: a vision hold is the person's own Accept (vision_hold.refused)
+    if verb in ("accept", "merge") and lead and in_agent_terminal() and "--by-agent" not in rest:
+        # dmalis/shepherdr#616 (#730: its Merge too): an agent's accept sent to another machine or run as a job says so
+        # there, where its terminal can't be read: a vision hold is the person's own Accept (vision_hold.refused)
         argv.insert(argv.index(verb) + 1, "--by-agent")
     if argv[:1] == ["--detach"]:
         # #1211: the window's way to run an action that may outlast its 30 s (an Accept waiting on GitHub's merge)
@@ -561,6 +561,10 @@ def main():
                         "round's notice right after it, in one message")
     c.add_argument("--final-check", dest="final_check", choices=("on", "off"),
                    help="turns the task's Final check on or off (as edit --set final_check=…) with this answer, which says so")
+    c.add_argument("--land", choices=("merge", "follow-up", "fix", "hold"),
+                   help="decides a handed-in task's landing when review isn't fully green (its decision wait): merge it; "
+                        "merge it and file a follow-up (the words: the finding); one targeted fix (the words: the fix); "
+                        "or put it on hold for the person (the words: why)")
     c = cmd("feedback", cmd_feedback, "a problem in Shepherdr itself (not the project's): feedback \"<one line>\" --details \"goal, what "
             "was tried, what went wrong, expected, suggested fix\" returns at once and your Assistant offers the person to file it "
             "on GitHub; an Assistant gets whether to offer, and files it only on the person's yes (--file)", id=False)
@@ -818,6 +822,7 @@ def main():
     c.add_argument("--withdraw", action="store_true", help="take back a fix request that no longer applies (its agent stood "
                    "down, or it was fixed elsewhere): the task goes back to Ready and that problem isn't raised again at the same commit")
     c = cmd("merge", cmd_merge, "ask the task's agent to merge it (the Merge button)")
+    c.add_argument("--by-agent", action="store_true", help=argparse.SUPPRESS)  # from an agent's terminal (main)
     agent_opts(c)
     c.add_argument("--space")
     c = cmd("resume", cmd_resume, "continue a stopped task")

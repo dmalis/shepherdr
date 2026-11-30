@@ -3,8 +3,9 @@
 // the rows out). Read only: no probe, nothing kept, never a launch command or a value the view doesn't show.
 import type { TaskSettingFacts } from "../web/shared/types.ts";
 import { argvPick, repoApplies, type Layers } from "../web/shared/applies.ts";
-import { readyWait } from "../core/tasks.js";
+import { ON_HOLD_NEXT, onHoldLine, readyWait } from "../core/tasks.js";
 import { overrideFacts } from "../web/shared/overrides.ts";
+import { itemsOf, notGreenOf } from "../web/shared/landing.ts";
 import { VISION_HOLD_WORDS } from "../web/shared/vision-changes.ts";
 
 const obj = (v: unknown): any => (v && typeof v === "object" && !Array.isArray(v) ? v : {});
@@ -110,6 +111,11 @@ export function taskFacts(task: any): Omit<TaskSettingFacts, "repo"> {
   if (fk && typeof fk === "object" && typeof fk.on === "boolean") out.finalKept = { on: fk.on, ...("by" in fk ? { by: by(fk.by) } : {}) };
   const d = t.brief_decides;
   if (d && typeof d === "object" && word(d.value, 20)) out.decidesKept = { value: word(d.value, 20)!, ...("by" in d ? { by: by(d.by) } : {}) };
+  // fork #730: its brief's landing switches (landing.keep), the person's phrases cut to the settings' own sizes
+  const lk = obj(t.brief_landing);
+  const ng = notGreenOf(lk.not_green);
+  if (ng) out.landingKept = { notGreen: ng, ...("not_green_by" in lk ? { notGreenBy: by(lk.not_green_by) } : {}),
+    askFirst: itemsOf(lk.ask_first), ...("ask_first_by" in lk ? { askFirstBy: by(lk.ask_first_by) } : {}) };
   // dmalis/shepherdr#643: the vision it started with (vision.py take): its path, who set it then and the file's state;
   // take writes no "by" for Herdr's default (path_of's None), so none is the default, never unknown
   const vk = obj(t.vision);
@@ -157,5 +163,8 @@ export function taskFacts(task: any): Omit<TaskSettingFacts, "repo"> {
   // what its merge waits on while ready, as its row says it (never Merging's live agents: none are passed)
   const wait = t.state === "ready" && !t.merged ? word(readyWait(t, []), 200) : undefined;
   if (wait) out.mergeWait = wait;
+  // dmalis/shepherdr#730: On hold, out of Ready: its card stays, for the person's Accept or close
+  const held = t.state === "ready" && !t.merged ? word(onHoldLine(t), 200) : undefined;
+  if (held) { out.onHold = held; out.onHoldNext = ON_HOLD_NEXT; }
   return out;
 }

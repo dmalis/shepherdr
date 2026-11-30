@@ -1508,10 +1508,13 @@ class EachReviewerOnItsOwn(unittest.TestCase):
         self.assertNotIn("reviews", self.task, "one reviewer's answer is no round")
         self.assertIn("Codex passed; Claude Code still reviewing", text)
         self.assertEqual(self.hc.terms[r[1]["address"]]["state"], "finished", "its result kept, then it ended")
-        self.answer(r[2], "Fine.\nRisky change: no\nVerdict: nothing to fix")
+        self.answer(r[2], "Fine.\nAsk me first: none\nVerdict: nothing to fix")
         v, text = self.reviewed()
         [rec] = self.task["reviews"]
-        self.assertEqual((rec["round"], rec["head"], rec["verdict"], rec["risk"]), (1, a, "clear", {"risky": False}))
+        # dmalis/shepherdr#730: a task briefed since asks for the Ask me first line; one reviewer gave none: held as a yes
+        self.assertEqual((rec["round"], rec["head"], rec["verdict"], rec["ask_first"]), (1, a, "clear", None))
+        self.assertNotIn("risk", rec)
+        self.assertEqual([x["ask_first"] for x in rec["slots"]], [None, []])
         self.assertEqual([(x["agent"], x["outcome"], x["head"]) for x in rec["slots"]],
                          [("codex", "passed", a), ("claude", "passed", a)])
         self.assertTrue(all("against main" in x["covered"] for x in rec["slots"]), rec["slots"])
@@ -1527,12 +1530,12 @@ class EachReviewerOnItsOwn(unittest.TestCase):
         a = self.two()
         self.reviewed()
         r = self.rows()
-        self.answer(r[1], "Risky change: no\nVerdict: nothing to fix")
-        self.answer(r[2], "1. major: the retry loses the login.\nRisky change: yes, sign-in\nVerdict: must fix")
+        self.answer(r[1], "Ask me first: none\nVerdict: nothing to fix")
+        self.answer(r[2], "1. major: the retry loses the login.\nAsk me first: sign-in; payments\nVerdict: must fix")
         v, text = self.reviewed()
         [rec] = self.task["reviews"]
         self.assertEqual(rec["verdict"], "must_fix")
-        self.assertEqual(rec["risk"], {"risky": True, "why": "Claude Code: sign-in"})
+        self.assertEqual(rec["ask_first"], ["sign-in", "payments"], "every item any reviewer named")
         self.assertIn("the retry loses the login", rec["text"])
         self.assertIn("Codex passed; Claude Code found what must be fixed", text)
         self.task["head"] = a

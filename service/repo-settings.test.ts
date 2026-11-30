@@ -120,8 +120,8 @@ test("#602: an older setting's start command shows as its CLI, model and effort 
     expect(shop.agent.cmd).toEqual({ agent: "codex", model: "gpt-5", effort: "high" });
     expect(JSON.stringify(c)).not.toContain("tok123");
     expect(JSON.stringify(c)).not.toContain("/opt/bin");
-    // Final check set to On where reviewer records are off: it never runs, said beside the choice
-    expect([shop.final_check.value, shop.final_check.from, shop.final_check.note]).toEqual(["Off", "project", "Set to On. It needs reviewer records, which are off here"]);
+    // dmalis/shepherdr#730: a retired Final check is no project row: only a task started before it shows its own
+    expect(shop.final_check).toBeUndefined();
   });
 });
 
@@ -132,7 +132,7 @@ test("#602: another machine's repo by its own key, its older machine layer, and 
     const api = rowsOf(cfg(), "vm:/srv/api"), shop = rowsOf(cfg(), "/home/u/dev/shop");
     // its machine's older layer, never this machine's
     expect([api.merge.value, api.merge.from]).toEqual(["When all checks pass", "legacy"]);
-    expect([shop.merge.value, shop.merge.from]).toEqual(["Right away", "legacy"]);
+    expect([shop.merge.value, shop.merge.from]).toEqual(["On its own", "legacy"]);
     // the repo's effort over Everywhere's agent and model, as shepherdr-task merges a pick (the editor's whole-pick overlay
     // shows Everywhere's here)
     expect([api.agent.value, api.agent.from, api.agent.note]).toEqual(["Claude Code · opus · high", "project", "Agent and model from Everywhere"]);
@@ -164,7 +164,7 @@ test("#602: an older file's two spaces on one folder: a task gets its own space'
   withFile(bare, () => {
     const cfg = configOf({ defaults: { Chats: pick, Tasks: pick, Reviews: codex }, spaces: [], secrets: [], plans: {} as any, repos: [{ key: "vm:/r", folder: "/r", machine: "vm", name: "r", spaces: ["vm/b"], tasks: 1 }] });
     expect(merge(cfg.repos?.find((r) => r.key === "vm:/r")?.applies)).toMatchObject({ value: "When I mark it as done", from: "default" });
-    // the editor on the same page reads the same space: Herdr's default, not the later space's Right away
+    // the editor on the same page reads the same space: Herdr's default, not the later space's On its own
     expect(cfg.repos?.find((r) => r.key === "vm:/r")?.merge).toBe("done");
   });
 });

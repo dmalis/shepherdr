@@ -479,6 +479,10 @@ class Flow(harness.Throwaway):
                             + ("\n\nIssues: #12\n\nLike #99 did, keep the page's title." if self.world == "issue" else ""),
                             terminal=self.assistant)
             elif step == "start":
+                if self.name in OLD_PATH:
+                    # dmalis/shepherdr#730: a task briefed before it (its old brief kept), which keeps Final check and the
+                    # risk line until it finishes; a task briefed since takes landing.py (test_landing.py)
+                    self.later(lambda t: t.setdefault("brief_review", {"on": True}))
                 r = self.ht("start", "1", terminal=self.assistant)
             elif step in ("round", "checks"):
                 # the scheduler's round (the service's background work is off here): it notes the task working, then
@@ -599,7 +603,7 @@ class Flow(harness.Throwaway):
             elif step == "accept-closed":
                 # ... and accepts the task: closed, nothing merged; a commit only its branch holds stays
                 tree = worktree()
-                r = self.ht("accept", "1", terminal=self.assistant)
+                r = self.ht("accept", "1")   # the person's own Accept (#730: never an agent's)
                 has = subprocess.run(["git", "-C", self.repo, "rev-parse", "-q", "--verify", "refs/heads/task/fix-the-login"],
                                      capture_output=True, text=True)
                 r["kept"] = {"worktree": os.path.isdir(tree), "branch": has.returncode == 0}
@@ -723,7 +727,7 @@ class Flow(harness.Throwaway):
                 self.wait(SETTLE)
                 r = self.ht("tick")
             elif step == "accept":
-                r = self.ht("accept", "1", terminal=self.assistant)
+                r = self.ht("accept", "1")   # the person's own Accept, their shell or the app (#730: an agent's is refused)
             # Stalls 2d (fork/specs/typed-asks.md): a worker that rests without ready, its typed ask and the answer
             elif step == "quiet":
                 # its agent started long enough ago to be past starting (agents.STARTING_MS): resting, it waits on a reply
@@ -1497,6 +1501,9 @@ CASES = {
                      "review-fix-again", "review-final-again", "ready-refused", "quiet", "told-waiting"),
                     {"review_records": True, "review_rounds": 1, "final_check": True}),
 }
+# dmalis/shepherdr#730: the cases of the old path (Final check, the risk line), run as a task briefed before it
+OLD_PATH = ("risk", "risk-undecided", "final-unsaid", "final-dispute", "final-again", "old-final-again", "final-bound",
+            "issue-risky-by-hand", "follow-up-refused")
 # main up to the fix of the first final check's must-fix: there it stopped
 CASES["old-final-again"] = (CASES["final-again"][0][:9], CASES["final-again"][1])
 # feedback b0a66147cb: Accept's merge sets off a schedule whose check is down. Before, the merge was dropped; now it is
@@ -2598,20 +2605,20 @@ class QueueAfterAFailure(unittest.TestCase):
         agrees with GitHub's queue throughout."""
         self.run_case("queue-owed", QUEUE_OWED)
         q = self.queue("look-queue-queued")
-        self.assertEqual(([p["queued"] for p in q["prs"]], q["merge_queued"], q["calls"]), ([True], True, ["merge"]), self.trail)
+        self.assertEqual(([p["queued"] for p in q["prs"]], q["merge_queued"], q["calls"]), ([True], True, ["body", "merge"]), self.trail)  # #730: its landing record first
         # the GitHub path reached: the issue-link ready failed on the limit, and the dequeue it couldn't do is owed
         e = self.ran("ready-issue", 1)
         self.assertIn("Couldn't add Part of #7 to pull request #1's description", e["err"], self.trail)
         self.assertIn("Herdr takes it out once GitHub answers", e["err"], self.trail)
         q = self.queue("look-queue-owed")
         self.assertEqual((q["state"], bool(q["owed"]), q["merge_queued"], q["auto_merge"]), ("running", True, False, None), q)
-        self.assertEqual(([p["queued"] for p in q["prs"]], q["calls"]), ([True], ["merge"]), q)  # still in GitHub's queue
+        self.assertEqual(([p["queued"] for p in q["prs"]], q["calls"]), ([True], ["body", "merge"]), q)  # still in GitHub's queue
         # GitHub back: the same commit, naming no issue (none to add), Merge on its own
         e = self.ran("ready-unlink")
         self.assertIn("is ready: pull request #1", e["out"], self.trail)
         q = self.queue("look-queue-requeued")
         self.assertFalse(q["owed"], q)  # settled by this ready
-        self.assertEqual(q["calls"], ["merge", "dequeue", "merge"], q)  # the old entry out before the new request
+        self.assertEqual(q["calls"], ["body", "merge", "dequeue", "merge"], q)  # the old entry out before the new request
         self.assertEqual(([(p["number"], p["state"], p["queued"]) for p in q["prs"]], q["merge_queued"], q["state"]),
                          ([(1, "OPEN", True)], True, "ready"), q)
         queued_at = q["prs"][0]["sha"]
@@ -2619,7 +2626,7 @@ class QueueAfterAFailure(unittest.TestCase):
         # the next tick leaves the new entry: no dequeue, no second queue request, the same commit queued
         self.ran("tick-again")
         q = self.queue("look-queue-ticked")
-        self.assertEqual(q["calls"], ["merge", "dequeue", "merge"], q)
+        self.assertEqual(q["calls"], ["body", "merge", "dequeue", "merge"], q)
         self.assertEqual(([(p["number"], p["state"], p["queued"], p["sha"]) for p in q["prs"]], q["merge_queued"], q["owed"]),
                          ([(1, "OPEN", True, queued_at)], True, None), q)
 

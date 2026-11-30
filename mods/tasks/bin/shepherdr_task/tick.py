@@ -151,7 +151,9 @@ def refuse_queue(s, t, v, report):
     merge group just failed, comes out again: each such try fails a merge group and costs every pull
     request behind it a new one. A failed group's commit is refused once (queued again after that, it
     is the person's call); a conflict always (the queue can't merge it). True when it took it out."""
-    why = queue_refusal(t, v) or merge_guard.red_now(t, v)  # dmalis/shepherdr#327: a check red at its head
+    from .landing import queued_out
+    # dmalis/shepherdr#327: a check red at its head; #730: a hold that is the person's (Ask me first, On hold)
+    why = queue_refusal(t, v) or merge_guard.red_now(t, v) or queued_out(s, t, v)
     head = v.get("headRefOid")
     if not why or (v.get("mergeable") != "CONFLICTING" and t.get("queue_refused") == head):
         return False
@@ -585,6 +587,9 @@ def tick_turn(s, report):
                 heads_up(s, t, report)
             except Exception as e:  # never stops the tick
                 report.setdefault("github_error", []).append(f"{s.ref(t)}: {e}")
+        if t.get("follow_ups") or t.get("landing_stale"):
+            from .landing import follow_ups_pass
+            follow_ups_pass(s, t, report)   # dmalis/shepherdr#730: each follow-up only as far as is confirmed (never raises)
         if t.get("dequeue_owed"):
             try:
                 issue_link.owed_dequeue(s, t, report)  # dmalis/shepherdr#298: a failed ready's queue entry, out once GitHub answers

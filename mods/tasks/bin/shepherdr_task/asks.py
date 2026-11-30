@@ -177,13 +177,15 @@ def cmd_answer(args):
     more, final = bool(getattr(args, "review_more", False)), getattr(args, "final_check", None)
     if not args.wait:
         raise Fail("Name the wait you answer: shepherdr-task answer <task> --wait <its id> \"<the answer>\" (or --settled).")
-    if sum((follow is not None, more, final is not None)) > 1:
-        raise Fail("Give one decision: --review-more, --follow-up or --final-check, with your words. Nothing was answered.")
+    land = getattr(args, "land", None)   # dmalis/shepherdr#730: the decision about a landing (landing.py)
+    if sum((follow is not None, more, final is not None, land is not None)) > 1:
+        raise Fail("Give one decision: --review-more, --follow-up, --final-check or --land, with your words. Nothing was "
+                   "answered.")
     if final is not None and final not in ("on", "off"):
         raise Fail(f"--final-check is on or off, not {final!r}. Nothing was answered.")
-    decided = follow is not None or more or final is not None
+    decided = follow is not None or more or final is not None or land is not None
     if decided and settled:
-        raise Fail(f"--{'follow-up' if follow is not None else 'review-more' if more else 'final-check'} is an answer of "
+        raise Fail(f"--{'follow-up' if follow is not None else 'review-more' if more else 'land' if land else 'final-check'} is an answer of "
                    "its own: give it alone or with your words, not with --settled.")
     if bool(text) == settled and not decided:
         raise Fail("Give the answer's words, or --settled when nothing more is needed (not both).")
@@ -204,6 +206,10 @@ def cmd_answer(args):
                            f"its wait is over, nothing sent.")
             w = wait_record.open_wait(t)
             a = t.get("ask") if isinstance(t.get("ask"), dict) else None
+            from .landing import answer_refused
+            no = answer_refused(s, t, a, args, land is None)   # dmalis/shepherdr#730: whose, and how
+            if no:
+                raise Fail(no)
             at = now()
             how = "settled" if settled else "answered"
             # dmalis/shepherdr#591: saved with the answer, and on its held entry: only what this save commits goes
@@ -225,6 +231,14 @@ def cmd_answer(args):
                 from .answer_first import decide
                 said, notice, want = decide(s, t, more, final, me, args.wait, text)
                 text = f"{text} {said}".strip()
+            if land is not None:
+                # dmalis/shepherdr#730: kept bound to its commit and base before the wait is answered (a refusal
+                # leaves it open and answerable)
+                from .landing import answer as land_answer
+                from .vision_hold import by_person   # the person: their card or shell, never an agent's terminal
+                text = land_answer(s, t, args.wait, land, text,
+                                   "assistant" if me.get("shepherdr.role") == "coordinator" else
+                                   "person" if by_person(args) else "agent")
             if on_hidden:
                 # feedback 5e26511521: its worker's typed ask, open while another wait (a conflict, failing checks)
                 # holds the task's wait record: answered by its own id, that other wait left as it is

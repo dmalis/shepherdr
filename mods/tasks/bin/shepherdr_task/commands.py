@@ -1787,15 +1787,14 @@ def finalize(s, t):
                "pass and GitHub says it can merge; a failing check or a conflict comes back to you to fix.")
     # dmalis/shepherdr#215: Proof on and none found: a merge on its own waits for the person, never before its proof
     merge = merge_policy(s, t)
-    policy = proof_hold.policy(s, t, merge)
-    from . import review_risk  # dmalis/shepherdr#266: its reviewer's risk line, for the commit it takes (on its own)
-    if review_risk.policy(s, t, merge) != merge:
-        policy = "ask"
-    from . import vision_hold  # dmalis/shepherdr#616: a change to the project's vision file waits for the person's Accept
-    if vision_hold.policy(s, t, merge) != merge:
-        policy = "ask"
-    # a risk (or a vision change) the person hasn't seen on this commit: never merged on an earlier Accept's word (below)
-    if t.get("risk_held") or t.get("vision_held"):
+    # dmalis/shepherdr#730: the one landing policy (landing.py): the holds that are the person's (Ask me first, a
+    # refused or skipped reviewer, the vision file #616, its proof #215), On hold, and Merge; older tasks: their risk
+    # line (#266) in place of Ask me first
+    from . import landing, review_risk, vision_hold
+    policy = landing.policy(s, t, merge)
+    # a hold the person hasn't seen on this commit: never merged on an earlier Accept's word (below)
+    person_held = t.get("risk_held") or t.get("vision_held") or t.get("landing_held") or landing.on_hold_line(t)
+    if person_held:
         t.pop("dequeued", None)
     if t.pop("dequeued", None) and t.get("pr") and policy not in ("auto", "checks"):
         # #1215: its push took it out of GitHub's merge queue, where an Accept had put it: back in once
@@ -1804,8 +1803,8 @@ def finalize(s, t):
         t.pop("proof_held", None)  # the person's own Accept put it there: theirs to merge, proof or not
         return msg + (" It was in GitHub's merge queue: Herdr took it out to push, and it goes back in once its "
                       "checks pass.")
-    if policy not in ("auto", "checks") and t.get("merge_asked") and t.get("pr") and not t.get("risk_held") \
-            and not t.get("vision_held"):
+    if policy not in ("auto", "checks") and t.get("merge_asked") and t.get("pr") and not person_held \
+            and not (landing.new(t) and t.get("merge_by") == "agent"):   # #730: an agent's ask is no Accept of theirs
         # SHEP-320: the person already asked to merge it (Mark as done, merge) and the try failed (a conflict, a
         # check): its agent's fix merges once its checks pass, never asked for again.
         t["auto_merge"] = "checks"
@@ -1833,6 +1832,8 @@ def finalize(s, t):
             t.pop("auto_merge", None)
             t["attention"], t["attention_at"] = held, now()
             return msg + " " + held
+        landing.local_record(s, t)  # dmalis/shepherdr#730: its landing record, before the merge here
+        landing.rebasing(s, t)
         try:
             sent, started = tell(s, t, local_merge_msg(s, t), None)
             t["merge_requested"] = now()
@@ -1841,13 +1842,18 @@ def finalize(s, t):
             t["attention"] = f"Couldn't ask for the merge: {e}"
     else:
         t.pop("auto_merge", None)
-        risky = review_risk.card_words(t)
+        risky = landing.card_words(t)   # older tasks: review_risk.card_words
         vision_why = vision_hold.card_words(t)
-        t["waits_why"] = risky or vision_why or (proof_hold.WHY if t.get("proof_held") else waits_why(s, t, policy))
+        held = landing.on_hold_line(t)   # dmalis/shepherdr#730: On hold, its next step the person's
+        t["waits_why"] = risky or vision_why or (proof_hold.WHY if t.get("proof_held") else None) or \
+            (held + "." if held else None) or waits_why(s, t, policy)
         if risky:
-            return msg + f" {risky}" + review_risk.TOLD
+            return msg + f" {risky}" + (landing.TOLD if landing.new(t) else review_risk.TOLD)
         if vision_why:
             return msg + f" {vision_why}" + vision_hold.TOLD
+        if held:
+            return msg + f" {held}. It keeps its branch and pull request; the person reads it and merges it from its " \
+                         "card, or closes it."
     return msg + " The person marks it as done on its card, which merges it."
 
 
@@ -1905,13 +1911,15 @@ def cmd_state(args, state):
             if t["state"] == "done" and t.get("merged"):
                 t["kept_open"] = True
                 t["was_merged"] = True  # SHEP-423: its merge stays a fact (done again: merged, not "not merged")
-            for k in ("reviews", "review", "auto_merge", "merged", "nothing_to_merge", "accepted_at", "merge_asked", "merge_queued", "closed_unmerged", "kept_why",
+            for k in ("reviews", "review", "auto_merge", "merged", "nothing_to_merge", "accepted_at", "merge_asked", "merge_by", "landing_accepted", "landing_local", "merge_queued", "closed_unmerged", "kept_why",
                       "quiet", "told", "told_sent", "waits_why", "closed_alone", "left_files"):
                 t.pop(k, None)
         if state == "done" and (t.get("was_merged") or (t.get("worktree") and (merged_here(s, t) or landed(s, t)))):
             # SHEP-423: reopened after it merged (to tag a release, say), then done again: still merged. Squash-merged on
             # GitHub, merged_here can't tell, and it was filed "Done · not merged": a schedule listening for "merged" missed it.
             t["merged"] = True
+            from .landing import landed as landing_landed
+            landing_landed(s, t)   # dmalis/shepherdr#730: the commit its agent landed here, on its record
         elif state == "done" and t.get("mode") == "worktree" and (t.get("worktree") or t.get("pr")) and not t.get("merged"):
             # 3.2: Mark as done from its menu closes it without merging ("Done · not merged"): its branch and
             # pull request are left as they are.
@@ -2464,7 +2472,7 @@ def cmd_reply(args):
             s.dirty = True
         elif was == "done":
             # as reopen: Working again (not merged: closed without it, or nothing to merge)
-            for k in ("reviews", "review", "auto_merge", "merged", "nothing_to_merge", "accepted_at", "merge_asked", "merge_queued", "closed_unmerged", "kept_why",
+            for k in ("reviews", "review", "auto_merge", "merged", "nothing_to_merge", "accepted_at", "merge_asked", "merge_by", "landing_accepted", "landing_local", "merge_queued", "closed_unmerged", "kept_why",
                       "quiet", "told", "told_sent", "waits_why", "closed_alone", "left_files", "attention"):
                 t.pop(k, None)
             t["state"], t["reopened_at"] = "running", now()
@@ -2489,8 +2497,10 @@ def merge_waits(err):
     from .triage_fix import ASKS, PAUSED, RISK  # RISK: dmalis/shepherdr#721, its issue held for a ban risk
     from .review_risk import HELD  # dmalis/shepherdr#266: parked for the person's Accept, never its agent's to fix
     from .vision_hold import HELD as VISION_HELD  # dmalis/shepherdr#616: the same, for a change to the vision file
-    return err in (IN_QUEUE, CHECKS_RUNNING, WAITS_APPROVAL, GITHUB_CATCHING_UP, PAUSED, RISK, ASKS, HELD, VISION_HELD) \
-        or str(err).startswith("Couldn't reach") \
+    from . import landing   # dmalis/shepherdr#730: the person's holds, and its landing record not yet written
+    return err in (IN_QUEUE, CHECKS_RUNNING, WAITS_APPROVAL, GITHUB_CATCHING_UP, PAUSED, RISK, ASKS, HELD, VISION_HELD,
+                   landing.HELD) \
+        or str(err).startswith("Couldn't reach") or str(err).startswith(landing.RECORD_WAITS) \
         or ghbudget.limited(err) \
         or issue_link.waits(err)  # dmalis/shepherdr#201: GitHub's request limit; #298: its issue lines (it merges once there)
 
@@ -2607,12 +2617,10 @@ def _merge_now(s, t, accept=False):
         if said:
             if said != GITHUB_CATCHING_UP and not accept:
                 # dmalis/shepherdr#266: a commit its risk line wasn't read for parks for the person, never its worker
-                from . import review_risk
-                held = review_risk.merge_hold(t, v.get("headRefOid"))
-                if held:
-                    return held
-                # dmalis/shepherdr#616: a commit pushed after ready that changes the vision file parks for the person too
-                held = vision_hold.merge_hold(s, t, v.get("headRefOid"))
+                # dmalis/shepherdr#616: a commit pushed after ready that changes the vision file parks for the person
+                # too; #730: landing.py's, which an older task's risk line goes through as before
+                from . import landing
+                held = landing.merge_hold(s, t, v.get("headRefOid")) or vision_hold.merge_hold(s, t, v.get("headRefOid"))
                 if held:
                     return held   # parked for the person, or GitHub didn't say its base: tried again, never its worker
             if said != GITHUB_CATCHING_UP:
@@ -2743,6 +2751,13 @@ def cmd_merge(args):
         if t.get("mode") != "worktree" or not t.get("worktree"):
             raise Fail(f"{s.name(t)} works in the folder itself; there is nothing to merge.")
         sent, started, how = None, False, "agent"
+        from . import landing
+        from .vision_hold import by_person
+        # dmalis/shepherdr#730 (#274): an agent's Merge of a task that waits for the person is refused, as its Accept is
+        no = landing.refused(s, t, args)
+        if no:
+            raise Fail(f"{s.name(t)} isn't merged. {no}")
+        t["merge_by"] = "person" if by_person(args) else "agent"   # its landing record's Merged by
         if t.get("pr") or own_open_pr(s, t):
             # On GitHub: Shepherdr merges the pull request itself (squash), then tidies up here.
             how = "github"
@@ -2765,6 +2780,9 @@ def cmd_merge(args):
         else:
             if merge_guard.local(t):
                 raise Fail(merge_guard.local(t))  # dmalis/shepherdr#411: the one guard for a merge here (#235)
+            from .landing import local_record
+            local_record(s, t, accept=by_person(args))  # dmalis/shepherdr#730: its landing record, first
+            landing.rebasing(s, t)
             t["merge_requested"] = now()
             s.dirty = True
             sent, started = tell(s, t, local_merge_msg(s, t), args)
@@ -2800,16 +2818,20 @@ def in_base(s, t):
 def ff_merge(s, t):
     """Lands a task's branch in its base branch here when that is a fast-forward (the base is
     checked out in the main folder and the branch already holds it: exactly the tested work, no
-    new combination). Returns whether it did; git refuses to touch uncommitted files."""
+    new combination). Returns whether it did; git refuses to touch uncommitted files.
+    dmalis/shepherdr#730: with a landing record, exactly the commit it names (the branch's tip when it was written)."""
     main, br, base = s.loc["folder"], t.get("branch"), t.get("base") or "main"
     ok, cur, _ = git(main, "symbolic-ref", "--short", "HEAD")
-    if not (br and git(main, "merge-base", "--is-ancestor", base, br)[0]):
+    what = t.get("landing_local") or br
+    if not (br and git(main, "merge-base", "--is-ancestor", base, what)[0]):
         return False
+    if t.get("landing_local") and branch_tip(s, t) != what:
+        return False   # its branch moved since its record: its agent merges it, the record says which commit
     if ok and cur == base:
-        return git(main, "merge", "--ff-only", br)[0]
+        return git(main, "merge", "--ff-only", what)[0]
     # A base not checked out here (a task's own --base): its branch moves forward to the task's
     # (git refuses unless it's a fast-forward, or when another worktree has it checked out).
-    return git(main, "fetch", ".", f"{br}:{base}")[0]
+    return git(main, "fetch", ".", f"{what}:{base}")[0]
 
 
 def cmd_accept(args):
@@ -2823,7 +2845,8 @@ def cmd_accept(args):
         if t["state"] != "ready":
             raise Fail(f"{s.name(t)} isn't ready ({t['state']}); only a Ready task can be accepted.")
         from . import vision_hold  # dmalis/shepherdr#616: a vision hold is the person's own Accept, for the pair its card shows
-        no = vision_hold.refused(s, t, args)
+        from . import landing  # dmalis/shepherdr#730 (#274): a merge that waits for the person is theirs alone to accept
+        no = vision_hold.refused(s, t, args) or landing.refused(s, t, args)
         if no:
             raise Fail(f"{s.name(t)} isn't accepted. {no}")
         # Its agent at work again since it said ready: never accepted half done. Working again
@@ -2849,6 +2872,11 @@ def cmd_accept(args):
         wt = t.get("worktree") if t.get("mode") == "worktree" else None
         t["accepted_at"] = now()
         s.dirty = True
+        # dmalis/shepherdr#730: who accepted (its landing record says), and the commit the person accepted: kept, so a
+        # merge that first waits on its checks still merges it (landing.merge_hold), never another commit
+        t["merge_by"] = "person" if vision_hold.by_person(args) else "agent"
+        if t["merge_by"] == "person" and (getattr(args, "head", None) or t.get("head")):
+            t["landing_accepted"] = {"head": getattr(args, "head", None) or t.get("head"), "base": landing.base_of(t)}
         if not wt:
             # Worked in the folder itself: nothing to merge.
             finish(s, t)
@@ -2889,12 +2917,14 @@ def cmd_accept(args):
             if not t["merged"]:
                 t["nothing_to_merge"] = True
             finish(s, t, even_if_busy=True)
-        elif ff_merge(s, t):
+        elif landing.local_record(s, t, accept=t["merge_by"] == "person", exact=True) or ff_merge(s, t):
+            # dmalis/shepherdr#730: its landing record (None) first, kept for its agent's merge below too
             how = "merged"
             t["merged"] = True
             finish(s, t, even_if_busy=True)
         else:
             how = "agent"
+            landing.rebasing(s, t)   # #730: its record says its agent rebases it before it lands
             t["merge_requested"] = now()
             sent, started = tell(s, t, local_merge_msg(s, t), args)
         v = view(s, t)

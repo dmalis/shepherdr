@@ -65,7 +65,7 @@ test("#616 seam: the key, values and words shepherdr-task uses", () => {
   expect(py).toContain(`DEFAULT = "accept"`);
   expect(py).toContain(`WHY = "Waits for your Accept: it changes the project's vision file"`);
   const settings = readFileSync(join(import.meta.dir, "../mods/tasks/bin/shepherdr_task/settings.py"), "utf8");
-  expect(settings).toContain(`"vision_changes": "accept"}`);
+  expect(settings).toContain(`"vision_changes": "accept",`);
 });
 
 // Codex's check: the Accept is for one exact pair. The card shows the pair shepherdr-task holds (vision_held), and its click

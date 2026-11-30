@@ -414,6 +414,8 @@ export function ReviewCard({ t, ctx }: { t: Task; ctx: 'chat' | 'thread' }) {
       {/* the decision first, then why it waits for you (dmalis/shepherdr#29); what its agent said follows as evidence */}
       <span className={ctx === 'chat' ? undefined : 't'}>{rw.ask}</span>
       {t.waitsWhy && <span className="s">{t.waitsWhy}</span>}
+      {/* fork #730: On hold is Working, so no waitsWhy: its why and next step from its facts */}
+      {!t.waitsWhy && t.settings?.onHold && <span className="s">{t.settings.onHold.replace(/[.\s]+$/, '')}. {t.settings.onHoldNext}</span>}
       {/* dmalis/shepherdr#616: the exact pair a vision hold is for; its Accept below sends it */}
       {t.visionHeld && <span className="s">{visionPairWords(t.visionHeld)}</span>}
       <span className="s">{ctx === 'chat' && t.work && <><WorkTag snap={snap} t={t} /> · </>}{where}</span>
@@ -503,11 +505,14 @@ function AlertCard({ a }: { a: Alert }) {
   )
 }
 
+/** fork #730: On hold leaves Ready (Working, its row says why), yet its card stays: the person still merges or closes it */
+const onHoldCard = (t: Task) => !!t.settings?.onHold && tstate(t) === 'working' && !t.archived
+
 /** In a chat: the cards of the tasks that need the person there (a review, a stopped agent), each where it came up.
  *  The app puts them there from each task's status, not an agent. In a task: its own review or stopped card. */
 function taskCards(snap: Snapshot, thread: Thread): { key: string; at?: number; past?: boolean; after?: (m: Message) => boolean; node: ReactNode }[] {
   // a task handed in: its card while it waits, and where the card was, one quiet line once it is done
-  const reviewing = (t: Task) => tstate(t) === 'ready' || t.status === 'merging' || !!t.accepting || (tstate(t) === 'done' && !t.quiet && !!t.needsAtWas)
+  const reviewing = (t: Task) => tstate(t) === 'ready' || t.status === 'merging' || !!t.accepting || onHoldCard(t) || (tstate(t) === 'done' && !t.quiet && !!t.needsAtWas)
   const halted = (t: Task) => tstate(t) === 'ask' && !!t.stopped && t.stopped.by !== 'you'
   if (thread.task) {
     const t = thread.task
@@ -983,7 +988,7 @@ export default definePlugin({
 
 /* ---------- commands: the palette's rows and their shortcuts ---------- */
 
-const ready = () => { const t = focusTask(); return t && tstate(t) === 'ready' && !t.accepting && t.status !== 'merging' ? t : undefined }
+const ready = () => { const t = focusTask(); return t && (tstate(t) === 'ready' || onHoldCard(t)) && !t.accepting && t.status !== 'merging' ? t : undefined }
 const shownRows = () => [...document.querySelectorAll<HTMLElement>('.col [data-task-row]')].map((r) => r.dataset.taskRow!)
 /** J and K: the next or previous task of the Tasks pane's list, opened */
 function step(by: 1 | -1) {

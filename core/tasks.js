@@ -117,6 +117,17 @@ export function retryLine(r, now = Date.now()) {
   return r.due ? `${r.reason} · Retry in ${Math.max(1, Math.ceil((r.due - now) / 60000))}m` : `${r.reason} · Retrying`;
 }
 
+// dmalis/shepherdr#730: "On hold: <why>" while a handed-in task is On hold at its commit (its Assistant held its
+// landing), as shepherdr-task's landing.on_hold_line(); null otherwise. The person still merges it or closes it.
+// Its next step, as the card says it (landing.ON_HOLD_NEXT in the agents' words)
+export const ON_HOLD_NEXT = "Next: read why, then Accept merges it as it is, or close it.";
+
+export function onHoldLine(task) {
+  const h = task.on_hold;
+  if (!h || typeof h !== "object" || (h.head && task.head && h.head !== task.head)) return null;
+  return `On hold: ${h.why || "its Assistant couldn't decide its landing"}`;
+}
+
 // Ready only when the person must act (SHEP-175), as shepherdr-task's ready_wait(): a task said ready is Ready (and its
 // news and alerts) only once the person's Accept is what's left. Not while its pull request's checks still run or
 // GitHub works out whether it can merge (task.pr.wait, kept by shepherdr-task's tick), nor while it merges by itself:
@@ -124,6 +135,9 @@ export function retryLine(r, now = Date.now()) {
 export function readyWait(task, live = []) {
   if (task.merge_requested && live.length) return "Merging";
   if (task.merge_queued && task.pr) return "In GitHub's merge queue";
+  // dmalis/shepherdr#730: On hold leaves Ready, its why on its row
+  const held = onHoldLine(task);
+  if (held) return held;
   // dmalis/shepherdr#42: its checks still run (or one failed): what it waits for, never "Merging" yet
   const checks = checksWait(task);
   if (checks) return checks.line;

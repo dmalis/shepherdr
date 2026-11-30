@@ -3,7 +3,7 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { checksWait, runWords, waitWords } from "./checks-wait.js";
-import { readyWait } from "./tasks.js";
+import { readyWait, onHoldLine } from "./tasks.js";
 import { plainSuggests } from "./plain-suggests.js";
 
 const MIN = 60000;
@@ -53,6 +53,17 @@ test("readyWait says what it waits for before Merging", () => {
   // its checks passed, GitHub still works out whether it can merge: that, not Merging yet
   expect(readyWait({ ...t, pr: { number: 3, checks: "passed", wait: "Waiting for GitHub" } })).toBe("Waiting for GitHub");
   expect(readyWait({ ...t, pr: { number: 3, checks: "passed" } })).toBe("Merging");
+});
+
+// dmalis/shepherdr#730: On hold leaves Ready, its why on its row, as shepherdr-task's landing.on_hold_line()
+test("On hold says why, on its own commit only", () => {
+  const t = { state: "ready", head: "a1", pr: { number: 3, checks: "passed" }, on_hold: { why: "the fix changes billing", head: "a1" } };
+  expect(onHoldLine(t)).toBe("On hold: the fix changes billing");
+  expect(readyWait(t)).toBe("On hold: the fix changes billing");
+  expect(readyWait({ ...t, merge_requested: true }, [{ address: "t1" }])).toBe("Merging");
+  expect(onHoldLine({ ...t, head: "b2" })).toBeNull();
+  expect(onHoldLine({ ...t, on_hold: {} })).toBe("On hold: its Assistant couldn't decide its landing");
+  expect(onHoldLine({ ...t, on_hold: undefined })).toBeNull();
 });
 
 test("a plain Suggested replies list last in a message is read as suggestions", () => {

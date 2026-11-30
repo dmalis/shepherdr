@@ -21349,7 +21349,7 @@ class WorkersNeverStallRounds(unittest.TestCase):
         self.assertNotIn("review_rounds", t.get("set") or {})
         with self.store_mod.Store(self.store_mod.locate(self.folder), write=False) as s:
             self.assertEqual(review_limits(s, s.find(1))[1], 0)
-            self.assertIn("Review rounds, Final check, Merge and Who decides lines win over the brief above",
+            self.assertIn("Review rounds, Final check, When review isn't fully green, Ask me first for, Merge and Who decides lines win over the brief above",
                           settings_block(s, s.find(1)))
         self.add("Other", prompt="At most 2 review rounds.", here=True, set=["review.rounds=4"])
         self.assertEqual(self.task(2)["set"]["review_rounds"], 4)  # the person's own --set (their own shell here)

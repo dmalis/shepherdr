@@ -1,0 +1,1038 @@
+"""A handed-in task lands by the repo's switches, and waits only for what is the person's (dmalis/shepherdr#730, slice 2;
+fork/specs/last-mile.md, "Slice 2 as built").
+
+The one policy for whether a handed-in task's merge goes ahead: ready (commands.finalize, review_records.refusal),
+every merge Herdr asks GitHub for (merge_guard.pr_merge, which _merge_now, the tick and Accept all go through),
+Accept's caller guard (commands.cmd_accept) and the merge queue (tick.refuse_queue) all ask it. Its answer is one of:
+
+- **land**: Merge goes ahead as the repo says (on its own, after checks), with its landing record.
+- **a targeted fix**: once per run, the deciding Assistant may ask its worker for one fix; no review round runs for it.
+- **a visible wait**: for the person (their card: what is theirs, below) or On hold (the Assistant couldn't decide).
+
+The holds that are the person's, whatever the switches, in this order:
+1. a reviewer its provider refused, or one skipped on the person's word, or a hand-in without review (#548, #730);
+2. Ask me first: a reviewer names one of `tasks.ask_first_for`'s items (or the built-in one: anything that could get an
+   agent or provider account banned) on its `Ask me first:` line, or gave no such line; or that list is set and no
+   reviewer verdict speaks for the commit;
+3. the vision file (vision_hold.py); 4. missing required proof (proof_hold.py); 5. Merge = Ask me first.
+
+Then the review result: passed lands. Not fully green (the rounds are used and a must-fix is left, or the last fix
+after them was never reviewed) goes by `tasks.review_not_green`:
+- `decides` (the default): one decision request to the task's Assistant, as its typed wait, at ready (while the task
+  still runs): Merge, Merge and file a follow-up, or One targeted fix (then fresh checks and a new decision on the new
+  commit; a second fix is never offered: Put it on hold instead). It is bound to the commit and the pull request's base
+  branch: a new push or a new base asks again.
+- `ask`: the person's card, as before (Add a review round, Move it to a follow-up issue, Merge anyway).
+- `merge`: merges anyway, which waives only the review result: every hold above still holds.
+
+Every merge writes its landing record first, on the task and in its pull request's description (its own marked part):
+what review covered, what was deferred ("#n", or "filing pending" until GitHub confirms it), who merged.
+
+Tasks started before this (no `landing_v`) finish under their old path: the risk line (review_risk.py), Final check
+and the Assistant's extra rounds, as their briefs said. Nothing here starts, reads or types into an agent: it writes the
+task list and asks GitHub what the merge path already asks (AGENTS.md "Nothing that risks a ban")."""
+
+import os
+import secrets
+
+from .base import Fail, git, now
+
+V = 2
+
+# ---- the switches -----------------------------------------------------------------------------------------------
+
+NOT_GREEN_KEY, NOT_GREEN_LABEL = "review_not_green", "When review isn't fully green"
+NOT_GREEN_DEFAULT = "decides"
+NOT_GREEN_VALUES = {"decides": "decides", "shepherdr decides": "decides", "assistant": "decides", "decide": "decides",
+                    "ask": "ask", "ask me": "ask", "ask me first": "ask", "person": "ask",
+                    "merge": "merge", "merge anyway": "merge", "anyway": "merge"}
+NOT_GREEN_WORDS = {
+    "decides": "Shepherdr decides: once the rounds are used and a must-fix is left or the last fix wasn't reviewed, your "
+               "Assistant decides at ready (merge, merge and file a follow-up, or one targeted fix), never you asking",
+    "ask": "ask the person: once the rounds are used and a must-fix is left or the last fix wasn't reviewed, it waits for "
+           "them at ready",
+    "merge": "merge anyway: once the rounds are used it merges as Merge says, the last fix unreviewed or a must-fix left "
+             "(said in its landing record); the holds that are the person's still hold"}
+ASK_FIRST_KEY, ASK_FIRST_LABEL = "ask_first_for", "Ask me first for"
+BUILT_IN = "anything that could get an agent or provider account banned (AGENTS.md)"
+ITEM_MAX, ITEMS_MAX = 120, 12
+
+
+def new(t):
+    """Whether task t goes by this policy (started with it), or finishes under its old path."""
+    return (t or {}).get("landing_v") == V
+
+
+def covers(t):
+    """Whether task t goes, or will go, by this policy: stamped, or never briefed yet (its first brief stamps it)."""
+    return new(t) or not isinstance((t or {}).get("brief_review"), dict) and "brief_final_check" not in (t or {})
+
+
+def stamp(t, fresh):
+    """At its brief (settings.keep_review): a task's first brief takes this policy; a task started before keeps its
+    old path until it finishes, whatever brief it gets after."""
+    if fresh or new(t):
+        t["landing_v"] = V
+
+
+def not_green_of(v, loose=False):
+    v = " ".join(str(v).lower().split()) if isinstance(v, str) else ""
+    return NOT_GREEN_VALUES.get(v) if loose else v if v in NOT_GREEN_WORDS else None
+
+
+def items_of(v):
+    """A settings value as its list of short phrases (a list, or one phrase per line or comma); anything else: []."""
+    if isinstance(v, str):
+        v = [x for line in v.splitlines() for x in line.split(",")]
+    if not isinstance(v, list):
+        return []
+    out = []
+    for x in v:
+        x = " ".join(str(x).split())[:ITEM_MAX] if isinstance(x, (str, int, float)) and not isinstance(x, bool) else ""
+        if x and x.lower() not in (y.lower() for y in out):
+            out.append(x)
+    return out[:ITEMS_MAX]
+
+
+def _layered(s, t, space, key, read, default):
+    try:
+        from .settings import by_layer, settings_for
+        space = space or (t or {}).get("space")
+        raw = (settings_for(s, space).get("tasks") or {}).get(key)
+        v = read(raw)
+        if v in (None, []):
+            return default, None
+        return v, by_layer(s, space, "tasks", key, raw, object())
+    except Exception:  # noqa: BLE001: a settings file that can't be read keeps the default
+        return default, None
+
+
+def not_green(s, t=None, space=None):
+    """(value, by): the task's own --set review_not_green, else its brief's (kept at ready, so a change later is for
+    tasks added later), else tasks.review_not_green (its repo's, then Everywhere's), else NOT_GREEN_DEFAULT."""
+    own = not_green_of(((t or {}).get("set") or {}).get(NOT_GREEN_KEY))
+    if own:
+        return own, "task"
+    kept = (t or {}).get("brief_landing") or {}
+    if not_green_of(kept.get("not_green")):
+        return kept["not_green"], kept.get("not_green_by")
+    return _layered(s, t, space, NOT_GREEN_KEY, not_green_of, NOT_GREEN_DEFAULT)
+
+
+def ask_first(s, t=None, space=None):
+    """(items, by): the person's own Ask me first items for this task (its brief's, else its settings'), [] by default.
+    The built-in item (BUILT_IN) isn't one of them: every reviewer is asked about it whatever they say."""
+    kept = (t or {}).get("brief_landing") or {}
+    if isinstance(kept.get("ask_first"), list):
+        return items_of(kept["ask_first"]), kept.get("ask_first_by")
+    return _layered(s, t, space, ASK_FIRST_KEY, items_of, [])
+
+
+def keep(s, t, space=None):
+    """Its brief's two switches, kept on the task (as keep_review keeps Review): what its brief said holds while it
+    runs, a later change is for tasks added later."""
+    t.pop("brief_landing", None)
+    v, by = not_green(s, t, space)
+    items, iby = ask_first(s, t, space)
+    t["brief_landing"] = {"not_green": v, **({"not_green_by": by} if by else {}), "ask_first": items,
+                          **({"ask_first_by": iby} if iby else {})}
+
+
+def lines(s, t, space=None):
+    """The Settings block's two lines: [(label, text, value, by)]."""
+    v, by = not_green(s, t, space)
+    items, iby = ask_first(s, t, space)
+    first = ("; ".join(items) + f"; and always {BUILT_IN}") if items else f"only {BUILT_IN}"
+    return [(NOT_GREEN_LABEL, NOT_GREEN_WORDS[v], v, by),
+            (ASK_FIRST_LABEL, f"{first}: each reviewer says which its change touches (its Ask me first line), and one "
+                              "it names waits for the person's Accept", items, iby)]
+
+
+def items_all(s, t):
+    return [BUILT_IN, *ask_first(s, t)[0]]
+
+
+# ---- the reviewer's Ask me first line ---------------------------------------------------------------------------
+
+PROMPT_LINE = "Ask me first:"
+
+
+def prompt_words(s, t):
+    """The reviewer prompt's lines for it (review_records.prompt_for), before its verdict line."""
+    items = items_all(s, t)
+    listed = "\n".join(f"- {x}" for x in items)
+    return (f"The person wants to see these before they merge, whatever else is fine:\n{listed}\nEnd your answer with "
+            f"a line `{PROMPT_LINE} <the items above this change touches, in their words, separated by ;>` or `"
+            f"{PROMPT_LINE} none`, then your verdict line. Say none only when it touches none of them.")
+
+
+def parse(words):
+    """A reviewer's answer -> its Ask me first items ([] for none), or None when it gave no such line."""
+    found = None
+    for line in str(words or "").splitlines():
+        x = line.strip().strip("*_`> ").strip()
+        if x.lower().startswith(PROMPT_LINE.lower()):
+            found = x[len(PROMPT_LINE):].strip().strip("*_` ")
+    if found is None:
+        return None
+    if not found or found.lower().rstrip(".") in ("none", "no", "nothing", "-", "n/a"):
+        return []
+    return [y for y in (" ".join(z.split()).strip(" .") for z in found.split(";")) if y][:ITEMS_MAX]
+
+
+# ---- the review result at a commit ------------------------------------------------------------------------------
+
+def _speaks(s, t, wt, rec_head, head, carried):
+    from . import commands as c
+    if not rec_head or not head:
+        return False
+    if rec_head == head or head in c.moved_reviewed(t, {rec_head}):
+        return True
+    return bool(wt) and os.path.isdir(wt) and bool((carried or c.carried_over)(s, t, wt, {rec_head}, head))
+
+
+def record_for(s, t, head, carried=None):
+    """This run's newest review record that speaks for head (on it, Herdr's restack of it, or one carrying over), or
+    None."""
+    from .commands import rounds_this_run
+    wt = t.get("worktree")
+    for r in reversed(rounds_this_run(t)):
+        if r.get("head") and _speaks(s, t, wt, r["head"], head, carried):
+            return r
+    return None
+
+
+def review_on(s, t):
+    from . import review_records
+    if not review_records.on(t):
+        return False
+    from . import commands as c
+    return bool(c.review_limits(s, t)[0])
+
+
+def result(s, t, head, carried=None):
+    """What review says of head: "off" (Review off, or rounds Herdr doesn't record), "passed", "must_fix" (the rounds
+    are used, a must-fix left on it) or "unreviewed" (a commit after the last round)."""
+    if not review_on(s, t):
+        return "off"
+    from . import review_records
+    if review_records.passed_for(s, t, t.get("worktree"), head, carried):
+        return "passed"
+    rec = record_for(s, t, head, carried)
+    return "must_fix" if rec and rec.get("verdict") == "must_fix" else "unreviewed"
+
+
+# ---- the holds that are the person's ----------------------------------------------------------------------------
+
+THEIRS = "Waits for you to merge it: one of its reviewers was refused by its provider, so no one judged all of it"
+WITHOUT = "Waits for you to merge it: it was handed in without review on your word"
+SKIPPED = "Waits for you to merge it: one of its reviewers was skipped on your word, so not every reviewer judged it"
+ASKED = "Waits for you to merge it: its reviewer says it touches what you asked to see first"
+NO_LINE = ("Waits for you to merge it: its reviewer gave no Ask me first line, which is required, so it counts as "
+           "touching what you asked to see first")
+NO_VERDICT = ("Waits for you to merge it: you asked to see some changes first, and no reviewer verdict speaks for this "
+              "commit")
+MERGE_ASK = "Waits for you to merge it: Merge is Ask me first"
+HELD = "Waits for your Accept: what you asked to see first holds a merge on its own"   # commands.merge_waits' word
+MOVED = "Waits for your Accept: its pull request is at another commit than the one Shepherdr decided its landing for"
+TOLD = " It won't merge on its own: the person reads it and merges it from its card."
+
+
+def named_this_run(t):
+    """Every Ask me first item a reviewer named in this run, on any commit: a later fix (reviewed or not) never clears
+    one; only the person's Accept does (the run ends with it)."""
+    from .commands import rounds_this_run
+    named = []
+    for r in rounds_this_run(t):
+        # each slot's own list too: a round whose other reviewer gave no line keeps None, and still holds what one named
+        for got in [r.get("ask_first")] + [x.get("ask_first") for x in r.get("slots") or [] if isinstance(x, dict)]:
+            for x in got if isinstance(got, list) else []:
+                if x not in named:
+                    named.append(x)
+    return named
+
+
+def person_hold(s, t, head, carried=None):
+    """Why a merge of head is the person's (holds 1 and 2 above), or None. Vision, proof and Merge are asked apart."""
+    from .review_without import holds as without
+    from .review_slots import cli, held, skipped
+    rec = record_for(s, t, head, carried)
+    if without(t) and not (rec and rec.get("head") == head):
+        return WITHOUT + "."
+    refused = [a for a, h in held(t).items() if not h.get("waived")]
+    if refused and review_on(s, t):
+        return f"{THEIRS} ({' and '.join(cli(a) for a in refused)})."
+    gone = skipped(t)
+    if gone:
+        return f"{SKIPPED} ({' and '.join(cli(a) for a in gone)})."
+    if review_on(s, t):
+        if rec and "ask_first" in rec and rec["ask_first"] is None:
+            return NO_LINE + "."
+        named = named_this_run(t)   # an item named on an earlier commit holds until the person's Accept
+        if named:
+            return f"{ASKED}: {'; '.join(named)}."
+    if ask_first(s, t)[0] and not (rec and rec.get("verdict") in ("clear", "minor", "must_fix") and "ask_first" in rec):
+        return NO_VERDICT + "."
+    return None
+
+
+# ---- the decision when review isn't fully green -----------------------------------------------------------------
+
+ANSWERS = {"merge": "Merge", "follow_up": "Merge and file a follow-up", "fix": "One targeted fix", "hold": "Put it on hold"}
+ANSWER_OF = {"merge": "merge", "follow-up": "follow_up", "follow_up": "follow_up", "fix": "fix", "hold": "hold"}
+ASK_CHOICES = ("Add a review round", "Move it to a follow-up issue", "Merge anyway")   # the person's card (`ask`)
+FINDINGS_MAX = 1500
+
+
+def base_of(t):
+    return (t.get("pr") or {}).get("base") or t.get("base") or ""
+
+
+def fixes(t):
+    """This run's targeted fixes ([{head, at}]): at most one."""
+    since = t.get("started") or 0
+    return [f for f in t.get("landing_fixes") or [] if isinstance(f, dict) and (f.get("at") or 0) >= since]
+
+
+def decision(s, t, head, carried=None):
+    """The decision bound to head (or Herdr's restack of it, or a commit it carries over to) and the base it was made
+    for, made in this run, or None."""
+    d = t.get("landing_decision")
+    if not isinstance(d, dict) or (d.get("at") or 0) < (t.get("started") or 0):
+        return None
+    if d.get("base", "") != base_of(t):
+        return None   # a new base: asked again
+    if d.get("point") and d.get("head") == head:
+        now_at = point(s, t, head)
+        if now_at and now_at != d["point"]:
+            return None   # the base's history under it changed: what was decided isn't what merges
+    return d if _speaks(s, t, t.get("worktree"), d.get("head"), head, carried) else None
+
+
+def base_ref(s, t):
+    """The base branch as its remote has it here (remote/base), else its local name."""
+    wt = t.get("worktree")
+    base = base_of(t) or "main"
+    if not (wt and os.path.isdir(wt)):
+        return base
+    from .github import remote_of
+    remote = remote_of(s.loc["folder"]) if getattr(s, "loc", None) else None
+    if remote and git(wt, "rev-parse", "--verify", "--quiet", f"refs/remotes/{remote}/{base}")[0]:
+        return f"{remote}/{base}"
+    return base
+
+
+def point(s, t, head):
+    """The commit head parts from its base at (git merge-base): with head and the base branch, the change a decision
+    was about. None when it can't be read here."""
+    wt = t.get("worktree")
+    if not (head and wt and os.path.isdir(wt)):
+        return None
+    ok, out, _ = git(wt, "merge-base", base_ref(s, t), head)
+    return (out.strip() or None) if ok else None
+
+
+def open_request(t, head, base=None, at=None):
+    """The decision request open for head, the base it was asked for and the commit it parts from (its ask), or
+    None: one asked for another base is no longer this commit's."""
+    from . import wait_record
+    a = wait_record.open_ask(t)
+    if not a or a.get("landing") != head:
+        return None
+    if base is not None and a.get("landing_base", base) != base:
+        return None
+    if at and a.get("landing_point") and a["landing_point"] != at:
+        return None
+    return a
+
+
+def at_ready(s, t, head, carried=None):
+    """ready's review check for a task this covers, once the rounds are used and review isn't fully green: None (ready
+    takes it: passed, Merge anyway, or a decision for this commit), else the words ready refuses it with (the decision
+    request opened, or the fix it was asked for)."""
+    if not new(t) or not head:
+        return None
+    state = result(s, t, head, carried)
+    if state in ("off", "passed"):
+        return None
+    mode = not_green(s, t)[0]
+    if mode == "merge":
+        return None
+    d = decision(s, t, head, carried)
+    if d and d.get("answer") != "fix":
+        return None
+    if d:   # its fix was asked on this very commit: nothing changed yet
+        return (f"Your Assistant asked for one targeted fix on {head[:7]}: {d.get('words') or '(see its answer)'}. Fix it "
+                "and commit, run your checks, then say ready: no review round runs for it, and Shepherdr decides again "
+                "on the new commit.")
+    if mode == "ask":
+        from . import review_decide
+        t["review_out"] = now()
+        what = (f"its reviewer's must-fix is left on {head[:7]}" if state == "must_fix" else
+                f"its last fix {head[:7]} wasn't reviewed")
+        asked = review_decide.wait(s, t, what, choices=ASK_CHOICES, person=True)
+        return (f"All review rounds are used and {what}, so it waits for the person at ready (When review isn't fully "
+                "green: Ask me)." + review_decide.asked_words(asked))
+    a = request(s, t, head, state)
+    return (f"All review rounds are used and review isn't fully green on {head[:7]} "
+            f"({'a must-fix is left' if state == 'must_fix' else 'your last fix was not reviewed'}), so Shepherdr decides "
+            f"before ready takes it: your Assistant has the decision (wait {a['id']}): merge it, merge it and file a "
+            "follow-up, or one targeted fix. Its answer comes as a <shepherdr-answer wait=\"" + a["id"] + "\"> message. "
+            "Set your status line to \"Waiting for Shepherdr's decision\" and end your turn; don't ask for a round.")
+
+
+def request(s, t, head, state):
+    """The one decision request for head, to the task's Assistant as its typed wait (wait_record): its brief, the diff
+    by commit, the findings, the fixes since and the checks. Opened once per commit; the same one while unanswered."""
+    from . import wait_record
+    base, at = base_of(t), point(s, t, head)
+    a = open_request(t, head, base, at)
+    if a:
+        return a
+    from .review_records import records
+    recs = records(t)
+    last = recs[-1] if recs else {}
+    findings = " ".join(str(last.get("text") or "").split())
+    if len(findings) > FINDINGS_MAX:
+        findings = findings[:FINDINGS_MAX] + f" (cut; all of them: shepherdr-task show {s.ref(t)})"
+    diff = diff_words(s, t, head, last.get("head"))
+    checks = checks_words(t, head)
+    one_fix = not fixes(t)
+    choices = ["merge", "follow_up", "fix" if one_fix else "hold"]
+    wid = secrets.token_hex(8)
+    brief = " ".join(str(t.get("prompt") or t.get("title") or "").split())
+    if len(brief) > BRIEF_MAX:
+        brief = brief[:BRIEF_MAX] + f" (cut; all of it: shepherdr-task show {s.ref(t)})"
+    q = (f"{s.name(t)}: review isn't fully green on {head[:7]} "
+         f"({'a must-fix is left after the last round' if state == 'must_fix' else 'its last fix after the rounds was never reviewed'}). "
+         f"Decide its landing: --land merge (merges as it is), --land follow-up \"<the finding to file>\" (merges, and "
+         f"the finding is filed through Feedback), " +
+         ("--land fix \"<the one fix>\" (its worker fixes it; fresh checks and a new decision, no review round)" if one_fix
+          else "--land hold \"<why>\" (On hold for the person: it already had its one fix)") +
+         f": shepherdr-task answer {s.ref(t)} --wait {wid} --land <it>. Can't decide? --land hold \"<why>\". "
+         f"Brief: {brief}. {diff}. Fixes since: {len(fixes(t))} of 1. Checks: {checks}."
+         + (f" Findings: {findings}" if findings else ""))
+    ask = {"id": wid, "q": q, "choices": [ANSWERS[c] for c in choices], "at": now(), "by": "herdr", "landing": head,
+           "landing_base": base, **({"landing_point": at} if at else {}), "landing_checks": checks_read(t, head),
+           "review": "landing"}
+    had = wait_record.open_ask(t)
+    if had:
+        had["outcome"] = {"how": "replaced", "at": ask["at"], "by": ask["id"]}
+    wait_record.new_ask(t, ask)
+
+    def settings():
+        from .settings import settings_for
+        return settings_for(s, t.get("space"))
+    wait_record.open_typed(t, ask, settings=settings)
+    t["review_out"] = now()
+    s.dirty = True
+    return ask
+
+
+BRIEF_MAX = 1500
+
+
+def diff_words(s, t, head, reviewed):
+    """The request's diff lines: the whole change against its base (what merges), and, when its last review was at
+    another commit, what changed since that review."""
+    wt = t.get("worktree")
+    here = bool(wt) and os.path.isdir(wt)
+    ref = base_ref(s, t)
+
+    def stat(spec):
+        if not here:
+            return ""
+        ok, out, _ = git(wt, "diff", "--shortstat", spec)
+        return f" ({' '.join(out.split())})" if ok and out.strip() else ""
+    whole = f"{ref}...{head[:12]}"
+    out = f"The change: git diff {whole}{stat(f'{ref}...{head}')}"
+    if reviewed and reviewed != head:
+        out += f"; since its last review: git diff {reviewed[:12]}..{head[:12]}{stat(f'{reviewed}..{head}')}"
+    return out
+
+
+def checks_read(t, head):
+    """Shepherdr has read GitHub's checks, all finished, for head itself."""
+    pr = t.get("pr") or {}
+    at = (pr.get("checks_at") or {}).get("head") or (t.get("pushed") or {}).get("sha")
+    return bool(head) and pr.get("checks") in ("passed", "failed") and at == head
+
+
+def checks_words(t, head):
+    """GitHub's checks as Shepherdr last read them, said for the commit they ran on, never assumed green."""
+    pr = t.get("pr") or {}
+    word = pr.get("checks")
+    at = (pr.get("checks_at") or {}).get("head") or (t.get("pushed") or {}).get("sha")
+    if not pr or not word:
+        return ("none read yet for this commit: they run once it is handed in, and a merge on this decision waits "
+                "for all of them to finish and is held on any red one")
+    if at and at != head:
+        return f"{word} on an earlier commit ({at[:7]}); none read yet for {head[:7]}"
+    return f"{word} on {head[:7]}"
+
+
+def answer_refused(s, t, a, args, other):
+    """asks.cmd_answer, before any answer path (words, --settled, --follow-up, --review-more, --final-check, --land):
+    a wait that is the person's takes only their own answer, and a landing request only --land. other: the answer is
+    one of the older decisions. -> the words, or None."""
+    if not a or a.get("id") != getattr(args, "wait", None) or a.get("outcome"):
+        return None
+    from .vision_hold import by_person
+    if a.get("person") and new(t) and not by_person(args):   # older tasks: their path, as their briefs said
+        return (f"Wait {a['id']} on {s.name(t)} is the person's to decide (When review isn't fully green: Ask me): only "
+                "their own answer from its card or shell settles it. Nothing was answered.")
+    if a.get("landing") and other:
+        return (f"Wait {a['id']} on {s.name(t)} is its landing decision: answer it with --land merge, follow-up, fix or "
+                "hold, as it offers. Nothing was answered.")
+    return None
+
+
+def answer(s, t, wid, how, words, by):
+    """`answer --wait <id> --land <how>`: the decision, kept on the task bound to its commit and base. -> the words for
+    its worker. Fail (nothing answered) when the wait isn't the decision request, or the answer isn't offered."""
+    how = ANSWER_OF.get(str(how or "").strip().lower())
+    if not how:
+        raise Fail("--land is merge, follow-up, fix or hold. Nothing was answered.")
+    a = t.get("ask") if isinstance(t.get("ask"), dict) else None
+    if not a or a.get("id") != wid or not (a.get("landing") or a.get("review")):
+        raise Fail(f"Wait {wid} on {s.name(t)} isn't a decision about its landing: answer it without --land. Nothing "
+                   "was answered.")
+    if a.get("person") and by != "person":
+        raise Fail(f"Wait {wid} on {s.name(t)} is the person's to decide (When review isn't fully green: Ask me, or Who "
+                   "decides: the person): only their own answer from its card lands it. Nothing was answered.")
+    head = a.get("landing")
+    if not head:   # the person's card (`ask`): the commit its worktree is at now
+        wt = t.get("worktree")
+        ok, out, _ = git(wt, "rev-parse", "HEAD") if wt and os.path.isdir(wt) else (False, "", "")
+        head = out.strip() if ok else t.get("head")
+    if not head:
+        raise Fail(f"{s.name(t)}'s worktree isn't here, so Herdr can't say which commit the decision is for. Nothing was "
+                   "answered.")
+    base, at_point = a.get("landing_base", base_of(t)), a.get("landing_point")
+    if base != base_of(t) or (at_point and a.get("landing") and point(s, t, head) not in (None, at_point)):
+        raise Fail(f"Wait {wid} on {s.name(t)} was asked for another base than its pull request's now: its worker's "
+                   "next ready asks again, with the change as it merges now. Nothing was answered.")
+    words = " ".join(str(words or "").split())[:500]
+    if how == "fix" and fixes(t):
+        raise Fail(f"{s.name(t)} already had its one targeted fix: merge it, merge it with a follow-up, or put it on hold "
+                   "(--land hold \"<why>\"). Nothing was answered.")
+    if how in ("fix", "follow_up", "hold") and not words:
+        raise Fail(f"--land {how.replace('_', '-')} takes its words: " +
+                   {"fix": "the one fix", "follow_up": "the finding to file", "hold": "why"}[how] + ". Nothing was answered.")
+    at = now()
+    t["landing_decision"] = {"head": head, "base": base, "answer": how, "words": words, "by": by, "at": at,
+                             "wait": wid, **({"point": at_point} if at_point else {}),
+                             "checks_seen": bool(a.get("landing_checks"))}
+    if how == "fix":
+        t.setdefault("landing_fixes", []).append({"head": head, "at": at, "words": words})
+    if how == "follow_up":
+        # saved first: the intent, before anything is filed (follow_ups_pass files it, and says "#n" only once GitHub
+        # confirms it)
+        t.setdefault("follow_ups", []).append({"id": secrets.token_hex(4), "finding": words, "state": "intent",
+                                               "head": head, "at": at})
+    t.pop("review_out", None)
+    s.dirty = True
+    return {"merge": f"(Shepherdr decided: {s.name(t)} merges as it is, its last fix not reviewed again. Say ready again.)",
+            "follow_up": f"(Shepherdr decided: {s.name(t)} merges as it is, and this is filed as a follow-up: {words}. Say "
+                         "ready again; don't file it yourself.)",
+            "fix": f"(Shepherdr asked for one targeted fix: {words}. Fix it and commit, run your checks, then say ready: "
+                   "no review round runs for it, and Shepherdr decides again on the new commit.)",
+            "hold": f"(Shepherdr put {s.name(t)} on hold for the person: {words}. Say ready again: it hands in and waits "
+                    "On hold, its branch and pull request kept.)"}[how]
+
+
+# ---- ready's policy and the merge guard -------------------------------------------------------------------------
+
+def policy(s, t, merge):
+    """The merge policy ready goes by (commands.finalize): "ask" where Merge would merge on its own and a hold is the
+    person's, or the task is On hold; else Merge's own. Keeps t["landing_held"] ({head, why}) while it holds,
+    t["on_hold"] while it is On hold, and t["landing_checked"]: the commit it was decided for (merge_hold)."""
+    if not new(t):
+        from . import proof_hold, review_risk, vision_hold
+        p = proof_hold.policy(s, t, merge)
+        if review_risk.policy(s, t, merge) != merge:
+            p = "ask"
+        if vision_hold.policy(s, t, merge) != merge:
+            p = "ask"
+        return p
+    from . import proof_hold, vision_hold
+    head = t.get("head")
+    for k in ("landing_held", "on_hold"):
+        t.pop(k, None)
+    would = merge in ("auto", "checks")
+    why = person_hold(s, t, head) if head else None
+    p = merge
+    if why:
+        t["landing_held"] = {"head": head, "why": why}
+        p = "ask" if would else merge
+    if vision_hold.policy(s, t, merge) != merge:
+        p = "ask"
+    if proof_hold.policy(s, t, merge) != merge:
+        p = "ask"
+    if head:
+        t["landing_checked"] = head
+        d = decision(s, t, head)
+        if not why and p == merge and d and d.get("answer") == "hold":
+            t["on_hold"] = {"why": d.get("words") or UNDECIDED, "at": now(), "head": head, "next": ON_HOLD_NEXT}
+            p = "ask" if would else merge
+    return p
+
+
+def card_words(t):
+    """The card's why while a hold is the person's, else None."""
+    if not new(t):
+        from . import review_risk
+        return review_risk.card_words(t)
+    return (t.get("landing_held") or {}).get("why")
+
+
+UNDECIDED = "its Assistant couldn't decide its landing"
+ON_HOLD_NEXT = "the person reads it and merges it from its card, or closes it"
+
+
+def on_hold_line(t):
+    """"On hold: <why>" while the task is On hold at its commit (agents.ready_wait, core/tasks.js onHoldLine), else
+    None. Its next step is ON_HOLD_NEXT, said where it is handed in."""
+    h = t.get("on_hold")
+    if not isinstance(h, dict) or (h.get("head") and t.get("head") and h["head"] != t["head"]):
+        return None
+    return "On hold: " + (h.get("why") or UNDECIDED)
+
+
+def merge_hold(s, t, head, accept=False):
+    """At GitHub's merge call itself (merge_guard.pr_merge): -> the wait's words, or None. The person's own Accept merges
+    what they accepted (Accept's caller guard keeps an agent's out: refused); every merge Herdr makes on its own is
+    held while a hold is the person's or the task is On hold, and at another commit than the one decided for. The
+    vision file's hold (vision_hold.merge_hold) is its callers' own next step."""
+    if not new(t):
+        from .review_risk import merge_hold as risk_hold
+        return risk_hold(t, head, accept)
+    head = head or t.get("head")
+    if accept or accepted(t, head):
+        # the person's Accept of this commit (kept by commands.cmd_accept as landing_accepted, so a merge that first
+        # waits on its checks, the tick's retry, still merges what they accepted, and nothing else)
+        t["landing_checked"] = head
+        for k in ("landing_held", "on_hold"):
+            t.pop(k, None)
+        return None
+    if t.get("landing_held") or on_hold_line(t):
+        t.pop("auto_merge", None)
+        t["waits_why"] = (t.get("landing_held") or {}).get("why") or on_hold_line(t) + "."
+        return HELD
+    checked = t.get("landing_checked")
+    if checked and head and head != checked:
+        from .commands import moved_reviewed
+        if head not in moved_reviewed(t, {checked}):
+            t.pop("auto_merge", None)
+            t["waits_why"] = MOVED + "."
+            return HELD
+    if s is not None and head and undecided(s, t, head):
+        t.pop("auto_merge", None)
+        t["waits_why"] = UNBOUND + "."
+        return HELD
+    return None
+
+
+def accepted(t, head):
+    """The person's Accept (commands.cmd_accept's landing_accepted) is of head and the base its pull request has now."""
+    a = t.get("landing_accepted")
+    return bool(head) and isinstance(a, dict) and a.get("head") == head and a.get("base", "") == base_of(t)
+
+
+BASE_MOVED = ("Waits for your Accept: its pull request on GitHub merges into another branch than the one Shepherdr "
+              "decided its landing for")
+
+
+def view_hold(t, v, accept=False):
+    """merge_guard.pr_merge, with the view it merges on (read now): a pull request GitHub shows into another base
+    than the one its landing was decided (or the person's Accept given) for is held. -> the wait's words, or None."""
+    if not new(t) or not isinstance(v, dict):
+        return None
+    into = v.get("baseRefName")
+    if into and into != base_of(t):   # the person's Accept too: it was given for the base its card showed
+        t.pop("auto_merge", None)
+        t.pop("landing_accepted", None)
+        t["waits_why"] = f"{BASE_MOVED} ({base_of(t) or 'main'}, now {into})."
+        return HELD
+    d = t.get("landing_decision")
+    if (not accept and isinstance(d, dict) and d.get("checks_seen") is False
+            and d.get("answer") in ("merge", "follow_up") and not accepted(t, v.get("headRefOid"))):
+        # decided before its checks were read: its merge waits for every check at its commit to finish (a red one
+        # holds it: merge_guard.hold), the optional ones github.merge_checks() leaves out included
+        from .github import pr_pending
+        if pr_pending({**v, "statusCheckRollup": v.get("all_checks") or v.get("statusCheckRollup") or []}):
+            from .merge_guard import RUNNING
+            return RUNNING
+    return None
+
+
+UNBOUND = ("Waits for your Accept: review isn't fully green on this commit, and no landing decision speaks for it and "
+           "its base")
+
+
+def undecided(s, t, head):
+    """At the merge itself, for a task ready took on a landing decision: review isn't fully green on head, yet that
+    decision doesn't speak for head and the base it merges into now (a push, or its pull request moved to another base,
+    since), or it wasn't to merge."""
+    d = t.get("landing_decision")
+    if not isinstance(d, dict) or (d.get("at") or 0) < (t.get("started") or 0):
+        return False   # ready took it on its own rules (rounds left, the person's word): nothing decided to recheck
+    if not_green(s, t)[0] == "merge" or result(s, t, head) in ("off", "passed"):
+        return False
+    d = decision(s, t, head)
+    return not (d and d.get("answer") in ("merge", "follow_up"))
+
+
+# ---- #274: an agent can't merge around a hold that is the person's ----------------------------------------------
+
+AGENT = "Only the person's own Accept merges it: nothing accepted from an agent's terminal."
+
+
+def persons(s, t):
+    """Why task t's merge waits for the person now, or None."""
+    from .commands import merge_policy
+    from . import review_risk
+    why = (card_words(t) or review_risk.card_words(t) or (t.get("vision_held") or {}).get("why")
+           or (__import__(__package__ + ".proof_hold", fromlist=["WHY"]).WHY if t.get("proof_held") else None)
+           or on_hold_line(t))
+    if why:
+        return why
+    a = t.get("ask") if isinstance(t.get("ask"), dict) else None
+    if a and a.get("review") and a.get("review") != "landing" and not a.get("outcome") and t.get("state") == "running":
+        return "Waits for you: its review decision is yours"
+    if t.get("state") == "ready" and t.get("mode") == "worktree" and merge_policy(s, t) == "ask":
+        return MERGE_ASK
+    return live(s, t) if new(t) else None
+
+
+def live(s, t):
+    """The person's holds read now, not from ready's flags: a Merge before ready (or after a push since) meets the
+    same holds ready would set. -> the words, or None."""
+    from .commands import branch_tip, merge_policy
+    if t.get("mode") == "worktree" and merge_policy(s, t) == "ask":
+        return MERGE_ASK
+    return current(s, t, branch_tip(s, t) if getattr(s, "loc", None) else t.get("head"))
+
+
+def current(s, t, head):
+    """The holds on head that are the person's, read now (live(), queued_out()): Ask me first and its reviewers, proof
+    asked for and none yet, review not fully green with no decision for head and its base. -> the words, or None."""
+    if not head:
+        return None
+    why = person_hold(s, t, head)
+    if why:
+        return why
+    from . import proof_hold
+    if not t.get("proof") and proof_hold.asked(s, t):
+        return proof_hold.WHY
+    if not_green(s, t)[0] != "merge" and result(s, t, head) not in ("off", "passed"):
+        d = decision(s, t, head)
+        if not (d and d.get("answer") in ("merge", "follow_up")):
+            return UNBOUND
+    return None
+
+
+def refused(s, t, args):
+    """commands.cmd_accept, before anything is accepted: an agent's Accept of a task that waits for the person (any of
+    the holds above, On hold, Merge = Ask me first) is refused. -> the words, or None."""
+    from .vision_hold import by_person
+    if by_person(args):
+        return None
+    why = persons(s, t)
+    return f"{why.rstrip('.')}. {AGENT}" if why else None
+
+
+def queued_out(s, t, v=None):
+    """tick.refuse_queue: why a merge-queue entry put in from outside (an agent's gh pr merge, GitHub's button) comes
+    out again, or None: ready's hold, On hold, or a hold that is the person's on the commit queued, read now (not
+    after the person's own Accept of it)."""
+    if not new(t):
+        return None
+    why = (t.get("landing_held") or {}).get("why") or on_hold_line(t)
+    if why:
+        return why
+    head = (v or {}).get("headRefOid") or t.get("head")
+    if t.get("state") != "ready" or not head or accepted(t, head):
+        return None
+    return current(s, t, head)
+
+
+# ---- the landing record -----------------------------------------------------------------------------------------
+
+REC_START, REC_END = "<!-- shepherdr:landing -->", "<!-- /shepherdr:landing -->"
+RECORD_WAITS = "Waits: its landing record couldn't be written"   # commands.merge_waits: a wait, never its worker's
+REVIEW_WORDS = {"passed": "passed", "unreviewed_fix": "its last fix wasn't re-reviewed; checked by Shepherdr",
+                "merged_anyway": "merged anyway: review wasn't fully green", "off": "no review ran (Review off)"}
+
+
+def review_kind(s, t, head, accept):
+    state = result(s, t, head)
+    if state in ("off", "passed"):
+        return state
+    d = decision(s, t, head)
+    if d and d.get("answer") in ("merge", "follow_up") and d.get("by") != "person" and not accept:
+        return "unreviewed_fix"
+    return "merged_anyway"
+
+
+def deferred(t):
+    out = []
+    for f in t.get("follow_ups") or []:
+        if not isinstance(f, dict):
+            continue
+        out.append({"finding": f.get("finding"), "issue": f.get("issue") if f.get("state") in ("filed", "started") else None,
+                    "state": f.get("state")})
+    from .review_decide import moved
+    m = moved(t)
+    if m:
+        out.append({"finding": "its reviewer's must-fix", "issue": m.get("issue"), "state": "filed"})
+    return out
+
+
+def deferred_words(d):
+    where = f"#{str(d['issue']).lstrip('#')}" if d.get("issue") else "filing pending"
+    if d.get("state") == "started":
+        where += ", started"
+    return f"{d.get('finding') or 'a finding'} ({where})"
+
+
+BY_WORDS = {"person": "the person", "agent": "an agent's Merge (nothing in it was the person's to decide)",
+            "shepherdr": "Shepherdr"}
+
+
+def text(rec):
+    lines = ["## Landing", "", f"- Review: {REVIEW_WORDS.get(rec['review'], rec['review'])}"]
+    if rec.get("deferred"):
+        lines.append("- Deferred: " + "; ".join(deferred_words(d) for d in rec["deferred"]))
+    else:
+        lines.append("- Deferred: nothing")
+    lines.append("- Merged by: " + BY_WORDS.get(rec.get("by"), "Shepherdr"))
+    if rec.get("rebase"):
+        # a merge here by its agent: the record speaks for the commit asked, and says what landed once it is done
+        lines.append(f"- Commit: {str(rec.get('head') or '')[:7]}, rebased onto {rec.get('base') or 'main'} by its "
+                     "agent before it lands" + (f"; landed as {rec['landed'][:7]}" if rec.get("landed") else ""))
+    return "\n".join([REC_START, *lines, REC_END])
+
+
+def merged_by(t, accept=False):
+    """Who merges: "person" (their own Accept or Merge, as commands.cmd_accept/cmd_merge told the caller apart:
+    merge_by), "agent" (an agent's Merge or Accept where nothing was the person's), else "shepherdr" (on its own)."""
+    who = t.get("merge_by")
+    if who in ("person", "agent"):
+        return who
+    return "person" if accept else "shepherdr"
+
+
+def record(s, t, head, accept=False):
+    """The landing record for a merge of head (merged_by), kept on the task (`landings`, one per commit: a retry
+    rewrites it) and returned."""
+    if not new(t):
+        return None
+    by = merged_by(t, accept)
+    rec = {"head": head, "base": base_of(t), "review": review_kind(s, t, head, by == "person"), "deferred": deferred(t),
+           "by": by, "at": now()}
+    t["landings"] = [r for r in t.get("landings") or [] if isinstance(r, dict) and r.get("head") != head] + [rec]
+    s.dirty = True
+    return rec
+
+
+def write(s, t, head, accept=False, run=None):
+    """Before its pull request's merge: the landing record on the task and in its description (its own marked part,
+    every other character kept). -> None, or the wait's words when GitHub didn't take it (the merge waits; tried
+    again)."""
+    rec = record(s, t, head, accept)
+    pr = t.get("pr") or {}
+    if not rec or not pr.get("number"):
+        return None
+    why, changed = _put(rec, pr, run)
+    if changed:
+        from .merge_guard import edited
+        edited(t)
+    return why
+
+
+def _put(rec, pr, run=None):
+    """The record into pull request pr's description, its marked part only. -> (None, or the wait's words; whether
+    the description changed)."""
+    from . import github
+    from .github import appended, body_now
+    run = run or github.gh
+    n, repo = str(pr["number"]), pr["repo"]
+    ok, body, err = body_now(n, repo, run)
+    if not ok:
+        return f"{RECORD_WAITS} to pull request #{n} ({' '.join(str(err or 'gh failed').split())}); tried again.", False
+    want = text(rec)
+    a, b = body.find(REC_START), body.find(REC_END)
+    new_body = body[:a] + want + body[b + len(REC_END):] if a >= 0 and b > a else appended(body, [want])
+    if new_body == body:
+        return None, False
+    ok, _, err = run("pr", "edit", n, "--repo", repo, "--body", new_body)
+    if not ok:
+        return f"{RECORD_WAITS} to pull request #{n} ({' '.join(str(err or 'gh failed').split())}); tried again.", False
+    return None, True
+
+
+def local_record(s, t, accept=False, exact=False):
+    """A merge here, with no pull request (Accept's fast-forward, or its agent asked to merge it): the record on the
+    task only, for the branch's tip now (what merges), before the merge. accept: the person's own Accept or ask.
+    exact: Accept's fast-forward, which merges only the commit it was handed in at (or Herdr's restack of it)."""
+    if not new(t):
+        return
+    from .commands import branch_tip, moved_reviewed
+    tip = branch_tip(s, t)
+    head = t.get("head")
+    if exact and head and tip and tip != head and tip not in moved_reviewed(t, {head}):
+        raise Fail(f"{s.name(t)} isn't merged: its branch is at {tip[:7]}, not {head[:7]}, the commit it was handed in "
+                   "at. Its worker's next ready hands it in again.")
+    record(s, t, tip, accept=accept)
+    t["landing_local"] = tip
+    s.dirty = True
+    why = saved_first(s, t)
+    if why:
+        raise Fail(f"{s.name(t)} isn't merged. {why}")
+
+
+def rebasing(s, t):
+    """Its agent was asked to merge it here (rebase, checks, merge): its record says so, and landed() adds the commit
+    that lands."""
+    rec = _local(t)
+    if rec:
+        rec["rebase"] = True
+        s.dirty = True
+
+
+def landed(s, t):
+    """`done` after its agent's merge here: the record adds the base branch's commit now, the one that landed."""
+    rec = _local(t)
+    if not rec or not rec.get("rebase") or not getattr(s, "loc", None):
+        return
+    from .commands import branch_tip
+    tip = branch_tip(s, t)   # its own commit as merged, never a later one on the base (another task's)
+    base = f"refs/heads/{rec.get('base') or 'main'}"
+    if tip and git(s.loc["folder"], "merge-base", "--is-ancestor", tip, base)[0]:
+        rec["landed"] = tip
+        s.dirty = True
+
+
+def _local(t):
+    tip = t.get("landing_local")
+    recs = [r for r in t.get("landings") or [] if isinstance(r, dict) and tip and r.get("head") == tip]
+    return recs[-1] if new(t) and recs else None
+
+
+def saved_first(s, t):
+    """The task list, with its landing record, saved and confirmed on disk before the merge itself. -> None, or the
+    wait's words (nothing merged; tried again)."""
+    if not new(t) or not callable(getattr(s, "save", None)):
+        return None
+    try:
+        s.save()
+    except Exception as e:  # noqa: BLE001: durable.NotSaved/NotConfirmed, an OSError: the merge waits
+        return f"{RECORD_WAITS} to the task list ({' '.join(str(e).split())[:200]}); tried again."
+    return None
+
+
+# ---- follow-ups: intent, filed, started --------------------------------------------------------------------------
+
+def follow_ups_pass(s, t, report=None):
+    """The tick, per task: each follow-up moves on only as far as is confirmed. intent -> found (a Found row on the
+    Feedback page, the existing issue gate: posted on the person's yes) -> filed (#n, once its post is confirmed on
+    GitHub) -> started (once a task for that issue exists). A step that fails stays where it was, said "filing
+    pending", and is tried again on the next tick."""
+    ups = [f for f in t.get("follow_ups") or [] if isinstance(f, dict) and f.get("state") in ("intent", "found", "filed")]
+    if not ups and not t.get("landing_stale"):
+        return
+    moved = False
+    for f in ups:
+        try:
+            moved |= _advance(s, t, f)
+        except Exception as e:  # noqa: BLE001: kept as it was, tried again; said, never lost
+            f["err"] = " ".join(str(e).split())[:200]
+            s.dirty = True
+            if report is not None:
+                report.setdefault("follow_up_pending", []).append(s.ref(t))
+    if moved or t.get("landing_stale"):   # its record (and description) only once a follow-up moved on
+        s.dirty = True
+        try:
+            refresh(s, t)
+        except Exception:  # noqa: BLE001: landing_stale kept, tried again on the next tick
+            t["landing_stale"] = True
+
+
+def _advance(s, t, f):
+    from . import feedback as fbm
+    if f["state"] == "intent":
+        line = fbm.one_line(f"Follow-up from {s.name(t)}: {f.get('finding') or ''}")
+        with fbm.problems() as ps:
+            key = fbm.find(ps, line)
+            fbm.add_report(ps, key, {"at": now(), "space": t.get("space"), "line": line,
+                                     "details": f"A finding its review left when {s.name(t)} merged "
+                                                f"({str(f.get('head') or '')[:7]}), deferred by Shepherdr's landing "
+                                                "decision."},
+                           kind="miss")
+        f.update(state="found", key=key)
+        f.pop("err", None)
+        return True
+    p = (fbm.problems_read() or {}).get(f.get("key") or "")
+    post = (p or {}).get("post") if isinstance(p, dict) else None
+    if f["state"] == "found":
+        url = issue_url(p, post)
+        n = str(url or "").rstrip("/").rsplit("/", 1)[-1]
+        if not n.isdigit():
+            return False
+        f.update(state="filed", issue=int(n), url=url, repo=repo_of_url(url))
+        return True
+    if f["state"] == "filed":
+        from .triage_fix import linked
+        for other in s.data.get("tasks") or []:
+            # started: Triage's task for that very issue (its repo too) is launched, not only queued or waiting
+            x = linked(other, f.get("repo") or None)
+            if (x and other is not t and x["issue"] == f.get("issue") and other.get("state") in LAUNCHED
+                    and other.get("started")):
+                f.update(state="started", task=s.ref(other))
+                return True
+    return False
+
+
+LAUNCHED = ("running", "ready", "done")
+
+
+def issue_url(p, post):
+    """The issue a filed report went to (feedback_post.posted's outcome: a new issue, or the one a comment went on),
+    never the comment's own link; None while it isn't filed."""
+    p = p if isinstance(p, dict) else {}
+    if (post or {}).get("state") != "posted" and p.get("state") != "filed":
+        return None
+    import re
+    for url in ((p.get("outcome") or {}).get("url"), (post or {}).get("url"), p.get("url")):
+        m = re.match(r"^(https://github\.com/[^/]+/[^/]+/issues/\d+)(?:[/#?].*)?$", str(url or ""))
+        if m:
+            return m.group(1)
+    return None
+
+
+def repo_of_url(url):
+    """owner/name from an issue's GitHub link, or ""."""
+    parts = str(url or "").split("://", 1)[-1].split("/")
+    return f"{parts[1]}/{parts[2]}" if len(parts) >= 5 and parts[3] == "issues" else ""
+
+
+def refresh(s, t):
+    """A follow-up moved on: the task's last landing record says so, and so does its pull request's description (the
+    marked part only), tried again on the next tick while GitHub doesn't take it."""
+    recs = [r for r in t.get("landings") or [] if isinstance(r, dict)]
+    if not recs:
+        t.pop("landing_stale", None)
+        return
+    recs[-1]["deferred"] = deferred(t)
+    s.dirty = True
+    pr = t.get("pr") or {}
+    if not pr.get("number"):
+        t.pop("landing_stale", None)
+        return
+    t["landing_stale"] = True
+    from . import ghbudget
+    if ghbudget.held(["pr", "edit"]):
+        return
+    if _put(recs[-1], pr)[0] is None:
+        t.pop("landing_stale", None)

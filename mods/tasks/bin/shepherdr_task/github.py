@@ -845,7 +845,8 @@ BAD = {"FAILURE", "ERROR", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP
 PENDING = {"QUEUED", "IN_PROGRESS", "PENDING", "WAITING", "REQUESTED", "EXPECTED"}
 
 
-VIEW = "state,mergeable,headRefOid,mergeCommit,reviewDecision,mergeStateStatus,updatedAt"  # updatedAt: #201's comments gate
+# updatedAt: #201's comments gate; baseRefName: dmalis/shepherdr#730 (landing.view_hold)
+VIEW = "state,mergeable,headRefOid,baseRefName,mergeCommit,reviewDecision,mergeStateStatus,updatedAt"
 # SHEP-179: a token that may read a pull request but not its checks (a fine-grained one without Checks: read, as
 # the exe.dev GitHub integration's) gets GitHub's "Resource not accessible" for them: a permission, never a blip.
 DENIED = ("resource not accessible", "http 403", "must have", "not have permission", "insufficient scope")
@@ -1061,7 +1062,8 @@ def merge_checks(task, v, now_=False):
     keep = [c for c in rows if c in req or id(c) in red]
     if len(keep) == len(rows):
         return v
-    out = {**v, "statusCheckRollup": keep, "optional_checks": [c.get("name") or c.get("context") for c in rows if c not in keep]}
+    out = {**v, "statusCheckRollup": keep, "optional_checks": [c.get("name") or c.get("context") for c in rows if c not in keep],
+           "all_checks": rows}   # dmalis/shepherdr#730: landing.view_hold() waits on all of them for a blind decision
     # dmalis/shepherdr#74: a running one, never a red one (that block is merge_wait's to bound, or to say)
     if v.get("mergeStateStatus") == "BLOCKED" and not needs_approval(v) and any(
             pr_pending({"statusCheckRollup": [c]}) for c in rows if c not in keep):

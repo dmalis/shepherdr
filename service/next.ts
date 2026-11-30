@@ -17,7 +17,7 @@ import { compactOf } from "../core/agents.js";
 import { ASK_AFTER_DEFAULT, askAfterOf, isAskAfter } from "../web/shared/ask-after.ts";
 import { DECIDES, DECIDES_DEFAULT, decidesOf } from "../web/shared/decides.ts";
 import { VISION_DEFAULT, visionPathProblem } from "../web/shared/vision.ts";
-import { DEFAULT as EXTRA_DEFAULT, extraRoundsOf, isExtraRounds, KEY as EXTRA_KEY } from "../web/shared/overrides.ts";  // fork #617
+import { ASK_FIRST_KEY, ITEMS_MAX, itemsOf, NOT_GREEN_DEFAULT, NOT_GREEN_KEY, notGreenOf } from "../web/shared/landing.ts";  // fork #730
 import { VISION_CHANGES, VISION_CHANGES_DEFAULT, visionChangesOf, visionPairOf } from "../web/shared/vision-changes.ts";
 import { waitOf } from "./wait-record.ts";
 import { typedAskOf } from "./typed-ask.ts";
@@ -116,7 +116,6 @@ function levelOf(layer: any, base: LevelConfig, fieldwise = false): { lv: LevelC
   if (has("merge")) own.push("merge");
   if (has("proof")) own.push("proof");
   if (has("must_fix")) own.push("must_fix");
-  if (has("final_check")) own.push("final_check");  // fork #5
   // fork Needs you 6b: Ask me after (tasks.ask_after, minutes; 0: right away)
   if (has("ask_after")) own.push("ask_after");
   const decides = decidesOf(t.decides);  // fork #551
@@ -125,8 +124,12 @@ function levelOf(layer: any, base: LevelConfig, fieldwise = false): { lv: LevelC
   const vision = t.vision === false || (typeof t.vision === "string" && /^(off|false|none)$/i.test(t.vision.trim())) ? false
     : typeof t.vision === "string" && !visionPathProblem(t.vision) ? t.vision.trim() : null;
   if (vision !== null) own.push("vision");
-  const extra = extraRoundsOf(t[EXTRA_KEY]);  // fork #617
-  if (extra !== null) own.push(EXTRA_KEY);
+  // fork #730: what lands when review isn't fully green, and the person's Ask me first phrases ([] here: none, over a
+  // level below)
+  const notGreen = notGreenOf(t[NOT_GREEN_KEY]);
+  if (notGreen) own.push(NOT_GREEN_KEY);
+  const askFirst = Array.isArray(t[ASK_FIRST_KEY]) ? itemsOf(t[ASK_FIRST_KEY]) : null;
+  if (askFirst) own.push(ASK_FIRST_KEY);
   const visionChanges = visionChangesOf(t.vision_changes);  // fork #616
   if (visionChanges) own.push("vision_changes");
   // fork Needs you 3/6: Space alerts, kept as "alerts": "muted" | "on" in a space's own settings
@@ -145,13 +148,12 @@ function levelOf(layer: any, base: LevelConfig, fieldwise = false): { lv: LevelC
       // fork #11: Review rounds and Must fix
       rounds: has("review_rounds") ? Number(t.review_rounds) || 0 : base.rounds,
       mustFix: has("must_fix") && MUST_FIX.some(([v]: any) => v === t.must_fix) ? t.must_fix : base.mustFix,
-      // fork #5: Final check, only true when the file says so (shepherdr-task reads it the same way)
-      finalCheck: has("final_check") ? t.final_check === true : base.finalCheck ?? false,
       alerts: alerts ?? base.alerts ?? "On",
       askAfter: has("ask_after") ? askAfterOf(t.ask_after) : base.askAfter ?? ASK_AFTER_DEFAULT,
       decides: decides ?? base.decides ?? DECIDES_DEFAULT,
       vision: vision ?? base.vision ?? VISION_DEFAULT,
-      assistantRounds: extra ?? base.assistantRounds ?? EXTRA_DEFAULT,
+      reviewNotGreen: notGreen ?? base.reviewNotGreen ?? NOT_GREEN_DEFAULT,
+      askFirstFor: askFirst ?? base.askFirstFor ?? [],
       visionChanges: visionChanges ?? base.visionChanges ?? VISION_CHANGES_DEFAULT,
       // fork #616: set by hand at this level (Everything shows Reset for it, its default value too)
       ...(visionChanges ? { visionChangesSet: true } : {}),
@@ -303,7 +305,7 @@ export function setConfig(place: string, key: string, value: unknown, scope?: { 
   }
   const all = place === "all";
   const repoPlace = place.startsWith("repo:") ? place.slice(5) : null;
-  const forTasks = /^agents\.(Tasks|Reviews)$/.test(key) || ["review", "reviewBoth", "merge", "proof", "review_rounds", "must_fix", "final_check", "ask_after", "vision", "vision_changes", "decides"].includes(key) || key === EXTRA_KEY;
+  const forTasks = /^agents\.(Tasks|Reviews)$/.test(key) || ["review", "reviewBoth", "merge", "proof", "review_rounds", "must_fix", "ask_after", "vision", "vision_changes", "decides", NOT_GREEN_KEY, ASK_FIRST_KEY].includes(key);
   const repo = repoPlace ?? (forTasks && !all ? scope?.repo ?? null : null);
   if (repo !== null && !/^(\/|[\w.-]+:\/)/.test(repo)) throw new Error("That repo isn't here any more.");
   if (repoPlace && !forTasks) throw new Error("That is set per space.");
@@ -357,7 +359,6 @@ export function setConfig(place: string, key: string, value: unknown, scope?: { 
     if (value !== null && !(String(value) in MERGE_BACK)) throw new Error("Not one of its choices.");
     task("merge", value === null ? null : MERGE_BACK[value as LevelConfig["merge"]]);
   } else if (key === "proof") task("proof", value === null ? null : !!value);
-  else if (key === "final_check") task("final_check", value === null ? null : !!value);  // fork #5
   else if (key === "review_rounds" || key === "must_fix") {
     // fork #11: one of the row's own choices (core/settings.js ROUNDS, MUST_FIX), as the settings file keeps it
     if (value !== null && !(key === "must_fix" ? MUST_FIX : ROUNDS).some(([v]: any) => v === value)) throw new Error("Not one of its choices.");
@@ -380,11 +381,17 @@ export function setConfig(place: string, key: string, value: unknown, scope?: { 
     const p = typeof value === "string" ? visionPathProblem(value) : null;
     if (p) throw new Error(p);
     task("vision", typeof value === "string" ? value.trim() : value);
-  } else if (key === EXTRA_KEY) {
-    // fork #617: the rounds Shepherdr may add on its own, one of the row's choices; null: as Everything's (an
-    // explicit 0 here wins over Everything's)
-    if (value !== null && !isExtraRounds(value)) throw new Error("Not one of its choices.");
-    task(EXTRA_KEY, value);
+  } else if (key === NOT_GREEN_KEY) {
+    // fork #730: When review isn't fully green, "decides", "ask" or "merge" as shepherdr-task reads it (landing.py);
+    // null: as Everything's (Everything's own null: Shepherdr decides)
+    if (value !== null && !notGreenOf(value)) throw new Error("Not one of its choices.");
+    task(NOT_GREEN_KEY, value);
+  } else if (key === ASK_FIRST_KEY) {
+    // fork #730: Ask me first for, a list of short phrases (a string is split at commas and lines); null: as
+    // Everything's; [] here: none, over Everything's
+    if (value !== null && typeof value !== "string" && !Array.isArray(value)) throw new Error("Not a list of phrases.");
+    if (Array.isArray(value) && value.length > ITEMS_MAX) throw new Error(`At most ${ITEMS_MAX} of them.`);
+    task(ASK_FIRST_KEY, value === null ? null : itemsOf(value));
   } else if (key === "vision_changes") {
     // fork #616: Changes to the vision file, "accept" or "merge" as shepherdr-task reads it (vision_hold.py); null: as
     // Everything's (Everything's own null: Wait for my Accept)

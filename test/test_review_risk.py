@@ -47,7 +47,13 @@ class TheRiskLine(unittest.TestCase):
 
 class Base(unittest.TestCase):
     _r = test_review_records.ReviewedStartsAndRecords
-    setUp, git, commit, reviewed, answer = _r.setUp, _r.git, _r.commit, _r.reviewed, _r.answer
+    git, commit, reviewed, answer = _r.git, _r.commit, _r.reviewed, _r.answer
+
+    def setUp(self, _setup=_r.setUp):
+        _setup(self)
+        # dmalis/shepherdr#730: a task briefed before landing.py: it finishes under its old path (its risk line, the
+        # final check), which these tests keep
+        self.task["brief_review"] = {"on": True}
     del _r
 
     def refusal(self):
@@ -625,7 +631,8 @@ class TheReviewersFindings(Base):
         self.assertTrue(self.task.get("review_out"))
 
     def test_8_a_handoff_keeps_the_final_check_its_words_promised(self):
-        self.task.pop("brief_review", None)
+        # an old task's handoff: its brief_review kept from its first brief, no Final check line kept yet
+        self.task["brief_review"] = {"on": True}
         with mock.patch.object(review_records, "final_check", lambda s, t: (True, "repo")), \
                 mock.patch.object(review_records, "setting_on", lambda s, t: True):
             self.assertTrue(review_records.brief_words(self.store, self.task, "shepherdr-task", "f"), "a handoff's words")
@@ -633,6 +640,11 @@ class TheReviewersFindings(Base):
         with mock.patch("shepherdr_task.settings.settings_for", lambda s, sp: {"tasks": {"final_check": False}}):
             self.assertEqual(review_records.final_check(self.store, self.task), (True, "repo"),
                              "the repo setting changed after: the task keeps what it was told")
+        # dmalis/shepherdr#730: a handoff with no brief before it lands by landing.py: stamped, no Final check kept
+        t = {k: v for k, v in self.task.items() if k not in ("brief_review", "brief_final_check")}
+        with mock.patch.object(review_records, "setting_on", lambda s, t: True):
+            review_records.brief_words(self.store, t, "shepherdr-task", "f")
+        self.assertEqual((t.get("landing_v"), "brief_final_check" in t), (2, False))
 
     def test_9_an_error_maybe_its_providers_refusal_is_never_started_again_on_its_own(self):
         self.commit("fixed")
@@ -688,7 +700,11 @@ class TheBriefsFinalCheck(unittest.TestCase):
             t.pop("brief_review")
             t.pop("set")
             with mock.patch("shepherdr_task.settings.by_layer", lambda *a: "all"):
-                self.assertEqual(review_records.final_check(None, t), (True, "all"))
+                # dmalis/shepherdr#730: a task not briefed yet lands by landing.py: Final check is gone for it
+                self.assertEqual(review_records.final_check(None, t), (False, None))
+                t["landing_v"] = 2
+                t["set"] = {"final_check": "on"}
+                self.assertEqual(review_records.final_check(None, t), (False, None), "nor can its own --set bring it back")
         self.assertEqual(review_records.final_check(None, {"mode": "folder", "set": {"final_check": "on"}}), (False, None),
                          "only where its reviewer's records cover it")
 

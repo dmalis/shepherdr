@@ -82,23 +82,31 @@ test("#11: the Tasks page still draws the rows, under the review switch and befo
   expect(at('<Seg label="Merge"')).toBeGreaterThan(at("<ReviewRows "));
 });
 
-test("#5: Final check, set and Reset for Everything and a repo, as shepherdr-task reads it (tasks.final_check true)", () => {
+test("#730: When review isn't fully green and Ask me first for, set and Reset for Everything and a repo, as shepherdr-task reads them", () => {
   writeFileSync(file, JSON.stringify({ everywhere: { tasks: { review_rounds: 1 } } }));
-  expect(config().all).toMatchObject({ finalCheck: false });
-  setConfig("all", "final_check", true);
-  expect(read().everywhere.tasks).toEqual({ review_rounds: 1, final_check: true });
-  expect(config().all).toMatchObject({ finalCheck: true });
-  expect(config().repos![0]).toMatchObject({ finalCheck: true, own: [] });
-  // a repo of its own turns it off: false is kept, so it never follows Everything's on
-  setConfig("repo:/r/shop", "final_check", false);
-  expect(read().repos["/r/shop"].tasks).toEqual({ final_check: false });
-  expect(config().repos![0]).toMatchObject({ finalCheck: false, own: ["final_check"] });
-  setConfig("repo:/r/shop", "final_check", null);
+  expect(config().all).toMatchObject({ reviewNotGreen: "decides", askFirstFor: [] });
+  setConfig("all", "review_not_green", "merge");
+  setConfig("all", "ask_first_for", "billing, Billing,  public   API\ndatabase migrations");
+  expect(read().everywhere.tasks).toEqual({ review_rounds: 1, review_not_green: "merge", ask_first_for: ["billing", "public API", "database migrations"] });
+  expect(config().repos![0]).toMatchObject({ reviewNotGreen: "merge", askFirstFor: ["billing", "public API", "database migrations"], own: [] });
+  // a repo's own: Ask me, and an empty list is "none here" over Everything's
+  setConfig("repo:/r/shop", "review_not_green", "ask");
+  setConfig("repo:/r/shop", "ask_first_for", []);
+  expect(read().repos["/r/shop"].tasks).toEqual({ review_not_green: "ask", ask_first_for: [] });
+  expect(config().repos![0]).toMatchObject({ reviewNotGreen: "ask", askFirstFor: [], own: ["review_not_green", "ask_first_for"] });
+  setConfig("repo:/r/shop", "review_not_green", null);
+  setConfig("repo:/r/shop", "ask_first_for", null);
   expect(read().repos?.["/r/shop"]?.tasks).toBeUndefined();
-  const py = readFileSync(join(import.meta.dir, "../mods/tasks/bin/shepherdr_task/review_records.py"), "utf8");
-  expect(py).toContain(`.get("final_check") is True`);
+  // only the row's choices; at most 12 phrases
+  for (const bad of ["sometimes", true, 1, ""]) expect(() => setConfig("all", "review_not_green", bad)).toThrow();
+  expect(() => setConfig("all", "ask_first_for", Array.from({ length: 13 }, (_, i) => `p${i}`))).toThrow();
+  expect(() => setConfig("all", "ask_first_for", 3)).toThrow();
+  expect(read().everywhere.tasks.review_not_green).toBe("merge");
+  const py = readFileSync(join(import.meta.dir, "../mods/tasks/bin/shepherdr_task/landing.py"), "utf8");
+  expect(py).toContain(`NOT_GREEN_KEY, NOT_GREEN_LABEL = "review_not_green", "When review isn't fully green"`);
+  expect(py).toContain('ASK_FIRST_KEY, ASK_FIRST_LABEL = "ask_first_for", "Ask me first for"');
+  expect(py).toContain("ITEM_MAX, ITEMS_MAX = 120, 12");
 });
-
 // dmalis/shepherdr#602, What applies here: the whole path, the stored task (shepherdr-task's JSON) through the model's row
 // and enrich to the task page's rows, beside its repo's. A failure here means a seam the view relies on moved.
 test("#602: a task's own seven rounds, its brief's kept rounds and Merge right away beside Waiting for proof", async () => {
@@ -115,7 +123,7 @@ test("#602: a task's own seven rounds, its brief's kept rounds and Merge right a
       brief_review: { on: true, by: "all", rounds: 3, rounds_by: "all", final_check: true, final_check_by: "task" },
       // dmalis/shepherdr#643: the vision it started with (vision.take), its path set by the repo then
       vision: { state: "used", path: "docs/v.md", at: 5, by: "repo", copy: "/store/.vision/x.md", sha: "abc" } },
-    // said ready under "checks", the project's Right away since; waits for GitHub's approval
+    // said ready under "checks", the project's On its own since; waits for GitHub's approval
     { id: 3, title: "Approval", state: "ready", mode: "worktree", worktree: "/wt3", base: "main", auto_merge: "checks",
       pr: { number: 5, url: "u", needs_approval: true }, review_records: false, set: { final_check: "on" },
       brief_review: { on: true, by: "repo", rounds: 2, rounds_by: "repo" },
@@ -145,13 +153,13 @@ test("#602: a task's own seven rounds, its brief's kept rounds and Merge right a
   expect(a.rounds).toMatchObject({ value: "7 rounds", from: "task", when: "round", usual: "2 rounds" });
   // Proof held it at ready: it was set to merge on its own (proof_hold.policy), which way isn't kept
   // its source isn't kept either, so today's is named (dmalis/shepherdr#640)
-  expect(a.merge).toMatchObject({ value: "On its own", from: "unknown", kept: true, usual: "Right away, from This project", hold: "Waiting for proof" });
+  expect(a.merge).toMatchObject({ value: "On its own", from: "unknown", kept: true, usual: "On its own, from This project", hold: "Waiting for proof" });
   // a restart starts its last command again: no next start promised
   expect(a.agent).toMatchObject({ value: "Codex · gpt-5 · high", from: "unknown", note: "A restart starts it the same way" });
   expect(a.agent.pending).toBeUndefined();
   expect(a.reviewer).toMatchObject({ value: "Claude Code", kept: true });
   // its merge as set when it said ready, beside what it waits on now; Final check off without reviewer records
-  expect(c3.merge).toMatchObject({ value: "When all checks pass", from: "unknown", kept: true, usual: "Right away, from This project", hold: "Merges once it's approved" });
+  expect(c3.merge).toMatchObject({ value: "When all checks pass", from: "unknown", kept: true, usual: "On its own, from This project", hold: "Merges once it's approved" });
   expect(c3.final_check).toMatchObject({ value: "Off", from: "task", note: "Set to On. It needs reviewer records, which are off for it" });
   expect(c3.agent).toMatchObject({ value: "Claude Code · opus", pending: "Next start: Claude Code · low" });
   expect(d.agent).toMatchObject({ value: "Codex · gpt-5", from: "unknown", kept: true, when: "queued" });
