@@ -3679,6 +3679,52 @@ class WorkAfterTheMerge(unittest.TestCase):
         self.assertEqual(self.task["after_merge_carried"], carried)
         self.assertEqual(carried, self.git(self.main, "rev-parse", f"refs/heads/{self.task['branch']}"))
 
+    def put(self, name, text, subject):
+        with open(os.path.join(self.task["worktree"], name), "w") as f:
+            f.write(text)
+        self.git(self.task["worktree"], "add", name)
+        return self.commit(self.task["worktree"], subject)
+
+    def test_a_change_only_spaces_tell_from_the_carried_one_is_still_offered(self):
+        """dmalis/shepherdr#630 review: after its follow-up, the branch reset and the same lines committed again with an
+        indent moved (git cherry's patch-ids ignore whitespace): that is new work, offered and its worktree kept."""
+        tip = self.merged()
+        self.task.update(state="done", merged=True, merged_head=tip, merged_head_by="github", space="sp1")
+        self.put("rule.py", "if on:\n    run()\n    log()\n", "Log each run")
+        self.follow_up()
+        self.git(self.task["worktree"], "reset", "-q", "--hard", tip)
+        self.put("rule.py", "if on:\n    run()\nlog()\n", "Log every time")
+        got = self.after_merge.record(self.store, self.task, force=True)
+        self.assertEqual([c["s"] for c in got["commits"]], ["Log every time"])
+        self.assertFalse(got["on_main"])
+        self.assertTrue(self.after_merge.unsaved(self.store, self.task))
+        # the very same change committed again is exactly what its follow-up's branch has: nothing left to offer
+        self.git(self.task["worktree"], "reset", "-q", "--hard", tip)
+        self.put("rule.py", "if on:\n    run()\n    log()\n", "Log each run, again")
+        self.assertIsNone(self.after_merge.record(self.store, self.task, force=True))
+        carried = self.task["after_merge_carried_branch"]
+        self.assertEqual(self.git(self.main, "show", f"{carried}:rule.py"), "if on:\n    run()\n    log()")
+
+    def test_a_patch_reverted_on_main_beside_a_new_one_is_offered_too(self):
+        """dmalis/shepherdr#630 review: two commits after the merge; the first cherry-picked onto main and reverted
+        there, the second new: both are offered (git cherry's "-" is checked, not trusted)."""
+        tip = self.merged()
+        self.task.update(state="done", merged=True, merged_head=tip, merged_head_by="github")
+        first = self.put("retry.txt", "retry\n", "Retry")
+        self.put("timeout.txt", "timeout\n", "Time out")
+        self.git(self.main, "cherry-pick", first)
+        self.git(self.main, "revert", "--no-edit", "HEAD")
+        got = self.after_merge.record(self.store, self.task, force=True)
+        self.assertEqual([c["s"] for c in got["commits"]], ["Retry", "Time out"])
+        self.assertFalse(got["on_main"])
+
+    def test_the_files_left_are_named_as_they_are(self):
+        """#630 review: a file name git would C-quote (not ASCII) is named as it is, so the diff command finds it."""
+        tip = self.merged()
+        later = self.put("café.txt", "menu\n", "Menu")
+        sure, files = self.after_merge.landed(self.main, "main", tip, later)
+        self.assertEqual((sure, files), (False, ["café.txt"]))
+
 
 class WorkOnARenamedBranch(unittest.TestCase):
     """dmalis/shepherdr#401: a task's pull request squash-merged and GitHub deleted its branch; its agent committed more,
@@ -4349,6 +4395,67 @@ class WorkOnARenamedBranch(unittest.TestCase):
         self.assertNotIn(f"follow-up {self.key}", words)
         self.assertIn("Its follow-up task Retry keeps the login carries its later commits. End your turn.", words)
         self.assertEqual(sum(1 for t in self.th.tasks() if t.get("title", "").startswith("Retry keeps the login")), 1)
+
+    def on_github(self, branch, *steps):
+        """Each step (git args) run on GitHub's branch in this repo, then pushed there and this repo told."""
+        self.git(self.repo, "fetch", "-q", "origin")
+        self.git(self.repo, "switch", "-q", "-C", "scratch", f"origin/{branch}")
+        for step in steps:
+            self.git(self.repo, *step)
+        self.git(self.repo, "push", "-q", "origin", f"HEAD:{branch}")
+        self.git(self.repo, "switch", "-q", "main")
+        self.git(self.repo, "fetch", "-q", "origin")
+        return self.git(self.repo, "rev-parse", f"origin/{branch}")
+
+    def test_a_rebase_that_took_a_commit_main_reverted_since_gives_cant_tell(self):
+        """#630 review: main gains an unrelated file, the checkout rebases onto it, then main takes the checkout's change
+        and reverts the unrelated one. Its own work is on main, yet its tree has a file main dropped, and nothing tells
+        that file's commit from its own: can't tell, with the command to look; never offered again, never "End your
+        turn"."""
+        self.done_after(self.more_work)
+        with open(os.path.join(self.repo, "other.txt"), "w") as f:
+            f.write("main's own\n")
+        other = self.on_github("main", ("add", "--", os.path.join(self.repo, "other.txt")),
+                               ("commit", "-q", "-m", "Main's own file"))
+        self.git(self.wt, "branch", "-m", self.branch, "login-part-2")
+        self.git(self.wt, "fetch", "-q", "origin", "main")
+        self.git(self.wt, "rebase", "-q", "FETCH_HEAD")
+        tip = self.git(self.wt, "rev-parse", "HEAD")
+        self.on_github("main", ("cherry-pick", "-x", tip), ("revert", "--no-edit", other))
+        words = self.said()
+        self.assertNotIn("End your turn", words)
+        self.assertNotIn("has 1 change since", words)
+        self.assertIn("can't tell", words)
+        self.assertIn("other.txt", words)
+        self.assertIn("Retry keeps the login", self.looked(words, "log"))
+
+    def test_a_commit_main_holds_but_the_pull_requests_target_lacks_is_named(self):
+        """#630 review: #2 targets release; a commit only this checkout has is merged into main's history (the task's old
+        base), never into #2 or release: still named. Cherry-picked onto release and reverted there, it's named too."""
+        self.git(self.repo, "--git-dir", self.th.gh_remote, "branch", "release", "main")
+        self.git(self.repo, "fetch", "-q", "origin")
+        self.renamed_with_a_second_pr(base="release")
+        only = self.commit("twice.txt", "retry twice\n", "Retry twice")
+        named = "This checkout has 1 commit #2 doesn't (\"Retry twice\")"
+        self.on_github("main", ("merge", "-q", "--no-ff", "--no-edit", only))
+        self.assertIn(named, self.said("--pr", "2"), "main's history isn't where #2 goes")
+        self.on_github("release", ("cherry-pick", only), ("revert", "--no-edit", "HEAD"))
+        self.assertIn(named, self.said("--pr", "2"), "reverted on release: not there now")
+
+    def test_a_target_fetched_by_hand_still_gets_the_command_that_tracks_it(self):
+        """#630 review: origin/release exists from a one-off fetch, but no refspec maps it: git branch --track would
+        refuse, so the track command is still given first; run as said, add takes #2 onto release."""
+        self.git(self.repo, "--git-dir", self.th.gh_remote, "branch", "release", "main")
+        self.tracks_only_main()
+        self.git(self.repo, "fetch", "-q", "origin", "release:refs/remotes/origin/release")
+        self.renamed_with_a_second_pr(base="release")
+        words = self.said("--pr", "2")
+        self.assertIn("(#2 merges into release, which isn't tracked here, and add needs it: that makes it tracked)", words)
+        track = shlex.split(next(c for c in re.findall(r"`([^`]*)`", words) if c.startswith("git ")))
+        self.git(self.repo, *track[3:])
+        add = next(c for c in self.commands(words) if c[1] == "add")
+        n = self.task(re.search(r"its key, for commands only: ([A-Z]+-\d+)", self.ok(*add[1:])).group(1))
+        self.assertEqual((n["pr"]["number"], n.get("base")), (2, "release"))
 
 
 class TimeLeft(unittest.TestCase):

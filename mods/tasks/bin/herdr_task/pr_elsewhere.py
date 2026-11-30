@@ -79,20 +79,22 @@ def carried(s, t, wt, v):
     if not head or not _rev(wt, f"{head}^{{commit}}"):
         return (f" This checkout is at {sha[:9]}, and #{n}'s head on GitHub isn't known here: any commit only this "
                 f"checkout has goes over in the new task (git cherry-pick <it>, in its worktree once it starts).")
-    from .after_merge import upstream
+    from .after_merge import has
     main = s.loc["folder"]
     # what its own pull request already has (merged or not) is never work to carry
     own = (t.get("merged_head"), (t.get("pushed") or {}).get("sha"))
-    # dmalis/shepherdr#630: read against the branch #n merges into (its task's base only as shared history)
+    # dmalis/shepherdr#630: read against #n's head and the branch it merges into, never its task's old base
     into = target(main, v.get("baseRefName") or "main")
-    nots = [head] + [x for x in (into, upstream(s, t), *own) if x and _rev(main, f"{x}^{{commit}}")]
+    nots = [head] + [x for x in (into, *own) if x and _rev(main, f"{x}^{{commit}}")]
     ok, out, _ = git(wt, "log", "--reverse", "--format=%H %P%x09%s", "HEAD", "--not", *nots)
     if not ok:
         return (f" Herdr can't tell which commits only this checkout has (git couldn't compare it with #{n}'s head): "
                 f"look with `git -C {_q(wt)} log --oneline HEAD --not {head}` before the new task starts.")
-    # a commit whose change #n or the branch it merges into already has (cherry-picked there) is no work to carry: git
-    # cherry's "-"
-    there = applied(wt, head, "HEAD") | (applied(wt, into, "HEAD") if into else set())
+    # a commit whose change #n or the branch it merges into already has (cherry-picked there: git cherry's "-", then
+    # checked to be there exactly, never reverted since) is no work to carry
+    there = {c for c in applied(wt, head, "HEAD") if has(wt, head, c) is True}
+    if into:
+        there |= {c for c in applied(wt, into, "HEAD") if has(wt, into, c) is True}
     every, merges = [], []
     for ln in (out.splitlines() if ok else []):
         shas, _, subject = ln.partition("\t")
@@ -180,7 +182,8 @@ def base_there(main, base):
     if remote not in git(main, "remote")[1].split():
         return f"There is no branch {base} here.", None
     track = f"refs/remotes/{remote}/{base}"
-    if git(main, "show-ref", "--verify", "--quiet", track)[0]:
+    # dmalis/shepherdr#630: a ref fetched there by hand isn't enough: git --track takes it only when a refspec maps it
+    if git(main, "show-ref", "--verify", "--quiet", track)[0] and mapped(main, remote, base):
         return None, None
     # only refs/heads/<base> itself (ls-remote matches a pattern's tail, team/<base> too)
     ok, out, _ = git(main, "ls-remote", "--heads", remote, f"refs/heads/{base}")
