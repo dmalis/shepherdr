@@ -1,7 +1,10 @@
 // dmalis/shepherdr#657: a hand-up's answer, from its card to the service and back, exactly once. The card's store
 // (answer-once.ts) is linked here to the real service action (service/actions.ts act) over a fake hub, so two tabs,
 // a reload and a lost reply run both sides as they do for real; then the card shows what became of it.
-import { beforeEach, expect, mock, test } from 'bun:test'
+import { afterAll, beforeEach, expect, test } from 'bun:test'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { Snapshot } from '@shared/types.ts'
 import { snapshot } from '../../demo/data.ts'
@@ -9,8 +12,18 @@ import { saidKey } from '@shared/said.ts'
 import { act as serviceAct, forgetHeld } from '../../../service/actions.ts'
 import { forgetAll } from '../../../service/send-once.ts'
 import { Compat } from '../../../service/compat.ts'
+import { mockModule } from '@client/mock-module.ts'
 
-mock.module('@plugins/chat/markdown.tsx', () => ({ Markdown: ({ text }: { text: string }) => <div className="md">{text}</div>, toHtml: (t: string) => t, linked: (t: string) => t, withLinks: (t: string) => [t] }))
+// the service's sends and held line on disk, this file's own: another bun process running this file at the same time
+// (web/src/mock-module.test.ts runs each demo-data file again) never shares them. Put back when the file ends
+const dataWas = process.env.SHEPHERDR_DATA
+process.env.SHEPHERDR_DATA = mkdtempSync(join(tmpdir(), 'shep-card-answer-'))
+afterAll(() => {
+  if (dataWas === undefined) delete process.env.SHEPHERDR_DATA
+  else process.env.SHEPHERDR_DATA = dataWas
+})
+
+await mockModule(import.meta, '@plugins/chat/markdown.tsx', () => ({ Markdown: ({ text }: { text: string }) => <div className="md">{text}</div>, toHtml: (t: string) => t, linked: (t: string) => t, withLinks: (t: string) => [t] }))
 const { answerKey, answerOf, answerTasks, checkAnswer, forgetAnswers, LOST, pickedOf, questionKey, sendAnswer, UNSURE, useAsk } = await import('./answer-once.ts')
 const { HandUpCard, answerText, handUpCards, handUpOf } = await import('./hand-up.tsx')
 
