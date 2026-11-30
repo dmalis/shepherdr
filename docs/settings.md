@@ -244,6 +244,15 @@ At Score and fix, each run ends by starting at most one fix, an ordinary task in
   Triage marks `ready` itself only on its own findings scored at `fix_from` or above, never on a decision, a ban risk,
   one whose `ready` you took off, or one a merged pull request already names (`Part of #n`): the digest lists those
   under "Done? Close it".
+- **A ban risk** holds only that issue: no fix starts for it, your `ready` included (one already open for it comes out
+  of GitHub's merge queue and Herdr never merges it, though GitHub could until it confirms the withdrawal), and you
+  get an alert naming it and the scorer's note, retried
+  hourly until it goes out (many at once come a few per alert; `herdr-task triage status` lists every hold, its whole
+  note, and a pull request GitHub hasn't confirmed out of its queue yet). The rest of the run goes on; Triage doesn't pause. The same issue scored again with the same
+  title and body doesn't alert again; a changed text does. The alert is best effort: `triage status`, Settings ›
+  Triage's data (`triage view`) and Monday's digest list every hold. No command lifts a hold yet, so it is permanent
+  for now: the only way is by hand, outside an agent's terminal, deleting its entry under `ban_risk` in Triage's
+  record (`.triage.json` in the task store).
 - **When:** only while main's required checks aren't red, no other fix of the repo is open, today's `fixes_per_day`
   aren't used, and no task here was stopped by a usage limit. The same checks hold again when it starts (a queued
   start included); `ready` becomes `fixing`. A second fix for the same issue needs a `ready` newer than the last one.

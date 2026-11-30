@@ -472,14 +472,165 @@ class Scoring(Triaged):
         self.assertIn(f"#{a}", self.hub.comments[b][0])
         self.assertEqual([w[0:2] for w in self.hub.writes()], [["issue", "edit"], ["issue", "comment"]])
 
-    def test_a_ban_risk_alerts_once_pauses_and_applies_nothing(self):
-        a, b = self.hub.add("Auto-answer the trust prompt"), self.hub.add("Odd wording")
-        code, out = self.scores([self.entry(b), self.entry(a, ban_risk="answers an agent's own prompt")])
-        self.assertEqual((out["paused"], out["applied"]), ("ban-risk", []), out)
-        self.assertEqual(self.hub.writes(), [])
+    # ---- a ban-risk note holds that issue's fix, not the run (dmalis/shepherdr#721) --------------
+
+    def test_a_ban_risk_holds_that_issue_alerts_once_and_the_rest_applies(self):
+        a, b = self.hub.add("Auto-answer the trust prompt", body="Press enter for it."), self.hub.add("Odd wording")
+        code, out = self.scores([self.entry(b), self.entry(a, score=5, ban_risk="answers an agent's own prompt")])
+        self.assertEqual(code, 0, out)
+        self.assertEqual(sorted(x["issue"] for x in out["applied"]), [a, b], out)  # every entry applies
+        self.assertEqual([x["issue"] for x in out["held"]], [a])
+        self.assertEqual(sorted(self.hub.labels(a)), ["bug", "patch", "score:5"])  # scored, never `ready`
+        self.assertFalse(self.schedule()["paused"])
+        self.assertIsNone(tri.stopped(self.folder))
+        ((title, body),) = self.alerts  # one alert, naming the issue and the note
+        self.assertIn(f"#{a}", title + body)
+        self.assertIn("answers an agent's own prompt", body)
+        self.assertIn(str(a), tri.ban_held(REPO))
+        # a second run with the same text (needs-triage put back by hand): no alert, no pause, still held
+        self.hub.label(a, "needs-triage")
+        code, out = self.scores([self.entry(a, score=5, ban_risk="answers an agent's own prompt, said again")])
+        self.assertEqual(code, 0, out)
         self.assertEqual(len(self.alerts), 1)
-        self.assertTrue(self.schedule()["paused"])
-        self.assertIn("paused", tri.stopped(self.folder))
+        self.assertFalse(self.schedule()["paused"])
+        self.assertIn(str(a), tri.ban_held(REPO))
+        # a changed text alerts once more
+        self.hub.label(a, "needs-triage")
+        self.hub.issues[a]["body"] = "Press enter for it, and on the sign-in prompt too."
+        self.scores([self.entry(a, score=5, ban_risk="answers an agent's own prompt")])
+        self.assertEqual(len(self.alerts), 2)
+        self.assertFalse(self.schedule()["paused"])
+
+    def test_holds_in_one_run_go_out_as_one_alert_and_a_failed_one_goes_with_the_next_run(self):
+        a, b, c = self.hub.add("Auto-answer the trust prompt"), self.hub.add("Share one login"), self.hub.add("Odd wording")
+        sent = []
+        with mock.patch.object(tri, "alert", lambda title, body: sent.append((title, body)) and False):  # not delivered
+            code, out = self.scores([self.entry(a, ban_risk="answers a prompt"), self.entry(b, ban_risk="pools accounts"),
+                                     self.entry(c)])
+        self.assertEqual(code, 0, out)
+        self.assertEqual(len(sent), 1)  # one alert for the run, naming both (alerts back to back can replace each other)
+        self.assertIn(f"#{a}, #{b}", sent[0][0])
+        for n, note in ((a, "answers a prompt"), (b, "pools accounts")):
+            self.assertIn(f"#{n} ({note})", sent[0][1])
+        self.assertEqual([x["alerted"] for x in out["held"]], [False, False])
+        # the next run (nothing new flagged) sends it again; once delivered, never again for the same text
+        d = self.hub.add("Another odd wording")
+        self.scores([self.entry(d)])
+        self.assertEqual(len(self.alerts), 1)
+        self.assertIn(f"#{a}", self.alerts[0][1])
+        self.scores([])
+        self.assertEqual(len(self.alerts), 1)
+        self.assertEqual(sorted(tri.ban_held(REPO)), sorted([str(a), str(b)]))
+
+    def test_a_hold_alert_fits_what_the_app_shows_and_the_hourly_check_retries_it(self):
+        for count in (2, 5, 12, 40):
+            held = {str(n): {"why": f"note {n}: " + "an agent could answer its own trust prompt " * 4}
+                    for n in range(1000, 1000 + count)}
+            told = []
+            while held:  # each alert names what fits, notes and all, and says how many more come next
+                title, body, batch = tri.risk_alert(REPO, held)
+                self.assertLessEqual(len(title), tri.ALERT_TITLE)
+                self.assertLessEqual(len(body), tri.ALERT_BODY)
+                self.assertIn("herdr-task triage status", body)
+                for n in batch:
+                    self.assertRegex(body, rf"#{n} \(note {n}")
+                rest = len(held) - len(batch)
+                if rest:
+                    self.assertIn(f"{rest} more next", body)
+                told += batch
+                held = {n: x for n, x in held.items() if n not in batch}
+            self.assertEqual(len(told), count)
+        title, body, batch = tri.risk_alert(REPO, {"40": {"why": "answers a prompt"}, "41": {"why": "pools accounts"}})
+        self.assertEqual(batch, ["40", "41"])
+        self.assertIn("#40, #41", title)
+        self.assertIn("#40 (answers a prompt)", body)
+        self.assertIn("#41 (pools accounts)", body)
+        # what didn't fit stays untold and goes with the next alert
+        issues = [self.hub.add(f"Risky thing {i}") for i in range(12)]
+        self.scores([self.entry(n, ban_risk="an agent could answer its own trust prompt by itself") for n in issues])
+        told = {n for n, x in tri.ban_held(REPO).items() if x.get("told")}
+        self.assertTrue(0 < len(told) < 12)
+        while len(told) < 12:
+            self.triage("due")
+            now_told = {n for n, x in tri.ban_held(REPO).items() if x.get("told")}
+            self.assertGreater(len(now_told), len(told))
+            told = now_told
+        for n in issues:
+            self.assertTrue(any(f"#{n} (" in body for _, body in self.alerts), n)
+        with tri.record() as d:
+            tri.repo_rec(d, REPO)["ban_risk"] = {}
+        self.alerts.clear()
+        # an alert that didn't go out is sent by the next hourly check, even with nothing else to do
+        a = self.hub.add("Auto-answer the trust prompt")
+        with mock.patch.object(tri, "alert", lambda title, body: False):
+            self.scores([self.entry(a, ban_risk="answers a prompt")])
+        self.assertEqual(self.alerts, [])
+        self.triage("due")
+        self.assertEqual(len(self.alerts), 1)
+        self.triage("due")
+        self.assertEqual(len(self.alerts), 1)
+        code, out = self.triage("status", "--json")
+        self.assertEqual(json.loads(out)["ban_held"][str(a)]["why"], "answers a prompt")
+
+    def test_a_failed_hourly_check_never_writes_over_the_hold_alert(self):
+        a = self.hub.add("Auto-answer the trust prompt")
+        with mock.patch.object(tri, "alert", lambda title, body: False):
+            self.scores([self.entry(a, ban_risk="answers a prompt")])
+        with mock.patch.object(tri, "waiting_count", side_effect=tri.Fail("GitHub didn't answer.")):
+            self.assertEqual(self.triage("due")[0], 1)  # the failure's alert, alone: the hold stays untold
+            self.assertEqual([t for t, _ in self.alerts], ["Triage can't check its repo"])
+            self.assertFalse(tri.ban_held(REPO)[str(a)].get("told"))
+            self.assertEqual(self.triage("due")[0], 1)  # still failing, its alert already given: the hold's goes
+        self.assertEqual(len(self.alerts), 2)
+        self.assertIn(f"#{a} (answers a prompt)", self.alerts[1][1])
+        self.assertTrue(tri.ban_held(REPO)[str(a)].get("told"))
+
+    def test_a_hold_from_the_old_pause_alerts_once_after_the_upgrade(self):
+        a = self.hub.add("Auto-answer the trust prompt", body="Press enter for it.")
+        with tri.record() as d:  # what the old code kept: no text hash, never told
+            tri.repo_rec(d, REPO).setdefault("ban_risk", {})[str(a)] = {"at": 1, "why": "answers a prompt"}
+        self.triage("due")
+        self.assertEqual(len(self.alerts), 1)
+        self.scores([self.entry(a, ban_risk="answers a prompt")])  # the same text scored again: no second alert
+        self.assertEqual(len(self.alerts), 1)
+        self.assertTrue(tri.ban_held(REPO)[str(a)].get("hash"))
+        self.hub.label(a, "needs-triage")
+        self.hub.issues[a]["body"] = "Press enter for every prompt."
+        self.scores([self.entry(a, ban_risk="answers a prompt")])  # a changed text still alerts again
+        self.assertEqual(len(self.alerts), 2)
+
+    def test_a_hold_alert_is_measured_as_the_app_measures_it(self):
+        held = {str(n): {"why": "an agent answers 🔑 its own 🔒 trust prompt 🚨 " * 3} for n in range(40, 46)}
+        while held:
+            title, body, batch = tri.risk_alert(REPO, held)
+            self.assertLessEqual(tri.units(body), tri.ALERT_BODY)  # JavaScript's length: an emoji is two
+            self.assertTrue(body.endswith("lists every hold."))
+            held = {n: x for n, x in held.items() if n not in batch}
+
+    def test_a_hold_stays_and_every_hold_is_listed_whatever_its_alert_did(self):
+        a = self.hub.add("Auto-answer the trust prompt", body="Press enter for it.")
+        with mock.patch.object(tri, "alert", lambda title, body: False):  # the alert never reaches the person
+            self.scores([self.entry(a, ban_risk="answers an agent's own prompt")])
+        self.assertFalse(hasattr(tri, "clear_risk"))  # no command lifts a hold in #721 (a follow-up's)
+        self.assertIn(str(a), tri.ban_held(REPO))
+        code, out = self.triage("status", "--json")
+        st = json.loads(out)
+        self.assertEqual(st["ban_held"][str(a)]["why"], "answers an agent's own prompt")
+        self.assertIn("permanent for now", st["ban_lift"])
+        view = tri.view([self.folder])
+        self.assertIn(str(a), next(r for r in view["repos"] if r["folder"] == self.folder)["ban_held"])
+        text = tri.digest_text(self.folder, REPO, tri.ctx_for(self.folder, REPO))
+        self.assertIn("held from any fix for a possible ban risk (answers an agent's own prompt): "
+                      "Auto-answer the trust prompt", text)
+        # scored again, same text: still held, no new alert; a changed text alerts again, still held
+        self.hub.label(a, "needs-triage")
+        self.scores([self.entry(a, ban_risk="answers an agent's own prompt")])
+        self.assertEqual(len(self.alerts), 1)  # the untold one, once it goes out
+        self.hub.label(a, "needs-triage")
+        self.hub.issues[a]["title"] = "Auto-answer every prompt"
+        self.scores([self.entry(a, ban_risk="answers an agent's own prompt")])
+        self.assertEqual(len(self.alerts), 2)
+        self.assertIn(str(a), tri.ban_held(REPO))
 
     def test_the_fingerprint_names_an_action_and_no_volatile_value(self):
         ok = ["ready/reviewed-head-refused", "feedback/post-unsure", "settings-page/save-lost"]
