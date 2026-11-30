@@ -112,7 +112,7 @@ class Start(Base):
 
 
 class Resume(Base):
-    def test_a_resume_gets_a_fresh_copy_and_the_snapshot_switch_only_when_it_changed(self):
+    def test_every_resume_gets_a_fresh_copy_and_the_snapshot_switch(self):
         first = self.start(["claude", "--model", "opus"])
         old = self.ours(first)
         # the restart parsers keep the flag with its value (revive.base_argv), then it resumes
@@ -121,7 +121,8 @@ class Resume(Base):
         again = self.start(revive.resume_argv(kind, base, "abc"))
         self.assertEqual(again.count(vision_start.FLAG), 1)
         self.assertEqual(self.ours(again), old)
-        self.assertNotIn(vision_start.SNAPSHOT, again)   # the recorded prompt already has this text
+        # which copy its recorded prompt holds isn't known for sure: the one given now is used
+        self.assertEqual(again[3:5], [vision_start.SNAPSHOT, "off"])
         self.put(self.main, "VISION.md", TEXT + "One more line.\n")
         changed = self.start(revive.resume_argv(kind, base, "abc"))
         p = self.ours(changed)
@@ -140,6 +141,17 @@ class Resume(Base):
         # a fresh conversation records the copy it starts with: no switch
         fresh = self.start(revive.base_argv(thrice)[1])
         self.assertEqual((fresh.count(vision_start.FLAG), fresh.count(vision_start.SNAPSHOT)), (1, 0))
+
+    def test_a_record_that_lost_the_switch_still_gets_it(self):
+        # the web's restart records the launch's argv from before the sh line ran: no flag of ours, no switch
+        self.start(["claude"])
+        self.put(self.main, "VISION.md", TEXT + "B\n")
+        for _ in range(2):
+            argv = self.start(["claude", "--model", "opus", "--resume", "abc"])
+            self.assertEqual(argv[1], vision_start.FLAG)
+            self.assertEqual(argv[3:5], [vision_start.SNAPSHOT, "off"])
+            with open(self.ours(argv), encoding="utf-8") as f:
+                self.assertTrue(f.read().endswith("B\n"))
 
     def test_a_session_from_before_this_gets_it_with_the_switch(self):
         argv = self.start(["claude", "--resume", "abc"])
@@ -166,18 +178,39 @@ class Resume(Base):
     def test_the_flag_is_dropped_once_there_is_nothing_to_give(self):
         first = self.start(["claude", "--model", "opus"])
         self.off()
-        # the conversation recorded a prompt with the vision: resumes rebuild it, now and at each later resume
+        # the conversation may have recorded a prompt with the vision: resumes rebuild it, now and at each later one,
+        # through its own record or one that lost our words
         off = ["claude", vision_start.SNAPSHOT, "off", "--model", "opus", "--resume", "abc"]
         self.assertEqual(self.start([*first, "--resume", "abc"]), off)
         kind, base = revive.base_argv(off)
         self.assertEqual(self.start(revive.resume_argv(kind, base, "abc")), off)
-        # a fresh conversation: nothing of ours at all
-        self.assertEqual(self.start(base), ["claude", "--model", "opus"])
-        # the vision back on: the flag again, the switch still on for that conversation
+        self.assertEqual(self.start(["claude", "--model", "opus", "--resume", "abc"]), off)
+        # the vision back on: the flag again, the switch once, right after it
         self.use({})
         back = self.start(revive.resume_argv(kind, base, "abc"))
         self.assertEqual(back[1], vision_start.FLAG)
         self.assertEqual((back.count(vision_start.SNAPSHOT), back[3:5]), (1, [vision_start.SNAPSHOT, "off"]))
+        # off again, then a fresh conversation: nothing of ours at all
+        self.off()
+        kind, base = revive.base_argv(self.start(revive.resume_argv(*revive.base_argv(back), "abc")))
+        self.assertEqual(self.start(base), ["claude", "--model", "opus"])
+        self.assertFalse(os.path.exists(vision_start.lead_mark(self.main)))
+
+    def test_no_switch_where_no_copy_was_given(self):
+        os.remove(os.path.join(self.main, "VISION.md"))
+        self.assertEqual(self.start(["claude", "--resume", "abc"]), ["claude", "--resume", "abc"])
+        self.off()
+        self.assertEqual(self.start(["claude", "--resume", "abc"]), ["claude", "--resume", "abc"])
+
+    def test_the_person_s_own_leading_switch_is_never_taken(self):
+        own = ["claude", vision_start.SNAPSHOT, "off", "--model", "opus"]
+        self.off()
+        self.assertEqual(self.start(own), own)
+        self.assertEqual(self.start([*own, "--resume", "abc"]), [*own, "--resume", "abc"])
+        self.use({})
+        argv = self.start(own)
+        self.assertEqual(argv[1:3], [vision_start.FLAG, self.ours(argv)])
+        self.assertEqual(argv[3:], own[1:])
 
     def test_revive_keeps_a_file_flag_and_its_value_together(self):
         kind, out = revive.base_argv(["claude", "--append-system-prompt-file", "/x/y.md", "--system-prompt-snapshot",
@@ -218,9 +251,22 @@ class Note(Base):
         first = self.start(["claude"])
         k = {"labels": {"herdr.role": "coordinator", "herdr.space": "sp1"}, "argv": ["sh", "-c", "…", "x", *first],
              "foreground": {"argv": ["claude", "--resume", "abc"]}}
-        self.assertIsNone(vision_start.started_with(k))
+        self.assertEqual(vision_start.started_with(k), (None, False))
         self.assertIn("too long for this note", self.note(k))
-        self.assertEqual(vision_start.started_with({"argv": first}), self.ours(first))   # no foreground: the launch's
+        self.assertEqual(vision_start.started_with({"argv": first}), (self.ours(first), True))   # no foreground: the launch's
+
+    def test_a_resume_that_may_reuse_its_recorded_prompt_gets_the_command(self):
+        # the person's own snapshot switch on (or a CLI without the switch): its prompt may hold an earlier copy
+        argv = self.start(["claude", vision_start.SNAPSHOT, "on", "--resume", "abc"])
+        k = {"labels": {"herdr.role": "coordinator", "herdr.space": "sp1"}, "foreground": {"argv": argv}}
+        self.assertEqual(vision_start.started_with(k), (self.ours(argv), False))
+        note = self.note(k)
+        self.assertNotIn("kiwi-orchard-7", note)
+        self.assertIn("this resumed conversation may use an earlier copy it recorded. Run "
+                      f"`herdr-task vision --folder {self.main}` to read the current one", note)
+        # with our switch: sure
+        argv = self.start(["claude", "--resume", "abc"])
+        self.assertEqual(vision_start.started_with({"foreground": {"argv": argv}}), (self.ours(argv), True))
 
 
 class Settings(Base):
@@ -239,13 +285,35 @@ class Settings(Base):
         self.assertEqual(vision.assistant_gets(self.main, "VISION.md", TEXT), "command")
         self.assertEqual(vision.assistant_gets(self.main, "VISION.md", test_project_vision.PLAIN), "note")
 
-    def test_a_space_with_its_own_assistant_is_said_too(self):
-        self.use({"spaces": {"sp1": {"folder": self.main, "coordinator": {"agent": "codex"}}, "sp2": {"folder": self.main},
-                             "sp3": {"folder": "/elsewhere", "coordinator": {"agent": "codex"}}}})
+    def test_each_space_is_said_by_its_name_when_they_differ(self):
+        from herdr_task import launch
+        spaces = [{"id": "sp1", "folder": self.main, "name": "shop"}, {"id": "sp2", "folder": self.main, "name": "shop-2"},
+                  {"id": "sp3", "folder": tempfile.gettempdir(), "name": "elsewhere"}]
+        self.patch(launch, "core_spaces", lambda: spaces)
+        self.use({"spaces": {"sp1": {"coordinator": {"agent": "codex"}}, "sp3": {"coordinator": {"agent": "codex"}}}})
         self.assertEqual(vision.assistant_gets(self.main, "VISION.md", TEXT, "sp1"), "command")
-        self.assertEqual(vision.assistant_ways(self.main, "VISION.md", TEXT), ("instructions", ["command"]))
-        self.use({"spaces": {"sp2": {"folder": self.main}}})
+        self.assertEqual(vision.assistant_ways(self.main, "VISION.md", TEXT),
+                         ("instructions", [{"way": "command", "spaces": ["shop"]}, {"way": "instructions", "spaces": ["shop-2"]}]))
+        # its only space here has its own: that space's way, not the shared settings'
+        del spaces[1]
+        self.assertEqual(vision.assistant_ways(self.main, "VISION.md", TEXT), ("command", []))
+        # no space here: the shared settings'
+        self.patch(launch, "core_spaces", lambda: [])
         self.assertEqual(vision.assistant_ways(self.main, "VISION.md", TEXT), ("instructions", []))
+
+    def test_as_the_start_decides(self):
+        from herdr_task import settings
+        d = tempfile.mkdtemp(prefix="vision-templates-")
+        self.addCleanup(shutil.rmtree, d, True)
+        self.patch(settings, "TEMPLATES", d)
+        with open(os.path.join(d, "assistant.md"), "w") as f:
+            f.write(f"---\nname: assistant\ncommand: claude {vision_start.FLAG} /mine.md\n---\nYou are Shepherdr.\n")
+        self.assertEqual(vision.assistant_gets(self.main, "VISION.md", TEXT), "command")   # its own file: the note's way
+        self.use({"everywhere": {"coordinator": {"argv": ["claude", "--append-system-prompt", "Be brief."]}}})
+        self.patch(vision_start, "version_of", lambda prog="claude": (2, 1, 270))
+        self.assertEqual(vision.assistant_gets(self.main, "VISION.md", TEXT), "command")
+        self.patch(vision_start, "version_of", lambda prog="claude": (2, 1, 300))
+        self.assertEqual(vision.assistant_gets(self.main, "VISION.md", TEXT), "instructions")
 
 
 class Stock(Base):
@@ -269,10 +337,39 @@ class Stock(Base):
         with open(os.path.join(self.dir, f"{one}.md")) as f:
             src = f.read()
         self.assertIn(f"name: {one}\n", src)
-        self.assertIn(f'\ncommand: set -- claude; {vision_start.ASSISTANT_SH} exec "$@"\n', src)
+        from herdr_task import guard, launch
+        # the service's start line (core/clean-env.js wrappedCommand) with the vision's line before it execs
+        self.assertIn(f"\ncommand: {launch.CLEAN_ENV} {vision_start.AGENT_PATH} {guard.GUARD_SH} set -- claude; "
+                      f'{vision_start.MCP_WRAP} {vision_start.ASSISTANT_SH} exec "$@"\n', src)
         self.assertTrue(src.endswith("---\nYou are Shepherdr.\n"))   # the template's own words
         done()
         self.assertEqual(os.listdir(self.dir), ["assistant.md"])
+
+    def test_its_command_runs_for_real_on_a_bare_path(self):
+        # a linked machine's holder has only /usr/bin:/bin: herdr-task and claude are found in ~/.local/bin, the guard
+        # first on the PATH, the vision's flag in the argv
+        self.template("exec claude --model opus")
+        one, done = vision_start.stock_start("assistant", self.main)
+        self.addCleanup(done)
+        with open(os.path.join(self.dir, f"{one}.md")) as f:
+            cmd = re.search(r"^command: (.+)$", f.read(), re.M).group(1)
+        home = tempfile.mkdtemp(prefix="vision-home-", dir=os.environ["HOME"])   # inside home_guard's throwaway HOME
+        self.addCleanup(shutil.rmtree, home, True)
+        b = os.path.join(home, ".local", "bin")
+        os.makedirs(b)
+        with open(os.path.join(b, "claude"), "w") as f:
+            f.write("#!/bin/sh\nif [ \"$1\" = --help ]; then cat <<'E'\n" + HELP + "E\nexit 0\nfi\n"
+                    "printf 'guard=%s\\n' \"${HERDR_GUARD_LIVE:-}\"; printf '%s\\n' \"$@\"\n")
+        os.chmod(os.path.join(b, "claude"), 0o755)
+        os.symlink(os.path.join(ROOT, "mods", "tasks", "bin", "herdr-task"), os.path.join(b, "herdr-task"))
+        store = os.path.join(home, "store")
+        env = {"PATH": "/usr/bin:/bin", "HOME": home, "HERDR_TASK_STORE": store, "HC_SESSION": "vision-test"}
+        out = subprocess.run(["sh", "-c", cmd], cwd=self.main, env=env, stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, universal_newlines=True, timeout=60).stdout.splitlines()
+        self.assertEqual(out[0], "guard=vision-test", out)
+        self.assertEqual(out[1], vision_start.FLAG, out)
+        self.assertTrue(out[2].startswith(os.path.join(store, ".vision", "assistant") + "/"), out)
+        self.assertEqual(out[3:], ["--model", "opus"])
 
     def test_another_agent_or_no_template_starts_as_it_was(self):
         self.template("codex")
@@ -306,6 +403,13 @@ class Shell(Base):
             sh = re.search(r"\[ \"\$role\" = coordinator \] && mcpwrap\+=' (.+)'\n", f.read()).group(1)
         self.assertEqual(js, vision_start.ASSISTANT_SH)
         self.assertEqual(sh, vision_start.ASSISTANT_SH)
+        with open(os.path.join(ROOT, "core", "clean-env.js")) as f:   # the stock start's copy of the service's line
+            src = f.read()
+        self.assertEqual(re.search(r"^export const AGENT_PATH = `(.+)`;$", src, re.M).group(1).replace("\\$", "$"),
+                         vision_start.AGENT_PATH)
+        self.assertEqual(re.search(r"^export const MCP_WRAP = `(.+)`;$", src, re.M).group(1), vision_start.MCP_WRAP)
+        self.assertIn('`${CLEAN_ENV} ${AGENT_PATH} ${GUARD} set -- ${String(cmd).trim().replace(/^exec\\s+/, "")}; '
+                      '${MCP_WRAP} exec "$@"`', src)
         with open(os.path.join(ROOT, "service", "spaces.ts")) as f:   # the service's fresh start: Assistants only
             self.assertIn('name === "assistant" ? withVision(startCommand(cmd)) : startCommand(cmd)', f.read())
         with open(os.path.join(ROOT, "mods", "tasks", "bin", "herdr_task", "revive.py")) as f:   # herdr-task's restart

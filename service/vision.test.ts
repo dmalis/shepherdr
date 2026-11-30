@@ -31,11 +31,15 @@ test("every state says what it is in words, never by colour alone", () => {
   expect(visionAssistantLine({ state: "used", path: "VISION.md", bytes: 9 * 1024, assistant: "instructions" })).toBe("The Assistant gets it in its instructions each time it starts.");
   expect(visionAssistantLine({ state: "used", path: "VISION.md", bytes: 900 })).toBeNull();
   expect(lookOf({ state: "used", path: "VISION.md", assistant: "instructions" })?.assistant).toBe("instructions");
-  // a space here whose own Assistant settings differ is said too
-  expect(visionAssistantLine({ state: "used", path: "VISION.md", bytes: 9 * 1024, assistant: "instructions", assistantAlso: ["command", "note"] }))
-    .toBe("The Assistant gets it in its instructions each time it starts. A space here with its own Assistant settings gets it by command or in its session note.");
-  expect(lookOf({ state: "used", path: "VISION.md", assistant: "instructions", assistant_also: ["command", "elsewhere", 3] })?.assistantAlso).toEqual(["command"]);
-  expect(lookOf({ state: "used", path: "VISION.md", assistant: "note", assistant_also: ["x"] })).not.toHaveProperty("assistantAlso");
+  // the project's spaces differ (their own Assistant settings): each way with its spaces, by name
+  expect(visionAssistantLine({ state: "used", path: "VISION.md", bytes: 9 * 1024, assistant: "instructions",
+    assistantBySpace: [{ way: "command", spaces: ["shop"] }, { way: "instructions", spaces: ["shop-2", "shop-3"] }] }))
+    .toBe("The Assistant gets it by command (too long for its note) in #shop and in its instructions in #shop-2, #shop-3.");
+  const by = [{ way: "command", spaces: ["shop", 3] }, { way: "elsewhere", spaces: ["x"] }, { way: "note", spaces: ["blog"] }];
+  expect(lookOf({ state: "used", path: "VISION.md", assistant: "note", assistant_by_space: by })?.assistantBySpace)
+    .toEqual([{ way: "command", spaces: ["shop"] }, { way: "note", spaces: ["blog"] }]);
+  // one way left: nothing to tell apart
+  expect(lookOf({ state: "used", path: "VISION.md", assistant: "note", assistant_by_space: by.slice(0, 2) })).not.toHaveProperty("assistantBySpace");
 });
 
 test("herdr-task's answer: only what the page shows, the change time in ms, text only for a used file", () => {

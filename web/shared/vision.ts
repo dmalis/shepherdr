@@ -34,8 +34,8 @@ export interface VisionLook {
   /** how the space's Assistant gets a used one: in its instructions from its start (#620), in its session note, or by
    *  the read-now command its note names */
   assistant?: 'instructions' | 'note' | 'command'
-  /** the other ways some spaces on this project get it, by their own Assistant settings */
-  assistantAlso?: ('instructions' | 'note' | 'command')[]
+  /** this project's spaces by how their Assistants get it, when they differ (their own Assistant settings) */
+  assistantBySpace?: { way: 'instructions' | 'note' | 'command'; spaces: string[] }[]
   /** on Read only */
   text?: string
 }
@@ -78,9 +78,12 @@ export function visionAssistantLine(l: VisionLook): string | null {
     : l.assistant === 'command'
       ? `At ${kb(l.bytes ?? 0)} it’s likely too long for the Assistant’s note, so the Assistant reads it by command before it plans work (an estimate: a space’s own settings can change that).`
       : null
-  const ways = { instructions: 'in its instructions', note: 'in its session note', command: 'by command' }
-  const also = (l.assistantAlso ?? []).filter((w) => w !== l.assistant).map((w) => ways[w])
-  return main && also.length ? `${main} A space here with its own Assistant settings gets it ${also.join(' or ')}.` : main
+  const groups = l.assistantBySpace ?? []
+  if (groups.length < 2) return main
+  // its spaces differ (their own Assistant settings): each way with the spaces it applies to
+  const ways = { instructions: 'in its instructions', note: 'in its session note', command: 'by command (too long for its note)' }
+  const parts = groups.map((g) => `${ways[g.way]} in ${g.spaces.map((n) => `#${n}`).join(', ')}`)
+  return `The Assistant gets it ${parts.slice(0, -1).join('; ')} and ${parts[parts.length - 1]}.`
 }
 
 export function visionLine(l: VisionLook): string {

@@ -600,13 +600,19 @@ def assistant_gets(folder, rel, text, space=None):
 
 
 def assistant_ways(folder, rel, text):
-    """(how a space on this project gets its vision by the settings they share, the other ways that some spaces there
-    get it by their own Assistant settings): Settings' repo row says both (#620)."""
-    from .settings import read_settings
-    spaces = read_settings().get("spaces")
-    there = [i for i, v in (spaces if isinstance(spaces, dict) else {}).items() if isinstance(v, dict) and v.get("folder") == folder]
-    main = assistant_gets(folder, rel, text)
-    return main, sorted({assistant_gets(folder, rel, text, i) for i in there} - {main})
+    """(how this project's Assistants get its vision: its spaces' one way, or the shared settings' when it has no
+    space here; [{way, spaces: [names]}] when its spaces differ): Settings' repo row says it (#620)."""
+    from .launch import core_spaces
+    from .vision_start import folder_of
+    by = {}
+    for x in core_spaces():
+        if folder_of(x["folder"]) == folder:
+            by.setdefault(assistant_gets(folder, rel, text, str(x["id"])), []).append(str(x.get("name") or x["id"]))
+    if len(by) == 1:
+        return next(iter(by)), []
+    if not by:
+        return assistant_gets(folder, rel, text), []
+    return assistant_gets(folder, rel, text), [{"way": w, "spaces": sorted(n)} for w, n in sorted(by.items())]
 
 
 def assistant_part(folder, space=None, room=None, given=None):
@@ -614,7 +620,8 @@ def assistant_part(folder, space=None, room=None, given=None):
     with the plugin off. A project without one adds nothing but the one how-to line (no reminder to write one). room:
     the characters left in its note (Claude Code keeps a hook's context whole only up to 10,000; past it, a preview):
     a vision that doesn't fit is named with the command that prints it, to run before shaping work there. given: the
-    copy its session started with in its instructions (vision_start, #620): no text here, only whether it changed."""
+    copy its session started with in its instructions and whether its prompt surely uses it (vision_start.started_with,
+    #620): no text here, only whether it changed."""
     if not on():
         return ""
     from types import SimpleNamespace
@@ -622,9 +629,9 @@ def assistant_part(folder, space=None, room=None, given=None):
     if not folder:
         return how
     rel, _ = path_of(SimpleNamespace(loc={"folder": folder}), None, space)
-    if given:
+    if given and given[0]:
         from .vision_start import session_part
-        return session_part(how, folder, rel, given)
+        return session_part(how, folder, rel, given[0], given[1])
     if rel is None:
         return how   # off for this space's project
     got = read(folder, rel)
@@ -676,9 +683,9 @@ def cmd_vision(args):
         data["questions"] = questions(got["text"])
         # how the space's Assistant gets it: in its instructions from its start (Claude Code, #620), in its session
         # note, or (too long beside Shepherdr's own words there) by the read-now command its note names
-        data["assistant"], others = assistant_ways(loc["folder"], rel, got["text"])
-        if others:
-            data["assistant_also"] = others
+        data["assistant"], by_space = assistant_ways(loc["folder"], rel, got["text"])
+        if by_space:
+            data["assistant_by_space"] = by_space
     if got.get("state") == "too_big":
         data["cap"] = CAP
     if getattr(args, "json", False):

@@ -148,18 +148,37 @@ def sha_of(path):
 
 
 def lead_snapshot(argv, at):
-    """Whether the snapshot flag we keep for a resumed conversation sits right after the agent's word (where
-    with_vision leaves it once our flag goes: a plugin switched off, a vision removed)."""
+    """Whether a snapshot switch sits right after the agent's word (where with_vision puts its own once our flag goes:
+    a plugin switched off, a vision removed; lead_mark says whether it is ours)."""
     return argv[at + 1:at + 3] == [SNAPSHOT, "off"] or argv[at + 1:at + 2] == [f"{SNAPSHOT}=off"]
 
 
-def without_ours(argv):
-    """argv without our flag and its value, and the snapshot flag we put right after it (or right after the agent's
-    word: lead_snapshot)."""
+def key_of(folder):
+    return hashlib.sha256(os.path.realpath(folder).encode("utf-8")).hexdigest()[:12]
+
+
+def lead_mark(folder):
+    """The file that says an Assistant on folder carries our snapshot switch right after its agent's word: a switch
+    there without it is the person's own, never touched."""
+    return os.path.join(FILES, f"{key_of(folder)}.lead")
+
+
+def given_before(folder):
+    """Whether an Assistant on folder got a copy of its vision lately (a copy written within KEEP_S): a conversation
+    resumed now may have recorded it."""
+    try:
+        return any(time.time() - os.path.getmtime(p) < KEEP_S for p in glob.glob(os.path.join(FILES, f"{key_of(folder)}-*.md")))
+    except OSError:
+        return False
+
+
+def without_ours(argv, lead=False):
+    """argv without our flag and its value, and the snapshot switch we put right after it (or, lead: the one right
+    after the agent's word)."""
     out, i = [], 0
     argv = [str(a) for a in argv]
     at = agent_at(argv)
-    if at >= 0 and lead_snapshot(argv, at):
+    if lead and at >= 0 and lead_snapshot(argv, at):
         argv = [*argv[:at + 1], *argv[at + (3 if argv[at + 1] == SNAPSHOT else 2):]]
     while i < len(argv):
         a = argv[i]
@@ -190,7 +209,7 @@ def folder_of(cwd):
 
 def copy_for(folder, text, sha):
     """Writes the fresh copy for folder's vision and returns its path; older copies of it past KEEP_S go."""
-    key = hashlib.sha256(os.path.realpath(folder).encode("utf-8")).hexdigest()[:12]
+    key = key_of(folder)
     os.makedirs(FILES, mode=0o700, exist_ok=True)
     p = os.path.join(FILES, f"{key}-{sha}.md")
     tmp = f"{p}.{os.getpid()}.tmp"
@@ -220,73 +239,118 @@ def wanted(folder, space=None):
     return (rel, got["text"], got["sha"]) if got["state"] == "used" else None
 
 
+def eligible(argv, at):
+    """Whether this Claude Code argv (ours taken out) can take our flag: the installed CLI has it, the person passes no
+    file of their own, and beside an `--append-system-prompt` only from BOTH_APPEND."""
+    rest = argv[at + 1:]
+    if any(a == FLAG or a.startswith(FLAG + "=") for a in rest):
+        return False   # the person's own file: theirs stays, the note carries the vision
+    if not supports(argv[at])[0]:
+        return False
+    if any(a == "--append-system-prompt" or a.startswith("--append-system-prompt=") for a in rest):
+        v = version_of(argv[at])
+        return bool(v and v >= BOTH_APPEND)
+    return True
+
+
 def with_vision(argv, cwd, space=None):
     """An Assistant's argv as it starts in cwd: a Claude Code one with our flag and a fresh copy of its project's vision;
     our flag from an earlier start dropped when nothing is to be given (or its copy can't be written). Codex and
     anything else: as it was. Never raises.
 
-    A resumed conversation reuses the system prompt recorded on its first request until it is compacted, so once its
-    copy differs from that one (another vision, none, or one from before this), every later resume of it passes
-    `--system-prompt-snapshot off` too: the flag stays in its argv (restarts keep it) until a fresh conversation, and
-    stays after our flag goes, right after the agent's word, so a switched-off vision isn't brought back either."""
+    A resumed conversation reuses the system prompt recorded on its first request until it is compacted, and which copy
+    that was isn't known for sure (a restart's record may keep an earlier argv), so every resume that gets our flag
+    passes `--system-prompt-snapshot off` right after it: the copy given now is the one used. A resume with nothing to
+    give, on a folder whose Assistants got a copy lately (given_before), passes it right after the agent's word, so a
+    switched-off or removed vision isn't brought back; lead_mark keeps that one ours. The person's own snapshot switch
+    always wins."""
     argv = [str(a) for a in argv or []]
     out = argv
     try:
         at = agent_at(argv)
         if at < 0 or os.path.basename(argv[at]) != "claude":
             return argv
-        was = ours_in(argv)
-        out = without_ours(argv)
-        # the snapshot flag we put there before: dropped with ours by without_ours, so the argv got shorter by more
-        mine = 0 if not was else 1 if f"{FLAG}={was}" in argv else 2
-        kept_snap = len(argv) - len(out) > mine
+        folder = folder_of(cwd)
+        lead = lead_snapshot(argv, at) and os.path.exists(lead_mark(folder))
+        out = without_ours(argv, lead)
         rest = out[at + 1:]
-        if any(a == FLAG or a.startswith(FLAG + "=") for a in rest):
-            return out   # the person's own file: theirs stays, the note carries the vision
-        file_ok, snap_ok = supports(out[at])
         resuming = any(a in RESUMES or a.startswith("--resume=") for a in rest)
         own_snap = any(a == SNAPSHOT or a.startswith(SNAPSHOT + "=") for a in rest)
-        keep_off = resuming and snap_ok and not own_snap   # this resume may rebuild its prompt with our words
-        if file_ok and any(a == "--append-system-prompt" or a.startswith("--append-system-prompt=") for a in rest):
-            v = version_of(out[at])
-            file_ok = bool(v and v >= BOTH_APPEND)
-        folder = folder_of(cwd)
-        want = wanted(folder, space) if file_ok else None
-        if not want:
-            # nothing to give: a conversation that had a copy (or kept the flag) still mustn't reuse it
-            return [*out[:at + 1], SNAPSHOT, "off", *rest] if keep_off and (was or kept_snap) else out
-        _, text, sha = want
-        try:
-            p = copy_for(folder, text, sha)
-        except OSError:
-            return [*out[:at + 1], SNAPSHOT, "off", *rest] if keep_off and (was or kept_snap) else out
-        add = [FLAG, p]
-        if keep_off and (kept_snap or sha_of(was) != sha):
-            add += [SNAPSHOT, "off"]
-        return [*out[:at + 1], *add, *rest]
+        keep_off = resuming and not own_snap and supports(out[at])[1]   # this resume rebuilds its prompt
+        want = wanted(folder, space) if eligible(out, at) else None
+        p = None
+        if want:
+            try:
+                p = copy_for(folder, want[1], want[2])
+            except OSError:
+                p = None
+        if p:
+            if lead:
+                mark(folder, False)
+            return [*out[:at + 1], FLAG, p, *([SNAPSHOT, "off"] if keep_off else []), *rest]
+        if keep_off and given_before(folder):
+            mark(folder, True)
+            return [*out[:at + 1], SNAPSHOT, "off", *rest]
+        if lead:
+            mark(folder, False)
+        return out
     except Exception:  # noqa: BLE001: the vision never stops an Assistant's start
         return out
 
 
-def stock_start(name, cwd):
-    """A stock Assistant start (`hc run <template> <message>`, revive's when it has no conversation to resume): the name
-    of a one-off copy of the template whose command runs ASSISTANT_SH before it execs (as core/vision-start.js does for
-    the service's), and a function that removes it once started. The template itself (and a no-op) when its command
-    isn't Claude Code's or the copy can't be written: that start keeps the session note's way."""
+def mark(folder, on):
+    """lead_mark set (on) or gone."""
+    try:
+        if on:
+            os.makedirs(FILES, mode=0o700, exist_ok=True)
+            with open(lead_mark(folder), "w"):
+                pass
+        else:
+            os.remove(lead_mark(folder))
+    except OSError:
+        pass
+
+
+# The service's start line around an agent's command (core/clean-env.js AGENT_PATH and MCP_WRAP, wrappedCommand;
+# test_vision_start keeps them equal): where agent CLIs and herdr-task install, and MCP Apps' wrap.
+AGENT_PATH = 'PATH="${PATH:+$PATH:}$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin"; export PATH;'
+MCP_WRAP = 'w=$(herdr-mcp --wrap -- "$@" 2>/dev/null) && [ -n "$w" ] && eval "set -- $w";'
+
+
+def template_command(name):
+    """(the template's text, its `command:` line's command without a leading exec, the end of its head), or None."""
     from .settings import TEMPLATES
     try:
         with open(os.path.join(TEMPLATES, f"{name}.md"), encoding="utf-8") as f:
             src = f.read()
-        head = re.match(r"^---\n([\s\S]*?)\n---\n?", src)
-        own = re.search(r"^command:[ \t]*(.+)$", head.group(1), re.M).group(1).strip() if head else ""
-        if not own or os.path.basename(own.split()[0]) != "claude" or "\n" in own:
+    except OSError:
+        return None
+    head = re.match(r"^---\n([\s\S]*?)\n---\n?", src)
+    own = re.search(r"^command:[ \t]*(.+)$", head.group(1), re.M) if head else None
+    return (src, re.sub(r"^exec\s+", "", own.group(1).strip()), head.end()) if own else None
+
+
+def stock_start(name, cwd):
+    """A stock Assistant start (`hc run <template> <message>`, revive's when it has no conversation to resume): the name
+    of a one-off copy of the template whose command is the service's start line (service/spaces.ts execTemplate:
+    the parent session's markers cleared, the agents' PATH, the guard, MCP Apps' wrap) with ASSISTANT_SH before it
+    execs, and a function that removes it once started. The template itself (and a no-op) when its command isn't
+    Claude Code's or the copy can't be written: that start keeps the session note's way."""
+    from .guard import GUARD_SH
+    from .launch import CLEAN_ENV
+    from .settings import TEMPLATES
+    try:
+        got = template_command(name)
+        if not got or os.path.basename(got[1].split()[0]) != "claude":
             return name, lambda: None
+        src, own, end = got
         one = f"herdr-{name}-{int(time.time() * 1000):x}"
         p = os.path.join(TEMPLATES, f"{one}.md")
         with open(p, "w", encoding="utf-8") as f:
             f.write(f"---\nname: {one}\ndescription: A one-off {name} start (herdr-task), removed after use.\n"
-                    f"command: set -- {own}; {ASSISTANT_SH} exec \"$@\"\n---\n{src[head.end():]}")
-    except (OSError, AttributeError):
+                    f"command: {CLEAN_ENV} {AGENT_PATH} {GUARD_SH} set -- {own}; {MCP_WRAP} {ASSISTANT_SH} exec \"$@\"\n"
+                    f"---\n{src[end:]}")
+    except (OSError, IndexError):
         return name, lambda: None
 
     def done():
@@ -297,31 +361,48 @@ def stock_start(name, cwd):
     return one, done
 
 
-def assistant_agent(folder, space=None):
-    """The agent a new Assistant on folder (in space) starts as, by Settings › Agents (Assistant), as the service's
-    start picks it (service/spaces.ts execTemplate): "codex" when that is the pick and it is installed, else "claude"
-    (the assistant template's own)."""
+def start_argv(folder, space=None):
+    """The argv a new Assistant on folder (in space) starts with, as the service's start picks it (service/spaces.ts
+    execTemplate): Settings › Agents' pick for the Assistant when its agent is installed, else the assistant
+    template's own command."""
     from .assistant_settings import layers, resolve
     from .settings import read_settings
     pick = resolve(layers(read_settings(), space, folder)).get("coordinator") or {}
-    agent = pick.get("agent") or (os.path.basename(str(pick["argv"][0])) if pick.get("argv") else "claude")
-    return "codex" if agent == "codex" and installed("codex") else "claude"
+    if pick.get("argv"):
+        return [str(a) for a in pick["argv"]]
+    if pick.get("agent") in ("claude", "codex") and installed(pick["agent"]):
+        return [pick["agent"]]
+    got = template_command("assistant")
+    try:
+        return shlex.split(got[1]) if got else ["claude"]
+    except ValueError:
+        return ["claude"]
 
 
 def in_instructions(folder, space=None):
-    """Whether a new Assistant on folder gets a used vision in its instructions: a Claude Code one whose installed CLI
-    has the flag."""
+    """Whether a new Assistant on folder (in space) gets a used vision in its instructions: one that starts as Claude
+    Code and can take our flag (eligible), as with_vision decides at its start."""
     try:
-        return assistant_agent(folder, space) == "claude" and supports("claude")[0]
+        argv = without_ours(start_argv(folder, space))
+        at = agent_at(argv)
+        return at >= 0 and os.path.basename(argv[at]) == "claude" and eligible(argv, at)
     except Exception:  # noqa: BLE001: unknown is said as the note's way, never as instructions
         return False
 
 
 def started_with(k):
-    """The copy a running Assistant's session started with (its terminal's hc get): its path, or None. The agent's own
-    argv (foreground) when hc has it: the terminal's launch line still has the words before ASSISTANT_SH changed them."""
+    """(the copy a running Assistant's session started with, by its terminal's hc get, or None; whether that copy is
+    surely the one its prompt uses: a fresh conversation, or a resume with our snapshot switch after it). The agent's
+    own argv (foreground) when hc has it: the terminal's launch line still has the words before ASSISTANT_SH changed
+    them."""
     fg = ((k or {}).get("foreground") or {}).get("argv")
-    return ours_in([str(a) for a in (fg if fg else (k or {}).get("argv")) or []])
+    argv = [str(a) for a in (fg if fg else (k or {}).get("argv")) or []]
+    p = ours_in(argv)
+    if not p:
+        return None, False
+    i = argv.index(p)
+    resumed = any(a in RESUMES or a.startswith("--resume=") for a in argv[agent_at(argv) + 1:])
+    return p, not resumed or argv[i + 1:i + 3] == [SNAPSHOT, "off"]
 
 
 # The note's how-to when this space's project vision is already in the Assistant's instructions: vision.HOW without
@@ -335,14 +416,19 @@ HOW_GIVEN = ("Project visions (Shepherdr's Project vision plugin): this space's 
              "person's yes.")
 
 
-def session_part(how, folder, rel, path):
+def session_part(how, folder, rel, path, sure=True):
     """The session note's vision part for an Assistant that has it in its instructions: how it uses visions, and one
-    line when the project's file changed (or went) since its session started."""
+    line when the project's file changed (or went) since its session started, or (not sure: a resumed conversation that
+    may reuse the prompt it recorded first) the command to read the current one."""
     from . import vision
     now = vision.read(folder, rel) if rel else {"state": "off"}
     q = shlex.quote(folder)
-    if now["state"] == "used" and now["sha"] == sha_of(path):
+    if now["state"] == "used" and now["sha"] == sha_of(path) and sure:
         return HOW_GIVEN + f" This space's project vision ({rel}) is in your instructions, as it was when this session started."
+    if now["state"] == "used" and now["sha"] == sha_of(path):
+        return (how + f" This space's project vision ({rel}) is in your instructions, but this resumed conversation may "
+                f"use an earlier copy it recorded. Run `herdr-task vision --folder {q}` to read the current one before "
+                "you shape work here.")
     if now["state"] == "used":
         return (how + f" This space's project vision ({rel}) changed since this session started: your instructions have "
                 f"the earlier copy. Run `herdr-task vision --folder {q}` to read the new one before you shape work here.")

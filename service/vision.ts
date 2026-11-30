@@ -11,6 +11,15 @@ const TEXT_MAX = 20_000;
 /** how a space's Assistant gets a used vision (dmalis/shepherdr#620) */
 const WAYS = new Set<unknown>(["instructions", "note", "command"]);
 
+/** the project's spaces grouped by how their Assistants get it, when they differ: at least two ways, names kept short */
+function bySpace(x: unknown): VisionLook["assistantBySpace"] | null {
+  if (!Array.isArray(x)) return null;
+  const out = x.filter((g) => g && WAYS.has(g.way) && Array.isArray(g.spaces)).slice(0, 3)
+    .map((g) => ({ way: g.way, spaces: g.spaces.filter((n: unknown) => typeof n === "string" && n).slice(0, 8).map((n: string) => n.slice(0, 60)) }))
+    .filter((g) => g.spaces.length);
+  return out.length > 1 ? out : null;
+}
+
 /** herdr-task's answer, checked: only the fields the page shows */
 export function lookOf(j: any): VisionLook | null {
   if (!j || typeof j !== "object" || !STATES.has(j.state) || typeof j.path !== "string") return null;
@@ -25,7 +34,7 @@ export function lookOf(j: any): VisionLook | null {
     ...(typeof j.why === "string" ? { why: j.why.slice(0, 200) } : {}),
     ...(typeof j.text === "string" && j.state === "used" ? { text: j.text.slice(0, TEXT_MAX) } : {}),
     ...(WAYS.has(j.assistant) ? { assistant: j.assistant } : {}),
-    ...(Array.isArray(j.assistant_also) && j.assistant_also.some((w: unknown) => WAYS.has(w)) ? { assistantAlso: j.assistant_also.filter((w: unknown) => WAYS.has(w)) } : {}),
+    ...(bySpace(j.assistant_by_space) ? { assistantBySpace: bySpace(j.assistant_by_space)! } : {}),
     ...(Array.isArray(j.questions) ? { questions: j.questions.filter((q: unknown) => typeof q === "string").slice(0, 20).map((q: string) => q.slice(0, 300)) } : {}),
   };
 }
