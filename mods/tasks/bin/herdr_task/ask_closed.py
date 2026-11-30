@@ -25,6 +25,7 @@ it is answered, and one that still closes unanswered is never silent.
 
 import functools
 import hashlib
+import json
 import os
 import re
 
@@ -38,27 +39,130 @@ ASSISTANT_WHY = {"moved-on": "a message reached its worker after it asked", "rep
 
 
 # Ends each line of Herdr's own plain notices, with the hash of that line's words (so words before or after it are not
-# Herdr's): the chat hides it (core/chat-log.js hides Herdr's own tags), someone_wrote() skips the line
-MARK = '<herdr-notice h="{}"/>'
-MARKED = re.compile(r'^(.*?)\s*<herdr-notice h="([0-9a-f]{12})"/>$')
+# Herdr's) and the notice's own id: the chat hides it (core/chat-log.js hides Herdr's own tags), someone_wrote() skips
+# the line when the record (RECORD) knows that id. #653: the id's first 8 hex digits are when it was made (seconds)
+MARK = '<herdr-notice h="{}" n="{}"/>'
+MARKED = re.compile(r'^(.*?)\s*<herdr-notice h="([0-9a-f]{12})"(?: n="([0-9a-f]{16})")?/>$')  # (#639's had no id)
 # How Herdr's plain notices began before #639 marked them: only for those already in the held queue at the upgrade
 LEGACY = re.compile(r"^(?:Heads-up from Herdr: |Herdr: your reviewer \S+ (?:ended in an error|never started|hasn't begun|"
                     r"froze before|has begun now)|Herdr: [^\n]{1,120}? waits on [^\n]{1,60}?'s own )")
+# dmalis/shepherdr#653: every marked line Herdr makes, by its id, before it goes anywhere, so a mark counts by this
+# record, never by its look: {"floor": ms, "n": {id: [hash, at ms]}}. Kept as long as a stopped task's held messages
+# (news.TASK_KEEP_MS), at most RECORD_MAX ids; an id it may have dropped (made at or before floor) is unknown, never
+# someone writing
+RECORD = ".herdr-notices.json"
+RECORD_KEEP_MS = 14 * 86400000
+RECORD_MAX = 4000
 
 
 def _hash(words):
     return hashlib.sha1(" ".join(words.split()).encode()).hexdigest()[:12]
 
 
-def _own(line):
-    """Whether line is one Herdr marked: its words, alone or in hc's wrapper, and the MARK that hashes them."""
+def _parts(line):
+    """(hash, id or None) of line's MARK when it hashes its words, alone or in hc's wrapper; else None."""
     m = MARKED.match(WRAP.sub("", line.strip()).strip())
-    return bool(m and m.group(1).strip() and _hash(m.group(1)) == m.group(2))
+    return (m.group(2), m.group(3)) if m and m.group(1).strip() and _hash(m.group(1)) == m.group(2) else None
+
+
+def _record_path():
+    from .base import STORE
+    return os.path.join(STORE, RECORD)
+
+
+_read = [None, None]  # (path, mtime, size) the record was last read at, and what it held
+
+
+def _record():
+    """The record (RECORD), or None when there is none or it can't be read."""
+    p = _record_path()
+    try:
+        st = os.stat(p)
+    except OSError:
+        return None
+    key = (p, st.st_mtime_ns, st.st_size)
+    if _read[0] != key:
+        try:
+            with open(p) as f:
+                rec = json.load(f)
+            rec = rec if isinstance(rec, dict) and isinstance(rec.get("n"), dict) else None
+        except (OSError, ValueError):
+            rec = None
+        _read[:] = [key, rec]
+    return _read[1]
+
+
+def _keep(made):
+    """Puts made ({id: hash}) in the record, under its lock, the old ones dropped. A write that fails leaves them out:
+    each then reads as someone writing (no record of it), which closes an ask the way any message would, and says so."""
+    import fcntl
+    from .base import now
+    p, at = _record_path(), now()
+    try:
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p + ".lock", "a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            _read[0] = None
+            rec = _record()
+            if rec is None:  # none yet, or unreadable: every id made before now is unknown
+                rec = {"floor": at, "n": {}}
+            floor = rec.get("floor") if isinstance(rec.get("floor"), int) else at
+            ids = {n: v for n, v in rec["n"].items() if isinstance(v, list) and len(v) == 2 and isinstance(v[1], int)}
+            if len(ids) < len(rec["n"]):
+                floor = at  # an entry it can't read: what it was is unknown
+            ids.update({n: [h, at] for n, h in made.items()})
+            keep = sorted((v[1], n) for n, v in ids.items())
+            for when, n in keep[:max(0, len(keep) - RECORD_MAX)] + [x for x in keep if x[0] < at - RECORD_KEEP_MS]:
+                ids.pop(n, None)
+                floor = max(floor, when)
+            rec = {"floor": floor, "n": ids}
+            tmp = f"{p}.{os.getpid()}.tmp"
+            with open(tmp, "w") as f:
+                json.dump(rec, f)
+            os.replace(tmp, p)
+            _read[0] = None
+    except OSError:
+        pass
+
+
+def _own(line, rec, earlier):
+    """Whether line is one of Herdr's own notices: its MARK hashes its words, and the record (rec, None when it can't
+    be read) has its id with those words, its first delivery (earlier: the ids already seen before it, a later verbatim
+    copy is someone writing). With no record to go by, a marked line leaves the ask open: a question kept open wrongly
+    is fixed by its answer, one closed wrongly isn't. #639's marks carry no id and count as before."""
+    p = _parts(line)
+    if not p:
+        return False
+    h, n = p
+    if n is None:
+        return True
+    if n in earlier:
+        return False
+    if rec is None:
+        return True
+    e = rec["n"].get(n)
+    if e is not None:
+        return isinstance(e, list) and e[:1] == [h]
+    return int(n[:8], 16) * 1000 <= int(rec.get("floor") or 0)  # made before the record could know it: unknown
+
+
+def ids(text):
+    """The notice ids of text's marked lines."""
+    return {p[1] for p in map(_parts, str(text or "").split("\n")) if p and p[1]}
 
 
 def marked(text):
-    """text with each of its lines marked as Herdr's own (MARK)."""
-    return "\n".join(f"{x} {MARK.format(_hash(x))}" if x.strip() and not _own(x) else x for x in str(text).split("\n"))
+    """text with each of its lines marked as Herdr's own (MARK), each with an id of its own put in the record first."""
+    from .base import now
+    lines, made = str(text).split("\n"), {}
+    for i, x in enumerate(lines):
+        if x.strip() and not _parts(x):
+            n = "%08x%s" % (now() // 1000 & 0xFFFFFFFF, os.urandom(4).hex())
+            made[n] = _hash(x)
+            lines[i] = f"{x} {MARK.format(made[n], n)}"
+    if made:
+        _keep(made)
+    return "\n".join(lines)
 
 
 def notice(build):
@@ -72,28 +176,55 @@ def notice(build):
     return built
 
 
+def _flag():
+    from .base import STORE
+    return os.path.join(STORE, ".herdr-notices-marked")
+
+
+def _queued_by_herdr(x):
+    """#653: what shows a held entry is one of Herdr's notices, apart from its words: held as news (news_send's own
+    path: hc send's notices to a worker, a person's or an Assistant's reply, are held as "send"), not from a page (its
+    mark), and the whole entry begins as Herdr's did (another Assistant's message held as news is in its own tag)."""
+    return (x.get("how") == "news" and not x.get("mark") and isinstance(x.get("text"), str)
+            and bool(LEGACY.match(x["text"].lstrip())))
+
+
 def upgrade(held):
     """Once, the first time the held queue (news.HELD) is opened after #639 came in: Herdr's plain notices already held
-    then were built unmarked, so their lines that begin as Herdr's did (LEGACY) get their MARK. Never again after (its
-    flag file), so never a line held since."""
-    from .base import STORE
-    flag = os.path.join(STORE, ".herdr-notices-marked")
-    if os.path.exists(flag):
-        return
+    then were built unmarked, so the lines that begin as Herdr's did (LEGACY) of an entry Herdr queued (_queued_by_herdr)
+    get their MARK, in held (in memory). True while it is still to do: the caller saves held, then upgraded() records it
+    done (#653: never before that save, so a failed save leaves it to do; done again, it changes nothing, a marked line
+    staying as it is). A notice held as "send" (a restack, a reviewer notice) has no such evidence and stays unmarked:
+    its delivery reads as someone writing, as before #639."""
+    if os.path.exists(_flag()):
+        return False
     for items in held.values() if isinstance(held, dict) else []:
         for x in items if isinstance(items, list) else []:
-            if isinstance(x, dict) and isinstance(x.get("text"), str):
+            if isinstance(x, dict) and _queued_by_herdr(x):
                 x["text"] = "\n".join(marked(y) if LEGACY.match(y.strip()) else y for y in x["text"].split("\n"))
+    return True
+
+
+def upgraded():
+    """upgrade() is done: the held queue it marked is saved. A flag that can't be written leaves it to do again."""
     try:
-        with open(flag, "w"):
+        with open(_flag(), "w"):
             pass
     except OSError:
         pass
 
 
-def herdr_own(text):
-    """text without the lines Herdr built as its own plain notices (_own()): what is left is someone writing."""
-    return "\n".join(x for x in str(text or "").split("\n") if not _own(x))
+def herdr_own(text, earlier=()):
+    """text without the lines Herdr built as its own plain notices (_own()): what is left is someone writing. earlier:
+    the notice ids seen before text (an earlier line of the same log): one of them again is a copy, someone writing."""
+    rec, seen, out = _record(), set(earlier), []
+    for x in str(text or "").split("\n"):
+        if not _own(x, rec, seen):
+            out.append(x)
+        p = _parts(x)
+        if p and p[1]:
+            seen.add(p[1])
+    return "\n".join(out)
 
 
 def closed(t, a, how, at, **more):
@@ -172,12 +303,19 @@ def can_send(x, k):
     return x.get("event") != EVENT or front(k) != "shell"
 
 
+def never_held(batch):
+    """batch's ask-closed lines: when news_send finds a shell in front after all, they never go to the held queue
+    (news.not_typed); only its outbox keeps them (dmalis/shepherdr#646: never both, so never told twice)."""
+    return [x for x in batch if x.get("event") == EVENT]
+
+
 def sent(state, batch, got, now):
-    """news_send took batch (got: what it returned): only when hc delivered it to the agent itself (True, not "held"
-    for a shell found in front meanwhile) are its ask-closed lines marked told (TOLD), so the next pass drops their
-    notices; else they are told again."""
+    """news_send took batch (got: what it returned): only when it reached the agent itself (True: hc delivered it;
+    "restarted": its Assistant started again with it as its first message, #653) are its ask-closed lines marked told
+    (TOLD), so the next pass drops their notices; else ("held": a shell found in front meanwhile, its restart failed)
+    they stay in the outbox (never_held) and are told once later."""
     told = state.setdefault(TOLD, {})
-    for x in batch if got is True else []:
+    for x in batch if got is True or got == "restarted" else []:
         if _wait(x):
             told[f"{x['key']}|{_wait(x)}"] = now
     for m in [m for m, at in told.items() if now - at >= KEEP_MS]:

@@ -749,13 +749,14 @@ SHEPHERDR_LINES = re.compile(r"<(herdr-news|herdr-github|herdr-setting|herdr-ans
 PASTED = re.compile(r"</?pasted_content\b[^>]*>")
 
 
-def someone_wrote(words, wait=None):
+def someone_wrote(words, wait=None, earlier=()):
     """Stalls 2d: whether a message to an agent is someone writing, line by line (a held batch joins several): Herdr's
     own lines (<herdr-news>, <herdr-github>, <herdr-setting>) are not; a <herdr-answer> is, for the wait it names
-    (wait None: any); anything else left is."""
+    (wait None: any); anything else left is. earlier: the ids of Herdr's notices its log carried before it
+    (written_since): one of them again is a copy (dmalis/shepherdr#653)."""
     text = PASTED.sub("", str(words or ""))  # Claude Code's own wrapper round a pasted (sent) message
     from .ask_closed import herdr_own
-    text = herdr_own(text)  # dmalis/shepherdr#639: Herdr's heads-ups (plain words, no tag) are its own lines too
+    text = herdr_own(text, earlier)  # dmalis/shepherdr#639: Herdr's heads-ups (plain words, no tag) are its own lines too
     for m in SHEPHERDR_LINES.finditer(text):
         if m.group(1) == "herdr-answer" and (wait is None or f'wait="{wait}"' in m.group(2)):
             return True
@@ -765,8 +766,15 @@ def someone_wrote(words, wait=None):
 def written_since(task, at, address=None, wait=None):
     """Stalls 2d: whether someone wrote to its agent after at (ms): the person, its Assistant, another terminal. Herdr's
     own lines and background job notices are no one writing (a typed ask outlives them); an answer counts only for
-    `wait` (someone_wrote()); a log that can't be read says no."""
-    for d in reversed(log_tail(agent_log(task, address), 131072)):
+    `wait` (someone_wrote()); a log that can't be read says no. dmalis/shepherdr#653: a notice of Herdr's is its own
+    only where the log first carries it, a later verbatim copy is someone writing."""
+    from .ask_closed import ids
+    lines, before, seen = log_tail(agent_log(task, address), 131072), [], set()
+    for d in lines:
+        before.append(frozenset(seen))
+        seen |= ids(from_person(d))
+    for i in range(len(lines) - 1, -1, -1):
+        d = lines[i]
         words = from_person(d)
         if words is None:
             continue
@@ -776,7 +784,7 @@ def written_since(task, at, address=None, wait=None):
             return False
         if when <= at:
             return False
-        if someone_wrote(words, wait):
+        if someone_wrote(words, wait, before[i]):
             return True
     return False
 

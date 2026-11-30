@@ -474,11 +474,16 @@ def news_pass(report, folder=None):
         # for a running chat not told yet
         batch = urgent.first(batch, marks, k)
         lead = urgent.lead(k, batch) if to else None
-        got = news_send(to, "\n".join(([lead[0]] if lead else []) + [x["text"] for x in batch])) if to else False
+        # dmalis/shepherdr#646: a closed question's line never goes to the held queue (a shell found in front after all)
+        keep = ask_closed.never_held(batch)
+        got = news_send(to, "\n".join(([lead[0]] if lead else []) + [x["text"] for x in batch]),
+                        unheld=[x["text"] for x in keep]) if to else False
         if got:
             urgent.told(to, lead)
-            outbox[:] = [x for x in outbox if x not in batch]
             ask_closed.sent(state, batch, got, now())  # dmalis/shepherdr#639: its notices leave their tasks next pass
+            # held: what was held leaves the outbox; a closed question's line stays there, its one way to its Assistant
+            batch = [x for x in batch if not (got == "held" and x in keep)]
+            outbox[:] = [x for x in outbox if x not in batch]
             report["news"].append({"to": to, "lines": [x["text"] for x in batch]})
             # Kept for the main machine's home Assistant, which keeps every machine's overview.
             try:
@@ -557,16 +562,19 @@ def news_read(quiet):
             break
 
 
-def news_send(address, text, check=True):
+def news_send(address, text, check=True, unheld=()):
     """Delivers news with herdr-core's own send (paste + Enter), only while the agent is idle: never pushed into a turn
     (no key of its own, AGENTS.md "Nothing that risks a ban"). Not as a message from this terminal: no <hc from>.
     False when it can't take it now (it works, a dialog of its own is open, or the person is writing to it:
     typing()): tried again next time. check=False: typing() was just asked. Never typed into a terminal
-    whose agent isn't in front (SHEP-324: not_typed())."""
+    whose agent isn't in front (SHEP-324: not_typed()): then "restarted" (an Assistant started again with it as its first
+    message: delivered, #653) or "held" (held, not delivered: dmalis/shepherdr#639), the lines `unheld` never held
+    (dmalis/shepherdr#646: the caller keeps them)."""
     k = hc_json("get", address)
     f = front(k)
     if f == "shell":
-        return "held" if not_typed(address, text, "news", k) else False  # (dmalis/shepherdr#639: held, not delivered)
+        got = not_typed(address, text, "news", k, unheld)
+        return "restarted" if str(got or "").startswith("restarted:") else "held" if got else False
     if f != "agent":
         return False
     if check and typing(address, k):
@@ -839,17 +847,28 @@ def held_messages():
                 held = json.load(f)
         except (OSError, ValueError):
             held = {}
-        from .ask_closed import upgrade
-        upgrade(held)  # dmalis/shepherdr#639: Herdr's notices held before they were marked get their mark, once
+        from .ask_closed import upgrade, upgraded
+        # dmalis/shepherdr#639: Herdr's notices held before they were marked get their mark, once. #653: saved, and
+        # only then done, before anyone here takes from it: a failed save leaves it to do at the next open
+        if upgrade(held):
+            try:
+                _save_held(held)
+                upgraded()
+            except OSError:
+                pass
         _held_open.append(held)
         try:
             yield held
         finally:
             _held_open.pop()
-        tmp = f"{HELD}.{os.getpid()}.tmp"
-        with open(tmp, "w") as f:
-            json.dump(held, f)
-        os.replace(tmp, HELD)
+        _save_held(held)
+
+
+def _save_held(held):
+    tmp = f"{HELD}.{os.getpid()}.tmp"
+    with open(tmp, "w") as f:
+        json.dump(held, f)
+    os.replace(tmp, HELD)
 
 
 def hold(address, text, how="send", task=None, keep_ms=None, mark=None):
@@ -887,21 +906,24 @@ def is_assistant(k):
     return labels.get("herdr.role") == "coordinator" or (k or {}).get("template") in ("assistant", "coordinator")
 
 
-def not_typed(address, text, how, k):
+def not_typed(address, text, how, k, unheld=()):
     """A message for `address`, whose agent isn't in front (front(k) == "shell"): nothing is typed. An Assistant starts
     again on its own conversation with the message as its first (revive.restart_assistant); a task's agent's message
     is kept for the agent that restarts the task (take_kept). -> "restarted:<new address>", "kept", or None (neither:
-    not sent)."""
+    not sent). unheld: lines of text never held (the caller keeps them, dmalis/shepherdr#646)."""
+    rest = "\n".join(x for x in str(text).split("\n") if x not in set(unheld)) if unheld else text
     task = ((k or {}).get("labels") or {}).get("herdr.task")
     if task:
-        hold(address, text, how, task=task)
+        if rest.strip():
+            hold(address, rest, how, task=task)
         return "kept"
     if is_assistant(k):
         from .revive import restart_assistant
         new = restart_assistant(k, text)
         if new:
             return f"restarted:{new}"
-        hold(address, text, how)  # held_pass tries again (it waits a while between tries)
+        if rest.strip():
+            hold(address, rest, how)  # held_pass tries again (it waits a while between tries)
         return "kept"
     return None
 
@@ -935,7 +957,9 @@ def take_kept(key, addresses=(), taken=None, t=None):
     out.sort(key=lambda x: x.get("at") or 0)
     from .answer_first import first
     out = first(out)  # dmalis/shepherdr#580: an answer before what came after it
-    return KEPT_INTRO + "\n\n" + "\n\n".join(x["text"] for x in out)
+    from .ask_closed import marked
+    # dmalis/shepherdr#653: its introduction is Herdr's own line too, never someone writing to an open ask
+    return marked(KEPT_INTRO) + "\n\n" + "\n\n".join(x["text"] for x in out)
 
 
 def put_back(key, taken):

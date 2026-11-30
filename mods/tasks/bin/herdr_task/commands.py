@@ -2154,6 +2154,9 @@ def start_again(s, t, space, key=None, argv_json=None, message=None, parent=None
     from .held_marks import delivered
     taken = []
     kept = take_kept(s.key(t), [k["address"] for k in live_agents(s.key(t))], taken, t)
+    if nudge:
+        from .ask_closed import marked
+        nudge = marked(nudge)  # dmalis/shepherdr#653: Herdr's own words, never someone writing to an open ask
     try:
         first = message or (nudge if kept else None)
         out = _start_again(s, t, space, key, argv_json, "\n\n".join(x for x in (first, kept) if x) or None, parent, nudge)
@@ -2224,7 +2227,8 @@ def cmd_resume(args):
             t["state"] = "running"
         gone = [k["address"] for k in live_agents(s.key(t))]  # its agents' terminals, none running an agent
         back_to_work(s, t, "resumed")
-        a, resumed = start_again(s, t, space, args.agent, args.argv, parent=args.parent, message=RESUME_NUDGE)
+        from .ask_closed import marked  # dmalis/shepherdr#653: Herdr's own words, never someone writing to an open ask
+        a, resumed = start_again(s, t, space, args.agent, args.argv, parent=args.parent, message=marked(RESUME_NUDGE))
         # #1022: the old agent's terminal, its plain shell left (with the status it last reported when
         # it died mid-turn), kept counting as the task's agent: it goes, as switch ends the one it replaces.
         for address in gone:
