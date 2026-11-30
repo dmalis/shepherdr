@@ -219,6 +219,20 @@ test('dmalis/shepherdr#671: unknown while it went in, then went: it is sent afte
   expect(posts.length).toBe(0)
 })
 
+test('dmalis/shepherdr#671: one an older page doubted as lost, kept on the device: asked again after a reload, and sent on went', async () => {
+  const st = storage()
+  serve(() => Response.json({ ok: true }), (b) => Response.json(b.type === 'send-state' ? { ok: true, state: 'went', at: 77 } : { ok: true }))
+  // as the page before this fix saved it: not yet confirmed for the lost reason, without askAgain
+  const old = { cid: 'o1', chat: K, text: 'the old one', files: [], at: Date.now() - 60_000, state: 'unsure', dispatch: 'maybe', error: 'Shepherdr lost track of it while it waited.' }
+  st.map.set(STORE, JSON.stringify([old]))
+  await reload()
+  expect(row('o1')).toMatchObject({ state: 'unsure' })
+  await recheckWaiting()
+  expect(others.filter((b) => b.type === 'send-state' && b.cid === 'o1').length).toBe(1)
+  expect(row('o1')).toMatchObject({ state: 'sent', serverAt: 77 })
+  expect(posts.length).toBe(0)
+})
+
 test('dmalis/shepherdr#671: asked again, a doubt that is final stays: failed, or Shepherdr says no', async () => {
   storage()
   let answer: () => Response = () => Response.json({ ok: true, state: 'unknown' })

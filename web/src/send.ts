@@ -360,6 +360,8 @@ if (typeof window !== 'undefined')
  *  (dmalis/shepherdr#671). Asking never sends anything itself. A failed ask changes nothing; the next one tries again. */
 export async function recheckWaiting() {
   const now = Date.now()
+  // one an older page doubted for the same reason, kept without its time: asked about again from now on
+  if (getState().outbox.some((o) => o.state === 'unsure' && !o.askAgain && o.error === LOST)) setOutbox((all) => all.map((x) => (x.state === 'unsure' && !x.askAgain && x.error === LOST ? { ...x, askAgain: now } : x)))
   for (const o of getState().outbox) {
     const waits = o.state === 'sent' && o.waiting && o.waitsFor === 'answer'
     const doubted = o.state === 'unsure' && !!o.askAgain && now - o.askAgain < ASK_AGAIN
@@ -371,7 +373,7 @@ export async function recheckWaiting() {
       const s = await act<{ state?: string; at?: number; error?: string }>({ type: 'send-state', cid: o.cid }, AbortSignal.timeout(SEND_TIMEOUT))
       if (s?.state === 'went') set({ state: 'sent', error: undefined, askAgain: undefined, waiting: undefined, waitsFor: undefined, wentAt: Date.now(), serverAt: typeof s.at === 'number' ? s.at : o.serverAt })
       else if (s?.state === 'failed') doubt(wordsOf(s.error) || "Shepherdr said it didn't go in.")
-      else if (s?.state === 'unknown' && waits) setOutbox((all) => all.map((x) => (mine(x) ? { ...unsure(x, 'Shepherdr lost track of it while it waited.'), askAgain: Date.now() } : x)))
+      else if (s?.state === 'unknown' && waits) setOutbox((all) => all.map((x) => (mine(x) ? { ...unsure(x, LOST), askAgain: Date.now() } : x)))
     } catch (e) {
       // the server's own no (its agent is gone): not yet confirmed; out of reach: asked again next time
       if (e instanceof HttpError && e.status >= 400 && e.status < 500) doubt(reasonOf(e))
@@ -381,4 +383,6 @@ export async function recheckWaiting() {
 export const RECHECK = 30_000
 /** how long one Shepherdr didn't know is asked about again: the service keeps what went in an hour */
 const ASK_AGAIN = 60 * 60_000
+/** why one Shepherdr didn't know is not yet confirmed (an older page kept it with these words only) */
+const LOST = 'Shepherdr lost track of it while it waited.'
 if (typeof window !== 'undefined') setInterval(() => void recheckWaiting(), RECHECK)
