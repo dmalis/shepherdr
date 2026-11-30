@@ -184,6 +184,18 @@ class ExtraRounds(unittest.TestCase):
         self.assertIn("no longer holds ready", msg)
         t = self.stored()
         self.assertEqual(t["wait"]["id"], WAIT, "no fresh wait")
+        # the last final check's finding: an open wait the person settled otherwise (Final check off on its card), as
+        # both commands reach it, at no allowance and with room
+        self.open_review_wait("c" * 16)
+        for n in (0, 1):
+            self.n = n
+            with mock.patch.object(self.overrides, "still_blocks", lambda s, t: False):
+                self.assertIn("no longer holds ready", self.refused(self.commands.cmd_review_more))
+                self.assertIn("no longer holds ready", self.refused(self.asks.cmd_answer, text="x", wait="c" * 16,
+                                                                    review_more=True))
+            w = self.stored()["wait"]
+            self.assertFalse(w.get("up"), "nothing on the person's card")
+            self.assertFalse(self.stored().get("round_grants"))
         self.assertTrue((t["wait"].get("up") or {}).get("settled"), "no card: its answer's settled hand-up only")
         self.assertFalse(t.get("round_grants"))
 

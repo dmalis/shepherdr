@@ -496,15 +496,14 @@ def plan(s, t, labels, wait=None, recommend=None):
     if not wid:
         raise Fail(f"Nothing about {s.name(t)}'s review waits for a decision: its rounds are used and ready takes its "
                    "last commit (its details say it wasn't reviewed again). Nothing was added.")
-    from . import wait_record
-    w = wait_record.open_wait(t)
-    if w and w.get("id") == wid and wait_record.answered(w) and not still_blocks(s, t):
-        # its decision was answered and settled (a follow-up issue taken, a fix that passed): nothing to add or ask
-        raise Fail(f"{s.name(t)}'s review decision (wait {wid}) was answered, and its review no longer holds ready: "
-                   "nothing to add a round for, and nothing went to the person. Nothing was added.")
     if final_due(s, t):
         raise Fail(f"{s.name(t)}'s Final check is still due: its last commit is newer than its last review, and its "
                    "worker has it checked (reviewed) before anything is decided. Nothing was added.")
+    if not still_blocks(s, t):
+        # its decision settled since the wait opened (a follow-up issue taken, Final check turned off, a fix that
+        # passed): ready takes its commit, so there is nothing to add a round for or to ask
+        raise Fail(f"{s.name(t)}'s review no longer holds ready (wait {wid} is from before that): nothing to add a round "
+                   "for, and nothing went to the person. Nothing was added.")
     if any(g.get("for") == wid for g in grants(t)):
         raise Fail(f"{s.name(t)} already has a round added for this decision (wait {wid}): nothing more was added.")
     from .review_decide import route

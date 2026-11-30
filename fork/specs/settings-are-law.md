@@ -55,7 +55,8 @@ developer's **confirmation**: herdr-task keeps one exact request on the task and
   developer took back before (a choice that went to the chat) is raised again as a new question; when nothing could
   be handed up (the wait closed), the refusal says so and saves nothing. A wait answered already, whose review still
   holds ready (ready's own check, read on a copy), can take no card answer: the decision gets a fresh review wait, and
-  that one goes up. One whose review no longer holds ready (a follow-up taken) is refused: no card, no round.
+  that one goes up. Any wait it would use, open or answered, whose review no longer holds ready (a follow-up taken,
+  Final check turned off) is refused: no card, no round.
 - **The card acts, bound to its wait.** The hand-up keeps which choices Herdr can do itself (`acts`: Add a review
   round → `review_more`, Turn Final check off for it → `final_check_off`). Tapping one runs, through the service as the
   developer, `herdr-task answer <task> --wait <its wait> --review-more "<the choice>"` (or `--final-check off`) for the
