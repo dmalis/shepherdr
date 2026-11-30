@@ -116,7 +116,7 @@ class ReviewAgain(unittest.TestCase):
         for obj, name, value in ((launch, "caller_labels", lambda: self.labels), (store, "open_store", lambda args, **kw: self.store),
                                  (output, "say", lambda args, v, text=None: self.out.append((v, text))),
                                  (output, "view", lambda s, t, **kw: {}), (commands, "workers", lambda s, t: self.live),
-                                 (news, "send_or_hold", lambda address, text, how="send": self.sent.append((address, text)) or "sent"),
+                                 (news, "send_or_hold", lambda address, text, how="send", task=None: self.sent.append((address, text)) or "sent"),
                                  (feedback_page, "in_agent_terminal", lambda: False)):
             p = mock.patch.object(obj, name, value)
             p.start()
@@ -215,8 +215,15 @@ class ReviewAgain(unittest.TestCase):
         return self.out[-1]
 
     def held_used_up(self):
-        with mock.patch.object(commands, "rounds_used", lambda t: 1 + int(t.get("review_rounds_added") or 0)):
-            self.hand_in_unreviewed(rounds=1)
+        """a Ready card held with a must-fix still open, its one round used"""
+        self.commit("first")
+        self.reviewed()
+        self.answer(self.task["review_launches"][-1], FINDINGS)
+        self.reviewed()
+        self.rounds = 1
+        self.task["head"], self.task["state"] = self.commit("fixed"), "ready"
+        self.assertEqual(review_risk.policy(self.store, self.task, "auto"), "ask")
+        self.assertEqual(self.task["risk_held"]["again"], "must_fix")
 
     def test_the_assistants_review_more_takes_the_same_path_within_its_settings(self):
         """Found live: a held Ready card said review-more had nothing to decide, though the settings let it add rounds."""
@@ -231,7 +238,7 @@ class ReviewAgain(unittest.TestCase):
         self.assertIn("added by you (1 of 1)", text)
         [(to, note)] = self.sent
         self.assertIn("Your Assistant asked for another review", note)
-        self.assertIn('--go-ahead "Review again"', note)
+        self.assertNotIn("--go-ahead", note, "a must-fix round, never a retry after an error")
         a = self.task["head"]
         self.assertEqual(review_risk.merge_hold(self.task, a), review_risk.HELD, "the merge hold stands, as with the button")
 
@@ -246,6 +253,40 @@ class ReviewAgain(unittest.TestCase):
             self.assertEqual(self.task["state"], "ready", "nothing moved")
             self.assertNotIn("review_rounds_added", self.task)
             self.assertEqual(self.sent, [])
+
+    def test_never_a_retry_after_a_reviewer_error(self):
+        """Round 2: an unreviewed hand-in's reviewer ended in an error (maybe its provider refusing it): starting it again
+        is the person's alone, whatever the Assistant's rounds allow"""
+        with mock.patch.object(commands, "rounds_used", lambda t: 1 + int(t.get("review_rounds_added") or 0)):
+            self.hand_in_unreviewed(rounds=1)
+        with self.assertRaises(Fail) as e:
+            self.assistant_more(n=3)
+        self.assertIn("only the person starts it again", str(e.exception))
+        self.assertEqual((self.task["state"], self.sent), ("ready", []), "nothing moved, nothing sent")
+        self.assertNotIn("review_rounds_added", self.task)
+        self.assertIn("review_without", self.task, "the person's hand-in without review stands")
+
+    def test_a_held_message_is_kept_by_the_tasks_key(self):
+        """Round 2: a live worker whose input holds unsent words: held by the task's key, so it outlives the terminal"""
+        from herdr_task import news
+        self.hand_in_unreviewed(rounds=2)
+        got = []
+        with mock.patch.object(news, "send_or_hold", lambda address, text, how="send", task=None: got.append((address, task)) or "held"):
+            v, text = self.press()
+        self.assertEqual(got, [("w1", self.store.key(self.task))])
+        self.assertEqual(v["delivered"], "queued")
+        self.assertIn("waits", text)
+
+    def test_a_refused_send_is_kept_not_lost(self):
+        from herdr_task import news
+        self.hand_in_unreviewed(rounds=2)
+        kept = []
+        with mock.patch.object(news, "send_or_hold", lambda *a, **k: None), \
+                mock.patch.object(news, "hold", lambda address, text, how, task=None: kept.append((address, task))):
+            v, text = self.press()
+        self.assertEqual(kept, [("w1", self.store.key(self.task))])
+        self.assertEqual((v["told"], v["delivered"]), (None, "queued"))
+        self.assertIn("is kept", text)
 
     def test_one_per_hand_in(self):
         self.held_used_up()

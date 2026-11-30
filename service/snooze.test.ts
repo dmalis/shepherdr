@@ -42,13 +42,34 @@ test("a snooze is kept, replaced, woken and let go, and survives a restart", () 
   expect(JSON.parse(readFileSync(file, "utf8"))).toEqual([]);
 });
 
+test("#673 round 2: a machine out of reach, or its tasks not read yet, never drops a snooze; its time still wakes it", () => {
+  let now = Date.UTC(2026, 10, 30, 12);
+  const file = join(dir, "offline.json");
+  const s = new Snoozes(file, () => now);
+  s.add({ key: "review:SHOP-1:5", until: now + DAY, task: "SHOP-1" });
+  const off = { attention: { at: now, actions: [] }, tasks: [{ id: "SHOP-1", on: "mini", state: "ready" }], machines: [{ machine: "mini", name: "Mac mini", status: "off" }] } as any;
+  const unread = { attention: { at: now, actions: [] }, tasks: [] } as any;
+  for (const snap of [off, unread, off, unread]) {
+    s.settle(snap);
+    now += GONE_MS;
+    s.settle(snap);
+    expect(s.list()).toHaveLength(1);
+  }
+  expect(JSON.parse(readFileSync(file, "utf8"))).toHaveLength(1);
+  // its time came: it wakes (and goes), even while its machine is out of reach
+  now += DAY;
+  expect(s.settle(off)).toEqual(["review:SHOP-1:5"]);
+  expect(s.list()).toEqual([]);
+});
+
 test("a restart's first snapshots, read before the tasks are, drop no snooze; one gone 10 minutes goes", () => {
   let now = Date.UTC(2026, 10, 30, 12);
   const file = join(dir, "restart.json");
   new Snoozes(file, () => now).add({ key: "review:SHOP-1:5", until: now + DAY, task: "SHOP-1" });
   now += 5 * 60_000;
   const s = new Snoozes(file, () => now);
-  const none = { attention: { at: now, actions: [] }, tasks: [] } as any;
+  // its task read fresh from its machine, its hand-in gone (merged)
+  const none = { attention: { at: now, actions: [] }, tasks: [{ id: "SHOP-1", on: "mini", state: "done" }], machines: [{ machine: "mini", name: "Mac mini", status: "on" }] } as any;
   expect(s.settle(none)).toEqual([]);
   now += GONE_MS - 1;
   s.settle(none);

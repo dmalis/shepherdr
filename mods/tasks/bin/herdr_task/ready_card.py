@@ -15,8 +15,9 @@ record, never guessed in the page.
 terminal): it adds one round through #617's person-only path (commands.add_round) when the rounds are used up, takes
 the task back to work and tells its worker to have it reviewed, with the task's own reviewer setting. Never another
 CLI after a refusal (AGENTS.md "Nothing that risks a ban"): the worker's `reviewed --go-ahead` starts the same reviewer.
-The Assistant's `review-more` on such a card takes the same path, only as #617's rules let it add a round itself
-(Rounds the Assistant may add, its rounds used, it decides the task's questions: assistant_grant), one per hand-in.
+The Assistant's `review-more` on a must-fix card takes the same path, only as #617's rules let it add a round itself
+(Rounds the Assistant may add, its rounds used, it decides the task's questions: assistant_grant), one per hand-in; never
+on an unreviewed one, whose reviewer's retry after an error is the person's alone (assistant_may).
 Nothing here starts, types into or reads an agent itself."""
 
 import re
@@ -166,6 +167,15 @@ def assistant_grant(s, t, labels):
     return {"by": "assistant", "n": mine + 1, "of": n, "for": held, "at": now()}
 
 
+def assistant_may(s, t, case):
+    """Fail when the Assistant may not take this card's Review again at all: an unreviewed hand-in's reviewer ended in an
+    error (maybe its provider refusing it), and starting it again is the person's alone (docs/agents-and-terms.md,
+    review_records' --go-ahead): #617's rounds allow more review, never a retry after an error."""
+    if case == UNREVIEWED:
+        raise Fail(f"{s.name(t)}'s reviewer ended in an error, which can be its provider refusing it: only the person starts "
+                   f"it again, with {WORDS} on its card. Nothing was added.")
+
+
 def takes_more(args, labels):
     """review-more from the Assistant on a Ready card held with Review again: the card's own path (again), within
     its settings. -> True when it took it (False: review-more's own path, as before)."""
@@ -204,6 +214,8 @@ def again(args, labels, by="person"):
             raise Fail(f"{s.name(t)} isn't waiting for you with an unreviewed hand-in or an open must-fix, so there is "
                        "nothing to review again. Nothing was changed.")
         on, rounds = review_limits(s, t)
+        if by == "assistant":
+            assistant_may(s, t, case)
         grant = assistant_grant(s, t, labels) if by == "assistant" else None
         added = False
         if rounds_used(t) >= rounds:
@@ -218,19 +230,28 @@ def again(args, labels, by="person"):
                      "Review again")
         note = worker_note(s, t, case, added, rounds, by)
         live = workers(s, t)
-        told, kept = None, False
+        told, kept, held = None, False, False
         from .news import hold, NO_AGENT, send_or_hold
-        r = send_or_hold(live[-1]["address"], note) if live else NO_AGENT
-        if r == NO_AGENT:
-            # its agent stopped: kept for the agent that restarts the task (news.take_kept), as ask_closed keeps one
+        # never lost: held by the task's key (it outlives its terminal), and kept the same way when it can't go now
+        r = send_or_hold(live[-1]["address"], note, task=s.key(t)) if live else NO_AGENT
+        if r == "sent":
+            told = live[-1]["address"]
+        elif r == "held":
+            held = True
+        else:
+            # its agent stopped, or hc refused the send: kept for its agent, or the one that restarts the task
+            # (news.take_kept), as ask_closed keeps one
             hold(live[-1]["address"] if live else f"task:{s.key(t)}", note, "send", task=s.key(t))
             kept = True
-        else:
-            told = live[-1]["address"] if r else None
         s.dirty = True
         v = view(s, t)
-    end = (f"; told {told}." if told else "; its agent had stopped: the message goes to it once it is restarted." if kept
-           else "; its agent didn't take the message: send it again from its chat.")
+    end = (f"; told {told}." if told else
+           "; its agent's input holds unsent words, so the message waits: it goes once they're sent or cleared, or to the "
+           "agent that restarts the task." if held else
+           "; its agent had stopped: the message goes to it once it is restarted." if r == NO_AGENT else
+           "; its agent didn't take it just now: the message is kept and goes to it, or to the agent that restarts "
+           "the task.")
     mine = f", added by you ({grant['n']} of {grant['of']})" if grant else ""
-    say(args, {**v, "again": case, "added": added, "told": told, **({"by": by} if grant else {})},
+    say(args, {**v, "again": case, "added": added, "told": told, "delivered": "sent" if told else "queued",
+               **({"by": by} if grant else {})},
         f"{s.name(t)} goes back for another review" + (f" ({rounds + 1} rounds now{mine})" if added else "") + end)

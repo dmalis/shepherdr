@@ -5,12 +5,14 @@
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DATA } from "./paths.ts";
-import { nextWake, settled, snoozeOf, type Snooze } from "../web/shared/snooze.ts";
+import { nextWake, settled, snoozeOf, SNOOZE_MAX_MS, type Snooze } from "../web/shared/snooze.ts";
+import { staleOf } from "../web/shared/attention.ts";
 import type { Snapshot } from "../web/shared/types.ts";
 
 const MAX = 500;
 /** an item away this long, in snapshots this service read, is gone (merged, answered): its snooze goes. Counted from
- *  when this run first missed it, so a restart's first snapshots, read before every machine's tasks are, drop nothing */
+ *  when this run first missed it, and only while its task is listed fresh from its machine (gone()): a restart's first
+ *  snapshots, read before every machine's tasks are, and a machine out of reach drop nothing */
 export const GONE_MS = 10 * 60_000;
 export const UNSAVED = "Shepherdr couldn't save it (its list of put-off items can't be written). Nothing changed.";
 export const NOT_A_TIME = "That isn't a time Not now can put it off until.";
@@ -79,14 +81,14 @@ export class Snoozes {
 
   /** after each snapshot's Needs you is worked out: drop what woke (its time came, something new about it) or stayed
    *  gone GONE_MS, and be woken for the next wake time. -> the keys that woke: their items are back, a new alert each */
-  settle(snap: Pick<Snapshot, "attention" | "last" | "tasks">): string[] {
+  settle(snap: Pick<Snapshot, "attention" | "last" | "tasks"> & Partial<Pick<Snapshot, "machines">>): string[] {
     const now = this.clock();
     const actions = [...(snap.attention?.actions ?? []), ...(snap.attention?.snoozed ?? [])];
     const { woke, gone } = settled(this.items, actions, snap, now);
-    const away = new Set(gone);
+    const away = new Set(gone.filter((k) => this.gone(k, snap, now)));
     for (const k of this.missing.keys()) if (!away.has(k)) this.missing.delete(k);
     const drop = new Set(woke);
-    for (const k of gone) {
+    for (const k of away) {
       const since = this.missing.get(k);
       if (since === undefined) this.missing.set(k, now);
       else if (now - since >= GONE_MS) drop.add(k);
@@ -99,6 +101,17 @@ export class Snoozes {
     }
     this.wakeAt(nextWake(this.items), now);
     return woke;
+  }
+
+  /** its item is known gone: its task is listed, read fresh from its machine (a machine out of reach, or one not read
+   *  yet, says nothing: its snooze stays, and its time still wakes it). One about no task, as before; one whose task
+   *  isn't listed at all goes once it is older than any time it could be put off for */
+  private gone(key: string, snap: Pick<Snapshot, "tasks"> & Partial<Pick<Snapshot, "machines">>, now: number): boolean {
+    const s = this.items.find((x) => x.key === key);
+    if (!s?.task) return true;
+    const t = snap.tasks?.find((x) => x.id === s.task);
+    if (!t) return now - s.at > SNOOZE_MAX_MS;
+    return !staleOf(snap, t.on);
   }
 
   private wakeAt(at: number | undefined, now: number) {

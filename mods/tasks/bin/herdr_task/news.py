@@ -991,17 +991,18 @@ def put_back(key, taken):
     not_going([x for _, x in taken])
 
 
-def send_or_hold(address, text, how="send"):
+def send_or_hold(address, text, how="send", task=None):
     """Sends it now, or holds it while the person is writing to that agent (or another program than its agent is in
     front). Returns "sent", "held", NO_AGENT (its agent isn't running: a plain shell is in front; nothing was typed or
-    kept, the caller decides) or None when it couldn't go (hc refused it)."""
+    kept, the caller decides) or None when it couldn't go (hc refused it). task: held for that task's key (hold()), so
+    it outlives its terminal and goes to the agent that restarts the task (dmalis/shepherdr#673)."""
     k = hc_json("get", address)
     f = front(k)
     if f == "shell":
         return NO_AGENT
     from .answer_first import answer_held  # dmalis/shepherdr#580: an answer held for it goes first
     if f == "other" or typing(address, k) or codex_busy(k) or (how == "news" and waits_for_news(k)) or answer_held(address):
-        hold(address, text, how)
+        hold(address, text, how, **({"task": task} if task else {}))
         return "held"
     if how == "news":
         return "sent" if news_send(address, text, check=False) else None
