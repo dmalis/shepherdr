@@ -5,8 +5,12 @@ as the whole description. Like gh's `--body-file`, `--pr-body-file <path>` reads
 a `--pr-body` whose whole value is an existing file's path is refused, naming `--pr-body-file`."""
 
 import os
+import shlex
 
 from .base import Fail
+
+BOTH = ("Give the pull request description once: --pr-body with its text, or --pr-body-file with the path of a file "
+        "that holds it, not both.")
 
 
 def take(args):
@@ -16,13 +20,48 @@ def take(args):
     body = getattr(args, "pr_body", None)
     if path is not None:
         if body is not None:
-            raise Fail("Give the pull request description once: --pr-body with its text, or --pr-body-file with the "
-                       "path of a file that holds it, not both.")
+            raise Fail(BOTH)
         args.pr_body = read(path)
         return
     if body is not None and is_path(body):
-        raise Fail(f"--pr-body takes the description's text, and {body.strip()!r} is the path of a file. To use that "
-                   f"file's text, give --pr-body-file {body.strip()} instead.")
+        raise Fail(path_given(body))
+
+
+def forward(argv):
+    """`herdr-task --on <machine> ready|reviewed …`: the file is the caller's, so it is read here and goes there as
+    --pr-body's text, and a --pr-body that is a file's path here is refused here (the other machine can't tell)."""
+    i = 1 if argv[:1] == ["--detach"] else 0
+    if argv[i:i + 1] not in (["ready"], ["reviewed"]):
+        return argv
+    out, body, path, k = [], None, None, 0
+    while k < len(argv):
+        a = argv[k]
+        flag, eq, val = a.partition("=")
+        if flag in ("--pr-body", "--pr-body-file"):
+            if not eq:
+                if k + 1 >= len(argv):
+                    return argv   # its own parser says what is missing
+                k, val = k + 1, argv[k + 1]
+            if flag == "--pr-body":
+                body = val
+            else:
+                path = val
+        else:
+            out.append(a)
+        k += 1
+    if path is not None and body is not None:
+        raise Fail(BOTH)
+    if path is not None:
+        body = read(path)
+    elif body is not None and is_path(body):
+        raise Fail(path_given(body))
+    return out + ([f"--pr-body={body}"] if body is not None else [])   # "=": text that starts with "-" stays text
+
+
+def path_given(body):
+    v = body.strip()
+    return (f"--pr-body takes the description's text, and {v!r} is the path of a file. To use that file's text, give "
+            f"--pr-body-file {shlex.quote(v)} instead.")
 
 
 def read(path):
@@ -41,6 +80,10 @@ def read(path):
         raise Fail(f"--pr-body-file: {path} isn't UTF-8 text. Save it as UTF-8 and run it again.")
     except OSError as e:
         raise Fail(f"--pr-body-file: couldn't read {path} ({e.strerror or e}).")
+    if "\0" in text:
+        # UTF-16 text without its mark reads as UTF-8 with NULs in it, which gh can't be given
+        raise Fail(f"--pr-body-file: {path} has NUL characters in it (UTF-16, maybe), not UTF-8 text. Save it as UTF-8 "
+                   "and run it again.")
     if not text.strip():
         raise Fail(f"--pr-body-file: {path} is empty. Write the pull request description in it, then run it again.")
     return text

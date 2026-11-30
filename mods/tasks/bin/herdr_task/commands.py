@@ -822,9 +822,9 @@ def quiet_ready(args):
 
 def cmd_ready(args):
     own_core_check()
+    pr_body_file.take(args)   # dmalis/shepherdr#692: --pr-body-file read; a path given as --pr-body refused
     if getattr(args, "nothing", False) or getattr(args, "told", None) is not None:
         return quiet_ready(args)
-    pr_body_file.take(args)   # dmalis/shepherdr#692: --pr-body-file read; a path given as --pr-body refused
     said, details = ready_words(args)
     with open_store(args) as s:
         t = s.find(args.id)

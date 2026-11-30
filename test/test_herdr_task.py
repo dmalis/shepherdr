@@ -15334,17 +15334,58 @@ class ReadyAndPrFlow(unittest.TestCase):
         empty, folder = self.body_file("  \n\n"), os.path.join(self.root, "notes")
         os.mkdir(folder)
         latin = self.body_file(b"caf\xe9\n", name="latin.md", mode="wb")
+        utf16 = self.body_file("Part of #692\n".encode("utf-16-le"), name="utf16.md", mode="wb")   # no mark: NULs
         for given, why in ((os.path.join(self.root, "gone.md"), "isn't a file here"), (folder, "it's a folder"),
-                           (empty, "is empty"), (latin, "isn't UTF-8"), ("", "needs the path")):
+                           (empty, "is empty"), (latin, "isn't UTF-8"), (utf16, "NUL characters"),
+                           ("", "needs the path")):
             with self.subTest(given=given):
                 code, said, args = self.cli_run("ready", "SHEP-1", "--pr-body-file", given)
                 self.assertEqual(code, 1)
                 self.assertIsNone(args)
                 self.assertIn(why, said)
-        code, said, args = self.cli_run("ready", "SHEP-1", "--pr-body", "Text.", "--pr-body-file", self.body_file("x"))
+        code, said, args = self.cli_run("ready", "SHEP-1", "--pr-body", "Text.", "--pr-body-file", self.body_file("x", name="x.md"))
         self.assertEqual((code, args), (1, None))
         self.assertIn("not both", said)
         self.assertNotIn("Text.", self.task.get("pr_body") or "")
+        # a quiet hand-in (--nothing, --told) checks the file too, before it can mark anything Done
+        self.patch(self.commands, "quiet_ready", lambda args: self.fail("a bad file must be refused first"))
+        code, said, args = self.cli_run("ready", "SHEP-1", "--nothing", "--pr-body-file", empty)
+        self.assertEqual(code, 1)
+        self.assertIn("is empty", said)
+
+    def test_the_refusal_quotes_a_path_with_a_space(self):
+        path = self.body_file(self.BODY, name="pr notes.md")
+        code, said, args = self.cli_run("ready", "SHEP-1", "--pr-body", path)
+        self.assertIn(f"--pr-body-file '{path}' instead", said)
+
+    def test_a_hand_in_on_another_machine_reads_the_callers_file_here(self):
+        """Review round 1: `--on <machine> ready` went there as typed, where the caller's file isn't: its path was
+        taken as the description. The file is read here and goes there as text; a path here is refused here."""
+        from herdr_task import cli
+        sent = []
+        self.patch(cli, "remote", lambda machine, argv: sent.append((machine, argv)) or 0)
+        path = self.body_file("- first point\n- second point\n")
+        code, said, _ = self.cli_run("--on", "box", "ready", "SHEP-1", "--summary", "Done.", "--pr-body-file", path)
+        self.assertEqual((code, sent[-1]), (0, ("box", ["ready", "SHEP-1", "--summary", "Done.",
+                                                        "--pr-body=- first point\n- second point\n"])))
+        code, said, _ = self.cli_run("--on", "box", "reviewed", "SHEP-1", f"--pr-body-file={path}")
+        self.assertEqual(sent[-1][1], ["reviewed", "SHEP-1", "--pr-body=- first point\n- second point\n"])
+        n = len(sent)
+        for argv in (["ready", "SHEP-1", "--pr-body", path], ["reviewed", "SHEP-1", f"--pr-body={path}"],
+                     ["ready", "SHEP-1", "--pr-body", "x", "--pr-body-file", path],
+                     ["ready", "SHEP-1", "--pr-body-file", os.path.join(self.root, "gone.md")]):
+            with self.subTest(argv=argv):
+                code, said, _ = self.cli_run("--on", "box", *argv)
+                self.assertEqual(code, 1)
+                self.assertEqual(len(sent), n)   # nothing sent
+        self.assertIn("--pr-body-file", said)
+        # other commands, and words as text, go as typed; the forwarded text parses as --pr-body there
+        self.cli_run("--on", "box", "ready", "SHEP-1", "--pr-body", "Words.")
+        self.assertEqual(sent[-1][1], ["ready", "SHEP-1", "--pr-body=Words."])
+        self.cli_run("--on", "box", "show", "SHEP-1", "--pr-body", path)
+        self.assertEqual(sent[-1][1], ["show", "SHEP-1", "--pr-body", path])
+        code, said, args = self.cli_run("ready", "SHEP-1", "--pr-body=- first point\n- second point\n")
+        self.assertEqual(args.pr_body, "- first point\n- second point\n")
 
     def test_accept_takes_a_draft_out_of_draft_before_merging(self):
         self.task.update(state="ready", pr={"number": 9, "url": "u", "repo": "o/r"}, pr_draft=True)

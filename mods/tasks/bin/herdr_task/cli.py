@@ -305,7 +305,8 @@ def main():
                   "Shepherdr there. Nothing sent.", file=sys.stderr)
             return 1
         try:
-            return remote(argv[1], argv[2:])
+            from .pr_body_file import forward   # dmalis/shepherdr#692: the caller's file, read here
+            return remote(argv[1], forward(argv[2:]))
         except Fail as e:
             if "--json" in argv:
                 print(json.dumps({"error": str(e)}))
