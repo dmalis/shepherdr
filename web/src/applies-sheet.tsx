@@ -65,7 +65,7 @@ function AppliesItem({ r, task }: { r: AppliesRow; task: boolean }) {
   return (
     <div className="ap-row">
       <dt>{r.label}</dt>
-      <dd className="ap-v">{r.value}</dd>
+      <dd className="ap-v" translate={r.path ? 'no' : undefined}>{r.value}</dd>
       <dd className="ap-m">
         <span className="ap-from" data-from={r.from}>{FROM_WORDS[r.from]}</span>
         <span className="ap-when">{when}</span>

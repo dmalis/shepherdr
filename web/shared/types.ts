@@ -2104,6 +2104,8 @@ export interface AppliesRow {
   cmd?: Partial<AgentPick>
   /** Final check: whether reviewer records cover it here (tasks.review_records; without them it never runs) */
   covered?: boolean
+  /** dmalis/shepherdr#643: the value is a file path, never translated */
+  path?: boolean
 }
 
 /** dmalis/shepherdr#602: what herdr-task keeps on a task that explains its settings, only what What applies here shows

@@ -175,7 +175,7 @@ export function repoApplies(l: Layers, opts: { plain?: boolean } = {}): AppliesR
   const vsOff = visionIsOff(vs.v)
   const vsPath = !vsOff && typeof vs.v === 'string' && !visionPathProblem(vs.v) ? vs.v.trim() : undefined
   row({ id: 'vision', label: VISION_LABEL, value: pluginOff || vsOff ? 'Off' : vsPath ?? VISION_DEFAULT, from: pluginOff ? 'everywhere' : vsOff || vsPath ? vs.from : 'default', when: 'brief',
-    ...(pluginOff ? { note: PLUGIN_OFF } : {}) })
+    ...(pluginOff ? { note: PLUGIN_OFF } : vsOff ? {} : { path: true }) })
   // fork #616: judged at ready and again at the merge itself (vision_hold.py); with the vision off, nothing is held
   const vc = valueOf(l, 'tasks', VISION_CHANGES_KEY)
   const vcv = visionChangesOf(vc.v)
@@ -308,10 +308,10 @@ export function taskApplies(project: AppliesRow[], f: TaskSettingFacts, t: Pick<
   if (vk) {
     const from = fromBy(vk.by)
     const state = VISION_STATE[vk.state]
-    push('vision', { value: vk.path, from, kept: true, when: 'brief', note: notes(state && `The file was ${state} when it started`, pluginNote), ...beside(pv, vk.path, from) })
+    push('vision', { value: vk.path, path: true, from, kept: true, when: 'brief', note: notes(state && `The file was ${state} when it started`, pluginNote), ...beside(pv, vk.path, from) })
   } else if (started) {
-    push('vision', { value: 'None kept', from: 'unknown', kept: true, when: 'brief', note: notes('It started before this setting, or with Project vision off', pluginNote), ...beside(pv, 'None kept', 'unknown') })
-  } else if (set.vision !== undefined && !pluginNote) push('vision', { value: visionIsOff(set.vision) ? 'Off' : String(set.vision), from: 'task', note: undefined })
+    push('vision', { value: 'None kept', path: undefined, from: 'unknown', kept: true, when: 'brief', note: notes('It started before this setting, or with Project vision off', pluginNote), ...beside(pv, 'None kept', 'unknown') })
+  } else if (set.vision !== undefined && !pluginNote) push('vision', { value: visionIsOff(set.vision) ? 'Off' : String(set.vision), path: visionIsOff(set.vision) ? undefined : true, from: 'task', note: undefined })
   else push('vision', null)
   // Changes to the vision file (fork #616): its own --set, an override; herdr-task doesn't record who set it. What holds
   // its merge for it beside it.

@@ -279,6 +279,8 @@ test('dmalis/shepherdr#643: Project vision: its path and source, off by false or
   expect(r({}, {}, { tasks: { vision: 'old.md' } })).toMatchObject({ value: 'old.md', from: 'legacy' })
   expect(r({ tasks: { vision: false } }, { tasks: { vision: 'docs/all.md' } })).toMatchObject({ value: 'Off', from: 'project' })
   for (const w of ['off', 'FALSE', ' none ']) expect(r({ tasks: { vision: w } }).value).toBe('Off')
+  // a path is shown untranslated; Off is a word
+  expect([r({}).path, r({ tasks: { vision: false } }).path]).toEqual([true, undefined])
   // a hand-edited value that isn't a path inside the project, or an empty one: herdr-task's default
   for (const bad of ['/etc/passwd', '../x.md', '']) expect(r({ tasks: { vision: bad } })).toMatchObject({ value: 'VISION.md', from: 'default' })
   // the plugin's switch is Everywhere's, and says so; Changes to the vision file notes it too
@@ -304,6 +306,7 @@ test('dmalis/shepherdr#643: a task’s Project vision: the copy it kept, its own
   // started before the setting, or with it off: nothing kept, never a guess
   const none = byId(taskApplies(project, { repo: '/r', launched }, t0)).vision
   expect(none).toMatchObject({ value: 'None kept', from: 'unknown', kept: true, usual: 'docs/vision.md, from This project', note: 'It started before this setting, or with Project vision off' })
+  expect(none.path).toBeUndefined()
   // not started: its own --set over the project's (false or an off word: Off); the project's with none
   expect(byId(taskApplies(project, { repo: '/r', set: { vision: 'part/VISION.md' } }, t0)).vision).toMatchObject({ value: 'part/VISION.md', from: 'task', usual: 'docs/vision.md' })
   expect(byId(taskApplies(project, { repo: '/r', set: { vision: false } }, t0)).vision).toMatchObject({ value: 'Off', from: 'task' })
