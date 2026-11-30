@@ -1363,10 +1363,11 @@ def newer_words(where, ref, head, left):
     return f" Your branch has a commit newer than it: {tip[:7]} (HEAD). {then}."
 
 
-def add_round(s, t, labels, wait=None, why=None):
+def add_round(s, t, labels, wait=None, why=None, grant=None):
     """Adds one review round to task t once all are used, never from the task's own agent or a reviewer. -> (its rounds
     now, the notice for its worker). dmalis/shepherdr#580: answer --review-more adds it the same way (wait: the wait it
-    answers). dmalis/shepherdr#617: the Assistant's own rounds only as its settings allow (overrides.plan)."""
+    answers). dmalis/shepherdr#617: the Assistant's own rounds only as its settings allow (overrides.plan).
+    dmalis/shepherdr#673: grant, one already worked out (a Ready card's Review again, ready_card.assistant_grant)."""
     if labels.get("herdr.task") == s.key(t) or labels.get("herdr.role") == "reviewer":
         raise Fail("A task's own agent can't add review rounds: say why in your chat and end your turn; your Assistant decides.")
     on, rounds = review_limits(s, t)
@@ -1378,7 +1379,7 @@ def add_round(s, t, labels, wait=None, why=None):
     if used < rounds:
         raise Fail(f"{s.name(t)} has used {used} of {rounds} review rounds; add one only when they are all used.")
     from . import overrides
-    overrides.keep_grant(t, overrides.plan(s, t, labels, wait, why))
+    overrides.keep_grant(t, grant or overrides.plan(s, t, labels, wait, why))
     t["review_rounds_added"] = int(t.get("review_rounds_added") or 0) + 1
     t.pop("review_out", None)
     s.dirty = True
@@ -1398,6 +1399,9 @@ def cmd_review_more(args):
     its rounds are used. The limit stops an agent reviewing for ever, so the task's own agent can never raise it. Its
     agent is told."""
     labels = caller_labels()
+    from . import ready_card  # dmalis/shepherdr#673: a Ready card held with Review again takes that path
+    if ready_card.takes_more(args, labels):
+        return
     with open_store(args) as s:
         t = s.find(args.id)
         used = rounds_used(t)

@@ -200,11 +200,65 @@ class ReviewAgain(unittest.TestCase):
         self.assertIn("once it is restarted", text)
         self.assertEqual(self.sent, [])
 
+    def assistant_more(self, n=1, who='assistant'):
+        """the Assistant's review-more on the held card: its settings let it add n rounds, its task's questions are who's"""
+        from herdr_task import overrides, review_decide
+        self.labels = {"herdr.role": "coordinator"}
+        with mock.patch.object(commands, "rounds_used", lambda t: 1 + int(t.get("review_rounds_added") or 0)), \
+                mock.patch.object(overrides, "allowance", lambda s, t: (n, None)), \
+                mock.patch.object(review_decide, "route", lambda s, t: who), \
+                mock.patch.object(commands, "caller_labels", lambda: self.labels):
+            commands.cmd_review_more(argparse.Namespace(id="SHEP-1", json=False, folder=None, why=None))
+        return self.out[-1]
+
+    def held_used_up(self):
+        with mock.patch.object(commands, "rounds_used", lambda t: 1 + int(t.get("review_rounds_added") or 0)):
+            self.hand_in_unreviewed(rounds=1)
+
+    def test_the_assistants_review_more_takes_the_same_path_within_its_settings(self):
+        """Found live: a held Ready card said review-more had nothing to decide, though the settings let it add rounds."""
+        self.held_used_up()
+        v, text = self.assistant_more(n=1)
+        self.assertTrue(v["added"])
+        self.assertEqual(self.task["review_rounds_added"], 1)
+        g = self.task["round_grants"][-1]
+        self.assertEqual((g["by"], g["n"], g["of"]), ("assistant", 1, 1))
+        self.assertTrue(g["for"].startswith("ready:"), "one per hand-in")
+        self.assertEqual(self.task["state"], "running")
+        self.assertIn("added by you (1 of 1)", text)
+        [(to, note)] = self.sent
+        self.assertIn("Your Assistant asked for another review", note)
+        self.assertIn('--go-ahead "Review again"', note)
+        a = self.task["head"]
+        self.assertEqual(review_risk.merge_hold(self.task, a), review_risk.HELD, "the merge hold stands, as with the button")
+
+    def test_past_the_settings_the_card_stays_the_persons(self):
+        for n, who, words in ((0, "assistant", "let you add no review round"), (1, "person", "questions are the person's")):
+            self.setUp()
+            self.held_used_up()
+            with self.assertRaises(Fail) as e:
+                self.assistant_more(n=n, who=who)
+            self.assertIn(words, str(e.exception))
+            self.assertIn("press Review again there", str(e.exception))
+            self.assertEqual(self.task["state"], "ready", "nothing moved")
+            self.assertNotIn("review_rounds_added", self.task)
+            self.assertEqual(self.sent, [])
+
+    def test_one_per_hand_in(self):
+        self.held_used_up()
+        h = self.task["risk_held"]["head"]
+        self.task["round_grants"] = [{"by": "person", "for": f"ready:{h}"}]
+        with self.assertRaises(Fail) as e:
+            self.assistant_more(n=2)
+        self.assertIn("already has a round added for this hand-in", str(e.exception))
+
     def test_the_seams_it_relies_on(self):
         """#673 pins: #617's add_round and its person-only plan, back_to_work, review_without's record, the CLI's verb."""
         import inspect
         from herdr_task import cli, link, overrides, review_without
-        self.assertEqual(list(inspect.signature(commands.add_round).parameters), ["s", "t", "labels", "wait", "why"])
+        self.assertEqual(list(inspect.signature(commands.add_round).parameters), ["s", "t", "labels", "wait", "why", "grant"])
+        self.assertIn("ready_card.takes_more(args, labels)", inspect.getsource(commands.cmd_review_more))
+        self.assertTrue(callable(overrides.allowance) and callable(overrides.assistant_grants) and callable(overrides.grants))
         self.assertIn("ready_card.hold(s, t, head, rec)", inspect.getsource(review_risk.policy))
         self.assertTrue(callable(commands.back_to_work) and callable(review_without.holds) and callable(overrides.kind))
         self.assertIn("review-again", link.ACTIONS)

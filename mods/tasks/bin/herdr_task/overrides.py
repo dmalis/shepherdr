@@ -7,7 +7,9 @@ How a task's work goes is set by the developer's settings. Two things may change
   task's rounds are used, it decides the task's questions, and a review decision blocks it. Each is a grant on the
   task (`round_grants`), shown "added by the Assistant (1 of N)"; one per decision (its wait's id). At the limit the
   round is refused, the wait stays open, and that same decision goes up to the developer at once, the Assistant's
-  recommendation first, its card's choices bound to the wait (`acts`).
+  recommendation first, its card's choices bound to the wait (`acts`). A Ready card held with Review again
+  (dmalis/shepherdr#673, ready_card.assistant_grant) is such a decision too, one per hand-in; past the limit its card
+  already waits for the developer.
 - **A task override** of Review, Review rounds, Final check, Merge or Who decides (add/edit --set, answer
   --final-check, a schedule's --set), clearing or pinning one too, is the developer's: their own call (no herdr-core
   terminal: their shell, Shepherdr's app), or their confirmation of the exact change an agent asked for (a request
