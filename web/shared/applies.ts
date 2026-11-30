@@ -8,6 +8,7 @@
 import type { AgentPick, AppliesFrom, AppliesRow, AppliesWhen, Task, TaskSettingFacts, WaitOwner } from './types.ts'
 import { ASK_AFTER_DEFAULT, askAfterOf, askAfterWords } from './ask-after.ts'
 import { DECIDES, DECIDES_DEFAULT, decidesOf } from './decides.ts'
+import { addedWords, DEFAULT as EXTRA_DEFAULT, extraRoundsOf, extraWords, type Field, KEY as EXTRA_KEY, whoSet } from './overrides.ts'
 
 /** a settings file's three layers for one repo, least specific first: Everywhere's, this machine's older one (set
  *  before machine scope went, SHEP-335: herdr-task still reads it), the repo's own (its "repos" entry, else the space
@@ -139,6 +140,10 @@ export function repoApplies(l: Layers, opts: { plain?: boolean } = {}): AppliesR
   const covered = valueOf(l, 'tasks', 'review_records').v !== false
   row({ id: 'final_check', label: 'Final check', value: onOff(fc.v === true && covered), from: fc.from, when: 'brief', covered,
     ...(fc.v === true && !covered ? { note: `Set to On. ${NO_RECORDS} here` } : {}) })
+  // dmalis/shepherdr#617: the rounds Shepherdr may add on its own (overrides.py allowance)
+  const xr = valueOf(l, 'tasks', EXTRA_KEY)
+  const xn = extraRoundsOf(xr.v) ?? EXTRA_DEFAULT
+  row({ id: 'extra_rounds', label: 'Shepherdr may add', value: extraWords(xn), from: xr.v === undefined ? 'default' : xr.from, when: 'round' })
   const rv = pickOf(l, 'reviewer')
   row({ id: 'reviewer', label: 'Reviewer', value: rv.from === 'default' ? 'The other CLI, else the task’s own' : pickWords(rv.pick), from: rv.from, when: 'brief', pick: rv.plain ?? rv.pick, ...(pickNote(rv) ? { note: pickNote(rv) } : {}) })
   const m = valueOf(l, 'tasks', 'merge')
@@ -198,12 +203,12 @@ export function taskApplies(project: AppliesRow[], f: TaskSettingFacts, t: Pick<
     : brief ? { value: onOff(brief.on), from: fromBy(brief.by), kept: true } : null)
   if (reviewOn) {
     const added = f.roundsAdded ?? 0
-    const plus = added ? `${added} added by Shepherdr` : undefined
+    const plus = addedWords(added, f.roundGrants)   // dmalis/shepherdr#617: who added each
     const projRounds = Number(/^\d+/.exec(at('rounds')?.value ?? '')?.[0]) || ROUNDS_DEFAULT
     const usual = { usual: rounds(projRounds) }
     const own = set.review_rounds !== undefined && set.review_rounds > 0 ? set.review_rounds : 0
     // a cap its brief's words set (brief_rounds.py), then one set for it by hand (edit tells a running task at once)
-    if (own && f.briefRounds === own) push('rounds', { value: rounds(own + added), from: 'task', kept: true, when: 'brief', ...usual, note: notes('Its brief caps it', plus) })
+    if (own && f.briefRounds === own) push('rounds', { value: rounds(own + added), from: 'task', kept: true, when: 'brief', ...usual, note: notes('Its brief set it, before settings decided', plus) })
     else if (own) push('rounds', { value: rounds(own + added), from: 'task', when: 'round', ...usual, ...(plus ? { note: plus } : {}) })
     // its own count, even 0, sets its brief's aside (settings.py show: "review_rounds" in its --set)
     else if (brief?.rounds && set.review_rounds === undefined) push('rounds', { value: rounds(brief.rounds + added), from: fromBy(brief.roundsBy), kept: true, ...(brief.rounds !== projRounds ? usual : {}), ...(plus ? { note: plus } : {}) })
@@ -222,6 +227,7 @@ export function taskApplies(project: AppliesRow[], f: TaskSettingFacts, t: Pick<
     if (f.mode && f.mode !== 'worktree') push('final_check', { ...shown, value: 'Off', note: on ? 'Set to On, but it needs a task in its own worktree' : 'Only for a task in its own worktree' })
     else if (!covered) push('final_check', { ...shown, value: 'Off', note: on ? `Set to On. ${NO_RECORDS} for it` : `${NO_RECORDS} for it` })
     else push('final_check', fc.from || covered !== pfc?.covered ? { ...shown, value: onOff(on), note: undefined } : null)
+    push('extra_rounds', null)   // dmalis/shepherdr#617: its project's, read when a round is asked for
     // Reviewer: the one its brief kept starts every round (review_records.py start); its own pick, from its next brief,
     // over the project's field by field (settings.py reviewer_pick: another CLI starts from its own defaults)
     const pr = at('reviewer')?.pick ?? {}
@@ -315,6 +321,13 @@ export function taskApplies(project: AppliesRow[], f: TaskSettingFacts, t: Pick<
       : f.base ? { value: `${f.base}, the folder’s branch then`, from: 'default', kept: true, when: 'worktree' }
         : { value: 'The folder’s current branch', from: 'default', when: 'worktree' })
   }
+  // dmalis/shepherdr#617: who set its own Review, Review rounds, Final check, Merge and Who decides
+  const field: Partial<Record<AppliesRow['id'], Field>> = { review: 'review', rounds: 'review_rounds', final_check: 'final_check', merge: 'merge', decides: 'decides' }
+  for (const r of out) {
+    const k = field[r.id]
+    const who = k && r.from === 'task' ? whoSet(f, k) ?? (k === 'review' ? whoSet(f, 'review_rounds') : undefined) : undefined
+    if (who) r.note = notes(who, r.note)
+  }
   return out
 }
 
@@ -364,6 +377,12 @@ export const BUILT_IN: { label: string; words: string; issue?: number }[] = [
   { label: 'Nothing to merge', words: 'A task in its own worktree that changed nothing and left no new files closes by itself, unless its merge waits for you.' },
   { label: 'Open questions', issue: 639,
     words: 'A task’s question to its Assistant stays open until it’s answered or settled. Herdr’s own notices to the task never close it. If a message to the task, or a newer question, closes it first, the task and its Assistant are both told: the task at its next rest, or at once when it asks the newer question, and its Assistant once one is running to take it, however long that takes, even after the task is archived.' },
+  { label: 'Extra review rounds', issue: 617,
+    words: 'Shepherdr adds a round on its own only as Shepherdr may add allows, once a task’s rounds are used and a review decision is left, one per decision. Past that it asks you once, with its recommendation, and the task waits.' },
+  { label: 'Changes to a task', issue: 617,
+    words: 'A task’s own Review, Review rounds, Final check, Merge and Who decides are yours. When an agent asks to change one, the task asks you on its card, and nothing changes until you say yes. A brief’s words never change them.' },
+  { label: 'Triage’s fixes', issue: 617,
+    words: 'A fix Triage adds asks you before it merges when Triage says so, or when Triage blocked it. Its scoring runs have no review.' },
   { label: 'Unconfirmed sends', issue: 598,
     words: 'When the page can’t confirm that a message you sent arrived, it stays in its chat as Not yet confirmed, with Remove. Shepherdr never sends it again by itself. Its own late answer still confirms it while the page stays open; after a reload it stays, however old, until you remove it or its chat is gone.' },
 ]

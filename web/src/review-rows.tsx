@@ -3,6 +3,7 @@
 // count and what a review must get fixed. Their words and values are the service's own rows' (core/settings.js).
 import { MUST_FIX, ROUNDS } from '@core/settings.js'
 import type { LevelConfig } from '@shared/types.ts'
+import { CHOICES as EXTRA, DEFAULT as EXTRA_DEFAULT, HINT as EXTRA_HINT, KEY as EXTRA_KEY } from '@shared/overrides.ts'
 import { tryAct } from './kernel.ts'
 import { Own, SRow } from './settings.tsx'
 import { Choice as Seg } from './choice.tsx'
@@ -35,6 +36,19 @@ export function ReviewRows({ place, lv, own }: { place: string; lv: LevelConfig;
       <SRow label={<>Final check<Own place={place} own={own('final_check')} k="final_check" /><small id={`final-check-hint-${place}`}>{FINAL}</small></>}>
         <Tgl label="Final check" describedBy={`final-check-hint-${place}`} on={!!lv.finalCheck} onChange={(v) => void set(place, 'final_check', v)} />
       </SRow>
+      <ExtraRounds place={place} lv={lv} own={own} />
     </>
+  )
+}
+
+/** dmalis/shepherdr#617: the rounds Shepherdr may add on its own (tasks.assistant_rounds); 0 unless set */
+function ExtraRounds({ place, lv, own }: { place: string; lv: LevelConfig; own: (k: string) => boolean }) {
+  const n = lv.assistantRounds ?? EXTRA_DEFAULT
+  const words = EXTRA.some(([x]) => x === n) ? EXTRA : [...EXTRA, [n, `${n} rounds`] as [number, string]]
+  return (
+    <SRow label={<>Shepherdr may add<Own place={place} own={own(EXTRA_KEY)} k={EXTRA_KEY} /><small id={`extra-rounds-hint-${place}`}>{EXTRA_HINT}</small></>} wrap>
+      <Seg label="Rounds Shepherdr may add" values={words.map((w) => w[1])} value={words.find(([x]) => x === n)![1]}
+        onChange={(v) => { const to = words.find((w) => w[1] === v)![0]; if (EXTRA.some(([x]) => x === to)) void set(place, EXTRA_KEY, to) }} />
+    </SRow>
   )
 }

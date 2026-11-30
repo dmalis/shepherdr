@@ -206,7 +206,24 @@ def cmd_answer(args):
             how = "settled" if settled else "answered"
             # dmalis/shepherdr#591: saved with the answer, and on its held entry: only what this save commits goes
             token = secrets.token_hex(8)
-            if hidden and hidden["id"] == args.wait and (not w or w["id"] != args.wait):
+            on_hidden = bool(hidden and hidden["id"] == args.wait and (not w or w["id"] != args.wait))
+            if not on_hidden:
+                if not w or w["id"] != args.wait:
+                    raise Fail(f"That wait on {name} is over or was replaced: nothing sent. herdr-task show {ref} says "
+                               f"what it waits on now.")
+                if w.get("kind") != "reply":
+                    fix = "herdr-task fix" if w.get("kind") == "attention" else "a restart (herdr-task resume)"
+                    raise Fail(f"{name} doesn't wait on a reply but on {w.get('kind')}: nothing sent. That takes {fix}.")
+                if wait_record.answered(w):
+                    raise Fail(f"That wait on {name} is answered already: nothing sent again.")
+            notice, want = None, (None, None)
+            # dmalis/shepherdr#617: the decision (a round's grant, or the cap's hand-up; Final check the person's) is
+            # checked and kept before the wait is answered: a refusal leaves it open and answerable
+            if more or final is not None:
+                from .answer_first import decide
+                said, notice, want = decide(s, t, more, final, me, args.wait, text)
+                text = f"{text} {said}".strip()
+            if on_hidden:
                 # feedback 5e26511521: its worker's typed ask, open while another wait (a conflict, failing checks)
                 # holds the task's wait record: answered by its own id, that other wait left as it is
                 if follow is not None:
@@ -216,14 +233,6 @@ def cmd_answer(args):
                 hidden.pop("hidden", None)
                 typed = True
             else:
-                if not w or w["id"] != args.wait:
-                    raise Fail(f"That wait on {name} is over or was replaced: nothing sent. herdr-task show {ref} says "
-                               f"what it waits on now.")
-                if w.get("kind") != "reply":
-                    fix = "herdr-task fix" if w.get("kind") == "attention" else "a restart (herdr-task resume)"
-                    raise Fail(f"{name} doesn't wait on a reply but on {w.get('kind')}: nothing sent. That takes {fix}.")
-                if wait_record.answered(w):
-                    raise Fail(f"That wait on {name} is answered already: nothing sent again.")
                 if follow is not None:
                     # dmalis/shepherdr#558: the deciding side moves the must-fix to a follow-up: ready takes this commit
                     from .review_decide import follow_up
@@ -232,11 +241,6 @@ def cmd_answer(args):
                 typed = bool(a and a.get("id") == w["id"] and w.get("typed"))
             if typed and not a.get("outcome"):
                 a["outcome"] = {"how": how, "at": at, "token": token}
-            notice, want = None, (None, None)
-            if more or final is not None:
-                from .answer_first import decide
-                said, notice, want = decide(s, t, more, final, me)
-                text = f"{text} {said}".strip()
             line = answer_line(ref, args.wait, None if settled else text) if (typed or not settled) else None
             to = kept = None
             if line:

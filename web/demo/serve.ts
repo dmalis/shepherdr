@@ -19,6 +19,8 @@
 // `?case=asks` has #notes' Shepherdr asking in plain words, nothing running there, and the portal space idle with a task up next.
 // `?case=stalls` is the quiet stall view (dmalis/shepherdr#488): an install held over Tasks, a task in #shop gone quiet, and
 // one overdue wait of each kind under them (dmalis/shepherdr#597, data.ts STALL_WAITS).
+// `?case=law` (dmalis/shepherdr#617): Shepherdr may add 2 rounds everywhere and none in shop; SHOP-21's review decision at
+// that cap is yours, with Shepherdr's recommendation, and SHOP-25's agent asks to turn its Final check off.
 // `?case=slowfiles` makes Files answer after 4 s (loading); #notes' folder is empty and #blog's can't be read (UI 18).
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -40,7 +42,7 @@ let CASE = caseCookie(port), BUILD = `demo-build-${port}`
 const cookieOf = (req: Request, name: string) => new RegExp(`(?:^|;\\s*)${name}=(\\w+)`).exec(req.headers.get('cookie') ?? '')?.[1]
 /** the days a page can be opened on (?case=…, each its own snapshot in data.ts); any other case (fail, nopics,
  *  slowfiles) shows the normal day and changes only how the demo answers */
-const MODES = ['normal', 'empty', 'down', 'more', 'long', 'one', 'five', 'post', 'ship', 'machines', 'handup', 'triage', 'drafts', 'cards', 'radar', 'asks', 'stalls', 'gate'] as const
+const MODES = ['normal', 'empty', 'down', 'more', 'long', 'one', 'five', 'post', 'ship', 'machines', 'handup', 'triage', 'drafts', 'cards', 'radar', 'asks', 'stalls', 'gate', 'law'] as const
 type Mode = (typeof MODES)[number]
 const modeOf = (c: string | undefined): Mode => ((MODES as readonly string[]).includes(c ?? '') ? (c as Mode) : 'normal')
 type Sock = { send(s: string): void; data: { mode: Mode; watch: string[]; app?: string; build?: string } }

@@ -1,0 +1,4 @@
+{
+  "round.sends.0.text": "Extra review rounds only as a setting allows (#617): the Assistant's settings block has a line saying how many review rounds it may add to a task on its own (tasks.assistant_rounds, none by default: past it the decision goes to the person), and that a task's Review, Review rounds, Final check, Merge and Who decides change only on the person's yes",
+  "start.sends.0.argv.33": "Extra review rounds only as a setting allows (#617): the worker's Settings block says its Review, Review rounds, Final check, Merge and Who decides come from its settings, not the brief's prose, and change only on the person's yes (an agent's edit waits on the task's card)"
+}

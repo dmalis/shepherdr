@@ -789,7 +789,7 @@ export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
     if (!r || !b.job.startsWith("b:") || !(await r.stopJob(b.job.slice(2)))) throw new Error("It isn't running any more.");
     return { ok: true };
   }
-  else if ((b?.type === "close" || b?.type === "delete" || b?.type === "archive" || b?.type === "reopen" || b?.type === "follow-up" || b?.type === "task-resume" || b?.type === "schedule" || b?.type === "task-start" || b?.type === "task-move" || b?.type === "task-rename" || b?.type === "task-urgent" || b?.type === "task-handup-settled" || b?.type === "task-queue-checked") && typeof b.chat === "string") {
+  else if ((b?.type === "close" || b?.type === "delete" || b?.type === "archive" || b?.type === "reopen" || b?.type === "follow-up" || b?.type === "task-resume" || b?.type === "schedule" || b?.type === "task-start" || b?.type === "task-move" || b?.type === "task-rename" || b?.type === "task-urgent" || b?.type === "task-handup-settled" || b?.type === "task-queue-checked" || b?.type === "task-decide" || b?.type === "task-override") && typeof b.chat === "string") {
     // a task's row menu: its chat key is "<task>/worker" (or 2.1's "/Agent")
     const t = compat.taskOf(b.chat.split("/")[0]);
     if (!t) throw new Error("That task isn't here any more.");
@@ -932,6 +932,32 @@ export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
       let out: any = null;
       try { out = JSON.parse(r.stdout); } catch {}
       if (r.code !== 0 || out?.error) return { ok: false, error: out?.error || r.stderr.trim().split("\n").pop() || "It wasn't noted." };
+      return { ok: true };
+    }
+    // dmalis/shepherdr#617: a hand-up's choice Herdr does itself (its acts), as the person's answer to that wait: one
+    // more review round, or Final check off for it. herdr-task runs with no terminal here, so it is the person's
+    case "task-decide": {
+      const { ref, folder, machine } = taskOf(b);
+      const wait = str(b.wait, 80);
+      if (!/^[0-9a-f]{6,32}$/.test(wait) || (b.act !== "review_more" && b.act !== "final_check_off")) throw new Error("Not a choice this card offers.");
+      // the answer's words are the choice's own (review_decide.CHOICES: no leading dash), placed before the --folder
+      // and --json task() adds: an answer after "--" would swallow them
+      const words = b.act === "review_more" ? "Add a review round" : "Turn Final check off for it";
+      const r = await task(["answer", ref, "--wait", wait, ...(b.act === "review_more" ? ["--review-more"] : ["--final-check", "off"]), words], folder, machine);
+      let out: any = null;
+      try { out = JSON.parse(r.stdout); } catch {}
+      if (r.code !== 0 || out?.error) return { ok: false, error: out?.error || r.stderr.trim().split("\n").pop() || "It didn't go through." };
+      return { ok: true };
+    }
+    // dmalis/shepherdr#617: the person's yes or no to a change an agent asked for on a task (herdr-task override)
+    case "task-override": {
+      const { ref, folder, machine } = taskOf(b);
+      const id = str(b.request, 40);
+      if (!/^[0-9a-f]{6,32}$/.test(id) || typeof b.yes !== "boolean") throw new Error("Not a request on this task.");
+      const r = await task(["override", ref, "--request", id, b.yes ? "--yes" : "--no"], folder, machine);
+      let out: any = null;
+      try { out = JSON.parse(r.stdout); } catch {}
+      if (r.code !== 0 || out?.error) return { ok: false, error: out?.error || r.stderr.trim().split("\n").pop() || "It didn't go through." };
       return { ok: true };
     }
     // Move to another space: only before the task has started, and on the same machine

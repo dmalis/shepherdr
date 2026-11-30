@@ -366,6 +366,21 @@ export interface HandUp {
   lead: string
   /** taken back (ms): Shepherdr has the answer, or the person picked a choice. Its deadline no longer hands it up */
   settled?: number
+  /** dmalis/shepherdr#617: choices Herdr does itself on this wait, run as the person (review_more: one more review
+   *  round; final_check_off: Final check off for it), not sent as chat words */
+  acts?: Partial<Record<string, 'review_more' | 'final_check_off'>>
+}
+
+/** dmalis/shepherdr#617: a change of a task's own Review, Review rounds, Final check, Merge or Who decides an agent
+ *  asked for: it applies only once the person says yes on the task's card (herdr-task override) */
+export interface OverrideAsk {
+  id: string
+  field: 'review' | 'review_rounds' | 'final_check' | 'merge' | 'decides'
+  /** the value it would set (as herdr-task keeps it); null: back to its settings' */
+  value: string | number | null
+  /** who asked: the Assistant, its worker, an agent */
+  by: string
+  at: number
 }
 
 /** dmalis/shepherdr#488 (plugin stalls): a Working task that went quiet or is far past its time, as herdr-task's news
@@ -2023,6 +2038,8 @@ export interface LevelConfig {
   decides?: 'person' | 'assistant'
   /** fork #581: the project's vision file (tasks.vision), a path inside the project; VISION.md unless set; false: off for this project */
   vision?: string | false
+  /** dmalis/shepherdr#617: the review rounds Shepherdr may add to a task on its own (tasks.assistant_rounds; 0) */
+  assistantRounds?: number
 }
 
 /** dmalis/shepherdr#602 (web/shared/applies.ts): where a value that shapes tasks comes from. legacy: a machine's own
@@ -2034,7 +2051,7 @@ export type AppliesFrom = 'everywhere' | 'project' | 'task' | 'default' | 'legac
 export type AppliesWhen = 'added' | 'brief' | 'round' | 'ready' | 'brief-ready' | 'wait' | 'launch' | 'queued' | 'worktree' | 'moved' | 'unrecorded'
 /** one row of What applies here */
 export interface AppliesRow {
-  id: 'review' | 'rounds' | 'must_fix' | 'final_check' | 'reviewer' | 'merge' | 'proof' | 'decides' | 'ask_after' | 'agent' | 'checkout' | 'base'
+  id: 'review' | 'rounds' | 'must_fix' | 'final_check' | 'extra_rounds' | 'reviewer' | 'merge' | 'proof' | 'decides' | 'ask_after' | 'agent' | 'checkout' | 'base'
   label: string
   value: string
   from: AppliesFrom
@@ -2071,6 +2088,13 @@ export interface TaskSettingFacts {
   decidesKept?: { value: string; by?: string | null }
   /** rounds Shepherdr added (review-more) */
   roundsAdded?: number
+  /** dmalis/shepherdr#617: who added each round (herdr-task's round_grants): Shepherdr's own as "k of N" */
+  roundGrants?: { by: 'assistant' | 'person'; n?: number; of?: number }[]
+  /** dmalis/shepherdr#617: who set each of its own Review, Review rounds, Final check, Merge and Who decides
+   *  (herdr-task's overrides; never an agent's words) */
+  overrides?: Partial<Record<'review' | 'review_rounds' | 'final_check' | 'merge' | 'decides', { by: 'person' | 'triage' | 'schedule'; how?: 'direct' | 'confirmed'; asked?: 'shepherdr' | 'agent'; said?: string; rule?: string; title?: string }>>
+  /** dmalis/shepherdr#617: changes an agent asked for, waiting for the person's yes on its card */
+  overrideAsks?: OverrideAsk[]
   /** the Review rounds its brief's own words set (herdr-task brief_rounds): set.review_rounds equal to it is that cap */
   briefRounds?: number
   /** whether reviewer records cover it, as kept on it (none: the setting decides) */

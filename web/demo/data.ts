@@ -381,6 +381,41 @@ const stallsDay = (s: Snapshot): Snapshot => ({
     : t.id === 'SHOP-15' ? { ...t, status: 'need' as const, state: 'need' as const, needsAt: NOW - 6 * min, sub: MENU_ROW, report: { ...t.report, msg: MENU_ROW, paused: true } } : t)),
 })
 
+// ?case=law (dmalis/shepherdr#617, "Switches are law"): Everything lets Shepherdr add up to 2 review rounds, shop sets
+// its own None. SHOP-21 used the round Shepherdr added (1 of 2) and one you added; at its next decision Shepherdr may add
+// no more there, so the decision is yours, with its recommendation, and Add a review round runs on the card itself.
+// SHOP-25's task agent asked to turn its Final check off: nothing changes until you say yes on its card.
+const LAW_WAIT = 'w-shop21-law'
+const lawDay = (s: Snapshot): Snapshot => {
+  const c = s.config!
+  const shop = '/Users/sam/dev/shop'
+  const own: Record<string, object> = { ...OWN, [shop]: { ...OWN[shop], tasks: { ...(OWN[shop] as any).tasks, assistant_rounds: 0 } } }
+  const everywhere = { ...EVERYWHERE, tasks: { ...EVERYWHERE.tasks, assistant_rounds: 2 } }
+  return {
+    ...s,
+    config: { ...c, all: { ...c.all, review: true, rounds: 2, assistantRounds: 2 },
+      repos: c.repos!.map((r) => ({ ...r, assistantRounds: r.key === shop ? 0 : 2, own: r.key === shop ? [...(r.own ?? []), 'assistant_rounds'] : r.own,
+        applies: repoApplies({ everywhere, legacy: {}, project: own[r.key] ?? {} }) })) },
+    needs: [...(s.needs ?? []), { id: 'attention', chat: 'SHOP-21/worker', place: P.shop, task: 'SHOP-21', at: NOW - 3 * min, text: 'Review is used up', assistantFirst: true as const }],
+    tasks: s.tasks.map((t) => t.id === 'SHOP-21' ? {
+      ...t, status: 'need' as const, state: 'need' as const, needsAt: NOW - 3 * min, checksWait: undefined, pr: undefined,
+      agent: { chat: 'SHOP-21/worker', role: 'worker', cli: 'claude', status: 'need', running: true, age: '', note: '' },
+      report: { msg: 'Review is used up', progress: 95, paused: true },
+      settings: { ...t.settings!, applies: own[shop] ? repoApplies({ everywhere, legacy: {}, project: own[shop] }) : undefined, set: { review_rounds: 2, merge: 'ask' }, holds: undefined,
+        brief: { on: true, by: 'repo', rounds: 2, roundsBy: 'repo', finalCheck: true, finalCheckBy: 'repo' },
+        roundsAdded: 2, roundGrants: [{ by: 'assistant', n: 1, of: 2 }, { by: 'person' }],
+        overrides: { review_rounds: { by: 'person', how: 'direct' }, merge: { by: 'person', how: 'confirmed', asked: 'shepherdr' } } },
+      wait: { id: LAW_WAIT, gen: 1, kind: 'reply', first: NOW - 3 * min, deadline: NOW + 2 * min,
+        up: { at: NOW - 3 * min, lead: LAW_WAIT, what: 'Review is used up and Shepherdr may add no more rounds here: add one?',
+          why: 'Shepherdr recommends: add a review round: the last fix changed how thumbnails are cached, and no reviewer read it.',
+          choices: ['Add a review round', 'Move it to a follow-up issue', 'Turn Final check off for it'],
+          acts: { 'Add a review round': 'review_more', 'Turn Final check off for it': 'final_check_off' } } },
+    } : t.id === 'SHOP-25' ? {
+      ...t, settings: { repo: shop, mode: 'worktree' as const, base: 'main', overrideAsks: [{ id: 'a1b2c3d4e5f6', field: 'final_check' as const, value: 'off', by: 'its worker', at: NOW - 2 * min }] },
+    } : t),
+  }
+}
+
 const asksDay = (s: Snapshot): Snapshot => ({
   ...s,
   last: { ...s.last, [P.notes]: 4 },
@@ -492,9 +527,10 @@ const HANDUP: Record<string, Partial<Task>> = {
     wait: { id: 'w-shop21', gen: 1, kind: 'attention', first: NOW - 9 * min, deadline: NOW - 4 * min } },
 }
 
-export function snapshot(mode: 'normal' | 'empty' | 'down' | 'more' | 'long' | 'one' | 'five' | 'post' | 'ship' | 'machines' | 'handup' | 'triage' | 'drafts' | 'cards' | 'radar' | 'asks' | 'stalls' | 'gate' = 'normal'): Snapshot {
+export function snapshot(mode: 'normal' | 'empty' | 'down' | 'more' | 'long' | 'one' | 'five' | 'post' | 'ship' | 'machines' | 'handup' | 'triage' | 'drafts' | 'cards' | 'radar' | 'asks' | 'stalls' | 'gate' | 'law' = 'normal'): Snapshot {
   if (mode === 'asks') return asksDay(snapshot('normal'))
   if (mode === 'stalls') return stallsDay(snapshot('normal'))
+  if (mode === 'law') return lawDay(snapshot('normal'))   // dmalis/shepherdr#617
   if (mode === 'radar') return radarDayOf(snapshot('normal'))
   if (mode === 'triage') return triageDay(snapshot('normal'))
   if (mode === 'drafts') return draftsDay(snapshot('triage'))

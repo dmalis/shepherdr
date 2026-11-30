@@ -30,7 +30,11 @@ export function handUpOf(raw: unknown): HandUp | undefined {
   const why = typeof u.why === "string" ? u.why.trim().slice(0, 300) : "";
   const choices = Array.isArray(u.choices) ? [...new Set(u.choices.filter((c): c is string => typeof c === "string").map((c) => c.trim().slice(0, 40)).filter(Boolean))].slice(0, 4) : [];
   const settled = Number(u.settled);
-  return { at, what, lead: u.lead.slice(0, 64), ...(why ? { why } : {}), ...(choices.length ? { choices } : {}), ...(Number.isFinite(settled) && settled > 0 ? { settled } : {}) };
+  // dmalis/shepherdr#617: which of its choices Herdr does itself on this wait (herdr_task/overrides.py bind_acts)
+  const acts = Object.fromEntries(Object.entries(u.acts && typeof u.acts === "object" ? u.acts as Record<string, unknown> : {})
+    .filter(([c, a]) => choices.includes(c) && (a === "review_more" || a === "final_check_off"))) as HandUp["acts"];
+  return { at, what, lead: u.lead.slice(0, 64), ...(why ? { why } : {}), ...(choices.length ? { choices } : {}), ...(Number.isFinite(settled) && settled > 0 ? { settled } : {}),
+    ...(acts && Object.keys(acts).length ? { acts } : {}) };
 }
 
 /** what a task carries of its wait (service/next.ts enrich): x is its row's facts (service/model.ts: wait, keeps_waits),

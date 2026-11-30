@@ -474,9 +474,11 @@ class AMustFixMovedToAFollowUp(Base):
         for form in (f'answer --wait {wid} --review-more "<what to fix>"', f"answer --wait {wid} --final-check off",
                      f"answer --wait {wid} --follow-up <issue>"):
             self.assertIn(form, q)
-        from herdr_task import asks
+        from herdr_task import asks, overrides
+        # dmalis/shepherdr#617: the Assistant's own round, as its settings allow one
         with mock.patch.object(commands, "review_limits",
-                               lambda s, t: (True, self.rounds + int(t.get("review_rounds_added") or 0))):
+                               lambda s, t: (True, self.rounds + int(t.get("review_rounds_added") or 0))), \
+                mock.patch.object(overrides, "allowance", lambda s, t: (1, "all")):
             asks.cmd_answer(argparse.Namespace(id="SHEP-1", json=False, text="Fix the draft loss only.", wait=wid,
                                                settled=False, follow_up=None, review_more=True, final_check=None))
         [message] = self.sent  # one held entry: it goes, or waits, whole

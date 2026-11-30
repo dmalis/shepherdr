@@ -4,6 +4,7 @@
 import type { TaskSettingFacts } from "../web/shared/types.ts";
 import { argvPick, repoApplies, type Layers } from "../web/shared/applies.ts";
 import { readyWait } from "../core/tasks.js";
+import { overrideFacts } from "../web/shared/overrides.ts";
 
 const obj = (v: unknown): any => (v && typeof v === "object" && !Array.isArray(v) ? v : {});
 const word = (v: unknown, n = 80) => (typeof v === "string" && v.trim() ? v.trim().slice(0, n) : undefined);
@@ -102,6 +103,7 @@ export function taskFacts(task: any): Omit<TaskSettingFacts, "repo"> {
   const d = t.brief_decides;
   if (d && typeof d === "object" && word(d.value, 20)) out.decidesKept = { value: word(d.value, 20)!, ...("by" in d ? { by: by(d.by) } : {}) };
   if (Number.isInteger(t.review_rounds_added) && t.review_rounds_added > 0) out.roundsAdded = t.review_rounds_added;
+  Object.assign(out, overrideFacts(t));   // dmalis/shepherdr#617
   const rv = { agent: word(t.reviewer, 40), model: word(t.reviewer_model), effort: word(t.reviewer_effort, 20) };
   if (rv.agent || rv.model || rv.effort) out.reviewer = Object.fromEntries(Object.entries(rv).filter(([, v]) => v)) as any;
   // the reviewer its brief kept (review_reviewer): its CLI, model and effort, never its command

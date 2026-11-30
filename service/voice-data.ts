@@ -70,6 +70,8 @@ export const WRITES = [
   "task-handup-settled",
   // dmalis/shepherdr#576: I checked GitHub, on an earlier merge queue entry's card
   "task-queue-checked",
+  // fork #617: a used-up review's card choice (Add a review round, Turn Final check off), an agent's requested change confirmed or kept
+  "task-decide", "task-override",
   // schedules: Run now, Pause, Resume, Edit
   "automation",
   // Triage (fork #235): a yes card's Yes or No, Make its schedule

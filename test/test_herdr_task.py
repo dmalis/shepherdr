@@ -7864,7 +7864,7 @@ class AssistantSettings(unittest.TestCase):
         # nothing differs from Herdr's default: no line says who set it
         self.assertNotIn("; set for", note)
         self.assertNotIn("; your setting", note)
-        self.assertEqual(len(note.split("\n")), 20)  # head, 16 lines (Who decides: dmalis/shepherdr#551, Suggested replies, Urgent tasks: dmalis/shepherdr#119, Asking the person, Answering a task's wait, Repo settings), briefs that work as written (dmalis/shepherdr#442), how to use a project vision (dmalis/shepherdr#581), the Reactions guide
+        self.assertEqual(len(note.split("\n")), 21)  # head, 17 lines (Who decides: dmalis/shepherdr#551, Rounds the Assistant may add: #617, Suggested replies, Urgent tasks: dmalis/shepherdr#119, Asking the person, Answering a task's wait, Repo settings), briefs that work as written (dmalis/shepherdr#442), how to use a project vision (dmalis/shepherdr#581), the Reactions guide
         self.assertIn("- Repo settings: none (every repo has the task lines above)", note)
         self.assertIn("the task lines below are Everywhere's", note)
         from herdr_task.reply_note import SETTINGS_ON  # dmalis/shepherdr#499: the brief's line, one rule
@@ -7900,7 +7900,7 @@ class AssistantSettings(unittest.TestCase):
         labels = self.terminals["t5"]["labels"]
         self.assertEqual(labels["herdr.reactions"], "off")
         self.assertEqual(sorted(self.aset.parse(labels["herdr.settings"])),
-                         sorted(["review", "merge", "decides", "proof", "agent", "base", "worktrees", "notes", "setup", "reactions", "suggestions", "feedback", "urgent", "asking", "answers", "repos"]))
+                         sorted(["review", "merge", "decides", "extra_rounds", "proof", "agent", "base", "worktrees", "notes", "setup", "reactions", "suggestions", "feedback", "urgent", "asking", "answers", "repos"]))
         # a space on / (root), its file not moved yet: its task values are the / folder's, not the shop repo's
         self.assistant("t6", "sp2")
         other = self.aset.session_note("t6")
@@ -9166,11 +9166,11 @@ class TaskFlow(unittest.TestCase):
             block = settings.settings_block(self.store, self.task, sources=True)
             # dmalis/shepherdr#602: with what its repo's tasks get now beside it
             self.assertIn(f"- Review rounds: at most 4 (its brief's: your setting everywhere when it started; usually {usual} here)", block)
-            self.assertIn("- Review: on (set by the assistant for this task)", block)
+            self.assertIn("- Review: on (set for this task before Shepherdr asked the person)", block)
         # its own --set review.rounds still wins at once, and says so
         settings.set_task(self.task, "review.rounds", "2")
         self.assertEqual(settings.review_limits(self.store, self.task), (True, 2))
-        self.assertIn("- Review rounds: at most 2 (set by the assistant for this task; usually 3 here)",
+        self.assertIn("- Review rounds: at most 2 (set for this task before Shepherdr asked the person; usually 3 here)",
                       settings.settings_block(self.store, self.task, sources=True))
 
     def test_rounds_inherited_overridden_and_kept_from_the_brief(self):
@@ -9185,9 +9185,9 @@ class TaskFlow(unittest.TestCase):
         self.assertIn("- Review rounds: at most 2 (this repo's setting)\n", settings.settings_block(self.store, self.task, sources=True))
         settings.set_task(self.task, "review.rounds", "7")
         self.assertEqual((rounds()["value"], rounds()["by"], rounds()["usual"]), (7, "task", 2))
-        self.assertIn("- Review rounds: at most 7 (set by the assistant for this task; usually 2 here)",
+        self.assertIn("- Review rounds: at most 7 (set for this task before Shepherdr asked the person; usually 2 here)",
                       settings.settings_block(self.store, self.task, sources=True))
-        self.assertIn("- Review rounds: at most 7 (set by the assistant for this task)\n", settings.settings_block(self.store, self.task))
+        self.assertIn("- Review rounds: at most 7 (set for this task before Shepherdr asked the person)\n", settings.settings_block(self.store, self.task))
         settings.set_task(self.task, "review.rounds", "")
         self.task["agents"] = [{"argv": ["claude"], "agent": "claude"}]
         settings.keep_review(self.store, self.task)
@@ -18737,7 +18737,7 @@ class WorkersNeverStallProof(unittest.TestCase):
 
 
 class WorkersNeverStallRounds(unittest.TestCase):
-    """dmalis/shepherdr#215: a brief that names its review rounds sets the task's Review rounds, so ready counts the
+    """dmalis/shepherdr#215, changed by #617: a brief that names its review rounds sets nothing now (its Settings block wins), so ready counts the
     rounds its agent was told; --set review.rounds wins; an unclear brief sets nothing. Scheduled's real store."""
     run_cmd, add, task = Scheduled.run_cmd, Scheduled.add, Scheduled.task
 
@@ -18756,34 +18756,34 @@ class WorkersNeverStallRounds(unittest.TestCase):
                       "Never do at most 3 review rounds here.", "Two review rounds went fine.", "", None):
             self.assertIsNone(n(words), words)
 
-    def test_add_sets_them_and_ready_counts_them(self):
-        from herdr_task.settings import review_limits
+    def test_a_briefs_words_set_no_rounds(self):
+        """dmalis/shepherdr#617: its Settings block's Review rounds win over the brief's words, so they set nothing
+        now; ready counts the rounds its agent was told. The person's own --set does, kept as theirs."""
+        from herdr_task.settings import review_limits, settings_block
         self.add("Fix login", prompt="Fix the login. At most 2 review rounds.", here=True)
         t = self.task(1)
-        self.assertEqual(t["set"]["review_rounds"], 2)
+        self.assertNotIn("review_rounds", t.get("set") or {})
         with self.store_mod.Store(self.store_mod.locate(self.folder), write=False) as s:
-            self.assertEqual(review_limits(s, s.find(1)), (True, 2))
+            self.assertEqual(review_limits(s, s.find(1))[1], 0)
+            self.assertIn("Review rounds, Final check, Merge and Who decides lines win over the brief above",
+                          settings_block(s, s.find(1)))
         self.add("Other", prompt="At most 2 review rounds.", here=True, set=["review.rounds=4"])
-        self.assertEqual(self.task(2)["set"]["review_rounds"], 4)  # the Assistant's own --set wins
-        self.add("Off", prompt="At most 2 review rounds.", here=True, set=["review=off"])
-        self.assertNotIn("review_rounds", self.task(3).get("set") or {})
-        self.add("Plain", prompt="Fix the logout.", here=True)
-        self.assertNotIn("review_rounds", self.task(4).get("set") or {})
+        self.assertEqual(self.task(2)["set"]["review_rounds"], 4)  # the person's own --set (their own shell here)
+        self.assertEqual(self.task(2)["overrides"]["review_rounds"]["by"], "person")
 
     def test_an_edited_brief_and_a_task_added_before(self):
         from herdr_task import brief_rounds
         t = {"prompt": "At most 2 review rounds."}
-        self.assertEqual(brief_rounds.apply(t, t["prompt"]), 2)  # ready, on a task added before: its brief read then
-        self.assertEqual(brief_rounds.apply(t, "At most 3 review rounds."), 3)  # an edit's new cap
-        self.assertEqual(t["set"]["review_rounds"], 3)
-        self.assertIsNone(brief_rounds.apply(t, "Fix it."))  # its cap gone: taken back
+        self.assertIsNone(brief_rounds.apply(t, t["prompt"]))  # ready, on a task added before: nothing set
         self.assertNotIn("set", t)
-        t = {"set": {"review_rounds": 5}}  # the Assistant's own --set
-        self.assertIsNone(brief_rounds.apply(t, "At most 2 review rounds."))
-        self.assertEqual(t["set"]["review_rounds"], 5)
+        t = {"set": {"review_rounds": 2}, "brief_rounds": 2}  # one its brief set before: kept, said so
+        self.assertIsNone(brief_rounds.apply(t, "Fix it."))
+        self.assertEqual(t["set"]["review_rounds"], 2)
+        from herdr_task.overrides import describe
+        self.assertEqual(describe(t, "review_rounds"), "its brief's words, before settings decided")
         self.add("Edited", prompt="Fix it.", here=True)
         self.run_cmd(self.commands.cmd_edit, id="1", prompt="Fix it. At most 2 review rounds.", title=None, prompt_file=None)
-        self.assertEqual(self.task(1)["set"]["review_rounds"], 2)
+        self.assertNotIn("review_rounds", self.task(1).get("set") or {})
         src = __import__("pathlib").Path(BIN, "herdr_task", "commands.py").read_text()
         self.assertIn('brief_rounds.apply(t, t.get("prompt"))  # dmalis/shepherdr#215: a task added before', src)
 

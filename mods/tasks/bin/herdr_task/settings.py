@@ -464,7 +464,10 @@ def argv_speed(agent, argv):
 # changed it. The coordinator changes one task's with `add --set key=value` (and --model, --effort,
 # --reviewer...). The brief's own words win over the block.
 
-SETTINGS_HEAD = "Settings: (from herdr-task show; where the brief above says otherwise, it wins)"
+# dmalis/shepherdr#617: its Review, Review rounds, Final check, Merge and Who decides lines are the person's settings,
+# which no brief's words change
+SETTINGS_HEAD = ("Settings: (from herdr-task show; its Review, Review rounds, Final check, Merge and Who decides lines win "
+                 "over the brief above; on the rest, where the brief says otherwise, it wins)")
 SET_BY = {"task": "set by the assistant for this task", "repo": "this repo's setting", "space": "its space's setting",
           "folder": "this repo's setting", "machine": "this machine's setting", "all": "your setting everywhere"}
 # Where a value comes from, in one word (herdr-task show and config, SHEP-335): by -> word; None is Herdr's default.
@@ -946,7 +949,8 @@ def task_settings(s, t, space=None, argv=None, live=False):
         add("Must fix", MUST_WORDS[must], must, "task" if "must_fix" in sets else by_layer(s, space, "tasks", "must_fix", must, "major"))
         rounds = sets.get("review_rounds") or (kept_rounds or {}).get("rounds") or (rounds_cfg if rounds_cfg > 0 else 3)
         more = int(t.get("review_rounds_added") or 0)
-        add("Review rounds", f"at most {rounds + more}" + (f" ({more} added by the assistant)" if more else ""), rounds + more,
+        from .overrides import rounds_words   # dmalis/shepherdr#617: who added each
+        add("Review rounds", f"at most {rounds + more}" + rounds_words(t), rounds + more,
             "task" if "review_rounds" in sets else kept_rounds.get("rounds_by") if kept_rounds else
             by_layer(s, space, "tasks", "review_rounds", rounds, 3))
         if kept_rounds:
@@ -1008,8 +1012,16 @@ def settings_block(s, t, space=None, argv=None, live=False, sources=False):
             t["brief_reviewer_fallback"] = reviewer
         else:
             t.pop("brief_reviewer_fallback", None)
+    from .overrides import describe, FIELD_OF
+
     def by(x):
         said = SET_BY[x["by"]] if x["by"] else "Herdr's default"
+        if x["by"] == "task" and x["label"] in FIELD_OF:
+            # dmalis/shepherdr#617: who set it for this task, the person, Triage's rule or a legacy value (no words)
+            field = FIELD_OF[x["label"]]
+            if field == "review" and "review" not in (t.get("set") or {}):
+                field = "review_rounds"
+            said = describe(t, field) or said
         # dmalis/shepherdr#602: show puts the count its repo's tasks get now beside a task's own or kept one
         usual = f"; usually {x['usual']} here" if sources and x.get("usual") not in (None, x["value"]) else ""
         if sources and x.get("kept"):

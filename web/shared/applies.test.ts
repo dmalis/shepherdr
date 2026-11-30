@@ -26,12 +26,12 @@ test('a project row: the most specific level, a default value set by hand keeps 
 test('rounds: a cap its brief set, one set by hand, one kept from the project, and added ones', () => {
   const project = repoApplies(layers({ tasks: { review_rounds: 2 } }))
   const capped = byId(taskApplies(project, { repo: '/r', set: { review_rounds: 7 }, briefRounds: 7, brief: { on: true, by: 'task', rounds: 7, roundsBy: 'task' } }, t0))
-  expect(capped.rounds).toMatchObject({ value: '7 rounds', from: 'task', kept: true, when: 'brief', usual: '2 rounds', note: 'Its brief caps it' })
+  expect(capped.rounds).toMatchObject({ value: '7 rounds', from: 'task', kept: true, when: 'brief', usual: '2 rounds', note: 'Its brief set it, before settings decided' })
   const byHand = byId(taskApplies(project, { repo: '/r', set: { review_rounds: 7 }, brief: { on: true, by: 'repo', rounds: 2, roundsBy: 'repo' } }, t0))
   expect(byHand.rounds).toMatchObject({ value: '7 rounds', from: 'task', when: 'round', usual: '2 rounds' })
   expect(byHand.rounds.kept).toBeUndefined()
   const added = byId(taskApplies(project, { repo: '/r', brief: { on: true, by: 'repo', rounds: 2, roundsBy: 'repo' }, roundsAdded: 1 }, t0))
-  expect(added.rounds).toMatchObject({ value: '3 rounds', from: 'project', kept: true, note: '1 added by Shepherdr' })
+  expect(added.rounds).toMatchObject({ value: '3 rounds', from: 'project', kept: true, note: '1 added before Shepherdr kept who added it' })
 })
 
 test('the task agent: a restart reuses its launch unless its pick was edited after it; a queued one keeps its choice', () => {
@@ -222,7 +222,7 @@ test('#602 seam: the built-in timings are herdr-task’s own', () => {
   expect(cw).toContain(`SLOW_NONE = ${SLOW_NONE_MIN} * MIN`)
   expect(read('mods/tasks/bin/herdr_task/settings.py')).toMatch(/"review_rounds": 0, "must_fix": "major"/)
   expect(read('mods/tasks/bin/herdr_task/waits.py')).toContain('return (bool(t.get("nothing_to_merge")) and t.get("mode") == "worktree" and not t.get("left_files")')
-  expect(BUILT_IN.map((b) => b.label)).toEqual(['Ask me after', 'Slow checks', 'Review rounds', 'Proof', 'Risky changes', 'Nothing to merge', 'Open questions', 'Unconfirmed sends'])
+  expect(BUILT_IN.map((b) => b.label)).toEqual(['Ask me after', 'Slow checks', 'Review rounds', 'Proof', 'Risky changes', 'Nothing to merge', 'Open questions', 'Extra review rounds', 'Changes to a task', 'Triage’s fixes', 'Unconfirmed sends'])
   expect(BUILT_IN.find((b) => b.label === 'Unconfirmed sends')?.issue).toBe(598)
   // #639: what herdr-task does with a worker's open question (ask_closed.py): Herdr's notices never close it, and a
   // close before its answer is told to both
@@ -245,7 +245,8 @@ test('#602 seam: the facts herdr-task keeps and the rules it starts by, and the 
   expect(py).toContain('t["brief_review"] = {"on": bool(rev["value"]), "by": rev["by"]}')
   expect(py).toContain('rounds_by=rounds["by"]')
   expect(py).toContain('if pick.get("argv") and not any(task.get(k) for k in ("model", "effort", "speed", "perm")):')
-  expect(read('mods/tasks/bin/herdr_task/brief_rounds.py')).toContain('t.setdefault("set", {})["review_rounds"] = t["brief_rounds"] = n')
+  // dmalis/shepherdr#617: a brief's words set no rounds now; a task whose brief set them before keeps them as its brief's
+  expect(read('mods/tasks/bin/herdr_task/overrides.py')).toContain('t.get("brief_rounds") == (t.get("set") or {}).get(field)')
   expect(read('mods/tasks/bin/herdr_task/who_decides.py')).toContain('t["brief_decides"] = {"value": v')
   expect(read('mods/tasks/bin/herdr_task/proof_hold.py')).toContain('t["proof_held"] = True')
   expect(read('mods/tasks/bin/herdr_task/review_risk.py')).toContain('t["risk_held"] = {')

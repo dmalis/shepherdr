@@ -1,0 +1,94 @@
+import { expect, test } from "bun:test";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+// dmalis/shepherdr#617 ("Switches are law"): Settings › Tasks' "Shepherdr may add" row (tasks.assistant_rounds) for
+// Everything and each repo, as herdr-task reads it; What applies here's words for it, for who added a task's rounds
+// and who set its own values; a hand-up's choices Herdr does itself. Made-up data. A failure in the last test means
+// upstream moved a seam the patch relies on.
+const file = join(mkdtempSync(join(tmpdir(), "fork-617-")), "settings.json");
+process.env.HERDR_TASK_SETTINGS = file;
+const { configOf, setConfig } = await import("./next.ts");
+const { taskFacts } = await import("./applies.ts");
+const { handUpOf } = await import("./wait-record.ts");
+const { repoApplies, taskApplies, BUILT_IN } = await import("../web/shared/applies.ts");
+const { addedWords, askWords, extraRoundsOf, whoSet } = await import("../web/shared/overrides.ts");
+
+const pick = { agent: "claude", model: null, effort: null, fast: false, perm: null };
+const repo = { key: "/r/shop", folder: "/r/shop", machine: null, name: "shop", spaces: [], tasks: 1 };
+const read = () => JSON.parse(readFileSync(file, "utf8"));
+const config = () => configOf({ defaults: { Chats: pick, Tasks: pick, Reviews: pick } as any, spaces: [], secrets: [], plans: [], repos: [repo] });
+const byId = (rows: { id: string }[]) => Object.fromEntries(rows.map((r) => [r.id, r])) as any;
+
+test("#617: none by default; Everything's, a repo's own 0 over it, and Reset back to Everything's", () => {
+  writeFileSync(file, JSON.stringify({ everywhere: { tasks: { merge: "checks" } } }));
+  expect(config().all).toMatchObject({ assistantRounds: 0 });
+  setConfig("all", "assistant_rounds", 2);
+  expect(read().everywhere.tasks).toEqual({ merge: "checks", assistant_rounds: 2 });
+  expect(config().repos![0]).toMatchObject({ assistantRounds: 2, own: [] });
+  // a repo's explicit 0 is its own: kept, and it wins over Everything's 2
+  setConfig("repo:/r/shop", "assistant_rounds", 0);
+  expect(read().repos["/r/shop"].tasks).toEqual({ assistant_rounds: 0 });
+  expect(config().repos![0]).toMatchObject({ assistantRounds: 0, own: ["assistant_rounds"] });
+  setConfig("repo:/r/shop", "assistant_rounds", null);
+  expect(read().repos?.["/r/shop"]?.tasks).toBeUndefined();
+  expect(config().repos![0]).toMatchObject({ assistantRounds: 2, own: [] });
+  // only the row's choices
+  for (const bad of [4, -1, "2", true, 1.5]) expect(() => setConfig("all", "assistant_rounds", bad)).toThrow();
+  expect(read().everywhere.tasks.assistant_rounds).toBe(2);
+});
+
+test("#617: herdr-task's reading, the same as the app's: 0 to 3, anything else 0", () => {
+  expect([extraRoundsOf(undefined), extraRoundsOf(0), extraRoundsOf(2), extraRoundsOf(3)]).toEqual([null, 0, 2, 3]);
+  for (const bad of [4, 11, -1, "3", true, 1.5]) expect(extraRoundsOf(bad)).toBe(0);
+  const py = readFileSync(join(import.meta.dir, "../mods/tasks/bin/herdr_task/overrides.py"), "utf8");
+  expect(py).toContain('KEY = "assistant_rounds"');
+  expect(py).toContain("MAX = 3");
+  expect(py).toContain("isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= MAX");
+});
+
+test("#617: What applies here: the project's row, who added a task's rounds and who set its own values", () => {
+  const l = (project: object, everywhere: object = {}) => ({ everywhere, legacy: {}, project });
+  expect(byId(repoApplies(l({}))).extra_rounds).toMatchObject({ value: "None: it asks you", from: "default" });
+  expect(byId(repoApplies(l({}, { tasks: { assistant_rounds: 2 } })))).toMatchObject({ extra_rounds: { value: "Up to 2 more rounds", from: "everywhere" } });
+  expect(byId(repoApplies(l({ tasks: { assistant_rounds: 0 } }, { tasks: { assistant_rounds: 2 } }))).extra_rounds).toMatchObject({ value: "None: it asks you", from: "project" });
+  const project = repoApplies(l({ tasks: { review_rounds: 2, assistant_rounds: 2 } }));
+  const f = taskFacts({ review_rounds_added: 2, round_grants: [{ by: "assistant", n: 1, of: 2, for: "a" }, { by: "person", how: "direct" }],
+    set: { merge: "auto" }, overrides: { merge: { by: "person", how: "confirmed", asked_by: "the Assistant", words: "private words" } },
+    override_asks: [{ id: "abcdef123456", field: "final_check", value: "off", by: "its worker", at: 5, words: "private too" }] });
+  expect(JSON.stringify(f)).not.toContain("private");
+  expect(addedWords(2, f.roundGrants)).toBe("1 added by Shepherdr (1 of 2), 1 added by you");
+  expect(addedWords(3, f.roundGrants)).toBe("1 added before Shepherdr kept who added it, 1 added by Shepherdr (1 of 2), 1 added by you");
+  const rows = byId(taskApplies(project, { repo: "/r/shop", ...f }, { status: "work" }));
+  expect(rows.rounds.note).toContain("1 added by Shepherdr (1 of 2), 1 added by you");
+  expect(rows.merge.note).toContain("Set by you, on its card, when Shepherdr asked");
+  // the person's own words in an answer --final-check are theirs to see; an agent's never are
+  const own = taskFacts({ set: { final_check: "off" }, overrides: { final_check: { by: "person", how: "direct", words: "Ship it, the parser is out of scope" } } });
+  expect(byId(taskApplies(project, { repo: "/r/shop", ...own }, { status: "work" })).final_check.note).toContain("Set by you: “Ship it, the parser is out of scope”");
+  expect(askWords(f.overrideAsks![0]!)).toBe("Final check to Off");
+  expect(whoSet({ repo: "", overrides: { merge: { by: "triage", rule: "an outside issue's fix asks you first" } } }, "merge")).toBe("Set by Triage: an outside issue's fix asks you first");
+  expect(BUILT_IN.filter((b) => b.issue === 617).map((b) => b.label)).toEqual(["Extra review rounds", "Changes to a task", "Triage’s fixes"]);
+  // the app's words name Shepherdr, never the Assistant
+  for (const b of BUILT_IN.filter((x) => x.issue === 617)) expect(b.words).not.toContain("Assistant");
+});
+
+test("#617: a hand-up's choices Herdr does itself, only those it offers", () => {
+  const u = handUpOf({ at: 1, what: "Review is used up: add a review round?", lead: "w1", choices: ["Add a review round", "Move it to a follow-up issue"],
+    acts: { "Add a review round": "review_more", "Move it to a follow-up issue": "rm -rf", "Not offered": "final_check_off" } } as any);
+  expect(u?.acts).toEqual({ "Add a review round": "review_more" });
+});
+
+test("#617: the seams: the card's choices, herdr-task's commands and the one call site of each", () => {
+  const py = (f: string) => readFileSync(join(import.meta.dir, "../mods/tasks/bin/herdr_task", f), "utf8");
+  expect(py("review_decide.py")).toContain('CHOICES = ("Add a review round"');
+  expect(py("review_decide.py")).toContain('"Turn Final check off for it"');
+  expect(py("cli.py")).toContain('cmd("override", overrides.cmd_override');
+  expect(py("cli.py")).toContain('c.add_argument("--review-more"');
+  expect(py("commands.py")).toContain("overrides.keep_grant(t, overrides.plan(s, t, labels, wait, why))");
+  const actions = readFileSync(join(import.meta.dir, "actions.ts"), "utf8");
+  expect(actions).toContain('case "task-decide":');
+  expect(actions).toContain('case "task-override":');
+  const tasks = readFileSync(join(import.meta.dir, "../web/plugins/tasks/client.tsx"), "utf8");
+  expect(tasks).toContain("...handUpCards(snap, t), ...overrideCards(t)]");
+});

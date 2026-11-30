@@ -9,7 +9,7 @@ import subprocess
 import sys
 import time
 
-from . import analytics, durable, link, urgent
+from . import analytics, durable, link, overrides, urgent
 from .base import bundle, ENTRY, Fail, guard, run, STORE, sync_held, VERSION
 from .agents import LINE_MAX, ROW_MAX, SUMMARY_MAX
 from .launch import cmd_allow, name_tabs
@@ -210,7 +210,7 @@ def main():
     argv = sys.argv[1:]
     # dmalis/shepherdr#119: only the person marks a task urgent; a task's own agent is refused before anything goes
     # to another machine or runs as a job
-    no = urgent.refusal(argv)
+    no = urgent.refusal(argv) or overrides.refusal(argv)   # dmalis/shepherdr#617: the same for a task's switches
     if no:
         return _refused(argparse.Namespace(json="--json" in argv), no)
     # Stalls 2d: who asks or answers is checked by the calling terminal's labels, which neither another machine (hc
@@ -226,7 +226,13 @@ def main():
         else:
             verb = a
             break
-    if verb in ("ask", "answer") and lead:
+    # dmalis/shepherdr#617: only a task card's own choice (answer --review-more or --final-check, exactly as the app sends
+    # them), from no herdr-core terminal (Shepherdr's app, the person's shell), may go there: a used-up review's
+    # decision on another machine's task. Any other answer stays where it is, as before
+    from .feedback_page import in_agent_terminal
+    rest = argv[argv.index(verb) + 1:] if verb in argv else []
+    card = any(a in ("--review-more", "--final-check") or a.startswith("--final-check=") for a in rest)
+    if verb in ("ask", "answer") and lead and (verb == "ask" or not card or in_agent_terminal()):
         print(f"herdr-task: {verb} runs on the machine that has the task, from its own agent's terminal: nothing sent.",
               file=sys.stderr)
         return 1
@@ -370,6 +376,7 @@ def main():
     c.add_argument("--all", action="store_true", help="every folder's tasks on this machine")
     c.add_argument("--archived", action="store_true", help="the archived tasks instead (Done ones archive themselves after a week), latest first")
     c = cmd("add", cmd_add, "add a task; prints its id", id=False)
+    c.add_argument("--why", help="an agent's reason for a change to Review, Review rounds, Final check, Merge or Who decides, kept with its request, in herdr-task show (dmalis/shepherdr#617)")
     c.add_argument("title", help=TITLE_HELP)
     c.add_argument("--prompt")
     c.add_argument("--prompt-file")
@@ -492,7 +499,14 @@ def main():
                 "  143  wait-for itself was ended by its caller (SIGTERM, a time limit) before the turn ended\n"
                 "  129  wait-for itself was ended by a hangup (SIGHUP) before the turn ended\n"
                 "  On 129, 130 or 143, wait again in the foreground, with a time limit past --timeout.")
-    cmd("review-more", cmd_review_more, "the Assistant gives a task one more review round, once all are used (never its own agent)")
+    c = cmd("review-more", cmd_review_more, "the Assistant gives a task one more review round, once all are used (never its own agent)")
+    # dmalis/shepherdr#617: past the Assistant's allowance the decision goes to the person, this first in its words
+    c.add_argument("--why", help="your recommendation in a line: the person reads it if the settings allow you no more rounds")
+    c = cmd("override", overrides.cmd_override, "the person's answer, on a task's card, to an agent's request to change "
+            "its Review, Review rounds, Final check, Merge or Who decides (never from an agent's terminal)")
+    c.add_argument("--request", required=True, help="the request's id, as its card has it")
+    c.add_argument("--yes", action="store_true", help="apply exactly that change")
+    c.add_argument("--no", action="store_true", help="drop the request: the settings stay")
     c = cmd("status", cmd_status, "a task's agent says what it's doing now, at the start, each natural step and at least every 5 minutes: status 4 \"Fixing the two failing tests\" --done 40 --left 5m")
     c.add_argument("text", help=f"what it is doing, at most {ROW_MAX} characters to show uncut on a phone, a few plain words "
                                     f"(longer than {LINE_MAX} is cut at a word)")
@@ -599,6 +613,7 @@ def main():
                                           "couldn't name: its task's notice is cleared")
     cmd("unarchive", cmd_unarchive, "bring an archived task back into its list (only when the person asks; writing to it does too)")
     c = cmd("edit", cmd_edit, "change a task")
+    c.add_argument("--why", help="an agent's reason for a change to Review, Review rounds, Final check, Merge or Who decides, kept with its request, in herdr-task show (dmalis/shepherdr#617)")
     c.add_argument("--title", help=TITLE_HELP)
     c.add_argument("--space", help="move it to another space, by its id (only before it has started)")
     c.add_argument("--move-to", metavar="FOLDER", help="with --space, when that space is another folder on this machine: the task "

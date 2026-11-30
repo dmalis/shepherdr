@@ -91,6 +91,8 @@ def wait(s, t, what, findings=None):
         from . import hand_up
         hand_up.mark([t], secrets.token_hex(4), f"Review is used up: {what}"[:120], why=text, choices=CHOICES,
                      wait=ask["id"])
+        from .overrides import bind_acts   # dmalis/shepherdr#617: its card's choices act on this wait
+        bind_acts(t, ask["id"])
     s.dirty = True
     return ask
 
@@ -99,8 +101,8 @@ def route(s, t):
     """Who decides a used-up review: the task's Who decides (#551, what its brief said): "person" (the default) has
     it handed up at once; "assistant" leaves it the Assistant's typed wait, which its settings note says to answer
     itself, handing up only what it can't settle."""
-    from .who_decides import decides
-    return decides(s, t)[0]
+    from .overrides import routes   # dmalis/shepherdr#617: the person's change while it runs counts at once
+    return routes(s, t)
 
 
 def asked_words(ask):

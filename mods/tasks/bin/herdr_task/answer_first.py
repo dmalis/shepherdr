@@ -295,14 +295,14 @@ def settings_note(s, t, before):
 
 # ---- answer --review-more / --final-check -----------------------------------------------------------------------
 
-def decide(s, t, more, final, me):
+def decide(s, t, more, final, me, wait=None, why=None):
     """`answer --review-more` / `--final-check on|off`: the decision recorded on the task before its answer settles the
     wait (in the same lock: a refusal records nothing). -> (words for the answer itself, the notice that goes right after
     it or None, what to read back: (rounds wanted or None, final check wanted or None))."""
     words, notice, rounds, fc = [], None, None, None
     if more:
         from .commands import add_round
-        rounds, notice = add_round(s, t, me)
+        rounds, notice = add_round(s, t, me, wait, why)   # why: the answer, its recommendation at the cap
         words.append(f"one review round added, {rounds} in all")
     if final is not None:
         from . import review_records
@@ -310,8 +310,14 @@ def decide(s, t, more, final, me):
         if not review_records.on(t):
             raise Fail(f"Final check doesn't apply to {s.name(t)} (its reviews aren't recorded by Herdr). Nothing was "
                        "answered.")
+        from . import overrides   # dmalis/shepherdr#617: a task's Final check is the person's
+        overrides.authority(me, f"A task's Final check is the person's to change: {s.name(t)}'s stays as its settings "
+                                "say, and nothing was answered. Answer with a round (as your settings allow) or a "
+                                "follow-up issue, or hand it up to them.")
         fc = final == "on"
         set_task(t, "final_check", final)
+        said = " ".join(str(why or "").split())[:overrides.WORDS_MAX]   # the person's own words, as they answered
+        overrides.keep(t, ["final_check"], {**overrides.authority(me, ""), **({"words": said} if said else {})})
         t.pop("review_out", None)
         s.dirty = True
         words.append("Final check is " + ("on" if fc else "off: once your rounds are used, ready takes your last commit "
