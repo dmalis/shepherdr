@@ -972,9 +972,11 @@ def cmd_ready(args):
             # dmalis/shepherdr#635: this hand-in's own mark, so a refused one never rolls back a newer one saved meanwhile
             t["ready_try"] = os.urandom(6).hex()
             s.dirty = True
+        # dmalis/shepherdr#581, #635: as saved before, and what this hand-in wrote; saved with what the last hand-in that
+        # went through said (its ready_base), for a refusal to put back
+        handed = vision.handed_in(before, t, mark=not (refused or gone_tree))
     if refused:
         raise Fail(refused)
-    handed = vision.handed_in(before, t)   # dmalis/shepherdr#581, #635: as saved before, and what this hand-in wrote
     with open_store(args) as s:
         t = s.find(args.id)
         superseded(t, handed["wrote"].get("ready_try"))   # dmalis/shepherdr#635: a newer ready saved meanwhile
@@ -993,6 +995,7 @@ def cmd_ready(args):
         if gone is None and wt and t.get("start") and not t.get("nothing_to_merge"):
             gone = already_merged(s, t)
         if gone is not None:
+            t.pop("ready_base", None)   # dmalis/shepherdr#635: merged, nothing to roll back to
             t["merged"] = True
             if gone:
                 watch_main(s, t, (gone.get("mergeCommit") or {}).get("oid"))
@@ -1018,6 +1021,7 @@ def cmd_ready(args):
         else:
             t.pop("left_files", None)
         if closes_alone(t, policy):
+            t.pop("ready_base", None)
             # Nothing to merge, and Merge says no one needs to look (waits.py): done now, no card and no alert; its
             # Assistant hears what it found (news.py's done line).
             t["ready_at"], t["closed_alone"] = now(), policy
@@ -1031,6 +1035,7 @@ def cmd_ready(args):
             msg = finalize(s, t)
         except (Unsaid, issue_link.Unlinked) as e:
             raise vision.unsaved(s, t, handed, e) or e   # dmalis/shepherdr#581, #635: nothing of this hand-in kept
+        t.pop("ready_base", None)   # dmalis/shepherdr#635: this hand-in went through: the one a later refusal goes back to
         # Its own background work still running (SHEP-148): the task shows Working until it ends.
         # #1093: named, and Codex's only while something of its own really runs (ended ones never listed)
         mine = next((k for k in live_agents(s.key(t)) if k.get("address") == me), None) if me else None

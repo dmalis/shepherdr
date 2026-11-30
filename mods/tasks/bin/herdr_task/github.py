@@ -166,6 +166,12 @@ class VisionRefused(Refused, VisionUnsaid):
     """dmalis/shepherdr#635: the edit that carried this hand-in's vision answers, refused."""
 
 
+class TitleUnsent(Refused):
+    """dmalis/shepherdr#635 (review round 3): its description unread, a new title wasn't sent alone, since the Part of #n
+    lines it may lack would need an edit of their own after it: nothing of the hand-in kept, as for a refused edit (no
+    edit of it reached GitHub), and ready runs again."""
+
+
 class Superseded(Fail):
     """dmalis/shepherdr#635: another ready saved its own hand-in of this task while this one had the list let go: this
     one stops, nothing of it saved (no save_store), and the newer one's pin, pull request and state stay its own."""
@@ -555,8 +561,14 @@ def pr_describe(s, task, summary=None):
     # a hand-in GitHub already shows)
     if title:
         # its Part of #n lines its description lacks go in this same edit (dmalis/shepherdr#635: never its title taken
-        # and then the edit for its lines refused); unread, its title alone, and issue_link.ensure reads them after
-        read, body, _ = body_now(str(pr["number"]), pr["repo"])
+        # and then the edit for its lines refused); unread, its title alone only when it links no issue
+        read, body, rerr = body_now(str(pr["number"]), pr["repo"])
+        if not read and issue_link.issues_of(task, pr["repo"]):
+            if ghbudget.limited(rerr):
+                return   # a request limit: its title offered again on the next ready, as before
+            # review round 3: never its title sent alone and then the edit for its lines refused; nothing sent yet
+            raise TitleUnsent(f"Couldn't read pull request #{pr['number']}'s description to send this hand-in's title "
+                              f"with its Part of #n lines ({' '.join((rerr or 'gh failed').split())}).")
         linked = vision.linked(task, body) if read else body
         ok, _, err = edit("pr", "edit", str(pr["number"]), "--repo", pr["repo"],
                           *(["--body", linked] if read and linked != body else []))

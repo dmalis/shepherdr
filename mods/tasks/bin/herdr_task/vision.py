@@ -601,8 +601,28 @@ def _plain(v):
     return json.loads(json.dumps(v))
 
 
-def handed_in(before, t):
-    """The task as saved before this hand-in, and as this hand-in wrote it (before GitHub is asked anything)."""
+# dmalis/shepherdr#635: not the hand-in's own words, never put back by a refusal: its rollback record, and its agents'
+# current sessions (ready records them first: sessions.refresh_sessions)
+NOT_HANDED = ("ready_base", "agents")
+
+
+def handed_in(before, t, mark=True):
+    """The task as saved before this hand-in, and as this hand-in wrote it (before GitHub is asked anything). Its
+    `ready_base` (dmalis/shepherdr#635, review round 3): what each key it changed held at the last hand-in that went
+    through, carried over an earlier ready's save that never did (one stopped by this newer one, or one that failed), so a
+    refusal puts back what the pull request last said, never an unconfirmed hand-in's words. Cleared once a ready goes
+    through (commands.cmd_ready) or is rolled back (unsaved). mark: write it (false when ready refused it at once)."""
+    if not mark:
+        return {"before": before, "wrote": _plain(t)}
+    base = _plain(before.get("ready_base")) or {"had": {}, "new": []}
+    for k in set(before) | set(t):
+        if k in NOT_HANDED or k in base["had"] or k in base["new"] or _plain(before.get(k)) == _plain(t.get(k)):
+            continue
+        if k in before:
+            base["had"][k] = _plain(before[k])
+        else:
+            base["new"].append(k)
+    t["ready_base"] = base
     return {"before": before, "wrote": _plain(t)}
 
 
@@ -630,13 +650,19 @@ def unsaved(s, t, handed, e):
         if k == "pr" and isinstance(a, dict) and isinstance(b, dict):
             return (a.get("number"), a.get("repo")) == (b.get("number"), b.get("repo"))
         return _plain(a) == b
-    for k in set(before) | set(wrote):
-        if _plain(before.get(k)) == wrote.get(k) or not same(k, t.get(k), wrote.get(k)):
-            continue   # not this hand-in's change, or saved since by another command
-        if k in before:
+    # review round 3: back to the last hand-in that went through, over any earlier ready's save that never did
+    base = wrote.get("ready_base") or {}
+    had, new = base.get("had") or {}, set(base.get("new") or ())
+    for k in (set(before) | set(wrote) | set(had) | new) - set(NOT_HANDED):
+        if not (k in had or k in new or _plain(before.get(k)) != wrote.get(k)) or not same(k, t.get(k), wrote.get(k)):
+            continue   # no unconfirmed hand-in's change, or saved since by another command
+        if k in had:
+            t[k] = had[k]
+        elif k in before and k not in new:
             t[k] = before[k]
         else:
             t.pop(k, None)
+    t.pop("ready_base", None)
     # its push moved the commit its merge is pinned to (merge_wait.pinned): back to the one its saved hand-in had, so the
     # new commit never merges under the earlier hand-in's words (GitHub showing another commit holds every merge)
     had = (before.get("pushed") or {}).get("sha")

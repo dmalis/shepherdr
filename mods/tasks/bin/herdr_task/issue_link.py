@@ -139,6 +139,7 @@ def ensure(task, repo, gh):
     from .github import body_now   # dmalis/shepherdr#581: read as written (gh's -q output loses leading spaces)
     view = lambda: body_now(n, there, gh)
     ok, body, err = view()
+    seen = body if ok else ""   # the description as GitHub last showed it
     added = False
     if ok and lines_for(body, issues):
         ok, _, err = gh("pr", "edit", n, "--repo", there, "--body", with_part_of(body, issues))
@@ -151,13 +152,14 @@ def ensure(task, repo, gh):
             edited(task)
             added = True
             ok, body, err = view()  # read back: what GitHub shows decides
+            seen = body if ok else seen
             if ok and lines_for(body, issues):
                 ok, err = False, "GitHub's description still lacks them after the edit"
     if ok:
         # linked; a dequeue a failed ready owed is still owed (#576): what the description says is no word on the queue,
         # and the merge guard settles it before ready queues or merges it (queue_owed.hold)
         return added
-    raise unlinked(task, repo, err)
+    raise unlinked(task, repo, err, body=seen)   # dmalis/shepherdr#635: naming only the lines GitHub last showed missing
 
 
 def after_unsaid(task, repo, gh, refused):

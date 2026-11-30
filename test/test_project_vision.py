@@ -806,6 +806,87 @@ class Ready(Base):
         t = saved()
         self.assertEqual((t["state"], t["auto_merge"], t["summary"]), ("ready", "checks", "Theirs"))
 
+    def test_a_refusal_goes_back_to_the_last_hand_in_that_went_through(self):
+        """#635's review round 3: an older ready saved its hand-in, then stopped as superseded (never on GitHub); the newer
+        one's edit refused: the task goes back to the hand-in its pull request shows, never the stopped one's words."""
+        from herdr_task import github
+        saved, first, there = self.second_ready(self.refusing)
+        opened = self.commands.pr_open
+
+        def stopped(s, t, repo, summary):
+            raise github.Superseded("A newer ready of this task was saved while this one pushed.")
+        self.patch(self.commands, "pr_open", stopped)
+        with self.assertRaises(github.Superseded):
+            self.ready_with(vision="Mid one.\nMid two.", summary="Mid")
+        self.assertEqual(saved()["summary"], "Mid")   # its first save stands, unconfirmed
+        self.patch(self.commands, "pr_open", opened)
+        with self.assertRaises(vision.Unsaved):
+            self.ready_with(vision="New one.\nNew two.", summary="New")
+        t = saved()
+        self.assertEqual((t["summary"], t["vision_answers"]), (first["summary"], ["Old one.", "Old two."]))
+        self.assertNotIn("ready_base", t)
+        self.assertIn("1. Old one.", there["body"])
+
+    def test_a_hand_in_that_went_through_is_the_next_one_s_base(self):
+        """Round 3: a ready that goes through clears its rollback record: a later refusal goes back to it, not before."""
+        saved, first, there = self.second_ready(self.refusing)
+        self.assertNotIn("ready_base", first)
+
+    def test_an_unread_description_never_sends_a_title_alone(self):
+        """#635's review round 3: the title's description read failed (HTTP 503), its next read worked and the link's edit
+        was refused: the new title was on GitHub while the task kept its old one. Unread, a task that links issues sends
+        no title at all: nothing of the hand-in kept, nothing on GitHub."""
+        from herdr_task import github
+        saved, first, there = self.second_ready(None)
+        self.edit_saved(issues=[581, 600], pr_title="Old title")
+        reads, taken = [], []
+
+        def gh(*a):
+            if a[:2] == ("pr", "view") and a[-1] == "body":
+                reads.append(a)
+                return (False, "", "HTTP 503") if len(reads) == 2 else (True, json.dumps({"body": there["body"]}), "")
+            if a[:2] == ("pr", "edit"):
+                if "--body" in a:
+                    return False, "", "HTTP 502"
+                taken.append(a)
+            return True, "", ""
+        self.patch(github, "gh", gh)
+        with self.assertRaises(vision.Unsaved) as e:
+            self.ready_with(vision="Old one.\nOld two.", pr_title="New title")
+        self.assertEqual(taken, [])   # its title never on GitHub without its Part of #600 line
+        self.assertIn("HTTP 503", str(e.exception))
+        self.assertEqual((saved()["pr_title"], saved()["state"]), ("Old title", "running"))
+
+    def test_an_unread_description_of_a_task_with_no_issue_still_gets_its_title(self):
+        from herdr_task import github
+        edits = []
+
+        def gh(*a):
+            if a[:2] == ("pr", "view"):
+                return False, "", "HTTP 503"
+            edits.append(a)
+            return True, "", ""
+        self.patch(github, "gh", gh)
+        self.task.update(pr={"number": 7, "repo": "o/r"}, issues=[], pr_title="New title", pr_title_new=True)
+        github.pr_describe(self.store, self.task, "Done")
+        self.assertEqual([a for a in edits if a[:2] == ("pr", "edit")],
+                         [("pr", "edit", "7", "--repo", "o/r", "--title", "New title")])
+
+    def test_a_held_link_names_only_the_line_it_lacks(self):
+        """#635's review round 3: #581 already there, the edit for #600 held for the request limit: only #600 is named."""
+        from herdr_task import ghbudget, issue_link
+        held = ghbudget.held_err(time.time() * 1000 + 60000)
+
+        def gh(*a):
+            if a[:2] == ("pr", "view"):
+                return True, json.dumps({"body": "Part of #581\n\nTheirs."}), ""
+            return False, "", held
+        self.task.update(pr={"number": 7, "repo": "o/r"}, issues=[581, 600])
+        with self.assertRaises(issue_link.Unlinked) as e:
+            issue_link.ensure(self.task, "o/r", gh)
+        self.assertIn("Part of #600", str(e.exception))
+        self.assertNotIn("#581", str(e.exception))
+
     def test_a_refused_edit_takes_the_pull_request_it_was_for_out_of_the_queue(self):
         """#635's review: ready --pr 8 on a task saved with #7, its title edit refused: #7 is the task's again, and #8,
         the one whose edit was refused, is the one taken out of GitHub's merge queue. Round 2: its push moved #8's lease,
