@@ -457,7 +457,6 @@ def news_pass(report, folder=None):
         return bool(c) and (c["stall"] == x["stall"] if x["event"] == "stalled" else c["status"] == x["status"])
     # (a typed ask's line keeps while its ask is open: holds() drops it once it is over, feedback 5e26511521)
     from . import ask_closed  # dmalis/shepherdr#639: a closed question's line waits for its Assistant
-    ask_closed.upgrade()  # (and Herdr's notices held before #639 are its own: before held_pass sends them)
     outbox[:] = [x for x in outbox if holds(x) and (ask_of(x) or ask_closed.kept(x, now(), NEWS_KEEP_MS))]
     for space in dict.fromkeys(x["space"] for x in outbox):
         batch = [x for x in outbox if x["space"] == space and x["key"] not in unknown
@@ -475,12 +474,11 @@ def news_pass(report, folder=None):
         # for a running chat not told yet
         batch = urgent.first(batch, marks, k)
         lead = urgent.lead(k, batch) if to else None
-        said = "\n".join(([lead[0]] if lead else []) + [x["text"] for x in batch])
-        got = news_send(to, said) if to else False
+        got = news_send(to, "\n".join(([lead[0]] if lead else []) + [x["text"] for x in batch])) if to else False
         if got:
             urgent.told(to, lead)
             outbox[:] = [x for x in outbox if x not in batch]
-            ask_closed.sent(state, batch, got, now(), to, said)  # dmalis/shepherdr#639: its notices leave their tasks next pass
+            ask_closed.sent(state, batch, got, now())  # dmalis/shepherdr#639: its notices leave their tasks next pass
             report["news"].append({"to": to, "lines": [x["text"] for x in batch]})
             # Kept for the main machine's home Assistant, which keeps every machine's overview.
             try:
@@ -568,7 +566,7 @@ def news_send(address, text, check=True):
     k = hc_json("get", address)
     f = front(k)
     if f == "shell":
-        return not_typed(address, text, "news", k) or False  # (dmalis/shepherdr#639: "kept" is held, not delivered)
+        return "held" if not_typed(address, text, "news", k) else False  # (dmalis/shepherdr#639: held, not delivered)
     if f != "agent":
         return False
     if check and typing(address, k):
@@ -841,6 +839,8 @@ def held_messages():
                 held = json.load(f)
         except (OSError, ValueError):
             held = {}
+        from .ask_closed import upgrade
+        upgrade(held)  # dmalis/shepherdr#639: Herdr's notices held before they were marked get their mark, once
         _held_open.append(held)
         try:
             yield held
