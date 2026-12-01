@@ -240,12 +240,36 @@ class Tied(World):
         import inspect
         import shepherdr_task.commands as commands
         src = inspect.getsource(commands.cmd_ready)
-        at = src.index("at_ready(s, t, github(s), gh)")
-        self.assertEqual(src.count("at_ready("), 1)
-        for before in ("raise Fail(refused)", "msg = finalize(s, t)", "worktree {wt} is gone", 't.pop("ready_base", None)   # dmalis/shepherdr#635: this hand-in went through'):
-            self.assertLess(src.index(before), at, before)
-        self.assertIn("READY_BUT", src[at - 300:at])
-        self.assertIn("except Exception", src[at:at + 300])
+        # review round 2: three hand-ins that went through: already merged, nothing to merge and closed alone, a pull request
+        calls = [i for i in range(len(src)) if src.startswith("feedback_tie_at_ready(s, t)", i)]
+        self.assertEqual(len(calls), 3)
+        self.assertLess(src.index("raise Fail(refused)"), calls[0])
+        merged, alone, pr = calls
+        self.assertIn('t["merged"] = True', src[src.rindex("if gone is not None", 0, merged):merged])
+        self.assertIn('t["closed_alone"] = now(), policy', src[src.rindex("if closes_alone", 0, alone):alone])
+        for before in ("msg = finalize(s, t)", "worktree {wt} is gone", 't.pop("ready_base", None)   # dmalis/shepherdr#635: this hand-in went through'):
+            self.assertLess(src.index(before), pr, before)
+        self.assertIn("READY_BUT", src[pr - 120:pr])
+        self.assertIn("except Exception", inspect.getsource(commands.feedback_tie_at_ready))
+
+    def test_a_failed_github_read_keeps_the_issue_an_earlier_read_confirmed(self):
+        # review round 2: an adopted pull request's issue, read once; GitHub refusing the next read changes nothing
+        with fb.problems() as ps:
+            ps["045ddfb0a3"] = {**ps.pop("k1"), "id": "045ddfb0a3"}
+
+        class S:
+            loc = {"folder": "/scratch/shop"}
+
+            def ref(self, t):
+                return "SHOP-12"
+
+        t = {"id": 12, "title": "Show the quoted message", "prompt": "Feedback key 045ddfb0a3", "pr": {"number": 41, "repo": "acme/shep"}}
+        tie.at_ready(S(), t, "acme/shep", lambda *a: (True, "Part of #388", ""))
+        self.assertEqual(tie.at_ready(S(), t, "acme/shep", lambda *a: (False, "", "API rate limit exceeded")), [])
+        self.assertEqual(fb.problems_read()["045ddfb0a3"]["fixed_by"]["issue"]["number"], 388)
+        # a read that went through and names none: tied to the task alone
+        tie.at_ready(S(), t, "acme/shep", lambda *a: (True, "No issue here", ""))
+        self.assertNotIn("issue", fb.problems_read()["045ddfb0a3"]["fixed_by"])
 
     # ---- came back: Still broken, and Triage's copies --------------------------------------------------
 

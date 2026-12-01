@@ -121,7 +121,8 @@ function TieView({ t, failed }: { t: NonNullable<FeedbackRow['tie']>; failed?: b
         <I n={w.icon} c="s16" />
         <span>{w.lead}{w.link && <a className="fb-ml" href={w.link.url} target="_blank" rel="noreferrer">{w.link.text}</a>}{w.tail}</span>
       </p>
-      {failed && <p className="fb-note">{W.trackFailed}</p>}
+      {/* "this is the last it showed": once a read went through (before that, the line itself says it couldn't be read) */}
+      {failed && (t.issue?.open || t.issue?.closed) && <p className="fb-note">{W.trackFailed}</p>}
     </>
   )
 }
@@ -278,7 +279,7 @@ function RowView({ r, snap, now, note: setNote, leaving, leave }: { r: FeedbackR
         {r.section === 'found' && !r.off && <GateView r={r} />}
         {r.section === 'found' && !r.off && <CheckView r={r} busy={!!busy} onFollow={(m) => void run('follow', () => follow(r, m), true)} />}
         {note && <p className={cx('fb-note', r.off && 'off')}>{note}</p>}
-        {r.section === 'filed' && r.tie && <TieView t={r.tie} failed={!!r.outcome?.failed && !shipWords(r, on)} />}
+        {r.section === 'filed' && r.tie && <TieView t={r.tie} failed={(!!r.tie.failed || !!r.outcome?.failed) && !shipWords(r, on)} />}
         {(r.section === 'filed' || r.section === 'fixed') && !postWords(r) && <ShipView r={r} on={on} />}
         {lock && <p className="fb-st fb-lock"><I n={r.readOnly === 'stale' ? 'clock' : 'info'} c="s16" /><span>{lock}</span></p>}
         <div className="fb-acts">{btns()}</div>

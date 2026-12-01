@@ -264,13 +264,13 @@ def brief_keys(prompt):
 
 def pr_issues(t, gh):
     """The issues its pull request's description names on GitHub (a pull request ready adopted may name one its task
-    record doesn't): read only."""
+    record doesn't): read only. None when GitHub couldn't be read: not known, which is not "none"."""
     pr = t.get("pr") or {}
     if not gh or not pr.get("number") or not pr.get("repo"):
         return set()
     ok, body, _ = gh("pr", "view", str(pr["number"]), "--repo", pr["repo"], "--json", "body", "-q", ".body")
     from .issue_link import named_in
-    return named_in(body) if ok else set()
+    return named_in(body) if ok else None
 
 
 def at_ready(s, t, repo=None, gh=None):
@@ -285,9 +285,11 @@ def at_ready(s, t, repo=None, gh=None):
     if not keys:
         return []
     from .issue_link import issues_of
-    issues = issues_of(t, repo)
+    issues, unknown = issues_of(t, repo), False
     if not issues:
-        issues = sorted(pr_issues(t, gh))
+        read = pr_issues(t, gh)
+        unknown = read is None
+        issues = sorted(read or ())
         repo = (t.get("pr") or {}).get("repo") or repo  # a description's #n is in its pull request's repo
     want = {"task": {"key": s.ref(t), "title": one_line(t.get("title"), 120), "folder": s.loc["folder"]}}
     if len(issues) == 1 and repo:
@@ -299,6 +301,8 @@ def at_ready(s, t, repo=None, gh=None):
             had = (ps.get(k) or {}).get("fixed_by")
             if isinstance(had, dict) and not same(had, want) and ((had.get("task") or {}).get("key") != want["task"]["key"]):
                 continue  # tied to other work: the Assistant's call stands
+            if unknown and isinstance(had, dict) and had.get("issue"):
+                continue  # GitHub couldn't be read: the issue an earlier read confirmed stays
             if put(ps, k, want, "ready")[0]:
                 tied.append(k)
     return tied

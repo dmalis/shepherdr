@@ -15722,6 +15722,30 @@ class ReadyAndPrFlow(unittest.TestCase):
         self.assertEqual((self.task["state"], self.task["merged"], self.task["pr"]["number"]), ("done", True, 12))
         self.assertIn("pull request #12 is merged", self.said[-1])
 
+    def test_ready_ties_its_feedback_rows_when_its_pr_is_already_merged(self):
+        # dmalis/shepherdr#370, review round 2: the merged-PR hand-in ties the brief's Feedback rows too; its refusal
+        # (a merged pull request of another branch) ties none
+        from shepherdr_task import github
+        wt = self.task["worktree"]
+        tip = self.commit(wt, "already landed", "landed.txt")
+        self.git(self.main, "merge", "-q", "--ff-only", "task/1")
+        self.taking({12: {"state": "MERGED", "headRefName": "task/1", "headRefOid": tip, "mergeCommit": {"oid": tip}},
+                     13: {"state": "MERGED", "headRefName": "another", "headRefOid": tip}})
+        for name in ("review_refusal", "find_proof", "watch_main", "update_main"):
+            self.patch(self.commands, name, lambda *a, **k: None)
+        self.patch(self.commands, "task_settings", lambda *a: [])
+        self.patch(self.commands, "finish", lambda s, t, **k: t.update(state="done"))
+        self.patch(github, "pr_push", lambda *a: self.fail("a merged PR must not be pushed to"))
+        tied = []
+        self.patch(self.commands, "feedback_tie_at_ready", lambda s, t: tied.append((t["state"], t.get("merged"))))
+        args = self.args(pr="13", summary="Done.", details=None, agents_md=None)
+        with self.assertRaisesRegex(self.commands.Fail, "is merged"):
+            self.commands.cmd_ready(args)
+        self.assertEqual(tied, [])
+        args.pr = "12"
+        self.commands.cmd_ready(args)
+        self.assertEqual(tied, [("done", True)])
+
     def test_ready_pushes_a_rebased_taken_branch(self):
         from shepherdr_task import github, launch
         wt = self.task["worktree"]

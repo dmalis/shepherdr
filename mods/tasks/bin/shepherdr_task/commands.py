@@ -1024,6 +1024,7 @@ def cmd_ready(args):
                 watch_main(s, t, (gone.get("mergeCommit") or {}).get("oid"))
                 update_main(s, t)
             finish(s, t, even_if_busy=True)
+            feedback_tie_at_ready(s, t)
             v = view(s, t)
             how = f"pull request #{gone['number']} is merged" if gone else f"its work is already in {t.get('base') or 'main'}"
             say(args, v, f"{s.name(t)}: {how}; done.")
@@ -1051,6 +1052,7 @@ def cmd_ready(args):
             for k in ("review", "auto_merge", "waits_why"):
                 t.pop(k, None)
             finish(s, t, even_if_busy=True, quiet=True)
+            feedback_tie_at_ready(s, t)
             v = view(s, t)
             say(args, v, closed_words(s, t, policy))
             return
@@ -1060,11 +1062,7 @@ def cmd_ready(args):
             raise vision.unsaved(s, t, handed, e) or e   # dmalis/shepherdr#581, #635: nothing of this hand-in kept
         t.pop("ready_base", None)   # dmalis/shepherdr#635: this hand-in went through: the one a later refusal goes back to
         if not msg.startswith(f"{s.name(t)} {READY_BUT}"):
-            try:  # dmalis/shepherdr#370: the Feedback rows its brief names leave Found, tied to it (and its one issue)
-                from .feedback_tie import at_ready
-                at_ready(s, t, github(s), gh)
-            except Exception:  # never in ready's way: the Assistant can still tie them (feedback --fixed-by)
-                pass
+            feedback_tie_at_ready(s, t)
         # Its own background work still running (SHEP-148): the task shows Working until it ends.
         # #1093: named, and Codex's only while something of its own really runs (ended ones never listed)
         mine = next((k for k in live_agents(s.key(t)) if k.get("address") == me), None) if me else None
@@ -1088,6 +1086,16 @@ def cmd_ready(args):
 
 
 REVIEWED = ("report", "pass", "changes")  # a recorded review round (report: the agent's own reviewed)
+
+
+def feedback_tie_at_ready(s, t):
+    """dmalis/shepherdr#370: a hand-in that went through (a pull request, already merged, or nothing to merge) ties the
+    Feedback rows its brief names to it and its one issue; never in ready's way (the Assistant can still tie them)."""
+    try:
+        from .feedback_tie import at_ready
+        at_ready(s, t, github(s), gh)
+    except Exception:
+        pass
 
 
 def rounds_used(t):

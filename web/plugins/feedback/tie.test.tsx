@@ -67,15 +67,23 @@ test('review round 1: a tied issue says whether GitHub shows it open or was not 
   const issue = { number: 5, url: 'https://github.com/example/shepherdr/issues/5', title: 'Bubble' }
   expect(W.tieWords({ state: 'open', issue: { ...issue, open: true } }).tail).toBe(' (open)')
   expect(W.tieWords({ state: 'done', issue: { ...issue, closed: 'completed' } }).tail).toBeUndefined()
-  // GitHub unreachable since: the filed rows' own notice stays, once
+  // review round 2: a task done beside its issue still open says both
+  expect(W.tieWords({ state: 'done', task: { title: 'Fix it' }, issue: { ...issue, open: true } })).toMatchObject({ lead: 'Fixed by the task “Fix it”, on ', tail: ' (open)' })
+  // GitHub unreachable since a read went through: the filed rows' own notice stays, once; before any: the line says so
   const fb = s.feedback!
-  const rows = fb.rows.map((r) => r.id === 't2b3c4' ? { ...r, outcome: { failed: true } as any } : r)
-  const snap = { ...s, feedback: { ...fb, rows } }
-  const h = renderToStaticMarkup(<FeedbackPage now={NOW} snap={snap} at={snap.everything} />)
-  const row = text(h.split('<li class="fb-row').find((x) => x.includes('The rate limit notice')) ?? '')
-  expect(row.split(W.W.trackFailed).length).toBe(2)
-  // the service passes GitHub's open state
+  const page = (patch: Record<string, any>) => {
+    const rows = fb.rows.map((r) => patch[r.id] ? { ...r, tie: { ...r.tie!, ...patch[r.id] } } : r)
+    const snap = { ...s, feedback: { ...fb, rows } }
+    return renderToStaticMarkup(<FeedbackPage now={NOW} snap={snap} at={snap.everything} />)
+  }
+  const h = page({ t1a2b3: { failed: true }, t2b3c4: { failed: true } })
+  const rowIn = (line: string) => text(h.split('<li class="fb-row').find((x) => x.includes(line)) ?? '')
+  expect(rowIn('Screenshots in a proof page').split(W.W.trackFailed).length).toBe(2)
+  expect(rowIn('The rate limit notice')).toContain('Being fixed in issue #410 (GitHub couldn’t be read)')
+  expect(rowIn('The rate limit notice')).not.toContain(W.W.trackFailed)
+  // the service passes GitHub's open state, and a failed read before any went through (track_error, no outcome)
   const url = 'https://github.com/acme/shep/issues/370'
   const p = { fixed_by: { state: 'fixing', issue: { repo: 'acme/shep', number: 370, url } }, outcome: { url, state: 'open', title: 'Rows' } }
   expect(tieOf(p)?.issue).toEqual({ number: 370, url, title: 'Rows', open: true })
+  expect(tieOf({ fixed_by: p.fixed_by, track_error: 'HTTP 403' })).toEqual({ state: 'fixing', issue: { number: 370, url }, failed: true })
 })

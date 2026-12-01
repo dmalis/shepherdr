@@ -206,11 +206,13 @@ type Tie = NonNullable<FeedbackRow['tie']>
 export function tieWords(t: Tie): { icon: 'clock' | 'check' | 'x'; fixed: boolean; lead: string; link?: { text: string; url: string }; tail?: string } {
   const link = t.issue ? { text: t.issue.title ? `“${t.issue.title}”` : `issue #${t.issue.number}`, url: t.issue.url } : undefined
   const task = t.task ? `the task “${t.task.title}”` : ''
-  // its issue as GitHub last showed it, as a filed row's own status says (open), or that it wasn't read yet
-  const tail = !t.issue ? undefined : t.issue.open ? ' (open)' : t.issue.closed ? undefined : ' (not read from GitHub yet)'
+  // its issue as GitHub last showed it, as a filed row's own status says (open): beside a task's state too, since the
+  // two differ (a task done, its issue still open); never read yet, or its read failed before any went through
+  const tail = !t.issue ? undefined : t.issue.open ? ' (open)' : t.issue.closed ? (task ? ' (closed)' : undefined)
+    : t.failed ? ' (GitHub couldn’t be read)' : ' (not read from GitHub yet)'
   if (t.state !== 'done') return { icon: 'clock', fixed: false, lead: task ? `Being fixed by ${task}${link ? ', on ' : ''}` : 'Being fixed in ', ...(link ? { link } : {}), ...(tail ? { tail } : {}) }
   if (t.issue?.closed === 'not_planned') return { icon: 'x', fixed: false, lead: 'Declined there: ', ...(link ? { link } : {}) }
-  if (task) return { icon: 'check', fixed: true, lead: `Fixed by ${task}${link ? ', on ' : ''}`, ...(link ? { link } : {}) }
+  if (task) return { icon: 'check', fixed: true, lead: `Fixed by ${task}${link ? ', on ' : ''}`, ...(link ? { link } : {}), ...(tail ? { tail } : {}) }
   return { icon: 'check', fixed: true, lead: t.issue?.closed === 'other' ? 'Closed: ' : 'Fixed in ', ...(link ? { link } : {}) }
 }
 
