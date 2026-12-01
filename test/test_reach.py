@@ -281,5 +281,41 @@ class Net(unittest.TestCase):
         self.assertEqual(len(got), 2)
         self.assertEqual(got, machines._net(), "the same network reads the same")
 
+
+class InsidersReachesNoOne(unittest.TestCase):
+    """dmalis/shepherdr#848: Shepherdr Insiders links no other machine in phase 1. Under its root the reach map
+    contacts no one (the logging fakes see no hop, ssh or tailnet read), and adding a machine or `--on` is refused in
+    words. Reach's fakes, borrowed (not subclassed, which would run Reach's tests again)."""
+    reach_setup = Reach.setUp
+    calls = Reach.calls
+
+    def setUp(self):
+        self.reach_setup()
+        from shepherdr_task import layout
+        root = layout.channel_root("insiders", os.environ["HOME"])
+        layout.write_marker(root, "insiders")
+        p = mock.patch.dict(os.environ, {"SHEPHERDR_ROOT": root})
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_the_map_contacts_no_one(self):
+        """Only Insiders' own core is asked (its own session); no hop, ssh or tailnet read, even when a core lists a
+        machine."""
+        machines.probe(depth=machines.REACH_DEPTH, timeout=20)
+        self.assertEqual(self.calls("ssh"), [])
+        self.assertEqual(self.calls("tailscale"), [])
+        self.assertEqual([c for c in self.calls("hc") if c.startswith("exec")], [])
+
+    def test_machines_and_on_are_refused(self):
+        words = "Shepherdr Insiders works on this computer only: no other machines."
+        self.assertEqual(machines.channel_refuses(), words)
+        with self.assertRaises(base.Fail) as e:
+            machines.cmd_machines(mock.Mock())
+        self.assertIn(words, str(e.exception))
+        from shepherdr_task import cli
+        with mock.patch("sys.argv", ["shepherdr-task", "--on", "vm1", "list"]), mock.patch("sys.stderr") as err:
+            self.assertEqual(cli.main(), 1)
+        self.assertIn(words, "".join(c.args[0] for c in err.write.call_args_list))
+
 if __name__ == "__main__":
     unittest.main()

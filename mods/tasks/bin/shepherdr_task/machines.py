@@ -1043,6 +1043,8 @@ def _reach_cache():
 def probe(depth=REACH_DEPTH, timeout=90, relink=False):
     """The reach map from this machine, hops and all, checked now. relink: every machine on the way first makes
     its unreachable links try again now (#1104), each for at most RELINK_S."""
+    if channel_refuses():   # dmalis/shepherdr#848: a channel's root contacts no other machine, not even by a hop
+        depth, relink = 0, False
     boot = "import sys; S = sys.stdin.read(); exec(S)"
     r = subprocess.run([sys.executable, "-c", boot, json.dumps({"depth": depth, "seen": [], "timeout": timeout, "relink": RELINK_S if relink else None})], input=PROBE,
                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=timeout + 60)

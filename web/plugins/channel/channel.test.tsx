@@ -11,7 +11,7 @@ const snap = (x: Partial<Snapshot>) => ({ places: [{ id: 'p1', name: 'shop', mac
 
 test('the chip names the channel as a plain label: no button, no status colour; none on Stable', () => {
   const html = renderToStaticMarkup(<Chip label="Insiders" />)
-  expect(html).toBe('<span class="chn">Insiders</span>')
+  expect(html).toBe('<span class="chn" translate="no">Insiders</span>')
   expect(renderToStaticMarkup(<Chip label={undefined} />)).toBe('')
   const css = readFileSync(new URL('./channel.css', import.meta.url), 'utf8')
   const chip = css.match(/\.chn\{([^}]*)\}/)?.[1] ?? ''
